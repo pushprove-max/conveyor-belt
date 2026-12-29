@@ -11,6 +11,64 @@ const test = cases(import.meta.url);
 const { pick } = TA;
 const iso = (t) => new Date(t).toISOString();
 
+test('Preset review applies only checked rows and cannot overwrite on the first click or without the reviewed version', async () => {
+  const d = full(), r = d.panels.rules.data;
+  r.control.cap = 2;
+  r.control.rules.healsdays = 30;
+  r.presets = { file: 'presets.json', unread: null, skipped: [], here: null, presets: [
+    { id: 'solo', name: 'Solo', version: 3, builtin: false, set: { cap: 1, rules: { healsdays: 14 } } }] };
+  const w = v2({ query: '?tab=rules&view=presets&repo=sample' });
+  deliver(w, d);
+  const p = panel(w, 'rules-presets'), click = (key) => act(p, `preset-${key}`).click();
+  click('pick-solo');
+  assert.equal(p.querySelectorAll('.pre-diff .pre-group:not(.pre-part)').length, 2);
+  click('row-healsdays');
+  click('apply');
+  await settle(); await settle();
+  assert.deepEqual(w.posts.map((x) => x.body.args), [['apply', 'solo', '--version', '3', '--skip', 'healsdays']]);
+  pick(act(p, 'preset-over-pick'), 'solo');
+  click('overwrite');
+  assert.equal(w.posts.length, 1);
+  click('overwrite');
+  await settle(); await settle();
+  assert.deepEqual(w.posts.slice(1).map((x) => x.body.args), [['save', 'Solo', '--id', 'solo', '--version', '3']]);
+});
+
+test('Editing preset numbers across groups leaves project rules untouched and saves both edits together', async () => {
+  const d = full(), r = d.panels.rules.data;
+  r.presets = { file: 'presets.json', unread: null, skipped: [], here: null, presets: [] };
+  Object.assign(r.control.rules, { cardusd: 20, healsdays: 30 });
+  const w = v2({ query: '?tab=rules&view=presets&repo=sample' });
+  deliver(w, d);
+  const p = panel(w, 'rules-presets');
+  act(p, 'preset-save-rules').click();
+  act(p, 'number-cardusd').nextElementSibling.click();
+  const days = act(p, 'number-healsdays');
+  days.value = '42';
+  days.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
+  assert.equal(w.posts.length, 0);
+  act(p, 'preset-save').click();
+  await settle(); await settle();
+  const [post] = w.posts;
+  assert.equal(post.body.action, 'preset');
+  const args = post.body.args, set = JSON.parse(args[args.indexOf('--set') + 1]);
+  assert.equal(set.rules.cardusd, 25);
+  assert.equal(set.rules.healsdays, 42);
+});
+
+test('All projects increment changes the daily limit draft without posting until Save', async () => {
+  const d = full(), w = v2({ query: '?tab=rules&view=projects&repo=sample' });
+  d.panels.machine.data.dayUsd = 100;
+  deliver(w, d);
+  const p = panel(w, 'machine-all'), field = act(p, 'allp-usd');
+  field.nextElementSibling.click();
+  assert.equal(field.value, '110');
+  assert.equal(w.posts.length, 0);
+  act(p, 'allp-save').click();
+  await settle();
+  assert.deepEqual(w.posts.map((x) => x.body), [{ action: 'daylimit', usd: 110 }]);
+});
+
 test('Factory default v4: retired bugproof, mutwhen and mutmin must not show false changes or offer Put back', () => {
   const d = full(), r = d.panels.rules.data;
   const shipped = JSON.parse(readFileSync(new URL('../../../conveyor/lib/presets.json', import.meta.url), 'utf8')).presets;

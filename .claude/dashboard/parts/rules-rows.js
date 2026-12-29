@@ -362,17 +362,27 @@
     const h = S.ctx.h;
     const capSet = num(c.cap), capNow = capOf(d, c);
     const back = capSet !== null ? String(capSet) : 'off', capTo = (to) => capSend(c, back, to); // its Undo puts back the lanes it drops too
+    const add = () => capTo(String(capNow + 1));
+    const lane = button('+ Add lane', 'btn-primary', 'lanes-add', 'Add a lane by raising Cards at once', add);
+    lane.disabled = capNow >= 100;
+    lane.hidden = true;
     el.append(row('cap', ...ROWCOPY.cap,
-      stepper('cards at once', String(capNow), () => capTo(String(capNow - 1)), () => capTo(String(capNow + 1)), capNow > 1, capNow < 100),
+      stepper('cards at once', String(capNow), () => capTo(String(capNow - 1)), add, capNow > 1, !lane.disabled),
       h('span', 'board-from', capSet !== null ? 'set here' : 'the default'),
-      capSet !== null ? button('Default', 'btn-quiet', 'cap-off', 'Cards at once: back to the default', () => capTo('off')) : null));
+      capSet !== null ? button('Default', 'btn-quiet', 'cap-off', 'Cards at once: back to the default', () => capTo('off')) : null, lane));
     rulesLanes(el, c, capNow); // the lanes (parts/rules-lanes.js)
   }
   function rulesQuiet(el, r) {
     const h = S.ctx.h, z = window.DASH_APP.schedule(), name = `Quiet hours (${z.abbr})`;
     const what = `Conveyor starts no new card during this window in ${z.id}. Cards in progress finish.`;
+    const clock = { utc: (v) => v };
     if (!ownKey(r, 'quiet')) { el.append(row('quiet', name, what, newer(false))); return; }
-    const repo = S.d.repo, cur = typeof r.quiet === 'string' && r.quiet ? r.quiet : '';
+    const repo = S.d.repo;
+    if (r.quiet !== null && !quietOk(r.quiet)) {
+      el.append(row('quiet', name, what, S.ctx.chip('Invalid quiet hours in the control record', 'bad')));
+      return;
+    }
+    const cur = typeof r.quiet === 'string' && r.quiet ? r.quiet : '';
     const chip = cur ? S.ctx.chip(z.label(cur), 'warn') : S.ctx.chip('Off', 'quiet');
     const field = h('input', 'field rules-field');
     field.type = 'text'; field.placeholder = '22:00-06:00'; field.dataset.act = 'quiet-window';
@@ -389,7 +399,7 @@
         say(`Enter different start and end times in ${z.abbr}, such as 22:00-06:00, or off.`);
         return;
       }
-      send('rules', [`quiet=${val}`]).then((ok) => { if (ok) { S.quietDraft.delete(repo); draw(); } });
+      send('rules', [`quiet=${val === 'off' ? val : clock.utc(val)}`]).then((ok) => { if (ok) { S.quietDraft.delete(repo); draw(); } });
     };
     field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
     const off = cur ? button('Off', 'btn-quiet', 'quiet-off', 'Turn off quiet hours', () => {
@@ -775,16 +785,47 @@
       choice('On', 'p3fix-on', `${title}: on`, r.p3fix, () => { if (!r.p3fix) send('rules', ['p3fix=on']); }),
       choice('Off', 'p3fix-off', `${title}: off`, !r.p3fix, () => { if (r.p3fix) send('rules', ['p3fix=off']); }))));
   }
+  // The snapshot gives the effective core IDs, not the host's number or list. Show the
+  // current IDs separately so a count never masquerades as the saved setting.
+  function coreSetting(count) {
+    const h = S.ctx.h, box = h('span', 'rules-list'), input = h('input', 'field');
+    input.type = 'number';
+    input.min = '0';
+    input.required = true;
+    input.value = S.coreDraft ?? String(count);
+    input.setAttribute('aria-label', 'Reserved cores for the host file');
+    const show = (field) => {
+      field.previousElementSibling.disabled = !field.validity.valid || field.valueAsNumber === 0;
+      field.nextElementSibling.disabled = !field.validity.valid;
+      field.closest('.rules-list').querySelector('code').textContent = field.validity.valid
+        ? `"reserveCores": ${field.valueAsNumber}` : 'Enter a whole number of cores, zero or more.';
+    };
+    const change = (by) => (event) => {
+      const field = event.currentTarget.closest('.rules-list').querySelector('input');
+      if (by === 0) field.value = '0';
+      else field.stepUp(by);
+      field.dispatchEvent(new window.Event('input', { bubbles: true }));
+    };
+    const picker = stepper('reserved cores', input, change(-1), change(1), count > 0, true);
+    picker.classList.add('rules-stepper');
+    box.append(picker, button('Default', 'btn-quiet', 'cores-default', 'Show the default of zero cores', change(0)), h('code'));
+    input.addEventListener('input', ({ currentTarget: field }) => {
+      S.coreDraft = field.value === String(S.cores.reserved.length) ? null : field.value;
+      show(field);
+    });
+    show(input);
+    return box;
+  }
   function rulesCores(el) {
     const h = S.ctx.h;
     // Reserved cores: the machine's (the host file's reserveCores), shown here and set in the host file, with the
     // line that says where the test limits are.
     const co = S.cores, slots = co && typeof co.slots === 'number' ? `${co.slots} test slot${co.slots === 1 ? '' : 's'}` : 'test slots not read';
-    el.append(row('cores', 'Reserved cores', 'Set in the host file (reserveCores). Card sessions and tests never run on these cores, for every project.',
+    el.append(row('cores', 'Reserved cores', 'To keep the highest-numbered cores free, copy the setting into the host file. The Board only previews it. Default reserves none.',
       !co ? newer(false)
         : h('span', 'board-from rules-cores', co.unavailable ? `Not available on this machine: ${co.unavailable}`
           : co.reserved.length ? `Cores ${co.reserved.join(', ')} · ${slots} left` : `None · ${slots}`),
-      limitsLine()));
+      co && !co.unavailable ? coreSetting(co.reserved.length) : null, limitsLine()));
   }
   function rulesStanding(el) {
     // Foreman acts without asking: one row a standing kind of routine yes, On or Off. Off (each kind's setting from setup)
@@ -824,11 +865,12 @@
     // The groups as pills in a line (Issue tracker beside Queue & intake), each SETS pill with a dot while a rule of it differs from the preset in force (data-drift).
     const nav = h('nav', 'rules-index');
     nav.setAttribute('aria-label', 'Rule groups');
-    const trackerPill = button('Issue tracker', 'btn-quiet rules-index-item', 'rules-set-tracker', 'Show the Issue tracker configuration', () => {
+    const openTracker = () => {
       S.ruleSet = 'tracker'; S.ruleFind = ''; S.ruleModified = false; find.value = '';
       if (ensureTrackerLoaded && S.d && S.d.repo) ensureTrackerLoaded(S.d.repo);
       index(shown()); relength(PART);
-    });
+    };
+    const trackerPill = button('Issue tracker', 'btn-quiet rules-index-item', 'rules-set-tracker', 'Show the Issue tracker configuration', openTracker);
     nav.append(trackerPill, ...SETS.map(([k, name, , keys]) => {
       const n = keys.flatMap((x) => (Array.isArray(x) ? x.slice(2) : [x])).filter((x) => byRule.has(x) && byRule.get(x).dataset.drift === 'true').length;
       const b = button(name, 'btn-quiet rules-index-item', `rules-set-${k}`, `Show the ${name} rules${n ? `: ${plural(n, 'rule differs', 'rules differ')} from the preset in force` : ''}`, () => {
@@ -839,6 +881,8 @@
     }));
     const pick = h('div', 'rules-pick');
     pick.append(find, mod, nav);
+    // Search can point to the studio without reading the host's tracker settings on each keystroke.
+    if (rulesTracker) pick.append(button('Open Issue tracker', 'btn-quiet', 'rules-find-tracker', null, openTracker));
     const both = h('div', 'rules-indexed');
     both.append(pick, sets);
     el.append(h('p', 'rules-hint', 'Choose a group or search for a rule to edit it in place.'), both);
@@ -900,7 +944,9 @@
     el.querySelectorAll('.rules-set').forEach((set) => {
       if (set.dataset.set === 'tracker') {
         set.hidden = q || mod ? true : S.ruleSet !== 'tracker';
-        if (!set.hidden) any = true;
+        const hit = el.querySelector('[data-act="rules-find-tracker"]');
+        hit.hidden = !q || mod || !set.dataset.find.includes(q);
+        if (!set.hidden || !hit.hidden) any = true;
         return;
       }
       const name = set.querySelector('.rules-set-name').textContent;

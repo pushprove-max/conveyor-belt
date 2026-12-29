@@ -38,6 +38,13 @@ const lane = (w, n) => act(row(w), `lane-${n}`);
 const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map(({ body: { undoes, ...b } }) => b); };
 // A change sends a lane for each card at once, Card 1 first: the lanes it changes, null for each other (`lanes edit`).
 const lanesSent = (edit) => [{ action: 'lanes', args: ['edit', JSON.stringify(edit)], repo: 'sample' }];
+
+test('Add lane raises Cards at once without replacing the existing lanes or their kinds', async () => {
+  const w = shownWith(2, [['issue'], ['test']], true);
+  const add = act(ruled(w), 'lanes-add');
+  assert.equal(add.hidden, false);
+  assert.deepEqual(await sent(w, () => add.click()), [{ action: 'cap', args: ['3'], repo: 'sample' }]);
+});
 // Its Undo sends the lanes it changes back, from the lanes the host answered the change with (`lanes edit ... from`).
 const undoSent = (edit, held) => [{ action: 'lanes', args: ['edit', JSON.stringify(edit), 'from', JSON.stringify(held)], repo: 'sample' }];
 // A starting shape sends every lane drawn, from the record's lanes as the snapshot has them: the same form.
@@ -556,6 +563,7 @@ test('Changing timezone from Quiet hours must convert the visible draft and reta
 
 // Bug it catches: Local quiet hours missing from Rules > Belt & lanes, sent invalid or equal-bound windows, or failed
 // to send quiet=HH:MM-HH:MM and quiet=off.
+// Sending the user's evening as UTC would pause picks five hours early on the fixture clock.
 test('Rules quiet hours: renders under Belt & lanes, validates, saves, and turns off', async () => {
   const w = shownWith(2, [[], []], false, (r) => { r.control.rules.quiet = null; });
   const qrow = () => rulesP(w).querySelector('.rules-row[data-rule="quiet"]');
@@ -572,6 +580,7 @@ test('Rules quiet hours: renders under Belt & lanes, validates, saves, and turns
   input.dispatchEvent(new w.Event('input', { bubbles: true }));
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ mode: 'run', rules: { quiet: '03:00-11:00' } })) };
   assert.deepEqual(await sent(w, () => act(qrow(), 'quiet-save').click()), [{ action: 'rules', args: ['quiet=03:00-11:00'], repo: 'sample' }]);
+  assert.equal(act(qrow(), 'quiet-window').value, '10:00 PM-6:00 AM');
   assert.ok(act(qrow(), 'quiet-off'), 'Off button appears when quiet hours are active');
   // Last change here used to show the host window, or keep the clock format in use at save time.
   const last = () => rulesP(w).querySelector('.rules-last-what').textContent;

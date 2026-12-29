@@ -1214,8 +1214,8 @@ when Conveyor first checks the list, so it stays for the whole number of days. C
 The rule `batchsize` (`rules.batchsize` in the control record) sets the most entries one batch card of the Self-heals
 list or one docs sweep card holds. The number is from 1 to 20, and 10 at first. A control record with no `rules.batchsize`, or with a value
 that does not read, gives 10. `conveyor.sh control rules batchsize=<1-20>` sets it and refuses any other value. The
-row **Batch card size** on the Rules tab sets 1, 3, 5 or 10 entries, and also shows the number in force when it is
-another. The rule applies to each batch card and docs sweep card filed after you set it: by **Batch fix** and **File docs sweep card** on the Board, by
+row **Batch card size** on the Rules tab shows the current size. Type a whole number from 1 to 20 or use **−** and **+**.
+The rule applies to each batch card and docs sweep card filed after you set it: by **Batch fix** and **File docs sweep card** on the Board, by
 `conveyor.sh heals batch` and `conveyor.sh heals docs`, and by the rules **Auto-file docs sweeps**, **Auto-file harm batches** and **Auto-file self-heals batches**. A card
 filed before keeps its entries.
 

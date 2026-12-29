@@ -347,12 +347,17 @@
   const RARE_LEVELS = ['P2', 'P3'];
   const rareLevels = (c) => RARE_LEVELS.filter((p) => list(c.judgeRare).includes(p));
   const rareArgs = (levels) => ['rare'].concat(levels.length ? levels : ['none']);
-  // One switch a level, pressed for each level of the record c's judgeRare, and "no level" said when it has none.
+  // Only P2 and P3 can be declined. P0 and P1 stay visible as a reminder.
   // A click sends the levels whole (control judge rare), or none when it leaves no level.
   function judgeRare(c) {
     const h = S.ctx.h, rare = rareLevels(c), box = h('span', 'rules-list');
-    box.append(h('span', 'board-from', rare.length ? 'may decline as a rare case at' : 'may decline as a rare case at no level'),
-      seg('May decline as a rare case', ...RARE_LEVELS.map((p) => choice(p, `judge-rare-${p}`, `May decline a ${p} finding as a rare case: ${rare.includes(p) ? 'on' : 'off'}`,
+    const protectedLevels = ['P0', 'P1'].map((p) => {
+      const b = choice(p, `judge-rare-${p}`, `${p} findings always stay`, false, null);
+      b.disabled = true;
+      return b;
+    });
+    box.append(h('span', 'board-from', 'May decline as a rare case'), S.ctx.chip('P0 and P1 always stay', 'quiet'),
+      seg('May decline as a rare case', ...protectedLevels, ...RARE_LEVELS.map((p) => choice(p, `judge-rare-${p}`, `May decline a ${p} finding as a rare case: ${rare.includes(p) ? 'on' : 'off'}`,
         rare.includes(p), () => send('judge', rareArgs(RARE_LEVELS.filter((x) => (x === p) !== rare.includes(x))), null, ['judge', rareArgs(rare)])))));
     return box;
   }
@@ -367,16 +372,64 @@
     values.forEach((v) => { const o = S.ctx.h('option'); o.value = v; dl.append(o); });
     return dl;
   }
-  function stepper(label, value, onDown, onUp, canDown, canUp) {
-    const h = S.ctx.h, box = h('span', 'board-stepper');
+  function stepper(label, value, onDown, onUp, canDown, canUp, h = S.ctx.h) {
+    const box = h('span', 'board-stepper');
     const btn = (glyph, name, fn, ok, act) => {
       const b = h('button', 'tool', glyph);
       b.type = 'button'; b.setAttribute('aria-label', `${name} ${label}`); b.dataset.act = act; b.disabled = !ok;
       b.addEventListener('click', fn);
       return b;
     };
-    box.append(btn('−', 'Lower', onDown, canDown, `${label}-down`), h('span', 'board-value', value), btn('+', 'Raise', onUp, canUp, `${label}-up`));
+    box.append(btn('−', 'Lower', onDown, canDown, `${label}-down`), typeof value === 'string' ? h('span', 'board-value', value) : value, btn('+', 'Raise', onUp, canUp, `${label}-up`));
     return box;
+  }
+  // Fields with their own Save button only change the draft. Rule rows commit on Enter or change.
+  function steppedField(h, field, label, max, step, commit) {
+    const read = (input) => whole(input.value, max);
+    const valid = (input) => {
+      input.setCustomValidity(read(input) === null ? `Enter a whole number from 1 to ${max}.` : '');
+      return input.reportValidity();
+    };
+    // The panel keeps controls across snapshots. Dispatch and report validity on the live field.
+    const move = (by) => (event) => {
+      const input = event.currentTarget.parentNode.querySelector('input');
+      if (input.value && !valid(input)) return;
+      input.value = String(Math.min(max, Math.max(1, Number(input.value) + by)));
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+      if (commit) commit(read(input));
+    };
+    const box = stepper(label, field, move(-step), move(step), true, true, h);
+    box.classList.add('rules-stepper');
+    const sync = (input) => {
+      input.setCustomValidity('');
+      input.previousElementSibling.disabled = input.disabled || !input.value || read(input) === 1;
+      input.nextElementSibling.disabled = input.disabled || read(input) === max;
+    };
+    field.addEventListener('input', (e) => sync(e.currentTarget));
+    sync(field);
+    if (commit) {
+      // A click after typing steps from that text. Do not send a blur change ahead of the click.
+      box.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+      const save = (e) => { if (valid(e.currentTarget)) commit(read(e.currentTarget)); };
+      field.addEventListener('change', save);
+      field.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); save(e); }
+      });
+    }
+    return box;
+  }
+  const RULE_MAX = { healsdays: 3650, batchsize: 20, pushbatchwhen: 100 };
+  function ruleNumber(key, label, value, put, max = RULE_MAX[key], step = 1) {
+    const h = S.ctx.h, field = h('input', 'field');
+    field.inputMode = 'numeric';
+    field.dataset.act = `number-${key}`;
+    field.setAttribute('aria-label', label);
+    field.value = value === null ? '' : String(value);
+    field.defaultValue = field.value;
+    field.dataset.repo = S.d.repo;
+    const active = document.activeElement;
+    if (active?.dataset.act === field.dataset.act && active.dataset.repo === field.dataset.repo && active.defaultValue === field.defaultValue) field.value = active.value;
+    return steppedField(h, field, label, max, step, (n) => { if (n !== value) put(n); });
   }
   // The keys of control-defaults.json each row (by its rule) sets, a key of the record's rules as rules.<key>. The
   // setup asks a row only when the record has one of its keys (an older engine's record lacks a newer rule). A row
@@ -535,6 +588,7 @@
     const all = [7, 14, 30, 60, 90].concat(known && ![7, 14, 30, 60, 90].includes(days) ? [days] : []).sort((a, b) => a - b);
     const name = 'Self-heals expiry';
     el.append(row('healsdays', name, 'days an entry of the Self-heals list can go unfixed and unseen before it leaves the list. A Real bug, or a parked cleanup entry that waits for a harm batch, does not expire',
+      known ? ruleNumber('healsdays', name, days, (n) => send('rules', [`healsdays=${n}`])) : null,
       seg(name, ...all.map((n) => {
         const b = choice(`${n} days`, `healsdays-${n}`, `${name}: ${n} days`, days === n, () => { if (known && days !== n) send('rules', [`healsdays=${n}`]); });
         b.disabled = !known;
@@ -552,6 +606,7 @@
     const sizes = BATCH_SIZES.concat(sizeKnown && !BATCH_SIZES.includes(size) ? [size] : []).sort((a, b) => a - b);
     const [bs, bsWhat] = ROWCOPY.batchsize;
     el.append(row('batchsize', bs, bsWhat,
+      sizeKnown ? ruleNumber('batchsize', bs, size, (n) => send('rules', [`batchsize=${n}`])) : null,
       seg(bs, ...sizes.map((n) => {
         const b = choice(batchEntries(n), `batchsize-${n}`, `${bs}: ${batchEntries(n)}`, size === n, () => { if (sizeKnown && size !== n) send('rules', [`batchsize=${n}`]); });
         b.disabled = !sizeKnown;
@@ -596,8 +651,11 @@
   const USD_RANGE = 'a whole number of dollars from 1 to 100000';
   // A dollar limit typed: the whole number of dollars from 1 to 100000 it says, or null for any other text. The All
   // projects panel (panels/machine.js) checks its limit with it too (DASH_APP.usd, below).
-  const usdWhole = (t) => { const v = String(t).trim(); return /^[1-9][0-9]{0,5}$/.test(v) && Number(v) <= 100000 ? Number(v) : null; };
-  window.DASH_APP.usd = { whole: usdWhole, range: USD_RANGE };
+  const whole = (t, max) => { const v = String(t).trim(); return /^[1-9]\d*$/.test(v) && Number(v) <= max ? Number(v) : null; };
+  const USD_MAX = 100000;
+  const usdWhole = (t) => whole(t, USD_MAX);
+  const usdStepper = (h, field, name, step) => steppedField(h, field, name, USD_MAX, step);
+  window.DASH_APP.usd = { whole: usdWhole, range: USD_RANGE, stepper: usdStepper };
   const USD_OTHER = new Map();  // by '<repo>|<row key>': {text: the field's text, bad: Set refused it}
   // Closes the Other of the Rules tab's dollar row key, as its preset or Off does: for the setup, which takes a click on
   // the pressed choice before the row's own click does (panels/rules.js). Whether one was open.
@@ -611,17 +669,21 @@
   // was taken: Set closes Other only then. drafts: where Other is kept open, by id (the Presets editor's own, so its
   // Other closes with the draft).
   function usdCtl(key, usd, id, put, drafts = USD_OTHER) {
-    const h = S.ctx.h, [, name, , presets] = USD_ROWS.find(([k]) => k === key), all = [0, ...presets], open = drafts.get(id) || null;
-    if (usd !== null && !all.includes(usd)) all.push(usd);
-    const other = choice('Other', `usd-other-${key}`, `${name}: other`, !!open, () => { if (!open) { drafts.set(id, { text: '', bad: false }); draw(); } });
-    const choices = seg(name, ...all.sort((a, b) => a - b).map((n) => {
-      const label = n ? `$${n}` : 'Off';
-      return choice(label, `${key}-${n}`, `${name}: ${label}`, usd === n, () => {
-        if (drafts.delete(id)) draw();
-        if (usd !== n) put(n);
-      });
-    }), other);
-    if (!open) return [choices];
+    const h = S.ctx.h, [, name, , presets] = USD_ROWS.find(([k]) => k === key), all = [...presets], open = drafts.get(id) || null;
+    if (usd && !all.includes(usd)) all.push(usd);
+    const edit = () => { if (!open) { drafts.set(id, { text: '', bad: false }); draw(); } };
+    const select = (n) => () => {
+      if (drafts.delete(id)) draw();
+      if (usd !== n) put(n);
+    };
+    const toggle = seg(name,
+      choice('On', `usd-on-${key}`, `${name}: on`, !!usd, () => { if (!usd) edit(); }),
+      choice('Off', `${key}-0`, `${name}: off`, usd === 0, select(0)));
+    const choices = seg(name, ...all.sort((a, b) => a - b).map((n) =>
+      choice(`$${n}`, `${key}-${n}`, `${name}: $${n}`, usd === n, select(n))),
+    choice('Other', `usd-other-${key}`, `${name}: other`, !!open, edit));
+    const step = key === 'dayusd' ? 10 : 5;
+    if (!open) return [toggle, ruleNumber(key, name, usd || null, put, USD_MAX, step), choices];
     const form = h('span', 'rules-add rules-usd-other');
     const field = h('input', 'field rules-field');
     field.type = 'text'; field.inputMode = 'numeric'; field.placeholder = '1 to 100000'; field.value = open.text;
@@ -633,12 +695,12 @@
     field.addEventListener('input', () => { open.text = field.value; open.bad = false; note.textContent = ''; drafted(); });
     const set = () => {
       const v = field.value.trim();
-      if (!/^[1-9][0-9]{0,5}$/.test(v) || Number(v) > 100000) { open.bad = true; note.textContent = USD_RANGE; return; }
+      if (usdWhole(v) === null) { open.bad = true; note.textContent = USD_RANGE; return; }
       Promise.resolve(put(Number(v))).then((ok) => { if (ok && drafts.get(id) === open) { drafts.delete(id); draw(); } });
     };
     field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); set(); } });
-    form.append(field, button('Set', 'btn-quiet', `usd-set-${key}`, `Set the ${name.toLowerCase()}`, set));
-    return [choices, form, note];
+    form.append(usdStepper(h, field, name, step), button('Set', 'btn-quiet', `usd-set-${key}`, `Set the ${name.toLowerCase()}`, set));
+    return [toggle, form, choices, note];
   }
   function rulesDollars(el, r) {
     USD_ROWS.forEach(([key, name, what]) => {
@@ -651,22 +713,21 @@
   // splitShown has them: {n, from, default}), a row each under its switch, whatever the rule's setting: with the rule On
   // or Shadow, an issue that reaches one goes to the Judge (Off checks no issue: splitcheck(), lib/slices.sh). Each
   // label but the first starts with the rule's name, and the first is "Split an issue at this many Done-when items"; each
-  // row has the rule's name as its search words (data-find), so a search for Split large issues finds the four rows too (index()). The limit in force is pressed, and the row says whether the pack sets it or the default counts;
+  // row has the rule's name as its search words (data-find), so a search for Split large issues finds the four rows too (index()). The field shows the limit in force, and the row says whether the pack sets it or the default counts;
   // a limit the pack sets has Use default. A click sends `split-limits <limit>=<n>` (Use default: <limit>=default), its
   // Undo the value it replaced. A snapshot with no packSplit (an older engine) shows none.
-  const SPLIT_LIMITS = [['doneWhen', 'Done-when items', 'Done-when items', [2, 3, 4, 5, 6, 8]], ['files', 'Files named', 'file paths', [3, 4, 6, 8, 10, 15]],
-    ['areas', 'Areas named', 'areas', [2, 3, 4, 5]], ['chars', 'Characters', 'characters in its title and body', [1500, 3000, 5000, 8000]]];
+  const SPLIT_LIMITS = [['doneWhen', 'Done-when items', 'Done-when items'], ['files', 'Files named', 'file paths'],
+    ['areas', 'Areas named', 'areas'], ['chars', 'Characters', 'characters in its title and body']];
   function rulesSplitLimits(el) {
     const ps = splitShown(), h = S.ctx.h;
     if (!ps) return;
-    SPLIT_LIMITS.forEach(([k, name, what, ns]) => {
+    SPLIT_LIMITS.forEach(([k, name, what]) => {
       const x = ps[k] && typeof ps[k] === 'object' ? ps[k] : null, n = x && num(x.n), dflt = !!x && x.from === 'default';
       if (!x || (n === null && !dflt)) return;
       const was = dflt ? `${k}=default` : `${k}=${n}`, label = k === 'doneWhen' ? 'Split an issue at this many Done-when items' : `Split large issues: ${name}`;
       const to = (v) => () => { if (v !== was) send('split-limits', [v], null, ['split-limits', [was]]); };
       const line = row(`split-${k.toLowerCase()}`, label, `with the rule On or Shadow, an issue with this many ${what} or more goes to the Judge`,
-        seg(label, ...(n === null || ns.includes(n) ? ns : ns.concat([n]).sort((a, b) => a - b))
-          .map((m) => choice(String(m), `split-${k}-${m}`, `${label}: ${m}`, n === m, to(`${k}=${m}`)))),
+        ruleNumber(`split-${k}`, label, n, (m) => to(`${k}=${m}`)(), 999999999, k === 'chars' ? 1000 : 1),
         h('span', 'board-from', dflt ? 'default' : 'set in the project files (.conveyor)'),
         dflt ? null : button('Use default', 'btn-quiet', `split-${k}-default`, `${label}: use the default`, to(`${k}=default`)));
       line.dataset.find = 'Split large issues';
@@ -680,6 +741,6 @@
     ['willcheck', 'p3fix', 'batchsize', 'harmbatch', 'healbatch'].forEach((k) => { RULE_WORDS[k] = ROWCOPY[k][0]; });
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, keptPhrase, keptWhat, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, rareLevels, rareArgs, judgeRare, pickList, stepper, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, row, wouldSkip, skipWords, fieldLabel, areaWould,
-      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS, text, suiteDefault };
+      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, ruleNumber, RULE_MAX, usdCtl, usdShut, text, suiteDefault };
   });
 })();

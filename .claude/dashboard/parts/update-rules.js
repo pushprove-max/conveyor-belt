@@ -887,13 +887,26 @@
     return { ...base, winStart, winEnd, windowUtc: `${winStart}-${winEnd}`, checkMinutes, keepVersions };
   }
 
-  function validateWindow(start, end) {
+  // Daily windows recur at fixed UTC times. Use the browser's current offset for both ends,
+  // including overnight windows. Keep the offset used to display a draft until it is saved.
+  function windowClock(now) {
+    const offset = new Date(now).getTimezoneOffset();
+    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const shift = (times, delta) => times.split('-').map((time) => {
+      const [hour, minute] = time.split(':').map(Number);
+      return new Date((hour * 60 + minute + delta) * 60000).toISOString().slice(11, 16);
+    }).join('-');
+    return { zone, local: (times) => shift(times, -offset), utc: (times) => shift(times, offset) };
+  }
+
+  function validateWindow(start, end, clock) {
     const s = nonEmpty(start);
     const e = nonEmpty(end);
     if (!HHMM_RE.test(s) || !HHMM_RE.test(e)) {
       return { ok: false, windowUtc: '', error: 'Enter a time such as 15:30 or 3:30 PM.' };
     }
-    return { ok: true, windowUtc: `${s}-${e}`, error: '' };
+    const local = `${s}-${e}`;
+    return { ok: true, windowUtc: clock.utc(local), local, error: '' };
   }
 
   function skipTagOf(cu) {
@@ -967,7 +980,7 @@
     isBlockedLive,
     channelLabel,
     policyDetailsOf,
-    validateWindow,
+    validateWindow, windowClock,
     skipTagOf,
     stepperOf,
     previousVersionOf,

@@ -292,7 +292,9 @@ test('Rules -> All projects saves policy and pin for admins, keeps window draft/
 
   // Type quiet window start and trigger a live redraw with updated conveyorUpdate; draft and focus stay intact.
   const startIn = root().querySelector('#upd-win-start');
+  // The mock clock is five hours behind UTC. Midnight at the end must survive a start-only edit.
   assert.equal(startIn.value, '10:00 PM', '03:00 UTC starts on the previous evening in the detected zone');
+  assert.equal(root().querySelector('#upd-win-end').value, '12:00 AM');
   startIn.focus();
   startIn.value = '04:00';
   startIn.dispatchEvent(new w.Event('input', { bubbles: true }));

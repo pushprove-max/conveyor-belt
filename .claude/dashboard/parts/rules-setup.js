@@ -703,7 +703,13 @@
   function onbHead(dlg, c, steps, set) {
     const h = S.ctx.h;
     dlg.querySelector('.onboard-title').textContent = onbSetUp(c) ? `New rules for ${onbSlug()}` : `Set up Conveyor for ${onbSlug()}`;
-    const start = h('li', `onboard-start-step${OB.start ? '' : ' onboard-done'}`, `0. Starting preset or project: ${onbReviewOwn(c) ? 'None' : onbFromName() || 'Factory defaults'}`);
+    const start = h('li', `onboard-start-step${OB.start ? '' : ' onboard-done'}`);
+    const first = button(`0. Starting preset or project: ${onbReviewOwn(c) ? 'None' : onbFromName() || 'Factory defaults'}`, 'btn-quiet onboard-source', 'onboard-step-0', null, () => {
+      OB.step = 0;
+      onbBack();
+    });
+    first.disabled = S.busy;
+    start.append(first);
     if (OB.start) start.setAttribute('aria-current', 'step');
     dlg.querySelector('.onboard-steps').replaceChildren(start, ...steps.map(([name, ks], i) => {
       const li = h('li', ks.every(set) ? 'onboard-done' : null), go = button(`${i + 1}. ${name}`, 'onboard-step', `onboard-step-${i + 1}`, null, () => { OB.start = false; OB.step = i; onbDraw(); onbFocusStep(); });

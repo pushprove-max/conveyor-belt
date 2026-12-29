@@ -2509,7 +2509,7 @@ review of new rules starts with no preset picked. When the Presets panel does no
 picks no preset, and each rule shows its default or the value that the project set.
 A project's card says if the project is on the same build machine or on another one. The setup opens on Step 0 when
 there is a preset or another project to pick and no rule is set yet. Otherwise it opens on the first group, or on the
-step it showed last, and **Back** from the first group shows Step 0. Click a card to pick it. The checklist names
+step it showed last. Click **0. Starting preset or project** from any group to return to Step 0. Click a card to pick it. The checklist names
 the card you picked. When you review new rules, click that card again to clear your choice. The checklist shows
 **None** and each rule you have not changed shows its current value. Step 0 saves nothing. **Next** shows the
 first group. Pick a preset, and each rule that the preset holds shows the preset's value. The setup does not copy
@@ -2617,16 +2617,19 @@ that group. `?view=settings` is a second name of the Rules view. **Onboarding & 
 review.
 **Set up later** and **Finish** show the Rules view, or the first view with a visible panel when Rules is hidden in
 **Customize**. **Projects** opens **Projects and Foremen**. The **Lanes** view
-shows the lanes of the project (**Belt & lanes**, below). On the right of the
+shows the lanes of the project (**Belt & lanes**, below). In the
 bar, type in **Search any rule** to go to the Rules view and show only the rules that match, from all the rules, also
 when **Modified from preset** was on. This box and the search box in the Rules panel show the same text. The chip
-beside the search box shows the preset in force. The counts and the chip change when you make a change. When you show all
+beside the search box opens **Presets**. It shows the preset and version in use. The next chip shows how many rules differ. When you show all
 projects, the bar is not shown, and the tab shows all its panels with the project choice.
 
 Under the view buttons, a summary strip shows five tiles: **Active preset**, **Belt & lanes**, **Models & AI**,
-**Landing & push** and **Spend & limits**. Each tile shows a value in force: the preset and how many rules differ from
-it, the cards at once, the Builder model, where landed cards go, and the weekly limit pause. Click **Active preset** to
-show the Presets view. Click another tile to show the Rules view at that group.
+**Landing & push** and **Spend & limits**. The tiles show the preset, the cards at once, the Builder model,
+where landed cards go and the weekly limit pause. **Active preset** opens Presets. **Belt & lanes** opens Lanes.
+Each other tile opens its group in Rules.
+
+For split limits, batch landings, dollar limits, Self-heals expiry and batch size, click **−** or **+** or type
+a whole number. In Rules, press Enter or leave the field to save. In All projects, click **Save**.
 
 ### All projects
 
@@ -2636,14 +2639,14 @@ as a chip, then the measures **Cards at once** (the cards running of its limit, 
 show as the measure **Rules: builds**, a **Follow-ups** or **No follow-ups** chip and the measure **Never**. Its seats
 show as three measures: **Builder**, **Reviewer** and **Judge**, each with its model, or "off" for a judge that is off.
 **Raise or turn off the limit** in the machine head opens
-that view. It has five rows:
+that view.
 
 - **Conveyor updates**: sets the machine-wide `updates` object in `host.json`
   ([Machine-wide updates](configuration.md#machine-wide-updates)). It applies to `conveyor-machine`, the Board,
   `conveyor-term`, `~/.local/bin/conveyor`, and non-pinned projects. Choose **Auto-update**, **Notify only**, or **Off**,
   plus **Machine channel** (**Stable releases** or **Main**) and **Check interval** (**15 min**, **30 min**,
-  **1 hour**, or **6 hours**). Under **Auto-update**, choose **When idle** or **Quiet window** (with local start and end
-  fields and **Save window**). Admins also get **Check now** and **Versions, Pin & Rollback…**. Members see
+  **1 hour**, or **6 hours**). Under **Auto-update**, choose **When idle** or **Quiet window**. Enter the start and end
+  in your time zone and click **Save window**. Admins also get **Check now** and **Versions, Pin & Rollback…**. Members see
   the controls disabled with a read-only note. If someone changes a setting elsewhere, **All projects** shows
   the new value when the Board reads it.
 - **Machine version pin**: shows whether this machine follows its channel or is pinned to one release or commit SHA.
@@ -2664,20 +2667,20 @@ that view. It has five rows:
 - **Each project's own limit**: each project, its spend today and its own daily limit (the rule `dayusd`), or Off. You
   set a project's own limit on its Rules panel: **Edit project limit →** on the project's row opens the Rules view of
   that project at **Spend & limits**. Whichever limit is reached first pauses.
-- **Where it is kept**: the host file of the build machine (`dayUsd`). Another machine keeps its own limit.
+
+The note below the limit shows the default path of the build machine's host file. Each machine has its own `dayUsd`.
 
 ### The Rules panel
 
-The **Rules** panel holds the settings. At its top, a line says when each change is saved. A line under it shows the
-last change you made here, with **Undo**. While that change has an **Undo**, the same line also shows in a bar at the
-bottom of the window, in each view of the Rules tab. As an **Undo** of a setting saves, the build machine checks that
+The **Rules** panel holds the settings. At its top, a line says when each change is saved. In every view of the Rules
+tab, the bar at the bottom of the window shows the last change you made here, with **Undo** when you can undo it.
+As an **Undo** of a setting saves, the build machine checks that
 no other save changed that setting since your change. This includes the settings in the project's
 `.conveyor/project.json`, such as the standing kinds, the split limits and the lists of **Auto-pick models by card
 group**. When another save changed it (from another
 tab, or with `conveyor.sh`), the **Undo** keeps that save, saves nothing and says so, and **Last change here** shows no
 **Undo** for that change. The **Undo** of a lower **Cards at once** puts back the cap and the lanes it closed in one
-save: both, or neither. The **Undo** in this bar does the same checks as the other
-**Undo**: it asks for a second click when it would skip queued issues, and it does nothing when the lanes changed since.
+save: both, or neither. **Undo** asks for a second click when it would skip queued issues. It does nothing if the lanes have changed since.
 What happens to that **Undo** shows in the view you are in. In **Projects** and **Onboarding & Setup**, or when the
 view's panel is collapsed, it shows in the bar. The bar stays until something else is said, also when no **Undo** is
 left.
@@ -2687,7 +2690,8 @@ group differs from the preset in force. Click a group to show its rules under th
 line shows how many rules and parts it shows, and the project, such as `9 rules · 3 sections · owner/repo`. In a
 group, each part of its rules is a card with a heading of its own and the number of its rules that show. You change
 each rule there, in its row. Type in the search box to
-find a rule in all the groups. The search reads the group name, the part heading, the rule name, the words under it,
+find a rule in all the groups. Type a provider name such as GitLab and click **Open Issue tracker** to edit its settings.
+The search reads the group name, the part heading, the rule name, the words under it,
 the names of its choices, the rule key and some more words for the rule, such as `budget`, `PR`, `github`, `claude` or
 `flaky`. Only the rules that match show, and a group with no match hides. When no rule matches, a line says so. Click
 **Modified from preset** beside the search box to show only the rules that differ from the preset in force, in all
@@ -2802,8 +2806,8 @@ for the capability comparison table.
      Judge is also On or Off. With **Skip P0/P1** (the default), one P0 or P1 finding skips the Judge for the whole
      review. Conveyor keeps all findings for the fix or for follow-ups after the last review. Select **Judge P0/P1**
      to have the Judge check these reviews too.
-     **May decline as a rare case** has one switch for each level, P0 to P3. Turn P2 or P3 on
-     to let the Judge decline a finding at that level as a rare case. P0 and P1 have no effect. **Findings the Judge always accepts** lists the
+     Under **May decline as a rare case**, turn P2 or P3 on
+     to let the Judge decline a finding at that level as a rare case. P0 and P1 always stay. **Findings the Judge always accepts** lists the
      finding kinds the Judge accepts every time. A seat is saved only when you press its **Save**. While a seat has a
      change that is not saved, the row shows the model in force: the label **In force**, then the measures **CLI**,
      **Model** and **Effort**. A model that the CLI does not list has "(not listed)" after it, and then the line also
@@ -2842,7 +2846,8 @@ for the capability comparison table.
      starting shape they are, or **Custom**, and the kinds of each lane, such as **Card 1: 2 kinds · Card 2: open**
      (the first six lanes, then how many more). Click **Open the Lanes view** to change them.
 
-     The **Lanes** view shows **Cards at once** and **Lanes** alone. **Lanes** there shows one
+     The **Lanes** view shows **Cards at once**, **Lanes** and **Quiet hours**. Click **+ Add lane** to raise
+     **Cards at once** by one. **Lanes** shows one
      lane for each card at once, up to 100, with the kinds of card that each lane can start
      ([Lanes](configuration.md#lanes)). The lanes
      fill a row and go on to a new row when they do not fit. A change on Lanes, and its Undo, changes only the lanes
@@ -2863,10 +2868,12 @@ for the capability comparison table.
      cards on the belt, a free lane that would start a queued card says that the belt is full.
 
      **Quiet hours** sets a daily window in your time zone (including overnight windows such as
-     `22:00-06:00`) when Conveyor starts no new cards while running cards finish. Leave the field empty or press **Off**
-     to clear it.
-   - **Host resources**: **Reserved cores** shows the cores that card work does not use. You set them in the host file
-     ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the
+     `22:00-06:00`) when Conveyor starts no new cards. Running cards finish. Clear the field and save or press **Off**
+     to clear it. Conveyor stores both quiet hours and the update window in UTC. Check the local times after a clock change.
+   - **Host resources**: **Reserved cores** shows the cores that card work does not use. Type a count or use **−** and
+     **+** to preview a setting that keeps the highest-numbered cores free. **Default** previews zero.
+     Copy the setting into the [host file](configuration.md#cores-kept-for-you) to apply it. Keep a list there
+     if you want to reserve specific cores. The row also links to the Tests page, which holds the
      test limits.
 4. **Testing & checks**
    - **Card checks**: **Lint check** runs lint before each review and at landing.
@@ -2958,7 +2965,7 @@ for the capability comparison table.
      **Project daily dollar limit** ([Dollar
      limits](configuration.md#dollar-limits)). The card and issue limits are Off, $5, $10, $20, $50 or $100. The daily
      limit is Off, $50, $100, $200, $500 or $1000: near it, no new card starts until the next day, or until you raise
-     the limit or set it to Off. A different limit in force shows as one more choice. To set a different limit, click
+     the limit or set it to Off. A different limit in force shows as one more choice. To review an amount before you save it, click
      **Other**, type a whole number of dollars from 1 to 100000 and click **Set**. The row does not send a different
      value, and shows the range. A click on Off or on an amount closes the field. On a phone, the field and **Set**
      show under the choices.
@@ -2969,8 +2976,8 @@ for the capability comparison table.
      no GitHub issue, each On or Off.
    - **Self-heals & maintenance**: **Self-heals expiry** (the days an entry of the Self-heals list can go unfixed and
      unseen before it leaves the list. A **Real bug** does not expire), **Auto-file docs sweeps** (On or Off: `conveyor.sh control rules
-     docsweeps=on|off`), **Batch card size** (the most entries one batch card or docs sweep card holds: 1, 3, 5 or
-     10 entries, and the number in force when it is another; `conveyor.sh control rules batchsize=<1-20>`, 10 at first),
+     docsweeps=on|off`), **Batch card size** (the most entries one batch card or docs sweep card holds,
+     from 1 to 20, set with `conveyor.sh control rules batchsize=<1-20>` or in the row),
      **Auto-file harm batches** (On or Off: `conveyor.sh control rules harmbatch=on|off`. On, the loop
      files a harm batch card for each area of the Self-heals list with no open harm batch card. The card holds parked
      harm entries, at most the Batch card size) and, under it, **Auto-file self-heals batches** (On or Off: `conveyor.sh control rules
@@ -3159,8 +3166,8 @@ the issue's grown change that you opened is still open or when it cannot read th
 
 Under **Split large issues** are four rows, one for each limit: **Split an issue at this many Done-when items**, **Files
 named**, **Areas named** and **Characters**. They show for each setting of the rule. With the rule On or Shadow, an
-issue that reaches one limit goes to the Judge. With the rule Off, the limits have no effect, and they show dimmed. Each row shows the limit in force as the pressed choice, and says "set in the project files (.conveyor)" or "default". A limit that
-you set with the command, and that the row does not list, shows as one more choice. Click a number to set the limit in
+issue that reaches one limit goes to the Judge. With the rule Off, the limits have no effect, and they show dimmed.
+Each row shows the limit in force and says "set in the project files (.conveyor)" or "default". Type a number to set the limit in
 `.conveyor/project.json`. **Use default** removes the limit from the pack, and the default counts again. Each click
 does the same as `conveyor.sh split-limits`. With an older Conveyor on the build machine, the tab shows no limit rows.
 
@@ -3290,8 +3297,7 @@ rules that Conveyor no longer uses. When the preset is no
 longer in the list, the line names it by its id and says **no longer in the list**. When it is a preset that is no
 longer a built-in preset, such as `solo`, the line says **no longer a built-in preset**. Such a preset has no card in
 the list and is not in the **Change preset** menu, so you cannot apply it again. **Put back the preset** still works.
-The buttons **Save its
-rules as a preset**, **Export these rules**, **Import** and **New preset** follow.
+The buttons **Save as new preset**, **Export these rules**, **Import** and **New preset** follow.
 If an export or import times out, the Board says it cannot read the answer from the host. Your rules stay the same.
 
 **Overwrite** saves the rules of this project over one of your presets. Choose the preset in the menu after **New
@@ -3304,7 +3310,7 @@ not shown. On a phone, the menu and **Overwrite** are on a line of their own.
 
 The list of presets is on the left. Type in **Find a preset** to show only the presets with those words in the name or
 the description. **All**, **Built-in** and **Saved** choose the kind, and each shows its count. Each preset is a card.
-A card shows the name, a **Built-in** or **Saved** chip, an **Active** chip when this project uses the preset, all of
+A card shows the name and version, a **Built-in** or **Saved** chip, an **Active here** chip when this project uses the preset, all of
 the description, and up to 4 chips that sum up the rules of the preset, for example "2 cards", "Start: Held", "Target:
 PR" or "$20/card". It also shows the changes of the preset against the rules now (**Same as now** when it has none)
 and **Used by**: the projects on this machine that use it. Click a card to pick the preset. A long list scrolls in its

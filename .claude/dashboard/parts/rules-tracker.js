@@ -935,6 +935,7 @@
     const repo = S && S.d ? S.d.repo : null;
     const set = h('section', 'rules-set tracker-set');
     set.dataset.set = 'tracker';
+    set.dataset.find = ['Issue tracker', 'Auth profiles', 'Advanced mapping & defaults', ...PROVIDERS.map((p) => p.name)].join('\n').toLowerCase();
     if (!repo) {
       set.append(h('h4', 'rules-set-name', 'Issue tracker'), h('p', 'rules-set-what', 'Select a project to view or edit its issue tracker.'));
       return set;

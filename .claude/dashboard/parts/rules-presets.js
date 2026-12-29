@@ -56,9 +56,8 @@
   // [value, words, the data-act word it had before the words changed]: the Rules tab's, with the value set when it is another); a number the Rules tab steps ({step: [lowest, highest], from: the value
   // stepped from when none is set, off: the words of null}), a seat (seat), the judge's levels (levels), kinds (kinds),
   // area labels (labels), Serena's roles (roles), the lanes (lanes), an account (account), the suite machine (machine)
-  // or the daily dollar limit (usd) have a control of their own (of those, labels, lanes, account, machine and usd are
-  // the Rules tab's own), and Combined run is due a UTC time of day too, as on the Rules tab. The choices of
-  // the card and issue dollar limits (Off and USD_STEPS, rules-moves.js), are the Rules tab's own, filled when rules.js asks for the part.
+  // or a dollar limit (usd) have a control of their own (of those, labels, lanes, account, machine and usd are
+  // the Rules tab's own), and Combined run is due a UTC time of day too, as on the Rules tab.
   // A rule with no row on the Rules tab (the fix seats, Blocked cards in a row) has its name from the docs, in the
   // group of what it sets.
   const RULES = [
@@ -77,8 +76,8 @@
     ['start', null, null, 'queue', [['queue', 'Queue'], ['held', 'Held']]], ['startCollaborator', "Collaborators' issues start in", 'An issue that a collaborator or a member of the organization opens.', 'queue', [['queue', 'Queue'], ['held', 'Held']]],
     ['flakyheld', 'Flaky-test issues start held', 'A flaky-test issue that Conveyor files or opens again is held until you release it.', 'queue', ON], ['depGuard', 'Wait for the issues it depends on','An issue waits for the issues it depends on.', 'queue', ON],
     ['split', null, null, 'queue', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
-    ['pick', null, null, 'models', [['off', 'Off'], ['on', 'On']]], ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', []],
-    ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', []], ['dayusd', 'Project daily dollar limit', 'The most this project can spend in a day. At 90% of it no new card starts.', 'spend', 'usd'],
+    ['pick', null, null, 'models', [['off', 'Off'], ['on', 'On']]], ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', 'usd'],
+    ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', 'usd'], ['dayusd', 'Project daily dollar limit', 'The most this project can spend in a day. At 90% of it no new card starts.', 'spend', 'usd'],
     ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list. A Real bug, or a parked cleanup entry that waits for a harm batch, does not expire.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
     ['docsweeps', 'Auto-file docs sweeps', 'The loop files docs sweep cards for each area of the Docs list with an open entry and no open sweep card, at most one sweep a day for each area.', 'automation', ON],
     // The choices of Batch card size are the Rules tab's own (BATCH_SIZES, panels/rules.js), filled when rules.js asks for the part.
@@ -402,7 +401,7 @@
   // The preset in force for the Rules tab's views (parts/rules-studio.js): its name, and how many rows of the Rules panel differ from it (the rows presetMarks marks); null when none is in force.
   function presetNow() {
     const f = inForce(ctlNow());
-    return f ? { name: named(f), drift: Object.values(ROWS).filter((ks) => ks.some((k) => f.changed.includes(k))).length } : null;
+    return f ? { name: named(f), version: f.field.version, drift: Object.values(ROWS).filter((ks) => ks.some((k) => f.changed.includes(k))).length } : null;
   }
   // ---- Presets: one panel above the rules (redesign B, #1885) ----
   // The panel: the line Preset in use, then the list and the preset picked side by side (one under the other on a tablet or a phone: ct-board.css). With no presets in the snapshot (an older Conveyor) it says so.
@@ -467,7 +466,7 @@
     if (on && f.changed.length) b.append(button('Put back the preset', '', 'preset-putback', `Put back every rule of ${named(f)}`, () => putBack(f, f.changed)));
     const pick = h('input'), mine = ordered().filter((p) => !p.builtin); pick.type = 'file'; pick.accept = 'application/json,.json'; pick.hidden = true; pick.dataset.act = 'preset-import-file';
     pick.addEventListener('change', () => { if (pick.files && pick.files[0]) importIt(pick.files[0]); });
-    b.append(button('Save its rules as a preset', 'btn-quiet', 'preset-save-rules', null,() => openEdit({ set: rulesNow(rec), name: 'New preset' }, { copy: true, name: 'New preset' })),
+    b.append(button('Save as new preset', 'btn-quiet', 'preset-save-rules', null,() => openEdit({ set: rulesNow(rec), name: 'New preset' }, { copy: true, name: 'New preset' })),
       button('Export these rules', 'btn-quiet', 'preset-export-rules', null,() => exportIt(null, 'the current rules')), button('Import', 'btn-quiet', 'preset-import', 'Import a preset from a file', () => pick.click()),
       button('New preset', 'btn-quiet', 'preset-new', 'Make a new preset', () => openEdit(null)), ...(mine.length ? [overwrite(mine, repo)] : []), pick);
     return b;
@@ -522,11 +521,14 @@
     };
     const b = button(p.name, 'pre-pick', `preset-pick-${p.id}`, `Pick ${p.name}`, (e) => { e.stopPropagation(); pick(); });
     b.setAttribute('aria-pressed', String(on)); card.dataset.preset = p.id; card.dataset.on = String(on); card.addEventListener('click', pick);
-    head.append(b, S.ctx.chip(kindOf(p), 'quiet'), ...(active ? [S.ctx.chip('Active', 'ok')] : []));
+    head.append(b, S.ctx.chip(`v${p.version}`, 'quiet'), S.ctx.chip(kindOf(p), p.builtin ? 'info' : 'quiet'));
+    if (active) head.append(S.ctx.chip('Active here', 'ok'));
+    head.append(countChip(rec, p));
+    if (!p.builtin) head.append(deleteBtn(p, 'card'));
     hl.append(...highlights(p.set).map((t) => S.ctx.chip(t, 'quiet')));
     const used = h('span', u.length ? 'pre-used' : 'board-from pre-used', u.length ? u.join(', ') : 'no project'); used.title = `Used by ${used.textContent}`;
-    foot.append(countChip(rec, p), h('span', 'board-label', 'Used by'), used, ...(p.builtin ? [] : [deleteBtn(p, 'card')]));
-    card.append(head, window.DASH_APP.text.fill(h('p', 'pre-sum'), p.what || '', null, new Set(), 'notes'), hl, foot);
+    foot.append(hl, h('span', 'board-label', 'Used by'), used);
+    card.append(head, window.DASH_APP.text.fill(h('p', 'pre-sum'), p.what || '', null, new Set(), 'notes'), foot);
     return card;
   }
   // The right side: the editor while one is open, the preset picked, or what to do with none picked.
@@ -641,6 +643,7 @@
     const all = typeof cur === 'number' && !kind.some(([v]) => same(v, cur)) ? kind.concat([[cur, fmt(k, cur)]]) : kind;
     const sorted = all.slice().sort((a, b) => (a[0] === null ? -1 : b[0] === null ? 1 : typeof a[0] === 'number' && typeof b[0] === 'number' ? a[0] - b[0] : 0));
     const out = [seg(name, ...sorted.map(([v, w, was = w]) => choice(w, `preset-set-${k}-${was}`, `${name}: ${w}`, inP && same(cur, v), () => put(v))))];
+    if (SH.RULE_MAX[k]) out.unshift(SH.ruleNumber(k, name, typeof cur === 'number' ? cur : null, put));
     if (k !== 'pushbatchwhen') return out;
     return out.concat([window.DASH_APP.batchTime(cur, 'preset-set-pushbatchwhen-at', name, put)]);
   }
@@ -853,7 +856,6 @@
     Object.keys(shared.ROWCOPY).forEach((r) => { const k = (ROWS[r] || [])[0]; if (RULE.has(k)) [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[r]; });
     window.DASH_APP.control.hear(heard);
     RULE.get('batchsize')[4] = shared.BATCH_SIZES.map((n) => [n, shared.batchEntries(n)]);
-    ['cardusd', 'issueusd'].forEach((k) => { RULE.get(k)[4] = [0, ...shared.USD_STEPS].map((n) => [n, usd(n)]); });
     return { presetMarks, presetsPanel, retryPreset, presetNow, presetHighlights: highlights, countOf, seatOffer, presetHeard, goneSaid };  // the setup's Step 0 cards show the chips too; its rail, countOf
   });
 })();

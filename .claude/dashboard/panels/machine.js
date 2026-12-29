@@ -322,7 +322,7 @@
     // Enter and Save send the same way: only a change, with no Save out, and Save goes off until the answer.
     const send = () => { if (!changed()) return; save.disabled = true; apSave(ctx, again, AP.draft); };
     field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
-    money.append(h('span', 'board-from', '$'), field);
+    money.append(h('span', 'board-from', '$'), window.DASH_APP.usd.stepper(h, field, 'All-projects daily limit', 10));
     save.type = 'button'; save.dataset.act = 'allp-save'; save.disabled = !changed();
     save.addEventListener('click', send);
     const line = h('div', 'allp-line'), label = h('label', 'board-label', 'All-projects daily dollar limit'), note = h('span', 'board-note', AP.note);
@@ -442,7 +442,7 @@
     sIn.addEventListener('input', onType);
     eIn.addEventListener('input', onType);
     const submitWin = () => {
-      const chk = updRulesOf().validateWindow(z.host(sIn.value), z.host(eIn.value));
+      const chk = updRulesOf().validateWindow(z.host(sIn.value), z.host(eIn.value), { utc: (v) => v });
       if (!chk.ok) { UP.note = `Not saved: ${chk.error}`; again(); return; }
       sendPol({ windowUtc: chk.windowUtc }, 'Saved quiet window.', () => { UP.winDraft = null; });
     };
@@ -623,11 +623,10 @@
     };
     const top = h('p', 'allp-top'), box = h('div', 'allp'), addBtn = addProjectBtn(ctx);
     top.append(ctx.chip('This machine', 'info'), h('span', 'board-from', 'Settings for every project this machine runs'), ...(addBtn ? [addBtn] : []));
-    box.append(apLimit(d, ctx, again));
+    const path = h('p', 'board-from');
+    path.append('The limit is in the host file on ', ctx.machine, '. The default path is ', h('code', null, '~/.config/conveyor/host.json'), '.');
+    box.append(apLimit(d, ctx, again), path, apOwn(d, ctx));
     if (cu && R) box.append(updPolicyRow(cu, R, ctx, admin, again), updPinRow(cu, R, ctx, admin, again));
-    box.append(apOwn(d, ctx),
-      apRow(ctx, h('span', 'board-label', 'Where it is kept'), 'So every project\'s loop on this machine reads the same limit.',
-        h('span', 'board-from', `The host file of ${ctx.machine}. Another machine keeps its own limit.`)));
     el.replaceChildren(top, box);
     ctx.textParts(el);  // the build machine's answer in the note: a `name` in it as a code span
     restoreFocus(el, ctx, held);

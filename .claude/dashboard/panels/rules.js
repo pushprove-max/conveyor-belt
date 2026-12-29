@@ -147,7 +147,7 @@
     open: new Set(), armed: null, unarm: null, moved: new Map(), picked: new Set(), runway: new Set(), waitsOpen: true, depDrafts: new Map(),
     drafts: null, priceEdit: null, priceAdd: null, priceFind: '', priceSaved: new Map(), priceThis: new Map(), priceOpen: new Set(),
     standingSaved: new Map(), pickSaved: new Map(), splitSaved: new Map(), presetsSaved: new Map(), pickDraft: new Map(), cores: null, bare: null, bareFor: null, idle: null, shown: new Map(),
-    ruleSet: 'models', ruleFind: '', ruleModified: false, choosing: null, probe: false, lintOpen: new Set(),
+    coreDraft: null, ruleSet: 'models', ruleFind: '', ruleModified: false, choosing: null, probe: false, lintOpen: new Set(),
     // out: the projects a batch of run() is out for; busy: one is out for the project on screen (none drawn yet: for
     // any), so its controls are off while another project's stay on.
     get busy() { return this.d ? this.out.has(this.d.repo) : this.out.size > 0; } };
@@ -874,6 +874,7 @@
     S.raw = [d, read, view.repo];
     // The machine's cores kept, whichever project is drawn (only the part's top names them); null from an older engine.
     S.cores = d && d.cores && typeof d.cores === 'object' && Array.isArray(d.cores.reserved) ? d.cores : null;
+    if (S.cores && !S.cores.unavailable && S.coreDraft === String(S.cores.reserved.length)) S.coreDraft = null;
     if (S.d && view.repo !== S.d.repo) {
       S.picked.clear(); S.runway.clear(); S.open.clear(); S.armed = null; S.turned = false; S.depDrafts = new Map();
       const pin = !S.ctl && S.floor !== null ? ctl() : null;

@@ -9,7 +9,7 @@
 // Part of panels/rules.js, which asks for it by name (DASH_APP.use); boot.js loads it before the panels.
 (() => {
   'use strict';
-  let S, ROWCOPY, num, send, button, post, row, draw, choice, seg, serenaArg, text, suiteDefault;
+  let S, ROWCOPY, num, send, button, post, row, draw, choice, seg, serenaArg, text, suiteDefault, ruleNumber;
   const SIZES = ['2x4', '4x8', '8x16', '16x32'];  // the sizes offered; the record's own size is added when it is another
   // A devbox's default size from control-defaults.json via the snapshot (shared suiteDefault() in parts/rules-moves.js).
   const size0 = () => suiteDefault('size');
@@ -331,7 +331,6 @@
   // tests run on main and they are pushed together once those pass. When it starts is rules.pushbatchwhen: a number
   // of landings (After N landings) or a UTC time of day (At, HH:MM); which tests is rules.pushbatchtests: the files
   // changed by the landings or failed in the last push (Changed files) or every test file (All files). A record without them is drawn disabled.
-  const BATCH_N = [2, 3, 5, 10];
   const BATCH_AT = /^([01]\d|2[0-3]):[0-5]\d$/;
   function rulesPushBatch(el, r) {
     const h = S.ctx.h, on = r.pushbatch === true, known = typeof r.pushbatch === 'boolean', name = 'Batch pushes after combined tests';
@@ -341,12 +340,6 @@
     const bOff = choice('Off', 'pushbatch-off', `${name}: off`, !on, () => { if (on) send('rules', ['pushbatch=off'], null, ['rules', ['pushbatch=on']]); });
     bOn.disabled = bOff.disabled = !known;
     const setWhen = (v) => { if (whenKnown && String(v) !== String(when)) send('rules', [`pushbatchwhen=${v}`], null, ['rules', [`pushbatchwhen=${when}`]]); };
-    const ns = BATCH_N.concat(Number.isInteger(when) && !BATCH_N.includes(when) ? [when] : []).sort((a, b) => a - b);
-    const counts = ns.map((n) => {
-      const b = choice(`After ${n} landings`, `pushbatchwhen-${n}`, `${name}: after ${n} landings`, when === n, () => setWhen(n));
-      b.disabled = !whenKnown;
-      return b;
-    });
     const atBox = window.DASH_APP.batchTime(whenKnown ? when : null, 'pushbatchwhen-at', name, setWhen);
     atBox.querySelector('input').disabled = !whenKnown;
     const testsBtn = (v, t) => {
@@ -360,7 +353,10 @@
       : on ? h('span', 'board-from', 'on: the tests run even when Test before a push is Off, and a file that fails holds every card') : null;
     // When the run starts and which tests it runs sit under the switch, dimmed while it is Off, and still on.
     const sub = h('div', 'rules-sub');
-    sub.append(seg(`${name}: starts`, ...counts), atBox, seg(`${name}: tests`, testsBtn('linked', 'Changed files'), testsBtn('all', 'All files')));
+    if (whenKnown) sub.append(h('span', 'board-from', 'After'),
+      ruleNumber('pushbatchwhen', 'Landings before a combined run', Number.isInteger(when) ? when : null, setWhen),
+      h('span', 'board-from', 'landings or'));
+    sub.append(atBox, seg(`${name}: tests`, testsBtn('linked', 'Changed files'), testsBtn('all', 'All files')));
     if (known && !on) { sub.dataset.dim = 'true'; sub.prepend(h('p', 'rules-dep-note', `${name} is Off: these choices apply once it is On.`)); }
     el.append(row('pushbatch', name, 'cards that land are not pushed one by one: when the run is due, the tests run on main, and the cards are pushed together when they pass',
       seg(name, bOn, bOff), sub, note));
@@ -524,7 +520,7 @@
     rulesBuildPrompt(el, c);
   }
   window.DASH_APP.part('rules-suite', function (shared) {
-    ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, serenaArg, text, suiteDefault } = shared);
+    ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, serenaArg, text, suiteDefault, ruleNumber } = shared);
     // SERENA_ROLES, the suite machine's kinds and its control: the Presets editor's rows and preview.
     return { rulesSuite, rulesMode, rulesNightly, nightlyNow, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesTestStep, OVERLAP, rulesSerena, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
       SERENA_ROLES, SUITE_KINDS: KINDS.map(([k, name]) => [k, name]), presetMachine, presetMachineBad };

@@ -54,6 +54,23 @@ const baseConfig = (overrides = {}) => ({
   ...overrides,
 });
 
+test('Global search finds a tracker provider from Lanes and opens the studio only on request', async () => {
+  const w = v2({ query: '?tab=rules&view=lanes&repo=sample' });
+  mockTrackerFetch(w, { 'GET /api/tracker/config': () => jsonRes(200, baseConfig()) });
+  deliver(w, full());
+  const find = act(w.document, 'rules-subnav-find');
+  find.value = 'GitLab';
+  find.dispatchEvent(new w.Event('input'));
+  const result = act(rulesP(w), 'rules-find-tracker');
+  const studio = () => rulesP(w).querySelector('[data-set="tracker"]');
+  assert.equal(result.hidden, false);
+  assert.equal(studio().hidden, true);
+  result.click();
+  await settle(); await settle();
+  assert.equal(studio().hidden, false);
+  assert.ok(act(studio(), 'tracker-pick-gitlab'));
+});
+
 // Bug caught: Issue tracker pill missing beside Queue & intake, or ?group=tracker failing to show provider picker and live preview without secrets.
 test('Rules -> Issue tracker renders pill, loads config, switches provider forms, previews schema-valid JSON, and runs detect/test', async () => {
   const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
