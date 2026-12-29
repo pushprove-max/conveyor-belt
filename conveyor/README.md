@@ -4088,15 +4088,17 @@ replaced (`time`, `by`, `why` and `kind`), oldest first. The owner
 declines one by hand with `conveyor.sh declined add <card> <issue> owner <why> <finding> [<kind>]`.
 
 The Board's Declined panel lists the lines of every project that are not dismissed, not built and at most 7 days old,
-newest first, each with its reason; its count is of those. "Show every line (n)" shows the rest too, each marked and
-greyed, with a "Dismissed", "Built" or "Expired" tag beside its issue number. A review's declined count opens the panel
+newest first, each with its reason. The list and count omit introductory lines with no priority, file or line
+number when the reason says they are no finding. "Show every line (n)" includes them and the lines marked
+"Dismissed", "Built" or "Expired". A review's declined count opens the panel
 on that card's lines alone, dismissed ones too, tagged the same, with a "Show all cards" button. A line with 2 days
-or less before it leaves the panel says when ("Expires in 1 d 4 h"). "File as issue", confirmed by a second click
+or less before it leaves the panel says when ("Expires in 1 d 4 h"). "Build this finding (costs a build)", confirmed by a second click
 (`conveyor.sh declined build <id>`), files the finding as an ordinary issue that names it, with no follow-up label, so it
-is picked as any new issue is; the line keeps the issue's number (`built`), and a second ask files nothing. "Dismiss",
-"Dismiss all shown (n)" and "Dismiss all (n)" (every line the panel counts, shown or not), in the panel's heading
-and confirmed by a second click (`conveyor.sh declined dismiss
-[--by <who>] <id>...`), take lines off the panel: each keeps who dismissed it and when (`dismissed`) and stays in the
+is picked as any new issue is; the line keeps the issue's number (`built`), and a second ask files nothing.
+Use "Dismiss" on one finding or "Dismiss n" in the bottom bar for the lines you select. The toolbar has
+"Dismiss all shown (n)" and "Dismiss all (n)" (every line the panel counts, shown or not).
+Click twice to confirm (`conveyor.sh declined dismiss
+[--by <who>] <id>...`). Each line leaves the panel, keeps who dismissed it and when (`dismissed`) and stays in the
 list, so the reviewer is still told not to raise it when its kind allows that (below).
 
 Fifteen checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):

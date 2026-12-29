@@ -400,7 +400,7 @@ const PANELS = [
   // Declined findings: a row a line, by project and id; its title is the finding.
   { id: 'declined', opts: {},
     base: (d) => { const ls = d.panels.declined.data.lines; ls.push(Object.assign(clone(ls[0]), { id: 'd2', finding: '[P2] c.txt:3 a second one' })); },
-    rows: (body) => byKey(body.querySelectorAll(':scope > ul.rows > li'), (n) => n.dataset.key),
+    rows: (body) => byKey(body.querySelectorAll(':scope > .declined-picks > li > ul.rows > li'), (n) => n.dataset.key),
     title: (row) => row.querySelector(':scope > .row-main > .declined-finding'),
     rename: (d) => d.panels.declined.data.lines.forEach((x) => { x.finding += RENAMED; }),
     parts: (row) => [row.querySelector(':scope > .row-main'), row.querySelector(':scope > .row-main > .issue')],

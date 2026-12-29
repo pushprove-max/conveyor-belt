@@ -1037,16 +1037,25 @@ the screen. On an idle project, the next refresh may still be minutes away. The 
 not due yet. If Conveyor is building the card summaries again, the age applies to the last snapshot.
 The current step and its start time still come from the card records.
 
-In **Declined Findings**, each list entry shows its issue. In the last two days before an open
-finding expires, the entry shows the time left. Select a finding to see its proof, the reason and the available actions.
-The details appear beside the list on a wide screen and below it on a phone. The choice does not
-change which lines the bulk buttons count. When a new finding arrives, keyboard focus stays on
-the issue link or finding you were on if it is still in the list. If you open a local issue
-from the list or the details, press **Escape** to close the drawer and return focus to the issue button.
+In **Declined Findings**, **Open ≤7d** shows open findings from the last seven days. If the reason
+says a line is introductory text or is no finding, and the line has no priority, file or line number,
+Conveyor leaves it out of this list and its count. **Show every line** includes these lines.
 
-The Declined panel's heading has two buttons that dismiss lines for good. **Dismiss all shown (n)** dismisses the
-lines that the panel shows now. **Dismiss all (n)** dismisses every line that the panel counts, also the lines it does
-not show. Click the button, then click it again. If the lines that the button counts change before the second click,
+Each row shows the priority, project, issue, who declined the finding, the time left, the claim and
+the file and line when given. In the last two days, the time left changes from days to a countdown.
+Click a finding to open its details just below the row. Read **Reviewer proof** when the reviewer gave
+proof, **Why it was declined** and **Reviewed lines**. The first finding opens when you enter the list.
+When a new finding arrives, keyboard focus stays on the issue link or finding you were on if it is
+still in the list. If you open a local issue from the list or the details, press **Escape** to close
+the drawer and return focus to the issue button.
+
+Use the boxes to select open lines. **Select all visible** checks every open line in view.
+**Invert** switches each of those boxes. **Clear** removes all selections. The bar at the bottom
+shows how many lines you selected. Click **Dismiss n** twice to dismiss just those lines.
+
+**Dismiss all shown (n)** dismisses the open lines in view for good. **Dismiss all (n)** dismisses
+every line in **Open ≤7d**, including lines beyond the current page.
+Click the button, then click it again. If the lines that the button counts change before the second click,
 the button shows the new count and you must click two times again. A new line changes the count of **Dismiss all**.
 It changes the count of **Dismiss all shown** only if the panel shows the new line. The lines leave the open list and its count.
 Open **Dismissed** to read them again. **Show every line** includes them too. A dismissed or filed line has no
@@ -1054,11 +1063,12 @@ Build or Dismiss button. **Dismiss all shown** does not count a line that is mor
 **Show every line (n)** and **Open ≤7d (n)** change the view, and each shows the count of lines in that view. When
 the panel shows the lines of one card, **Show all cards** shows the lines of every card again.
 
-The Declined panel shows declined findings only. The Self-heals list, the Docs list and the dropped entries are on the
+The Self-heals list, the Docs list and the dropped entries are on the
 [Self-heals tab](#self-heals-tab).
 
-A finding that the judge declined has **Reviewed lines** under its file and line when it names a line. Open it to read
-the lines that the finding names, as the review that declined it read them. A finding that names a file with no line,
+A finding that the judge declined has **Reviewed lines** below the reason when it names a line.
+This section opens with the finding and highlights the lines it cites in the code the reviewer saw.
+A finding that names a file with no line,
 or that you or a check declined, has no **Reviewed lines**.
 
 **Build this finding (costs a build)** on a Declined line files the finding as an issue, and Conveyor builds it in its turn. Click it, then

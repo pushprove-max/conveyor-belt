@@ -18,6 +18,80 @@ async function opened(lines, rest = [], d = full()) {
   return [w, shown(w, 'declined'), d];
 }
 
+test('Preamble must stay out of Open and its bulk targets but remain reachable by address', async () => {
+  const prose = { ...line('intro', T0), finding: '**Confirmations**', why: 'claim wrong: This line is introductory prose that makes no claim.' };
+  const [w, p] = await opened([prose, line('a', T0)]);
+  assert.equal(act(p, 'declined-panel').textContent, 'Open ≤7d (1)');
+  assert.equal(act(p, 'dismiss-every').textContent, 'Dismiss all (1)');
+  assert.doesNotMatch(p.textContent, /Confirmations/);
+  act(p, 'declined-all').click();
+  assert.match(w.location.search, /declined=all/);
+  assert.match(p.textContent, /Confirmations/);
+  act(p, 'declined-panel').click();
+  assert.doesNotMatch(w.location.search, /declined=/);
+  assert.doesNotMatch(p.textContent, /Confirmations/);
+});
+
+test('Equal line ids across projects must not share a checkbox, detail or build target', async () => {
+  const other = { ...line('a', T0), repo: 'other', finding: '[P2] src/b.js:7 Lost `id`. Proof: See `diff`.', review: iso(T0) };
+  const [w, p] = await opened([line('a', T0), other]);
+  const [a, b] = p.querySelectorAll('.declined-summary input');
+  assert.equal(a.closest('.declined-summary').querySelector('.chip-warn').textContent, 'P1');
+  const checked = () => [a.checked, b.checked];
+  const tool = (n) => p.querySelectorAll('.declined-selection button')[n];
+  a.click();
+  assert.deepEqual(checked(), [true, false]);
+  tool(1).click();
+  assert.deepEqual(checked(), [false, true]);
+  tool(0).click();
+  assert.deepEqual(checked(), [true, true]);
+  tool(2).click();
+  assert.deepEqual(checked(), [false, false]);
+  const card = b.closest('.declined-summary');
+  assert.match(card.textContent, /P2.*other.*by judge.*7 d 0 h left.*Lost id.*src\/b.js:7/);
+  const excerpts = [{ at: 'src/b.js:7', review: other.review, from: 6, lines: ['if (ok)', 'return id;', 'return null;'] }];
+  w.excerptsReply = { ok: true, json: async () => ({ excerpts }) };
+  card.querySelector('.declined-pick').click();
+  const detail = card.nextElementSibling.firstChild;
+  assert.equal(detail.hidden, false);
+  assert.match(detail.textContent, /Reviewer proof.*See diff.*Why it was declined.*Reviewed lines/);
+  assert.equal(detail.querySelector('.row-main > .chip-warn').textContent, 'P2');
+  assert.equal(detail.querySelector('.sha-chip').textContent, 'other · src/b.js:7');
+  assert.equal(detail.querySelector('.finding-lines').open, true);
+  await settle();
+  assert.deepEqual(w.excerptsAsks, ['excerpts?repo=other&card=c-a']);
+  assert.match(detail.textContent, /7 return id;/);
+  // The highlight must follow the cited line number, even when the excerpt starts mid-file.
+  assert.deepEqual([...detail.querySelectorAll('.is-cited')].map(row => row.textContent), ['7 return id;']);
+  act(detail, 'build').click();
+  assert.equal(w.posts.length, 0);
+  act(detail, 'build').click();
+  await settle();
+  assert.deepEqual(w.posts.map((x) => x.body), [{ action: 'build', args: ['a'], repo: 'other' }]);
+});
+
+test('Dismiss selected cannot reuse confirmation after swapping projects or send unchecked lines', async () => {
+  const [w, p] = await opened([line('a', T0), { ...line('a', T0), repo: 'other' }, line('b', T0)]);
+  const [a, other] = p.querySelectorAll('.declined-summary input');
+  const dock = p.querySelector('.declined-dock');
+  a.click();
+  assert.equal(dock.hidden, false);
+  assert.equal(dock.querySelector('.sel-count').textContent, '1 declined findings selected');
+  const dismiss = act(dock, 'dismiss-selected');
+  assert.equal(dismiss.textContent, 'Dismiss 1');
+  dismiss.click();
+  dock.querySelector('.sel-clear').click();
+  assert.equal(a.checked, false);
+  assert.equal(dock.hidden, true);
+  other.click();
+  dismiss.click();
+  assert.equal(w.posts.length, 0);
+  dismiss.click();
+  await settle();
+  assert.deepEqual(w.posts.map((x) => x.body), [{ action: 'dismiss', args: ['a'], repo: 'other' }]);
+  assert.equal(dock.hidden, true);
+});
+
 test('Dismiss all shown cannot send hidden rows or reuse confirmation from Dismiss all, and history has no actions', async () => {
   const lines = Array.from({ length: 6 }, (_, i) => line(`d${i}`, T0 - i * 60000));
   const dismissed = { ...line('old', T0), dismissed: { by: 'you', time: iso(T0) } };
@@ -120,7 +194,7 @@ test('Build this finding: filed after the clock drew its row again, its buttons 
   const b = act(p, 'build');
   tick(w, 120000);
   await settle();
-  assert.ok(p.querySelector('.rows > .row > .expires'), 'the row was drawn again with its note');
+  assert.match(p.querySelector('.rows > .row > .row-main > .expires').textContent, /^Expires in /, 'the row was drawn again with its warning');
   assert.equal(act(p, 'build'), b, 'the button is the node it was');
   b.click(); b.click();
   await settle(); await settle();
