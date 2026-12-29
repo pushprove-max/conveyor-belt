@@ -1787,9 +1787,19 @@ a card shows as a link chip, and a file, a test, a rule, a lane or a commit show
 ### On the Belt
 
 **On the Belt** is the first view of Live Floor. Its heading has the count of cards building of the **Cards at once**
-limit of the project that **Show** picks, and the toggle **List** and **Stages**. A chip such as "2 follow-ups" counts
+limit of the project that **Show** picks, and the toggle **List** and **Stages**. A chip such as "2 follow-ups queued or held" counts
 the review follow-ups of those projects that are queued or held.
 A follow-up on the belt is not counted. The view opens at **List**. The count and the toggle also show when no card is on the belt.
+
+The top row shows the loop status, slots in use, today's spend and how many weekly limits the Board read.
+**LLM & CLI Usage Limits** shows the seats of each project in view. Each bar shows the share used for the week or
+the 5-hour window. A mark shows where the guard pauses picks. Reset times and step times use your time zone and
+the clock you chose in **Preferences**. **Not reported** means the Board has no reading for that window.
+Claude readings are for the accounts the cards use. Codex and the weekly API cap show readings from the Board
+machine. Use **Guard limits** to open Rules or **Quota health** to check the readings.
+
+In **Pause and stop**, use **For…** to pause picks for a set time. Cards in progress can finish.
+In both **List** and **Stages**, the chips for each recorded model step show its model, effort and cost when known.
 
 - **List** shows a row for each card. The row has the card's head (its reference, marks, title and lane), one line
   under it and its steps. The line shows when the card started and its overall time, a chip for its step, the time
@@ -1797,7 +1807,7 @@ A follow-up on the belt is not counted. The view opens at **List**. The count an
   A card with no step in work shows no time in the step. Its small buttons follow its steps on the same line, at the
   left: **Inspect**, **Stop, keep work** and **Start over**. When the line has no room, they go under the steps, at
   the left. **Stop, keep work** and **Start over** act on the second press. All text on
-  the row is the size of the title or smaller. The row does not show the reviews, **now:**, the time since the last
+  the row is the size of the title or smaller. Click **now:** for live activity. The row does not show the reviews, the time since the last
   output, "Review 3 passed", "Back to Build" or the card's notes: open **Inspect** to see them. With no card, the list
   says "The belt is empty".
 - A card's steps in **List** end at **Land**. One push takes all the landings that wait for that project.
@@ -1823,8 +1833,9 @@ You can also point at the row to see it. The time on the right shows how long th
 After five minutes without output, a warning shows how long the worker has been silent.
 At the next step, **Starting** takes the place of the old action. Test shows progress when counts are available.
 
-Click **now:** on a Stages card or in the Card Inspector to open **Live Activity**. It shows the card's title, what the card does now and the raw
-command or action in a terminal box. **Open Card Inspector** opens the Card Inspector of the card.
+Click **now:** on a card or in the Card Inspector to open **Live Activity**. **Session Pulse** shows what the card
+does now, the model replies and the time since the last output. A terminal box shows the raw command or action.
+**Open Card Inspector** takes you to that card.
 
 **Inspect** opens the **Card Inspector** of the card at the right of the page. Its head shows the card's project,
 issue, lane, step and chips, and its title. For a card on the belt, the head also shows the step line and the live
@@ -1837,10 +1848,12 @@ its last output. The Card Inspector has five tabs. The arrow keys move between t
   example "wait 40 s · run 1 min". A lint step has a fold for each lint command. A failed test step has a fold for
   each failing test file, with "Timed out" for a file its time limit stopped, and each case with its **Expected** and
   **Got** values. When Conveyor retries the card, the Inspector moves to the new attempt. An earlier attempt that
-  you opened stays open.
+  you opened stays open. Under **Review** or **Judge**, click **All**, a level from **P0** to **P3**, or a Judge
+  chip to read the matching findings. Each finding shows the reviewer's proof, the judge's decision and the result
+  of the fix. Open **Reviewed lines** to see the code. **Open in Reviews tab** keeps the round and filter you chose.
 - **Reviews (N)**: a block for each finished review. When a review has judge chips, a line above the blocks says
-  "The judge decides which review findings the builder must fix." The first row of a block shows the review, a mark for each severity count,
-  and one red chip for the findings that came back after their fix rounds. Its **Judge** row has four chips:
+  "The judge decides which review findings the builder must fix." The first row of a block shows the review
+  and one red chip for the findings that came back after their fix rounds. The severity filters follow. Its **Judge** row has four chips:
   **Accepted**, **Declined**, **Outside** and **Self-heals**, each with its count, a zero too. Press a chip with a
   count to see those findings under the row: each one with its severity, its file and line (or the file alone), the reviewer's text and
   the judge's reason. An outside finding names its follow-up when it is filed: an issue as a link, a card by its id. A self-heals finding links to the

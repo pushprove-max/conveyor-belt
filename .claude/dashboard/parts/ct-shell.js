@@ -529,14 +529,14 @@
     return el;
   }
   // A meter of pct percent (null: not read), with a mark at mark percent: the widths are CSSOM writes (el.style).
-  function meter(pct, mark, tone, said) {
+  DA.meter = function meter(pct, mark, tone, said) {
     const el = h('div', 'ct-meter'), fill = h('div', `ct-meter-fill ${tone}`);
     el.setAttribute('role', 'img'); el.setAttribute('aria-label', said);
     fill.style.width = `${num(pct) ? Math.max(0, Math.min(100, pct)) : 0}%`;
     el.append(fill);
     if (num(mark)) { const at = h('div', 'ct-meter-mark'); at.style.left = `${mark}%`; el.append(at); }
     return el;
-  }
+  };
   function limitBlock(m) {
     const el = h('div', 'pulse-block'), day = num(m.dayUsd) && m.dayUsd > 0 ? m.dayUsd : null, held = limited();
     const go = h('button', `btn ${held ? 'btn-primary' : 'btn-quiet'}`, held ? 'Raise or turn off the limit' : 'Manage limit');
@@ -549,7 +549,7 @@
     const spent = num(c.value) ? `Today ${(c.fmt || app.money)(c.value)} of ${app.money(day)} (${pct}%).` : `Today's spend is not priced, of ${app.money(day)}.`;
     // The pause mark is All projects' own (panels/machine.js PAUSE_AT); none when that panel file is not loaded.
     const R = window.DASH_MACHINE_RULES, at = R && num(R.PAUSE_AT) ? R.PAUSE_AT : null, mark = at === null ? null : Math.round(at * 100);
-    el.append(meter(pct, mark, held ? 'warn' : 'ok', `${num(pct) ? `${pct}%` : 'not read'} of the all-projects daily limit${at === null ? '' : `; the pause comes at ${mark}%`}`));
+    el.append(DA.meter(pct, mark, held ? 'warn' : 'ok', `${num(pct) ? `${pct}%` : 'not read'} of the all-projects daily limit${at === null ? '' : `; the pause comes at ${mark}%`}`));
     // While the limit holds the picks, the machine head above says why, with its spend rule.
     if (!held) el.append(h('p', 'ct-mono ct-muted', at === null ? spent : `${spent} Pause comes at ${app.money(day * at)}.`));
     return el;
@@ -561,7 +561,7 @@
     const old = wk && DA.oldReading(wk.readAt);
     const el = h('div', 'pulse-block');
     el.append(between('Weekly Claude limit used (primary)', h('span', 'ct-mono', wk ? `${wk.pct}%${g !== null ? ` / guard ${g}%` : ''}` : 'Not read')));
-    if (wk) el.append(meter(wk.pct, g, g !== null && wk.pct >= g ? 'bad' : old ? 'warn' : 'ok', `${wk.pct}% of the weekly limit used${g !== null ? `; the guard pauses at ${g}%` : ''}`));
+    if (wk) el.append(DA.meter(wk.pct, g, g !== null && wk.pct >= g ? 'bad' : old ? 'warn' : 'ok', `${wk.pct}% of the weekly limit used${g !== null ? `; the guard pauses at ${g}%` : ''}`));
     if (old) el.append(between('Old reading', app.since(wk.readAt, ' ago')));
     return el;
   }

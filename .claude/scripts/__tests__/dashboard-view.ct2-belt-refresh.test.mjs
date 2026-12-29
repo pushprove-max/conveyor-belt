@@ -8,6 +8,105 @@ import { v2, live, two, shown, inspectSteps, key, $ } from './dashboard-view.ct2
 
 const test = cases(import.meta.url);
 
+test('List activity shows the session pulse and opens the same card, even after the worker changed tasks', () => {
+  const w = v2({ query: '?tab=live&view=active' }), d = full(), c = d.panels.belt.data.cards[0];
+  c.live = { action: 'Read: app.js', turns: 1 };
+  d.panels.belt.data.pushes = [{ repo: c.repo, unpushed: [] }];
+  deliver(w, d);
+  const belt = shown(w, 'belt'), now = belt.querySelector('.belt-card .live-action');
+  assert.match(belt.querySelector('.belt-limits').textContent, /All pushed/);
+  const fresh = structuredClone(d);
+  fresh.panels.belt.data.cards[0].live = { action: 'Edit: app.js', turns: 3 };
+  next(w, fresh);
+  now.click();
+  assert.match($(w, '#live-activity .live-summary').textContent, /Editing app.js.*3 model replies/);
+  $(w, '#live-activity [data-act="open-inspector"]').click();
+  assert.equal($(w, '#card-inspect .track-detail').dataset.card, c.card);
+});
+
+test('On the Belt keeps seat limits visible in Stages and shows the two separate guard marks', () => {
+  const w = v2({ query: '?tab=live&view=active' }), d = full(), board = d.panels.board.data;
+  Object.assign(board.guard, { fiveHourReading: 31, fiveHourAt: 82, fiveHourResetsAt: iso(T0 + 3600000) });
+  d.panels.machine.data.projects[0].guard = 90;
+  board.control.judgeOn = true;
+  board.modelSettings.judge = { agent: 'opencode', model: 'prov/m-2' };
+  const c = d.panels.belt.data.cards[0];
+  c.track.records = [{ name: 'building', state: 'done', model: 'test-model', effort: 'high', usd: 2 }];
+  deliver(w, d);
+  const belt = shown(w, 'belt'), strip = () => belt.querySelector('.belt-limits');
+  assert.match(strip().textContent, /Claude CodeBuilder.*44%.*31%.*Resets/);
+  assert.match(strip().textContent, /Codex CLIReviewer.*20%/);
+  assert.match(strip().textContent, /OpenCodeJudge/);
+  assert.deepEqual(Array.from(strip().querySelectorAll('.ct-meter-mark'), (e) => e.style.left), ['90%', '82%']);
+  assert.match(belt.querySelector('.belt-models').textContent, /test-modelhigh\$2\.00/);
+  belt.querySelector('[data-belt-view="stages"]').click();
+  assert.match(strip().textContent, /OpenCodeJudge/);
+  assert.equal(belt.querySelector('.belt-stages .tl-model').textContent, 'test-model');
+});
+
+test('A loop state refresh keeps keyboard focus on Guard limits and translates unreadable settings', () => {
+  const w = v2({ query: '?tab=live&view=active' }), d = full();
+  deliver(w, d);
+  const belt = shown(w, 'belt'), link = belt.querySelector('.belt-limits a');
+  link.focus();
+  const fresh = structuredClone(d);
+  fresh.panels.machine.data.state = 'control record unreadable';
+  fresh.panels.machine.data.projects[0].state = 'control record unreadable';
+  next(w, fresh);
+  assert.equal(w.document.activeElement, link);
+  assert.match(belt.querySelector('.belt-overview').textContent, /Settings not read/);
+});
+
+test('Card Inspector filters proof by P level and Judge decision inline and keeps the selection in Reviews', async () => {
+  const w = v2({ query: '?tab=live&view=active' }), d = full(), c = d.panels.belt.data.cards[0];
+  const judge = { ran: true, accepted: 1, declined: 1 };
+  Object.assign(c.reviews[0], { counts: { P1: 1, P2: 1 }, judge });
+  const time = iso(T0 - 10000);
+  c.track.records = [{ name: 'review 1 (NO-GO)', state: 'done', sec: 30, at: time, counts: c.reviews[0].counts, judge },
+    { name: 'judge', state: 'done', sec: 10, at: time }];
+  const findings = [{ sort: 'accepted', text: '[P1] src/a.sh:2 Missing file. Proof: `open` failed.' },
+    { sort: 'declined', reason: 'Already fixed', text: '[P2] src/a.sh:3 Wrong name.' }];
+  w.reviewsReply = { ok: true, json: async () => ({ reviews: [{ round: 1, time, findings }] }) };
+  deliver(w, d);
+  const det = inspectSteps(w, shown(w, 'belt').querySelector(`li[data-key*="${c.card}"]`));
+  const press = (step, sort) => det.querySelector(`[data-review-step="${step}"] button[data-sort="${sort}"]`).click();
+  press('review', 'P1');
+  await settle();
+  const items = () => det.querySelectorAll('.step-findings .dw-item');
+  assert.equal(items().length, 1);
+  assert.equal(items()[0].querySelector('[data-row="Reviewer"] code').textContent, 'open');
+  items()[0].querySelector('.finding-lines').open = true;
+  const fresh = structuredClone(d);
+  fresh.panels.belt.data.cards[0].usd += 1;
+  next(w, fresh);
+  assert.ok(items()[0].querySelector('.finding-lines').open, 'A cost refresh must keep Reviewed lines open');
+  assert.ok(items()[0].querySelector('[data-row="Fix"]'));
+  press('review', 'all');
+  assert.equal(items().length, 2);
+  press('judge', 'declined');
+  assert.equal(items().length, 1);
+  assert.match(items()[0].querySelector('[data-row="Judge"]').textContent, /Already fixed/);
+  det.querySelector('.step-findings .insp-judge-list > button').click();
+  assert.ok($(w, '.insp-review button[data-sort="declined"][aria-expanded="true"]'));
+  assert.match($(w, '.insp-review .insp-judge-list').textContent, /Wrong name/);
+});
+
+test('Card Inspector Pick for me previews formatted reasons and Discard removes the proposal', async () => {
+  const w = v2({ query: '?tab=live&view=active' });
+  deliver(w, full());
+  shown(w, 'belt').querySelector('[data-act="inspect"]').click();
+  $(w, '#card-inspect .insp-tabs [data-tab="seats"]').click();
+  const seat = { model: 'example-model', why: 'Handles `diff` output.' };
+  w.reply = { ok: true, text: async () => JSON.stringify({ builder: seat, reviewer: seat, judge: seat }) };
+  $(w, '#card-inspect [data-act="seats-pick"]').click();
+  await settle();
+  await settle();
+  assert.equal(w.document.querySelectorAll('#card-inspect .board-seat-pick code').length, 3);
+  assert.ok($(w, '#card-inspect [data-act="seats-apply"]'));
+  $(w, '#card-inspect [data-act="seats-discard"]').click();
+  assert.equal($(w, '#card-inspect .board-seats-picked'), null);
+});
+
 test('Live Floor updates the open push as test files finish and leaves Tests at the hook', () => {
   const d = two(), part = d.panels.belt;
   const files = { done: [], chosen: ['a', 'b'], failed: [] };

@@ -129,7 +129,7 @@
     const x = healsOf(heals, defaults, key);
     return !key.startsWith(`${g}.`) || !x.set || (x.model === healsOf(null, defaults, key).model && (x.effort === null || x.effort === 'medium'));
   });
-  window.DASH_APP.part('seat-menus', () => ({ seatMenus, seatEfforts, cliOf, HEALS, healsOf, healsAtDefault }));
+  window.DASH_APP.part('seat-menus', () => ({ seatMenus, seatEfforts, cliOf, SEATS, HEALS, healsOf, healsAtDefault }));
 
   // Settings: the card's (or queued issue's) builder, reviewer and judge, each its own (the control record's cards,
   // `conveyor.sh control card`) or the project's (modelSettings); one of its own is marked. Opened, each seat has a
@@ -333,7 +333,8 @@
     const x = pk.data;
     box.append(h('p', 'board-label', 'The judge picked these. Nothing changed yet.'));
     SEATS.forEach(([k, name]) => {
-      const p = h('p', 'board-seat-pick', `${name}: ${seatText(x[k])}. ${x[k].why}`);
+      const p = h('p', 'board-seat-pick', `${name}: ${seatText(x[k])}. `);
+      S.ctx.text.fill(p, x[k].why, S.ctx.text.repoOf(item), new Set(), 'dw');
       p.dataset.seat = k;
       box.append(p);
     });

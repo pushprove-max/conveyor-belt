@@ -1,4 +1,39 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/* Live Floor and Card Inspector */
+.belt-limits { display: grid; gap: 12px; margin-bottom: 12px; }
+.belt-overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.belt-overview .fact-measure { padding: 12px 14px; gap: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); overflow-wrap: anywhere; }
+.belt-overview .fact-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.belt-overview .fact-value { font-family: inherit; font-size: var(--fs-lg); font-weight: 750; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.belt-usage-section { padding: 13px 15px; border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
+.belt-usage-section > .belt-usage-head { margin-bottom: 10px; }
+.belt-usage-section .btn { min-height: 26px; padding: 3px 8px; font-size: var(--fs-sm); }
+.belt-limits h3 { font-size: var(--fs); margin: 0 auto 0 0; }
+.belt-usage-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.belt-usage { padding: 10px 12px; border: 1px solid var(--border); border-left-width: 4px; border-radius: 10px;
+  background: var(--surface); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.belt-usage-head, .belt-usage-line, .belt-models, .belt-models .tl-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.belt-usage-line { justify-content: space-between; margin: 8px 0 2px; }
+.belt-reading, .belt-usage .ct-muted { font: 11.5px var(--mono); }
+.belt-usage > .ct-muted { margin-top: 12px; }
+.belt-usage .ct-meter { overflow: visible; }
+.belt-usage[data-cli="claude"] .ct-meter-fill.ok { background: linear-gradient(90deg, var(--accent), var(--purple)); }
+.belt-usage[data-cli="api"] .ct-meter-fill.ok { background: var(--purple); }
+.belt-usage .ct-meter-mark { top: -3px; bottom: -3px; }
+.belt-usage .ct-meter-mark::after { content: attr(data-label); position: absolute; top: 100%; left: 50%; transform: translateX(-50%); white-space: nowrap; color: var(--warn); font: 700 10px/1.2 var(--mono); }
+.belt-usage .ct-meter:has(.ct-meter-mark) { margin-bottom: 17px; }
+.belt-models { gap: 8px 14px; font-size: var(--fs-sm); min-width: 0; }
+.belt-models .tl-meta { gap: 4px; min-width: 0; max-width: 100%; }
+.belt .belt-card:not(.pb-card) { border-left: 4px solid var(--accent); border-radius: 10px; }
+.belt .belt-card > .row-main > .title { order: 1; flex-basis: 100%; font-weight: 700; margin: 2px 0 4px; }
+.belt .belt-card > .live-action { margin-top: 8px; font: var(--fs-sm) var(--mono); white-space: normal; overflow-wrap: anywhere; }
+.belt .belt-card > .live-action::before { content: '●'; color: var(--ok); }
+#card-inspect .tl-item[data-clocks]::before { content: attr(data-clocks); grid-column: 1 / -1; color: var(--muted); font: var(--fs-sm) var(--mono); }
+.step-findings { grid-column: 1 / -1; min-width: 0; }
+#card-inspect .insp-judge button { cursor: pointer; }
+#card-inspect .insp-judge button[aria-expanded="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-width: 900px) { .belt-usage-grid, .belt-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 740px) { .belt-usage-grid { grid-template-columns: minmax(0, 1fr); } }
 /* The Board's Benchmarks, Test settings/details, Account MFA and keyframes styles (loaded after ct-board.css). */
 /* The Benchmarks tab (issue 1177, the owner's mockup; panels/bench.js and parts/bench-*.js): seven pages, each the
    question it answers, its verdict, then cards of figures, tables and charts. An arm keeps its series colour on every

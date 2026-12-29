@@ -10,6 +10,35 @@ import vm from 'node:vm';
 const win = {};
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/belt-rules.js', import.meta.url), 'utf8'), { window: win });
 const R = win.BELT_RULES;
+test('Quota totals use the selected project and keep missing API prices out of the weekly count', () => {
+  const machine = { todayUsd: 45, projects: [{ repo: 'app', todayUsd: 0 }] };
+  const limit = { billing: 'api', api: { spentUsd: null, limitUsd: 50 } };
+  const rows = R.usageRows(machine, null, { limit }, [], 'app', { SEATS: [] });
+  const { totals, quotas } = R.usageSummary(machine, 'app', rows);
+  assert.equal(totals.todayUsd, 0);
+  assert.equal(quotas, 0);
+  assert.match(rows[0].error, /could not price/);
+});
+test('A five-hour hold cannot replace the weekly reading or leak into another project or account', () => {
+  const guard = { window: 'five_hour', at: 80, fiveHourAt: 80, account: 'b', reading: 99, fiveHourReading: 99, resetsAt: 'short' };
+  const limits = [{ repo: 'app', account: 'a', pct: 0 }, { repo: 'app', account: 'b', pct: 56 }, { repo: 'other', pct: 12 }];
+  const rows = R.usageRows({ projects: [{ repo: 'other' }, { repo: 'app' }] }, { repo: 'app', guard }, { limits }, [], 'app', { SEATS: [] });
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].week.pct, 0);
+  assert.equal(rows[0].week.mark, undefined, 'A five-hour hold must not enable an unset weekly guard');
+  assert.equal(rows[0].five.pct, undefined);
+  assert.equal(rows[1].week.pct, 56);
+  assert.equal(rows[1].five.pct, 99);
+  assert.ok(!rows[1].week.reset);
+});
+test('A five-hour hold at 80 cannot turn a weekly reading of 84 red below its own guard', () => {
+  const machine = { projects: [{ repo: 'app', guard: 90 }] };
+  const guard = { window: 'five_hour', at: 80, fiveHourAt: 80, fiveHourReading: 85 };
+  const [row] = R.usageRows(machine, { repo: 'app', guard }, { limits: [{ repo: 'app', pct: 84 }] }, [], null, { SEATS: [] });
+  assert.equal(row.week.mark, 90);
+  assert.equal(row.week.hit, false);
+  assert.equal(row.five.hit, true);
+});
 test('a fit check without a track belongs in Test instead of Build', () => {
   assert.equal(R.stageOf({ step: 'fit' }), 'Test');
 });

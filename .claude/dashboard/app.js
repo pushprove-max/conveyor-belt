@@ -510,7 +510,7 @@
   function frameCtx(p, heading, acts) {
     const mod = p.mod;
     return Object.assign({
-      h, chip, submitter, icon, tip, unread, md: (...a) => app.md(...a),
+      h, chip, submitter, icon, tip, unread, md: (...a) => app.md(...a), metaPills: app.metaPills,
       // Call before a panel draws a part again; the function it returns puts the keyboard back on a name drawn anew
       // (no scroll). Focus opens a lint command's tip, so a tip the reader had closed (Escape) is shut again.
       focusKeeper: () => {

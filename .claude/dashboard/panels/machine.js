@@ -47,7 +47,7 @@
     const list = names.map(String);
     return isGroup && list.length > 1 ? list : [list[0]];
   };
-  window.DASH_MACHINE_RULES = { limitedRepos, meterOver, foremanLinks, PAUSE_AT };
+  window.DASH_MACHINE_RULES = { limitedRepos, meterOver, foremanLinks, PAUSE_AT, stateLabel: cap1 };
 
   // Its rules as the Board's facts (ctx.text): the priorities it builds and the labels it never builds as measures,
   // follow-ups on or off as a chip.
