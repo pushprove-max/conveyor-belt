@@ -857,8 +857,9 @@ job here, or no state folder), each poll asks again, the board is read from the 
 The Board refreshes the file's date even when its contents stay the same. Pulse shows a new action
 at once. Changes to figures alone wait for the next feed update, every 10 s.
 While that file is fresh (updated in the last 30 s) and the stream is live, the mod reads the board from it. Once a second the mod looks at it, and
-a file that changed is drawn at once (a rewrite that only moved its heartbeat, `stream.heardAt`, is not built into a
-board again), so a card's step or a control change is in the views within about 2 seconds; the minute's fetch then
+a change to a card or control reaches the views within about 2 seconds. A heartbeat alone leaves the board in
+place. When Pulse shows the age of a project's cards, it counts from the last read or heartbeat that confirmed
+those cards. The minute's fetch then
 asks no host for the snapshots, nor for the test map when the feed has it (below); it still reads the lanes. A stream that is down keeps its last board, with a note under it:
 `units: the live stream is down (<why>); the board is as <host> was at <time>`. While the stream is down, the mod
 checks the host every 5 seconds for changes. It reads snapshots from the host when a checksum changes and at

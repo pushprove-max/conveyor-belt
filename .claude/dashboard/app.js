@@ -628,7 +628,7 @@
       // last heard from by the Board's live feed (alive.js's stream.heardAt, an ISO time, or null while no feed writes),
       // plus the newest heartbeat this page saw while alive.js had one (lastHeardAt, lastHeardSeen) so Health keeps it
       // even if alive.js dropped it before Health opened.
-      feed: () => ({ open: feedOpen, updatedAt,
+      feed: () => ({ open: feedOpen, updatedAt, stream: last?.panels?.health?.data?.stream, alive: alive?.stream,
         heardAt: alive && alive.stream && typeof alive.stream.heardAt === 'string' ? alive.stream.heardAt : null,
         lastHeardAt: aliveHeard.at, lastHeardSeen: aliveHeard.seen }),
     }, frameCtxActions(p, heading, acts));

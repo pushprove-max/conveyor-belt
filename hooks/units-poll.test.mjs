@@ -54,6 +54,26 @@ test('/pulse refreshes all four card counts when the snapshot changes', async ()
   await counts(1, 2, 3, 4)
 })
 
+test('a project beat rebuilt the Pulse board instead of updating only the age at draw time', async () => {
+  const path = `${FEED}/units-feed.json`
+  const feed = JSON.parse(feedOf({ live: true, readAt: T - 300000 }))
+  const files = { [`${FEED}/.named`]: { text: '' }, [path]: { text: JSON.stringify(feed) } }
+  const { $, state, fire, hook } = await load({ files, fetch: () => `${PATHS}host\t\tfeed\t0\n` })
+  const before = await state()
+  assert.match(tableText(before, 80), /Stale.*bakery.*5m/)
+  // Only the feed clock can show whether the rewrite publishes a second board between minute polls.
+  feed.stream.heardAt = new Date(T).toISOString()
+  feed.stream.beats = { bakery: { readAt: feed.records[0].readAt, at: feed.stream.heardAt } }
+  files[path] = { text: JSON.stringify(feed), at: T + 1 }
+  await fire(1000)
+  assert.equal(await state(), before)
+  const run = hook('command.run', { command: 'pulse' })
+  const { text } = await run($, { args: '' }, assert.fail)
+  assert.match(text, /NEEDS YOU/)
+  assert.doesNotMatch(text, /bakery snapshot is/)
+  await flush()
+})
+
 test('/pulse replaces /units, prints the board and opens only the existing pane for pane on', async () => {
   const { $, commands, hook } = await load({
     fetch: mode => mode === 'stamp' ? 'stamps\tlocal\nbakery\t1\n' : `${PATHS}host\tbox\tlocal\t0\nbakery\t${JSON.stringify(SNAP)}\n`,

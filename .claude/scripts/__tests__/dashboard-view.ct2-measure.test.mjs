@@ -7,7 +7,7 @@
 // and the Board panel, whose length is all its rows, is never cut.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { cssAt, deliver, next, settle, full, iso, clone, tick, advance, seen, cases, pending, STUB_RO, T0 } from './dashboard-view.helpers.mjs';
+import { cssAt, deliver, next, settle, full, iso, clone, tick, advance, seen, cases, pending, refresh, STUB_RO, T0 } from './dashboard-view.helpers.mjs';
 import { v2, $, shown, live, aliveBeat, coreOf, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -223,6 +223,30 @@ test('a feed that closes and opens again draws Health again; every other panel k
     const now = Array.from(el(id).querySelectorAll('.panel-body *'));
     assert.ok(now.length === nodes[id].length && now.every((n, i) => n === nodes[id][i]), `${id} keeps the same nodes`);
   }
+});
+
+test('a fresh file and a failed refresh hid five-minute-old cards until a confirming beat', () => {
+  const data = full(), at = iso(T0 - 300000);
+  data.panels.belt.data.snapshots = [{ repo: 'current', at: iso(T0) }, { repo: 'quiet', at }];
+  const w = live({}, data);
+  const word = () => $(w, '#status').dataset.word;
+  // The snapshot arrives before alive.js. A quiet project can still be confirmed by that first read.
+  assert.equal(word(), 'Loading');
+  assert.equal($(w, '#restart').hidden, true);
+  aliveBeat(w, null);
+  assert.equal(word(), 'Stale');
+  assert.equal($(w, '#updated').textContent, '5 min ago');
+  assert.match($(w, '#banner').textContent, /quiet.*5 min/);
+  w.sources[0].emit('panel', { id: 'belt', updatedAt: iso(T0), part: { error: 'ssh timed out', data: null } });
+  assert.equal(word(), 'Stale');
+  assert.equal($(w, '#updated').textContent, '5 min ago');
+  w.sources[0].emit('snapshot', data);
+  refresh(w);
+  w.DASH_ALIVE = { at: iso(T0), stream: { beats: { quiet: { readAt: at, at: iso(T0) } } } };
+  pending(w, 'alive.js').dispatchEvent(new w.Event('load'));
+  tick(w, 1000);
+  assert.equal(word(), 'Live');
+  assert.equal($(w, '#updated').textContent, 'under a minute ago');
 });
 
 // Bug it catches: on opening, the feed's snapshot came before the page's first alive.js, so the mark judged data older

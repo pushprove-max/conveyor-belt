@@ -21,7 +21,7 @@ made, by this clock, which names the kept snapshot whose lag the Board's Health 
 after a line that changed something (a content line) or a stream that went down. Changes to figures and actions alone
 wait until the next publication or urgent change. Beats and clock lines leave it as it is.
 After every line, and every TICK seconds, it replaces <dashboard folder>/stream-alive.json (ALIVE: {heardAt,
-host}, under ALIVE_MAX bytes) and idle.json (IDLE: {idle, since}, idle_doc: idle after
+host} under ALIVE_MAX bytes, plus project beats) and idle.json (IDLE: {idle, since}, idle_doc: idle after
 IDLE_AFTER s of a live stream with no content line, cleared by the next one; dashboard.sh's cycle runs every 600 s
 while it is set); dashboard.sh's heartbeat copies the alive file into alive.js, and the page counts the stream's age
 from that. After a line that changed something it
@@ -83,8 +83,8 @@ BACKOFF = float(os.environ.get('CONVEYOR_STREAM_BACKOFF') or 1)
 BACKOFF_MAX = 30.0
 GAP = 2.0    # s from the start of one build of data.js to the start of the next, at least
 SLOW = 15.0  # the same, when only figures or actions changed since the last build (figures_only)
-ALIVE = 'stream-alive.json'  # the feed's heartbeat, beside stream.json: {heardAt, host}
-ALIVE_MAX = 200  # bytes the alive file stays under: a host name that would make it longer is cut
+ALIVE = 'stream-alive.json'  # the feed's heartbeat, beside stream.json
+ALIVE_MAX = 200  # bound the host and heardAt before adding project beats
 IDLE = 'idle.json'  # the idle flag, beside the alive file: {idle, since} (idle_doc); dashboard.sh's cycle slows by it
 IDLE_AFTER = 300.0  # s with no content line, on a live stream, after which the feed says idle
 BUF_MAX = 64 << 20  # max bytes buffered for one stream line before it is dropped until the next newline
@@ -329,14 +329,13 @@ def figures_only(old, new, live_fields=LIVE_FIGURES):
 
 
 def alive_doc(d):
-    """The alive file of the feed document d: {heardAt: d's stream.heardAt, host: d's host}, each a string or null. A
-    host name that would make the file ALIVE_MAX bytes or more is cut by half until it does not."""
+    """Keep heardAt and host under ALIVE_MAX bytes, then add each project's last beat and the read it confirmed."""
     s = d.get('stream') if isinstance(d.get('stream'), dict) else {}
     heard = s.get('heardAt') if isinstance(s.get('heardAt'), str) else None
     host = d.get('host') if isinstance(d.get('host'), str) else None
     while host and len(json.dumps({'heardAt': heard, 'host': host}, separators=(',', ':')).encode()) >= ALIVE_MAX:
         host = host[:len(host) // 2]
-    return {'heardAt': heard, 'host': host}
+    return {'heardAt': heard, 'host': host, **({'beats': s['beats']} if s.get('beats') else {})}
 
 
 def idle_doc(d, content, now):
@@ -681,6 +680,11 @@ class Feed:
             elif kind == 'error':
                 self.take_error(rec, ev, now)
                 changed = True
+            # Confirm the resulting read. A valid same line can still carry the kept snapshot's old date.
+            if kind == 'snapshot' or rec['failed'] is not None:
+                rec.pop('beatAt', None)
+            elif kind in ('beat', 'same') and rec['up'] and rec['keptAt'] is None:
+                rec['beatAt'] = now
             self.content = now if changed else self.content  # a content line ends idle (idle_doc); a beat or clock line does not
         # Urgent changes reach stream.json before the publisher wakes. Figures and actions wait for
         # publication or an urgent write there. Pulse gets actions now, but figures alone wait for
@@ -749,6 +753,10 @@ class Feed:
             # age is that of its last good snapshot, and its error is the failure.
             stale = lambda r: not r['up'] or r['failed'] is not None  # noqa: E731
             live = not any(stale(r) for r in recs)
+            # Tie each confirmation to the read on screen. A newer snapshot can precede its page update.
+            beats = {r['repo']: {'readAt': iso(r['readAt']), 'at': iso(r['beatAt'])}
+                     for r in recs if r.get('beatAt') and r['readAt'] is not None and not stale(r)
+                     and not r['snap'].get('summaryBuilding') and not r['snap'].get('snapshotFailed')}
             heard = [r['snapAt'] if r['up'] and r['failed'] is not None else r['heardAt'] for r in recs]
             down = [dict(r, error=r['failed'], downAt=r['failedAt']) if r['up'] else r for r in recs if stale(r)]
             records = None if any(r['snap'] is None for r in recs) else [
@@ -761,6 +769,7 @@ class Feed:
                 error = down[0]['error'] if down else 'waiting for the first snapshot of every record'
             return {'host': self.host, 'local': self.target is None, 'ssh': self.target, 'reachable': not any(r['unreachable'] for r in recs), 'error': error, 'records': records,
                     'stream': {'live': live, 'heardAt': None if None in heard else iso(min(heard)),
+                               **({'beats': beats} if beats else {}),
                                'since': None if live else iso(min(r['downAt'] or time.time() for r in down)),
                                'error': None if live else '; '.join(sorted({r['error'] for r in down if r['error']})) or None,
                                'rebuilding': [{'repo': r['repo'], 'lag': max(0, int(time.time() - r['keptAt'])), 'keptAt': iso(r['keptAt'])}

@@ -1032,8 +1032,9 @@ cost and the Codex limit when available.
 The belt list shows an idle message only when the snapshot has caught up
 with the card records and Conveyor reports no cards building.
 
-When a snapshot is more than 60 seconds old, Live Floor and Pulse show its age and why it is still on
-the screen. On an idle project, the next refresh may still be minutes away. The line says when it is
+Live Floor and Pulse count from the last read or signal that confirmed the same cards for that project.
+After 60 seconds, they show the age and why the cards are still on the screen.
+On an idle project, the next refresh may still be minutes away. The line says when it is
 not due yet. If Conveyor is building the card summaries again, the age applies to the last snapshot.
 The current step and its start time still come from the card records.
 
@@ -1124,12 +1125,17 @@ Release**, **Live Floor › Push & Checks**, or **Terminal**.
 The Board and Pulse use a WebSocket for live changes. You can keep several tabs open without making a click
 wait for a free HTTP connection.
 
+**Updated** in the head shows the age of the oldest project on the Board. Pulse shows the age of each
+project after a minute. A signal that confirms the cards have not changed counts as a new read for that
+project. If a read fails, the cards keep their last read time. At five minutes, the Board and Pulse say
+**Stale**. If you have several projects, the Board names the oldest one.
+
 The status mark in the head tells you how new the data is:
 
 - **Live**: the Board's feed is open and sends changes as they come, each panel at most once a second. When a
   panel's data changes again in that second, the panel shows only the newest data, at the end of that second.
-- **Polling**: the feed is not open, and the page reads the Board's data again at each refresh. **Updated** shows the
-  age of the data. If the feed drops, the page tries to reconnect every three seconds.
+- **Polling**: the feed is not open, and the page reads the Board's data again at each refresh. If the feed drops,
+  the page tries to reconnect every three seconds.
 - **Stale** or **No data**: the page does not get new data.
 - **Feed stopped**: the feed's heartbeat stopped. The page can still show data that a feed message brings.
 
@@ -1151,11 +1157,15 @@ row stops saying **Live**. It then shows how long ago the Board last heard from 
 
 When the feed is live and no card changes for 300 seconds, the Board goes idle. The feed then sets the flag in
 `idle.json`, in the Board's folder. While the Board is idle, it reads the usage limit, the lanes and the accounts every
-600 seconds, not every 60 seconds, so they can be up to 600 seconds old. For this reason, the mark waits 600 seconds
-more before it says **Stale**. When you open the page, the page does not know yet if the Board is idle. Data that is
-too old for a Board that is not idle shows **Loading** until the first read of `alive.js` finishes, for at most 45
-seconds. If that read takes longer, the mark shows **Stale**. Data that is
-too old for an idle Board shows **Stale** at once. A new issue, a Board action and a card change
+600 seconds, not every 60 seconds, so they can be up to 600 seconds old. When the page has only the file time,
+the mark waits 600 seconds more before it says **Stale**.
+
+When you open the page with old cards, the mark shows **Loading** while the Board checks for a signal
+that confirms the cards. The first read of `alive.js` also tells the page if the Board is idle. The page
+waits up to 45 seconds for that read. If it takes longer, the mark shows **Stale**. When the page has
+only the file time and the file is too old even for an idle Board, it shows **Stale** at once.
+
+A new issue, a Board action and a card change
 show on the page as before. The first card change clears the flag, and the Board reads those parts again within 60
 seconds. When the stream from the build machine is down, or the feed stops, the Board does not go idle.
 The Foreman's Conveyor watcher on the same machine reads the same flag. While the Board is idle, the watcher asks the

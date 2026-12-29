@@ -67,6 +67,30 @@ class UnitsSnap(unittest.TestCase):
 
 
 class StreamDoc(unittest.TestCase):
+    def test_beats_confirm_only_the_last_successful_read_for_board_and_pulse(self):
+        # The feed kept beating after a snapshot error, making the kept cards look current.
+        with tempfile.TemporaryDirectory() as out, mock.patch.object(ds.time, "time", return_value=1700000000) as clock:
+            f = ds.Feed(out, "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main", [("sample", "/nonexistent/main")], None)
+            rec = f.recs[0]
+            read = ds.iso(clock.return_value)
+            f.take(rec, {"type": "snapshot", "snap": {"snapshotAt": read}})
+            # At idle refresh, same used to erase the confirmation until the next beat.
+            for elapsed, event, confirmed in (
+                (290, {"type": "beat"}, True),
+                (10, {"type": "same", "snapshotAt": read}, True),
+                (1, {"type": "error", "error": "snapshot failed"}, False),
+                (9, {"type": "beat"}, False),
+            ):
+                clock.return_value += elapsed
+                f.take(rec, event)
+                expected = {"sample": {"readAt": read, "at": ds.iso(clock.return_value)}} if confirmed else {}
+                with open(os.path.join(out, ds.ALIVE)) as fp:
+                    self.assertEqual(json.load(fp).get("beats", {}), expected)
+                with open(os.path.join(out, "units-feed.json")) as fp:
+                    pulse = json.load(fp)
+                    self.assertEqual(pulse["stream"].get("beats", {}), expected)
+                    self.assertEqual(pulse["records"][0]["readAt"], read)
+
     def test_rebuilding_names_when_the_kept_snapshot_was_made(self):
         # Bug it catches: stream.rebuilding gave only the lag counted when stream.json was written, which a beat does
         # not write, so Health's "Behind" kept the same minutes between two content lines. keptAt lets it count on.

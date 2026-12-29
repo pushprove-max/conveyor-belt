@@ -546,32 +546,35 @@
   // and the Restart button is beside the mark then (on a phone, in the Menu beside it).
   const FEED_FAULTS = ['Stale', 'No data', 'Feed stopped'];
   const RESTART = 'press Restart the Board\'s feed, beside the mark above (in Menu on a phone)';
-  function faultSaid(word, age) {
+  function faultSaid(word, age, repo) {
     // No data has loaded yet, so the page does not know of a build machine (remote()): it names none.
     if (word === 'No data') return `No data: the page could not load the Board's data, so there is nothing to show. ${RESTART.charAt(0).toUpperCase()}${RESTART.slice(1)}.`;
     if (word === 'Feed stopped') return `Feed stopped: ${remote() ? 'the build machine' : 'the Board\'s feed'} stopped sending new data to this page. ${RESTART.charAt(0).toUpperCase()}${RESTART.slice(1)}.`;
     if (word !== 'Stale') return '';
     if (app.failedLoads > 1) return `Stale: the last refreshes could not reach ${remote() ? 'the build machine' : 'the Board'}. This is the last data that loaded. If this continues, ${RESTART}.`;
-    return `Stale: the newest data is ${age === null ? 'of unknown age' : `${ago(age)} old`}, so what you see can be out of date. If it stays old, ${RESTART}.`;
+    const source = repo ? `the data for ${repo}` : 'the newest data';
+    return `Stale: ${source} is ${age === null ? 'of unknown age' : `${ago(age)} old`}, so what you see can be out of date. If it stays old, ${RESTART}.`;
   }
   // Positive whole seconds as ms, or fallback when absent or invalid.
   const secMs = (s, fallback) => (Number.isInteger(s) && s > 0 ? s * 1000 : fallback);
-  // Data older than STALE_MS before the page's first alive.js read ends (for at most ALIVE_MS) stays Loading: the
-  // page does not know yet whether the Board is in its idle wait. Data older than the collector's idle cycle allows
-  // (idleCycleSec, from dashboard_service.sh IDLE_CYCLE) is Stale either way; a snapshot without it waits on alive.js.
-  function waitingOnBeat(age) {
+  // Wait up to ALIVE_MS for the first alive.js. It can confirm unchanged cards of any age. For file dates
+  // alone it can extend the stale limit only by the idle cycle (idleCycleSec, from dashboard_service.sh).
+  function waitingOnBeat(age, record) {
     const beatDue = firstBeat !== null && now() - firstBeat <= ALIVE_MS;
-    if (!beatDue || age === null || !(age > STALE_MS) || app.failedLoads > 1) return false;
+    if (!beatDue || age === null || app.failedLoads > 1) return false;
+    if (record) return age >= STALE_MS;
+    if (age <= STALE_MS) return false;
     const cap = app.last ? app.last.idleCycleMs : null;
     return cap === null || age <= STALE_MS + cap;
   }
   // The mark's word and tone for data of this age (ms, or null when there is none): [word, tone].
-  function markOf(age) {
+  function markOf(age, record) {
     let word = 'Loading', tone = 'quiet';
     const idleMs = secMs(app.alive && app.alive.idleSec, 0);  // the slow idle cycle is not Stale (alive.js idleSec)
     if (app.alive !== null && !app.aliveOld && now() - app.aliveSeenAt > ALIVE_MS) { word = 'Feed stopped'; tone = 'bad'; }
     else if (!app.loaded) { if (app.failedLoads) { word = 'No data'; tone = 'bad'; } }
-    else if (waitingOnBeat(age)) { /* Loading */ }
+    else if (waitingOnBeat(age, record)) { /* Loading */ }
+    else if (record && (age === null || age >= STALE_MS)) { word = 'Stale'; tone = 'warn'; }
     else if (age === null || age > STALE_MS + idleMs || app.failedLoads > 1) { word = 'Stale'; tone = 'warn'; }
     // Live only while the feed is open (it sends a panel's newest change, and can skip the ones between); fresh data
     // read from data.js at each refresh is Polling.
@@ -579,11 +582,17 @@
     else { word = 'Polling'; tone = 'ok'; }
     return [word, tone];
   }
-  let metaWidthKey = '';
+  let metaWidthKey = '', lastRead = null;
   function status() {
     const el = byId('status'), up = byId('updated'), at = byId('updated-at');  // at: the update's clock time, for the figures strip (index.html)
-    const age = app.updatedAt === null ? null : now() - app.updatedAt;
-    const [word, tone] = markOf(age);
+    const parts = app.last?.panels, snapshots = parts?.belt?.data?.snapshots;
+    // keptThrough leaves the cards on screen after a failed host read. Keep their date too.
+    if (!parts?.belt?.error) {
+      lastRead = snapshots && window.BELT_RULES.oldestRead(snapshots, parts.health?.data?.stream, app.alive?.stream);
+    }
+    const updated = lastRead ? lastRead.at : parts?.belt?.error || snapshots ? null : app.updatedAt;
+    const age = updated === null ? null : now() - updated;
+    const [word, tone] = markOf(age, lastRead);
     if (el.dataset.word !== word) { el.dataset.word = word; el.replaceChildren(chip(word, tone)); }
     // The restart is in the head only while the mark says the feed has a fault; else it is in the Health panel.
     const rs = byId('restart'), fault = FEED_FAULTS.includes(word);
@@ -591,12 +600,12 @@
     // The button takes room in the head line: a head draw queued for this frame fits it then, after its tiles.
     if (rs.hidden === fault) { rs.hidden = !fault; if (!headQueued) refit(); }
     // It runs on every 1 s tick: each value is written only when it differs.
-    setText(up, app.updatedAt === null ? 'never' : `${ago(age)} ago`);
+    setText(up, updated === null ? 'never' : `${ago(age)} ago`);
     if (at) {
       const tests = app.tab === 'tests' && project(app.last?.panels?.tests?.data);
       const read = tests?.testsStale ? parse(tests.testsReadAt) : null;
-      const rows = read !== null && read < app.updatedAt ? ` · Tests read ${ago(now() - read)} ago` : '';
-      setText(at, app.updatedAt === null ? '' : `${stamp(app.updatedAt)} ${window.DASH_APP.timezone().abbr}${rows}`);
+      const rows = read !== null && read < updated ? ` · Tests read ${ago(now() - read)} ago` : '';
+      setText(at, updated === null ? '' : `${stamp(updated)} ${window.DASH_APP.timezone().abbr}${rows}`);
     }
     // The clock and age use a monospace font. Refit when a longer zone or age takes room from the tiles.
     const key = [word, up.textContent.length, byId('clock').textContent.length, at?.textContent.length].join(' ');
@@ -605,7 +614,7 @@
       if (!headQueued) refit(true);
     }
     const banner = byId('banner');
-    const text = faultSaid(word, age);
+    const text = faultSaid(word, age, lastRead?.repo);
     setHidden(banner, !text);
     setData(banner, 'tone', tone);
     setText(banner, text);
@@ -794,7 +803,7 @@
     const run = () => { headQueued = false; drawHead(); drawTabs(); };
     if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(run); else run();
   }
-  // The feed opened or closed: the panel that says how live it is (Health, the one panel that reads ctx.feed()) is
+  // The feed opened or closed: the panel that reports this state (Health) is
   // drawn again from the part it has; the others are left as they are. A part Health could not read (partFault) shows
   // its error and Restart, above the rows of its last good read when it had one (drawBody, keptThrough): drawn again,
   // the focused Restart was put in anew and lost the focus, so Health is left as it is then, kept rows and all.
