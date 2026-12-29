@@ -5,7 +5,7 @@ for byte (jq -c, numbers as jq 1.7 and later keep them, and as jq 1.8 writes the
 
 Usage: python3 -S -m pylib.views <view> [<arg>...]    (the card lines on stdin; the engine runs it as pyview(),
        lib/records.sh, and the daemon serves it as its module views: pylib/daemon.py)
-  steps                 the steps spent() prices (SPENTSTEPS, lib/records.sh): each seats, build, review, fix, rebase or whole
+  steps                 the steps spent() prices (SPENTSTEPS, lib/records.sh): each ask, seats, build, review, fix, rebase or whole
                         line whole, each warm line with usage (a ping without it reached no model and costs nothing),
                         and each split with sec and each grown, fit, relnotes or past call (schema.PAST_CALLS) with usage or unread
                         (unread means the call has no price); of a blocked line, its spent object, with the line's time first ({time} + spent);
@@ -37,7 +37,7 @@ from . import progress, rowsview, schema
 from .cardruns import MISS, Memo, epoch, record_objects
 from .jsontype import ABSENT
 
-SPEND = ("split", "seats", "build", "review", "fix", "rebase", "whole")
+SPEND = ("split", "seats", "build", "review", "fix", "rebase", "whole", "ask")
 SPEND_UNREAD = ("grown", "fit", "relnotes", *schema.PAST_CALLS)
 SPEND_USAGE = ("warm", *SPEND_UNREAD)
 SPEND_JUDGE = "judge"
@@ -322,6 +322,8 @@ def healthmore(rec):
     """What health reads of the card line rec (a CardRecord) past the fields of every line (HEALTHLINE): None for no
     line of it."""
     step, g = got(rec.step), rowsview.g
+    if step == "ask":
+        return None  # Standalone model calls have no card health.
     if isinstance(step, str) and step in HEALTHBY:
         more = {k: read(rec, k) for k in HEALTHBY[step]}
         return {**more, "times": {} if isinstance(got(rec.times), dict) else None} if step == "test" else more

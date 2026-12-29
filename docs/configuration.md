@@ -1343,7 +1343,9 @@ flight go on, so the day's spend can pass the limit. It is a whole number of dol
 `off`. At first it is `off`. `conveyor.sh control rules dayusd=<dollars|off>` sets it. The day is the local day of the
 machine that runs Conveyor, from midnight. Today's spend is the cost of the steps of all the project's cards that
 ended today, also the cards that `conveyor.sh retry` took out of the records, at the same list prices as the other
-limits. A step with no price is not counted, and the log of the loop says so.
+limits. The total also includes model calls to check issues before filing, prepare release notes and suggest rules
+for repeated findings. In a host project, `planissues --check` checks paths. The judge runs when you file the plan.
+A step with no price is not counted, and the log of the loop says so.
 
 When today's spend is 90% or more of the daily limit, Conveyor starts no new card: no issue, review follow-up or split
 part. Health and `foreman status` show `paused by daily limit: today's spend $9 is 90% or more of the $10 daily

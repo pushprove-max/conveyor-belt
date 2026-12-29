@@ -103,7 +103,7 @@ redfix() { # <the loop's own cards in progress, card ids one a line>
 GONE='its process was gone: the machine or the loop stopped'
 # The card records' open cards (no landed, closed or blocked line), each as its lines (opencards), and of a card's lines the
 # last that names its process, pid and start (procline: its worktree line or its split check's start line), or none.
-CARDPROCJQ='def opencards: group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked") | not));
+CARDPROCJQ=$OPENCARDS'
 def procline: map(select((.step == "worktree" or (.step == "start" and .of == "split")) and (.pid | type) == "number" and (.started | type) == "string")) | last | select(.);'
 : "$CARDPROCJQ" # Read by setup.sh, control.sh and mainred.sh.
 . "$HERE/lib/gonewt.sh" || return 1 # gonewt(): the worktree of a card whose process is gone, made ready for block() to keep

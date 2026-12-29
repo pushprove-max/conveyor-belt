@@ -26,7 +26,7 @@ from .jqv import (
 from .metrics import inn, landed, origin, r3, r4, share, spread, totals
 
 KIND = {"build": "build", "rebase": "build", "review": "review", "whole": "judge", "judge": "judge", "seats": "judge", "split": "judge", "grown": "judge", "fit": "judge", "relnotes": "judge", "fix": "fix", "warm": "fix",
-        **dict.fromkeys(PAST_CALLS, "judge")}
+        "ask": "judge", **dict.fromkeys(PAST_CALLS, "judge")}
 STEPSEC = {"slotWait": "slotSec", "build": "buildSec", "review": "reviewSec", "fix": "fixSec", "tests": "testSec", "landing": "landSec",
            "toPush": "pushSec", "queue": "queueSec"}
 
@@ -255,7 +255,7 @@ def daily(hs, cards):
     return [{"hs": d, "cs": [c for c in cards if c["_d"] == d[0]["day"]]} for d in group_by(hs, lambda h: h["day"])]
 
 
-def rates(cs, laterk, smp, pu, every, waits, now, t0w, t0p, week, prevw, cardusd):
+def rates(cs, laterk, smp, pu, every, waits, now, t0w, t0p, week, prevw, cardusd, asks=()):
     """rates($cs; $laterk; $smp; $pu; $every; $waits; $now; $t0w; $t0p; $week; $prevw; $cardusd)."""
     h0, hp = hstart(now), hstart(t0p)
     ended = []
@@ -265,6 +265,8 @@ def rates(cs, laterk, smp, pu, every, waits, now, t0w, t0p, week, prevw, cardusd
             if e >= t0p:
                 ended.append({**c, "_h": hstart(e), "_d": lday(e)})
     st = steps(cs, now, t0p)
+    # Standalone calls contribute dollars and running hours, but never count as cards.
+    st.extend(steps(asks, now, t0p))
     hrs = hours(table(st, ended, hp), hp, h0)
     c24 = h0 - 82800
     hs24, hp24 = [h for h in hrs if h["h"] >= c24], [h for h in hrs if c24 - 86400 <= h["h"] < c24]

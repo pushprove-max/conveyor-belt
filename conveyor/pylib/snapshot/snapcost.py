@@ -81,8 +81,13 @@ def reviewstops(lines, n=STOP_COUNT):
     return out
 
 
+def spendrows(s):
+    yield from s.all0
+    yield from s.i.get("asks", ())
+
+
 def steps(s):
-    return [x for c in s.all0 for x in each(c.get("steps")) if day(x.get("time")) >= s.i["since"]]
+    return [x for c in spendrows(s) for x in each(c.get("steps")) if day(x.get("time")) >= s.i["since"]]
 
 
 def week(s):
@@ -167,7 +172,7 @@ def cost(s):
             "firstGoCount": sum(1 for v in fr if v == "GO"), "firstGoOf": len(fr), "unpricedSteps": leftout(st),
             "unpriced": [{"card": c.get("card"), "issue": c.get("issue"), "step": x.get("step"), "time": x.get("time"),
                           "why": alt(x.get("unpriced"), "the price table could not be run")}
-                         for c in s.all0 for x in each(c.get("steps")) if day(x.get("time")) >= i["since"] and x.get("usd") is None],
+                         for c in spendrows(s) for x in each(c.get("steps")) if day(x.get("time")) >= i["since"] and x.get("usd") is None],
             "cards": costcards(s), "picks": picks(s)}
 
 
@@ -338,7 +343,8 @@ def metrics(s):
     # resume and warm: the fixes and keep-warm pings of the cards that ended in the 7 days (resumeroll(), jq/metrics.jq).
     m.update(resumeroll(ended(s, lambda d: d >= sn)))
     cu = alt(g(alt(g(alt(s.ctl, {}), "rules"), {}), "cardusd"), 0)
-    m["rates"] = rates(s.all0, s.laterk, i["smp"], i["pu"], i["every"], s.waits, nowt, i["t0w"], i["t0p"], m["week"], m["prev"], cu if cu > 0 else None)
+    m["rates"] = rates(s.all0, s.laterk, i["smp"], i["pu"], i["every"], s.waits, nowt, i["t0w"], i["t0p"], m["week"], m["prev"],
+                       cu if cu > 0 else None, asks=i.get("asks", ()))
     h24 = m["rates"]["h24"]
     start = fromdate(h24["buckets"][0]["start"]) if h24.get("buckets") else None
     # The Board needs the individual readings to merge projects that share an account.

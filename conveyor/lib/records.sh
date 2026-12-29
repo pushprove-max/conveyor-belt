@@ -247,8 +247,7 @@ checkedunknown() { # <checked file> [<sum>]: without a sum, just the line number
     [ "${BASH_REMATCH[1]}" = "$2" ] && echo "${BASH_REMATCH[2]} ${BASH_REMATCH[3]} ${BASH_REMATCH[4]}"
   fi
 }
-# Group only card steps. A whole review can have its own whole-<issue> key.
-CARDGROUPS='map(select(.step | IN("push", "pushed", "issue", "bugproof", "whole") | not)) | group_by(.card)'
+. "$HERE/lib/cardgroups.sh" || return 1
 
 # The card records on stdin (a reader of $STATE itself: recs(), turncards history), less the lines the last check of them
 # ($STATE.checked) refused only for a name it does not know, as a reader of a copy drops them (check(), lib/views.sh).
@@ -675,7 +674,7 @@ SPENTSTEPS='def judge($t; $paired):
   | (if $p != null and ($pair | not) and ($p | has("sec")) then .out += [$p | judge(.time; null)] else . end)
   | .j |= (del(.[$c]) | if $x.step == "judge" and $x.of == "review" then .[$c] = $x else . end)
   | ([$x | .time as $t
-    | (if (.step == "split" and has("sec")) or (.step | IN("seats", "build", "review", "fix", "rebase", "whole")) or ((.step | IN("warm", "grown", "fit", "hiddenauthor", "relnotes")) and (.usage | type) == "object") or ((.step | IN("grown", "fit", "hiddenauthor", "relnotes")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
+    | (if (.step == "split" and has("sec")) or (.step | IN("seats", "build", "review", "fix", "rebase", "whole", "ask")) or ((.step | IN("warm", "grown", "fit", "hiddenauthor", "relnotes")) and (.usage | type) == "object") or ((.step | IN("grown", "fit", "hiddenauthor", "relnotes")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
     | ., (.judge | objects | select(has("sec")) | if $pair and $p != null then judge($p.time; $p) else judge($t; null) end)]) as $em
   | .out += $em) | .out + [.j[] | select(has("sec")) | judge(.time; null)]'
 # The views of the card records (pylib/views.py, the module pylib.views: its usage names each view and its args): the

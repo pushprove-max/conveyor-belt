@@ -75,6 +75,9 @@ t_relstyledraft() {
   relmodel $'# 1.1.0\n\nCards can be held. [#5]\n\n### Cards\n\n- **Hold**: a card can wait for you. [#5]\n\n### Behind the scenes\n\n- **Board**: the board is faster. [#7]'
   out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep 1.1.0 failed: $out"
   p=$(cat "$STUB/notes-prompt") || fail "the model was not asked for a draft: $out"
+  # The draft and its trace used to disappear, even when the model omitted its usage.
+  jq -es 'map(select(.card == "ask-release-prep")) | length == 2 and all(.step == "ask" and .unread)' "$ST/cards.jsonl" >/dev/null \
+    || fail "the draft and trace did not each leave one unread usage record: $(st .)"
   grep -qF "# The layout of this project's release notes" <<<"$p" && grep -qF STYLE-MARK <<<"$p" || fail "the prompt does not give the style file: $p"
   ! grep -qF -e 'Begin with the line' -e 'No "###" headings' -e 'Plain-English bullets' -e 'Leave out changes that only touch tests' <<<"$p" \
     || fail "the prompt still gives the engine's layout lines: $p"

@@ -307,7 +307,7 @@ pluginjudge() {
   t=$(cat) || return 1
   s=$(SEATCARD='' seat judge 2>/dev/null) && jqget "$s" effort effort || effort=medium
   d=$(mktemp -d) || { echo "no folder for the judge call"; return 1; }
-  s=$(SEATCARD='' PROXY_ROLE=reviewer ASKSEAT=judge askmodel "$d" "$PLUGINJUDGE_TIMEOUT" "$effort" "" "$PLUGINJUDGEASK"$'\n\n'"$t"); rc=$?
+  s=$(SEATCARD='' PROXY_ROLE=reviewer ASKSEAT=judge ASKSPEND=filing askmodel "$d" "$PLUGINJUDGE_TIMEOUT" "$effort" "" "$PLUGINJUDGEASK"$'\n\n'"$t"); rc=$?
   if [ "$rc" = 0 ] && [ -z "$s" ] && [ -s "$d/answer" ]; then cat "$d/answer"; rm -rf "$d"; return 0; fi
   rm -rf "$d"; echo "the judge call failed (${s:-exit $rc; 124 is the ${PLUGINJUDGE_TIMEOUT}s limit})"; return 1
 }

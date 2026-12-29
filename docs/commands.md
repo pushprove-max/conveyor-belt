@@ -1151,7 +1151,7 @@ Findings that repeat:
   more from 3 cards or more.
   At most 3 groups show, the largest first. Each group shows its count, 3 example findings with their cards and a
   proposed rule line from the judge's model. The judge runs on the account and the route that a review's judge uses. A
-  finding that names no file is in the area "no area". The command writes no file in the project or its state folder.
+  finding that names no file is in the area "no area". Each call to the judge counts toward the day's spend.
   The Foreman runs it once a week and asks you about each proposed line. When you say yes, it files an issue, and a
   card adds the line to the card rules. A proposed line must not name the project, a login from the pack's `owners`,
   a commit author's full name, a URL, an e-mail address or an `@` login. When the judge gives no usable line for a

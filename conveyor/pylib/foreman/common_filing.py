@@ -134,8 +134,14 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     if why:
         print(f"foreman: not filed: {why}", file=sys.stderr)
         return 2, ""
+    plan = args[0] == "planissues"
+    preview = umbrella = False
+    if plan and k:
+        mode, has_umbrella = plan_options.options(args[1:])
+        preview = args[mode + 1] == "--check"
+        umbrella = has_umbrella and not preview
     if k != 0 or args[0] not in ("parts", "planissues"):
-        why, note = plugin_issue.refusal(repo, main, "", "\n".join(args[1:]))
+        why, note = plugin_issue.refusal(repo, main, "", "\n".join(args[1:]), preview=preview)
         if why:
             print(f"foreman: not filed: {why}", file=sys.stderr)
             return 2, ""
@@ -144,11 +150,6 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     cmd = common.ask_line(repo, main, args, e)
     if args[0] in ("parts", "planissues") and k == 0:  # no body: nothing is filed, so it runs as any other ask
         return report(common.askrun(cmd, lim, err=common.INHERIT, infile=infile, inherit=True))
-    plan = args[0] == "planissues"
-    umbrella = False
-    if plan:
-        mode, has_umbrella = plan_options.options(args[1:])
-        umbrella = has_umbrella and args[mode + 1] != "--check"
     return askfiling(repo, cmd, lim, k, infile, plan, umbrella=umbrella, host=host), ""
 
 

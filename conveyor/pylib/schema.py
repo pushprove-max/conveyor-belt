@@ -519,7 +519,7 @@ class Grown(Shape):
 
 Step = Literal["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed",
                "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge",
-               "amend", "decision", "warm", "land", "fit", "loopend", "whole", "relnotes"]
+               "amend", "decision", "warm", "land", "fit", "loopend", "whole", "relnotes", "ask"]
 # Past records still contribute to a card's cost.
 PastCall = Literal["hiddenauthor"]
 PAST_CALLS = get_args(PastCall)

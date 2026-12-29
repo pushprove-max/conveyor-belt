@@ -146,10 +146,10 @@ def judge(record, main, text):
     return found[0].group(1), found[0].group(2).strip()[:300]
 
 
-def refusal(record, main, repo, text):
+def refusal(record, main, repo, text, *, preview=False):
     """The Foreman's check of an issue to file in the record (record, main checkout), repo its gh --repo ("" for the
     checkout's own): (the refusal text, "") when it is about Conveyor itself (path_check, then judge); ("", a note)
-    when a check did not run and the filing goes on (a path check not made still asks the judge); ("", "") when it
+    when a check did not run and the filing goes on (a preview only checks paths); ("", "") when it
     passes. Not refused in the plugin's own repository."""
     if is_plugin(repo, main):
         return "", ""
@@ -161,6 +161,9 @@ def refusal(record, main, repo, text):
     if p:
         return REFUSED.format(repo=record, why=f"it names {p}, a file of the plugin that {record}'s checkout does not "
                                                "have"), ""
+    # A plan preview checks paths. Only the filing pays for the model's verdict.
+    if preview:
+        return "", UNJUDGED.format(why=unmade, repo=record) if unmade else ""
     v, why = judge(record, main, text)
     if v == "conveyor":
         return REFUSED.format(repo=record, why=f"the Judge seat's model says so: {why}"), ""

@@ -17,7 +17,7 @@ from .cardruns import epoch, isnum
 from .schema import PAST_CALLS
 
 MARKS = ("start", "filed", "pushed", "issue")
-SESSIONS = ("seats", "build", "review", "test", "fix", "rebase", "whole")
+SESSIONS = ("seats", "build", "review", "test", "fix", "rebase", "whole", "ask")
 ENDS = ("landed", "closed", "blocked", "pushed")
 # The lines that are not a card's last stage line (l): its closing lines, the calls beside the review, and a refused
 # landing or a fit (land, fit: landrefused() and fitrec(), lib/claim.sh), and a loopend line (the stop of the review
@@ -525,7 +525,7 @@ def _nomark(s, x, gt):
         s["first"] = {k: x.get(k) for k in FIRST}
     # A whole line can be a card's first line (whole-<parent>, a parent with no card: wrrun(), lib/whole.sh): it is
     # still a priced step, timed from its own time, as no line is before it.
-    if first and step != "whole":
+    if first and step not in ("whole", "ask"):
         pass
     elif _is(*SESSIONS)(x) or (step in ("judge", "split", "grown") and "sec" in x) or (step in ("warm", "fit", "relnotes", *PAST_CALLS) and isinstance(x.get("usage"), dict)) \
             or (step in ("fit", "relnotes", *PAST_CALLS) and isinstance(x.get("unread"), str)):

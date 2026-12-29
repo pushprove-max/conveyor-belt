@@ -373,6 +373,16 @@ class Ask(Base):
         super().setUp()
         os.environ.pop("CONVEYOR_FOREMAN_ASK")  # the seam skips an ask's filing checks: a refusal runs nothing
 
+    def test_plan_preview_does_not_pay_the_filing_judge_twice(self):
+        plan = ("beta", self.b, "planissues", self.t + "/plan.md", "--umbrella")
+        with mock.patch.object(plugin_issue, "judge", return_value=("project", "")) as judge, \
+                mock.patch.object(common_filing, "askfiling", return_value=0) as send:
+            self.assertEqual(common_filing.ask(*plan, "--check", "Fast lane", MINE), (0, ""))
+            judge.assert_not_called()
+            self.assertEqual(common_filing.ask(*plan, "Fast lane", MINE), (0, ""))
+            judge.assert_called_once()
+            self.assertEqual(send.call_count, 2)
+
     def test_refuses_a_plugin_path_in_any_body(self):
         # Bug caught: `ask <project> card`, `testissue`, `parts <parent> --new` or `planissues` filed an issue naming a
         # file of the engine in a host project; the second body of a split or a plan is read too.

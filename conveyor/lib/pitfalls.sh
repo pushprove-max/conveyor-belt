@@ -18,8 +18,7 @@
 # PITFALLS_MIN findings or more from PITFALLS_MIN cards or more. It prints at most PITFALLS_TOP groups, the largest
 # first, each with its count, PITFALLS_MIN examples (the newest, each of another card) and one line written by one
 # call of the judge's seat (askmodel(), lib/askmodel.sh) from those examples; a line that names the project, a person or
-# an outside source is not printed (pitfallnamed()). It writes no file in the project or its state folder (the judge
-# call's scratch folder is a temporary one it removes): the owner puts a line into the card rules by a card.
+# an outside source is not printed (pitfallnamed()). It records judge usage. The owner adds a rule by a card.
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT and IDMARK, which pitfallgroups() reads each finding through
 PITFALLS_DAYS=30 PITFALLS_MIN=3 PITFALLS_TOP=3 PITFALLS_TIMEOUT=300
 PITFALLSASK='Each finding below was accepted by the review of a different card, and all are of one class: the same
@@ -79,7 +78,7 @@ pitfallrule() { # <group json> <the control record, or "">
   # The judge is the review's, as pickcall() (lib/control.sh) runs it: on the reviewer's route (proxyroute()) and on
   # the account a card's review uses (cardaccts(), lib/paths.sh: its second line, else the builder's).
   mapfile -t x < <(SEATCARD='' cardaccts "$2" 2>/dev/null)
-  s=$(SEATCARD='' PROXY_ROLE=reviewer ASKSEAT=judge askmodel "$d" "$PITFALLS_TIMEOUT" "$effort" \
+  s=$(SEATCARD='' PROXY_ROLE=reviewer ASKSEAT=judge ASKSPEND=pitfalls askmodel "$d" "$PITFALLS_TIMEOUT" "$effort" \
     "$(jq -c --arg a "${x[1]-${x[0]-}}" '.account = (if $a == "" then null else $a end)' <<<"$2" 2>/dev/null)" \
     "$PITFALLSASK"$'\n\n'"$(jq -r '.examples | map("- " + .finding) | join("\n")' <<<"$1")"); rc=$?
   a=$(jq -Rrs 'split("\n") | map(gsub("^\\s+|\\s+$"; "") | select(. != "")) | select(length == 1 and (.[0] | startswith("- ") and length <= 300)) | .[0]' "$d/answer" 2>/dev/null)

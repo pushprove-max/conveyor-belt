@@ -7,6 +7,7 @@
 # flag, are asked as with none.
 askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> [<a JSON schema>]
   local d=$1 p=$5 s a agent model acct rc js=() so=false w e
+  local start=$SECONDS use result=ok
   s=$(seat "${ASKSEAT:-builder}" "$4") && jqget "$s" agent agent model model \
     || { echo "no ${ASKSEAT:-builder} model"; return 1; }
   if [ -z "${ASKSEAT:-}" ]; then
@@ -43,6 +44,12 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> 
   # Its login failed and the proxy is the builder's fallback: asked again at once through the proxy.
   case $agent in claude) a=$d/raw ;; opencode|antigravity) a=$d/events ;; *) a=$d/answer ;; esac
   ! loginfallback "$rc" "$agent" "$a" "$d/err" || { PROXY_NOW=1 askmodel "$@"; return; }
+  # Only calls outside a card opt in. Picks, split checks and card notes keep their own usage.
+  if [ -n "${ASKSPEND:-}" ]; then
+    use=$(askuse "$agent" "$d" "$model" "$3" "$((SECONDS - start))") || { echo "could not read usage for $ASKSPEND"; return 1; }
+    [ "$rc" = 0 ] || result=failed
+    record "ask-$ASKSPEND" 0 ask "$result" "$use" || return 1
+  fi
   if [ "$agent" = antigravity ]; then
     if [ "$rc" != 0 ]; then
       w=$(cliwords "$(jq -rRn "$NOSTARTSAID" "$d/events" 2>/dev/null | tr -d '\000')" | jq -Rrs 'split("\n") | map(select(. != "")) | join("; ")')

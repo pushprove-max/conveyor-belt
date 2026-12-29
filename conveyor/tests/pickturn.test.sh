@@ -8,6 +8,31 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pickplan.sh" # ppcards(), ppgh(), ppturn(), ppcount()
 
+# Filing and pitfalls used to discard the usage. Both calls must count once without adding cards to the belt.
+t_contractaskspend() {
+  setup '[]'
+  tune '.prices["cx-1"] = {input:100, output:100, cacheRead:100}' || fail "could not set prices"
+  ctlset '.judge = {cli:"codex",model:"cx-1",effort:"medium"}'
+  echo 'project: local change' > "$STUB/codex-answer"
+  loop plugin-issue --judge <<<"Local change" || fail "filing judge failed"
+  echo '- Check the input.' > "$STUB/codex-answer"
+  fx_in '. "$HERE/lib/pitfalls.sh" && pitfallrule "{\"examples\":[]}" "$(ctl)" && dayspent'
+  [ "$RC" = 0 ] && tail -1 "$T/$CASE/run.out" | jq -e '.usd == 0.0214 and .unpriced == 0' >/dev/null \
+    || fail "daily spend lost a judge call: $(cat "$T/$CASE/run.out") $(st .)"
+  loop snapshot --fresh > "$STUB/ask-snap" && jq -e '
+    .belt == [] and .cost.today == 0.0214 and .cost.week == .cost.today
+    and .cost.todayExact == .cost.today
+    # Rates once omitted both calls, so the forecast used a lower spend than the day total.
+    and .metrics.projection.dayUsd == .cost.today
+    and all(.metrics.rates.h24, .metrics.rates.d7;
+      .usd == 0.0214 and .byStep.judge.usd == .usd and ([.byOrigin[].cards] | add) == 0)' "$STUB/ask-snap" >/dev/null \
+    || fail "judge spend or belt changed: $(jq -c '{belt, cost, rates: [.metrics.rates.h24, .metrics.rates.d7] | map({usd, byStep, byOrigin})}' "$STUB/ask-snap")"
+  # Only the weekly report can show whether it lists standalone calls as unfinished cards.
+  local report
+  report=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/report.sh") || fail "report failed: $report"
+  [[ $report != *"open (no closing line): ask-"* ]] || fail "report left a judge call open: $report"
+}
+
 busyturn() {
   local n
   setup "[$(issue 7 2026-01-01)]"

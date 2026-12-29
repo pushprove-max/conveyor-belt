@@ -318,7 +318,7 @@ relask() { # <prompt> <file>
   local c d s rc
   c=$(ctl 2>/dev/null) || c=''
   d=$(mktemp -d) || { echo "no scratch folder"; return 1; }
-  s=$(askmodel "$d" "$RELNOTES_TIMEOUT" medium "$c" "$1"); rc=$?
+  s=$(ASKSPEND=release-prep askmodel "$d" "$RELNOTES_TIMEOUT" medium "$c" "$1"); rc=$?
   [ -z "$s" ] || { rm -rf "$d"; echo "$s"; return 1; }
   [ "$rc" = 0 ] && [ -n "$(tr -d '[:space:]' < "$d/answer" 2>/dev/null)" ] && cp "$d/answer" "$2" \
     || { rm -rf "$d"; echo "the model gave no notes (exit $rc; 124 is the ${RELNOTES_TIMEOUT}s timeout)"; return 1; }

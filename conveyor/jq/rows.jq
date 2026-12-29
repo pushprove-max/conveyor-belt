@@ -281,7 +281,7 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
           # A whole line can be a card's first line (whole-<parent>, a parent with no card: wrrun(), lib/whole.sh): it is
           # still a priced step, timed from its own time, as no line is before it.
           (if .n == 0 then .first = ($x | {card, issue, mainRed, testFile, noIssue, title, time, branch, base, beyond, lane, cardKind, origin, entry}) else . end
-           | if .n == 0 and $x.step != "whole" then .
+           | if .n == 0 and ($x.step | IN("whole", "ask") | not) then .
            # A judge line is a step of its own: its tokens and usage are the judge's, which the review line's do not hold. It is
            # priced at its model as the engine's spent() prices it (SPENTSTEPS, lib/records.sh). One with no sec ran no call
            # and costs nothing (spent(), lib/records.sh), so it is no step. So is a split line with no sec: its judge was
@@ -290,7 +290,7 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
            # A warm line is priced as a judge line is; one with no usage reached no model, so it is no step either (spent()).
            # So is a fit line (fitrec(), lib/claim.sh): one with a usage holds the fast resolver's judge call, and one with
            # unread a call whose usage could not be read, a step with no price.
-           elif ($x.step | IN("seats", "build", "review", "test", "fix", "rebase", "whole")) or (($x.step | IN("judge", "split", "grown")) and ($x | has("sec")))
+           elif ($x.step | IN("seats", "build", "review", "test", "fix", "rebase", "whole", "ask")) or (($x.step | IN("judge", "split", "grown")) and ($x | has("sec")))
              or (($x.step | IN("warm", "fit", "hiddenauthor", "relnotes")) and ($x.usage | type) == "object") or (($x.step | IN("fit", "hiddenauthor", "relnotes")) and ($x.unread | type) == "string")
              then .s1 += [(if .n == 0 then $x.time else $gt end) as $p | $x | stepline($p)]
                | if $x.step == "whole" and ($x.judge | type == "object" and has("sec")) then

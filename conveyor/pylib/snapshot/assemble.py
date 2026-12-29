@@ -683,6 +683,10 @@ def inputs(f, err, *, live=False):
                 k.livecache.pop("prices")
         else:
             pc, pr, pricedok = parts.priced(f, al)
+    # Price standalone calls with the same table, then keep them out of card counts and the belt.
+    asks = [r for r in pc if r.get("steps") and r["steps"][0]["step"] == "ask"]
+    if asks:
+        pc = [r for r in pc if r not in asks]
     cf, cp = far(f)
     area, fu, builtl = f.text("labels.areaPrefix"), f.text("labels.followup"), f.text("labels.built")
     current, picks = pickrecords(f, c, k, ended, h["only"], iss, area, fu, builtl)
@@ -722,7 +726,7 @@ def inputs(f, err, *, live=False):
     tt = tacards(f)
     guardargs = k.readings, k.samples, k.guardlog, lines, every
     windows = livepart(k, "guards", guardargs, lambda: guardwindows(*guardargs)) if live else guardwindows(*guardargs)
-    i = ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
+    i = ({"hs": h, "control": c, "all": [cs, waits], "asks": asks, "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
             "readings": k.readings, **picks, "live": lv["live"], "others": h.pop("others"),
             "fuch": parts.fufiles(f, tt["queued"]),
             "foreman": {"delivery": wakes.status(folder, ht)},

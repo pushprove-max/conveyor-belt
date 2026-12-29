@@ -28,7 +28,8 @@ def refresh(path, cache):
         prefix, first, cards, lines = b"", 1, {}, []
     added = data[len(prefix):]
     for line in views.records(added, first, required=("card",)):
-        cards.setdefault(line["card"], []).append(line)
+        if line.get("step") != "ask":  # Spend only, never a card to revive or advance.
+            cards.setdefault(line["card"], []).append(line)
         lines.append(line)
         progress()
     cache[path] = key, data, first + added.count(b"\n"), cards, lines
