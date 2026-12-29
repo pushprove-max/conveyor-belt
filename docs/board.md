@@ -3887,13 +3887,13 @@ notes card, Released, Notes missing, Suite not run, Ready to release.
 
 Below the version box and any Diff Scan warnings, three numbered steps each have a status chip.
 
-1. **Release Notes** has **Preview & Edit Notes** when notes exist and **Show N changes** when there are changes.
+1. **Release notes** has **Preview & Edit Notes** when notes exist and **Show N changes** when there are changes.
    The step shows the notes draft `<version>.md` in the state folder, "drafted", or
    `docs/releases/<version>.md` on `main`, "written". With neither, the step says "missing: Draft notes writes it".
    The release writes the draft into its release commit as `docs/releases/<version>.md`. A run that an older version
    of Conveyor started can still wait for a card that adds the notes to `main`. Then the step is in progress, names
    the card and shows **Stop**.
-2. **Full Release Suite**: the whole suite on the head of `main`. It shows passed or failed, with the commit and the time, or
+2. **Full test suite**: the whole suite on the head of `main`. It shows passed or failed, with the commit and the time, or
    "Not run". A release made with `release-run skip` ran no suite, so the step shows "Not run". When the suite ended and the run makes the coverage map, the step shows passed or failed with the
    commit, and its failed test files, and says that the run makes the coverage map. This is also true while the map runs
    after the suite's status could not be posted. When the suite passed on `main`'s head and the version has release notes,
@@ -3901,13 +3901,12 @@ Below the version box and any Diff Scan warnings, three numbered steps each have
    first" (with "(about N min)" when the suite took at least a minute) because **Release** cannot reuse that run.
    **Stop** still shows, and stops only the map. **Release** and **Release anyway** wait until the map is made. Once the
    map ends or stops, the suite's result stays, except when the suite's status could not be posted: then the run ends
-   refused, the failure reason shows under Full Release Suite, and **Release** does not count that run as a passed suite. While the suite runs, the measure **Test files** shows the test files done of all the test files, with a bar. A **Release** that uses
+   refused, the failure reason shows under Full test suite, and **Release** does not count that run as a passed suite. While the suite runs, the measure **Test files** shows the test files done of all the test files, with a bar. A **Release** that uses
    a suite that passed or failed before runs no test file. It shows this bar from that suite's log when the release log
    has file totals. When `release-prep` reused an earlier green run and wrote no release log, the Board has no file
-   total and shows no bar. When the suite ends with file totals, its chip shows files done out of all files and
-   how many failed. The bar shows passed, failed and remaining files. The step lists the failed files. **Fixes of this run** is a measure
-   of the fix cards that landed of all the fix cards. A test case that ran out of time shows as "<case>: timed out". When release-prep runs the failed
-   cases again, the step says how many of the failed cases are done, and what runs now, with when it last moved.
+   total and shows no bar. When the suite ends with file totals, the bar shows how many files passed, failed or
+   did not run. When release-prep runs the failed cases again, the step shows how many are done, what runs now
+   and when it last moved.
    Each failed case runs again one time. The bar then shows the test files of the run now. Under it, a "First run:" heading shows. Below the heading are the number of test
    files done and failed, and the names of the failed files. When the run under way, or the last run,
    runs test files, the step says how: one by one or in parallel. A **Release** that uses the suite that passed or
@@ -3915,17 +3914,20 @@ Below the version box and any Diff Scan warnings, three numbered steps each have
    passes of an earlier run, on the same commit or an earlier one. A run that runs only some files again, and keeps
    the passes of the other files, shows its mode. A full test run in progress shows here too. When **Release** is
    enabled (or waits on the coverage map after a passed suite), the step also says what it does: "Uses the suite that
-   passed at <time> on <commit>", or "Runs the suite first (about N min)". When the suite failed and fix cards were filed for it (see `docs/releases.md`), the step says
-   how many of them have landed, and lists each fix card with its issue link and its state: open, landed, or closed with no landed card. One line under them
-   says what happens next: "The suite runs again when every fix has landed"; when every fix has landed, that the
-   suite runs again when their commits are on the branch it tests and no other card is open; "The suite runs again
-   now" when Conveyor has started it; or, when a fix card was closed with no landed card, that the release waits for
-   the Foreman.
-3. **Release** shows the tag and the GitHub release. The **Release** button here and the one in the version box
-   do the same thing. When the button is disabled, the step says why.
+   passed at <time> on <commit>", or "Runs the suite first (about N min)".
+3. **Release** shows what happens to the tag and the GitHub release. When the suite fails, the version box
+   holds the buttons to run the suite again or to release over the failure.
 
-When a run stops, each reason that it gave shows under its step: a notes reason under step 1, a suite reason under
-step 2, other reasons under step 3. The reasons show only while the version field has the version of that run.
+Below the steps, **Open card** shows a fix card. Conveyor runs the suite again when the fixes have landed,
+their commits are on the branch it tests and no other card is open. With no fix card, click **Run full test suite**
+to check the latest commit.
+
+**Failed tests** and **Flaky tests** group the results by file. The first failed file opens for you.
+Open a row to read each test name and its first failure line. **Show output** opens the output when Conveyor
+kept it. **Open in Tests** opens the file in File Explorer. After 20 files, click **Show more** for the rest.
+A flaky test passed when it ran again. It does not stop the release.
+
+Other reasons stay under the step that stopped. The reasons show only while the version field has the version of that run.
 
 The version field has the version to release. This is the newest `docs/releases/<version>.md` on `main` that is higher
 than the newest tag. If there is none, it is the next minor version after the newest tag. When you type another
@@ -3991,8 +3993,8 @@ To release from the panel:
    says that the text changed after the last save. These breaks do not stop the save. The release checks the notes style again and
    refuses notes that break it.
 3. If **Release** says "needs the whole suite to succeed on main's head (<commit>)", click **Run the full test suite**.
-4. Wait for the suite. While it runs, **Release** says "the suite is running (N of M files)". If it fails, **Release**
-   says "the suite failed: <count> failures". Fix the failures, then run the suite again.
+4. Wait for the suite. While it runs, **Release** says "the suite is running (N of M files)". If it fails,
+   check the fix cards and the failed tests below the steps.
 5. When the version has notes and the suite passed on the head of `main`, **Release** is enabled. Click it, then
    click again. A **Run full test suite** that passed on the head of `main` also counts: step 2 says "The full test
    suite passed on <commit>", and the release uses that pass.

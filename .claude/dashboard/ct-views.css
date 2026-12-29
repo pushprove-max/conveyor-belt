@@ -205,6 +205,74 @@
 .release-steps .release-cases { margin-block: 0; font-size: var(--fs-xs); }
 .release-steps [data-figure="suite-mode"] { font-weight: 700; }
 .release-left { background: var(--surface-2); }
+.release-red .section-box, .failed-box {
+  padding: 14px 16px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface);
+}
+[data-ct-sub="release"] .page-panel:has(.release-red) {
+  max-width: 1180px; margin-inline: auto; border-radius: 14px; box-shadow: none;
+}
+[data-ct-sub="release"] .page-panel:has(.release-red) > .panel-head { padding-block: 15px; border-bottom-color: var(--border); }
+[data-ct-sub="release"] #main-col .page-panel:has(.release-red) > .panel-body { padding-bottom: 16px; }
+.release-red .rows.release-steps { grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); }
+.release-red .release-head { flex-direction: row; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.release-red .release-go { margin-left: auto; }
+.release-red .release-info:has(> strong:first-child + input) { column-gap: 4px; }
+.release-red .release-version {
+  field-sizing: content; min-width: 6ch; max-width: 100%; width: auto; padding: 0; font: inherit;
+  font-weight: 700; background: transparent; border-color: transparent;
+}
+.release-red .release-version:hover { border-color: var(--border); }
+.release-red .section-head { font-size: 14px; }
+.release-red .section-box, .release-red .release-tools, .release-red .release-go { gap: 8px; }
+.release-red .release-tools { margin-top: 4px; }
+.release-red .release-tools > details { margin-top: 0; }
+:root .release-red .btn, :root .failed-box .btn {
+  display: inline-flex; align-items: center; border-radius: 8px; min-height: 36px; padding: 8px 12px;
+  font-size: 13px; font-weight: 600; text-decoration: none;
+}
+.release-red .btn:not(.btn-primary):not(:hover), .failed-box .btn:not(.btn-primary):not(:hover) {
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+}
+.failed-box { min-width: 0; overflow-wrap: anywhere; }
+.failed-box .chip > .ico { display: none; }
+.failed-next { border-left: 4px solid #7c93ff; background: var(--surface-2); }
+.failed-manual { border-left-color: var(--warn); }
+.failed-manual .btn, .failed-list + .btn { margin-top: 12px; }
+.failed-next > strong, .failed-heading h3 { margin: 0; font-size: 15px; }
+.release-red .release-steps [data-step] .release-line, .failed-meta {
+  color: var(--muted); font-size: 13px; line-height: 1.45;
+}
+p.failed-meta { margin: 6px 0 0; }
+.failed-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 12px; }
+.failed-heading, .failed-fix, .failed-file > summary, .failed-actions {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+}
+.failed-fix, .failed-file { border: 1px solid var(--border); border-radius: 9px; }
+.failed-fix { gap: 10px; padding: 10px 12px; background: var(--surface); }
+.failed-fix strong, .failed-case b { font-size: 13.5px; }
+.failed-file { border-left: 4px solid var(--bad); background: var(--surface-2); }
+.failed-file:has(> summary > .chip-warn) { border-left-color: var(--warn); }
+.failed-file > summary { gap: 8px 10px; padding: 11px 14px; min-height: 44px; list-style: none; cursor: pointer; }
+.failed-file > summary::-webkit-details-marker { display: none; }
+.failed-file > summary::before {
+  content: ""; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+  transform: rotate(-45deg); flex: none;
+}
+.failed-file[open] > summary::before { transform: rotate(45deg); }
+.failed-file > summary code { font: 650 13px var(--mono); }
+.failed-file > summary .chip:last-child, .failed-fix .btn { margin-left: auto; }
+.failed-body > div { padding: 11px 14px 11px 31px; border-top: 1px solid var(--border); }
+.failed-case { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; justify-items: start; }
+.failed-actions .output { margin: 0; }
+.failed-actions .output[open] { flex-basis: 100%; }
+.failed-actions .output > summary { list-style: none; }
+@media (max-width: 600px) {
+  .release-red .release-go { margin-left: 0; }
+  .release-red .section-head { justify-content: flex-start; }
+  .release-red .release-line time { white-space: normal; }
+  .failed-file > summary .chip:last-child, .failed-fix .btn { margin-left: 0; }
+  .failed-body > div { padding-left: 14px; }
+}
 .release-machine-steps { margin: 0; padding: 0; list-style: none; gap: 4px; }
 .release-machine-steps .chip { border-radius: 4px; padding: 2px 6px; font-size: 10px; font-weight: 700; }
 .release-steps [data-step="release"] .release-line { color: var(--text); font-size: var(--fs-sm); }

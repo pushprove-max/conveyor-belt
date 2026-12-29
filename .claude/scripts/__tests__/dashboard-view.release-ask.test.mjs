@@ -8,6 +8,116 @@ import { telemetryPage } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
+test('Release: failed files buried fix cards and printed relnotes rerun logs under step 1', async () => {
+  const d = full(), rec = d.panels.release.data.records[0], file = d.panels.tests.data.tests.files[0].file;
+  rec.release.drafts = [rec.release.next];
+  const files = [file, ...Array.from({ length: 11 }, (_, i) => `test-${i}.js`)];
+  const alone = files.map((f) => ({ case: f + ': relnotes', verdict: 'failed', line: 'FAIL [relnotes]: bad `tag`' }));
+  alone[0].output = 'expected tag was missing';
+  alone.push({ case: file + ': second', verdict: 'failed', line: 'second check failed', output: 'second output kept' });
+  alone.push({ case: 'retry.sh: once', verdict: 'flaky', line: 'timed out' });
+  rec.suites = [{ kind: 'release', version: rec.release.next, step: 'release-prep', state: 'failed', sha: rec.release.head,
+    since: d.updatedAt, ended: d.updatedAt, files: { failed: [...files, 'retry.sh'], done: 746, of: 746 }, alone,
+    reasons: [`${file}: relnotes: failed (raw log): rerun failed, so it blocks the release`],
+    fixes: [{ issue: 63, state: 'open' }, { issue: 64, state: 'open' }] }];
+  const w = telemetryPage('release', { list: ['release', 'belt', 'tests'] });
+  deliver(w, d);
+  const panel = w.document.querySelector('#panel-release'), rows = panel.querySelectorAll('.failed-file');
+  assert.equal(panel.querySelectorAll('.release-steps + .failed-next .failed-fix').length, 2);
+  // Suite bar excludes flaky files from Passed (E4).
+  const bar = panel.querySelector('[data-step="full-suite"] .segbar');
+  assert.equal(bar.querySelector('.bench-fill-ok').style.flexGrow, '733');
+  assert.equal(bar.querySelector('.bench-fill-warn').style.flexGrow, '1');
+  assert.equal(bar.querySelector('.bench-fill-bad').style.flexGrow, '12');
+  panel.querySelector('.failed-fix button').click();
+  assert.match(w.document.querySelector('#card-inspect').textContent, /Rebuild the dashboard/);
+  w.document.querySelector('#card-inspect [data-close-overlay]').click();
+  assert.equal(rows.length, 13);
+  assert.equal(rows[0].open, true);
+  assert.equal(panel.querySelectorAll('.failed-file[open]').length, 1);
+  assert.match(rows[12].textContent, /once.*timed out/);
+  assert.doesNotMatch(panel.textContent, /raw log|so it blocks|FAIL \[/);
+  assert.doesNotMatch(panel.querySelector('.release-steps').textContent, /relnotes/);
+  assert.equal(rows[0].querySelector('.failed-case code').textContent, 'tag');
+  // One Show output control sits beside Open in Tests even when multiple cases keep output (E5).
+  assert.equal(rows[0].querySelectorAll('.failed-case .output').length, 0);
+  assert.equal(panel.querySelectorAll('.failed-file .failed-actions .output').length, 1);
+  rows[0].querySelector('.output summary').click();
+  assert.match(rows[0].querySelector('.output[open]').textContent, /expected tag was missing/);
+  assert.match(rows[0].querySelector('.output[open]').textContent, /second output kept/);
+  rows[0].querySelector('.failed-actions > button').click();
+  await settle();
+  const opened = w.document.querySelector(`.tests-row[data-file="${file}"] .tests-name`);
+  assert.equal(opened?.getAttribute('aria-expanded'), 'true', w.location.href + ' ' + w.document.querySelector('#panel-tests')?.textContent.slice(0, 350));
+  assert.equal(w.document.querySelector('.tests-preview'), null);
+});
+
+test('Release: a run with no fix card hid the rerun action and files beyond the first 20', () => {
+  const d = full(), rec = d.panels.release.data.records[0];
+  rec.release.drafts = [rec.release.next];
+  rec.suites = [{ kind: 'release', version: rec.release.next, step: 'release-prep', state: 'failed', sha: rec.release.head,
+    since: d.updatedAt, ended: d.updatedAt, cases: Array.from({ length: 21 }, (_, i) => 'test-' + i + '.js: check') }];
+  const w = telemetryPage('release');
+  deliver(w, d);
+  const panel = w.document.querySelector('#panel-release');
+  assert.match(panel.querySelector('.failed-next').textContent, /21 tests failed.*no card fixes them/);
+  assert.equal(panel.querySelectorAll('.failed-file').length, 20);
+  // A live redraw before clicking Show more must not leave the button appending to a detached list (E1).
+  const refreshed = clone(d);
+  refreshed.panels.release.data.records[0].suites[0].ended = new Date(Date.parse(d.updatedAt) + 60e3).toISOString();
+  const moreBtn = () => panel.querySelector('.failed-box .show-more [data-act="list-more"]');
+  const showMoreBefore = panel.querySelector('.failed-box .show-more');
+  assert.equal(showMoreBefore.hidden, false);
+  next(w, refreshed);
+  assert.notEqual(panel.querySelector('.failed-box .show-more'), showMoreBefore);
+  moreBtn().click();
+  assert.equal(panel.querySelectorAll('.failed-file').length, 21);
+  // Persists across another live redraw via ctx.more.
+  const refreshed2 = clone(refreshed);
+  refreshed2.panels.release.data.records[0].suites[0].ended = new Date(Date.parse(d.updatedAt) + 120e3).toISOString();
+  next(w, refreshed2);
+  assert.equal(panel.querySelectorAll('.failed-file').length, 21);
+  // A second failed suite in the same project starts collapsed to 20 files with Show more visible (E6).
+  const secondRun = clone(d);
+  secondRun.panels.release.data.records[0].suites[0].since = new Date(Date.parse(d.updatedAt) + 300e3).toISOString();
+  secondRun.panels.release.data.records[0].suites[0].ended = new Date(Date.parse(d.updatedAt) + 360e3).toISOString();
+  next(w, secondRun);
+  assert.equal(panel.querySelectorAll('.failed-file').length, 20);
+  assert.equal(panel.querySelector('.failed-box .show-more').hidden, false);
+  const again = panel.querySelector('.failed-next button');
+  assert.equal(again.textContent, 'Run full test suite');
+  again.click();
+  again.click();
+  assert.ok(panel.querySelector('.release-mode'));
+});
+
+test('Release: closed fixes must not be hidden or tell the operator to do nothing', () => {
+  const d = full(), rec = d.panels.release.data.records[0];
+  rec.release.drafts = [rec.release.next];
+  rec.suites = [{ kind: 'release', version: rec.release.next, step: 'release-prep', state: 'failed', sha: rec.release.head,
+    since: d.updatedAt, ended: d.updatedAt, files: { failed: ['a.js', 'b.js'], done: 2, of: 2 },
+    alone: [{ case: 'a.js: one', verdict: 'failed', line: 'boom' }, { case: 'b.js: two', verdict: 'failed', line: 'boom' }],
+    fixes: [{ issue: 63, state: 'open' }, { issue: 64, state: 'closed' }] }];
+  const w = telemetryPage('release', { list: ['release', 'belt'] });
+  deliver(w, d);
+  const panel = w.document.querySelector('#panel-release');
+  // E3: one closed fix alongside an open fix still blocks the suite.
+  const mixed = panel.querySelector('.failed-next');
+  assert.ok(mixed.classList.contains('failed-manual'));
+  assert.doesNotMatch(mixed.textContent, /do not have to do anything/i);
+  assert.match(mixed.textContent, /#64 closed without landing/);
+  assert.equal(mixed.querySelectorAll('.failed-fix').length, 1);
+  // E2: closing the last fix keeps the action box with the failed-test count and Run full test suite.
+  const closedOnly = clone(d);
+  closedOnly.panels.release.data.records[0].suites[0].fixes = [{ issue: 64, state: 'closed' }];
+  next(w, closedOnly);
+  const box = panel.querySelector('.failed-next');
+  assert.ok(box && box.classList.contains('failed-manual'));
+  assert.match(box.textContent, /2 tests failed.*no card fixes them/);
+  assert.match(box.textContent, /#64 closed without landing/);
+  assert.equal(box.querySelector('button').textContent, 'Run full test suite');
+});
+
 test('Release: the last tag must not hide the next version’s blocked reason in step 3', () => {
   const d = full(), rec = d.panels.release.data.records[0];
   rec.suites = [{ kind: 'release', step: 'release', version: '1.2.0', state: 'released',
@@ -50,9 +160,9 @@ test('Release: the notes link and guarded step buttons must stay with their own 
       const head = card.querySelector('.release-head');
       assert.ok(head.querySelector(':scope > .release-info + .release-go'));
       const box = w.getComputedStyle(head);
-      assert.equal(box.flexDirection, 'column');
+      assert.equal(box.flexDirection, card === b ? 'row' : 'column');
       assert.equal(box.alignItems, 'center');
-      assert.equal(box.gap, '12px');
+      assert.equal(box.gap, card === b ? '8px' : '12px');
     }
   }
   style.remove();
@@ -66,8 +176,8 @@ test('Release: the notes link and guarded step buttons must stay with their own 
   const suite = b.querySelector('[data-step="full-suite"]');
   assert.ok(suite.querySelector('.segbar .bench-fill-bad'));
   assert.match(suite.querySelector('[data-step="run"]').textContent, /4 s/);
-  const release = (i, action) => act(cards()[i].querySelector('[data-step="release"]'), action);
-  assert.equal(release(1, 'release').disabled, true);
+  const release = (i, action) => act(cards()[i].querySelector(i === 1 ? '.release-head' : '[data-step="release"]'), action);
+  assert.equal(cards()[1].querySelector('[data-act="release"]'), null, 'the failed suite only offers guarded overrides');
   for (const [i, action] of [[1, 'release-anyway'], [0, 'release']]) {
     const before = w.posts.length;
     release(i, action).click();

@@ -14,9 +14,47 @@ vm.createContext(g);
 for (const f of ['parts/release-skip.js', 'panels/release.js']) vm.runInContext(readFileSync(new URL(`../../dashboard/${f}`, import.meta.url), 'utf8'), g);
 const { stateOf, waitsOf, stepMore, machineSaid } = g.mod.rules;
 
+test('Failed tests: relnotes logs leaked into notes and file totals counted flaky reruns twice', () => {
+  const app = { core: (init) => init({ bind: () => {} }), part: (_, make) => { app.tests = make(); } };
+  for (const part of ['app-steps', 'failed-tests']) {
+    vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${part}.js`, import.meta.url), 'utf8'), { window: { DASH_APP: app } });
+  }
+  const run = { step: 'release-prep', cases: ['relnotes', 'tests:b.js'], files: { failed: ['a.sh', 'tests/b.js'] },
+    alone: [
+      { case: 'a.sh: relnotes', verdict: 'failed', line: 'FAIL [relnotes]: wrong tag (at a.sh:42: check(tag))\nstack' },
+      { case: 'tests/b.js: slow', verdict: 'flaky', line: '✖ slow (1.234ms) (at b.js:9: assert(false))' },
+      { file: 'a.sh', case: 'limit', verdict: 'failed', line: 'limit: ' + 'x'.repeat(161) },
+      { file: 'other/a.sh', case: 'limit', verdict: 'failed', line: 'not ok 1 - limit' },
+    ] };
+  const { failed, flaky } = app.tests.groups(run);
+  assert.equal(failed.length, 2);
+  assert.equal(failed[1].label, 'other/a.sh', 'files with the same basename must be distinguishable');
+  assert.equal(failed[0].tests.length, 2);
+  assert.equal(failed[0].tests[0].why, 'wrong tag');
+  assert.equal(failed[0].tests[1].why, 'x'.repeat(160));
+  assert.equal(flaky.length, 1);
+  assert.equal(flaky[0].tests[0].why, 'Failed with no message. Its output has the details.');
+  assert.equal(failed[1].tests[0].why, flaky[0].tests[0].why);
+  assert.equal(g.mod.rules.stepOf('a.sh: relnotes: failed', run, failed), null);
+  assert.equal(g.mod.rules.stepOf('release notes missing', run, failed), 0);
+  assert.equal(app.tests.groups({ ...run, fixes: [{ issue: 1, state: 'open' }] }).blocked, false);
+  assert.equal(app.tests.groups({ ...run, fixes: [{ issue: 1, state: 'closed' }] }).blocked, true);
+  assert.equal(app.tests.groups({ ...run, waitStopped: '2026-12-01T10:00:00Z' }).blocked, true);
+});
+
 test('fileResult: a suite chip must count a file with two failed cases once and never invent a total', () => {
   const run = { files: { done: 3, of: 4 }, cases: ['a.js: one', 'a.js: two', 'b.js: three'] };
-  assert.equal(g.mod.rules.fileResult(run).label, '3/4 · 2 failed');
+  const plain = g.mod.rules.fileResult(run);
+  assert.equal(plain.label, '3/4 · 2 failed');
+  assert.equal(plain.passed, 1);
+  assert.equal(plain.flaky, 0);
+  // Single source of truth for passed/flaky counts shared by summary text and suite bar (E7).
+  const withFlaky = g.mod.rules.fileResult({ files: { done: 10, of: 10 } }, ['a.js'], 2);
+  assert.equal(withFlaky.passed, 7);
+  assert.equal(withFlaky.flaky, 2);
+  const over = g.mod.rules.fileResult({ files: { done: 2, of: 2 } }, ['a.js'], 2);
+  assert.equal(over.passed, 1);
+  assert.equal(over.flaky, 0);
   delete run.files.of;
   assert.equal(g.mod.rules.fileResult(run).label, '');
 });

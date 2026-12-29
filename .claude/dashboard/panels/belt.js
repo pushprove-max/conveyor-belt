@@ -198,6 +198,7 @@
   // v2: card c's Card Inspector (parts/belt-inspect.js), at tab or the one it showed, with the card's buttons on
   // Seats & Actions and its step and live lines in its summary (inspectLines). from: the control pressed.
   const inspect = (ctx, c, from, tab = null) => INSPECT.open(ctx, c, { tab, from, acts: (box, x) => cardActs(box, x, ctx, canOf(x)), lines: (x) => inspectLines(ctx, x) });
+  window.DASH_APP.beltCard = { doing, inspect };
   function inspectButton(ctx, li) {
     const b = ctx.h('button', 'btn btn-primary', 'Inspect');
     b.type = 'button';

@@ -110,6 +110,12 @@
   const value = (v) => (v === '' ? chip('Empty', 'quiet') : h('code', v.includes('\n') ? 'finding-code' : 'why-code', v));
   // A case's first failure line without the runner's "FAIL [<case>]: " before it.
   const caseLine = (c) => { const line = typeof c.line === 'string' ? c.line : '', own = `FAIL [${c.name}]: `; return line.startsWith(own) ? line.slice(own.length) : line; };
+  // failat.sh appends the source location and code to the end of the failure.
+  function caseParts(c) {
+    const whole = caseLine(c), at = /^([\s\S]*?) \(at ([^()\s]+:\d+(?::[\s\S]*)?)\)$/.exec(whole);
+    return { said: at ? at[1] : whole, place: at?.[2] };
+  }
+  window.DASH_APP.caseParts = caseParts;
   // A failing test file's row in a step (testFails' fold): its name as a code span, a result chip ("Timed out" for the
   // file the run's timeout names and a file its own limit stopped: late, else "Failed") and its time when the record
   // gives one (sec). It is a closed fold:
@@ -123,15 +129,15 @@
     const head = h('span', 'test-file-head'), name = h('code', 'why-code test-file-name', x.file || 'Test file not named');
     head.append(name, chip(late ? 'Timed out' : 'Failed', 'bad'), h('span', 'test-file-sec', num(x.sec) ? took(x.sec) : ''));
     const parts = named.map((c) => {
-      const box = h('div', 'finding-parts test-case-parts'), whole = caseLine(c), at = /^([\s\S]*?) \(at ([^()\s]+:\d+(?::[\s\S]*)?)\)$/.exec(whole);
-      const said = at ? at[1] : whole, eg = /\bexpected:?\s+([\s\S]+?),?\s+(?:but\s+)?got:?\s+([\s\S]+)$/i.exec(said);
+      const box = h('div', 'finding-parts test-case-parts'), { said, place } = caseParts(c);
+      const eg = /\bexpected:?\s+([\s\S]+?),?\s+(?:but\s+)?got:?\s+([\s\S]+)$/i.exec(said);
       // A TAP case's own values (testfails(): its block's expected and actual) win over those its line says.
       const want = typeof c.expected === 'string' ? c.expected : eg ? eg[1] : null, got = typeof c.actual === 'string' ? c.actual : eg ? eg[2] : null;
       box.dataset.case = c.name;
       labelledPart(box, 'Case', h('code', 'why-code test-case-name', c.name));
       if (want !== null) labelledPart(box, 'Expected', value(want));
       if (got !== null) labelledPart(box, 'Got', value(got));
-      labelledPart(box, 'Output', lines([...said.split('\n'), ...(at ? [`at ${at[2]}`] : [])]));
+      labelledPart(box, 'Output', lines([...said.split('\n'), ...(place ? [`at ${place}`] : [])]));
       return box;
     });
     const own = named.length ? [] : [x.fail, x.at].filter((s) => typeof s === 'string' && s.trim());

@@ -24,10 +24,8 @@
 // (one that did not start on this machine lists the reason, with the fix line and Run suite again); a run
 // here shows no machine line or steps; step 2 shows the mode of the run under way and of the last run. Stop (`release-run stop <version>`, the version of the run it stops, a second click too) shows while a run is
 // under way and while a run waits on its notes card or on open cards (`release-run stop <since>` of the waiting run: it ends
-// that wait, and nothing once that run has started again), else not. Each reason a refused or failed run printed shows under the step it belongs to, and each failed case
-// release-prep judged flaky (it passed its one rerun) under the suite's step, and beside a red result the fix cards of
-// that run (its record's fixes), each with its state, and what happens next. The panel is Small by default: in that
-// narrow column every line wraps, a change's title too.
+// that wait, and nothing once that run has started again), else not. Test failures and fix cards
+// follow the steps. Other reasons stay under the step that stopped.
 (() => {
   // The version's form and when Release without tests is offered: parts/release-skip.js, which the Pulse pane uses too.
   const { VERSION, skipOf } = window.DASH_RELEASE_SKIP;
@@ -215,7 +213,12 @@
   }
 
   // Which step a reason a run printed belongs to: the notes, the suite, else the release.
-  function stepOf(reason, run) {
+  function stepOf(reason, run, files) {
+    // reljudge and release print each test again. The file rows already hold these cases.
+    if (files.some(({ file, tests }) => reason.startsWith(file + ':') || reason === file
+      || tests.some(({ name }) => reason.startsWith(name + ':')))) return null;
+    if (/^(?:failed files:|FAIL \[)|: rerun |so it blocks the release/i.test(reason)
+      || files.some(({ file }) => reason.startsWith('failed: ' + file))) return files.length ? null : 1;
     if (/docs\/releases\/|notes/i.test(reason)) return 0;
     if (run.step === 'release-prep' || /suite|moved/i.test(reason)) return 1;
     return 2;
@@ -392,7 +395,7 @@
     const h = ctx.h, li = h('li', 'row section-box'), head = h('div', 'section-head');
     li.dataset.step = name.toLowerCase().replace(/\s+/g, '-');
     li.dataset.state = state;
-    const title = { 'Release notes': '1. Release Notes', 'Full suite': '2. Full Release Suite', Release: '3. Release' };
+    const title = { 'Release notes': '1. Release notes', 'Full suite': '2. Full test suite', Release: '3. Release' };
     const [status, tone] = STATUS[state];
     head.append(h('span', 'step-name', title[name]), ctx.chip(label || status, tone));
     const text = typeof line === 'string' ? h('span', null, line) : line;
@@ -401,12 +404,15 @@
     return li;
   }
 
-  function fileResult(x) {
+  function fileResult(x, failed, flaky = 0) {
     const f = x.files && typeof x.files === 'object' ? x.files : {};
     const of = num(f.of) && f.of > 0 ? f.of : null;
-    const names = Array.isArray(f.failed) ? f.failed : [...new Set(list(x.cases).map((c) => String(c).split(': ')[0]))];
+    const names = Array.isArray(failed) ? failed
+      : Array.isArray(f.failed) ? f.failed : [...new Set(list(x.cases).map((c) => String(c).split(': ')[0]))];
+    const flakyN = num(f.done) && num(flaky) && f.done >= names.length + flaky ? flaky : 0;
+    const passed = num(f.done) ? Math.max(0, f.done - names.length - flakyN) : 0;
     const label = of && num(f.done) ? `${f.done}/${of}${names.length ? ` · ${names.length} failed` : ''}` : '';
-    return { done: f.done, of, names, label };
+    return { done: f.done, of, names, flaky: flakyN, passed, label };
   }
 
   // A finished suite with file totals shows the counts in its heading and the breakdown in a bar.
@@ -421,15 +427,17 @@
       out.push(p);
     } else if (result?.label) {
       out.push(window.DASH_APP.use('metrics-spark').segbar(ctx, [
-        ['bench-fill-ok', f.done - names.length, 'Passed'],
+        ['bench-fill-ok', f.passed, 'Passed'],
+        ['bench-fill-warn', f.flaky, 'Flaky'],
         ['bench-fill-bad', names.length, 'Failed'],
         ['release-left', of - f.done, 'Not run'],
-      ], `${f.done} of ${of} files done, ${names.length} failed`));
+      ], `${f.done} of ${of} files done, ${f.passed} passed, ${names.length} failed${f.flaky ? `, ${f.flaky} flaky` : ''}`));
     } else if (num(f.done)) {
       const p = h('p', 'row-meta fact-row');
       p.append(T.count(f.done, f.done === 1 ? 'file done' : 'files done'), ...bad);
       out.push(p);
     }
+    if (result) return out;
     if (names.length) {
       const ul = h('ul', 'release-cases');
       ul.dataset.list = 'failed';
@@ -464,57 +472,28 @@
     return [p, ...counts(ctx, r, true), first, ...counts(ctx, run, false)];
   }
 
-  // The failed cases of release-prep's red suite that passed their one rerun (the record's alone, verdict flaky; T:
-  // ctx.text, whose rerunSaid says how a record an older engine saved ran them): they block nothing, and a suite whose
-  // every failed case is one of them passed.
-  function flakyList(h, T, x) {
-    const cases = list(x.alone).filter((c) => c && c.verdict === 'flaky');
-    if (!cases.length) return null;
-    const ul = h('ul', 'release-cases');
-    ul.dataset.list = 'flaky';
-    cases.forEach((c) => ul.append(h('li', null, `${String(c.case)}: judged flaky, ${T.rerunSaid(c)}`)));
-    return ul;
-  }
-
-  // The fix cards of a red run (its record's fixes, lib/fulltest.sh relfixes()): each with its issue link and state,
-  // then one line on what happens next. A fix closed with no landed card holds the release for the Foreman; else the
-  // suite runs again once every fix has landed, and "now" only when the record's restarted says relfixes() started it:
-  // until then a push owed, a pull request not merged or another open card holds it. A run with no fixes: null.
-  const FIXSTATE = { open: 'open', landed: 'landed', closed: 'closed with no landed card' };
-  function fixesList(h, ctx, x, url) {
-    // A fix card with no GitHub issue (rules.releaseissues off) has issue null and its card id.
-    const fx = list(x.fixes).filter((f) => f && Object.hasOwn(FIXSTATE, f.state) && ((num(f.issue) && f.issue > 0) || (f.issue === null && typeof f.card === 'string' && f.card !== '')));
-    if (!fx.length) return null;
-    const box = h('div', 'release-fixes');
-    box.dataset.list = 'fixes';
-    const ul = h('ul', 'release-cases');
-    fx.forEach((f) => {
-      const li = h('li', null);
-      li.dataset.state = f.state;
-      li.append(f.issue === null ? f.card : ctx.issueLink({ issue: f.issue, url: url ? `${url}/issues/${f.issue}` : null }), `: ${FIXSTATE[f.state]}`);
-      ul.append(li);
-    });
-    const closed = fx.filter((f) => f.state === 'closed').map((f) => (f.issue === null ? f.card : `#${f.issue}`));
-    // waitStopped: `release-run stop` ended the wait (relstopwaiting(), lib/fulltest.sh); the run keeps its failed suite.
-    const next = typeof x.waitStopped === 'string' ? 'The wait was stopped. The suite does not run again by itself.'
-      : closed.length
-      ? `${closed.join(', ')} ${closed.length === 1 ? 'was' : 'were'} closed with no landed card: the release waits for the Foreman.`
-      : !fx.every((f) => f.state === 'landed') ? 'The suite runs again when every fix has landed.'
-        : typeof x.restarted === 'string' ? 'The suite runs again now.'
-          : 'Every fix has landed. The suite runs again when their commits are on the branch it tests and no other card is open.';
-    const p = h('p', 'row-meta', next);
-    p.dataset.figure = 'fixes-next';
-    const done = h('p', 'row-meta fact-row');
-    done.append(ctx.text.measure('Fixes of this run', fx.filter((f) => f.state === 'landed').length, `${fx.length} landed`));
-    box.append(done, ul, p);
-    return box;
+  // Keep the wait state even when the last fix has landed or the operator stopped the wait.
+  function fixNext(run, { fixes, failed }) {
+    if (run.waitStopped) return 'The wait was stopped. The suite does not run again by itself.';
+    const closed = list(run.fixes).filter((f) => f?.state === 'closed').map((f) => f.issue ? '#' + f.issue : f.card);
+    if (closed.length) return `${closed.join(', ')} closed without landing. The release waits for the Foreman.`;
+    if (fixes.length) {
+      const covered = new Set(fixes.flatMap((f) => list(f.files)));
+      if (fixes.length === 2 && failed.every((r) => covered.has(r.file))) {
+        return `Two fix cards cover all ${failed.length} failed files. When both have landed, the suite starts again by itself.`;
+      }
+      return 'The suite runs again when every fix has landed.';
+    }
+    if (run.restarted) return 'The suite runs again now.';
+    if (list(run.fixes).length) return 'Every fix has landed. The suite runs again when their commits are on the branch it tests and no other card is open.';
+    return 'The release waits for the suite to pass on the latest commit.';
   }
 
   function reasonsList(h, why) {
     if (!why.length) return null;
     const ul = h('ul', 'release-reasons');
     ul.dataset.list = 'reasons';
-    why.forEach((r) => ul.append(h('li', 'reason', String(r))));
+    why.forEach((r) => ul.append(window.DASH_APP.text.fill(h('li', 'reason'), String(r))));
     return ul;
   }
 
@@ -584,7 +563,7 @@
     ctx.arranged(() => { const at = el.querySelector('#release-notes'); if (at && typeof at.scrollIntoView === 'function') at.scrollIntoView({ block: 'start' }); });
   }
 
-  function record(rec, ctx, suitesAll) {
+  function record(rec, ctx, suitesAll, multiple) {
     const h = ctx.h, m = rec.release, card = h('li', 'row release-record');
     card.dataset.project = String(rec.repo || '');
     card.dataset.key = `release:${card.dataset.project}`;
@@ -600,15 +579,25 @@
     const drafted = Array.isArray(m.drafts) && m.drafts.includes(v);
     const notes = hasNotes(m, v);
     const s = stateOf(notes, run, v, m, green);
+    const tests = window.DASH_APP.use('failed-tests');
+    const data = tests.groups(s.cur && s.cur.ended !== null ? s.cur : {});
+    const bad = data.failed.length, flaky = s.passed || s.failed ? data.flaky.length : 0, open = data.fixes.length;
+    const summary = s.failed && bad > 0;
+    if (summary) card.classList.add('release-red');
     const head = h('div', 'release-head section-box'), info = h('div', 'release-info');
     const tag = ctx.chip(m.tag ? `Current tag: ${m.tag}` : 'No release yet', 'quiet');
     tag.dataset.figure = 'tag';
-    const since = m.tag ? ` since ${m.tag}` : '';
+    const since = m.tag && !summary ? ` since ${m.tag}` : '';
     const count = ctx.chip(num(m.count) ? `${m.count} ${m.count === 1 ? 'commit' : 'commits'}${since}` : 'Commits not counted', 'info');
     count.dataset.figure = 'count';
-    const chip = ctx.chip(s.chip[0], s.chip[1]);
+    const chip = summary && open && !run.waitStopped
+      ? ctx.chip(`Waits for ${open} ${open === 1 ? 'fix' : 'fixes'}`, 'bad') : ctx.chip(...s.chip);
     chip.dataset.figure = 'status';
-    info.append(h('strong', null, String(rec.repo || '')), tag, h('span', 'muted-xs', '→ Next version:'));
+    if (summary && m.tag) {
+      if (multiple) info.append(ctx.chip(rec.repo, 'quiet'));
+      info.append(h('strong', null, m.tag.replace(/^v/, '') + ' to'));
+    }
+    else info.append(h('strong', null, String(rec.repo || '')), tag, h('span', 'muted-xs', '→ Next version:'));
     // A release made with no suite run (`release-run skip`: the record's skipped) says so.
     if (run && run.skipped && typeof run.skipped === 'object') {
       const sk = h('span', 'board-from', 'released without the test suite');
@@ -617,7 +606,11 @@
     }
     // Each reason of the last run that ended, under its step, only when that run was of the version in the field.
     const why = [[], [], []];
-    if (run && run.ended !== null && run.version === v) list(run.reasons).forEach((r) => why[stepOf(String(r), run)].push(r));
+    const files = [...data.failed, ...data.flaky];
+    if (run && run.ended !== null && run.version === v) list(run.reasons).forEach((r) => {
+      const index = stepOf(String(r), run, files);
+      if (index !== null) why[index].push(r);
+    });
     // 1. The notes.
     const notesFailed = why[0].length > 0 && run.state === 'refused';  // why holds reasons only of an ended run of v
     // Stop: the run waits on the card and has no process; the stop ends the wait, so nothing starts when the card lands.
@@ -649,7 +642,7 @@
       s1 = step(ctx, 'Release notes', { state: 'failed' }, `docs/releases/${v}.md on main: missing: card ${s.notesClosed} was closed before it landed. Draft notes writes them again`, waitStop());
     } else {
       s1 = step(ctx, 'Release notes', { state: notes ? 'done' : notesFailed ? 'failed' : 'todo' },
-        drafted ? `${v}.md in the state folder: drafted`
+        summary && notes ? 'Drafted and checked.' : drafted ? `${v}.md in the state folder: drafted`
           : notes ? `docs/releases/${v}.md on main: written` : `${v}.md in the state folder: missing: Draft notes writes it`,
         reasonsList(h, why[0]), waitStop());
     }
@@ -657,7 +650,7 @@
     const tools = h('div', 'release-tools');
     if (notes && VERSION.test(v)) {
       const preview = h('details', 'release-preview');
-      preview.append(h('summary', 'btn btn-sm btn-primary', 'Preview & Edit Notes'),
+      preview.append(h('summary', summary ? 'btn' : 'btn btn-sm btn-primary', summary ? 'Preview & edit notes' : 'Preview & Edit Notes'),
         window.DASH_APP.use('release-notes', {}).notesPart(ctx, rec.repo, v, drafted, m, run));
       tools.append(preview);
     }
@@ -732,11 +725,16 @@
       const mode = modeLine(h, c, false, true), ms = machineSaid(c, false);
       if (mode) line.append(' · ', mode);
       if (ms) line.append(` · Machine: ${ms.m.name || ms.m.kind}`);
-      const result = fileResult(c);
-      const status = { state: s.failed ? 'failed' : s.moved ? 'todo' : 'done', label: result.label };
+      const result = fileResult(c, summary || flaky ? data.failed.map((row) => row.file) : null, summary || flaky ? flaky : 0);
+      if ((summary || flaky) && result.label && result.done >= bad + flaky) {
+        line.title = line.textContent;
+        line.replaceChildren(`${result.passed} of ${result.of} files passed${result.flaky ? ` and ${result.flaky} ${result.flaky === 1 ? 'is' : 'are'} flaky` : ''}.`);
+        if (c.ended) line.append(' Ended ', ctx.since(c.ended, ' ago'), '.');
+      }
+      const status = { state: s.failed ? 'failed' : s.moved ? 'todo' : 'done',
+        label: summary ? `${bad} ${bad === 1 ? 'file fails' : 'files fail'}` : result.label };
       s2 = step(ctx, 'Full suite', status, line, ...counts(ctx, c, false, result),
-        ms && machineSteps(h, ctx, ms.m, false, s.failed), flakyList(h, ctx.text, c),
-        s.failed ? fixesList(h, ctx, c, typeof rec.url === 'string' ? rec.url : '') : null, reasonsList(h, why[1]));
+        ms && machineSteps(h, ctx, ms.m, false, s.failed), reasonsList(h, why[1]));
     } else if (green && !s.skipped) {
       s2 = greenStep(h, ctx, green, s.cur, why[1]);
     } else {
@@ -752,10 +750,11 @@
     const relFailed = !relDone && why[2].length > 0 && run.step === 'release';  // why holds reasons only of an ended run of v
     const waits = waitsOf(v, m, s, run, notes, green);
     const state = relDone ? 'done' : relFailed ? 'failed' : waits ? 'waiting' : 'ready';
-    const s3 = step(ctx, 'Release', { state, label: state === 'waiting' && s.failed && notes ? 'Waiting on suite' : '' },
+    const s3 = step(ctx, 'Release', { state, label: state === 'waiting' && s.failed && notes ? 'Waits for step 2' : '' },
       relDone ? `v${v} is tagged and on GitHub`
+        : summary ? ctx.text.fill(h('span'), `Creates the tag v${v} and publishes the notes.`)
         : ctx.text.fill(h('span'), `Conveyor creates the tag \`v${v}\` and publishes the GitHub release with the notes from step 1.`, null, new Set(), 'why'),
-      waits && !relDone ? h('p', 'row-meta', `Blocked: ${waits}`) : null, reasonsList(h, why[2]));
+      waits && !relDone && !(summary && notes) ? h('p', 'row-meta', `Blocked: ${waits}`) : null, reasonsList(h, why[2]));
     // What Release does with the suite: uses the green suite run, or runs it first (about as long as the last run took).
     let suiteSaid = '';
     if (notes && s.passed) {
@@ -772,21 +771,23 @@
       s2.append(p);
     }
     const actions = h('div', 'release-tools');
-    s3.append(actions);
+    if (!summary) s3.append(actions);
     const steps = h('ol', 'rows release-steps');
     steps.append(s1, s2, s3);
-    // The version and two buttons, always both: the run button (its label follows the state) sends release-run prep
+    // The run button (its label follows the state) sends release-run prep
     // <version>, which releases nothing; Release <version> sends release-run <version> (the green suite run, or the
-    // suite first, then the tag and the GitHub release). Release is disabled until the version has notes (its draft in
+    // suite first, then the tag and the GitHub release). A failed suite shows the overrides alone.
+    // Otherwise Release is disabled until the version has notes (its draft in
     // the state folder, or notes on main) and the suite passed on main's head, and its text says what it waits for.
     const input = h('input', 'release-version');
     input.type = 'text'; input.setAttribute('aria-label', 'Version to release'); input.dataset.field = 'version';
     input.value = typed.has(rec.repo) ? typed.get(rec.repo) : String(m.next || '');
+    if (summary) input.size = Math.max(1, input.value.length);
     const [label, ask, title, what] = s.moved ? ['Run again on the new main', 'Click again to run the suite on the new main',
       'Run the whole suite on main\'s head. It releases nothing.', 'The suite runs again on the new main.']
       : !notes ? ['Draft notes', 'Click again to draft the notes', `release-prep writes a draft of the release notes to ${v}.md in the state folder, then runs the whole suite on main's head. It releases nothing. The release writes the draft as docs/releases/${v}.md.`, 'The notes draft is being written, then the suite runs.']
       : [s.passed || s.failed || s.notStarted ? 'Run suite again' : 'Run the full test suite', 'Click again to run the suite', 'Run the whole suite on main\'s head. It releases nothing.', 'The suite is running.'];
-    const btn = h('button', 'btn btn-primary', label);
+    const btn = h('button', summary ? 'btn' : 'btn btn-primary', label);
     btn.type = 'button'; btn.dataset.act = 'release-prep'; btn.title = title;
     btn.disabled = s.going || s.closing || !VERSION.test(v);
     // A version typed is drawn at once: its notes step, chip and button are of that version, never of the one before.
@@ -794,7 +795,7 @@
     input.addEventListener('input', () => {
       const at = input.selectionStart, [r, su] = drawnFrom.get(rec.repo) || [rec, suitesAll], row = input.closest('.release-record');
       typed.set(rec.repo, input.value);
-      const fresh = record(r, ctx, su), field = fresh.querySelector('[data-field="version"]');
+      const fresh = record(r, ctx, su, multiple), field = fresh.querySelector('[data-field="version"]');
       if (!row) return;
       const list = row.parentNode;
       row.replaceWith(fresh);
@@ -811,7 +812,7 @@
     ctx.twice(btn, 'spend', ask, () => {
       if (VERSION.test(v)) start(['prep', v], what, true);
     });
-    for (const parent of [go, actions]) {
+    for (const parent of summary ? [] : [go, actions]) {
       const top = parent === go;
       const rel = h('button', top ? 'btn' : 'btn btn-primary', waits && top ? `Release ${v}: ${waits}` : `Release ${v}`);
       rel.type = 'button'; rel.dataset.act = 'release'; rel.disabled = !!waits;
@@ -827,7 +828,7 @@
       const c = s.cur, files = c.files && typeof c.files === 'object' ? list(c.files.failed).map(String) : [], named = list(c.cases).map(String);
       const ask = `Click again: release ${v} over this failed suite, with no new run. ${files.length ? `Failed files: ${files.join(', ')}. ` : ''}`
         + `${named.length ? `Failed cases: ${named.join(', ')}.` : 'The run named no failed case.'}`;
-      for (const parent of [go, actions]) {
+      for (const parent of summary ? [go] : [go, actions]) {
         const any = h('button', 'btn', 'Release anyway');
         any.type = 'button'; any.dataset.act = 'release-anyway';
         any.title = `Make the tag v${v} and the GitHub release over this failed suite. Its status stays failed, and the release says who released it over which failures.`;
@@ -873,6 +874,19 @@
         null, new Set(), 'why'));
     }
     card.append(...(scan ? [scan] : []), steps);
+    if (summary) {
+      const next = fixNext(run, data);
+      if (!open && list(run.fixes).length && !data.blocked) card.append(ctx.text.fill(h('p', 'failed-box'), next));
+      else {
+        const again = h('button', 'btn btn-primary', 'Run full test suite');
+        again.type = 'button';
+        again.disabled = btn.disabled;
+        ctx.twice(again, 'spend', ask, () => start(['prep', v], what, true));
+        card.append(tests.action(ctx, rec, data, next, again));
+      }
+      card.append(tests.group(ctx, rec.repo, data.failed, false, s.cur));
+    }
+    if (flaky) card.append(tests.group(ctx, rec.repo, data.flaky, true, s.cur));
     // The question shows while it is of the version in the field and the button pressed can still run: no run under
     // way, and Release waiting for nothing.
     const a = asking.get(rec.repo);
@@ -895,9 +909,10 @@
 
   const mod = {
     id: 'release',
+    reads: ['belt'],
     title: 'Release',
     // The panel's rules that use no page, for dashboard-logic.release.test.mjs.
-    rules: { stateOf, waitsOf, anywayOf, stepMore, machineSaid, fileResult },
+    rules: { stateOf, waitsOf, anywayOf, stepMore, machineSaid, fileResult, stepOf },
     size: 'small',
     tab: 'overview',
     order: 12,
@@ -910,7 +925,7 @@
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the release state', message)); },
     render(el, d, ctx) {
       const ul = ctx.h('ul', 'rows');
-      ul.append(...releasing(d).map((r) => record(r, ctx, r.suites)));
+      ul.append(...releasing(d).map((r, _, all) => record(r, ctx, r.suites, all.length > 1)));
       markNotes(ul, ctx);
       // Drawn in place (#1940, ctx.patch): each project's row stays the node it is, with its new text; a button drawn
       // otherwise comes anew (its press acts on this draw), with the focus it had.

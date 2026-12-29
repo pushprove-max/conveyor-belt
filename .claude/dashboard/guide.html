@@ -1676,6 +1676,8 @@ conveyor.sh foreman --cli antigravity</code></pre>
     <p>Click <strong>Stop</strong> twice at any time to stop a running release suite. If the suite fails for an environment-only reason outside your code, click <strong>Release anyway</strong> twice on the same commit to publish with a "Known test failures" section naming you and the failed cases.</p>
 
     <h3>Cards during a release and fix cards for a failed suite</h3>
+    <p>Below the three steps, <strong>Open card</strong> shows who is fixing a failed test. With no fix card, click <strong>Run full test suite</strong> to check the latest commit.</p>
+    <p>Open a file under <strong>Failed tests</strong> or <strong>Flaky tests</strong> to see what went wrong. <strong>Show output</strong> opens the output if Conveyor kept it. <strong>Open in Tests</strong> takes you to the file in File Explorer.</p>
     <p>From the start of release preparation until the release finishes, cards keep building, reviewing and testing, but no card lands on <code>main</code> and no push runs. That keeps <code>main</code> steady while the suite runs. When the release finishes or stops, waiting cards land in their usual order.</p>
 
     <p>If the release suite fails, file one fix card per failure with <code>Release fix: &lt;version&gt;</code> in its body (the Foreman does this automatically when <strong>Release check</strong> is On in Foreman acts without asking). While a failed release has open fix cards, unrelated queued issues wait (marked <code>waits for release &lt;version&gt;</code>). The loop builds only those fix cards, their follow-ups, and any main-red fix. Once every fix card lands and no card is on the belt, Conveyor restarts the release suite automatically.</p>
