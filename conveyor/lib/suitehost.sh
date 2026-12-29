@@ -389,7 +389,7 @@ hostcheckout() { # <command name> <worktree> <commit>
 hosttests() { # <worktree> <field> [alone]
   [ "$SH_STEP" = run ] || hoststep run
   [ "$SH_KIND" != local ] || { tests "$@"; return; }
-  local cmd e i=0 rc at pr='' was='' now out t0 lim=${TEST_TIMEOUT:-} via='' rs='' pe st ra='' gk
+  local cmd e i=0 rc at pr='' mark=0 changed now out t0 lim=${TEST_TIMEOUT:-} via='' rs='' pe st ra='' gk
   [[ $lim =~ ^[1-9][0-9]*$ ]] || lim=3600
   [ "$SH_KIND" != ssh ] || via=' over ssh'
   packget "$2" cmd test.passEnv pe || return 1
@@ -424,18 +424,33 @@ hosttests() { # <worktree> <field> [alone]
     printf 'conveyor: the suite could not be started on %s: %s\n' "$SH_NAME" "$(grep . <<<"$out" | tail -n 1)" > "$1.test"; return 1
   fi
   at=$(date -u +%FT%TZ) t0=$SECONDS
-  # Each poll waits there up to 10 s for the run's exit, then sends its output, log folder and exit (once there).
+  # Alternate marks on the box. A lost reply leaves the last successful mark intact. At exit take
+  # the whole result once, including files written in the same clock tick as a mark.
   until [ -s "$1.rc" ]; do
+    changed=0
     rm -rf "$1.got"/*
-    if hostssh "$SH_D"'; cd "$D" && p=$(cat wt.pid 2> /dev/null); i=0
+    if hostssh "$SH_D; mark=$mark"'; cd "$D" || exit 1; p=$(cat wt.pid 2> /dev/null); i=0
         while [ ! -s wt.rc ] && [ $i -lt 10 ]; do
           kill -0 "$p" 2> /dev/null || { [ -s wt.rc ] || { echo "conveyor: the suite'\''s process ended there with no exit code" >> wt.test; echo 255 > wt.rc; }; break; }
           sleep 1; i=$((i + 1)); done
-        tar -cf - wt.test wt.testlog $([ ! -s wt.rc ] || echo wt.rc)' "$HOSTPOLL" < /dev/null 2>/dev/null | tar -xf - -C "$1.got" 2>/dev/null && [ -f "$1.got/wt.test" ]; then
-      i=0; hostmask "$1.got"; mv -f "$1.got/wt.test" "$1.test"; cp -pR "$1.got/wt.testlog/." "$1.testlog/" 2>/dev/null; [ ! -f "$1.got/wt.rc" ] || mv -f "$1.got/wt.rc" "$1.rc"
+        if [ -s wt.rc ]; then tar -cf - wt.test wt.testlog wt.rc
+        else
+          set -o pipefail
+          newer=()
+          [ ! -e in/poll.$mark ] || newer=(-newer in/poll.$mark)
+          touch in/poll.$((1 - mark)) &&
+            find wt.test wt.testlog -type f "${newer[@]}" -print0 | tar -cf - --null -T -
+        fi' "$HOSTPOLL" < /dev/null 2>/dev/null | tar -xf - -C "$1.got" 2>/dev/null &&
+      hostmask "$1.got" &&
+      { [ ! -d "$1.got/wt.testlog" ] || cp -pR "$1.got/wt.testlog/." "$1.testlog/"; } &&
+      { [ ! -f "$1.got/wt.test" ] || { mv -f "$1.got/wt.test" "$1.test" && changed=1; }; } &&
+      { [ ! -f "$1.got/wt.rc" ] || mv -f "$1.got/wt.rc" "$1.rc"; }; then
+      i=0
+      mark=$((1 - mark))
     else i=$((i + 1)); fi
     # The live record: its progress is when the output or the log folder last changed.
-    now=$(date -u +%FT%TZ); [ "$was" = "$(cksum < "$1.test" 2>/dev/null)$(find "$1.testlog" 2>/dev/null | wc -l)" ] || { pr=$now; was=$(cksum < "$1.test" 2>/dev/null)$(find "$1.testlog" 2>/dev/null | wc -l); }
+    now=$(date -u +%FT%TZ)
+    if [ "$i" = 0 ] && { [ -e "$1.got/wt.testlog" ] || [ "$changed" = 1 ]; }; then pr=$now; fi
     jq -cn --arg at "$at" --arg l "$now" --arg p "$pr" '{step: "test", at: $at, last: $l, progress: $p}' > "$1.live.tmp" && mv -f "$1.live.tmp" "$1.live"
     # Given up on, the run there is stopped too, when the box answers that: else it would run on, unseen.
     [ $i -lt 6 ] || {

@@ -1672,7 +1672,8 @@ Board shows why the checks ran again.
 
 `conveyor precheck` gives the check command a temporary folder in `TMPDIR`. For Node commands that inherit
 `NODE_OPTIONS`, Conveyor redirects TypeScript build information and Vite's default caches under `node_modules`
-to that folder. Conveyor removes the folder when the command ends.
+to that folder. If a TypeScript build information file already exists, Conveyor copies it there for
+the incremental check. Conveyor removes the folder when the command ends.
 
 When the checks fail at the start of a Test step, no test file runs. The test line names the command.
 The card goes to one fix session with the output. Conveyor checks the fix and blocks the card if the checks

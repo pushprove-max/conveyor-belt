@@ -9,6 +9,43 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/suitehost.sh"
 
+# A live poll sent unchanged output and logs again. Inspect the actual archives because the
+# final files alone cannot show what crossed the connection. Advance the box at each poll.
+t_hostpolldelta() {
+  local b=$T/$CASE/box w=$T/$CASE/wt
+  setup '[]'
+  mkdir -p "$b/wt" || fail "cannot make the box checkout"
+  tune '.test.full = "true" | .test.passEnv = []'
+  # shellcheck disable=SC2016 # expanded by fx_in
+  B=$b W=$w fx_in '. "$HERE/lib/suitehost.sh" || exit 9
+    SH_KIND=ssh SH_STEP=run SH_D="D=$(hostq "$B")"
+    hostssh() {
+      if [ "${3:-}" = detach ]; then
+        echo $$ > "$B/wt.pid"
+        echo start > "$B/wt.test"
+        echo one > "$B/wt.testlog/first"
+        touch -t 200001010000 "$B/wt.test" "$B/wt.testlog/first"
+        return
+      fi
+      if [ ! -d "$B/in" ]; then bash -c "$1"; return; fi
+      local n=1
+      while [ -e "$B/$n.tar" ]; do n=$((n + 1)); done
+      case $n in
+        2) echo two > "$B/wt.testlog/second log"
+           touch -t 200001010003 "$B/wt.testlog/second log" ;;
+        5) echo done >> "$B/wt.test"; echo 0 > "$B/wt.rc" ;;
+      esac
+      # Two minutes per poll. Lose the second reply after the box made its archive.
+      bash -c "sleep() { :; }; touch() { command touch -t $(printf 2000010100%02d "$((2*n))") \"\$@\"; }; $1" > "$B/$n.tar" || return 1
+      [ "$n" != 2 ] && cat "$B/$n.tar"
+    }
+    hosttests "$W" test.full'
+  [ "$RC" = 0 ] && [ "$(cat "$w.test")" = $'start\ndone' ] && [ "$(cat "$w.testlog/first")" = one ] &&
+    [ "$(cat "$w.testlog/second log")" = two ] || fail "incomplete result from the box: $(cat "$T/$CASE/run.out")"
+  [ "$(tar -tf "$b/3.tar")" = "wt.testlog/second log" ] || fail "the retry sent $(tar -tf "$b/3.tar")"
+  [ -s "$b/4.tar" ] && [ -z "$(tar -tf "$b/4.tar")" ] || fail "the idle poll sent unchanged files"
+}
+
 # Bug caught: a rerun on a box past testTimeout is ended by a TERM to its process group (HOSTKILL, lib/suitehost.sh),
 # and fullgitrun() (lib/gitkeep.sh) removed its Git directory archive only after the command returned, so the archive
 # stayed in the box's temp folder. The real hosttests() runs a rerun alone on a box over ssh: ssh is stubbed to run the
