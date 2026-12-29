@@ -8,14 +8,18 @@
 SPLITGROWN='def splitgrown($ids; $grown; f): ([$ids[] | f] | unique) as $k
   | (reduce ($grown[] | select(.card | IN($k[])) | .cards[]) as $x ($ids; if any(.[]; . == $x) then . else . + [$x] end)) as $n
   | if ($n | length) == ($ids | length) then $ids else splitgrown($n; $grown; f) end;'
+# The card ids of a split's entry ids, in jq: sliceids($t; $pk) gives one entry id with its current and prior cards
+# in $t (TACARDS) and its picked cards in $pk (pickedbyentry, PICKEDBYENTRY).
+# shellcheck disable=SC2034 # used in lib/slices.sh (umbrellas()) and lib/fulltest.sh (RELFIXJQ)
+SPLITIDS='def sliceids($t; $pk): . as $d | [$d, ($t[]? | select(.id == $d) | .card, (.was // [])[] | strings), ($pk[$d] // [])[]] | unique;'
 # A jq def, given the SHUT and OWNSHUT reasons (lib/issues.sh): a card record line that is the closed line of a plain
 # `shut <card>` (no --done), of a blocked card (SHUT) or of an open one (OWNSHUT); not the engine's shut (ENGSHUT). A
 # split's slice whose listed card ended so no longer holds its umbrella open (#2040).
 # shellcheck disable=SC2034 # used in lib/slices.sh (umbrellas()) and lib/snapshot.sh (sliceCards)
 PLAINSHUT='def plainshut($shut; $own): .step == "closed" and ((.reason // "") | IN($shut, $own));'
 # Map each picked entry id to the list of card ids picked for it (from a list of card records): umbrellas() (lib/slices.sh)
-# and splitlanded() (lib/fulltest.sh) both resolve slice entries that land-branch picked under a new card id.
-# shellcheck disable=SC2034 # used in lib/slices.sh (umbrellas()) and lib/fulltest.sh (splitlanded())
+# and splitparts() (lib/fulltest.sh) both resolve slice entries that land-branch picked under a new card id.
+# shellcheck disable=SC2034 # used in lib/slices.sh (umbrellas()) and lib/fulltest.sh (RELFIXJQ)
 PICKEDBYENTRY='def pickedbyentry: [.[] | select(.step == "picked" and (.entry | type) == "string" and (.card | type) == "string") | {e: .entry, c: .card}]
   | group_by(.e) | map({key: .[0].e, value: map(.c)}) | from_entries;'
 # The lines of an issue (its input, as ownbodied() below gave it) that are its own text, each with its \r and trailing

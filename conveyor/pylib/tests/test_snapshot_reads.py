@@ -208,7 +208,7 @@ class ReleaseFix(unittest.TestCase):
             self.fail("no RELFIXJQ in lib/fulltest.sh")
         bodies = ["Release fix: 1.2.3", "Intro\n  Release fix: 1.2.3 \r\nmore", "Release fix: 1x2x3", "Release fix: 1.2.30",
                   "x Release fix: 1.2.3", "Intro\nRelease fix: 1.2.3\n", ""]
-        want = jq(m[1] + ' map(test(relfixre("1.2.3")))', bodies)
+        want = jq(quoted("lib/splithelpers.sh", "PICKEDBYENTRY") + quoted("lib/splithelpers.sh", "SPLITIDS") + m[1] + ' map(test(relfixre("1.2.3")))', bodies)
         rx = re.compile(rellimit.relfixre("1.2.3"))
         self.assertEqual(enc([rx.search(b) is not None for b in bodies]), want)
 
@@ -242,7 +242,7 @@ class ReleaseFix(unittest.TestCase):
             {"id": "c23", "card": None, "time": "2026-11-19T09:30:00Z", "body": "Release fix: 1.1.0"},
         ]
         want = jq(
-            m[1] + ' relfixlist("1.1.0"; $s; ""; $c; $t; [])',
+            quoted("lib/splithelpers.sh", "PICKEDBYENTRY") + quoted("lib/splithelpers.sh", "SPLITIDS") + m[1] + ' relfixlist("1.1.0"; $s; ""; $c; $t; [])',
             issues,
             "--arg", "s", s, "--argjson", "c", enc(lines), "--argjson", "t", enc(ta),
         )
