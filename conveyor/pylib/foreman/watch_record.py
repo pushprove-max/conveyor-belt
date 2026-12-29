@@ -2,16 +2,19 @@
 """record(), one record's problems at a poll of the Foreman's Conveyor watcher (watch_conveyor.py says what each
 problem is and when it wakes), and the helpers its poll and status share: ask, problems() (the jq PROBLEMS, its idle
 verdict from idle.py), took() and keepsnap(). watch_conveyor.py main() sets the globals."""
+import glob
 import json
 import math
 import os
 import re
+import shlex
+import sys
 import time
 
 from ..rowsview import JqError
 from ..snapshot.facts import readtext
 from ..snapshot.jqv import fromdate_or
-from . import common, common_wake, idle, pushblock, relheld, watch_jq
+from . import common, common_wake, idle, overlines, pushblock, relheld, watch_jq
 
 # The poll's wait (POLL, s), the outage a record is unreachable after (DOWN_S), the longer read (SLOW_S) and the push
 # failing that wakes (PUSH_S): the bash watcher's numbers. GAP: the last wait between two polls (waitpoll(),
@@ -171,13 +174,20 @@ def keepsnap(repo, rec):
     readable by this user alone: it holds the accounts' email addresses): the status shows it when a new one does not
     read."""
     p = f"{common.FD}/conveyor-snapshot-{repo}.json"
-    tmp = f"{p}.{os.getpid()}"
+    tmp = p + ".tmp"
     try:
         os.makedirs(common.FD, exist_ok=True)
-        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8", errors="surrogateescape") as fh:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+        with os.fdopen(os.open(tmp, flags, 0o600), "w", encoding="utf-8", errors="surrogateescape") as fh:
+            os.fchmod(fh.fileno(), 0o600)
             fh.write(rec + "\n")
         os.replace(tmp, p)
-    except OSError:
+        # Earlier watchers left a separate private copy for each interrupted process.
+        for old in glob.iglob(glob.escape(p) + ".[0-9]*"):
+            if DIGITS.fullmatch(old[len(p) + 1:]):
+                os.unlink(old)
+    except OSError as exc:
+        print(f"watch-conveyor: cannot keep snapshot for {repo}: {exc}", file=sys.stderr)
         rm(tmp)
 
 
@@ -292,21 +302,55 @@ class Record:
         self.hcur = hcur
         return True
 
-    def history(self, limit):
-        """The history asked for when the snapshot alone does not say an awaited or owed issue pushed, with its commit,
+    def past_pushes(self, snap, hist):
+        """History drops old pushes. Check missing waits on the host before allowing a closure wake."""
+        opened = snap.get("open")
+        issues = opened.get("issues") if isinstance(opened, dict) else None
+        belt = snap.get("belt")
+        if (not isinstance(issues, list) or not isinstance(belt, list)
+                or snap.get("recordsNewer") is True or snap.get("controlNewer") is True):
+            return
+        if not all(isinstance(x, dict) and isinstance(x.get("issue"), int) for x in issues + belt):
+            return
+        ids, bound = overlines.issue_range(snap, issues)
+        live = {x["issue"] for x in belt}
+        missing = [i for i, _ in json.loads(self.awaited) if str(i) not in ids and i not in live]
+        if not missing:
+            return
+        # Archive appends ended lines before removing live ones. Read live first so a move cannot hide a push.
+        state = common.ask_line(self.repo, self.main, ("state-dir",), {})
+        query = '[inputs | select(.step == "pushed" and (.issue | IN($wait[]))) | {issue,sha}]'
+        cmd = (f's=$({state}) && [ -n "$s" ] && set -o pipefail && '
+               '{ cat "$s/cards.jsonl" && { [ ! -e "$s/archive/ended.jsonl" ] || cat "$s/archive/ended.jsonl"; }; } | '
+               f'jq -nc --argjson wait {shlex.quote(json.dumps(missing))} {shlex.quote(query)}')
+        rc, out = common.askrun(cmd, common.ask_limit(), err=self.errf)
+        vs = common_wake.vals(out) if rc == 0 else None
+        if not vs or len(vs) != 1 or not isinstance(vs[0], list):
+            why = f"exit {rc}" if rc else "expected a list of pushes"
+            print(f"watch-conveyor: cannot check older pushes for {self.repo}: {why}", file=sys.stderr)
+            return
+        hist.setdefault("pushedCards", []).extend(vs[0])
+        # Wait lines have no timestamp. Only the snapshot's highest issue can bound the listing.
+        self.closed = [i for i in missing if overlines.closed(str(i), ids, [bound], None)]
+
+    def history(self, limit, snap):
+        """The history asked for when the snapshot alone does not say an awaited or owed issue pushed,
         else null; False when it was asked for and did not read."""
         rc = common_wake.jq(watch_jq.HISTNEED, self.rec, "-e", "--argjson", "await", self.awaited, "--argjson", "owed", self.owed)[0]
-        objs = None
+        hist = None
+        self.closed = []
         if rc == 0:
-            _, hist = ask(self.repo, self.main, "history", limit=limit, err=self.errf)
-            vs = common_wake.vals(hist)
-            objs = [v for v in vs if isinstance(v, dict)] if vs is not None else None
-        try:
-            with open(self.histf, "w", encoding="utf-8", errors="surrogateescape") as fh:
-                fh.write("".join(json.dumps(v, separators=(",", ":"), ensure_ascii=False) + "\n" for v in objs) if objs else "null\n")
-        except OSError:
-            pass
-        return rc != 0 or bool(objs)
+            status, out = ask(self.repo, self.main, "history", limit=limit, err=self.errf)
+            vs = common_wake.vals(out) if status == 0 else None
+            if vs and len(vs) == 1 and isinstance(vs[0], dict):
+                self.past_pushes(snap, vs[0])
+                hist = json.dumps(vs[0], separators=(",", ":"), ensure_ascii=False)
+            else:
+                why = f"exit {status}" if status else "expected one JSON object"
+                print(f"watch-conveyor: cannot read history for {self.repo}: {why}", file=sys.stderr)
+        with open(self.histf, "w", encoding="utf-8", errors="surrogateescape") as fh:
+            fh.write((hist or "null") + "\n")
+        return rc != 0 or hist is not None
 
     def kept(self):
         """This record's held landings kept in conveyor-held.txt (holdlandings()), for PROBLEMS to make again those the
@@ -341,12 +385,17 @@ class Record:
                 snap = _last(self.rec) or {}
             else:
                 self.rec = common_wake.recheck(self.repo, self.main, self.rec, self.errf)
-        self.histread = self.history(limit)
+        try:
+            self.histread = self.history(limit, snap)
+        except OSError as exc:
+            print(f"watch-conveyor: cannot save history for {self.repo}: {exc}", file=sys.stderr)
+            return 1
         kept = self.kept() if self.histread else "[]"
         # The released-but-held parts are read only for a snapshot with an idle row, idle or paused: their names go in
         # that row's text (idle.idlerow()).
         held = relheld.names(self.repo) if idle.hasrow(self.rec) else []
         rc, self.cur = problems(self.rec, *self.args(), "--argjson", "await", self.awaited, "--argjson", "kept", kept,
+                                "--argjson", "closed", json.dumps(self.closed),
                                 "--argjson", "owed", self.owed, "--argjson", "filed", json.dumps(common.filed_of(self.repo)), "--slurpfile", "hist", self.histf, "--slurpfile", "kinds", KINDS, err=self.errf, held=held)
         if rc == 0:
             # Count the refreshed list when a new block required a health read.

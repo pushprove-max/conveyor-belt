@@ -119,7 +119,10 @@ line that it adds or changes must quote your answer and cite a valid ruling that
 that file uses. You can give the answer in your own words without a special question. To delete a
 line, the Foreman must match it with its valid ruling citation. A void ruling does not count.
 The Foreman can append an issue number to
-`await-<project>.txt` to wait for it or a negative number to cancel. It cannot edit the checkout.
+`await-<project>.txt` to wait for it or a negative number to cancel. If the issue closes without
+landing, the watcher tells the Foreman once and ends the wait. It checks older pushes first.
+If the issue number is higher than any open or landed issue in the snapshot, the watcher keeps
+waiting for evidence of a push or a later issue list. The Foreman cannot edit the checkout.
 
 If the Foreman driver cannot confirm which conversation answered, it pauses and leaves the work pending.
 It ignores progress messages. It accepts one final request after the CLI exits successfully. Each step has

@@ -95,6 +95,7 @@ def snap(health=None, **top):
 # (the row PROBLEMS must give, "<key> TAB <kind>" or its start, the snapshot that gives it): one problem of
 # watch_jq.py PROBLEMS each, on the idle snapshot of snap(), which gives the idle row alone (the first case). The
 # watcher's own arguments (PARGS, below) await #7 and #8 and owe a check for #7.
+CLOSED = snap(open={"issues": [{"issue": 8}]})
 PROBLEM = (
     ("idle\tidle", snap()),
     ("waiting:c1\t", snap({"waiting": [dict(CARD, reason="r")]})),
@@ -107,6 +108,7 @@ PROBLEM = (
     ("stuck:c1:stopped\t", snap({"stuck": [dict(CARD, did="stopped")]})),
     ("stuck:c1\t", snap({"stuck": [CARD]})),
     ("landed:7:a\tlanded", snap(pushedCards=[{"issue": 7, "sha": "abc"}])),
+    ("closed:7:a\tclosed without landing", CLOSED),
     ("owed:7:123\t", snap(metrics={"cards": [{"issue": 7, "state": "landed", "card": "c1"}]})),
     ("fuchanged:f1:abcdef1\tcheck owed", snap(queue={"next": [], "cards": [{"card": "f1", "held": True, "fileChanged": {
         "file": "a.sh", "commit": "abcdef1", "date": T}}]})),
@@ -162,13 +164,14 @@ PROBLEM = (
 # One bash for every PROBLEM snapshot, as the watcher's poll reads one: the key and kind of each row of the real
 # PROBLEMS (watch_jq.problems(), as the watcher makes it) under the watcher's arguments, its $idle idle.py's verdict
 # (given before each snapshot); then PROBLEMS itself, after GS.
+HIST = '[{"metrics":{"cards":[]},"pushedCards":[]}]'
 RUN = r'''PROBLEMS=$1
 [ -n "${PROBLEMS:-}" ] || exit 8
-kinds=$2 idletext=$3; shift 3
+kinds=$2 idletext=$3 hist=$4; shift 4
 while [ $# -gt 0 ]; do
-  v=$1 key=$2 s=$3; shift 3
+  v=$1 key=$2 s=$3 closed=$4; shift 4
   rows=$(jq -r --argjson push 600 --argjson now "$NOW" --argjson poll 60 --argjson await '[[7, "a"], [8, "b"]]' \
-    --argjson kept '[]' --argjson owed '[[7, "OWED: check the list beside #7", "123"]]' --slurpfile hist <(echo null) \
+    --argjson kept '[]' --argjson owed '[[7, "OWED: check the list beside #7", "123"]]' --argjson hist "$hist" --argjson closed "$closed" \
     --argjson idle "$v" --arg idlekey "$key" --arg idletext "$idletext" \
     --slurpfile kinds "$kinds" "$PROBLEMS" <<<"$s" 2>&1 | cut -f1,2 | tr '\t\n' '\036\037')
   printf '%s\n' "$rows"
@@ -178,7 +181,7 @@ printf '\035\n%s' "$PROBLEMS"
 # The watcher's arguments to PROBLEMS, for watch_record.problems().
 ARGS = ("--argjson", "push", "600", "--argjson", "now", str(NOW), "--argjson", "poll", "60",
         "--argjson", "await", '[[7, "a"], [8, "b"]]', "--argjson", "kept", "[]",
-        "--argjson", "owed", '[[7, "OWED: check the list beside #7", "123"]]', "--argjson", "hist", "[null]",
+        "--argjson", "owed", '[[7, "OWED: check the list beside #7", "123"]]', "--argjson", "hist", HIST,
         "--slurpfile", "kinds", KINDS)
 
 
@@ -208,15 +211,15 @@ class Idle(unittest.TestCase):
 
     def test_problems_of_each_snapshot(self):
         # Runs the watcher's PROBLEMS in jq, with idle.py's verdict as $idle, as the watcher gives it.
-        snaps = tuple((f"problem {e!r}", s) for e, s in PROBLEM)
-        r = subprocess.run(["bash", "-c", RUN, "_", watch_jq.problems(), KINDS, idle.IDLETEXT,
-                            *(x for _, s in snaps for x in (json.dumps(idle.idle(s)), (idle.idlerow(json.loads(s)) or ("", ""))[0], s))],
+        snaps = tuple((f"problem {e!r}", s, "[7]" if s == CLOSED else "[]") for e, s in PROBLEM)
+        r = subprocess.run(["bash", "-c", RUN, "_", watch_jq.problems(), KINDS, idle.IDLETEXT, HIST,
+                            *(x for _, s, closed in snaps for x in (json.dumps(idle.idle(s)), (idle.idlerow(json.loads(s)) or ("", ""))[0], s, closed))],
                            capture_output=True, text=True, check=False, env=dict(os.environ, NOW=str(NOW)))
         self.assertEqual(r.returncode, 0, f"PROBLEMS of watch_jq.py did not run: {r.stderr}")
         head, _, problems = r.stdout.partition("\x1d\n")
         out = head.split("\n")
         self.assertEqual(len(out), len(snaps) + 1, f"not one line of rows a snapshot: {head!r}")
-        rows = {name: [x.replace("\x1e", "\t") for x in got.split("\x1f") if x] for (name, _), got in zip(snaps, out, strict=False)}
+        rows = {name: [x.replace("\x1e", "\t") for x in got.split("\x1f") if x] for (name, _, _), got in zip(snaps, out, strict=False)}
         # Each PROBLEM snapshot gives its problem in the real PROBLEMS, so the corpus holds the problem it names; the
         # first gives the idle row alone, so each other row comes from what its snapshot adds.
         for e, s in PROBLEM:
@@ -239,8 +242,8 @@ class Idle(unittest.TestCase):
         old = watch_record.PROBLEMS
         watch_record.PROBLEMS = problems
         try:
-            for name, s in snaps:
-                rc, got = watch_record.problems(s, *ARGS)
+            for name, s, closed in snaps:
+                rc, got = watch_record.problems(s, *ARGS, "--argjson", "closed", closed)
                 with self.subTest(watcher=name):
                     self.assertEqual(rc, 0, f"snapshot {s!r}: watch_record.problems() exit")
                     # A file that passed alone before the push used to blame a hook that never failed.
