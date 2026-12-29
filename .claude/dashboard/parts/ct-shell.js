@@ -408,7 +408,8 @@
     planFlow = flow && { ...flow, open };
     if (started && !jumping && cur.dest === 'plan') syncPlan(pendingPlanAddress);
   };
-  function drawSub(on = activeSub()) {
+  function drawSub() {
+    const on = activeSub();
     const el = byId('subribbon'), subs = subsOf(cur.dest).filter(([k]) => k !== 'add-project' || upd.isAdmin()), repos = app.repoNames(), one = app.projectOnly(), m = app.machinePart();
     const figs = CT.subFigures(cur.dest, { count: panelCount, read, rules: rulesCount,
       cliUpdates: cur.dest === 'telemetry' && DA.use('health-clis', {}).count(read('health')?.cliVersions), faults: healthFaults(), money: app.money, one });
@@ -693,7 +694,7 @@
   // The dock holds the Needs you panel (CT.DOCKED) on every view, beside the panels of the view, under its own head:
   // its count, Expand (1080px at most: ct-shell.css) and Close. It starts closed on phones unless ?dock=open. Close, the Needs you
   // pill, the Needs you tile and n hide and show it, and a jump to the panel (app.goTo) shows it; Plan folds it away and
-  // a move out of Plan puts it back as it was (CT.dockMove, apply()). Its filters show the panel's groups of one kind
+  // a move out of Plan restores it on wider screens, while at 720px or less apply() keeps it closed (CT.dockMove, apply()). Its filters show the panel's groups of one kind
   // (CT.dockShows), under the mockup's sections (CT.dockSections); the panel draws its groups, rows and answers as on index.html.
   const dock = { open: true, wide: false, filter: 'all', kept: null, at: null };
   const FOOT_PART = 'board';  // the part DASH_APP.cardFoot reads (panels/board.js)

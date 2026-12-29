@@ -1419,7 +1419,6 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
 .plan-studio .saved-card-open { margin-left: 0; }
 @media (max-width: 550px) {
   .plan-studio .saved-card { padding: 10px; }
-  .plan-studio .plan-filters { padding: 0; }
 }
 .plan-studio .plan-decisions { gap: 10px; }
 .plan-studio .plan-reply { background: var(--surface-2); }
