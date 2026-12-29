@@ -71,6 +71,17 @@ test('A pending Hold must not lock local selection in either Queue list or colum
   await settle();
 });
 
+test('Umbrellas: identical waiting chips hide which selected part Queue held parts will release', () => {
+  const w = v2({ query: '?tab=overview&view=umbrellas' });
+  deliver(w, withOpen({ umbrellas: [{ issue: 40, parts: ['#76', '#20'], closed: [], built: [], done: 0, all: 2 }] }));
+  const parents = shown(w, 'board').querySelector('.board-parents');
+  parents.querySelector('summary').click();
+  tool(parents, 'Select all').click();
+  assert.equal(act(parents, 'part-release').textContent, 'Queue held parts (1)');
+  assert.deepEqual([...parents.querySelectorAll('.board-part')].map((row) =>
+    [row.dataset.part, row.querySelector('.chip').textContent]), [['#76', 'held'], ['#20', 'queued']]);
+});
+
 test('Umbrellas: a blocked child must not be retried by the first press or counted as a held part', () => {
   const w = v2({ query: '?tab=overview&view=umbrellas' });
   const data = withOpen({ umbrellas: [{ issue: 40, parts: ['#13', '#7', '#20', '#63'], built: ['#7'], closed: [], done: 1, all: 4, notClosed: 1 }] });

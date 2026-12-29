@@ -846,7 +846,7 @@
 
   // The parts of each open parent (an issue with GitHub sub-issues: open.umbrellas) as one row: the parent's title, its parts done of all
   // with a bar (partsDone), and its parts being built with their step. The row opens to every part with its state (landed: closed, landed
-  // today, landed and not pushed, or counted done by the snapshot; building, with its step; blocked; waiting: any other) and, for a part whose card is in Held or Queue
+  // today, landed and not pushed, or counted done by the snapshot; building, with its step; blocked; held; queued; waiting) and, for a part whose card is in Held or Queue
   // (a blocked part too, when Held lists it), a link to that card. A part whose card is only in On the belt, Needs you or Landed today,
   // which this panel does not draw, has Show its card on a page with drawers (index.html: parts/board-drawers.js); else no link.
   // raw: every column's cards (unshaped); a part's card is looked up there, in the column it is in, closed or not.
@@ -858,7 +858,7 @@
     return null;
   }
   // A part's or a slice's state ({state, step}: partState, sliceState), or the state of an issue a card waits on (the snapshot's
-  // waitsOn, with no step), as its chip: "building: <step>" while built with a step; landed ok, building info, blocked bad, any other (waiting, held) quiet.
+  // waitsOn, with no step), as its chip: "building: <step>" while built with a step; landed ok, building info, blocked bad, any other quiet.
   const partChip = (p) => S.ctx.chip(p.state === 'building' && p.step ? `building: ${p.step}` : p.state,{ landed: 'ok', building: 'info', blocked: 'bad' }[p.state]);
   // A parent's parts count as the snapshot gives it (u: its open.umbrellas entry; with no done or all, its closed refs and refs): "<done> of <all> done", and ", <n> not closed yet" for the done parts still open on GitHub (notClosed).
   const partsDone = (u, refs, closed) => { const done = num(u.done) ?? closed.length, all = num(u.all) ?? refs.length, open = num(u.notClosed) ?? 0; return { done, all, text: `${done} of ${all} done${open > 0 ? `, ${open} not closed yet` : ''}` }; };
@@ -882,6 +882,13 @@
     const open = n === null ? null : issues(S.d.open && S.d.open.issues).find((x) => x && x.issue === n);
     return { state: built.includes(ref) ? 'landed' : 'waiting', ...at(col, col && of(col)), title: ((col && of(col)) || open || {}).title };
   }
+  const sliceStatus = (st) => st.state === 'waiting' && st.col === 'held' && !waitsOnly(st.card) ? 'held' : st.state;
+  // Queue also lists parts that still wait on another issue.
+  function umbrellaPart(ref, closed, raw, built) {
+    const st = partState(ref, closed, raw, built);
+    const queued = st.state === 'waiting' && st.col === 'queue' && !SHARED.waiting(st.card);
+    return { ref, ...st, state: queued ? 'queued' : sliceStatus(st) };
+  }
   // The slices of an umbrella (a split issue's, or a parent's parts: its held entry's umbrella), as numbers.
   const slicesOf = (x) => issues(x && x.umbrella).filter((n) => num(n) !== null);
   // A slice's state on an umbrella's card, {state, step}: landed (closed: no longer an open issue, or its card landed),
@@ -892,7 +899,7 @@
     const open = S.d.open && Array.isArray(S.d.open.issues) ? S.d.open.issues : null;
     const u = issues(S.d.open && S.d.open.umbrellas).find((y) => y && y.issue === parent);
     const st = partState(`#${n}`, open && !open.some((x) => x && x.issue === n) ? [`#${n}`] : [], raw, issues(u && u.built));
-    return { state: st.state === 'waiting' && st.col === 'held' && !waitsOnly(st.card) ? 'held' : st.state, step: st.step };
+    return { state: sliceStatus(st), step: st.step };
   }
   // Search and umbrella links both need the live row after filters and paging change.
   function revealCard(n, col) {
@@ -929,7 +936,7 @@
     list.forEach((u) => {
       const refs = issues(u.parts).filter((r) => typeof r === 'string'), closed = issues(u.closed);
       const { done, all, text } = partsDone(u, refs, closed);
-      const parts = refs.map((ref) => ({ ref, ...partState(ref, closed, raw, issues(u.built)) }));
+      const parts = refs.map((ref) => umbrellaPart(ref, closed, raw, issues(u.built)));
       const det = h('details', 'board-parent');
       det.dataset.issue = String(u.issue);
       det.open = S.partsOpen.has(u.issue);
@@ -983,6 +990,6 @@
         .observe(root, { attributes: true, attributeFilter: ['data-ct-dest', 'data-ct-sub'] });
     }
     return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, pushBlocked, mergeHold, mergeHeld, mergeFree, guarded, splitNote, statusChip, countMap, counted, colShown, countLine, countPressed: pressed,
-      revealCard, slicesOf, sliceState, partChip, partsDone, partState, parents, lastHead, newestRun, runHolds, canAnyway, pushBusy, earlierOf, countNow, tilesOf };
+      revealCard, slicesOf, sliceState, partChip, partsDone, partState, umbrellaPart, parents, lastHead, newestRun, runHolds, canAnyway, pushBusy, earlierOf, countNow, tilesOf };
   });
 })();

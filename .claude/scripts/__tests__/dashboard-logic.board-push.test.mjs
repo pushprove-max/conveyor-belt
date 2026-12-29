@@ -241,6 +241,15 @@ test('earlierOf: runs 2 to 10 of fullTest.runs', () => {
   assert.deepEqual([earlierOf(null).length, earlierOf({ runs: [{ sha: 'a' }] }).length], [0, 0]);
 });
 
+test('umbrellaPart: Queue includes dependency waits that must stay waiting when ready parts show queued', () => {
+  const ready = { issue: 20 }, dependent = { issue: 24, waitsFor: [20] };
+  const raw = { queue: [ready, dependent] };
+  const { umbrellaPart } = parts['board-push']({ S: { d: {} }, issues: list, waiting: (card) => card === dependent });
+  assert.equal(umbrellaPart('#20', [], raw, []).state, 'queued');
+  assert.equal(umbrellaPart('#24', [], raw, []).state, 'waiting');
+  assert.equal(umbrellaPart('#20', [], raw, ['#20']).state, 'landed');
+});
+
 // Bug it catches: a GitHub sub-issue whose pull request stayed unmerged overnight showed landed in the parent's row
 // (partState with its built refs) but held in the parent's Held card, whose slice list asked sliceState with none.
 test('sliceState: a part its parent counts built is landed on the parent\'s card too', () => {

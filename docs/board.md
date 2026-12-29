@@ -763,11 +763,13 @@ the note under **Pause all projects** say what the button does, at each width.
     for the file the other cards wait on, you released it and its title starts with `Fix ... on main` or is
     `Tests page: <file>`. For example, `Fix tests on main for the login page` qualifies. Optimize, Speed up,
     Rewrite as a direct check and Split it wait for a free slot.
-    These two show with every project shown too. Above the
-    columns, each open parent issue is one row: its title, its parts done of all with a bar, and each part being built
-    with its step. A part is done when its issue is closed, or when its card landed and no card of it (a follow-up or
+    These two show with every project shown too.
+  - **Queue** → **Umbrellas** is the only view that lists each open parent issue in its own row.
+    The row shows the title, a progress bar, the number of parts done out of the total and the current step
+    of each part on the belt. A part is done when its issue is closed, or when its card landed and no card of it (a follow-up or
     a slice) is still open. When some done parts are still open on GitHub, the count says how many: `8 of 9 done, 5
-    not closed yet`. `/pulse` shows the same count in PICK ORDER. Open the row to see each part as landed, building, waiting or blocked. Each done part shows as landed. A part in Held or Queue has
+    not closed yet`. `/pulse` shows the same count in PICK ORDER. Open the row to see each part as
+    **landed**, **building**, **blocked**, **held**, **queued** or **waiting**. Each done part shows as landed. A part in Held or Queue has
     **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)).
     When `land-branch` gives the part a new card, the old card leaves Needs you. Its history still shows why it blocked.
     In the Control Tower
@@ -833,7 +835,7 @@ the note under **Pause all projects** say what the button does, at each width.
     Under Queue, one group lists the queued cards with no GitHub issue
     ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Above the columns, one bar holds the
     search box (**Search # or title…**), **Sort** (**Column order**, **Priority**, **Number**, **Time in column**) and
-    the direction toggle (`↑` or `↓`), over a row of filter chips: **Priority**, **Area**, **Label**, **Status** and
+    the direction toggle (`↑ Asc` or `↓ Desc`). The row below shows **Status**, **Priority**, **Area**, **Label** and
     **? Why held**. **Status** shows the open issue count for the active view, such as **Status: All (12)**, and opens
     a menu for **All**, **Up Next**, **Parents of parts**, **New, not released**, **Held by you**, **Held again after an edit**, **Held**,
     **Held by a label or skipped by a rule** and **On the belt** (plus
@@ -841,8 +843,8 @@ the note under **Pause all projects** say what the button does, at each width.
     Choosing **On the belt** lists the open issues with a card in work, each with its step and **Show its card**. An
     issue with filed parts counts under **Parents of parts** even while a part is in work. An issue released on the
     Board counts under **Up Next**, and one held on the Board counts under **Held by you**, until the next update says
-    otherwise. On a phone, choosing a held bucket opens **Held Back**. Empty columns and groups hide under a filter, and
-    parent rows hide too. A line below the chips names the active bucket, such as "Showing 2 held by you", with
+    otherwise. On a phone, choosing a held bucket opens **Held Back**. A filter hides empty columns and groups.
+    A line below the chips names the active bucket, such as "Showing 2 held by you", with
     **Show all**. The **Status** counts always reflect all open issues and stay across updates. The selected filter
     clears when you leave **Held & Queued**. When an update cannot say how the open issues split, **Status** hides and a note explains why.
     **? Why held** opens a popover that explains each hold reason and links to Rules. When follow-up cards exist, a row
