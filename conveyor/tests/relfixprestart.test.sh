@@ -433,7 +433,8 @@ t_relfixsplitstopother() {
 
 # Self-heals (fulltest.sh:817, E3). Bug it catches: classifying split landings in relfixentries() must keep
 # TACARDS.filed #30 excluded, drop rejected pre-start #31 (.split.keep false), keep listed rejected pre-start #34
-# closed (.split.keep true), and promote eligible pre-start split #35; relfixsplit() must carry no duplicate filter.
+# closed (.split.keep true), and promote eligible pre-start split #35, with no duplicate filter in relfixsplit() or
+# another function called by relfixes() (shadowing relfixentries() proves both additions and drops flow through it alone).
 t_relfixsplitelig() {
   local go one two
   setup "$(jq -cs . \
@@ -473,10 +474,22 @@ t_relfixsplitelig() {
      {card: "c1-38", issue: 38, step: "picked", time: "2026-11-19T08:05:00Z"},
      {card: "c1-38", issue: 38, step: "blocked", time: "2026-11-19T08:10:00Z", retriedAt: "2026-11-19T08:15:00Z"}) | line' > "$ST/retried.jsonl"
   rlrun '.fixes = [{issue: 34, state: "open"}]'
-  # HEAD's copied relfixsplit() filter gave identical output for #30/#31; also verify relfixsplit() carries no duplicate filter.
-  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes && fn=$(declare -f relfixsplit) && ! grep -q "relfixre\|TACARDS" <<<"$fn"'
+  # Run the proof input, then shadow relfixentries() in RELFIXJQ so any duplicate filter (before relfixentries(), in
+  # relfixsplit(), or in another function called by relfixes()) fails behaviorally by adding #34/#35 when empty, or by
+  # dropping #30/#99 when the allow-through probe requires #30/#31/#34/#35 in its input/live list and #30 in TACARDS.
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }
+    seed=$(cat "$RUN") && basejq=$RELFIXJQ && cd "$R" || exit 1
+    relfixes || { echo "proof run failed" >&2; exit 1; }
+    [ ! -e "$STUB/release-run" ] && jq -e ".restarted == null and .fixes == [{issue: 34, state: \"closed\"}, {issue: 35, ids: [\"c1-36\", \"c1-37\"], state: \"landed\"}]" "$RUN" > /dev/null \
+      || { echo "proof run eligibility mismatch: $(cat "$RUN")" >&2; exit 1; }
+    RELFIXJQ=$basejq" def relfixentries(\$v; \$s; \$n; \$c; \$t; \$p; \$live; sp): [];"
+    printf "%s\n" "$seed" > "$RUN" && relfixes || { echo "empty-filter probe failed" >&2; exit 1; }
+    [ ! -e "$STUB/release-run" ] && jq -e ".restarted == null and .fixes == []" "$RUN" > /dev/null \
+      || { echo "duplicate filter added entries when relfixentries returned []: $(cat "$RUN")" >&2; exit 1; }
+    RELFIXJQ=$basejq" def relfixentries(\$v; \$s; \$n; \$c; \$t; \$p; \$live; sp): . as \$in | relfixre(\$v) as \$re | (\$t | map(.filed | numbers)) as \$filed | (if all([30, 31, 34, 35][]; . as \$i | any(\$in[]; .number == \$i and .state == \"CLOSED\" and ((.body // \"\") | test(\$re))) and (\$i | IN(\$live[]))) and (30 | IN(\$filed[])) then [{issue: 30, state: \"landed\", split: {ids: [\"p1\", \"p2\"], time: \"2026-11-19T11:02:00Z\", filed: [], cards: [\"p1\", \"p2\"], keep: false}}] else [] end) + [{issue: 99, state: \"landed\", split: {ids: [\"p1\", \"p2\"], time: \"2026-11-19T11:02:00Z\", filed: [], cards: [\"p1\", \"p2\"], keep: false}}];"
+    printf "%s\n" "$seed" > "$RUN" && relfixes || { echo "allow-through probe failed" >&2; exit 1; }
+    jq -e ".fixes == [{issue: 30, ids: [\"p1\", \"p2\"], state: \"landed\"}, {issue: 99, ids: [\"p1\", \"p2\"], state: \"landed\"}]" "$RUN" > /dev/null \
+      || { echo "duplicate filter altered relfixentries input or dropped its output: $(cat "$RUN")" >&2; exit 1; }'
   fx_in "$go"
-  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
-    && jq -e '.restarted == null and .fixes == [{issue: 34, state: "closed"}, {issue: 35, ids: ["c1-36", "c1-37"], state: "landed"}]' "$RUN" > /dev/null \
-    || fail "relfixes split eligibility mismatch or relfixsplit copied filter (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] || fail "relfixes split eligibility or single-filter check failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
