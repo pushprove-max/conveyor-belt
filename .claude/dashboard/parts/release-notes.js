@@ -36,15 +36,25 @@
       .then(() => ctx.redraw());
   }
 
-  function send(ctx, repo, v, text) {
+  // A failed redraw keeps the old controls. Remove the closed editor first, looking up the current
+  // box because a redraw during Save can replace it.
+  function closeEdit(at, panel) {
+    panel.querySelector(`textarea[data-edit="${opens.get(at)}"]`)?.closest('[data-figure="release-notes"]').remove();
+    edits.delete(at);
+    modes.delete(at);
+    opens.delete(at);
+  }
+
+  function send(ctx, repo, v, panel) {
     const at = `${repo} ${v}`;
+    const text = edits.get(at);
     saves.set(at, { state: 'saving' }); ctx.redraw();
     ctx.post('release-notes', { repo, version: v, text })
       .then((r) => (r.ok ? r.json().then((j) => {
         // The text saved is the version's draft now, whichever file the panel showed before.
         const kept = { key: read.get(at).key, state: 'read', text: asSaved(text) };
         read.set(at, kept);
-        edits.delete(at); modes.delete(at);
+        closeEdit(at, panel);
         saves.set(at, { state: 'saved', findings: (Array.isArray(j.findings) ? j.findings : []).map(String), checked: j.checked !== false, text: kept.text });
       }) : r.text().then((t) => saves.set(at, { state: 'refused', said: String(t).trim() ? ctx.refusal(String(t).trim()) : `the build machine answered ${r.status}` }))),
       () => saves.set(at, { state: 'refused', said: window.DASH_APP.NO_ANSWER }))
@@ -161,9 +171,12 @@
     const save = button(h, 'Save and check', 'notes-save', `Save the notes as ${v}.md in the state folder, and run the style check on them. The release writes them into its release commit.`);
     const cancel = button(h, 'Cancel', 'notes-cancel', 'Close the box. The edit is not saved.');
     save.disabled = saving; cancel.disabled = saving; box.readOnly = saving;
-    save.addEventListener('click', () => { if (!(saves.get(at) && saves.get(at).state === 'saving')) send(ctx, repo, v, box.value); });
-    cancel.addEventListener('click', () => {
-      edits.delete(at); modes.delete(at);
+    // A redraw can keep the focused textarea but give the buttons handlers from a detached copy.
+    save.addEventListener('click', (event) => {
+      if (saves.get(at)?.state !== 'saving') send(ctx, repo, v, event.currentTarget.closest('[data-panel]'));
+    });
+    cancel.addEventListener('click', (event) => {
+      closeEdit(at, event.currentTarget.closest('[data-panel]'));
       if (saves.get(at) && saves.get(at).state === 'refused') saves.delete(at);
       ctx.redraw();
     });
