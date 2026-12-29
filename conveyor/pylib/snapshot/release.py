@@ -18,6 +18,7 @@ from ..views import enc
 from . import procs
 from .facts import PackError, readjson, readtext, writeatomic
 from .jqv import fromdate_or, isnum, jmin, jround, loads, sort_by, todate
+from .linesum import sha
 from .livefiles import redtitle
 from .metrics import tok
 
@@ -302,12 +303,15 @@ def version_command_missing(f, head):
 
 def drafts(f, c):
     d = os.path.join(f.st, "release")
-    ds = []
+    revisions = {}
     for p in sorted(glob.glob(os.path.join(glob.escape(d), "*.md"))):
         v = os.path.basename(p)[:-3]
-        if SEMVER.fullmatch(v) and re.search(r"\S", readtext(p) or ""):
-            ds.append(v)
-    return {**c, "drafts": ds, "versionCommandMissing": version_command_missing(f, c["head"])}
+        if SEMVER.fullmatch(v):
+            text = readtext(p) or ""
+            if re.search(r"\S", text):
+                revisions[v] = sha(text.encode("utf-8", "surrogateescape"))
+    return {**c, "drafts": list(revisions), "draftRevisions": revisions,
+            "versionCommandMissing": version_command_missing(f, c["head"])}
 
 
 def _crctable():

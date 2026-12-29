@@ -77,6 +77,26 @@ class CheckRunAtOnce(unittest.TestCase):
         self.assertEqual(got[0], got[1], "the two readers at once gave different answers")
 
 
+class ReleaseDrafts(unittest.TestCase):
+    def test_cached_main_hides_a_rewritten_draft(self):
+        """A second writer can change the notes without changing the version list or main's head."""
+        with tempfile.TemporaryDirectory() as d:
+            f = mock.Mock(st=d, state=os.path.join(d, "state"), o={"branch": "main"})
+            os.mkdir(os.path.join(d, "release"))
+            path = os.path.join(d, "release", "1.3.0.md")
+            with mock.patch.object(release, "git", side_effect=["head", "", "tree"] * 2), \
+                    mock.patch.object(release, "made", return_value={"head": "head"}) as made:
+                with open(path, "w", encoding="utf-8") as draft:
+                    draft.write("Old notes")
+                before = release.releasemain(f)
+                with open(path, "w", encoding="utf-8") as draft:
+                    draft.write("New notes")
+                after = release.releasemain(f)
+            made.assert_called_once()
+            self.assertEqual(after["drafts"], ["1.3.0"])
+            self.assertNotEqual(before["draftRevisions"]["1.3.0"], after["draftRevisions"]["1.3.0"])
+
+
 class ReleaseKeepsPrepCounts(unittest.TestCase):
     def test_a_release_that_reuses_the_prep_result_keeps_its_counts(self):
         """Bug caught: a release that took over release-prep's passed suite (suiteResult kept by relstart(),

@@ -3622,6 +3622,8 @@ The Release view on Live Floor uses fixed panel widths. It shows one card for ea
 Conveyor: a project whose `main` has a `docs/releases/` folder. Other projects do not show. When no project releases
 with Conveyor, the panel says "No project releases with Conveyor."
 
+The answer under the version buttons clears when a run starts or ends.
+
 An address that ends with `#release-notes` opens the Release panel, though the panel starts collapsed. The release
 notes link in `/pulse` has this address. With `?notes=<version>` in the address, the version field of the project that
 `?notesOf=` names shows that version, while its notes draft is in the state folder. With no `?notesOf=`, each project
@@ -3728,7 +3730,8 @@ To release from the panel:
    on the actions tab ends with a Board address that names the project and the version and ends in
    `#release-notes`. That address opens this panel at those notes, under step 1 of that project
    ([/pulse](units.md#the-actions-tab)). For a version whose notes are already on `main`,
-   step 1 shows `docs/releases/<version>.md`. To change the notes, click **Edit**, change the text in the box, then
+   step 1 shows `docs/releases/<version>.md`. When the Board sees a change to the draft or a new commit on
+   `main`, it reads the notes again. An open edit keeps your text. To change the notes, click **Edit**, change the text in the box, then
    click **Save and check**. **Edit** opens the notes as they are saved now, with the edits from other tabs. Above the box, the
    **Edit | Preview** switch shows the text in the box as the notes show, or the box again. The box opens at
    **Edit**. When the notes have no text, the panel says that they are empty. **Save and check** writes the

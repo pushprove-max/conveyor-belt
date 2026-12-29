@@ -44,14 +44,14 @@
   const SENDING = 'Sending…';  // what said holds while a press's request is under way (send())
   const PAGE = 10;         // the changes shown at a time
   const typed = new Map();  // repo -> the version typed, kept through a redraw
-  const said = new Map();   // repo -> what the build machine answered to the last press
+  const said = new Map();   // repo -> {since, ended, text} for the last press
   // repo -> how many presses' requests are under way (send()): not said, which the answer to another press writes over.
   const out = new Map();
   const opened = new Set(); // repos whose changes list is open, kept through a redraw
   // repo -> {v, args, what, local}: a press that waits for the suite's mode, kept through a redraw; local: This machine
   // chosen in that question over the rule's, so a new question (a new entry) starts on the rule's machine.
   const asking = new Map();
-  const drawnFrom = new Map(); // repo -> [record, suites] drawn last: the version field, kept through a refresh, draws them
+  const drawnFrom = new Map(); // repo -> [record, suites, run] drawn last, for the version field and button presses
   const short = (sha) => (typeof sha === 'string' ? sha.slice(0, 12) : '');
   const list = (x) => (Array.isArray(x) ? x : []);
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -198,13 +198,15 @@
   // The status tells us whether the request succeeded even if the body was lost. Always clear the pending count
   // or Release without tests would stay off until the page reloads.
   function send(ctx, repo, args, what) {
-    said.set(repo, SENDING); out.set(repo, (out.get(repo) || 0) + 1); ctx.redraw();
+    const [, , run] = drawnFrom.get(repo);
+    const answer = { since: run?.since, ended: run?.ended, text: SENDING };
+    said.set(repo, answer); out.set(repo, (out.get(repo) || 0) + 1); ctx.redraw();
     ctx.post('control', { action: 'release-run', args, repo })
       .then((r) => window.DASH_APP.textOrStatus(r).then((t) => {
         const text = String(t).trim();
-        said.set(repo, r.ok ? `${what} The Board shows it in about a minute.` : `Not done: ${text ? ctx.refusal(text) : `the build machine answered ${r.status}`}`);
+        answer.text = r.ok ? `${what} The Board shows it in about a minute.` : `Not done: ${text ? ctx.refusal(text) : `the build machine answered ${r.status}`}`;
       }))
-      .catch((e) => said.set(repo, e?.localError || `Not done: ${window.DASH_APP.NO_ANSWER}.`))
+      .catch((e) => { answer.text = e?.localError || `Not done: ${window.DASH_APP.NO_ANSWER}.`; })
       .then(() => { if (out.get(repo) > 1) out.set(repo, out.get(repo) - 1); else out.delete(repo); ctx.redraw(); });
   }
 
@@ -584,9 +586,9 @@
     const h = ctx.h, m = rec.release, card = h('li', 'row release-record');
     card.dataset.project = String(rec.repo || '');
     card.dataset.key = `release:${card.dataset.project}`;
-    drawnFrom.set(rec.repo, [rec, suitesAll]);
     linked(ctx, rec);
     const suites = list(suitesAll), run = suites.find((x) => x && x.kind === 'release') || null;
+    drawnFrom.set(rec.repo, [rec, suitesAll, run]);
     const full = suites.find((x) => x && x.kind === 'full test' && x.ended === null) || null;
     const green = greenOf(suites, m.head);
     const v = (typed.has(rec.repo) ? typed.get(rec.repo) : String(m.next || '')).trim();
@@ -650,7 +652,7 @@
         reasonsList(h, why[0]), waitStop());
     }
     // The notes of a version that has them, to read, edit and save (#release-notes: parts/release-notes.js).
-    if (notes && VERSION.test(v)) s1.append(window.DASH_APP.use('release-notes', {}).notesPart(ctx, rec.repo, v, drafted));
+    if (notes && VERSION.test(v)) s1.append(window.DASH_APP.use('release-notes', {}).notesPart(ctx, rec.repo, v, drafted, m, run));
     // 2. The whole suite on main's head.
     let s2;
     if (s.going) {
@@ -824,7 +826,13 @@
       box.append(skip);
       go.append(box);
     }
-    if (said.has(rec.repo)) { const t = h('span', 'undo-line', said.get(rec.repo)); t.setAttribute('role', 'status'); go.append(t); }
+    const answer = said.get(rec.repo);
+    if (answer && (answer.since !== run?.since || answer.ended !== run?.ended)) said.delete(rec.repo);
+    else if (answer) {
+      const t = h('span', 'undo-line', answer.text);
+      t.setAttribute('role', 'status');
+      go.append(t);
+    }
     // The diff scan's warnings above the version and Release, which they never disable (parts/release-scan.js).
     const scan = window.DASH_APP.use('release-scan', { list }).scanPart(ctx, m.patternWarnings, rec);
     card.append(head);
