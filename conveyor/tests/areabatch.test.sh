@@ -287,6 +287,62 @@ t_fullfixholdrace() {
     || fail "control hold after fullopen()'s control read let the edited body suppress a fix (rc=$rc): $(cat "$T/$CASE/run.out" "$STUB/filed" 2>&1)"
 }
 
+# Bug: reltitle() read the saved title twice and returned 0 even when the second cat failed, so rehold() removing the
+# saved title between reads let fullopen() and relbody() accept an empty title. Invariant: reltitle() reads
+# $RELBODIES/<n>.title once and never returns 0 with an empty title when the real control hold + rehold() runs after
+# that read.
+t_reltitleonce() {
+  local mode pid rc evp out
+  setup "$(jq -cn '[
+    {number: 16, title: "Live 16", body: "Fix i.test: nine", createdAt: "2026-01-01T00:00:00Z", labels: [], authorAssociation: "NONE"}]')"
+  for mode in fullopen relbody; do
+    rc=0
+    rm -f "$STUB/paused" "$STUB/$mode.out" "$STUB/$mode.err"
+    ( fx_load 'mkdir -p "$RELBODIES"
+      printf "Fix i.test: nine" > "$RELBODIES/16.md" && printf "Support 16" > "$RELBODIES/16.title"
+      s16=$(p_sha256 < "$RELBODIES/16.md")
+      jq -c --arg s16 "$s16" '\''.held = [] | .released = {"16": {at: "2026-01-02T00:00:00Z", sum: $s16}}'\'' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"' ) > "$STUB/setup.out" 2>&1 \
+      || fail "fixture setup failed for $mode: $(cat "$STUB/setup.out")"
+    ev_open "at_$mode" && ev_open "go_$mode" || fail "race barrier setup failed for $mode"
+    # Pause reltitle() right after its first read of 16.title so the parent runs the real `control hold 16` and
+    # `rehold "[]"` before resuming.
+    ( fx_load 'EV_FD=()
+        cat() {
+          local a out rc=0
+          out=$(command cat "$@") || rc=$?
+          if [ ! -e "$STUB/paused" ]; then
+            for a in "$@"; do
+              case $a in "$RELBODIES/16.title")
+                : > "$STUB/paused"
+                ev_signal "at_'"$mode"'"
+                ev_wait "go_'"$mode"'" || return 1 ;;
+              esac
+            done
+          fi
+          printf "%s" "$out"
+          return "$rc"
+        }
+        if [ "'"$mode"'" = fullopen ]; then fullopen >"$STUB/fullopen.out" 2>"$STUB/fullopen.err"
+        else relbody 16 "$(ghissue 16)" >"$STUB/relbody.out" 2>"$STUB/relbody.err"; fi'; exit $? ) & pid=$!
+    ev_wait "at_$mode" "$(loadlimit 10)" \
+      || { kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fail "$mode did not pause after reading 16.title: $(cat "$STUB/$mode.err" 2>&1)"; }
+    loop control hold 16 >/dev/null && ( fx_load 'rehold "[]"' ) >"$STUB/rehold.out" 2>&1 \
+      || { ev_signal "go_$mode" || :; wait "$pid" || :; fail "control hold 16 or rehold failed for $mode: $(cat "$STUB/rehold.out" 2>&1)"; }
+    [ ! -e "$ST/released-bodies/16.title" ] && [ ! -e "$ST/released-bodies/16.md" ] \
+      || { ev_signal "go_$mode" || :; wait "$pid" || :; fail "rehold did not remove saved files of #16 for $mode: $(cat "$STUB/rehold.out" 2>&1)"; }
+    ev_signal "go_$mode" || :
+    wait "$pid" || rc=$?
+    out=$(<"$STUB/$mode.out")
+    if [ "$mode" = fullopen ]; then
+      [ "$rc" = 0 ] && jq -e 'map(select(.number == 16) | .title) == ["Support 16"]' <<<"$out" >/dev/null \
+        || fail "fullopen() accepted an empty or wrong title after rehold() removed 16.title (rc=$rc): $out $(cat "$STUB/fullopen.err" 2>&1)"
+    else
+      [ "$rc" = 0 ] && jq -e '.title == "Support 16"' <<<"$out" >/dev/null \
+        || fail "relbody() accepted an empty or wrong title after rehold() removed 16.title (rc=$rc): $out $(cat "$STUB/relbody.err" 2>&1)"
+    fi
+  done
+}
+
 # Bug: release-prep reruns reclassified an engine case's own timeout (exit 1) as timeout with an outside-code reason (F2).
 t_fullreleasetimeout() {
   setup '[]'

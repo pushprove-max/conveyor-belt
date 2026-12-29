@@ -86,8 +86,8 @@ relfixtexts() { # <issues json, with body> [control json]
 reltitle() { # <issue>
   local t
   if [ -f "$RELBODIES/$1.title" ] && t=$(cat -- "$RELBODIES/$1.title" 2>/dev/null) && [ -n "$t" ]; then
-    cat -- "$RELBODIES/$1.title"
-    return 0
+    printf '%s' "$t"
+    return
   fi
   echo "conveyor: #$1: its title at your yes is not kept, so its text is not read; release it again" >&2
   return 1
