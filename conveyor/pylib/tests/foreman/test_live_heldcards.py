@@ -121,6 +121,16 @@ class ForemanStatus(unittest.TestCase):
 class LiveSummary(unittest.TestCase):
     """The live summary at the Foreman's start: live.belt()."""
 
+    def test_slow_snapshot_still_names_the_held_card_at_start(self):
+        def read(cmd, limit, *args, **kw):
+            return (124, "") if limit < 25 else (0, snap([FU]))
+
+        with mock.patch.dict(os.environ, CONVEYOR_FOREMAN_ASK=""), \
+                mock.patch.object(common, "mine", return_value=[("acme", "/remote/main")]), \
+                mock.patch.object(common, "askrun", read), mock.patch.object(live, "_ledgers"):
+            os.environ.pop("ASK_LIMIT", None)
+            self.assertIn(FU["card"], "\n".join(live.live()))
+
     # Bug it catches: the Foreman's start names no held card with no issue.
     def test_one_held_followup_names_card_kind_and_age(self):
         self.assertEqual(heldline(live.belt("acme", snap([FU]), NOW)), [LINE])

@@ -29,11 +29,10 @@ from ..snapshot.jqv import (
     JqError,
     fromdate_or,
     g,
-    gsub,
     loads,
     opt,
-    tostring,
 )
+from .common_health import _cardrow, _health, _reason
 
 CODE =os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))  # conveyor/
 FHERE = os.path.join(CODE, "foreman")
@@ -90,17 +89,25 @@ def subagent_model():
 
 def subagent_models():
     """The served project's Claude list, or None when unreadable."""
-    own = mine(quiet=True, own_only=True)
-    if not own:
-        return None
-    rc, text = ask(*own[0], "snapshot", "--fresh", limit=10)
-    if rc:
-        return None
     try:
-        models = json.loads(text)["modelSettings"]["builder"]["models"]["claude"]
-    except (ValueError, KeyError, TypeError):
+        own = mine(quiet=True, own_only=True)
+        if not own:
+            raise ValueError("no project record")
+        errors = []
+        rc, text = ask(*own[0], "clis", err=errors.append)
+        if rc:
+            raise ValueError(f"clis exited with {rc}")
+        # hostcli._publish keeps the previous list when a probe fails. clis reports the fault on stderr.
+        for line in errors:
+            if line.startswith("claude did not give its models:"):
+                raise ValueError(line)
+        models = _field(json.loads(text), "claude")
+        if not isinstance(models, list) or not models or not all(isinstance(m, str) and m for m in models):
+            raise ValueError("clis gave no valid Claude model list")
+        return models
+    except ValueError as e:
+        print(f"foreman: cannot check the subagent model: {e}", file=sys.stderr)
         return None
-    return models if isinstance(models, list) and all(isinstance(m, str) for m in models) else None
 
 
 def subagent_model_missing(model):
@@ -869,30 +876,6 @@ def owed_is(line):
                 and re.search(r"(?:^|[\W_])(?:check|beside|compare|list differences)(?:[\W_]|$)", line.lower()))
 
 
-def _cardrow(x, why):
-    """A blocked card as blocked_now gives it: {ref, card, since, why}, its ref its name or "#<issue>"."""
-    n = x.get("name")
-    return {"ref": n if isinstance(n, str) else "#" + tostring(x.get("issue")), "card": x.get("card"),
-            "since": x.get("since"), "why": why}
-
-
-def _reason(x):
-    return gsub(tostring(x.get("reason")), r"\s+", " ")[:240]
-
-
-def _health(h):
-    """blocked_now's lists of one record's health: (blocked and asks, or None; waiting, or None)."""
-    b = w = None
-    if isinstance(h.get("blocked"), list):
-        asks = h.get("asks") if isinstance(h.get("asks"), list) else []
-        b = [_cardrow(x, _reason(x)) for x in h["blocked"] if isinstance(x, dict)] + [
-            _cardrow(x, "asks: " + gsub(x["question"], r"\s+", " ")[:200]) for x in asks
-            if isinstance(x, dict) and isinstance(x.get("question"), str)]
-    if isinstance(h.get("waiting"), list):
-        w = [_cardrow(x, _reason(x)) for x in h["waiting"] if isinstance(x, dict)]
-    return b, w
-
-
 def blocked_now(repos, both=False):
     """The blocked cards of each record named, as `conveyor.sh health` reads them now: {<repo>: [{ref, card, since,
     why}]}, each followed by health's asks (why "asks: <the question, its first 200 characters>"). A record whose health
@@ -901,7 +884,7 @@ def blocked_now(repos, both=False):
     now, wnow = {}, {}
     for repo in repos:
         main = recmain(repo) if repo else None
-        rc, out = ask(repo, main, "health", limit=10) if main else (1, "")
+        rc, out = ask(repo, main, "health") if main else (1, "")
         try:
             h = loads(out) if rc == 0 else None
         except ValueError:

@@ -9,6 +9,7 @@ python3 conveyor/pylib/tests/foreman/test_stop.py."""
 # unit: conveyor/pylib/foreman/step.py
 # unit: conveyor/pylib/foreman/unreported.py
 # unit: conveyor/pylib/foreman/relheld.py
+# unit: conveyor/pylib/foreman/common_health.py
 # unit: conveyor/pylib/foreman/watch_conveyor.py
 import importlib
 import io
@@ -33,6 +34,7 @@ claim = importlib.import_module("pylib.foreman.common_claim")
 unreported = importlib.import_module("pylib.foreman.unreported")
 relheld = importlib.import_module("pylib.foreman.relheld")
 HOSTREAD, FRESHWAITS = relheld.hostread, relheld.freshwaits  # the real readers, for a case whose setUp mocks them
+BLOCKED_NOW = common.blocked_now
 watch_conveyor = importlib.import_module("pylib.foreman.watch_conveyor")
 MINE = common.mine  # the real reader, for a case whose setUp mocks it
 
@@ -493,15 +495,33 @@ class ReleasedHeld(unittest.TestCase):
         self.waits = {"cards": {PART: ["c20261210T182707-acme-1"]}, "issues": {}}
         self.assertEqual(self.reason(), "")
         # Bug it catches (review E1): a wait read from the part's own `Depends on:` line outlived the card it named.
-        # The fresh snapshot is the one source: where it names no wait, or is not built, the part is named.
+        # The current queue is the one source. If it names no wait or cannot be read, the part is named.
         for waits in ({"cards": {PART: []}, "issues": {}}, None):
             with self.subTest(waits=waits):
                 self.waits = waits
                 self.assertIn(RELLINE, self.reason())
 
+    def test_slow_health_does_not_refuse_a_part_waiting_for_approval(self):
+        def read(cmd, limit, *args, **kw):
+            if limit < 16:
+                return 124, ""
+            return 0, json.dumps({"blocked": [], "waiting": [{"card": PART}]})
+
+        with mock.patch.dict(os.environ, CONVEYOR_FOREMAN_ASK=""), \
+                mock.patch.object(common, "blocked_now", BLOCKED_NOW), mock.patch.object(common, "askrun", read):
+            self.assertEqual(self.reason(), "")
+
+    def test_stop_reuses_current_wait_without_rebuilding(self):
+        snap = {"controlNewer": False, "recordsNewer": False,
+                "queue": {"cards": [{"card": PART, "waitsFor": ["c20261210T182707-acme-1"]}]}}
+        with mock.patch.object(relheld, "freshwaits", FRESHWAITS), \
+                mock.patch.object(common, "ask", return_value=(0, json.dumps(snap))) as ask:
+            self.assertEqual(self.reason(), "")
+            self.assertEqual([c.args[2:] for c in ask.call_args_list], [("snapshot",)])
+
     def test_stop_honors_live_wait_after_slow_fresh_snapshot(self):
         # The ordinary ask timed out before a minute-long build could show the dependency.
-        def ask(repo, main, *args, limit):
+        def ask(repo, main, *args, limit=45):
             if limit < 60:
                 return 124, ""
             return 0, json.dumps({"queue": {"cards": [{"card": PART, "waitsFor": ["c20261210T182707-acme-1"]}],
@@ -511,7 +531,7 @@ class ReleasedHeld(unittest.TestCase):
                 mock.patch.object(common, "ask_limit", return_value=45):
             self.assertEqual(self.reason(), "")
 
-    def test_freshwaits_reads_a_snapshot_built_after_the_ask(self):
+    def test_freshwaits_rebuilds_when_freshness_is_unknown(self):
         # Bug it catches (review E7): the kept snapshot's waits, built before `control depends 12 remove 11`, still
         # kept #12 out. The waits come from `snapshot --fresh`; one that fails or does not read gives no waits.
         snap = {"queue": {"cards": [{"card": PART, "waitsFor": ["c20261210T182707-acme-1"]}, {"card": None}],
@@ -524,7 +544,7 @@ class ReleasedHeld(unittest.TestCase):
         with mock.patch.object(common, "ask", ask):
             self.assertEqual(FRESHWAITS("acme", "/m"), {"cards": {PART: ["c20261210T182707-acme-1"]},
                                                          "issues": {"12": [11], "13": []}})
-            self.assertEqual(got, [("snapshot", "--fresh")])
+            self.assertEqual(got, [("snapshot",), ("snapshot", "--fresh")])
         # Bug it catches (review E9): after `control dep-guard off` and `control force 12` the snapshot keeps #12's
         # waitsFor with forced: true, but the pick no longer waits on #11, so #12 must count as waiting on nothing.
         snap = {"queue": {"cards": [{"card": PART, "forced": True, "waitsFor": ["c20261210T182707-acme-1"]}],

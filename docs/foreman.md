@@ -362,7 +362,7 @@ If the project's Claude list lacks that default, setup tells you and uses the fi
 Foreman's own model. Run `/conveyor-belt:setup --foreman` again
 after you change it. If the project's Claude models do not include the name, the subagents use the Foreman's model.
 The Foreman warns you if it reads the list at startup and the name is still missing. If setup cannot read the
-list, it keeps your choice.
+list, it tells you why and keeps your choice.
 A value with the wrong type or characters stops setup with an error line that names `foreman.subagentModel`
 ([Configuration](configuration.md#the-foremans-subagent-model)).
 

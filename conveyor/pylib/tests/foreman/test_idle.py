@@ -595,8 +595,12 @@ class ReleasedHeldIdle(unittest.TestCase):
         resumed = snap(control={"mode": "auto"}, queue={"next": [{"issue": 1}], "order": [{"issue": 1}], "cards": [], "holding": []})
         line = f"paused: 1 released card(s) wait, and 1 released card(s) are held: {self.PART}"
 
+        # The control record changes between the idle read and the held-part check.
+        stale = json.dumps(dict(json.loads(paused), controlNewer=True))
+        replies = iter([paused, stale, resumed, paused, stale, resumed])
+
         def ask(repo, main, *args, **kw):
-            return (0, resumed) if "--fresh" in args else (0, paused)
+            return 0, next(replies)
 
         with mock.patch.object(relheld, "freshwaits", relheld._FRESHWAITS if hasattr(relheld, "_FRESHWAITS") else relheld.freshwaits), \
                 mock.patch.object(common, "ask", ask), mock.patch.object(watch_record, "ask", ask):

@@ -271,11 +271,11 @@ def _ask(repo, proposal, argv, body, card=""):
 
 def _standing_retry(repo, proposal, target):
     main, host = proposal["main"], proposal["host"]
-    rc, text = common.ask(repo, main, "snapshot", host=host, limit=10)
+    rc, text = common.ask(repo, main, "health", host=host)
     if rc:
         return None
     try:
-        blocked = json.loads(text, object_pairs_hook=step._unique)["health"]["blocked"]
+        blocked = json.loads(text, object_pairs_hook=step._unique)["blocked"]
     except (KeyError, TypeError, ValueError, RecursionError, step.Pause):
         return None
     if not isinstance(blocked, list) or not all(isinstance(b, dict) for b in blocked):

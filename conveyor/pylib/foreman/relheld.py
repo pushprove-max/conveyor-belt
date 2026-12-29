@@ -10,11 +10,9 @@ issue that the last split line of <issue> in the card records filed (rules.split
 lib/slices.sh). A part held for its own reason is left out: it waits for the owner's yes to a visible change (health's
 waiting list), it waits on another card (_waits()), or the owner held it at or after the issue's release (a card's
 heldat, testcardact(), lib/testcardact.sh; an issue's time in Held or owned, moved.json, movedhold(), lib/control.sh).
-What must stay true: a part is kept out for a wait only while the pick, reading now, also holds it back for that wait.
-So the wait is the waitsFor of a snapshot built after this check began (freshwaits(): `snapshot --fresh`), none for
-an entry `control force` lets past it (forced), which reads
-the card records, the open issues and their `Depends on:` lines as the pick does; no copy of that reading is made here.
-A snapshot that is not built keeps no part out, and the part is named: the Foreman's step on it is safe, while a wait
+Use the queue's waitsFor unless `control force` lets the entry past it. A change to the control or card records
+can remove a wait, so only use a kept snapshot when neither has changed since its build.
+An unreadable snapshot keeps no part out, and the part is named: the Foreman's step on it is safe, while a wait
 taken on trust can hide a release for hours."""
 from __future__ import annotations
 
@@ -130,10 +128,18 @@ def hostread(main):
     return dict(zip(keys, vs)) if vs else None
 
 
-def _parse_waits(out):
+def current(v):
+    """Only trust a kept snapshot when both records are known to be unchanged."""
+    return isinstance(v, dict) and v.get("controlNewer") is False and v.get("recordsNewer") is False
+
+
+def _parse_waits(out, *, kept=False):
     """_waits()'s waits from a snapshot JSON string, or None when it does not parse."""
     try:
-        q = loads(out).get("queue")
+        snap = loads(out)
+        if kept and not current(snap):
+            return None
+        q = snap.get("queue")
     except (ValueError, AttributeError):
         return None
     if not isinstance(q, dict):
@@ -154,12 +160,13 @@ _SNAP: ContextVar[list[str] | None] = ContextVar("relheld_snap", default=None)
 
 
 def freshwaits(repo, main):
-    """_waits()'s waits, {cards: {<card id>: waitsFor}, issues: {"<n>": waitsFor}}, of the queue (its cards and its
-    holding) of a snapshot of record repo built after this call (`snapshot --fresh`: one built before it can predate a
-    `control depends`, a landing or a shut); None when the snapshot times out or does not read."""
-    # Allow for a minute-long build already holding the lock, our own fresh build and the host round trip.
-    rc, out = common.ask(repo, main, "snapshot", "--fresh", limit=max(180, common.ask_limit()))
-    waits = _parse_waits(out) if rc == 0 else None
+    """Read waits for cards and held issues from the current queue, rebuilding only if needed."""
+    rc, out = common.ask(repo, main, "snapshot")
+    waits = _parse_waits(out, kept=True) if rc == 0 else None
+    if waits is None:
+        # Allow for a minute-long build already holding the lock, our own fresh build and the host round trip.
+        rc, out = common.ask(repo, main, "snapshot", "--fresh", limit=max(180, common.ask_limit()))
+        waits = _parse_waits(out) if rc == 0 else None
     sink = _SNAP.get()
     if waits is not None and sink is not None:
         sink.append(out)
@@ -172,7 +179,7 @@ _FRESHWAITS = freshwaits
 
 def found(r):
     """released_held()'s [(part, issue)] of project r, [] when its record does not read. A part that health lists as
-    waiting for the owner's yes, or that a fresh snapshot shows waiting on another card or issue (freshwaits()), is
+    waiting for the owner's yes, or that the current queue shows waiting on another card or issue (freshwaits()), is
     left out; both are read only for a project with such a part."""
     m = common.recmain(r)
     h = hostread(m) if m else None
@@ -199,8 +206,8 @@ def names(r):
 
 
 def names_snap(r):
-    """(names, fresh_snap): the released-but-held part names of project r and, when freshwaits() built a fresh
-    snapshot, its raw JSON text (None otherwise), so idle checks read the newer snapshot rather than one predating a
+    """The released-but-held part names of project r and the snapshot freshwaits() used (None without one),
+    so idle checks read the newer snapshot rather than one predating a
     `control resume` during freshwaits()."""
     got: list[str] = []
     tok = _SNAP.set(got)
