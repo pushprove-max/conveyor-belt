@@ -99,7 +99,7 @@ remote() {
   } < <(CONVEYOR_MAIN=$MAIN bash -c '. "$1" > /dev/null && printf "%s\n" "$(host_ssh)" && mine' _ "$HERE/foreman/lib.sh" 2>/dev/null)
   return 0
 }
-# Check each line before replacing a host's copy. Typed and standing answers stay on the owner's machine.
+# Check each line before replacing a host's copy. Only picker answers leave the local ruling log.
 transferrows() {
   jq -ncR --arg side "$1" '
     # input_line_number misses a final row without a newline.
@@ -110,7 +110,7 @@ transferrows() {
       elif .void != null and .void != false then error("line \($n): invalid void flag")
       elif .source == "ask" and (.question | type == "string") and (.answer | type == "string")
         then {id, utc, source, question, answer, pick}
-      elif $side == "send" and (.source | IN("prompt", "standing", "lane-fast", "lane-research"))
+      elif $side == "send" and (.source | IN("prompt", "standing", "lane-fast", "lane-research", "dashboard"))
         and (.answer == null or (.answer | type == "string")) then empty
       elif $side == "receive" and .source == "profile" and (.held | type == "array" and all(.[]; type == "string"))
         then {source, held}

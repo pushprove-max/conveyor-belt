@@ -224,6 +224,23 @@ class Actions(Base):
         with mock.patch.dict(os.environ, CONVEYOR_RULING_LOG=os.path.join(self.dir, "rulings.jsonl")):
             self.assertEqual(self.rec("guard", "41", keys=["repo=sample"])["planHeld"], [8])
 
+    def test_migration_keeps_legacy_and_current_board_holds_out_of_plan_holds(self):
+        parents = [8, 10, 12]
+        self.put({"held": parents, "startSeen": parents, "handHeld": parents})
+        with open(os.path.join(self.dir, "issues.json"), "w", encoding="utf-8") as f:
+            json.dump([{"number": n, "parts": [{"number": n + 1}]} for n in parents], f)
+        folder = os.path.join(self.dir, "foreman")
+        for path, row in ((".claude/rulings/conveyor.jsonl", {"question": "Board control: hold 8"}),
+                          ("foreman/rulings.jsonl", {"question": "Board control: hold 12", "repo": "sample"})):
+            os.makedirs(os.path.join(self.dir, os.path.dirname(path)))
+            with open(os.path.join(self.dir, path), "w", encoding="utf-8") as f:
+                json.dump({"source": "dashboard", **row}, f)
+        with mock.patch.dict(os.environ, HOME=self.dir, XDG_CONFIG_HOME=self.dir, CONVEYOR_MAIN=self.dir,
+                             CONVEYOR_FOREMAN_DIR=folder, CONVEYOR_RULING_LOG=""):
+            result = self.rec("guard", "41", keys=["repo=sample"])
+        self.assertEqual(result["handHeld"], [8, 12])
+        self.assertEqual(result["planHeld"], [10])
+
     def test_release_covered_uses_present_ovlsums(self):
         """Bug caught (E1): releasing a covered issue copied the stale covered[k].sum into ovlBuild instead of the
         issue's present text sum (ovlsums=), or fell back to it when ovlsums= was missing or the issue was closed."""

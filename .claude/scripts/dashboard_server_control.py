@@ -35,7 +35,6 @@ from dashboard_server_base import (
     REPLAY_LAST,
     REPO,
     RULE,
-    RULINGS,
     RUN_ID,
     STANDING,
     UNSENT,
@@ -889,7 +888,7 @@ def log_ruling(question, answer, user, *, repo=None):
            'annotations': None, 'pick': 'dashboard', 'user': user}
     if repo is not None:
         row['repo'] = repo
-    with open(RULINGS, 'a') as f:
+    with open(_base.rulings_path(board_main), 'a') as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         f.write(json.dumps(row) + '\n')
     return row['id']

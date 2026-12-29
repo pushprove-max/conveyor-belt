@@ -59,7 +59,9 @@ t_snaptriage() {
     {"issue":10,"reason":$r}],
     "engine":{"reason":"Check the engine"},"pipeline":[{"issue":6,"cost":"one test"}],
     "shutDeps":[{"issue":7,"dependency":8,"direct":true},{"issue":7,"dependency":9,"direct":false}],
-    "asks":[{"card":"ask","question":"Which palette should the board use?"}]}}')"
+    "asks":[{"card":"ask","question":"Which dark palette should the board use?"},
+            {"card":"other","question":"Palette?","reason":"Choose a color scheme"},
+            {"card":"half","question":"Dark palette for printed reports?"}]}}')"
   # These blocks predate the build. A new block replaces the kept row and its onMain fields.
   keptline c20261117T100000-r-0 0 blocked "$today"T00:00:00Z '{"result":"","reason":"review failed"}'
   keptline c20261117T100000-r-9 9 blocked "$today"T00:00:00Z '{"result":"","reason":"review failed"}'
@@ -93,7 +95,10 @@ t_snaptriage() {
   # Count the retry and the logged decision, but not the fix the owner requested.
   jq -cn '"asked-fix","push-retry" | {source:"standing",kind:.,answer:.,utc:"2023-11-14T23:00:00Z"}' >> "$CONVEYOR_RULING_LOG"
   s=$(keptread) || fail "cannot read live auto settings"
-  jq -e '(.needsYou.asks[0].triage | .safe == false and .guardrail == "Product design" and .ruling.answer == "Dark")
+  # One keyword or just half the keywords used to replace the card's reason with an old answer.
+  jq -e '(.needsYou.asks[0].triage | .safe == false and .guardrail == "Product design" and .ruling.answer == "Dark" and .recommended.why == "Dark")
+    and (.needsYou.asks[1].triage | .ruling == null and .recommended.why == "Choose a color scheme")
+    and (.needsYou.asks[2].triage | .ruling == null and .recommended.why == "Dark palette for printed reports?")
     and (.needsYou.blocked[4].triage | .guardrail == "Security check" and .safe == false and .alwaysRule == null)
     and (.autopilot | .on and .scope == "full" and .handledToday == 2 and .standing == ["shut-on-main"]
       and .reserved == ["palette"] and (.recentRulings | length == 20 and .[0].utc > .[19].utc))' <<<"$s" >/dev/null \

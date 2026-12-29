@@ -1353,7 +1353,9 @@ The **Needs You** heading shows how many items are open. The tabs stay in view a
 **Act on one card**
 
 Read the diagnosis to see what stopped the card. When Conveyor recommends an action, it shows the reason
-and any earlier answer it used. Choose **Inspect diag & logs** for details. If the card has a log, choose
+and any earlier answer it used. For a question, Conveyor uses an earlier answer only if the two questions
+share at least two keywords and those words cover more than half the keywords in the new question.
+Choose **Inspect diag & logs** for details. If the card has a log, choose
 **Show output** to read it. Choose **Inspect diag & logs** again to close the details.
 
 Choose the green **Recommended** button or another action on the card. If the button opens an answer field,
@@ -1872,7 +1874,10 @@ lines. A written decision can have up to 500 characters on one line.
 A number alone selects an option. Send it with `--asked` and the time of the question.
 You can also shut a card, skip its tests to land or fix it, or switch a standing rule on or off.
 Give `undo-auto` the ID of a ruling such as `release 42` to hold that issue again. For `hold 42`, it releases the issue.
-The Board records each successful action in the ruling log.
+The Board records each successful action in the Foreman's ruling log, `foreman/rulings.jsonl` in the state folder.
+When auto sends picker answers to the build host, the Board's action records stay on your machine.
+`decision.sh rulings` reads picker answers from that log. The Board's digest checks the log of each project
+with a ledger. It reads a shared Foreman log once and lists any logs it could not read.
 
 - **A card whose title is a finding.** When a card's title is a review finding, such as `[P1] lib/claim.sh:99 A claim
   is lost.`, the card shows the level (P0 to P3) as a chip, then the finding's ID (E1, E2 and so on) as a chip when the
