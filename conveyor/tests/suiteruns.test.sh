@@ -141,3 +141,16 @@ t_suiterunsrelred() {
   [ "$(srlines '[.kind, .state, .red]')" = '["release","failed",["a.test.sh","b.test.sh"]]' ] \
     || fail "release-prep's red line does not name its red files: $(cat "$f" 2>&1) $(tail -c 400 <<<"$out")"
 }
+
+# Bug (#4508 E4): wholerun() copied suiteprog().files.failed verbatim into red, including files whose failed cases all
+# passed alone (verdict flaky), so after "Release without tests" cleared release/run.json alone, the tile jumped from
+# 12 to 13 failed files.
+t_suiterunsflakyred() {
+  setup '[]'; mkdir -p "$T/$CASE/cards"
+  fx_in "wholerun release 1.2.0 abc failed 2026-12-07T10:00:00Z \
+    '{\"done\":9,\"failed\":4,\"files\":{\"failed\":[\"a.test.sh\",\"flaky.test.sh\",\"mixed.test.sh\"]}}' \
+    '[{\"case\":\"a.test.sh: t\",\"verdict\":\"failed\"},{\"case\":\"flaky.test.sh: t\",\"verdict\":\"flaky\"},{\"case\":\"mixed.test.sh: t1\",\"verdict\":\"flaky\"},{\"case\":\"mixed.test.sh: t2\",\"verdict\":\"failed\"}]' \
+    serial 1"
+  [ "$(srlines '[.red, .flaky]')" = '[["a.test.sh","mixed.test.sh"],2]' ] \
+    || fail "wholerun kept a flaky-only file in red or dropped a mixed file: $(srlines . 2>&1)"
+}

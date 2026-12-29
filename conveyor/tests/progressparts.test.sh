@@ -70,3 +70,33 @@ t_progresspartsquote() {
   [ "$RC" = 0 ] && [ -f "$R/.conveyor/reporters/jest.cjs" ] \
     || fail "setup did not read jest in the part after 2>&1 | of echo \$'a;b' 2>&1 | jest (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (#4508): testfails() dropped the indented error message printed after a failed Node spec case,
+# leaving only `✖ <name> (0.9ms) (at <file>:51: <code>)` with no error text for Release rows to display.
+t_nodemsgfail() {
+  setup '[]'
+  fx_wt ':' n.test.mjs $'const board = {};\nboard.querySelectorAll();\n'
+  mkdir -p "$FXWT.testlog"
+  printf '%s\n' '== n.test.mjs' '-- FAIL n.test.mjs' > "$FXWT.testlog/files"
+  printf '%s\n' '== n.test.mjs' \
+    '✖ type error (0.7ms)' \
+    '✖ no message (0.2ms)' \
+    'ℹ tests 2' \
+    'ℹ fail 2' \
+    '✖ failing tests:' \
+    '' \
+    "test at n.test.mjs:1:1" \
+    '✖ type error (0.7ms)' \
+    '  TypeError [Error]: board.querySelectorAll is not a function' \
+    "      at TestContext.<anonymous> (file://$FXWT/n.test.mjs:2:7)" \
+    "test at n.test.mjs:3:1" \
+    '✖ no message (0.2ms)' \
+    "      at TestContext.<anonymous> (file://$FXWT/n.test.mjs:2:7)" \
+    '-- FAIL n.test.mjs' > "$FXWT.test"
+  fx_in 'testfails "$FXWT.test" 1'
+  [ "$RC" = 0 ] && jq -e '
+    (.files[] | select(.file == "n.test.mjs") | .cases) as $cs
+    | ($cs[] | select(.name == "type error") | .line | contains("TypeError [Error]: board.querySelectorAll is not a function") and contains("at n.test.mjs:2"))
+    and ($cs[] | select(.name == "no message") | .line | (contains("ℹ") | not) and (contains("at n.test.mjs:2")))
+  ' "$T/$CASE/run.out" >/dev/null || fail "testfails dropped Node error message or leaked non-message line: $(cat "$T/$CASE/run.out")"
+}

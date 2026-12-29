@@ -219,8 +219,12 @@ wholerun() { # <kind> <version or ""> <commit> <state> <started> <suiteprog() of
   local l
   l=$(jq -cn --arg t "${11:-$(clock)}" --arg st "$5" --arg k "$1" --arg v "$2" --arg s "$3" --arg r "$4" \
     --slurpfile p <(printf '%s' "$6") --slurpfile j <(printf '%s' "$7") --arg md "$8" --arg at "$9" --arg m "${10:-${SH_KIND:-local}}" \
-    '($p[0] // {}) as $p | {time: $t, started: $st, kind: $k, version: (if $v == "" then null else $v end), sha: $s, state: $r, done: ($p.done // 0),
-      failed: ($p.failed // 0), flaky: ([($j[0] // [])[]? | objects | select(.verdict == "flaky")] | length), red: [($p.files | objects | .failed)[]? | strings],
+    '($p[0] // {}) as $p | [($j[0] // [])[]? | objects] as $js
+    | [($p.files | objects | .failed)[]? | strings | . as $f
+       | ([$js[] | select((.file == $f) or (.case == $f) or ((.case | type) == "string" and (.case | startswith($f + ": "))))]) as $m
+       | select($m == [] or any($m[]; .verdict != "flaky"))] as $red
+    | {time: $t, started: $st, kind: $k, version: (if $v == "" then null else $v end), sha: $s, state: $r, done: ($p.done // 0),
+      failed: ($p.failed // 0), flaky: ([$js[] | select(.verdict == "flaky")] | length), red: $red,
       sec:([($t | fromdate) - ($st | fromdate), 0] | max), mode: $md, atOnce: ($at | tonumber? // null), machine: $m}') || return 1
   ( flock 9 && { [ -z "$(jq -cR --arg k "$1" --arg st "$5" --arg s "$3" 'fromjson? | objects | select(.kind == $k and .started == $st and .sha == $s)' "$WHOLERUNS" 2>/dev/null)" ] || exit 0
     { cat "$WHOLERUNS" 2>/dev/null; printf '%s\n' "$l"; } | tail -n "$WHOLERUNS_KEEP" > "$WHOLERUNS.new" && mv -f "$WHOLERUNS.new" "$WHOLERUNS"; } ) 9>>"$WHOLERUNS.lock"

@@ -33,13 +33,74 @@ test('Failed tests: relnotes logs leaked into notes and file totals counted flak
   assert.equal(failed[0].tests[0].why, 'wrong tag');
   assert.equal(failed[0].tests[1].why, 'x'.repeat(160));
   assert.equal(flaky.length, 1);
-  assert.equal(flaky[0].tests[0].why, 'Failed with no message. Its output has the details.');
-  assert.equal(failed[1].tests[0].why, flaky[0].tests[0].why);
+  // Bug caught (#4508): stale Node records with no message now show "Line N: <code>" instead of "Failed with no message".
+  assert.equal(flaky[0].tests[0].why, 'Line 9: assert(false)');
+  assert.equal(failed[1].tests[0].why, 'Failed with no message. Its output has the details.');
   assert.equal(g.mod.rules.stepOf('a.sh: relnotes: failed', run, failed), null);
   assert.equal(g.mod.rules.stepOf('release notes missing', run, failed), 0);
+  assert.equal(g.mod.rules.stepOf('the whole suite failed on d2cdb3ec0032 (exit 1; its output is in /tmp/release/wt.test); a failing status is posted', run, failed), null);
   assert.equal(app.tests.groups({ ...run, fixes: [{ issue: 1, state: 'open' }] }).blocked, false);
   assert.equal(app.tests.groups({ ...run, fixes: [{ issue: 1, state: 'closed' }] }).blocked, true);
   assert.equal(app.tests.groups({ ...run, waitStopped: '2026-12-01T10:00:00Z' }).blocked, true);
+});
+
+// Bug it catches (#4508): full-checks: prefixes collapsed all failed tests into one row with reason "full-checks",
+// Node TypeError [Error]: lines kept the error prefix or lost the message, and unconfirmed cases with runs:['failed']
+// did not set reran.
+test('Failed tests: strips job prefixes, extracts Node error messages, and marks rerun failures', () => {
+  const app = { core: (init) => init({ bind: () => {} }), part: (_, make) => { app.tests = make(); } };
+  for (const part of ['app-steps', 'failed-tests']) {
+    vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${part}.js`, import.meta.url), 'utf8'), { window: { DASH_APP: app } });
+  }
+  const got = app.tests.groups({
+    cases: [
+      { case: 'full-checks: src/config/__tests__/assertion.guard.test.ts: No weak assertion', line: 'full-checks', verdict: 'unconfirmed', runs: ['failed'] },
+      { case: 'full-checks: pipeline-check.test.sh', line: 'full-checks', verdict: 'unconfirmed', runs: ['failed'] },
+      { case: 'full-checks: chain lanes coverage-gate', line: 'full-checks', verdict: 'unconfirmed', runs: ['failed'] },
+      { case: 'ui.test.mjs: renders', line: '✖ renders (0.9ms): TypeError [Error]: board.querySelectorAll is not a function (at ui.test.mjs:51: board.querySelectorAll())', verdict: 'failed', runs: ['failed'] },
+      { case: 'ui.test.mjs: run: a batch that ends on another project', line: '✖ run (0.9ms): TypeError [Error]: board.querySelectorAll is not a function (at ui.test.mjs:80: board.querySelectorAll())', verdict: 'failed', runs: ['failed'] },
+    ],
+  });
+  assert.deepEqual(Array.from(got.failed, (r) => r.label), ['assertion.guard.test.ts', 'pipeline-check.test.sh', 'coverage-gate', 'ui.test.mjs']);
+  assert.equal(got.failed[2].file, 'chain lanes coverage-gate');
+  assert.equal(got.failed[0].tests[0].why, 'Failed with no message. No output was kept.');
+  assert.equal(got.failed[0].tests[0].output, '');
+  assert.equal(got.failed[1].tests[0].name, 'Whole file');
+  assert.equal(got.failed[2].tests[0].name, 'Whole check');
+  assert.equal(got.failed[3].tests[0].why, 'board.querySelectorAll is not a function');
+  assert.equal(got.failed[3].tests[1].why, 'board.querySelectorAll is not a function');
+  assert.ok(got.failed.every((r) => r.tests.every((t) => t.reran)), 'runs:[failed] marks reran');
+});
+
+// Bug it catches (#4508 E3): relsuite release writes string case names with no alone judgments and puts each saved
+// failure line in reasons as "failed: <file>: <line>". Without reading reasons and fileAreas, Release showed
+// "Failed with no message" and dropped the area chip.
+test('Failed tests: reads Node errors and area chips from reasons and fileAreas when alone is empty', () => {
+  const app = { core: (init) => init({ bind: () => {} }), part: (_, make) => { app.tests = make(); } };
+  for (const part of ['app-steps', 'failed-tests']) {
+    vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${part}.js`, import.meta.url), 'utf8'), { window: { DASH_APP: app } });
+  }
+  const errLine = '✖ renders (0.7ms): TypeError [Error]: board.querySelectorAll is not a function (at ui.test.mjs:2: board.querySelectorAll())';
+  const bareLine = '✖ unprefixed (0.4ms): TypeError [Error]: bad input (at x.test.mjs:5: run())';
+  const got = app.tests.groups({
+    cases: ['ui.test.mjs: renders', 'unprefixed'],
+    alone: [],
+    files: { failed: ['ui.test.mjs', 'bare.sh'] },
+    fileAreas: { 'ui.test.mjs': 'Board', 'bare.sh': 'Engine' },
+    reasons: [
+      `failed: ui.test.mjs: ${errLine}`,
+      'failed: bare.sh (at bare.sh:12: exit 1)',
+      `failed: ${bareLine}`,
+    ],
+  });
+  assert.deepEqual(Array.from(got.failed, (r) => [r.file, r.area, r.tests[0].why, r.tests[0].output]), [
+    ['ui.test.mjs', 'Board', 'board.querySelectorAll is not a function', errLine],
+    ['bare.sh', 'Engine', 'Line 12: exit 1', 'bare.sh (at bare.sh:12: exit 1)'],
+  ]);
+  // A case with no file path keeps its error via reasons and stepOf does not repeat it under step 2.
+  const noPaths = app.tests.groups({ cases: ['unprefixed'], alone: [], reasons: [`failed: ${bareLine}`] });
+  assert.equal(noPaths.failed[0].tests[0].why, 'bad input');
+  assert.equal(g.mod.rules.stepOf(`failed: ${bareLine}`, { step: 'release' }, noPaths.failed), null);
 });
 
 test('fileResult: a suite chip must count a file with two failed cases once and never invent a total', () => {

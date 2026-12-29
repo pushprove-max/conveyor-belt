@@ -228,6 +228,63 @@ test('Push & Checks shows 3 waiting cards and splits a 10-case run with no count
   assert.doesNotMatch(root.textContent, /0 done, 0 failed|unconfirmed|origin lacks|No issue filed|full-checks:/);
 });
 
+// Bug it catches (#4508): full-checks: prefixes collapsed 6 failed and 4 flaky tests into one row each, printed
+// "0 done, 0 failed", omitted "Each failed, then failed again alone.", and drew Run full test suite twice.
+test('Push & Checks splits full-checks rows, hides 0 done/0 failed, notes reruns, and draws Run full test suite once', () => {
+  const cases = [
+    { case: 'full-checks: pipeline-check.test.sh', line: 'full-checks', verdict: 'unconfirmed', runs: ['failed'] },
+    { case: 'full-checks: chain lanes coverage-gate', line: 'full-checks', verdict: 'unconfirmed', runs: ['failed'] },
+    { case: 'full-checks: src/a/module-cache.guard.test.ts: No test file deletes a module cache entry', line: 'full-checks', verdict: 'unconfirmed', runs: ['failed'] },
+    { case: 'full-checks: src/b/assertion.guard.test.ts: No test file adds a weak assertion', line: 'full-checks', verdict: 'unconfirmed', runs: ['failed'] },
+    { case: 'full-checks: src/c/untyped-double.guard.test.ts: No test file adds an untyped stand-in', line: 'full-checks', verdict: 'unconfirmed', runs: ['failed'] },
+    { case: 'full-checks: src/d/live-diagnostics.test.ts: Older readers refuse unknown fields', line: 'full-checks', verdict: 'unconfirmed', runs: ['failed'] },
+    { case: 'full-checks: src/e/document-detection.test.ts: Keeps every pick inside the page', verdict: 'flaky', runs: ['passed'] },
+    { case: 'full-checks: src/e/document-detection.test.ts: Finds the whole card, booklet off', verdict: 'flaky', runs: ['passed'] },
+    { case: 'full-checks: src/e/document-detection.test.ts: Finds the whole card, booklet on', verdict: 'flaky', runs: ['passed'] },
+    { case: 'full-checks: src/f/still-align.test.ts: Alternates shutters and never compares frames', verdict: 'flaky', runs: ['passed'] },
+  ];
+  const w = page((b) => {
+    b.releaseRun = null;
+    b.fullTest = {
+      command: true, why: null, running: null,
+      runs: [{ kind: 'full test', sha: '406581857773', state: 'failed', done: 0, failed: 0, started: iso(T0 - 2 * 3600000), time: iso(T0 - 3600000), behind: 59 }],
+      last: { kind: 'run', sha: '406581857773', state: 'failed', started: iso(T0 - 2 * 3600000), time: iso(T0 - 3600000), behind: 59, cases },
+    };
+  });
+  const root = shown(w, 'board-push');
+  const failRows = [...root.querySelectorAll('.failed-file[data-verdict="failed"] summary code')].map((el) => el.textContent);
+  const flakyRows = [...root.querySelectorAll('.failed-file[data-verdict="flaky"] summary code')].map((el) => el.textContent);
+  assert.deepEqual(failRows, ['pipeline-check.test.sh', 'coverage-gate', 'module-cache.guard.test.ts', 'assertion.guard.test.ts', 'untyped-double.guard.test.ts', 'live-diagnostics.test.ts']);
+  assert.equal(root.querySelector('.failed-file[data-file="chain lanes coverage-gate"] summary').title, 'chain lanes coverage-gate');
+  assert.deepEqual(flakyRows, ['document-detection.test.ts', 'still-align.test.ts']);
+  assert.doesNotMatch(root.textContent, /full-checks|0 done, 0 failed/);
+  // Bug caught (#4508 E1): rows with no kept output omitted Show output while promising output details.
+  const firstRow = root.querySelector('.failed-file[data-verdict="failed"]');
+  assert.match(firstRow.textContent, /Failed with no message\. No output was kept\./);
+  const firstOut = [...firstRow.querySelectorAll('.failed-actions button')].find((b) => b.textContent === 'Show output');
+  assert.ok(firstOut?.disabled, 'first row keeps a disabled Show output button when no output was kept');
+  assert.match(root.querySelector('.failed-heading').textContent, /Each failed, then failed again alone\./);
+  const runBtns = [...root.querySelectorAll('[data-act="full-test"]')];
+  assert.equal(runBtns.length, 1, 'Run full test suite must appear once per project');
+  assert.ok(runBtns[0].closest('.failed-next'), 'button lives in the action box when shown');
+  // Bug caught (#4508 E6): when all failures have open fix cards, Run full test suite still moves into the action box
+  // instead of staying above it in the landed row.
+  const wCov = page((b) => {
+    b.releaseRun = null;
+    b.fullTest = {
+      command: true, why: null, running: null,
+      runs: [{ kind: 'full test', sha: '406581857773', state: 'failed', done: 0, failed: 0, started: iso(T0 - 2 * 3600000), time: iso(T0 - 3600000) }],
+      last: { kind: 'run', sha: '406581857773', state: 'failed', started: iso(T0 - 2 * 3600000), time: iso(T0 - 3600000),
+        cases: [{ case: 'full-checks: a.test.ts: one', verdict: 'fix', issue: 99 }] },
+    };
+  });
+  const covRoot = shown(wCov, 'board-push');
+  const covBtns = [...covRoot.querySelectorAll('[data-act="full-test"]')];
+  assert.equal(covBtns.length, 1);
+  assert.ok(covBtns[0].closest('.failed-next'), 'button lives in the action box whenever the box exists');
+  assert.equal(covRoot.querySelector('[data-push="landed"] [data-act="full-test"]'), null);
+});
+
 // Bug it catches (E3, E4): fullTest.last stores filed issue numbers and filing failure reasons on individual cases
 // without a top-level fixes list. Covered runs must say Conveyor is fixing them without a rerun button, and runs that
 // hit the fix-issue limit must show that recorded reason instead of a generic rerun prompt.
@@ -242,7 +299,8 @@ test('Push & Checks action box reads case-level fix issues and filing failure re
   }), 'board-push').querySelector('.failed-next');
   const covered = showLast([{ file: 'a.test.sh', case: 'a.test.sh: one', verdict: 'fix', issue: 77 }]);
   assert.match(covered.textContent, /Conveyor is fixing this\. You do not have to do anything\./);
-  assert.equal(covered.querySelector('[data-act="full-test"]'), null, 'no rerun button when every failure has a fix card');
+  // #4508 Design places Run full test suite inside the action box whenever the box exists.
+  assert.ok(covered.querySelector('[data-act="full-test"]'), 'single Run full test suite button moves into the action box');
   assert.equal(covered.querySelector('.failed-fix a').href, 'https://github.com/example/sample/issues/77');
   const limited = showLast([{ file: 'b.test.sh', case: 'b.test.sh: two', verdict: 'fix', issue: null,
     why: 'The run reached its limit of 5 new issues.' }]);
@@ -266,7 +324,9 @@ test('Push & Checks treats only server-marked closed case issues as closed, keep
   }), 'board-push');
   const staleFeed = showCases([{ file: 'a.test.sh', case: 'a.test.sh: one', verdict: 'fix', issue: 77 }], []);
   assert.match(staleFeed.querySelector('.failed-next').textContent, /Conveyor is fixing this/);
-  assert.equal(staleFeed.querySelector('.failed-next [data-act="full-test"]'), null, 'no rerun button when open.issues merely omits a newly filed issue');
+  // #4508 Design keeps one Run full test suite button in the action box (not in landed) whenever the box exists.
+  assert.equal(staleFeed.querySelectorAll('[data-act="full-test"]').length, 1);
+  assert.equal(staleFeed.querySelector('[data-push="landed"] [data-act="full-test"]'), null);
   assert.equal(staleFeed.querySelector('.failed-fix-link').textContent, 'Fix card #77');
 
   const oneClosed = showCases([{ file: 'a.test.sh', case: 'a.test.sh: one', verdict: 'fix', issue: 77, closed: true }], []);

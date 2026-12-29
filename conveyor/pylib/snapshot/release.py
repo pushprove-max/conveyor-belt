@@ -170,7 +170,104 @@ def release(f):
             else (runs(pid) and heldlock(os.path.join(rd, "lock"))) if pid is not None
             else heldlock(os.path.join(rd, "lock"))):
         r = {**r, "closing": True}
-    return r
+    return _with_areas(f, r)
+
+
+AREASSH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "lib", "areas.sh")
+
+
+def _areas_for(f, paths, m):
+    """Resolve path -> area label using the canonical areaof($m) in conveyor/lib/areas.sh."""
+    if not paths or not isinstance(m, dict):
+        return {}
+    env = {**os.environ, "PATH": f.binpath} if getattr(f, "binpath", None) else None
+    script = (
+        'gh_run() { :; }; . "$1" && jq -cn --argjson m "$2" --argjson ps "$3" '
+        '"$AREAJQ"\'reduce $ps[] as $p ({}; .[$p] = ($p | areaof($m)))\''
+    )
+    try:
+        r = subprocess.run(
+            ["bash", "-c", script, "_", AREASSH, enc(m), enc(paths)],
+            capture_output=True, stdin=subprocess.DEVNULL, timeout=10, env=env, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"release areas not resolved: {e}", file=sys.stderr)
+        return {}
+    if r.returncode != 0:
+        err = r.stderr.decode("utf-8", "replace").strip().split("\n", 1)[0]
+        print(f"release areas not resolved: {err or f'exit {r.returncode}'}", file=sys.stderr)
+        return {}
+    try:
+        got = loads(r.stdout.decode("utf-8", "replace"))
+    except ValueError as e:
+        print(f"release areas not resolved: {e}", file=sys.stderr)
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def _display_area(label, prefix):
+    if not isinstance(label, str) or not label:
+        return None
+    best = label[len(prefix):].lstrip(":/") if prefix and label.startswith(prefix) else label
+    head = best.split("/", 1)[0].strip()
+    return head[:1].upper() + head[1:] if head else None
+
+
+def _path_of_case(c):
+    if isinstance(c, dict):
+        return c.get("file") if isinstance(c.get("file"), str) and c.get("file") else (
+            c["case"].split(": ", 1)[0] if isinstance(c.get("case"), str) else None)
+    return c.split(": ", 1)[0] if isinstance(c, str) and c else None
+
+
+def _with_areas(f, r):
+    raw_alone, raw_cases, raw_files = r.get("alone"), r.get("cases"), r.get("files")
+    alone = raw_alone if isinstance(raw_alone, list) else []
+    cases = raw_cases if isinstance(raw_cases, list) else []
+    raw_failed = raw_files.get("failed") if isinstance(raw_files, dict) else None
+    failed_files = raw_failed if isinstance(raw_failed, list) else []
+    if not alone and not cases and not failed_files:
+        return r
+    from .heals import areamap
+    m = areamap(f)
+    if not isinstance(m, dict):
+        return r
+    try:
+        prefix = f.get("labels.areaPrefix") or ""
+    except PackError:
+        prefix = ""
+    if not isinstance(prefix, str):
+        prefix = ""
+    want = []
+    seen = set()
+    for p in ([_path_of_case(c) for c in alone if isinstance(c, dict) and not c.get("area")]
+              + [_path_of_case(c) for c in cases if isinstance(c, str)]
+              + [p for p in failed_files if isinstance(p, str)]):
+        if isinstance(p, str) and p and p not in seen:
+            seen.add(p)
+            want.append(p)
+    if not want:
+        return r
+    raw = _areas_for(f, want, m)
+    file_areas = {}
+    for p in want:
+        a = _display_area(raw.get(p), prefix)
+        if a:
+            file_areas[p] = a
+    if not file_areas:
+        return r
+    out, changed = [], False
+    for c in alone:
+        if isinstance(c, dict) and not c.get("area"):
+            a = file_areas.get(_path_of_case(c))
+            if a:
+                c = {**c, "area": a}
+                changed = True
+        out.append(c)
+    res = {**r, "fileAreas": file_areas}
+    if changed:
+        res["alone"] = out
+    return res
 
 
 def running(f, r, rd):

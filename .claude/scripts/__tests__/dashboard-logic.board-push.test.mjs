@@ -55,6 +55,19 @@ test('Last full test run never attributes old failures or reused files to a newe
     ['2 failed', 'bad', 'tap1234']);
   assert.deepEqual(summary({ runs: [{ kind: 'release', state: 'failed', red: ['a.test.sh', 'b.test.sh'], failed: 3, sha: 'red1234' }] }),
     ['2 files fail', 'bad', 'red1234']);
+  // Bug it catches (#4508): a release run with 12 failed files and 1 flaky file in rel.alone showed "13 files fail"
+  // because suiteSummary counted result.red (which keeps flaky files from the first pass).
+  const alone13 = [
+    ...Array.from({ length: 12 }, (_, i) => ({ case: `f${i}.test.sh: t`, verdict: 'failed', line: 'boom' })),
+    { case: 'flaky.test.sh: t', verdict: 'flaky', line: 'timed out' },
+  ];
+  const relRun = { kind: 'release', version: '1.67.0', sha: 'rel1234', files: { failed: [...Array.from({ length: 12 }, (_, i) => `f${i}.test.sh`), 'flaky.test.sh'] }, alone: alone13 };
+  const relRuns = [{ kind: 'release', version: '1.67.0', state: 'failed', red: relRun.files.failed, flaky: 1, sha: 'rel1234' }];
+  const [relLabel] = suiteSummary({ runs: relRuns }, relRun, newestRun({ runs: relRuns }, relRun));
+  assert.equal(relLabel, '12 files fail');
+  // Without matching rel.alone, a case-level flaky count must never be subtracted from red.length (file count).
+  assert.deepEqual(summary({ runs: [{ kind: 'release', state: 'failed', red: ['a.test.sh', 'b.test.sh'], flaky: 2, sha: 'noalone' }] }),
+    ['2 files fail', 'bad', 'noalone']);
   // Bug it catches (E2): suiteSummary must count flaky cases that share a file with a repeat failure.
   assert.deepEqual(summary({ last: { state: 'flaky', kind: 'run', sha: 'mix1234', cases: [
     { file: 'mix.test.ts', case: 'mix.test.ts: fail', verdict: 'fix' },
