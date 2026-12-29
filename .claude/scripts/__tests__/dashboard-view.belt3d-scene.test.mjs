@@ -279,12 +279,11 @@ test('belt3d: a stuck reason links to the file in the issue repository', async (
   } finally { w.close(); }
 });
 
-// The old floor forced Eastern time. The list and the inspector must keep the same selection and local time.
+// Both times must show the local zone. At noon in the fixture, Fix ended five minutes ago.
 test('belt3d: a rework selection survives switching views with the local 24-hour clock', async () => {
   const { w, stage } = await openPanel({ store: { [STORE]: JSON.stringify({ time: '24-hour' }) } });
   try {
-    const clock = new Date(w.clock), pad = (n) => String(n).padStart(2, '0');
-    assert.equal($(w, '.b3-ro.bl').textContent, [clock.getHours(), clock.getMinutes(), clock.getSeconds()].map(pad).join(':'));
+    assert.equal($(w, '.b3-ro.bl').textContent, '12:00:00 EST');
     $(w, '.b3-k-rework').click();
     const modes = w.document.querySelectorAll('.b3v-strip .b3v-seg button');
     modes[1].click();
@@ -292,7 +291,7 @@ test('belt3d: a rework selection survives switching views with the local 24-hour
     const selected = $(w, '.b3-list [aria-pressed=true]');
     assert.match(selected.textContent, /#63/);
     assert.equal(selected.querySelectorAll('.pips i').length, 6);
-    assert.match($(w, '.b3-detail.open .b3-return').textContent, /Fix → Review at \d\d:\d\d$/);
+    assert.equal($(w, '.b3-detail.open .b3-return').textContent, '↩ Fix → Review at 11:55 EST');
     modes[0].click();
     frames(w);
     assert.equal(stage.hidden, false);
