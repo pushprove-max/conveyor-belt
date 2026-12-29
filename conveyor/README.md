@@ -1030,9 +1030,12 @@ slots folder (the host file's `testSlotsDir`, else `/tmp/conveyor-test-slots`), 
 card's shots folder (`<worktree>.shots.d`, whose `shots/` and `count` stay writable inside the outer sandbox), and the
 card's briefs folder (`CONVEYOR_BRIEFS`). Codex opens the shared `shots.lock` for reading. Long command output stays
 in the step's temporary folder until the step ends. A command that writes anywhere else fails.
-On macOS, and for a review or a judge call, the engine names Codex's automatic approval reviewer (`-c approvals_reviewer="auto_review"`), because
+On Linux, a Codex review with private mounts uses only `bwrap`. It can read the worktree and the main checkout
+without an approval request. It can write only its answer, its event and error logs and files in its temporary
+folder, which holds its Codex home for the review. A review without private mounts uses Codex's read-only sandbox.
+On macOS, for a review without private mounts or for a judge call, the engine names Codex's automatic approval reviewer (`-c approvals_reviewer="auto_review"`), because
 `codex exec` has no person to ask: Codex itself reviews each command that needs approval, in place of sending the
-request to a person and failing it. Builds, fixes, reviews and judge calls use `$XDG_DATA_HOME/conveyor/codex`
+request to a person and failing it. Builds, fixes, reviews without private mounts and judge calls use `$XDG_DATA_HOME/conveyor/codex`
 as their Codex home. Only the login file links to the user's home. On Linux, each build or fix gets a temporary
 home at that path. It keeps the login link and saves sessions for resume. Instructions it writes there do not
 reach reviews or judge calls. Older threads resume in their original home.

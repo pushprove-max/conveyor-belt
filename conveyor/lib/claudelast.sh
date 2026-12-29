@@ -130,6 +130,7 @@ cxthread() { # <events file>
 }
 # Search the card home first. A thread started before isolation stays in its original home.
 CXHOME=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/codex
+cxreviewhome() { printf '%s.tmp/codex\n' "$1"; } # <worktree>, under the private folder apitries creates
 cxroll() { # <thread id>
   local d roll
   [[ ${1:-} =~ ^[0-9A-Za-z-]+$ ]] || return 1
@@ -217,8 +218,14 @@ agybaseof() { jq -cen 'first(inputs | objects)' "$1.agybase" 2>/dev/null || echo
 # The session file Codex keeps of the stream <events file> (its thread, cxthread()); nothing when there is none yet:
 # a review's running total (watch(), lib/session.sh), and a card's context now (busy_context(), lib/busy.sh).
 rollout() { # <events file>
-  local id
-  id=$(cxthread "$1") || return 0; cxroll "$id"
+  local id home
+  id=$(cxthread "$1") || return 0
+  # Work now and stopped() read the stream outside the review's shell.
+  if [[ $1 == *.events ]]; then
+    home=$(cxreviewhome "${1%.events}")
+    [ ! -d "$home" ] || local CXHOME=$home
+  fi
+  cxroll "$id"
 }
 # Removes the session file of the Codex session <worktree>.claudelast names (none for a Claude or OpenCode record): before
 # the record goes or names another session (claudelast(), tidy() through claudepurge(), a block in lib/push.sh). Never fails.

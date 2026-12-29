@@ -5,6 +5,37 @@
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
 
+# The private review home was visible only to codexreview, losing Work now context and stopped usage.
+t_codexreviewreaders() {
+  [[ $OSTYPE == linux* ]] || return 0
+  cxroundsetup
+  fx_wt : a.txt base
+  mkfifo "$STUB/ready" "$STUB/resume" || fail "review barriers"
+  cat > "$STUB/review-cmd" <<'EOF'
+unset CXTESTHOME
+cxstart th-7 900 100 8 || exit 1
+roll=$(cxrollof th-7)
+echo '{"type":"token_usage_record","payload":{"usage":{"input_tokens":30,"cached_input_tokens":10}}}' >> "$roll"
+echo '{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"cached_input_tokens":60},"total_token_usage":{"input_tokens":920,"cached_input_tokens":100,"output_tokens":8}}}}' >> "$roll"
+echo ready > "$STUB/ready"
+read -r _ < "$STUB/resume"
+EOF
+  # Read outside the review shell after the token count, before apitries removes its private folder.
+  fx_in '. "$HERE/lib/busy.sh" || exit 1
+    record c7 7 start ok "{\"of\":\"review\"}" || exit 2
+    exec {ready}<>"$STUB/ready" {resume}<>"$STUB/resume"
+    REVIEW_TIMEOUT=30 apitries "$FXWT" review "$FXWT.events" codexreview "$FXWT" brief instructions cx-1 low &
+    pid=$!
+    read -r -t 15 -u "$ready" _ && busy_context "$CARDS" c7 > "$STUB/context" && stopped c7 7
+    rc=$?
+    echo resume >&"$resume"
+    wait "$pid" && exit "$rc"'
+  [ "$RC" = 0 ] && jq -e '. == {tokens:100,cacheHitPct:60}' "$STUB/context" >/dev/null &&
+    jq -se 'any(.[]; .step == "review" and .result == "stopped" and .tokens.codex == 828 and
+      .cacheFirst == {input:30,cached:10})' "$ST/cards.jsonl" >/dev/null ||
+    fail "private Codex review context or stopped usage: $(cat "$STUB/context" "$ST/cards.jsonl" "$T/$CASE/run.out")"
+}
+
 # Codex's own sandbox cannot start inside the builder's bwrap, so each command of a build cost a call of its approval
 # reviewer (209 reviewer sessions on 2026-12-28).
 t_codexnoreviewer() {
