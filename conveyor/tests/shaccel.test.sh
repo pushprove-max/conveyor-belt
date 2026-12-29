@@ -103,20 +103,23 @@ t_shaccelrestart() {
   old=${old%-*}-old.so
   mkdir -p "$d" && cp "$so" "$old" || fail "cannot stage the previous build"
   shaccel_env XDG_CACHE_HOME="$d/cache" BASH_ENV="$L" CONVEYOR_SH_ACCEL_LOADER="$L" \
-    CONVEYOR_SH_ACCEL_SO="$old" CONVEYOR_SH_ACCEL_CACHED_ONLY=1 bash -c '
-      [ "$(type -t stdb_rpc)" = builtin ] || exit 1
+    CONVEYOR_SH_ACCEL_SO="$old" CONVEYOR_SH_ACCEL_CACHED_ONLY=1 CONVEYOR_SH_ACCEL_CMDS=1 bash -c '
+      [ "$(type -t stdb_rpc)" = builtin ] && [ "$(type -t flock)" = builtin ] || exit 1
       # Bash can keep the library mapped after enable -d. Check the commands before loading the new build.
       gcc() {
         local name
-        for name in jq subreaper stdb_rpc zygote_serve zygote_call; do
+        for name in jq subreaper stdb_rpc flock rm cat mkdir zygote_serve zygote_call; do
           [ "$(type -t "$name")" != builtin ] || return 1
         done
         command gcc "$@"
       }
       . "$1" --startup
-      [ -z "${CONVEYOR_SH_ACCEL_CACHED_ONLY+x}${CONVEYOR_SH_ACCEL_CACHED_BY_LOADER+x}" ] &&
-        [ "$CONVEYOR_SH_ACCEL_SO" = "$2" ] && [ -f "$2" ] && [ "$(type -t stdb_rpc)" = builtin ]
-    ' _ "$L" "$d/cache/conveyor/${so##*/}" || fail "startup kept the old build or failed to compile and load the current one"
+      [ -z "${CONVEYOR_SH_ACCEL_CACHED_ONLY+x}${CONVEYOR_SH_ACCEL_CACHED_BY_LOADER+x}${CONVEYOR_SH_ACCEL_CMDS+x}" ] &&
+        [ "$CONVEYOR_SH_ACCEL_SO" = "$2" ] && [ -f "$2" ] && [ "$(type -t stdb_rpc)" = builtin ] || exit 1
+      for name in flock rm cat mkdir; do
+        [ "$(type -t "$name")" != builtin ] || exit 1
+      done
+    ' _ "$L" "$d/cache/conveyor/${so##*/}" || fail "startup kept the old build, left test builtins on, or failed to compile and load the current one"
   # A hook must mark its restriction so startup can clear it even without the loader path.
   shaccel_env XDG_CACHE_HOME="$d/cache" bash -c '
     . "$1" --cached-only
@@ -182,7 +185,7 @@ t_shaccelonce() {
   shaccel_host || return 0
   local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh a b ra rb
   mkdir -p "$d/bin" && mkfifo "$d/mk" "$d/started" "$d/go" \
-    && printf '#!/bin/sh\necho mkdir > "%s"; exec %s "$@"\n' "$d/mk" "$(command -v mkdir)" > "$d/bin/mkdir" \
+    && printf '#!/bin/sh\necho mkdir > "%s"; exec %s "$@"\n' "$d/mk" "$(type -P mkdir)" > "$d/bin/mkdir" \
     && printf '#!/bin/sh\necho gcc >> "%s"\nif [ ! -e "%s" ]; then : > "%s"; echo in > "%s"; read -r _ < "%s"; fi\nexec %s "$@"\n' \
       "$d/calls" "$d/held" "$d/held" "$d/started" "$d/go" "$(command -v gcc)" > "$d/bin/gcc" \
     && chmod +x "$d/bin/mkdir" "$d/bin/gcc" || fail "the fixture could not be made"

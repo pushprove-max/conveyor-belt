@@ -10,7 +10,7 @@ unset CONVEYOR_ZYGOTE
 ZYG_ON='' ZYG_SRC=''
 if [[ ${OSTYPE:-} == linux* ]] && [ -f "$SRC/../.conveyor/project.json" ] \
   && [ "$(bash "$SRC/lib/pack.sh" get test.shellAccel "$SRC/../.conveyor/project.json")" = true ]; then
-  . "$SRC/tools/sh-accel/load.sh"
+  . "$SRC/tools/sh-accel/load.sh" --test-cmds
   ! type zygote_serve > /dev/null 2>&1 || { mkdir -p "$T/zyg" && ZYG_ON=1 ZYG_SRC=$SRC; }
   # The python3 the slots' state daemons run (zyg_stdb), and the clock ticks a second of /proc's CPU times (zyg_ticks,
   # run_case).

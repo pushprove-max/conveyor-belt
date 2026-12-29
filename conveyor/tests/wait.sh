@@ -60,19 +60,20 @@ under() {
   for k in $(pgrep -P "$1"); do under "$k" "$2" && return 0; done
   return 1
 }
-# lockwaits <pid>: whether a flock under <pid> waits at a lock that another process holds. under() also sees a flock
-# that has started and not yet asked for its lock, which a case could let a lock holder pass. Linux: the kernel lists
-# the flock as that lock's waiter (a `->` line in /proc/locks). With no /proc/locks (macOS): it sleeps with no child,
-# that is, it has not taken its lock and run its command.
+# lockwaits <pid>: whether <pid> or a process under it waits at a lock that another process holds. under() also sees a
+# flock that has started and not yet asked for its lock, which a case could let a lock holder pass. Linux: the kernel
+# lists the waiter (a `->` line in /proc/locks), which catches both an external flock child and a shell waiting in the
+# flock builtin. With no /proc/locks (macOS): a flock child sleeps with no child of its own, that is, it has not taken
+# its lock and run its command.
 lockwaits() {
   local p k
-  for p in $(pgrep -P "$1" -x flock); do
-    if [ -r /proc/locks ]; then
-      awk -v p="$p" '$2 == "->" && $3 == "FLOCK" && $6 == p { f = 1 } END { exit !f }' /proc/locks && return 0
-    else
+  if [ -r /proc/locks ]; then
+    awk -v p="$1" '$2 == "->" && $3 == "FLOCK" && $6 == p { f = 1 } END { exit !f }' /proc/locks && return 0
+  else
+    for p in $(pgrep -P "$1" -x flock); do
       [[ $(ps -o stat= -p "$p") == S* ]] && ! pgrep -P "$p" > /dev/null && return 0
-    fi
-  done
+    done
+  fi
   for k in $(pgrep -P "$1"); do lockwaits "$k" && return 0; done
   return 1
 }

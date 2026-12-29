@@ -122,7 +122,7 @@ fx_fullrun_setup() { # <test file> <body of test file>
 # fulljudge() treated the unstarted rerun as a code failure and filed an issue.
 t_fullfixlockfail() {
   local d=$T/$CASE rf holdfd
-  rf=$(command -v flock) || fail "flock is not available"
+  rf=$(type -P flock) || fail "flock is not available"
   fx_fullrun_setup a.test.sh 'exit 0'
   mkdir -p "$d/slots/shares" "$d/bin" "$XDG_CONFIG_HOME/conveyor" \
     && : > "$d/slots/shares/lock" \

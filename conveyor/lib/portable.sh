@@ -180,7 +180,7 @@ p_tools() {
       [ -x "$pre/opt/${pkg%%:*}/libexec/gnubin/${pkg#*:}" ] || miss="$miss g${pkg#*:}"
     done
   fi
-  command -v flock >/dev/null 2>&1 || miss="$miss flock"
+  type -P flock >/dev/null 2>&1 || miss="$miss flock"
   [ -z "$miss" ] && return 0
   echo "conveyor: missing:$miss (/conveyor-belt:setup installs them)" >&2
   exit 1

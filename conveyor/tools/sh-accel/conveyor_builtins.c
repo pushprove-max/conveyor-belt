@@ -12,6 +12,8 @@
 //   jq [<options>] <filter> [<file>...]  runs jq in-process, through the libjq.so.1 that the system jq uses, opened with
 //                                     dlopen (no -dev headers). See "jq" below for what it runs itself and what it
 //                                     gives to the jq on PATH.
+//   flock, rm, cat, mkdir             run the engine's common flags in-process when PATH finds the system program,
+//                                     delegating any other flag, shape, stub or rare error to the program on PATH.
 //   zygote_serve, zygote_call          a Zygote (tests/zygote.sh): a shell that forks a copy of itself for each call,
 //                                     the copy run as if the caller had started it. See "zygote" below.
 //
@@ -31,6 +33,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
@@ -38,10 +41,12 @@
 #include <stdio_ext.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -465,18 +470,20 @@ static int jq_scan(int argc, char **argv, const char **program) {
   return *program ? options : JQ_DELEGATE;
 }
 
-// The path of the first jq on PATH, as bash finds it (an empty entry is the working folder), in <buf>; 0, or -1 when
-// there is none.
-static int jq_on_path(char *buf, size_t size) {
+// The path of the first <name> on PATH, as bash finds it (an empty entry is the working folder), in <buf>; 0, or -1
+// when there is none.
+static int cmd_on_path(const char *name, char *buf, size_t size) {
   const char *path = get_string_value ? get_string_value("PATH") : getenv("PATH");
+  size_t nlen = strlen(name);
   struct stat st;
   if (!path) return -1;
   for (const char *p = path;; p++) {
     const char *e = strchr(p, ':');
     size_t n = e ? (size_t)(e - p) : strlen(p);
-    if (n + 4 < size) {
+    if (n + nlen + 2 < size) {
       if (n) { memcpy(buf, p, n); buf[n] = 0; } else strcpy(buf, ".");
-      strcat(buf, "/jq");
+      strcat(buf, "/");
+      strcat(buf, name);
       if (stat(buf, &st) == 0 && S_ISREG(st.st_mode) && access(buf, X_OK) == 0) return 0;
     }
     if (!e) return -1;
@@ -484,14 +491,25 @@ static int jq_on_path(char *buf, size_t size) {
   }
 }
 
-// Runs <argv> with the first jq on PATH, as bash runs a command it finds there: the path <path> (none: not found,
-// 127), argv[0] `jq`, the shell's exported variables. Its exit code, or 128 and the signal that ended it.
-static int jq_delegate(const char *path, int argc, char **argv) {
-  if (!path) { fprintf(stderr, "jq: command not found\n"); return 127; }
+// True when <path> is the same file (st_dev, st_ino) as /usr/bin/<name> or /bin/<name>.
+static int cmd_is_system(const char *name, const char *path) {
+  struct stat a, b;
+  char sys[128];
+  if (stat(path, &a) != 0) return 0;
+  snprintf(sys, sizeof sys, "/usr/bin/%s", name);
+  if (stat(sys, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino) return 1;
+  snprintf(sys, sizeof sys, "/bin/%s", name);
+  return stat(sys, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+// Runs <argv> with the first <name> on PATH, as bash runs a command it finds there: the path <path> (none: not found,
+// 127), argv[0] <name>, the shell's exported variables. Its exit code, or 128 and the signal that ended it.
+static int cmd_delegate(const char *name, const char *path, int argc, char **argv) {
+  if (!path) { fprintf(stderr, "%s: command not found\n", name); return 127; }
   char **av = malloc(sizeof *av * (size_t)(argc + 2));
-  if (!av) { fprintf(stderr, "jq: out of memory\n"); return EX_FAIL; }
-  av[0] = "jq";
-  memcpy(av + 1, argv, sizeof *av * (size_t)argc);
+  if (!av) { fprintf(stderr, "%s: out of memory\n", name); return EX_FAIL; }
+  av[0] = (char *)name;
+  if (argc > 0) memcpy(av + 1, argv, sizeof *av * (size_t)argc);
   av[argc + 1] = NULL;
   char **env = environ;
   if (maybe_make_export_env && &export_env) { maybe_make_export_env(); env = export_env; }
@@ -505,12 +523,12 @@ static int jq_delegate(const char *path, int argc, char **argv) {
     if (restore_original_signals) restore_original_signals();
     sigprocmask(SIG_SETMASK, &old, NULL);
     execve(path, av, env);
-    fprintf(stderr, "jq: %s: %s\n", path, strerror(errno));
+    fprintf(stderr, "%s: %s: %s\n", name, path, strerror(errno));
     _exit(errno == ENOENT ? 127 : 126);
   }
   int st = 0, rc;
   if (pid < 0) {
-    fprintf(stderr, "jq: fork: %s\n", strerror(errno));
+    fprintf(stderr, "%s: fork: %s\n", name, strerror(errno));
     rc = EX_FAIL;
   } else {
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
@@ -519,6 +537,27 @@ static int jq_delegate(const char *path, int argc, char **argv) {
   sigprocmask(SIG_SETMASK, &old, NULL);
   free(av);
   return rc;
+}
+
+static int cmd_delegate_one(const char *name, const char *path, const char *const *flags, int nflags, const char *arg) {
+  char *av[8];
+  int k = 0;
+  for (int i = 0; i < nflags && k < 5; i++) av[k++] = (char *)flags[i];
+  av[k++] = "--";
+  av[k++] = (char *)arg;
+  return cmd_delegate(name, path, k, av);
+}
+
+static char **cmd_collect_argv(WORD_LIST *list, const char *name, int *argc_out) {
+  int argc = 0;
+  for (WORD_LIST *w = list; w; w = w->next) argc++;
+  char **argv = malloc(sizeof *argv * (size_t)(argc + 1));
+  if (!argv) { fprintf(stderr, "%s: out of memory\n", name); return NULL; }
+  argc = 0;
+  for (WORD_LIST *w = list; w; w = w->next) argv[argc++] = w->word->word;
+  argv[argc] = NULL;
+  *argc_out = argc;
+  return argv;
 }
 
 // With the shell variable CONVEYOR_SH_ACCEL_JQ_LOG set to a file, each compile of a filter and each drop of one from
@@ -793,22 +832,17 @@ out:
 }
 
 static int jq_builtin(WORD_LIST *list) {
-  char path[4096], sys[] = "/usr/bin/jq";
-  struct stat a, b;
+  char path[PATH_MAX];
   int argc = 0, rc;
-  int found = jq_on_path(path, sizeof path) == 0;
-  for (WORD_LIST *w = list; w; w = w->next) argc++;
-  char **argv = malloc(sizeof *argv * (size_t)(argc + 1));
-  if (!argv) { fprintf(stderr, "jq: out of memory\n"); return EX_FAIL; }
-  argc = 0;
-  for (WORD_LIST *w = list; w; w = w->next) argv[argc++] = w->word->word;
-  argv[argc] = NULL;
+  int found = cmd_on_path("jq", path, sizeof path) == 0;
+  char **argv = cmd_collect_argv(list, "jq", &argc);
+  if (!argv) return EX_FAIL;
   const char *program;
   int options = jq_scan(argc, argv, &program);
   const char *colors = getenv("JQ_COLORS");
-  if (!found || stat(path, &a) != 0 || stat(sys, &b) != 0 || a.st_dev != b.st_dev || a.st_ino != b.st_ino
+  if (!found || !cmd_is_system("jq", path)
       || options == JQ_DELEGATE || isatty(STDOUT_FILENO) || colors) {
-    rc = jq_delegate(found ? path : NULL, argc, argv);
+    rc = cmd_delegate("jq", found ? path : NULL, argc, argv);
   } else {
     // stdin is read through stdio: what an earlier call left in its buffer, or its end-of-file mark, is not this one's.
     fflush(stdout);
@@ -825,7 +859,7 @@ static int jq_builtin(WORD_LIST *list) {
     rc = jq_run(argc, argv, options, program);
     if (out) { stdout = shell; fclose(out); }
     __fpurge(stdin); clearerr(stdin);
-    if (rc == JQ_DELEGATE) rc = jq_delegate(path, argc, argv);
+    if (rc == JQ_DELEGATE) rc = cmd_delegate("jq", path, argc, argv);
   }
   free(argv);
   return rc;
@@ -863,6 +897,613 @@ static char *const jq_doc[] = {
 
 struct builtin jq_struct = {
   "jq", jq_builtin, BUILTIN_ENABLED, jq_doc, "jq [options] <filter> [file...]", 0
+};
+
+// ---- flock ----
+//
+// Runs flock on a single numeric descriptor in-process for the flags the engine uses: -x, -s, -u, -n, -w <seconds>,
+// and --. Any other flag, a file path or command, or an error such as EBADF goes to the flock on PATH.
+
+static volatile sig_atomic_t flock_timed_out;
+static volatile sig_atomic_t flock_got_sig;
+static void (*flock_old_fn[3])(int);
+static const int flock_sigs[3] = { SIGTERM, SIGINT, SIGHUP };
+
+static void flock_on_alrm(int s) { (void)s; flock_timed_out = 1; }
+static void flock_on_sig(int s) {
+  flock_got_sig = s;
+  for (int i = 0; i < 3; i++)
+    if (flock_sigs[i] == s && flock_old_fn[i] && flock_old_fn[i] != SIG_DFL && flock_old_fn[i] != SIG_IGN)
+      flock_old_fn[i](s);
+}
+
+static int flock_parse_fd(const char *s, int *out) {
+  if (!*s) return -1;
+  long v = 0;
+  for (const char *p = s; *p; p++) {
+    if (*p < '0' || *p > '9') return -1;
+    v = v * 10 + (*p - '0');
+    if (v > INT_MAX) return -1;
+  }
+  *out = (int)v;
+  return 0;
+}
+
+static int flock_parse_wait(const char *s, struct timeval *tv, int *is_zero) {
+  int dots = 0, digits = 0;
+  if (!*s) return -1;
+  for (const char *p = s; *p; p++) {
+    if (*p >= '0' && *p <= '9') digits++;
+    else if (*p == '.' && !dots) dots = 1;
+    else return -1;
+  }
+  if (!digits) return -1;
+  errno = 0;
+  char *end = NULL;
+  double secs = strtod(s, &end);
+  if (errno == ERANGE || !end || *end || secs < 0 || secs > 1e8) return -1;
+  *is_zero = (secs == 0.0);
+  if (*is_zero) { tv->tv_sec = 0; tv->tv_usec = 0; return 0; }
+  time_t whole = (time_t)secs;
+  suseconds_t usec = (suseconds_t)((secs - (double)whole) * 1e6 + 0.5);
+  if (usec >= 1000000) { whole++; usec -= 1000000; }
+  if (whole == 0 && usec == 0) usec = 1;
+  tv->tv_sec = whole; tv->tv_usec = usec;
+  return 0;
+}
+
+static int flock_builtin(WORD_LIST *list) {
+  char path[PATH_MAX];
+  int argc = 0, rc = 0;
+  int found = cmd_on_path("flock", path, sizeof path) == 0;
+  char **argv = cmd_collect_argv(list, "flock", &argc);
+  if (!argv) return EX_FAIL;
+  if (!found || !cmd_is_system("flock", path)) {
+    rc = cmd_delegate("flock", found ? path : NULL, argc, argv);
+    free(argv);
+    return rc;
+  }
+  int op = LOCK_EX, nb = 0, has_wait = 0, wait_zero = 0, done = 0, fd = -1, npos = 0;
+  const char *wait_arg = NULL, *fd_arg = NULL;
+  struct timeval tv = { 0, 0 };
+  int delegate = 0;
+  for (int i = 0; i < argc && !delegate; i++) {
+    const char *a = argv[i];
+    if (!done && a[0] == '-' && a[1] != '\0') {
+      if (!strcmp(a, "--")) { done = 1; continue; }
+      if (a[1] == '-') { delegate = 1; break; }
+      for (const char *t = a + 1; *t; t++) {
+        switch (*t) {
+          case 'x': op = LOCK_EX; break;
+          case 's': op = LOCK_SH; break;
+          case 'u': op = LOCK_UN; break;
+          case 'n': nb = 1; break;
+          case 'w':
+            has_wait = 1;
+            if (t[1]) { wait_arg = t + 1; t = t + strlen(t) - 1; }
+            else if (i + 1 < argc) wait_arg = argv[++i];
+            else delegate = 1;
+            break;
+          default: delegate = 1; break;
+        }
+        if (delegate) break;
+      }
+    } else {
+      npos++;
+      fd_arg = a;
+    }
+  }
+  if (!delegate && (npos != 1 || (nb && has_wait) || flock_parse_fd(fd_arg, &fd) != 0)) delegate = 1;
+  if (!delegate && has_wait && flock_parse_wait(wait_arg, &tv, &wait_zero) != 0) delegate = 1;
+  if (delegate) {
+    rc = cmd_delegate("flock", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  if (nb || wait_zero) op |= LOCK_NB;
+  int use_timer = has_wait && !wait_zero && op != LOCK_UN;
+  int blocking = !(op & LOCK_NB) && op != LOCK_UN;
+  struct itimerval old_it, zero_it;
+  struct sigaction old_alrm, old_sa[3];
+  int wrapped[3] = { 0, 0, 0 }, alrm_set = 0, timer_set = 0;
+  memset(&zero_it, 0, sizeof zero_it);
+  if (use_timer) {
+    sigset_t mask;
+    sigprocmask(SIG_BLOCK, NULL, &mask);
+    if (sigismember(&mask, SIGALRM) == 1
+        || getitimer(ITIMER_REAL, &old_it) != 0
+        || old_it.it_value.tv_sec || old_it.it_value.tv_usec) {
+      rc = cmd_delegate("flock", path, argc, argv);
+      free(argv);
+      return rc;
+    }
+  }
+  if (blocking) {
+    for (int i = 0; i < 3; i++) {
+      if (sigaction(flock_sigs[i], NULL, &old_sa[i]) != 0) continue;
+      if (old_sa[i].sa_handler == SIG_DFL || old_sa[i].sa_handler == SIG_IGN) continue;
+      if (old_sa[i].sa_flags & SA_SIGINFO) {
+        for (int j = 0; j < i; j++) if (wrapped[j]) sigaction(flock_sigs[j], &old_sa[j], NULL);
+        rc = cmd_delegate("flock", path, argc, argv);
+        free(argv);
+        return rc;
+      }
+      flock_old_fn[i] = old_sa[i].sa_handler;
+      struct sigaction sa;
+      memset(&sa, 0, sizeof sa);
+      sa.sa_handler = flock_on_sig;
+      sa.sa_mask = old_sa[i].sa_mask;
+      if (sigaction(flock_sigs[i], &sa, NULL) == 0) wrapped[i] = 1;
+    }
+  }
+  flock_timed_out = 0;
+  flock_got_sig = 0;
+  if (use_timer) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = flock_on_alrm;
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGALRM, &sa, &old_alrm) == 0) {
+      alrm_set = 1;
+      struct itimerval it;
+      memset(&it, 0, sizeof it);
+      it.it_value = tv;
+      // Short repeat avoids hanging if SIGALRM fires in the window before flock() enters the kernel.
+      it.it_interval.tv_usec = 10000;
+      if (setitimer(ITIMER_REAL, &it, NULL) == 0) timer_set = 1;
+    }
+  }
+  int err = 0;
+  for (;;) {
+    if (flock_timed_out) { rc = EX_FAIL; break; }
+    if (flock_got_sig) { rc = 128 + flock_got_sig; break; }
+    if (flock(fd, op) == 0) { rc = EX_OK; break; }
+    err = errno;
+    if (err == EWOULDBLOCK || err == EAGAIN) { rc = EX_FAIL; break; }
+    if (err == EINTR) {
+      if (flock_timed_out) { rc = EX_FAIL; break; }
+      if (flock_got_sig) { rc = 128 + flock_got_sig; break; }
+      if (interrupted()) {
+        int s = (&terminating_signal && terminating_signal) ? terminating_signal : SIGINT;
+        rc = 128 + s;
+        break;
+      }
+      continue;
+    }
+    rc = -2;
+    break;
+  }
+  if (timer_set) setitimer(ITIMER_REAL, &zero_it, NULL);
+  if (alrm_set) sigaction(SIGALRM, &old_alrm, NULL);
+  for (int i = 0; i < 3; i++) if (wrapped[i]) sigaction(flock_sigs[i], &old_sa[i], NULL);
+  if (rc == -2) rc = cmd_delegate("flock", path, argc, argv);
+  free(argv);
+  return rc;
+}
+
+static char *const flock_doc[] = {
+  "Run flock on a numeric file descriptor in-process; delegate other calls to the flock on PATH.",
+  (char *)NULL
+};
+
+struct builtin flock_struct = {
+  "flock", flock_builtin, BUILTIN_ENABLED, flock_doc, "flock [-x|-s|-u] [-n|-w seconds] <fd>", 0
+};
+
+// ---- cat ----
+//
+// Runs cat with no options (only - and --) in-process through libc open()/read()/write(), so LD_PRELOAD tracers
+// (libconveyor_deps.c) still observe every opened and missing path. Delegates flags, directories and open errors to PATH.
+
+static int cat_copy_fd(int fd) {
+  unsigned char buf[65536];
+  for (;;) {
+    ssize_t r = read(fd, buf, sizeof buf);
+    if (r == 0) return 0;
+    if (r < 0) {
+      if (errno == EINTR && !interrupted()) continue;
+      if (interrupted()) return 130;
+      return -2;
+    }
+    if (write_all(STDOUT_FILENO, buf, (size_t)r) < 0) {
+      if (interrupted()) return 130;
+      fprintf(stderr, "cat: write error: %s\n", strerror(errno));
+      return EX_FAIL;
+    }
+  }
+}
+
+static int cat_builtin(WORD_LIST *list) {
+  char path[PATH_MAX];
+  int argc = 0, rc = EX_OK;
+  int found = cmd_on_path("cat", path, sizeof path) == 0;
+  char **argv = cmd_collect_argv(list, "cat", &argc);
+  if (!argv) return EX_FAIL;
+  if (!found || !cmd_is_system("cat", path)) {
+    rc = cmd_delegate("cat", found ? path : NULL, argc, argv);
+    free(argv);
+    return rc;
+  }
+  int done = 0, npos = 0;
+  for (int i = 0; i < argc; i++) {
+    const char *a = argv[i];
+    if (!done && a[0] == '-' && a[1] != '\0') {
+      if (!strcmp(a, "--")) { done = 1; continue; }
+      rc = cmd_delegate("cat", path, argc, argv);
+      free(argv);
+      return rc;
+    }
+    npos++;
+  }
+  fflush(stdout); fflush(stderr);
+  struct stat out_st;
+  int out_reg = fstat(STDOUT_FILENO, &out_st) == 0 && S_ISREG(out_st.st_mode);
+  if (npos == 0) {
+    int cr = cat_copy_fd(STDIN_FILENO);
+    if (cr == -2) rc = cmd_delegate("cat", path, argc, argv);
+    else if (cr != 0) rc = cr;
+    free(argv);
+    return rc;
+  }
+  done = 0;
+  for (int i = 0; i < argc; i++) {
+    const char *a = argv[i];
+    if (!done && !strcmp(a, "--")) { done = 1; continue; }
+    if (!strcmp(a, "-")) {
+      int cr = cat_copy_fd(STDIN_FILENO);
+      if (cr == -2) {
+        int dr = cmd_delegate_one("cat", path, NULL, 0, "-");
+        if (dr != 0) rc = dr;
+      } else if (cr == 130 || (cr != 0 && cr != EX_OK)) {
+        rc = cr;
+        if (cr == 130) break;
+      }
+      continue;
+    }
+    int fd = open(a, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+      int dr = cmd_delegate_one("cat", path, NULL, 0, a);
+      if (dr != 0) rc = dr;
+      continue;
+    }
+    struct stat st;
+    if (fstat(fd, &st) == 0 && (S_ISDIR(st.st_mode)
+        || (out_reg && S_ISREG(st.st_mode) && st.st_dev == out_st.st_dev && st.st_ino == out_st.st_ino))) {
+      close(fd);
+      int dr = cmd_delegate_one("cat", path, NULL, 0, a);
+      if (dr != 0) rc = dr;
+      continue;
+    }
+    int cr = cat_copy_fd(fd);
+    close(fd);
+    if (cr == -2) {
+      int dr = cmd_delegate_one("cat", path, NULL, 0, a);
+      if (dr != 0) rc = dr;
+    } else if (cr != 0) {
+      rc = cr;
+      if (cr == 130) break;
+    }
+  }
+  free(argv);
+  return rc;
+}
+
+static char *const cat_doc[] = {
+  "Run cat with no options in-process; delegate flags, directories and errors to the cat on PATH.",
+  (char *)NULL
+};
+
+struct builtin cat_struct = {
+  "cat", cat_builtin, BUILTIN_ENABLED, cat_doc, "cat [--] [file...]", 0
+};
+
+// ---- rm ----
+//
+// Runs rm for -f, -r, -R and -- in-process. Delegates other flags, special operands, non-recursive dirs, and errors
+// to the rm on PATH so coreutils diagnostics and protections stay exact.
+
+struct rm_entry { size_t off; int is_dir; };
+
+static int rm_is_special(const char *s) {
+  size_t n = strlen(s);
+  if (n == 0) return 1;
+  if (!strcmp(s, "/") || !strcmp(s, ".") || !strcmp(s, "..")) return 1;
+  if (n >= 2 && s[n - 1] == '.' && s[n - 2] == '/') return 1;
+  if (n >= 3 && s[n - 1] == '.' && s[n - 2] == '.' && s[n - 3] == '/') return 1;
+  if (n > 1 && s[n - 1] == '/') return 1;
+  return 0;
+}
+
+static int rm_tree_at(int parent, const char *name, int force, int depth) {
+  if (depth > 64) return -2;
+  int dfd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (dfd < 0) return (force && errno == ENOENT) ? 0 : -1;
+  DIR *d = fdopendir(dfd);
+  if (!d) { close(dfd); return -1; }
+  // Collect entry names before unlinking so readdir never skips entries across filesystems.
+  char *names = NULL;
+  size_t nlen = 0, ncap = 0, ecnt = 0, ecap = 0;
+  struct rm_entry *ents = NULL;
+  struct dirent *e;
+  int fail = 0;
+  while ((e = readdir(d))) {
+    const char *en = e->d_name;
+    if (en[0] == '.' && (en[1] == '\0' || (en[1] == '.' && en[2] == '\0'))) continue;
+    int is_dir = 0;
+    if (e->d_type == DT_DIR) is_dir = 1;
+    else if (e->d_type == DT_UNKNOWN) {
+      struct stat st;
+      if (fstatat(dirfd(d), en, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (force && errno == ENOENT) continue;
+        fail = -1;
+        break;
+      }
+      is_dir = S_ISDIR(st.st_mode);
+    }
+    size_t el = strlen(en) + 1;
+    if (nlen + el > ncap) {
+      size_t nc = ncap ? ncap * 2 : 1024;
+      while (nc < nlen + el) nc *= 2;
+      char *nb = realloc(names, nc);
+      if (!nb) { fail = -1; break; }
+      names = nb; ncap = nc;
+    }
+    if (ecnt == ecap) {
+      size_t ec = ecap ? ecap * 2 : 32;
+      struct rm_entry *ne = realloc(ents, ec * sizeof *ne);
+      if (!ne) { fail = -1; break; }
+      ents = ne; ecap = ec;
+    }
+    memcpy(names + nlen, en, el);
+    ents[ecnt++] = (struct rm_entry){ nlen, is_dir };
+    nlen += el;
+  }
+  if (!fail) {
+    int rfd = dirfd(d);
+    for (size_t i = 0; i < ecnt; i++) {
+      const char *en = names + ents[i].off;
+      if (ents[i].is_dir) {
+        int rr = rm_tree_at(rfd, en, force, depth + 1);
+        if (rr != 0) { fail = rr; break; }
+      } else if (unlinkat(rfd, en, 0) != 0) {
+        if (force && errno == ENOENT) continue;
+        if (errno == EISDIR) {
+          int rr = rm_tree_at(rfd, en, force, depth + 1);
+          if (rr != 0) { fail = rr; break; }
+          continue;
+        }
+        fail = -1;
+        break;
+      }
+    }
+  }
+  free(names);
+  free(ents);
+  closedir(d);
+  if (fail) return fail;
+  if (unlinkat(parent, name, AT_REMOVEDIR) != 0) return (force && errno == ENOENT) ? 0 : -1;
+  return 0;
+}
+
+static int rm_builtin(WORD_LIST *list) {
+  char path[PATH_MAX];
+  int argc = 0, rc = EX_OK;
+  int found = cmd_on_path("rm", path, sizeof path) == 0;
+  char **argv = cmd_collect_argv(list, "rm", &argc);
+  if (!argv) return EX_FAIL;
+  if (!found || !cmd_is_system("rm", path)) {
+    rc = cmd_delegate("rm", found ? path : NULL, argc, argv);
+    free(argv);
+    return rc;
+  }
+  int force = 0, recursive = 0, done = 0, npos = 0;
+  for (int i = 0; i < argc; i++) {
+    const char *a = argv[i];
+    if (!done && a[0] == '-' && a[1] != '\0') {
+      if (!strcmp(a, "--")) { done = 1; continue; }
+      if (a[1] == '-') { rc = cmd_delegate("rm", path, argc, argv); free(argv); return rc; }
+      for (const char *t = a + 1; *t; t++) {
+        if (*t == 'f') force = 1;
+        else if (*t == 'r' || *t == 'R') recursive = 1;
+        else { rc = cmd_delegate("rm", path, argc, argv); free(argv); return rc; }
+      }
+    } else {
+      npos++;
+    }
+  }
+  if (npos == 0) {
+    rc = force ? EX_OK : cmd_delegate("rm", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  const char *flags[2];
+  int nflags = 0;
+  if (recursive) flags[nflags++] = "-r";
+  if (force) flags[nflags++] = "-f";
+  done = 0;
+  for (int i = 0; i < argc; i++) {
+    const char *a = argv[i];
+    if (!done && a[0] == '-' && a[1] != '\0') {
+      if (!strcmp(a, "--")) done = 1;
+      continue;
+    }
+    if (a[0] == '\0' && force) continue;
+    if (rm_is_special(a)) {
+      int dr = cmd_delegate_one("rm", path, flags, nflags, a);
+      if (dr != 0) rc = dr;
+      continue;
+    }
+    struct stat st;
+    if (lstat(a, &st) != 0) {
+      if (force && (errno == ENOENT || errno == ENOTDIR)) continue;
+      int dr = cmd_delegate_one("rm", path, flags, nflags, a);
+      if (dr != 0) rc = dr;
+      continue;
+    }
+    if (S_ISDIR(st.st_mode)) {
+      if (!recursive || rm_tree_at(AT_FDCWD, a, force, 0) != 0) {
+        int dr = cmd_delegate_one("rm", path, flags, nflags, a);
+        if (dr != 0) rc = dr;
+      }
+      continue;
+    }
+    if (unlink(a) != 0) {
+      if (force && (errno == ENOENT || errno == ENOTDIR)) continue;
+      int dr = cmd_delegate_one("rm", path, flags, nflags, a);
+      if (dr != 0) rc = dr;
+    }
+  }
+  free(argv);
+  return rc;
+}
+
+static char *const rm_doc[] = {
+  "Run rm for -f, -r, -R and -- in-process; delegate other calls and errors to the rm on PATH.",
+  (char *)NULL
+};
+
+struct builtin rm_struct = {
+  "rm", rm_builtin, BUILTIN_ENABLED, rm_doc, "rm [-f] [-r|-R] [--] [file...]", 0
+};
+
+// ---- mkdir ----
+//
+// Runs mkdir for -p, -m <octal> (<= 0777) and -- in-process. Delegates other flags, symbolic modes, missing operands
+// and errors to the mkdir on PATH so coreutils diagnostics stay exact.
+
+static int mkdir_parse_mode(const char *s, mode_t *out) {
+  if (!*s) return -1;
+  unsigned int v = 0;
+  int n = 0;
+  for (const char *p = s; *p; p++, n++) {
+    if (*p < '0' || *p > '7' || n >= 4) return -1;
+    v = (v << 3) | (unsigned int)(*p - '0');
+  }
+  if (v > 0777) return -1;
+  *out = (mode_t)v;
+  return 0;
+}
+
+static int mkdir_one(const char *a, int parents, int has_mode, mode_t mode) {
+  if (!a[0]) return -1;
+  if (!parents) {
+    if (has_mode) {
+      mode_t old = umask(0);
+      int r = mkdir(a, mode);
+      int e = errno;
+      umask(old);
+      errno = e;
+      return r;
+    }
+    return mkdir(a, 0777);
+  }
+  size_t len = strlen(a);
+  if (len >= PATH_MAX) return -1;
+  char buf[PATH_MAX];
+  memcpy(buf, a, len + 1);
+  while (len > 1 && buf[len - 1] == '/') buf[--len] = '\0';
+  if (len == 1 && buf[0] == '/') return 0;
+  char *p = buf;
+  while (*p == '/') p++;
+  while (*p) {
+    while (*p && *p != '/') p++;
+    char saved = *p;
+    char *next = p;
+    while (*next == '/') next++;
+    int is_last = (*next == '\0');
+    *p = '\0';
+    int r, e;
+    if (has_mode) {
+      mode_t old = umask(0);
+      r = mkdir(buf, is_last ? mode : ((0777 & ~old) | 0300));
+      e = errno;
+      umask(old);
+    } else {
+      r = mkdir(buf, 0777);
+      e = errno;
+    }
+    if (r != 0) {
+      struct stat st;
+      if (e != EEXIST || stat(buf, &st) != 0 || !S_ISDIR(st.st_mode)) return -1;
+    }
+    *p = saved;
+    p = next;
+  }
+  return 0;
+}
+
+static int mkdir_builtin(WORD_LIST *list) {
+  char path[PATH_MAX];
+  int argc = 0, rc = EX_OK;
+  int found = cmd_on_path("mkdir", path, sizeof path) == 0;
+  char **argv = cmd_collect_argv(list, "mkdir", &argc);
+  if (!argv) return EX_FAIL;
+  if (!found || !cmd_is_system("mkdir", path)) {
+    rc = cmd_delegate("mkdir", found ? path : NULL, argc, argv);
+    free(argv);
+    return rc;
+  }
+  int parents = 0, has_mode = 0, done = 0, npos = 0, delegate = 0;
+  const char *mode_arg = NULL;
+  mode_t mode = 0777;
+  for (int i = 0; i < argc && !delegate; i++) {
+    const char *a = argv[i];
+    if (!done && a[0] == '-' && a[1] != '\0') {
+      if (!strcmp(a, "--")) { done = 1; continue; }
+      if (a[1] == '-') { delegate = 1; break; }
+      for (const char *t = a + 1; *t; t++) {
+        if (*t == 'p') parents = 1;
+        else if (*t == 'm') {
+          has_mode = 1;
+          if (t[1]) { mode_arg = t + 1; t = t + strlen(t) - 1; }
+          else if (i + 1 < argc) mode_arg = argv[++i];
+          else delegate = 1;
+        } else {
+          delegate = 1;
+        }
+        if (delegate) break;
+      }
+    } else {
+      npos++;
+    }
+  }
+  if (!delegate && has_mode && mkdir_parse_mode(mode_arg, &mode) != 0) delegate = 1;
+  if (delegate || npos == 0) {
+    rc = cmd_delegate("mkdir", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  const char *flags[3];
+  int nflags = 0;
+  if (parents) flags[nflags++] = "-p";
+  if (has_mode) { flags[nflags++] = "-m"; flags[nflags++] = mode_arg; }
+  done = 0;
+  for (int i = 0; i < argc; i++) {
+    const char *a = argv[i];
+    if (!done && a[0] == '-' && a[1] != '\0') {
+      if (!strcmp(a, "--")) { done = 1; continue; }
+      for (const char *t = a + 1; *t; t++) {
+        if (*t == 'm' && !t[1]) { i++; break; }
+        if (*t == 'm') break;
+      }
+      continue;
+    }
+    if (mkdir_one(a, parents, has_mode, mode) != 0) {
+      int dr = cmd_delegate_one("mkdir", path, flags, nflags, a);
+      if (dr != 0) rc = dr;
+    }
+  }
+  free(argv);
+  return rc;
+}
+
+static char *const mkdir_doc[] = {
+  "Run mkdir for -p, -m <octal> and -- in-process; delegate other calls and errors to the mkdir on PATH.",
+  (char *)NULL
+};
+
+struct builtin mkdir_struct = {
+  "mkdir", mkdir_builtin, BUILTIN_ENABLED, mkdir_doc, "mkdir [-p] [-m mode] [--] dir...", 0
 };
 
 // ---- zygote ----
