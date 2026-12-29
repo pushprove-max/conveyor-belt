@@ -4843,6 +4843,9 @@ a member. The answer to **Archive**, **Restore** and **Delete** shows in the run
 click again. A refusal of **Start the run** or **Check the arms first** shows under the two buttons. **Stop the run**
 shows no answer when it works, and shows a refusal beside the button.
 
+If the Board cannot read the history or a run again, it shows the last data it read and says why the read failed.
+Click **Read again** to try again.
+
 Two pages load what they show with no click: the commits on **Versions & Drift** and the readings on **Compare**. Each comes
 from `bench swe diff`, which calls the model for each flipped task that has no saved reading. So the page asks for
 the diff of a pair of results once while the Board is open. A redraw, or a return to the page, uses the answer that it
@@ -4850,8 +4853,11 @@ has. A new pair asks once more: a new version on **Versions & Drift**, or a chan
 once more when a later run adds a flipped task that its diff does not have, also after an ask that did not come. When a run is
 deleted, from the Board or on the build machine, a page asks again only for the diffs of the results that the run took
 away. The other diffs stay. A change to another project and back keeps the diffs of each project. A diff or a
-reading that did not come is not asked for again by itself. **Versions & Drift** shows a dash in **Changed steps**, and
-**Compare** shows "not kept". **Compare** asks once more when you change a picker, and every page asks
+reading that did not come is not asked for again by itself. Both pages show "Reading the diff…" while they wait
+and give the reason if the diff fails. When the Board asks again, it keeps the steps, commits and readings
+that still match the results. Only the empty cells show the wait or the failure.
+If the diff lists no changed steps, **Versions & Drift** shows a dash.
+If the diff has no reading for a task, **Compare** shows "not kept". **Compare** asks once more when you change a picker, and every page asks
 again when the Board starts again.
 
 The address keeps the page (`?view=`), the task that **Task** shows (`?task=`) and the two sides of **Compare**

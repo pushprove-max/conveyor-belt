@@ -63,7 +63,8 @@ test('Compare, Conveyor against Claude alone on 50 tasks: the verdict, the four 
   BH.open(w, set);
   await settle(); await settle();
   w.reply = BH.reply(JSON.stringify({ flipped: [{ task: TASKS[25], a: { resolved: true }, b: { resolved: false }, reading: 'The review caught a missed case, and the fix round handled it.' },
-    { task: TASKS[26], a: { resolved: true }, b: { resolved: true }, reading: 'Both resolved it.' }, { task: TASKS[27], a: { resolved: true }, b: { resolved: false }, reading: 'Of the kept trial.' }] }));
+    { task: TASKS[26], a: { resolved: true }, b: { resolved: true }, reading: 'Both resolved it.' }, { task: TASKS[27], a: { resolved: true }, b: { resolved: false }, reading: 'Of the kept trial.' },
+    { task: TASKS[28], a: { resolved: true }, b: { resolved: false }, reading: null }] }));
   go(w, 'compare');
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['diff', BH.study().hist.runs[0].cols[0].key, 'solo', '--json']], 'the two arms\' results keys, asked for with no click');
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: Is one arm or version better than another, on the same tasks, and why?');
@@ -75,7 +76,7 @@ test('Compare, Conveyor against Claude alone on 50 tasks: the verdict, the four 
   assert.deepEqual(fours(w), [['Both resolve', 25], ['Only Conveyor v1.9.0', 12], ['Only Claude alone', 0], ['Neither', 13]]);
   const flips = rows(q(w, '.bench-flips'));
   assert.equal(flips.length, 12);
-  assert.deepEqual(flips[0], [TASKS[25], 'Conveyor v1.9.0', 'saved at review', 'not kept']);
+  assert.deepEqual(flips[0], [TASKS[25], 'Conveyor v1.9.0', 'saved at review', 'Reading the diff…']);
   assert.deepEqual(Array.from(box(w, 'Cost and time').querySelectorAll('.bench-pair'), (p) => text(p)), ['CostConveyor v1.9.0$96.00Claude alone$15.50', 'Cost per resolved taskConveyor v1.9.0$2.59Claude alone$0.62',
     'Machine timeConveyor v1.9.017.5 hClaude alone2.5 h', 'TokensConveyor v1.9.020.5MClaude alone2.4M', 'Sessions a taskConveyor v1.9.04.0Claude alone1.0']);
   assert.equal(text(box(w, 'Cost and time').querySelector('.bench-callout')), 'Each extra fix of Conveyor v1.9.0 costs $6.71.');
@@ -83,6 +84,20 @@ test('Compare, Conveyor against Claude alone on 50 tasks: the verdict, the four 
   assert.deepEqual(rows(q(w, '.bench-flips')).slice(0, 3).map((r) => [r[0], r[3]]), [[TASKS[25], 'The review caught a missed case, and the fix round handled it.'],
     [TASKS[26], 'not kept'], [TASKS[27], 'not kept']]);
   assert.match(text(box(w, 'Where they differ').querySelector('.bench-note')), /is one model call's reading of the facts of both runs, and is labelled as such on the Board\.$/);
+  // A retry for a missing reading hid the good ones, and a lost connection printed the browser's error.
+  const why = (i) => text(q(w, `.bench-flips tr[data-task="${TASKS[i]}"]`).lastElementChild);
+  const kept = why(25);
+  await pick(w, 'cmp-b', 'arm:caveman');
+  let disconnect;
+  w.reply = new Promise((resolve, reject) => { disconnect = reject; });
+  await pick(w, 'cmp-b', 'arm:solo');
+  assert.equal(why(25), kept);
+  assert.equal(why(28), 'Reading the diff…');
+  disconnect(new TypeError('Failed to fetch'));
+  await settle();
+  assert.equal(why(25), kept);
+  assert.ok(why(28).includes(w.DASH_APP.NO_ANSWER));
+  assert.doesNotMatch(why(28), /Failed to fetch/);
   page(w).querySelector(`.bench-flips tr[data-task="${TASKS[25]}"]`).click();
   await settle();
   assert.deepEqual(picked(w), ['task']);
@@ -112,7 +127,7 @@ test('Compare: a reading asked for one pair is not shown for the pair a Scoreboa
 
 // Bug it guards: a page that loads its readings by itself asked the model again on each draw. A reading is a model call
 // for each task with none saved: the diff of a pair is asked for once while the Board is open (a redraw, a return to the
-// page, a pair seen before use what it has), once more for a new pair, and a diff that failed is shown as missing and
+// page, a pair seen before use what it has), once more for a new pair, and a diff that failed shows its refusal and is
 // not asked for again by itself.
 test('Compare: the readings are asked for once for a pair, once more when a picker changes, and not again after a failure', async () => {
   const w = bench(), sent = () => w.posts.splice(0).map((p) => p.body.args), reading = () => rows(q(w, '.bench-flips'))[0][3];
@@ -133,7 +148,7 @@ test('Compare: the readings are asked for once for a pair, once more when a pick
   w.reply = { ok: false, status: 502, text: () => Promise.resolve('conveyor: the model did not answer') };
   await pick(w, 'cmp-b', 'arm:conveyor-codex-claude');
   assert.deepEqual(sent().map((a) => a.slice(0, 1)), [['diff']], 'a new pair asks, and the answer is a failure');
-  assert.equal(reading(), 'not kept', 'a reading the model did not give shows as missing');
+  assert.match(reading(), /the model did not answer/, 'a failed diff used to hide the refusal as a missing reading');
   go(w, 'score'); go(w, 'compare');
   await settle(); await settle();
   assert.deepEqual(sent(), [], 'a failed diff is not asked for again on each draw');

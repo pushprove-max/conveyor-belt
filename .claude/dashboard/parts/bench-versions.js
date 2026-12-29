@@ -115,27 +115,37 @@
   // named asks again when the pickers change, and Compare asks nothing more of a pair that Versions read whole. Versions
   // asks for one at a time (alone): each answer draws the page, which asks for the next. Nothing here draws before the
   // answer.
-  const parse = (text) => { try { return K.obj(JSON.parse(text)) || { flipped: [] }; } catch { return { flipped: [] }; } };
-  const diffOf = (a, b) => { const e = K.B.diffs.get(`${a}|${b}`); return e ? K.obj(e.data) : null; };
+  function diffStatus(e) {
+    if (e?.busy) return 'Reading the diff…';
+    if (e?.error) return K.B.ctx.text.fill(h('span'), `The Board could not read the diff. ${e.error}`, null, new Set(), 'bench-diff');
+    return null;
+  }
   const missing = (e) => !e.data || K.list(e.data.flipped).some((f) => !K.obj(f) || !f.reading);
   function wantDiff(a, b, alone, change, ids = []) {
-    if (!window.DASH_APP.update.isAdmin()) return;
     const D = K.B.diffs, k = `${a}|${b}`, old = D.get(k), got = old ? old.ids : new Set(), tried = old ? old.tried : new Set();
+    if (!window.DASH_APP.update.isAdmin()) return old;
     const again = old && change !== undefined && old.change !== change && (ids.some((id) => !got.has(id)) || missing(old));
-    if (old && (old.busy || !(again || ids.some((id) => !tried.has(id))))) return;
-    if (alone && Array.from(D.values()).some((x) => x.busy)) return;
+    if (old && (old.busy || !(again || ids.some((id) => !tried.has(id))))) return old;
+    // Show the wait on this draw only. The next draw must still ask for the pair.
+    if (alone && Array.from(D.values()).some((x) => x.busy)) return { busy: true, data: old?.data };
     const e = { a, b, busy: true, data: old ? old.data : null, change, ids: got, tried: new Set([...tried, ...ids]) };
     D.set(k, e);
     K.ask(['diff', a, b, '--json']).then((text) => {
+      const data = JSON.parse(text);
+      if (!Array.isArray(data?.flipped)) throw new Error('The answer has no list of flipped tasks.');
+      return data;
+    }).then((data) => {
+      e.data = data;
+      const read = data.flipped.filter((f) => K.obj(f) && typeof f.task === 'string' && f.reading).map((f) => f.task);
+      e.ids = new Set([...got, ...ids, ...read]);
+      e.tried = new Set([...e.tried, ...read]);
+    }, (err) => {
+      e.error = err.message;
+    }).then(() => {
       e.busy = false;
-      if (text !== null) {
-        e.data = parse(text);
-        const read = K.list(e.data.flipped).filter((f) => K.obj(f) && typeof f.task === 'string' && f.reading).map((f) => f.task);
-        e.ids = new Set([...got, ...ids, ...read]);
-        e.tried = new Set([...e.tried, ...read]);
-      }
       if (K.B.diffs === D) K.draw();
     });
+    return e;
   }
   // The results keys whose results a delete of the runs gone (their history lines; ids, every run the delete names)
   // takes away: a column's key with more results (the tasks it ran: done less notRun) than its run's shared keeps for
@@ -155,12 +165,11 @@
   // a delete emptied, so such a diff is of results gone. Every other pair keeps its diff, and an ask still out for a pair
   // gone lands in no list.
   function forget(D, keys) { Array.from(D.entries()).forEach(([k, e]) => { if (keys.has(e.a) || keys.has(e.b)) D.delete(k); }); }
-  const pairOf = (p, v) => diffOf(p.col.key, v.col.key);
   // The steps whose engine files changed between a version and the one before, a task flipped or not (the diff's steps);
   // a dash when the diff is missing or could not map the engine's files to its steps.
-  function stepsChanged(p, v) {
-    const d = pairOf(p, v), st = d && Array.isArray(d.steps) ? d.steps.filter((x) => typeof x === 'string') : [];
-    return st.length ? st.join(', ') : '—';
+  function stepsChanged(e) {
+    const st = K.list(e?.data?.steps).filter((x) => typeof x === 'string');
+    return st.length ? st.join(', ') : diffStatus(e) || '—';
   }
   // The day a version's first run started, without its year, in the order of the Date set in Customize, with the
   // mockup's hyphen ("11-09" or "09-11").
@@ -173,7 +182,7 @@
     const c = !p ? h('span', 'bench-muted', 'first') : !m.shared ? h('span', 'bench-muted', K.NOT_KEPT)
       : K.chip(`${m.pts >= 0 ? '+' : ''}${m.pts} pts${m.sig ? (m.d > 0 ? ', better' : ', worse') : ', noise'}`, m.sig ? (m.d > 0 ? 'ok' : 'bad') : 'quiet');
     if (m && m.shared) c.title =`On the ${K.plural(m.shared, 'task')} both versions ran: ${m.kv} against ${m.kp}`;
-    return [{ v: v.v, c: 'mono' }, dayOf(v.date), { v: String(v.n), c: 'r' }, { v: String(v.k), c: 'r' }, c, { v: p ? stepsChanged(p, v) : '—', c: 'bench-muted' }];
+    return [{ v: v.v, c: 'mono' }, dayOf(v.date), { v: String(v.n), c: 'r' }, { v: String(v.k), c: 'r' }, c, { v: p ? stepsChanged(v.diff) : '—', c: 'bench-muted' }];
   }
   function trendBox(vs) {
     const s = K.box('Resolve rate by engine version', 'The shaded band is the 95% range of each version\'s rate. Bands that overlap are not told apart.');
@@ -206,17 +215,17 @@
   }
   // The diff's commits or reading of a task that is not of the result the page shows (a run again) are not kept for it.
   function commitsOf(prev, last, id) {
-    const d = pairOf(prev, last);
-    if (!d) return K.NOT_KEPT;
-    const { f, same } = flipIn(d, id, prev.arm.cells.get(id), last.arm.cells.get(id));
-    if (!same) return h('span', 'bench-muted', K.NOT_KEPT);
+    const { f, same } = flipIn(last.diff?.data, id, prev.arm.cells.get(id), last.arm.cells.get(id));
+    if (!same) return diffStatus(last.diff) || h('span', 'bench-muted', K.NOT_KEPT);
     const changes = K.list(f && f.changes);
-    return changes.length ? changes.map((c) => `${c.commit} ${c.title}`).join(' · ') : K.NOT_KEPT;
+    return changes.length ? changes.map((c) => `${c.commit} ${c.title}`).join(' · ') : diffStatus(last.diff) || K.NOT_KEPT;
   }
   function flipsBox(vs) {
     const prev = vs[vs.length - 2], last = vs[vs.length - 1], fl = flipsOf(prev, last);
     const s = K.box(`Tasks that flipped from ${prev.v} to ${last.v}`, 'Each with the first step where the runs went apart and the engine commits that changed that step.');
-    vs.slice(1).map((v, i) => [vs[i], v]).reverse().forEach(([p, v]) => wantDiff(p.col.key, v.col.key, true, undefined, v === last ? fl.map((f) => f.id) : []));
+    vs.slice(1).map((v, i) => [vs[i], v]).reverse().forEach(([p, v]) => {
+      v.diff = wantDiff(p.col.key, v.col.key, true, undefined, v === last ? fl.map((f) => f.id) : []);
+    });
     s.append(K.table(['Task', 'Now', 'First step apart', 'Commits that changed it'], fl.map((f) => [{ v: f.id, c: 'mono' }, K.chip(f.now ? 'now resolved' : 'now unresolved', f.now ? 'ok' : 'bad'), f.apart, { v: commitsOf(prev, last, f.id), c: 'bench-small' }]),
       'bench-flips', (tr, i) => { tr.dataset.task = fl[i].id; tr.classList.add('bench-click'); tr.addEventListener('click', () => K.openTask(fl[i].id)); }));
     return s;
@@ -238,8 +247,9 @@
       const w = drift ? 'The drift watch needs no benchmark run: it reads the cards your belt builds.' : ['The drift watch needs no benchmark run: it reads the cards your belt builds. Today it has not run. Run ', h('span', 'mono', 'conveyor.sh bench drift'), ' on the build machine, or let the Board run it after each release.'];
       return [K.answers(Q), K.verdict('quiet', 'Versions with results', v ? `Only ${v.v} has a result, on ${K.plural(v.n, 'task')}. No version can be compared yet.` : K.noRuns('No version has a result yet.'), w), drift, willShow()].filter(Boolean);
     }
+    const flips = flipsBox(vs); // Start the diff before trendBox draws its changed steps.
     return [K.answers(Q, 'Two sources: benchmark runs of each version, and the cards the belt builds anyway (the drift watch, at no cost).'), versionVerdict(vs),
-      K.grid('main', trendBox(vs), driftBox() || K.box('Drift watch: the belt\'s own cards', K.NOT_KEPT)), flipsBox(vs)];
+      K.grid('main', trendBox(vs), driftBox() || K.box('Drift watch: the belt\'s own cards', K.NOT_KEPT)), flips];
   }
 
   // ---- Compare ----
@@ -283,9 +293,9 @@
     return win.kind === 'conveyor' ? `saved at ${saveOf(w)}` : 'the one session';
   }
   // The model's reading of a flipped task, only when the diff read the results the page shows (flipIn).
-  function readingOf(id, A, Bs) {
-    const d = diffOf(A.key, Bs.key), { f, same } = flipIn(d, id, A.cells.get(id), Bs.cells.get(id));
-    return !d || !same || !(f && f.reading) ? h('span', 'bench-muted', K.NOT_KEPT) : f.reading;
+  function readingOf(id, A, Bs, e) {
+    const { f, same } = flipIn(e?.data, id, A.cells.get(id), Bs.cells.get(id));
+    return same && f?.reading ? f.reading : diffStatus(e) || h('span', 'bench-muted', K.NOT_KEPT);
   }
   function boxOf(label, v, tone) { const d = h('div', `bench-four bench-four-${tone}`); d.append(h('div', 'bench-four-n', String(v)), h('div', 'bench-small', label)); return d; }
   function pair(label, a, b, fmt, A, Bs) {
@@ -319,10 +329,10 @@
   }
   function differ(A, Bs, x) {
     const s = K.box('Where they differ', 'Every task falls in one box. Only the two "only" boxes move the score.'), fl = x.onlyA.map((id) => [id, A, Bs]).concat(x.onlyB.map((id) => [id, Bs, A])).slice(0, 12);
-    if (fl.length) wantDiff(A.key, Bs.key, false, K.B.cmp.n, fl.map(([id]) => id));
+    const diff = fl.length && wantDiff(A.key, Bs.key, false, K.B.cmp.n, fl.map(([id]) => id));
     s.append(K.add(h('div', 'bench-grid bench-g-2 bench-fours'), [boxOf('Both resolve', x.both, 'ok'), boxOf(`Only ${A.label}`, x.onlyA.length, 'info'), boxOf(`Only ${Bs.label}`, x.onlyB.length, 'warn'), boxOf('Neither', x.none, 'quiet')]),
       h('h3', 'bench-h', 'The flipped tasks'),
-      K.table(['Task', 'Resolved by', 'First step apart', 'Why, in short'], fl.map(([id, w, l]) => [{ v: id, c: 'mono' }, K.armSaid(w), whereApart(id, w, l), { v: readingOf(id, A, Bs), c: 'bench-small bench-muted' }]), 'bench-flips',
+      K.table(['Task', 'Resolved by', 'First step apart', 'Why, in short'], fl.map(([id, w, l]) => [{ v: id, c: 'mono' }, K.armSaid(w), whereApart(id, w, l), { v: readingOf(id, A, Bs, diff), c: 'bench-small bench-muted' }]), 'bench-flips',
         (tr, i) => { tr.dataset.task = fl[i][0]; tr.classList.add('bench-click'); tr.addEventListener('click', () => K.openTask(fl[i][0])); }),
       K.note('"Why, in short" is one model call\'s reading of the facts of both runs, and is labelled as such on the Board.'));
     return s;
