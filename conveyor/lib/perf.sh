@@ -361,28 +361,18 @@ perf_ai() { # <since> <streams> < card records
     [inputs | fromjson? | objects | select((.time | type) == "string" and .time >= $since)] | perfai($s | perfretried)'
 }
 
-# The median run time in ms (ms_body, to one decimal place) of the hooks that ran from <since> (seconds since 1970)
-# on, null when none ran: of the rows of the hooks' fire log (conveyor/guards/lib/hook-fire-log.sh), one file for each
-# UTC day to <now>, $HOME/.claude/hook-fire-log/conveyor.<day>.jsonl, or the one file that CONVEYOR_HOOK_FIRE_LOG
-# names. A row with no number ms_body or no timestamp is left out. perf_hookrows gives those files' rows as they are.
-perf_hookrows() { # <since> <now>
-  local -x TZ=UTC0
-  local d f fs=()
-  if [ -n "${CONVEYOR_HOOK_FIRE_LOG:-}" ]; then fs=("$CONVEYOR_HOOK_FIRE_LOG")
-  else for ((d = $1 - $1 % 86400; d <= $2; d += 86400)); do printf -v f '%(%F)T' "$d"; fs+=("$HOME/.claude/hook-fire-log/conveyor.$f.jsonl"); done; fi
-  cat -- "${fs[@]}" 2>/dev/null || :
-}
-perf_hookms() { # <since> <now>
-  local -x TZ=UTC0
-  local s
-  printf -v s '%(%Y-%m-%dT%H:%M:%SZ)T' "$1"
-  perf_hookrows "$1" "$2" | jq -cRn --arg s "$s" "$PERF_DEFS"'[inputs | fromjson? | objects
-    | select((.timestamp | type) == "string" and .timestamp >= $s) | .ms_body | numbers] | med | if . == null then null else r1 end'
+# One reading for the summary and chart. As with perf_streams, keep the
+# longest range even when the page asks only for the last five minutes.
+perf_hooks() { # <since> <now> <step>
+  local keep
+  keep=$(perf_range 7d) || return 1
+  PYTHONPATH=$HERE python3 -S -c "$PYMOD" pylib.perfhooks "$ST/perf-hooks" \
+    "$1" "$2" "$3" "${keep% *}" "${CONVEYOR_HOOK_FIRE_LOG:-}"
 }
 
 # The pipeline's readings, as one JSON object: of the card records on stdin from <since> (as perf_ai's) on, of <sample>
 # (the loop's newest sample, sample() in lib/records.sh, or null), <slots> ({active, max}: the test-slot pool now, or
-# null) and <hook ms> (perf_hookms'). activeCards and cardCap: the sample's slots and cap. testSlots: <slots>.
+# null) and <hook ms> (perf_hooks'). activeCards and cardCap: the sample's slots and cap. testSlots: <slots>.
 # slotWaitSec: the median of the test and lint lines' wait for a slot (slotWait, else a test line's wait, as
 # jq/rows.jq reads it). testFileSec: the mean of the clock seconds of each test file that the test lines timed (their
 # clocks) in a run of the range: a file a line carried from a run before the range is left out (startlines, HISTFROM
@@ -432,21 +422,21 @@ perf_pipe() { # <since> <sample> <slots> <hook ms> < card records
 # JSON object {stepSec (<step>), points}: one point for each step of <step> seconds from <since> to <now> (seconds since
 # 1970) that has a reading, oldest first, {t (the start of the step, as perf_trend's points), ai (perfai of the card
 # records on stdin whose time is in the step and of the session readings of the file <streams>, perf_streams' lines,
-# whose at is in it, each refused one that a try in any later step follows with its retry), pipeline {hookMs (the median ms_body of the hooks' rows of the step, perf_hookrows, to one decimal
+# whose at is in it, each refused one that a try in any later step follows with its retry), pipeline {hookMs (the median ms_body of the hooks' rows of the step, perf_hooks, to one decimal
 # place), slotWaitSec (the median wait for a slot of the step's test and lint lines, as perf_pipe's)}}. A line with no time in
 # the range is left out, and so is a reading with nothing to read from, and a step left with none.
-perf_series() { # <since> <now> <step> <streams> < card records
-  jq -cRn --argjson s "$1" --argjson e "$2" --argjson k "$3" --slurpfile st "$4" --rawfile h <(perf_hookrows "$1" "$2") "$PERF_DEFS"'
+perf_series() { # <since> <now> <step> <streams> <hooks> < card records
+  jq -cRn --argjson s "$1" --argjson e "$2" --argjson k "$3" --slurpfile st "$4" --slurpfile h "$5" "$PERF_DEFS"'
     def at: (. / $k | floor) * $k;
     def inrange: type == "number" and . >= $s and . <= $e;
     def m1: med | if . == null then null else r1 end;
     def by(f): reduce .[] as $x ({}; .[$x | f | at | tostring] += [$x]);
     ([inputs | fromjson? | objects | (.time | strings | fromdate?) as $t | select($t | inrange) | . + {_t: $t}] | by(._t)) as $rec
     | ([$st | perfretried | .[] | select(.at | inrange)] | by(.at)) as $ses
-    | ([$h | split("\n")[] | fromjson? | objects | {t: (.timestamp | strings | fromdate?), ms: (.ms_body | numbers)} | select(.t | inrange)] | by(.t)) as $hk
+    | $h[0].points as $hk
     | {stepSec: $k, points: [[$rec, $ses, $hk | keys[] | tonumber] | unique[] as $t | ($t | tostring) as $i
       | {t: $t, ai: (($rec[$i] // []) | perfai($ses[$i] // [])),
-         pipeline: ({hookMs: ([($hk[$i] // [])[].ms] | m1), slotWaitSec: ([($rec[$i] // [])[] | slotwait] | m1)} | kept // {})}
+         pipeline: ({hookMs: (($hk[$i] | numbers | r1) // null), slotWaitSec: ([($rec[$i] // [])[] | slotwait] | m1)} | kept // {})}
       | select(.ai != {} or .pipeline != {})]}'
 }
 
@@ -498,10 +488,10 @@ perf_buildprompts() { # <since> < card records
   r=$(jq -cRn --arg since "$1" '[inputs | fromjson? | objects | select((.time | type) == "string" and (.card | type) == "string")]
     | [.[] | select(.step == "build" and .time >= $since and (.buildPrompt | IN("full", "lean")))] as $l
     | ([$l[] | {key: (.buildPrompt + " " + .card), value: .time}] | group_by(.key) | map({key: .[0].key, value: (map(.value) | min)}) | from_entries) as $first
-    | (map(select(.step | IN("review", "fix")))) as $rf
+    | (map(select(.step == "review" or .step == "fix")) | group_by(.card) | map({key: .[0].card, value: .}) | from_entries) as $rf
     | $l, ($first | to_entries | map((.key | split(" ")) as [$b, $c] | .value as $t
-        | {b: $b, c: $c, v: {nogo: ([$rf[] | select(.card == $c and .step == "review" and .time >= $t)] | sort_by(.time) | first | if . == null then null else .result == "NO-GO" end),
-          lint: any($rf[]; .card == $c and .step == "fix" and (.reason | type == "string" and startswith("lint: ")))}})
+        | {b: $b, c: $c, v: {nogo: ([$rf[$c][]? | select(.step == "review" and .time >= $t)] | sort_by(.time) | first | if . == null then null else .result == "NO-GO" end),
+          lint: any($rf[$c][]?; .step == "fix" and (.reason | type == "string" and startswith("lint: ")))}})
         | group_by(.b) | map({key: .[0].b, value: (map({key: .c, value: .v}) | from_entries)}) | from_entries)') || return 1
   { read -r l; read -r k; } <<<"$r"
   [ "$l" != '[]' ] || return 0
@@ -521,29 +511,60 @@ perf_buildprompts() { # <since> < card records
 # turnended(), lib/run.sh), the sample the loop's newest (stdb ask samples) when it is of the range, and the test slots
 # the pool's (slot_pool and slot_used, lib/slots.sh), null when it cannot be read.
 perf_rangejson() { # <range> <ring>
-  local rs now since iso h d smp slots hook ai pipe tr ser fx bp
+  local rs now since iso d smp slots hook streams hooks job failed=''
+  local -A jobs=()
   rs=$(perf_range "$1") || return 2
   now=$EPOCHSECONDS; since=$((now - ${rs% *})); iso=$(jq -rn --argjson s "$since" '$s | todate') || return 1
   d=$(mktemp -d) || return 1
+  perf_hooks "$since" "$now" "${rs#* }" > "$d/hooks" &
+  hooks=$!
+  perf_trend "$2" "$since" "$now" "${rs#* }" > "$d/trend" &
+  jobs[trend]=$!
   # Ask once and write straight to files. Keep recs' unknown-line filter and respect a supplied records copy.
   if pickhist_live; then
     stdb ask -o "$d/cards" lines cards -- -o "$d/olds" lines retried -- -o "$d/samples" samples \
       && skipunknown < "$d/cards" > "$d/recs"
   else
     recs > "$d/recs" && olds > "$d/olds" && stdb ask -o "$d/samples" samples
-  fi || { rm -rf "$d"; echo "conveyor: perf: could not read the card records, retried lines or samples" >&2; return 1; }
-  h=$(READ="$d/recs" perf_json) && perf_streams "$since" "$d" "$now" > "$d/streams" \
-    || { rm -rf "$d"; echo "conveyor: perf: could not read the host or sessions for $1" >&2; return 1; }
-  smp=$(tail -n 1 "$d/samples" | jq -c --arg s "$iso" 'select((.time | type) == "string" and .time >= $s)') \
-    || { rm -rf "$d"; echo "conveyor: perf: could not read the last sample" >&2; return 1; }
+  fi || {
+    wait "$hooks" "${jobs[trend]}"
+    rm -rf "$d"
+    echo "conveyor: perf: could not read the card records, retried lines or samples" >&2
+    return 1
+  }
+  perf_streams "$since" "$d" "$now" > "$d/streams" &
+  streams=$!
+  READ="$d/recs" perf_json > "$d/host" &
+  jobs[host]=$!
+  { cat -- "$d/olds" && echo && cat -- "$d/recs"; } | perf_buildprompts "$iso" > "$d/prompts" &
+  jobs[prompts]=$!
+  perf_fixrounds "$iso" < "$d/recs" > "$d/fixes" &
+  jobs[fixes]=$!
+  smp=$(tail -n 1 "$d/samples" | jq -c --arg s "$iso" 'select((.time | type) == "string" and .time >= $s)') || failed='last sample'
   slots=$(slot_pool > /dev/null 2>&1 && printf '{"active":%d,"max":%d}' "$(slot_used)" "$SLOT_N") || slots=null
-  hook=$(perf_hookms "$since" "$now") && ai=$(perf_ai "$iso" "$d/streams" < "$d/recs") \
-    && pipe=$(perf_pipe "$iso" "${smp:-null}" "$slots" "${hook:-null}" < "$d/recs") && tr=$(perf_trend "$2" "$since" "$now" "${rs#* }") \
-    && ser=$(perf_series "$since" "$now" "${rs#* }" "$d/streams" < "$d/recs") && fx=$(perf_fixrounds "$iso" < "$d/recs") \
-    && bp=$({ cat -- "$d/olds"; echo; cat -- "$d/recs"; } | perf_buildprompts "$iso") || { rm -rf "$d"; echo "conveyor: perf: the readings of the range $1 could not be made" >&2; return 1; }
+  if wait "$hooks" && hook=$(jq -c "$PERF_DEFS"'.median | if . == null then null else r1 end' "$d/hooks"); then
+    perf_pipe "$iso" "${smp:-null}" "$slots" "$hook" < "$d/recs" > "$d/pipe" &
+    jobs[pipeline]=$!
+  else failed='hook log'; fi
+  if wait "$streams"; then
+    perf_ai "$iso" "$d/streams" < "$d/recs" > "$d/ai" &
+    jobs[ai]=$!
+    if [ -z "$failed" ]; then
+      perf_series "$since" "$now" "${rs#* }" "$d/streams" "$d/hooks" < "$d/recs" > "$d/series" &
+      jobs[series]=$!
+    fi
+  else failed=sessions; fi
+  # Reap every reader before removing the shared files, even on failure.
+  for job in "${!jobs[@]}"; do wait "${jobs[$job]}" || failed+="${failed:+, }$job"; done
+  if [ -n "$failed" ]; then
+    echo "conveyor: perf: could not read $failed for $1" >&2
+    rm -rf "$d"
+    return 1
+  fi
+  jq -c --arg r "$1" --arg s "$iso" --slurpfile ai "$d/ai" --slurpfile p "$d/pipe" --slurpfile t "$d/trend" \
+    --slurpfile se "$d/series" --slurpfile fx "$d/fixes" --slurpfile bp "$d/prompts" \
+    '. + $t[0] + {range: $r, since: $s, ai: $ai[0], pipeline: $p[0], series: $se[0]}
+      + (if $fx == [] then {} else {fixRoundsBySession: $fx[0]} end)
+      + (if $bp == [] then {} else {buildsByPrompt: $bp[0]} end)' "$d/host" || { rm -rf "$d"; return 1; }
   rm -rf "$d"
-  # perf_json's object (its top can be over Linux's 128 KiB limit of one argument) goes to jq on stdin.
-  jq -c --arg r "$1" --arg s "$iso" --argjson ai "$ai" --argjson p "$pipe" --argjson t "$tr" --argjson se "$ser" --argjson fx "${fx:-null}" --argjson bp "${bp:-null}" \
-    '. + $t + {range: $r, since: $s, ai: $ai, pipeline: $p, series: $se} + (if $fx == null then {} else {fixRoundsBySession: $fx} end)
-      + (if $bp == null then {} else {buildsByPrompt: $bp} end)' <<<"$h"
 }

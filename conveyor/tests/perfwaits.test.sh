@@ -23,6 +23,41 @@ perf_fixture() {
     '"$1"
 }
 
+# The summary and chart reopened yesterday's log on every ask. A cached
+# step must also exclude rows before a shorter range's first second.
+t_perfhookreuse() {
+  setup '[]'
+  local logs=$ST/home/.claude/hook-fire-log
+  mkdir -p "$logs" "$ST/perf-hooks"
+  touch "$ST/perf-hooks/1.json"
+  jq -cn '{timestamp:"2026-01-01T23:57:29Z",ms_body:1},
+    (2,2,14 | {timestamp:"2026-01-01T23:57:30Z",ms_body:.})' > "$logs/conveyor.2026-01-01.jsonl"
+  jq -cn '20,40 | {timestamp:"2026-01-02T00:01:00Z",ms_body:.}' > "$logs/conveyor.2026-01-02.jsonl"
+  perf_fixture 'unset CONVEYOR_HOOK_FIRE_LOG EPOCHSECONDS
+    export HOME=$ST/home
+    EPOCHSECONDS=1767312150
+    export OPENS=$ST/opens
+    PYMOD="import os, sys
+def opened(event, args):
+    if event == \"open\" and str(args[0]).endswith(\"conveyor.2026-01-01.jsonl\"):
+        with open(os.environ[\"OPENS\"], \"a\") as log:
+            print(args[0], file=log)
+sys.addaudithook(opened)
+$PYMOD"
+    perf_rangejson 24h "$ST/perf.jsonl" > "$ST/cold" &&
+    perf_rangejson 24h "$ST/perf.jsonl" > "$ST/warm" || exit 1
+    echo "{\"timestamp\":\"2026-01-02T00:02:30Z\",\"ms_body\":50}" >> "$HOME/.claude/hook-fire-log/conveyor.2026-01-02.jsonl"
+    perf_rangejson 5m "$ST/perf.jsonl" > "$ST/live"'
+  [ "$RC" = 0 ] || fail "hook reports failed: $(head -c 800 "$T/$CASE/run.out")"
+  [ "$(cat "$ST/opens")" = "$logs/conveyor.2026-01-01.jsonl" ] || fail "past hook log was not opened exactly once"
+  [ ! -e "$ST/perf-hooks/1.json" ] || fail "hook counts older than the longest range survived"
+  cmp "$ST/cold" "$ST/warm" || fail "kept hooks changed the 24h report"
+  jq -e '.pipeline.hookMs == 8 and [.series.points[].pipeline.hookMs] == [2,30]' "$ST/cold" >/dev/null ||
+    fail "hook medians lost repeated values or mixed steps"
+  jq -e '.pipeline.hookMs == 17 and [.series.points[].pipeline.hookMs] == [2,30,50]' "$ST/live" >/dev/null ||
+    fail "Live missed the append or included the hook before the cutoff"
+}
+
 # Separate asks copied the histories through shell variables and let the host reader see a different card list.
 t_perfoneread() {
   setup '[]'
