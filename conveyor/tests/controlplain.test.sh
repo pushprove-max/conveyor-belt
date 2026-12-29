@@ -42,6 +42,46 @@ t_releasecost() {
   CONVEYOR_FOREMAN=0 loop control release 5 || fail "the Board could not release"
 }
 
+# Remote releases lost typed and standing approvals for repairs between auto send and auto rulings.
+t_releaseremoteapproval() {
+  local -x CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl HOST_ENGINE=$SRC/conveyor.sh
+  setup "$(jq -cs 'map(.body = ("Codex\nCost: none, repair\nSimpler: none known\nOwner: " +
+    (if .number == 5 then "typed" else "standing" end)))' <(issue 5 2026-01-01) <(issue 6 2026-01-02))"
+  loop control hold 5 6 || fail "could not hold the repairs"
+  mkdir -p "$XDG_CONFIG_HOME/conveyor"
+  echo '{"ssh":"build.example.com","records":[{"repo":"origin","main":"/remote/origin"}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  jq -cn '{id:"typed",source:"prompt",answer:"Repair Codex"}, {id:"standing",source:"standing",answer:"Repair it"},
+    {id:"void",source:"prompt",answer:"Withdrawn",void:true}, {id:"empty",source:"standing",answer:""}' > "$CONVEYOR_RULING_LOG"
+  # Run both host commands with the fixture checkout and no access to the Foreman's log.
+  cat > "$STUB/ssh" <<'EOF'
+#!/usr/bin/env bash
+export CONVEYOR_MAIN=$R CONVEYOR_RULING_LOG=$STUB/absent
+case ${!#} in
+  *' auto rulings') exec bash "$HOST_ENGINE" auto rulings ;;
+  *'CONVEYOR_FOREMAN=1 '*" control release 5 6") CONVEYOR_FOREMAN=1 exec bash "$HOST_ENGINE" control release 5 6 ;;
+  *) exit 2 ;;
+esac
+EOF
+  chmod +x "$STUB/ssh"
+  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/foreman/foreman.sh" ask origin control release 5 6 \
+    || fail "remote release refused the owner's approvals"
+  jq -e '.held == []' "$ST/control.json" || fail "a repair stayed held"
+  jq -se 'map(select(.source != "profile")) == [{id:"typed",source:"prompt",answer:true},
+    {id:"standing",source:"standing",answer:true}]' "$ST/auto/rulings.jsonl" \
+    || fail "the host kept private text or a void or empty approval"
+}
+
+# A valid profile after a malformed approval could hide the error and replace the host's rulings.
+t_releasebadapproval() {
+  local out
+  setup '[]'
+  echo '{"source":"profile","held":["Keep"]}' | loop auto rulings || fail "could not store the profile"
+  out=$(printf '%s\n' '{"source":"prompt","id":"typed","answer":[]}' '{"source":"profile","held":[]}' |
+    loop auto rulings 2>&1) && fail "accepted a malformed approval"
+  [[ $out == *"line 1"* ]] || fail "missing approval line number: $out"
+  jq -se 'length == 1 and .[0].held == ["Keep"]' "$ST/auto/rulings.jsonl" || fail "replaced the profile on error"
+}
+
 # Two approved issues stayed held: code such as `x = 1` counted as a CLI setting, and a yes for an issue chosen in a
 # question on several issues was no yes.
 t_releasechosen() {

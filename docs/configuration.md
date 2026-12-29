@@ -180,7 +180,8 @@ Some pack settings that this site names:
   A repair that adds no call, wait or setting can use your words or your standing approval.
   A word before an equals sign counts as a CLI setting only when it is a setting of an AI CLI, such as
   `approval_policy` or `skills.bundled.enabled`. The Foreman and the research lane send your answers
-  before they run `control release` or `control now` on another machine.
+  before they run `control release` or `control now` on another machine. For a typed message or standing
+  approval, they send the ruling ID, its source and whether it has an answer. The text stays on your machine.
   **Needs you** and **Cost** show [new kinds of model calls and rises in step cost](cards.md#how-a-card-goes).
   Only you can clear those notices.
 - `labels.areaPaths`: the path-to-area map. `paths` gives the area label of each path from the top of your checkout. A
