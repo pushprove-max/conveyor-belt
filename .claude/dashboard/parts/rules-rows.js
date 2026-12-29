@@ -642,7 +642,7 @@
       'a release fix card is filed as a GitHub issue'],
     ['splitissues', 'split', 'Split parts', 'the parts of a split issue start as cards with no GitHub issue, under their umbrella issue',
       'a split files its parts as GitHub issues'],
-    ['flakyheld', 'flaky', 'Flaky-test issues start held', 'a flaky-test issue that Conveyor files or opens again is held until you release it', 'the loop can pick a flaky-test issue that Conveyor files or opens again', true]].forEach(([rule, short, name, what, offWhat, held]) => {
+    ['flakyheld', 'flaky', 'Flaky-test issues start held', 'a flaky-test issue that Conveyor files is held until you release it', 'the loop can pick a flaky-test issue that Conveyor files', true]].forEach(([rule, short, name, what, offWhat, held]) => {
       const on = r[rule] === !!held, known = typeof r[rule] === 'boolean', [y, n] = held ? ['on', 'off'] : ['off', 'on'], label = held ? name : `${name} with no GitHub issue`;
       const tOn = choice('On', `noissue-${short}-on`, `${label}: on`, on, () => { if (!on) send('rules', [`${rule}=${y}`], null, ['rules', [`${rule}=${n}`]]); });
       const tOff = choice('Off', `noissue-${short}-off`, `${label}: off`, !on, () => { if (on) send('rules', [`${rule}=${n}`], null, ['rules', [`${rule}=${y}`]]); });

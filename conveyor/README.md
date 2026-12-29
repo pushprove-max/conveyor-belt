@@ -2851,9 +2851,10 @@ same way and files no issue for it (the Board's Keep a case off, which files non
 counts it. A call with no case name or no source adds nothing and exits 2. `conveyor.sh flaky closed <issue>` keeps
 the time the issue closed for each case it was filed for, so the snapshot's `off` agrees with card test steps (the
 Board's Put back runs it after it closes the issue).
-When files fail before the push or in its hook and then pass alone, Conveyor adds one entry for each whole file, its
-source `push <commit>`, and files one issue for them (held only when the control record's rule `rules.flakyheld` is on), or opens again the issue of a file that is flaky again, or adds a comment to the issue of a file when that issue is still open
-([docs/cards.md](../docs/cards.md#push)).
+When files fail before the push or in its hook and then pass alone, Conveyor records each file with the source
+`push <commit>`. It adds a comment to each open flaky issue for those files. It files one new issue for the other
+files and names each file's previous fix, if any. Conveyor holds the new issue only when the control record's
+rule `rules.flakyheld` is on ([Push](../docs/cards.md#push)).
 Entries older than 30 days are dropped.
 
 Before it adds its entry, `conveyor.sh flaky` drops each case that is gone from main, with all its entries. A case is

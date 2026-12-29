@@ -7,9 +7,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # no issue (the Board's Keep a case off, an action that files none). A case it names is kept off card test steps
 # (flakyoff()) until its flaky issue closes: the full suite and the whole test on main still run it. It adds no run,
 # wait or retry to a card. A file that fails before a push or in its hook and then passes alone adds one entry for
-# each whole file (flakypush()); a whole file is kept off card test steps only while an issue filed for that file is
-# open, and when the push reopens the closed issue last filed for a case of that file (`<file>: <case>`), flakyoff()
-# keeps that case off again while it is open.
+# each whole file (flakypush()). A whole file is kept off card test steps only while an issue filed for it is open.
 # $FLAKY keeps {entries: [{case, source, time} + {card, issue} (a card's; with a note: it passed on main, flakycard()) or {note} (flaky add or off)], filed: [{case,
 # issue} + {time} (a push's) + {area} (flakyfile()'s) + {closedAt} (when it closed, flakyclosed())], the issue last filed for each case}. An entry older than FLAKY_KEEP days is dropped at the next write.
 # A case with entries from FLAKY_SOURCES different sources within FLAKY_DAYS days, and no open issue filed for it,
@@ -321,30 +319,25 @@ flakylabels() { # <case>
   printf '%s\n' --label "$FLAKY_LABEL"
   gh_write label create -- "$FLAKY_LABEL" >/dev/null 2>&1 # it fails when the label is there already
 }
-# A test file flaky again (the owner, 2026-11-20: "A file that fails twice in a week gets reopened, not marked fixed
-# again"): again($f; <now, seconds>; <days>) is the issue last filed for the file or a case of it (`<file>: <case>`,
+# On the Tests page, again($f; <now, seconds>; <days>) is the issue last filed for the file or a case of it (`<file>: <case>`,
 # a runner's name for the case too: caseowners, OWNERS in lib/testfiles.sh, read before it with its defs and refs)
 # when the record has entries of them from two or more different sources within <days> days of now (the full test
 # writes each case of one run on its own, in different seconds, but under one source: so a source counts once, as in
 # flakyfile()), the newest made after that issue was
 # filed (a filed line with no time: before every entry); else null. The Tests page names it (testspart(),
-# lib/testfiles.sh) and a push's flaky issue reopens it (flakypush()).
+# lib/testfiles.sh).
 FLAKYAGAIN='def mine($f): (.case | strings) | any(caseowners[]; . == $f);
   def again($f; $t; $d): ([.entries | arrays | .[] | objects | select(mine($f) and ((.time | fromdate?) // 0) > $t - $d * 86400)] | sort_by(.time)) as $e
     | ([.filed | arrays | .[] | objects | select(mine($f) and (.issue | type) == "number")] | last) as $i
     | if ([$e[] | .source] | unique | length) >= 2 and $i != null and (($i.time // "") | tostring) < $e[-1].time then $i.issue else null end;'
 # Files that passed alone after failing before a push or in its hook (pushtests(), pushone()):
 # one entry of the flaky-test record for each file, its source "push <commit>", and one issue for the files, not one
-# each. A file the issue last filed for
-# it (or for a case of it) still holds is not filed again: that issue, when open, gets a comment; when closed and the
-# file is flaky again (FLAKYAGAIN), it is reopened with a comment that says "flaky again since its fix #<issue>". The
-# issue filed or reopened is held (`control hold`) only when the control record's rules.flakyheld is true (a record
-# without it, or one that cannot be read, holds none), so the loop may pick it. A file whose issue is closed and that is not flaky again goes in the new issue; one whose issue's state is
-# unread goes in none (it may be open), and is said. The record's filed list keeps {case: the file, issue, time: when
-# it was filed} for each file of a new issue; a reopened issue keeps its own, so the file stays flaky again. Prints {files, issues: the issues that now hold them}; fails when some could not be
-# filed, commented, reopened or held.
+# each. An open issue gets one comment per push. A closed issue is named beside its file in the new issue.
+# Skip a file whose issue state is unread (it may be open) and report the error. The record's filed list keeps
+# {case: the file, issue, time: when it was filed} for each file of the new issue. Only rules.flakyheld holds it.
+# Prints {files, issues: the issues that now hold them}. Fails when some could not be filed, commented or held.
 flakypush() { # <commit> <output> <step> <test file>...
-  local sha=$1 log=$2 lock rec now f n s out rc=0 put='' q new=() hold=() iss=() labels=() lines defs refs; local -A seen=()
+  local sha=$1 log=$2 lock rec now f n s out rc=0 hold='' q new=() items=() iss=() labels=() lines defs refs; local -A seen=()
   local step=$3
   shift 3
   testowners
@@ -356,20 +349,17 @@ flakypush() { # <commit> <output> <step> <test file>...
   lines=$(printf '%s\n' "$log" | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\000\r' | grep -F "${@/#/-e}" | head -n 20 | cut -c1-300)
   for f; do
     n=$(jq -r --arg f "$f" --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") "$OWNERS$FLAKYAGAIN"'[.filed[]| select(mine($f)) | .issue | numbers][-1] // empty' <<<"$rec")
-    [ -n "$n" ] || { new+=("$f"); continue; }
+    [ -n "$n" ] || { new+=("$f"); items+=("\`$f\`"); continue; }
     s=${seen[$n]:-}
     [ -n "$s" ] || s=$(gh_run --timeout 20 issue view "$n" --json state 2>/dev/null </dev/null | jq -r '.state // ""' 2>/dev/null) || s=''
-    # seen: an issue a file before this one found open, or reopened (open now): one comment a push.
+    # One comment per open issue per push.
     if [ "$s" = OPEN ]; then
       [ -n "${seen[$n]:-}" ] || out=$(gh_write issue comment "$n" --body "In the $step at ${sha:0:12}, \`$f\` failed again and passed when run alone." 2>&1 </dev/null) \
         || { echo "conveyor: flaky test $f: #$n could not be given a comment: $out" >&2; rc=1; }
       seen[$n]=$s; iss+=("$n")
-    elif [ "$s" = CLOSED ] && jq -e --arg f "$f" --arg now "$now" --argjson d "$FLAKY_DAYS" --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") \
-      "$OWNERS$FLAKYAGAIN"'again($f; $now | fromdate; $d) != null' <<<"$rec" >/dev/null; then
-      q=''; [ -z "$lines" ] || q=$'\n\nThe lines of the hook that name it:\n```\n'"$(grep -F -e "$f" <<<"$lines")"$'\n```'
-      out=$(gh_write issue reopen "$n" --comment "Flaky again since its fix #$n: in the $step at ${sha:0:12}, \`$f\` failed and passed when run alone. It was recorded flaky twice within $FLAKY_DAYS days, so this issue is reopened, not filed again.$q" 2>&1 </dev/null) || { echo "conveyor: flaky test $f: #$n could not be reopened: $out" >&2; rc=1; continue; }
-      seen[$n]=OPEN; hold+=("$n"); iss+=("$n")
-    elif [ "$s" = CLOSED ]; then new+=("$f")
+    elif [ "$s" = CLOSED ]; then
+      new+=("$f")
+      items+=("\`$f\` Flaky again since its fix #$n.")
     else echo "conveyor: flaky test $f: the state of #$n could not be read; no flaky issue filed for it" >&2; rc=1; fi
   done
   if [ ${#new[@]} != 0 ]; then
@@ -379,21 +369,22 @@ flakypush() { # <commit> <output> <step> <test file>...
     out=$(gh_write issue create --title "$(printf 'Flaky test: %s failed in the %s and passed alone' "$(printf '%s, ' "${new[@]}" | sed 's/, $//')" "$step" | cut -c1-200)" "${labels[@]}" \
       --body "The test files below failed in the $step at ${sha:0:12}. Each passed when run alone, once, on the same commit.
 
-$(printf -- '- `%s`\n' "${new[@]}")
+$(printf -- '- %s\n' "${items[@]}")
 $q
 Make each file pass in the $step on a busy machine, or remove it.
 
 ## Done when
 - The case fails no more for the cause found, and a case forces that cause." 2>&1 </dev/null); n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1); n=${n##*/}
     if [ -n "$n" ]; then
-      hold+=("$n"); iss+=("$n"); put=1
+      hold=$n; iss+=("$n")
       rec=$(jq -c --argjson n "$n" --arg t "$now" '.filed = [.filed[] | select(IN(.case; $ARGS.positional[]) | not)] + [$ARGS.positional[] | {case: ., issue: $n, time: $t}]' --args "${new[@]}" <<<"$rec")
     else echo "conveyor: the flaky test files ${new[*]}: their issue could not be filed: $out" >&2; rc=1; fi
   fi
-  [ -z "$put" ] || flakyput "$rec" || { echo "conveyor: the flaky-test record could not be written; the issues filed are not kept in it" >&2; rc=1; }
+  [ -z "$hold" ] || flakyput "$rec" || { echo "conveyor: the flaky-test record could not be written; the issues filed are not kept in it" >&2; rc=1; }
   exec {lock}>&-
-  [ "$(ctl 2>/dev/null | jq -r '.rules.flakyheld' 2>/dev/null)" = true ] || hold=()
-  for n in "${hold[@]}"; do out=$(locked control hold "$n" 2>&1 >/dev/null) || { echo "conveyor: flaky issue #$n could not be held: ${out:0:300}" >&2; rc=1; }; done
+  if [ -n "$hold" ] && [ "$(ctl 2>/dev/null | jq -r '.rules.flakyheld' 2>/dev/null)" = true ]; then
+    out=$(locked control hold "$hold" 2>&1 >/dev/null) || { echo "conveyor: flaky issue #$hold could not be held: ${out:0:300}" >&2; rc=1; }
+  fi
   jq -cn --argjson i "$(printf '%s\n' "${iss[@]}" | jq -cs 'unique')" '{files: $ARGS.positional, issues: $i}' --args "$@"
   return $rc
 }
