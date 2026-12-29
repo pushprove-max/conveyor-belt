@@ -168,8 +168,6 @@ def control_ok(body):
             and isinstance(body['args'], list) and all(isinstance(a, str) for a in body['args']) and _base.undoes_ok(body)):
         return False
     a, v = body['action'], body['args']
-    if a == 'cost-allow':
-        return len(v) == 1 and re.fullmatch(r'[ -~]{1,512}', v[0]) is not None
     if a == 'ask-push' and 'setup' in body:
         return False
     # Order first's release --plain <issue>...: as release; its Undo's hold --released <UTC time> <issue>...: as hold
@@ -691,7 +689,7 @@ def control_script(action, args, main, today, record=None, user=None):
     q = shlex.quote
     conv = 'CONVEYOR_MAIN=%s bash %s' % (q(record or main), q(main + '/conveyor/conveyor.sh'))
     # Board actions belong to the user who pressed the button, even when a Foreman started the Board.
-    if action in ('release', 'now', 'unlabel', 'cost-allow', 'test-issue', 'optimize-plan'):
+    if action in ('release', 'now', 'unlabel', 'test-issue', 'optimize-plan'):
         conv = 'CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= CONVEYOR_LANE= ' + conv
     if action == 'undo-auto':
         # Read the same two logs as triage on the record's host, including a group's shared Foreman.

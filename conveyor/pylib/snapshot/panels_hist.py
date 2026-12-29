@@ -545,7 +545,6 @@ def _panel_cost(records, cerr, lim):
         "error": None,
         "data": {
             "cards": None if records is None else _cost_cards(records),
-            "costAlerts": [_tag(x, r) for r in records or [] for x in g(r, "snap", "cost", "alerts") or []],
             "cardsError": cerr,
             "sessions": sessions,
             "sessionsError": g(lim, "error"),

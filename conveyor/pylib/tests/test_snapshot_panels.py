@@ -5,13 +5,10 @@ import io
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
 import unittest
-from pathlib import Path
-from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONVEYOR = os.path.dirname(os.path.dirname(HERE))
@@ -20,7 +17,6 @@ SCRIPTS = os.path.join(ROOT, ".claude", "scripts")
 if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 
-from pylib import stepcost
 from pylib.snapshot import panels as snapshot_panels
 
 NOW = 1796817600  # 2026-12-09T12:00:00Z
@@ -440,50 +436,18 @@ class SnapshotPanelsTest(unittest.TestCase):
         self.assertEqual(rc, 0, f"py panels {mode} failed: {stderr}")
         return stdout
 
-    def test_new_cli_hid_child_cost_after_an_engine_update(self):
-        """The new builder had no same-CLI history, so its guardian cost went unseen."""
-        state = {}
-        with patch.object(stepcost.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "abc update\n")):
-            for i in range(40):
-                cli = "claude" if i < 32 else "codex"
-                events = [("exec", 500, 10)]
-                if cli == "codex":
-                    events.append(("guardian", 42, 2))
-                stepcost.record(state, str(i), "build", cli, "old" if i < 30 else "new",
-                                stepcost.counts(events), self.tmp)
-        alert = state["alerts"]["codex build child sessions rise new"]
-        self.assertEqual(alert["rise"], {"calls": [0, 1], "tokens": [0, 42], "seconds": [0, 2]})
-        self.assertEqual(alert["landings"], ["abc update"])
-
-    def test_unlisted_session_and_cost_change_reach_both_panels(self):
-        """A guardian rollout beside the builder vanished from both Needs you and Cost."""
-        path = Path(self.tmp) / "rollout-child.jsonl"
-        # First two guardian calls in the real build, with only the usage fields and card name kept.
-        card = "c20261228T135012-conveyor-belt-4371"
-        events = [{"type": "session_meta", "payload": {"cwd": card, "source": {"subagent": {"other": "guardian"}}}},
-                  {"type": "event_msg", "timestamp": "2026-12-28T13:51:43.778Z", "payload": {"type": "task_started"}},
-                  {"type": "token_usage_record", "timestamp": "2026-12-28T13:51:50.053Z", "payload": {"usage": {"total_tokens": 15595}}},
-                  {"type": "event_msg", "timestamp": "2026-12-28T13:51:57.102Z", "payload": {"type": "task_started"}},
-                  {"type": "token_usage_record", "timestamp": "2026-12-28T13:52:00.492Z", "payload": {"usage": {"total_tokens": 16553}}}]
-        path.write_text("".join(json.dumps(e) + "\n" for e in events))
-        usage = stepcost.counts(stepcost.rollout(path, card, 0, stepcost.timestamp("2026-12-28T14:42:13Z")))
-        state = {}
-        stepcost.record(state, card, "build", "codex", "new", usage, self.tmp)
-        with patch.object(stepcost.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "abc change\n")):
-            for i in range(40):
-                stepcost.record(state, str(i), "review", "codex", "old" if i < 30 else "new",
-                                stepcost.counts([("exec", 10 if i < 30 else 13, 1)]), self.tmp)
-                if i == 38:
-                    self.assertEqual(len(state["alerts"]), 1)
+    def test_old_cost_notices_do_not_reappear_in_needs_or_cost(self):
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
-        conv["records"][0]["snap"]["cost"]["alerts"] = [stepcost.notice(a) for a in state["alerts"].values()]
+        conv["records"][0]["snap"]["cost"]["alerts"] = [
+            {"card": f"c{i}", "title": "old cost notice"} for i in range(7)
+        ]
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
         panels = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt)))["panels"]
-        needs = panels["needs"]["data"]["entries"]["costAlerts"]
-        self.assertEqual([a["reason"] for a in needs], ["2 calls, 32,148 tokens, 9.665 seconds waiting",
-                                                      "tokens from 10 to 13. Engine commits abc change"])
-        self.assertEqual([a["title"] for a in panels["cost"]["data"]["costAlerts"]],
-                         ["codex build guardian", "codex review rise new"])
+        self.assertNotIn("old cost notice", json.dumps(panels["needs"]["data"]["entries"]))
+        cost = panels["cost"]["data"]
+        self.assertEqual(set(cost), {"cards", "cardsError", "sessions", "sessionsError"})
+        self.assertEqual({r["card"]: (r["todayUsd"], r["weekUsd"]) for r in cost["cards"]["perCard"]},
+                         {"c1": (1.5, 1.5), "c3": (3, 9.5)})
 
     def test_push_request_reaches_another_browser_only_for_the_requested_fix(self):
         conv, lim, dec, lanes, fm, upd, _ = _rich_fixture()

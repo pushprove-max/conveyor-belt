@@ -173,8 +173,8 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
             return 'only an admin changes the test command'
         # Where a release's suite runs sends the release commit (its Git bundle) to that machine, an ssh host or a leased
         # devbox: an admin's choice. Check the box only reads what the saved machine has, so a member may press it.
-        if action in ('suite-machine', 'cost-allow') and not _auth.is_admin(user):
-            return 'only an admin allows a model cost' if action == 'cost-allow' else 'only an admin changes where the release suite runs'
+        if action == 'suite-machine' and not _auth.is_admin(user):
+            return 'only an admin changes where the release suite runs'
         # A benchmark's run, preflight or Compare starts model sessions on the build machine: an admin's.
         if action == 'bench' and role_of(read_store(), user) != 'admin':
             return 'only an admin runs benchmarks'

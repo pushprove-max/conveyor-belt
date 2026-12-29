@@ -29,8 +29,7 @@ class PlainRelease(unittest.TestCase):
         # stub: refuse every invocation carrying the Board launcher's session marks.
         dh.write(conv, 'test -z "$CONVEYOR_FOREMAN$CLAUDE_CODE_SESSION_ID$CONVEYOR_LANE"\n', 0o755)
         env = dict(os.environ, CONVEYOR_FOREMAN='1', CLAUDE_CODE_SESSION_ID='session', CONVEYOR_LANE='research')
-        for action, args in [('release', ['5']), ('now', ['5']), ('unlabel', ['5', 'held']),
-                             ('cost-allow', ['codex build guardian'])]:
+        for action, args in [('release', ['5']), ('now', ['5']), ('unlabel', ['5', 'held'])]:
             script = dh.ds.control_script(action, args, HM, None, HM)
             run = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(run.returncode, 0, f'{action}: {run.stderr}')

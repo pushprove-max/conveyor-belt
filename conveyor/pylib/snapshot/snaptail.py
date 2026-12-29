@@ -437,10 +437,6 @@ def tail(f, r, k, saw, pr, archjudged, err=sys.stderr, tp=None, sp=None):
     """The record printed, from $d/out (r), the copy (k), the time the snapshot began (saw), the prices part (pr), the
     archive's review and picked lines (archjudged), the Tests page's parts (tp, tests.parts()) and the suite's, Serena's
     and the benchmarks' (sp: suite.parts() and bench.parts()); JqError where the shell's jq stops (exit 1)."""
-    alerts = os.path.join(os.path.dirname(f.path("CONTROL")), "stepcost.json")
-    if os.path.isfile(alerts):
-        from ..stepcost import notice
-        r["cost"]["alerts"] = [notice(a) for a in loads(readtext(alerts))["alerts"].values()]
     o = cols(r)
     mv = None if o is None else moved(f, o, saw)
     jrec, jold = judgedline(k.cards), judgedline(k.retried)

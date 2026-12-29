@@ -172,8 +172,6 @@ Some pack settings that this site names:
   you switch in **Rules → Issue tracker**, Conveyor holds open issues on the new tracker until you release them.
 - `pipelineFiles`: the files that change how cards are built, reviewed, fixed, tested, landed or pushed. A follow-up
   that changes one is filed held.
-  **Needs you** and **Cost** show [new kinds of model calls and rises in step cost](cards.md#how-a-card-goes).
-  Only you can clear those notices.
 - `labels.areaPaths`: the path-to-area map. `paths` gives the area label of each path from the top of your checkout. A
   path that ends in `/` is a folder and names each file under it. When two paths name a file, the longer one wins.
   `other` is the area label of each file that no path names. For example: `{"paths": {"src/": "area:app", "docs/":

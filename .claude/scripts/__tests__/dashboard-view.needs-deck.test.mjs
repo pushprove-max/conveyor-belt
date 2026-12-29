@@ -20,7 +20,6 @@ test('Every Needs you kind offers an action and Retry the fix targets the blocke
   data.engines = [{ ...base, commit: 'abcd123' }];
   data.testRules = [{ ...base, time: since, matched: 4, cap: 3 }];
   data.prices = [{ repo, models: ['sample'] }];
-  entries.costAlerts = [{ repo, card: id, title: 'codex build guardian', reason: '2 calls, 32,148 tokens, 9.665 seconds waiting' }];
   data.unserved = [{ repo, kind: 'feature', count: 1 }];
   for (const kind of ['stopped', 'nightly', 'whole', 'pick']) entries[kind] = [base];
   entries.heldCards = [{ ...base, issue: 0, card: 'c3-0', label: 'Held' }];
@@ -63,18 +62,6 @@ test('Every Needs you kind offers an action and Retry the fix targets the blocke
   cards.blocked[1].foreman = { note: 'Retry?', since: new Date().toISOString(), ask: true };
   w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
   assert.equal(row('pushes').classList.contains('is-foreman'), false);
-  // A cost row could lose its target or stop running cards on the first click.
-  const cost = row('costAlerts');
-  assert.match(cost.textContent, /32,148 tokens/);
-  cost.querySelector('[data-act="cost-allow"]').click();
-  await settle();
-  assert.deepEqual(w.posts.at(-1).body, { repo, action: 'cost-allow', args: ['codex build guardian'] });
-  const stop = cost.querySelector('[data-act="stop"]');
-  stop.click();
-  assert.equal(w.posts.at(-1).body.action, 'cost-allow');
-  stop.click();
-  await settle();
-  assert.deepEqual(w.posts.at(-1).body, { repo, action: 'stop', args: [] });
   assert.ok(w.DASH_APP.stoppedOf(data).some(x => x.push));
 });
 

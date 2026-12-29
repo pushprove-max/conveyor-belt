@@ -97,7 +97,8 @@ def snap(health=None, **top):
 # watcher's own arguments (PARGS, below) await #7 and #8 and owe a check for #7.
 CLOSED = snap(open={"issues": [{"issue": 8}]})
 PROBLEM = (
-    ("idle\tidle", snap()),
+    # Old snapshots with cost notices must still yield only the idle row.
+    ("idle\tidle", snap(cost={"alerts": [{"card": f"c{i}", "title": "old notice"} for i in range(7)]})),
     ("waiting:c1\t", snap({"waiting": [dict(CARD, reason="r")]})),
     ("before:7\t", snap({"before": [{"issue": 7, "since": T, "title": "t"}]})),
     ("benefit:7\t", snap(open={"held": [{"issue": 7, "reasons": [{"kind": "standing", "rule": "r"}]}]})),
@@ -150,7 +151,6 @@ PROBLEM = (
     ("testRules\t", snap(needsYou={"testRules": {"matched": 5, "cap": 3}})),
     (f"nightly:{T}\t", snap(needsYou={"nightly": {"title": "t", "reason": "r", "since": T, "time": T}})),
     ("prices:m\t", snap(needsYou={"prices": {"models": ["m"]}})),
-    ("costAlerts:c1\tcostAlerts", snap(cost={"alerts": [{"card": "c1", "title": "codex build guardian"}]})),
     ("unserved:x\t", snap(queue={"next": [], "unserved": [{"kind": "x", "count": 1}]})),
     ("pipeline:7\t", snap(needsYou={"pipeline": [{"issue": 7, "title": "t"}]})),
     ("heldCards:c1\theld card, not released", snap(needsYou={"heldCards": [{"card": "c1", "title": "t"}]})),
