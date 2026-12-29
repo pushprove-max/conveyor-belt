@@ -293,9 +293,9 @@ perf_streams() { # <since>
   done | sort -n -s -k 1,1 | while read -r m f; do perf_streamread "$f" "$1" "$m"; done
 }
 
-# The CLI of a session step's line of the card records (one with usage and tokens; every line names both CLIs'
-# tokens): the one with the more tokens, claude or codex, and null when neither has any.
+# A session line names its CLI. Only older lines need the token count to tell Claude from Codex.
 PERF_DEFS+=$'\n''def perfcli: if (.usage | type) != "object" or (.tokens | type) != "object" then null
+  elif .cli != null then .cli
   else [(.tokens.claude | numbers) // 0, (.tokens.codex | numbers) // 0] as [$a, $o]
     | if $a == 0 and $o == 0 then null elif $o > $a then "codex" else "claude" end end;
   def r1: . * 10 | round / 10;

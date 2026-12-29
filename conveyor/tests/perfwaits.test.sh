@@ -4,6 +4,16 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# Antigravity stores tokens under Claude. Its judge requests must not shift the legacy Claude median.
+t_perfcli() {
+  setup '[]'
+  jq -cn '{step:"judge", time:"2026-11-10T12:00:00Z", tokens:{claude:50,codex:0}, usage:{output:50},
+           stats:{requests:2}} | ., (. + {cli:"antigravity",stats:{requests:10}})' >> "$ST/cards.jsonl"
+  fx_in '. "$HERE/lib/perf.sh" && perf_ai "" /dev/null < "$ST/cards.jsonl"'
+  [ "$RC" = 0 ] && jq -e '.claude.requestsP50.judge == 2' "$T/$CASE/run.out" >/dev/null ||
+    fail "Antigravity changed Claude judge requests: $(head -c 800 "$T/$CASE/run.out")"
+}
+
 # Dropping zero waits shifts both ranks. With 101 waits the nearest ranks are 96 and 100.
 t_perfwaits() {
   setup '[]'

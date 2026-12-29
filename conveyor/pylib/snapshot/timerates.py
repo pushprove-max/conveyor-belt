@@ -25,7 +25,7 @@ from .jqv import (
 )
 from .metrics import inn, landed, origin, r3, r4, share, spread, totals
 
-KIND = {"build": "build", "rebase": "build", "review": "review", "judge": "judge", "seats": "judge", "split": "judge", "grown": "judge", "fit": "judge", "relnotes": "judge", "fix": "fix", "warm": "fix",
+KIND = {"build": "build", "rebase": "build", "review": "review", "whole": "judge", "judge": "judge", "seats": "judge", "split": "judge", "grown": "judge", "fit": "judge", "relnotes": "judge", "fix": "fix", "warm": "fix",
         **dict.fromkeys(PAST_CALLS, "judge")}
 STEPSEC = {"slotWait": "slotSec", "build": "buildSec", "review": "reviewSec", "fix": "fixSec", "tests": "testSec", "landing": "landSec",
            "toPush": "pushSec", "queue": "queueSec"}
@@ -75,7 +75,11 @@ def runs(b, e, w):
 
 
 def ran(s):
-    return isinstance(s, dict) and (KIND.get(s.get("step")) is not None or s.get("step") == "test")
+    if not isinstance(s, dict):
+        return False
+    if s.get("step") == "whole":
+        return s.get("ran") is not False
+    return KIND.get(s.get("step")) is not None or s.get("step") == "test"
 
 
 def livestep(c, now):
@@ -100,7 +104,8 @@ def steps(cs, now, t0p):
         for s in each(c.get("steps")):
             if not ran(s):
                 continue
-            r = alt(s.get("ran"), s.get("sec"))
+            # A whole review's sec can include days since the parent's last line.
+            r = s.get("ran") if s.get("step") == "whole" else alt(s.get("ran"), s.get("sec"))
             al = r if isnum(r) else 0
             sec = max(0, al - (s["wait"] if isnum(s.get("wait")) else 0))
             if s.get("step") == "test" and not (sec > 0 and s.get("result") != "skipped"):

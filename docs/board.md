@@ -640,7 +640,9 @@ the note under **Pause all projects** say what the button does, at each width.
     Split check row of Health counts its first-review GO rate the same way. To see this rule, put the pointer on or tap
     the **Passed first review** tile, its row in **All numbers** or the Split check row.
   - **Metrics** has two tabs in its head, **24 hours** and **7 days**. 7 days shows first. Each rate is per running
-    hour: a clock hour in which a step ran, priced or not, or a card landed. Every other hour is idle and shows grey in the two
+    hour: a clock hour in which a step ran, priced or not, or a card landed. **Cost by step** includes whole-feature
+    reviews under **Judge**. If the review ran but has no recorded duration, only its last hour counts. A failed
+    checkout adds no running hour. Idle hours show grey in the two
     trend charts and in the grid of the 7 days by hour. With no running hour, a tile shows a dash and "no running
     hour yet". The sections are, in this order: six tiles, **Previous period** (each figure of the period beside the
     same figure for the period before it; dollars that leave out a step not priced say so), the two trend charts, **Cost by step**, **Time in each step, per
@@ -2230,7 +2232,8 @@ The Board records each successful action in the ruling log.
   Machine tuning** in any one to open the **Machine tuning** tab for the same machine. Then **Card wall-clock time** shows the
   time of the cards' steps in the time range as one bar: **AI wait**, **Tests**, **Hooks & tools**, **Git/worktree**
   and **Slot/lock wait**, each with its time and share. Eight charts follow, in two columns (one on a narrow screen). Pick a lens to see only some of them:
-  **All**, **AI & CLI**, **Conveyor Pipeline** or **Machine OS**. Put the pointer on a point of a chart to see its
+  **All**, **AI & CLI**, **Conveyor Pipeline** or **Machine OS**. The Claude readings exclude Antigravity sessions.
+  Put the pointer on a point of a chart to see its
   time and value. A dashed line marks a change of the machine's tuning, with the words **Tuning applied**. The
   machine charts show the machine's samples. On **Live (5m)**, the machine charts also show the readings the tab got,
   and the AI and pipeline charts show the readings the tab got since you picked the time range or the machine. On the other time ranges, they show one point for each step
@@ -2987,7 +2990,8 @@ the input price. A price shows up to 4 decimal places.
 
 **Change this price** opens the price in place, in its tile or line: the display name, other IDs, and the four prices
 (Input, Output, Cache read and Cache write, each "$ per 1M"). **Save** saves the changes and **Cancel** drops them. A
-price set here has **Reset to built-in**, which puts back the built-in price. When two seats have one model, a change
+price set here has **Reset to built-in**, which puts back the built-in price. When built-in prices change,
+Conveyor recalculates stored card costs. When two seats have one model, a change
 shows in both tiles at once. Your price wins over the built-in price for every prompt size, in step costs and in the cost of
 the day. For example, **Reset to built-in** restores the higher rate for GPT-6.3 Astra prompts over 272,000 tokens.
 With your own price, fast mode costs twice that price until you give it a price of its own with **Edit :fast** and

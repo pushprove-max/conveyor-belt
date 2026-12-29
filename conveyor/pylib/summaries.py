@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 from . import cardruns, pickhist, rowsview, tables, views
@@ -48,12 +49,13 @@ CREATE INDEX ended_issue ON ended(issue);
 CREATE TABLE invalid(src TEXT,card TEXT,why TEXT,PRIMARY KEY(src,card)) WITHOUT ROWID
 """
 SCHEMA_VERSION = hashlib.sha256(SCHEMA.encode()).hexdigest()
-RULE_VERSION = 6
+RULE_VERSION = 7
+PRICE_SCRIPT = Path(__file__).resolve().parents[2] / ".claude/scripts/dashboard_limit_pricing.py"
 PRICE_LOCK = threading.RLock()
 
 
 def version():
-    return f"{SCHEMA_VERSION}:{RULE_VERSION}"
+    return f"{SCHEMA_VERSION}:{RULE_VERSION}:{hashlib.sha256(PRICE_SCRIPT.read_bytes()).hexdigest()}"
 
 
 def testkey(step):

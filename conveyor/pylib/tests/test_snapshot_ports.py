@@ -103,15 +103,22 @@ class Track(unittest.TestCase):
         self.assertEqual([(r["state"], r.get("why")) for r in records[-2:]], [("done", None), ("failed", reason)])
         self.assertEqual(enc(records), jq(source("jq/track.jq") + " track(2; null) | .records", jq_card))
 
-    def test_relnotes_cost_and_unpriced_calls_reach_both_rate_windows(self):
+    def test_whole_and_relnotes_cost_and_unpriced_calls_reach_both_rate_windows(self):
         cs = [{"card": k, "issue": 1, "result": "landed", "x": {"log": []},
                "steps": [ln("relnotes", "10:00:03", sec=3, **price)]} for k, price in (("c1", {"usd": 2}), ("c2", {}))]
+        cs.append({"card": "whole-2", "issue": 2, "result": "kept", "x": {"log": []},
+                   "steps": [ln("whole", "08:00:03", ran=3, sec=3, usd=5)]})
+        # Failed reviews must not count the gap since the last card line. A failed checkout ran no model.
+        cs.extend({"card": f"whole-{n}", "issue": n, "result": "failed", "x": {"log": []},
+                   "steps": [ln("whole", t, sec=172740, **fields)]}
+                  for n, t, fields in [(3, "06:00:03", {}), (4, "04:00:03", {"ran": False, "usd": 0})])
         py = timerates.rates(cs, {}, [], [], 60, [], NOW, NOW - 604800, NOW - 1209600, {}, {}, None)
         prog = source("jq/metrics.jq") + "\n.n as $n | rates(.cs; {}; []; []; 60; []; $n; $n - 604800; $n - 1209600; {}; {}; null)"
         for rates in (py, json.loads(jq(prog, {"n": NOW, "cs": cs}))):
             for window in ("h24", "d7"):
                 r = rates[window]
-                self.assertEqual((r["byStep"]["judge"]["usd"], r["usd"], r["leftOut"]), (2, 2, 1), window)
+                self.assertEqual((r["byStep"]["judge"]["usd"], r["usd"], r["leftOut"], r["runningHours"]),
+                                 (7, 7, 2, 3), window)
 
     def test_track_is_jq_track(self):
         # A card's track (the six steps, the 17 of its detail, its label and records) as jq/track.jq gives it: a
