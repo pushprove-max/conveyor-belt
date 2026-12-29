@@ -686,6 +686,10 @@ class FeedEvents(unittest.TestCase):
             self.assertEqual(again.status, 200)
             self.assertNotEqual(again.headers['ETag'], heals.headers['ETag'])
             self.assertEqual(again.json()['panels']['declined']['data']['heals'][0]['readAt'], now)
+            # An open page needs the same confirmation as a reload without fetching the entries again.
+            event = feed.events.event('panel', 'declined').decode()
+            compact = json.loads(event.split('data: ', 1)[1])['part']['data']
+            self.assertEqual(compact['healParts'][0]['readAt'], now)
             self.assertEqual(dh.get(path + 'tests&output=aaaaaaaaaaaa', self.jar).json()['text'], 'action output')
             self.assertEqual(dh.get(path + 'tests&output=../bad', self.jar).status, 400)
             self.assertEqual(build.call_count, 3)

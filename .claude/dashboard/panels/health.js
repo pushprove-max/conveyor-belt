@@ -16,7 +16,6 @@
 // "Show output"; a one-line error shows a plain sentence of what failed, the raw line under "Raw error"; a wait given in
 // seconds ("retry after 1022 s") reads "try again in 17 min".
 const HEALTH_LINE = 100; // the most characters a row's text shows before the rest goes under "Show output"
-const OLD_READING_MS = 15 * 60 * 1000; // a usage or account reading older than this shows its age and is a warning
 const ACCOUNTS_DOC = 'https://github.com/pushprove-max/conveyor-belt/blob/main/conveyor/README.md#accounts'; // how an account is added to the host file
 window.DASH_APP.panel({
   id: 'health',
@@ -410,11 +409,10 @@ window.DASH_APP.panel({
         check('Weekly spend', ctx.chip('No cap set', 'quiet'), ctx.text.measure('Spent this week', ctx.money(api.spentUsd)), resets, partial);
       }
     }
-    // A reading older than OLD_READING_MS says when it was read and how long ago ("from 9:00 AM, 6 h 00 min ago"):
+    // An old reading says when it was read and how long ago ("from 9:00 AM, 6 h 00 min ago"):
     // its figures may no longer be true. Null for a newer one, or one with no time.
     const old = (iso) => {
-      const t = typeof iso === 'string' ? Date.parse(iso) : NaN;
-      if (Number.isNaN(t) || Date.now() - t <= OLD_READING_MS) return null;
+      if (!ctx.text.oldReading(iso)) return null;
       const s = h('span', 'detail');
       s.append(`from ${ctx.clock(iso)}, `, ctx.since(iso, ' ago'));
       return s;
@@ -457,7 +455,7 @@ window.DASH_APP.panel({
     });
     if (!limits.length && !api && !viaApi.length) check('Usage limit', ctx.chip('Not read', 'warn'), 'no reading').next = AGAIN;
     // Codex's quota is its own reading: it shows whether or not Claude's was read.
-    if (lim && lim.codex && typeof lim.codex.usedPct === 'number') check('Codex limit', ctx.chip(`${Math.round(lim.codex.usedPct)}% used`, lim.codex.usedPct >= 90 ? 'warn' : 'quiet')).next =
+    if (lim && lim.codex && typeof lim.codex.usedPct === 'number') check('Codex limit', ctx.chip(`${Math.round(lim.codex.usedPct)}% used`, lim.codex.usedPct >= 90 ? 'warn' : 'quiet'), old(lim.codex.readAt)).next =
       "Pick another reviewer on the Rules tab, or wait for Codex's reset.";
     // Every Claude account read, on this machine and on the Conveyor host, each with its own figures and what it is
     // used for. The email is shown here only.

@@ -22,6 +22,10 @@ t_planreviewseats() {
   local l a=() rp f fd fds
   pr_setup
   echo 'the policy keeps script-src none' > "$T/$CASE/csp"
+  mkdir -p "$ST/plans/$PRID/artifacts/mockup"
+  for l in v9 v10 stage1; do
+    echo "page $l" > "$ST/plans/$PRID/artifacts/mockup/$l"
+  done
   loop plan artifact "$PRID" decision csp "$T/$CASE/csp" > /dev/null || fail "the decision could not be stored"
   for l in codex:arch claude:csp codex:scope claude:data claude:tests codex:ops codex:more; do
     if [ "${l%%:*}" = codex ]; then a+=(--seat "codex,gpt-6.1-sol,low,${l#*:}"); else a+=(--seat "claude,claude-sonnet-5-5,high,${l#*:}"); fi
@@ -50,6 +54,10 @@ t_planreviewseats() {
       fail "seat $l was not running while the seats before it waited: $(cat "$STUB/pr-log" "$T/$CASE/out")"; }
   done
   wait "$rp" || fail "the review failed: $(cat "$T/$CASE/out")"
+  for l in arch csp scope data tests ops judge; do
+    [ "$(grep '^page ' "$STUB/pr-prompt-$l")" = $'page stage1\npage v10' ] ||
+      fail "$l received an old mockup or lost the newest or batch mockup"
+  done
   [ "$(tail -n 1 "$STUB/pr-log")" = judge ] && [ "$(grep -c . "$STUB/pr-log")" = 7 ] || fail "the Judge did not run once, after the six reviewers: $(cat "$STUB/pr-log")"
   for l in arch scope ops judge; do
     [ ! -s "$STUB/pr-with-$l" ] || fail "the $l seat ran while other seats ran, which could read its session file: $(cat "$STUB/pr-with-$l")"

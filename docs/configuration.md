@@ -175,7 +175,7 @@ Some pack settings that this site names:
     For several issues, ask “Which issues may I build?” Give each option the issue number, such as `#5`,
     alone or with the exact issue title after a space. Use the number alone if the title has a comma.
     Select the options you approve.
-    Type "build all of them" or "I want you to build all of them" as a separate message to approve each
+    Type "build all of them", "release all cards" or "I want you to build all of them" as a separate message to approve each
     issue that gives its ruling ID. A question or a condition does not count as an order.
   - `Cost:` gives the extra model calls, tokens and time per card. Copy the whole line into the question.
     For no added cost, write `Cost: none` and give the reason.

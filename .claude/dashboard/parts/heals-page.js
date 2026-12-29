@@ -38,7 +38,7 @@
   // last answer of the host (note), dropped history filters and revealed page limit (dropQ, dropWhy, dropLimit, reset
   // when Show picks another project, dropScope). tile: the tile pressed (seen, leaving or unchanged), else null.
   // pill: the area card's kind pill pressed ({ id, repo, area, kind }), else null; it sets kind and area too. sheet: the batch sheet open, else null.
-  const S = { q: '', sort: 'leaves', kind: 'all', area: 'all', tile: null, pill: null, sel: null, detailOpen: false, checked: new Set(), gone: new Set(), note: '', dropQ: '', dropWhy: 'all', dropLimit: null, dropScope: null, aboutOpen: false, busy: false, ctx: null, m: null, at: null, el: null, sheet: null, drawnView: null };
+  const S = { q: '', sort: 'leaves', kind: 'all', area: 'all', tile: null, pill: null, sel: null, detailOpen: false, checked: new Set(), gone: new Set(), note: '', dropQ: '', dropWhy: 'all', dropLimit: null, dropScope: null, aboutOpen: false, busy: false, ctx: null, m: null, el: null, sheet: null, drawnView: null };
   function viewNow(ctx) {
     const root = document.documentElement.dataset;
     if (root.ctDest === 'selfheals' && VIEWS.has(root.ctSub)) return root.ctSub;
@@ -127,9 +127,17 @@
       level: levelOf(e), title: titleOf(e, lead), place: placeOf(text(e)), also: lead.more, seen: num(e.sightings) || 0, time: Date.parse(e.time) || 0 };
   }
   const listsOf = (d) => list(d && d.heals).filter((x) => x && typeof x === 'object');
-  function model(d, now) {
+  function oldestRead(lists, parse) {
+    let oldest = Infinity, at = null;
+    for (const { readAt } of lists) {
+      const time = parse(readAt);
+      if (time !== null && time < oldest) { oldest = time; at = readAt; }
+    }
+    return at;
+  }
+  function model(d, now, parse) {
     const lists = listsOf(d);
-    return { lists, now, many: new Set(lists.map((x) => x.repo)).size > 1,
+    return { lists, now, readAt: oldestRead(lists, parse), many: new Set(lists.map((x) => x.repo)).size > 1,
       es: lists.flatMap((x) => list(x.entries).filter((e) => e && !S.gone.has(keyOf(e))).map((e) => entryOf(e, x, now))),
       docs: lists.flatMap((x) => list(x.docs && x.docs.entries).filter(Boolean).map((e) => entryOf(e, { days: null }, now))),
       dropped: lists.flatMap((x) => list(x.dropped).filter((e) => e && e.dropped)) };
@@ -721,7 +729,7 @@
     if (S.area !== 'all' && !m.es.some((r) => (r.e.area || '') === S.area)) S.area = 'all';
   }
   function render(el, d, ctx) {
-    S.ctx = ctx; S.el = el; S.at = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
+    S.ctx = ctx; S.el = el;
     const view = viewNow(ctx), scope = scopeOf(ctx);
     S.drawnView = view;
     el.dataset.healsView = view;
@@ -730,7 +738,7 @@
     // An entry moved or dropped here is hidden until a snapshot no longer lists it; then it may come back as listed again.
     const live = new Set(listsOf(d).flatMap((x) => list(x.entries).filter(Boolean).map(keyOf)));
     S.gone.forEach((k) => { if (!live.has(k)) S.gone.delete(k); });
-    const now = ctx.now(), m = model(d, now);
+    const now = ctx.now(), m = model(d, now, ctx.parse);
     S.m = m;
     pruneState(m);
     sheet.sync();  // the sheet the address names (Back closes it)

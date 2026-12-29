@@ -116,7 +116,7 @@
 #           todayUsd (the snapshot's cost.today: the paused-by-daily-limit line's spend; null when
 #           it has none), todayEstimate (how many of today's steps it prices as an estimate; null when not given), loop, commit (the Conveyor commit the running loop started on, else null), control (the control record), cap (in force), guard ({at, reading, readAt,
 #           missing, said}), modelSettings (the build and review models: the snapshot's, null from one without them), areaPrefix, limit
-#           ({pct, from: loop (the guard's reading) or dashboard (this machine's reading)} | null), and the columns:
+#           ({pct, from: loop, readAt, state} for the guard or the account with the highest use, else null), and the columns:
 #           held, queue (pick order), skipped and waits (the issues that wait on an open issue they depend on,
 #           with waitsFor; each null, with issuesError, when GitHub did not list the issues), cards (the snapshot's
 #           queue.cards, the waiting cards with no GitHub issue: the Held column shows the held ones; null when their
@@ -294,7 +294,7 @@ render() {
 }
 
 # panels [limit|history] -- {updatedAt, idleCycleSec, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json) and the kept note times (foreman_notes).
-# With `limit`, a line before it: limit.json's ({limit: the health part's usedPct and resetsAt, null with no limit; projection: the metrics part's limitProjection, each figure null when the cards were
+# With `limit`, a line before it: limit.json's ({limit: the health part's usedPct, resetsAt, readAt and reading, null with no limit; projection: the metrics part's limitProjection, each figure null when the cards were
 # not read}), from the same build call. With `history`, only the four historical panels (landed, metrics, cost, declined),
 # from conveyor.json and limit.json alone without building the other 11 panels or reading foreman_notes.
 # pylib.snapshot.panels reads update.json, conveyor-update.json, update-dismissed.json, cli-versions.json and plugin.json directly.
@@ -441,7 +441,7 @@ dashboard_part() (
 )
 tuning() { local l=0; [ $# = 0 ] || { [ "$*" = --local ] && l=1; } || { echo "usage: dashboard.sh --tuning [--local]" >&2; return 2; }
   firstread tuning "$l" 'objects | select((.host | type) == "string" and (.items | type) == "array" and (.fine | type) == "array")
-  | {target: $t, localAvailable: $a, host, os, summary, scannedMs, command: $c, items, fine}'; }
+  | {target: $t, localAvailable: $a, readAt: (now | todate), host, os, summary, scannedMs, command: $c, items, fine}'; }
 perf() { local l=0 p=${HERE%/*/*}/conveyor/lib/perf.sh
   { [ "${1-}" = --range ] && [ $# -ge 2 ] && { [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --local ] && l=1; }; }; } \
     || { echo "usage: dashboard.sh --perf --range <range> [--local]" >&2; return 2; }

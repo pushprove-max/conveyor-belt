@@ -11,7 +11,7 @@
 // by data-ct-off: the panel's element is connected and under no [hidden], collapsed or data-ct-off panel), the page is
 // visible and Pause is off. A tab
 // switch, a hidden page, a collapse or Pause stops it at once: a read already waiting then does nothing, and one in
-// flight is cancelled, as is any read when another range or machine is picked. Another range is read once, when picked,
+// flight is cancelled, as is any read when another range or machine is picked. Other ranges are read when picked and after a series step,
 // with the tab open, the panel on the page and the page visible. The panel's tick (wake) and a page shown again take
 // the next step when they may. The machine, range, lens, Pause and the readings are kept here through the panel's
 // redraws.
@@ -34,6 +34,7 @@
   function reading(x, range, target) {
     if (!obj(x) || x.range !== range || x.target !== target || typeof x.time !== 'string' || !obj(x.ai) || !obj(x.pipeline) || !obj(x.trend) || !Array.isArray(x.trend.points)
       || !obj(x.series) || !Array.isArray(x.series.points)) return null;
+    if (range !== '5m' && (!num(Date.parse(x.time)) || !num(x.series.stepSec) || x.series.stepSec <= 0)) return null;
     return { ...x, trend: { ...x.trend, points: x.trend.points.filter((p) => obj(p) && num(p.t)) },
       series: { ...x.series, points: x.series.points.filter((p) => obj(p) && num(p.t) && obj(p.ai) && obj(p.pipeline)) } };
   }
@@ -49,7 +50,10 @@
     S.gen += 1;
     if (S.timer !== null) window.clearTimeout(S.timer);
     S.timer = null;
-    if (S.ask) S.ask.abort();
+    if (S.ask) {
+      S.ask.abort();
+      if (S.range !== '5m') S.started = 0;
+    }
     S.ask = null;
   }
   // The next Live read, EVERY ms after the last read started, when Live may run and none waits or runs.
@@ -69,7 +73,8 @@
   function read() {
     const range = S.range, target = S.target, g = S.gen, still = () => g === S.gen && range === S.range && target === S.target;
     const ask = new window.AbortController();
-    Object.assign(S, { busy: true, started: Date.now(), ask });
+    // A first historical reply can already be old. Only a refresh counts against its next attempt.
+    Object.assign(S, { busy: true, started: range === '5m' || S.data ? Date.now() : 0, ask });
     window.fetch(`perf?range=${encodeURIComponent(range)}${target === 'local' ? '&target=local' : ''}`, { signal: ask.signal })
       .then((x) => (x.ok ? x.json() : x.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${x.status}`)))))
       .then((x) => {
@@ -82,11 +87,17 @@
       }, (e) => { if (still()) S.error = e && e.message ? e.message : 'no answer'; })
       .then(() => { if (S.ask === ask) S.ask = null; S.busy = false; if (S.on) { S.ctx.redraw(); go(); } });
   }
-  // A range with no reading yet is read now, when a read may run; else Live waits for its next read.
+  // If a refresh failed or returned the same old reading, wait a step before asking again on the next redraw.
+  function due(d, started, now) {
+    const step = d.series.stepSec * 1000, expires = Date.parse(d.time) + step;
+    return now > expires && (started <= expires || now > started + step);
+  }
   function go() {
     if (S.busy) return;
-    if (S.data || S.error) plan();
-    else if (may()) read();
+    if (!S.data && !S.error) {
+      if (may()) read();
+    } else if (S.range === '5m') plan();
+    else if (S.data && may() && due(S.data, S.started, Date.now())) read();
   }
   // A range or a machine picked: its readings start again from none.
   function pick(range, target = S.target) {
@@ -323,7 +334,7 @@
   // The tab: the machine (when the host file names a build machine), its range and Pause, then the reading's tiles,
   // its anomaly callouts, the wall-clock bar, the charts of the lens picked and the top consumers. el is the panel's element, which Live
   // checks is in view.
-  function view(ctx, el, { bar, button, targets, tune }) {
+  function view(ctx, el, { bar, button, readAge, targets, tune }) {
     Object.assign(S, { on: true, ctx, el });
     go();
     const h = ctx.h, box = h('div', 'perf'), head = h('div', 'perf-head');
@@ -348,6 +359,7 @@
       if (!S.error) box.append(h('p', 'work-state', S.paused && S.range === '5m' ? `${name} is paused: Resume reads it.` : `Reading the performance (${name})…`));
       return box;
     }
+    if (S.range !== '5m') head.append(readAge(ctx, S.data.time));
     const grid = h('div', 'figures metric-tiles perf-tiles');
     grid.dataset.key = 'perf-tiles';
     grid.append(...tiles(S.data).map((t) => tile(ctx, t)));

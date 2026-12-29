@@ -9,7 +9,7 @@
 // saved: they never stop the Save (the release checks the style again, release-prep.sh).
 (() => {
   'use strict';
-  const read = new Map();   // `<repo> <version> <draft|main>` -> {state: reading | read | failed, text, said}, read once a page
+  const read = new Map();   // `<repo> <version>` -> latest {key, state, text, said}
   const edits = new Map();  // `<repo> <version>` -> the text in the open box, kept through a redraw
   const saves = new Map();  // `<repo> <version>` -> the last Save: {state: saving | saved | refused, said, findings, checked, text}
   const modes = new Map();  // `<repo> <version>` -> 'preview' while the open box shows as a preview (else Edit)
@@ -23,15 +23,16 @@
 
   // open: Edit's read, which opens the box with the text read (another tab may have saved since the notes were shown).
   function load(ctx, repo, v, key, open = false) {
-    read.set(key, { state: 'reading' });
+    const at = `${repo} ${v}`, entry = { key, state: 'reading', open };
+    read.set(at, entry);
     window.fetch(`release-notes?repo=${encodeURIComponent(repo)}&version=${encodeURIComponent(v)}`)
       .then((r) => (r.ok ? r.json() : r.text().then((t) => { throw new Error(String(t).trim() || `the Board answered ${r.status}`); })))
       .then((j) => {
         const ok = j && typeof j.text === 'string' && ['draft', 'main', 'none'].includes(j.source);
-        read.set(key, ok ? { state: 'read', text: j.text } : { state: 'failed', said: 'the Board gave no notes' });
-        if (ok && open) { edits.set(`${repo} ${v}`, j.text); opens.set(`${repo} ${v}`, String(opened += 1)); }
+        Object.assign(entry, ok ? { state: 'read', text: j.text } : { state: 'failed', said: 'the Board gave no notes' });
+        if (ok && open) { edits.set(at, j.text); opens.set(at, String(opened += 1)); }
       },
-      (e) => read.set(key, { state: 'failed', said: (e && e.message) || window.DASH_APP.NO_ANSWER }))
+      (e) => Object.assign(entry, { state: 'failed', said: (e && e.message) || window.DASH_APP.NO_ANSWER }))
       .then(() => ctx.redraw());
   }
 
@@ -41,8 +42,8 @@
     ctx.post('release-notes', { repo, version: v, text })
       .then((r) => (r.ok ? r.json().then((j) => {
         // The text saved is the version's draft now, whichever file the panel showed before.
-        const kept = { state: 'read', text: asSaved(text) };
-        read.set(`${at} draft`, kept); read.set(`${at} main`, kept);
+        const kept = { key: read.get(at).key, state: 'read', text: asSaved(text) };
+        read.set(at, kept);
         edits.delete(at); modes.delete(at);
         saves.set(at, { state: 'saved', findings: (Array.isArray(j.findings) ? j.findings : []).map(String), checked: j.checked !== false, text: kept.text });
       }) : r.text().then((t) => saves.set(at, { state: 'refused', said: String(t).trim() ? ctx.refusal(String(t).trim()) : `the build machine answered ${r.status}` }))),
@@ -106,17 +107,18 @@
     return seg;
   }
 
-  // The part for version v of repo; drafted: the snapshot names a draft of v in the state folder (else the notes are
-  // main's docs/releases/<v>.md). The notes are read once for each, so a draft that comes is read again.
-  function notesPart(ctx, repo, v, drafted) {
-    const h = ctx.h, at = `${repo} ${v}`, key = `${at} ${drafted ? 'draft' : 'main'}`, part = h('div', 'release-notes');
+  // Leave an open edit alone. Cancel or Save redraws with the latest snapshot.
+  function notesPart(ctx, repo, v, drafted, m, run) {
+    const h = ctx.h, at = `${repo} ${v}`, part = h('div', 'release-notes');
+    const key = JSON.stringify([drafted, m.draftRevisions?.[v], m.head, run?.since, run?.ended]);
     part.dataset.figure = 'release-notes';
-    if (!read.has(key)) load(ctx, repo, v, key);
-    const got = read.get(key), sv = saves.get(at);
+    const prior = read.get(at);
+    if (prior?.key !== key && !edits.has(at) && !(prior?.open && prior.state === 'reading')) load(ctx, repo, v, key);
+    const got = read.get(at), sv = saves.get(at);
     if (got.state === 'reading') { part.append(h('p', 'row-meta', 'Reading the notes…')); return part; }
     if (got.state === 'failed') {
       const again = button(h, 'Read again', 'notes-read', 'Read the notes from the build machine again.');
-      again.addEventListener('click', () => { read.delete(key); ctx.redraw(); });
+      again.addEventListener('click', () => { read.delete(at); ctx.redraw(); });
       part.append(fill(ctx, h('p', 'warn-note'), `The Board could not read the notes: ${got.said}`), again);
       return part;
     }

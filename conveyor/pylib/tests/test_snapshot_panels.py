@@ -528,6 +528,11 @@ class SnapshotPanelsTest(unittest.TestCase):
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
         # Both projections used to drop a split part's title when no landed row supplied it.
         snap = conv["records"][0]["snap"]
+        # Old usage looked current in Pulse, Board and Rules when the summaries lost the reading's time or state.
+        old = "2026-12-09T11:00:00Z"
+        lim["limit"].update(readAt=old, reading="stale")
+        snap["health"]["guard"].update(readAt=old, state="backoff")
+        conv["records"][1]["snap"]["limits"] = [{"pct": 10, "readAt": AT}, {"pct": 55, "readAt": old}]
         part = snap["health"]["unpushed"][0]
         # Dropping the outside breakdown here made it invisible to the Cost panel.
         lim["limit"]["outside"] = {"Foreman": {"tokens": 131, "usd": 0.5}}
@@ -552,6 +557,12 @@ class SnapshotPanelsTest(unittest.TestCase):
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
         fnt_s = json.dumps(fnt)
         header, limited = self._run_py_panels("limit", paths, fnt=fnt_s, inst="bbbbbbbbbbbb", idle="600").splitlines()
+        self.assertEqual(json.loads(header)["limit"], {"usedPct": 40, "resetsAt": lim["limit"]["resetsAt"],
+                                                       "readAt": old, "reading": "stale"})
+        for name in ("board", "rules"):
+            data = json.loads(limited)["panels"][name]["data"]
+            self.assertEqual(data["limit"], {"pct": 40, "from": "loop", "readAt": old, "state": "backoff"})
+            self.assertEqual(data["others"]["p1"]["limit"], {"pct": 55, "from": "loop", "readAt": old, "state": None})
         self.assertEqual(json.loads(header)["projection"], json.loads(limited)["panels"]["metrics"]["data"]["limitProjection"])
         full = self._run_py_panels("full", paths, fnt=fnt_s, inst="aaaaaaaaaaaa", idle="null")
         panels = json.loads(full)["panels"]

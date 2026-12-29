@@ -804,7 +804,8 @@ Tests:
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `optimize-plan build <id>` queues one Optimize card from a plan at the current commit of main. Read
   `testactions/<id>.json` in the state folder first. If either model says `KEEP`, the record gives the reason.
-  Conveyor reuses that verdict at the same commit. If main has moved, run `testaction optimize <file>` again.
+  At the same commit, another request for the file returns the same plan ID for `KEEP` or an unbuilt `OPTIMIZE` plan.
+  If main has moved, run `testaction optimize <file>` again.
 - `suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a suite plan that
   ended done, all of them or the numbers you give, in wave order. Each card gets a `Depends on:` line for each card
   that it needs. `--edit` files card `<n>` with the title and body you give in place of the plan's own
@@ -1181,7 +1182,8 @@ Plans:
   your pick stays when the new block still has that option. A turn keeps 12 blocks at most, a plan keeps 20 decisions
   at most, and a block over 65,536 bytes is not kept. For a block that is not kept, the talk gets a line with the
   role `note` that names the block and the reason. The turn still ends done. The blocks of a `plan mockup` turn are
-  not read.
+  not read. Each Codex turn starts a new thread. In the talk sent to the planner, a line with the decision ID
+  replaces each saved decision block. The planner gets the current decisions after the talk.
 - `plan mockup <id> [--rev <planRev>] <message file | ->` starts a turn as `plan step` does. The planner must read a project file.
   A read after `cd` on the same command line counts if the file is in the project. A search from outside
   the project does not count. When the turn ends with an answer, the
@@ -1406,7 +1408,8 @@ Plans:
   run at the same time. Then each Codex reviewer runs on its own. Each seat is
   checked as `plan start` checks its model, and runs read-only. The lens is a word in small letters that tells the
   reviewer what to look for most, for example `csp` or `scope`. A reviewer does not see the work of the others. The
-  Judge sees the findings, but not which seat gave each one. Before the seats start, the review keeps a copy of the
+  Judge sees the findings, but not which seat gave each one. Each reviewer and the Judge get the newest mockup
+  and the one the batch names if it differs. Before the seats start, the review keeps a copy of the
   talk and the artifacts that no one can change, in `reviews/<n>/packet/`, with the commit, the `planRev` and the
   checksum of the artifacts. The round is in `reviews/<n>/round.json`: each seat with its status, and each finding
   with three fields apart. `quoteMatch` says if its quotes are true for the commit and the copy of the artifacts,

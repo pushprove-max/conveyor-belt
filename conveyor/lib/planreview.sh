@@ -175,13 +175,20 @@ prvfreeze() {
     > "$d/reviews/$n/round.json" || return 1
   echo "$n"
 }
-# <packet>: its text for a seat's prompt: the talk, then each artifact with its sha256.
+# Keep the full manifest for the round key, but send only the latest mockup and the batch's.
 prvpacket() {
-  local a s
+  local a s n batch=$1/artifacts/decision/batch named=''
+  n=$(planmockvs "$1" | tail -n 1) || return 1
+  if [ -f "$batch" ]; then
+    named=$(pfbatch "$batch" | jq -r '.mockup // ""') || return 1
+  fi
   printf '## The talk of the plan, oldest first\n\n'
   [ ! -f "$1/messages.jsonl" ] || jq -r '"### \(if .role == "user" then "The owner" elif .role == "note" then "A note of the engine" else "The planner" end)\n\n\(.text)\n"' "$1/messages.jsonl"
   printf '## The decisions and mockups\n\n'
-  while read -r a s; do printf '### %s (sha256 %s)\n\n%s\n\n' "$a" "$s" "$(<"$1/artifacts/$a")"; done < <(jq -r '.[] | "\(.artifact) \(.sha256)"' "$1/manifest.json")
+  while read -r a s; do
+    if [[ $a == mockup/* && $a != "mockup/${n:+v$n}" && $a != "mockup/$named" ]]; then continue; fi
+    printf '### %s (sha256 %s)\n\n%s\n\n' "$a" "$s" "$(<"$1/artifacts/$a")"
+  done < <(jq -r '.[] | "\(.artifact) \(.sha256)"' "$1/manifest.json")
 }
 # <packet> <seat> <lens> <commit>: a reviewer's prompt. It names no other seat.
 prvask() {

@@ -393,7 +393,7 @@
     const send = api.button(h, 'Revise plan', 'btn btn-primary', 'plan-revise-send',
       busy || !input.value.trim(), () => api.revise(input.value));
     send.title = 'Revise plan (Cmd+Enter or Ctrl+Enter)';
-    send.append(' ', window.PLAN_START.costHintEl(h, ctx, p, api.seat));
+    send.append(' ', window.PLAN_START.costHintEl(h, ctx, p, api.seat, 'draft'));
     const hint = window.PLAN_STATE.submitHint(h, 'to revise', 'board-from plan-key-hint plan-revise-hint');
     input.addEventListener('input', () => {
       dr.reviseText[p.id] = input.value;
@@ -726,7 +726,7 @@
     const fixes = h('div', 'plan-bar-row');
     const draftAgain = api.button(h, 'Draft again', 'btn', 'plan-file-draft',
       api.busy || Boolean(window.PLAN_REVIEW.draftWhy(p)) || window.CT_SHELL.planAtCap(p), () => api.draft(p));
-    draftAgain.append(' ', window.PLAN_START.costHintEl(h, ctx, p, api.seat));
+    draftAgain.append(' ', window.PLAN_START.costHintEl(h, ctx, p, api.seat, 'draft'));
     fixes.append(draftAgain);
     why.append(fixes);
     return why;
@@ -862,7 +862,7 @@
     const p = api.plan, actions = h('div', 'plan-bar-row');
     const draftBtn = api.button(h, draft.label, draft.primary ? 'btn btn-ok' : 'btn btn-quiet', 'plan-rv-draft',
       Boolean(draft.why), () => api.draft(p));
-    draftBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, p, api.seat));
+    draftBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, p, api.seat, 'draft'));
     actions.append(draftBtn);
     if (draft.primary && draft.why) actions.append(fill(ctx, h('small', 'board-from'), draft.why));
     const reviewWhy = window.PLAN_REVIEW.reviewDrawerWhy(p);

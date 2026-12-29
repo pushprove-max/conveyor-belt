@@ -211,7 +211,7 @@ export type Fast = { state: 'none' | 'unread' | 'norecord' | 'config' } | { stat
 export type Research = { state: 'none' } | { state: 'ok'; lastAt: number | null }
 // projectedPct: the limit file's projection.projectedPct, the used percent the limit reaches at the reset at the rates of
 // the last 24 hours; absent when the file gives none.
-export type Limit = { pct: number; resetsAt: number; projectedPct?: number }
+export type Limit = { pct: number; resetsAt: number; readAt: number | null; stale: boolean; projectedPct?: number }
 // One window of the snapshot's metrics.rates (h24 or d7), for the METRICS lines: its figures per running hour, those of
 // the period before (prev), and the Board's read (.claude/dashboard/parts/metrics-read.js) of the dollars, share and
 // dollars per landed card of each model step (build, review, judge, fix), the median and 90th percentile of each step's
@@ -823,7 +823,7 @@ const boardFrom = (name: string, records: { repo: string; json: unknown; retried
   }
 }
 
-// The 7-day usage limit, from the Board's limit file (limit.json, `{"limit": {usedPct, resetsAt}, "projection":
+// The 7-day usage limit, from the Board's limit file (limit.json, `{"limit": {usedPct, resetsAt, readAt, reading}, "projection":
 // {projectedPct, ...}}`), which the Board writes beside data.js from its health panel's `panels.health.data.limit` and
 // its metrics panel's limit projection. null when it holds no limit; projectedPct only when the projection gives one.
 export const parseLimit = (text: string): Limit | null => {
@@ -832,7 +832,10 @@ export const parseLimit = (text: string): Limit | null => {
     const pct = num(l?.usedPct)
     const resetsAt = time(l?.resetsAt)
     const projectedPct = num(j?.projection?.projectedPct)
-    return pct === null || resetsAt === null ? null : { pct, resetsAt, ...(projectedPct === null ? {} : { projectedPct }) }
+    return pct === null || resetsAt === null ? null : {
+      pct, resetsAt, readAt: time(l.readAt), stale: l.reading === 'stale',
+      ...(projectedPct === null ? {} : { projectedPct }),
+    }
   } catch { return null }
 }
 
@@ -1301,9 +1304,12 @@ const loopSegs = (snap: Snap): Seg[] => (loopText(snap) ? [{ t: ' · ' }, { t: l
 // follow-ups figures (followParts()).
 const queuedText = (snap: Snap) => (snap.queue === null ? 'queue not read' : `${snap.queue.length}${snap.queueMore ? '+' : ''} queued`)
 const limitLine = (s: State): Line => {
-  const r = s.limit ? resetIn(s.limit.resetsAt, s.now) : ''
-  return s.limit ? [{ t: 'weekly limit ', d: true }, { t: `${Math.round(s.limit.pct)}%`, c: s.limit.pct >= 90 ? C.you : C.cost }, ...(r ? [{ t: ` · resets ${r}`, d: true }] : [])]
-    : [{ t: 'weekly limit not read', d: true }]
+  if (!s.limit) return [{ t: 'weekly limit not read', d: true }]
+  const { pct, resetsAt, readAt, stale } = s.limit
+  const old = stale || resetsAt <= s.now || readAt === null || s.now - readAt > 15 * 60 * 1000
+  const r = resetIn(resetsAt, s.now)
+  return [{ t: 'weekly limit ', d: true }, { t: `${Math.round(pct)}%${old ? ' (old)' : ''}`, c: pct >= 90 ? C.you : C.cost },
+    ...(r ? [{ t: ` · resets ${r}`, d: true }] : [])]
 }
 export const headerModel = (s: State, snap: Snap, w: number): Line[] => {
   const limit = limitLine(s), counts = `${snap.belt.length} on belt · ${queuedText(snap)}`, fu = followParts(snap)

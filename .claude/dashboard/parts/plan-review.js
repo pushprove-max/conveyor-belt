@@ -400,7 +400,7 @@
       if (drawer) api.dismiss();
       api.draft(plan);
     });
-    btn.append(' ', window.PLAN_START.costHintEl(h, ctx, plan, api.seat));
+    btn.append(' ', window.PLAN_START.costHintEl(h, ctx, plan, api.seat, 'draft'));
     row.append(btn);
     if (draft.why) row.append(fill(h('small', 'board-from'), draft.why));
     if (open > 0) row.append(fill(h('span', 'board-from'), `${open} still open. A re-draft ends this round, so decide on them first.`));

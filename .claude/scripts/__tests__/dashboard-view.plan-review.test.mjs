@@ -662,8 +662,8 @@ test('accepting one of three findings shows Re-draft with planner cost cue and o
   const btnStyle = w.getComputedStyle(btn);
   assert.equal(btnStyle.backgroundColor, 'rgb(21, 128, 61)', 'drawer Re-draft button gets the green --ok-line fill');
   assert.equal(btnStyle.color, 'rgb(255, 255, 255)', 'drawer Re-draft button uses --on-accent text');
-  assert.equal(btn.textContent, 'Re-draft with 1 accepted finding ~$0.15');
-  assert.equal(btn.querySelector('.cost-hint').textContent, '~$0.15', 'uses planner runUsd, not reviewer seatUsd');
+  assert.equal(btn.textContent, 'Re-draft with 1 accepted finding Paid run');
+  assert.equal(btn.querySelector('.cost-hint').textContent, 'Paid run', 're-draft has no draft price');
   const row = $(w, '.plan-review-redraft');
   assert.match(row.textContent, /2 still open\. A re-draft ends this round, so decide on them first\./);
   assert.equal($(w, '.plan-review-hint'), null, 'hint text is replaced once a finding is accepted');

@@ -327,10 +327,16 @@ test('open Self-heals details survive bumped-rev declined events with unchanged 
   // loaded heals and open detail with zero re-fetch.
   w.partAsks = [];
   const trimmedV3SameHeals = scopedSnap('sample', 'run-a', { declined: 3 }).panels.declined;
+  const confirmed = new Date(T0 - HOUR).toISOString();
+  trimmedV3SameHeals.data.healParts = [
+    { repo: 'widgetshop', rev: 'w2', readAt: first.updatedAt },
+    { repo: 'sample', rev: 's2', readAt: confirmed },
+  ];
   w.sources[0].emit('panel', { id: 'declined', rev: 3, partRevs: { heals: 2 }, part: trimmedV3SameHeals, updatedAt: first.updatedAt });
   await settle();
   frames(w);
   assert.deepEqual((w.partAsks || []).filter((u) => u.includes('tab=heals')), [], 'bumped declined rev with unchanged heals partRev does not re-fetch heals');
+  assert.equal(w.document.querySelector('.sh-read time').dateTime, confirmed, 'an unchanged list must not keep aging after confirmation');
   assert.ok(w.document.querySelector('.sh-detail').textContent.includes('alpha detail v2'), 'open detail stays intact');
 
   // Real bumped-rev trimmed declined event (rev 3 -> 4) with BUMPED partRevs.heals (2 -> 3) invalidates and cleanly

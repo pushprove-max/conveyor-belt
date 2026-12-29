@@ -125,16 +125,16 @@ t_plancodexstream() {
     echo next > "$STUB/gate$(((seq - 1) * 25))"
   done
   pl_wait "$id" 'done'
-  jq -e --slurpfile s "$STUB/server" '.params | .threadId == "th-live" and .model == "gpt-6.1-sol"
+  jq -e --slurpfile s "$STUB/server" '.params | .threadId == null and .model == "gpt-6.1-sol"
     and .cwd == $s[0].cwd and (.cwd | endswith(".2")) and .sandbox == "read-only" and .approvalPolicy == "never"
-    and .config.web_search == "disabled" and ($s[0].args | index("notify=[]") and index("project_doc_max_bytes=0"))' "$STUB/thread-resume" >/dev/null &&
+    and .config.web_search == "disabled" and ($s[0].args | index("notify=[]") and index("project_doc_max_bytes=0"))' "$STUB/thread-start" >/dev/null &&
     jq -e '.params.effort == "low"' "$STUB/turn-start" >/dev/null || fail "wrong thread or limits"
   grep -q final "$d/artifacts/mockup/v1" && ! grep -q item.delta "$d/events.jsonl" "$d/runs/2.out" || fail "delta saved"
   jq -se 'any(.[]; .run == 2 and .usd > 0 and .step.usage.input == 800 and .step.usage.read == 200)' "$ST/plans/spend.jsonl" >/dev/null || fail "usage lost"
   echo fallback > "$STUB/mode"
   loop plan mockup "$id" "$STUB/pl-msg" || fail "fallback"
   pl_wait "$id" 'done'
-  grep -q 'resume th-live' "$STUB/pl-args" && [ "$(wc -l < "$STUB/probes")" -eq 1 ] || fail "lost thread or repeated schema probe"
+  ! grep -qw resume "$STUB/pl-args" && [ "$(wc -l < "$STUB/probes")" -eq 1 ] || fail "resumed a full prompt or repeated schema probe"
 }
 
 # Observe the fallback while exec still holds the prompt, before planfinish removes live state.

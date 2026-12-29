@@ -477,6 +477,8 @@
     if (pct !== null && guard !== null && pct >= guard) meter.classList.add('over');
     if (guard !== null) { const mark = h('span', 'board-guard'); mark.style.left = `${guard}%`; meter.append(mark); }
     lim.append(h('span', 'board-label', 'Weekly Claude limit used'), meter, h('span', 'board-value', pct === null ? 'not read' : `${Math.round(pct * 10) / 10}%`));
+    const age = pct === null ? null : S.ctx.text.limitAge(d.limit);
+    if (age) lim.append(age);
     if (guard === null) lim.append(h('span', 'board-from', 'no automatic pause set'));
     else if (d.guard && d.guard.missing) lim.append(h('span', 'board-from', 'no reading on the build machine: nothing pauses for the limit'));
     return lim;

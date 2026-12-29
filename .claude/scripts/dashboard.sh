@@ -737,7 +737,7 @@ history() {
 # --work: what keeps the Conveyor host busy now, as {host, groups, other}: every record's busy cards (its groups), the
 # heaviest first, and the busy processes no record's card owns, each command cut to 200 characters. --tuning: Machine
 # tuning (lib/tuning.sh), or with --local the Board's own machine (this checkout's conveyor.sh), as {target (host or local),
-# localAvailable (true only when the host file names a build machine), host, os, summary, scannedMs, command (the scan as run), items, fine}.
+# localAvailable (true only when the host file names a build machine), readAt, host, os, summary, scannedMs, command (the scan as run), items, fine}.
 firstread() {
   local host main engine target recs why remote cmd a=false t=host e=${HERE%/*/*}/conveyor/conveyor.sh x=${4:+ $4}
   hostof || { echo "dashboard: no $1 reading: $why" >&2; return 1; }

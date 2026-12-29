@@ -32,6 +32,9 @@ To open or close the machine details, press **m** or choose **Machine** at the b
 
 On **Board**, choose the bug count to read the Foreman's notes. Open **Machine** to check the waiter,
 watchers, test map and weekly limit. Choose a **Needs you** row to open the card in **Needs**.
+The weekly limit meter on **Board** and the **Used** percentage in **Rules** show the age of a
+reading after 15 minutes, even if the page receives no new data. If Conveyor pauses at the limit
+on an old reading, the age appears at once.
 Choose a **Build matrix** row for the live command or test count. When tests run one file at a time,
 the bar counts finished files and the label shows the current file number. The six bars show Build, Review, Fix,
 Test, Land and Push. **Belt** shows each open card and marks steps that have run for ten minutes or more.
@@ -561,7 +564,8 @@ data of each project.
 
 The Board reads the counts from `snapshot --live`. The server reads the Self-heals list when it starts and
 reads each project's entries again when they change. While you wait, the tab shows the last list and when
-the server read it. If a project has no list yet, the tab says **Reading the self-heals list** for that
+the server read it. When you show several projects, **List read** gives the age of the oldest list on the tab.
+If a project has no list yet, the tab says **Reading the self-heals list** for that
 project. You can still see the entries that the Board has for other projects.
 The Self-heals tab shows when a filed issue enters the queue. The Tests tab shows when an Optimize issue
 closes before a card takes it. Both lists update while you keep the tab open.
@@ -1194,7 +1198,8 @@ On the right of the strip:
   **Pause all projects**, a **For…** timed-pause menu beside it (**1 hour**, **2 hours**, **4 hours**, and **Until next
   5h reset** when a future reset time is known), a **Resumes in <remaining>** countdown chip while a timed machine pause
   is active, a **Pause** or **Resume** for each project, the all-projects daily dollar limit, the weekly
-  Claude limit against its project's guard, and **Restart feed**, which asks for a second click. The pill also shows a
+  Claude limit against its project's guard, and **Restart feed**, which asks for a second click. If the weekly
+  reading is more than 15 minutes old, **Old reading** shows how long ago Conveyor read it. The pill also shows a
   badge for Conveyor update state: **Update blocked**, `<step>/5` while applying, **Draining → `<version>`** (or
   **Draining**), purple **Pinned `<version>`**, `<version>` when an update is available, or **Drift** when the Board
   and build host differ. In the popover, the **Conveyor version** block shows the installed version or the host and
@@ -1491,7 +1496,7 @@ the cards. Through a Claude proxy, the planner uses the builder's account, and t
 The build machine sets the spending cap. Late costs can exceed it.
 
 Check the Planner and the screenshots. Click **Start planning →** (or press Cmd+Enter or Ctrl+Enter in the brief) to send the plan brief and images and start a paid run.
-Each button that runs a model shows a cost cue: **Start planning →**, **Send note**, **Get 4 more options**, **Send choices**, **Send reply**, **Draft plan →**, **Draft plan & issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Ask the planner to send it again**, **Retry last turn** and **Run optional review**. On planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run optional review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
+Each button that runs a model shows a cost cue: **Start planning →**, **Send note**, **Get 4 more options**, **Send choices**, **Send reply**, **Draft plan →**, **Draft plan & issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Ask the planner to send it again**, **Retry last turn** and **Run optional review**. Buttons that draft, re-draft or revise a plan show **Paid run**. On other planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run optional review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
 
 The Board keeps **Start planning →** off while the plan brief is blank, and refuses a plan brief over the limit. The refusal tells you how many
 characters to cut. When you clear the plan brief or leave it blank, the Board highlights the brief box and shows an error beside **Start planning →**. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
@@ -2165,6 +2170,8 @@ The Board records each successful action in the ruling log.
   **Usage limit**), or is a change in a file (a record set aside).
   **Dependency cycles** has no button. A cycle lists issues that wait on each other, also through follow-ups. It does
   not show which Depends on: line names which issue. Change one of those lines on GitHub.
+- **Codex limit** shows the use on the machine that runs the Board. If the reading is more than 15 minutes old,
+  the row also shows when Codex read it and how long ago that was.
 - A Health row whose error is one line says what failed in a short sentence, for example "The Board could not get
   main from GitHub." Click **Raw error** to read the error one row for each line, with **Copy the raw text** to copy
   it as it came.
@@ -2201,7 +2208,8 @@ The Board records each successful action in the ruling log.
   **Disk I/O**, **AI Provider Speed**, **Cache & Context**, and **Hooks & Test Slots**. Pick **Live (5m)**, **1 hour**,
   **24 hours** or **7 days**. **Live (5m)** reads the machine again every few seconds, but only while the tab is open
   and the panel and the page are in view. **Pause** stops these reads, and **Resume** starts them again. The Board
-  reads the other time ranges one time, when you pick one. When you pick a time range or leave the tab, the Board
+  shows how long ago it read the other ranges. It reads the range you pick again when the reading is older than
+  one step on the chart and the tab, panel and page are in view. When you pick a time range or leave the tab, the Board
   cancels the read that has not come back. The Board keeps the last reading of each time range for a short time. If you
   pick that range again in that time, the reading shows at once. When the host file names a build machine, pick
   **Build machine** or **This machine** to read that machine. The switcher also shows when the first read of the build
@@ -2224,8 +2232,8 @@ The Board records each successful action in the ruling log.
   that no card owns. Each row shows its CPU, RAM and disk I/O. A card's row also shows the context of its session's
   last request and the share of it read from the cache. A dash shows a reading that the machine does not give.
   **Machine tuning** shows the settings of a
-  machine that slow down tools, hooks and tests, as `conveyor.sh tuning --json` reads them. The Board reads the machine
-  when you open the tab, when you first pick a machine, and when you click **Check again**. The page server keeps a
+  machine that slow down tools, hooks and tests, as `conveyor.sh tuning --json` reads them. The tab shows how long
+  ago the Board read the settings. It keeps each machine's reading until you click **Check again**. The page server keeps a
   reading for a short time: two pages that ask at the same time, or a second ask soon after the first, get the same
   reading. **Check again** does not use the kept reading. It reads the machine again, so it shows a setting that you
   changed on the machine. When the host file names a
@@ -3614,6 +3622,8 @@ The Release view on Live Floor uses fixed panel widths. It shows one card for ea
 Conveyor: a project whose `main` has a `docs/releases/` folder. Other projects do not show. When no project releases
 with Conveyor, the panel says "No project releases with Conveyor."
 
+The answer under the version buttons clears when a run starts or ends.
+
 An address that ends with `#release-notes` opens the Release panel, though the panel starts collapsed. The release
 notes link in `/pulse` has this address. With `?notes=<version>` in the address, the version field of the project that
 `?notesOf=` names shows that version, while its notes draft is in the state folder. With no `?notesOf=`, each project
@@ -3720,7 +3730,8 @@ To release from the panel:
    on the actions tab ends with a Board address that names the project and the version and ends in
    `#release-notes`. That address opens this panel at those notes, under step 1 of that project
    ([/pulse](units.md#the-actions-tab)). For a version whose notes are already on `main`,
-   step 1 shows `docs/releases/<version>.md`. To change the notes, click **Edit**, change the text in the box, then
+   step 1 shows `docs/releases/<version>.md`. When the Board sees a change to the draft or a new commit on
+   `main`, it reads the notes again. An open edit keeps your text. To change the notes, click **Edit**, change the text in the box, then
    click **Save and check**. **Edit** opens the notes as they are saved now, with the edits from other tabs. Above the box, the
    **Edit | Preview** switch shows the text in the box as the notes show, or the box again. The box opens at
    **Edit**. When the notes have no text, the panel says that they are empty. **Save and check** writes the
