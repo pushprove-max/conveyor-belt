@@ -111,7 +111,12 @@
     const b = document.getElementById('sub-tuning');
     ctx.focusInto(b);
   }
-  const perf = () => window.DASH_APP.use('health-perf', { bar, button, targets: TARGETS, tune: (ctx, target) => {
+  function readAge(ctx, at) {
+    const age = ctx.h('span', 'row-meta', 'Read ');
+    age.append(ctx.since(at, ' ago'));
+    return age;
+  }
+  const perf = () => window.DASH_APP.use('health-perf', { bar, button, readAge, targets: TARGETS, tune: (ctx, target) => {
     if (viewTab()) { tuneView(ctx, target); return; }
     open(ctx, 'tuning', target);
     focusTab(ctx, S.el && S.el.querySelector('.metrics-tabs[aria-label="Health"]'), 'tuning');
@@ -216,6 +221,7 @@
     if (r.error) { box.append(h('p', 'work-state', `The Board could not read the machine tuning: ${r.error}`)); return box; }
     if (!r.data) return box;
     const d = r.data;
+    head.append(readAge(ctx, d.readAt));
     if (text(d.summary)) box.append(said(ctx, h('p', 'row-meta'), text(d.summary)));
     if (d.items.length) {
       const acts = h('div', 'tuning-acts');

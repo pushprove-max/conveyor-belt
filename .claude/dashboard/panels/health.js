@@ -455,7 +455,7 @@ window.DASH_APP.panel({
     });
     if (!limits.length && !api && !viaApi.length) check('Usage limit', ctx.chip('Not read', 'warn'), 'no reading').next = AGAIN;
     // Codex's quota is its own reading: it shows whether or not Claude's was read.
-    if (lim && lim.codex && typeof lim.codex.usedPct === 'number') check('Codex limit', ctx.chip(`${Math.round(lim.codex.usedPct)}% used`, lim.codex.usedPct >= 90 ? 'warn' : 'quiet')).next =
+    if (lim && lim.codex && typeof lim.codex.usedPct === 'number') check('Codex limit', ctx.chip(`${Math.round(lim.codex.usedPct)}% used`, lim.codex.usedPct >= 90 ? 'warn' : 'quiet'), old(lim.codex.readAt)).next =
       "Pick another reviewer on the Rules tab, or wait for Codex's reset.";
     // Every Claude account read, on this machine and on the Conveyor host, each with its own figures and what it is
     // used for. The email is shown here only.

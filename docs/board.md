@@ -2166,6 +2166,8 @@ The Board records each successful action in the ruling log.
   **Usage limit**), or is a change in a file (a record set aside).
   **Dependency cycles** has no button. A cycle lists issues that wait on each other, also through follow-ups. It does
   not show which Depends on: line names which issue. Change one of those lines on GitHub.
+- **Codex limit** shows the use on the machine that runs the Board. If the reading is more than 15 minutes old,
+  the row also shows when Codex read it and how long ago that was.
 - A Health row whose error is one line says what failed in a short sentence, for example "The Board could not get
   main from GitHub." Click **Raw error** to read the error one row for each line, with **Copy the raw text** to copy
   it as it came.
@@ -2202,7 +2204,8 @@ The Board records each successful action in the ruling log.
   **Disk I/O**, **AI Provider Speed**, **Cache & Context**, and **Hooks & Test Slots**. Pick **Live (5m)**, **1 hour**,
   **24 hours** or **7 days**. **Live (5m)** reads the machine again every few seconds, but only while the tab is open
   and the panel and the page are in view. **Pause** stops these reads, and **Resume** starts them again. The Board
-  reads the other time ranges one time, when you pick one. When you pick a time range or leave the tab, the Board
+  shows how long ago it read the other ranges. It reads the range you pick again when the reading is older than
+  one step on the chart and the tab, panel and page are in view. When you pick a time range or leave the tab, the Board
   cancels the read that has not come back. The Board keeps the last reading of each time range for a short time. If you
   pick that range again in that time, the reading shows at once. When the host file names a build machine, pick
   **Build machine** or **This machine** to read that machine. The switcher also shows when the first read of the build
@@ -2225,8 +2228,8 @@ The Board records each successful action in the ruling log.
   that no card owns. Each row shows its CPU, RAM and disk I/O. A card's row also shows the context of its session's
   last request and the share of it read from the cache. A dash shows a reading that the machine does not give.
   **Machine tuning** shows the settings of a
-  machine that slow down tools, hooks and tests, as `conveyor.sh tuning --json` reads them. The Board reads the machine
-  when you open the tab, when you first pick a machine, and when you click **Check again**. The page server keeps a
+  machine that slow down tools, hooks and tests, as `conveyor.sh tuning --json` reads them. The tab shows how long
+  ago the Board read the settings. It keeps each machine's reading until you click **Check again**. The page server keeps a
   reading for a short time: two pages that ask at the same time, or a second ask soon after the first, get the same
   reading. **Check again** does not use the kept reading. It reads the machine again, so it shows a setting that you
   changed on the machine. When the host file names a

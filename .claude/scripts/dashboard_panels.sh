@@ -441,7 +441,7 @@ dashboard_part() (
 )
 tuning() { local l=0; [ $# = 0 ] || { [ "$*" = --local ] && l=1; } || { echo "usage: dashboard.sh --tuning [--local]" >&2; return 2; }
   firstread tuning "$l" 'objects | select((.host | type) == "string" and (.items | type) == "array" and (.fine | type) == "array")
-  | {target: $t, localAvailable: $a, host, os, summary, scannedMs, command: $c, items, fine}'; }
+  | {target: $t, localAvailable: $a, readAt: (now | todate), host, os, summary, scannedMs, command: $c, items, fine}'; }
 perf() { local l=0 p=${HERE%/*/*}/conveyor/lib/perf.sh
   { [ "${1-}" = --range ] && [ $# -ge 2 ] && { [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --local ] && l=1; }; }; } \
     || { echo "usage: dashboard.sh --perf --range <range> [--local]" >&2; return 2; }
