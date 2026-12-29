@@ -603,11 +603,7 @@ owneronly() { # <command>
   fi
   { [ -z "${CONVEYOR_CARD:-}" ] && { [ -z "$c" ] || [[ $(cd "$CALLED" && pwd -P)/ != "$c"/* ]]; }; } || w='a card'
   [ -z "$w" ] && return 0
-  if [ "$1" = cost-allow ]; then
-    echo "conveyor: only the owner can allow a cost notice. control cost-allow refuses inside $w" >&2
-  else
-    echo "conveyor: the fast lane is the owner's alone: lane fast $1 refuses inside $w" >&2
-  fi
+  echo "conveyor: the fast lane is the owner's alone: lane fast $1 refuses inside $w" >&2
   return 2
 }
 # The push refusal and the reads, set (again) on the lane in its own config; a lane that is already there gets them too,

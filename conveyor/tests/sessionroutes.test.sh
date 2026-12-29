@@ -4,24 +4,16 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
 
-# A CLI child was absent from the step even when the session stream reported its usage.
-t_watchcost() {
+# A child call in the session stream used to create a separate cost notice after the build.
+t_watchnonotice() {
   setup '[]'
   fx_wt : b.txt one
-  # The 40th card can run again after the owner clears its rise.
-  jq -n '{history:{"claude build":[range(39) | {card:tostring,engine:(if . < 30 then "old" else "new" end),
-    calls:1,tokens:(if . < 30 then 1 else 10 end),seconds:1}]}}' > "$ST/stepcost.json"
   echo '{"type":"assistant","parent_tool_use_id":"tool","message":{"id":"msg","usage":{"input_tokens":7,"output_tokens":3}}}' > "$FXWT.out"
-  # Only the real watcher reads the file after its child exits and before the caller removes it.
-  local run_watch='true &
+  # The post-exit hook only ran when watch finished waiting for its child.
+  fx_in 'true &
     watch $! "$FXWT.out" "$FXWT.live" build m claude medium claude'
-  fx_in "$run_watch"
-  [ "$RC" = 0 ] && jq -e '.alerts["claude build subagent"] | .calls == 1 and .tokens == 10' "$ST/stepcost.json" ||
-    fail "watch missed the CLI child: $(cat "$T/$CASE/run.out")"
-  loop control cost-allow 'claude build rise new' || fail "could not allow the rise"
-  fx_in "$run_watch"
-  [ "$RC" = 0 ] && jq -e '.alerts | length == 1 and .["claude build subagent"].calls == 2' "$ST/stepcost.json" ||
-    fail "the next session failed or reopened the allowed rise"
+  [ "$RC" = 0 ] || fail "watch failed: $(cat "$T/$CASE/run.out")"
+  ! compgen -G "$ST/*cost.json" || fail "watch created cost notice state"
 }
 
 cxrefreshsetup() {
