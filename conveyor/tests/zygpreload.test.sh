@@ -9,11 +9,24 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/engine.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/shaccel.sh"
 
-# Start a strace-traced Zygote for engine copy <eng>, setting ZP_PID, ZP_SOCK, ZP_TRACE and ZP_LOG.
+# Start a strace-traced Zygote for engine copy <eng>, setting ZP_PID, ZP_SOCK, ZP_SDIR, ZP_TRAP, ZP_TRACE and ZP_LOG.
 zp_start_traced() { # <eng>
   local eng=$1 d=$T/$CASE rf rc=''
-  ZP_SOCK=$d/z.sock ZP_LOG=$d/z.log ZP_TRACE=$d/strace.log
-  mkfifo "$d/z.ready" || fail "could not make ready fifo"
+  ZP_SDIR='' ZP_TRAP='' ZP_SOCK=$d/z.sock ZP_LOG=$d/z.log ZP_TRACE=$d/strace.log
+  # Keep <sock>.stdb within AF_UNIX sun_path limit (103 bytes on macOS, 107 on Linux) under long TMPDIRs.
+  # Reuse ZYG_DIR (cleaned by the runner's EXIT trap) when it is short enough; otherwise trap to clean /tmp.
+  if [ "${#ZP_SOCK}" -gt 98 ]; then
+    if [ -n "${ZYG_DIR:-}" ] && [ "${#ZYG_DIR}" -le 76 ]; then
+      ZP_SDIR=$(mktemp -d "$ZYG_DIR/zp.XXXXXX") || fail "could not make short socket dir"
+    else
+      ZP_SDIR=$(mktemp -d /tmp/zp.XXXXXX) || fail "could not make short socket dir"
+      ZP_TRAP=1
+      trap 'zp_stop_traced' EXIT
+      trap 'zp_stop_traced; exit 143' TERM INT HUP
+    fi
+    ZP_SOCK=$ZP_SDIR/z.sock
+  fi
+  rm -f "$d/z.ready" && mkfifo "$d/z.ready" || fail "could not make ready fifo"
   exec {rf}<> "$d/z.ready"
   set -m
   (
@@ -30,6 +43,8 @@ zp_start_traced() { # <eng>
 }
 zp_stop_traced() {
   [ -z "${ZP_PID:-}" ] || { kill -TERM -- "-$ZP_PID" 2>/dev/null; wait "$ZP_PID" 2>/dev/null || :; ZP_PID=''; }
+  [ -z "${ZP_SDIR:-}" ] || { rm -rf "$ZP_SDIR"; ZP_SDIR=''; }
+  [ -z "${ZP_TRAP:-}" ] || { ZP_TRAP=''; trap - EXIT TERM INT HUP; }
 }
 
 # Add a function-only probe library before names in each named command script under <eng>/commands/.
@@ -72,17 +87,22 @@ t_zygpreloadonce() {
   zp_stop_traced
   [ "$o1" = 'RC=0 ok-probe' ] && [ "$o2" = 'RC=0 ok-probe' ] \
     || fail "two fx_in calls did not both print ok-probe: o1=[$o1] o2=[$o2] (log: $(cat "$ZP_LOG"))"
-  # Count successful openat calls for fnonlyprobe.sh across Zygote startup and both fx_in forks.
+  # Count successful openat calls for fnonlyprobe.sh, claimflag.sh, and the original eng/lib/cardland.sh across startup and two fx_in forks.
   opens=$(grep -c 'fnonlyprobe\.sh", O_RDONLY' "$ZP_TRACE" | tr -d ' ')
   [ "$opens" = 1 ] || fail "fnonlyprobe.sh was opened $opens times across startup and two fx_in calls, expected 1: $(grep 'fnonlyprobe\.sh' "$ZP_TRACE")"
+  opens=$(grep -c 'claimflag\.sh", O_RDONLY' "$ZP_TRACE" | tr -d ' ')
+  [ "$opens" = 1 ] || fail "claimflag.sh was opened $opens times across startup and two fx_in calls, expected 1: $(grep 'claimflag\.sh' "$ZP_TRACE")"
+  opens=$(grep -cF "$eng/lib/cardland.sh\", O_RDONLY" "$ZP_TRACE" | tr -d ' ')
+  [ "$opens" = 1 ] || fail "original eng/lib/cardland.sh was opened $opens times across startup and two fx_in calls, expected 1: $(grep 'cardland\.sh' "$ZP_TRACE")"
 }
 
 # Bug caught: an accelerated `loop` call discards preloaded functions and reloads unchanged function-only libraries
-# instead of reusing the slot Zygote's preload.
+# (including nested sources like cardland.sh -> claimflag.sh) instead of reusing the slot Zygote's preload.
 t_zygpreloadloop() {
   shaccel_host && command -v strace >/dev/null || return 0
-  local eng=$T/$CASE/eng opens c1 c2
+  local eng=$T/$CASE/eng opens c1 c2 r_out r_rc
   copy_engine "$eng" || fail "could not copy engine"
+  ln -s "$SRC/../.claude" "$T/$CASE/.claude" || fail "could not link .claude"
   zp_add_probe "$eng" run.sh cards.sh
   setup '[]'
   zp_start_traced "$eng"
@@ -90,16 +110,30 @@ t_zygpreloadloop() {
   c1=$(
     . "$SRC/tools/sh-accel/load.sh" || exit 9
     CONVEYOR_ZYGOTE=$ZP_SOCK ZYG_SRC=$eng SRC=$eng ZYG_PY=${ZYG_PY:-$(type -P python3)}
-    loop cards
+    loop cards 2>&1
   ) || { zp_stop_traced; fail "first loop cards failed: $c1 (log: $(cat "$ZP_LOG"))"; }
   c2=$(
     . "$SRC/tools/sh-accel/load.sh" || exit 9
     CONVEYOR_ZYGOTE=$ZP_SOCK ZYG_SRC=$eng SRC=$eng ZYG_PY=${ZYG_PY:-$(type -P python3)}
-    loop cards
+    loop cards 2>&1
   ) || { zp_stop_traced; fail "second loop cards failed: $c2 (log: $(cat "$ZP_LOG"))"; }
+  r_out=$(
+    . "$SRC/tools/sh-accel/load.sh" || exit 9
+    CONVEYOR_ZYGOTE=$ZP_SOCK ZYG_SRC=$eng SRC=$eng ZYG_PY=${ZYG_PY:-$(type -P python3)}
+    # loop: verifies accelerated loop run skips nested preloaded function-only libraries (exits 2 after sourcing run.sh)
+    loop run --only bad 2>&1
+  ); r_rc=$?
   zp_stop_traced
+  [[ $c1 != *"state.py:"* && $c1 != *"dashboard_limit_pricing.py"* && $c2 != *"state.py:"* && $c2 != *"dashboard_limit_pricing.py"* ]] \
+    || fail "loop cards hit missing pricing file or state.py error: c1=[$c1] c2=[$c2]"
+  [ "$r_rc" = 2 ] && [[ $r_out == *"usage: conveyor.sh run"* ]] \
+    || fail "loop run --only bad did not reach run.sh usage check: rc=$r_rc out=[$r_out]"
   opens=$(grep -c 'fnonlyprobe\.sh", O_RDONLY' "$ZP_TRACE" | tr -d ' ')
-  [ "$opens" = 1 ] || fail "fnonlyprobe.sh was opened $opens times across startup and two loop cards calls, expected 1: $(grep 'fnonlyprobe\.sh' "$ZP_TRACE")"
+  [ "$opens" = 1 ] || fail "fnonlyprobe.sh was opened $opens times across startup and loop calls, expected 1: $(grep 'fnonlyprobe\.sh' "$ZP_TRACE")"
+  opens=$(grep -c 'claimflag\.sh", O_RDONLY' "$ZP_TRACE" | tr -d ' ')
+  [ "$opens" = 1 ] || fail "claimflag.sh was opened $opens times across startup and loop calls, expected 1: $(grep 'claimflag\.sh' "$ZP_TRACE")"
+  opens=$(grep -cF "$eng/lib/cardland.sh\", O_RDONLY" "$ZP_TRACE" | tr -d ' ')
+  [ "$opens" = 1 ] || fail "original eng/lib/cardland.sh was opened $opens times across startup and loop calls, expected 1: $(grep 'cardland\.sh' "$ZP_TRACE")"
 }
 
 # Bug caught: preloading paths.sh, records.sh, control.sh or prompts.sh leaks stale state paths or pack values from
@@ -113,8 +147,8 @@ t_zygpreloadiso() {
   jq '.remote="org/one" | .defaultBranch="main" | .owner.name="alice"' "$R/.conveyor/project.json" > "$m1/.conveyor/project.json"
   jq '.remote="org/two" | .defaultBranch="trunk" | .owner.name="bob"' "$R/.conveyor/project.json" > "$m2/.conveyor/project.json"
   # When accelerated, run with a sentinel fx_load() so falling back to a full load fails this test.
-  if zyg_ok; then
-    [ -s "$CONVEYOR_ZYGOTE.preload/fns" ] || fail "slot Zygote preload is missing in accelerated mode"
+  if [ -n "${ZYG_ON:-}" ]; then
+    zyg_ok && [ -s "$CONVEYOR_ZYGOTE.preload/fns" ] || fail "slot Zygote preload is unavailable in accelerated mode"
     o1=$(fx_load() { echo "UNEXPECTED_FULL_LOAD"; return 99; }
       R=$m1 HOME=$h1 XDG_CONFIG_HOME=$c1 fx_in 'printf "ST=%s\nSTATE=%s\nOWNER=%s\nREMOTE=%s\nBRANCH=%s\n" "$ST" "$STATE" "$OWNER" "$REMOTE" "$BRANCH"'
       [ "$RC" = 0 ] && cat "$T/$CASE/run.out") || fail "first case failed: $(cat "$T/$CASE/run.out")"
@@ -156,8 +190,8 @@ t_zygpreloadwin() {
   claimflag() { echo from-case; return 42; }
   zyg_case_helper() { echo case-helper; }
   # Engine claimflag() prints nothing and returns 1 when $wt.claim is missing (a missing command gives 127).
-  if zyg_ok; then
-    [ -s "$CONVEYOR_ZYGOTE.preload/fns" ] || fail "slot Zygote preload is missing in accelerated mode"
+  if [ -n "${ZYG_ON:-}" ]; then
+    zyg_ok && [ -s "$CONVEYOR_ZYGOTE.preload/fns" ] || fail "slot Zygote preload is unavailable in accelerated mode"
     out=$(fx_load() { echo "UNEXPECTED_FULL_LOAD"; return 99; }
       fx_in 'wt=/nonexistent c=c1 claimflag test away; echo "rc=$?"'
       [ "$RC" = 0 ] && cat "$T/$CASE/run.out") || fail "fx_in failed with colliding claimflag: $(cat "$T/$CASE/run.out")"

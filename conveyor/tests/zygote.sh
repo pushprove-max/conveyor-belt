@@ -120,7 +120,7 @@ def match_heredoc(line, j):
             k += 1
     return "".join(delim), strip_tabs, k
 
-def scan_state(line, st):
+def scan_state(line, st, depth=None):
     # mode stack entries: 'sq', 'dq', 'sub' (for $(...)), 'par' (nested parens inside $(...))
     stack, pending = st
     j = 0
@@ -206,8 +206,15 @@ def scan_state(line, st):
                 pending.append((d, strip_t))
             j = k
             continue
+        if depth is not None and not stack:
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
         j += 1
-    return (stack, pending)
+    if depth is None:
+        return (stack, pending)
+    return (stack, pending), depth
 
 def match_fn(line):
     m = re.match(r'^function[ \t]+([A-Za-z_][A-Za-z0-9_]*)(?:[ \t]*\(\))?[ \t]*([{(])', line)
@@ -255,24 +262,47 @@ def split_bash(text):
         seen.add(name)
         closer = "}" if opener == "{" else ")"
         body = [line]
-        st = scan_state(line, ([], []))
-        i += 1
-        closed = (not st[0] and not st[1] and one_line_closed(line, opener, closer))
-        while i < n and not closed:
-            ln = lines[i]
-            body.append(ln)
-            if st[1] and not st[0]:
-                d, strip_t = st[1][0]
-                if (ln.lstrip("\t") if strip_t else ln).rstrip("\r\n") == d:
-                    st[1].pop(0)
-                i += 1
-                continue
-            if not st[0] and ln.startswith(closer):
-                closed = True
-                i += 1
-                break
-            st = scan_state(ln, st)
+        if opener == "{":
+            st, depth = scan_state(line, ([], []), 0)
             i += 1
+            closed = (not st[0] and not st[1] and depth == 0)
+            while i < n and not closed:
+                ln = lines[i]
+                body.append(ln)
+                if st[1] and not st[0]:
+                    d, strip_t = st[1][0]
+                    if (ln.lstrip("\t") if strip_t else ln).rstrip("\r\n") == d:
+                        st[1].pop(0)
+                    i += 1
+                    continue
+                if not st[0] and ln.startswith(closer):
+                    closed = True
+                    i += 1
+                    break
+                st, depth = scan_state(ln, st, depth)
+                i += 1
+                if not st[0] and not st[1] and depth == 0 and one_line_closed(ln, opener, closer):
+                    closed = True
+                    break
+        else:
+            st = scan_state(line, ([], []))
+            i += 1
+            closed = (not st[0] and not st[1] and one_line_closed(line, opener, closer))
+            while i < n and not closed:
+                ln = lines[i]
+                body.append(ln)
+                if st[1] and not st[0]:
+                    d, strip_t = st[1][0]
+                    if (ln.lstrip("\t") if strip_t else ln).rstrip("\r\n") == d:
+                        st[1].pop(0)
+                    i += 1
+                    continue
+                if not st[0] and ln.startswith(closer):
+                    closed = True
+                    i += 1
+                    break
+                st = scan_state(ln, st)
+                i += 1
         if not closed:
             return None, None, False
         funcs.append((name, "".join(body)))
@@ -336,14 +366,18 @@ def rewrite_top(name, top):
             tgt = m.group(3)
             if tgt in fn_only:
                 return ":"
+            if tgt in seen_r:
+                return f". {shlex.quote(os.path.join(pd_lib, tgt))}"
             return m.group(2)
         if decl_src_re.search(line):
             line = decl_src_re.sub(repl_decl, line)
-        elif plain_src_re.search(line) and line[0] not in " \t":
+        if plain_src_re.search(line) and line[0] not in " \t":
             def repl_plain(m):
                 tgt = m.group(3)
                 if tgt in fn_only:
                     return m.group(1) + ":"
+                if tgt in seen_r:
+                    return f"{m.group(1)}. {shlex.quote(os.path.join(pd_lib, tgt))}"
                 return m.group(0)
             line = plain_src_re.sub(repl_plain, line)
         out.append(line)

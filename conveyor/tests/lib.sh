@@ -23,7 +23,7 @@ eval "$(grep '^CPDEFS=' "$SRC/lib/claudelast.sh")"
 case ${TMPDIR:-/tmp}/ in "$HOME"/*) T=$(mktemp -d /tmp/tmp.XXXXXXXXXX) ;; *) T=$(mktemp -d) ;; esac
 # u+w: the installs are read-only. The slots' Zygotes (zyg_up) are told to end first; one the trap misses ends by itself
 # within a second of the runner.
-trap 'kill $(cat "$T"/zyg/*.pid 2>/dev/null) 2>/dev/null; chmod -R u+w "$T"; rm -rf "$T"' EXIT
+trap 'kill $(cat "${ZYG_DIR:-$T/zyg}"/*.pid 2>/dev/null) 2>/dev/null; [ -z "${ZYG_DIR:-}" ] || [ "$ZYG_DIR" = "$T/zyg" ] || rm -rf "$ZYG_DIR"; chmod -R u+w "$T"; rm -rf "$T"' EXIT
 # The cases read no file of the user's home or of the system's Git config (the owner's choice): under the read-manifest
 # tracer each such read keeps the case file's pass out of the test cache. Git reads no system config or attributes,
 # and as its global config a file of this run's own with the fast settings of a test run (testgit(), lib/testgit.sh:

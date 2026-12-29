@@ -7,11 +7,16 @@
 # and each slot a case runs on gets a Zygote, which runs fx_in and the Zygote-safe loop commands (ZYG_LOOP). A Zygote of
 # an outer run (a case that runs a runner of its own) is never this run's.
 unset CONVEYOR_ZYGOTE
-ZYG_ON='' ZYG_SRC=''
+ZYG_ON='' ZYG_SRC='' ZYG_DIR=''
 if [[ ${OSTYPE:-} == linux* ]] && [ -f "$SRC/../.conveyor/project.json" ] \
   && [ "$(bash "$SRC/lib/pack.sh" get test.shellAccel "$SRC/../.conveyor/project.json")" = true ]; then
   . "$SRC/tools/sh-accel/load.sh" --test-cmds
-  ! type zygote_serve > /dev/null 2>&1 || { mkdir -p "$T/zyg" && ZYG_ON=1 ZYG_SRC=$SRC; }
+  if type zygote_serve > /dev/null 2>&1; then
+    # Keep <ZYG_DIR>/<slot>.sock.stdb within Linux's 107-byte AF_UNIX sun_path limit under long TMPDIRs.
+    if [ "${#T}" -le 88 ]; then mkdir -p "$T/zyg" && ZYG_DIR=$T/zyg
+    else ZYG_DIR=$(mktemp -d /tmp/zyg.XXXXXX); fi
+    [ -n "$ZYG_DIR" ] && ZYG_ON=1 ZYG_SRC=$SRC
+  fi
   # The python3 the slots' state daemons run (zyg_stdb), and the clock ticks a second of /proc's CPU times (zyg_ticks,
   # run_case).
   # shellcheck disable=SC2034 # ZYG_HZ is read by run_case (tests/lib.sh)
@@ -30,7 +35,7 @@ ZYG_LOOP=' run control state-dir snapshot check cards health '
 # runner. Exports its socket to the case (CONVEYOR_ZYGOTE); one that does not start says why and leaves the slot's
 # cases on the real engine.
 zyg_up() {
-  local s=$T/zyg/$SLOT_K.sock x f rc=''
+  local s=$ZYG_DIR/$SLOT_K.sock x f rc=''
   [ -n "$ZYG_ON" ] || return 0
   if ! { [ -S "$s" ] && read -r x < "$s.pid" && kill -0 "$x"; } 2>/dev/null; then
     rm -f "$s.ready" && mkfifo "$s.ready" && { exec {f}<> "$s.ready"; } || return 0
