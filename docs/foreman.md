@@ -54,7 +54,9 @@ messages from the queue when it accepts the reply. If the terminal closes first,
 gets the pending messages.
 Only Claude Code sends cache pings and renews its hook. Usage alerts show Claude usage.
 The prompt names the CLI and shows the Conveyor, limit and alerts watchers. Claude Code also
-shows the idle watcher in `/pulse`. If the limit watcher cannot read Claude usage, you see
+shows the idle watcher in `/pulse`. If Claude returns no usage, the limit watcher can use the
+active account's last reading for up to 30 minutes or until the weekly reset, whichever comes
+first. The alert says when it uses a saved reading. If neither reading is available, you see
 `Claude limit unavailable`. The delivery status, last poll and waiter status follow the watcher list.
 When the project changes engines, the terminal finishes the current call and reloads with the
 same role. If the install is missing, the messages stay in the queue.

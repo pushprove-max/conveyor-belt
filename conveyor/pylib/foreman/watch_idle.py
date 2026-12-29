@@ -242,9 +242,13 @@ def cached_usage(host):
     return {}, None
 
 
+def recent_usage(at, now):
+    return isnum(at) and 0 <= now - at <= 1800
+
+
 def window_current(key, reset, at, now):
     if reset is None:
-        return key == "seven_day" and isnum(at) and 0 <= now - at <= 1800
+        return key == "seven_day" and recent_usage(at, now)
     try:
         end = dashboard().epoch(reset) if isinstance(reset, str) else None
     except (OverflowError, OSError):
