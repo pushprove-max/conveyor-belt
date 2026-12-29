@@ -702,8 +702,8 @@ for (const tab of ['overview', 'rules']) {
   });
 }
 
-// Bug it catches: at phone width Queue (Held & Queued) kept its two-pane Queue Studio layout (list and Issue
-// Inspector), or hid the Hold, Release, Move up and Move down buttons on its cards that take the place of dragging
+// Bug it catches: Queue still reserved a second column for the inspector at desktop width,
+// or hid the Hold, Release, Move up and Move down buttons on its cards that take the place of dragging
 // there; or showed them at desktop width; or index.html lost the viewport line, so a phone drew the page at desktop
 // width and applied no phone rule. The viewport check reads the parsed head, not index.html's text, so a
 // commented-out tag fails it.
@@ -718,7 +718,7 @@ test('at 390px Queue is one list and its cards show their move buttons, which ar
   assert.equal(w.getComputedStyle(board).gridTemplateColumns, 'minmax(0px, 1fr)', 'one column at 390px');
   assert.equal(w.getComputedStyle(moves).display, 'flex', 'the move buttons show at 390px');
   style.textContent = cssAt(1440);
-  assert.equal(w.getComputedStyle(board).gridTemplateColumns, 'minmax(0px, 1.15fr) minmax(300px, 1fr)', 'two-pane Queue Studio layout at 1440px');
+  assert.equal(w.getComputedStyle(board).gridTemplateColumns, 'minmax(0px, 1fr)', 'one list at 1440px');
   assert.equal(w.getComputedStyle(moves).display, 'none', 'the move buttons are off at 1440px');
 });
 

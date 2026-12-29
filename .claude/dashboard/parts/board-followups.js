@@ -23,16 +23,14 @@
     const n = queued(f);
     return n ? S.ctx.chip(plural(n, 'follow-up', 'follow-ups'), 'info') : null;
   }
-  // The split line of the follow-ups, under the line of open issues (which counts the follow-up issues among its
-  // queued ones, but no card with no GitHub issue); null with none.
+  // The split stays above the filters even when no follow-ups are open.
   function split(f) {
-    const all = f.belt.length + f.held.length + queued(f), h = S.ctx.h, count = S.ctx.text.count;
-    if (!all) return null;
+    const all = f.belt.length + f.held.length + queued(f), h = S.ctx.h, chip = S.ctx.chip;
     const p = h('p', 'board-split');
     p.dataset.figure = 'followups';
-    p.append(count(all, all === 1 ? 'follow-up card' : 'follow-up cards'), count(f.belt.length, 'on the belt', 'info'),
-      count(f.next.length, 'queued'), count(f.held.length, 'held', 'warn'),
-      ...(f.issues.length ? [count(f.issues.length, 'follow-up issues queued')] : []));
+    p.append(h('strong', null, 'Follow-ups split:'), h('span', null, plural(all, 'follow-up card', 'follow-up cards')),
+      chip(`${f.belt.length} on the belt`, 'info'), chip(`${f.next.length} queued`, 'ok'), chip(`${f.held.length} held`, 'warn'));
+    if (f.issues.length) p.append(chip(`${f.issues.length} follow-up issues queued`, 'ok'));
     return p;
   }
   // A queued card's row: its title, a follow-up's finding, filled as the Rules tab's card rows fill it

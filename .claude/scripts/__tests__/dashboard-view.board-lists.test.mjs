@@ -76,6 +76,20 @@ test('Board: a split stays in Parents of parts with one closure tag and no relea
   assert.deepEqual(Array.from(board.querySelectorAll('.board-count-belt li'), (li) => li.dataset.issue), ['63']);
 });
 
+test('Board: filtering keeps the build rank and gives no rank to an issue waiting on another card', () => {
+  const d = full();
+  d.panels.board.data.waits = [{ issue: 24, title: 'Later part', url: `${P}/24`, waitsFor: [20] }];
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, d);
+  const input = shown(w, 'board').querySelector('[data-filter="text"]');
+  input.value = 'Later';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.deepEqual(inCol(w, 'queue'), [21, 24]);
+  const rank = (n) => bcard(w, n).querySelector('.bcard-top > .chip-info')?.textContent;
+  assert.equal(rank(21), '#2');
+  assert.equal(rank(24), undefined);
+});
+
 // Bug it catches: under a sort the Queue took a drag from the Queue as a drop (dragover's preventDefault, the column
 // marked .over), though the drop then moved nothing, and the footer said a drop onto a queued card puts it first.
 test('Board: under Number the Queue does not take a drag from the Queue as a drop', () => {
@@ -84,7 +98,8 @@ test('Board: under Number the Queue does not take a drag from the Queue as a dro
   assert.equal(dragTo(w, bcard(w, 20), bcard(w, 22)), false, 'the dragover was taken as a drop');
   assert.equal(q.classList.contains('over'), false);
   assert.deepEqual(inCol(w, 'queue'), [20, 21, 22]);
-  assert.match(shown(w, 'board').querySelector('.foot').textContent, /in Column order, onto a queued card/);
+  shown(w, 'board').querySelector('[data-act="why-held"]').click();
+  assert.match(w.document.querySelector('#board-why-pop .foot').textContent, /in Column order, onto a queued card/);
 });
 
 // Bug it catches: a count pressed on Held & Queued stayed set on Umbrellas, which draws the same panel, and hid every

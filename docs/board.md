@@ -754,7 +754,7 @@ the note under **Pause all projects** say what the button does, at each width.
     share as a percent, and the declined findings by kind as count tiles, such as **2** claim wrong. A declined finding keeps the kind
     of the ruling it had at that review, also when it is ruled again later. Only a review that the judge ruled on
     counts. On a phone, each reviewer is a block with a label over each figure.
-  - **Held and queued issues** stacks **Up Next (build order)** above **Held Back**, beside the **Issue Inspector** (a drawer at the right on narrow screens). A card that Conveyor builds or reviews is in On
+  - **Held and queued issues** stacks **Up Next, Build Order** above **Held Back**. Open a row to see its **Issue Inspector**. A card that Conveyor builds or reviews is in On
     the belt. A card that stops for you is in Needs you. A card that landed today is in Landed Today. In those three
     panels, a card of the project shown has its **Done when** line, its stalls, its split and its seats
     ([Settings for one card](#settings-for-one-card)) under its row. You can also read the items on an archived card.
@@ -842,26 +842,24 @@ the note under **Pause all projects** say what the button does, at each width.
     fails, it shows "The findings did not come:" and why. An open line stays open when the Board updates.
   - Follow-up cards: the head of **On the belt** shows a chip such as "2 follow-ups" after its count. It counts the
     review follow-up cards on the belt, with or without a GitHub issue. A card that landed and waits for its push or
-    for its issue to close is not counted. The head of **Up Next (build order)** shows a chip such as "3 follow-ups".
+    for its issue to close is not counted. The head of **Up Next, Build Order** shows a chip such as "3 follow-ups".
     It counts follow-up issues in Queue and follow-up cards that can start. Held cards stay in **Held**.
     Under Queue, one group lists the queued cards with no GitHub issue
-    ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Above the columns, one bar holds the
-    search box (**Search # or title…**), **Sort** (**Column order**, **Priority**, **Number**, **Time in column**) and
-    the direction toggle (`↑ Asc` or `↓ Desc`). The row below shows **Status**, **Priority**, **Area**, **Label** and
-    **? Why held**. **Status** shows the open issue count for the active view, such as **Status: All (12)**, and opens
+    ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Above the list, one row holds
+    **Search # or title…**, **Status**, **Priority**, **Area**, **Label**, **Sort** and the direction button
+    (`↑ Asc` or `↓ Desc`). **Status** shows the open issue count for the active view, such as **Status: All (12)**, and opens
     a menu for **All**, **Up Next**, **Parents of parts**, **New, not released**, **Held by you**, **Held again after an edit**, **Held**,
     **Held by a label or skipped by a rule** and **On the belt** (plus
     **Landed, not pushed** and **Landed, open for unmet items** when any exist). A bucket with a count of 0 is disabled.
     Choosing **On the belt** lists the open issues with a card in work, each with its step and **Show its card**. An
     issue with filed parts counts under **Parents of parts** even while a part is in work. An issue released on the
     Board counts under **Up Next**, and one held on the Board counts under **Held by you**, until the next update says
-    otherwise. On a phone, choosing a held bucket opens **Held Back**. A filter hides empty columns and groups.
-    A line below the chips names the active bucket, such as "Showing 2 held by you", with
+    otherwise. On a phone, choosing a held bucket opens **Held Back**. A filter hides empty lists and groups.
+    A line above the filters names the active bucket, such as "Showing 2 held by you", with
     **Show all**. The **Status** counts always reflect all open issues and stay across updates. The selected filter
     clears when you leave **Held & Queued**. When an update cannot say how the open issues split, **Status** hides and a note explains why.
-    **? Why held** opens a popover that explains each hold reason and links to Rules. When follow-up cards exist, a row
-    under the chips adds them up: **6** follow-up cards, **2** on the belt, **2** queued, **1** held and, when present,
-    **1** follow-up issues queued.
+    **Follow-ups split** counts cards on the belt, queued cards and held cards. It lists queued follow-up
+    issues separately. Beside it, **? Why held** explains each hold and how to move a card. It links to Rules.
   - **Time in column** sorts issues by when they entered the column. If you hold an issue and queue it again,
     its time in **Queue** starts when you queue it again. The Board keeps that time when you switch projects and come back.
   - Card buttons: in **On the belt**, a card's buttons follow its steps on the same line, at the left. **Inspect**
@@ -982,7 +980,7 @@ Meta. Plan decision shortcuts (`Alt+1` to `Alt+8`, `ArrowLeft` and `ArrowRight`)
 while a modal, dialog or drawer is open. `⌘K` (or `Ctrl+K`) opens the command palette from text fields and overlays
 unless a native dialog is open or a modal is busy. `Esc` closes an open modal, drawer or popover.
 
-The **Up Next (build order)** section of **Held and queued issues** lists the issues that Conveyor builds next, in order. Under them is
+The **Up Next, Build Order** section of **Held and queued issues** lists the issues that Conveyor builds next, in order. Under them is
 the group **Built, waiting for your PROD deploy**, with its count: the open issues labelled `awaiting-deploy`, which
 Conveyor never picks, each with how long it has waited. The group is closed until you click its heading.
 
@@ -2767,7 +2765,7 @@ for the capability comparison table.
 - Switching `tracker.type` uses a two-click confirmation: the button reads **Switch to <Provider>…**, and the first
   click changes it to **Confirm switch to <Provider> (holds existing issues)**. Conveyor refuses to switch
   while cards run on that project and holds open issues on the new tracker so nothing starts until you release them.
-- For a **Local Markdown** project, **Held and queued issues** shows **+ New issue** to open the **New local issue**
+- For a **Local Markdown** project, **Held and queued issues** shows **+ New issue (local)** to open the **New local issue**
   composer drawer. It includes **Title**, **Body (Markdown)**, **Labels**, and **Milestone**, checks the `## Done when`
   section as you type, and lets admins pick **Create in Held** or **Create & Queue**. Clicking any `#N` issue opens
   the inline Local Issue Drawer to view the issue, click **Edit** (then **Save changes** or **Cancel**), **Post
@@ -3438,7 +3436,9 @@ these cards wait.
 
 ## Held issues and dependencies
 
-**Held and queued issues** stacks **Up Next (build order)** above **Held Back**, beside the **Issue Inspector** (a drawer at the right on narrow screens). Select a row to open it in the **Issue Inspector** (click it, or focus it and press Enter or Space).
+**Held & Queued** lists **Up Next, Build Order** above **Held Back**. The numbered rows show the issue,
+priority, area and state above the title. Click a row or press Enter or Space on it to open the
+**Issue Inspector** below it. Do the same to close it. On a narrow screen the inspector opens in a drawer.
 
 **Held Back** groups issues by the reason they wait. Empty groups stay hidden. Choose a group in **Status** to see its issues.
 
@@ -3461,7 +3461,7 @@ cannot read, such as "tools #0", shows as plain text. A wait that names no issue
 fresh issue list" while that issue files its follow-ups, is one chip. A
 card that waits on more than 3 issues shows 3 and an **N more** button that shows the others in the line. A list
 that you opened stays open when the Board updates. Another list with the same issues stays closed. A rule that
-skips an issue shows its name as code. "Why an issue is held, and how to free it", in the **? Why held** popover above the columns, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.
+skips an issue shows its name as code. "Why an issue is held, and how to free it", in the **? Why held** popover above the filters, says where to change each. It names the rules that skip issues: Build issues and Never build, on the Rules page.
 With the rule **Auto-push landed cards** off, an open issue whose card landed is not work to build. All open issues shows it
 as **Landed, not pushed**, and the count of open issues names it apart. "Holds keep N issues back" does not count
 it, and the row of its parent issue shows it as landed. The push closes it.
@@ -3504,9 +3504,10 @@ use **Release hold** in the **Issue Inspector** to release the issue again.
 If an issue will stay in **Held Back** after you release your hold, the **Issue Inspector** says
 “Release hold. It stays held:” and lists the remaining reasons, such as **Held by a label: hold**.
 
-**All open issues** on **Queue** (**All Open Issues**) has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
-**Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the
-issues of its group. It is kept in the address, so it stays after a reload, as the other filters do.
+**All Open Issues** shows one line per issue on wide screens. Point to a title that ends in an ellipsis
+to see the full title. Use **Anyone**, **You**, **Collaborators** or **Outside** to filter by who opened
+the issue. The address keeps your choice after a reload. Sort by **Opened by** to list outside issues first,
+then issues that collaborators opened, then yours.
 
 Press `/` to search **All Open Issues**. Filter by state, priority, label, area or who opened the issue.
 **Select all visible** checks the matches. **Invert** switches their checks. Issues you checked before you
@@ -3524,8 +3525,8 @@ Rows with the same key sort by age in the same direction: newest first in **Asce
 Rows with the same time sort by issue number: highest first in **Ascending**, lowest first in **Descending**. A row with
 no opening time stays last in **Age** in both directions. A row with no area stays last in **Area** in both directions.
 
-In **Umbrellas**, press `/` to find a parent by number or title. **Has blocked** shows parents with a
-blocked part. **Not closed** shows parents with parts that landed but are still open. The progress bar
+In **Umbrellas**, press `/` to find a parent by number or title. **Has Blocked** shows parents with a
+blocked part. **Not Closed** shows parents with parts that landed but are still open. The progress bar
 counts these parts as done. Green shows parts that are done, blue shows parts under construction and
 red shows blocked parts. Open a parent to see each part and its state. **Select all visible** checks
 the parts of matching parents, including folded lists. Use **Queue held parts** to release your holds.
@@ -3552,8 +3553,9 @@ the Board can still show that line, while the loop keeps the umbrella open and n
 log as not landed.
 
 In **Queue Forecast**, **Ready to build** and **Held** show how many GitHub issues and other cards each
-count includes. Below the cost estimate, a warning names the issue where Conveyor expects to pause at
-the weekly limit. Under **Builds next**, select issues to **Hold** or **Order first**.
+count includes. Below the cost estimate, each group has its own box. A yellow line marks the issue
+where Conveyor expects to pause at the weekly limit. If the issue is beyond the list, the warning
+appears above it. Under **Builds next**, select issues to **Hold** or **Order first**.
 
 The waiting list opens with the forecast. Type an issue number in **+ Add dep #** and click **Add**.
 Use **×** to remove a dependency. On a skipped issue, **Rule →** opens Rules.
@@ -3566,7 +3568,7 @@ each waiting GitHub issue that nothing else holds or skips has **Queue anyway**,
 If another hold applies, the waiting list shows it too. For example, a new issue that still needs its first release
 shows "also new, not released". Waiting cards with no GitHub issue have no **Queue anyway**.
 
-Select a card in **Up Next (build order)** or **Held Back** to open its **Issue Inspector**, which has **Depends on…**: type or pick open issues, or remove one (×). The host
+Select a card in **Up Next, Build Order** or **Held Back** to open its **Issue Inspector**, which has **Depends on…**: type or pick open issues, or remove one (×). The host
 writes the issue's `Depends on: #N` line on GitHub (`conveyor.sh control depends`). It refuses a self-dependency, an
 issue that is not open, a cycle, or an issue whose card already runs.
 
@@ -3599,16 +3601,16 @@ use **↑ Asc** or **↓ Desc** to reverse it. **? Why held** explains eight rea
 **Select all visible** checks the rows loaded in the matching groups, including folded groups.
 **Invert** switches those checks. **Clear** clears all checks, including rows hidden by a filter.
 
-Every actionable row in **Up Next (build order)** and **Held Back** has a checkbox on the left, with no Select mode
+Every actionable row in **Up Next, Build Order** and **Held Back** has a checkbox on the left, with no Select mode
 to turn on first. Rows of cards with no GitHub issue and pinned card rows have checkboxes too.
 
 - Click a row's checkbox, or focus the checkbox and press Space or Enter, to check or clear that row. Clicking the
   row body of a GitHub issue opens it in the **Issue Inspector**; cards with no GitHub issue and pinned card rows
   do not open in the Inspector. Drag, arrow-key moves, and row buttons keep working while rows are checked.
-- Each group heading and the **Up Next (build order)** heading show **Select all <n>**. Click it to check the rows
+- Each group heading and the **Up Next, Build Order** heading show **Select all <n>**. Click it to check the rows
   shown in that group. When all of them are checked, the button reads **Clear these <n>** and clears them.
 
-When one or more rows are checked, a sticky bar stays at the bottom of the screen. It shows "<n> selected", then
+When one or more rows are checked, a sticky bar stays above the list. It shows "<n> selected", then
 **Start now**, **Queue**, **Hold**, **Depends on…**, **Close issue** and **Clear**. On a narrow screen, the
 buttons wrap onto a second line. A selection holds at most 50 rows. At 50, checking another row does nothing, and the
 bar says "50 is the most in one selection".
@@ -3643,7 +3645,7 @@ issue are acted on as usual.
 
 ## Settings for one card
 
-Each issue that Conveyor can build in **Up Next (build order)** and **Held Back** shows a compact model summary (**Project models**, **Custom models** or **Judge's pick**). Select a row to see and edit its builder, reviewer and judge in the **Issue Inspector**. Each card of
+Each issue that Conveyor can build in **Up Next, Build Order** and **Held Back** shows a compact model summary (**Project models**, **Custom models** or **Judge's pick**). Select a row to see and edit its builder, reviewer and judge in the **Issue Inspector**. Each card of
 the project shown in On the belt and in Needs you shows its builder, reviewer and judge under its row. You can change a blocked card's settings before you
 retry it. Some cards that the rule Auto-pick models by card group picked show the same list, with no buttons: a card that landed (in
 Landed Today, or on the belt for its push), a retried card, a push that fails in Needs you, and a card of another

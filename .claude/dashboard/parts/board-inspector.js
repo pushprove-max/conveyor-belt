@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Queue Studio's Issue Inspector (parts/board-inspector.js): renders the selected held or queued issue in the side-by-side
+// Queue Studio's Issue Inspector (parts/board-inspector.js): renders the selected held or queued issue in an inline
 // pane on wide layouts, or in Conveyor's native slide-over drawer (CT_OVERLAYS.dialog) on narrow containers. Reuses
 // parts/board-cards.js (splitChip, sliceList, heldWhy, depList, depForm, startable, startNow, changeView, rulesLink,
 // waitingChip, chipsOf, movesOf, metaChip, queueStatusTags, statusNotices) and parts/board-seats.js (seats, seatSummary, projectOf).
@@ -22,7 +22,7 @@
     return w - numPx(cs.paddingLeft) - numPx(cs.paddingRight) - numPx(cs.borderLeftWidth) - numPx(cs.borderRightWidth);
   }
 
-  // Whether the studio has too little width for the side-by-side inspector pane (matching @container panel-col <= 960px,
+  // Whether the studio has too little width for the inline inspector pane (matching @container panel-col <= 960px,
   // viewport media query, or narrow dock layout).
   function isNarrow(el) {
     const col = el && el.closest ? el.closest('.main-col') : null;
@@ -58,6 +58,7 @@
   function clearSelected() {
     const gone = S.selected;
     S.selected = null;
+    S.expanded = null;
     cleared = true;
     if (gone !== null && S.dep === gone) { S.dep = null; S.depText = ''; }
     closeDrawer();
@@ -242,10 +243,6 @@
   // Build the Issue Inspector content element for entry { col, item }.
   function buildInspector(entry, inDrawer = false) {
     const h = S.ctx.h, root = h('div', 'board-inspector');
-    if (!entry) {
-      root.append(h('p', 'board-empty', 'Select an issue from Up Next or Held Back to inspect its status, dependencies, and models.'));
-      return root;
-    }
     const { col, item } = entry, ext = extLink(item);
     root.dataset.issue = String(item.issue);
     root.dataset.col = col;
@@ -289,11 +286,39 @@
     }
   }
 
-  // Draw the side-by-side pane and update the slide-over drawer in place if it is currently open.
-  function drawInspector(el) {
-    const pane = el && el.querySelector('.board-inspector-pane');
+  function bindInspector(listPane) {
+    const inspIssue = (row) => Number(row.dataset.issue) || row.dataset.issue;
+    listPane.addEventListener('click', (e) => {
+      if (!e.target || !e.target.closest) return;
+      const row = e.target.closest('.bcard');
+      if (!row || !row.dataset.issue) return;
+      if (e.target.closest('a, button, input, select, summary, .sel-box')) return;
+      openInspector(inspIssue(row), row.dataset.col, row);
+    });
+    listPane.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const row = e.target && e.target.closest ? e.target.closest('.bcard') : null;
+      if (!row || e.target !== row || !row.dataset.issue) return;
+      e.preventDefault();
+      openInspector(inspIssue(row), row.dataset.col, row);
+    });
+  }
+
+  // A sibling keeps inspector controls out of the draggable card and its keyboard handlers.
+  function withInspector(cards) {
+    const at = cards.findIndex((row) => row.matches('.bcard.is-selected'));
+    if (at < 0) return cards;
+    const pane = S.ctx.h('li', 'board-inspector-pane');
+    pane.dataset.act = 'inspect-' + S.selected;
+    pane.setAttribute('aria-label', 'Issue Inspector');
+    pane.hidden = S.expanded !== S.selected;
+    pane.append(buildInspector({ col: cards[at].dataset.col, item: cards[at].item }));
+    cards.splice(at + 1, 0, pane);
+    return cards;
+  }
+
+  function drawInspector() {
     const entry = selectedEntry();
-    if (pane) rows(pane, [buildInspector(entry, false)]);
     if (drawerEl && window.CT_OVERLAYS && window.CT_OVERLAYS.shows(drawerEl)) {
       if (!entry) { closeDrawer(); return; }
       const title = drawerEl.querySelector('.sheet-head h2');
@@ -320,6 +345,7 @@
     cleared = false;
     S.selected = entry.item.issue;
     const el = elOf(PART);
+    S.expanded = from && S.expanded === S.selected ? null : S.selected;
     draw(PART);
     if (!from && el) from = revealCard(S.selected, entry.col);
     if (window.CT_OVERLAYS && el && isNarrow(el)) {
@@ -345,6 +371,6 @@
       depList, depForm, startable, startNow, changeView, rulesLink, waitingChip, movesOf, metaChip,
       heldChip, queueStatusTags, statusNotices, slicesOf } = shared);
     window.DASH_APP.selectQueuedIssue = (issue, col, from, repo) => openInspector(issue, col, from, repo);
-    return { isNarrow, selectedEntry, ensureSelected, drawInspector, openInspector, closeDrawer };
+    return { withInspector, isNarrow, selectedEntry, ensureSelected, drawInspector, bindInspector, closeDrawer };
   });
 })();

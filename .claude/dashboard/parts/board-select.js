@@ -5,7 +5,7 @@
 // checkbox (role="checkbox") beside its own lines (card() of parts/board-cards.js, the rows of parts/board-filters.js
 // and parts/board-followups.js, the pinned card ids of panels/board.js). Pressing the checkbox checks or clears the row;
 // pressing a GitHub issue row body opens the Issue Inspector (cards with no GitHub issue and pinned card rows do not). Each group heading (and Up Next) has "Select all <n>": the group's
-// rows in view. While one row or more is checked, a sticky bar at the foot shows the count, Start now, Queue,
+// rows in view. While one row or more is checked, a sticky bar above the list shows the count, Start now, Queue,
 // Hold, Depends on…, Close issue and Clear. Start now and Close issue need two presses. Each action but Close issue sends, for
 // each selected row in turn, what the row's own button sends (send(), the one POST control); Close issue, which no row
 // has, sends the server's close-issue for each selected issue: an action that does not apply to a row skips it. The
@@ -181,7 +181,7 @@
   }
   // The selected rows that are GitHub issues: the ones Close issue can close.
   const issueKeys = () => Array.from(B.keys).filter((k) => /^#/.test(nameOfKey(k))).length;
-  // The bar at the foot: the count, the actions and Clear; the Depends on… field when open; the limit at MAX.
+  // The bar above the list shows the count, actions, Clear, the open Depends on… field and the limit at MAX.
   function bar(m) {
     const h = S.ctx.h, n = B.keys.size, bar = h('div', 'board-selbar'), off = S.busy || running();
     bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Act on the selected issues');
@@ -252,22 +252,17 @@
   }
   function partTools(box, groups) {
     const h = S.ctx.h, tools = h('div', 'umbrella-tools'), filters = h('div', 'rules-held-tools');
-    const search = h('input', 'field rules-search'), state = h('select', 'field');
+    const search = h('input', 'field rules-search');
     search.type = 'search';
     search.placeholder = 'Search umbrellas';
     search.dataset.act = 'umbrella-search';
     search.setAttribute('aria-label', search.placeholder);
     search.value = parts.search;
     search.addEventListener('input', () => { parts.search = search.value; draw(); });
+    const state = window.DASH_APP.use('verify-ui', S.ctx).filterButtons('Filter umbrellas by state',
+      [['', `All (${groups.length})`], ['blocked', 'Has Blocked'], ['open', 'Not Closed']], parts.state,
+      (value) => { parts.state = value; draw(); });
     state.dataset.act = 'umbrella-state';
-    state.setAttribute('aria-label', 'Filter umbrellas by state');
-    for (const [value, label] of [['', `All (${groups.length})`], ['blocked', 'Has blocked'], ['open', 'Not closed']]) {
-      const option = h('option', null, label);
-      option.value = value;
-      option.selected = parts.state === value;
-      state.append(option);
-    }
-    state.addEventListener('change', () => { parts.state = state.value; draw(); });
     filters.append(search, state);
     const visible = new Set(), all = new Map(), q = parts.search.trim().toLowerCase();
     for (const { det, u, children } of groups) {
@@ -349,10 +344,11 @@
     Array.from(B.keys).forEach((k) => { if (!k.startsWith(mine) || (!m.has(k) && (whole || !/^#/.test(nameOfKey(k))))) B.keys.delete(k); });
     if (S.armed === NOW && B.keys.size !== before) S.armed = false;
     selectionTools(board);
-    // The bar's box is the sticky part (ct-board.css), in the panel after the lists: it stays at the foot of the screen
-    // while the panel is in view. The bar on its own would stick only inside its box, which is as tall as the bar.
     let box = el.querySelector(':scope > .board-selbox');
-    if (!box) { box = S.ctx.h('div', 'board-selbox'); board.after(box); }
+    if (!box) {
+      box = S.ctx.h('div', 'board-selbox');
+      board.before(box);
+    }
     later.rows(box, B.keys.size ? [bar(m)] : []);
   }
   window.DASH_APP.part('board-select', function (shared) {

@@ -211,15 +211,16 @@
     const waiting = new Set(wa.map(({ x }) => x.issue));
     for (const id of S.depDrafts.keys()) if (!waiting.has(id)) S.depDrafts.delete(id);
     el.append(produceStats(all, q, sk, wa), ...unread);
-    forecastLines(el, f, q);
-    const split = h('div', 'queue-forecast'), plan = h('section'), limits = h('section');
+    const split = h('div', 'queue-forecast'), plan = h('section'), limits = h('section'), skipped = h('section');
     nextUp(plan, q, w, open);
+    forecastLines(el, f, q, plan);
+    split.append(plan);
     if (S.waitsOpen && (wa.length || waitingCards().length)) {
       limits.append(h('h4', 'board-label', `Waiting on another card (${wa.length + waitingCards().length})`), waitList(wa));
     }
-    skippedList(limits, sk);
-    split.append(plan);
     if (limits.childElementCount) split.append(limits);
+    skippedList(skipped, sk);
+    if (skipped.childElementCount) split.append(skipped);
     el.append(split);
     return el;
   }
@@ -330,7 +331,7 @@
     return li;
   }
   // The queue's forecast (f) in dollars, and the guard's warning (q: the queue).
-  function forecastLines(el, f, q) {
+  function forecastLines(el, f, q, plan) {
     const h = S.ctx.h;
     // The queue's dollars, as one line (no time). The snapshot prices the queued issues alone (f.cards): with ready
     // cards with no GitHub issue, the line says how many issues it prices and how many cards it does not.
@@ -347,7 +348,12 @@
       const warn = h('p', 'warn-note rules-warn');
       warn.setAttribute('role', 'status');
       window.DASH_APP.text.fill(warn, `Conveyor will pause when the weekly limit reaches ${num(f.guard) ?? '?'}%, before it picks #${at}${x && x.title ? ` ${x.title}` : ''}.`, null, new Set(), 'notes');
-      el.append(warn);
+      const stop = plan.querySelector(`.rules-next[data-issue="${at}"]`);
+      if (stop) {
+        const line = h('li', 'queue-pause');
+        line.append(warn);
+        stop.before(line);
+      } else el.append(warn); // The forecast can reach beyond the visible pick order.
     }
   }
   // The issues skipped by a rule (sk) and the cards with no GitHub issue a rule skips, each with the rule.
@@ -387,7 +393,7 @@
   const ISORTS = [['age', 'Age'], ['number', 'Issue #'], ['priority', 'Priority'], ['area', 'Area'], ['state', 'State'], ['opened', 'Opened by']];
   // Opened by (the snapshot's by.role): the filter's choices, and the sort's order (outside, collaborators, you, then
   // one the snapshot does not say it of).
-  const IBY = [['', 'Opened by anyone'], ['outside', 'Outside'], ['collaborator', 'Collaborators'], ['you', 'You']];
+  const IBY = [['', 'Anyone'], ['outside', 'Outside'], ['collaborator', 'Collaborators'], ['you', 'You']];
   const byRole = (x) => (x.by && IBY.some(([k]) => k && k === x.by.role) ? x.by.role : '');
   // The open issues' filters as the address holds them, with the Time and Date set in Customize (a time written in
   // the old form is drawn again), as one text (S.shown keeps the ones each panel shows).
@@ -660,9 +666,14 @@
     const box = pickBox(x, S.picked);
     const t0 = Date.parse(x.created || '');
     const title = h('span', 'board-title'), labels = h('span', 'queue-labels'), reason = h('span', 'queue-labels');
-    title.append(S.ctx.issueLink(x), ' ', h('span', null, x.title || 'untitled'));
-    labels.append(h('span', 'board-from', x.areas.length ? x.areas.map(areaName).join(', ') : 'no area'));
-    li.append(box, title, h('span', 'rules-prio', prio(x)), labels, reason);
+    const ref = S.ctx.issueLink(x), priority = prio(x);
+    ref.classList.add('sha-chip');
+    title.title = x.title || 'untitled';
+    title.append(ref, h('span', null, title.title));
+    labels.append(S.ctx.chip(x.areas.length ? x.areas.map(areaName).join(', ') : 'no area', 'quiet'));
+    const badge = S.ctx.chip(priority, priority === 'P3' ? 'quiet' : priority === 'P2' ? 'warn' : 'bad');
+    badge.classList.add('rules-prio');
+    li.append(box, title, badge, labels, reason);
     // Opened by: the submitter chip, else a word that the snapshot does not say who opened it.
     const who = h('span', 'board-from rules-by-col');
     who.append(S.ctx.submitter(x.by) || 'opened by: not known');
@@ -671,8 +682,7 @@
     // The age moves with the Board's clock (since), as a refresh that changes only readAt draws no row again.
     const age = h('span', 'board-from rules-age', Number.isNaN(t0) ? 'age not known' : '');
     if (!Number.isNaN(t0)) age.append(S.ctx.since(x.created, ' old'));
-    const tone = Object.hasOwn(window.DASH_REASONS.holdTitles, x.state) ? 'warn'
-      : { blocked: 'bad', label: 'warn', next: 'ok', building: 'info' }[x.state] || 'quiet';
+    const tone = { blocked: 'bad', next: 'ok', queued: 'ok', building: 'info' }[x.state] || 'warn';
     const stateChip = S.ctx.chip(x.state === 'rule' ? 'Skipped by a rule: ' : stateWord(x), tone);
     if (x.state === 'rule') stateChip.lastChild.append(S.ctx.text.named('rule', x.rule));
     li.append(age);
@@ -713,7 +723,11 @@
       sel('iprio', 'Filter the open issues by priority', [['', 'Any priority'], ['P0', 'P0'], ['P1', 'P1'], ['P2', 'P2'], ['P3', 'P3']], v.pri),
       sel('iarea', 'Filter the open issues by area', [['', 'Any area']].concat(areas.map((a) => [a, areaName(a)])), v.area),
       sel('ilabel', 'Filter the open issues by label', [['', 'Any label']].concat(labels.map((l) => [l, l])), v.label),
-      sel('iby', 'Filter the open issues by who opened them', IBY, v.by),
+      window.DASH_APP.use('verify-ui', S.ctx).filterButtons('Opened by', [IBY[0], ...IBY.slice(1).reverse()], v.by, (iby) => {
+        S.ctx.params({ iby });
+        draw();
+        relength();
+      }),
       sel('isort', 'Sort the open issues by', ISORTS, v.sort),
       sel('idir', 'Sort direction', [['asc', 'Ascending'], ['desc', 'Descending']], v.dir));
     return tools;
@@ -772,8 +786,10 @@
       return el;
     }
     const shown = shownIssues(all);
-    el.append(h('h3', 'board-head', `Open issues · ${shown.length}`));
-    if (all.length) el.append(h('p', 'board-from help-line', 'Select issues. Hold stops them. Queue lets Conveyor pick them. Order first builds them first.'));
+    const summary = h('div', 'queue-summary');
+    summary.append(h('h3', 'board-head', `Open issues · ${shown.length}`));
+    if (all.length) summary.append(h('p', 'board-from help-line', 'Select issues. Hold stops them. Queue lets Conveyor pick them. Order first builds them first.'));
+    el.append(summary);
     const v = issueChoice(), head = h('div', 'queue-columns');
     el.append(issueTools(all, v), issueActs(all, shown));
     head.append(h('span'));

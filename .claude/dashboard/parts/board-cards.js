@@ -6,7 +6,7 @@
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf, holdGroup, groupTitle,
     unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
-    ownCols, projectOf, seats, seatsNote, seatSummary, draw, guarded, sorted, selKey, selBox;
+    ownCols, projectOf, seats, seatsNote, seatSummary, draw, guarded, sorted, selKey, selBox, facts, areaName, openBy;
 
   // ---- the cards ----
   const changedText = (login) => `Changed by @${login} after your yes: read it again to build it`;
@@ -387,19 +387,29 @@
   }
   // ---- a card's own builder, reviewer and judge: parts/board-seats.js (projectOf, seats, seatsNote) ----
 
-  // Compact Queue Studio list row: always-on checkbox, #N, clean priority badge, title, concise status/hold tags
-  // (Split · N parts, no ICONS.quiet minus-bar glyph), and model summary. Full details live in parts/board-inspector.js.
-  function card(col, item) {
+  function issueCards(col, items) {
+    const by = openBy();
+    return items.map((item) => card(col, item, facts(item, by)));
+  }
+  function card(col, item, { pri, areas }) {
     const h = S.ctx.h, ctx = S.ctx, el = h('li', 'bcard'), sel = selKey(item);
     el.dataset.col = col; el.dataset.issue = String(item.issue);
     const selected = S.selected === item.issue;
-    if (selected) { el.classList.add('is-selected'); el.setAttribute('aria-current', 'true'); }
-    const head = h('div', 'row-main bcard-top');
-    head.append(...selBox(el, sel, `#${item.issue}`), ctx.issueLink(item));
-    if (item.priority) head.append(metaChip(item.priority, item.priority === 'P0' || item.priority === 'P1' ? 'warn' : 'quiet'));
-    head.append(h('span', 'board-title', item.title || 'untitled'));
+    if (selected) el.classList.add('is-selected');
+    if (selected && S.expanded === item.issue) el.setAttribute('aria-current', 'true');
+    const head = h('div', 'row-main bcard-top'), body = h('div', 'queue-body'), ref = ctx.issueLink(item);
+    ref.classList.add('sha-chip');
+    head.append(...selBox(el, sel, `#${item.issue}`));
+    if (col === 'queue' && num(item.next) !== null) head.append(h('span', 'chip chip-info', `#${item.next}`));
+    head.append(body);
+    body.append(ref);
+    if (pri) body.append(metaChip(pri, col === 'queue' ? 'warn' : 'quiet'));
+    areas.forEach((area) => body.append(metaChip(areaName(area), 'quiet')));
+    const tags = cardTags(col, item);
+    if (!tags.childElementCount) tags.append(metaChip(col === 'queue' ? 'Queued' : 'Held', col === 'queue' ? 'ok' : 'warn'));
+    body.append(tags, h('span', 'board-title', item.title || 'untitled'));
     el.append(head);
-    waitingCard(el, col, item);
+    waitingCard(el, col, item, tags);
     return el;
   }
   // The tag of a queued row of a kind whose lanes all hold a card while lending is off (the snapshot's queue.laneBusy,
@@ -427,7 +437,7 @@
   // The chip of a Held card's reason r (its words t, chipsOf): a split's hold names its slice cards as card chips in the
   // Inspector (splitChip) or as a compact part count on list rows (splitCompactChip); a rule's skip names its rule as code.
   function heldChip(item, r, t, compact = false) {
-    const R = window.DASH_REASONS, kind = r && r.kind, tone = kind === 'you' ? 'warn' : 'quiet';
+    const R = window.DASH_REASONS, kind = r && r.kind, tone = compact || kind === 'you' ? 'warn' : 'quiet';
     if ((kind === 'split' || kind === 'you' || kind === 'card') && t === splitHold(item)) {
       return compact ? splitCompactChip(item, 'info') : splitChip(item, tone);
     }
@@ -496,9 +506,8 @@
   // plain text; any other r is its text.
   const refOf = (url) => (r) => { const x = S.ctx.text.issueRef(url, r); return x ? S.ctx.issueLink(x.url || x.name ? x : { ...x, repo: S.d.repo }) : String(r); };
   // Compact row body in Held or Queue (card). Row drag, arrow keys and phone move buttons stay active with checkboxes.
-  function waitingCard(el, col, item) {
-    const h = S.ctx.h, tags = cardTags(col, item);
-    tags.classList.add('bcard-meta');
+  function waitingCard(el, col, item, tags) {
+    const h = S.ctx.h;
     const isSplit = Boolean(splitHold(item) || slicesOf(item).length);
     const mine = typeof item.repo !== 'string' || !item.repo || item.repo === S.d.repo;
     if (isSplit) {
@@ -506,7 +515,6 @@
     } else if (mine && num(item.issue) !== null && item.issue > 0) {
       tags.append(h('span', 'board-seat-summary', seatSummary(item, projectOf(S.d.repo))));
     }
-    if (tags.firstChild) el.append(tags);
     if (col === 'held' && S.unlabeled.has(item.issue)) unlabeledNotice(el);
     statusNotices(el, item, 'released');
     moves(el, item, col);
@@ -876,9 +884,9 @@
   window.DASH_APP.part('board-cards', function (shared) {
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf, holdGroup, groupTitle,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
-      ownCols, projectOf, seats, seatsNote, seatSummary, draw, guarded, sorted, selKey, selBox } = shared);
+      ownCols, projectOf, seats, seatsNote, seatSummary, draw, guarded, sorted, selKey, selBox, facts, areaName, openBy } = shared);
     return { chipsOf, splitChip, splitWaits, splitHold, sliceList, heldWhy, depList, depForm, dependsOnOf, startNow, changeView,
-      queueStatusTags, statusNotices, metaChip, heldChip, refOf, rulesLink, card, foot, footItem, footChanged, footNote, pickState, stateRecord, nowSaid,
+      queueStatusTags, statusNotices, metaChip, heldChip, refOf, rulesLink, issueCards, foot, footItem, footChanged, footNote, pickState, stateRecord, nowSaid,
       startOn, laneWait, drawn, startable, movesOf, depend, depNumbers, waitingChip };
   });
 })();
