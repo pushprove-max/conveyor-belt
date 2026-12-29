@@ -19,18 +19,22 @@ def fingerprint(kind: bytes, path: bytes, observed: bytes) -> bytes:
     try:
         info = os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
-        if kind == b"m":
+        if kind in (b"m", b"M"):
             return b"-"
         raise
-    if kind == b"m":
+    if kind in (b"m", b"M"):
         raise ValueError("the missing path now exists")
     mode = info.st_mode
     if observed and observed != version(kind, path, info):
         raise ValueError("the input changed after the test read it")
-    if kind == b"d":
+    if kind in (b"d", b"D"):
         if not stat.S_ISDIR(mode):
             raise ValueError("expected a folder")
-        return hashlib.sha256(b"".join(name + b"\0" for name in sorted(os.listdir(path)))).hexdigest().encode()
+        names = os.listdir(path)
+        if (kind == b"D" and b"__pycache__" in names
+                and stat.S_ISDIR(os.lstat(os.path.join(path, b"__pycache__")).st_mode)):
+            names.remove(b"__pycache__")
+        return hashlib.sha256(b"".join(name + b"\0" for name in sorted(names))).hexdigest().encode()
     return file_digest(path, mode)
 
 
@@ -112,6 +116,16 @@ def parse(manifest: str, store: bool, root: bytes, parser: str, reads: bool = Fa
                     or (kind == b"R" and not re.fullmatch(rb"(?:[a-zA-Z_]\w*,)*:[0-9a-f]{64}", expected))
                     or (sep and (not expected or b"\t" in expected))):
                 raise ValueError(f"line {number}, {os.fsdecode(line)}: invalid read manifest line")
+            # Cold imports probe the cache before creating it. Warm ones can read only bytecode.
+            if kind in (b"D", b"M") and os.path.basename(path) == b"__pycache__":
+                continue
+            if kind in (b"F", b"M") and path.endswith(b".pyc"):
+                match = re.fullmatch(rb"(.*/)?__pycache__/([^./]+)\.[\w-]+(?:\.opt-[a-zA-Z0-9]+)?\.pyc", path)
+                if match:
+                    if kind == b"M":
+                        continue
+                    path = (match[1] or b"") + match[2] + b".py"
+                    key = b"F " + path
             if loaded:
                 if kind == b"S":
                     lines.add(key)
@@ -171,7 +185,7 @@ def checked(manifest: str, store: bool, batch: str, root: bytes, config: bytes, 
     for key, (number, expected) in outside.items():
         try:
             key, path = resolve(key, root, config)
-            kind = key[:1].lower()
+            kind = key[:1]
             if key not in seen:
                 seen[key] = fingerprint(kind, path, expected if store else b"")
                 if batch:

@@ -1029,6 +1029,9 @@ a function the test did not call. It checks the functions the test called, the n
 and the code outside them. If the test also reads the file as text or prints a function, Conveyor checks the whole
 file. It does the same if it cannot tell where functions start and end or if the call record is incomplete.
 
+When Python reads a compiled file in `__pycache__`, Conveyor checks the whole `.py` source file.
+It ignores the `__pycache__` folder in folder lists and skips lists of its contents.
+
 When a test reads a folder linked from the main checkout by `linkFromMain`, Conveyor checks the link and the
 package files in each parent folder up to the checkout root. The test runs again when a matching file changes.
 

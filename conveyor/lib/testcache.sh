@@ -211,7 +211,7 @@ tc_inputs() {
 }
 # Hash those inputs with the current test file and each manifest line in order: an F or M path with its hash (cachesums() of the path alone: its mode and
 # blob, its link, folder, or `-` for missing), a D folder with the hash of its listing (each name in it, with a / after
-# a folder, the hidden ones too; untracked files count, as a glob sees them). Outside and R lines already carry their
+# a folder, including hidden and untracked entries except __pycache__/). Outside and R lines already carry their
 # hash, checked by tc_lines before either a digest lookup or a changed-path check.
 tc_digest() { # <worktree> <test file> <checked lines> <manifest> [store]
   local d e p ls n=0 rc=0 inputs=${TC_CMD-}
@@ -224,7 +224,10 @@ tc_digest() { # <worktree> <test file> <checked lines> <manifest> [store]
     n=$((n + 1))
     if [ -d "$1/$p" ] && [ ! -L "$1/$p" ]; then
       ls=$(cd "$1/$p" && shopt -s nullglob dotglob && for e in *; do
-        if [ -d "$e" ] && [ ! -L "$e" ]; then printf '%s/\n' "$e"; else printf '%s\n' "$e"; fi; done) || { rc=1; break; }
+        if [ -d "$e" ] && [ ! -L "$e" ]; then
+          [ "$e" = __pycache__ ] || printf '%s/\n' "$e"
+        else printf '%s\n' "$e"; fi
+      done) || { rc=1; break; }
       LC_ALL=C sort <<<"$ls" > "$d/l$n"
     elif [ -e "$1/$p" ] || [ -L "$1/$p" ]; then echo 'not a folder' > "$d/l$n"
     else echo missing > "$d/l$n"; fi
