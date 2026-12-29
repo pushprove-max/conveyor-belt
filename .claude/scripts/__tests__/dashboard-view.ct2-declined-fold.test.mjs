@@ -12,7 +12,7 @@ const line = (id, time) => ({ repo: 'sample', id, time: iso(time), card: `c-${id
 // Bug it guards: a collapsed panel is not drawn (app-feed.js, defer), so the line that left kept its time as the next to
 // leave, and every tick after it asked the collapsed panel to be drawn again, which counted its lines again, until it opened.
 test('Collapsed: a line that leaves drops the count once, and the next ticks do not count the panel again', async () => {
-  const w = v2({ tab: TAB('declined') }), d = full();
+  const w = v2({ pair: ['declined', 'belt'], open: ['declined'], tab: TAB('declined') }), d = full();
   // d0 leaves in 30 minutes, d1 in 4 days.
   d.panels.declined.data = { lines: [line('d0', T0 - KEEP + 1800000), line('d1', T0 - 3 * DAY)], rest: [] };
   deliver(w, d);
@@ -37,7 +37,7 @@ test('Collapsed: a line that leaves drops the count once, and the next ticks do 
 // but not its clock, which kept the old part's lines: once the old line left, no line was next to leave, so a line
 // of the new part that left stayed in the heading's count until the next snapshot.
 test('Collapsed: a line of a part given while collapsed drops the count when it leaves', async () => {
-  const w = v2({ tab: TAB('declined') }), d = full();
+  const w = v2({ pair: ['declined', 'belt'], open: ['declined'], tab: TAB('declined') }), d = full();
   // Part A: a0 leaves in 30 minutes.
   d.panels.declined.data = { lines: [line('a0', T0 - KEEP + 1800000)], rest: [] };
   deliver(w, d);
@@ -64,7 +64,7 @@ test('Collapsed: a line of a part given while collapsed drops the count when it 
 // Bug it catches (h34983e4763bf): app-feed.js tick() skipped panels whose p.state was still 'loading' (started
 // collapsed) or 'empty' (empty before collapsing), so expired findings stayed in Declined's heading count until refresh.
 test('Collapsed from start (loading): an expiring finding drops the heading count on the clock', async () => {
-  const w = v2({ tab: TAB('declined') }), d = full();
+  const w = v2({ pair: ['declined', 'belt'], tab: TAB('declined') }), d = full();
   d.panels.declined.data = { lines: [line('c0', T0 - KEEP + 1800000)], rest: [] };
   deliver(w, d);
   await settle();
@@ -81,7 +81,7 @@ test('Collapsed from start (loading): an expiring finding drops the heading coun
 // Bug it catches (h34983e4763bf): Declined collapsed while empty stayed in p.state === 'empty', so a finding delivered
 // while collapsed stayed in the heading count after it expired.
 test('Collapsed from empty: a finding delivered while collapsed drops from the heading count when it expires', async () => {
-  const w = v2({ tab: TAB('declined') }), d = full();
+  const w = v2({ pair: ['declined', 'belt'], open: ['declined'], tab: TAB('declined') }), d = full();
   d.panels.declined.data = { lines: [], rest: [] };
   deliver(w, d);
   await settle();

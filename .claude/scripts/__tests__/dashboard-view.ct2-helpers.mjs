@@ -43,7 +43,16 @@ ${SHELL_ALERTS}
 ${NOTIFY}
 ${SHELL}`;
 // o: boot()'s options; o.before runs before the page's files, o.extra after them. The document is index.html's.
-export const v2 = (o = {}) => boot({ ...o, doc: V2, extra: `${o.before || ''}\n${PAGE}\n${o.extra || ''}` });
+// Fold tests put the named modules together on a shared view. A lone module never offers a fold.
+export function v2(o = {}) {
+  const pair = o.pair ? `{
+    const pair = ${JSON.stringify(o.pair)};
+    for (const [, , ids] of Object.values(CT_SHELL.SUBS).flat()) {
+      if (ids?.length === 1 && pair.includes(ids[0])) ids.push(pair.find(id => id !== ids[0]));
+    }
+  }` : '';
+  return boot({ ...o, doc: V2, extra: `${o.before || ''}\n${PAGE}\n${pair}\n${o.extra || ''}` });
+}
 // The window's size now (jsdom's own innerWidth and innerHeight replaced), and its resize event. A max-width media
 // query follows the new width, as in a browser (boot() fixes it at the width the page opened at).
 export const resizeTo = (w, width, height) => {
@@ -60,7 +69,7 @@ export const v2Open = (tab) => v2({ tab, open: LIST.flatMap(family).filter((x) =
 // never reads. o: more of boot()'s options.
 export const telemetryPage = (id, o = {}) => v2({ list: [id], query: `?tab=overview&view=${id}`, ...o });
 // Health Status (panels/health.js): the labels of its failing rows, in order, and the line (dd) of the row labelled label.
-export const failingRows = (w) => Array.from(panel(w, 'health').querySelectorAll('.panel-body > dl.checks > dt'), (dt) => dt.dataset.check);
+export const failingRows = (w) => Array.from(panel(w, 'health').querySelectorAll('[data-key="checks"] > dl.checks > dt'), (dt) => dt.dataset.check);
 export const dd = (w, label) => panel(w, 'health').querySelector(`dt[data-check="${label}"]`).nextElementSibling;
 // Health Status (panels/health.js) with d's data drawn; o: more of boot()'s options.
 export function healthPage(d, o = {}) {
@@ -200,7 +209,7 @@ export const panelState = {
     const [text, own] = partText(id, full(), (p) => assert.equal(p.querySelector('.skeleton'), null, 'the loading skeleton is gone'));
     for (const s of SAYS[id].data) assert.ok(text.includes(s), `${id} shows "${s}": ${text}`);
     const p = shown(own, id);
-    assert.equal(p.querySelector('.panel-count').textContent, SAYS[id].count);
+    assert.equal(own.document.getElementById(`panel-${id}-count`).textContent, SAYS[id].count);
     return p.dataset.state;
   },
   empty(id) {

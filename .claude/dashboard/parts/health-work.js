@@ -19,7 +19,12 @@
     };
     const det = h('details', 'work-now');
     det.open = w.open;
-    det.addEventListener('toggle', () => { w.open = det.open; if (det.open && !w.data && !w.error) read(); });
+    det.addEventListener('toggle', ({ currentTarget }) => {
+      if (!currentTarget.isConnected || w.open === currentTarget.open) return;
+      w.open = currentTarget.open;
+      if (w.open && !w.data && !w.error) read();
+      else ctx.redraw();
+    });
     det.append(h('summary', null, 'Work now'));
     const pct = (n) => `${Number(n) || 0}% of a core`;
     const procs = (list) => {

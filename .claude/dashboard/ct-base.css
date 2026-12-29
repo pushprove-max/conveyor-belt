@@ -349,7 +349,7 @@ button, input { font: inherit; color: inherit; }
 .plan-activity-empty { margin: 0; color: var(--muted); }
 .plan-spinner { width: 15px; height: 15px; border-radius: 50%; border: 2.5px solid var(--border); border-top-color: var(--accent); flex: none; }
 .plan-tools { width: 100%; justify-content: space-between; gap: 6px var(--sp-3); }
-.plan-head h1 { margin: 0; }
+.plan-head h2 { margin: 0; }
 .plan-menu { position: relative; }
 .plan-menu .ct-pop {
   position: absolute; top: 100%; right: 0; width: max-content; max-width: min(32ch, 80vw);
@@ -411,7 +411,7 @@ button, input { font: inherit; color: inherit; }
 .plan-label { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .saved-card.is-selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .plan-intro { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); margin-bottom: var(--sp-2); }
-.plan-intro h1 { margin: 0; font-size: var(--fs-lg); }
+.plan-intro h2 { margin: 0; font-size: var(--fs-lg); }
 .shot-count { color: var(--accent); }
 .composer-card .btn-xs { background: var(--surface); }
 .new-plan { text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: var(--sp-3); }
@@ -570,7 +570,7 @@ dialog.plan-confirm.plan-edit-modal { width: min(1120px, 94vw); max-width: 94vw;
 .plan-dec-main .doc-header { text-align: center; margin-bottom: var(--sp-3); }
 .plan-dec-head-acts { margin-top: var(--sp-3); display: flex; justify-content: center; gap: var(--sp-2); flex-wrap: wrap; }
 :is(.plan-decisions, .plan-doc) .eyebrow { font-size: 0.72rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-bottom: var(--sp-1); }
-.plan-decisions .doc-header h1 { font-size: clamp(1.25rem, 2vw, 1.55rem); font-weight: 800; letter-spacing: -.02em; line-height: 1.25; margin: 0 0 6px; }
+.plan-decisions .doc-header h2 { font-size: clamp(1.25rem, 2vw, 1.55rem); font-weight: 800; letter-spacing: -.02em; line-height: 1.25; margin: 0 0 6px; }
 .plan-decisions .doc-desc { font-size: var(--fs-sm); color: var(--muted); max-width: 720px; margin: 0 auto; line-height: 1.45; }
 .plan-decisions .cat-pill { margin-bottom: 6px; }
 .step-pill, .opt-card, .qp-btn { font-family: inherit; white-space: normal; }

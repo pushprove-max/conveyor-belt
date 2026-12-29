@@ -166,7 +166,11 @@
   function tile(ctx, [key, label, figure, lines, vals]) {
     const t = ctx.h('div', 'figure metric-tile perf-tile');
     t.dataset.tile = key;
-    t.append(ctx.h('span', 'figure-label', label), ctx.h('span', `num${figure === NONE || figure.startsWith(`${NONE} `) ? ' unknown' : ''}`, figure),
+    const top = ctx.h('div', 'perf-tile-top'), values = vals.filter(num);
+    const metric = { ai: 'tok', cache: 'hit', slots: 'hook' }[key] || key;
+    const unit = CHARTS.find(([id]) => id === metric)[3];
+    top.append(ctx.h('span', 'figure-label', label), ctx.h('span', 'ct-mono', `hi ${values.length ? u(Math.max(...values), unit) : NONE}`));
+    t.append(top, ctx.h('span', `num${figure === NONE || figure.startsWith(`${NONE} `) ? ' unknown' : ''}`, figure),
       ...lines.map((l) => ctx.h('span', 'tile-sub', l)), spark(vals, label));
     return t;
   }
@@ -235,11 +239,11 @@
     const segs = WALL.map(([k, said], i) => [`fill-s${i + 1}`, num(w[k]) && w[k] > 0 ? w[k] : 0, said]);
     const total = segs.reduce((a, [, n]) => a + n, 0), box = ctx.h('div', 'perf-wall');
     box.dataset.key = 'wall';
-    const heading = ctx.h('h3', 'group-title', `Card wall-clock time (${name})`);
-    if (total) heading.append(ctx.h('span', 'ct-mono', `Total: ${ctx.took(total)}`));
+    const heading = ctx.h('h3', 'group-title', `Card Wall-Clock Time (${name})`);
+    if (total) heading.append(ctx.h('span', 'ct-mono', `Total: ${ctx.text.clockTook(total)}`));
     box.append(heading);
     if (!total) { box.append(ctx.h('p', 'unknown', `No card step ran in this time range (${name}).`)); return box; }
-    const said = segs.map(([cls, n, label]) => [cls, n, `${label} ${ctx.took(n)} (${Math.round((n / total) * 100)}%)`]);
+    const said = segs.map(([cls, n, label]) => [cls, n, `${label} ${ctx.text.clockTook(n)} (${Math.round((n / total) * 100)}%)`]);
     box.append(segbar(ctx, said, `Card wall-clock time: ${said.map(([, , t]) => t).join(', ')}`), legend(ctx, said.map(([cls, , t]) => [cls, t])));
     return box;
   }
@@ -282,7 +286,9 @@
       s('line', { x1: P, x2: W - P, y1: H - P, y2: H - P, class: 'axis' }));
     (Array.isArray(d.trend.tuning) ? d.trend.tuning : []).filter((m) => obj(m) && num(m.t) && mark(m.t) >= t0 && mark(m.t) <= t0 + span)
       .forEach((m) => svg.append(s('line', { x1: x(mark(m.t)), x2: x(mark(m.t)), y1: 0, y2: H - P, class: 'perf-tuning' }, s('title', null, `Tuning applied, ${at(ctx, m.t)}`))));
-    svg.append(s('path', { d: pts.map(([t, v], i) => `${i ? 'L' : 'M'}${x(t)} ${y(v)}`).join(''), class: 'perf-line' }),
+    const line = pts.map(([t, v], i) => `${i ? 'L' : 'M'}${x(t)} ${y(v)}`).join('');
+    svg.append(s('path', { d: `${line} V${H - P} H${x(t0)} Z`, class: 'perf-area' }),
+      s('path', { d: line, class: 'perf-line' }),
       ...pts.map(([t, v]) => s('circle', { cx: x(t), cy: y(v), r: 3, class: 'perf-pt' }, s('title', null, `${at(ctx, t)}: ${u(v, unit)}`))));
     fig.append(svg);
     return fig;
@@ -294,8 +300,10 @@
     box.dataset.key = 'charts';
     const lens = bar(ctx, 'Lens', LENSES, S.lens, (id) => { S.lens = id; ctx.redraw(); });
     grid.append(...CHARTS.filter((c) => S.lens === 'all' || c[1] === S.lens).map((c) => chart(ctx, c, d)));
-    box.append(ctx.h('h3', 'group-title', `Telemetry charts (${grid.childElementCount} of ${CHARTS.length})`), lens, grid);
-    if (grid.querySelector('.perf-tuning')) box.append(window.DASH_APP.use('metrics-spark').legend(ctx, [['dash dash-tuning', 'Tuning applied']]));
+    const head = ctx.h('div', 'group-title', `Telemetry Charts (${grid.childElementCount} of ${CHARTS.length})`);
+    head.append(lens);
+    box.append(head, grid);
+    if (grid.querySelector('.perf-tuning')) head.append(window.DASH_APP.use('metrics-spark').legend(ctx, [['dash dash-tuning', 'Tuning applied']]));
     return box;
   }
   const CMD = 200; // the characters of a process's command shown, as Work now's (dashboard.sh --work)
@@ -306,7 +314,7 @@
   function consumers(ctx, d) {
     const h = ctx.h, box = h('div', 'perf-top'), top = obj(d.top) ? d.top : null;
     box.dataset.key = 'top';
-    box.append(h('h3', 'group-title', 'Top consumers now'));
+    box.append(h('h3', 'group-title', 'Top Consumers Now'));
     const list = (k) => (top && Array.isArray(top[k]) ? top[k].filter(obj) : []), groups = list('groups'), other = list('other');
     if (!top) { box.append(h('p', 'unknown', 'The machine could not list its processes.')); return box; }
     if (!groups.length && !other.length) { box.append(h('p', 'unknown', 'Nothing is busy.')); return box; }
@@ -336,7 +344,15 @@
   // The tab: the machine (when the host file names a build machine), its range and Pause, then the reading's tiles,
   // its anomaly callouts, the wall-clock bar, the charts of the lens picked and the top consumers. el is the panel's element, which Live
   // checks is in view.
-  function view(ctx, el, { bar, button, readAge, targets, tune }) {
+  // Each statistic can arrive on its own, including a last wait before a percentile exists.
+  function waits(dispatch, format) {
+    return ['start', 'push'].flatMap((action) => [
+      [`Last ${action} wait`, dispatch?.[action]],
+      [`95th percentile of ${action} waits`, dispatch?.[action + 'P95']],
+    ]).filter(([, seconds]) => Number.isFinite(seconds)).map(([label, seconds]) => [label, format(seconds)]);
+  }
+
+  function view(ctx, el, { bar, button, readAge, targets, tune }, records) {
     Object.assign(S, { on: true, ctx, el });
     go();
     const h = ctx.h, box = h('div', 'perf'), head = h('div', 'perf-head');
@@ -353,9 +369,22 @@
       m.dataset.key = 'targets';
       head.append(m);
     }
-    head.append(ranges, p);
-    box.append(head);
     const name = RANGES.find(([id]) => id === S.range)[1];
+    head.append(ranges, p);
+    if (S.error) head.append(ctx.chip('Read failed', 'quiet'));
+    else if (S.range === '5m' && !S.data && !S.paused) head.append(ctx.chip('Reading…', 'quiet'));
+    else if (S.range === '5m') head.append(S.paused ? ctx.chip('Paused', 'quiet') : ctx.chip(`Live · ${EVERY / 1000} s poll`, 'ok'));
+    else head.append(ctx.chip(`Window: ${name}`, 'quiet'));
+    box.append(head);
+    for (const record of records || []) {
+      const figures = waits(record.dispatch, ctx.text.clockTook);
+      if (!figures.length) continue;
+      const section = h('div', 'perf-waits');
+      section.dataset.key = `waits:${record.repo}`;
+      section.append(h('h3', 'group-title', `Dispatch waits · ${record.repo}`));
+      for (const [label, value] of figures) section.append(ctx.text.measure(label, value));
+      box.append(section);
+    }
     if (S.error) box.append(h('p', 'work-state', `The Board could not read the performance: ${S.error}`));
     if (!S.data) {
       if (!S.error) box.append(h('p', 'work-state', S.paused && S.range === '5m' ? `${name} is paused: Resume reads it.` : `Reading the performance (${name})…`));
@@ -368,5 +397,5 @@
     box.append(grid, callouts(ctx, S.data, button, tune), breakdown(ctx, S.data, name), charts(ctx, S.data, bar), consumers(ctx, S.data));
     return box;
   }
-  window.DASH_APP.part('health-perf', (shared) => ({ view: (ctx, el) => view(ctx, el, shared), leave, stop, wake, anomalies }));
+  window.DASH_APP.part('health-perf', (shared) => ({ view: (ctx, el, records) => view(ctx, el, shared, records), leave, stop, wake, anomalies, waits }));
 })();

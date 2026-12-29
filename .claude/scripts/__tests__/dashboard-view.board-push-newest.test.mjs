@@ -106,8 +106,8 @@ test('Push & Checks: a release suite newer than the failed action run keeps Push
   const runs = [line({ kind: 'release', version: '1.36.0', state: 'passed', failed: 0 })];
   const ctl = two({ last: actionLast(), runs }, () => {}).querySelector('section[data-repo="sample"] [data-push="full-test"] .board-push-last');
   assert.match(said(ctl), /by release 1\.36\.0/, said(ctl));
-  const b = anywayIn(ctl);
-  assert.ok(b, `Push anyway under the release line: ${flat(ctl)}`);
+  const b = anywayIn(ctl.closest('.board-push').querySelector('[data-push="landed"]'));
+  assert.ok(b, 'Push anyway in the same project’s action row');
   assert.equal(b.dataset.run, '0123456789ab', 'it pushes over the action run');
   // Push anyway eligibility (canAnyway): dashboard-logic.board-push.test.mjs.
 });

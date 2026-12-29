@@ -70,6 +70,11 @@
     close(false);
     if (was && was.el === el) return false;
     if (fill) fill();
+    if (el.id === 'steer') {
+      const { left, bottom } = button.getBoundingClientRect();
+      el.style.setProperty('--chip-left', left + 'px');
+      el.style.setProperty('--chip-bottom', bottom + 'px');
+    }
     show('popover', el, button, button);
     const f = focusables(el)[0];
     DASH_FOCUS.focusQuiet(f);

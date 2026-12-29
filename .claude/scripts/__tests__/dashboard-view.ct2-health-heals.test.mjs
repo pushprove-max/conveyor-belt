@@ -347,19 +347,15 @@ test('Dashboard code of an installed Board says Installed with no next step; a c
 
 const dataRow = (w) => dd(w, 'Age of the data on this page');
 
-// Bug it catches: when alive.js brought another heard time between data, tick() drew the row again (dataRow) with a
-// plain "Next:", not the label the panel's own draw gives it (textParts). The row stays a warning, so the panel is
-// not drawn again to put the label back.
-test('the Data row drawn again by tick keeps its Next label', () => {
+test('the Data warning keeps its advice off the row when a heartbeat redraws it', () => {
   const d = full();
   health(d).stream = { live: true, heardAt: iso(T0), since: null, error: null };
   const w = page(d);
-  const next = () => dataRow(w).querySelector('.check-next');
-  assert.ok(next().querySelector('.text-next'), 'the panel draw gives the label');
+  assert.equal(dataRow(w).querySelector('.check-next'), null);
   beat(w, iso(w.clock));
   tick(w, 1000);
-  assert.match(next().textContent, /open its live feed again/, 'tick drew the row again with its new next step');
-  assert.ok(next().querySelector('.text-next'), `the row drawn by tick lost the label: ${next().outerHTML}`);
+  assert.match(dataRow(w).querySelector('.chip').title, /open its live feed again/);
+  assert.equal(dataRow(w).querySelector('.check-next'), null);
 });
 
 // Bug it catches: when alive.js dropped an expired heartbeat, the age jumped back to data.js's heardAt, the time of
@@ -432,24 +428,24 @@ test('Health renders Conveyor version checks when conveyorUpdate is present and 
   assert.doesNotMatch(ver.textContent, /\d{4}-\d{2}-\d{2}T/, 'no raw ISO timestamp in Conveyor version row');
   assert.match(ver.textContent, /Admin only/);
   assert.equal(ver.querySelector('button[data-act="update-unpin"]'), null, 'non-admin sees no Unpin button');
-  assert.equal(ver.querySelector('button[data-act="update-check"]'), null, 'non-admin sees no Check now button');
+  assert.equal(panel(w, 'health').querySelector('button[data-act="update-check"]'), null, 'non-admin sees no Check now button');
   assert.ok(ver.querySelector('code'), 'backtick identifiers rendered as code spans');
   assert.doesNotMatch(ver.textContent, /`/, 'no raw backticks left in Conveyor version row');
   assert.match(dd(w, 'CLI launcher').textContent, /Synced/);
   assert.match(dd(w, 'Pinned projects').textContent, /payments-core/);
   assert.equal(dd(w, 'Conveyor version').closest('details.checks-fine'), null, 'Conveyor version stays visible outside fold');
-  const faultsWithoutDrift = Number(panel(w, 'health').dataset.faults);
+  const faultsWithoutDrift = Number(panel(w, 'health').querySelector('.panel-body').dataset.faults);
 
   w.DASH_APP.update.setMe({ user: 'owner', role: 'admin' });
   w.DASH_APP.update.act('hide', cu, null);
   const admVer = dd(w, 'Conveyor version');
   assert.ok(admVer.querySelector('button[data-act="update-unpin"]'), 'admin sees Unpin button');
-  assert.ok(admVer.querySelector('button[data-act="update-check"]'), 'admin sees Check now button');
+  assert.ok(panel(w, 'health').querySelector('.health-actions button[data-act="update-check"]'), 'admin sees Check now button');
 
   const dDrift = full();
   health(dDrift).conveyorUpdate = { ...cu, board: { version: '1.59.0', commit: SHA_PIN }, drift: true };
   const wDrift = page(dDrift, { list: ['health', 'board'] });
-  assert.equal(Number(panel(wDrift, 'health').dataset.faults), faultsWithoutDrift + 1, 'drift adds 1 warning fault');
+  assert.equal(Number(panel(wDrift, 'health').querySelector('.panel-body').dataset.faults), faultsWithoutDrift + 1, 'drift adds 1 warning fault');
   assert.match(dd(wDrift, 'Host / Board drift').textContent, /Version mismatch/);
   assert.equal(dd(wDrift, 'Host / Board drift').querySelector('button[data-act="update-sync-board"]'), null, 'non-admin sees no Sync Board button');
 

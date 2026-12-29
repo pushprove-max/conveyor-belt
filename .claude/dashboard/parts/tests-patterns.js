@@ -896,7 +896,7 @@
     const { strip, tabs } = facts(pending, shown.length - pending.length, harm, drop, clusters.length, ready, impact, counts, historyCount);
     const scan = ps(), n = num(scan.commitsSinceWatermark);
     const info = typeof scan.watermarkSha === 'string' ? `${n === null ? 'Unknown commits' : plural(n, 'commit', 'commits')} since last scan · Watermark ${scan.watermarkSha.slice(0, 7)}` : 'Not scanned yet';
-    el.append(verify().panelHeadEl('Commit Patterns', chips, info), strip);
+    el.append(verify().panelHeadEl(chips, info), strip);
     const day = l && dayOf(l.start || l.end);
     const mark = h('span', 'tests-patterns-mark', l ? `Last scan: ${S.ctx.when(l.end || l.start, { showZone: true })} · ${plural(pats.length, 'pattern', 'patterns')}, ${plural(shown.length, 'card', 'cards')}.` : 'No completed scan yet.');
     if (day) tabs.append(h('span', 'vfy-utility', `Counts as of ${day}`));

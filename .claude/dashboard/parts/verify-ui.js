@@ -72,9 +72,10 @@ window.DASH_APP.part('verify-ui', (ctx) => {
     return tile;
   }
 
-  function panelHeadEl(title, chips, facts) {
-    const head = ctx.h('header', 'vfy-head');
-    head.append(ctx.h('h3', '', title), ...chips, filled('span', 'vfy-utility', facts));
+  function panelHeadEl(chips, facts) {
+    const head = ctx.h('div', 'vfy-head');
+    head.append(...chips);
+    if (facts) head.append(filled('span', 'vfy-utility', facts));
     return head;
   }
 
@@ -162,6 +163,15 @@ window.DASH_APP.part('verify-ui', (ctx) => {
     return pair;
   }
 
-  return { selectionCounts, invertVisible, radarBars, selToolbarEl, kpiTileEl, panelHeadEl, scanBarEl, countEl,
+  function filterButtons(label, choices, current, change) {
+    const labels = new Map(choices);
+    const group = pillsEl(labels.keys(), current, change, (value) => labels.get(value));
+    group.className = 'seg';
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', label);
+    return group;
+  }
+
+  return { filterButtons, selectionCounts, invertVisible, radarBars, selToolbarEl, kpiTileEl, panelHeadEl, scanBarEl, countEl,
     table, searchEl, pillsEl, inlineDismissEl, radarBarsEl, quotePairEl };
 });

@@ -116,6 +116,7 @@ test('v2 Setup: a record with every rule is asked each row the Rules panel draws
   // Finish: the last step's defaults, then onboarded.
   const fin = (await sent(w, () => act(box(w), 'onboard-next').click())).at(-1);
   assert.equal(fin.action, 'onboarded');
+  assert.equal(w.document.activeElement, w.document.getElementById('page-title'), 'Finish must not lose focus on the hidden panel title');
   assert.deepEqual([...fin.args].sort(), all.filter((k) => k !== 'judge-always').sort(), 'Finish records each rule asked (Always accept is the Judge\'s)');
 });
 
@@ -175,6 +176,15 @@ test('Opening Setup directly draws Step 0 and Quiet hours before the Rules panel
   assert.ok(act(box(w), 'onboard-step-0'));
   toBelt(w);
   assert.ok(act(box(w), 'quiet-window'));
+});
+
+test('Set up later returns focus to the page title instead of the hidden Rules panel title', () => {
+  const w = v2({ query: '?tab=rules&view=setup&repo=sample' });
+  deliver(w, snap(null));
+  const later = act(box(w), 'onboard-later');
+  later.focus();
+  later.click();
+  assert.equal(w.document.activeElement, w.document.getElementById('page-title'));
 });
 
 test('Setup can return directly from a later group to Step 0 without saving the intervening groups', async () => {

@@ -596,9 +596,8 @@ If the live feed stops, the Board keeps the open Tests or Self-heals list on scr
 When you use a compact Board snapshot with `shots` or `mockup-diff.mjs`, the tool reads both lists from the
 project host before it draws the page.
 
-A help line under a part of a panel says what that part means, for example under the heading of On the belt. A panel
-that is empty, or that cannot show its data, has no help line. The note under **Pause <project> after current** and
-the note under **Pause all projects** say what the button does, at each width.
+A help line under a part of a panel says what that part means. In **On the Belt**, press **?** beside the
+controls to read about the steps, the count and the pause buttons.
 
 - **Live Floor, Queue and Telemetry**: these destinations hold the panels **Pause and stop**, **Needs you**, **Health**,
   **On the belt**, **Lanes**, **Held and queued issues**, **All open issues**, **Push & Checks**, **Metrics**, **Cost**,
@@ -608,8 +607,9 @@ the note under **Pause all projects** say what the button does, at each width.
   is zero, the title is "Conveyor Board".
   The same actions as Pause and stop, Pause all projects, Push & Checks and Needs you are on the actions tab of the
   `/pulse` pane in Claude Code ([The actions tab](units.md#the-actions-tab)).
-  - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, a **For…** timed-pause
-    menu (**1 hour**, **2 hours**, **4 hours**, and **Until next 5h reset** when a future reset time is known), **Stop now and requeue N cards** and
+  - The **Pause and stop** controls sit beside **List** and **Stages**. Use **Pause after current**,
+    **Timed pause…** or **Stop now and requeue N cards**. The menu offers **1 hour**, **2 hours**, **4 hours**
+    and **Until next 5h reset** when the Board knows the next reset time. Press **?** for the project's state and
     the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. When a timed pause
     is active, a **Resumes in <remaining>** chip shows the live countdown beside the state chip (hover it for the end
     time). This is the one pause of a project. The pause is saved within seconds of your click, also while
@@ -754,7 +754,7 @@ the note under **Pause all projects** say what the button does, at each width.
     share as a percent, and the declined findings by kind as count tiles, such as **2** claim wrong. A declined finding keeps the kind
     of the ruling it had at that review, also when it is ruled again later. Only a review that the judge ruled on
     counts. On a phone, each reviewer is a block with a label over each figure.
-  - **Held and queued issues** stacks **Up Next (build order)** above **Held Back**, beside the **Issue Inspector** (a drawer at the right on narrow screens). A card that Conveyor builds or reviews is in On
+  - **Held and queued issues** stacks **Up Next, Build Order** above **Held Back**. Open a row to see its **Issue Inspector**. A card that Conveyor builds or reviews is in On
     the belt. A card that stops for you is in Needs you. A card that landed today is in Landed Today. In those three
     panels, a card of the project shown has its **Done when** line, its stalls, its split and its seats
     ([Settings for one card](#settings-for-one-card)) under its row. You can also read the items on an archived card.
@@ -840,32 +840,29 @@ the note under **Pause all projects** say what the button does, at each width.
     and amber in all other cases. When the next review answered findings of this review, the line shows a chip such as
     "2 of 2 fixes hold". While the Board reads the findings, the line shows "Reading the findings…". When the read
     fails, it shows "The findings did not come:" and why. An open line stays open when the Board updates.
-  - Follow-up cards: the head of **On the belt** shows a chip such as "2 follow-ups" after its count. It counts the
-    review follow-up cards on the belt, with or without a GitHub issue. A card that landed and waits for its push or
-    for its issue to close is not counted. The head of **Up Next (build order)** shows a chip such as "3 follow-ups".
+  - A chip beside **Stages** counts review follow-ups in the queue or on hold. It leaves out cards on the belt.
+    The head of **Up Next, Build Order** shows a chip such as "3 follow-ups".
     It counts follow-up issues in Queue and follow-up cards that can start. Held cards stay in **Held**.
     Under Queue, one group lists the queued cards with no GitHub issue
-    ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Above the columns, one bar holds the
-    search box (**Search # or title…**), **Sort** (**Column order**, **Priority**, **Number**, **Time in column**) and
-    the direction toggle (`↑ Asc` or `↓ Desc`). The row below shows **Status**, **Priority**, **Area**, **Label** and
-    **? Why held**. **Status** shows the open issue count for the active view, such as **Status: All (12)**, and opens
+    ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Above the list, one row holds
+    **Search # or title…**, **Status**, **Priority**, **Area**, **Label**, **Sort** and the direction button
+    (`↑ Asc` or `↓ Desc`). **Status** shows the open issue count for the active view, such as **Status: All (12)**, and opens
     a menu for **All**, **Up Next**, **Parents of parts**, **New, not released**, **Held by you**, **Held again after an edit**, **Held**,
     **Held by a label or skipped by a rule** and **On the belt** (plus
     **Landed, not pushed** and **Landed, open for unmet items** when any exist). A bucket with a count of 0 is disabled.
     Choosing **On the belt** lists the open issues with a card in work, each with its step and **Show its card**. An
     issue with filed parts counts under **Parents of parts** even while a part is in work. An issue released on the
     Board counts under **Up Next**, and one held on the Board counts under **Held by you**, until the next update says
-    otherwise. On a phone, choosing a held bucket opens **Held Back**. A filter hides empty columns and groups.
-    A line below the chips names the active bucket, such as "Showing 2 held by you", with
+    otherwise. On a phone, choosing a held bucket opens **Held Back**. A filter hides empty lists and groups.
+    A line above the filters names the active bucket, such as "Showing 2 held by you", with
     **Show all**. The **Status** counts always reflect all open issues and stay across updates. The selected filter
     clears when you leave **Held & Queued**. When an update cannot say how the open issues split, **Status** hides and a note explains why.
-    **? Why held** opens a popover that explains each hold reason and links to Rules. When follow-up cards exist, a row
-    under the chips adds them up: **6** follow-up cards, **2** on the belt, **2** queued, **1** held and, when present,
-    **1** follow-up issues queued.
+    **Follow-ups split** counts cards on the belt, queued cards and held cards. It lists queued follow-up
+    issues separately. Beside it, **? Why held** explains each hold and how to move a card. It links to Rules.
   - **Time in column** sorts issues by when they entered the column. If you hold an issue and queue it again,
     its time in **Queue** starts when you queue it again. The Board keeps that time when you switch projects and come back.
-  - Card buttons: in **On the belt**, a card's buttons follow its steps on the same line, at the left. **Inspect**
-    opens the Card Inspector on the first press and sends no command. Each command button below shows only while its
+  - In **On the Belt**, **Inspect** opens the Card Inspector on the first press and sends no command.
+    Open the last tab for the card's commands under the seats. Each command button below shows only while its
     command can act on the card now, and acts on the second press. The first press changes its text to say what the
     second press does.
     - **Skip tests, land** shows while the test run of the card's Test step runs. It does not show while the card
@@ -885,7 +882,7 @@ the note under **Pause all projects** say what the button does, at each width.
       step (unless it waits for room under the cap), or one that has begun filing its follow-ups or slices.
 
     The build machine's answer shows under the buttons. When the build machine refuses, the answer says why, and you
-    can press the button again. When the line has no room, the buttons go under the steps, at the left.
+    can press the button again.
 - **3D View** opens the Factory Floor. Each crate moves along its lane from **Build** to **Push**. An amber arc
   shows a return to an earlier step or a review that sent a card to **Fix**. Stuck cards have red lanes.
   The four bays show up to three cards each. On a phone the bays form two rows.
@@ -982,7 +979,7 @@ Meta. Plan decision shortcuts (`Alt+1` to `Alt+8`, `ArrowLeft` and `ArrowRight`)
 while a modal, dialog or drawer is open. `⌘K` (or `Ctrl+K`) opens the command palette from text fields and overlays
 unless a native dialog is open or a modal is busy. `Esc` closes an open modal, drawer or popover.
 
-The **Up Next (build order)** section of **Held and queued issues** lists the issues that Conveyor builds next, in order. Under them is
+The **Up Next, Build Order** section of **Held and queued issues** lists the issues that Conveyor builds next, in order. Under them is
 the group **Built, waiting for your PROD deploy**, with its count: the open issues labelled `awaiting-deploy`, which
 Conveyor never picks, each with how long it has waited. The group is closed until you click its heading.
 
@@ -994,11 +991,11 @@ foot has **Show fewer**, which shows the first rows again. A batch of cards is o
 you and Declined, **Show 5 more** adds the new rows under the rows that you see, and those rows do not change: an
 F-number explanation that you opened in Declined stays open.
 
-Every panel shows, in a fixed order and width. A panel's head collapses it, except on **Plan**, where the sole panel stays open. A collapsed panel still keeps its count in
-its head and in its destination up to date.
-When you open it, it shows its latest data. After the next update of the Board, a collapsed panel shows no buttons in
-its head, for example **Dismiss all** in Declined. Until that update, the buttons stay. They come back when you open
-it, with the latest count.
+The heading shows the view, its area in blue and the project scope. The page stays in the centre of the window
+and is at most 1360 pixels wide. A view with one panel stays open, even if you closed it on an earlier visit.
+If the panel has a count, it appears beside the page title.
+In **On the Belt**, press **?** to show the arrows that fold the controls and the cards. The count stays up to date.
+Open it to see the latest data.
 
 A running card's step changes on the Board at once. Its action, cost, tokens, reply count and time since its
 last output can be up to 15 s behind. Pulse shows the new action at once. Its figures can be up to
@@ -1228,9 +1225,9 @@ stays on **Show 100 more**. When that press shows the last rows, the button goes
 
 **Pause and stop** and **Push & Checks** on **Live Floor**, **Held and queued issues**, **All open issues** and
 **Queue forecast** on **Queue**, and the **Rules**, **Tests** and **Benchmarks** destinations hold one project at a
-time. With **Show** at **All projects** and two or more projects on the machine, the steering bar above the view picks
-which project those single-project panels steer (on **Live Floor**, **Push & Checks** also shows controls for each
-project that has something to push or check). Click **Filter whole Board to <project>** in the steering bar to set
+time. With **Show** at **All projects** and two or more projects on the machine, click the project name in the
+page heading. Pick a project for this view. On **Live Floor**, **Push & Checks** also shows controls for each
+project that has something to push or check. Click **Filter whole Board to <project>** in the same menu to set
 **Show** to that project. **Projects & Foremen** on **Telemetry** lists every project's rows, so it stays as it is.
 
 ## Control Tower v2
@@ -1470,7 +1467,7 @@ On wider screens it returns to the state it had before you opened **Plan**.
 
 ## Plan page
 
-**Plan** opens on **1. Brief & Plans**, which holds the new-plan composer and the saved plans list. With several projects and **Show** at all projects, use the single-project steering bar above the panel to switch projects. When **Show** filters the Board to one project, a project menu appears above the draft and changes only Plan.
+**Plan** opens on **1. Brief & Plans**, which holds the new-plan composer and the saved plans list. With several projects and **Show** at all projects, click the project name in the heading to switch projects. When **Show** filters the Board to one project, a project menu appears above the draft and changes only Plan.
 Write your brief in **Start a Plan**. If you have saved plans, click that heading to fold or reopen the form.
 The highlighted card shows which plan the steps open.
 
@@ -1804,7 +1801,7 @@ If an issue has no link and the Board asks you to check GitHub, look for it ther
 
 ## Control Tower views and controls
 
-With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show
+With **Show** at all projects, click the project name in the heading of a view that works on one project. Pick a project to show
 it in those panels. The rest of the page still shows every project. **Filter whole Board to** sets **Show** to that
 project.
 
@@ -1827,34 +1824,32 @@ a card shows as a link chip, and a file, a test, a rule, a lane or a commit show
 
 ### On the Belt
 
-**On the Belt** is the first view of Live Floor. Its heading has the count of cards building of the **Cards at once**
-limit of the project that **Show** picks, and the toggle **List** and **Stages**. A chip such as "2 follow-ups queued or held" counts
-the review follow-ups of those projects that are queued or held.
-A follow-up on the belt is not counted. The view opens at **List**. The count and the toggle also show when no card is on the belt.
+**On the Belt** opens at **List**. The top row shows the loop state and the latest pick time among the cards
+in view. Each square in **Active slots** is one slot up to the **Cards at once** limit. The line below shows
+how many slots each project uses. **Today spend** shows the cost, how many cards landed today and how many
+are active now. **LLM / CLI quotas** shows each weekly percentage or marks a 5-hour reading with **5h**.
 
-The top row shows the loop status, slots in use, today's spend and how many weekly limits the Board read.
 **LLM & CLI Usage Limits** shows one card for each account. When projects share a Claude account, the card names
 all the projects in view that use it. Each bar shows the share used for the week or the 5-hour window.
-Only windows with a reading have a bar. A reading of zero counts. Antigravity and OpenCode each have one card
+A guard mark stays on the bar even when the reading is missing. A reading of zero counts. Antigravity and OpenCode each have one card
 that names the projects using that CLI and shows **This CLI gives no limits** in place of the bars.
 **Not reported** means the Board has no reading from a CLI that reports limits.
+If you set no weekly API cap and the Board priced every request, the API card shows **No cap set**.
+The **LLM / CLI quotas** tile counts that reading.
 A mark shows where the guard pauses picks. If the projects have different guards, the mark shows the lowest one.
 Reset times and step times use your time zone and the clock you chose in **Preferences**.
 Claude readings are for the accounts the cards use. Codex and the weekly API cap show readings from the Board
 machine. Use **Guard limits** to open Rules or **Quota health** to check the readings.
 
-In **Pause and stop**, use **For…** to pause picks for a set time. Cards in progress can finish.
-In both **List** and **Stages**, the chips for each recorded model step show its model, effort and cost when known.
+Below the limits, switch between **List** and **Stages** or use **Timed pause…** to pause picks for a set time.
+Cards in progress can finish. Press **?** for help. Open **Step models** in **List** to see the model, effort
+and cost of each recorded step. **Stages** shows these chips on each card.
 
-- **List** shows a row for each card. The row has the card's head (its reference, marks, title and lane), one line
-  under it and its steps. The line shows when the card started and its overall time, a chip for its step, the time
-  in this step while a step runs (for example "3 min in this step"), the project, the model and effort, and the cost.
-  A card with no step in work shows no time in the step. Its small buttons follow its steps on the same line, at the
-  left: **Inspect**, **Stop, keep work** and **Start over**. When the line has no room, they go under the steps, at
-  the left. **Stop, keep work** and **Start over** act on the second press. All text on
-  the row is the size of the title or smaller. Click **now:** for live activity. The row does not show the reviews, the time since the last
-  output, "Review 3 passed", "Back to Build" or the card's notes: open **Inspect** to see them. With no card, the list
-  says "The belt is empty".
+- **List** shows the project, issue, lane and step above the title. Below it are the model and effort, time in
+  the current step, overall time, cost and step chips. Point to the time chip for the start time. Click **now:**
+  for live activity. On the right, **Inspect** opens the Card Inspector. **Stop & keep** stops the card on the
+  second press and keeps its work. To discard that work, open **Inspect**, select the last tab and press
+  **Start over** twice under the seats. With no card, the list says "The belt is empty".
 - A card's steps in **List** end at **Land**. One push takes all the landings that wait for that project.
   The push has its own row and does not add to the count of cards building. Open **In this push** or
   **Waiting for the next push** to see each landing's time, name, title and cost. Both lists start open.
@@ -2125,7 +2120,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   names the job or review that holds the restart. The loop lets cards run. A push waits up to five minutes for
   the restart. After that, the running loop can push with its current code.
 
-- A row's next step of 150 characters or more, with two sentences or more, shows the label **Next:** and then a list,
+- A fault's next step of 150 characters or more, with two sentences or more, shows the label **Next:** and then a list,
   one item for each sentence. A shorter next step shows on one line. The same is true for a rule's text on the Rules
   tab and in the setup, for the text under an empty or failed panel, and for a foot line or a hint. In these lists,
   code of more than 56 characters shows in its own box.
@@ -2136,9 +2131,9 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   the nightly run or by a Board user's mark has no failure to fix there. A failure from before **Test history starts
   at**, or one that failed in a card and passed on main, does not show the button either. With **Skip GitHub issues for: Tests page
   actions** On, the click only opens the file's row: click **Fix failures** there to start the card. Both the button
-  and the link below pick the project of the line. Each case shows its name, a count ("3 times") and the issue filed
+  and the link in the **Flaky Tests** heading pick the same project. Each case shows its name, a count ("3 times") and the issue filed
   for it, as a link, when there is one. Click **Keep this case off** on a case to keep it off card test steps, as **Keep a case off** on
-  the Tests page does. The row ends with the link **Show the flaky files on the Tests page**: it opens the Tests tab
+  the Tests page does. Click **Show the flaky files on the Tests page** in the heading to open the Tests tab
   with only the Flaky files shown. An address with `?tab=tests&filter=flaky` opens the same view.
 - **Plugin problems** in Health shows when a Foreman noted a problem in Conveyor itself, in `plugin-bugs.md` in its
   folder. Each note is one row: the time, the card and what the Foreman saw. A note about a model with no built-in
@@ -2192,14 +2187,14 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   **Not reached**, and **Rate limited**. Click **Configure** to open **Rules → Issue tracker** for that project.
 - **Lint check** in Health counts the cards that landed with a lint command skipped because its tool is missing, as
   "2 unchecked". That command did not check their change. With no such card, the row does not show.
-- **Test times** in Health warns when the last card test runs recorded no test times. Its next step says what
-  **Record test times** does for your test command, and the button does it. Only an admin can use it. When the test
+- **Test times** in Health warns when the last card test runs recorded no test times. Point to the check name to see what
+  **Record test times** does for your test command. Only an admin can use it. When the test
   command is one that setup knows a report for, it sets `test.report` in the pack to that report. When the test
   command runs only one test file, it wraps that command in `conveyor/tools/testtime.sh`. When the pack sets
   `test.fileCommand`, it wraps that command too. When the test command runs
   a script of your project, it files a held card with no GitHub issue. The card asks to wrap each test file's run
   in that script, because the script is yours. Release the card when you agree. When no other plan fits the test
-  command, such as a command with a pipe, the row says "No plan fits your test command: Record test times files a card
+  command, such as a command with a pipe, the hint says "No plan fits your test command: Record test times files a card
   that changes it." The button then files a held card that names the test command. The button shows whenever the row
   shows. After it says Done, the button stays unavailable until the row's plan changes.
 - **Records set aside** in Health names each line of the card records that the record check set aside as broken,
@@ -2219,8 +2214,8 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   for example "main has 3 commits that origin/main does not. The Board updates itself after they are pushed." When
   Conveyor runs on this machine and a card that landed in this checkout waits for a push, the row has **Push landed**
   and **Push now**, the same buttons as in Push & Checks. They push the project of this checkout, whichever project
-  the Board shows. They are greyed while a push of that project is under way. When they are on, click one, then click again. The
-  Next step names only the buttons that can work now. The answer shows under the buttons. When no card that landed
+  the Board shows. They are greyed while a push of that project is under way. When they are on, click one, then click again.
+  Open **Details** for the push instructions. The answer shows under the buttons. When no card that landed
   waits for a push, push main to origin/main by hand. A Board that the plugin installed for a project runs from the
   plugin's install and does not update the project's checkout. Its row shows **Installed** and the install it runs
   from, for example "The Board runs from the plugin's install 0123456789ab.", with no Next step. The project's
@@ -2248,7 +2243,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
     machine's policy and last check. A new check updates the Board even when no card runs.
     If the policy is missing, you see **Update policy not known**.
     Everyone gets **Versions / Rollback** (or **View details**
-    when blocked). Admins also get **Unpin** (when pinned) and **Check now**. Members see **Admin only**.
+    when blocked). Admins also get **Unpin** (when pinned) and **Check now** in the Health Checks heading. Members see **Admin only**.
   - **Host / Board drift**: appears only when the Board and build host differ in version or commit. Admins get
     **Sync Board** to match the build host. Members see **Admin only**.
   - **CLI launcher**: shows whether `~/.local/bin/conveyor` is **Synced** (a regular file refreshed on each update),
@@ -2262,7 +2257,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   **Push now** for the project of the row, the same buttons as in Push & Checks. They are greyed while a push of that
   project is under way, as in Push & Checks. When they are on, click one, then click again. A click
   in one row does not prepare the buttons of another row or of another project. The answer shows under the buttons.
-  The Next step names only the buttons that can work now. When a push fails, the row has the same buttons while
+  When a push fails, the row has the same buttons while
   cards that landed wait for a push, also when the fix card is on main. When the fix card is on main and Conveyor
   does not run, the Next step says that Conveyor does not push it, and names the buttons to push it.
 - **Usage guard** in Health shows whether the project's weekly reading includes five-hour usage.
@@ -2274,10 +2269,9 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
 - **Weekly spend** in Health shows for a machine that pays by API. With a weekly spending cap, it shows a pace chip,
   for example **Under pace**, and the measure **Weekly cap spent**, for example "$412.50 of $1,000.00", with a bar of
   the share spent. With no cap, it shows **No cap set** and the measure **Spent this week**.
-- Flaky tests and Test times have their own buttons (above). Each other Health row keeps its next step as text. The
-  step is on the machine (sign in, start Conveyor, free disk space, send SIGCONT), is a choice of a value on the Rules
-  tab (a reviewer and its model, the account that takes the work, a lower **Cards at once** for **Weekly spend** and
-  **Usage limit**), or is a change in a file (a record set aside).
+- A fault has a **Next** line below the check. For a warning, tap or point to the name for advice, or open **Details**
+  if the row has it. For the age of the data, tap or point to the age. **Records set aside** gives the steps to check the record and its writer under
+  **Details**.
   **Dependency cycles** has no button. A cycle lists issues that wait on each other, also through follow-ups. It does
   not show which Depends on: line names which issue. Change one of those lines on GitHub.
 - **Codex limit** shows the newer reading from the Board machine or the build machine. If it is more than 15 minutes old,
@@ -2285,7 +2279,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
 - A Health row whose error is one line says what failed in a short sentence, for example "The Board could not get
   main from GitHub." Click **Raw error** to read the error one row for each line, with **Copy the raw text** to copy
   it as it came.
-- **Work now**, at the foot of Health, shows what keeps the Conveyor machine busy now. Open it to read the machine.
+- Click **Work now** in the Health Checks heading to see what keeps the Conveyor machine busy. Click **Hide** to close the list.
   Each card's busy processes come first, grouped by card and step, the heaviest CPU first. The head of each group
   shows the card's issue (or the card id when it has no issue), its project, its step as a chip, for example **test
   step**, and the measure **CPU**, for example "90% of a core". The issue is a link to it on GitHub when Health
@@ -2295,9 +2289,14 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   processes shows a yellow **closed: left over** chip. **Copy command** copies the command that stops those processes.
   **Read again** reads the machine again.
   It is the same list as `conveyor.sh work`.
-- **Telemetry › Health Status** shows faults first, then warnings. Open **N checks fine** to see the other checks.
-  **Accounts & API billing pace** shows the readings that need no action. A reading that needs attention appears
-  with the faults or warnings above. Reset times use your clock.
+- **Telemetry › Health Status** shows faults first, then warnings. Each row has a status chip, the check name,
+  a short description and any buttons on the right. **Health Checks** counts faults, warnings and fine checks.
+  The tab counts only faults and warnings. With none, the tab has no count. Open **N checks fine** to see the folded checks.
+  **Accounts & API Billing Pace** shows one box for each account on a machine. It names the projects and seats that use
+  the account. If a refresh fails, the Board keeps the login's last reading. The box names the login and shows the
+  error if that reading is missing or old. The bar shows weekly usage. Its mark shows the weekly guard you set in
+  Rules, even when the five-hour guard pauses picks. Reset times use your clock. A reading that needs attention
+  appears with the faults or warnings above.
 - Open **Telemetry › AI CLIs** to see which versions and binary paths the Conveyor service uses for `claude`, `codex`, `opencode`
   and `antigravity`. On an SSH setup, each CLI card shows **Host** and **Local**. **Drift** marks versions that
   differ. The badge counts updates and versions below the minimum on each machine. **Latest version unknown**
@@ -2317,7 +2316,9 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   checks progress every three seconds. **Update history** shows the version change, smoke test result and number
   of models refreshed. If the update fails before the smoke test, the history shows why it failed.
   Admins can still open **Show output** when a refresh changes only the busy list or the time of the next check.
-- **Performance** shows six tiles of the
+- **Performance** shows the last start and push waits and the 95th percentile of each for each project.
+  **Dispatch waits** gives these times in minutes and seconds. Long waits raise no warning.
+  The six tiles show readings from the
   Conveyor machine, each with a small line chart: **CPU & forks/s**, **Memory & /tmp** (or **Memory & Swap**),
   **Disk I/O**, **AI Provider Speed**, **Cache & Context**, and **Hooks & Test Slots**. Pick **Live (5m)**, **1 hour**,
   **24 hours** or **7 days**. **Live (5m)** reads the machine again every few seconds, but only while the tab is open
@@ -2594,12 +2595,13 @@ first. When you type the saved SSH target and folder again, there is no change t
 
 Each choice is saved when you click it. A model is saved when you pick it, with no **Save**. If you leave before the
 end, the rules you set stay set.
-**Set up later** hides the setup until the next time the Board opens, and moves the focus to the heading of the first
-panel. While the repository is not set up, a line on the Rules tab, above the setup, says **Conveyor is not set up for
+With **Show** at all projects, click the project name in the **Setup Wizard** heading to choose which project to set up.
+**Set up later** hides the setup until the next time the Board opens and moves the focus to the page title.
+While the repository is not set up, a line on the Rules tab, above the setup, says **Conveyor is not set up for
 this repository yet**. Its **Set up** button shows the setup again and moves the focus to its title.
 
-**Finish** records the setup in the project's control record. The setup then goes, and the focus moves to the heading
-of the first panel. When a newer Conveyor has a
+**Finish** records the setup in the project's control record. The setup closes and the focus moves to the page title.
+When a newer Conveyor has a
 rule that you did not set, the setup does not show by itself, and the Rules tab stays on the **Rules** view. The
 **Onboarding & Setup** button shows **<n> new**. A line on the Rules tab says **<n> new rules to review**. Its
 **Review** button, or the **Onboarding & Setup** button, shows the setup, titled **New rules for <owner/repo>**, with
@@ -2716,8 +2718,7 @@ group**. When another save changed it (from another
 tab, or with `conveyor.sh`), the **Undo** keeps that save, saves nothing and says so, and **Last change here** shows no
 **Undo** for that change. The **Undo** of a lower **Cards at once** puts back the cap and the lanes it closed in one
 save: both, or neither. **Undo** asks for a second click when it would skip queued issues. It does nothing if the lanes have changed since.
-What happens to that **Undo** shows in the view you are in. In **Projects** and **Onboarding & Setup**, or when the
-view's panel is collapsed, it shows in the bar. The bar stays until something else is said, also when no **Undo** is
+What happens to that **Undo** shows in the view you are in. In **Projects** and **Onboarding & Setup**, it shows in the bar. The bar stays until something else is said, also when no **Undo** is
 left.
 
 Above the rules are a search box and a row of group buttons: **Issue tracker** first, then the seven rule groups. A dot on a group button shows that a rule in that
@@ -2767,7 +2768,7 @@ for the capability comparison table.
 - Switching `tracker.type` uses a two-click confirmation: the button reads **Switch to <Provider>…**, and the first
   click changes it to **Confirm switch to <Provider> (holds existing issues)**. Conveyor refuses to switch
   while cards run on that project and holds open issues on the new tracker so nothing starts until you release them.
-- For a **Local Markdown** project, **Held and queued issues** shows **+ New issue** to open the **New local issue**
+- For a **Local Markdown** project, **Held and queued issues** shows **+ New issue (local)** to open the **New local issue**
   composer drawer. It includes **Title**, **Body (Markdown)**, **Labels**, and **Milestone**, checks the `## Done when`
   section as you type, and lets admins pick **Create in Held** or **Create & Queue**. Clicking any `#N` issue opens
   the inline Local Issue Drawer to view the issue, click **Edit** (then **Save changes** or **Cancel**), **Post
@@ -3438,7 +3439,9 @@ these cards wait.
 
 ## Held issues and dependencies
 
-**Held and queued issues** stacks **Up Next (build order)** above **Held Back**, beside the **Issue Inspector** (a drawer at the right on narrow screens). Select a row to open it in the **Issue Inspector** (click it, or focus it and press Enter or Space).
+**Held & Queued** lists **Up Next, Build Order** above **Held Back**. The numbered rows show the issue,
+priority, area and state above the title. Click a row or press Enter or Space on it to open the
+**Issue Inspector** below it. Do the same to close it. On a narrow screen the inspector opens in a drawer.
 
 **Held Back** groups issues by the reason they wait. Empty groups stay hidden. Choose a group in **Status** to see its issues.
 
@@ -3461,7 +3464,7 @@ cannot read, such as "tools #0", shows as plain text. A wait that names no issue
 fresh issue list" while that issue files its follow-ups, is one chip. A
 card that waits on more than 3 issues shows 3 and an **N more** button that shows the others in the line. A list
 that you opened stays open when the Board updates. Another list with the same issues stays closed. A rule that
-skips an issue shows its name as code. "Why an issue is held, and how to free it", in the **? Why held** popover above the columns, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.
+skips an issue shows its name as code. "Why an issue is held, and how to free it", in the **? Why held** popover above the filters, says where to change each. It names the rules that skip issues: Build issues and Never build, on the Rules page.
 With the rule **Auto-push landed cards** off, an open issue whose card landed is not work to build. All open issues shows it
 as **Landed, not pushed**, and the count of open issues names it apart. "Holds keep N issues back" does not count
 it, and the row of its parent issue shows it as landed. The push closes it.
@@ -3504,9 +3507,10 @@ use **Release hold** in the **Issue Inspector** to release the issue again.
 If an issue will stay in **Held Back** after you release your hold, the **Issue Inspector** says
 “Release hold. It stays held:” and lists the remaining reasons, such as **Held by a label: hold**.
 
-**All open issues** on **Queue** (**All Open Issues**) has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
-**Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the
-issues of its group. It is kept in the address, so it stays after a reload, as the other filters do.
+**All Open Issues** shows one line per issue on wide screens. Point to a title that ends in an ellipsis
+to see the full title. Use **Anyone**, **You**, **Collaborators** or **Outside** to filter by who opened
+the issue. The address keeps your choice after a reload. Sort by **Opened by** to list outside issues first,
+then issues that collaborators opened, then yours.
 
 Press `/` to search **All Open Issues**. Filter by state, priority, label, area or who opened the issue.
 **Select all visible** checks the matches. **Invert** switches their checks. Issues you checked before you
@@ -3524,8 +3528,8 @@ Rows with the same key sort by age in the same direction: newest first in **Asce
 Rows with the same time sort by issue number: highest first in **Ascending**, lowest first in **Descending**. A row with
 no opening time stays last in **Age** in both directions. A row with no area stays last in **Area** in both directions.
 
-In **Umbrellas**, press `/` to find a parent by number or title. **Has blocked** shows parents with a
-blocked part. **Not closed** shows parents with parts that landed but are still open. The progress bar
+In **Umbrellas**, press `/` to find a parent by number or title. **Has Blocked** shows parents with a
+blocked part. **Not Closed** shows parents with parts that landed but are still open. The progress bar
 counts these parts as done. Green shows parts that are done, blue shows parts under construction and
 red shows blocked parts. Open a parent to see each part and its state. **Select all visible** checks
 the parts of matching parents, including folded lists. Use **Queue held parts** to release your holds.
@@ -3552,8 +3556,9 @@ the Board can still show that line, while the loop keeps the umbrella open and n
 log as not landed.
 
 In **Queue Forecast**, **Ready to build** and **Held** show how many GitHub issues and other cards each
-count includes. Below the cost estimate, a warning names the issue where Conveyor expects to pause at
-the weekly limit. Under **Builds next**, select issues to **Hold** or **Order first**.
+count includes. Below the cost estimate, each group has its own box. A yellow line marks the issue
+where Conveyor expects to pause at the weekly limit. If the issue is beyond the list, the warning
+appears above it. Under **Builds next**, select issues to **Hold** or **Order first**.
 
 The waiting list opens with the forecast. Type an issue number in **+ Add dep #** and click **Add**.
 Use **×** to remove a dependency. On a skipped issue, **Rule →** opens Rules.
@@ -3566,7 +3571,7 @@ each waiting GitHub issue that nothing else holds or skips has **Queue anyway**,
 If another hold applies, the waiting list shows it too. For example, a new issue that still needs its first release
 shows "also new, not released". Waiting cards with no GitHub issue have no **Queue anyway**.
 
-Select a card in **Up Next (build order)** or **Held Back** to open its **Issue Inspector**, which has **Depends on…**: type or pick open issues, or remove one (×). The host
+Select a card in **Up Next, Build Order** or **Held Back** to open its **Issue Inspector**, which has **Depends on…**: type or pick open issues, or remove one (×). The host
 writes the issue's `Depends on: #N` line on GitHub (`conveyor.sh control depends`). It refuses a self-dependency, an
 issue that is not open, a cycle, or an issue whose card already runs.
 
@@ -3599,16 +3604,16 @@ use **↑ Asc** or **↓ Desc** to reverse it. **? Why held** explains eight rea
 **Select all visible** checks the rows loaded in the matching groups, including folded groups.
 **Invert** switches those checks. **Clear** clears all checks, including rows hidden by a filter.
 
-Every actionable row in **Up Next (build order)** and **Held Back** has a checkbox on the left, with no Select mode
+Every actionable row in **Up Next, Build Order** and **Held Back** has a checkbox on the left, with no Select mode
 to turn on first. Rows of cards with no GitHub issue and pinned card rows have checkboxes too.
 
 - Click a row's checkbox, or focus the checkbox and press Space or Enter, to check or clear that row. Clicking the
   row body of a GitHub issue opens it in the **Issue Inspector**; cards with no GitHub issue and pinned card rows
   do not open in the Inspector. Drag, arrow-key moves, and row buttons keep working while rows are checked.
-- Each group heading and the **Up Next (build order)** heading show **Select all <n>**. Click it to check the rows
+- Each group heading and the **Up Next, Build Order** heading show **Select all <n>**. Click it to check the rows
   shown in that group. When all of them are checked, the button reads **Clear these <n>** and clears them.
 
-When one or more rows are checked, a sticky bar stays at the bottom of the screen. It shows "<n> selected", then
+When one or more rows are checked, a sticky bar stays above the list. It shows "<n> selected", then
 **Start now**, **Queue**, **Hold**, **Depends on…**, **Close issue** and **Clear**. On a narrow screen, the
 buttons wrap onto a second line. A selection holds at most 50 rows. At 50, checking another row does nothing, and the
 bar says "50 is the most in one selection".
@@ -3643,7 +3648,7 @@ issue are acted on as usual.
 
 ## Settings for one card
 
-Each issue that Conveyor can build in **Up Next (build order)** and **Held Back** shows a compact model summary (**Project models**, **Custom models** or **Judge's pick**). Select a row to see and edit its builder, reviewer and judge in the **Issue Inspector**. Each card of
+Each issue that Conveyor can build in **Up Next, Build Order** and **Held Back** shows a compact model summary (**Project models**, **Custom models** or **Judge's pick**). Select a row to see and edit its builder, reviewer and judge in the **Issue Inspector**. Each card of
 the project shown in On the belt and in Needs you shows its builder, reviewer and judge under its row. You can change a blocked card's settings before you
 retry it. Some cards that the rule Auto-pick models by card group picked show the same list, with no buttons: a card that landed (in
 Landed Today, or on the belt for its push), a retried card, a push that fails in Needs you, and a card of another
@@ -3684,12 +3689,20 @@ push row lists the landings that wait with the rule On or Off. **Push & Checks**
 pushed", including cards that landed on an earlier day. When a GitHub issue is still open, the Held column of
 Held and queued issues shows it as **Landed, not pushed**.
 
-**Push landed** and **Run full test suite** are in **Push & Checks** on **Live Floor**, which shows "N landed, not pushed".
-On the Control Tower v2 page, with every project shown, **Push & Checks** shows these controls for each
+In **Push & Checks** on **Live Floor**, each project starts with four tiles. **Unpushed Commits** shows how many
+commits main is ahead of the remote, or **Unknown** if the push record has no count. The line below counts only
+landed cards that wait for a push. **Suite Status** shows the current run or the latest result. **Check Run** shows
+how many lanes finished. **Landing PR** links to the open pull request.
+
+Each landing has a row with its short commit ID, issue number, title and age. Below the rows are **Push landed**,
+**Push now** and **Run full test suite**. When you can push over a failed run, **Push anyway** is on the same row.
+Click an action twice to confirm it.
+
+With every project shown, **Push & Checks** shows these controls for each
 project that has something to push or check: landed cards not pushed, a push under way, a full test run under way or
 red, a release's suite under way or red, an open Landing PR, or a check run. Each project's name is above its controls, and each button acts on that
-project. A check run shows **Lanes** as a measure, such as 3 of 5 with its bar, and **Left** with the time left. Under
-them, count tiles show the lanes passed, failed, running and queued. Each failed or running lane shows as code.
+project. Below the push controls, a check run shows the time left when the machine can estimate it.
+The bar and chips show how many lanes passed, failed, are running, were reused or are queued. Each failed or running lane shows as code.
 **Every lane** lists the lanes a few at a time: **Show more** shows more of them, and **Show all** shows all of them. When no project has something to push or check, each project shows its controls. While the Board asks the
 build machine for another project's data, a line says so. Push landed runs
 the project's full test suite, the `test.full` of the pack (the project's settings, `.conveyor/project.json`), on main.
@@ -3704,7 +3717,7 @@ comments, and no new issue is filed for that area. A case whose every failed run
 its reason. Any other failed case gets no issue: the result shows it as not confirmed as a code bug, with the reason, and says how many
 failures were not confirmed. When each failed case passes its rerun, Push landed pushes, and the result says
 "Flaky". Else it pushes nothing. A flaky case's row says "passed its one rerun". When a saved result ran a case again
-more than one time, or with the other failed cases, the row says that. **Push anyway**, beside a red result, pushes those commits after a confirm. It does not show when each landed commit
+more than one time, or with the other failed cases, the row says that. **Push anyway** pushes those commits after you confirm. It does not show when each landed commit
 that waits landed after that run ended. With Batch pushes after combined tests On, Push landed and Push anyway
 both require the batch checks to pass on the selected commit. **Run full
 test suite** runs the suite and pushes nothing. While a card's tests wait for a test slot, either run starts no new
@@ -3712,13 +3725,13 @@ test file. The files that run go on. A run that waited shows "Waited <time> for 
 its result. A release's suite does not wait for cards. A project with no `test.full` shows both buttons greyed
 (`conveyor/README.md`, The full test suite).
 
-The line under **Run full test suite** shows the newest whole-suite run of either starter: a **Run full test suite**
-or **Push landed** run, or the suite of a release. It shows the run's chip, "Passed on <commit>: 1043 done, 0 failed",
+The suite results have a separate box below the push controls and any landing PR and check run. The first result
+is the newest run from **Run full test suite**, **Push landed** or a release. It shows the run's chip, "Passed on <commit>: 1043 done, 0 failed",
 what started it ("by release 1.36.0" or "by Run full test suite") and its age at the end, for example "2 h 00 min
 ago". The failed-cases fold and the notes on flaky, declined and not confirmed cases and on the wait for a test slot
 belong to a run of the action: they show only under that very run, not under a later **Push landed** that reused its
 pass. A record from the engine before the run's start was kept in it shows under the run it ended within, on the same
-commit. Under a release's run, **Push anyway** still shows while the action's last run is red and a landed commit that landed before that run ended waits.
+commit. After a release run, **Push anyway** still shows while the action's last run is red and a landed commit that landed before that run ended waits.
 When the newest run is a release's red run, the line names its red files, at most 5, then "and N more", with a
 link **Open the Release panel**, which opens that project's Release panel; a later release that skips the suite does
 not remove them. A suite running for a
@@ -3735,10 +3748,10 @@ A run of the action that
 ended with no result shows an `error` chip for 24 hours. After that, it shows as plain grey text with no chip: "The last
 full test, 18 days ago, ended without a result: <reason>". The Board counts the 24 hours to the time Conveyor read
 the project. A run that its time limit stopped shows a `cut` chip and says how many cases ran: "Cut short on <commit>:
-<reason>, and Conveyor pushed nothing". A failed run keeps its `failed` chip at any age. Its failed cases are in one closed fold under its line.
-The fold's title shows count tiles: the cases first, then each verdict, for example **113** failed cases, **5**
-confirmed as code bugs and **108** not confirmed as code bugs. The failed cases and the code bugs have red numbers. Open it to see each case and what Conveyor did with it. A fold you open stays open when the
-Board refreshes.
+<reason>, and Conveyor pushed nothing". A failed run keeps its `failed` chip at any age.
+**Suite Verdict Breakdown** opens under the result. The heading counts the cases by verdict.
+Each row shows the verdict, the failed case, its reason and the fix card number. The row says when Conveyor
+reused a fix card or filed no issue. Click the heading to close the list. It stays closed when the Board refreshes.
 
 Push landed, Run full test suite and Release share their results for each commit. When one of them passed on the
 commit, the next runs no test: Push landed pushes at once, and the result says "Reused the green run of <time> on
@@ -3782,7 +3795,7 @@ it, or it was merged already, the pull request and its button go from Push & Che
 shows Conveyor's reply. They do not come back while the Board's data still names that pull request. When GitHub merges
 it but Conveyor cannot then bring main up to date or close an issue, the pull request goes too, and the line also
 shows what failed. When GitHub refuses the merge (a failed check, a conflict), the
-pull request stays open, and GitHub's reason shows beside **Merge the pull request** ([Merge PR](configuration.md#merge-pr)).
+pull request stays open, and GitHub's reason shows above the push buttons ([Merge PR](configuration.md#merge-pr)).
 When the GitHub limit of the account is used up, the reason starts with "GitHub's limit for this account is used up;
 it resets at HH:MM", in your Board time zone. Click **Merge the pull request** again after that time.
 
@@ -3794,7 +3807,7 @@ with Conveyor, the panel says "No project releases with Conveyor."
 
 The answer under the version buttons clears when a run starts or ends.
 
-An address that ends with `#release-notes` opens the Release panel, though the panel starts collapsed. The release
+An address that ends with `#release-notes` opens the Release panel. The release
 notes link in `/pulse` has this address. With `?notes=<version>` in the address, the version field of the project that
 `?notesOf=` names shows that version, while its notes draft is in the state folder. With no `?notesOf=`, each project
 with that draft shows it. The other projects show their next version. The page then goes to the notes of the project
@@ -4940,8 +4953,10 @@ Conveyor ([Release](#release)). A row names the project, the tag and the commit 
 started and how many warnings the scan found. Under that, cards show the warnings in `items` of `release/run.json`
 (at most 20). The record keeps any further warnings in `more`. Each card shows the kind, pattern, file and line,
 and what the scan found. When a warning has a severity, the cards show it or a dash for one with none. When the project is on GitHub,
-the file and line is a link to that line in the commit of the scan. When the scan found more warnings than the table lists, the last line says how many it does not list. The panel heading shows the number of warnings of all the
-projects together. It shows no number when no scan found a warning: read each row to see if its scan ran.
+the file and line is a link to that line in the commit of the scan. When the scan found more warnings than the table lists, the last line says how many it does not list.
+The **Diff Scan** page heading shows the total number of warnings across all projects.
+If the project has a Card Spine, the Release Tier notice appears below the heading.
+If no scan found a warning, the heading shows no number. Read each row to see if its scan ran.
 
 When the scan found no warnings, the row says "no scan warnings". The row also says when no scan ran yet, when the
 last run was a `release`, which runs no scan, when the last run is a `release-prep` that has not written its scan yet,
@@ -4999,7 +5014,10 @@ click again. A refusal of **Start the run** or **Check the arms first** shows un
 shows no answer when it works, and shows a refusal beside the button.
 
 The Board waits up to 60 seconds for the history or a run. If the read fails, the Board says why and keeps
-the last figures it read. Select **Try again** to repeat the read.
+the last figures it read. Select **Try again** to repeat the read. If Conveyor cannot read the control
+record, you can still see past runs. The seat defaults and the weekly guard threshold are unavailable.
+If the Board took a snapshot while the record was unreadable, history checks both guards again
+as soon as you open it after the repair.
 
 **Versions & Drift** loads the steps and commits automatically. It calls no model.
 **Compare** asks for readings only for the flipped tasks it shows (up to 12). It calls the model once for each

@@ -27,6 +27,21 @@ function page(d, width = 1440) {
   return w;
 }
 const view = (w) => panel(w, 'release-diffscan');
+test('Diff Scan at 390 px keeps 12 warnings above the Release Tier notice instead of covering it', () => {
+  const d = scan(Array.from({ length: 12 }, (_, i) => ({ ...SLEEP, line: i + 1 })));
+  d.panels.tests.data.tests.releaseTier = { files: 40, lastWhole: '2026-12-28T12:00:00Z', staleDays: 14 };
+  const w = page(d, 390);
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(390);
+  w.document.head.append(style);
+  assert.match(view(w).querySelector('.tests-release').textContent, /^Release Tier: 40 files/);
+  const count = w.document.querySelector('#page-title + .panel-count');
+  assert.equal(count.textContent, '12 warnings');
+  assert.equal(w.getComputedStyle(count.parentElement).flexWrap, 'wrap');
+  assert.notEqual(w.getComputedStyle(count.closest('.panel-head')).position, 'absolute');
+  assert.notEqual(w.getComputedStyle(view(w).querySelector('.panel-head')).position, 'absolute',
+    'the scan header must not float over the first notice');
+});
 const rows = (w) => Array.from(view(w).querySelectorAll('tr.release-scan-row'));
 const ids = (w) => rows(w).map((r) => r.querySelector('.release-scan-id').textContent);
 const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => [p.url, p.body]); };

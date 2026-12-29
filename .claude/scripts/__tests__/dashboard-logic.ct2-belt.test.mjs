@@ -10,6 +10,38 @@ import vm from 'node:vm';
 const win = {};
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/belt-rules.js', import.meta.url), 'utf8'), { window: win });
 const R = win.BELT_RULES;
+test('An exhausted CLI window without a guard must not show Healthy', () => {
+  const machine = { projects: [{ repo: 'app' }] };
+  const limit = { codex: { usedPct: 35, fiveHour: { usedPct: 100 } } };
+  const [row] = R.usageRows(machine, null, { limit }, [{ repo: 'app', cli: 'codex' }], null, { SEATS: [] });
+  assert.equal(row.status[0], 'Limit reached');
+});
+test('Live Floor lost zero readings and included other projects in scoped tile details', () => {
+  const machine = { projects: [{ repo: 'app', used: 0, landedToday: 0 }, { repo: 'lib', used: 1, landedToday: 2 }] };
+  const cards = [{ repo: 'lib', pickedAt: '2026-01-02T00:00:00Z' }, { repo: 'app', pickedAt: '2026-01-01T00:00:00Z' }];
+  const rows = [{ title: 'Codex CLI', week: { pct: 0 } }, { title: 'Claude Code', five: { pct: 60 } }];
+  const scoped = R.usageSummary(machine, 'app', rows, cards);
+  assert.equal(scoped.pick, cards[1].pickedAt);
+  assert.equal(scoped.landed, 0);
+  assert.equal(scoped.split, '0 app');
+  assert.equal(scoped.limits, 'Codex CLI 0% · Claude Code 60% (5h)');
+  assert.equal(R.usageSummary(machine, null, rows, cards).landed, 2);
+  assert.equal(R.usageSummary(null, null, []).landed, null);
+});
+test('A configured weekly guard disappeared when the reading was missing', () => {
+  const machine = { projects: [{ repo: 'app', guard: 85 }] };
+  const [row] = R.usageRows(machine, null, {}, [{ repo: 'app', cli: 'claude' }], null, { SEATS: [] });
+  assert.equal(row.week.mark, 85);
+  assert.equal(row.status[0], 'Missing reading');
+});
+test('Live Floor marked priced API spend without a cap as missing and omitted it from the read count', () => {
+  const limit = { billing: 'api', api: { spentUsd: 18.4, limitUsd: null, complete: true } };
+  const rows = R.usageRows(null, null, { limit }, [], null, { SEATS: [] });
+  assert.deepEqual([...rows[0].status], ['No cap set', 'quiet']);
+  const { quotas, limits } = R.usageSummary(null, null, rows);
+  assert.equal(quotas, 1);
+  assert.equal(limits, 'API No cap set');
+});
 test('Quota totals use the selected project and keep missing API prices out of the weekly count', () => {
   const machine = { todayUsd: 45, projects: [{ repo: 'app', todayUsd: 0 }] };
   const limit = { billing: 'api', api: { spentUsd: null, limitUsd: 50 } };

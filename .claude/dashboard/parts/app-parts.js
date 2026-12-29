@@ -158,12 +158,12 @@
   // (no made) stays. A time's words and a fold's open state are no change: a time counts on in place, and the reader
   // opens and closes a fold.
   const CONTROLS = 'a[href], button, input, textarea, select, details, summary';
-  // The parts renew puts in place a level down, not anew whole: a row's head (.row-main), and a Board card's open
-  // Depends on… form (.board-deps), whose list of the other issues' titles changes when one is renamed: drawn anew
-  // whole, its field would be a new node and lose the caret of the text being typed. A blocked card's fold
+  // renew updates the children of a row's head (.row-main) and its .queue-body so a rename keeps the title and link.
+  // A Board card's open Depends on… form (.board-deps) lists other issues' titles. Replacing the whole form
+  // when one is renamed would lose the caret in its text field. A blocked card's fold
   // (.block-more) holds its output (details.output, added after mark() by outputOf()): renewing its children keeps the
   // fold and output in place when a filled-then-closed timeline shell differs on refresh.
-  const INNER = '.row-main, .board-deps, .block-more';
+  const INNER = '.row-main, .queue-body, .board-deps, .block-more';
   // Normalized markup of n (live DOM is never mutated): strips <time> words/title and <details> open on a clone only
   // when n or a descendant is a time or details element.
   const plain = (n) => {

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* The Board's panel frame, shared panel parts, cards, timelines and Metrics styles (loaded after ct-base.css). */
-/* ---- the grid and a panel's frame (its one column is the .ct .main-col > .grid rule in ct-shell.css) ---- */
+/* ---- the grid and a panel's frame (its one column is the .ct #grid rule in ct-shell.css) ---- */
 .grid { display: grid; align-items: start; }
 /* Contained (issue 1976): a change inside one panel lays out and paints that panel alone, not the whole page. A
    contained panel holds a position: fixed part of it in place of the screen: such a panel drops it (.tests-selbar). */
@@ -397,7 +397,7 @@ a.fact-id { text-decoration: underline; }
 .board-gaveway .declined-line { display: inline; }
 /* The newest full test's line (board-push.js lastLine) stays one line, with its age after it. */
 .board-push-last .declined-line { display: inline; }
-/* Its failed cases (board-push.js lastResult): one closed fold that counts them by verdict. */
+/* Its failed cases (board-push.js lastResult) start expanded. */
 .board-push-fold > summary { cursor: pointer; }
 /* Earlier runs fills a line under the newest result. */
 .board-push-earlier { flex-basis: 100%; }

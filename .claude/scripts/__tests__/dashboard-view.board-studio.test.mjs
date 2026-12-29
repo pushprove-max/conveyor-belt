@@ -47,7 +47,7 @@ const quietIconsIn = (el) => Array.from(el.querySelectorAll('svg.ico path')).fil
 
 // D2: Queue Studio renders stacked Up Next and Held Back sections, clean icon-less neutral badges,
 // readable Split · N parts on rows without raw card IDs, and full card IDs + hold guidance in the Inspector.
-test('Queue Studio: stacked sections, icon-less neutral badges, compact split count, and full Inspector guidance', () => {
+test('Queue Studio: details open below the clicked row instead of in a permanent side pane, icon-less neutral badges, compact split count, and full Inspector guidance', () => {
   const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
   next(w, studioData());
   const studio = shown(w, 'board').querySelector('.board-studio');
@@ -62,9 +62,15 @@ test('Queue Studio: stacked sections, icon-less neutral badges, compact split co
   assert.match(row76.textContent, /Split · 2 parts/, 'list row shows readable split part count');
   assert.doesNotMatch(row76.textContent, /c20261221T131315/, 'list row hides raw slice card IDs');
 
+  assert.equal(studio.querySelector('.board-inspector-pane:not([hidden])'), null);
   row76.click();
   const box = insp(w);
   assert.equal(box.dataset.issue, '76');
+  assert.equal(row76.nextElementSibling, box.parentElement);
+  assert.equal(box.parentElement.hidden, false);
+  row76.click();
+  assert.equal(box.parentElement.hidden, true, 'click the selected row again to close details');
+  row76.click();
   assert.match(box.textContent, /c20261221T131315-conveyor-belt-0/, 'Inspector shows full slice card ID 0');
   assert.match(box.textContent, /c20261221T131315-conveyor-belt-1/, 'Inspector shows full slice card ID 1');
   assert.match(box.textContent, /Never built itself; closes when all parts land/, 'Inspector shows plain-English hold guidance');
@@ -582,14 +588,14 @@ test('Issue Inspector: closes narrow drawer and clears selection when inspected 
 
   assert.equal(drawer.hidden, true, 'drawer closes when #20 leaves queue');
   assert.equal(w.document.getElementById('overlay-bg').hidden, true, 'overlay backdrop hides when drawer closes');
-  assert.equal(insp(w).dataset.issue, undefined, 'side pane does not switch to #21');
+  assert.equal(insp(w), null, 'inline inspector does not switch to #21');
 
   // A follow-up poll with #21 still queued must not reopen or silently pick #21.
   const d3 = clone(d2);
   d3.panels.board.data.readAt = '2026-12-21T12:05:00Z';
   next(w, d3);
   assert.equal(drawer.hidden, true, 'drawer stays closed on subsequent poll');
-  assert.equal(insp(w).dataset.issue, undefined, 'selection stays cleared on subsequent poll');
+  assert.equal(insp(w), null, 'selection stays cleared on subsequent poll');
 
   // Re-opening #21 explicitly shows #21 with the old #20 dependency composer closed.
   bcard(w, 21).click();
@@ -599,7 +605,7 @@ test('Issue Inspector: closes narrow drawer and clears selection when inspected 
 });
 
 // E1 (wide): On wide layouts, removing the inspected issue clears the pane instead of silently switching to #21.
-test('Issue Inspector: wide side pane clears instead of switching to next issue when inspected issue leaves queue', () => {
+test('Issue Inspector: inline inspector clears instead of switching to next issue when inspected issue leaves queue', () => {
   const w = v2({ list: ['board'], query: '?tab=overview&view=board', width: 1400 });
   next(w, studioData());
   assert.equal(insp(w).dataset.issue, '20');
@@ -608,8 +614,7 @@ test('Issue Inspector: wide side pane clears instead of switching to next issue 
   d2.panels.board.data.queue = d2.panels.board.data.queue.filter((x) => x.issue !== 20);
   d2.panels.board.data.open.issues = d2.panels.board.data.open.issues.filter((x) => x.issue !== 20);
   next(w, d2);
-  assert.equal(insp(w).dataset.issue, undefined, 'wide pane clears instead of showing #21');
-  assert.match(insp(w).textContent, /Select an issue from Up Next or Held Back/);
+  assert.equal(insp(w), null, 'inline inspector clears instead of showing #21');
 });
 
 // E1 (path 2): Command Palette jumps to another project's issue or a missing issue must not open the drawer
@@ -635,7 +640,7 @@ test('Issue Inspector: palette jump to another project or missing issue never op
 
   w.CT_OVERLAYS.focusQueuedCard({ repo: 'sample', col: 'queue', issue: 999 });
   assert.equal(drawer().hidden, true, 'missing sample #999 does not open drawer on first queued issue');
-  assert.equal(insp(w).dataset.issue, undefined, 'missing sample #999 clears selection instead of showing #20');
+  assert.equal(insp(w), null, 'missing sample #999 clears selection instead of showing #20');
 });
 
 function filterData() {
@@ -833,7 +838,7 @@ test('Queue Studio bulk select: always-on checkboxes without Select toggle and g
   assert.equal(bcard(w, 77).querySelector('.sel-box').getAttribute('aria-checked'), 'true');
   assert.match(board.querySelector('.board-selbar .sel-count').textContent, /1 selected/);
 
-  // Clear #77, then click Select all on Up Next (build order); verify queued issue rows toggle and bar appears.
+  // Clear #77, then click Select all on Up Next, Build Order; verify queued issue rows toggle and bar appears.
   board.querySelector('.board-selbar .sel-clear').click();
   const queueAll = column(w, 'queue').querySelector(':scope > .board-head [data-act="select-all"]');
   assert.equal(queueAll.textContent, 'Select all 4', 'Up Next Select all counts the 3 queued issues + 1 pinned card');

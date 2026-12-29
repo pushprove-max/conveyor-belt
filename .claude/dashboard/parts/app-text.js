@@ -298,7 +298,13 @@
   const NO_BENEFIT = 'no live benefit';
   const ruleName = (rule) => (typeof rule === 'string' && rule.startsWith(`${NO_BENEFIT}:`) ? NO_BENEFIT : rule);
   // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
-  const findingText = { FAILLINE, clock, rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, CODE, unpad, firstRaw, pathsIn, ownerRepo, repoOf, fileUrl, lineUrl, BARE, barePaths, linkTo, codeEl, rawButton, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), PLACE, lined, findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, excerptsAt, splitPart, ruleName, issueLabel, issueHref: (item, repo) => issueHref(item, repo), issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
+  // Elapsed wall time, including seconds for long runs and dispatch waits.
+  const clockTook = (s) => {
+    if (!Number.isFinite(s)) return '—';
+    const r = Math.round(s);
+    return r < 60 ? `${r} s` : `${Math.floor(r / 60)} min ${r % 60} s`;
+  };
+  const findingText = { clockTook, FAILLINE, clock, rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, CODE, unpad, firstRaw, pathsIn, ownerRepo, repoOf, fileUrl, lineUrl, BARE, barePaths, linkTo, codeEl, rawButton, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), PLACE, lined, findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, excerptsAt, splitPart, ruleName, issueLabel, issueHref: (item, repo) => issueHref(item, repo), issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).

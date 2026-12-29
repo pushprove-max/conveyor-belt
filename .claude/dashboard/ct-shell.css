@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* ---- Control Tower v2's shell ---- */
-/* The 56px Top Telemetry Strip, the alert strip, the KPI ribbon, the view ribbon, the steering bar, the popovers, the
+/* The 56px Top Telemetry Strip, the alert strip, the KPI ribbon, the view ribbon, the page heading, the popovers, the
    modals, the toasts and the fixed layout of the panels, in the approved mockup's design. Its rules come after the
    Board's look (ct-base.css through ct-floor.css) and use its colours, so the light, dark and system themes and their
    contrast hold. The 3D View's .b3-* and --b3-* rules are in ct-floor.css and ct-base.css. */
@@ -108,7 +108,7 @@ html[data-motion="off"] .spinner { animation: none; }
 .kpi-strip .stat-sub { font-family: var(--mono); font-size: var(--fs-xs); }
 .kpi-strip-meta { margin-left: auto; display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
 
-/* ---- the view ribbon and the steering bar ---- */
+/* ---- the view ribbon and the page heading ---- */
 .subribbon { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 7px calc(16px + env(safe-area-inset-right)) 7px calc(16px + env(safe-area-inset-left));
   background: var(--surface-2); border-bottom: 1px solid var(--border); }
 .subribbon[hidden] { display: none; }
@@ -126,9 +126,6 @@ html[data-motion="off"] .spinner { animation: none; }
 /* Benchmarks' views too: panels/bench.js's own row of page buttons is hidden. */
 .ct .bench-pnav { display: none; }
 .sub-fleet { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); color: var(--muted); }
-.repo-steer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 14px;
-  border-radius: var(--radius-sm); background: var(--info-bg); border: 1px solid var(--info); }
-.repo-steer[hidden] { display: none; }
 /* The shell's own small parts, named ct-*: ct-base.css through ct-floor.css and the panels have a .row, .col, .meter and .mono of their own. */
 .ct-row, .ct-row-wrap, .ct-between { display: flex; align-items: center; gap: 8px; }
 .ct-row-wrap, .ct-between { flex-wrap: wrap; }
@@ -156,11 +153,38 @@ html[data-motion="off"] .spinner { animation: none; }
 
 /* ---- the workspace: the panels in a fixed layout, one under the other ---- */
 .workspace { display: flex; position: relative; min-height: calc(100vh - var(--ct-top-h) - 42px); }
-.main-col { flex: 1; min-width: 0; container: panel-col / inline-size; display: flex; flex-direction: column; gap: var(--ct-gap); padding: 16px calc(18px + env(safe-area-inset-right)) 40px calc(18px + env(safe-area-inset-left)); }
-/* Each panel takes the whole width, in the layout's order. */
-.ct .main-col > .grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; row-gap: var(--ct-gap); padding: 0; }
-.ct .main-col > .grid > .panel { grid-column: 1 / -1; min-height: 0; }
-.ct .main-col > .grid > .panel[data-ct-off] { display: none; }
+.main-col { flex: 1; min-width: 0; container: panel-col / inline-size; max-width: 1360px; margin: 0 auto;
+  padding: 16px calc(16px + env(safe-area-inset-right)) 16px calc(16px + env(safe-area-inset-left)); }
+.page-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: clip; }
+.page-panel > .panel-head { justify-content: space-between; gap: 10px; padding: 13px 18px; border-bottom-color: #dde1ea; }
+:root[data-theme="dark"] .page-panel > .panel-head { border-bottom-color: #252c3a; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .page-panel > .panel-head { border-bottom-color: #252c3a; }
+}
+.panel-title-group { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+.panel-title-group .panel-title { margin: 0; font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
+.panel-title-group .chip { padding: 2px 8px; white-space: normal; overflow-wrap: anywhere; }
+#page-scope { border: 0; cursor: pointer; }
+#steer { right: auto;
+  --edge: calc(12px + env(safe-area-inset-right));
+  width: min(410px, calc(100vw - var(--edge) - 12px - env(safe-area-inset-left)));
+  left: clamp(calc(12px + env(safe-area-inset-left)), var(--chip-left), 100vw - var(--edge) - 410px);
+  --menu-top: min(calc(var(--chip-bottom) + 6px), 60dvh);
+  top: var(--menu-top);
+  max-height: calc(100dvh - var(--menu-top) - 12px - env(safe-area-inset-bottom)); }
+#main-col .page-panel > .panel-body { padding: 16px 18px 22px; display: flex; flex-direction: column; gap: 14px; }
+:root[data-density="compact"] #main-col .page-panel > .panel-body { padding: 11px 13px 16px; gap: 10px; }
+@media (max-width: 720px) {
+  .ct[data-ct-dest="belt3d"] #main-col:has(.b3v) { padding: 8px calc(8px + env(safe-area-inset-right)) 8px calc(8px + env(safe-area-inset-left)); }
+  .ct[data-ct-dest="belt3d"] #main-col .page-panel > .panel-body:has(.b3v) { padding: 8px; }
+}
+/* Modules share the page frame. Keep their actions and the separate headings on a multi-panel view. */
+.ct #grid { grid-template-columns: minmax(0, 1fr); gap: inherit; }
+.ct #grid > .panel { grid-column: 1 / -1; min-height: 0; border: 0; border-radius: 0; box-shadow: none; }
+.ct #grid > .panel[data-ct-off] { display: none; }
+.ct #grid > .panel > .panel-body { padding: 0; }
+.ct #grid > .panel > .panel-head:has(.collapse[hidden]) { padding: 0; border: 0; }
+.ct #grid > .panel > .panel-head:has(.collapse[hidden]) > .panel-title { display: none; }
 /* No per-panel layout: no drag, width, move or length control. Collapse and a panel's own tools (3D's Full screen) stay. */
 .ct .panel-head .drag, .ct .panel-tools .tool.size, .ct .panel-tools .move, .ct .panel-length { display: none; }
 /* The Needs you Action Dock (the mockup's M300-318, M977-989): 420px, Expand widens it (parts/ct-shell.js); wider
@@ -583,7 +607,6 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
   .nav-btn { min-height: 32px; }
   #btn-mobile-menu { width: 36px; padding: 0; justify-content: center; }
   #btn-mobile-menu .lbl { display: none; }
-  .main-col { padding: 12px calc(8px + env(safe-area-inset-right)) 32px calc(8px + env(safe-area-inset-left)); }
   /* The project picker (parts/ct-shell.js draws its name and arrow): in row 1 its name is cut first, down to 90px. */
   #pill-scope { min-width: 0; }
   .top-right #pill-scope { flex: 0 1 auto; min-width: 90px; }

@@ -41,7 +41,7 @@ test('Cost: a member can estimate a replay but only an admin can run it', async 
 
 // ---- motion ----
 test('under reduced motion nothing animates', () => {
-  const w = v2({ reducedMotion: true, rects: true });
+  const w = v2({ pair: ['cost', 'belt'], open: ['cost'], reducedMotion: true, rects: true });
   assert.equal(w.document.documentElement.dataset.motion, 'off');
   deliver(w, full());
   shown(w, 'cost');
@@ -325,7 +325,7 @@ test('a startup Time answer does not mark a newer failed change as sent', async 
 // Bug it catches: a collapse of Health (or a tab change that takes it out of the page) left its Performance read
 // (GET perf) running: applyLayout stopped nothing, so the read went on with no tab to show it.
 test('a Performance read in flight is cancelled when Health is collapsed', () => {
-  const w = v2({ list: ['health'], query: '?tab=overview&view=perf' }), real = w.fetch, asks = [];
+  const w = v2({ pair: ['health', 'belt'], list: ['health', 'belt'], query: '?tab=overview&view=perf' }), real = w.fetch, asks = [];
   w.fetch = (url, opt) => (/^perf\?/.test(url) ? (asks.push(opt.signal), new Promise(() => {})) : real(url, opt));
   deliver(w, full());
   assert.equal(asks.length, 1, 'Performance reads once');
@@ -337,11 +337,11 @@ test('a Performance read in flight is cancelled when Health is collapsed', () =>
 // ---- a panel's length ----
 // On the belt with n cards: a list cut at its length (5 cards), with no Show more of its own.
 const beltOf = (n) => { const d = full(); const c = d.panels.belt.data.cards[0]; d.panels.belt.data.cards = Array.from({ length: n }, (_, i) => ({ ...clone(c), card: `c9-${100 + i}`, issue: 100 + i, title: `Issue ${i}` })); d.panels.belt.data.cap = n; return d; };
-const foot = (w, id) => panel(w, id).querySelector('.panel-foot');
+const foot = (w, id) => panel(w, id).querySelector(':scope > .panel-foot');
 test('a long list scrolls inside its panel, says how many rows there are, and shows all with one control', () => {
   const w = v2({ query: '?tab=overview' });
   deliver(w, beltOf(23));
-  const body = panel(w, 'belt').querySelector('.panel-body');
+  const body = panel(w, 'belt').querySelector(':scope > .panel-body');
   assert.ok(body.classList.contains('scrolls'), 'the body scrolls; the head stays');
   assert.match(body.style.maxHeight, /^\d+px$/, 'cut at its length');
   assert.equal(foot(w, 'belt').hidden, false);
@@ -376,7 +376,7 @@ test('a resize of the window cuts a panel to its length again at the height its 
     return real.call(this);
   };
   deliver(w, beltOf(23));
-  const body = panel(w, 'belt').querySelector('.panel-body');
+  const body = panel(w, 'belt').querySelector(':scope > .panel-body');
   const at = (h) => `${Math.max(48, Math.ceil(5 * h + 16))}px`;
   assert.equal(body.style.maxHeight, at(20), 'cut after its fifth row');
   w.rowH = 45;
@@ -665,6 +665,13 @@ test('at 1440px the Cost picks table breaks its cells and scrolls inside its pan
   }
 });
 
+// On phones Needs You starts closed. Open it to include its summaries and filter buttons in the height checks.
+function phoneOverviewWithDock() {
+  const w = page(390, 'belt');
+  $(w, '#pill-needs').click();
+  return w;
+}
+
 // The controls the owner listed for a phone, and each summary in a panel; the mockup adds a Rules group's toggle and
 // each button in a panel. Each tab's list: the controls the snapshot draws there, so the check is never of an empty page.
 const CONTROLS = ['.btn', '.tool', '.field', '.rules-tog', '.metrics-tab', '.board-fold', '.rules-index-item',
@@ -675,28 +682,29 @@ const tall = (w, el) => { const s = w.getComputedStyle(el); return Math.max(pars
 // own smaller height (.machine .btn at 32px) over the phone's rule. A control v2 hides (ct-shell.js fixLayout) is not
 // one a finger can reach. The top row (.topbar) is left out: the owner approved 36px for each of its controls in the
 // mockup of #2949 (ct-shell.css, the tablet and phone block), so its Menu at 36px is by design, not a short control.
-// A belt card's buttons on its track's line (CARD_ROW) are 30px at every width, by the owner's mockup of the compact
-// card row (ct-panels.css .track-line): they are checked at 30px, not at 44px; the Card Inspector's keep 44px.
-const CARD_ROW = '.track-line .card-acts .btn';
+// Live Floor's small buttons are 36px on a phone. The Card Inspector keeps 44px.
+const LIVE_SMALL = '#panel-belt .panel-head .btn, #panel-belt .pause-timed, .belt-usage-head .btn, .belt-card .live-action';
+const CARD_ROW = '.belt-card > .card-acts .btn';
 for (const tab of ['overview', 'rules']) {
-  test(`at 390px each listed control on ${tab} is 44px high or more, but a card row's buttons at 30px`, () => {
-    const w = page(390, tab === 'rules' ? 'rules' : 'belt');
+  test(`at 390px each listed control on ${tab} is 44px high or more, with small Live Floor buttons at 36px`, () => {
+    const w = tab === 'rules' ? page(390, 'rules') : phoneOverviewWithDock();
     const short = [], seen = new Set(), row = [];
     for (const sel of CONTROLS) for (const el of w.document.querySelectorAll(sel)) {
       if (el.closest('[hidden], [data-ct-off], .topbar')) continue;
       seen.add(sel);
       if (el.matches(CARD_ROW)) row.push(tall(w, el));
+      else if (el.matches(LIVE_SMALL)) assert.ok(tall(w, el) >= 36, `${el.textContent} is ${tall(w, el)}px`);
       else if (tall(w, el) < 44) short.push(`${sel} "${el.textContent.trim().slice(0, 30)}" ${tall(w, el)}px`);
     }
     for (const sel of DRAWN[tab]) assert.ok(seen.has(sel), `${tab} draws a ${sel} to check`);
-    assert.deepEqual(short, [], `${tab} at 390px: each control but a card row's buttons is 44px high or more`);
-    assert.deepEqual(row.filter((px) => px !== 30), [], `${tab} at 390px: each button on a card's row is 30px high: ${row.join(', ')}`);
+    assert.deepEqual(short, [], `${tab} at 390px: each full-size control is 44px high or more`);
+    assert.deepEqual(row.filter((px) => px !== 36), [], `${tab} at 390px: each button on a card's row is 36px high: ${row.join(', ')}`);
     if (tab === 'overview') assert.ok(row.length > 0, 'overview draws a card\'s row buttons to check');
   });
 }
 
-// Bug it catches: at phone width Queue (Held & Queued) kept its two-pane Queue Studio layout (list and Issue
-// Inspector), or hid the Hold, Release, Move up and Move down buttons on its cards that take the place of dragging
+// Bug it catches: Queue still reserved a second column for the inspector at desktop width,
+// or hid the Hold, Release, Move up and Move down buttons on its cards that take the place of dragging
 // there; or showed them at desktop width; or index.html lost the viewport line, so a phone drew the page at desktop
 // width and applied no phone rule. The viewport check reads the parsed head, not index.html's text, so a
 // commented-out tag fails it.
@@ -711,7 +719,7 @@ test('at 390px Queue is one list and its cards show their move buttons, which ar
   assert.equal(w.getComputedStyle(board).gridTemplateColumns, 'minmax(0px, 1fr)', 'one column at 390px');
   assert.equal(w.getComputedStyle(moves).display, 'flex', 'the move buttons show at 390px');
   style.textContent = cssAt(1440);
-  assert.equal(w.getComputedStyle(board).gridTemplateColumns, 'minmax(0px, 1.15fr) minmax(300px, 1fr)', 'two-pane Queue Studio layout at 1440px');
+  assert.equal(w.getComputedStyle(board).gridTemplateColumns, 'minmax(0px, 1fr)', 'one list at 1440px');
   assert.equal(w.getComputedStyle(moves).display, 'none', 'the move buttons are off at 1440px');
 });
 
@@ -967,7 +975,7 @@ test('.main-col is an inline-size container and panel grids plus Stages adapt to
 // Bug it catches (#3631): shell controls outside .topbar (.sub-tab, .dock-fbtn, .ct-seg button, .seg button) sat below
 // 44px on coarse-pointer/phone screens, while changing .topbar heights would overflow the fixed --ct-top-h phone header.
 test('at 390px and on coarse pointers uncovered shell controls reach 44px without overflowing --ct-top-h', () => {
-  const w = page(390, 'belt');
+  const w = phoneOverviewWithDock();
   for (const sel of ['.sub-tab', '.dock-fbtn', '.seg button']) {
     const els = Array.from(w.document.querySelectorAll(sel)).filter((el) => !el.closest('[hidden], [data-ct-off]'));
     assert.ok(els.length > 0, `overview at 390px draws ${sel}`);

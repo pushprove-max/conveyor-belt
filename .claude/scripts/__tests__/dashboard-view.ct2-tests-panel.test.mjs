@@ -325,7 +325,9 @@ test('Commit patterns: shared parts lost counts, card order and the selected or 
   deliver(w, d);
   w.DASH_APP.update.setMe({ role: 'admin' });
   const get = (s) => tp(w).querySelector(s);
-  assert.match(get('.vfy-head').textContent, /Commit Patterns.*Release Tier.*3 commits.*1234567/);
+  assert.equal(w.document.getElementById('page-title').textContent, 'Commit Patterns');
+  assert.doesNotMatch(get('.vfy-head').textContent, /Commit Patterns/);
+  assert.match(get('.vfy-head').textContent, /Release Tier.*3 commits.*1234567/);
   assert.match(get('.vfy-kpi.active').textContent, /Pending Review.*1 P1.*1 card.*1 active tier/);
   assert.ok(get('.vfy-scan-row + .vfy-scan-note .tests-patterns-mark'));
   assert.deepEqual(Array.from(tp(w).querySelectorAll('.vfy-tabs .vfy-count'), (x) => x.textContent), ['1', '0', '0', '0']);

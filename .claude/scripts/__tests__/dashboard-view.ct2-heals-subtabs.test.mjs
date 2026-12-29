@@ -189,6 +189,15 @@ test('Land the saved work needs two clicks and disappears after pruning', async 
   assert.equal($(w, sel), null);
 });
 
+// The Self-heals panel repeated the page title above its active count on every view.
+test('Self-heals keeps the active count without repeating the page title', () => {
+  const w = show();
+  assert.equal($(w, '#page-title').textContent, 'Overview & Areas');
+  const facts = $(w, '.sh-head .vfy-head');
+  assert.match(facts.textContent, /3 active self-heals/);
+  assert.doesNotMatch(facts.textContent, /Overview & Areas/);
+});
+
 // Bug it catches (#3667): Self-heals lacked the eight Board v2 .subribbon tabs with live counts, left the old inline
 // 2-tab bar, failed to switch panes cleanly on ribbon clicks, or broke backward-compatible ?list=docs -> ?view=docs routing.
 test('Subribbon: eight tabs with live counts switch panes and preserve ?list=docs -> ?view=docs routing', async () => {

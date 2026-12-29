@@ -983,7 +983,7 @@
     tab: 'plan',
     // The Plan picker can select another project without changing the Board filter.
     part: 'rules',
-    // A host change invalidates pending confirmations; machine repo changes toggle the steering bar.
+    // A host change invalidates pending confirmations; machine repo changes change the scope chip.
     reads: ['health', 'machine'],
     rows: 'all',
     isEmpty: () => false,

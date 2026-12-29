@@ -10,7 +10,7 @@
   // ---- what landed and is not pushed, and the full test suite (the part's unpushed and fullTest) ----
   // Actions, not rules: Push landed (the full test suite on main, then, green, the push of the commit it tested), Push
   // now (the push alone, below) and Run full test suite (the suite on main by itself, pushing nothing), with the run under way and the last
-  // result: each failed case and what was done with it, and beside a red run Push anyway, on a second click whose words
+  // result: each failed case and what was done with it. For a red run, Push anyway acts on a second click whose words
   // name the failed cases, sent with that run's id so a later red run is not what it pushes over. A full run costs time
   // and a push cannot be undone: each acts on a second click (guarded). A button that cannot work is greyed, and says
   // why beside it.
@@ -62,31 +62,28 @@
     const h = S.ctx.h, li = h('li', 'board-push-case'), v = VERDICTS.find(([k]) => k === x.verdict);
     li.dataset.verdict = String(x.verdict || '');
     li.dataset.case = String(x.case || '');  // its key in place (board-rows.js), so a refresh keeps each case's own row
-    const what = x.verdict === 'flaky' ? `flaky: ${window.DASH_APP.text.rerunSaid(x)}` : (v ? v[4](x) : NOT_JUDGED);
-    li.append(h('span', 'board-push-name', String(x.case || '')), window.DASH_APP.text.fill(h('span', 'board-from'), what, null, new Set(), 'declined'));
+    const fix = x.verdict === 'fix' && num(x.issue) !== null;
+    const what = v ? v[3](x) : NOT_JUDGED;
+    li.append(S.ctx.chip(v ? v[1] : NOT_JUDGED, v?.[2] || 'quiet'), h('code', 'board-push-name', li.dataset.case),
+      h('span', fix ? 'push-sha' : 'chip chip-quiet', fix ? `Fix card #${x.issue}${x.reused ? ' (reused)' : ''}` : 'No issue filed'));
+    if (what) li.append(window.DASH_APP.text.fill(h('span', 'board-from'), what, null, new Set(), 'declined'));
     return li;
   }
-  // The verdicts of a failed case, in the order the fold's summary counts them: [verdict, its count word for one, for
-  // more, the tile's kind, its row's words for case x (caseItem)]. One table for both, so the rows and the summary
-  // never disagree on which verdicts there are.
+  // Verdict, chip label, colour and explanation, in summary order.
   const NOT_JUDGED = 'not judged';
   const VERDICTS = [
-    ['fix', 'confirmed as a code bug', 'confirmed as code bugs', 'bad',
-      (x) => `${num(x.issue) !== null ? `fix card #${x.issue}${x.reused ? ' (reused)' : ''}` : 'no fix card filed'}${x.why ? `: ${x.why}` : ''}`],
-    ['flaky', 'flaky', 'flaky', 'warn', () => 'flaky: passed its one rerun'],
-    ['declined', 'declined', 'declined', null, (x) => `declined: ${x.why || 'outside the code'}`],
-    ['unconfirmed', 'not confirmed as a code bug', 'not confirmed as code bugs', null, (x) => `not confirmed as a code bug, no issue filed${x.why ? `: ${x.why}` : ''}`]];
-  // The failed cases fold's summary, as count tiles [n, word, kind]: how many cases first, then how many of each
-  // verdict (VERDICTS' words), in VERDICTS' order, a verdict with none left out. [[3, 'failed cases', 'bad'],
-  // [1, 'confirmed as a code bug', 'bad'], [2, 'not confirmed as code bugs', null]].
-  function caseCounts(cases) {
-    const all = Array.isArray(cases) ? cases : [];
-    const of = (v) => all.filter((x) => (x && x.verdict) === v).length;
-    const known = new Set(VERDICTS.map(([v]) => v));
-    const rest = all.filter((x) => !known.has(x && x.verdict)).length;
-    const parts = VERDICTS.map(([v, one, many, kind]) => [of(v), one, many, kind]).concat([[rest, NOT_JUDGED, NOT_JUDGED, null]])
-      .filter(([n]) => n > 0).map(([n, one, many, kind]) => [n, n === 1 ? one : many, kind]);
-    return [[all.length, all.length === 1 ? 'failed case' : 'failed cases', 'bad'], ...parts];
+    ['fix', 'bug', 'bad', (x) => x.why],
+    ['flaky', 'flaky', 'warn', (x) => [window.DASH_APP.text.rerunSaid(x), x.why].filter(Boolean).join(' · ')],
+    ['declined', 'declined', 'quiet', (x) => `declined: ${x.why || 'outside the code'}`],
+    ['unconfirmed', 'unconfirmed', 'quiet', (x) => `not confirmed as a code bug${x.why ? `: ${x.why}` : ''}`]];
+  function verdictLine(cases, separator = ' · ') {
+    const counts = new Map(VERDICTS.map(([, label]) => [label, 0]));
+    for (const x of cases) {
+      const label = VERDICTS.find(([k]) => k === x.verdict)?.[1] || NOT_JUDGED;
+      counts.set(label, (counts.get(label) || 0) + 1);
+    }
+    return [...counts].filter(([, n]) => n).map(([label, n]) =>
+      `${n} ${label === 'bug' && n > 1 ? 'bugs' : label}`).join(separator);
   }
   // How many failed cases of run x were not confirmed as code bugs (its line's unconfirmed): none filed an issue. null
   // for a run with none, or a line from before the field.
@@ -110,8 +107,7 @@
   }
   // A run that ended with no result (state error) more than this long ago is no longer shown as a current error.
   const OLD_ERROR_MS = 24 * 3600000;
-  // The last run (or push over a red suite) and its outcome, with its age (lastLine); beside a red run with landed
-  // commits to push, Push anyway. A red run keeps its chip at any age.
+  // The last run (or push over a red suite) and its outcome, with its age (lastLine). A red run keeps its chip at any age.
   function lastResult(x) {
     const h = S.ctx.h, box = h('div', 'board-push-last'), cases = issues(x.cases), at = short(x.sha), p = x.pushed && typeof x.pushed === 'object' ? x.pushed : null;
     box.dataset.state = String(x.state || '');
@@ -120,7 +116,7 @@
     return runParts(box, x, cases);
   }
   // The parts under the line that belong to a run x of the action (fullTest.last): what it reused, the failures not
-  // confirmed, its test-slot wait, the failed-cases fold and Push anyway, appended to box (lastResult, wholeResult).
+  // confirmed, its test-slot wait and the failed-cases fold, appended to box (lastResult, wholeResult).
   function runParts(box, x, cases = issues(x.cases)) {
     const h = S.ctx.h, scope = reusedScope(x);
     if (scope) box.append(scope);
@@ -129,23 +125,17 @@
     const gave = x.kind === 'run' ? yieldNote(x) : null;
     if (gave) box.append(gave);
     if (cases.length) {
-      // Closed on first draw: a red run can list a hundred cases. A kept row takes its new copy's attributes (board-rows.js
-      // sync), so the fold the reader opened is drawn open as it is drawn now, else from S.casesOpen (foldOpen). The
+      // Start expanded, then respect the reader's choice across refreshes (foldOpen). The
       // handler is the first draw's on a kept fold: it reads the run's key from the fold, which each draw sets.
       const det = h('details', 'board-push-fold'), ul = h('ul', 'board-push-cases');
       det.dataset.run = `${rec().repo || ''}:${x.id || x.time || ''}`;
-      det.open = foldOpen(det.dataset.run, (y) => y.dataset.run === det.dataset.run);
-      det.addEventListener('toggle', (e) => { const d = e.currentTarget; if (d.open) S.casesOpen.add(d.dataset.run); else S.casesOpen.delete(d.dataset.run); });
+      det.open = foldOpen(det.dataset.run, (y) => y.dataset.run === det.dataset.run, true);
+      det.addEventListener('toggle', (e) => { const d = e.currentTarget; if (d.open) S.casesOpen.delete(d.dataset.run); else S.casesOpen.add(d.dataset.run); });
       cases.forEach((c) => ul.append(caseItem(c)));
-      // The tiles in one wrapping row with the facts' gap (.fact-row), beside the fold's marker.
-      const sum = h('summary', 'board-push-sum'), tiles = h('span', 'fact-row');
-      tiles.append(...caseCounts(cases).map(([n, word, kind]) => S.ctx.text.count(n, word, kind)));
-      sum.append(tiles);
+      const sum = h('summary', 'board-push-sum', `Suite Verdict Breakdown (${verdictLine(cases)})`);
       det.append(sum, ul);
       box.append(det);
     }
-    const anyway = anywayButton(x, cases);
-    if (anyway) box.append(anyway);
     return box;
   }
   // The whole days an error run x is old at read (ms: the project's snapshot time, board.js readOf; null: the page's
@@ -194,8 +184,9 @@
   }
   // A run that reused the results of an earlier whole-suite run (a full test's, Push landed's or a release's): the
   // green run it took with no test run, or how many files it reran; null for another run.
+  const reuseOf = (x) => x?.kind === 'run' && Array.isArray(x.reused?.ran) && num(x.reused.kept) !== null ? x.reused : null;
   function reusedScope(x) {
-    const u = x.kind === 'run' && x.reused && typeof x.reused === 'object' && Array.isArray(x.reused.ran) && num(x.reused.kept) !== null ? x.reused : null;
+    const u = reuseOf(x);
     if (!u) return null;
     const n = u.ran.length, scope = S.ctx.h('span', 'board-from', !n
       ? `Reused the green run of ${typeof u.time === 'string' ? S.ctx.clock(u.time) : 'an earlier time'} on ${short(u.sha)}`
@@ -216,7 +207,7 @@
   // that its commit can hold (runHolds), a configured full test command and no run under way.
   const canAnyway = (x, f, un) => Boolean(isObj(x) && x.kind === 'run' && x.state === 'failed'
     && /^[0-9a-f]{12}$/.test(String(x.id || '')) && Array.isArray(un) && runHolds(x, un) && isObj(f) && f.command === true && !f.running);
-  // Push anyway, beside a red run x whose commit holds landed commits to push (canAnyway); null when it is not offered.
+  // Push anyway for a red run x whose commit holds landed commits to push (canAnyway); null when it is not offered.
   function anywayButton(x, cases) {
     const f = fullOf(), un = unpushed();
     if (!canAnyway(x, f, un)) return null;
@@ -302,9 +293,9 @@
   // it now, else (no such fold drawn) as S.casesOpen holds it. S.casesOpen alone lags the reader's click: the toggle
   // event it queues can come after a redraw, which would close the fold (the lint fold reads its drawn fold too:
   // parts/app-steps.js).
-  function foldOpen(key, pick) {
+  function foldOpen(key, pick, expanded = false) {
     const sec = drawnSection(), was = sec ? Array.from(sec.querySelectorAll('details.board-push-fold')).find(pick) : null;
-    return was ? was.open : S.casesOpen.has(key);
+    return was ? was.open : expanded !== S.casesOpen.has(key);
   }
   // The cards the push in progress r carries (health's pushing.cards) and how long the whole push has run (started):
   // the time above starts again at each stage, and a hook that writes nothing gives no line. None from a record without them.
@@ -343,13 +334,15 @@
     const P = SHARED.projectOf(rec().repo);
     return P ? P.ctl : isObj(rec().control) ? rec().control : null;
   }
-  // The two actions, with what they act on: the landed cards origin lacks, each by its issue, and the suite's run.
+  // Keep each project's actions and results together, including the check run from the host-wide list.
   function pushTest() {
     const h = S.ctx.h, el = h('section', 'board-push'), un = unpushed(), f = fullOf(), off = fullOff();
     el.setAttribute('aria-label', 'Push what landed, and the full test suite');
-    el.append(landedCtl(un, f, off), fullCtl(f, off));
-    const merge = mergeCtl();
-    if (merge) el.append(merge);
+    const view = window.DASH_APP.use('board-push-view', { S, num, short, suiteSummary });
+    const d = rec(), checks = issues(d.checkRuns).filter((r) => r && r.repo === d.repo);
+    const rel = releaseOf(), newest = newestRun(f, rel), merge = mergeCtl();
+    const landed = landedCtl(un, f, off, view, newest, merge);
+    el.append(view.tiles(d, un, f, rel, newest, checks[0], merge), landed, ...checks.map(SHARED.checkTile), fullCtl(f, rel, newest));
     // One help line, under the first reason a button cannot work (none while each one can).
     const why = el.querySelector('.board-push-why');
     if (why) why.insertAdjacentElement('afterend', h('p', 'board-from help-line', autoPushHelp(ctlNow())));
@@ -381,8 +374,8 @@
     const recs = held.filter(([, d]) => d).map(([, d]) => d), busy = recs.filter(pushBusy);
     return { recs: busy.length ? busy : recs, missing: held.filter(([, d]) => !d).map(([r]) => r) };
   }
-  // Push & Checks' controls (pushTest), one section a project of pushScope, each named by its project's tag when there
-  // are more than one, or when the one section is another project's than the one shown. whole: the Board's part as the
+  // Push & Checks' controls (pushTest), one section per project of pushScope, named in the first tile
+  // and the push heading. whole: the Board's part as the
   // page holds it (board.js's S.raw). ask: the panel is in view (on its tab, and not marked data-ct-off, as index.html
   // marks a panel of another view). In view, the page asks for each project's record it lacks (ctx.askProject), and a
   // line under the controls says which are asked for, or why one did not come. The ask's end, failed or not, draws the
@@ -394,8 +387,6 @@
       try {
         const el = pushTest();
         el.dataset.repo = String(d.repo);
-        // Named when another project's: the steering bar names the project shown, not this one.
-        if (recs.length > 1 || d !== S.d) el.prepend(S.ctx.tag(d.repo));
         return el;
       } finally { R = null; }
     });
@@ -420,18 +411,31 @@
       .observe(panel, { attributes: true, attributeFilter: ['data-ct-off'] });
   }
   const cannot =(text) => S.ctx.h('span', 'board-from board-push-why', `Cannot work now: ${text}.`);
-  // Push landed and Push now (pushTest), with the landed cards they push (un), and the push in progress or the last.
+  // The landed cards (un), any merge refusal, the push and suite buttons and the current or last push (pushTest).
   // off: why no run can start now (fullOff); f: the full test's record (fullOf).
-  function landedCtl(un, f, off) {
+  function landedCtl(un, f, off, view, newest, merge) {
     const h = S.ctx.h, why = cannot;
     const landed = h('div', 'board-ctl');
     landed.dataset.push = 'landed';
-    const cards = h('span', 'board-push-list');
-    (un || []).forEach((x) => { const item = h('span', 'board-push-item', typeof x.name === 'string' && x.name ? x.name : `#${x.issue}`); item.dataset.issue = String(x.issue); item.title = String(x.card || ''); cards.append(item); });
+    const cards = h('div', 'board-push-list');
+    (un || []).forEach((x) => cards.append(view.commit(x)));
     const { push, pushNow, whyNot } = pushPair(un, f, off);
+    const runBtn = guarded('full-test', 'spend', 'Run full test suite', 'Click again to run the full suite', 'full-test','Run the full test suite on main; it pushes nothing', (b) => send('full-test', [], null, toOf(b)));
+    runBtn.disabled = !!off;
+    // A newer release does not change which action run Push anyway acts on.
+    const action = newest.run?.kind === 'release' ? f?.last : newest.last;
+    const anyway = action && anywayButton(action, issues(action.cases));
     push.classList.add('btn-primary');
-    landed.append(h('span', 'board-label', 'Landed, not pushed'), h('span', 'board-value', un === null ? 'not known' : `${un.length} landed, not pushed`),
-      ...(un && un.length ? [cards] : []), push, pushNow, ...whyNot.map(why));
+    landed.append(h('span', 'board-label', `Live Push & Unpushed Commits (${rec().repo})`), h('span', 'board-value', un === null ? 'not known' : `${un.length} landed, not pushed`),
+      ...(un && un.length ? [cards] : []));
+    const pr = rec().landingPr;
+    if (merge && pr.merge?.result === 'refused') {
+      const reason = pr.merge.reason;
+      landed.append(window.DASH_APP.text.fill(h('div', 'push-refused'),
+        `PR #${pr.number} merge refused: ${typeof reason === 'string' && reason ? reason : 'GitHub gave no reason'}`, null, new Set(), 'declined'));
+    }
+    landed.append(push, pushNow, runBtn, ...(anyway ? [anyway] : []), ...whyNot.map(why));
+    if (merge) landed.append(merge);
     const ps = pushState();
     if (ps) landed.append(ps);
     return landed;
@@ -496,19 +500,17 @@
     document.querySelectorAll('button[data-guard][data-armed][data-to]').forEach((b) => { if (b.dataset.arm !== S.armed) delete b.dataset.armed; });
     S.armRedraw();
   }
-  // Run full test suite (pushTest), with the run in progress and the last run's result.
-  function fullCtl(f, off) {
-    const h = S.ctx.h, why = cannot, full = h('div', 'board-ctl');
+  // Suite runs in progress, the latest result and earlier runs (pushTest).
+  function fullCtl(f, rel, newest) {
+    const h = S.ctx.h, full = h('div', 'board-ctl');
     full.dataset.push = 'full-test';
-    const runBtn = guarded('full-test', 'spend', 'Run full test suite', 'Click again to run the full suite', 'full-test','Run the full test suite on main; it pushes nothing', (b) => send('full-test', [], null, toOf(b)));
-    runBtn.disabled = !!off;
     const run = f && f.running && typeof f.running === 'object' ? f.running : null;
     const now = run ? h('span', 'board-from', `${run.how === 'anyway' ? 'pushing' : 'running'} on ${short(run.sha)}${run.how === 'push' ? ', to push it if green' : ''}`) : null;
     if (now && typeof run.since === 'string') now.append(` · started ${S.ctx.clock(run.since)} · `, S.ctx.since(run.since, ' ago'));
-    full.append(h('span', 'board-label', 'Full test suite'), runBtn, ...(now ? [now] : []), ...(off ? [why(off)] : []));
-    const rel = releaseOf(), relNow = releaseRunning(rel);
-    if (relNow) full.insertBefore(relNow, runBtn.nextSibling);
-    full.append(...[newestResult(f, rel), earlierRuns(f)].filter(Boolean));
+    if (now) full.append(now);
+    const relNow = releaseRunning(rel);
+    if (relNow) full.prepend(relNow);
+    full.append(...[newestResult(newest), earlierRuns(f)].filter(Boolean));
     return full;
   }
   // The runs of fullTest f under the newest (f.runs[1..9], its records only): at most 9; [] with one run or none.
@@ -522,6 +524,22 @@
   // Whether the release record rel runs its suite now: running, not ended, and its tests started (suiteStarted,
   // release-prep.sh). While it drafts its notes it is running with no suite yet.
   const relSuiteOn = (rel) => !!(rel && rel.ended === null && rel.state === 'running' && typeof rel.suiteStarted === 'string');
+  // Keep the tile on the same run as the result and its verdicts, even after a release.
+  function suiteSummary(f, rel, { run, last }) {
+    const active = isObj(f?.running) ? f.running : relSuiteOn(rel) && rel;
+    if (active) return ['Running', 'info', short(active.sha)];
+    const result = run?.state === 'stopped' && last ? last : run || last, state = result?.state;
+    if (!state) return [f ? 'No run' : 'Unknown', null, f?.why];
+    const red = state === 'failed', green = state === 'passed', label = red ? 'Red' : green ? 'Green' : state;
+    const counts = Array.isArray(last?.cases) ? verdictLine(last.cases, ', ') : '';
+    const reused = reuseOf(last), facts = [];
+    if (reused) {
+      const n = reused.ran.length;
+      facts.push(n ? `Reran ${n} ${n === 1 ? 'file' : 'files'}, reused ${reused.kept}` : 'Reused the green run');
+    }
+    if (num(last?.yieldSec) > 0) facts.push(`Waited ${S.ctx.dur(last.yieldSec)}`);
+    return [counts ? `${label} · ${counts}` : label, red ? 'bad' : green ? 'ok' : 'warn', facts.join(' · ') || short(result.sha)];
+  }
   // A release's suite in progress (rel: releaseOf()), drawn as fullCtl draws the action's run in progress; null when none runs.
   function releaseRunning(rel) {
     if (!relSuiteOn(rel)) return null;
@@ -564,14 +582,10 @@
       state: done.suiteResult, done: done.done, failed: done.failed, red: redOf(done) }, last: null };
   }
   // The FULL TEST SUITE line of fullTest f (newestRun()): a run cut at its time limit (stopped) with the action's own
-  // record keeps that record's line, its cut chip and reason (lastHead). Under a release's run, Push anyway when the
-  // action's last run (f.last) still offers it (anywayButton). null with no run.
-  function newestResult(f, rel) {
-    const { run, last } = newestRun(f, rel);
+  // record keeps that record's line, its cut chip and reason (lastHead). null with no run.
+  function newestResult({ run, last }) {
     if (!run || (run.state === 'stopped' && last)) return last ? lastResult(last) : null;
-    const box = wholeResult(run, last), x = run.kind === 'release' && isObj(f) && isObj(f.last) ? f.last : null;
-    const anyway = x ? anywayButton(x, issues(x.cases)) : null;
-    return anyway ? (box.append(anyway), box) : box;
+    return wholeResult(run, last);
   }
   // The release's record of the project shown (the Board part's releaseRun: the snapshot's suite of kind release), or null.
   const releaseOf = () => (isObj(rec().releaseRun) && rec().releaseRun.kind === 'release' ? rec().releaseRun : null);
@@ -631,7 +645,7 @@
     if (m.at === null || (read !== null && read >= m.at)) held.delete(repo);
   }
   // Merge: the open pull request of Land as pr (health's landingPr), with its card count and link, whatever the rule
-  // Merge PR says. A merge cannot be undone: it acts on a second click. GitHub's reason for a refused merge shows here.
+  // Merge PR says. A merge cannot be undone: it acts on a second click. landedCtl shows GitHub's reason for a refusal.
   // null with no open pull request, and for the one an ok Merge answered for (S.merged) while the data still names it:
   // a second click on it would send a second merge (#1932, #1998).
   function mergeCtl() {
@@ -652,12 +666,6 @@
       });
     merge.dataset.pr = String(pr.number);
     box.append(h('span', 'board-label', 'Landing PR'), link, h('span', 'board-value', `(${n} landed ${n === 1 ? 'card' : 'cards'})`), merge);
-    const m = pr.merge && typeof pr.merge === 'object' ? pr.merge : null;
-    // GitHub's reason can name a check in backticks: drawn as a code span (the shared fill).
-    if (m && m.result === 'refused') {
-      box.append(window.DASH_APP.text.fill(h('span', 'board-from board-push-why'), `GitHub refused the last merge: ${typeof m.reason === 'string' && m.reason ? m.reason : 'it gave no reason'}`,
-        null, new Set(), 'declined'));
-    }
     return box;
   }
 
@@ -981,7 +989,7 @@
       new window.MutationObserver(() => { if (S.count && (root.dataset.ctDest !== 'queue' || root.dataset.ctSub !== 'board')) pickCount(null); })
         .observe(root, { attributes: true, attributeFilter: ['data-ct-dest', 'data-ct-sub'] });
     }
-    return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, pushBlocked, mergeHold, mergeHeld, mergeFree, guarded, splitNote, statusChip, countMap, counted, colShown, countLine, countPressed: pressed,
+    return { suiteSummary, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, pushBlocked, mergeHold, mergeHeld, mergeFree, guarded, splitNote, statusChip, countMap, counted, colShown, countLine, countPressed: pressed,
       revealCard, slicesOf, sliceState, partChip, partsDone, partState, umbrellaPart, parents, lastHead, newestRun, runHolds, canAnyway, pushBusy, earlierOf, countNow, tilesOf };
   });
 })();

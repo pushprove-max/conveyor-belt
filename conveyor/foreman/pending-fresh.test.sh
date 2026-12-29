@@ -192,29 +192,37 @@ t_termread() {
   fixture termread
   . "$SRC/../tests/wait.sh"
   export XDG_DATA_HOME=$T/data CONVEYOR_FOREMAN_SESSION_PID=$BASHPID
-  export LOCKAT=$T/fd/waiter.lock LOCKED=$T/off-waiting WAIT_CEILING=10
+  export LOCKAT=$T/fd/waiter.lock LOCKED=$T/off-waiting
   export CONVEYOR_FOREMAN_ASK='
     [ "$CONVEYOR_CMD" = health ] || exit 3
-    . "$WAITS"
-    : > "$HOME/reading"
-    wait_until "test -f $LOCKED" || exit 1
+    echo reading >&6 || exit 1
+    : < "$LOCKED" || exit 1
     : > "$HOME/returned"
     cat "$HOME/health"'
   echo s1 > "$T/fd/session"
   echo '{"blocked":[]}' > "$HOME/health"
   local wake=$T/fd/pending/block.wake p
   printf '%s\n' 'Conveyor: alpha: blocked: #7' 'alpha: #7 is blocked since 2026-12-08T09:58:00Z: tests failed' > "$wake"
-  # Waiting for the waiter alone left its detached reviver alive. All descendants inherit fd 6.
-  mkfifo "$T/alive" || fail "cannot make the waiter barrier"
-  WAITS=$SRC/../tests/wait.sh bash "$SRC/waiter.sh" 6>"$T/alive" <<<'{"session_id":"s1"}' & p=$!
+  # Bash read uses real time, so force both starts past the old 10 s deadlines even on an idle host.
+  {
+    echo '[[ $0 == */waiter.sh ]] || return 0' &&
+    echo 'sleep 11 || exit 1' && # sleep: force startup past the former 10 s read deadline
+    echo ': > "$HOME/${1:-stop}.started" || exit 1'
+  } > "$T/slow" || fail "cannot set up slow waiter starts"
+  # Health signals on fd 6. pylockat opens LOCKED after TERM. The file timeout bounds the waits.
+  mkfifo "$T/alive" "$LOCKED" || fail "cannot make the waiter barriers"
+  BASH_ENV=$T/slow bash "$SRC/waiter.sh" 6>"$T/alive" <<<'{"session_id":"s1"}' & p=$!
   exec 6<"$T/alive"
-  wait_until "test -f $HOME/reading" || fail "waiter never read health"
+  local event
+  read -r event <&6 && [ "$event" = reading ] || fail "waiter never read health"
   PYTHONPATH=$SRC/.. pylockat off </dev/null || fail "off failed to stop the waiter"
   wait "$p" || fail "waiter did not stop cleanly"
+  # Waiting for the waiter alone left its detached reviver alive. All descendants inherit fd 6.
   local rc=0
-  read -r -t "$WAIT_CEILING" _ <&6 || rc=$?
+  read -r _ <&6 || rc=$?
   exec 6<&-
   [ "$rc" = 1 ] || fail "waiter descendants did not close the pipe after off (read $rc)"
+  [ -f "$HOME/stop.started" ] && [ -f "$HOME/--revive.started" ] || fail "did not delay both waiter starts"
   [ -f "$HOME/returned" ] || fail "health did not return while off waited for the lock"
   [ -s "$wake" ] || fail "waiter processed health after TERM and removed the wake"
 }

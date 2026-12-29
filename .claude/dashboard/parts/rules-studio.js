@@ -47,7 +47,7 @@
     if (k === 'prices') return S.d.prices && typeof S.d.prices === 'object' ? sh.priceFacts(S.d.prices).unpriced.length : null;
     // Projects: the count its panel, Projects and Foremen, shows in its head (putCount(), parts/app-feed.js, of the data
     // as the panel shows it, cut to the project the page is filtered to); none while the panel shows none.
-    const shown = document.querySelector('#panel-machine > .panel-head > .panel-count');
+    const shown = document.getElementById('panel-machine-count');
     const n = shown && !shown.hidden ? Number(shown.textContent) : NaN;
     return Number.isInteger(n) ? n : null;
   }
@@ -248,8 +248,7 @@
     }, true);
     document.addEventListener('input', syncFind);
     document.addEventListener('click', syncFind);
-    // The setup shut by Later or Finish (rules-setup.js onbToPanels): the Rules view, whose panel takes the focus; with
-    // Rules hidden in Customize, the first view whose panel shows (a view of a hidden panel shows none to focus).
+    // Later and Finish return to Rules or the first available view before onbToPanels focuses the page title.
     sh.leaveSetup = () => {
       if (!N.ctx || N.shown !== 'setup') return;
       const v = VIEWS.find(([, , id]) => { const p = id && document.getElementById(`panel-${id}`); return p && !p.hidden; });

@@ -4,11 +4,24 @@
 // project.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, tick, settle, cases, panel, TA, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, tick, settle, cases, panel, TA, T0, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { snap, tp } = TA;
+
+test('File Explorer at 390 px does not double the page padding', () => {
+  const w = v2({ query: '?tab=tests&view=explorer', width: 390 });
+  deliver(w, snap());
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(390);
+  w.document.head.append(style);
+  const content = tp(w).querySelector('.vfy-panel');
+  const layers = [content, content.closest('.panel-body'), content.closest('.page-panel > .panel-body')];
+  for (const side of ['paddingLeft', 'paddingRight']) {
+    assert.equal(layers.reduce((sum, el) => sum + parseFloat(w.getComputedStyle(el)[side]), 0), 18, side);
+  }
+});
 
 test('Commit Patterns keeps a typed model when changing effort with no listed models', async () => {
   const w = v2({ query: '?tab=tests&view=patterns' });
@@ -82,7 +95,7 @@ test('Diff Scan view: the Release Tier line turns to a warning as the clock pass
   const d = snap();
   d.panels.tests.data.tests.releaseTier = { files: 5, lastWhole: new Date(T0 - 13.99 * 86400000).toISOString(), staleDays: 14 };
   // Reduced motion: a collapse hides the body at once, with no fold timer to run. Both collapse before the first part.
-  const w = v2({ query: '?tab=tests&view=diffscan&project=sample', reducedMotion: true });
+  const w = v2({ pair: ['tests', 'tests-settings'], query: '?tab=tests&view=diffscan&project=sample', reducedMotion: true });
   for (const id of ['tests', 'tests-settings']) panel(w, id).querySelector('.tool.collapse').click();
   deliver(w, d);
   for (const id of ['tests', 'tests-settings']) assert.equal(panel(w, id).querySelector('.panel-body').hidden, true, `${id} is not collapsed`);
@@ -97,7 +110,7 @@ test('Diff Scan view: the Release Tier line turns to a warning as the clock pass
 test('Diff Scan view: collapsed, its tick past the 14 days asks no layout each second, and its expand shows the warning', () => {
   const d = snap();
   d.panels.tests.data.tests.releaseTier = { files: 5, lastWhole: new Date(T0 - 13.99 * 86400000).toISOString(), staleDays: 14 };
-  const w = v2({ query: '?tab=tests&view=diffscan&project=sample', reducedMotion: true });
+  const w = v2({ pair: ['release-diffscan', 'tests-settings'], query: '?tab=tests&view=diffscan&project=sample', reducedMotion: true });
   deliver(w, d);
   panel(w, 'release-diffscan').querySelector('.tool.collapse').click();
   tick(w, 3600000);

@@ -110,11 +110,11 @@
 .board-note { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .board-note:empty { display: none; }
 .board { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); margin-top: var(--sp-3); }
-.board.board-studio { grid-template-columns: minmax(0, 1.15fr) minmax(300px, 1fr); align-items: start; gap: var(--sp-3); }
+.board.board-studio { grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--sp-3); }
 .board-studio-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); min-width: 0; }
 .board-col { min-height: 0; padding: var(--sp-3); border-radius: var(--radius); background: var(--surface-2); outline: 2px dashed transparent; outline-offset: -2px; }
 .board-col[data-col="queue"] .board-queue-empty { padding: var(--sp-2) var(--sp-3); border: 1px dashed var(--border); border-radius: var(--radius-sm); background: var(--surface); }
-.board-inspector-pane { position: sticky; top: calc(var(--head-h, 64px) + var(--sp-2)); min-width: 0; max-height: calc(100vh - var(--head-h, 64px) - 2 * var(--sp-2)); overflow-y: auto; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.board-inspector-pane { min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .board-inspector { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
 .board-insp-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .board-insp-ext { margin-left: auto; }
@@ -132,11 +132,9 @@
 .board-insp-start { margin-left: auto; }
 .board-inspector-drawer { width: min(480px, 96vw); border-left: 2px solid var(--accent); }
 @container panel-col (max-width: 960px) {
-  .board.board-studio { grid-template-columns: minmax(0, 1fr); }
   .board-inspector-pane { display: none; }
 }
 @media (max-width: 960px) {
-  .board.board-studio { grid-template-columns: minmax(0, 1fr); }
   .board-inspector-pane { display: none; }
 }
 @container panel-col (max-width: 700px) {
@@ -156,7 +154,7 @@
 .board-meanings dd { margin: 0 0 var(--sp-2); overflow-wrap: anywhere; }
 .board-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
 .bcard { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow); cursor: pointer; }
-.bcard.is-selected { border-color: var(--accent); background: var(--info-bg); }
+.bcard[aria-current="true"] { border-color: var(--accent); background: var(--info-bg); }
 .bcard-top { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
 .bcard-top .board-title { flex: 1 1 auto; min-width: 0; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bcard-top-wrap { flex-wrap: nowrap; align-items: flex-start; }
@@ -168,15 +166,15 @@
 .bcard.dragging { opacity: .4; }
 .bcard.enter { animation: rise var(--motion) var(--ease); }
 /* Always-on bulk selection on the Queue page (parts/board-select.js): a checkbox on each actionable row, a checked row
-   outlined, "Select all" in each group heading, and the sticky bar at the foot of the screen, its buttons wrapping. */
+   outlined, "Select all" in each group heading, and the sticky bar above the list, its buttons wrapping. */
 .board-head > .panel-count { margin-left: var(--sp-2); }
 .sel-box { display: inline-block; flex: none; width: 18px; height: 18px; border: 2px solid var(--muted); border-radius: 4px; vertical-align: middle; margin-right: var(--sp-2); cursor: pointer; }
 .bcard-top .sel-box { margin-right: 0; }
 .sel-box[aria-checked="true"] { background: var(--accent); border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--surface); }
 .sel-on { outline: 2px solid var(--accent); outline-offset: -2px; }
 .sel-all { margin-left: auto; margin-right: var(--sp-2); min-height: 28px; padding: 0 var(--sp-2); text-transform: none; letter-spacing: 0; }
-/* The box is sticky, not the bar: its parent is the panel, so it stays at the foot of the screen over the lists. */
-.board-selbox { position: sticky; bottom: 0; z-index: 2; }
+/* The box sticks below the header while the lists scroll through the panel. */
+.board-selbox { position: sticky; top: var(--head-h, 64px); z-index: 3; }
 .board-selbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-3);
   padding: var(--sp-2) var(--sp-3); border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
 .board-selbar .sel-count { font-weight: 700; margin-right: var(--sp-1); }

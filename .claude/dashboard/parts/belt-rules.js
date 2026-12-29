@@ -75,7 +75,7 @@
             const key = a?.email || login?.email;
             addReading(key ? `email:${key}` : `claude:${account || ''}`, { ...base, names: roles, account: account || (accounts.length > 1 ? 'Default account' : null), readAt: a?.readAt || g?.readAt, error: login?.error || g?.said,
               week: { pct: a ? a.pct : weekly ? g?.reading : null, mark: project.guard, reset: (weekly && g?.resetsAt) || login?.resetsAt },
-              five: { pct: five?.fiveHourReading ?? login?.fiveHourPct, mark: guard?.fiveHourAt, reset: five?.fiveHourResetsAt } });
+              five: { pct: five?.fiveHourReading ?? login?.fiveHourPct, mark: five || num(login?.fiveHourPct) ? guard?.fiveHourAt : null, reset: five?.fiveHourResetsAt } });
           }
         } else if (cli === 'codex') {
           const cx = lim?.codex;
@@ -89,26 +89,43 @@
     if (lim?.billing === 'api') {
       const api = lim.api, capped = num(api?.limitUsd) && api.limitUsd > 0;
       rows.push({ title: 'API', cli: 'api', names: [], api, error: !api?.complete ? 'The Board could not price every request.' : null,
+        uncapped: !capped && api?.complete && num(api.spentUsd),
         week: { pct: capped && num(api.spentUsd) ? api.spentUsd / api.limitUsd * 100 : null, reset: api?.resetsAt } });
     }
     return rows.map((r) => {
-      if (!num(r.five?.pct)) delete r.five;
+      if (!num(r.five?.pct) && !num(r.five?.mark)) delete r.five;
       const windows = [r.week, r.five].filter(Boolean);
-      for (const w of windows) w.hit = num(w.mark) && num(w.pct) && w.pct >= w.mark;
+      for (const w of windows) {
+        w.hit = num(w.mark) && num(w.pct) && w.pct >= w.mark;
+        w.full = num(w.pct) && w.pct >= 100;
+      }
       const hit = windows.some((w) => w.hit);
       const guarded = windows.filter((w) => num(w.mark));
-      const status = hit ? ['Guard reached', 'bad'] : guarded.some((w) => !num(w.pct)) ? ['Missing reading', 'warn']
-        : guarded.length ? ['Below guard', 'ok'] : null;
+      const status = hit ? ['Guard reached', 'bad'] : windows.some((w) => w.full) ? ['Limit reached', 'bad']
+        : r.error ? ['Incomplete', 'warn']
+        : r.uncapped ? ['No cap set', 'quiet']
+        : guarded.some((w) => !num(w.pct)) ? ['Missing reading', 'warn']
+        : guarded.length ? ['Safe', 'ok'] : windows.some((w) => num(w.pct)) ? ['Healthy', 'ok']
+        : r.message ? ['No limits', 'quiet'] : ['Not reported', 'warn'];
       if (r.cli !== 'api' && !r.message && !num(r.week.pct)) {
-        delete r.week;
-        if (!r.five && !r.error) r.message = 'Not reported';
+        if (!num(r.week.mark)) delete r.week;
+        if (!r.week && !r.five && !r.error) r.message = 'Not reported';
       }
       return { ...r, repo: r.projects?.join(', '), status };
     });
   }
-  function usageSummary(machine, only, rows) {
-    const totals = only ? list(machine?.projects).find((p) => p?.repo === only) : machine;
-    return { totals, quotas: rows.filter((r) => num(r.week?.pct) || num(r.five?.pct)).length };
+  function usageSummary(machine, only, rows, cards = []) {
+    const projects = list(machine?.projects).filter((p) => p?.repo && (!only || p.repo === only));
+    const totals = only ? projects[0] : machine;
+    const landed = projects.length && projects.every((p) => num(p.landedToday))
+      ? projects.reduce((n, p) => n + p.landedToday, 0) : null;
+    const split = projects.map((p) => `${num(p.used) ? p.used : 'Not reported'} ${p.repo}`).join(' · ');
+    const picks = cards.filter((c) => (!only || c.repo === only) && Number.isFinite(Date.parse(c.pickedAt)));
+    const pick = picks.reduce((at, c) => !at || Date.parse(c.pickedAt) > Date.parse(at) ? c.pickedAt : at, null);
+    const readings = rows.filter((r) => r.uncapped || num(r.week?.pct) || num(r.five?.pct));
+    const limits = readings.map((r) => r.uncapped ? `${r.title} ${r.status[0]}`
+      : num(r.week?.pct) ? `${r.title} ${Math.round(r.week.pct)}%` : `${r.title} ${Math.round(r.five.pct)}% (5h)`);
+    return { totals, landed, split, pick, quotas: readings.length, limits: limits.join(' · ') };
   }
   // The six steps of a card's track, in order: the Stages board's columns. Push is the terminus: a landed card waits
   // there for its push or for its issue to close.

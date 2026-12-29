@@ -354,6 +354,7 @@ test('steering during the list read cannot drop a pick or send it to the new pro
   $(w, '#plan-opt-A').click();
   await settle();
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([]) });
+  $(w, '#page-scope').click();
   $(w, '[data-act="steer-project"][data-project="b"]').click();
   await settle(); await settle();
   assert.equal($(w, '.plan-studio').dataset.repo, 'b');

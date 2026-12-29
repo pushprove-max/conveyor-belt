@@ -788,7 +788,7 @@ test('timed-pause menu offers durations, gates 5h reset, and ticks countdown chi
 
     const projSel = $(w, '[data-act="pause-timed"]');
     assert.ok(projSel, 'project timed-pause menu renders beside Pause');
-    assert.deepEqual(Array.from(projSel.options, (o) => o.textContent), ['For…', '1 hour', '2 hours', '4 hours', 'Until next 5h reset']);
+    assert.deepEqual(Array.from(projSel.options, (o) => o.textContent), ['Timed pause…', '1 hour', '2 hours', '4 hours', 'Until next 5h reset']);
     const machSel = $(w, '#machine-head [data-act="machine-pause-timed"]');
     assert.ok(machSel, 'Machine Pulse timed-pause menu renders beside Pause all projects');
     assert.deepEqual(Array.from(machSel.options, (o) => o.textContent), ['For…', '1 hour', '2 hours', '4 hours', 'Until next 5h reset']);

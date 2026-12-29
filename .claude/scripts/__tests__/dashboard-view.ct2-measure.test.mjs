@@ -22,7 +22,7 @@ function counted(w) {
   return asked;
 }
 const frame = (w) => { for (const f of w.frames.splice(0)) f(); };
-const body = (w, id) => shown(w, id).querySelector('.panel-body');
+const body = (w, id) => shown(w, id).querySelector(':scope > .panel-body');
 // n copies of the list's first item, each its own card and issue.
 const many = (list, n) => Array.from({ length: n }, (_, i) => ({ ...clone(list[0]), card: `c9-${100 + i}`, issue: 100 + i, title: `Issue ${i}` }));
 // Live Floor's On the Belt with 23 cards on the belt: longer than the panel's length, so the panel is cut.
@@ -64,7 +64,9 @@ test('a refresh with a tip open reads the tip\'s item at the next frame, not aft
   const w = v2({ query: '?tab=overview&view=active', reducedMotion: true });
   deliver(w, longBelt());
   frame(w);
-  const item = Array.from(w.document.querySelectorAll('[data-tip]')).find((el) => !el.closest('[hidden]') && !shown(w, 'belt').contains(el));
+  // The loop controls now sit inside the belt header, outside the card body that arrange() measures.
+  const cards = body(w, 'belt');
+  const item = Array.from(w.document.querySelectorAll('[data-tip]')).find((el) => !el.closest('[hidden]') && !cards.contains(el));
   item.click();
   assert.equal(item.getAttribute('aria-describedby'), 'tip', 'the tip is open on its item');
   const asked = counted(w), d = longBelt();
@@ -552,7 +554,7 @@ test('arrange() skips data-ct-off panels without scanning rows or writing zero-r
   frame(w);
 
   const beltPanel = w.document.getElementById('panel-belt');
-  const beltBody = beltPanel.querySelector('.panel-body');
+  const beltBody = beltPanel.querySelector(':scope > .panel-body');
   const healthBody = w.document.getElementById('panel-health').querySelector('.panel-body');
   assert.equal(beltBody.classList.contains('scrolls'), true, 'visible On the Belt is cut at its default length');
   assert.equal(beltBody.style.maxHeight, `${5 * 40 + 16}px`, 'cut height reflects visible row geometry');

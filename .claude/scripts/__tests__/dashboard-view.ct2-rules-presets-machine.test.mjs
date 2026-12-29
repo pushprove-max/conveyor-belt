@@ -360,7 +360,7 @@ test('Presets panel header count updates immediately after saving and deleting a
     { id: 'solo', name: 'Solo', from: null, version: 1, what: 'One card.', builtin: false, set: { cap: 1 } }] };
   const w = v2({ query: '?tab=rules&view=presets&repo=sample' });
   deliver(w, d);
-  const count = () => w.document.querySelector('#panel-rules-presets > .panel-head > .panel-count').textContent;
+  const count = () => w.document.querySelector('#page-title + .panel-count').textContent;
   assert.equal(count(), '1', 'initial header count matches the 1 preset');
   act(panel(w, 'rules-presets'), 'preset-new').click();
   const name = act(panel(w, 'rules-presets'), 'preset-name');

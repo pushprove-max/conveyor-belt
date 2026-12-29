@@ -39,13 +39,14 @@ test('Board: a count pressed on Umbrellas keeps the parents shown', async () => 
   assert.equal(board.querySelector('.board-parents').hidden, false, 'the parents hide on Umbrellas');
 });
 
-// Bug it catches (review E4): the footer said a drop onto a queued card puts the dragged card first, but the drop
+// Bug it catches (review E4): the guide said a drop onto a queued card puts the dragged card first, but the drop
 // puts it just before the card it lands on.
-test('Board: in Column order a drop onto a queued card puts it before that card, as the footer says', () => {
+test('Board: in Column order a drop onto a queued card puts it before that card, as the guide says', () => {
   const w = v2({ query: '?tab=overview&view=board' }); next(w, full());
   assert.deepEqual(inCol(w, 'queue'), [20, 21, 22]);
   dragTo(w, bcard(w, 22), bcard(w, 21));
   // The order sent pins #20 and then #22: #22 goes before #21, and #20 stays first.
   assert.deepEqual(w.posts.map((p) => p.body.args), [['--was', '[]', '20', '22']]);
-  assert.match(shown(w, 'board').querySelector('.foot').textContent, /onto a queued card to put it before that card/);
+  shown(w, 'board').querySelector('[data-act="why-held"]').click();
+  assert.match(w.document.querySelector('#board-why-pop .foot').textContent, /onto a queued card to put it before that card/);
 });

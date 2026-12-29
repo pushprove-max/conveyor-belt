@@ -4,7 +4,7 @@
 // before style writes across one layout barrier while keeping card movement, focus, selection and refresh state.
 import assert from 'node:assert/strict';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
-import { panel, expand, deliver, next, advance, full, clone, cases, settle, produced, P } from './dashboard-view.helpers.mjs';
+import { bcard, panel, expand, deliver, next, advance, full, clone, cases, settle, produced, P } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -16,6 +16,7 @@ test('an open Depends on… keeps its field, text and caret when another open is
     issues: [iss(20, 'Next up'), iss(21, 'Later'), iss(22, 'Last')] };
   expand(w, 'board');
   deliver(w, data);
+  bcard(w, 20).click();
   const card = () => panel(w, 'board').querySelector('.board-inspector[data-issue="20"]');
   card().querySelector('[data-act="depends"]').click();
   const f = card().querySelector('[data-act="dep-input"]');

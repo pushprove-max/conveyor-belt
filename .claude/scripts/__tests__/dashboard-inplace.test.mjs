@@ -119,7 +119,7 @@ const PANELS = [
       c.review = 3; c.track.label = 'review 3 of 3';
       c.reviews.push({ round: 2, verdict: 'NO-GO', counts: c.reviews[0].counts, sec: 120, fixed: true });
     }),
-    parts: (row) => [row.querySelector(':scope > .row-main > .issue'), row.querySelector(':scope > .reviews > li')].filter(Boolean),
+    parts: (row) => [row.querySelector(':scope > .row-main .issue'), row.querySelector(':scope > .reviews > li')].filter(Boolean),
     churn: (d) => { const cs = d.panels.belt.data.cards; cs.push(newCard(cs[1], 'c8-80', 80)); cs.shift(); },
     gone: ['sample:c3-63'], came: ['widgetshop:c8-80'] },
   { id: 'needs', opts: {},
@@ -193,7 +193,7 @@ const PANELS = [
       b.fullTest = { command: true, why: null, running: null, last: { time: d.updatedAt, id: '0123456789ab', kind: 'run', push: true, sha: 'abc1234def', state: 'failed', exit: 1, pushed: null,
         cases: ['t_one', 't_two', 't_three'].map((c) => ({ case: c, verdict: 'flaky' })) } };
     },
-    rows: (body) => new Map([...byKey(body.querySelectorAll('.board-push > .board-ctl'), (n) => `push:${n.dataset.push}`),
+    rows: (body) => new Map([...byKey(body.querySelectorAll('.board-push .board-ctl[data-push]'), (n) => `push:${n.dataset.push}`),
       ...byKey(body.querySelectorAll('.board-checkrun'), (n) => `run:${n.dataset.repo}`),
       ...byKey(body.querySelectorAll('.board-check-list > li'), (n) => `lane:${n.closest('.board-checkrun').dataset.repo}:${n.dataset.lane}`),
       ...byKey(body.querySelectorAll('.board-push-case'), (n) => `case:${n.dataset.case}`)]),
@@ -208,7 +208,7 @@ const PANELS = [
       b.checkRuns[0].lanes[2] = { name: 'e2e', state: 'passed', sec: 4 };
       b.fullTest.last.cases[1] = { case: 't_two', verdict: 'declined', why: 'outside the code' };
     },
-    renamed: (body) => [[body.querySelector('[data-push="landed"] > .board-value'), '3 landed, not pushed'], [body.querySelector('.board-check-list > li[data-lane="e2e"]'), /^e2e · passed/],
+    renamed: (body) => [[body.querySelector('[data-push="landed"] > .board-value'), '3 landed, not pushed'], [body.querySelector('.board-check-list > li[data-lane="e2e"] .chip-ok'), 'passed'],
       [body.querySelector('.board-push-case[data-case="t_two"] > .board-from'), 'declined: outside the code']],
     // Bug it catches too: a third landed card drew the landed cards anew (each was put in place as one part of its row).
     parts: (row) => [row.querySelector(':scope > [data-act="push-landed"]'), row.querySelector(':scope > [data-act="push-now"]'),
@@ -230,7 +230,7 @@ const PANELS = [
     rows: (body) => new Map([...byKey(body.querySelectorAll('.board-col .bcard'), (n) => `${n.dataset.col}:${n.dataset.issue}`),
       ...byKey(body.querySelectorAll('.board-parent'), (n) => `parent:${n.dataset.issue}`),
       ...byKey(body.querySelectorAll('.board-part'), (n) => `part:${n.dataset.part}`)]),
-    title: (row) => row.querySelector(':scope > .bcard-top > .board-title, :scope > .board-title, :scope > summary > .board-parent-title, :scope > .board-part-title'),
+    title: (row) => row.querySelector(':scope > .bcard-top .board-title, :scope > .board-title, :scope > summary > .board-parent-title, :scope > .board-part-title'),
     // Kept too, with no row of their own above: the filter row and each group of Held (F2 of #1936's review: a
     // replaceChildren on either passed the check).
     kept: (body) => [body.querySelector('.board-viewbar'), body.querySelector('.board-chipbar'), ...body.querySelectorAll('.board-col[data-col="held"] .board-group')],
@@ -241,7 +241,7 @@ const PANELS = [
       b.open.count = 9;
     },
     renamed: (body) => [[body.querySelector('[data-filter="status-chip"] .board-chip-text'), 'Status: All (9)']],
-    parts: (row) => [row.querySelector(':scope > .row-main > .issue'), row.querySelector(':scope > .board-moves'), row.querySelector(':scope > summary')].filter(Boolean),
+    parts: (row) => [row.querySelector(':scope > .row-main .issue'), row.querySelector(':scope > .board-moves'), row.querySelector(':scope > summary')].filter(Boolean),
     churn: (d) => {
       const b = d.panels.board.data;
       b.queue.push(Object.assign(clone(b.queue[2]), { issue: 30, title: 'New one', url: `${P}/30` }));
@@ -346,13 +346,13 @@ const PANELS = [
     rows: (body) => byKey(body.querySelectorAll('dl.checks > dt, dl.checks > dd'), (n) => n.dataset.key),
     title: () => null,
     untitled: () => true,
-    kept: (body) => [body.querySelector(':scope > details.checks-fine'), body.querySelector(':scope > details.work-now')],
+    kept: (body) => [body.querySelector('[data-key="checks"] > details.checks-fine'), body.querySelector(':scope > details.work-now')],
     rename: (d) => { const x = d.panels.health.data; x.limit.codex.usedPct = 30; x.host.error = 'slow answer'; },
     renamed: (body) => [[body.querySelector('dd[data-key="dd:Codex limit"] > .chip'), '30% used'], [body.querySelector('dd[data-key="dd:buildhost"] > .detail'), 'slow answer']],
     parts: (row) => [row.querySelector(':scope > .chip')].filter(Boolean),
     churn: (d) => { const x = d.panels.health.data; delete x.limit.codex; x.records[0].quarantined = [{ line: 4, field: 'step', time: d.updatedAt }]; },
     gone: ['dt:Codex limit', 'dd:Codex limit'], came: ['dt:Records set aside', 'dd:Records set aside'] },
-  // Lanes: a row a lane, by its project and lane; its title is the lane's name, so its lines are renamed.
+  // Lanes: each row keeps its lane name chip while its reason line changes.
   { id: 'lanes', opts: {},
     rows: (body) => byKey(body.querySelectorAll(':scope > ul.rows > li'), (n) => n.dataset.key),
     title: () => null,
@@ -360,7 +360,7 @@ const PANELS = [
     rename: (d) => { const r = d.panels.lanes.data.records[0]; r.fast.dirty = 3; r.research.run.topic += RENAMED; },
     renamed: (body) => [[body.querySelector('li[data-key="sample:Fast lane"] > p.reason'), '3 files changed, not committed'],
       [body.querySelector('li[data-key="sample:Research lane"] > p.reason'), /^Working: Compare OCR vendors \(renamed\), last activity /]],
-    parts: (row) => [row.querySelector(':scope > .row-main > .title')],
+    parts: (row) => [row.querySelector(':scope > .row-main > .chip:first-child')],
     churn: (d) => { const rs = d.panels.lanes.data.records; rs[0].research = null; rs.push({ repo: 'widgetshop', fast: { present: false }, research: null }); },
     gone: ['sample:Research lane'], came: ['widgetshop:Fast lane'] },
   // Cost: a row a card of the last 7 days, by project and card (its Show more box kept with it).
@@ -436,7 +436,7 @@ function checkInPlace(p) {
   expand(w, panelId);  // collapsed, a panel is not drawn until it opens
   if (p.base) p.base(data);
   deliver(w, data);
-  const body = shown(w, panelId).querySelector('.panel-body'), was = p.rows(body);
+  const body = shown(w, panelId).querySelector(':scope > .panel-body'), was = p.rows(body);
   assert.ok(was.size >= (p.least || 2) && p.gone.every((k) => was.has(k)), `${p.id} draws ${p.least || 2} rows or more, ${p.gone} among them: ${[...was.keys()].join(', ')}`);
   // A row with no title of its own (a label, a figure or a button: the panel's untitled) is checked as the node it was.
   const titles = new Map([...was].map(([k, row]) => {
@@ -599,12 +599,12 @@ function scrolledDown(w) {
   w.relayout();
   const read = shownPanels(w).pop();
   w.y = read.getBoundingClientRect().top + 50;
-  const body = panel(w, 'belt').querySelector('.panel-body');
+  const body = panel(w, 'belt').querySelector(':scope > .panel-body');
   let inner = 120;
   Object.defineProperty(body, 'scrollTop', { configurable: true, get: () => inner, set: (v) => { inner = v; } });
   const health = panel(w, 'health');
   health.querySelector('details.checks-fine').open = true;
-  const nodes = [...new Set([...shownPanels(w), panel(w, 'belt'), health])].flatMap((el) => [el, el.querySelector('.panel-body')])
+  const nodes = [...new Set([...shownPanels(w), panel(w, 'belt'), health])].flatMap((el) => [el, el.querySelector(':scope > .panel-body')])
     .concat(Array.from(panel(w, 'belt').querySelectorAll('ul.belt > li')), Array.from(health.querySelectorAll('[data-check]')));
   return { y: w.y, read, body, nodes, health };
 }
@@ -735,7 +735,7 @@ test('a polled refresh that changes the values of every panel keeps the page scr
 // one too, as a cut passed with no cut written).
 const CARD_PX = 65;
 function clamped(w) {
-  const p = panel(w, 'belt'), body = p.querySelector('.panel-body');
+  const p = panel(w, 'belt'), body = p.querySelector(':scope > .panel-body');
   const content = () => p.querySelectorAll('ul.belt > li').length * CARD_PX;
   let box = 300, inner = 0;
   const room = () => Math.max(0, content() - (box === null ? content() : box));

@@ -76,7 +76,7 @@
     s.addEventListener('change', () => { S.ctx.params({ [act]: s.value }); draw(); });
     return s;
   }
-  // Row 1 (.board-viewbar): unified search box, Sort dropdown + direction toggle, and + New issue on Local Markdown projects.
+  // Search and sort share a toolbar with the filter chips.
   function viewParts() {
     const h = S.ctx.h, v = choice();
     const sortGroup = h('div', 'board-sort-group');
@@ -87,9 +87,12 @@
     dirBtn.setAttribute('aria-label', dirLabel); dirBtn.title = dirLabel;
     dirBtn.addEventListener('click', () => { S.ctx.params({ bdir: choice().dir === 'desc' ? 'asc' : 'desc' }); draw(); });
     sortGroup.append(h('span', 'board-sort-label', 'Sort:'), makeSelect('bsort', 'Sort every column by', SORTS, v.sort, 'field board-select board-sort-select'), dirBtn);
-    const out = [textBox(), sortGroup];
+    return [textBox(), sortGroup];
+  }
+  function queueActions() {
+    const h = S.ctx.h, out = [whyHeldControl()];
     if (S.d && S.d.repo && window.DASH_LOCAL_ISSUES && window.DASH_LOCAL_ISSUES.isLocal(S.d.repo)) {
-      const btn = h('button', 'btn btn-primary local-issue-new', '+ New issue');
+      const btn = h('button', 'btn btn-primary local-issue-new', '+ New issue (local)');
       btn.type = 'button'; btn.dataset.act = 'local-issue-new';
       btn.addEventListener('click', () => window.DASH_LOCAL_ISSUES.openComposer(S.d.repo, btn));
       out.push(btn);
@@ -126,18 +129,19 @@
     S.whyWrap = wrap;
     return wrap;
   }
-  // Row 2 (.board-chipbar): smart filter chips (Priority, Area, Label, Status) and right-aligned ? Why held guide trigger.
+  function areaName(a) {
+    const p = pre();
+    return p !== null && a.startsWith(p) ? a.slice(p.length).replace(/^[:/]/, '') : a;
+  }
   function chipParts() {
     const v = choice(), by = openBy(), p = pre();
     const labels = Array.from(new Set(Array.from(by.values()).flatMap((x) => issues(x.labels)))).sort();
     const areas = p === null ? [] : labels.filter((l) => l.startsWith(p));
-    const areaName = (a) => (p !== null && a.startsWith(p) ? a.slice(p.length).replace(/^[:/]/, '') : a);
     return [
       later.statusChip(),
       chipSelect('bprio', 'Priority', [['', 'All']].concat(PRIS.map((x) => [x, x])), v.pri, v.pri ? `Priority: ${v.pri}` : 'Priority: All'),
       chipSelect('barea', 'Area', [['', 'All']].concat(areas.map((a) => [a, areaName(a)])), v.area, v.area ? `Area: ${areaName(v.area)}` : 'Area'),
       chipSelect('blabel', 'Label', [['', 'All']].concat(labels.map((l) => [l, l])), v.label, v.label ? `Label: ${v.label}` : 'Label'),
-      whyHeldControl(),
     ];
   }
   const EMPTY = { held: 'Drag a card here to hold it.' };
@@ -339,7 +343,7 @@
   window.DASH_APP.part('board-filters', function (shared) {
     ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG } = shared);
     later = shared;
-    return { filtering, sorted, shape, clearFilters, viewParts, chipParts, EMPTY, UNMATCHED, heldBack, queueEmpty, unshaped, ownCols, groupOf,
+    return { filtering, sorted, shape, clearFilters, facts, openBy, areaName, queueActions, viewParts, chipParts, EMPTY, UNMATCHED, heldBack, queueEmpty, unshaped, ownCols, groupOf,
       holdGroup, holdTitles, groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built, syncIssuesNow, applyIssuesNow, insertQueued };
   });
 })();

@@ -9,7 +9,7 @@ import vm from 'node:vm';
 const src = readFileSync(new URL('../../dashboard/parts/health-perf.js', import.meta.url), 'utf8');
 const parts = {};
 vm.runInNewContext(src, { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } }, document: { addEventListener() {} } });
-const { anomalies } = parts['health-perf']({});
+const { anomalies, waits } = parts['health-perf']({});
 const reading = (more) => ({ ai: {}, pipeline: {}, ...more });
 
 // Bug it catches: 2.26 / 5.65 * 100 is 39.99999999999999 in floating point, so a /tmp at exactly the 40% limit was
@@ -26,8 +26,71 @@ test('anomalies: a /tmp reading just below the 40% limit is not flagged as a bot
 });
 
 // The Health panel's Old limit of a kept snapshot (parts/health-snap.js), loaded as the page loads it.
-vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/health-snap.js', import.meta.url), 'utf8'), { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
-const { oldMs, installedCode, guardRow } = parts['health-snap']();
+const ctx = { window: { DASH_BENCH_PAGES: [], DASH_APP: { part: (name, fn) => { parts[name] = fn; } } }, URL };
+for (const file of ['ct-shell-rules', 'health-snap']) {
+  vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${file}.js`, import.meta.url), 'utf8'), ctx);
+}
+const { oldMs, installedCode, guardRow, counts, accounts } = parts['health-snap']();
+
+test('Performance rounds long waits into minutes and seconds without losing a zero or an isolated percentile', () => {
+  const app = { bind: (fn) => fn() };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-text.js', import.meta.url), 'utf8'),
+    { window: { DASH_APP: { core: (fn) => Object.assign(app, fn(app)) } } });
+  const format = app.findingText.clockTook;
+  const figures = waits({ start: 0, startP95: 847.136643, push: 59.9, pushP95: 127 }, format);
+  assert.deepEqual(Array.from(figures, ([label, value]) => [label, value]), [
+    ['Last start wait', '0 s'], ['95th percentile of start waits', '14 min 7 s'],
+    ['Last push wait', '1 min 0 s'], ['95th percentile of push waits', '2 min 7 s'],
+  ]);
+  assert.deepEqual(Array.from(waits({ startP95: 121 }, format), ([, value]) => value), ['2 min 1 s']);
+});
+
+test('Health counts every fine check in the heading but only faults and warnings on the tab', () => {
+  const mixed = counts([2, 1, 0, 2, 1]);
+  assert.equal(mixed.heading, 'Health Checks (1 fault · 2 warnings · 2 fine)');
+  assert.equal(mixed.badge, 3);
+  assert.equal(counts([2]).badge, 0);
+});
+
+test('Health combines two project seats with the host account without merging a local login or using stale usage', () => {
+  const a = { name: 'main', email: 'shared@example.com', usedPct: 40, readAt: '2026-12-20T00:00:00Z' };
+  const groups = accounts({ host: { name: 'build' }, accounts: { list: [
+    { ...a, machine: null }, { ...a, machine: 'build', fiveHourPct: 12, usedFor: ['cards of one: reviews'] },
+  ] }, limits: [
+    { repo: 'one', account: 'main', uses: ['review'], pct: 43, readAt: '2026-12-21T00:00:00Z' },
+    { repo: 'two', account: 'alias', email: a.email, uses: ['build'], pct: 30, readAt: '2026-12-19T00:00:00Z' },
+  ] }, [{ repo: 'one', guard: 95 }, { repo: 'two', guard: 95 }]);
+  assert.equal(groups.length, 2);
+  assert.deepEqual([...groups[1].seats], ['cards of one: reviews', 'cards of two: build and fix']);
+  assert.equal(groups[1].usedPct, 43);
+  assert.equal(groups[1].fiveHourPct, 12);
+  assert.deepEqual([...groups[1].guards], [95]);
+});
+
+test('a second login cannot hide its error or leave older usage and reset figures on the shared account', () => {
+  const login = { machine: 'host', email: 'shared@example.com' };
+  const [account] = accounts({ host: { name: 'host' }, accounts: { list: [
+    { ...login, name: 'old', usedPct: 40, fiveHourPct: 12, readAt: '2026-12-20', resetsAt: '2026-12-21' },
+    { ...login, name: 'expired', usedPct: null, error: 'HTTP 401 Unauthorized' },
+    { ...login, name: 'new', usedPct: 10, fiveHourPct: 4, readAt: '2026-12-22', resetsAt: '2026-12-28' },
+  ] } });
+  assert.equal(account.errors[0].name, 'expired');
+  assert.equal(account.errors[0].error, 'HTTP 401 Unauthorized');
+  assert.equal(account.fiveHourPct, 4);
+  assert.equal(account.resetsAt, '2026-12-28');
+});
+
+test('a five-hour hold or missing reading cannot replace or erase the configured weekly guard', () => {
+  const records = [
+    { repo: 'held', guard: { at: 80, window: 'five_hour', fiveHourAt: 80 } },
+    { repo: 'off', guard: { at: 85, window: null, fiveHourAt: 85 } },
+    { repo: 'week', guard: { at: 90, window: null, fiveHourAt: 90 } },
+  ];
+  const projects = [{ repo: 'week', guard: 90 }, { repo: 'off', guard: null }, { repo: 'held', guard: 95 }];
+  const [account] = accounts({ host: { local: true }, records, limits: records.map(({ repo }) => ({ repo })) }, projects);
+  assert.deepEqual([...account.guards], [95, 90]);
+});
+
 test('Health distinguishes an outage hold from a reset or 429 wait even without five-hour data', () => {
   assert.equal(guardRow(null), null);
   for (const [state, chip] of Object.entries({

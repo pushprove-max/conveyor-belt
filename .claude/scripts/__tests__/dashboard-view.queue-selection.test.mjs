@@ -71,6 +71,28 @@ test('A pending Hold must not lock local selection in either Queue list or colum
   await settle();
 });
 
+// The old lists hid both the available filters and the current choice.
+test('Queue filter buttons change the visible issues and umbrellas and keep the active choice', () => {
+  const w = v2({ query: '?tab=overview&view=issues' });
+  const d = withOpen({ umbrellas: [{ issue: 40, parts: ['#20'], closed: [], built: [], done: 0, all: 1 }] });
+  const r = d.panels.rules.data;
+  r.open.issues = r.queue.slice(0, 2).map((x, i) => ({ ...x, by: { role: i ? 'outside' : 'you' } }));
+  deliver(w, d);
+  const buttons = (root) => [...root.querySelectorAll('.rules-held-tools .seg button')];
+  const list = shown(w, 'rules-issues');
+  assert.deepEqual(buttons(list).map((b) => b.textContent), ['Anyone', 'You', 'Collaborators', 'Outside']);
+  buttons(list)[1].click();
+  assert.equal(new URL(w.location.href).searchParams.get('iby'), 'you');
+  assert.equal(buttons(list)[1].getAttribute('aria-pressed'), 'true');
+  assert.equal(list.querySelectorAll('.rules-issue').length, 1);
+  const parents = shown(w, 'board').querySelector('.board-parents');
+  assert.equal(buttons(parents).length, 3);
+  buttons(parents)[1].click();
+  assert.equal(parents.querySelector('.board-parent').hidden, true);
+  buttons(parents)[0].click();
+  assert.equal(parents.querySelector('.board-parent').hidden, false);
+});
+
 test('Umbrellas: identical waiting chips hide which selected part Queue held parts will release', () => {
   const w = v2({ query: '?tab=overview&view=umbrellas' });
   deliver(w, withOpen({ umbrellas: [{ issue: 40, parts: ['#76', '#20'], closed: [], built: [], done: 0, all: 2 }] }));
@@ -123,6 +145,8 @@ test('Forecast: an owner hold must prevent Queue anyway while leaving inline dep
   shown(w, 'rules-produce');
   const wait = (n) => produced(w).querySelector(`.rules-wait[data-issue="${n}"]`);
   assert.match(produced(w).querySelector('.rules-warn').textContent, /90%.*#21/);
+  assert.equal(produced(w).querySelector('.queue-pause').nextElementSibling.dataset.issue, '21',
+    'a warning above the whole list loses the point where the guard stops the queue');
   assert.ok(act(wait(24), 'force'));
   assert.equal(act(wait(76), 'force'), null);
   const input = act(wait(76), 'dep-input');

@@ -87,7 +87,7 @@
     const sel = h('select', 'field board-select pause-timed');
     sel.dataset.act = act;
     sel.setAttribute('aria-label', label);
-    const blank = h('option', null, 'For…');
+    const blank = h('option', null, act === 'pause-timed' ? 'Timed pause…' : 'For…');
     blank.value = '';
     sel.append(blank);
     const opts = timedPauseOptions(resetIso);
