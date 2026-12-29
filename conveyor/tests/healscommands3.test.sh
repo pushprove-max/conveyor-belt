@@ -93,7 +93,7 @@ t_hc3splitfresh() {
 
 # Self-heals entries hd65056e12999 and h71942758c9f0. Bug it catches: the loop counts a live `land-branch` card in
 # building (cardsother(), lib/run.sh), but loop.json's cards name only its own, so one picked in loop.json's write second
-# was counted again as picked since: building 2 for one card (/units showed 2/4 slots). loop.json's others names it now.
+# was counted again as picked since: building 2 for one card (Pulse showed 2/4 slots). loop.json's others names it now.
 # Entry hacb4aa6c2fbd: with no loop.json ($loop null), the picked-since count must stay behind the guard on running
 # (main has it), or jq iterates $loop.cards[] and recordsNow is null; the first read fails if that guard goes.
 # e is read after keptsnap, so the picked line is never older than the kept snapshot, however long setup takes.

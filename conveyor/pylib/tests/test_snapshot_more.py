@@ -502,7 +502,7 @@ class Record(unittest.TestCase):
 
     def test_landed_row_keeps_what_the_file_answers_filed(self):
         """Bug caught: Landed today's row left out its row's asked (what the owner's FILE answers filed, a follow-up
-        card's id here), so the Board and /units named no follow-up of a card whose filed line held only asked. A row
+        card's id here), so the Board and Pulse named no follow-up of a card whose filed line held only asked. A row
         with none gives no asked, so a landed row without it stays as it was."""
         up = "c20261211T013310-conveyor-belt-0"
         runs = [dict(c, x={**c["x"], "asked": [up]}) if c["card"] == "r2" else c for c in snapfix.RUNS]

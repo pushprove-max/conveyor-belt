@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Snapshot projection helpers for /units (re-exported by dashboard_stream.py)."""
+"""Snapshot projection helpers for Pulse (re-exported by dashboard_stream.py)."""
 
-# The parts of a record's snapshot that /units draws (hooks/sources.ts parseRecord). The rest (tests, testActions ...)
+# The parts of a record's snapshot that Pulse draws (hooks/sources.ts parseRecord). The rest (tests, testActions ...)
 # is the Board's alone and grows with the Tests page's history. `declined` and `declinedRest` are cut to the judge's
-# lines, by id, who and time; `open` to the two lists /units reads; `control` to its order, the pins that put the
+# lines, by id, who and time; `open` to the two lists Pulse reads; `control` to its order, the pins that put the
 # follow-up cards to build next in pick order, and its mode, which gives the pane's Actions tab Pause, Resume and Stop
 # now. Of `fullTest` it keeps command and running for Push landed and Run full test suite. Only when runs is an array
 # does it send runs as [] to signal that the engine writes suiteStarted (hooks/sources.ts suiteStarts).
 # It cuts `release` to its tag, for
 # Release without tests, and drafts, the release notes drafts that give it Release notes <version>; `recordsNow` to its building and waitingCount, the
-# loop's counts now that /units gives while the snapshot is behind (the snapshot carries recordsNow then); `testMap` to the test map's
-# state (conveyor/lib/testmap.sh mapstate()), which /units shows from the feed while its stream is live and has a
+# loop's counts now that Pulse gives while the snapshot is behind (the snapshot carries recordsNow then); `testMap` to the test map's
+# state (conveyor/lib/testmap.sh mapstate()), which Pulse shows from the feed while its stream is live and has a
 # record of the checkout (by its main), and asks the fetch for otherwise. `metrics` is cut to units_metrics, what the
 # METRICS lines draw.
 UNITS_PARTS = ('health', 'needsYou', 'belt', 'landed', 'landedCount', 'queue', 'cost', 'awaitingDeploy', 'suites', 'snapshotAt', 'testMap', 'testSkip', 'pushedCards', 'release')
@@ -59,11 +59,11 @@ def units_snap(snap):
         out['recordsNow'] = {k: snap['recordsNow'].get(k) for k in ('building', 'waitingCount')}
     if isinstance(snap.get('metrics'), dict):
         out['metrics'] = units_metrics(snap['metrics'])
-    # pushedCards: /units counts the cards that wait in the open landing pull request by card and pr alone
+    # pushedCards: Pulse counts the cards that wait in the open landing pull request by card and pr alone
     # (prCardsOf(), hooks/sources.ts): the rows of health.landingPr with no merged time, by its number or a card it
     # carried. Only those rows are kept, each cut to card and pr: a row also holds its whole landed line (about 35 KB),
-    # and the list keeps every card of an open pull request and the pushes of others, which /units never draws, so a
-    # project that merges at a release put megabytes of it in the feed and /units refused the feed as over its size cap.
+    # and the list keeps every card of an open pull request and the pushes of others, which Pulse never draws, so a
+    # project that merges at a release put megabytes of it in the feed and Pulse refused the feed as over its size cap.
     if isinstance(snap.get('pushedCards'), list):
         h = snap.get('health')
         lp = h.get('landingPr') if isinstance(h, dict) else None
@@ -80,7 +80,7 @@ def units_snap(snap):
 
 
 def units_doc(d):
-    """d with each record's snapshot cut to the parts /units draws."""
+    """d with each record's snapshot cut to the parts Pulse draws."""
     if not isinstance(d.get('records'), list):
         return d
     return dict(d, records=[dict(r, snap=units_snap(r.get('snap'))) if isinstance(r, dict) else r for r in d['records']])

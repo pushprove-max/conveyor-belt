@@ -1467,6 +1467,8 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   `testFileSec` is the mean time of each test file that a test run of the range timed. A file that a card kept as
   passed from a run before the range is not in it. `hookMs` is the median run time of the
   hooks, from the hooks' fire log in `~/.claude/hook-fire-log` (or the file that `CONVEYOR_HOOK_FIRE_LOG` names).
+  In that log, the Bash guard's `legs` field gives the time in milliseconds for each part of the check.
+  If the guard blocks a command, `reason` names the rule. For example, `git-timeout` means Git took too long.
   `wallSec` adds up the seconds of the card steps in the range: `aiWait` (time with the model), `hooksTools` (the
   rest of a Claude session: its tools and hooks. When one try of a step gave API time and another try gave none, such
   as a session that stalled before a retry, the time of the try with none is in neither of the two. A Claude step with

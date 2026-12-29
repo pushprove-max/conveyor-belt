@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // A card that needs you has no evidence file line under it (#3071): an older engine's snapshot still gives each
-// needsYou card its paths (test, log, changed, finding), and the pane, the Needs you tab, /units and the Chat card draw
+// needsYou card its paths (test, log, changed, finding), and the pane, the Needs you tab, /pulse and the Chat card draw
 // none of them; the card's title, reason, pictures and Foreman's note stay. The Chat card also keeps the focus over
 // its refresh.
 // Bug: a Needs-you card drew `test tests/test_cart.py:212 · log c2-3850.test · ...` under its reason, as links in the
-// pane and the Needs you tab, as text in /units, and as one path a line with a Copy button in the Chat card.
+// pane and the Needs you tab, as text in /pulse, and as one path a line with a Copy button in the Chat card.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -204,8 +204,8 @@ test('the Chat card keeps the focus on the picked list tab over a refresh, so Ar
 
 // Bug it catches (#3111): PICK ORDER showed "3 of 9 done" for a parent of 9 parts, 3 closed, 5 landed and still open
 // (Land as pr) and 1 in work. The entry is the one the snapshot's writer (snapopen.openpart()) makes for that parent:
-// one python3 run of conveyor/pylib/tests/partsfx.py, as the writer is Python and /units reads its output, so with
-// the writer's count taken out the line is "3 of 9 done" and this fails. /units draws the counts and does not count
+// one python3 run of conveyor/pylib/tests/partsfx.py, as the writer is Python and Pulse reads its output, so with
+// the writer's count taken out the line is "3 of 9 done" and this fails. Pulse draws the counts and does not count
 // again. A snapshot from an older engine, with no notClosed, keeps the plain line.
 // The writer's entry, read once by the first case that needs it and shared by the wide and narrow cases.
 let nineRead

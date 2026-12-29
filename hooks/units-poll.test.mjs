@@ -186,7 +186,7 @@ test("a stream that comes back before the plugin's map fetch shows the map that 
 
 test("an older Board's ssh feed whose kept snapshot it dates after the fetch leaves the fetch's newer map", async () => {
   // Bug (E1): an older Board dates readAt by the host's clock with no correction; with that host's clock ahead, a kept
-  // 1-of-4 snapshot the stream printed on reconnect was dated after the fetch that read 3 of 4, and /units put the
+  // 1-of-4 snapshot the stream printed on reconnect was dated after the fetch that read 3 of 4, and Pulse put the
   // older map over the fetch's. Only a Board that says its readAt is on its own clock (clocked) is believed.
   const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false, ssh: 'owner@lab', map: MAP1 }) } }
   const { state } = await load({

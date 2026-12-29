@@ -14,7 +14,7 @@ what the code does not tell you.
   and a review are given, `conveyor/foreman/` and `conveyor/lanes/` the Foreman and the lanes.
 - `.claude/dashboard/` (the page) and `.claude/scripts/` (its server and `dashboard.sh`): the Board. Its tests are
   under `.claude/scripts/__tests__/`.
-- `commands/`: the plugin's slash commands. `hooks/`: its hooks (`hooks/hooks.json`) and its mod (the `/units` views
+- `commands/`: the plugin's slash commands. `hooks/`: its hooks (`hooks/hooks.json`) and its mod (the Pulse views
   and the auto band, `hooks/index.tsx`). `conveyor/guards/`: the shared guards (`conveyor/card-settings.json` names a
   card's). `shim.sh` runs a plugin hook or command from the project's engine install, not from the plugin's own copy.
 - `.conveyor/`: this project's pack. `.conveyor/project.json` holds the test commands, the Card Spine and the

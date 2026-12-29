@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
 # hostfile.sh, the one reader of "which machine and which checkout" in the host file (issue 134). Bug caught: the
-# Board, its live feed and /units each read the host file by rules of their own, and /units's needed a host and a
-# main, so on the host file setup writes (records alone) /units showed no card while the Board did. Each case below
+# Board, its live feed and Pulse each read the host file by rules of their own, and Pulse's needed a host and a
+# main, so on the host file setup writes (records alone) Pulse showed no card while the Board did. Each case below
 # is one host file; conveyor/tests/boardone.test.sh (t_boardone) has every reader read setup's own.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -29,9 +29,9 @@ read_is this_machine_named "{\"host\":\"$ME\",\"ssh\":\"me@$ME\",\"records\":[{\
   "$(one '[{"repo":"p","main":"/srv/p"}]')" 0
 # No records: the one record "project", on main (here, this checkout).
 read_is no_records '{}' "$(one "$(jq -cn --arg m "$T/main" '[{repo: "project", main: $m}]')")" 0
-# /units's fetch finds this checkout's record in the reader's records too: on the same '{}' its own project is
+# Pulse's fetch finds this checkout's record in the reader's records too: on the same '{}' its own project is
 # "project", with the ownat line (this machine, this checkout). Bug it catches: the fetch read the host file's raw
-# records, found none, and /units gave no keys. Feed mode, with no feed, asks no snapshot of this engine.
+# records, found none, and Pulse gave no keys. Feed mode, with no feed, asks no snapshot of this engine.
 n=$((n + 1))
 got=$(cd "$T/main" && unset CONVEYOR_FOREMAN_DIR && XDG_CONFIG_HOME=$T/config HOME=$T/empty bash "$ENGINE/hooks/units-fetch.sh" feed /dev/null | grep -E '^(paths|ownat|fast)')
 want=$(printf 'paths\t\t%s\tproject\nownat\t\t%s\nfast\tnone' "$T/empty" "$T/main")

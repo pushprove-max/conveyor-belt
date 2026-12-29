@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The umbrella of a split, the one source of its rules for the Board and for /units: the Board loads this file before
-// app-track.js (DASH_APP.parts), and /units imports it (hooks/sources.ts). It sets DASH_SPLIT on the global object, as
+// The umbrella of a split, the one source of its rules for the Board and for Pulse: the Board loads this file before
+// app-track.js (DASH_APP.parts), and Pulse imports it (hooks/sources.ts). It sets DASH_SPLIT on the global object, as
 // it uses nothing of the page.
 (() => {
   'use strict';
@@ -10,7 +10,7 @@
   const splitUmbrella = (c) => c.step === 'closed' && Boolean(c.split) && c.split.result === 'split';
   // splitNotBuilt: such an umbrella with its parts filed as issues (split.filed) or made cards with no issue
   // (split.cards), which still have to land: not already fixed. One that filed no part reads as already fixed.
-  // The Board collector already provides sliced on live and history rows (dashboard_panels.sh); /units reads raw
+  // The Board collector already provides sliced on live and history rows (dashboard_panels.sh); Pulse reads raw
   // snapshot rows directly without the collector, so split.filed / split.cards stay as fallback when sliced is absent.
   const splitNotBuilt = (c) => splitUmbrella(c) && (typeof c.sliced === 'boolean' ? c.sliced : [c.split.filed, c.split.cards].some((x) => Array.isArray(x) && x.length > 0));
   globalThis.DASH_SPLIT = { splitUmbrella, splitNotBuilt };

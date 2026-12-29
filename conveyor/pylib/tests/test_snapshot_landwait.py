@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """A belt card's done.step (beltrow(), pylib/snapshot/snapbelt.py): the step it has begun that Stop now lets it finish
-(halt(), lib/runjobs.sh), which the Board's and /units's Stop now count reads (stays). A whole snapshot, assembled from a
+(halt(), lib/runjobs.sh), which the Board's and Pulse's Stop now count reads (stays). A whole snapshot, assembled from a
 state folder and a cards folder (asmfix.py). Run by conveyor/unit/unit.sh when a module named below changes, or from
 the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_landwait.py."""
 # unit: conveyor/pylib/snapshot/snapbelt.py
@@ -55,7 +55,7 @@ class LandWait(unittest.TestCase):
 
     def test_a_card_waiting_at_its_land_step_has_no_done_step(self):
         """Bug caught: a card that waits at its land step for the landing turn (or for its seat's CLI) had done.step
-        land, so the Board and /units counted it among the cards Stop now leaves running, though halt() stops it and
+        land, so the Board and Pulse counted it among the cards Stop now leaves running, though halt() stops it and
         puts its issue back in the queue: `Stop now: requeue N` named too few cards. A card that lands, not waiting,
         keeps done.step land."""
         asm.write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in asm.CARDS + LINES))

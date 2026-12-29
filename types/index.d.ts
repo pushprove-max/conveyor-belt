@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // The band /conveyor-belt:auto draws (hooks/auto.tsx), as `conveyor.sh auto band` prints it.
 export type AutoBand = { scope: 'full' | 'narrow' | 'off'; since: string | null; count: number }
-// One line's answer on the /units pane's Actions tab, and the Undo it offers (hooks/actions.ts Act).
+// One line's answer on the Pulse pane's Actions tab, and the Undo it offers (hooks/actions.ts Act).
 export type PaneAct = { addr: string; id: string; args: string[]; repo: string; label: string; again: string; done: string }
 export type PaneSaid = { text: string; sending?: boolean; undo?: PaneAct | null; lead?: string; section?: string; alone?: boolean }
 
 declare module 'claude-code' {
   interface PluginState {
-    // autoBand: hooks/auto.tsx. The others are the /units views' atoms (hooks/units.tsx); `state` is sources.ts's
+    // autoBand: hooks/auto.tsx. The others are the Pulse views' atoms (hooks/units.tsx); `state` is sources.ts's
     // State, which the contract file cannot import.
     'conveyor-belt': {
       autoBand: AutoBand | null

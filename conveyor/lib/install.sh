@@ -510,7 +510,7 @@ behind() { # <commit> <branch>
   rm -rf "$d"
   echo "${n:-some} commit$([ "$n" = 1 ] || echo s) behind the plugin's $2 ($h)"
 }
-# The one line doctor, the Foreman's start and /units show while a pack that follows the plugin's main or its
+# The one line doctor, the Foreman's start and Pulse show while a pack that follows the plugin's main or its
 # releases runs a commit here that is not the newest it could take: the commit it runs, that newest one, the time of
 # the last take that worked (the newer of ENGINE's worked, which each take that works writes, and ENGINELOG's, the
 # takes shim.sh starts beside a hook, an old engine's among them), the last failure's reason (from ENGINELOG) and the

@@ -623,7 +623,7 @@ lintfileswrite() { # <worktree> <tree> <results> <directory>
 # lint.commands each command's {n, run, result, sec, corrected: the tool's count, findings: the count left, reported: all of them as {file, line, text}, when it has any; why: an error's}, a skipped one's result
 # `skipped: missing <tool>` (or <the trigger file, lintlate>); lint.asInstalled true when a command that ran (not
 # one with no files or a missing tool) has a trigger the change changed (the tools ran as installed, not as the change would install them); lint.gate the gate
-# that ran it, review, land (the landing gate) or wait (the gate for a waiting card), so the Board and /units can name
+# that ran it, review, land (the landing gate) or wait (the gate for a waiting card), so the Board and Pulse can name
 # the fix session it starts (track.jq). The reason says the same (each command's text cut to fit line()'s 1500 characters), and an execution error's why.
 lintline() { # <card> <issue> <output file> <lintrun's exit> <review|land>
   local r=pass x

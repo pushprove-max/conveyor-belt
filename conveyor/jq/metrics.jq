@@ -144,7 +144,7 @@
            then ($lim.after - $lim.before) * 100 | round / 100 else null end)}),
          usd: $c.usd, tokens: (if any($c.steps[]; .unread != null) then null else [$c.steps[] | (.tokens.claude // 0) + (.tokens.codex // 0)] | add // 0 end),
          unpriced: ([$c.steps[] | select(.usd == null)] | length),
-         # usdKnown: the dollars of the steps that are priced (what /units shows beside the steps not priced);
+         # usdKnown: the dollars of the steps that are priced (what Pulse shows beside the steps not priced);
          # estimate: whether one of them is priced as an estimate.
          usdKnown: ([$c.steps[].usd | numbers] | add // 0 | . * 10000 | round / 10000), estimate: any($c.steps[]; .estimate != null),
          timeline: [$c.steps[] | {step, result, time, sec: (.ran // .sec),

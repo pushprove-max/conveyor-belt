@@ -57,7 +57,7 @@ ENTRY+=('conveyor/vendor/termaid/*' skills/mermaid/SKILL.md)
 ENTRY+=(hooks/agy-hook.sh hooks/codex-hook.sh hooks/interactive.sh)
 ENTRY+=(hooks/relay.sh hooks/codex-relay.sh)
 ENTRY+=(hooks/opencode-hook.sh hooks/opencode-foreman.js)
-# The /units pane: its FETCH (a table, below) names the fetch it runs, which the engine's Board cases run from the
+# The Pulse pane: its FETCH (a table, below) names the fetch it runs, which the engine's Board cases run from the
 # install too; units-feed-dir.sh is invoked by units.tsx, desktop/units-mcp/server.py and board-open.sh.
 ENTRY+=(hooks/units.tsx hooks/units-feed-dir.sh)
 # Foreman mode: hooks/hooks.json runs its scripts (PLUGIN, below), and they reach one another through lib.sh's FHERE
@@ -174,7 +174,7 @@ def rewrite(text, here, py):
 # The tables that name files the code reaches by a path built at run time: the file that holds one, its name, the
 # line that names its entries (each word of the value one entry), and the path an entry stands for. The command table
 # of conveyor.sh (each line `cmd <command> <script>`), the libraries the snapshot loads (SNAPLIBS: those, not the
-# whole lib/ folder), the Foreman watchers and the fetch the /units pane runs (FETCH, from the plugin root).
+# whole lib/ folder), the Foreman watchers and the fetch the Pulse pane runs (FETCH, from the plugin root).
 TABLES = {
     "conveyor/conveyor.sh": ("cmd", r"^cmd \S+ (\S+)", "conveyor/commands/%s"),
     "conveyor/commands/snapshot.sh": ("SNAPLIBS", r"^SNAPLIBS=[\x27\"]([^\x27\"]*)[\x27\"]", "conveyor/lib/%s.sh"),

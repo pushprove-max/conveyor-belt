@@ -6,7 +6,7 @@
 # snapshotAt (when the build that made it began, UTC), snapshotAge (its age in seconds as it is printed),
 # recordsNewer (the card records changed after that build began: snapprint) and controlNewer (the control record
 # changed after that build began); then, while a build since has failed, snapshotFailed {since, error} (snapfailed). The Board,
-# /units and every watcher read the snapshot again and again: each built its own, and on a long history one build took
+# Pulse and every watcher read the snapshot again and again: each built its own, and on a long history one build took
 # a minute, with 12 to 35 of them running at once, so no reader got one before it stopped waiting.
 # When an input changed after that build began (a record line, the retried lines, the control record, the files the
 # stream watches beside them (watch.py STATE_FILES, but for foreman-notes: each print reads it), a card's answer,
@@ -538,7 +538,7 @@ KEPTBY=' | ([.belt | arrays | .[] | objects | select(.card | strings) | {key: .c
       | def bykept: $kbc[.card | strings] // (if (.issue // 0) == 0 then [(.entry, .card) | strings | $kbe[.] // empty] | first // {} else $kbi[.issue | tostring] // {} end); .'
 # snapprint()'s Foreman notes filter: attaches notes to kept needsYou.blocked while still blocked, appends newly blocked
 # noted cards from recordsNow.blocked to needsYou.blocked (fromRecords: true), and removes those added cards from .belt
-# so /units and the Board never draw one card as both running and blocked.
+# so Pulse and the Board never draw one card as both running and blocked.
 NOTESNOW=' (if ($r | type) == "object" and ($r.blocked | type) == "array" then [$r.blocked[].card] else null end) as $held
       | (.needsYou | objects | .blocked | arrays) |= noted($held)
       | if $held != null and (.needsYou | type) == "object" and (.needsYou.blocked | type) == "array"
@@ -648,7 +648,7 @@ snapprint() {
   # The Foreman's notes on blocked cards (NOTES, commands/foreman-note.sh), from nf above: a card of the kept
   # needsYou.blocked gets its note while the records still hold it blocked (recordsNow's blocked, when the records are
   # newer than the build: a retry took its lines out). A card of recordsNow's blocked with a note (blocked after the
-  # build began) joins needsYou.blocked, fromRecords true as on the Board: /units and the Board's Needs you column read
+  # build began) joins needsYou.blocked, fromRecords true as on the Board: Pulse and the Board's Needs you column read
   # only needsYou, so its note would else show nowhere but in Overview until the next build. foremanNoteAt: the newest note's since (null with none), which a retry leaves, and the lease's end (na): a Board that read no snapshot until then gets it too. The Board keeps it (foreman_notes).
   [ -z "$nf" ] || jf+="$kb | $nf$NOTESNOW"
   [ -z "$na" ] || jf+=' | .foremanNoteAt = ([$fn[] | objects | .since | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))] | max)'

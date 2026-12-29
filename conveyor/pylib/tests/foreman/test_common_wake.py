@@ -535,7 +535,7 @@ class StatusTail(unittest.TestCase):
         # runs the new copy; a copy that ends before its own trap is set writes no end line, so the first end line is
         # the one the status read writes, dated now. The move line cleared the outage start, so both views showed the
         # time of that read in place of the move's. The Python view (`foreman status`) and the bash one (lib.sh
-        # down_since, read by `hooks/units-fetch.sh foreman` for /units) must both date it from the move.
+        # down_since, read by `hooks/units-fetch.sh foreman` for Pulse) must both date it from the move.
         # The move line is written out as waiter.sh writes it, so the case reads the real text, not the view's own word.
         self.log("2026-12-06T14:37:00Z 41 started from /v/a", "2026-12-06T14:37:11Z 41 moves to the install b",
                  "2026-12-06T14:37:41Z 42 " + common_wake.REVIVE_TRY + "/v/b (try 1 of 10)")
@@ -565,7 +565,7 @@ class StatusTail(unittest.TestCase):
                              capture_output=True, text=True, timeout=60, check=False)
         rows = [x.split("\t") for x in run.stdout.splitlines() if x.startswith("foreman\t")]
         self.assertEqual([r[-1] for r in rows], ["2026-12-06T14:37:11Z"], f"units-fetch.sh foreman: {run.stdout}{run.stderr}")
-        # Bug caught (self-heals list, D2): /units (hooks/units.tsx) shows that row through foremanOf (hooks/sources.ts),
+        # Bug caught (self-heals list, D2): Pulse (hooks/units.tsx) shows that row through foremanOf (hooks/sources.ts),
         # which could drop its last field and say only why no waiter runs. One node run of the real function: Node
         # strips the module's types, and a resolve hook gives its extensionless imports their .ts.
         shown = subprocess.run(["node", "--max-old-space-size=4096", "--no-warnings", "--input-type=module", "-e", FOREMAN_OF,

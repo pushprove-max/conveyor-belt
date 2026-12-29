@@ -205,7 +205,7 @@ def unnote(notes, card, what):
     """The notes' text without each note that has the card (- for none) and the command or step (command_of) of a
     filed line, WHAT (its text without [likely] and the "filed as" end): that line says the problem is filed. A note
     that already names its issue ("filed as #<n>", saved by the hook before filed lines were left out) goes too, so
-    /units does not count it. A note for another card, or another command on the same card, may be a different problem
+    Pulse does not count it. A note for another card, or another command on the same card, may be a different problem
     and stays; so does one that saw something the filed line does not say, and the header (same_problem). None when no
     note is removed."""
     lines, kept = notes.split("\n"), []
@@ -351,7 +351,7 @@ def note_lines(reply, notes, uuid=None):
         sfx = s.group(0) if s else ""
         body, base = plug_cause(seen[:len(seen) - len(sfx)])
         if FILED.search(sfx):
-            # A filed line needs no filing, so it is not noted (#2693): /units counts only the notes left.
+            # A filed line needs no filing, so it is not noted (#2693): Pulse counts only the notes left.
             notes.drop(seen[:len(seen) - len(sfx)], base)
             filed += 1
             continue

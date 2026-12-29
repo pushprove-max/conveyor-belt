@@ -285,7 +285,7 @@ t_snapactsnow() {
 }
 
 # Bug it catches (self-heals hac8ccb885e4c): when a card on the kept belt blocked after the snapshot and got a Foreman
-# note, snapprint() added it to .needsYou.blocked but left it on .belt, so /units and the Board drew it as both running
+# note, snapprint() added it to .needsYou.blocked but left it on .belt, so Pulse and the Board drew it as both running
 # and blocked until the next full build.
 t_snapnotebelt() {
   local s t a=c20261101T000000-belt-7 b=c20261101T000000-belt-9

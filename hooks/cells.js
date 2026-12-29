@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Width in terminal cells, as wcwidth counts them: per whole character (grapheme), 0 when every code point is
 // zero-width or combining, 2 for emoji presentation or East Asian Wide/Fullwidth, else 1. `.length` is wrong for all three.
-// The one rule for /units (hooks/elements.ts imports this file) and for the mockup frames of
+// The one rule for Pulse (hooks/elements.ts imports this file) and for the mockup frames of
 // .claude/scripts/mockup-diff.mjs --frames. A plain script with no module syntax and no types, so Node reads it with
 // no type guess and no warning: it sets CONVEYOR_CELLS.
 (() => {

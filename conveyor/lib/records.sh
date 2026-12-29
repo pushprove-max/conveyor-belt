@@ -3,7 +3,7 @@
 # `install`, `install-service`, `board`, `setup` and `doctor` make none either: they run before a project has one,
 # install-service and board for the project they were called from. (Setup's label creation goes through gh_write, which makes the
 # folder's privacy/ for its record of what it checked.) `state-dir` names the folder and makes nothing: the review gate
-# asks it on a machine Conveyor may not run on. `testmap` and `take stale` only read, for /units, which writes nothing, and the Foreman's start; `testmap build` and `stop` write only beside the pack
+# asks it on a machine Conveyor may not run on. `testmap` and `take stale` only read, for Pulse, which writes nothing, and the Foreman's start; `testmap build` and `stop` write only beside the pack
 # (lib/testmap.sh). `lint` reads the tree of the worktree it was called in (CALLED) and makes no state folder: it changes
 # neither that worktree nor its index, though `git add -A` on its index's copy puts the new files' objects in the repository.
 # `size --list` reads the worktree it was called in too, and makes no state folder either; nor does `precheck` or `shots`, which a build session runs

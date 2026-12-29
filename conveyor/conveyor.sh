@@ -135,7 +135,7 @@ fi
 # code is its checkout's conveyor.sh when the record names one (a loop run from a checkout has no install). Older:
 # this copy's commit is in that commit's history, as either one's history says; a newer or unrelated commit runs here,
 # and one neither history knows counts as older, as olderthan() takes it. A copy with no commit of its own (no OWN and
-# no RAN: the plugin copy, in no git checkout, that /units falls back to) counts as older than any commit. A command
+# no RAN: the plugin copy, in no git checkout, that Pulse falls back to) counts as older than any commit. A command
 # run from a checkout (except Board reads handed to the live loop above), a card's own command
 # (CONVEYOR_CARDRUN: a card ends on the engine it
 # started on), a re-run made here (CONVEYOR_RERAN: one hand-on at most), no command (grouped help) and the commands

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Board and /units read the same session actions (watch in session.sh).
+// The Board and Pulse read the same session actions (watch in session.sh).
 (() => {
   'use strict';
   const card = /c\d{8}T\d{6}-[\w.-]+/g;

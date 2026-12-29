@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // The belt that the Claude Code beats (record-cli.sh) show: the timeline of the Board beats (timeline.js), on a story
-// clock, answered as a real Conveyor answers the plugin, so /units and the Foreman run unchanged.
+// clock, answered as a real Conveyor answers the plugin, so Pulse and the Foreman run unchanged.
 // node mock.js serve <feed folder> <start delay s>: the story clock stands at 0 until `ask go`, and for the delay
-//   after it, then runs one story second a second. Every 250 ms it writes <feed folder>/stream.json (the Board's live feed, which /units reads) and
+//   after it, then runs one story second a second. Every 250 ms it writes <feed folder>/stream.json (the Board's live feed, which Pulse reads) and
 //   data.js (the Board's data) and limit.json (the usage limit alone, as the Board writes it beside data.js, which
-//   /units reads); it answers `ask` on 127.0.0.1:PORT.
+//   Pulse reads); it answers `ask` on 127.0.0.1:PORT.
 // node mock.js ask <command> [<argument>...]: one engine command, answered from the timeline and printed as the
 //   engine prints it: snapshot, health, cards, history and retry <issue>; go starts the story clock. Exit 1 for
 //   another command or issue.

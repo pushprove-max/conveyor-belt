@@ -42,7 +42,7 @@ def pushedcards(s):
             r["pr"] = p["pr"]
         if inpr:
             # Open landing pull request marker alone: snaptail.py cuts() uses it to keep rows past PUSHKEEP;
-            # /units reads only card and pr (hooks/sources.ts prCardsOf), and no consumer reads a landed row here.
+            # Pulse reads only card and pr (hooks/sources.ts prCardsOf), and no consumer reads a landed row here.
             r["inPr"] = True
         out.append(r)
     return out

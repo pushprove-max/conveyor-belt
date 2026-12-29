@@ -6,11 +6,11 @@ dashboard.sh --loop runs it beside the page server. For every record conveyor/ho
 `conveyor.sh watch` running (conveyor/pylib/watch.py says what each line holds): over ssh to the build machine (at host.json's
 `ssh` target), or here on one machine (config()). It writes <dashboard folder>/stream.json, the same
 object dashboard.sh's conveyor() gives ({host, local, reachable, error, records}), with ssh (the ssh target its
-snapshots come from, null on one machine: /units takes the feed's test map only from its own machine), each record with main (its main
-checkout, as the host file names it: /units finds its own record's test map by it), readAt (when its
+snapshots come from, null on one machine: Pulse takes the feed's test map only from its own machine), each record with main (its main
+checkout, as the host file names it: Pulse finds its own record's test map by it), readAt (when its
 snapshot began, by this machine's clock: the snapshotAt the host wrote in it, less the most the host's clock can be ahead
 (clock_ahead(), the least of the clock lines each ssh stream starts with), else this machine's clock less the line's took; data.js is dated when it is built, which can be after a change the snapshot
-did not read yet), clocked (true when a clock line had moved that readAt: /units believes an ssh feed's readAt only
+did not read yet), clocked (true when a clock line had moved that readAt: Pulse believes an ssh feed's readAt only
 then, as an older Board's, or one read before any clock line, is the host's date), snap.snapshotEvery (the last snapshot or same line's every: when its next refresh comes), while it
 is rebuilding snap.health.loop and snap.recordsNow's building and waitingCount as its host's last lag or loop line's
 loopNow says (what loop.json says now: the kept snapshot's own are as old as it is) and retried (the blocked cards its host's last retried line names: {card, issue, at, held}), plus `stream`: {live (every record's stream is up and its host's last snapshot worked, or timed out with a kept one: rebuilding), heardAt (the oldest of
@@ -37,8 +37,8 @@ A stream that ends, or says nothing for DEAD seconds (the host beats every 10 s)
 1 s, then 2, 4 ... up to 30 s between tries; each new stream begins with a whole snapshot. While a record's stream is
 down its last snapshot stays, marked stale (live false, with heardAt), and records is null only until every record
 has sent one. stream-alive.json is written at least every TICK seconds while this runs, so its age says whether it
-does (dashboard_panels.sh stream_conv). /units reads units-feed.json: stream.json as it would be now, each snapshot
-cut to what /units draws, written as often as the alive file, as /units takes its age for the feed's.
+does (dashboard_panels.sh stream_conv). Pulse reads units-feed.json: stream.json as it would be now, each snapshot
+cut to what Pulse draws, written as often as the alive file, as Pulse takes its age for the feed's.
 Test seams: CONVEYOR_STREAM_DEAD, CONVEYOR_STREAM_TICK and CONVEYOR_STREAM_BACKOFF (the first wait, s).
 """
 import calendar
@@ -253,7 +253,7 @@ def with_loop_now(snap, ln):
     """snap with loopNow ln laid over its counts: health's loop, building and waitingCount as ln says, and recordsNow's
     building and waitingCount (the counts a snapshot that is behind its records carries, commands/snapshot.sh) as ln's,
     its other parts kept. A count ln does not know (null: loop.json of a loop that has just started) is null in health
-    too, so /units does not fall back to the kept snapshot's, which are as old as it is."""
+    too, so Pulse does not fall back to the kept snapshot's, which are as old as it is."""
     health = snap.get('health') if isinstance(snap.get('health'), dict) else {}
     rn = snap.get('recordsNow') if isinstance(snap.get('recordsNow'), dict) else {}
     counts = {'building': ln['building'], 'waitingCount': ln['waitingCount']}
@@ -349,8 +349,8 @@ def idle_doc(d, content, now):
 
 def put(out, d, whole=True, idle=None):
     """<out>/stream.json replaced by d, whole: a reader never sees half of it; with whole false (a line that changed
-    nothing, a tick, or a deferred live line) it is left as it is. Then <out>/units-feed.json: the same, each snapshot cut to what /units draws
-    (units_doc), so it stays under the cap /units reads under as the history grows. Then <out>/stream-alive.json
+    nothing, a tick, or a deferred live line) it is left as it is. Then <out>/units-feed.json: the same, each snapshot cut to what Pulse draws
+    (units_doc), so it stays under the cap Pulse reads under as the history grows. Then <out>/stream-alive.json
     (alive_doc), the same way, and last <out>/idle.json (idle: idle_doc's), when given. True when all were written."""
     tmp = os.path.join(out, '.stream.json.%d' % threading.get_ident())
     docs = ([('stream.json', d)] if whole else []) + [('units-feed.json', units_doc(d)), (ALIVE, alive_doc(d))] + ([(IDLE, idle)] if idle else [])
@@ -907,7 +907,7 @@ def main(argv):
         signal.signal(sig, end)
     cfg, why = config(main)
     if cfg is None or why:
-        # Nothing to follow: logged, and stream.json says why, with no record, so neither the page nor /units takes it
+        # Nothing to follow: logged, and stream.json says why, with no record, so neither the page nor Pulse takes it
         # for a feed (each reads Conveyor itself, and the cycle's read says why on the page), and no earlier feed's
         # "the stream restarts on it" is left standing. Waiting here keeps the loop from restarting it.
         sys.stderr.write('dashboard_stream: no stream: %s\n' % why)

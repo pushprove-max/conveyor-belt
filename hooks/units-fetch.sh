@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# The /units fetch: hooks/units.tsx runs it once a minute in the session's main checkout, and as soon as its short
+# The Pulse fetch: hooks/units.tsx runs it once a minute in the session's main checkout, and as soon as its short
 # check (stamp, below) sees a record change. It prints the lines that
 # hooks/sources.ts parseFetch reads, one tab-separated line each:
 #   paths <the Research lane's worktree, empty when none is named> <home> <this checkout's record's repo, empty when none>
@@ -11,7 +11,7 @@
 #   foremandir <the Foreman's folder>, then foreman <its role, waiter and watchers> (below), only where a Foreman is expected
 #   pluginbugs <how many> <file>: the plugin problems the Foreman noted (below), only when it noted one
 #   testmap <the test map's state, JSON>: as it is made, or its state, where Conveyor runs for this checkout (below), only
-#   with .conveyor/project.json here, and in feed mode only when the feed's snapshot does not carry it or /units
+#   with .conveyor/project.json here, and in feed mode only when the feed's snapshot does not carry it or Pulse
 #   cannot date that snapshot (below)
 #   maprec <main>: the main checkout of the record whose feed snapshot's testMap is this checkout's map (below), only
 #   with .conveyor/project.json here and when one is; then maphost <ssh target>: the machine whose feed carries it,
@@ -169,10 +169,10 @@ fi
 remote=0; [ "$ok" != 0 ] || [ -z "$target" ] || [ "$rec" = 1 ] || [ "$here" -ef "$main" ] || remote=1
 # With them asked over ssh, the record named as this checkout's folder is this checkout's, as the map's is (maprec,
 # below); a record whose main is this checkout wins, as then remote is 0. Its lanes are read whatever feed runs. The
-# ownat line names the machine and main that own holds for, with any own: /units draws a feed's board, which can come
+# ownat line names the machine and main that own holds for, with any own: Pulse draws a feed's board, which can come
 # or change between fetches, with this own only when the feed is of that machine (of the ssh target ownat names, or of
 # one machine when it names none, as when this checkout is a record here) and its record of that name is on that
-# main (sources.ts boardOfFeed), so it never offers this checkout's keys on a board its actions do not reach. A fetch with own and no ownat line is an older engine's: /units gives no keys then.
+# main (sources.ts boardOfFeed), so it never offers this checkout's keys on a board its actions do not reach. A fetch with own and no ownat line is an older engine's: Pulse gives no keys then.
 [ "$remote" = 0 ] || [ "$nrec" = 0 ] || rec=1 fast=$nfast research=$nresearch own=$nown omain=$nmain
 # shellcheck disable=SC2088 # the host file's literal ~/ prefix is matched here, not expanded
 [[ $fast != "~/"* ]] || fast=$HOME/${fast#"~/"}
@@ -230,7 +230,7 @@ recat() {
 # The wait is the one the server gives the action (control_timeout), which control_cli.py --timeout prints first.
 if [ "$mode" = act ]; then
   from=() n=2
-  # /units checks `capabilities` for --from (units-actions.tsx send); older plugins inspect the line below.
+  # Pulse checks `capabilities` for --from (units-actions.tsx send); older plugins inspect the line below.
   if [ "${1:-}" = --from ]; then n=5; fi
   [ $# -ge "$n" ] || { echo 'usage: units-fetch.sh act [--from <ssh target> <main>] <repo> <action> [<arg>...]' >&2; exit 2; }
   [ "$n" = 2 ] || { from=("$2" "$3"); shift 3; }
@@ -251,7 +251,7 @@ if [ "$mode" = act ]; then
   [ "$rc" != 124 ] || out="$host did not finish in time; the change may or may not have been made"
   printf '%s\n' "${out:-$host refused it (exit $rc)}" >&2; exit "$rc"
 fi
-# file <repo> <card> shot <name>: a picture of a card waiting for a yes, for the /units pane's Needs you tab and the
+# file <repo> <card> shot <name>: a picture of a card waiting for a yes, for the Pulse pane's Needs you tab and the
 # Chat card (units-actions.tsx readPic, desktop/units-mcp/server.py): name is a PNG screenshot the card kept (the
 # snapshot's needsYou.waiting shots, named by its content), in kept/<card>/shots/ of the record's state folder
 # (keepshots(), conveyor/lib/push.sh); one over 2 MiB, more than the pane can draw, is refused (exit 3). The file is
@@ -354,12 +354,12 @@ n=0; [ -z "$fd" ] || n=$(grep '^- ' "$fd/plugin-bugs.md" 2>/dev/null | grep -vci
 # by this copy of Conveyor, unless the snapshots come from a build machine: then that machine's, in the same ssh
 # command, of the record named as this checkout's folder (the record doctor names it served by, lib/setup.sh), and none
 # when no record has that name. maprec <main> names the main checkout of the record whose feed snapshot carries this
-# map (testMap, .claude/scripts/dashboard_stream.py units_snap): /units finds that record in the feed by its main, as a
+# map (testMap, .claude/scripts/dashboard_stream.py units_snap): Pulse finds that record in the feed by its main, as a
 # repo name can name another checkout there (the Board may read another host file, or `{}`, which gives each checkout
 # its own record "project"). Here, this checkout; with a build machine, the main of the record named as this checkout's
 # folder. maphost <ssh target> follows it: where this fetch reads the map, the host file's ssh target when the
 # snapshots are asked over ssh, else empty (this machine, even when the host file names a target: this checkout is
-# then a record, and its map is read here). /units takes the feed's map only from a feed of that same machine: one
+# then a record, and its map is read here). Pulse takes the feed's map only from a feed of that same machine: one
 # whose ssh target is that target, or, when it is empty, a feed of one machine (local), as the feed file is this
 # machine's. The host names are not compared: one machine can have two names, and two machines can keep a checkout at
 # the same path. When the host file is not understood, neither line is printed. With the feed (`feed <its
@@ -369,8 +369,8 @@ n=0; [ -z "$fd" ] || n=$(grep '^- ' "$fd/plugin-bugs.md" 2>/dev/null | grep -vci
 # (here, or one that is this same folder) is named by its main as the feed gives it, and when that record's stream is live
 # (its own live, else the feed's stream.live for an older Board; a down stream keeps an old snapshot), the record is not in its stream.rebuilding (a rebuild that timed out
 # keeps an old snapshot too), the feed is of one machine or the record is clocked (its readAt is on the Board's clock:
-# /units dates the feed's map by it, hooks/sources.ts boardOfFeed) and that record's snapshot has a testMap, the map is
-# not asked in feed mode: /units reads it in that snapshot. Else it is asked as with no feed.
+# Pulse dates the feed's map by it, hooks/sources.ts boardOfFeed) and that record's snapshot has a testMap, the map is
+# not asked in feed mode: Pulse reads it in that snapshot. Else it is asked as with no feed.
 tmcmd='' mmain='' skip=0 mrl='' tml=''
 if [ -f .conveyor/project.json ] && [ "$ok" = 0 ]; then
   if [ "$remote" = 0 ]; then mmain=$here
@@ -426,7 +426,7 @@ fi
 # Every name and path is quoted for the shell (@sh), here or on the host. A record `fresh` names is asked for
 # `snapshot --live --fresh`: its state changed since the kept snapshot may have been built, which a plain read would print.
 [ "$mode" = fresh ] || set --
-# Each snapshot is cut, on the machine that makes it, to the parts /units and the pane draw (hooks/sources.ts parseRecord; the same
+# Each snapshot is cut, on the machine that makes it, to the parts /pulse and the pane draw (hooks/sources.ts parseRecord; the same
 # cut as units_snap in .claude/scripts/dashboard_stream.py, less its testMap: here the testmap line above gives it):
 # the rest, the Tests page's history above all, grows without end and made the fetch too slow and too big to read. A snapshot that jq cannot cut prints null, as a failed one does.
 # Of metrics it keeps rates.h24, rates.d7, projection and steps, each window (and its prev) less costly, and rates less heat:
@@ -438,7 +438,7 @@ fi
 # for Release without tests, and drafts, the release notes drafts in the state folder, which give it Release notes <version>.
 # Of pushedCards it keeps the rows the pane counts (hooks/sources.ts prCardsOf): those of the open landing pull request
 # (health.landingPr with no merged time: its number, or a card it carried), each cut to card and pr. Every row whole,
-# its landed line about 35 KB, went past /units's size cap, and the pushes of other pull requests are never drawn.
+# its landed line about 35 KB, went past Pulse's size cap, and the pushes of other pull requests are never drawn.
 view='def win: if type == "object" then del(.costly) | if (.prev | type) == "object" then .prev |= win else . end else . end;
   with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "snapshotEvery", "summaryBuilding", "snapshotFailed", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards", "control", "fullTest", "release")))
   | if (.control | type) == "object" then .control |= with_entries(select(.key | IN("order", "mode"))) else . end

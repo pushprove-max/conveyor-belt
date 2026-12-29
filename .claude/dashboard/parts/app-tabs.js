@@ -20,7 +20,7 @@
     } catch { return null; }
   };
   // An address ending #<anchor> names the panel whose module declares that anchor (its anchor: Release's
-  // release-notes, which the /units link ends with). At start (start(), after readLayout()) that panel's tab is the one
+  // release-notes, which the Pulse link ends with). At start (start(), after readLayout()) that panel's tab is the one
   // in view and the panel is expanded, though it starts collapsed; one the owner hid stays hidden. Gives back the
   // panel's tab, or null when no module declares the address's anchor. only (a tab, or null): the anchor is applied
   // only when its panel is on that tab, else null and nothing expanded: an address that keeps #<anchor> after a move to

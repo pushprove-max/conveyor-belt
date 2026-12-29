@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // When Release without tests (`release-run skip <version>`, actions.json release-skip) is offered and for which version:
-// the one source of both for the Board's Release panel (panels/release.js) and for /units (hooks/actions.ts), so the
+// the one source of both for the Board's Release panel (panels/release.js) and for Pulse (hooks/actions.ts), so the
 // two never offer it for a version one of them hides. The Board loads this file with the panel files' parts
-// (panels/index.js DASH_PARTS), and /units imports it (hooks/actions.ts). It sets DASH_RELEASE_SKIP on the global
+// (panels/index.js DASH_PARTS), and Pulse imports it (hooks/actions.ts). It sets DASH_RELEASE_SKIP on the global
 // object, as it uses nothing of the page.
 (() => {
   'use strict';
@@ -21,12 +21,12 @@
     return true;
   }
   // run: the release record (the snapshot's suite of kind release), or null; typed: the version in the Release panel's
-  // field ('' where there is none: /units); tag: the newest release tag on main (the snapshot's release.tag), '' when
+  // field ('' where there is none: Pulse); tag: the newest release tag on main (the snapshot's release.tag), '' when
   // not read. The version: the record's when it has one and is not released, else the typed one, as a released record
   // is done and the next release is the one typed. null: not offered, as the version is not higher than the newest
   // tag (relskip() refuses a tag that exists, lib/relskip.sh, and release() a version not higher than the newest tag,
   // commands/release-prep.sh; the snapshot names only the newest tag), or it is the released record's own version, or
-  // none is typed after a release (/units). Else {version, why}: why is '' when a press can send it, else why not,
+  // none is typed after a release (Pulse). Else {version, why}: why is '' when a press can send it, else why not,
   // after the words "Release without tests": it needs a version, or it waits for the end of the release step under way
   // (a second skip would stop that release: releasestop(), lib/fulltest.sh), or for an ended run that still holds the
   // release lock as it gives back its box (the snapshot's closing), which refuses the skip.
@@ -40,6 +40,6 @@
         : rec && rec.ended !== null && rec.closing === true ? `waits for the run of ${rec.version} to end` : '';
     return { version, why };
   }
-  // notAbove: also /units' test of a release notes draft already released (hooks/actions.ts).
+  // notAbove: also Pulse's test of a release notes draft already released (hooks/actions.ts).
   globalThis.DASH_RELEASE_SKIP = { VERSION, skipOf, notAbove };
 })();

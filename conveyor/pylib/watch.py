@@ -124,7 +124,7 @@ STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 're
                'loop.wake': 'wake'}
 # In the main checkout's .conveyor folder (lib/testmap.sh mappath(), mapprogpath(), mapbuildpath()): a run's progress,
 # a waiting or finished build record, and the map it makes. Each change asks for a snapshot (record), so the snapshot's
-# testMap, which /units and the Board read from the live feed, follows the run.
+# testMap, which Pulse and the Board read from the live feed, follows the run.
 MAP_FILES = ('test-map.build.json', 'test-map.run.json', 'test-map.json')
 # Only github checks both the local inputs and GitHub's answers.
 RANK = {None: -1, 'kept': 0, 'refresh': 1, 'github': 4}

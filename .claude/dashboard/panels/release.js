@@ -6,7 +6,7 @@
 // release writes into its release commit, or notes already on main, shown under the step to read, edit and save:
 // parts/release-notes.js; the whole suite on main's head,
 // which says whether its run reran some files and reused the files that passed in an earlier run, or ran the whole
-// suite, the release), the version (the snapshot's next filled in, or the /units pane's link's drafted version: linked(); a version typed is drawn at once, its notes as
+// suite, the release), the version (the snapshot's next filled in, or the Pulse pane's link's drafted version: linked(); a version typed is drawn at once, its notes as
 // the snapshot's drafts and main's written say; a version with no notes says so under it) with two buttons, always both: a run button whose
 // label follows the state, and Release <version>, disabled with what it waits for in its text until the version has
 // notes (its draft in the state folder, or notes on main) and the suite passed on main's head (a full test run that passed there counts), and for a version released
@@ -39,7 +39,7 @@
 // that run (its record's fixes), each with its state, and what happens next. The panel is Small by default: in that
 // narrow column every line wraps, a change's title too.
 (() => {
-  // The version's form and when Release without tests is offered: parts/release-skip.js, which the /units pane uses too.
+  // The version's form and when Release without tests is offered: parts/release-skip.js, which the Pulse pane uses too.
   const { VERSION, skipOf } = window.DASH_RELEASE_SKIP;
   const SENDING = 'Sending…';  // what said holds while a press's request is under way (send())
   const PAGE = 10;         // the changes shown at a time
@@ -547,7 +547,7 @@
     return box;
   }
 
-  // The /units pane's link, ?notesOf=<project>&notes=<version>#release-notes. At a project's first draw, while that version's
+  // The Pulse pane's link, ?notesOf=<project>&notes=<version>#release-notes. At a project's first draw, while that version's
   // draft is in the state folder (its drafts), the version goes in the field of the project notesOf names (of each
   // project when notesOf is unset); the other projects keep their next version, and a later draw changes no field.
   const drawnOnce = new Set(); // repos drawn at least once
@@ -558,7 +558,7 @@
     if (typed.has(rec.repo) || !v || !VERSION.test(v) || (of && of !== rec.repo)) return;
     if (Array.isArray(rec.release.drafts) && rec.release.drafts.includes(v)) typed.set(rec.repo, v);
   }
-  // The id release-notes (the anchor of the /units pane's link) is on the notes of the project ?notesOf= names; with none, of
+  // The id release-notes (the anchor of the Pulse pane's link) is on the notes of the project ?notesOf= names; with none, of
   // the first project whose field holds the version ?notes= names, else of the first project of the list that shows
   // notes. Set on each draw of the list and on each row a typed version draws again.
   function markNotes(ul, ctx) {
@@ -806,7 +806,7 @@
     go.append(input, btn, rel);
     // Release without tests (`release-run skip <version>`, actions.json release-skip): the tag and the GitHub release with
     // no suite run, a release-prep of that version under way stopped first. When it shows, for which version and when a
-    // click can send it: skipOf() (parts/release-skip.js), as the /units pane offers it. It is disabled too while a click's
+    // click can send it: skipOf() (parts/release-skip.js), as the Pulse pane offers it. It is disabled too while a click's
     // request, or any press's, is under way (out), so a second request never stops the release the first one started.
     const sk = skipOf(run, v, m.tag);
     if (sk) {
@@ -866,7 +866,7 @@
     tab: 'overview',
     order: 12,
     closed: true,
-    anchor: 'release-notes',  // the /units pane's link's #release-notes opens the panel at start (app-tabs.js, anchored())
+    anchor: 'release-notes',  // the Pulse pane's link's #release-notes opens the panel at start (app-tabs.js, anchored())
     projects: 'each',  // a row for each project that releases with Conveyor, whatever Show picks
     rows: 'all',
     isEmpty: (d) => !releasing(d).length,

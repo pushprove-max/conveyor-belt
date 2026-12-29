@@ -20,7 +20,7 @@ const parse = (t) => { const v = typeof t === 'string' ? Date.parse(t) : NaN; re
 const { lastHead, newestRun, partsDone } = parts['board-push']({ S: { ctx: { parse } }, num });
 
 // Bug it catches (#3111): the Board's parent row said "3 of 9 done" for a parent of 9 parts, 3 closed, 5 landed and
-// still open, 1 in work. It draws the snapshot's open.umbrellas counts (the entry /units reads in
+// still open, 1 in work. It draws the snapshot's open.umbrellas counts (the entry Pulse reads in
 // hooks/units-needs-paths.test.mjs), with the parts landed and not closed named; an older snapshot keeps the plain line.
 test('partsDone: the snapshot\'s done of all, and how many done parts are not closed yet', () => {
   const refs = ['#3075', '#3076', '#3077', '#3078', '#3079', '#3080', '#3081', '#3082', '#3083'], closed = ['#3078', '#3079', '#3080'];

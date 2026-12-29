@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The one read of a window of metrics.rates (h24 or d7: conveyor/jq/metrics.jq rates()) for the three places that draw
-// it: the Board's Metrics panel (parts/metrics-rates.js), /units (hooks/sources.ts imports this file) and the /units
+// it: the Board's Metrics panel (parts/metrics-rates.js), Pulse (hooks/sources.ts imports this file) and the Pulse
 // view in Claude Desktop (desktop/units-mcp/server.py puts this file in view.html). Each place gives the figures in its
 // own form. It sets DASH_METRICS_READ on the global object, as it uses nothing of the page.
 (() => {

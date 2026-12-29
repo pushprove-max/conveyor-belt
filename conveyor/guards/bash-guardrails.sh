@@ -3,6 +3,11 @@
 # Bash PreToolUse guard. Later checks read the command as rewritten by earlier checks.
 INPUT=$(cat)
 . "${BASH_SOURCE[0]%/*}/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"
+hook_fire_leg setup
+guard_refuse() {
+  HOOK_FIRE_REASON=$1
+  exit 2
+}
 CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 [ -z "$CMD" ] && exit 0
 
@@ -17,28 +22,29 @@ CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 . "${BASH_SOURCE[0]%/*}/lib/strip-quoted.sh" 2>/dev/null
 # Without the helper no end word is checked and every bare node --test would pass.
 type strip_quoted >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/strip-quoted.sh, so it cannot screen this command. Restore it (git checkout conveyor/guards/lib/strip-quoted.sh) and retry.
-Instead: git checkout conveyor/guards/lib/strip-quoted.sh, then run the command again." >&2; exit 2; }
+Instead: git checkout conveyor/guards/lib/strip-quoted.sh, then run the command again." >&2; guard_refuse strip-quoted; }
 # p_realpath resolves a path the same way on macOS without GNU coreutils; without it a source path would read as empty.
 . "${BASH_SOURCE[0]%/*}/../lib/portable.sh" 2>/dev/null
 type p_realpath >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/lib/portable.sh, so it cannot judge a path. Restore it (git checkout conveyor/lib/portable.sh) and retry.
-Instead: git checkout conveyor/lib/portable.sh, then run the command again." >&2; exit 2; }
+Instead: git checkout conveyor/lib/portable.sh, then run the command again." >&2; guard_refuse portable; }
 # split_search_segments, seg_words, load_words and shq. Without them no segment is read.
 . "${BASH_SOURCE[0]%/*}/lib/shell-words.sh" 2>/dev/null
 type load_words >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/shell-words.sh, so it cannot screen this command. Restore it (git checkout conveyor/guards/lib/shell-words.sh) and retry.
-Instead: git checkout conveyor/guards/lib/shell-words.sh, then run the command again." >&2; exit 2; }
+Instead: git checkout conveyor/guards/lib/shell-words.sh, then run the command again." >&2; guard_refuse shell-words; }
 # cd_target (shared with git-safety.sh, which also calls gs_dir and gs_cd), plus cd_resolve, cd_seg_enter and cd_seg_leave.
 . "${BASH_SOURCE[0]%/*}/lib/cd-dir.sh" 2>/dev/null
 type cd_resolve >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/cd-dir.sh, so it cannot follow cd. Restore it (git checkout conveyor/guards/lib/cd-dir.sh) and retry.
-Instead: git checkout conveyor/guards/lib/cd-dir.sh, then run the command again." >&2; exit 2; }
+Instead: git checkout conveyor/guards/lib/cd-dir.sh, then run the command again." >&2; guard_refuse cd-dir; }
 # Each git call of this guard runs under GIT_LIMIT seconds (guard_git), well inside the hook's own limit
 # (hooks/hooks.json): a git call that hangs, or is slow on a busy machine, otherwise uses all of it, and Claude Code
 # then blocks the command with no reason.
 GIT_LIMIT=5
 exec {GUARD_ERR}>&2 # the reason reaches the hook's stderr from a call whose stderr is dropped
-trap 'exit 2' USR1  # a guard_git in a subshell or a pipe that ran out ends this shell too
-guard_git_block() { # $1 = the reason: printed, and the hook exits 2, from a subshell too
+trap 'guard_refuse git-timeout' USR1  # a guard_git in a subshell or a pipe that ran out ends this shell too
+trap 'guard_refuse git-no-timeout' USR2
+guard_git_block() { # $1 = message, $2 = signal to carry the rule out of a subshell
   echo "BLOCKED: $1" >&"$GUARD_ERR"
-  [ "$BASHPID" = "$$" ] || kill -USR1 "$$"
+  kill -"$2" "$$"
   exit 2
 }
 # guard_git <git args>: git with its stderr dropped and its exit code kept, ended after GIT_LIMIT seconds. A call that
@@ -48,13 +54,13 @@ guard_git() {
   local rc sub='' dir=$PWD
   command -v timeout >/dev/null 2>&1 || p_path
   command -v timeout >/dev/null 2>&1 || guard_git_block "timeout is not on PATH, so the guard cannot run git under its ${GIT_LIMIT} s limit.
-Instead: run /conveyor-belt:setup, which installs it, then run the command again."
+Instead: run /conveyor-belt:setup, which installs it, then run the command again." USR2
   timeout "$GIT_LIMIT" git "$@" 2>/dev/null; rc=$?
   [ "$rc" = 124 ] || return "$rc"
   while [ $# -gt 0 ]; do
     case $1 in -C) dir=$2; shift 2 ;; -c) shift 2 ;; -*) shift ;; *) sub=$1; break ;; esac
   done
-  guard_git_block "git $sub did not answer in $GIT_LIMIT s in $dir; run the command again, or look at git in that checkout"
+  guard_git_block "git $sub did not answer in $GIT_LIMIT s in $dir; run the command again, or look at git in that checkout" USR1
 }
 case "$CMD" in
   # The reader cannot follow `$'...'` (a `\'` does not end it), so with one in
@@ -63,14 +69,14 @@ case "$CMD" in
     ODD=$(sed -E "s/<<<//g; s/<<-?[[:blank:]]*('$_STRIP_PLAIN_W'|\"$_STRIP_PLAIN_W\"|\\\\?$_STRIP_PLAIN_W)([[:space:];|&<>()]|\$)/\2/g" <<<"$CMD" | grep -oE '<<.{0,24}' | head -1) ;;&
   *'<<'*)
   [ -n "${ODD-}" ] || ODD=$(strip_quoted "$(sed -E 's/\$\(\([A-Za-z0-9_ +*\/%()<>-]*\)\)//g' <<<"$CMD")" "" ends 2>&1 >/dev/null | head -1)
-  [ -z "$ODD" ] || { echo "BLOCKED: a here-document's end word is not plain: $ODD -- use one plain word such as EOF (letters, digits, _ . -), bare or in one pair of quotes. Instead: <<'EOF' ... a line holding only EOF." >&2; exit 2; } ;;
+  [ -z "$ODD" ] || { echo "BLOCKED: a here-document's end word is not plain: $ODD -- use one plain word such as EOF (letters, digits, _ . -), bare or in one pair of quotes. Instead: <<'EOF' ... a line holding only EOF." >&2; guard_refuse heredoc-delimiter; } ;;
 esac
 
 # wr_left <what the guard judges, for the refusal>: WR_LEFT, the seconds left before CONVEYOR_DEADLINE; a deadline that
 # is not a time in epoch seconds is refused.
 wr_left() {
   [[ $CONVEYOR_DEADLINE =~ ^[0-9]+$ ]] || { echo "BLOCKED: CONVEYOR_DEADLINE=$CONVEYOR_DEADLINE is not a time in epoch seconds, so the guard cannot tell whether $1 ends before this session does.
-Instead: stop and report this: the engine set the session's deadline wrong (conveyor/lib/session.sh builder())." >&2; exit 2; }
+Instead: stop and report this: the engine set the session's deadline wrong (conveyor/lib/session.sh builder())." >&2; guard_refuse deadline-invalid; }
   WR_LEFT=$((CONVEYOR_DEADLINE - $(printf '%(%s)T' -1)))
 }
 # A background run can keep the CLI waiting until timeout exits 124, even after the session ends its turn.
@@ -126,27 +132,28 @@ if [ -n "${CONVEYOR_CARD:-}" ] && [ -n "${CONVEYOR_DEADLINE:-}" ]; then
   fi
   case $WR_BGMS in
     fg) [ "$WR_LEFT" -ge "$WR_WAIT" ] || ! [[ $CMD =~ (^|[^A-Za-z0-9_.-])sleep($|[^A-Za-z0-9_.-]) ]] || { echo "BLOCKED: this session ends in ${WR_LEFT}s, and this command waits (sleep): a wait of the brief can run up to 4 minutes, so the session's own timeout may stop it, and the card blocks with no result.
-Instead: wait no more. End your turn with your reply, and report a run with no exit-status file as unfinished." >&2; exit 2; } ;;
+Instead: wait no more. End your turn with your reply, and report a run with no exit-status file as unfinished." >&2; guard_refuse deadline-wait; } ;;
     *[!0-9]*|'') echo "BLOCKED: the guard cannot read the Bash tool's ${WR_BGMS:-input}, so it cannot tell whether this background run ends before this session does (${WR_LEFT}s left).
-Instead: run it with run_in_background true and a timeout of a whole number of milliseconds under $((WR_LEFT * 1000)), or in the foreground." >&2; exit 2 ;;
+Instead: run it with run_in_background true and a timeout of a whole number of milliseconds under $((WR_LEFT * 1000)), or in the foreground." >&2; guard_refuse background-timeout-invalid ;;
     *) [ $((WR_BGMS / 1000)) -lt "$WR_LEFT" ] || { echo "BLOCKED: this background run may go on for $((WR_BGMS / 1000))s ($WR_BGBY), until or past the end of this session, which has ${WR_LEFT}s left. A session that ends its turn waits on its background runs, so the session's own timeout stops it there, and the card blocks with no result.
-Instead: give the Bash tool a timeout under $((WR_LEFT * 1000)) ms, or start no more long runs and end with what you know." >&2; exit 2; } ;;
+Instead: give the Bash tool a timeout under $((WR_LEFT * 1000)) ms, or start no more long runs and end with what you know." >&2; guard_refuse background-timeout; } ;;
   esac
   if [ "$WR_LEFT" -lt "$WR_NOTE" ]; then
     WR_NDIR=${CONVEYOR_GUARD_STATE:-/tmp/conveyor-deadline-notes-$(id -u)} # under /tmp, as the test budget's ledger: a Codex sandbox writes there
     WR_NSID=$(jq -r '.session_id // empty' <<<"$INPUT" | tr -c 'A-Za-z0-9_-' '_')
     mkdir -p "$WR_NDIR" 2>/dev/null
     ( set -C; : > "$WR_NDIR/${CONVEYOR_CARD//\//_}-$WR_NSID-$CONVEYOR_DEADLINE.note" ) 2>/dev/null && { echo "BLOCKED: this session ends in ${WR_LEFT}s. Its own timeout then stops it, and the card blocks with no result and none of this work.
-Instead: start no new work. Finish the step in hand only if it fits, run the brief's Precheck, and end your turn with your reply, naming each part not done. Run this command again if you need it for that: this notice comes once." >&2; exit 2; }
+Instead: start no new work. Finish the step in hand only if it fits, run the brief's Precheck, and end your turn with your reply, naming each part not done. Run this command again if you need it for that: this notice comes once." >&2; guard_refuse deadline-notice; }
   fi
 fi
 
 # A hand-made marker suppressed the caller hint for a whole session.
-case "$CMD" in *claude-serena-down*)
+marker_destination() {
+  [[ $1 == *claude-serena-down* ]] || return 0
   echo "BLOCKED: the claude-serena-down marker is not written by hand. If serena is missing from this session, say so in your reply; do not stand the symbols hint down by hand.
 Instead: say in your report that serena is missing, and leave the marker alone." >&2
-  exit 2 ;;
-esac
+  guard_refuse serena-marker
+}
 
 GUARD_ROOT=${CONVEYOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-}}
 [ -n "$GUARD_ROOT" ] || GUARD_ROOT=$(guard_git rev-parse --show-toplevel) || GUARD_ROOT=.
@@ -157,9 +164,10 @@ Instead: npm run test:unit (or npm run test:guards, or npm run test:files -- <fi
   else
     echo "BLOCKED: Use node --max-old-space-size=4096 --test <file> and remove any larger heap flag." >&2
   fi
-  exit 2
+  guard_refuse node-heap
 }
 
+hook_fire_leg heap
 # Block node's test runner without the 4 GB heap cap.
 # Root cause of four WSL crashes on 2026-08-24: one uncapped
 # `node --test` child grew at 1.45 GB/s to 29 GB and took the workstation.
@@ -241,7 +249,7 @@ fi
 # at run time (`$(...)`, a bare variable) passes; widen when one shows up.
 . "${BASH_SOURCE[0]%/*}/lib/src-path.sh" 2>/dev/null
 type src_path >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/src-path.sh, so it cannot judge a path. Restore it (git checkout conveyor/guards/lib/src-path.sh) and retry.
-Instead: git checkout conveyor/guards/lib/src-path.sh, then run the command again." >&2; exit 2; }
+Instead: git checkout conveyor/guards/lib/src-path.sh, then run the command again." >&2; guard_refuse src-path; }
 # image_copy: a plain cp of image files (#3040) passes into any folder, and a plain cp of vendored static assets or
 # license files (#3716) passes into an existing physically resolved vendor/ folder (outside .git and .codex), as the
 # Edit tool writes no binary files. An allowlist: the only options are -t/--target-directory; each source is an
@@ -454,7 +462,7 @@ write_block() {
   [ -z "${CONVEYOR_CARD:-}" ] || USE='Use the Edit tool: one Edit call for each place, all in one turn, and replace_all for the same text many times in one file.'
   echo "BLOCKED: an in-place write to $1 from the shell skips every Edit/Write hook (content tripwires, audits, lint-fix, the main-edit guard). $USE Writes under /tmp stay allowed.${2:+ $2}
 Instead: make this change with the Edit tool, not a shell write." >&2
-  exit 2
+  guard_refuse source-write
 }
 # Group Python and Node scripts by env -C directory. Redirects still use the shell's directory.
 # Only a runner reading stdin consumes a heredoc as code.
@@ -496,7 +504,7 @@ env_opt() {
 env_opt_refuse() { # $1 = the env option word env_opt refused
   echo "BLOCKED: the guard does not know the env option \`$1\` (an unknown or ambiguous option, or a value on an option that takes none), so it cannot see the command env runs.
 Instead: write env's options as -i, -0, -v, -u NAME, -C DIR, -S TEXT, -a NAME or -P DIR, or a long name of one." >&2
-  exit 2
+  guard_refuse env-option
 }
 unwrap_env() {
   local base=$ENV_DIR opt
@@ -515,7 +523,7 @@ unwrap_env() {
          local literal="^($plain|[[:blank:]]|\"$plain*\"|'$plain*')+$"
          [[ $EO_V =~ $literal ]] || {
            echo "BLOCKED: cannot read env -S text \`$EO_V\` as literal words. Write the command after env without -S." >&2
-           exit 2
+           guard_refuse env-split
          }
          seg_words_into "$EO_V"
          WRAP=("${SEG_WORDS[@]}" "${WRAP[@]}") ;;
@@ -672,6 +680,7 @@ heredoc_delims() { # $1 = a line or segment
   done
   [ "${#DELIMS[@]}" -gt 0 ]
 }
+hook_fire_leg writes
 declare -A SCRIPTS=()
 SHELL_TEXT="" BODIES=()
 while IFS= read -r LINE; do
@@ -692,6 +701,7 @@ RD_DUP_RE='^([0-9]+-?|-)[)`]+$'
 CD_HOME=$HOME; [[ $CMD =~ (^|[^A-Za-z0-9_])HOME([^A-Za-z0-9_]|$) ]] && CD_HOME=""
 CD_BARE_OK=0; [ -z "${CDPATH-}" ] && ! [[ $CMD =~ (^|[^A-Za-z0-9_])CDPATH([^A-Za-z0-9_]|$) ]] && CD_BARE_OK=1
 CD_BASE=$(jq -r '.cwd // empty | strings' <<<"$INPUT" 2>/dev/null); CD_BASE=${CD_BASE:-$PWD}
+WR_CWD=$CD_BASE
 CD_CUR=$CD_BASE CD_OFF=0 CD_BG=0
 cd_seg_reset
 mapfile -d '' SH_SEGS < <(split_search_segments "$SHELL_TEXT" '\0')
@@ -748,6 +758,7 @@ for i in "${!SH_SEGS[@]}"; do
               [[ $DT =~ $RD_DUP_RE ]] && continue
             fi
           fi
+          marker_destination "$T"
           [ -n "$T" ] && CD_CUR=$RD_DIR src_path "$T" && write_block "$T"
         fi
       done
@@ -776,7 +787,9 @@ for i in "${!SH_SEGS[@]}"; do
   # every operand, the others the -t folder or else the last of two operands.
   # Not followed: dd, rsync, ln, an archive unpacked or a patch applied over the
   # tree, and a copy behind a wrapper unwrap does not know (sudo).
-  case "${1##*/}" in cp|mv|install|tee)
+  case "${1##*/}" in
+  touch) for W in "${@:2}"; do marker_destination "$W"; done ;;
+  cp|mv|install|tee)
     HEAD=${1##*/} OPS=() DIR="" SKIP=0 HAS_T=0 PLAIN_COPY=$((1 - SEG_HAS_RD)); shift
     for W in "$@"; do
       [ "$SKIP" = 1 ] && { SKIP=0; continue; }
@@ -816,6 +829,7 @@ for i in "${!SH_SEGS[@]}"; do
       if [ -n "$DIR" ]; then OPS=("$DIR"); elif [ ${#OPS[@]} -ge 2 ]; then OPS=("${OPS[-1]}"); else OPS=(); fi
     fi
     for W in "${OPS[@]}"; do
+      marker_destination "$W"
       { src_path "$W" || src_path "${W%/}/x"; } \
         && write_block "$W" "$(case "$HEAD" in cp|mv) echo "And to rename or move a tracked file use git mv${IMG_HINT:+. $IMG_HINT}" ;; esac)"
     done
@@ -862,7 +876,8 @@ CD_CUR=''
 # $SCRIPT = the scripts that run in the folder $ENV_DIR; a relative path they write is judged from there.
 script_check() {
   # A write's target is judged as written when literal; a variable by its literal
-  # assignments; anything else by every quoted path the script names.
+  # assignments. Only the source check uses every quoted path for an unknown
+  # target, since a report can name the marker in its text.
   # A move or copy (os.replace/rename, shutil.copy*/copytree/move, fs renameSync/copyFileSync) is judged on
   # its DESTINATION alone (second argument or `dst=`, wherever it stands): a quoted literal, bare or in a Path
   # wrapper, or a variable with such an assignment. Any other destination (os.path.join, an f-string, `+`, `/`,
@@ -878,7 +893,7 @@ script_check() {
   # A move or copy whose two arguments cannot be read (deeper nesting, split over lines) cannot be judged at all.
   [ "$(grep -oE "$PY_MV" <<<"$SCRIPT" | wc -l)" -gt "$(grep -oE "${PY_MV}${PY_ARG},[[:space:]]*${PY_ARG}" <<<"$SCRIPT" | wc -l)" ] \
     && { echo "BLOCKED: an inline move or copy here has arguments this guard cannot read, so its destination cannot be checked against the repo. $MV_HINT
-Instead: cp <source> /tmp/<name>" >&2; exit 2; }
+Instead: cp <source> /tmp/<name>" >&2; guard_refuse script-copy-args; }
   while IFS= read -r T; do
     [ -n "$T" ] || continue
     MV=0; [[ $T == "MV "* ]] && { MV=1; T=${T#MV }; }
@@ -892,12 +907,15 @@ Instead: cp <source> /tmp/<name>" >&2; exit 2; }
     elif [ "$MV" = 1 ]; then
       echo "BLOCKED: the destination of this inline move or copy ($T) is not a quoted path, so it cannot be checked against the repo. $MV_HINT
 Instead: cp <source> /tmp/<name>" >&2
-      exit 2
+      guard_refuse script-copy-path
     else
       T=$(sed -E 's/^[fFrRbBuU]+(['"'"'"])/\1/' <<<"$T")
-      case "$T" in \'*|\"*) CANDS=$T ;; *) CANDS=$LITERALS ;; esac
+      case "$T" in \'*|\"*) CANDS=$T ;; *) CANDS='' ;; esac
     fi
-    while IFS= read -r C; do [ -n "$C" ] && src_path "$C" && write_block "$C"; done <<<"$CANDS"
+    [ -z "$CANDS" ] || marker_destination "$CANDS"
+    while IFS= read -r C; do
+      [ -n "$C" ] && src_path "$C" && write_block "$C"
+    done <<<"${CANDS:-$LITERALS}"
   done < <(grep -oE "${PY_MV}([[:space:]]*${PY_ARG},)*[[:space:]]*dst[[:space:]]*=[[:space:]]*${PY_ARG}" <<<"$SCRIPT" \
     | sed -E 's/^.*dst[[:space:]]*=[[:space:]]*/MV /; s/[[:space:]]+$//'
     grep -oE "${PY_MV}${PY_ARG},[[:space:]]*${PY_ARG}" <<<"$SCRIPT" \
@@ -908,9 +926,13 @@ Instead: cp <source> /tmp/<name>" >&2
 for K in "${!SCRIPTS[@]}"; do SCRIPT=${SCRIPTS[$K]} ENV_DIR=${K#d}; script_check; done
 ENV_DIR=''
 
-. "${BASH_SOURCE[0]%/*}/lib/search.sh" || exit 2
-. "${BASH_SOURCE[0]%/*}/lib/aws-profile.sh" || exit 2
-. "${BASH_SOURCE[0]%/*}/lib/card-commands.sh" || exit 2
+hook_fire_leg search
+. "${BASH_SOURCE[0]%/*}/lib/search.sh" || guard_refuse search-load
+hook_fire_leg aws
+. "${BASH_SOURCE[0]%/*}/lib/aws-profile.sh" || guard_refuse aws-load
+hook_fire_leg card
+. "${BASH_SOURCE[0]%/*}/lib/card-commands.sh" || guard_refuse card-load
+hook_fire_leg output
 
 # Codex drops updatedInput and would run the plain cp, so the hook makes image_copy's copy itself, in the command's
 # own folder, and refuses the cp: nothing is left to run. The hook runs outside Codex's sandbox, so it writes only what
@@ -926,29 +948,31 @@ if [ -n "$IMG_COPY" ] && [ "${AGENT_KIND-}" = codex ]; then
     workspace-write) IMG_ROOT=$(jq -r '.cwd // empty | strings' <<<"$INPUT" 2>/dev/null)
       [ -n "$IMG_ROOT" ] && IMG_ROOT=$(cd -P -- "$IMG_ROOT" 2>/dev/null && pwd -P) && [ -n "$IMG_ROOT" ] || {
         echo "BLOCKED: the call carries no folder this Codex run may write, so the hook copied no files.
-Instead: stop and report this: the Codex hook dispatcher sent no usable cwd." >&2; exit 2; }
+Instead: stop and report this: the Codex hook dispatcher sent no usable cwd." >&2; guard_refuse sandbox-cwd; }
       while IFS= read -r IMG_L; do
         [ -n "$IMG_L" ] || continue
         [[ $IMG_L == /* ]] || { echo "BLOCKED: CONVEYOR_CODEX_ROOTS has the line '$IMG_L', not an absolute folder, so the hook copied no files.
-Instead: stop and report this: the Codex hook dispatcher sent a writable folder it may not." >&2; exit 2; }
+Instead: stop and report this: the Codex hook dispatcher sent a writable folder it may not." >&2; guard_refuse sandbox-roots; }
         IMG_L=$(cd -P -- "$IMG_L" 2>/dev/null && pwd -P) && IMG_ROOT+=$'\n'$IMG_L
       done <<<"${CONVEYOR_CODEX_ROOTS-}" ;;
     *) echo "BLOCKED: this Codex run's sandbox is '${CONVEYOR_CODEX_SANDBOX-}', not one that may write files, so the hook copied no files.
-Instead: leave the files as they are: this run may not change files." >&2; exit 2 ;;
+Instead: leave the files as they are: this run may not change files." >&2; guard_refuse sandbox-mode ;;
   esac
   IMG_ERR='' IMG_RC=0
   for ((K = 0; K < ${#IMG_PAIRS[@]}; K += 2)); do
     IMG_ERR=$(img_put "$IMG_DIR" "$IMG_ROOT" "${IMG_PAIRS[K]}" "${IMG_PAIRS[K + 1]}" "$IMG_VENDOR" 2>&1) || { IMG_RC=1; break; }
   done
   if [ "$IMG_RC" = 0 ]; then
+    IMG_REASON=image-copied
     IMG_COPY=$(printf '%s -> %s, ' "${IMG_PAIRS[@]}")
     echo "BLOCKED: this hook made the copy for you, as Codex cannot run the hook's safe form of it: ${IMG_COPY%, }.
 Instead: nothing. The copy is done and nothing is left to run: do not run this cp again." >&2
   else
+    IMG_REASON=image-copy-error
     echo "BLOCKED: the hook's copy stopped at an error; the files before it are copied: ${IMG_ERR:-no message}
 Instead: fix the cause it names, then run the cp again." >&2
   fi
-  exit 2
+  guard_refuse "$IMG_REASON"
 fi
 
 finish_hunt
