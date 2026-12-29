@@ -230,9 +230,9 @@ swe_pct() { # <control record> [an arm that is not the engine's: any non-empty w
 }
 # The share of the week left at which the guard stops new trials (100 less its percent; "off" for no guard, which stops
 # nothing), null when the control record does not read. The Board's Plan keeps a plan's use of the week above it.
-swe_weekstop() {
-  ctlread 2>/dev/null || { echo null; return; }
-  jq -c 'if .guard == null then "off" else 100 - .guard end' <<<"$CTL_V"
+swe_weekstop() { # [snapshot control]
+  [ -n "${1:-}" ] || ctlread 2>/dev/null || { echo null; return; }
+  jq -c 'if .guard == null then "off" else 100 - .guard end' <<<"${1:-$CTL_V}"
 }
 # {conveyor, agent, shared}: the share of the week left that each guard a run's arms have (swe_guards) reads now (100 less
 # its reading, swe_pct, to a tenth), null for one they have not, one with no reading, or a control record that does not read;
@@ -260,7 +260,10 @@ swe_weeks() { # <conveyor: non-empty when the run has a conveyor arm> <agent: no
     [ -z "$2" ] || [ -n "$a" ] || a=$(swe_pct "$CTL_V" 1 "${3:-}")
     if [ -n "$c" ] && [ "$c" = "$a" ] && [ "$o" = true ]; then s=true; fi
   fi
-  jq -nc --arg c "$c" --arg a "$a" --argjson s "$s" 'def left: if . == "" then null else (100 - tonumber) * 10 | round / 10 end;
+  swe_left "$c" "$a" "$s"
+}
+swe_left() {
+  jq -nc --arg c "$1" --arg a "$2" --argjson s "$3" 'def left: if . == "" then null else (100 - tonumber) * 10 | round / 10 end;
     {conveyor: ($c | left), agent: ($a | left), shared: $s}'
 }
 # How many tasks a difference must reach to be told from run-to-run noise with n tasks: two standard errors of the
@@ -269,6 +272,24 @@ swe_weeks() { # <conveyor: non-empty when the run has a conveyor arm> <agent: no
 SWE_NOISED='def noised($n): [(2 * $n | sqrt | ceil), $n] | min;'
 swe_noise() { jq -rn --argjson n "$1" "$SWE_NOISED"'noised($n) as $d | if $d >= $n then "with \($n) task\(if $n > 1 then "s" else "" end) only a total break shows: a difference under \($n) is within the noise"
   else "with \($n) tasks a difference under \($d) tasks is within the noise" end'; }
+# History reads the published step table once, without synchronising the project records.
+swe_prices() { # models JSON on stdin
+  local o pp PACK=${PACK-} pa=()
+  swe_root
+  if packget prices pp 2>/dev/null; then [ -n "$pp" ] || pp='{}'; pa=("$pp"); fi
+  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.state "$ST" kept-prices "${pa[@]}" \
+    | jq -ce 'map_values(.session |= (if . == null then null else . * 10000 | round / 10000 end))'
+}
+swe_worst() {
+  if judgeon > /dev/null; then echo $((4 * MAX_REVIEWS + 4)); else echo $((3 * MAX_REVIEWS + 3)); fi
+}
+# A history read already has all the results. Use that same list for every arm.
+SWE_TASKPLAN='def taskplan($a; $kind; $sessions):
+  map(select(.arm == $a)) as $r
+  | {usual: (if $r != [] then ($r | map(.sessions) | add / length * 10 | round / 10)
+             elif $kind == "conveyor" then 2 else $sessions end),
+     worst: (if $kind == "conveyor" then $worst else $sessions end),
+     minutes: (if $r == [] then $conf[0].minutes[$kind] else ($r | map(.minutes) | add / length | ceil) end)};'
 # The sessions a task takes, usual (the mean of the arm's results so far, else build and review for a conveyor arm,
 # or the arm's own sessions) and worst case (a conveyor arm's: the build, MAX_REVIEWS reviews, the fix rounds between
 # them, the one fix of a failed test step and the review after it, each review run twice (one with no verdict runs
@@ -281,8 +302,7 @@ swe_noise() { jq -rn --argjson n "$1" "$SWE_NOISED"'noised($n) as $d | if $d >= 
 # token usage reads priced at its model's list rate (dashboard_limit.py work, the pack's prices over its table, as
 # swe_cost); null when none prices so.
 swe_pertask() { # <arm> <conveyor | agent> <the arm's sessions> [<the arm's model>]
-  local w=$((3 * MAX_REVIEWS + 3)) pr e=null pp o PACK=${PACK-} pa=(); ! judgeon > /dev/null || w=$((4 * MAX_REVIEWS + 4))
-  [ "$2" = conveyor ] || w=$3
+  local pr e=null pp o PACK=${PACK-} pa=()
   swe_root
   if packget prices pp 2>/dev/null; then [ -n "$pp" ] || pp='{}'; pa=("$pp"); else pp='{}'; fi
   pr=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.state "$ST" priced-steps "${pa[@]}") || return 1
@@ -292,12 +312,10 @@ swe_pertask() { # <arm> <conveyor | agent> <the arm's sessions> [<the arm's mode
         'if (.usd | type) == "number" and (.unpriced | type) == "number" and $n > .unpriced then .usd / ($n - .unpriced) * 10000 | round / 10000 else null end') \
       && [ -n "$e" ] || e=null
   fi
-  cat "$SWE_DIR"/results/*/*.json 2>/dev/null | jq -sc --arg a "$1" --argjson w "$w" --argjson u "$(if [ "$2" = conveyor ]; then echo 2; else echo "$3"; fi)" --argjson m "$(swe_conf ".minutes.$2")" \
-    --slurpfile pr <(printf '%s' "$pr") --arg pm "${4:-}" --argjson e "$e" \
-    'map(select(.arm == $a)) as $r | {usual: (if $r == [] then $u else ($r | map(.sessions) | add / length * 10 | round / 10) end),
-      worst: $w, minutes: (if $r == [] then $m else ($r | map(.minutes) | add / length | ceil) end),
-      session: ($pr[0] | map(select($pm == "" or .pricedAs == $pm) | .usd) | if . == [] then $e else add / length * 10000 | round / 10000 end)}
-      + (if $e != null then {estimate: true} else {} end)'
+  jq -sc --arg a "$1" --arg kind "$2" --argjson sessions "$3" \
+    --slurpfile conf "$SWE_CONF" --argjson worst "$(swe_worst)" --slurpfile pr <(printf '%s' "$pr") --arg pm "${4:-}" --argjson e "$e" "$SWE_TASKPLAN"'
+    taskplan($a; $kind; $sessions) + {session: ($pr[0] | map(select($pm == "" or .pricedAs == $pm) | .usd) | if . == [] then $e else add / length * 10000 | round / 10000 end)}
+      + (if $e != null then {estimate: true} else {} end)' < <(cat "$SWE_DIR"/results/*/*.json 2>/dev/null)
 }
 # The model a solo run takes (the builder seat's, when it is Claude) and its arm key (swe_armkey: its results key adds
 # the fingerprint of its inputs, swe_reskey).
@@ -380,6 +398,47 @@ swe_lines() {
   { cat "$SWE_DIR/runs.jsonl" 2>/dev/null; jq -c 'select(.state == "running")' "$SWE_DIR/live.json" 2>/dev/null; :; } \
     | jq -Rc --argjson a "$([ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo true || echo false)" 'fromjson? | objects | select(.id | strings) | if .state == "running" then .alive = $a else . end'
 }
+# Each arm answers on its own pipe. Read a batch in catalogue order, even
+# when an arm with no check record answers before one with a check.
+swe_history_arms() {
+  local fd n row fds=() rc=0
+  while [ "$#" -gt 0 ]; do
+    fds=()
+    for n in "${@:1:16}"; do
+      exec {fd}< <(swe_history_arm "$n") || return 1
+      fds+=("$fd")
+    done
+    for fd in "${fds[@]}"; do
+      IFS= read -r row <&"$fd" && printf '%s\n' "$row" || rc=1
+      exec {fd}<&-
+    done
+    shift "${#fds[@]}"
+  done
+  return "$rc"
+}
+swe_history_arm() {
+  local a=$1 n s x r k m i fields
+  mapfile -t fields < <(jq -r '.name, (.model // ""), (.offered != false)' <<<"$a")
+  n=${fields[0]} m=${fields[1]}
+  [ "$m" != builder ] || m=$builder
+  s=null; [[ ! $n =~ $SWE_ARMID ]] || s=$(jq -c '.spec' "$SWE_DIR/arms/$n.json") || { echo null; return; }
+  x=('' '')
+  if [ -d "$SWE_DIR/preflight/$n" ]; then mapfile -t x < <(swe_armnow "$a" "$m"); fi
+  r=$(swe_checkstate "$a" "${x[0]}" "${x[1]}") || return 1
+  k=null
+  if [ "${fields[2]}" = true ]; then
+    i=$(swe_inputs "$a" "$m") && k=$(swe_reskey "$a" '' "$m" "$i" | jq -R .) || k=null
+  fi
+  jq -nc --argjson a "$a" --argjson r "$r" --argjson k "$k" --arg g "$(swe_guards "$a")" --argjson s "$s" --arg m "$m" '{name: $a.name, label: ($a.label // $a.name), kind: $a.kind,
+    state: $r.state, why: $r.why, at: $r.at, step: $r.step, check: $r.id, guard: (if $g == "" then null else $g end),
+    perTask: (if $a.offered == false then null else {sessions: ($a.sessions // 1), model: $m} end),
+    key: (if $a.kind == "conveyor" then null else $k end), keyPrefix: (if $a.kind == "conveyor" then $k else null end),
+    revision: ($a.revision // null), sessions: (if $a.kind == "agent" and $a.revision == null then $a.sessions // 1 else null end),
+    effort: ($a.kind == "agent" and $a.revision == null and $a.effort == true),
+    spec: (if $s != null then $s elif $a.kind == "conveyor" then {kind: "conveyor"} + ($a | {seats, rules, policy} | with_entries(select(.value != null)))
+      elif $a.offered != false and ($a.model | type) == "string" and $m != "" and (($a.login // []) | IN(["claude"], ["codex"], ["antigravity"])) then {kind: "agent", recipe: $a.name, cli: $a.login[0], model: $m}
+      else null end)}'
+}
 # `bench swe history`: what the Board's Benchmarks tab reads when it is shown, as one JSON object: runs, every run
 # newest first (runsum; an archived run with archived, its time, and each run's shared: each of its results another run shows, with their IDs, swe_runs); arms, every arm with its state (swe_checkstate: checking, ready, failed, expired, changed
 # since its check, unchecked, not offered), why, the step a check that runs is at, its check's ID (check) and time (at), the guard that holds it back (swe_guards), its results key on swe.json's
@@ -402,38 +461,77 @@ swe_lines() {
 # whether the project's judge names its model (else it follows the reviewer), and its judgeOn and judgeAlways; null
 # when the control record does not read.
 swe_history() {
-  local arms='[]' n a r p m k i x s gc=false ga=false ch c df wl
-  for n in $(swe_armnames); do
-    a=$(swe_arm "$n") || continue
-    s=null; [[ ! $n =~ $SWE_ARMID ]] || s=$(jq -c '.spec' "$SWE_DIR/arms/$n.json") || continue
-    [ "$(jq -r .kind <<<"$a")" != conveyor ] || swe_mainc
-    mapfile -t x < <(swe_armnow "$a"); r=$(swe_checkstate "$a" "${x[0]}" "${x[1]}")
-    p=null; k=null; m=''
-    if jq -e '.offered != false' <<<"$a" > /dev/null; then
-      [ "$(jq -r .kind <<<"$a")" = conveyor ] || { m=$(jq -r '.model // ""' <<<"$a"); [ "$m" != builder ] || m=$(swe_solomodel); }
-      i=$(swe_inputs "$a" "$m") && k=$(swe_reskey "$a" '' "$m" "$i" | jq -R .) || k=null
-      p=$(swe_pertask "$n" "$(jq -r .kind <<<"$a")" "$(jq -r '.sessions // 1' <<<"$a")" "$m")
+  local arms recipes n models prices fd request armfd x gc=false ga=false ch c df wl
+  local snap=$ST/snapshot.json live=$ST/snapshot.live.json pct agent shared guard
+  local SWE_MAINC builder='' catalog stop control=false
+  # Scan the published session costs while resolving the models to price.
+  coproc SWE_PRICES { swe_prices; }
+  exec {fd}<&"${SWE_PRICES[0]}"
+  request=${SWE_PRICES[1]}
+  exec {armfd}< <(for n in $(swe_armnames); do swe_arm "$n"; done) || return 1
+  if ctlread; then control=true; fi
+  ch=null
+  if modelcatalog catalog; then
+    ch=$(swe_choices) || ch=null
+    # As in swe_logins, resolve the project seat once from the host catalogue.
+    if [ "$control" = true ]; then
+      builder=$(jq -r --argjson c "$CTL_V" "$SEATNOW"'seatnow("builder"; $c) | select(.agent == "claude") | .model' <<<"$catalog") || return 1
     fi
-    arms=$(jq -c --argjson a "$a" --argjson r "$r" --argjson p "$p" --argjson k "$k" --arg g "$(swe_guards "$a")" --argjson s "$s" --arg m "$m" '. + [{name: $a.name, label: ($a.label // $a.name), kind: $a.kind,
-      state: $r.state, why: $r.why, at: $r.at, step: $r.step, check: $r.id, guard: (if $g == "" then null else $g end), perTask: $p,
-      key: (if $a.kind == "conveyor" then null else $k end), keyPrefix: (if $a.kind == "conveyor" then $k else null end),
-      revision: ($a.revision // null), sessions: (if $a.kind == "agent" and $a.revision == null then $a.sessions // 1 else null end),
-      effort: ($a.kind == "agent" and $a.revision == null and $a.effort == true),
-      spec: (if $s != null then $s elif $a.kind == "conveyor" then {kind: "conveyor"} + ($a | {seats, rules, policy} | with_entries(select(.value != null)))
-        elif $a.offered != false and ($a.model | type) == "string" and $m != "" and (($a.login // []) | IN(["claude"], ["codex"], ["antigravity"])) then {kind: "agent", recipe: $a.name, cli: $a.login[0], model: $m}
-        else null end)}]' <<<"$arms")
-  done
-  ! swe_guarded || gc=true; ! swe_guarded 1 || ga=true
-  wl=$(swe_weeks 1 1 | jq -c --argjson s "$(swe_weekstop)" '. + {stop: $s}')
-  ch=$(swe_choices) || ch=null
+  fi
+  mapfile -t recipes <&"$armfd"
+  exec {armfd}<&-
+  models=$(printf '%s\n' "${recipes[@]}" | jq -sc --arg b "$builder" '
+    ["", (.[] | select(.kind != "conveyor" and .offered != false) | .model // "" | if . == "builder" then $b else . end)] | unique') || return 1
+  printf '%s\n' "$models" >&"$request" || return 1
+  exec {request}>&-
+  # The Board reads drift from its feed. Use the last completed export or live
+  # snapshot for the same project's guard readings and main, without a refresh.
+  if [ "$live" -nt "$snap" ]; then snap=$live; fi
+  if [ -e "$snap" ]; then
+    guard=$(jq -ce 'select((.control | type) == "object" and (.limits | type) == "array")
+      | .control as $c | (.limits | max_by(.pct).pct) as $pct
+      | (.limits | map(select(.account == $c.account)) | first) as $builder
+      | {pct: $pct, agent: $builder.pct, shared: ($builder.pct != null and $builder.pct == $pct),
+         separate: ($builder == null),
+         control: {mode: "run", guard: $c.guard, account: $c.account}, main: ([.bench.versions[]? | select(.name == "main")] | first.commit)}' "$snap") \
+      || { echo "conveyor: cannot read the benchmark guard from $snap" >&2; return 1; }
+    mapfile -t x < <(jq -r '(.pct // ""), (.agent // ""), .shared, (.main // ""), (.control | tojson), .separate' <<<"$guard")
+    pct=${x[0]} agent=${x[1]} shared=${x[2]} SWE_MAINC=${x[3]} c=${x[4]}
+  else
+    swe_mainc
+  fi
+  exec {armfd}< <(swe_history_arms "${recipes[@]}" | jq -sc 'map(objects)') || return 1
+  local armpid=$!
+  if [ "$control" = false ]; then
+    wl=$(swe_left '' '' false | jq -c '. + {stop: null}')
+  elif [ -n "${guard:-}" ]; then
+    # Conveyor seats can all use other logins. Claude arms still use the
+    # builder's account, whose saved reading then lies outside the snapshot.
+    if [ "${x[5]}" = true ]; then agent=$(ACCT=$(ctlacct "$c") lastpct) || return 1; fi
+    stop=$(swe_weekstop "$c") || return 1
+    if [ "$stop" != '"off"' ]; then
+      [ "$(state "$c" "$pct")" != "paused by guard" ] || gc=true
+      [ "$(state "$c" "$agent")" != "paused by guard" ] || ga=true
+    fi
+    wl=$(swe_left "$pct" "$agent" "$shared" | jq -c --argjson s "$stop" '. + {stop: $s}')
+  else
+    ! swe_guarded || gc=true; ! swe_guarded 1 || ga=true
+    wl=$(swe_weeks 1 1 | jq -c --argjson s "$(swe_weekstop)" '. + {stop: $s}')
+  fi
   # Each seat read on its own: one the record cannot work out is null, as seat() gives none.
-  c=$(swe_ctl '{}' 2>/dev/null) && df=$(for x in builder reviewer judge fix testFix; do seat "$x" "$c" || echo null; done | jq -sc --argjson c "$c" '
+  [ "$control" = true ] && c=$(swe_ctl '{}' 2>/dev/null) && df=$(for x in builder reviewer judge fix testFix; do seat "$x" "$c" || echo null; done | jq -sc --argjson c "$c" '
     {seats: {model: .[0], reviewer: .[1], judge: .[2], fix: (if $c.fix == null then null else .[3] end), testFix: (if $c.testFix == null then null else .[4] end)},
      judgeOwn: ($c.judge.model != null), judgeOn: ($c.judgeOn == true), judgeAlways: ($c.judgeAlways // [])}') || df=null
+  IFS= read -r arms <&"$armfd" && wait "$armpid" || { echo "conveyor: cannot read the benchmark arms" >&2; return 1; }
+  exec {armfd}<&-
+  IFS= read -r prices <&"$fd" || { echo "conveyor: cannot read benchmark session prices" >&2; return 1; }
+  exec {fd}<&-
   # Each run's shared: each result it shows that another run shows too, with those runs' IDs; a delete keeps it unless
   # it deletes them all (swe_runs).
   swe_lines | jq -sc --argjson arms "$arms" --argjson gc "$gc" --argjson ga "$ga" --argjson wl "$wl" --argjson ch "$ch" --argjson df "$df" --slurpfile res <(cat "$SWE_DIR"/results/*/*.json 2>/dev/null) --slurpfile again <(cat "$SWE_DIR"/again/*/*/*.json 2>/dev/null) \
-    --slurpfile order <(jq -c .id "$(swe_list "$(swe_set .revision)" "$(swe_set .seed)")" 2>/dev/null) --argjson set "$SWE_SET" "$SWE_RUNSUM$SWE_MADE$SWE_FIGS"'
+    --slurpfile conf "$SWE_CONF" --argjson worst "$(swe_worst)" --argjson prices "$prices" \
+    --slurpfile order <(jq -c .id "$(swe_list "$(swe_set .revision)" "$(swe_set .seed)")" 2>/dev/null) --argjson set "$SWE_SET" "$SWE_TASKPLAN$SWE_RUNSUM$SWE_MADE$SWE_FIGS"'
+    ($arms | map(if .perTask then . as $a | .perTask = (($res | taskplan($a.name; $a.kind; $a.perTask.sessions)) + $prices[$a.perTask.model]) else . end)) as $arms |
     ($res + $again | map({key: reskey, value: .}) | from_entries) as $R | ($order | to_entries | map({key: .value, value: .key}) | from_entries) as $pos
     | (map(. as $l | results[] | {p: ., id: $l.id}) | group_by(.p) | map({key: .[0].p, value: map(.id)}) | from_entries) as $S
     | {set: ($set | {dataset, revision, seed}), limits: ($set | {cpus, memory, taskTimeout}), guard: {conveyor: $gc, agent: $ga}, weekLeft: $wl, arms: $arms, choices: $ch, defaults: $df, order: $order,

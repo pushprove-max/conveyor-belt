@@ -4,7 +4,8 @@
 history file of the state folder, and how each call brings them up to date with their files, are in pylib/tables.py.
 
 Usage: state.py <state folder> <command> ...
-  priced-steps [prices]     positive session prices for the SWE benchmark (optional pack prices JSON)
+  priced-steps [prices]           priced card steps for the SWE benchmark
+  kept-prices [prices]            mean session costs from finished summaries (JSON model list on stdin)
   --rebuild                 sync stale live and retried cursors and rebuild summaries including archives
   append <table>            the lines on stdin, appended to the file and the table. The caller holds the file's lock,
                             as before. Exit 1 only when the file could not be written; a database that could not
@@ -546,14 +547,18 @@ def main(argv):
     if len(argv) < 3:
         fail("usage: state.py <state folder> append <table> [sync] | ask <question> [<arg>...] [-- ...]")
     folder, cmd, args = argv[1], argv[2], argv[3:]
-    if cmd == "priced-steps" and len(args) <= 1:
+    if cmd in ("priced-steps", "kept-prices") and len(args) <= 1:
         from . import summaries
         try:
             prices = json.loads(args[0]) if args else None
             if prices is not None and not isinstance(prices, dict):
-                fail("priced-steps prices must be a JSON object")
-            with contextlib.closing(opened(folder, summaries.SOURCES)) as db, db:
-                print("[" + ",".join(summaries.priced_steps(db, folder, prices=prices)) + "]")
+                fail(f"{cmd} prices must be a JSON object")
+            kept = cmd == "kept-prices"
+            with contextlib.closing(opened(folder, () if kept else summaries.SOURCES)) as db, db:
+                if kept:
+                    print(json.dumps(summaries.bench_prices(db, sys.stdin, prices)))
+                else:
+                    print("[" + ",".join(summaries.priced_steps(db, folder, prices=prices)) + "]")
         except (OSError, ValueError, sqlite3.Error) as exc:
             fail(f"cannot read benchmark session prices: {exc}")
         return 0

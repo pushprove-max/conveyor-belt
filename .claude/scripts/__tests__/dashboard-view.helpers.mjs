@@ -546,7 +546,7 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
     // The Benchmarks tab's history and a run's tasks (GET bench?repo=…[&run=…]): w.benchBody(url) is the server's JSON
     // for that address (null: it answers 502 with w.benchError); w.benchAsks lists the addresses asked.
     if (/^bench\?/.test(url)) {
-      assert.equal(opt, undefined, 'the benchmarks are read with a plain GET');
+      assert.ok(opt && Object.keys(opt).join() === 'signal' && opt.signal instanceof w.AbortSignal, `${url} is read with a plain GET and its abort signal`);
       (w.benchAsks = w.benchAsks || []).push(url);
       const b = w.benchBody ? w.benchBody(url) : null;
       return Promise.resolve(b ? { ok: true, status: 200, json: () => Promise.resolve(b) } : { ok: false, status: 502, text: () => Promise.resolve(w.benchError || 'no benchmarks') });

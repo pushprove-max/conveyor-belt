@@ -44,7 +44,7 @@ swe_arm() { # <name | saved revision ID>: the arm's JSON, its keys sorted (a pre
     jq -cS --argjson r "$r" '. + ($r.spec | del(.kind, .recipe, .cli)) + {name: $r.id, label: $r.name, revision: {id: $r.id, name: $r.name, at: $r.at, recipe: .name}}' <<<"$j"
     return
   fi
-  [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] && j=$(jq -cSe 'objects' "$SWE_ARMS/$1.json" 2>/dev/null) && jq -cS --arg n "$1" '.name = $n' <<<"$j"
+  [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] && jq -cSe --arg n "$1" 'objects | .name = $n' "$SWE_ARMS/$1.json" 2>/dev/null
 }
 SWE_ARMID='^arm-[0-9a-f]{12}$'
 # The choices a saved arm may make, as the Board's form offers them: the model catalogue by CLI for every seat pool
@@ -140,10 +140,10 @@ swe_armnames() { local f; for f in "$SWE_ARMS"/*.json "$SWE_DIR"/arms/arm-*.json
 # The key an arm's preflights are kept under: the engine commit for the conveyor arm, <arm>-<commit> for another
 # conveyor arm, <arm>-<model> for an arm on the builder's model (solo-<model> for Claude alone), else <arm>.
 swe_armkey() { # <arm json> <engine commit, conveyor kind> <model>
-  local n k; n=$(jq -r .name <<<"$1")
-  if [ "$(jq -r .kind <<<"$1")" = conveyor ]; then [ "$n" = conveyor ] && k=$2 || k=$n-$2
-  elif [ "$(jq -r '.model // ""' <<<"$1")" = builder ]; then k=$n-${3:-default}
-  else k=$n; fi
+  local k
+  k=$(jq -r --arg c "$2" --arg m "${3:-default}" '
+    if .kind == "conveyor" then (if .name == "conveyor" then $c else .name + "-" + $c end)
+    elif .model == "builder" then .name + "-" + $m else .name end' <<<"$1") || return 1
   printf '%s\n' "${k//[^A-Za-z0-9._-]/-}"
 }
 # Where a conveyor arm's sandbox reads the project's files from: the run's copy of them for the arm in use (SWE_FZ,
@@ -207,10 +207,16 @@ swe_ctlin() { # <arm json>
 # commit given, the part before the commit, the Board's keyPrefix), else at the end (<arm>-<fp>, <arm>-<model>-<fp>).
 # A result is kept with its inputs, and reused only while they are the same (swe_reused).
 swe_reskey() { # <arm json> <engine commit, conveyor kind> <model> <inputs json>
-  local f k n; f=$(jq -cS . <<<"$4" | p_sha256 | cut -c1-12); n=$(jq -r .name <<<"$1")
-  if [ "$(jq -r .kind <<<"$1")" = conveyor ]; then [ "$n" = conveyor ] && k=$f-$2 || k=$n-$f-$2
-  else k=$(swe_armkey "$1" '' "$3")-$f; fi
-  printf '%s\n' "${k//[^A-Za-z0-9._-]/-}"
+  # swe_inputs already emits sorted compact JSON. Hash it with its newline.
+  local f
+  f=$(p_sha256 <<<"$4") || return 1
+  if jq -e '.kind == "conveyor"' <<<"$1" >/dev/null; then
+    swe_armkey "$1" "${f:0:12}-$2" ''
+  else
+    local k
+    k=$(swe_armkey "$1" '' "$3") || return 1
+    printf '%s-%s\n' "$k" "${f:0:12}"
+  fi
 }
 # The host's credential file of a login, the one copied into a container, and its place in the container's home.
 swe_login() { # <claude | codex>
@@ -381,7 +387,8 @@ swe_pack() { # <task json> <sb> <engine's conveyor.sh> <arm json>
 # run's copy of it for the arm in use (SWE_FZ, swe_freeze).
 swe_ctl() { # <arm json>
   [ -z "${SWE_FZ:-}" ] || { cat "$SWE_FZ/control.json"; return; }
-  ctl | jq --argjson s "$(jq -c '.seats // {}' <<<"$1")" --argjson p "$(jq -c '.policy // {}' <<<"$1")" '.mode = "run" | .held = [] | .order = [] | .startHeld = [] | .start = "queue" | .rules.followups = false | .rules.visible = false
+  ctl | jq --argjson a "$1" '($a.seats // {}) as $s | ($a.policy // {}) as $p
+    | .mode = "run" | .held = [] | .order = [] | .startHeld = [] | .start = "queue" | .rules.followups = false | .rules.visible = false
     | .rules.push = true | .cards = {} | del(.account, .reviewAccount) + $s
     | .rules += ($p | with_entries(select(.key | test("^P[0-3]$")))) | . + ($p | with_entries(select(.key | IN("judgeOn", "judgeAlways"))))'
 }
@@ -578,8 +585,9 @@ swe_preflight() { # <arm json> <image> <engine's conveyor.sh, conveyor kind> <lo
 # the seats and policy it inherits from the project too; null for an agent arm), so a pass on other seats is not taken.
 swe_checkq() { # <arm json> <key> <image, empty when not known>
   local c; c=$(swe_ctlin "$1" 2>/dev/null) && [ -n "$c" ] || c='"unreadable"'
-  jq -cn --argjson a "$1" --arg k "$2" --arg l "$(swe_logins "$1")" --arg i "$3" --argjson lim "$(swe_set '{cpus, memory, taskTimeout}')" \
-    --argjson set "$(swe_set '{dataset, revision, seed}')" --argjson c "$c" '{key: $k, spec: $a, logins: $l, image: (if $i == "" then null else $i end), limits: $lim, set: $set, control: $c}'
+  jq -cn --argjson a "$1" --arg k "$2" --arg l "$(swe_logins "$1")" --arg i "$3" --argjson s "$SWE_SET" \
+    --argjson c "$c" '{key: $k, spec: $a, logins: $l, image: (if $i == "" then null else $i end),
+      limits: ($s | {cpus, memory, taskTimeout}), set: ($s | {dataset, revision, seed}), control: $c}'
 }
 # Whether a record is of a request but for its image (samereq: a check that runs, whose image is not known yet), whether
 # it answers the request (samecheck: the same image too), and whether it is a pass the request can take (checkok: from
@@ -648,12 +656,17 @@ swe_ready() { # <arm json> <key> <image> <engine's conveyor.sh, conveyor kind>
 # checkok), expired (one that passed more than a day ago), changed (one of another key, arm file, logins, image,
 # limits, task set or control record), unchecked or not offered.
 swe_checkstate() { # <arm json> <key, empty when not known> <image>
-  local d r p alive=false; d=$SWE_DIR/preflight/$(jq -r .name <<<"$1")
-  if [ -n "$2" ] && [ -s "$d/$2.json" ]; then r=$(jq -c . "$d/$2.json" 2>/dev/null)
+  local d r p q=null alive=false; d=$SWE_DIR/preflight/$(jq -r .name <<<"$1")
+  if [ ! -d "$d" ]; then r=null
+  elif [ -n "$2" ] && [ -s "$d/$2.json" ]; then r=$(jq -c . "$d/$2.json" 2>/dev/null)
   else r=$(cat "$d"/*.json 2>/dev/null | jq -sc 'sort_by(.epoch) | last // null'); fi
   [ -n "$r" ] || r=null
-  p=$(jq -r 'select(.state == "checking") | .pid // empty' <<<"$r") && [ -n "$p" ] && kill -0 "$p" 2>/dev/null && alive=true
-  jq -c --argjson r "$r" --argjson q "$(swe_checkq "$1" "$2" "$3")" --argjson now "$(date +%s)" --argjson alive "$alive" "$SWE_CHECKOK"'
+  # Only a recorded check needs its login and control inputs compared.
+  if [ "$r" != null ]; then
+    p=$(jq -r 'select(.state == "checking") | .pid // empty' <<<"$r") && [ -n "$p" ] && kill -0 "$p" 2>/dev/null && alive=true
+    q=$(swe_checkq "$1" "$2" "$3") || return 1
+  fi
+  jq -c --argjson r "$r" --argjson q "$q" --argjson now "$(date +%s)" --argjson alive "$alive" "$SWE_CHECKOK"'
     if .offered == false then {state: "not offered", why: (.why // "no reason given")}
     elif $r == null then {state: "unchecked"}
     elif $r.state == "checking" then (if $alive then {state: "checking", step: $r.step} else {state: "failed", why: "the check stopped before it ended"} end)
@@ -667,11 +680,12 @@ swe_checkstate() { # <arm json> <key, empty when not known> <image>
 # for a conveyor arm (read once, SWE_MAINC: empty when it cannot be read), and the first task's image of the settings'
 # task list ("-" with no list made yet: no check matched an image of it). Two lines.
 swe_mainc() { [ -n "${SWE_MAINC+x}" ] || { SWE_MAINC=''; ! swe_resolve main 2> /dev/null || SWE_MAINC=$SWE_COMMIT; }; }
-swe_armnow() { # <arm json>
+swe_armnow() { # <arm json> [resolved agent model]
   local m=''
   if [ "$(jq -r .kind <<<"$1")" = conveyor ]; then
     swe_mainc
     if [ -n "$SWE_MAINC" ]; then swe_armkey "$1" "$SWE_MAINC" ''; else echo; fi
+  elif [ $# = 2 ]; then swe_armkey "$1" '' "$2"
   else m=$(jq -r '.model // ""' <<<"$1"); [ "$m" != builder ] || m=$(swe_solomodel); swe_armkey "$1" '' "$m"; fi
   head -n 1 "$(swe_list "$(swe_set .revision)" "$(swe_set .seed)")" 2>/dev/null | jq -r '.image // "-"' 2>/dev/null | grep . || echo -
 }

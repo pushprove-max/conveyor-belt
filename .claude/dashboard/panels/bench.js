@@ -329,8 +329,16 @@
   const live = () => obj(obj(B.d && B.d.bench) && B.d.bench.live);
   // `seq`, the read revision, goes up when the active step changes and `done` stays the same.
   const liveStamp = () => { const l = live(); return l ? `${l.id}|${l.state}|${l.done}|${l.seq}` : ''; };
-  function getJSON(url) {
-    return window.fetch(url).then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${r.status}`)))));
+  async function getJSON(url) {
+    const ac = new window.AbortController();
+    const timer = window.setTimeout(() => ac.abort(new Error('The build machine did not answer in 60 seconds.')), 60000);
+    try {
+      const r = await window.fetch(url, { signal: ac.signal });
+      if (!r.ok) throw new Error((await r.text()).trim() || `the server answered ${r.status}`);
+      return await r.json();
+    } finally {
+      window.clearTimeout(timer);
+    }
   }
   // The history's stamp: the run in progress, the control record's guard (`control guard` changes the history's
   // guard and weekLeft.stop with no run moved) and the runs file's key (runsKey: a run archived or deleted on the
@@ -407,7 +415,7 @@
       const st = x.data
         ? callout([B.ctx.text.fill(h('span'), `The Board could not read ${what} again. It shows the last data it read. ${x.error}`, null, new Set(), 'bench-read'), ' '], 'warn')
         : B.ctx.state('error', `The Board could not read ${what}`, x.error);
-      st.append(button('Read again', 'btn-quiet', 'read-again', 'Read the benchmarks again', () => { if (o) o.stamp = null; readHist(true); draw(); }));
+      st.append(button('Try again', 'btn-quiet', 'read-again', 'Read the benchmarks again', () => { if (o) o.stamp = null; readHist(true); draw(); }));
       return st;
     }
     return B.ctx.state('empty', `Reading ${what}…`, 'The runs and their figures are read from the build machine when this tab is shown.');

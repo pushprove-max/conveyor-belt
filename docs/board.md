@@ -4995,8 +4995,8 @@ a member. The answer to **Archive**, **Restore** and **Delete** shows in the run
 click again. A refusal of **Start the run** or **Check the arms first** shows under the two buttons. **Stop the run**
 shows no answer when it works, and shows a refusal beside the button.
 
-If the Board cannot read the history or a run again, it shows the last data it read and says why the read failed.
-Click **Read again** to try again.
+The Board waits up to 60 seconds for the history or a run. If the read fails, the Board says why and keeps
+the last figures it read. Select **Try again** to repeat the read.
 
 **Versions & Drift** loads the steps and commits automatically. It calls no model.
 **Compare** asks for readings only for the flipped tasks it shows (up to 12). It calls the model once for each

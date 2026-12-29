@@ -5,7 +5,7 @@
 // staying because of it, Bench task cells reuse keyed nodes with keyboard/click parity, and completed-run redraws
 // coalesce without bypassing stale-response guards. Shared setup: dashboard-view.helpers.mjs (BH) and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { settle, act, cases, BH, next, tick, later, deliver, key } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, BH, next, tick, later, advance, deliver, key } from './dashboard-view.helpers.mjs';
 import { v2, two, showAt, flat as text } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -22,6 +22,40 @@ async function opened(set) {
   await settle(); await settle();
   return w;
 }
+// A lost answer used to leave all seven pages reading forever, including on a refresh.
+test('Benchmarks: a timed out history can be retried and keeps the last figures', async () => {
+  const w = bench(), fetch = w.fetch;
+  let stall = true;
+  w.fetch = (url, opt) => {
+    if (!stall || !/^bench\?repo=[^&]+$/.test(url)) return fetch(url, opt);
+    return new Promise((resolve, reject) => {
+      opt?.signal.addEventListener('abort', () => reject(opt.signal.reason));
+    });
+  };
+  const d = BH.open(w, BH.study());
+  advance(w, 60000);
+  await settle(); await settle();
+  assert.doesNotMatch(text(page(w)), /Reading the runs/);
+  assert.match(text(page(w)), /did not answer/);
+  const retry = act(bp(w), 'read-again');
+  assert.equal(text(retry), 'Try again');
+  stall = false;
+  retry.click();
+  await settle(); await settle();
+  go(w, 'score');
+  await settle();
+  const figures = () => text(page(w).querySelector('.bench-crow'));
+  const before = figures();
+  assert.ok(before);
+  stall = true;
+  d.panels.bench.data.bench.runsKey = 'moved';
+  next(w, d);
+  advance(w, 60000);
+  await settle(); await settle();
+  assert.match(text(page(w)), /did not answer/);
+  assert.equal(figures(), before);
+});
+
 // Each later GET bench of the history waits for the test: held[i].res(body) answers it, held[i].rej(e) fails it.
 function holdReads(w) {
   const held = [], serve = w.benchBody;
