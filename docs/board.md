@@ -4330,7 +4330,7 @@ inside `## Done when` that changes its items). A
 card filed before shows its issue or card, and you cannot check its checkbox. A checkbox or an edit changes nothing:
 only these two buttons change a setting or file a card. When all the filed cards have landed, the drawer shows the
 wall time and the CPU seconds of the newest full-suite run before the plan and of the newest one that tested a commit
-with all the cards in it. A run that started before the last card landed does not count, even when it ended after it.
+with all the cards in it, and compares the CPU seconds saved with the sum of `SAVES` on the filed cards. A run that started before the last card landed does not count, even when it ended after it.
 The times after show once a full-suite run tests a commit that contains all the landed cards. With no full-suite run before the plan, the drawer says that there
 are no times to compare.
 

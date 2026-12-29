@@ -126,6 +126,28 @@
     const work = Math.round(100 * runSec / (runSec + waitSec));
     return wait ? `${100 - work}% wait` : `${work}% work`;
   }
+  // Compares a landed suite plan's recorded CPU saving (before.cpu - after.cpu) against the sum of SAVES on its filed
+  // cards (tests-suite.js afterLine()). Returns null when either CPU total is missing.
+  function suitePlanSaving(p) {
+    const bCpu = p && p.before && Number.isFinite(p.before.cpu) ? p.before.cpu : null;
+    const aCpu = p && p.after && Number.isFinite(p.after.cpu) ? p.after.cpu : null;
+    if (bCpu === null || aCpu === null) return null;
+    const filed = p.filed && typeof p.filed === 'object' && !Array.isArray(p.filed) ? p.filed : {};
+    const filedKeys = Object.keys(filed).filter((k) => typeof filed[k] === 'string');
+    const cardByN = new Map();
+    for (const c of (Array.isArray(p.cards) ? p.cards : [])) {
+      if (c && typeof c === 'object' && Number.isFinite(c.n)) cardByN.set(String(c.n), c);
+    }
+    let expected = 0, counted = 0;
+    for (const k of filedKeys) {
+      const c = cardByN.get(k);
+      if (c && Number.isFinite(c.saves)) { expected += c.saves; counted += 1; }
+    }
+    const saved = bCpu - aCpu;
+    const exp = counted > 0 ? expected : null;
+    const delta = exp !== null ? saved - exp : null;
+    return { beforeCpu: bCpu, afterCpu: aCpu, saved, expected: exp, delta, counted, total: filedKeys.length };
+  }
   const deltaTone = (change) => change > 0.2 ? 'bad' : change < -0.05 ? 'ok' : 'muted';
-  window.DASH_TESTS_RULES = { workShare, deltaTone, planFacts, planSeconds, runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, autoRuleFields, sortFiles, putBack, spineSet, hollowIndex };
+  window.DASH_TESTS_RULES = { workShare, deltaTone, planFacts, planSeconds, runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, autoRuleFields, sortFiles, putBack, spineSet, hollowIndex, suitePlanSaving };
 })();

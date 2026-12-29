@@ -130,3 +130,29 @@ test('hollowIndex: maps each file to its first done judge with array hollow, pre
   assert.equal(idx.has('c.test.sh'), false);
   for (const bad of [null, undefined, {}, []]) assert.equal(H(bad).size, 0, JSON.stringify(bad));
 });
+
+// Bug it catches (#4518): Suite plan compared before/after CPU totals without comparing the saving against SAVES on
+// the filed cards, or summed unfiled cards / treated missing CPU totals as 0.
+test('suitePlanSaving: compares recorded CPU saving against sum of SAVES on filed cards only', () => {
+  const S = (p) => { const o = ctx.window.DASH_TESTS_RULES.suitePlanSaving(p); return o && { ...o }; };
+  const base = {
+    before: { cpu: 100 },
+    after: { cpu: 95 },
+    filed: { 1: '#42', 2: '#43' },
+    cards: [
+      { n: 1, saves: 6 },
+      { n: 2, saves: 4 },
+      { n: 3, saves: 50 }, // unfiled: must not be summed
+    ],
+  };
+  assert.deepEqual(S(base), { beforeCpu: 100, afterCpu: 95, saved: 5, expected: 10, delta: -5, counted: 2, total: 2 });
+  assert.deepEqual(S({ ...base, after: { cpu: 85 } }), { beforeCpu: 100, afterCpu: 85, saved: 15, expected: 10, delta: 5, counted: 2, total: 2 });
+  assert.deepEqual(S({ ...base, after: { cpu: 104 } }), { beforeCpu: 100, afterCpu: 104, saved: -4, expected: 10, delta: -14, counted: 2, total: 2 });
+  assert.deepEqual(S({ ...base, cards: [{ n: 1, saves: 10 }, { n: 2, saves: null }] }),
+    { beforeCpu: 100, afterCpu: 95, saved: 5, expected: 10, delta: -5, counted: 1, total: 2 });
+  assert.deepEqual(S({ ...base, cards: [{ n: 1, saves: null }, { n: 2 }] }),
+    { beforeCpu: 100, afterCpu: 95, saved: 5, expected: null, delta: null, counted: 0, total: 2 });
+  assert.equal(S({ ...base, before: { cpu: null } }), null);
+  assert.equal(S({ ...base, after: { cpu: null } }), null);
+  assert.equal(S(null), null);
+});

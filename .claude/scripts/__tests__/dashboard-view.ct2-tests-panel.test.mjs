@@ -1724,6 +1724,27 @@ test('Suite plan selection across waves skips filed cards and keeps the filing c
   assert.deepEqual(Array.from(tp(w).querySelectorAll('[data-act="suite-card"]'), (b) => b.checked), [true, false, true]);
 });
 
+// Bug it catches (#4518): the Suite plan drawer showed before/after CPU totals without comparing the saving with SAVES.
+test('Suite plan drawer compares recorded CPU saving against SAVES on filed cards', () => {
+  const d = snap(), w = v2({ query: '?tab=tests&view=map' });
+  const landed = new Date(T0 - 60000).toISOString();
+  d.panels.tests.data.tests.suitePlan = {
+    id: TA.ID1,
+    end: new Date(T0 - 120000).toISOString(),
+    landed,
+    before: { time: new Date(T0 - 180000).toISOString(), wall: 120, cpu: 100 },
+    after: { time: new Date(T0).toISOString(), wall: 110, cpu: 95 },
+    filed: { 1: '#42' },
+    cards: [
+      { n: 1, wave: 1, saves: 10, title: 'Card 1', body: 'Speed up tests' },
+      { n: 2, wave: 1, saves: 20, title: 'Card 2', body: 'Unfiled card' },
+    ],
+  };
+  deliver(w, d);
+  const text = tp(w).querySelector('.tests-speed-after').textContent;
+  assert.match(text, /CPU 100\.0 → 95\.0 CPU s · saved 5\.0 vs 10\.0 CPU s expected \(5\.0 CPU s short\)\./);
+});
+
 // Bug it catches: Suite speed's weekly card-test CPU list was hidden by default, hid the Spine chip, exclusions note or
 // unmeasuredRuns count, collapsed on refresh, disabled its file buttons while another Tests action waited for its answer
 // (because it used a custom act name instead of goto, which still() keeps enabled), or failed to navigate to the

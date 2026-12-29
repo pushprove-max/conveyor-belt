@@ -3540,7 +3540,9 @@ issues of the cards filed as issues before. The record keeps each card that was 
 (`{"<n>": "#<issue>" or "<card id>"}`). A card is not filed twice, and a later run links its cards to the cards filed
 before. While one run files the cards of a plan, a second run of the same plan refuses (exit 1). The command refuses
 (exit 2) and files nothing when the plan did not end done or has no cards, or when a number is not a card of the plan.
-It also refuses when a card needs a card that you did not choose and that was not filed before. With the rule Off, it
+It also refuses when a card needs a card that you did not choose and that was not filed before, or when a card's
+`## Done when` section asks for a measured time or CPU figure or for a note on an issue (whatever the rule is),
+naming the item. With the rule Off, it
 also refuses when a card fails the Done-when form check (no `## Done when` section with a `- <item>` line, or repeated
 `Done when` headings), or needs a card that was filed with no
 GitHub issue: an issue waits only on issues. When a card cannot be filed, the command stops at that card (exit 1).

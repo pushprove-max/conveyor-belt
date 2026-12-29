@@ -21,7 +21,7 @@ DEPENDS: <the numbers of the cards it needs, comma-separated, or none>
 SAVES: <the CPU seconds it saves in one whole-suite run>
 <the text of the issue: what to change and why, and a ## Done when section>
 END CARD
-Number the cards 1, 2, 3 and so on, in the order you write them. Put a card in wave 1 when it needs no other card, and each card in a later wave than each card it depends on: the cards of one wave can be built at the same time. The fields of a TOGGLE line hold no |. When the worker pool to recommend has a toggle, give it as a TOGGLE line with its setting and value as they are. When it has a card, give a card of its title, its text the card's text."
+Number the cards 1, 2, 3 and so on, in the order you write them. Put a card in wave 1 when it needs no other card, and each card in a later wave than each card it depends on: the cards of one wave can be built at the same time. The fields of a TOGGLE line hold no |. Each Done-when item must be provable from the change itself or from the tests that the engine runs after the build. Do not ask the build session to run the whole suite, to measure time or CPU seconds, or to write to an issue. Keep the expected saving on the SAVES line only: the engine compares it with the next recorded whole-suite run and shows the result with the plan. When the worker pool to recommend has a toggle, give it as a TOGGLE line with its setting and value as they are. When it has a card, give a card of its title, its text the card's text."
 
 # `testaction suite-plan`, after testaction() read the seat: the ask, kept as queued (taask()). A target that is not a
 # whole number of minutes from 1 to 1440, or a word the command does not take, is refused (exit 2), and nothing starts.
@@ -196,7 +196,7 @@ spstopok() { # <id> <plan | other>
 # shape of the command; a record that is no suite plan, has not ended done or has no cards; a card number the plan lacks;
 # a card to file as an issue (rules.testissues on), or an edited card, whose text issueform() refuses (with the rule
 # off a saved card is filed as it is), named with its reason (no `## Done when` section with an item, a second
-# Done-when heading it refuses, such as one outside a fence, or a fenced line that changes the section's items, with its line; lib/issueform.sh: a record kept before spparse() left such cards out); a card that depends on a card neither chosen nor filed before, or, to be an issue, on
+# Done-when heading it refuses, such as one outside a fence, or a fenced line that changes the section's items, with its line; lib/issueform.sh: a record kept before spparse() left such cards out); a suite-plan card whose Done-when section asks for a measured time or CPU figure or for a note on an issue (spdwbad(), rules.testissues on or off), naming the item; a card that depends on a card neither chosen nor filed before, or, to be an issue, on
 # one filed with no GitHub issue (an issue waits only on issues). One that cannot be filed stops the run there (exit 1);
 # the ones filed before it stay filed and in the record. `pattern-scan file` (psfile(), lib/patternscan.sh) files a
 # pattern scan's cards the same way, with spact set to pattern-scan: a card's wave is its tier's place in PSTIERS
@@ -265,23 +265,69 @@ spfileone() { # <title> <body> <area> <item desc> <plural: cards|batches> <stdou
     ref=#$ref
   fi
 }
-# Upfront issueform() and psprivate() check of todo[] before filing any card or batch (spfile()). With <all>=1 (audit
-# --batch with 2+ cards), checks every selected card through both gates even when rules.testissues is off or unedited.
+# Check a suite-plan card's Done-when bullets for items a sandboxed build session cannot prove: a measured time or CPU
+# figure, or a note on an issue. Prints each refused item (cut to 200 chars) with why, joined by "; ", and returns 2.
+# Reuses unfenced() and DWSECT's dwbullets(.) from lib/issueform.sh. Fails closed on unreadable Markdown or jq errors.
+spdwbad() { # <body>
+  local u hits
+  # shellcheck disable=SC2059 # UNFENCED_WHY is the format, with one %s
+  u=$(unfenced 0 "" "$1" && printf x) || { printf "$UNFENCED_WHY"'\n' "$u"; return 2; }
+  u=${u%x}
+  hits=$(printf '%s' "$u" | jq -Rsr "$DWSECT"'
+    def spdwtime:
+      # 1. Whole/full/test suite (or all tests) required to finish/run within a time bound or faster than before.
+      test("\\b(?:(?:(?:whole|full|entire|test)\\s+)?suite|suite\\s+(?:run|runtime|time)|all\\s+tests)\\b[^.;\\n]{0,40}\\b(?:(?:finish(?:es|ed)?|complet(?:e[ds]?|ing)|runs?|takes?|ends?|execut(?:e[ds]?|ing)|is|stays?|remains?)\\b[^.;\\n]{0,25}(?:\\s+(?:in\\s+)?(?:under|below|less\\s+than|at\\s+most|no\\s+more\\s+than|<=?|<)|\\s+(?:within|in))\\s*[0-9]+(?:\\.[0-9]+)?\\s*(?:ms|msecs?|milliseconds?|secs?|seconds?|mins?|minutes?|hrs?|hours?|s)\\b|takes?\\s+[0-9]+(?:\\.[0-9]+)?\\s*(?:ms|msecs?|milliseconds?|secs?|seconds?|mins?|minutes?|hrs?|hours?|s)\\b|(?:is\\s+)?(?:faster|slower)(?:\\s+than\\s+before)?\\b)"; "i")
+      # 2. Explicit imperative/request to measure, record, report, benchmark, capture, log, note, or compare a time/CPU metric.
+      or test("\\b(?:record|measure[ds]?|benchmark|capture|log|note|compare)\\b\\s+(?:(?:the|a|an|its|each|all|new|old|actual|measured|resulting|final|total|full|whole|suite|test|run|before\\s+and\\s+after)\\s+)*(?:cpu\\s+(?:seconds?|secs?|time|s\\b|figures?)|cpu-time|(?:wall|elapsed|run)\\s*-?\\s*(?:clock\\s+)?(?:time|seconds?|secs?)|execution\\s+time|suite\\s+time|timings?|duration|runtime|before\\s+and\\s+after|seconds?|secs?|minutes?|mins?)\\b"; "i")
+      or test("\\breport(?:s|ed|ing)?\\s+(?:(?:the|a|an|its|each|all|new|old|actual|measured|resulting|final|total|full|whole|suite|test|run|before\\s+and\\s+after)\\s+)*(?:cpu\\s+(?:seconds?|secs?|time|s\\b|figures?)|cpu-time|(?:wall|elapsed|run)\\s*-?\\s*(?:clock\\s+)?(?:time|seconds?|secs?)|execution\\s+time|suite\\s+time|timings?|duration|runtime|before\\s+and\\s+after)\\b"; "i")
+      # 3. Metric paired with a measured qualifier, before/after comparison, or drop/reduce/bound predicate.
+      or test("\\bmeasured\\s+(?:time|cpu|wall|runtime|duration|seconds?|secs?|minutes?|mins?|figures?)\\b"; "i")
+      or test("\\b(?:spends?|takes?)\\s+(?:less|fewer)\\s+(?:time|cpu|seconds?|secs?|minutes?|mins?)\\b"; "i")
+      or test("\\b(?:cpu\\s+(?:seconds?|secs?|time|s\\b|figures?)|cpu-time|(?:wall|elapsed|run)\\s*-?\\s*(?:clock\\s+)?(?:time|seconds?|secs?)|execution\\s+time|suite\\s+time|timings?|duration|runtime)\\b[^.;\\n]{0,40}\\b(?:drop(?:s|ped)?|reduc(?:e[ds]?|tion)|decreas(?:e[ds]?)|lower|less|fewer|under|below|within|at\\s+most|no\\s+more\\s+than|faster|slower|than\\s+before|before\\s+and\\s+after)\\b"; "i")
+      or test("\\b(?:drop(?:s|ped)?|reduc(?:e[ds]?|ing)|decreas(?:e[ds]?|ing)|cut(?:s|ting)?|lower(?:s|ed|ing)?|trim(?:s|med|ming)?|shave(?:s|d)?|before\\s+and\\s+after)\\b[^.;\\n]{0,40}\\b(?:cpu\\s+(?:seconds?|secs?|time|s\\b|figures?)|cpu-time|(?:wall|elapsed|run)\\s*-?\\s*(?:clock\\s+)?(?:time|seconds?|secs?)|execution\\s+time|suite\\s+time|timings?)\\b"; "i")
+      or test("\\b(?:record|measure[ds]?)\\b[^.;\\n]{0,60}\\b(?:before\\s+and\\s+after|duration|runtime|seconds?|secs?|minutes?|mins?)\\b"; "i");
+    def spdwissue:
+      test("\\b(?:(?:record|write|post|note|report|log|put|attach|document|add|leave|comment|update)\\b[^.;\\n]{0,80}\\b(?:in|to|on|into|onto)\\s+(?:(?:this|the|that)\\s+(?:github\\s+)?issue\\b|(?:github\\s+)?issue\\s+#?[0-9]+\\b|#[0-9]+\\b)|(?:comment|note)\\s+on\\s+(?:(?:this|the|that)\\s+(?:github\\s+)?issue\\b|(?:github\\s+)?issue\\s+#?[0-9]+\\b|#[0-9]+\\b)|update\\s+(?:(?:this|the|that)\\s+(?:github\\s+)?issue\\b|(?:github\\s+)?issue\\s+#?[0-9]+\\b|#[0-9]+\\b))"; "i");
+    def spwhy: [ (if spdwtime then "a measured time or CPU figure" else empty end),
+                 (if spdwissue then "a note on an issue" else empty end) ];
+    dwbullets(.) | map(. as $t | spwhy as $w | select($w != [])
+      | "\"\(if ($t | length) > 200 then $t[:200] + "..." else $t end)\" (asks for \($w | join(" and ")))")
+    | join("; ")') || { echo "the Done-when proof check could not read this body"; return 1; }
+  [ -z "$hits" ] || { printf '%s\n' "$hits"; return 2; }
+}
+# Upfront issueform(), psprivate() and suite-plan proof check (spdwbad()) of todo[] before filing any card or batch
+# (spfile()). With <all>=1 (audit --batch with 2+ cards), checks every selected card through issueform() and psprivate()
+# even when rules.testissues is off or unedited. For suite-plan, spdwbad() runs even when rules.testissues is off.
 spfilecheck() { # <all: 0|1>
-  local all=${1:-0} out='' u='' k a why n
-  [ "$all" = 1 ] || [ "$nocard" != true ] || [ "$ed" != '{}' ] || return 0
+  local all=${1:-0} out='' u='' k a why n chk rc
+  [ "$all" = 1 ] || [ "$act" = suite-plan ] || [ "$nocard" != true ] || [ "$ed" != '{}' ] || return 0
   for k in "${todo[@]}"; do
     a=$(jq -r --argjson k "$k" 'has($k.n | tostring)' <<<"$ed") \
       || { echo "conveyor: the edits of the $what $id do not read; nothing filed" >&2; return 1; }
-    [ "$all" = 1 ] || [ "$nocard" != true ] || [ "$a" = true ] || continue
+    chk=1
+    [ "$all" = 1 ] || [ "$nocard" != true ] || [ "$a" = true ] || chk=0
+    [ "$chk" = 1 ] || [ "$act" = suite-plan ] || continue
     n=$(jq -r .n <<<"$k")
     if [ "$all" = 1 ] || { { [ "$act" = pattern-scan ] || [ -n "$priority" ]; } && [ "$a" = true ]; }; then
       why=$(psprivate "$(jq -r .title <<<"$k")" "$(jq -r .body <<<"$k")")
       [ -z "$why" ] || u+="${u:+; }$([ "$a" = true ] && echo "the edit of card $n" || echo "card $n") of the $what $id $why"
     fi
-    why=$(issueform "$(jq -r .body <<<"$k")") && continue
-    # issueform()'s own reason: no Done-when item (grouped), or more than one Done-when heading or a fenced line that changes its items (one a card).
-    [ "$why" = "$ISSUEFORM_WHY" ] && out+="${out:+, }$n" || u+="${u:+; }the text of card $n of the $what $id: ${why#Not run: }" u=${u%.}
+    if [ "$chk" = 1 ] && ! why=$(issueform "$(jq -r .body <<<"$k")"); then
+      # issueform()'s own reason: no Done-when item (grouped), or more than one Done-when heading or a fenced line that changes its items (one a card).
+      [ "$why" = "$ISSUEFORM_WHY" ] && out+="${out:+, }$n" || u+="${u:+; }the text of card $n of the $what $id: ${why#Not run: }" u=${u%.}
+      continue
+    fi
+    if [ "$act" = suite-plan ]; then
+      why=$(spdwbad "$(jq -r .body <<<"$k")"); rc=$?
+      [ "$rc" = 0 ] || [ "$rc" = 2 ] || { echo "conveyor: the text of card $n of the $what $id: $why; nothing filed" >&2; return 1; }
+      if [ "$rc" = 2 ]; then
+        if [[ $why == "Not run: "* ]]; then
+          u+="${u:+; }the text of card $n of the $what $id: ${why#Not run: }" u=${u%.}
+        else
+          u+="${u:+; }the text of card $n of the $what $id has a ## Done when item a build session cannot prove: $why"
+        fi
+      fi
+    fi
   done
   # All reasons and "nothing filed" on one line: the Board shows only the last line of a refusal (dashboard_server_handler.py).
   [ -z "$out" ] || out="the text of card $out of the $what $id has no ## Done when section with an item, which $([ "$nocard" = true ] && echo 'a card' || echo 'an issue') needs"
