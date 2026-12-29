@@ -895,7 +895,7 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
 .plan-studio .inline-seat-bar { max-width: 100%; }
 .plan-studio .inline-seat-bar select.field { min-width: 0; max-width: 100%; min-height: 28px; font-size: var(--fs-xs); }
 .plan-studio .plan-seat-price { font-family: var(--mono); }
-.plan-studio .plan-tools { width: auto; min-width: 0; gap: 6px; }
+.plan-studio .plan-tools { min-width: 0; gap: 6px; }
 .plan-studio .plan-head { gap: 6px; }
 .plan-studio .new-plan { margin: 0; }
 .plan-studio #plan-new, .plan-studio .composer-card { padding: 0; }

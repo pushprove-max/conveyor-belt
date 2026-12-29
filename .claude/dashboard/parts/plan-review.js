@@ -212,6 +212,12 @@
     const why = draftWhy(p) || (window.CT_SHELL.planAtCap(p) ? 'This plan reached its cap.' : busy ? 'Working…' : '');
     return { primary, label, why };
   }
+  function draftButton(h, ctx, api, draft) {
+    const btn = api.button(h, draft.label, draft.primary ? 'btn btn-ok' : 'btn btn-quiet', 'plan-rv-draft',
+      Boolean(draft.why), () => api.draft(api.plan));
+    btn.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat, 'draft'));
+    return btn;
+  }
   function el(h, ctx, api) {
     const { plan, dr, role } = api, ct = window.CT_SHELL;
     const box = h('aside', 'drawer plan-review'), head = h('div', 'plan-review-head'), title = h('div');
@@ -477,5 +483,5 @@
     return results;
   }
   window.PLAN_REVIEW = { capOf, roundOf, staleByAccept, canDecide, selKey, selectionOf, dispOf, decideOf, decideBatchOf, staleOf, linksOf, liveNames, evidence,
-    reviewerOf, tasksOf, draftWhy, reviewWhy, reviewDrawerWhy, draftAction, summaryOf, statusEl, redraftRowEl, el };
+    reviewerOf, tasksOf, draftWhy, reviewWhy, reviewDrawerWhy, draftAction, draftButton, summaryOf, statusEl, redraftRowEl, el };
 })();

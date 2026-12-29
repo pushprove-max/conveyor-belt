@@ -834,7 +834,7 @@ function effectiveProps(sheet, selector) {
       const [t, r = t, b = t, l = r] = p;
       props.paddingTop = t; props.paddingRight = r; props.paddingBottom = b; props.paddingLeft = l;
     }
-    for (const k of ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'right']) {
+    for (const k of ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'right', 'width', 'inset']) {
       if (st[k]) props[k] = st[k];
     }
   }
@@ -894,6 +894,21 @@ test('index.html viewport meta, Terminal pin rules, and landscape safe-area casc
   } finally {
     dom.window.close();
   }
+});
+
+test('at 390px the open Needs You dock leaves no side gutter or header gap', () => {
+  const w = v2({ width: 390, query: '?dock=open' });
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(390);
+  w.document.head.append(style);
+  deliver(w, full());
+  const dock = $(w, '#action-dock');
+  assert.equal(dock.hidden, false);
+  assert.equal(w.getComputedStyle(dock).position, 'fixed');
+  // jsdom resolves vw against its own viewport even with the phone rules applied.
+  const css = effectiveProps(style.sheet, '.action-dock');
+  assert.equal(css.width, '100vw');
+  assert.match(css.inset, /^0(px)?$/);
 });
 
 async function bootTermVv() {

@@ -466,6 +466,16 @@ test('a refused draft shows the refusal without claiming there is no draft', asy
   assert.match($(w, '#plan-file-preview').textContent, /The stored batch is not one a filing takes/);
 });
 
+test('an outdated draft leaves a way to re-draft from Step 4 after the last approval', async () => {
+  const w = await page({ ...PLAN, batchFresh: false, decisions }, '', null, '#plan-file-step');
+  $(w, '#plan-file-yes-2').click();
+  const bar = $(w, '#plan-file-bar');
+  assert.match(bar.textContent, /outdated.*decisions or mockup changed/);
+  bar.querySelector('#plan-rv-draft.btn-ok').click();
+  assert.match($(w, '.plan-confirm').textContent, /Draft the issues.*replaces the existing draft/s);
+  assert.equal(w.planPosts.length, 0);
+});
+
 test('an outdated draft at the cap explains the disabled header action, gates review until a round exists, and hides filing', async () => {
   let finishRead;
   const draftReady = new Promise((resolve) => { finishRead = resolve; });
@@ -479,6 +489,13 @@ test('an outdated draft at the cap explains the disabled header action, gates re
   // An outdated draft has no File button, so the last approval must focus the bar.
   $(w, '#plan-file-yes-2').click();
   const bar = $(w, '#plan-file-preview .plan-file-pre');
+  // Approval must keep @2's wording and must not leave preflight as the only explanation for missing filing buttons.
+  const approved = $(w, '.plan-file-visible.approved');
+  assert.ok(approved.textContent.includes(WORDS));
+  assert.equal(approved.querySelector('#plan-file-yes-2').textContent, 'Approved ✓');
+  assert.match(bar.textContent, /outdated.*decisions or mockup changed/);
+  assert.ok(bar.querySelector('#plan-rv-draft.btn-ok').disabled);
+  assert.match(bar.textContent, /reached its cap/);
   assert.equal(w.document.activeElement, bar);
   finishRead();
   await settle();

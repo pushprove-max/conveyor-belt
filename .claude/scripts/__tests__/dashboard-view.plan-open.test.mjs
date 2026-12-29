@@ -457,6 +457,11 @@ test('decision actions stay in flow, the canvas excludes the subbar and categori
   style.textContent = cssAt(1440);
   w.document.head.append(style);
   const canvas = $(w, '.plan-studio > .subbar + .plan-canvas');
+  // A centered parent can move the whole header even when .plan-head itself starts at the left.
+  const headerStyle = (sel) => w.getComputedStyle($(w, '.plan-studio ' + sel));
+  assert.equal(headerStyle('.subbar-inner').justifyContent, 'space-between');
+  assert.notEqual(headerStyle('.subbar-nav').justifyContent, 'center');
+  assert.equal(headerStyle('.plan-tools').width, '100%');
   assert.equal(w.getComputedStyle(canvas.closest('.panel')).maxWidth, '1328px');
   assert.equal(w.getComputedStyle(canvas).width, '100%');
   assert.equal(w.getComputedStyle(canvas.closest('.panel')).contain, 'none');

@@ -1772,6 +1772,7 @@ When a stopped filing journal shows an ambiguous issue body to check on GitHub, 
 
 Click **4. Preflight & File** or **Go to Preflight & File →** to move focus to **Issues**. Return to **3. Draft & Review** to read or revise the draft.
 The bar stays in view as you scroll through the issues. It shows the preflight result, **Run preflight**, the filing buttons and why a button is disabled.
+If the decisions or mockup changed, the bar shows **Plan · outdated** and **Re-draft plan & issues** in place of the filing buttons.
 Conveyor runs preflight unless the current plan and review have already passed.
 While preflight runs, the button shows **Running preflight…**.
 When preflight passes, the button turns green as **✓ Preflight passed** and shows a short summary of the issue count, benefit check, visible-change approval state and held-on-create state.

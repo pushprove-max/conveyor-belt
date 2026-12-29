@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// 1. Brief, 2. Decisions, 3. Draft & review and 4. Preflight & file share a project draft and a polling timer.
+// 1. Brief & Plans, 2. Decisions, 3. Draft & Review and 4. Preflight & File share a project draft and a polling timer.
 (() => {
   'use strict';
   const READ_MS = 30000;  // a project's plan list is read again on a draw at most this often

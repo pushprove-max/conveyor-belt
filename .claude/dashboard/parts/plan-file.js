@@ -408,6 +408,7 @@
     box.append(label, input, send, hint);
     return box;
   }
+  const OUTDATED = 'The decisions or mockup changed.';
   function planSource(h, ctx, api, read) {
     const { plan: p } = api, { source } = read;
     if (!source) return h('p', 'board-from', read.message);
@@ -416,7 +417,7 @@
     top.append(h('h3', 'grow', current ? 'Plan · current' : 'Plan · outdated'));
     card.append(top);
     if (frozen) card.append(h('small', null, 'Filing froze this batch. You can read it here.'));
-    else if (!current) card.append(h('small', null, 'The decisions or mockup changed.'));
+    else if (!current) card.append(h('small', null, OUTDATED));
     if (!frozen) card.append(reviseBox(h, ctx, api));
     if (source.markdown === null) card.append(h('small', null, 'This batch names another plan file. You can read its issues below.'));
     else {
@@ -862,10 +863,7 @@
   }
   function docActions(h, ctx, api, draft, list, st, read) {
     const p = api.plan, actions = h('div', 'plan-bar-row');
-    const draftBtn = api.button(h, draft.label, draft.primary ? 'btn btn-ok' : 'btn btn-quiet', 'plan-rv-draft',
-      Boolean(draft.why), () => api.draft(p));
-    draftBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, p, api.seat, 'draft'));
-    actions.append(draftBtn);
+    actions.append(window.PLAN_REVIEW.draftButton(h, ctx, api, draft));
     if (draft.primary && draft.why) actions.append(fill(ctx, h('small', 'board-from'), draft.why));
     const reviewWhy = window.PLAN_REVIEW.reviewDrawerWhy(p);
     const review = api.button(h, 'Review with another model', 'btn btn-quiet', 'btn-open-drawer', Boolean(reviewWhy), api.review);
@@ -935,13 +933,16 @@
     if (window.PLAN_ACTIONS.filingStatus(h, ctx, pre, st, ps, filing)) return pre;
     if (ps.issue && canEdit(p, source)) pre.append(editIssue(h, ctx, api, source, ps.issue, true));
     pre.append(check);
-    const reasons = [preflightLine(g, ps)];
+    const outdated = draft.primary && list.length > 0;
+    const reasons = outdated ? [`Plan · outdated. ${OUTDATED}`, draft.why] : [preflightLine(g, ps)];
     if (api.busy) reasons.push(busyReason(api, st, ps));
     if (check.disabled) {
       if (filing && !g.why) reasons.push(ps.title);
       check.setAttribute('aria-describedby', 'plan-file-reason');
     }
-    if (!draft.primary) {
+    if (outdated) {
+      pre.append(window.PLAN_REVIEW.draftButton(h, ctx, api, draft));
+    } else if (!draft.primary) {
       const file = fileBtnEl(h, api, g, filing, api.noRelease);
       const queue = fileQueueBtnEl(h, api, g, filing, api.noRelease);
       for (const btn of [file, queue].filter(Boolean)) {
