@@ -305,7 +305,7 @@ class ResearchHostConfigTests(unittest.TestCase):
             self.assertNotIn('lanes', json.load(f)['records'][0])
 
     def test_research_setup_stream_persist_retry_and_rollback(self):
-        # Bug (#4011 slice 2): POST /api/terms/research/setup must stream progress lines under TERM_LOCAL_SESSIONS_LOCK,
+        # Research setup must serialize its streams without blocking local terminal create and kill,
         # keep host.json clean on failed first setup, reject silent skips, and persist without changing project checkout.
         api, host_path, jar = self._setup_fixture()
         valid_body = {'repo': 'api', 'cli': 'claude', 'model': 'claude-fable-5-2', 'effort': 'medium'}
@@ -336,7 +336,7 @@ class ResearchHostConfigTests(unittest.TestCase):
 
         def spy_popen(args, *rest, **kwargs):
             if isinstance(args, (list, tuple)) and fake_conv in args:
-                lock_states.append(ds.TERM_LOCAL_SESSIONS_LOCK.locked())
+                lock_states.append((ds._TERM_RESEARCH_SETUP_LOCK.locked(), ds.TERM_LOCAL_SESSIONS_LOCK.locked()))
             return real_popen(args, *rest, **kwargs)
 
         with mock.patch.object(ds._term_foreman, '_term_foreman_script', return_value=fake_conv), \
@@ -365,7 +365,7 @@ class ResearchHostConfigTests(unittest.TestCase):
                 'conveyor: start the research lane',
             ])
             self.assertEqual(evs_ok[-1], {'type': 'done', **valid_body})
-            self.assertTrue(all(lock_states) and len(lock_states) == 3)
+            self.assertEqual(lock_states, [(True, False)] * 3)
 
         after_status = subprocess.run(['git', '-C', api, 'status', '--porcelain'], capture_output=True, text=True, check=True).stdout
         self.assertEqual(after_status, before_status)

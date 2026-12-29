@@ -2,6 +2,7 @@
 """Remote session listing cache and backoff tests for term_host_list_sessions() and GET /api/terms."""
 import json
 import os
+import queue
 import shutil
 import subprocess
 import tempfile
@@ -88,7 +89,19 @@ esac
 
             cache.clear()
             dh.write(ssh, "#!/bin/sh\necho 'ssh: Connection refused' >&2\nexit 255\n", mode=0o755)
-            self.assertIn('SSH', dh.get('/api/terms?state=1', self.jar).json()['hostError'])
+            # Batch SSH bypasses run_script. A dead master must not stall successive activity polls.
+            clears = queue.Queue()
+            with mock.patch.object(ds, 'ssh_mux_clear', side_effect=lambda argv, probe: clears.put((argv, probe))):
+                _, error = ds.term_host_status_sessions(deadline=0, observations={})
+                self.assertIn('timed out', error)
+                timed, probe = clears.get(timeout=2)
+                self.assertTrue(probe, 'a slow command alone must not evict a healthy master')
+                self.assertIn('SSH', dh.get('/api/terms?state=1', self.jar).json()['hostError'])
+                failed, probe = clears.get(timeout=2)
+                self.assertFalse(probe, 'exit 255 must clear the failed master')
+                for argv in (timed, failed):
+                    self.assertEqual(argv[-2], TARGET)
+                    self.assertEqual(ds._ssh_control_path(argv), f'{ds.ssh_mux_dir(terminal_poll=True)}/%C')
 
     def test_remote_list_sessions_backs_off_and_preserves_host_error(self):
         # Bug (#3780 D3): unreachable build hosts blocked every GET /api/terms poll/focus event with no backoff,

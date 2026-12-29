@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Isolated build-host SSH terminal launcher tests (dashboard_server_term_host.py):
-- Non-multiplexed SSH argv invariants (ControlMaster=no, ControlPath=none, EscapeChar=none,
+- Poll-only multiplexing and isolated attach invariants (ControlMaster=no, ControlPath=none, EscapeChar=none,
   StrictHostKeyChecking=accept-new, no ForwardAgent=no / ClearAllForwardings=yes overrides, and -tt on attach).
 - ssh_mux_clear() and polling failures/timeouts leave interactive SSH terminal connections untouched.
 - Remote shell-host create/list/history/kill, hostError surfacing, no session limit, and
@@ -240,11 +240,19 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         for want in REQUIRED_SSH_OPTS:
             self.assertIn(want, inter_rows[0]['opts'])
 
-    def _assert_all_ssh_isolated(self, log_path):
+    def _assert_poll_isolation(self, log_path):
         rows = [json.loads(line) for line in dh.lines(log_path)]
         self.assertTrue(rows)
         for row in rows:
-            for want in REQUIRED_SSH_OPTS:
+            expected = set(REQUIRED_SSH_OPTS)
+            if ' list-sessions ' in row['cmd'] or ' list-panes ' in row['cmd']:
+                expected.difference_update({'ControlMaster=no', 'ControlPath=none'})
+                path = ds.ssh_mux_dir(terminal_poll=True)
+                self.assertNotEqual(path, ds.ssh_mux_dir())
+                expected.update({'ControlMaster=auto', 'ControlPersist=60', f'ControlPath={path}/%C'})
+                self.assertNotIn('ControlMaster=no', row['opts'])
+                self.assertNotIn('ControlPath=none', row['opts'])
+            for want in expected:
                 self.assertIn(want, row['opts'], f'SSH call lacked {want}: {row!r}')
             for bad in FORBIDDEN_SSH_OPTS:
                 self.assertNotIn(bad, row['opts'], f'SSH call must not force {bad}: {row!r}')
@@ -352,7 +360,9 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         r_kill = dh.post('/api/terms/kill', {'sessionId': s_last['id']}, jar)
         self.assertEqual((r_kill.status, r_kill.json()), (200, {'killed': True, 'sessionId': s_last['id']}))
         self.assertEqual(dh.post('/api/terms/kill', {'sessionId': s_last['id']}, jar).status, 404)
-        self._assert_all_ssh_isolated(log_path)
+        self._assert_poll_isolation(log_path)
+        # The initial list already resolved the socket. Create and kill must not probe again.
+        self.assertEqual(sum('CONVEYOR_TERM_SOCKET' in json.loads(line)['cmd'] for line in dh.lines(log_path)), 1)
 
         # RESTART_FILES includes dashboard_server_term_host.py.
         svc = os.path.join(dh.SCRIPTS, 'dashboard_service.sh')
@@ -378,7 +388,9 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         raw_sid = s1['id'][len(ds.TERM_HOST_SESSION_PREFIX):]
 
         # Attach via isolated ssh -tt, disconnect/reap child, and verify remote tmux session survives for reconnect.
+        before = len(dh.lines(log_path))
         attach_argv = ds.term_host_check_session(s1['id'])
+        self.assertEqual(len(dh.lines(log_path)), before + 1, 'warm attach only needs has-session')
         self.assertEqual(attach_argv[:2], ['ssh', '-tt'])
         for want in REQUIRED_SSH_OPTS:
             self.assertIn(want, _opt_pairs(attach_argv))
@@ -405,7 +417,11 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         self.assertEqual(r_err.status, 200)
         self.assertIn('buildbox', r_err.json().get('hostError', ''))
         self.assertIn('term_host_status_sessions failed', dh.LOG.getvalue())
-        self._assert_all_ssh_isolated(log_path)
+        dh.write(mode_file, 'absent')
+        with self.assertRaises(ds.Refused):
+            ds.term_host_check_session(s1['id'])
+        self.assertNotIn('ops@buildbox.example.com', ds._TERM_HOST_SOCK_CACHE)
+        self._assert_poll_isolation(log_path)
 
     def test_shell_host_refused_and_hidden_on_single_machine_install(self):
         # Bug: single-machine installs with no remote ssh target exposing shell-host targets or allowing shell-host
@@ -515,6 +531,7 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
             return real_run_script(argv, timeout)
 
         # Cold probe: 1 combined SSH call with timeout >= ConnectTimeout (5s), returns alive (False, None).
+        ds._TERM_HOST_SOCK_CACHE.clear()  # Creation now warms the socket cache.
         with mock.patch.object(ds, 'run_script', side_effect=spy_run_script):
             self.assertEqual(ds.term_host_pane_dead_status(s1['id']), (False, None))
         rows = [json.loads(line) for line in dh.lines(log_path)]
@@ -545,7 +562,7 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
                 break
             time.sleep(0.05)  # real tmux child exit transition
         self.assertEqual(dead_res, (True, 7))
-        self._assert_all_ssh_isolated(log_path)
+        self._assert_poll_isolation(log_path)
 
     def test_remote_pane_dead_keeps_cache_and_backs_off_on_non_absent_errors(self):
         # Bug (#3756): transient SSH/timeout/session/tmux errors invalidated cached remote_sock or retried
@@ -755,7 +772,7 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         self.assertEqual(len(warm_rows), 1, f'warm remote history should use 1 SSH call, got {warm_rows!r}')
         self.assertNotIn('CONVEYOR_TERM_SOCKET', warm_rows[0]['cmd'])
         self.assertIn(remote_sock, warm_rows[0]['cmd'])
-        self._assert_all_ssh_isolated(log_path)
+        self._assert_poll_isolation(log_path)
 
     def test_remote_history_cache_invalidation_cap_and_decode_error(self):
         # Bug (#3760): remote history did not invalidate cached remote_sock on socket-absent errors,

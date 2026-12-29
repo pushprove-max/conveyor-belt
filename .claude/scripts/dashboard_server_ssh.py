@@ -12,15 +12,17 @@ SSH_MUX_MAX = 45  # /%C (41) + OpenSSH temp suffix (17) + 45 = 103 < 104-byte Un
 SSH_MUX_FALLBACK = '/tmp'
 
 
-def ssh_mux_dir():
+def ssh_mux_dir(*, terminal_poll=False):
     """A private 0700 folder owned by this user for OpenSSH ControlMaster sockets, else None (fallback to plain ssh).
-    Checks XDG_CACHE_HOME (or ~/.cache)/conveyor/board-ssh, then <SSH_MUX_FALLBACK>/conveyor-board-ssh-<uid>; rejects
+    Checks XDG_CACHE_HOME (or ~/.cache)/conveyor/board-ssh, then <SSH_MUX_FALLBACK>/conveyor-board-ssh-<uid>.
+    Terminal polls use term-poll in place of board-ssh. Rejects
     non-absolute paths, unsafe characters (spaces, %, $, etc.), '..' segments, paths over SSH_MUX_MAX bytes, symlinks
     and directories owned by another user."""
     uid = os.getuid()
     cache = (os.environ.get('XDG_CACHE_HOME') or (os.path.join(os.environ['HOME'], '.cache') if os.environ.get('HOME') else '')).rstrip('/')
-    candidates = ([os.path.join(cache, 'conveyor', 'board-ssh')] if cache else []) + [
-        os.path.join(SSH_MUX_FALLBACK, f'conveyor-board-ssh-{uid}')]
+    name = 'term-poll' if terminal_poll else 'board-ssh'
+    candidates = ([os.path.join(cache, 'conveyor', name)] if cache else []) + [
+        os.path.join(SSH_MUX_FALLBACK, f'conveyor-{name}-{uid}')]
     for sockd in candidates:
         if not sockd.startswith('/') or len(sockd) > SSH_MUX_MAX or not SSH_MUX_RE.match(sockd) or '..' in sockd.split('/'):
             continue
@@ -97,6 +99,10 @@ def ssh_mux_clear(argv, probe=False, env=None):
         pass
 
 
+def ssh_mux_options(sockd):
+    return ['-o', 'ControlMaster=auto', '-o', 'ControlPersist=60', '-o', f'ControlPath={sockd}/%C']
+
+
 def host_argv(target, script):
     """The command that runs script on the Conveyor host: by bash here on one machine (no target), else over ssh to
     target (conveyor_host()), reusing a ControlMaster connection when a safe private socket folder is available."""
@@ -105,5 +111,5 @@ def host_argv(target, script):
     argv = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3']
     sockd = ssh_mux_dir()
     if sockd is not None:
-        argv += ['-o', 'ControlMaster=auto', '-o', 'ControlPersist=60', '-o', f'ControlPath={sockd}/%C']
+        argv += ssh_mux_options(sockd)
     return argv + [target, 'bash -c ' + shlex.quote(script)]

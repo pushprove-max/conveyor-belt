@@ -179,17 +179,6 @@
       ctx.frameState = { attached: new Map(data.attached.map(s => [s.id, s])), activeSessionId: data.activeSessionId };
       drawTerminal(ctx, ctx.poll);
     });
-    let timer;
-    function start() {
-      timer = window.setInterval(() => {
-        if (!document.hidden) return;
-        const prefs = window.CT_NOTIFY_RULES.normalizePrefs(ctx.app().prefs.notify);
-        if (prefs.enabled && prefs.events.terminal) refreshIfDue(ctx);
-      }, ACTIVE_MS);
-    }
-    start();
-    window.addEventListener('pagehide', () => window.clearInterval(timer));
-    window.addEventListener('pageshow', ev => { if (ev.persisted) start(); });
     window.addEventListener('focus', () => loadTerminalCapability(ctx));
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') loadTerminalCapability(ctx);
