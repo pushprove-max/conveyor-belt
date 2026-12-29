@@ -542,6 +542,26 @@ test('Rules lanes: live snapshot refresh at cap 1 keeps queue and link nodes in 
   assert.equal(q1.querySelector('li.lanes-q[data-issue="22"] a[href]'), a1, 'cap-1 queued link keeps its node');
 });
 
+test('Refused Undo must not freeze Last change here in the old quiet hours zone and clock', async () => {
+  const w = shownWith(2, [[], []], false, (r) => { r.control.rules.quiet = null; });
+  const row = () => rulesP(w).querySelector('[data-rule="quiet"]');
+  const input = act(row(), 'quiet-window');
+  input.value = '10:00 PM-6:00 AM';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  let quiet = '03:00-11:00';
+  w.reply = { ok: true, status: 200, text: async () => JSON.stringify({ mode: 'run', rules: { quiet } }) };
+  await sent(w, () => act(row(), 'quiet-save').click());
+  const last = () => rulesP(w).querySelector('.rules-last');
+  assert.match(last().textContent, /Quiet hours 10:00 PM-6:00 AM EST/);
+  quiet = '04:00-12:00';  // Another tab saved a different window.
+  await sent(w, () => act(last(), 'undo').click());
+  await settle();
+  assert.equal(last().querySelector('button'), null);
+  const app = coreOf(w);
+  app.change(() => { app.prefs.timezone = 'Asia/Tokyo'; app.prefs.time = '24-hour'; });
+  assert.match(last().textContent, /Quiet hours 12:00-20:00 GMT\+9/);
+});
+
 test('Changing timezone from Quiet hours must convert the visible draft and retain its UTC endpoints', async () => {
   const w = shownWith(2, [[], []], false, (r) => { r.control.rules.quiet = '02:00-06:00'; });
   const qrow = () => rulesP(w).querySelector('[data-rule="quiet"]');

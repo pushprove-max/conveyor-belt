@@ -1174,7 +1174,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
           <tr>
             <td><strong>Landing &amp; push</strong></td>
-            <td><strong>Approvals &amp; publishing</strong>: <strong>Approve visible changes</strong>, <strong>Auto-push landed cards</strong>, <strong>Send landed cards to</strong> (<strong>Main</strong> or <strong>Pull request</strong> on <code>conveyor/landing</code>) and <strong>Merge pull request</strong> (<strong>Button</strong>, <strong>Release</strong> or <strong>Idle</strong>). <strong>Pre-push verification</strong>: <strong>Test before a push</strong> and <strong>Batch pushes after combined tests</strong> (<strong>After N landings</strong> or <strong>At (UTC)</strong>, with <strong>Changed files</strong> or <strong>All files</strong>).</td>
+            <td><strong>Approvals &amp; publishing</strong>: <strong>Approve visible changes</strong>, <strong>Auto-push landed cards</strong>, <strong>Send landed cards to</strong> (<strong>Main</strong> or <strong>Pull request</strong> on <code>conveyor/landing</code>) and <strong>Merge pull request</strong> (<strong>Button</strong>, <strong>Release</strong> or <strong>Idle</strong>). <strong>Pre-push verification</strong>: <strong>Test before a push</strong> and <strong>Batch pushes after combined tests</strong> (<strong>After N landings</strong> or <strong>At</strong> in your selected time zone, with <strong>Changed files</strong> or <strong>All files</strong>).</td>
           </tr>
           <tr>
             <td><strong>Spend &amp; limits</strong></td>
@@ -1517,7 +1517,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
 
     <p>If a case still fails after a re-run, Conveyor runs it on main. If it fails on main too, Conveyor checks your <code>test.control</code> files and recent commits to distinguish a broken main from a machine fault. A broken main spawns a priority "Main is red" fix card that can bypass the card cap. A machine fault pauses new picks and wakes the Foreman without blaming main.</p>
 
-    <p>Before each push (when <strong>Test before a push</strong> is On), Conveyor runs the test files changed by the landings since the last push and those that failed in that push, skipping files whose cached pass is still valid. When <strong>Batch pushes after combined tests</strong> is On, Conveyor batches pushes until N landings accumulate or a UTC time arrives and runs changed and failed tests or all test files before pushing.</p>
+    <p>Before each push (when <strong>Test before a push</strong> is On), Conveyor runs the test files changed by the landings since the last push and those that failed in that push, skipping files whose cached pass is still valid. When <strong>Batch pushes after combined tests</strong> is On, Conveyor batches pushes until N landings accumulate or the scheduled time arrives in the time zone you chose in Account &amp; Security and runs changed and failed tests or all test files before pushing.</p>
 
     <h3>Test slots</h3>
     <p>Every test run across every project on your computer draws from one shared slot pool at <code>/tmp/conveyor-test-slots</code> so parallel cards never fight over the same CPU cores. The pool size defaults to your core count, or <code>testSlots</code> in <code>host.json</code>. On Linux, each test process is pinned to its slot's core. To keep cores free for your own desktop and editor work, set <code>reserveCores</code> in <code>host.json</code>.</p>

@@ -573,7 +573,7 @@ Tests:
   The Board's Merge and the pane's Merge send the number of the pull request that they show.
   When GitHub's limit for the account refuses the merge, the reason starts with `GitHub's limit for this account is used
   up; it resets at HH:MM`. `pr merge <n> --time <zone>` gives that time in the time zone `<zone>`, such as
-  `America/New_York`. The Board's Merge sends the browser's time zone. With no `--time`, the time is in the zone of
+  `America/New_York`. The Board's Merge sends the time zone you chose in Account & Security. With no `--time`, the time is in the zone of
   the machine that runs Conveyor.
 - `lint` runs the pack's lint commands ([Lint](configuration.md#lint)) on the worktree it is called in. It reads the
   worktree as `git add -A` would stage it, so it sees an edit that is not staged and a file that is not tracked. It

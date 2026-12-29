@@ -154,24 +154,24 @@
   const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const zoneId = () => prefs?.timezone || detected;
   let cachedZone;
-  function timezone() {
-    const id = zoneId(), minute = Math.floor(Date.now() / 60000);
+  function timezone(ms = Date.now()) {
+    const id = zoneId(), minute = Math.floor(ms / 60000);
     if (cachedZone?.id === id && cachedZone.minute === minute) return cachedZone;
     const name = (timeZoneName) => new Intl.DateTimeFormat('en-US', { timeZone: id, timeZoneName })
-      .formatToParts(Date.now()).find((p) => p.type === 'timeZoneName').value;
+      .formatToParts(ms).find((p) => p.type === 'timeZoneName').value;
     const offset = name('longOffset'), abbr = name('short');
     const minutes = offset === 'GMT' ? 0 : (offset[3] === '-' ? -1 : 1) * (Number(offset.slice(4, 6)) * 60 + Number(offset.slice(7)));
     cachedZone = { id, detected, minute, abbr, minutes, offset: offset.replace('GMT', 'UTC') };
     return cachedZone;
   }
+  function parseTime(text) {
+    const m = /^(\d{1,2}):([0-5]\d)(?:\s*(AM|PM))?$/i.exec(text.trim());
+    if (!m || (m[3] ? +m[1] < 1 || +m[1] > 12 : +m[1] > 23)) return NaN;
+    return (m[3] ? +m[1] % 12 + (m[3].toUpperCase() === 'PM' ? 12 : 0) : +m[1]) * 60 + +m[2];
+  }
   // Daily schedules have no date. Apply the same current offset in both directions, even across midnight.
   function schedule() {
     const { minutes: shift, abbr, id } = timezone();
-    const parseTime = (text) => {
-      const m = /^(\d{1,2}):([0-5]\d)(?:\s*(AM|PM))?$/i.exec(text.trim());
-      if (!m || (m[3] ? +m[1] < 1 || +m[1] > 12 : +m[1] > 23)) return NaN;
-      return (m[3] ? +m[1] % 12 + (m[3].toUpperCase() === 'PM' ? 12 : 0) : +m[1]) * 60 + +m[2];
-    };
     const local = (value) => value.split('-').map((t) => stamp((parseTime(t) + shift) * 60000, { zone: 'UTC' })).join('-');
     const host = (value) => {
       const n = parseTime(value);
@@ -219,6 +219,20 @@
     const day = p.date === 'dd/mm/yyyy' ? `${v.day}/${v.month}/${v.year}` : `${v.month}/${v.day}/${v.year}`;
     const hm = `${h24 ? v.hour.padStart(2, '0') : v.hour}:${v.minute}${seconds ? `:${v.second}` : ''}${h24 ? '' : ` ${v.dayPeriod}`}`;
     return [date && day, time && hm].filter(Boolean).join(', ');
+  }
+  // Invert a full stamp. Check both sides of a clock change so a skipped or repeated hour cannot
+  // silently select a different instant. Matching the stamp also rejects dates such as 31 February.
+  function parseStamp(text) {
+    const m = /^(\d\d)\/(\d\d)\/(\d{4}), (\d{1,2}:\d\d):([0-5]\d)( AM| PM)?$/i.exec(text);
+    if (!m) return null;
+    const minutes = parseTime(m[4] + (m[6] || ''));
+    if (!Number.isFinite(minutes)) return null;
+    const [day, month] = prefs.date === 'dd/mm/yyyy' ? [m[1], m[2]] : [m[2], m[1]];
+    const local = Date.UTC(+m[3], +month - 1, +day, 0, minutes, +m[5]);
+    const offsets = new Set([timezone(local - 86400000).minutes, timezone(local + 86400000).minutes]);
+    const matches = [...offsets].map((offset) => local - offset * 60000)
+      .filter((ms) => stamp(ms, { date: true, seconds: true }) === text.toUpperCase());
+    return matches.length === 1 ? new Date(matches[0]).toISOString().replace('.000Z', 'Z') : null;
   }
   // est: the figure holds a step priced as an estimate (a step whose usage was read in part or not at all): it has `~`.
   function money(v, est) {
@@ -952,6 +966,6 @@
   }
 
   window.DASH_APP = { openFeed, post, panel, head, start, core, part, use, control, goLogin, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, DEPENDS_MAX, partData: (id) => app.partData(id), get overlay() { return overlay; },
-    timezone, schedule, zoneLink, batchTime, stateLabel,
+    timezone, schedule, zoneLink, batchTime, stateLabel, parseStamp,
     oldReading, textOrStatus, get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

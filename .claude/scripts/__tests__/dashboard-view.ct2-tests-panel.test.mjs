@@ -11,6 +11,37 @@ import { coreOf, v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 const test = cases(import.meta.url);
 const { MERGE, snap, tp, sp, rowOf, said, setSaid, type, reply } = TA;
 
+test('Test history must display Tokyo time and save local edits as UTC seconds', async () => {
+  const w = v2({ query: '?tab=tests&view=settings' }), d = snap();
+  d.panels.tests.data.tests.settings.historyStart = '2026-11-05T00:00:00Z';
+  deliver(w, d);
+  const app = coreOf(w), field = () => act(sp(w), 'history-start-field');
+  // A skipped or repeated hour in New York cannot identify one cutoff.
+  for (const value of ['03/08/2026, 2:30:00 AM', '11/01/2026, 1:30:00 AM', '02/31/2026, 9:00:00 AM']) {
+    type(field(), value);
+    act(sp(w), 'history-start-save').click();
+    assert.match(setSaid(w), /Enter a date and time/);
+    assert.equal(w.posts.length, 0);
+  }
+  act(sp(w), 'history-start-cancel').click();
+  app.change(() => { app.prefs.timezone = 'Asia/Tokyo'; app.prefs.date = 'mm/dd/yyyy'; });
+  assert.equal(field().value, '11/05/2026, 9:00:00 AM');
+  type(field(), '11/05/2026, 12:15:32 AM');
+  app.change(() => { app.prefs.time = '24-hour'; app.prefs.date = 'dd/mm/yyyy'; });
+  assert.equal(field().value, '05/11/2026, 00:15:32');
+  w.reply = reply('saved');
+  act(sp(w), 'history-start-save').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.at(-1).body.args, ['history-start', '2026-11-04T15:15:32Z']);
+  assert.equal(field().value, '05/11/2026, 00:15:32');
+  assert.match(setSaid(w), /Test history starts at 05\/11\/2026, 00:15:32/);
+  act(sp(w), 'history-start-clear').click();
+  act(sp(w), 'history-start-save').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.at(-1).body.args, ['history-start', 'clear']);
+  assert.equal(field().value, '');
+});
+
 test('shots must wait for the active Tests rows and lose readiness on a missing Suite Reset report', async () => {
   const w = v2({ query: '?tab=tests&view=explorer' });
   const d = snap(), tests = d.panels.tests;

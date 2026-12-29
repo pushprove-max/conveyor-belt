@@ -4372,7 +4372,8 @@ commits" until a scan counts the pattern. A pattern with no signature shows "Not
 its match. A pattern with no signature and no match stays "Not measured": a scan cannot count it. A
 pattern whose signature a scan does not know shows "Not measured" too, with "no scan counts its signature".
 
-"Test history starts at" in the Test settings sets a UTC time, such as `2026-11-21T00:00:00Z`. The page counts only the
+"Test history starts at" in Test settings uses the time zone from Account & Security and the date and clock from Preferences.
+Enter the date and time, including seconds, in the format shown in the field. The page counts only the
 runs, failed steps and flaky entries on or after it: the table, the figures (with the slot wait and run time of the
 card Test steps), the whole-suite run, the runs in the Suite speed box and its drawer, the Fix failures and Fix the waiting drafts, the test rules, and the facts that
 Judge gives the Tests model. It deletes nothing. Older runs stay on record,
