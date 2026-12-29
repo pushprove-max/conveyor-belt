@@ -8,7 +8,26 @@ here=.; [[ ${BASH_SOURCE[0]} != */* ]] || here=${BASH_SOURCE[0]%/*}
 script=$here/../conveyor/vendor/termaid/scripts/termaid.py
 for py in python3 python; do
   command -v "$py" >/dev/null 2>&1 || continue
-  "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' </dev/null >/dev/null 2>&1 || continue
-  exec "$py" -B "$script" --claude-hook
+  # Keep the interpreter for the whole batch, including continuations of an earlier fence.
+  # Only the version probe may request another interpreter. Never replay a failed render.
+  "$py" -B -c '
+import sys
+if sys.version_info < (3, 9):
+    sys.exit(1)
+del sys.argv[0]
+if sys.path[0] == "":
+    del sys.path[0]
+try:
+    import runpy
+    runpy.run_path(sys.argv[0], run_name="__main__")
+except SystemExit as e:
+    sys.exit(2 if e.code == 1 else e.code)
+except Exception:
+    import traceback
+    traceback.print_exc()
+    sys.exit(2)
+' "$script" --claude-hook
+  rc=$?
+  [ "$rc" = 1 ] || exit "$rc"
 done
 exit 0

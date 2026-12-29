@@ -167,8 +167,9 @@ the plugin gives a new top-level session its Foreman instructions. Before tool c
 shared Bash and file-edit guards from `hooks/hooks.json` and checks shell commands that file issues.
 After shell calls, it holds filed issues in Conveyor and surfaces hold warnings in session context.
 Read-only tools skip these checks. Say “take on the Foreman role”
-to claim the session. The plugin checks the waiter at each step and tool call.
-It listens for wakes even while the session sits idle. If OpenCode refuses a wake three times,
+to claim the session. In a Foreman session, the plugin checks the waiter at each step and tool call
+and listens for wakes even while the session sits idle. In other sessions, it checks the role again
+on a new prompt or when the session goes idle after a turn. If OpenCode refuses a wake three times,
 the plugin saves it for the next turn and pauses sends until the wake leaves the queue.
 The terminal Foreman keeps its private OpenCode profile.
 
@@ -812,8 +813,8 @@ first.
 A `## Done when` line that asks a doc, a guide, a README or the brief to state a flat rule (it names a doc, such as
 `docs/`, `README`, `.md`, `brief`, `guide` or `help text`, and has a word such as `no`, `never`, `only`, `every`,
 `all`, `nothing`, `none` or `always`) needs a line `Exceptions:` in the `## Design` section. That line names each case
-the rule does not cover, or says `none, checked in <file:function>`. If the line is missing, the filing command does
-not run, and the Foreman is told which `## Done when` line needs it. A line with such a word and no doc, such as "no
+the rule does not cover, or says `none, checked in <file:function>`. If the line is missing, `check-issue` and the
+filing hook name the `## Done when` line that needs it. The filing command does not run. A line with such a word and no doc, such as "no
 card starts while paused", is a test of behaviour and needs no `Exceptions:` line.
 
 Each issue that the Foreman files needs a line `Benefit: <the live case it fixes, or the gain as measured>` or

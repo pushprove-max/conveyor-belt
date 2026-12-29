@@ -296,8 +296,9 @@ def admit(expected=None, *, check_only=False):
     if expected is not None and pairs != [expected]:
         deny("Check the project's GitHub repository and host record before filing.")
         return False
-    why, note = _plugin(pairs)
-    why = why or _data(pairs)
+    why = _data(pairs)
+    if not why:
+        why, note = _plugin(pairs)
     if why:
         deny(why)
         return False

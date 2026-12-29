@@ -142,6 +142,13 @@ async function nativeSession(t, prompt, pending = '') {
 test('an idle session receives later wakes once and deletion stops only its own waiter', async t => {
   const prompt = t.mock.fn()
   const { event, tick, children, actions, controller } = await nativeSession(t, prompt)
+  // A picker claim runs as a tool. The previous wait must not suppress wakes until another prompt.
+  children.shift().exit(0)
+  await setImmediate()
+  await event('session.tool.called')
+  assert.equal(children.length, 0)
+  await event('session.idle')
+  assert.equal(children.length, 1)
   await event('session.tool.called')
   await event('session.idle')
   assert.deepEqual(actions.at(-1), ['state', 'idle'])
