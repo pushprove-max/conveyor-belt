@@ -341,9 +341,24 @@ t_prwake() {
   # shellcheck disable=SC2016 # evaluated by serveeng
   out=$(serveeng "$V/$merged/conveyor" '
     foreground_board "$old"
-    cd "$R" && take
+    cd "$R" || exit 6
+    # A hook logged the notice first and silenced the loop for the entire release.
+    mkdir -p "$CARDS/release" && exec {lock}>>"$CARDS/release/lock" && flock -n "$lock" || exit 7
+    bash "$HERE/conveyor.sh" take > "$STUB/hook.log" 2>&1 &&
+      grep -qF "release run of $REPO" "$STUB/hook.log" || { cat "$STUB/hook.log"; exit 10; }
+    serve=1
+    # Repeated looks gave manual restart advice every minute while renewal was unsafe.
+    take && take || exit 11
+    exec {lock}>&-
+    (relanywhere() { return 2; }; take && take) || exit 8
+    [ ! -e "$STUB/board-start" ] || exit 9
+    take
   ' 2>&1) && [ "$(cat "$STUB/board-start")" = "$V/$merged/conveyor" ] ||
     fail "the next look did not restart the older Board on $merged: $out"
+  [ "$(grep -cF 'release run of ' <<<"$out")" = 1 ] &&
+    [ "$(grep -cF 'cannot read the project records' <<<"$out")" = 1 ] &&
+    [[ $out != *"run conveyor.sh board"* ]] ||
+    fail "expected one automatic restart notice per reason: $out"
 }
 
 # A restart waited for repeatable upkeep. It must stop and reap that job before
