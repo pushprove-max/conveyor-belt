@@ -1970,7 +1970,8 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   **Retry the fix** (R) keeps the work. **Start the fix over** (F) drops it. **Ask the Foreman** (A)
   sends the request to the project's Foreman. **With the Foreman since** gives the time. The count leaves
   that row out on each device while the request waits or the Foreman works. A work note also takes
-  the row out of the count. A question from the Foreman puts it back. You can still retry or start over.
+  the row out of the count. A question from the Foreman puts it back. If you ask again, the time
+  changes to that of your new request. You can still retry or start over.
   If the fix needs your approval, use **Approve** or **Decline** on its approval row.
   When a fix is queued or runs, follow it in **Push & Checks**.
 - **A push that fails while Conveyor tries again.** When nothing else needs you, a line under the check mark shows
@@ -5482,6 +5483,7 @@ The `SKIP` ledger keeps a pair out of later reviews until its evidence fingerpri
 If the coverage banner says the scan stopped at a limit, the remaining groups still need review.
 
 After a fix lands, run the audit's [`verify` command](commands.md). Read the **Verification** column in **Filed & Landed**.
+**Show 50 more** moves the focus to the first new row, even when **Show** lists all projects.
 **Verified** means the check found no match in the original symbols or the guard accepted both saved and
 current inputs. **Still present** means the problem remains. **Could not verify** means the check lacked
 evidence or could not finish. A finding stays open if a later scan leaves it out.

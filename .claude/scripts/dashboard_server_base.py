@@ -881,6 +881,10 @@ def portable_path(main):
     return f'. {shlex.quote(main + "/conveyor/lib/portable.sh")} && p_path || exit 1; '
 
 
+# The Board user owns the command even if a Foreman session launched the server.
+OWNER_ENV = 'CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= CONVEYOR_LANE= '
+
+
 def suite_plan_script(action, args, conv, home, main):
     """The command of one checked suite plan action, or of a pattern scan or code audit filing. Filing runs in the
     record's checkout <home> (gh finds its repository there), with no Foreman mark, as test-issue's: the owner pressed
@@ -894,7 +898,7 @@ def suite_plan_script(action, args, conv, home, main):
     cmd = _patterns.audit_cli(action) if _patterns.is_audit_file_action(action) else action.removesuffix('-file')
     return (f'cd {q(home)} || exit 1; {portable_path(main)}'
             'a=(); while IFS= read -r -d "" x; do a+=("$x"); done; [ -z "${x:-}" ] || exit 1; '
-            f'CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {cmd} file "${{a[@]}}"')  # suite-plan-file, pattern-scan-file or a code audit filing (pattern_scan_script()); its arguments on stdin (file_stdin(), the patterns part)
+            f'{OWNER_ENV}{conv} {cmd} file "${{a[@]}}"')  # suite-plan-file, pattern-scan-file or a code audit filing (pattern_scan_script()); its arguments on stdin (file_stdin(), the patterns part)
 
 
 def preset_script(args, conv):

@@ -461,6 +461,9 @@ class SnapshotPanelsTest(unittest.TestCase):
         # An expired Foreman note must not bring a consumed request back.
         answered = json.loads(self._run_py_panels("full", paths, fnt=json.dumps({"push/p0": AT})))["panels"]
         self.assertFalse(any(r.get("pushAskedAt") for r in answered["needs"]["data"]["cards"]["blocked"]))
+        # A bare null cannot tell a tab which local request the expired note answered.
+        self.assertEqual([r.get("pushAnsweredAt") for r in answered["needs"]["data"]["cards"]["blocked"]
+                          if r.get("push") and r["repo"] == "p0"], [AT])
 
     def test_compact_board_does_not_drop_the_push_step_before_pulse_loads_landed(self):
         steps = [{}, {}, {}, {}, {}, {"state": "now"}]

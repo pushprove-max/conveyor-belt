@@ -902,7 +902,14 @@
   const pageOf = (scope, key) => { const v = keptGet('pages', scope, key); return v === 'all' || (Number.isInteger(v) && v > 0) ? v : undefined; };
   const rowsAbove = (box) => {
     const sib = box.dataset.at === 'before' ? 'nextElementSibling' : 'previousElementSibling'; let c = box[sib]; const t = c && (c.matches('table') ? c : c.querySelector(':scope > table'));
-    if (t) return Array.from(t.tBodies).flatMap((b) => Array.from(b.rows)).filter((tr) => !tr.hasAttribute('data-detail'));
+    const tables = t ? [t] : [];
+    // One pager follows all the project groups, including groups with no filed rows.
+    for (let group = c; group?.matches('.sh-ssot-group'); group = group.previousElementSibling) {
+      const table = group.querySelector(':scope > .vfy-table > table');
+      if (table) tables.unshift(table);
+    }
+    if (tables.length) return tables.flatMap(table => Array.from(table.tBodies))
+      .flatMap(b => Array.from(b.rows)).filter(tr => !tr.hasAttribute('data-detail'));
     while (c && !c.matches('ul, ol') && !c.querySelector('ul, ol')) c = c[sib];
     return c ? Array.from(c.querySelectorAll('li')).filter((li) => !li.hasAttribute('data-heading') && (!li.parentElement.closest('li') || !c.contains(li.parentElement.closest('li')))) : [];
   };

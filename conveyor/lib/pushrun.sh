@@ -226,6 +226,8 @@ pushprobe() {
 }
 
 pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
+  # A PR supplies the pass path by temporary assignment. A nested push must use its own state.
+  export -n PUSHTESTED
   local c=$1 n=$2 sha=$3 wt=$CARDS/pushtest lands=() fs=() bad=() l f s i tc fc lm by old what why='' all='' x took=$SECONDS tested=${PUSHTESTED:-$PUSHED.tested}
   local -A fat=() # why each failed file failed (pushfile()), which the reason gives after the landing that broke it
   local mode trace='' skip run=() how=one TC_CMD skipped=0 FS_STORED

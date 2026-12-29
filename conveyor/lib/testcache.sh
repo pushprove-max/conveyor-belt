@@ -327,7 +327,8 @@ tc_prune() { # <folder> <worktree>
   # shellcheck disable=SC2012 # the names contain only hex digits and hyphens
   ordered=$(ls -t "$1") || return 1
   live=$(set -o pipefail
-    git -C "$2" worktree list --porcelain -z | while IFS= read -r -d '' wt; do
+    # Git before 2.36 has no -z for worktree list.
+    git -C "$2" worktree list --porcelain | while IFS= read -r wt; do
       [[ $wt == 'worktree '* ]] || continue
       wt=${wt#worktree }
       [ -e "$wt/.git" ] || continue

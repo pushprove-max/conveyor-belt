@@ -676,14 +676,14 @@ function auditPage(ssot, all = false) {
   return live({ query: '?tab=selfheals&view=ssot' + (all ? '' : '&project=sample') }, d);
 }
 
-test('Filed & Landed loses focus on row 51 when Show 50 more hides', () => {
+for (const all of [false, true]) test('Filed & Landed loses focus on row 51 when Show 50 more hides, all projects=' + all, () => {
   const filed = Array.from({ length: 60 }, (_, i) => SSOT_FINDING(
     'duplicate-helper:' + String(i).padStart(16, '0'), 'Exact copy', { status: 'Verified', filedIssue: i + 1 }));
-  const { document: doc } = auditPage({ filed });
+  const { document: doc } = auditPage({ filed }, all);
   doc.querySelector('.vfy-tabs button:nth-child(2)').click();
-  const rows = () => doc.querySelectorAll('[data-fold="filed"] tbody tr');
+  const rows = () => doc.querySelectorAll('.vfy-table tbody tr');
   assert.equal(rows().length, 50);
-  const more = doc.querySelector('[data-fold="filed"] + * [data-act="list-more"]');
+  const more = doc.querySelector('.vfy-table').closest('.sh-ssot-group, [data-fold="filed"]').parentElement.querySelector('[data-act="list-more"]');
   more.focus();
   more.click();
   assert.equal(rows().length, 60);

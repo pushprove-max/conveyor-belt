@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# noCache: true in .conveyor/project.json. These cases depend on elapsed time or real file timestamps.
+# noCache: true in .conveyor/project.json. These cases depend on time or the host's sandbox permissions.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -9,6 +9,78 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh" # nocachecheck()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/mainred.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/researchask.sh"
+
+# A writable home let builds leave AGENTS.md for reviewers. A read-only home lost the rollout.
+t_codexmount() {
+  cxroundsetup
+  fx_wt : a.txt base
+  fx_in 'cd "$FXWT" && mkdir "$FXWT.briefs" && cxcardargs || exit 1
+    data=$(p_realpath "${VERSIONS%/*}") && home=$(p_realpath "$CODEX_HOME") || exit 2
+    KEEP=(); p_darwin() { return 1; }; buildersandbox "$FXWT" codex || exit 3
+    [[ " ${KEEP[*]} " == *" --ro-bind $data $data "*"--tmpfs $home --symlink $(readlink "$home/auth.json") $home/auth.json --bind $home/sessions $home/sessions "* &&
+       " ${KEEP[*]} " != *" --bind $home $home "* ]] || exit 4
+    if command -p bwrap --bind / / --dev /dev --unshare-pid --proc /proc -- true >/dev/null 2>&1; then
+      command -p "${KEEP[@]}" bash -c '\''
+        grep -qx first "$CODEX_HOME/auth.json" &&
+        echo private > "$CODEX_HOME/AGENTS.md" &&
+        echo saved > "$CODEX_HOME/sessions/rollout"
+      '\'' && [ ! -e "$home/AGENTS.md" ] && grep -qx saved "$home/sessions/rollout" || exit 6
+    fi
+    KEEP=(); p_darwin() { return 0; }; buildersandbox "$FXWT" codex || exit 5
+    [[ " ${KEEP[*]} " == *" CXHOME=$home "*" (require-not (subpath (param \"CXHOME\")))"* ]]'
+  [ "$RC" = 0 ] || fail "Codex home isolation or rollout access failed ($RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: KEEP[] args can look right while the real bwrap/sandbox-exec still blocks .shots.d/shots or
+# .shots.d/count writes, or leaves another card's folder, .shots.d/start, the state dir, or the ledger writable.
+t_shotsmount() {
+  local cards=$T/$CASE/cards wt=$T/$CASE/cards/c7
+  setup '[]'
+  git -C "$R" worktree add -q --detach "$wt" || fail "card worktree"
+  mkdir -p "$wt.briefs" "$wt.shots.d/shots" || fail "shots paths"
+  mkdir -p "$cards/other" "$cards/other.shots.d/shots" "$R/.claude/metrics" && : > "$wt.shots.d/start" || fail "sandbox siblings"
+  FXWT=$wt fx_in 'wt=$FXWT other=$CARDS/other ldir=$MAIN/.claude/metrics
+    . "$HERE/lib/buildersandbox.sh"
+    if p_darwin; then sandbox-exec -p "(version 1) (allow default)" /usr/bin/true >/dev/null 2>&1 || exit 0
+    else bwrap --bind / / --dev /dev --unshare-pid --proc /proc -- /bin/true >/dev/null 2>&1 || exit 0; fi
+    cd "$wt" || exit 1
+    KEEP=(); buildersandbox "$wt" || exit 2
+    "${KEEP[@]}" bash -c '\''
+      wt=$1 other=$2 st=$3 ldir=$4
+      echo ok > "$wt.shots.d/shots/ok.png" || { echo "blocked .shots.d/shots write"; exit 11; }
+      echo 1 > "$wt.shots.d/count" || { echo "blocked .shots.d/count write"; exit 12; }
+      echo x > "$other/pwn" 2>/dev/null && { echo "allowed other card write"; exit 13; }
+      echo x > "$other.shots.d/shots/pwn" 2>/dev/null && { echo "allowed other shots write"; exit 14; }
+      echo x > "$wt.shots.d/start" 2>/dev/null && { echo "allowed .shots.d/start write"; exit 15; }
+      echo x > "$st/pwn" 2>/dev/null && { echo "allowed state dir write"; exit 16; }
+      echo x > "$ldir/pwn" 2>/dev/null && { echo "allowed ledger dir write"; exit 17; }
+      exit 0
+    '\'' _ "$wt" "$other" "$ST" "$ldir" || exit $?
+    [ "$(cat "$wt.shots.d/shots/ok.png")" = ok ] && [ "$(cat "$wt.shots.d/count")" = 1 ] || { echo "shot writes lost"; exit 18; }
+    [ ! -e "$other/pwn" ] && [ ! -e "$other.shots.d/shots/pwn" ] && [ ! -s "$wt.shots.d/start" ] || { echo "forbidden file created or modified"; exit 19; }
+    [ ! -e "$ST/pwn" ] && [ ! -e "$ldir/pwn" ] || { echo "state or ledger file created"; exit 20; }'
+  [ "$RC" = 0 ] || fail "real buildersandbox shot isolation failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# The real read-only sandbox can block the broker even when the direct ask works.
+t_researchaskmount() {
+  local w ld out tmp pd
+  researchask_setup
+  pd=$(mktemp -d) && git init -q "$pd/w" && mkdir -p "$pd/w/reports/research" "$pd/ld" "$pd/tmp" || fail "mktemp failed"
+  if CONVEYOR_RESEARCH_REPORTS=$pd/w/reports/research CONVEYOR_RESEARCH_DIR=$pd/ld TMPDIR=$pd/tmp \
+    timeout "$(loadlimit 10)" "$SRC/lanes/research-bash" -c true >/dev/null 2>&1; then
+    tmp=$T/$CASE/rbtmp; mkdir -p "$tmp"
+    # This file is never cached. The read-only manifest would add errors to the reply.
+    out=$(cd "$w" && CONVEYOR_DEPS_OUT= CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld TMPDIR=$tmp PATH=$STUB/ask-bin:$PATH \
+      "$SRC/lanes/research-bash" -c "$(printf %q "$SRC/lanes/research-ask") --cli codex --model cx-rev <<<'sandbox ask'" 2>&1) \
+      || { rm -rf "$pd"; fail "research-ask inside research-bash failed: $out"; }
+    [ "$out" = 'codex review ok' ] || { rm -rf "$pd"; fail "unexpected sandbox ask output: $out"; }
+  fi
+  rm -rf "$pd"
+  chmod u+w "$w" "$w/a.txt"
+}
 
 # Bug it catches: Order first released #5 in second T, and another tab held #5 and queued it again in that same
 # second: the record showed #5 released at T again, so the Undo's hold --released T held #5 again and undid that Queue.
@@ -33,16 +105,29 @@ t_controlplainsecond() {
 }
 
 # Review of #2724, E2. Bug it catches: the rerun gave the hook's run for each push URL a pushTimeout of its own, where
-# the push gives one to all its runs together (pushone()). With pushTimeout 2, each run takes 1.2 s (times the load
-# factor, as the limit is): each is under the limit, the two together are past it, so the card is blocked as past its
-# time limit, after the run for the second URL began. The sleep is the check's own time: a limit is real time.
+# the push gives one to all its runs together (pushone()). Fire the first hook's real timer from the second hook
+# so a busy host cannot use up the test's deadline before Git starts the second hook.
 t_pushrednochangelimit() {
   local out sha land track
-  pushnochangeset; echo 1.2 > "$STUB/hook-sleep"; tune '.tunables.pushTimeout = 2'
+  pushnochangeset '' '
+    if [ "$2" = ../../pushed.git ]; then
+      echo "${push_timer:?}" > "$STUB/first-timer"
+    elif [ "$2" = ../../second.git ]; then
+      [ "${push_timer:?}" = "$(<"$STUB/first-timer")" ] || exit 1
+      kill -ALRM "$push_timer" || exit 1
+      exec cat "$STUB/hold-hook"
+    fi'
+  # Keep the hook open until timeout stops it, even if Git would otherwise finish first.
+  mkfifo "$STUB/hold-hook" || fail "could not make the hook barrier"
+  tune '.tunables.pushTimeout = 15'
+  printf '%s\n' '#!/usr/bin/env bash' \
+    'if [[ $* == *" 15 git push --dry-run "* ]]; then export push_timer=$$; fi' \
+    "exec \"$(type -P timeout)\" \"\$@\"" > "$STUB/timeout" &&
+    chmod +x "$STUB/timeout" || fail "could not record the push timer"
   out=$(eng 'nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
-  [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason' | sed -n 1p) == *"The push check typecheck-web ran past its time limit of "*"s on main at ${sha:0:12}"* ]] \
+  [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason' | sed -n 1p) == *"The push check typecheck-web ran past its time limit of 15s on main at ${sha:0:12}"* ]] \
     && [ "$(grep -c '^origin ' "$STUB/hookat" 2>&1)" = 2 ] && [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] \
-    || fail "nochange on cfix (pushTimeout 2; the hook takes 1.2 s for each of 2 push URLs) was not blocked as past its time limit after both runs began: $out: $(cat "$STUB/hookat" 2>&1) $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
+    || fail "nochange on cfix did not block on the shared push timer at the second URL: $out: $(cat "$STUB/hookat" 2>&1) $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
 }
 
 # Bug it catches: the count took the list's lock, as a filing does, so it waited for each filing and each earlier count
@@ -152,7 +237,72 @@ t_h25machineday() {
     || fail "machinedaywhy/state mismatch (exit $RC): out=$(cat "$T/$CASE/run.out") other=$(cat "$T/$CASE/other.out" "$T/$CASE/other.err" 2>&1) miss=$(cat "$T/$CASE/miss.err" 2>&1) bad=$(cat "$T/$CASE/bad.err" 2>&1)"
 }
 
-# A kept pass skipped the clock checks, or those checks forced unrelated cases to run again.
+# A builder could rewrite external state, host settings and installed versions. Only shots.lock needs a host write.
+t_shotscmdsandboxpaths() {
+  local FXWT=$T/$CASE/cards/c7
+  setup '[]'
+  git -C "$R" worktree add -q --detach "$FXWT" && mkdir "$FXWT.briefs" || fail "card worktree"
+  fx_in '
+    . "$HERE/lib/buildersandbox.sh"
+    cd "$FXWT" || exit 1
+    base=$(cd ../.. && pwd -P) || exit 1
+    ST=$base/external h=$base/host data=$base/data
+    HOST=$h/host.json VERSIONS=$data/versions lock=$h/machine/shots.lock
+    mkdir -p "$ST" "$h" "$VERSIONS" && touch "$ST/control.json" "$HOST" "$data/default-version" || exit 1
+    (
+      KEEP=(); p_darwin() { return 1; }; buildersandbox "$FXWT" || exit 2
+      for path in "$ST" "$h" "$data"; do
+        [[ " ${KEEP[*]} " == *" --ro-bind $path $path "* ]] || { echo "missing read-only bind $path"; exit 3; }
+      done
+      [[ " ${KEEP[*]} " == *" --ro-bind $h $h "*" --bind $lock $lock "* && -f $lock ]] || exit 4
+      KEEP=(); p_darwin() { return 0; }; buildersandbox "$FXWT" || exit 5
+      k=" ${KEEP[*]} "
+      [[ $k == *" ST=$ST "* && $k == *" HOSTDIR=$h "* && $k == *" DATADIR=$data "* && $k == *" SHOTSLOCK=$lock "* ]] || exit 6
+      for key in ST DATADIR; do
+        [[ $k == *"(deny file-write* (subpath (param \"$key\")))"* ]] || exit 7
+      done
+      [[ $k == *"(deny file-write* (require-all (subpath (param \"HOSTDIR\")) (require-not (literal (param \"SHOTSLOCK\")))))"* ]] || exit 8
+    ) || exit $?
+    # Refuse links before opening the lock or granting a write through an alias.
+    for path in "$ST" "$h" "$h/machine" "$lock" "$data"; do
+      mv "$path" "$path.real" && ln -s "$path.real" "$path" || exit 10
+      buildersandbox "$FXWT" 2>"$base/error" && { echo "accepted link $path"; exit 11; }
+      grep -qF "$path" "$base/error" || { echo "missing unsafe path $path"; exit 12; }
+      rm "$path" && mv "$path.real" "$path" || exit 13
+    done
+    for path in "$FXWT" "$FXWT.briefs" "$FXWT.shots.d/shots" "$CARDS" "$base/missing"; do
+      ST=$path buildersandbox "$FXWT" 2>"$base/error" && { echo "accepted unsafe state $path"; exit 14; }
+      grep -qF "$path" "$base/error" || exit 15
+    done
+    if p_darwin; then sandbox-exec -p "(version 1) (allow default)" /usr/bin/true || exit 0
+    else bwrap --bind / / --dev /dev --unshare-pid --proc /proc -- /bin/true || exit 0; fi
+    KEEP=(); buildersandbox "$FXWT" || exit 16
+    "${KEEP[@]}" bash -c '\''
+      wt=$1 lock=$2; shift 2
+      echo ok > "$wt/ok" && echo ok > "$wt.shots.d/shots/ok" && echo 1 > "$wt.shots.d/count" || exit 17
+      exec {fd}>>"$lock" && flock -n "$fd" || exit 18
+      for path; do
+        if echo changed >> "$path"; then echo "allowed write $path"; exit 19; fi
+      done
+    '\'' _ "$FXWT" "$lock" "$ST/control.json" "$ST/cards.jsonl" "$HOST" "$h/tracker-auth.json" \
+      "$h/machine/restart-now.json" "$data/default-version" "$VERSIONS/new"'
+  [ "$RC" = 0 ] || fail "external sandbox isolation failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Capture the defining files before run_case strips sibling functions from each worker.
+SANDBOX_CASES=$(
+  shopt -s extdebug
+  for probe in t_shotsmount t_shotscmdsandboxpaths t_researchaskmount t_codexmount; do
+    declare -F "$probe" || echo "$probe missing"
+  done
+)
+
+# A kept pass skipped host checks. A sandbox in a cacheable file spoiled the trace for all its cases.
 t_realclockcache() {
-  nocachecheck conveyor/tests/realclock.test.sh conveyor/tests/{pushblockfix,healsbatchcount,healsengine25}.test.sh
+  local probe line origin
+  while read -r probe line origin; do
+    [ "$origin" = "$SRC/tests/realclock.test.sh" ] ||
+      fail "$probe must run in the uncached file realclock.test.sh, found $origin:$line"
+  done <<<"$SANDBOX_CASES"
+  nocachecheck conveyor/tests/realclock.test.sh conveyor/tests/{pushblockfix,healsbatchcount,healsengine25,shotscmd,codexread,researchask}.test.sh
 }

@@ -26,10 +26,15 @@ test('Pulse counts a blocked push once, excludes it with the Foreman and restore
   assert.match(read().groups[0].has[0].note, /With the Foreman since/);
   row.foreman = { ask: true, since, note: 'Retry?' };
   assert.equal(read().counts[3], 1);
-  // A tab that missed the reply should not keep its local sending state.
-  window.DASH_APP.needActions.sentPush(repo, card);
-  delete row.foreman;
+  // A repeated click was lost on the stale question and on a cached null request.
+  row.foreman.since = '2020-01-01T00:00:00Z';
   row.pushAskedAt = null;
+  window.DASH_APP.needActions.sentPush(repo, card);
+  assert.equal(read().counts[3], 0);
+  delete row.foreman;
+  assert.equal(read().counts[3], 0);
+  // A tab that missed the reply should not keep its local sending state.
+  row.pushAnsweredAt = new Date().toISOString();
   assert.equal(read().counts[3], 1);
 });
 
@@ -51,6 +56,13 @@ test('Worker activity hides patterns, worktree paths and wrappers from all four 
   ];
   for (const [expected, ...actions] of cases) {
     for (const action of actions) assert.equal(window.DASH_WORKER.words(action), expected, action);
+  }
+});
+
+test('Hidden tests and pre-push hooks appeared as a command called running', () => {
+  for (const action of ['running hidden test 1 of 3', "running the issue's hidden test files",
+    "running main's pre-push hook on the card's change", "running main's pre-push hook on main at abc123"]) {
+    assert.equal(window.DASH_WORKER.words(action), action);
   }
 });
 

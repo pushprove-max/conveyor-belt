@@ -687,10 +687,7 @@ def control_script(action, args, main, today, record=None, user=None):
     The script itself is always main's, as dashboard.sh runs it for every record. Every GitHub write goes through its
     gh-write (the privacy gate, plan section 8, P5); a refused write fails the command, so the Board shows the error."""
     q = shlex.quote
-    conv = 'CONVEYOR_MAIN=%s bash %s' % (q(record or main), q(main + '/conveyor/conveyor.sh'))
-    # Board actions belong to the user who pressed the button, even when a Foreman started the Board.
-    if action in ('release', 'now', 'unlabel', 'test-issue', 'optimize-plan'):
-        conv = 'CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= CONVEYOR_LANE= ' + conv
+    conv = f'{_base.OWNER_ENV}CONVEYOR_MAIN={q(record or main)} bash {q(main + "/conveyor/conveyor.sh")}'
     if action == 'undo-auto':
         # Read the same two logs as triage on the record's host, including a group's shared Foreman.
         return f'''{_base.portable_path(main)}MAIN={q(record or main)}

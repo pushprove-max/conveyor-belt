@@ -24,11 +24,15 @@ const FIXES = [
   function pushOwner(c) {
     if (!c.push || c.fix?.state !== 'blocked') return null;
     const key = pushKey(c.repo, c.fix.card);
-    if (c.pushAskedAt !== undefined || c.foreman) sending.delete(key);
-    const sent = c.pushAskedAt || sending.get(key);
     const note = c.foreman;
-    if (note?.ask && (!sent || note.since >= sent)) return null;
-    const since = note && !note.ask ? note.since : sent;
+    const local = sending.get(key);
+    if (local && [c.pushAskedAt, c.pushAnsweredAt, note?.since].some(at => Date.parse(at) >= Date.parse(local))) {
+      sending.delete(key);
+    }
+    const sent = sending.get(key) || c.pushAskedAt;
+    const answered = note && (!sent || Date.parse(note.since) >= Date.parse(sent));
+    if (answered && note.ask) return null;
+    const since = answered ? note.since : sent;
     return since ? 'With the Foreman since ' + window.DASH_APP.text.clock(since) : null;
   }
   function pushFailures(c) {

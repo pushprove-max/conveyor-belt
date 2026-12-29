@@ -263,7 +263,11 @@ class PlanRoutes(PlanLimits):
         self.assert_nothing_ran('file_queue_bad_runs_nothing')
 
         dh.write(dh.RULINGS, '')
-        r = dh.post(path, {'repo': 'sample', 'rev': 9, 'queue': True}, self.adm)
+        # File and queue inherited the launcher's Foreman marks and failed to release.
+        conv = os.path.join(HM, 'conveyor', 'conveyor.sh')
+        dh.write(conv, 'test -z "$CONVEYOR_FOREMAN$CLAUDE_CODE_SESSION_ID$CONVEYOR_LANE" || exit 1\n' + dh.read(conv), 0o755)
+        with mock.patch.dict(os.environ, CONVEYOR_FOREMAN='1', CLAUDE_CODE_SESSION_ID='session', CONVEYOR_LANE='research'):
+            r = dh.post(path, {'repo': 'sample', 'rev': 9, 'queue': True}, self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID} is filed'), f'file_queue_ok: {r!r}')
         self.assertIn(f'CONVEYOR_MAIN={HM} plan file {ID} --rev 9 --queue', calls().splitlines())
         row = dh.last_row(dh.RULINGS)

@@ -271,7 +271,9 @@ t_packpartialhistory() {
       bash .conveyor/test-file.sh small.test.py &&
       CONVEYOR_TEST_CASES=$'small.test.py\tone' bash .conveyor/test-file.sh small.test.py &&
       printf 'fail\tsmall.test.py\ttwo\n' > "$d/rerun" &&
-      CONVEYOR_TEST_RERUN=$d/rerun bash .conveyor/test-full.sh &&
+      # A nested -- ok line made the outer cache look for a manifest for the fixture.
+      CONVEYOR_TEST_RERUN=$d/rerun bash .conveyor/test-full.sh > "$d/inner.log" &&
+      grep -qxF -- '-- ok small.test.py' "$d/inner.log" &&
       [ "$(<runs)" = $'\n-k *.one\n-k *.two' ] &&
       [ "$(wc -l < "$d"/shares/times.*)" -eq 1 ]
   ) || fail "selected cases in the card or suite runner changed whole-file temp history or did not run"
