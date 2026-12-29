@@ -292,7 +292,6 @@ typedef struct { char *name; Command *body; } Variable;
 extern struct builtin static_shell_builtins[] BASH_API;
 extern char *shell_version_string(void) BASH_API;
 extern int last_command_exit_value BASH_API;
-extern Variable **all_shell_functions(void) BASH_API;
 typedef struct bucket { struct bucket *next; char *name; void *value; } Bucket;
 extern struct { Bucket **buckets; int size; } *shell_function_defs BASH_API;
 extern Variable *find_function(char *) BASH_API;
@@ -373,26 +372,29 @@ static int source(Words *args) {
 }
 
 // Return the original body to Bash before it prints or exports a definition.
+static void inspect_var(Variable *v) {
+  if (!v) return;
+  Command *body = v->body;
+  if (!body || body->type != cm_connection || body->pair->first->type != cm_simple) return;
+  Words *w = body->pair->first->simple->words;
+  if (!w || strcmp(w->word->text, ":") || !w->next ||
+      strncmp(w->next->word->text, prefix, sizeof prefix - 1)) return;
+  char *event = w->next->word->text + sizeof prefix - 1;
+  if (strncmp(event, "C ", 2) || !strchr(event, '\t')) return;
+  *event = 'I';
+  mark(event);
+  v->body = body->pair->second;
+  body->pair->second = NULL;
+  dispose_command(body);
+}
 static void inspect(Words *names) {
-  Variable **vars = all_shell_functions();
-  for (Variable **v = vars; v && *v; v++) {
-    Command *body = (*v)->body;
-    if (!body || body->type != cm_connection || body->pair->first->type != cm_simple) continue;
-    Words *w = body->pair->first->simple->words;
-    if (!w || strcmp(w->word->text, ":") || !w->next ||
-        strncmp(w->next->word->text, prefix, sizeof prefix - 1)) continue;
-    char *event = w->next->word->text + sizeof prefix - 1;
-    if (strncmp(event, "C ", 2) || !strchr(event, '\t')) continue;
-    Words *n = names;
-    while (n && strcmp(n->word->text, (*v)->name)) n = n->next;
-    if (names && !n) continue;
-    *event = 'I';
-    mark(event);
-    (*v)->body = body->pair->second;
-    body->pair->second = NULL;
-    dispose_command(body);
+  if (names) {
+    for (Words *n = names; n; n = n->next) inspect_var(find_function(n->word->text));
+    return;
   }
-  free(vars);
+  for (int i = 0; shell_function_defs && i < shell_function_defs->size; i++)
+    for (Bucket *b = shell_function_defs->buckets[i]; b; b = b->next)
+      inspect_var(find_function(b->name));
 }
 static void inspect_functions(Words *args) {
   Words *w = args;
@@ -473,7 +475,7 @@ static void functions_init(void) {
   if (PySys_AddAuditHook && PyRun_SimpleString && PyArg_ParseTuple)
     PySys_AddAuditHook(audit, NULL);
   if (!static_shell_builtins || !shell_version_string || !&shell_function_defs || !find_function ||
-      !&last_command_exit_value || !all_shell_functions || !make_bare_simple_command ||
+      !&last_command_exit_value || !make_bare_simple_command ||
       !make_bare_word || !make_word_list || !command_connect || !dispose_command ||
       strncmp(shell_version_string(), "5.", 2)) return;
   shell = 1;

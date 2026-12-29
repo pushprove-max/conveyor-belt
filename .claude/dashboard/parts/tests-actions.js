@@ -686,15 +686,16 @@
     did.append(h('p', 'board-head', 'What auto-file did'), ul);
     return did;
   }
-  // ---- an ask in the address, from Health's Flaky tests row (panels/health.js flakyTests()) ----
+  // ---- an ask in the address from Health or Release ----
+  // ?testFile=<file> opens the row without starting a Fix failures preview.
   // ?filter=<a filter> (all, or a status of MARKS) shows only the files with that status; ?fixfails=<file> opens that
   // file's row with its Fix failures preview, as the row's own button does (askIssue(draftFix)). Each is read once, for
   // the project the address names (?repo=, none: the one shown), then cleared from the address; a value this page has
   // no filter or file for is refused, named in the line.
   function fromAddress() {
-    const p = S.ctx.param, filter = p('filter'), file = p('fixfails'), repo = p('repo');
+    const p = S.ctx.param, filter = p('filter'), inspect = p('testFile'), file = inspect ?? p('fixfails'), repo = p('repo');
     if ((filter === null && file === null) || S.d.repo === null || !tests() || (repo !== null && repo !== S.d.repo)) return null;
-    S.ctx.params({ filter: null, fixfails: null });
+    S.ctx.params({ filter: null, fixfails: null, testFile: null });
     let note = null;
     if (filter !== null) {
       if (filter === 'all' || MARKS.some(([k]) => k === filter)) S.filter = filter;
@@ -703,11 +704,15 @@
     if (file === null) return note;
     const found = list(tests().files).find((x) => obj(x) && x.file === file);
     if (found && window.CT_SHELL.historicalTestFile(found)) {
-      return `Not opened for Fix failures: ${file} is no longer tracked on main. Inspect its history under Edits, Removed & Actions.`;
+      return `Not opened${inspect === null ? ' for Fix failures' : ''}: ${file} is no longer tracked on main. Inspect its history under Edits, Removed & Actions.`;
     }
     const f = found && window.CT_SHELL.activeTestFile(found) ? found : null;
     if (!f) return `Not opened: the Tests page has no test file ${file}.`;
     reveal(file);
+    if (inspect !== null) {
+      S.keep = { act: 'open', file };
+      return note;
+    }
     if (!fixable(f).length) return `No Fix failures for ${file}: no failure of it counts that a card's change did not cause.`;
     // With Skip GitHub issues for: Tests page actions On (noIssue()), askIssue() starts a card at once: an address never does that,
     // so the row opens and its own Fix failures button is the one press that starts it.

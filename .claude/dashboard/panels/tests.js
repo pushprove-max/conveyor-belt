@@ -799,7 +799,7 @@
     S.ctxs[which] = ctx; if (which === 'set') S.setEl = el; else S.el = el;
     const same = S.raw === d && S.read === read && S.repo === view.repo;
     if (!same) take(d, view, read, ctx);
-    const note = which === 'tests' ? fromAddress() : null;  // Health's ask in the address (?filter=, ?fixfails=), with its project drawn
+    const note = which === 'tests' ? fromAddress() : null;  // Read the file or filter with its project drawn.
     if (S.held) { S.late = true; if (note) say(note, 'tests'); return; }
     draw(same ? which : undefined);
     if (note) say(note, 'tests');
@@ -913,8 +913,8 @@
     // A value saved here waits for a snapshot begun after its answer, though the part be the same as the last.
     same(el, d, ctx) {
       const read = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
-      // Health's ask in the address (fromAddress()) is read on the same part too: back to an unchanged Tests tab.
-      if ((S.pending.size && read !== S.read) || ctx.param('filter') !== null || ctx.param('fixfails') !== null || S.searchTimer !== null || S.searchDirty) render('tests')(el, d, ctx);
+      // Read a new file or filter even when the Tests tab has the same data.
+      if ((S.pending.size && read !== S.read) || ctx.param('filter') !== null || ctx.param('fixfails') !== null || ctx.param('testFile') !== null || S.searchTimer !== null || S.searchDirty) render('tests')(el, d, ctx);
     },
   });
   // Test settings (#1088): the Tests tab's settings, a panel of their own after the Tests panel, from the same part.

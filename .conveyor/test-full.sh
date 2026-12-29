@@ -226,22 +226,47 @@ OUTKB=
 # and no file of another run holds a share there, for share_run to wait for. Fails when it can start.
 nostart() { share_noroom "$tmp" 0 && [ "$(share_others "$tmp")" = 0 ]; }
 # notstarted <folder> <exit>: whether share_run, with temp folder <folder> and exit <exit>, did not start its command:
-# the exit SHARE_NOSTART, or its <folder>.noroom note (no room for its share after its wait). Such a file, as one
+# the exit SHARE_NOSTART, or its <folder>.noroom note (could not take its share). Such a file, as one
 # nostart refuses, is printed `-- notrun <file>`, not `-- FAIL <file>`: a problem of the host, not a failed test, so
 # it is no red file of main and gets no fix card; the run still exits 1, so it does not pass. Bug: it was printed
 # failed, and a whole-suite run counted it as a red file.
 notstarted() { [ "$2" = "$SHARE_NOSTART" ] || [ -s "$1.noroom" ]; }
-# runone exits 0 when the file passed, 2 when it did not start (`-- notrun <file>`), else 1.
+# nodesig <tap file> <test file>: prints the signal name when node --test reports that <test file>'s child process was
+# killed by a signal (exitCode: ~, code: 'ERR_TEST_FAILURE', signal: '<SIG>'), since node --test exits 1 instead of
+# > 128 in that case.
+nodesig() { # <tap file> <test file>
+  [ -s "$1" ] || return 1
+  awk -v f="$2" -v p="$PWD/$2" '
+    /^not ok [0-9]+ - / {
+      n = $0; sub(/^not ok [0-9]+ - /, "", n)
+      blk = (n == f || n == p); iny = 0; en = 0; cf = 0; sig = ""; next
+    }
+    blk && /^  ---$/ { iny = 1; next }
+    iny && /^  \.\.\.$/ { if (en && cf && sig != "") { print sig; found = 1; exit }; blk = 0; iny = 0; next }
+    iny && /^  exitCode: ~$/ { en = 1 }
+    iny && /^  code: '\''ERR_TEST_FAILURE'\''$/ { cf = 1 }
+    iny && /^  signal: '\''[A-Z0-9]+'\''$/ { sig = $0; sub(/^  signal: '\''/, "", sig); sub(/'\''$/, "", sig) }
+    END { if (!found) exit 1 }' "$1"
+}
+# runone exits 0 when the file passed, 2 when it did not start (`-- notrun <file>`), else 1 (or the exit over 128 of a
+# killed file when RERUN is set).
 runone() { # <test file> <n>
-  local t=$1 stamp=$tmp/$2.stamp tt=$tmp/$2.times c n st s e r why a ef ct='' x ns=''
+  local t=$1 stamp=$tmp/$2.stamp tt=$tmp/$2.times c n st s e r why a ef ct='' x ns='' tap='' sig='' sig_n=''
   case $t in
     *.mjs)
       # The suite counts one mark per Node file. Keep the reporter's per-case marks off.
       local NODE_OPTIONS=${NODE_OPTIONS:-} CONVEYOR_TEST_LOG=''
-      nodereport
+      [ -n "$RERUN" ] || nodereport
       mapfile -t c < <(nodecases "$t")
       [ ${#c[@]} = 0 ] || share_partial
-      c=(node --max-old-space-size=4096 --test "${c[@]}" "$t") ;;
+      if [ -n "$RERUN" ]; then
+        tap=$tmp/$2.tap
+        [[ $NODE_OPTIONS == *--test-reporter=* ]] || NODE_OPTIONS+=" --test-reporter=spec --test-reporter-destination=stdout"
+        export NODE_OPTIONS
+        c=(node --max-old-space-size=4096 --test "${c[@]}" --test-reporter=tap --test-reporter-destination="$tap" "$t")
+      else
+        c=(node --max-old-space-size=4096 --test "${c[@]}" "$t")
+      fi ;;
     *.py)
       mapfile -t c < <(pycases "$t")
       [ ${#c[@]} = 0 ] || share_partial
@@ -282,6 +307,10 @@ runone() { # <test file> <n>
     ! notstarted "$tmp/$2.tmp" "$st" || ns=1
     [ -z "$OUTKB" ] || [ "$a" = 0 ] \
       || { echo "test-full: $t printed $OUTKB KB or more, or its output could not be written, and its output's share of the space under $SPACE is $OUTKB KB (the host file's testTmpMB, $SHARE MB): its output is cut there, and it fails"; st=1; }
+    if [ -n "$tap" ] && [ -z "$ns" ] && [ "$st" = 1 ] && { [ -z "$OUTKB" ] || [ "$a" = 0 ]; } \
+      && sig=$(nodesig "$tap" "$t") && sig_n=$(kill -l "$sig" 2>/dev/null) && [[ $sig_n =~ ^[1-9][0-9]*$ ]]; then
+      st=$((128 + sig_n))
+    fi
     # The runner's line of the file, only in the form case_times() writes; else (no line: a case not timed) the shell's.
     x=; [ -z "$ct" ] || x=$(share_casetime "$t" "$ct")
     if [ -n "$ns" ]; then :; elif [ -n "$x" ]; then printf 'TESTRUN sec\t%s\t%s\n' "$t" "$x"; else
@@ -289,8 +318,13 @@ runone() { # <test file> <n>
       NR == 2 || NR == 4 { n[NR] = c($1) + c($2) } END { printf "TESTRUN sec\t%s\t%.1f\t%.1f\n", f, b - a, n[4] - n[2] }' "$tt"; fi
   fi
   [ -z "$ns" ] || { echo "-- notrun $t"; return 2; }
-  if [ "$st" = 0 ]; then echo "-- ok $t"; r=ok; else echo "-- FAIL $t"; r=failed; fi
+  if [ "$st" = 0 ]; then echo "-- ok $t"; r=ok
+  else
+    [ -z "$RERUN" ] || [ "$st" -le 128 ] || echo "test-full: $t was killed (exit $st)"
+    echo "-- FAIL $t"; r=failed
+  fi
   [ ! -d "$LOG" ] || [ "$(marks)" != "$n" ] || [ "$(marks -newer "$stamp")" != 0 ] || { mkdir -p "$LOG/cases/$r" && : > "$LOG/cases/$r/${t//\//:}"; }
+  [ -z "$RERUN" ] || [ "$st" -le 128 ] || return "$st"
   [ "$st" = 0 ]
 }
 # The engine's case files in one run of the engine's runner (above): PFRT, a name no file has, holds their place in
@@ -490,7 +524,7 @@ if [ "$MODE" = serial ]; then
   i=0; for t in "${files[@]}"; do i=$((i + 1)); giveway
     planfile "$t" || exit 2
     if [ "$t" = "$PFRT" ]; then runpfr "$i" || rc=1; cat "$tmp/$i.runlog" >> "$RUNLOG"; continue; fi
-    runlog "== $t"; runone "$t" "$i"; case $? in 0) runlog "-- ok $t" ;; 2) rc=1; runlog "-- notrun $t" ;; *) rc=1; runlog "-- FAIL $t" ;; esac; done
+    runlog "== $t"; runone "$t" "$i"; st=$?; case $st in 0) runlog "-- ok $t" ;; 2) [ "$rc" -gt 128 ] || rc=1; runlog "-- notrun $t" ;; *) if [ -n "$RERUN" ] && [ "$st" -gt 128 ]; then rc=$st; elif [ "$rc" -le 128 ]; then rc=1; fi; runlog "-- FAIL $t" ;; esac; done
   ended
 fi
 # Parallel: at most AT files at once, and never more than the pool has slots. A file that is no engine runner holds a slot while it
@@ -547,7 +581,7 @@ reap() { # one file that ended: its output printed, its result counted
   t=${files[${job[$p]} - 1]}
   runningkb=$((runningkb - reserved[$p]))
   unset "reserved[$p]"
-  cat "$tmp/${job[$p]}.out"; [ "$st" = 0 ] || rc=1
+  cat "$tmp/${job[$p]}.out"; [ "$st" = 0 ] || if [ -n "$RERUN" ] && [ "$st" -gt 128 ]; then rc=$st; elif [ "$rc" -le 128 ]; then rc=1; fi
   # The engine's case files (runpfr): their lines in the run's log, each failed when the worker ended before it wrote
   # them (slot_mine, below).
   if [ "$t" = "$PFRT" ]; then

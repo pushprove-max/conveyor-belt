@@ -58,3 +58,30 @@ t_mockupmixed() {
   loop control release 7 "$id" >/dev/null || fail "mixed release failed"
   jq -e '.held == []' "$ST/control.json" >/dev/null || fail "mixed release left #7 held"
 }
+
+# A <pre> that only a style comment names used to stop the frame search of a large mockup, and its card blocked (#4500).
+t_mockuplargestyles() {
+  setup '[]'
+  local d=$T/$CASE css
+  css=$(printf '.x%.0s { color: red; }\n' {1..22000})
+  printf '<style>/* a <pre> here */\n%s</style><h2>Board</h2><p>x</p>' "$css" > "$d/none.html"
+  printf '<style>/* a <pre> here */\n%s\n.ok { color: green; }</style><h2>Pulse</h2><pre><b class="ok">Pay</b></pre>' "$css" > "$d/pre.html"
+  # E1: a </style inside a <pre> dropped the frame, and an unclosed <pre in <style> consumed </style> and hid the heading.
+  printf '<pre><!-- </style -->Pay</pre>' > "$d/inpre.html"
+  printf '<style>/* <pre class="ok" */</style><h2>Pulse</h2><pre>Pay</pre>' > "$d/eatstyle.html"
+  # A <style> inside an HTML comment must not swallow headings or frames after it.
+  printf '<!-- <style> --><h2>Pulse</h2><pre>Pay</pre>' > "$d/cmtstyle.html"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in "d=$d"'
+    [ "$(wc -c < "$d/none.html")" -gt 400000 ] || { echo "the mockup is not large"; exit 1; }
+    out=$(mockupframes "$d/none.html" 2>&1) && [ -z "$out" ] || { echo "no frame: $out"; exit 2; }
+    out=$(mockupframes "$d/pre.html" 2>&1) || { echo "frame: $out"; exit 3; }
+    [[ $out == *"ok: color: green"*"## Pulse"*"width 3"*"{ok}Pay{/}"* ]] || { echo "frame: ${out:0:400}"; exit 4; }
+    out=$(mockupframes "$d/inpre.html" 2>&1) || { echo "inpre: $out"; exit 5; }
+    [ "$out" = "$(printf "## \nwidth 3\nPay")" ] || { echo "inpre: $out"; exit 6; }
+    out=$(mockupframes "$d/eatstyle.html" 2>&1) || { echo "eatstyle: $out"; exit 7; }
+    [ "$out" = "$(printf "## Pulse\nwidth 3\nPay")" ] || { echo "eatstyle: $out"; exit 8; }
+    out=$(mockupframes "$d/cmtstyle.html" 2>&1) || { echo "cmtstyle: $out"; exit 9; }
+    [ "$out" = "$(printf "## Pulse\nwidth 3\nPay")" ] || { echo "cmtstyle: $out"; exit 10; }'
+  [ "$RC" = 0 ] || fail "a large mockup: $(cat "$T/$CASE/run.out")"
+}

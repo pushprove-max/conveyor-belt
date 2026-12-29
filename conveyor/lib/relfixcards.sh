@@ -95,8 +95,7 @@ relfixcards() { # <version>
     jq -c --arg f "$(casefile "$(jq -r .case <<<"$c")")" '{file: $f, case, line, verdict}' <<<"$c"
   done | jq -cs .) || return 1
   # Keep the suite verdict for files with no rerun. One failed case keeps a mixed file in the list.
-  todo=$(jq -c --slurpfile o <(printf '%s' "$fx") --slurpfile own <(printf '%s' "$own") '
-    def esc: gsub("(?<c>[\\\\.*+?^$()\\[\\]{}|])"; "\\\(.c)");
+  todo=$(jq -c --slurpfile o <(printf '%s' "$fx") --slurpfile own <(printf '%s' "$own") "$NAMEMATCHJQ"'
     reduce .files.failed[] as $f ([]; if IN(.[]; $f) then . else . + [$f] end)
     | map(. as $f | ($own[0] | map(select(.file == $f))) as $runs
       | {file: $f, passed: ($runs != [] and all($runs[]; .verdict == "flaky")),
@@ -104,7 +103,7 @@ relfixcards() { # <version>
            | if (.line | length) == 0 then "\(.case) failed"
              elif ($runs | length) > 1 then "\(.case) failed: \(.line)"
              else .line end) // null),
-         named: any($o[0][]; test("(^|[^A-Za-z0-9._/-])" + ($f | esc) + "($|[^A-Za-z0-9_/-])"))})' <<<"$r") || return 1
+         named: any($o[0][]; hasname($f))})' <<<"$r") || return 1
   jq -r --arg v "$v" 'map(select(.passed)) | select(length > 0) | "conveyor: release-run fixcards: files left out of \($v) because their rerun passed: \(length)"' <<<"$todo"
   jq -r --arg v "$v" '.[] | select(.passed == false and .named) | "conveyor: release-run fixcards: \(.file) is named by an open fix card of \($v): no card for it"' <<<"$todo"
   jq -e 'all(.[]; .passed)' <<<"$todo" > /dev/null && return 0

@@ -317,10 +317,9 @@ share_guard() {
 # checkout ($PWD) and the folder hold its share together, or one new file there is at the size limit: these are seen
 # only once the command has ended, and a file run beside it in a parallel suite that wrote them while it ran fails it
 # too, as nothing tells which file wrote them. The command starts only once its share is taken (share_take, which
-# waits for room): when it cannot be, `<label> did not start: <why>` and exit 1, and when that is for want of room
-# (share_take's SHARE_NOROOM: a host problem, not a failed test) <folder>.noroom holds the line too, for the caller to
-# tell such a file from one that failed. When <folder> or that .noroom file cannot be made (a full space, or one out
-# of inodes), `<label> did not start: ...` and exit SHARE_NOSTART (75), for the caller to
+# waits for room): when it cannot be, `<label> did not start: <why>`, <folder>.noroom holds the line for the caller to
+# tell such a file from one that failed, and exit 1. When <folder> or that .noroom file cannot be made (a full space,
+# or one out of inodes), `<label> did not start: ...` and exit SHARE_NOSTART (75), for the caller to
 # tell such a file from one that failed: no command's exit is 75 here, as a command's own 75 is 1. A TERM, INT or HUP
 # to it is passed to the command, and the folder is still removed; a run stopped with KILL leaves the folder to its
 # caller's own temp folder, which <folder> is in. It runs in a subshell of its own, so its traps are not its caller's.
@@ -341,7 +340,7 @@ share_run() (
   local SHARE_MARK='' label=$1 ft=$2 g c='' k st o f pr peak sample; shift 2
   mkdir "$ft" || { echo "$label did not start: its temp folder $ft could not be made"; return "$SHARE_NOSTART"; }
   trap 'rm -rf "$ft"; exit 143' TERM INT HUP
-  share_take "$ft" || { echo "$label did not start: $SHARE_WHY"; rm -rf "$ft"; [ -z "$SHARE_NOROOM" ] && return 1
+  share_take "$ft" || { echo "$label did not start: $SHARE_WHY"; rm -rf "$ft"
     { echo "$label did not start: $SHARE_WHY" > "$ft.noroom"; } 2>/dev/null && return 1; return "$SHARE_NOSTART"; }
   # Keep only one belt share in share_take. The batch may write its full reservation.
   local limit="$LIMKB KB (the host file's testTmpMB, $SHARE MB)"

@@ -1073,7 +1073,7 @@ export const SAYS = {
     'Split the PROD stack', 'held on the Board', 'Landed one', 'Landed 1 h 00 min ago'],
     empty: 'The floor is empty', failed: 'The Board could not read Belt 3D' },
   tests: { title: 'Tests', count: '', data: ['Timed Files', 'conveyor/tests/merge.test.sh', 'Slower than usual',
-    'Test Limits & Survey', 'Slow on purpose', 'conveyor/tests/e2e.test.sh · runs the whole loop'],
+    'Pack Test Settings & Survey', 'Slow on purpose', 'conveyor/tests/e2e.test.sh · runs the whole loop'],
     empty: 'No tests to show', failed: 'The Board could not read the tests' },
   // With no run going the tab opens on the Scoreboard (#1177), which reads the runs when it is shown.
   bench: { title: 'Benchmarks', count: '', data: ['Scoreboard', 'Plan a Run','This page answers: Which way of building a change resolves the most real issues', 'Reading the runs…'],

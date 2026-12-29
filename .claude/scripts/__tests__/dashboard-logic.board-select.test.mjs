@@ -14,12 +14,12 @@ const node = (tag, cls, text) => ({ tag, className: cls || '', text: text ?? '',
 const textOf = (n) => (typeof n === 'string' ? n : [n.text, ...n.kids.map(textOf)].join(''));
 const list = (l) => (Array.isArray(l) ? l : []);
 
-// One Board: the two parts loaded on one set of shared names, as panels/board.js gives them. d: the project on
+// One Board: the parts loaded on one set of shared names, as panels/board.js gives them. d: the project on
 // screen (S.d); order: the control record's order. on.hide: the Board's filter hides every card (shape); on.sent:
 // what send() was asked; on.switchTo: the project send() puts on screen (the owner picks another one while the batch
 // is out); on.refuse: the issue ids send() answers not done.
 function board(d, order) {
-  const S = { d, ctx: { h: node, chip: (t) => node('span', 'chip', t), setText() {}, tag: (r) => node('span', 'tag', r) }, released: new Set() };
+  const S = { d, ctx: { h: node, chip: (t) => node('span', 'chip', t), setText() {}, renew() {}, tag: (r) => node('span', 'tag', r) }, released: new Set() };
   const on = { hide: false, sent: [], said: [], bar: [], switchTo: null, refuse: [], clicks: {}, wait: null };
   const parts = {};
   const shared = {
@@ -41,13 +41,16 @@ function board(d, order) {
   const fill = (el, t, url) => { el.dataset.url = url; el.append(t); return el; };
   const window = { DASH_APP: { part: (name, fn) => { parts[name] = fn; }, text: { fill, pathsIn: () => [] }, waitLine: { text: 'wait' } } };
   const context = { window, document: { addEventListener() {} } };
+  window.DASH_APP.use = (name, ctx) => parts[name](ctx);
+  vm.runInNewContext(read('verify-ui.js'), context);
   vm.runInNewContext(read('board-followups.js'), context);
   vm.runInNewContext(read('board-select.js'), context);
   shared.pinIds = parts['board-followups'](shared).pinIds;
   // The Board's .board node, whose press listener selects a row, and the panel el that holds it. A draw is the
   // selection's part of it (selDrawn).
-  const b = { addEventListener: (t, fn) => { on.clicks[t] = fn; }, after() {} };
+  const b = { addEventListener: (t, fn) => { on.clicks[t] = fn; }, before() {}, querySelectorAll: () => [] };
   const el = { querySelector: (q) => (q === '.board' ? b : null), querySelectorAll: () => [] };
+  b.parentElement = el;
   shared.draw = () => sel.selDrawn(el);
   const sel = parts['board-select'](shared);
   shared.draw();

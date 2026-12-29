@@ -43,7 +43,7 @@ test('Push & Checks: with no fullTest.runs, a release cut on an older pass does 
   const box = show({ last: actionLast() }, { kind: 'release', version: '1.36.0', sha: NEW, step: 'release', state: 'released',
     suiteResult: 'passed', since: iso(T0 - 5 * H), ended: iso(T0 - H), done: 1043, failed: 0 });
   assert.match(said(box), new RegExp(`^failed Failed on ${OLD}: 2 cases failed`), said(box));
-  assert.ok(box.querySelector('.board-push-fold'), 'the failed-cases fold of the action run');
+  assert.ok(box.querySelector('.failed-box'), 'the failed-tests rows of the action run');
 });
 
 // Bug (review E3): a run of the action cut at its time limit (stopped in suite-runs.jsonl, cut in its record) lost its
@@ -60,14 +60,14 @@ test('Push & Checks: a run cut at its time limit keeps its cut chip and reason',
 test('Push & Checks: the action record of another run on the same commit is not drawn under the run', () => {
   const box = show({ last: actionLast({ sha: NEW, started: null }), runs: [line()] });
   assert.match(said(box), new RegExp(`^failed Failed on ${NEW}: 1043 done, 2 failed, by Run full test suite`), said(box));
-  assert.equal(box.querySelector('.board-push-fold'), null, 'no failed-cases fold of the other record');
+  assert.equal(box.querySelector('.failed-box'), null, 'no failed-tests rows of the other record');
   assert.equal(box.querySelector('[data-figure="yield"]'), null, 'no test-slot wait of the other record');
 });
 
 // Bug it catches: the match by start dropped the parts of the run's own record (same start and commit) too.
 test('Push & Checks: the newest action run draws its own failed-cases fold and wait under the line', () => {
   const st = iso(T0 - 2 * H), box = show({ last: actionLast({ sha: NEW, started: st }), runs: [line({ started: st })] });
-  assert.ok(box.querySelector('.board-push-fold'), 'the failed-cases fold of its record');
+  assert.ok(box.querySelector('.failed-box'), 'the failed-tests rows of its record');
   assert.ok(box.querySelector('[data-figure="yield"]'), 'its test-slot wait');
   assert.doesNotMatch(flat(box), /Release panel/, 'no Release link under the action run');
 });
@@ -80,7 +80,7 @@ test('Push & Checks: an action record with no started key, from the engine befor
   const cut = show({ last: actionLast({ time: end, sha: NEW, state: 'cut', reason, cases: [], unconfirmed: [] }), runs: [line({ state: 'stopped', done: 2, failed: 0 })] });
   assert.match(said(cut), new RegExp(`^cut Cut short on ${NEW}: ${reason}`), said(cut));
   const red = show({ last: actionLast({ time: end, sha: NEW }), runs: [line()] });
-  assert.ok(red.querySelector('.board-push-fold'), 'the failed-cases fold of its own record');
+  assert.ok(red.querySelector('.failed-box'), 'the failed-tests rows of its own record');
   // Which record is the run's own (ownRecord): dashboard-logic.board-push.test.mjs.
 });
 

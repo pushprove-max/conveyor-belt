@@ -123,8 +123,7 @@ nothing else.'
 RELANSWER='Answer with the notes alone, in Markdown, and nothing else.'
 # The heading the style file's text is given under, after the rules of RELNOTES, RELFIRST and RELFIX.
 RELSTYLEHEAD=$'\n\n# The layout of this project\'s release notes\n\n'
-RELNOTESHEAD='Write the release notes of a new release of this project, from the issues that landed since the last release and
-the subjects of its commits, given below. They are for the people who use the project, not for its developers.'
+RELNOTESHEAD='Write release notes for users from the issues and commit subjects below. They cover changes since the last release.'
 RELNOTESLAYOUT='- Begin with the line "# VERSION", then one sentence that says what this release is about.
 - HEADINGS No "###" headings.
 - Plain-English bullets about the effect for the user, one change per bullet.'
@@ -198,6 +197,10 @@ relnotes() { # <version> <last tag, or empty> <commit> <file>
     relbytes "$try"
     [ "$REPLY" -le "$max" ] && break
   done
+  if [ "$REPLY" -gt "$max" ]; then
+    echo "The release notes prompt needs $REPLY bytes without issue bodies. RELNOTES_MAX is $max. Save the notes in $4, or commit docs/releases/$1.md and push it to the remote release head"
+    return 1
+  fi
   p=$try
   relask "$p" "$4.raw" || return 1; relraw "$4" "$4.raw" 'the draft'; relsources "$4" "$p"
   first=$(grep -m 1 -v '^[[:space:]]*$' "$4.raw" | cut -c 1-200) # read before reltrace() replaces the raw answer with its kept lines

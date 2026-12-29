@@ -28,7 +28,9 @@ test('Build prompt row: shows the record value lean with its help text and Full 
   const w = shown('lean');
   assert.ok(row(w), `no Build prompt row on the Rules tab: ${rulesP(w).textContent.slice(0, 300)}`);
   assert.match(row(w).textContent, /Build prompt/);
-  assert.ok(row(w).textContent.includes(HELP), `the row lacks its help text: ${row(w).textContent}`);
+  const brief = row(w).querySelector('.rules-what');
+  const more = row(w).querySelector('.rule-help .rule-explanation');
+  assert.equal(brief.textContent + more.textContent, HELP);
   assert.deepEqual(pressed(w), ['lean'], 'the record value lean is not the pressed choice');
   assert.deepEqual(await sent(w, () => act(row(w), 'build-prompt-lean').click()), [], 'a click on the value in force sent a change');
   assert.deepEqual(await sent(w, () => act(row(w), 'build-prompt-full').click()),

@@ -5,7 +5,7 @@
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { full, deliver, next, iso, cases, settle } from './dashboard-view.helpers.mjs';
-import { v2, live, two, $ } from './dashboard-view.ct2-helpers.mjs';
+import { v2, live, two, $, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const query = (w) => new URL(w.location.href).searchParams;
@@ -134,8 +134,8 @@ test('A tip open on a head tile closes when a fit hides that tile', () => {
   mark.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
   assert.equal($(w, '#tip').hidden, false, 'the tip opens');
   room = 1000;
-  Object.defineProperty(w, 'innerWidth', { configurable: true, value: w.innerWidth - 400 });
-  w.dispatchEvent(new w.Event('resize'));
+  // Keep the desktop strip. On a phone the tiles scroll together and none hide.
+  resizeTo(w, 1200, w.innerHeight);
   assert.equal(mark.closest('.stat').hidden, true, 'the fit hides Cost, 7 days');
   assert.equal($(w, '#tip').hidden, true, 'the tip of the hidden tile is closed');
 });

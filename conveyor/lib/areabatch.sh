@@ -14,6 +14,10 @@ fullarea() { # <commit> <test file>
   [ -n "$a" ] || a=$(filearea "" "$2") || a=''
   printf '%s\n' "${a:-other}"
 }
+# Shared jq literal-name matcher for fullfix() (lib/fullfix.sh) and relfixcards() (lib/relfixcards.sh).
+# shellcheck disable=SC2034 # NAMEMATCHJQ is read by fullfix.sh and relfixcards.sh
+NAMEMATCHJQ='def esc: gsub("(?<c>[\\\\.*+?^$()\\[\\]{}|])"; "\\\(.c)");
+  def hasname($n): test("(^|[^A-Za-z0-9._/-])" + ($n | esc) + "($|[^A-Za-z0-9_/-])");'
 # The bundles of <file> (a JSON object a line, each with its area, as fullarea() gives it): one line {area, first,
 # cases} for each AREA_BATCH objects of an area, the areas in sorted order and the objects of an area in the order of
 # <file>; first is true on the first bundle of each area.

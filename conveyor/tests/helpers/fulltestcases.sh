@@ -1,6 +1,27 @@
 # SPDX-License-Identifier: Apache-2.0
 # Case helpers of fulltest.test.sh. landasfill.test.sh also uses the push lock wait.
 
+# Stand-in files fail in the whole run and individually. Read the rerun list just once per pass.
+ftfailfiles() { # <count> <reason>
+  echo "$1 $2" > "$STUB/failures"
+  tune '.test.full = ". \"$STUB/full-cmd\""'
+  cat > "$STUB/full-cmd" <<'EOF'
+rr=${CONVEYOR_TEST_RERUN:-}; log=$CONVEYOR_TEST_LOG/run.log; echo "h ${rr:+alone}" >> "$STUB/fulls"
+declare -A pass=()
+if [ -n "$rr" ]; then while IFS=$'\t' read -r k f _ || [ -n "$k" ]; do [ "$k" != pass ] || pass[$f]=1; done < "$rr"; fi
+exec {lfd}>>"$log"
+read -r count reason < "$STUB/failures"
+for i in $(seq -w 1 "$count"); do
+  f=n$i.test
+  [ -z "${pass[$f]:-}" ] || continue
+  printf '== %s\n./%s: line 3: %s\n' "$f" "$f" "$reason"
+  printf '== %s\n-- FAIL %s\n' "$f" "$f" >&"$lfd"
+done
+exec {lfd}>&-
+exit 1
+EOF
+}
+
 # Block on the release hold's shared landing lock (taken by pushnow() before forking and held until push() exits after
 # pushlast() clears $ST/pushing) instead of polling every 0.1 s.
 ftpushdone() { flock -w "${WAIT_CEILING:-120}" "$ST/release.landing" true && [ ! -e "$ST/pushing" ] || fail "push-now did not end: $(cat "$ST/pushnow.log" "$ST/cards.jsonl" 2>&1)"; }

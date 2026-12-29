@@ -22,7 +22,8 @@ window.DASH_APP.part('board-runs', ({ S, short, num, byOf, foldOpen }) => {
       if (num(r.flaky) > 0 && state !== 'flaky') result.append(S.ctx.chip(`${r.flaky} flaky`, 'warn'));
       start.append(byOf(r));
       const files = row.insertCell(), duration = row.insertCell(), age = row.insertCell();
-      files.append(`${num(r.done) ?? 0} done, ${num(r.failed) ?? 0} failed`);
+      const counts = [num(r.done) !== null ? `${r.done} done` : '', num(r.failed) !== null ? `${r.failed} failed` : ''].filter(Boolean);
+      files.append(counts.length ? counts.join(', ') : '—');
       duration.append(sec > 0 ? S.ctx.dur(sec) : '—');
       age.className = 'board-push-age';
       if (S.ctx.parse(r.time) !== null) age.append(S.ctx.since(r.time, ' ago'));

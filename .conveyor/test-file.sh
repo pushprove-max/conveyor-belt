@@ -134,7 +134,7 @@ hostline() { [ ! -d "${CONVEYOR_TEST_LOG:-}" ] || printf 'TESTRUN host\t%s\t%s\n
 nostart() { hostline "$1"; echo "test-file: $1; $f not run" >&2; exit 2; }
 # atexit, the runner's EXIT trap: removes its temp folder; and when share_run did not start the file (st, its exit,
 # is SHARE_NOSTART: its folder, or the note below, could not be made, a space out of room or inodes; or its
-# <folder>.noroom note, the `<label> did not start: <why>` line, is there: no room for the share), logs the host line
+# <folder>.noroom note, the `<label> did not start: <why>` line, is there: could not take the share), logs the host line
 # and exits 2 as nostart does, with no second print of the reason share_run printed. It is the one place each way of running the file ends, so no way of them can leave the host line out.
 # Bug #3187: share_run returned 1 with no host line, so a card's test step took the file for a failed test and, as it
 # passed when run again, recorded it as flaky.

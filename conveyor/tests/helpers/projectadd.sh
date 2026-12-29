@@ -168,7 +168,8 @@ class H(http.server.BaseHTTPRequestHandler):
         p = urllib.parse.urlsplit(self.path).path
         if p.endswith("/_apis/wit/wiql"):
             q = body.get("query", "")
-            ids = [4] if "'New'" in q else [4, 9]
+            # The only open item has never been closed.
+            ids = [] if "EVER [System.State]" in q else [4] if "'New'" in q else [4, 9]
             self._send(200, {"workItems": [{"id": i} for i in ids]})
         elif p.endswith("/_apis/wit/workitemsbatch"):
             ids = body.get("ids") or []

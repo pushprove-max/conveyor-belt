@@ -119,8 +119,27 @@ mockupframes() { # <html file>
           | select(.[0] | ascii_downcase | IN("color", "background", "font-weight", "font-style", "text-decoration"))
           | "\(.[0]): \(.[1] | gsub("(?<x>var\\(\\s*(?<n>--[\\w-]+)[^)]*\\))"; .x + (if $root[.n] then " (\($root[.n]))" else "" end)))"]
         | "\($c): \(if . == [] then "no rule" else join("; ") end)"] | join("\n") + "\n";
+    # Each heading and <pre> with the text up to its own end tag. One lazy search for both passes the limit of the regex
+    # engine on a large file with a tag that no end tag closes (a <pre> in a style comment), so the tags are paired
+    # here. A start tag inside a <style> element is skipped; comments outside <style> do not open one.
+    def blocks: . as $h
+      | (reduce (match("<!--|-->|<style(?:\\s[^>]*)?>|</style\\s*>"; "gi") | {t: (.string | ascii_downcase), a: .offset, b: (.offset + .length)}) as $x
+          ({s: null, c: false, r: []};
+          if .s != null then (if ($x.t | startswith("</style")) then .r += [{a: .s, b: $x.b}] | .s = null else . end)
+          elif .c then (if $x.t == "-->" then .c = false else . end)
+          elif $x.t == "<!--" then .c = true
+          elif ($x.t | startswith("<style")) then .s = $x.a
+          else . end)
+        | if .s != null then .r + [{a: .s, b: ($h | length)}] else .r end) as $st
+      | [match("</(h[1-6]|pre)\\s*>"; "gi") | {n: (.captures[0].string | ascii_downcase), a: .offset, b: (.offset + .length)}] as $ends
+      | foreach (match("<(h[1-6]|pre)(?:\\s[^>]*)?>"; "gi") | {n: .captures[0].string, a: .offset, b: (.offset + .length)}) as $o ({p: 0};
+          .e = null
+          | if $o.a < .p or any($st[]; $o.a >= .a and $o.a < .b) then . else
+              .e = first(($ends[] | select(.a >= $o.b and .n == ($o.n | ascii_downcase))), null)
+              | if .e then .p = .e.b else . end end;
+          select(.e) | [$o.n, $h[$o.b:.e.a]]);
     $html
-    | reduce (match("<(h[1-6]|pre)(?:\\s[^>]*)?>([\\s\\S]*?)</\\1\\s*>"; "gi") | [.captures[0].string, .captures[1].string // ""]) as [$t, $in]
+    | reduce blocks as [$t, $in]
       ({h: "", f: [], c: []}; if ($t | ascii_downcase) == "pre" then
          ($in | gsub("\r"; "") | txt | sub("^\n"; "") | sub("\n+$"; "")) as $x
          | ($in | gsub("\r"; "") | marks) as $m

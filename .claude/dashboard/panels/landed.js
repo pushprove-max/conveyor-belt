@@ -13,8 +13,8 @@
 // Under the day's sum, each project's line shows its landings and their spend. Once all its landings are read,
 // three chips show accepted findings, declined findings and fix rounds for those cards. The live part holds the
 // day's newest cards; the older ones come from the history (older below).
-// A card with no GitHub issue (issue 0) also has body, and filed and filedUrl once File on GitHub filed an issue from it.
-// What File on GitHub asked, by card ("<repo>/<card>"): {busy} while it is out, then {said}, the build machine's answer.
+// A card with no GitHub issue (issue 0) also has body, and filed and filedUrl once Save a record on GitHub filed an issue from it.
+// What Save a record on GitHub asked, by card ("<repo>/<card>"): {busy} while it is out, then {said}, the build machine's answer.
 const FILING = new Map();
 const REVIEWS = window.DASH_APP.use('belt-reviews', {});  // a review line's fold (parts/belt-reviews.js)
 const INSPECT = window.DASH_APP.use('belt-inspect', {});  // the Card Inspector (parts/belt-inspect.js)
@@ -36,7 +36,7 @@ const REPO_COUNT = (d, repo, cs) => {
   const o = d.byRepo && typeof d.byRepo === 'object' && Object.prototype.hasOwnProperty.call(d.byRepo, repo) ? d.byRepo[repo] : null;
   return o && typeof o.count === 'number' && Number.isFinite(o.count) ? o.count : cs.filter(LANDING).length;
 };
-// The rules of File on GitHub, with no page (dashboard-logic.landed.test.mjs). committed: a card that landed a commit,
+// The rules of Save a record on GitHub, with no page (dashboard-logic.landed.test.mjs). committed: a card that landed a commit,
 // whose landed line names one (the only card `conveyor.sh cardissue` files for). fileable: a non-split card whose record
 // as a card with no GitHub issue is still kept, which the snapshot shows by giving its body, a string: `cardissue`
 // files from that record, and refuses a card whose record was dropped (an old record's body is not given either).
@@ -125,7 +125,7 @@ window.DASH_APP.panel({
     // The umbrella of a split, closed with its parts still to land: not already fixed (ctx.splitNotBuilt, app-track.js).
     const split = ctx.splitNotBuilt;
     // The record of a card with no GitHub issue (body: the words it came from): its text, folded and formatted (ctx.md:
-    // headings, lists, bold, code), and File on GitHub, which files an issue with its title and raw body (`conveyor.sh cardissue`, closed at once: the work is on main), or,
+    // headings, lists, bold, code), and Save a record on GitHub, which files an issue with its title and raw body (`conveyor.sh cardissue`, closed at once: the work is on main), or,
     // once one is filed, its link. What the build machine answered shows under it (FILING) until a new part has the link.
     const record = (c) => {
       const box = h('div', 'row-record'), text = h('details', 'row-body'), f = FILING.get(keyOf(c));
@@ -143,9 +143,9 @@ window.DASH_APP.panel({
         return box;
       }
       if (!fileable(c)) return box;
-      const b = h('button', 'btn btn-quiet', 'File on GitHub');
+      const b = h('button', 'btn btn-quiet', 'Save a record on GitHub');
       b.type = 'button'; b.dataset.act = 'card-issue'; b.disabled = !!(f && f.busy);
-      b.setAttribute('aria-label', `File an issue on GitHub from card ${c.card}, with its title and text`);
+      b.setAttribute('aria-label', `Save a record on GitHub from card ${c.card}, with its title and text`);
       b.addEventListener('click', () => {
         const done = (ok, t, error) => { FILING.set(keyOf(c), { said: error || (ok ? `Filed: ${t}` : `Not filed: ${t}`) }); ctx.redraw(); };
         FILING.set(keyOf(c), { busy: true, said: 'Asking the build machine…' }); ctx.redraw();
@@ -153,7 +153,7 @@ window.DASH_APP.panel({
           .then((r) => window.DASH_APP.textOrStatus(r).then((t) => done(r.ok, String(t).trim() || `the build machine answered ${r.status}`)),
             (e) => done(false, window.DASH_APP.NO_ANSWER, e?.localError));
       });
-      box.append(b);
+      box.append(b, h('span', 'row-record-help', "Makes a closed issue with this card's text and commit, so you can find it on GitHub later. It does not start new work."));
       if (f && f.said) box.append(h('span', 'board-from', f.said));
       return box;
     };

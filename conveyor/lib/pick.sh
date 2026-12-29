@@ -431,7 +431,7 @@ relbody() { # <issue> <the issue json, as gh issue view prints it>
   local r s k t release
   release=$(ctl) && release=$(jq -c --arg k "$1" '.released[$k]' <<<"$release") && r=$(jq -r 'objects | .sum' <<<"$release") || return 1
   [ -n "$r" ] || [ ! -e "$RELBODIES/$1.md" ] || { echo "conveyor: #$1 was held after your yes, so its text is not read; release it again" >&2; return 1; }
-  [ -n "$r" ] && s=$(jq -j '.body // ""' <<<"$2" | p_sha256) && [ -n "$s" ] && k=$(p_sha256 < "$RELBODIES/$1.md" 2>/dev/null || :) || { [ -z "$r" ] && printf '%s\n' "$2"; return; }; { t=$(cat -- "$RELBODIES/$1.title" 2>/dev/null) && [ -n "$t" ]; } || { echo "conveyor: #$1: its title at your yes is not kept, so its text is not read; release it again" >&2; return 1; }; set -- "$1" "$(jq -c --arg t "$t" '.title = $t' <<<"$2")"; [ -n "$2" ] || return 1
+  [ -n "$r" ] && s=$(jq -j '.body // ""' <<<"$2" | p_sha256) && [ -n "$s" ] && k=$(p_sha256 < "$RELBODIES/$1.md" 2>/dev/null || :) || { [ -z "$r" ] && printf '%s\n' "$2"; return; }; t=$(reltitle "$1") || return 1; set -- "$1" "$(jq -c --arg t "$t" '.title = $t' <<<"$2")"; [ -n "$2" ] || return 1
   [ "$s" != "$r" ] || { [ "$k" = "$r" ] && jq -e "$SEE"' approvals > 0' >/dev/null 2>&1 <<<"$2"; } || { printf '%s\n' "$2"; return 0; }
   [ "$k" = "$r" ] || { echo "conveyor: #$1 changed after your yes, and its text then is not kept" >&2; return 1; }
   if [ -n "${CARDQUEUE:-}" ]; then

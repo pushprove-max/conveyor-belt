@@ -56,11 +56,13 @@ relfixown() {
 #   text of the yes is not known (`control release` keeps no sum for a closed issue, nor did older copies). Who opened
 #   it is the input's authorAssociation and author, else asked of GitHub (gh issue list gives no authorAssociation).
 # An issue not released is kept as it is. Fails when the control record or who opened an issue cannot be read, or the
-# input is not an array of issues. The record and the kept texts reach jq as files, never as one argument: a few long
+# input is not an array of issues. When a second argument is given, it is used as the control record snapshot instead
+# of reading ctl again. The record and the kept texts reach jq as files, never as one argument: a few long
 # bodies are over the size of one argument (128 KiB on Linux).
-relfixtexts() { # <issues json, with body>
+relfixtexts() { # <issues json, with body> [control json]
   local c x n e s a out='{}'
-  c=$(ctl) && x=$(jq -ce --slurpfile c <(printf '%s' "$c") '$c[0] as $c | arrays | [.[] | ($c.released[.number | tostring] // null) as $r | select($r != null)
+  if [ "$#" -ge 2 ]; then c=$2; else c=$(ctl) || return 1; fi
+  x=$(jq -ce --slurpfile c <(printf '%s' "$c") '$c[0] as $c | arrays | [.[] | ($c.released[.number | tostring] // null) as $r | select($r != null)
       | {n: .number, sum: (if ($r | type) == "object" then $r.sum else null end), body: (.body // ""), who: (if (.authorAssociation | type) == "string" then {authorAssociation, author} else null end)}]' <<<"$1") || return 1
   for n in $(jq -r '.[].n' <<<"$x"); do
     e=$(jq -c --argjson n "$n" 'first(.[] | select(.n == $n))' <<<"$x") && s=$(jq -r '.sum // ""' <<<"$e") || return 1
@@ -78,6 +80,17 @@ relfixtexts() { # <issues json, with body>
     [ "$a" = you ] || out=$(jq -c --arg k "$n" '.[$k] = null' <<<"$out") || return 1
   done
   jq -c --slurpfile o <(printf '%s' "$out") '$o[0] as $o | map((.number | tostring) as $k | if $o | has($k) | not then . elif $o[$k] == null then empty else .body = $o[$k] end)' <<<"$1"
+}
+# The title kept at the owner's release of issue <n> (RELBODIES/<n>.title), printed to stdout.
+# Fails with a message on stderr naming #<n> when the saved title is missing, unreadable, or empty.
+reltitle() { # <issue>
+  local t
+  if [ -f "$RELBODIES/$1.title" ] && t=$(cat -- "$RELBODIES/$1.title" 2>/dev/null) && [ -n "$t" ]; then
+    printf '%s' "$t"
+    return
+  fi
+  echo "conveyor: #$1: its title at your yes is not kept, so its text is not read; release it again" >&2
+  return 1
 }
 # The issues relfixes() (lib/fulltest.sh) found by GitHub's search for `Release fix: <version>`, and each issue the
 # search left out that the owner released with its sum (released {at, sum}) and whose kept text (RELBODIES) has that
