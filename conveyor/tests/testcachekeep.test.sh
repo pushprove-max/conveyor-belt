@@ -134,6 +134,26 @@ t_tclatewrite() {
   [ "$RC" = 0 ] || fail "wrong pass or change reason ($RC): $(cat "$T/$CASE/run.out" "$FXWT.test")"
 }
 
+# An old manifest outside the candidate window cost a read and discarded a clean merge pass.
+t_tcmergewindow() {
+  setup '[]'
+  tune '.test.cache = "manifest" | .test.fileCommand = "true"'
+  fx_wt ':' own.test.sh 't_one() { :; }'
+  fx_in 'cachedeps() { echo "$STUB/tracer.so"; }
+    tc_check() { return 1; }
+    k=$(tc_key own.test.sh) && d=$ST/testcache/v1 && mkdir -p "$d" "$FXWT.deps" || exit 8
+    : > "$FXWT.deps/.stored"
+    printf "pass\town.test.sh\nmain\tmerged\n" > "$FXWT.rerun"
+    echo "F merged" > "$d/$k-0"
+    touch -t 200001010000 "$d/$k-0" || exit 9
+    for ((i=1; i<=TC_CANDIDATES; i++)); do echo "F own.test.sh" > "$d/$k-$i"; done
+    eval "orig_$(declare -f tc_lines)"
+    tc_lines() { echo "$1" >> "$STUB/reads"; orig_tc_lines "$@"; }
+    sharedtests "$FXWT" merged && [ "$(wc -l < "$STUB/reads")" -eq "$TC_CANDIDATES" ] &&
+      grep -qx "off[[:space:]]own.test.sh" "$FXWT.rerun"'
+  [ "$RC" = 0 ] || fail "merge read old candidates or lost the pass: $(cat "$T/$CASE/run.out" "$STUB/reads")"
+}
+
 # Another run's stale manifest dropped an unchanged pass this card never stored.
 t_tcforeignpass() {
   setup '[]'

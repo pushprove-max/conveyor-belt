@@ -12,10 +12,10 @@
 # <worktree>.keptat entry's "kept from the run at <sha>: ", so the test line (testrec(), which puts that entry in place
 # of a why that names no kept run) says both where the pass came from and why it still holds. Given <merged files>
 # (RERUN_FF: the files the fast resolver merged, to which rerunsince() narrowed the list), a pass that does not hold
-# only as main changed a file it read with no conflict (no kept manifest of it reads a merged file or lists its folder)
+# only as main changed a file it read with no conflict (no checked manifest reads a merged file or lists its folder)
 # is kept off too, its why saying so (#2172: bug, it was dropped, so its test ran again though only the tests of the
 # merged files may). The manifest read for that is the one the card's last run kept the file's pass under
-# (<worktree>.deps/.stored, cardstore()); with none there, each kept manifest of the file. Bug: an older pass of
+# (<worktree>.deps/.stored, cardstore()); with none there, the newest TC_CANDIDATES as in tc_check(). Bug: an older pass of
 # another card's version of the test that read a merged file dropped this card's pass, which did not. Each is read
 # through tc_lines(): one it refuses drops the pass.
 sharedtests() { # <worktree> [<merged files, one a line>]
@@ -38,9 +38,12 @@ sharedtests() { # <worktree> [<merged files, one a line>]
     elif ! k=$(tc_key "$f"); then drop+=("$f")
     elif compgen -G "${ST:?}/testcache/v1/$k-*" > /dev/null; then
       [ -n "${2:-}" ] || { drop+=("$f"); continue; }
-      # clean: no manifest read (the run's own, else each kept) reads a merged file (F, M) or lists its folder (D).
+      # clean: no candidate reads a merged file (F, M) or lists its folder (D).
       if [ -n "${own[$f]:-}" ]; then ms=("$ST/testcache/v1/${own[$f]}"); [[ ${own[$f]} == "$k"-* && ${own[$f]} != */* ]] || ms=(-)
-      else ms=("$ST/testcache/v1/$k"-*); fi
+      else
+        mapfile -t -n "$TC_CANDIDATES" ms < <(ls -td -- "$ST/testcache/v1/$k"-* 2>/dev/null)
+        [ ${#ms[@]} != 0 ] || { drop+=("$f"); continue; }
+      fi
       if c=$(for h in "${ms[@]}"; do tc_lines "$h" check "$1" || exit 1; done 2>/dev/null) \
         && tc_clean "$2" <<<"$c"; then
         clean+=("$f"); else drop+=("$f"); fi

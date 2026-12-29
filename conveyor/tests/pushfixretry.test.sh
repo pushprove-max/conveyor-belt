@@ -17,6 +17,41 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltestcases.sh"
 
+# The wider PR base repeated the push file instead of running only the earlier landing's file.
+t_pushprpasses() {
+  local tip
+  pushfix true
+  loop control rules push=on pushbatch=on pushbatchtests=linked >/dev/null || fail "batch rules"
+  echo good > "$R/lib/cart.js"
+  echo : > "$R/lib/new.test.js"
+  git -C "$R" add lib || fail "add push test"
+  batchlanding repair 3
+  pushnow 'cd "$R" && pushtests repair 3 "$tip" "$l2" &&
+    [ "$(cat "$STUB/ran")" = "$tip lib/new.test.js" ] && : > "$STUB/ran" &&
+    PUSHTESTED=$PUSHED.prtested pushtests repair 3 "$tip" "$base" &&
+    jq -e "sort == [\"lib/cart.test.js\",\"lib/new.test.js\"]" <<<"$PUSHPASS"' &&
+    [ "$(cat "$STUB/ran")" = "$tip lib/cart.test.js" ] ||
+    fail "PR selection repeated or lost a push test: $(cat "$T/$CASE/push.out" "$STUB/ran")"
+}
+
+# Each failure rebuilt the same parent even when both files passed there.
+t_pushsearchreuse() {
+  pushfix true
+  tune '.test.wholeCommands = []'
+  printf '%s\n' 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"; grep -qx good lib/cart.js' > "$STUB/one"
+  pushnow '
+    eval "orig_$(declare -f deps)"
+    deps() {
+      [[ $1 != *.at ]] || echo setup >> "$STUB/setups"
+      orig_deps "$@"
+    }
+    cd "$R" && ! pushtests c2 2 "$l2" "$base"' &&
+    grep -qxF "$l1 lib/cart.test.js" "$STUB/ran" &&
+    grep -qxF "$l1 lib/cart-all.test.js" "$STUB/ran" &&
+    [ "$(cat "$STUB/setups")" = setup ] ||
+    fail "two probes should share one parent setup: $(cat "$T/$CASE/push.out" "$STUB/ran" "$STUB/setups")"
+}
+
 # Changing the batch rule must not let an unchanged failing test through on the same commit.
 t_pushswitchfailed() {
   pushfix true early
