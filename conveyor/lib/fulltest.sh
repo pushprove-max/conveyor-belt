@@ -56,6 +56,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # the marker and records it as an error line with the reason (as the next ask does), so the end is still on record.
 [ -n "${SPLITIDS:-}" ] && [ -n "${PICKEDBYENTRY:-}" ] || . "${BASH_SOURCE[0]%/*}/splithelpers.sh" || return 1 # SPLITIDS (sliceids()); PICKEDBYENTRY (pickedbyentry)
 . "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" && . "${BASH_SOURCE[0]%/*}/fullyield.sh" && . "${BASH_SOURCE[0]%/*}/fullstop.sh" && . "${BASH_SOURCE[0]%/*}/fullside.sh" && . "${BASH_SOURCE[0]%/*}/fulllimit.sh" && . "${BASH_SOURCE[0]%/*}/areabatch.sh" && . "${BASH_SOURCE[0]%/*}/fullfix.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached(); fullyield(); fullstop(); fulllimit(); fullonce() and fullside(), which fulljudge() calls; fullarea() and areabatch(), which fullfix() calls; fullopen() and fullfix()
+declare -F offmain >/dev/null 2>&1 && declare -F branchtip >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/lane.sh" || return 1 # branchtip(), offmain()
 declare -F relheldsplits >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/relfix.sh" || return 1 # relheldsplits(), relfixsplit()
 FULLTEST=${STATE%/*}/fulltest.jsonl
 # The line $FULLTEST keeps (fullline()) for a run that ended with no result: its $FULLTEST.running is left, and the
@@ -790,19 +791,32 @@ RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\
     | select(($k | type) == "array" and ($f | type) == "array" and ($k + $f) != [] and all($k[]; type == "string") and all($f[]; type == "number" and . > 0))
     | ($c | pickedbyentry) as $pk | [$k[] | {d: ., ids: sliceids($t; $pk)}] as $parts
     | {time: $st, parts: $parts, cards: ([$parts[].ids[]] | unique), filed: $f};
-  # Whether the split issue given has any part record (landed or closed) dated after $s.
-  def splitafter($c; $t; $s): any(splitparts($c; $t); . as $sp | any($c[]; (.step | IN("landed", "closed")) and (.time // "") > $s and ispart($sp)));
+  # Landed card records with a commit belonging to split $sp.
+  def splitlands($sp; $c): [$c[] | select(.step == "landed" and (.sha // "") != "" and ispart($sp))];
+  # Landed record arrays for each part of $sp (slice cards and filed part issues).
+  def partlands($sp; $l): ($sp.parts[] | .ids as $ids | [$l[] | select(.card | IN($ids[]))]),
+    ($sp.filed[] | . as $f | [$l[] | select(.issue == $f)]);
+  # Kept landed records per part of $sp: discard off-branch landings when a part has a commit on defaultBranch ($off).
+  def splitkept($sp; $l; $off):
+    def pick: if any(.[]; .sha | IN($off[]) | not) then map(select(.sha | IN($off[]) | not)) else . end;
+    [partlands($sp; $l) | pick | .[]];
+  # Landed SHAs offmain() must check for a split issue: only when a landing is after $s and a part has >1 distinct commit.
+  def splitshas($c; $t; $s): splitparts($c; $t) as $sp | splitlands($sp; $c) as $l
+    | select(any($l[]; (.time // "") > $s)) | partlands($sp; $l) | select((map(.sha) | unique | length) > 1) | .[].sha;
+  # Whether the split issue given has a closed or commit-less landed part record after $s, or a kept landing after $s.
+  def splitafter($c; $t; $s; $off): any(splitparts($c; $t); . as $sp
+    | any($c[]; ((.step == "closed") or (.step == "landed" and (.sha // "") == "")) and (.time // "") > $s and ispart($sp))
+      or any(splitkept($sp; splitlands($sp; $c); $off)[]; (.time // "") > $s));
+  def splitafter($c; $t; $s): splitafter($c; $t; $s; []);
   # The landed card ids, split time, filed part issues and slice card ids of the split issue given, when it was not
-  # picked again after its split, each part of that split landed with a commit (a slice matched by TACARDS, picked.entry
-  # from land-branch, or directly) and at least one landed after $s; else nothing (a part cut again, shut, split again
-  # or marked done without a commit keeps the issue closed).
-  def splitlanded($c; $t; $s): splitparts($c; $t) as $sp
-    | [$c[] | select(.step == "landed" and (.sha // "") != "" and ispart($sp))] as $l
-    | select(all($sp.parts[]; any(.ids[]; IN($l[].card))) and all($sp.filed[]; IN($l[].issue)) and any($l[]; (.time // "") > $s))
+  # picked again after its split, each part landed with a commit and at least one kept landing landed after $s.
+  def splitlanded($c; $t; $s; $off): splitparts($c; $t) as $sp | splitlands($sp; $c) as $l
+    | select(all($sp.parts[]; any(.ids[]; IN($l[].card))) and all($sp.filed[]; IN($l[].issue)))
     | select(all($c[] | select(ispart($sp));
         (.step | IN("closed", "grown", "split") | not) and (.step != "landed" or (.sha // "") != "")))
-    | {ids: ($l | map(.card) | unique), time: $sp.time, filed: $sp.filed, cards: $sp.cards};
-  def relfixentries($v; $s; $n; $c; $t; $p; $live; sp): ($c | map(select(.step == "landed") | .issue)) as $landed
+    | splitkept($sp; $l; $off) as $kept | select(any($kept[]; (.time // "") > $s))
+    | {ids: ($kept | map(.card) | unique), time: $sp.time, filed: $sp.filed, cards: $sp.cards};
+  def relfixentries($v; $s; $n; $c; $t; $p; $live; $off; sp): ($c | map(select(.step == "landed") | .issue)) as $landed
   | ($c | map(select(.step == "landed" and (.time // "") > $s) | .issue)) as $landedAfter
   | ($c | map(select(.step == "closed" and (.time // "") > $s) | .issue)) as $closedAfter
   | ($p | map(select(type == "object") | .issue | numbers)) as $prevIssues
@@ -813,9 +827,9 @@ RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\
         then ([.number | sp][0] // null) else null end) as $sp
     | (if .number | IN($landed[]) then {issue: .number, state: "landed"}
         elif .state == "OPEN" then {issue: .number, state: "open"}
-        elif $sp != null then {issue: .number, state: "landed", split: ($sp + {keep: (.createdAt > $s or (.number | IN($closedAfter[], $prevIssues[])) or (.number | splitafter($c; $t; $s)))})}
+        elif $sp != null then {issue: .number, state: "landed", split: ($sp + {keep: (.createdAt > $s or (.number | IN($closedAfter[], $prevIssues[])) or (.number | splitafter($c; $t; $s; $off)))})}
         else {issue: .number, state: "closed"} end) as $x
-    | select($x.state == "open" or .createdAt > $s or ($x.state == "landed" and ($sp != null or ($x.issue | IN($landedAfter[])))) or ($x.state == "closed" and (($x.issue | IN($closedAfter[])) or ($x.issue | IN($prevIssues[])) or ($x.issue | splitafter($c; $t; $s)))))
+    | select($x.state == "open" or .createdAt > $s or ($x.state == "landed" and ($sp != null or ($x.issue | IN($landedAfter[])))) or ($x.state == "closed" and (($x.issue | IN($closedAfter[])) or ($x.issue | IN($prevIssues[])) or ($x.issue | splitafter($c; $t; $s; $off)))))
     | $x] | sort_by(.issue))
   + ([$t[] | select(if $n != "" then .id == $n else ((.body // "") | test($re)) end)
     | ([.id, .card, (.was // [])[]] | map(select(. != null))) as $ids | (.card // .id) as $now
@@ -825,7 +839,7 @@ RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\
         or ($x.state == "landed" and any($c[]; .step == "landed" and (.card | IN($ids[])) and (.time // "") > $s))
         or ($x.state == "closed" and (any($c[]; .step == "closed" and .card == $now and (.time // "") > $s) or ($x.card | IN($prevCards[])))))
     | $x] | sort_by(.card));
-  def relfixlist($v; $s; $n; $c; $t; $p): relfixentries($v; $s; $n; $c; $t; $p; null; empty);'
+  def relfixlist($v; $s; $n; $c; $t; $p): relfixentries($v; $s; $n; $c; $t; $p; null; []; empty);'
 RELFIXJQ="$PICKEDBYENTRY $SPLITIDS $RELFIXJQ"' def onbelt: '"$CARDGROUPS"'
     | map(select(any(.[]; .step | IN("filed", "landed", "closed", "blocked")) | not));'
 # Trim a step's stderr file to one concise line (up to 300 chars) and report the failing relfixes() step.
@@ -842,7 +856,7 @@ relfixfail() { # <version> <step> <stderr file> [fallback msg]
   return 1
 }
 relfixes() { # [record]
-  local f=$CARDS/release/run.json r v s fs is='[]' live='[]' cs ce fx own ct busy sha lab hd miss='' why='' held=null rec=${1:-} ef tc='[]' rc=0 m='' hs='[]'
+  local f=$CARDS/release/run.json r v s fs is='[]' live='[]' cs ce fx own ct busy sha lab hd miss='' why='' held=null rec=${1:-} ef tc='[]' rc=0 m='' hs='[]' br='' off='' shas=''
   r=$(jq -ce 'select(.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
     and (.ended | type) == "string" and .restarted == null)' "$f" 2>/dev/null) || return 0
   # A record whose wait the owner stopped never starts again by itself: the loop's look reads it only before its first
@@ -892,8 +906,18 @@ relfixes() { # [record]
   ce=$ce$'\n'$cs
   # Read TACARDS after relkept() and relfixtexts() so a fix card filed during a GitHub lookup holds the restart.
   tc=$(reltacards 2>"$ef") || { relfixfail "$v" TACARDS "$ef"; return 1; }
-  fx=$(jq -c --arg v "$v" --arg s "$fs" --arg n "" --argjson live "$live" --argjson p "$(jq -c '.fixes // []' <<<"$r")" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(printf '%s' "$tc") \
-    "$RELFIXJQ"'relfixentries($v; $s; $n; $c; $t[0] // []; $p; $live; splitlanded($c; $t[0] // []; $s))' <<<"$is" 2>"$ef") || { relfixfail "$v" relfixlist "$ef"; return 1; }
+  if [ "$live" != null ] && [[ $ce == *'"split"'* ]]; then
+    shas=$(jq -r --arg s "$fs" --argjson live "$live" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(printf '%s' "$tc") "$RELFIXJQ"'
+      ($c | map(select(.step == "landed") | .issue)) as $landed | ($t[0] // [] | map(.filed | numbers)) as $filed
+      | [.[] | select(.state == "CLOSED" and (.number | IN($live[])) and (.number | IN($landed[], $filed[]) | not))
+        | .number | splitshas($c; $t[0] // []; $s)] | unique[]' <<<"$is" 2>"$ef") || { relfixfail "$v" offmain "$ef"; return 1; }
+    if [ -n "$shas" ]; then
+      br=$(branchtip "$BRANCH" 2>"$ef") || { relfixfail "$v" offmain "$ef"; return 1; }
+      off=$(offmain "$br" <<<"$shas" 2>"$ef") || { relfixfail "$v" offmain "$ef"; return 1; }
+    fi
+  fi
+  fx=$(jq -c --arg v "$v" --arg s "$fs" --arg n "" --argjson live "$live" --argjson p "$(jq -c '.fixes // []' <<<"$r")" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(printf '%s' "$tc") --rawfile off <(printf '%s' "$off") \
+    "$RELFIXJQ"'($off | split("\n") - [""]) as $off | relfixentries($v; $s; $n; $c; $t[0] // []; $p; $live; $off; splitlanded($c; $t[0] // []; $s; $off))' <<<"$is" 2>"$ef") || { relfixfail "$v" relfixlist "$ef"; return 1; }
   if [ "$live" != null ]; then
     fx=$(relfixsplit "$fx" "$ef") || { relfixfail "$v" relfixsplit "$ef"; return 1; }
   elif jq -e '(.held | type == "object" and .reason == "commit")' <<<"$r" > /dev/null; then

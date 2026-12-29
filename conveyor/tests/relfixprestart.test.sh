@@ -610,11 +610,11 @@ t_relfixsplitelig() {
     relfixes || { echo "proof run failed" >&2; exit 1; }
     [ ! -e "$STUB/release-run" ] && jq -e ".restarted == null and .fixes == [{issue: 31, state: \"closed\"}, {issue: 34, state: \"closed\"}, {issue: 35, ids: [\"c1-36\", \"c1-37\"], state: \"landed\"}]" "$RUN" > /dev/null \
       || { echo "proof run eligibility mismatch: $(cat "$RUN")" >&2; exit 1; }
-    RELFIXJQ=$basejq" def relfixentries(\$v; \$s; \$n; \$c; \$t; \$p; \$live; sp): [];"
+    RELFIXJQ=$basejq" def relfixentries(\$v; \$s; \$n; \$c; \$t; \$p; \$live; \$off; sp): [];"
     printf "%s\n" "$seed" > "$RUN" && relfixes || { echo "empty-filter probe failed" >&2; exit 1; }
     [ ! -e "$STUB/release-run" ] && jq -e ".restarted == null and .fixes == []" "$RUN" > /dev/null \
       || { echo "duplicate filter added entries when relfixentries returned []: $(cat "$RUN")" >&2; exit 1; }
-    RELFIXJQ=$basejq" def relfixentries(\$v; \$s; \$n; \$c; \$t; \$p; \$live; sp): . as \$in | relfixre(\$v) as \$re | (\$t | map(.filed | numbers)) as \$filed | (if all([30, 31, 34, 35][]; . as \$i | any(\$in[]; .number == \$i and .state == \"CLOSED\" and ((.body // \"\") | test(\$re))) and (\$i | IN(\$live[]))) and (30 | IN(\$filed[])) then [{issue: 30, state: \"landed\", split: {ids: [\"p1\", \"p2\"], time: \"2026-11-19T11:02:00Z\", filed: [], cards: [\"p1\", \"p2\"], keep: false}}] else [] end) + [{issue: 99, state: \"landed\", split: {ids: [\"p1\", \"p2\"], time: \"2026-11-19T11:02:00Z\", filed: [], cards: [\"p1\", \"p2\"], keep: false}}];"
+    RELFIXJQ=$basejq" def relfixentries(\$v; \$s; \$n; \$c; \$t; \$p; \$live; \$off; sp): . as \$in | relfixre(\$v) as \$re | (\$t | map(.filed | numbers)) as \$filed | (if all([30, 31, 34, 35][]; . as \$i | any(\$in[]; .number == \$i and .state == \"CLOSED\" and ((.body // \"\") | test(\$re))) and (\$i | IN(\$live[]))) and (30 | IN(\$filed[])) then [{issue: 30, state: \"landed\", split: {ids: [\"p1\", \"p2\"], time: \"2026-11-19T11:02:00Z\", filed: [], cards: [\"p1\", \"p2\"], keep: false}}] else [] end) + [{issue: 99, state: \"landed\", split: {ids: [\"p1\", \"p2\"], time: \"2026-11-19T11:02:00Z\", filed: [], cards: [\"p1\", \"p2\"], keep: false}}];"
     printf "%s\n" "$seed" > "$RUN" && relfixes || { echo "allow-through probe failed" >&2; exit 1; }
     jq -e ".fixes == [{issue: 30, ids: [\"p1\", \"p2\"], state: \"landed\"}, {issue: 99, ids: [\"p1\", \"p2\"], state: \"landed\"}]" "$RUN" > /dev/null \
       || { echo "duplicate filter altered relfixentries input or dropped its output: $(cat "$RUN")" >&2; exit 1; }'

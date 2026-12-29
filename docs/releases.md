@@ -468,6 +468,9 @@ line names it, `release-run <version>` or `release-run prep <version>`.
 
 A landed fix card's commit can be missing from the commit that step 4 tests for a short time: the push to GitHub has
 not ended, or a pull request is not merged. Then the run waits and Conveyor looks again in a minute.
+When a split fix slice lands on both the default branch and another branch, Conveyor uses only the default branch
+landing. The other landing does not hold the release, even if its commit stays off the default branch. It also does
+not restart the release.
 The record of the run keeps the reason under `held`: the commit that step 4 would test (`head`,
 or `null` when GitHub could not be read), the fix commits it does not have (`missing`), and `looks`, the number of looks
 in a row that stopped for this reason. When the last look did not stop for this reason, or no look was made yet, `held`
