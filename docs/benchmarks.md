@@ -329,6 +329,8 @@ To read older results, give their results key. It shows:
 - the totals of each version, and the run-to-run noise for that number of tasks.
 
 For a new reading, Compare uses the first command it finds on the host, in order, `claude`, `codex`, then `agy`.
+The models are `claude-haiku-5-5`, `gpt-6-luna` and `gemini-3.8-flash`, in that order. The Board shows the
+cost under **Compare readings** in the **Cost** panel.
 Set `SWE_SUMMARY_CLI` to `claude`, `codex` or `antigravity` to choose one. Each call has 300 seconds and cannot use
 tools. Each command gets the same facts, including the review findings. If none is installed, Compare still shows
 the results and any readings it saved earlier.

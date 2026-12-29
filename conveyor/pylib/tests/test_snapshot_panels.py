@@ -546,6 +546,8 @@ class SnapshotPanelsTest(unittest.TestCase):
             asmfix.write(os.path.join(st, "plans/spend.jsonl"), json.dumps(entry) + "\n"
                          + json.dumps(dict(entry, time="2026-11-09T11:00:00Z")) + "\n")
             asmfix.write(os.path.join(st, "heals-spend.jsonl"), json.dumps(dict(entry, usd=0.5)) + "\n")
+            asmfix.write(os.path.join(st, "research-spend.jsonl"), json.dumps(dict(entry, usd=1)) + "\n")
+            asmfix.write(os.path.join(st, "bench-spend.jsonl"), json.dumps(dict(entry, usd=None)) + "\n")
             rc, out, err = asmfix.run_in(st, args)
             self.assertEqual(rc, 0, err)
             snap["cost"]["outside"] = json.loads(out)["cost"]["outside"]
@@ -575,7 +577,8 @@ class SnapshotPanelsTest(unittest.TestCase):
         host_cost, missing = cost["sessions"]["buildCosts"]
         self.assertIsNone(missing)
         self.assertEqual({k: (v["tokens"], v["usd"]) for k, v in host_cost.items()},
-                         {"Plans": (17, 0.25), "Self-heals": (17, 0.5)})
+                         {"Plans": (17, 0.25), "Self-heals": (17, 0.5),
+                          "Research reviews": (17, 1), "Compare readings": (17, None)})
         self.assertEqual(cost["cards"]["byRepo"][conv["records"][0]["repo"]]["todayTokens"], 49)
         # A cycle read has no record.live. It must not hide a gone push behind a connection error.
         self.assertFalse(panels["board"]["data"]["unreachable"])

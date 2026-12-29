@@ -3095,10 +3095,11 @@ leave the tab, the changes stay until you save or cancel them. A seat with no mo
 effort**, and **Save** removes its list
 ([The judge's choice of seats](configuration.md#the-judges-choice-of-seats)). A
 card shows its seats in one list ([Settings for one card](#settings-for-one-card)). The **Cost** panel counts the split check in the cost of a card.
-For today it shows tokens and dollars for **Cards only** and for **Foreman**, **Lanes**, **Plans** and **Self-heals**.
+For today it shows tokens and dollars for **Cards only**, **Foreman**, **Lanes**, **Plans**, **Self-heals**,
+**Research reviews** and **Compare readings**.
 The last row adds those sessions to the cards in view. Only cards count toward the dollar limits.
 If some requests have no price, the Board marks the session cost for this limit week as partial.
-The Board reads Foreman and lane sessions on this machine. It gets plan and self-heal costs from each
+The Board reads Foreman and lane sessions on this machine. It gets the other session costs from each
 project's snapshot on the build machine. If a snapshot lacks these costs, the Board shows a warning.
 The token counts include cache writes and exclude cache reads. The Board reads the Claude and Codex logs for
 current and former Foreman sessions and lane work folders. This includes the Foreman's own Codex folder.
@@ -3107,6 +3108,8 @@ the day it ends, the Board shows a warning, **unknown** for lane tokens and **no
 The combined row shows the same. If the Board also cannot read Claude or Codex sessions, it shows both warnings.
 If the Board cannot read a card step's usage, both token totals that include it show **unknown**.
 Conveyor records usage after each OpenCode or Antigravity Foreman call and each plan or self-heal call.
+If you stop a Self-heals check, Conveyor counts the calls that reported usage. If a call has no price or
+you stop a fix during a session, the run shows no price.
 Calls with no record stay out of these rows.
 
 Under its figures, the **Cost** panel shows how

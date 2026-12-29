@@ -135,7 +135,7 @@ function sessionCosts(cards, sessions) {
   const rows = [['Cards only', card], ...groups];
   const total = (key, parts) => parts.length && parts.every(r => Number.isFinite(r?.[key]))
     ? parts.reduce((sum, r) => sum + r[key], 0) : null;
-  for (const name of ['Plans', 'Self-heals']) {
+  for (const name of ['Plans', 'Self-heals', 'Research reviews', 'Compare readings']) {
     const parts = sessions.buildCosts.map(cost => cost?.[name]);
     rows.push([name, { tokens: total('tokens', parts), usd: total('usd', parts), missing: !parts.length || parts.some(r => !r) }]);
   }
@@ -304,7 +304,7 @@ window.DASH_APP.panel({
           table.append(tr);
         }
         out.push(h('h3', 'group-title', 'Cards and sessions outside cards'), table);
-        if (costs.some(([, row]) => row.missing)) out.push(h('p', 'warn-note', 'The build snapshots lack plan or self-heal costs.'));
+        if (costs.some(([, row]) => row.missing)) out.push(h('p', 'warn-note', 'The build snapshots lack some costs for sessions outside cards.'));
         for (const warning of sessionWarnings(s.outside)) out.push(h('p', 'warn-note', warning));
       }
       p.append(h('span', null, 'Every session on this machine: '), ctx.number('s-today', s.todayUsd, ctx.money),

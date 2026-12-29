@@ -1191,23 +1191,38 @@ swe_summarycli() {
   return 1
 }
 swe_summary() ( # <cli> <engine folder or empty> <A> <B> <facts>
-  local d
+  local d model effort=low start rc=0
+  case $1 in
+    claude) model=$(jq -er '.relnotes.model' <<<"$MODELDEFAULTS") || exit 1 ;;
+    codex) model=$(jq -er '.relnotesCodex' <<<"$MODELDEFAULTS") || exit 1 ;;
+    antigravity) model=gemini-3.8-flash; effort='' ;;
+  esac
   d=$(mktemp -d) || exit 1
   trap 'rm -rf "$d"' EXIT
   cd "$d" || exit 1
   set -o pipefail
+  start=$SECONDS
   { if [ -n "$2" ]; then printf 'Two versions of an engine that builds code changes'; else printf 'Two ways of building code changes (%s and %s)' "$3" "$4"; fi
     printf ' ran one SWE-bench task; one resolved it and one did not. From these facts only, say in two or three plain sentences why the runs most likely went apart. Do not guess beyond the facts.\n\n'
     printf '%s\n' "$5"; } |
     case $1 in
-      claude) CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 timeout 300 claude -p --tools "" --setting-sources "" --strict-mcp-config --no-session-persistence ;;
-      codex) timeout 300 codex exec --ephemeral --skip-git-repo-check --ignore-user-config --sandbox read-only --disable shell_tool \
-        -c 'web_search="disabled"' -c 'hooks.PreToolUse=[{matcher=".*",hooks=[{type="command",command="exit 2"}]}]' - ;;
+      claude) CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 timeout 300 claude -p --model "$model" --effort "$effort" --output-format json \
+        --tools "" --setting-sources "" --strict-mcp-config --no-session-persistence > raw ;;
+      codex) timeout 300 codex exec --json -o answer -m "$model" -c "model_reasoning_effort=\"$effort\"" \
+        --ephemeral --skip-git-repo-check --ignore-user-config --sandbox read-only --disable shell_tool \
+        -c 'web_search="disabled"' -c 'hooks.PreToolUse=[{matcher=".*",hooks=[{type="command",command="exit 2"}]}]' - > err ;;
       antigravity)
         mkdir .agents && echo '{"mcpServers":{}}' > .agents/mcp_config.json &&
           jq -n --arg c "echo '{\"decision\":\"deny\"}'" '{summary:{PreToolUse:[{matcher:"*",hooks:[{type:"command", command:$c}]}]}}' > .agents/hooks.json || exit 1
-        agyexec 300 "" | jq -Rern "$AGYANSWER" ;;
-    esac
+        agyexec 300 "$model" > events ;;
+    esac || rc=$?
+  askspend bench "$1" "$d" "$model" "$effort" "$((SECONDS - start))" || exit 1
+  [ "$rc" = 0 ] || exit "$rc"
+  case $1 in
+    claude) jq -er 'select(.is_error != true) | .result | strings' raw ;;
+    codex) cat answer ;;
+    antigravity) jq -Rern "$AGYANSWER" events ;;
+  esac
 )
 # Two sides that both run an engine are told the engine changes to the stage where their runs went apart; for any
 # other two, changes is null. Each side's totals have cost, the list price of its results on those tasks (costsum: a

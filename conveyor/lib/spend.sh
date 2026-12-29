@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# The dollars of steps at list price (dashboard_limit.py work, the Board's price table with the pack's prices over it):
+# steps [{step, model, usage, tokens, ...}] as a JSON array on stdin; null when one of them has no price, or the price
+# could not be read. spent() and replayusd() (lib/replay.sh) price with it. stepswork prints the pricer's whole answer,
+# {usd, state, unpriced, basis} (usd the priced steps' sum, unpriced how many have no price), or nothing when it failed. stepswork floor prices a step whose usage was read in part (unread: a try's usage unknown) at the usage it counted, unrounded (exact: true), as the pricer leaves such an estimate out and otherwise rounds to 4 places: what a build's cap (usdleft()) takes as spent at least. Each try on another model it holds (alsoUsed: APIFOLD, BOTHTRIES) is a step of its own there, as the pricer prices it on an unread step (bug: floor dropped those tries, as the pricer reads alsoUsed only with unread set).
+stepswork() { # [floor]
+  local pp; packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
+  jq -c --argjson p "$pp" --arg f "${1:-}" '{steps: (if $f == "floor" then map(. as $s | del(.unread, .alsoUsed), (if (($s.unread | strings) // "") != "" then $s.alsoUsed | arrays | .[] | objects | select((.usage | type) == "object") | {step: $s.step, model, usage, stats, time: $s.time} else empty end)) else . end), live: null, prices: $p, exact: ($f == "floor")}' 2>/dev/null | python3 "$CODE/../.claude/scripts/dashboard_limit.py" work 2>/dev/null
+}
+stepsusd() {
+  local u; u=$(stepswork | jq -c 'if .state == "known" then .usd else null end' 2>/dev/null) || u=''
+  printf '%s\n' "${u:-null}"
+}
+
+# Outside-card calls use the Board's build_host_cost ledgers. Write one complete line per call.
+callspend() { # <ledger> <step JSON>
+  local step usd
+  step=$(jq -ce --arg now "$(clock)" '{step: "judge", time: $now, model, cli, effort, sec, usage, tokens, stats, unread} | del(.[] | nulls)' <<<"$2") &&
+    usd=$(stepsusd <<<"[$step]") &&
+    mkdir -p "$ST" &&
+    jq -c --argjson usd "$usd" '{time, step: ., usd: $usd}' <<<"$step" >> "$ST/$1-spend.jsonl" ||
+    { echo "conveyor: cannot record $1 usage in $ST/$1-spend.jsonl" >&2; return 1; }
+}
+
+askspend() { # <ledger> <cli> <folder> <model> <effort> <seconds>
+  local use
+  use=$(askuse "${@:2}") && callspend "$1" "$use"
+}

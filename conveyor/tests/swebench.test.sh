@@ -64,7 +64,11 @@ t_swesummary() {
 #!/usr/bin/env bash
 [[ $1 == exec && $* == *"--disable shell_tool"* && $* == *"hooks.PreToolUse="*"exit 2"* ]] || exit 1
 p=$(cat)
-[[ $p == *"Two ways of building code changes (a and b)"*"one resolved it and one did not"*"missing check"* ]] && echo compared
+[[ $p == *"Two ways of building code changes (a and b)"*"one resolved it and one did not"*"missing check"* ]] || exit 1
+[[ " $* " == *" --json "* && " $* " == *" -m gpt-6-luna "* ]] || exit 1
+while [ "$1" != -o ]; do shift; done
+echo compared > "$2"
+echo '{"type":"turn.completed","usage":{"input_tokens":10000,"cached_input_tokens":0,"output_tokens":100}}'
 EOF
   chmod +x "$STUB/codex"
   nocmd claude "$T/$CASE/noclaude" || fail "could not hide Claude"
@@ -74,13 +78,15 @@ EOF
     [ "$(cat "$b/error")" = "conveyor: install claude, codex or agy for Compare readings" ] || fail "Compare without a CLI: $out $(cat "$b/error")"
   out=$(loop bench swe diff a b --json) && [ "$(jq -r '.flipped[0].reading' <<<"$out")" = compared ] || fail "Compare without Claude: $out"
   cat > "$STUB/agy-cmd" <<'EOF'
-[[ $* == *"--print-timeout 300s"* ]] || exit 1
+[[ $* == *"--print-timeout 300s"* && $* == *"--model gemini-3.8-flash"* ]] || exit 1
 grep -q 'missing check' "$STUB/agy-in" || exit 1
 cmd=$(jq -er '.summary.PreToolUse[] | select(.matcher=="*").hooks[0].command' .agents/hooks.json) &&
   bash -c "$cmd" | jq -e '.decision == "deny"' >/dev/null || exit 1
-echo '{"event":"result","result":{"status":"SUCCESS","response":"override"}}'
+echo '{"event":"result","result":{"status":"SUCCESS","response":"override","usage":{"input_tokens":20000,"output_tokens":100}}}'
 EOF
   out=$(SWE_SUMMARY_CLI=antigravity loop bench swe diff b a --json) && [ "$(jq -r '.flipped[0].reading' <<<"$out")" = override ] || fail "summary override: $out"
+  jq -se 'map(.step.usage.input)==[10000,10000,20000,20000] and all(.[]; .usd>0)' "$ST/bench-spend.jsonl" >/dev/null ||
+    fail "Compare lost reading costs: $(cat "$ST/bench-spend.jsonl")"
 }
 
 # Bug: when a card's build and review both started between two reads of the tail, and the second read already held

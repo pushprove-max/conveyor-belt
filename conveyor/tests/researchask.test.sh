@@ -73,12 +73,19 @@ if [ -n "${ASK_MUTATE:-}" ]; then echo mutated >> "$ASK_MUTATE"; fi
 if [ -n "${ASK_STDERR:-}" ]; then printf '%s\n' "$ASK_STDERR" >&2; fi
 if [ "${ASK_RC:-0}" != 0 ]; then exit "$ASK_RC"; fi
 if [ "$name" = agy ]; then
-  jq -cn --arg r "${ASK_REPLY:-agy review ok}" '{event:"result",result:{status:"SUCCESS",response:$r,num_turns:1}}'
+  jq -cn --arg r "${ASK_REPLY:-agy review ok}" '{event:"result",result:{status:"SUCCESS",response:$r,num_turns:1,usage:{input_tokens:4000,output_tokens:8}}}'
 elif [ "$name" = opencode ]; then
   printf '%s\n' '{"type":"step_start"}'
   jq -cn --arg r "${ASK_REPLY:-opencode review ok}" '{type:"text",part:{text:$r}}'
+  echo '{"type":"step_finish","part":{"type":"step-finish","tokens":{"input":3000,"output":8,"reasoning":0,"cache":{"read":0,"write":0}}}}'
+elif [ "$name" = codex ]; then
+  [[ " $* " == *" --json "* && " $* " == *" --ephemeral "* ]] || exit 1
+  while [ "$1" != -o ]; do shift; done
+  printf '%s\n' "${ASK_REPLY:-codex review ok}" > "$2"
+  echo '{"type":"turn.completed","usage":{"input_tokens":2000,"cached_input_tokens":0,"output_tokens":8}}'
 else
-  printf '%s\n' "${ASK_REPLY:-$name review ok}"
+  [[ " $* " == *" --output-format json "* ]] || exit 1
+  jq -cn --arg r "${ASK_REPLY:-claude review ok}" '{result:$r,usage:{input_tokens:1000,cache_creation_input_tokens:0,cache_read_input_tokens:0,output_tokens:8}}'
 fi
 EOF
   chmod +x "$STUB/ask-bin/record"
@@ -236,6 +243,10 @@ t_researchaskclis() {
   err=$(cd "$w" && PATH=$STUB/ask-bin:$PATH ASK_RC=17 ASK_STDERR='boom' \
     bash "$SRC/lanes/research-ask" --cli codex --model cx-rev <<<'fail please' 2>&1) || rc=$?
   [ "$rc" = 17 ] && [[ $err == *boom* ]] || fail "expected rc=17 and stderr 'boom', got rc=$rc err=$err"
+  # Each review used to lose its usage when the scratch folder went away.
+  jq -se 'map(.step.usage.input)==[1000,2000,3000,4000,null] and .[1].step.model=="gpt-6.2-sol"
+    and .[3].usd>0 and .[4].step.unread and .[4].usd==null and all(.[]; .step.sec>=0)' "$ST/research-spend.jsonl" >/dev/null ||
+    fail "missing or mispriced research calls: $(cat "$ST/research-spend.jsonl")"
 
   # 6. Detects a tracked-file write in a writable worktree (e.g. Fast lane) and fails instead of reporting success.
   rc=0
