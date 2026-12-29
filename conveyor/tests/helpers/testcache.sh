@@ -34,15 +34,18 @@ cacherun() {
     . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" || exit 1
     names || exit 1; tests "$wt" || exit; testrec "$wt" 0 0 > "$wt.rec" ) > "$T/$CASE/$1.out" 2>&1
 }
-# Even with a matching manifest, the pack's noCache files must run.
-nocachecheck() { # <file>
-  local f=$1
+# With matching manifests, only the file with real clock checks must run.
+nocachecheck() { # <uncached file> <cacheable file>...
+  local f=$1 files
+  printf -v files '%s\n' "$@"
+  shift
   setup '[]'
   # shellcheck disable=SC2016 # expanded in fx_in
-  fx_in 'PACK='"$(printf %q "$SRC/../.conveyor/project.json")"'; TEST_FILES='"$(printf %q "$f")"'
+  fx_in 'PACK='"$(printf %q "$SRC/../.conveyor/project.json")"'; TEST_FILES='"$(printf %q "$files")"'
     tc_check() { printf "abc\tmanifest\n"; }
     TEST_FAST="" TEST_CASES="" cw=""
     packget test.fileCommand fc && cmd=$(filecmd "$fc" files) && cardkeep "$CONVEYOR_MAIN" "" && echo "$cw"'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "TESTRUN why"$'\t'"$f"$'\t'"its test.files entry sets noCache, so no kept pass of it is used and the test runs" ] \
-    && [ ! -s "$R.rerun" ] || fail "cardkeep reused $f despite noCache ($RC): $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && grep -Fxq "TESTRUN why"$'\t'"$f"$'\t'"its test.files entry sets noCache, so no kept pass of it is used and the test runs" "$T/$CASE/run.out" &&
+    [ "$(awk -F '\t' '$1 == "pass" {print $2}' "$R.rerun")" = "$(printf '%s\n' "$@")" ] ||
+    fail "cardkeep should run only $f ($RC): $(cat "$T/$CASE/run.out" "$R.rerun" 2>&1)"
 }

@@ -20,7 +20,6 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh" # nocachecheck()
 
 # pfix's landing c1 (issue 1) pushed through main's pre-push hook, which fails the check typecheck-web (no test file):
 # the real push (pnow) holds it as a failed check. Sets base and l1.
@@ -400,34 +399,7 @@ t_pushrednochange() {
     && [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason') == *'The push check typecheck-web cannot run on this machine'*'no pre-push hook'* ]] \
     || fail "nochange on fix card cfix (no change; cases pass on main, push block typecheck-web, no pre-push hook) closed it, or did not block it saying the check cannot run: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
 }
-# Issue 2724. A push block's entry alone (pushred() on main's commit, no case), its fix card cfix's session making no
-# change and ending with an ALREADY-DONE line. Land as is pr, and push.env alone sets the remote's two push URLs,
-# ../../pushed.git then ../../second.git (from the card's worktree): the first holds LANDING at main's commit before it
-# moves (land), the second has no LANDING, and origin's copy of LANDING here is a commit of its own (track). The card's
-# worktree is made, then main moves a commit on. Main's pre-push hook, a stand-in, adds a line of its stdin to
-# $STUB/hookin, and to $STUB/hookat its folder, that folder's commit, its arguments and whether the card's live record
-# is there, at each run; then, with $STUB/hook-sleep, it sleeps that many seconds times the load factor it is given; it
-# names 4 tests, of which 2 fail and it exits 1 when its second argument is <the URL that fails> ($STUB/hook-fails),
-# else none fail and it exits 0. Sets sha, main's commit, land and track (pushnochangeset). Then nochange() on cfix,
-# as the build ends it, its output in out (pushnochange).
-pushnochangeset() { # [the URL that fails]
-  local nap='[ ! -e "$STUB/hook-sleep" ] || sleep "$(awk -v s="$(cat "$STUB/hook-sleep")" -v f="${CONVEYOR_LOAD_FACTOR:-1}" "BEGIN { print s * f }")"' # sleep: the check's own time, which a time limit cuts
-  setup '[]'
-  [ -z "${1:-}" ] || echo "$1" > "$STUB/hook-fails"
-  tune '.push.landAs = "pr" | .push.env = {GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "remote.origin.pushurl", GIT_CONFIG_VALUE_0: "../../pushed.git", GIT_CONFIG_KEY_1: "remote.origin.pushurl", GIT_CONFIG_VALUE_1: "../../second.git"}'
-  git init -q --bare "$T/$CASE/pushed.git" && git init -q --bare "$T/$CASE/second.git" && land=$(git -C "$R" rev-parse HEAD) \
-    && git -C "$R" push -q --no-verify "$T/$CASE/pushed.git" "$land:refs/heads/conveyor/landing" || fail "the push URLs' repositories could not be made"
-  printf '%s\n' '#!/usr/bin/env bash' 'cat >> "$STUB/hookin"; f=PASSED; [ "$2" != "$(cat "$STUB/hook-fails" 2>/dev/null)" ] || f=FAILED' \
-    'printf "%s\n" "$(pwd -P)" "$(git rev-parse HEAD)" "$1 $2" "$([ -e "$PWD.live" ] && echo live || echo none)" >> "$STUB/hookat"' \
-    "$nap" \
-    'printf "%s\n" "PASSED tests/a_test.py::test_one" "$f tests/b_test.py::test_two" "PASSED tests/c_test.py::test_three" "$f tests/d_test.py::test_four"' \
-    '[ "$f" = PASSED ]' > "$R/.git/hooks/pre-push" && chmod +x "$R/.git/hooks/pre-push" \
-    && track=$(git -C "$R" commit-tree 'HEAD^{tree}' -m landing) && git -C "$R" update-ref refs/remotes/origin/conveyor/landing "$track" \
-    && git -C "$R" worktree add -q --detach "$T/$CASE/cards/cfix" HEAD && echo '{"type":"result","result":"ALREADY-DONE: main fixes it"}' > "$T/$CASE/cards/cfix.out" \
-    && git -C "$R" commit -q --allow-empty -m 'main moves' && sha=$(git -C "$R" rev-parse HEAD) \
-    && eng "pushred $sha typecheck-web c1 1" && jq -c '.reds[0].card = "cfix"' "$ST/mainred.json" > "$STUB/red.new" && mv "$STUB/red.new" "$ST/mainred.json" \
-    || fail "the push block's entry, its hook or the fix card's worktree could not be made"
-}
+# Run nochange() on the pushnochangeset fixture as the build ends, with its output in out.
 pushnochange() { # [the URL that fails]
   pushnochangeset "$@"
   out=$(eng 'nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
@@ -463,24 +435,6 @@ t_pushrednochangepasses() {
     && [ -z "$(st 'select(.card == "cfix" and (.step | IN("blocked", "review")))')" ] \
     || fail "nochange on cfix (no change, ALREADY-DONE; the hook passes on main at $sha) did not close it as not needed: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
 }
-# Review of #2724, E2. Bug it catches: the rerun gave the hook's run for each push URL a pushTimeout of its own, where
-# the push gives one to all its runs together (pushone()). With pushTimeout 2, each run takes 1.2 s (times the load
-# factor, as the limit is): each is under the limit, the two together are past it, so the card is blocked as past its
-# time limit, after the run for the second URL began. The sleep is the check's own time: a limit is real time.
-# noCache: true (this file's test.files entry, .conveyor/project.json): the case reads the clock, so a kept pass of a
-# faster run says nothing of this one.
-t_pushrednochangelimit() {
-  local out sha land track
-  pushnochangeset; echo 1.2 > "$STUB/hook-sleep"; tune '.tunables.pushTimeout = 2'
-  out=$(eng 'nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
-  [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason' | sed -n 1p) == *"The push check typecheck-web ran past its time limit of "*"s on main at ${sha:0:12}"* ]] \
-    && [ "$(grep -c '^origin ' "$STUB/hookat" 2>&1)" = 2 ] && [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] \
-    || fail "nochange on cfix (pushTimeout 2; the hook takes 1.2 s for each of 2 push URLs) was not blocked as past its time limit after both runs began: $out: $(cat "$STUB/hookat" 2>&1) $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
-}
-# Bug it catches: this repository's pack did not mark this file noCache, so a card's run (cardkeep(), lib/fullcache.sh)
-# kept off this file on a pass the cache held from a faster run, and t_pushrednochangelimit's clock was never read
-# again.
-t_pushblockfixnocache() { nocachecheck conveyor/tests/pushblockfix.test.sh; }
 # Bug it catches: a dry run of the push that failed with no hook failing (the second push URL holds a LANDING commit
 # main lacks, so it refuses the push and git gives the hook no line for it) was read as the check failing, with no
 # failing test, or as it passing. The card is blocked saying the dry run failed with no hook failing, and is not closed.

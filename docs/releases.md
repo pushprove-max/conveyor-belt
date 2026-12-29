@@ -132,8 +132,10 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    gets a share of that space: the host file's `testTmpMB`, in MB ([Setup](setup.md#the-host-file)), or 2048 when
    the host file does not set it. A file that fills its temp folder to its share stops and fails, and its output
    gives the share and the space. No single file that a test file writes, in any folder, can be larger than the
-   share. The other files run on. The files that a test file writes in the checkout, outside its temp folder, also
-   count to its share. The suite checks them when the test file ends. The test file fails when they and its temp
+   share. The other files run on. The suite checks the temp folder every half second below half the share and
+   every tenth of a second from there up. Files written elsewhere in the checkout also count toward the share.
+   The check at the end of each test file skips `.git`, `node_modules` and `conveyor/state` at the checkout root.
+   The test file fails when the files counted in the checkout and its temp
    folder hold its share, or when one of them is as large as the share. A test file that ran while another test
    file wrote them also fails, because the suite cannot tell which file wrote them. Before a file starts, the space
    must hold the reservations for running files and the new file, plus one full share for Conveyor.

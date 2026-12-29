@@ -37,6 +37,7 @@ lintfixpatch() { # <card worktree> <base> <scratch> <result> <fix>
     [[ $(git -C "$w" ls-files -s -- ":(literal)$f") == 100* ]] || return 1
   done
   lintcall "$w" "$t/index" "$5" "$t/out" "${fixfiles[@]}" || status=$?
+  fsec=$LINT_SEC fwait=$LINT_WAIT
   if [ "$status" != 0 ]; then
     why=$(head -c 200 "$t/out")
     fixerror="fix exited $status${why:+: $why}"
@@ -57,7 +58,7 @@ lintfixpatch() { # <card worktree> <base> <scratch> <result> <fix>
 # As lintrun, return 0 for pass, 1 for findings and 2 for a gate error. Each command
 # sees the findings left by earlier corrections, including changes to line numbers.
 lintautofix() { # <worktree> <base> <card> <results> <lint field>
-  local fixcommand fix row t fixerror status=1 next
+  local fixcommand fix row t fixerror status=1 next fsec fwait
   while read -r fixcommand; do
     row=$(jq -c --argjson n "$fixcommand" 'select(.n == $n and (.reported | length) > 0)' "$4") ||
       { LINT_WHY="could not read the findings of lint command $fixcommand"; return 2; }
@@ -67,7 +68,7 @@ lintautofix() { # <worktree> <base> <card> <results> <lint field>
     mapfile -d '' -t fixfiles < <(jq -j '[.reported[].file] | unique[] + "\u0000"' <<<"$row")
     t=$(mktemp -d) || { LINT_WHY='could not create the lint fix directory'; return 2; }
     fixerror='could not prepare the lint fix patch'
-    LINT_SEC=0 LINT_WAIT=0
+    fsec=0 fwait=0
     if lintfixpatch "$1" "$2" "$t" "$row" "$fix"; then
       lintrun "$t/tree" "$2" "$3" "$t/result"; next=$?
       if [ "$next" = 2 ]; then
@@ -81,7 +82,7 @@ lintautofix() { # <worktree> <base> <card> <results> <lint field>
     lintbasegone "$1" "$t/tree"
     [ -z "$fixerror" ] || : > "$t/result"
     # A new finding must not cancel a correction. Match by file and message, ignoring line shifts.
-    jq -c --slurpfile after "$t/result" --argjson n "$fixcommand" --arg err "$fixerror" --argjson sec "$LINT_SEC" --argjson wait "$LINT_WAIT" "$LINTJQ"'
+    jq -c --slurpfile after "$t/result" --argjson n "$fixcommand" --arg err "$fixerror" --argjson sec "$fsec" --argjson wait "$fwait" "$LINTJQ"'
       . as $old | ($after[.n-1] // .) | if $after != [] then
         .sec += $old.sec | .slotWait += $old.slotWait | .corrected = $old.corrected | .fixError = $old.fixError end
       | if .n == $n then .sec += $sec | .slotWait += $wait |
