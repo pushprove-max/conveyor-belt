@@ -42,15 +42,19 @@ t_releasecost() {
   CONVEYOR_FOREMAN=0 loop control release 5 || fail "the Board could not release"
 }
 
-# Remote releases lost typed and standing approvals for repairs between auto send and auto rulings.
+# Remote releases lost repair approvals and reduced an explicit order for a setting to a bare true.
 t_releaseremoteapproval() {
   local -x CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl HOST_ENGINE=$SRC/conveyor.sh
-  setup "$(jq -cs 'map(.body = ("Codex\nCost: none, repair\nSimpler: none known\nOwner: " +
-    (if .number == 5 then "typed" else "standing" end)))' <(issue 5 2026-01-01) <(issue 6 2026-01-02))"
-  loop control hold 5 6 || fail "could not hold the repairs"
+  setup "$(jq -cs 'map(.body = (if .number == 7 then
+    "Codex runs with `--flag`\nCost: 1 call, 9 tokens and 2 seconds per card\nSimpler: none known\nOwner: order"
+    else "Codex\nCost: none, repair\nSimpler: none known\nOwner: " +
+    (if .number == 5 then "typed" else "standing" end) end))' \
+    <(issue 5 2026-01-01) <(issue 6 2026-01-02) <(issue 7 2026-01-03))"
+  loop control hold 5 6 7 || fail "could not hold the issues"
   mkdir -p "$XDG_CONFIG_HOME/conveyor"
   echo '{"ssh":"build.example.com","records":[{"repo":"origin","main":"/remote/origin"}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
   jq -cn '{id:"typed",source:"prompt",answer:"Repair Codex"}, {id:"standing",source:"standing",answer:"Repair it"},
+    {id:"order",source:"prompt",answer:"i want you to build all of them"},
     {id:"void",source:"prompt",answer:"Withdrawn",void:true}, {id:"empty",source:"standing",answer:""}' > "$CONVEYOR_RULING_LOG"
   # Run both host commands with the fixture checkout and no access to the Foreman's log.
   cat > "$STUB/ssh" <<'EOF'
@@ -58,16 +62,16 @@ t_releaseremoteapproval() {
 export CONVEYOR_MAIN=$R CONVEYOR_RULING_LOG=$STUB/absent
 case ${!#} in
   *' auto rulings') exec bash "$HOST_ENGINE" auto rulings ;;
-  *'CONVEYOR_FOREMAN=1 '*" control release 5 6") CONVEYOR_FOREMAN=1 exec bash "$HOST_ENGINE" control release 5 6 ;;
+  *'CONVEYOR_FOREMAN=1 '*" control release 5 6 7") CONVEYOR_FOREMAN=1 exec bash "$HOST_ENGINE" control release 5 6 7 ;;
   *) exit 2 ;;
 esac
 EOF
   chmod +x "$STUB/ssh"
-  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/foreman/foreman.sh" ask origin control release 5 6 \
+  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/foreman/foreman.sh" ask origin control release 5 6 7 \
     || fail "remote release refused the owner's approvals"
-  jq -e '.held == []' "$ST/control.json" || fail "a repair stayed held"
+  jq -e '.held == []' "$ST/control.json" || fail "an approved issue stayed held"
   jq -se 'map(select(.source != "profile")) == [{id:"typed",source:"prompt",answer:true},
-    {id:"standing",source:"standing",answer:true}]' "$ST/auto/rulings.jsonl" \
+    {id:"standing",source:"standing",answer:true}, {id:"order",source:"prompt",answer:"build all of them"}]' "$ST/auto/rulings.jsonl" \
     || fail "the host kept private text or a void or empty approval"
 }
 
@@ -101,6 +105,24 @@ t_releasechosen() {
   jq -cn '{id:"pick",source:"ask",pick:"option",question:"Which of these may I build?",answer:"#6 hold"}' > "$CONVEYOR_RULING_LOG"
   loop control release 6 > /dev/null 2>&1 && fail "released an issue the owner put off"
   return 0
+}
+
+# The owner typed "build all of them", and the release still asked for a yes to each issue that quotes a command option.
+t_releaseordered() {
+  local out no
+  local -x CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  setup "$(jq -cs 'map(.body = "The Board runs `snapshot --part`\nOwner: typed\nCost: 0 calls, 0 tokens and 2 seconds per card\nSimpler: none known")' <(issue 5 2026-01-01))"
+  loop control hold 5 || fail "could not hold the issue"
+  local -x CONVEYOR_FOREMAN=1
+  # A question or a condition containing the exact phrase used to release the issue.
+  for no in "do not build all of them" "don't build all of them" "build all of them except 5" "what did you build?" \
+    "did you build all of them?" "ask me before you build all of them" "build all of them if I agree"; do
+    jq -cn --arg a "$no" '{id:"typed",source:"prompt",answer:$a}' > "$CONVEYOR_RULING_LOG"
+    out=$(loop control release 5 2>&1) && fail "released on: $no"
+    [[ $out == *'no owner approval'* ]] || fail "$no: $out"
+  done
+  jq -cn '{id:"typed",source:"prompt",answer:"i told you to build all of them. why are you asking me again"}' > "$CONVEYOR_RULING_LOG"
+  loop control release 5 || fail "the owner ordered all of them"
 }
 
 # A Foreman released work across a running card's staged change, unseen in its issue.

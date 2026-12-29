@@ -38,7 +38,7 @@
 #   A blocked-card decision whose issue was already retried (answered with its recommended option) for the same block
 #   reason is left for the owner, not retried again. The owner's own "Retry keeping the work" counts; their "Fresh retry" does not.
 #   The Foreman's pass first sends the owner's rulings to the hosts (hostrulings), so the engine there reads the new ones.
-# - rulings: picker answers and repair approvals from the Foreman's ruling log (hostrulings there), read on stdin
+# - rulings: picker answers and release approvals from the Foreman's ruling log (hostrulings there), read on stdin
 #   and kept as <state folder>/auto/rulings.jsonl, in place of the last ones sent: decide reads them beside this
 #   machine's ruling log. The row of the owner's profile items sent with them ({source: "profile", held}) is kept in
 #   the same file, and decide holds those items as it holds the profile's (lib/standing.sh profileheld).
@@ -100,7 +100,7 @@ remote() {
   } < <(CONVEYOR_MAIN=$MAIN bash -c '. "$1" > /dev/null && printf "%s\n" "$(host_ssh)" && mine' _ "$HERE/foreman/lib.sh" 2>/dev/null)
   return 0
 }
-# hostrulings <repo>: picker answers and repair approvals sent to the record's host (`auto rulings`
+# hostrulings <repo>: picker answers and release approvals sent to the record's host (`auto rulings`
 # there), as the owner answers on this machine and the decide pass there reads their rulings; and with them one row
 # {source: "profile", held}, the items of the owner's profile (profileheld), as the profile is in the Foreman's folder
 # on this machine, not there, and the decide pass there must hold them too. Fails when not sent, or when the profile
@@ -109,17 +109,9 @@ hostrulings() {
   local f out rc h
   h=$(profileheld) || { echo "conveyor: auto: $1, on its host: the owner's profile could not be read, so the owner's rulings were not sent there" >&2; return 1; }
   f=$(mktemp) || return 1
-  # releasecost.check needs only the presence of a typed or standing answer. Keep its text on this machine.
-  [ -z "$RL" ] || [ ! -e "$RL" ] || jq -ncR '
-    inputs | (try fromjson catch error("line \(input_line_number): invalid JSON"))
-    | if .void == true then empty
-      elif .void != null and .void != false then error("line \(input_line_number): invalid void flag")
-      elif .source == "ask" then {id, utc, source, question, answer, pick}
-      elif .source == "prompt" or .source == "standing" then
-        select(.answer != null and .answer != "")
-        | if (.answer | type) == "string" then {id, source, answer:true}
-          else error("line \(input_line_number): expected a text answer") end
-      else empty end' "$RL" > "$f" || { rm -f "$f"; return 1; }
+  # Send a fixed phrase for a build order and only the presence of other typed or standing answers.
+  [ -z "$RL" ] || [ ! -e "$RL" ] || PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.releasecost --send "$RL" > "$f" \
+    || { rm -f "$f"; return 1; }
   jq -cn --argjson h "$h" '{source: "profile", held: $h}' >> "$f" || { rm -f "$f"; return 1; }
   out=$(ASK_IN=$f CONVEYOR_MAIN=$MAIN bash "$HERE/foreman/foreman.sh" ask "$1" auto rulings 2>&1); rc=$?; rm -f "$f"
   if [ "$rc" = 0 ]; then mkdir -p "$AD/sent" && printf '%s\n' "$h" > "$AD/sent/${1//\//_}.json" || :
@@ -248,7 +240,8 @@ EOF
       | if .void == true then empty
         elif .void != null and .void != false then error("line \(input_line_number): invalid void flag")
         elif .source == "ask" and (.question | type == "string") then .
-        elif (.source == "prompt" or .source == "standing") and .answer == true
+        elif ((.source == "prompt" and (.answer == true or .answer == "build all of them"))
+              or (.source == "standing" and .answer == true))
           and (.id | type == "string" and length > 0) then {id, source, answer}
         elif .source == "profile" and (.held | type == "array" and all(.[]; type == "string")) then {source, held}
         else error("line \(input_line_number): invalid ruling") end' > "$AD/rulings.$$.new" \
