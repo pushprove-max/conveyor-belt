@@ -732,8 +732,8 @@ relstopwaiting() { # [<version> | <since>]
 # the failed release-prep in $CARDS/release/run.json (commands/release-prep.sh): every open one whenever it was filed,
 # and any one filed, landed or closed after that run started. An issue
 # the Board's File on GitHub filed from a landed one of those cards (cardissue(): filed in its entry) is not a fix of its own. The
-# record's fixes lists them by number, each with its state: landed (a card of it landed), open, or closed (closed with
-# no landed card). When there is at least one, each one has landed and no card in the card records is open, it starts
+# record's fixes lists them by number, each with its state: landed (a card of it landed, or each part of
+# its split, whose cards are its ids), open, or closed (closed with no landed card). When there is at least one, each one has landed and no card in the card records is open, it starts
 # `release-run prep <version>` (its record's by: "fixes landed") once, or `release-run <version>`, the suite then the
 # release, when a full release-run started the red run (its record's full): the red record's restarted says when. A fix
 # closed with no landed card holds the run, and fixes names it. So does a landed fix whose commit is not yet in the
@@ -765,6 +765,15 @@ relstopwaiting() { # [<version> | <since>]
 # card (the landing the record has not read yet); once none of these holds, it no longer reads it.
 # onbelt: the card records' cards still on the belt, each as its lines, from the lines as `stdb ask lines cards` gives them.
 RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\."; "\\.")) + "[ \\t]*\\r?(\\n|$)";
+  # The landed card ids, split time and filed part issues of the split issue given, when it was not picked again
+  # after its split, each part of that split landed with a commit and at least one landed after $s; else nothing
+  # (a part cut again, shut or marked done without a commit keeps the issue closed).
+  def splitlanded($c; $s): . as $n | [$c[] | select(.issue == $n and (.step | IN("split", "picked")))] | sort_by(.time) | last
+    | select(.step == "split") | (.time // "") as $st | (.split.cards // []) as $k | (.split.filed // []) as $f
+    | select(($k | type) == "array" and ($f | type) == "array" and ($k + $f) != [] and all($k[]; type == "string") and all($f[]; type == "number" and . > 0))
+    | [$c[] | select(.step == "landed" and (.sha // "") != "" and ((.card | IN($k[])) or ((.issue | type) == "number" and .issue > 0 and (.issue | IN($f[])))))] as $l
+    | select(all($k[]; IN($l[].card)) and all($f[]; IN($l[].issue)) and any($l[]; (.time // "") > $s))
+    | {ids: ($l | map(.card) | unique), time: $st, filed: $f};
   def relfixlist($v; $s; $n; $c; $t; $p): ($c | map(select(.step == "landed") | .issue)) as $landed
   | ($c | map(select(.step == "landed" and (.time // "") > $s) | .issue)) as $landedAfter
   | ($c | map(select(.step == "closed" and (.time // "") > $s) | .issue)) as $closedAfter
@@ -798,8 +807,39 @@ relfixfail() { # <version> <step> <stderr file> [fallback msg]
   echo "conveyor: the fix cards of release $1's failed suite could not be read ($2${m:+: $m})" >&2
   return 1
 }
+# Promote closed split fix issues whose live and approved bodies carry `Release fix: <version>`, whose latest
+# picked/split line is a split, whose parts all landed with a commit (at least one after $s), and whose GitHub-issue
+# parts were never retried (neither in retried.jsonl nor in archive/retried-*.jsonl.gz).
+relfixsplit() { # <version> <since> <approved issues> <live issue numbers> <card lines> <tc cards> <fixes> <errfile>
+  local v=$1 s=$2 is=$3 live=$4 ce=$5 tc=$6 fx=$7 ef=$8 cand rows n st fns f ar hit bad m rt=()
+  cand=$(jq -c --arg v "$v" --arg s "$s" --argjson live "$live" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(printf '%s' "$tc") "$RELFIXJQ"'
+    relfixre($v) as $re | ($t[0] // [] | map(.filed | numbers)) as $filed | ($c | map(select(.step == "landed") | .issue)) as $landed
+    | [.[] | select(.state == "CLOSED" and ((.body // "") | test($re)) and (.number | IN($live[])) and (.number | IN($filed[]) | not) and (.number | IN($landed[]) | not))
+        | .number as $n | ([$n | splitlanded($c; $s)][0]) | select(. != null) | {issue: $n} + .]' <<<"$is" 2>"$ef") || return 1
+  [ "$cand" != '[]' ] || { printf '%s\n' "$fx"; return 0; }
+  rows=$(jq -r '.[] | select(.filed != []) | "\(.issue)\t\(.time | if . == "" then "-" else . end)\t\(.filed | map(tostring) | join(" "))"' <<<"$cand" 2>"$ef") || return 1
+  while IFS=$'\t' read -r n st fns; do
+    [ -n "$fns" ] || continue
+    [[ $st =~ ^[0-9]{4}-[0-9]{2} ]] && m=${BASH_REMATCH[0]} || m=0000-00
+    for f in $fns; do
+      ar=$(stdb ask issue retried "$f" 2>"$ef") || return 1
+      if [ -n "$ar" ]; then rt+=("$n"); break; fi
+      ar=$(archsince retried "$m" 2>"$ef") || return 1
+      if [ -n "$ar" ]; then
+        hit=$(jq -Rn --argjson f "$f" 'any(inputs | fromjson? | objects; .issue == $f)' <<<"$ar" 2>"$ef") || return 1
+        [ "$hit" != true ] || { rt+=("$n"); break; }
+      fi
+    done
+  done <<<"$rows"
+  bad=$(printf '%s\n' "${rt[@]+"${rt[@]}"}" | jq -Rsc 'split("\n") | map(select(. != "") | tonumber)' 2>"$ef") || return 1
+  jq -cn --argjson fx "$fx" --argjson cand "$cand" --argjson bad "$bad" '
+    ($cand | map(select(.issue | IN($bad[]) | not) | {issue, ids, state: "landed"})) as $add
+    | ($add | map(.issue)) as $ai
+    | ([$fx[] | select(.issue == null or (.issue | IN($ai[]) | not))] + $add)
+    | (map(select(.issue != null)) | sort_by(.issue)) + map(select(.issue == null))' 2>"$ef"
+}
 relfixes() { # [record]
-  local f=$CARDS/release/run.json r v s fs is='[]' cs ce fx own ct busy sha lab hd miss='' why='' held=null rec=${1:-} ef tc='[]' rc=0 m=''
+  local f=$CARDS/release/run.json r v s fs is='[]' live='[]' cs ce fx own ct busy sha lab hd miss='' why='' held=null rec=${1:-} ef tc='[]' rc=0 m=''
   r=$(jq -ce 'select(.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
     and (.ended | type) == "string" and .restarted == null)' "$f" 2>/dev/null) || return 0
   # A record whose wait the owner stopped never starts again by itself: the loop's look reads it only before its first
@@ -836,6 +876,8 @@ relfixes() { # [record]
   fi
   is=$(relkept "$v" "$fs" "$is" "$(jq -c '.fixes // []' <<<"$r")" 2>"$ef") || { relfixfail "$v" relkept "$ef"; return 1; }
   [ ! -s "$ef" ] || cat "$ef" >&2
+  # Issues whose live body still carries `Release fix: <version>` before relfixtexts() restores an approved copy.
+  live=$(jq -c --arg v "$v" "$RELFIXJQ"'relfixre($v) as $re | [.[] | select((.body // "") | test($re)) | .number]' <<<"$is" 2>"$ef") || { relfixfail "$v" 'live release fix lines' "$ef"; return 1; }
   is=$(relfixtexts "$is" 2>"$ef") || { relfixfail "$v" relfixtexts "$ef"; return 1; }
   cs=$(stdb ask lines cards 2>"$ef") || { relfixfail "$v" stdb "$ef"; return 1; }
   ce=$(endedrecs 2>"$ef") || { relfixfail "$v" endedrecs "$ef"; return 1; }
@@ -845,6 +887,9 @@ relfixes() { # [record]
   fi
   fx=$(jq -c --arg v "$v" --arg s "$fs" --arg n "" --argjson p "$(jq -c '.fixes // []' <<<"$r")" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(printf '%s' "$tc") \
     "$RELFIXJQ"'relfixlist($v; $s; $n; $c; $t[0] // []; $p)' <<<"$is" 2>"$ef") || { relfixfail "$v" relfixlist "$ef"; return 1; }
+  if jq -e '.waitStopped == null' <<<"$r" > /dev/null; then
+    fx=$(relfixsplit "$v" "$fs" "$is" "$live" "$ce" "$tc" "$fx" "$ef") || { relfixfail "$v" relfixsplit "$ef"; return 1; }
+  fi
   own=$(relfixown "$fx" "$ct" 2>"$ef") || { relfixfail "$v" relfixown "$ef"; return 1; }
   busy=$(printf '%s' "$cs" | jq -s "$RELFIXJQ"'onbelt | length > 0' 2>"$ef") || { relfixfail "$v" onbelt "$ef"; return 1; }
   rm -f "$ef"
@@ -882,8 +927,10 @@ relfixgo() { # <record file> <record> <since> <version> <fixes> <fixesOwn> <busy
   { exec {lk}>>"$CARDS/release/lock"; } 2>/dev/null || return 1
   if [ -n "$rec" ]; then flock -w 10 "$lk" || { exec {lk}>&-; return 1; }; else flock -n "$lk" || { exec {lk}>&-; return 0; }; fi
   go=$(relrunjq --print --arg s "$s" --arg st "$(jq -r .state <<<"$r")" --argjson x "$fx" --argjson o "$own" --argjson b "$busy" --arg t "$(clock)" --arg rec "$rec" --argjson h "$h" 'select(.since == $s and .state == $st and .restarted == null)
-    | .fixes = $x | .fixesOwn = $o | .fixesRead = (now | floor) | if $rec == "" and .waitStopped == null and $x != [] and all($x[]; .state == "landed") and ($b | not) then .restarted = $t else . end
-    | if $rec != "" then .held //= null elif .restarted != null then del(.held) elif $h == null then .held = null
+    | (.fixes // []) as $prev
+    | (if .waitStopped != null then $x | map(if .issue != null and has("ids") and (.issue as $n | any($prev[]; .issue == $n and .state == "landed") | not) then {issue, state: "closed"} else . end) else $x end) as $fx
+    | .fixes = $fx | .fixesOwn = $o | .fixesRead = (now | floor) | if $rec == "" and .waitStopped == null and $fx != [] and all($fx[]; .state == "landed") and ($b | not) then .restarted = $t else . end
+    | if $rec != "" then .held //= null elif .restarted != null then del(.held) elif $h == null or .waitStopped != null then .held = null
       else .held = $h + {looks: (.held | if type == "object" and .reason == "commit" and (.looks | type) == "number" then .looks + 1 else 1 end)} end') || go=''
   exec {lk}>&-
   [ -z "$rec" ] || return 0

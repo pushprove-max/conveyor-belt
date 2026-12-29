@@ -440,7 +440,8 @@ With the Rules tab's **Release fix cards** On, a fix card has no GitHub issue (`
 `conveyor.sh serve` reads these cards once a minute. It reads every
 open fix issue or card with the version's line, whenever it was filed, and any fix filed, landed or closed after the
 failed suite started. The record of the run (`release/run.json` in the cards folder) lists
-them under `fixes`, each with its state: `open`, `landed`, or `closed` (closed with no landed card). When each fix
+them under `fixes`, each with its state: `open`, `landed`, or `closed` (closed with no landed card).
+A fix that Conveyor split is `landed` when each of its parts landed. When each fix
 card has landed, its commit is in the commit that step 4 tests, and no card is on the belt, Conveyor starts a new run
 itself, one time. The kind of new run comes from the kind of failed run:
 
