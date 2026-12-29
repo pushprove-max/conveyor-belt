@@ -102,6 +102,18 @@
     return slots;
   }
 
+  function landedToday(p, ctx) {
+    return ctx.text.measure('Landed today', num(p.landedToday) ? String(p.landedToday) : '—');
+  }
+
+  function projectNotes(el, p, ctx) {
+    const h = ctx.h;
+    const why = ctx.pausedSaid(p.state, p.repo, p.guard, p.reason, { spent: p.todayUsd, estimate: p.todayEstimate, limit: p.rules ? p.rules.dayusd : null });
+    if (why) el.append(ctx.text.fill(h('p', 'project-paused'), why, null, new Set(), 'paused'));
+    if (p.reason) el.append(ctx.text.fill(h('p', 'reason'), p.reason, null, new Set(), 'paused'));
+    if (p.mode !== 'run' && p.mode !== 'pause' && p.mode !== 'stop') el.append(h('p', 'unknown', `Conveyor could not read its settings on ${ctx.machine}, so it picks no new card. Run Conveyor's control command on ${ctx.machine}: it says what is wrong.`));
+  }
+
   function project(p, ctx) {
     const h = ctx.h, li = h('li', 'project'), measure = ctx.text.measure;
     li.dataset.project = p.repo; li.dataset.state = String(p.state); li.dataset.key = `project:${p.repo}`;
@@ -110,17 +122,12 @@
     // Its state a chip; its cards of its own cap a measure with its bar, landed today and today's cost measures; steps
     // with no price a chip of their own.
     head.append(name, ctx.chip(p.state ? stateLabel(p.state) : 'State not read', machineTone(p.state)), projectSlots(p, ctx),
-      measure('Landed today', num(p.landedToday) ? String(p.landedToday) : '—'), measure('Cost today', ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0)));
+      landedToday(p, ctx), measure('Cost today', ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0)));
     if (num(p.todayLeftOut) && p.todayLeftOut > 0) head.append(ctx.chip(`${p.todayLeftOut} ${p.todayLeftOut === 1 ? 'step has' : 'steps have'} no price`, 'warn'));
     li.append(head);
-    // Paused or stopped: who did it and how to start it again, in one line.
-    const why = ctx.pausedSaid(p.state, p.repo, p.guard, p.reason, { spent: p.todayUsd, estimate: p.todayEstimate, limit: p.rules ? p.rules.dayusd : null });
-    if (why) li.append(ctx.text.fill(h('p', 'project-paused'), why, null, new Set(), 'paused'));
-    if (p.reason) li.append(h('p', 'reason', p.reason));
+    projectNotes(li, p, ctx);
     // Its rules, its two models and its judge, one line each, so the projects compare side by side.
     li.append(rulesSaid(p.rules, ctx), seats(p.models, ctx));
-    // A record not read (no mode): what that stops, and what to try.
-    if (p.mode !== 'run' && p.mode !== 'pause' && p.mode !== 'stop') li.append(h('p', 'unknown', `Conveyor could not read its settings on ${ctx.machine}, so it picks no new card. Run Conveyor's control command on ${ctx.machine}: it says what is wrong.`));
     li.append(projectActs(p, ctx));
     return li;
   }
@@ -145,7 +152,11 @@
     if (!targets.length) return null;
     const acts = ctx.h('div', 'row-acts');
     const groupNames = targets.length > 1 ? targets : null;
-    targets.forEach((r) => acts.append(openForemanLink(ctx, r, groupNames)));
+    targets.forEach((r) => {
+      const link = openForemanLink(ctx, r, groupNames);
+      link.dataset.val = r;
+      acts.append(link);
+    });
     return acts;
   }
 
@@ -368,15 +379,37 @@
     });
     const field = h('input', 'field rules-field allp-usd'), save = h('button', 'btn btn-primary', 'Save'), money = h('span', 'allp-money');
     field.id = 'allp-usd'; field.type = 'text'; field.inputMode = 'decimal'; field.value = value; field.disabled = !on; field.dataset.act = 'allp-usd';
-    field.addEventListener('input', () => { draft().value = field.value; save.disabled = !changed(); });
+    const amounts = [50, 80, 120, 200, 500].map((amount) => {
+      const b = h('button', 'btn btn-sm', `$${amount}`);
+      b.type = 'button';
+      b.dataset.act = 'allp-amount';
+      b.dataset.val = String(amount);
+      b.disabled = !on;
+      b.addEventListener('click', () => {
+        field.value = b.dataset.val;
+        field.dispatchEvent(new window.Event('input', { bubbles: true }));
+      });
+      return b;
+    });
+    const sync = () => {
+      for (const b of amounts) {
+        const selected = on && field.value === b.dataset.val;
+        b.setAttribute('aria-pressed', String(selected));
+        b.classList.toggle('btn-primary', selected);
+        b.classList.toggle('btn-quiet', !selected);
+      }
+      save.disabled = !changed();
+    };
+    field.addEventListener('input', () => { draft().value = field.value; sync(); });
     // Enter and Save send the same way: only a change, with no Save out, and Save goes off until the answer.
     const send = () => { if (!changed()) return; save.disabled = true; apSave(ctx, again, AP.draft); };
     field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
     money.append(h('span', 'board-from', '$'), window.DASH_APP.usd.stepper(h, field, 'All-projects daily limit', 10));
-    save.type = 'button'; save.dataset.act = 'allp-save'; save.disabled = !changed();
+    save.type = 'button'; save.dataset.act = 'allp-save';
+    sync();
     save.addEventListener('click', send);
     const line = h('div', 'allp-line'), label = h('label', 'board-label', 'All-projects daily dollar limit'), note = h('span', 'board-note', AP.note);
-    line.append(seg, money, save);
+    line.append(seg, money, ...amounts, save);
     label.htmlFor = field.id; note.setAttribute('role', 'status');
     return apRow(ctx, label, 'Today\'s spend of every project on this machine, together. At 90% no project starts a new card; cards running finish. Picking starts again at midnight or when you raise the limit.',
       ...apSpend(d, set, ctx), line, note);
@@ -416,7 +449,7 @@
       bar.value = p.todayUsd;
       bar.setAttribute('aria-label', `${p.repo} spent`);
       if (!matrix) td.append(ctx.money(Math.max(0, limit - p.todayUsd), p.todayEstimate > 0));
-      else if (p.todayUsd >= 0.8 * limit) bar.style.accentColor = 'var(--warn)';
+      if (p.todayUsd >= 0.8 * limit) bar.style.accentColor = 'var(--warn)';
       td.append(bar);
     } else if (!matrix) td.textContent = '—';
     return td;
@@ -429,12 +462,12 @@
       const tr = body.insertRow();
       tr.dataset.key = `matrix:${p.repo}`;
       tr.insertCell().append(ctx.tag(p.repo), rulesSaid(p.rules, ctx, true));
-      tr.insertCell().append(projectSlots(p, ctx));
+      tr.insertCell().append(projectSlots(p, ctx), landedToday(p, ctx));
       tr.append(spendCell(p, ctx, true));
       tr.insertCell().append(seats(p.models, ctx, true));
       const state = tr.insertCell();
       state.append(ctx.chip(p.state ? stateLabel(p.state) : 'State not read', machineTone(p.state)));
-      if (p.reason) state.append(ctx.text.fill(h('p', 'reason'), p.reason, null, new Set(), 'paused'));
+      projectNotes(state, p, ctx);
       const acts = projectActs(p, ctx);
       for (const a of acts.children) a.dataset.project = p.repo;
       tr.insertCell().append(acts);

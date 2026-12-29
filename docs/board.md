@@ -2685,7 +2685,10 @@ a whole number. In Rules, press Enter or leave the field to save. In All project
 
 **All projects** shows the daily dollar limit and the update policy for this machine. Each colour on the spend bar
 shows one project's share. The table below shows each project's own limit and how much of it remains.
-The **Projects matrix** compares priorities, labels to skip, slots, spend, seats and state. Open a project's Board
+The bar turns amber at 80% of the project's limit.
+The **Projects matrix** compares priorities, labels to skip, slots, cards landed today, spend, seats and state.
+If a project pauses, its row says why and how to resume. If Conveyor cannot read the settings, the row tells you
+which command to run. Open a project's Board
 or its rules from its row. **Foremen & pending wakes** lists the wakes each Foreman has yet to answer.
 **Raise or turn off the limit** in the machine head opens
 that view.
@@ -2704,6 +2707,7 @@ that view.
   Pin & Rollback** tab. Members see a note that an admin manages pins.
 
 - **All-projects daily dollar limit**: **Off** or **On**, a `$` field in whole dollars from 1 to 100000, and **Save**.
+  With the limit on, type an amount or select $50, $80, $120, $200 or $500. Click **Save** to apply it.
   When today's spend of every project on the machine together reaches 90% of the limit, no project starts a new card.
   Cards running finish. Picking starts again at midnight, or when you raise or turn off the limit. A bar shows today's
   spend, with a mark at the 90% point, and three measures under it: **Today** "$412.30 of $800.00", **Of the limit**
@@ -3387,7 +3391,8 @@ downloads the preset file, and **Copy the command** copies the `conveyor.sh pres
 an account and the machine of the release suite: read it before you share it. **Used by** names the projects that use
 the preset.
 
-**Presets on this machine**, under the list, shows each project on this machine and the preset that it uses. A project
+**Presets on this machine**, under the list, shows each project on this machine and the preset that it uses.
+**Rule Drift** shows how many rules differ from the preset version that the project applied. A project
 with no preset shows **Custom rules**. Choose a preset in the menu of a project and press **Change preset**. This
 applies that preset to that project with none of its rows cleared, and with its own **Undo**. As with **Apply**, the
 build machine still keeps any rule it cannot change, such as a refused test-rule pair or a seat whose CLI is not

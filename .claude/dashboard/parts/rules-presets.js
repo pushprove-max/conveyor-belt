@@ -429,7 +429,7 @@
   // record of it), and Change preset: the preset chosen in its menu (P.to, so a draw keeps the choice), applied as Apply does with no rule skipped, one write and one Undo for that project.
   function onMachine() {
     const h = S.ctx.h, sec = h('section', 'pre-machine'), tbl = h('table', 'pre-table pre-projects'), thead = h('thead'), head = h('tr'), body = h('tbody'), all = ordered();
-    ['Project', 'Preset', 'Change preset'].forEach((t) => head.append(h('th', null, t)));
+    ['Project', 'Preset in Force', 'Rule Drift', 'Change Preset'].forEach((t) => head.append(h('th', null, t)));
     thead.append(head); tbl.append(thead, body);
     projects().forEach(([repo, rec]) => {
       const tr = h('tr'), f = inForce(rec), cur = h('td'), ch = h('td', 'pre-change');
@@ -445,7 +445,11 @@
           return p ? applyTo(p, [], repo, repo === S.d.repo ? `applied ${p.name}` : `applied ${p.name} to ${repo}`) : false;
         }));
       }
-      tr.append(h('td', null, repo), cur, ch);
+      const drift = h('td');
+      if (!f) drift.append(h('span', 'board-from', rec ? 'No preset pinned' : 'Not read'));
+      else if (f.changed.length) drift.append(S.ctx.chip(`${plural(f.changed.length, 'rule', 'rules')} modified`, 'warn'));
+      else drift.append(S.ctx.chip('Matches preset', 'ok'));
+      tr.append(h('td', null, repo), cur, drift, ch);
       body.append(tr);
     });
     const scroll = h('div', 'pre-tscroll'); scroll.append(tbl);

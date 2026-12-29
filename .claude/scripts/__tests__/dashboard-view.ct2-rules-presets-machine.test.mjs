@@ -82,6 +82,76 @@ test('Editing preset numbers across groups leaves project rules untouched and sa
 });
 
 // The Telemetry panel was the only place that mounted the projects and waiting wakes.
+test('Rule Drift shows two rules modified in another project after applying its preset', () => {
+  const d = full(), r = d.panels.rules.data, w = v2({ query: '?tab=rules&view=presets&repo=sample' });
+  const set = { cap: 1, dayusd: 20 };
+  r.presets = { presets: [{ id: 'solo', name: 'Solo', version: 1, set }] };
+  r.others = { widgetshop: { ...clone(r), repo: 'widgetshop', repos: undefined, others: undefined } };
+  Object.assign(r.others.widgetshop.control, { cap: 3, dayusd: 50, preset: { id: 'solo', version: 1, set } });
+  deliver(w, d);
+  const table = panel(w, 'rules-presets').querySelector('.pre-projects');
+  assert.deepEqual(Array.from(table.querySelectorAll('th'), (th) => th.textContent),
+    ['Project', 'Preset in Force', 'Rule Drift', 'Change Preset']);
+  assert.equal(table.querySelector('tr[data-repo="widgetshop"]').cells[2].textContent, '2 rules modified');
+});
+
+test('All projects matrix keeps the pause remedy, landed count and unreadable settings advice', () => {
+  const d = full(), projects = d.panels.machine.data.projects, w = v2({ query: '?tab=rules&view=projects' });
+  Object.assign(projects[0], { mode: 'pause', state: 'paused', landedToday: 7 });
+  projects.push({ ...projects[0], repo: 'second', state: null, mode: null });
+  deliver(w, d);
+  const [paused, unread] = panel(w, 'machine-all').querySelectorAll('.allp-matrix tbody tr');
+  assert.match(paused.textContent, /Paused by you \(Pause sample\). Resume sample to pick again/);
+  assert.match(paused.textContent, /Landed today\s*7/);
+  assert.match(unread.textContent, /State not read.*could not read its settings.*Run Conveyor's control command/);
+});
+
+test('All projects quick amounts edit the draft and only Save posts it', async () => {
+  const d = full(), w = v2({ query: '?tab=rules&view=projects' });
+  d.panels.machine.data.dayUsd = 100;
+  deliver(w, d);
+  const p = panel(w, 'machine-all'), field = act(p, 'allp-usd');
+  const buttons = [...field.closest('.rules-row').querySelectorAll('button')].filter((b) => b.textContent.startsWith('$'));
+  assert.deepEqual(buttons.map((b) => b.textContent), ['$50', '$80', '$120', '$200', '$500']);
+  buttons[2].click();
+  assert.equal(field.value, '120');
+  assert.equal(buttons[2].getAttribute('aria-pressed'), 'true');
+  assert.equal(w.posts.length, 0);
+  act(p, 'allp-save').click();
+  await settle();
+  assert.deepEqual(w.posts.map((x) => x.body), [{ action: 'daylimit', usd: 120 }]);
+});
+
+test('All projects redraw keeps focus on the second Foreman link outside the matrix', async () => {
+  const d = full(), m = d.panels.machine.data;
+  m.projects.push({ ...clone(m.projects[0]), repo: 'second' });
+  m.foremen.push({ projects: ['second'], group: false, held: false, waiting: [] });
+  const w = v2({
+    query: '?tab=rules&view=projects',
+    before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: false }) };',
+  });
+  deliver(w, d);
+  await settle();
+  const link = () => panel(w, 'machine-all').querySelector('.foremen a[data-repo="second"]');
+  link().focus();
+  const update = clone(d);
+  update.panels.machine.data.projects[0].rules.dayusd = 20;
+  next(w, update);
+  assert.ok(w.document.activeElement === link(), 'focus moved away from the second Foreman');
+});
+
+test('Headroom warns like the matrix at $18 spent of a $20 limit', () => {
+  const d = full(), w = v2({ query: '?tab=rules&view=projects' });
+  const project = d.panels.machine.data.projects[0];
+  project.rules.dayusd = 20;
+  project.todayUsd = 18;
+  deliver(w, d);
+  const p = panel(w, 'machine-all');
+  for (const table of ['.allp-matrix', '.allp-own']) {
+    assert.equal(p.querySelector(`${table} progress`).style.accentColor, 'var(--warn)', table);
+  }
+});
+
 test('All projects keeps the matrix and pending wakes current while a limit is being typed', () => {
   const d = full(), m = d.panels.machine.data, w = v2({ query: '?tab=rules&view=projects&repo=sample' });
   m.dayUsd = 100;
