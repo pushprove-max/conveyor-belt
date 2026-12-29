@@ -82,7 +82,7 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
     const oldest = un && un.length ? oldestSince(un) : null;
     if (oldest) waitingSub.push('Oldest landed ', since(oldest, ' ago'));
     else if (un && !un.length) waitingSub.push('Nothing waiting');
-    const ahead = num((d.pushing ?? d.pushLast)?.ahead);
+    const ahead = num(d.ahead ?? d.pushing?.ahead);
     if (un && ahead !== null && ahead > 0 && ahead !== un.length) {
       waitingSub.push(...(waitingSub.length ? [', '] : []), `${ahead} ${ahead === 1 ? 'commit' : 'commits'} ahead`);
     }

@@ -776,7 +776,7 @@ umbrellas() { # <open issues, a json list> [<done line>]
     # Remove it from both the previous list and the one asked() is about to save.
     closedparents+=",$n"
     issuesdrop "[$n]" || echo "conveyor: could not remove #$n from $ISSUES" >&2
-  done < <(jq -rs --slurpfile open <(printf '%s' "$1") --rawfile off <(printf '%s' "$off") --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS$SPLITGROWN$PLAINSHUT$PICKEDBYENTRY"'$open[0] as $open
+  done < <(jq -rs --slurpfile open <(printf '%s' "$1") --rawfile off <(printf '%s' "$off") --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS$SPLITGROWN$PLAINSHUT$PICKEDBYENTRY$SPLITIDS"'$open[0] as $open
     # A card whose landed commit main does not hold: its landed and pushed lines are left out.
     | ($off | split("\n") - [""]) as $off | ([.[] | select(.step == "landed" and (.sha | IN($off[]))) | .card] | unique) as $offc
     # The cards done before that cut ($lc0): a slice card in it alone landed off main (unlanded, below).
@@ -788,8 +788,8 @@ umbrellas() { # <open issues, a json list> [<done line>]
     | INDEX(group_by(.issue)[] | last | select(plainshut($shut; $own)); .issue) as $shutn
     | ([.[] | select('"$TADONE"') | .card] | unique) as $lc | ([.[] | select(plainshut($shut; $own)) | .card] | unique) as $psh | [.[] | select(.step == "grown" and (.grown.cards | type) == "array") | {card, cards: .grown.cards}] as $grown | pickedbyentry as $pk # the cards picked for each entry: a retried part that landed, its entry trimmed by an older engine
     | [[.[] | select(.step == "split" and (.split.cards | type) == "array" and .split.cards != [] and (.issue | IN($open[].number)))] # $sc: each open issue whose last split line has slice cards, {n: the issue, l: its line, null while a slice is open}. Read for an issue with parts too (#2620): one split into slices and then given parts (`ask parts`) closed once its parts landed, a slice still open.
-      | group_by(.issue)[] | last | {n: .issue, l: (splitgrown(.split.cards; $grown; . as $d | ., ($tac[0][]? | select(.id == $d) | .card, (.was // [])[] | strings), ($pk[$d] // [])[]) as $all
-      | [$all[] | . as $d | [$d, ($tac[0][]? | select(.id == $d) | .card, (.was // [])[]), ($pk[$d] // [])[]] | {d: $d, ids: ., cur: first(($tac[0][]? | select(.id == $d) | .card | strings), $d)}] as $ids
+      | group_by(.issue)[] | last | {n: .issue, l: (splitgrown(.split.cards; $grown; sliceids($tac[0]; $pk)[]) as $all
+      | [$all[] | . as $d | {d: $d, ids: sliceids($tac[0]; $pk), cur: first(($tac[0][]? | select(.id == $d) | .card | strings), $d)}] as $ids
       | .split.cards as $lst | [$ids[] | select(any(.ids[]; IN($lc[])) | not)] as $not | [$not[] | select((.d | IN($lst[])) and (.cur | IN($psh[])))] as $cut | ($not - $cut) as $not # $cut: a slice the split line lists whose current card (.cur: the card of its entry, which land-branch can make a new one) was plainly shut (PLAINSHUT): not waited for
       | if $not == [] then "split\t\(.issue)\t\($all | join(", "))\(if $cut == [] then "" else "\t\($cut | map(.d) | join(", "))\t\($cut | map(.cur) | join(" "))" end)"
         elif all($not[]; any(.ids[]; IN($lc0[]))) then "unlanded\t\(.issue)\t\($not | map(.d) | join(", "))\(if $cut == [] then "" else "\t\($cut | map(.d) | join(", "))" end)" else null end)}] as $sc # unlanded: its plainly shut slices too, which the warning names

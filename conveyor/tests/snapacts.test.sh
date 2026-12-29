@@ -160,14 +160,15 @@ t_snaplivepush() {
   # Split parts have no landed row of their own to supply the push title.
   keptline "$c" 0 picked "$now" '{"noIssue":"Split part of #1","title":"Update the Board"}'
   keptline "$c" 0 landed "$now" "{\"sha\":\"$sha\",\"product\":true}"
-  loop snapshot --live --fresh | jq -e '.health.unpushed[0] |
-    .name == "Split part of #1" and .title == "Update the Board"' >/dev/null || fail "missing split part name or title"
+  loop snapshot --live --fresh | jq -e '.health | .ahead == 1 and (.unpushed[0] |
+    .name == "Split part of #1" and .title == "Update the Board")' >/dev/null || fail "missing ahead, split part name or title"
   before=$(cksum "$ST/snapshot.live.json")
   local -x CONVEYOR_SNAPWHY=kept
   run=$(jq -cn --argjson pid "$$" --arg t "$now" --arg sha "$sha" \
     '{pid:$pid,since:$t,started:$t,sha:$sha,stage:"tests",files:{chosen:["a","b"],done:[],failed:[]}}')
   echo "$run" > "$ST/pushing"
   loop snapshot --live | jq -e --arg t "$now" --arg c "$c" '.health |
+    .ahead == 1 and .pushing.ahead == 1 and
     .pushing.stage == "tests" and .pushing.started == $t and [.pushing.cards[].card] == [$c] and
     [.unpushed[].card] == [$c] and .pushing.updated != null and
     .unpushed[0].title == "Update the Board" and .pushing.cards[0].title == .unpushed[0].title' >/dev/null || fail "the push missed its landing"
@@ -183,9 +184,17 @@ t_snaplivepush() {
   keptline "$c" 0 push "$now" "{\"sha\":\"$sha\",\"result\":\"fail\",\"reason\":\"rejected\"}"
   rm -f "$ST/pushing"
   loop snapshot --live | jq -e --arg t "$now" '.health | .pushing == null and .pushLast.ok == false and
+    .ahead == 1 and
     .pushError.cards[0].title == "Update the Board" and
     .pushError.reason == "rejected" and .pushFails == 1 and .pushFailingSince == $t' >/dev/null ||
     fail "the first failure lost its count or start time"
+  # Bug caught (review E4 / self-heals h5da238a50113): kept live snapshots (acts.py) and shell health (views.sh) must
+  # report the current ahead count after a landing lands past the cached read, without rebuilding snapshot.live.json.
+  git -C "$R" commit -q --allow-empty -m landing2 || fail "no second landing"
+  loop snapshot --live | jq -e '.health | .pushing == null and .ahead == 2' >/dev/null ||
+    fail "kept live snapshot left health.ahead stale after a new landing"
+  loop health | jq -e '.pushing == null and .ahead == 2' >/dev/null ||
+    fail "shell health reader left ahead stale or missing when idle"
   [ "$(cksum "$ST/snapshot.live.json")" = "$before" ] || fail "push progress rebuilt the snapshot"
 }
 

@@ -489,6 +489,11 @@ class SnapshotPanelsTest(unittest.TestCase):
             for row in (snapshot_panels._board_of(record, None), belt["pushes"][0]):
                 self.assertEqual(row[key], value)
                 self.assertEqual((row["packLandAs"], row["packPrMerge"]), ("pr", "idle"))
+        # Bug caught (self-heals h5da238a50113): board dropped health.ahead when pushing was None, forcing the
+        # Waiting for a push tile to read stale pushLast.ahead.
+        snap["health"] = {"ahead": 3, "pushing": None, "pushLast": {"ok": True, "ahead": 0}}
+        board = snapshot_panels._board_of(record, None)
+        self.assertEqual(board["ahead"], 3)
 
     def test_belt_keeps_push_progress_and_only_its_own_landing_details(self):
         """A commit reference alone lost the title, cost and batch state on Live Floor."""

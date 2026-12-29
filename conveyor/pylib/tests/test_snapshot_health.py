@@ -312,6 +312,11 @@ class MachineInfoTest(unittest.TestCase):
         snap = json.loads(out)
         self.assertEqual(snap["health"]["machineCommit"], mc)
         self.assertEqual(snap["health"]["machineVersion"], "1.60.0")
+        # Bug caught (self-heals h5da238a50113): healthrun.body() sent ahead only inside pushing, leaving board.ahead
+        # absent when no push was running.
+        self.assertIsNone(snap["health"]["pushing"])
+        self.assertIsInstance(snap["health"]["ahead"], int)
+        self.assertGreaterEqual(snap["health"]["ahead"], 1)
         board_root = os.path.join(tmp, "board")
         asmfix.write(os.path.join(board_root, ".claude-plugin", "plugin.json"), json.dumps({"version": "1.61.0"}))
         pdir = os.path.join(tmp, "panels")
@@ -339,6 +344,7 @@ class MachineInfoTest(unittest.TestCase):
         }
         self.assertEqual(doc["panels"]["health"]["data"]["conveyorUpdate"], expected)
         self.assertEqual(doc["panels"]["machine"]["data"]["conveyorUpdate"], expected)
+        self.assertEqual(doc["panels"]["board"]["data"]["others"]["example/ex"]["ahead"], snap["health"]["ahead"])
 
 
 class RefreshMode(unittest.TestCase):

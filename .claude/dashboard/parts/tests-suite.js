@@ -252,12 +252,30 @@
   }
   // Once the filed cards landed: the newest timed full-suite run at the plan's start against the newest one of a
   // commit that holds the cards (p.after, spsnap()): a run that ended after they landed may have tested an older commit.
+  // Also compares the recorded CPU saving against the sum of SAVES on the filed cards (suitePlanSaving()).
+  function savingNote(cmp) {
+    if (!cmp) return '';
+    const saved10 = Math.round(cmp.saved * 10);
+    const missing = cmp.total - cmp.counted;
+    const missNote = missing > 0 ? `, ${plural(missing, 'filed card has', 'filed cards have')} no SAVES` : '';
+    if (cmp.expected === null) {
+      const base = saved10 > 0 ? `saved ${one(cmp.saved)} CPU s` : saved10 < 0 ? `${one(-cmp.saved)} CPU s higher` : 'no CPU change (0.0 CPU s saved)';
+      return `${base}${missNote}`;
+    }
+    const exp10 = Math.round(cmp.expected * 10), diff10 = saved10 - exp10;
+    const diffText = diff10 === 0 ? 'on target'
+      : `${one(Math.abs(diff10) / 10)} CPU s ${diff10 > 0 ? 'more' : 'short'}`;
+    if (saved10 > 0) return `saved ${one(cmp.saved)} vs ${one(cmp.expected)} CPU s expected (${diffText}${missNote})`;
+    if (saved10 < 0) return `${one(-cmp.saved)} CPU s higher vs ${one(cmp.expected)} CPU s expected (${diffText}${missNote})`;
+    return `no change (0.0 saved vs ${one(cmp.expected)} CPU s expected, ${diffText}${missNote})`;
+  }
   function afterLine(p) {
     if (typeof p.landed !== 'string') return null;
     const h = S.ctx.h, s = obj(p.after), b = obj(p.before);
     if (!b) return h('p', 'tests-fact tests-speed-after', 'Its filed cards landed. No full-suite run was timed before the plan, so there are no times to compare.');
     if (!s || typeof s.time !== 'string' || !(s.time > p.landed)) return h('p', 'tests-fact tests-speed-after', 'Its filed cards landed. The times after show once a full-suite run has run since.');
-    return h('p', 'tests-fact tests-speed-after', `Full suite, before → after its cards: wall ${clockTook(b.wall)} → ${clockTook(s.wall)} · CPU ${one(b.cpu)} → ${one(s.cpu)} CPU s.`);
+    const note = savingNote(window.DASH_TESTS_RULES.suitePlanSaving(p));
+    return h('p', 'tests-fact tests-speed-after', `Full suite, before → after its cards: wall ${clockTook(b.wall)} → ${clockTook(s.wall)} · CPU ${one(b.cpu)} → ${one(s.cpu)} CPU s${note ? ` · ${note}` : ''}.`);
   }
   function drawer(p) {
     const h = S.ctx.h, d = h('details', 'tests-speed-plan'), was = S.el && S.el.querySelector('.tests-speed-plan'), pk = picks(p);

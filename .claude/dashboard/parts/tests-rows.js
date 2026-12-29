@@ -681,7 +681,7 @@
       S.ctx.text.fill(chip, `\`${file}\` · ${reason}`, null, new Set(), 'notes');
       chips.append(chip);
     }
-    el.append(row('box', 'Hard box for each test file', 'The engine sets the CPU and memory limits for each test slot.', null,
+    el.append(row('box', 'Hard box for each test file', 'On Linux with taskset, the engine pins each test worker to its slot core and sets default thread-pool limits for unset variables. It sets no memory limit.', null,
       S.ctx.chip('On (pack-owned)', 'ok')));
     el.append(surveyPart(), history());
     el.append(row('purpose', `Files slow on purpose (${chips.childElementCount} · read-only from pack)`, 'The CPU test rules file no issue about these files.', null,

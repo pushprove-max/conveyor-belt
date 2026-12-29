@@ -670,6 +670,31 @@ class EmptyRead(unittest.TestCase):
             empty_cases = json.loads(out)["fullTest"]["last"]["cases"]
             self.assertIs(empty_cases[0].get("closed"), True)
             self.assertIs(empty_cases[1].get("closed"), True)
+            # Bug caught (review E1): assemble.inputs() must pass testactions/cards.json and card records (ended +
+            # active) to parts.fulltest() so closed, landed, and removed issue-free fix cards get closed=True.
+            write(os.path.join(st, "fulltest.jsonl"), json.dumps({
+                "kind": "run", "state": "failed", "time": "2026-11-10T11:00:00Z", "cases": [
+                    {"case": "a: open", "verdict": "fix", "issue": None, "card": "c-open"},
+                    {"case": "b: closed", "verdict": "fix", "issue": None, "card": "c-closed"},
+                    {"case": "c: landed", "verdict": "fix", "issue": None, "card": "c-landed"},
+                    {"case": "d: gone", "verdict": "fix", "issue": None, "card": "c-gone"},
+                ]}) + "\n")
+            write(os.path.join(st, "testactions", "cards.json"), json.dumps({"cards": [
+                {"id": "c-open", "card": "c-open-run", "body": "open"},
+                {"id": "c-closed", "card": "c-closed-run", "body": "closed"},
+                {"id": "c-landed", "card": "c-landed-run", "body": "landed"},
+            ]}))
+            write(os.path.join(st, "cards.jsonl"), "\n".join((
+                line("c-closed-run", 0, "closed", "11:05:00"),
+                line("c-landed-run", 0, "landed", "11:06:00", sha="a" * 40, product=True),
+            )) + "\n")
+            rc, out, err = run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            card_cases = json.loads(out)["fullTest"]["last"]["cases"]
+            self.assertNotIn("closed", card_cases[0])
+            self.assertIs(card_cases[1].get("closed"), True)
+            self.assertIs(card_cases[2].get("closed"), True)
+            self.assertIs(card_cases[3].get("closed"), True)
 
 
 class QueueRecords(unittest.TestCase):

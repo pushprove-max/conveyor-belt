@@ -162,6 +162,27 @@ t_fullfixkillednode() {
     || fail "a killed Node rerun was judged as a code failure, or process.exit(1) was treated as killed: $(cat "$T/$CASE/run.out" "$STUB/filed" "$R.test" 2>&1)"
 }
 
+# Bug (h02e8b8e37f13): if a Node rerun reports a failed subtest before its child is killed by a signal, Node's
+# FileTest suppresses the file-level TAP record carrying the signal, so TAP parsing missed the kill and fulljudge()
+# could file a fix. A subtest named after its file that throws a spoofed signal error must still file a fix.
+# Also catches URL-fragment breakage when TMPDIR contains '#'.
+t_fullfixkillednodeafterfail() {
+  local td
+  fx_fullrun_setup zfailkill.test.mjs $'import test from "node:test";\nimport assert from "node:assert/strict";\ntest("fails first", () => { assert.fail("boom"); });\ntest("killed later", async () => { await new Promise((r) => setTimeout(r, 200)); process.kill(process.pid, "SIGKILL"); });'
+  printf '%s\n' 'import test from "node:test";' 'import { fileURLToPath } from "node:url";' \
+    'test(fileURLToPath(import.meta.url), () => { throw Object.assign(new Error("fake"), { code: "ERR_TEST_FAILURE", exitCode: null, signal: "SIGKILL" }); });' > "$R/afake.test.mjs" \
+    && git -C "$R" add -f afake.test.mjs && git -C "$R" commit -qm 'add afake.test.mjs' || fail "could not commit afake.test.mjs"
+  td=$(mktemp -d /tmp/conveyor#sig.XXXXXX) || fail "could not create temp dir containing #"
+  fx_in "TMPDIR='$td' CONVEYOR_SUITE_MODE=serial fulljudge \"\$R\" HEAD suite '{\"files\":[{\"file\":\"afake.test.mjs\",\"cases\":[]},{\"file\":\"zfailkill.test.mjs\",\"cases\":[]}]}'"
+  rm -rf "$td"
+  grep -q 'fails first' "$R.test" \
+    && jq -e 'length == 2
+      and (map(select(.case == "zfailkill.test.mjs"))[0] | .runs == ["killed"] and .verdict == "declined" and .issue == null)
+      and (map(select(.case == "afake.test.mjs"))[0] | .runs == ["failed"] and .verdict == "fix" and .issue == 100101)' "$T/$CASE/run.out" >/dev/null \
+    && jq -se 'length == 1 and (.[0].body | [scan("(?m)^Case: (.*)$") | .[0]]) == ["afake.test.mjs"]' "$STUB/filed" >/dev/null \
+    || fail "a Node rerun killed after a failed subtest filed a fix, or a spoofed subtest error was treated as killed: $(cat "$T/$CASE/run.out" "$STUB/filed" "$R.test" 2>&1)"
+}
+
 # Bug (F2): with control start held, an issue filed by File this fix (testissue()) is held in control.json (not handHeld)
 # and dropped by fullopen(), so fullfix() duplicated it. An explicit control hold (handHeld) or a held Optimize issue
 # filed by testissue() must still be dropped.
@@ -275,7 +296,7 @@ t_fullfixholdrace() {
       }
       jq -cn '\''{case: "h.test: eight", line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix"
       fullfix HEAD "$STUB/fix"'; exit "$RC" ) & pid=$!
-  ev_wait at "$(loadlimit 10)" \
+  ev_wait at \
     || { kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fail "fullfix() did not pause after its control read: $(cat "$T/$CASE/run.out" 2>&1)"; }
   loop control hold 15 >/dev/null || { ev_signal go || :; wait "$pid" || :; fail "control hold 15 failed"; }
   ev_signal go || :
@@ -322,7 +343,7 @@ t_reltitleonce() {
         }
         if [ "'"$mode"'" = fullopen ]; then fullopen >"$STUB/fullopen.out" 2>"$STUB/fullopen.err"
         else relbody 16 "$(ghissue 16)" >"$STUB/relbody.out" 2>"$STUB/relbody.err"; fi'; exit $? ) & pid=$!
-    ev_wait "at_$mode" "$(loadlimit 10)" \
+    ev_wait "at_$mode" \
       || { kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fail "$mode did not pause after reading 16.title: $(cat "$STUB/$mode.err" 2>&1)"; }
     loop control hold 16 >/dev/null && ( fx_load 'rehold "[]"' ) >"$STUB/rehold.out" 2>&1 \
       || { ev_signal "go_$mode" || :; wait "$pid" || :; fail "control hold 16 or rehold failed for $mode: $(cat "$STUB/rehold.out" 2>&1)"; }

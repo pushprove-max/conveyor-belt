@@ -217,10 +217,14 @@ test('Commit patterns: Run scan\'s Started box stays after a switch to another p
 const settingsOf = (d) => { const w = v2({ query: '?tab=tests&view=settings' }); deliver(w, d); return w; };
 const ruleBox = (w, name) => Array.from(sp(w).querySelectorAll('.tests-rule')).find((r) => r.dataset.rule === name);
 
+// Bug it catches (self-heals h868bed52f4f6): Hard box claimed the engine sets memory limits for each test slot
+// and unconditionally caps thread pools, though slot_mine() (conveyor/lib/slots.sh) only pins workers to a slot core
+// with taskset on Linux and sets default thread-pool limits for unset variables.
 test('Settings shows the fixed hard box without snapshot metadata and keeps slow files read-only during rule edits', async () => {
   const w = settingsOf(snap());
   const box = sp(w).querySelector('[data-limit="box"]');
-  assert.match(box.textContent, /Hard box for each test file.*On \(pack-owned\)/);
+  assert.match(box.textContent, /Hard box for each test file.*On Linux with taskset.*pins each test worker to its slot core.*default thread-pool limits for unset variables.*no memory limit.*On \(pack-owned\)/);
+  assert.doesNotMatch(box.textContent, /CPU and memory limits|and caps its thread pools/i);
   assert.equal(box.querySelector('button, input, select'), null);
   const rule = () => ruleBox(w, 'over usual');
   act(rule(), 'rule-on-field').click();
@@ -1718,6 +1722,27 @@ test('Suite plan selection across waves skips filed cards and keeps the filing c
   assert.ok(act(tp(w), 'suite-file').disabled);
   bar().firstChild.click();
   assert.deepEqual(Array.from(tp(w).querySelectorAll('[data-act="suite-card"]'), (b) => b.checked), [true, false, true]);
+});
+
+// Bug it catches (#4518): the Suite plan drawer showed before/after CPU totals without comparing the saving with SAVES.
+test('Suite plan drawer compares recorded CPU saving against SAVES on filed cards', () => {
+  const d = snap(), w = v2({ query: '?tab=tests&view=map' });
+  const landed = new Date(T0 - 60000).toISOString();
+  d.panels.tests.data.tests.suitePlan = {
+    id: TA.ID1,
+    end: new Date(T0 - 120000).toISOString(),
+    landed,
+    before: { time: new Date(T0 - 180000).toISOString(), wall: 120, cpu: 100 },
+    after: { time: new Date(T0).toISOString(), wall: 110, cpu: 95 },
+    filed: { 1: '#42' },
+    cards: [
+      { n: 1, wave: 1, saves: 10, title: 'Card 1', body: 'Speed up tests' },
+      { n: 2, wave: 1, saves: 20, title: 'Card 2', body: 'Unfiled card' },
+    ],
+  };
+  deliver(w, d);
+  const text = tp(w).querySelector('.tests-speed-after').textContent;
+  assert.match(text, /CPU 100\.0 → 95\.0 CPU s · saved 5\.0 vs 10\.0 CPU s expected \(5\.0 CPU s short\)\./);
 });
 
 // Bug it catches: Suite speed's weekly card-test CPU list was hidden by default, hid the Spine chip, exclusions note or

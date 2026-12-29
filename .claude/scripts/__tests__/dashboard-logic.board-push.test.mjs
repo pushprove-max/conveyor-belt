@@ -61,10 +61,19 @@ test('Last full test run never attributes old failures or reused files to a newe
     ...Array.from({ length: 12 }, (_, i) => ({ case: `f${i}.test.sh: t`, verdict: 'failed', line: 'boom' })),
     { case: 'flaky.test.sh: t', verdict: 'flaky', line: 'timed out' },
   ];
-  const relRun = { kind: 'release', version: '1.67.0', sha: 'rel1234', files: { failed: [...Array.from({ length: 12 }, (_, i) => `f${i}.test.sh`), 'flaky.test.sh'] }, alone: alone13 };
-  const relRuns = [{ kind: 'release', version: '1.67.0', state: 'failed', red: relRun.files.failed, flaky: 1, sha: 'rel1234' }];
+  const relRun = { kind: 'release', version: '1.67.0', sha: 'rel1234', suiteStarted: at(9), files: { failed: [...Array.from({ length: 12 }, (_, i) => `f${i}.test.sh`), 'flaky.test.sh'] }, alone: alone13 };
+  const relRuns = [{ kind: 'release', version: '1.67.0', state: 'failed', started: at(9), red: relRun.files.failed, flaky: 1, sha: 'rel1234' }];
   const [relLabel] = suiteSummary({ runs: relRuns }, relRun, newestRun({ runs: relRuns }, relRun));
   assert.equal(relLabel, '12 files fail');
+  // Bug it catches (self-heals hff75397e5fb8): two release-prep runs for the same version and commit paired run 1's
+  // suite-runs row with run 2's rel.alone, showing the wrong run's file list and count.
+  const run1 = { kind: 'release', version: '1.67.0', state: 'failed', started: at(9), red: ['run1.test.sh'], flaky: 0, redFiltered: true, sha: 'rel1234' };
+  const run2 = { kind: 'release', version: '1.67.0', sha: 'rel1234', suiteStarted: at(10), alone: [
+    { case: 'run2a.test.sh: t', verdict: 'failed' },
+    { case: 'run2b.test.sh: t', verdict: 'failed' },
+  ] };
+  assert.equal(suiteSummary({ runs: [run1] }, run2, newestRun({ runs: [run1] }, run2))[0], '1 file fails');
+  assert.deepEqual(Array.from(parts['board-push']({ S: { ctx: { parse, dur: (s) => `duration(${s})` } }, num }).newestRun({ runs: [{ kind: 'release', version: '1.67.0', sha: 'rel1234', started: at(9) }] }, { kind: 'release', version: '1.67.0', sha: 'rel1234', suiteStarted: at(10), files: { failed: ['run2.test.sh'] } }).run.red || []), []);
   // Bug it catches (#4508 follow-up F2): an existing unflagged suite-runs.jsonl row written before red filtering
   // kept 13 red paths for 12 failures and 1 flaky file after release-run skip cleared rel.alone. Without redFiltered
   // or rel.alone, suiteSummary must neither claim 13 files fail nor subtract case-level flaky from red.length.

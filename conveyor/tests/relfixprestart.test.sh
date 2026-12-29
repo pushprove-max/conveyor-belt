@@ -143,6 +143,133 @@ t_relfixsplitprestart() {
     || fail "pre-existing split whose last part landed after .since did not land and restart (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
 }
 
+# Issue 4517 (F1, E1). Bug it catches: relfixlist() dropped a pre-start split fix (#30) on the first look when one part
+# landed after .since under a new land-branch card ID (p1l in TACARDS) and the other was shut after retry under a new
+# card ID (p2r in picked entry/TACARDS), with umbrella closed at split and no previous fixes entry, so relfixes()
+# restarted on another landed fix (#31).
+t_relfixsplitprestartshut() {
+  local go one two
+  setup "$(jq -cs . \
+    <(issue 30 2026-11-19T08:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"') \
+    <(issue 31 2026-11-19T09:10:00Z P1 | jq -c '.body = "Other fix.\n\nRelease fix: 1.1.0" | .state = "CLOSED"'))"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" commit -q --allow-empty -m 'other fix' && two=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main || fail "the commits could not be made"
+  mkdir -p "$ST/testactions" && jq -n '{cards: [
+    {id: "p1", card: "p1l", was: ["p1"], file: null, label: "part 1", labels: [], parent: 30, title: "part 1", body: "Part 1.", time: "2026-11-19T08:02:00Z", held: false},
+    {id: "p2", card: "p2r", was: ["p2"], file: null, label: "part 2", labels: [], parent: 30, title: "part 2", body: "Part 2.", time: "2026-11-19T08:02:00Z", held: false}]}' > "$ST/testactions/cards.json" || fail "the fixture could not be made"
+  jq -cn --arg one "$one" --arg two "$two" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T08:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T08:02:00Z", split: {verdict: "split", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T08:03:00Z"},
+     {card: "p1l", issue: 0, step: "landed", time: "2026-11-19T09:30:00Z", sha: $one, product: false},
+     {card: "p2r", issue: 0, step: "picked", entry: "p2", time: "2026-11-19T09:20:00Z"},
+     {card: "p2r", issue: 0, step: "closed", time: "2026-11-19T09:31:00Z"},
+     {card: "c31", issue: 31, step: "landed", time: "2026-11-19T09:40:00Z", sha: $two, product: false}) | line' >> "$ST/cards.jsonl"
+  rlrun .
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e '.restarted == null and .fixes == [{issue: 30, state: "closed"}, {issue: 31, state: "landed"}]' "$RUN" > /dev/null \
+    || fail "pre-existing split with one part shut was dropped or restarted on #31 (exit $RC): $(cat "$RUN" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
+}
+
+# Issue 4517 (E5). Bug it catches: relkept() dropped a pre-start released split fix (#30) when its live body lost
+# `Release fix: 1.1.0` before the first look and only its parts had post-.since records (p1l landed via TACARDS, p2r
+# shut via picked entry), letting another landed fix (#31) restart the release. Pre-start split #32 (all parts landed
+# before .since) must not be asked of GitHub.
+t_relkeptsplitprestart() {
+  local go one two three
+  setup "$(jq -cs . \
+    <(issue 30 2026-11-19T08:00:00Z P1 | jq -c '.body = "Fix it." | .state = "CLOSED"') \
+    <(issue 31 2026-11-19T09:10:00Z P1 | jq -c '.body = "Other fix.\n\nRelease fix: 1.1.0" | .state = "CLOSED"') \
+    <(issue 32 2026-11-19T07:00:00Z P1 | jq -c '.body = "Old split." | .state = "CLOSED"'))"
+  rlyes 30 $'Fix it.\n\nRelease fix: 1.1.0'
+  rlyes 32 $'Old split.\n\nRelease fix: 1.1.0'
+  jq -c '.released |= with_entries(.value.at = "2026-11-19T08:00:00Z")' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the control fixture could not be made"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" commit -q --allow-empty -m 'other fix' && two=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" commit -q --allow-empty -m 'old part' && three=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main || fail "the commits could not be made"
+  mkdir -p "$ST/testactions" && jq -n '{cards: [
+    {id: "p1", card: "p1l", was: ["p1"], file: null, label: "part 1", labels: [], parent: 30, title: "part 1", body: "Part 1.", time: "2026-11-19T08:02:00Z", held: false},
+    {id: "p2", card: "p2r", was: ["p2"], file: null, label: "part 2", labels: [], parent: 30, title: "part 2", body: "Part 2.", time: "2026-11-19T08:02:00Z", held: false}]}' > "$ST/testactions/cards.json" || fail "the fixture could not be made"
+  jq -cn --arg one "$one" --arg two "$two" --arg three "$three" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T08:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T08:02:00Z", split: {verdict: "split", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T08:03:00Z"},
+     {card: "p1l", issue: 0, step: "landed", time: "2026-11-19T09:30:00Z", sha: $one, product: false},
+     {card: "p2r", issue: 0, step: "picked", entry: "p2", time: "2026-11-19T09:20:00Z"},
+     {card: "p2r", issue: 0, step: "closed", time: "2026-11-19T09:31:00Z"},
+     {card: "c31", issue: 31, step: "landed", time: "2026-11-19T09:40:00Z", sha: $two, product: false},
+     {card: "c32", issue: 32, step: "picked", time: "2026-11-19T07:01:00Z"},
+     {card: "c32", issue: 32, step: "split", result: "split", time: "2026-11-19T07:02:00Z", split: {verdict: "split", cards: ["o1"], filed: []}},
+     {card: "c32", issue: 32, step: "closed", time: "2026-11-19T07:03:00Z"},
+     {card: "o1", issue: 0, step: "landed", time: "2026-11-19T07:10:00Z", sha: $three, product: false}) | line' >> "$ST/cards.jsonl"
+  rlrun .
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && [ "$(sed 's/.*issues\///' "$STUB/issue-asked" 2>/dev/null | sort -u | tr '\n' ' ')" = '30 ' ] \
+    && jq -e '.restarted == null and .fixes == [{issue: 30, state: "closed"}, {issue: 31, state: "landed"}]' "$RUN" > /dev/null \
+    || fail "relkept dropped pre-start split #30 without Release fix line, asked #32 ($(sed 's/.*issues\///' "$STUB/issue-asked" 2>/dev/null | sort -u | tr '\n' ' ')), or restarted on #31 (exit $RC): $(cat "$RUN" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
+}
+
+# Issue 4517 (E7). Invariant: relfixes() must see a local fix card filed via `card --release` while relkept() waits
+# on GitHub, so an unpicked card in TACARDS holds the restart instead of restarting on the stale pre-relkept() snapshot.
+t_relkeptnewcard() {
+  local go one nid
+  setup "[$(issue 30 2026-11-19T09:10:00Z P1 | jq -c '.body = "Fix it." | .state = "CLOSED"')]"
+  rlyes 30 $'Fix it.\n\nRelease fix: 1.1.0'
+  jq -c '.rules.releaseissues = false | .released["30"].at = "2026-11-19T09:10:00Z"' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the control fixture could not be made"
+  git -C "$R" commit -q --allow-empty -m 'fix 30' && one=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main || fail "the commit could not be made"
+  jq -cn --arg one "$one" '{card: "c30", issue: 30, step: "landed", time: "2026-11-19T09:30:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $one, reason: "", product: false}' >> "$ST/cards.jsonl"
+  rlrun .
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }
+    eval "real_$(declare -f relissue)"
+    relissue() {
+      if [ "$1" = 30 ] && [ ! -e "$STUB/filed" ]; then
+        touch "$STUB/filed"
+        command bash "$HERE/conveyor.sh" card --release 1.1.0 "New fix" "Fix body." > "$STUB/card.out" 2>&1 || return 1
+      fi
+      real_relissue "$@"
+    }
+    cd "$R" && relfixes'
+  fx_in "$go"
+  nid=$(jq -r '.cards[0].id // empty' "$ST/testactions/cards.json" 2>/dev/null)
+  [ "$RC" = 0 ] && [ -n "$nid" ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e --arg id "$nid" '.restarted == null and .fixes == [{issue: 30, state: "landed"}, {issue: null, card: $id, ids: [$id], state: "open"}]' "$RUN" > /dev/null \
+    || fail "relfixes restarted or missed fix card filed during relkept() (exit $RC, id '$nid'): $(cat "$RUN" "$STUB/card.out" "$ST/testactions/cards.json" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
+}
+
+# Issue 4517 (E4). Bug it catches: splitlanded() required landed records under the original split card IDs (p1, p2)
+# instead of the expanded slice card IDs from SPLITIDS (p1l via TACARDS, p2l via picked entry), so a pre-start split
+# fix whose parts both landed under new card IDs after .since stayed closed and blocked the release from restarting.
+t_relfixsplitnewids() {
+  local go one two
+  setup "[$(issue 30 2026-11-19T08:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')]"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main \
+    && git -C "$R" commit -q --allow-empty -m 'part 2' && two=$(git -C "$R" rev-parse HEAD) || fail "the commits could not be made"
+  mkdir -p "$ST/testactions" && jq -n '{cards: [
+    {id: "p1", card: "p1l", was: ["p1"], file: null, label: "part 1", labels: [], parent: 30, title: "part 1", body: "Part 1.", time: "2026-11-19T08:02:00Z", held: false}]}' > "$ST/testactions/cards.json" || fail "the fixture could not be made"
+  jq -cn --arg one "$one" --arg two "$two" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T08:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T08:02:00Z", split: {verdict: "split", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T08:03:00Z"},
+     {card: "p1l", issue: 0, step: "landed", time: "2026-11-19T09:30:00Z", sha: $one, product: false},
+     {card: "p2l", issue: 0, step: "picked", entry: "p2", time: "2026-11-19T09:20:00Z"},
+     {card: "p2l", issue: 0, step: "landed", time: "2026-11-19T09:40:00Z", sha: $two, product: false}) | line' >> "$ST/cards.jsonl"
+  rlrun .
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e --arg two "$two" '.restarted == null and .fixes == [{issue: 30, ids: ["p1l", "p2l"], state: "landed"}] and .held.missing == [$two]' "$RUN" > /dev/null \
+    || fail "pre-existing split whose parts landed under new card IDs did not promote or wait for part 2 commit (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+  git -C "$R" push -q origin main || fail "main could not be pushed"
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
+    && jq -e '.restarted != null and .fixes == [{issue: 30, ids: ["p1l", "p2l"], state: "landed"}]' "$RUN" > /dev/null \
+    || fail "release-prep did not start after both new-ID parts reached origin (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
 # Issue 4509 (E1). Bug it catches: a split whose parts all landed before .since was promoted to landed once GitHub
 # closed the umbrella after an earlier look recorded it open.
 t_relfixsplitallbefore() {
@@ -432,8 +559,10 @@ t_relfixsplitstopother() {
 }
 
 # Self-heals (fulltest.sh:817, E3). Bug it catches: classifying split landings in relfixentries() must keep
-# TACARDS.filed #30 excluded, drop rejected pre-start #31 (.split.keep false), keep listed rejected pre-start #34
-# closed (.split.keep true), and promote eligible pre-start split #35; relfixsplit() must carry no duplicate filter.
+# TACARDS.filed #30 excluded, keep rejected pre-start #31 closed (its parts landed after .since, so splitafter() keeps
+# it per #4517 F1), keep listed rejected pre-start #34 closed (.split.keep true), and promote eligible pre-start split
+# #35, with no duplicate filter in relfixsplit() or another function called by relfixes() (shadowing relfixentries()
+# proves both additions and drops flow through it alone).
 t_relfixsplitelig() {
   local go one two
   setup "$(jq -cs . \
@@ -473,10 +602,22 @@ t_relfixsplitelig() {
      {card: "c1-38", issue: 38, step: "picked", time: "2026-11-19T08:05:00Z"},
      {card: "c1-38", issue: 38, step: "blocked", time: "2026-11-19T08:10:00Z", retriedAt: "2026-11-19T08:15:00Z"}) | line' > "$ST/retried.jsonl"
   rlrun '.fixes = [{issue: 34, state: "open"}]'
-  # HEAD's copied relfixsplit() filter gave identical output for #30/#31; also verify relfixsplit() carries no duplicate filter.
-  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes && fn=$(declare -f relfixsplit) && ! grep -q "relfixre\|TACARDS" <<<"$fn"'
+  # Run the proof input, then shadow relfixentries() in RELFIXJQ so any duplicate filter (before relfixentries(), in
+  # relfixsplit(), or in another function called by relfixes()) fails behaviorally by adding #34/#35 when empty, or by
+  # dropping #30/#99 when the allow-through probe requires #30/#31/#34/#35 in its input/live list and #30 in TACARDS.
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }
+    seed=$(cat "$RUN") && basejq=$RELFIXJQ && cd "$R" || exit 1
+    relfixes || { echo "proof run failed" >&2; exit 1; }
+    [ ! -e "$STUB/release-run" ] && jq -e ".restarted == null and .fixes == [{issue: 31, state: \"closed\"}, {issue: 34, state: \"closed\"}, {issue: 35, ids: [\"c1-36\", \"c1-37\"], state: \"landed\"}]" "$RUN" > /dev/null \
+      || { echo "proof run eligibility mismatch: $(cat "$RUN")" >&2; exit 1; }
+    RELFIXJQ=$basejq" def relfixentries(\$v; \$s; \$n; \$c; \$t; \$p; \$live; sp): [];"
+    printf "%s\n" "$seed" > "$RUN" && relfixes || { echo "empty-filter probe failed" >&2; exit 1; }
+    [ ! -e "$STUB/release-run" ] && jq -e ".restarted == null and .fixes == []" "$RUN" > /dev/null \
+      || { echo "duplicate filter added entries when relfixentries returned []: $(cat "$RUN")" >&2; exit 1; }
+    RELFIXJQ=$basejq" def relfixentries(\$v; \$s; \$n; \$c; \$t; \$p; \$live; sp): . as \$in | relfixre(\$v) as \$re | (\$t | map(.filed | numbers)) as \$filed | (if all([30, 31, 34, 35][]; . as \$i | any(\$in[]; .number == \$i and .state == \"CLOSED\" and ((.body // \"\") | test(\$re))) and (\$i | IN(\$live[]))) and (30 | IN(\$filed[])) then [{issue: 30, state: \"landed\", split: {ids: [\"p1\", \"p2\"], time: \"2026-11-19T11:02:00Z\", filed: [], cards: [\"p1\", \"p2\"], keep: false}}] else [] end) + [{issue: 99, state: \"landed\", split: {ids: [\"p1\", \"p2\"], time: \"2026-11-19T11:02:00Z\", filed: [], cards: [\"p1\", \"p2\"], keep: false}}];"
+    printf "%s\n" "$seed" > "$RUN" && relfixes || { echo "allow-through probe failed" >&2; exit 1; }
+    jq -e ".fixes == [{issue: 30, ids: [\"p1\", \"p2\"], state: \"landed\"}, {issue: 99, ids: [\"p1\", \"p2\"], state: \"landed\"}]" "$RUN" > /dev/null \
+      || { echo "duplicate filter altered relfixentries input or dropped its output: $(cat "$RUN")" >&2; exit 1; }'
   fx_in "$go"
-  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
-    && jq -e '.restarted == null and .fixes == [{issue: 34, state: "closed"}, {issue: 35, ids: ["c1-36", "c1-37"], state: "landed"}]' "$RUN" > /dev/null \
-    || fail "relfixes split eligibility mismatch or relfixsplit copied filter (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] || fail "relfixes split eligibility or single-filter check failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }

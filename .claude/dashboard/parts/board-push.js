@@ -556,7 +556,8 @@
     const last = isObj(f) && isObj(f.last) ? f.last : null, runs = isObj(f) && Array.isArray(f.runs) ? f.runs.filter(isObj) : [];
     if (!runs.length) return releaseLine(rel, last);
     const r = runs[0], own = r.kind === 'full test' && last && last.kind === 'run' && typeof r.started === 'string' && ownRecord(r, last);
-    const same = r.kind === 'release' && isObj(rel) && rel.sha === r.sha && rel.version === r.version;
+    const same = r.kind === 'release' && isObj(rel) && rel.sha === r.sha && rel.version === r.version
+      && (typeof r.started === 'string' && r.started ? rel.suiteStarted === r.started : !rel.suiteStarted);
     return { run: Array.isArray(r.red) || !same ? r : { ...r, red: redOf(rel) }, last: own ? last : null };
   }
   // Whether the action's record last is run r's own (newestRun()): same commit, and same start, or, with no started key
@@ -576,7 +577,7 @@
     if (!done) return { run: null, last };
     const start = msOf(done.since) > -Infinity ? done.since : done.ended;
     if (last && msOf(start) <= msOf(last.time)) return { run: null, last };
-    return { run: { time: done.step === 'release' ? start : done.ended, kind: 'release', version: done.version ?? null, sha: done.sha,
+    return { run: { time: done.step === 'release' ? start : done.ended, ...(typeof done.suiteStarted === 'string' && done.suiteStarted ? { started: done.suiteStarted } : {}), kind: 'release', version: done.version ?? null, sha: done.sha,
       state: done.suiteResult, done: done.done, failed: done.failed, red: redOf(done) }, last: null };
   }
   // The FULL TEST SUITE line of fullTest f (newestRun()): a run cut at its time limit (stopped) with the action's own
@@ -609,7 +610,9 @@
   }
   // Shared release red-file summary for the tile (suiteSummary) and run details (redFiles).
   function releaseRedInfo(r, rel, nFlaky = num(r?.flaky)) {
-    const relSame = r?.kind === 'release' && isObj(rel) && rel.sha === r.sha && (!r.version || rel.version === r.version) && Array.isArray(rel.alone) && rel.alone.length > 0;
+    const relSame = r?.kind === 'release' && isObj(rel) && rel.sha === r.sha && (!r.version || rel.version === r.version)
+      && typeof r.started === 'string' && r.started !== '' && rel.suiteStarted === r.started
+      && Array.isArray(rel.alone) && rel.alone.length > 0;
     const files = relSame ? window.DASH_APP.use('failed-tests').groups(rel).failed.map((row) => row.file)
       : Array.isArray(r?.red) ? r.red.map(String) : [];
     const unclear = !relSame && r?.kind === 'release' && r.redFiltered !== true && files.length > 0 && nFlaky > 0;

@@ -335,6 +335,7 @@ def _board_of(rec, host_name):
         "packPrMerge": g(s, "packPrMerge"),
         "releaseRun": rel_run,
         "landingPr": g(s, "health", "landingPr"),
+        "ahead": g(s, "health", "ahead"),
         "pushing": g(s, "health", "pushing"),
         "pushLast": g(s, "health", "pushLast"),
         "open": _open_of(rec),

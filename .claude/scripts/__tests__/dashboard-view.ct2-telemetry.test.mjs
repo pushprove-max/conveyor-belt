@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { cases, deliver, full, iso, next, panel, settle, STORE, T0 } from './dashboard-view.helpers.mjs';
-import { telemetryPage, v2 } from './dashboard-view.ct2-helpers.mjs';
+import { cases, deliver, frames, full, iso, next, panel, settle, STORE, T0 } from './dashboard-view.helpers.mjs';
+import { live, telemetryPage, v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const reply = (data) => ({ ok: true, json: async () => data });
@@ -190,4 +190,22 @@ test('Metrics keeps the deep tables on period changes and uses the chosen clock 
     assert.ok(p.querySelector('.card-detail'));
     assert.match(p.textContent, /Five-hour guard windows/);
   }
+});
+
+// Bug it catches (self-heals h5191a3a555ff): Health read the weekly guard from partData('machine') without listing
+// 'machine' in reads, so a machine SSE panel event updating the weekly guard from 95% to 90% left the 7-day bar mark
+// stuck at 95% until health changed.
+test('Health redraws the weekly guard mark when a machine panel event changes the guard', () => {
+  const d = full();
+  d.panels.machine.data.projects[0].guard = 95;
+  d.panels.health.data.records[0].guard = { at: 80, window: 'five_hour', fiveHourAt: 80 };
+  const w = live({ query: '?tab=overview&view=health' }, d);
+  frames(w);
+  const ticks = () => Array.from(panel(w, 'health').querySelectorAll('.billing-pace .guard-tick'), (el) => el.style.left);
+  assert.deepEqual(ticks(), ['95%']);
+  const nextMachine = structuredClone(d.panels.machine);
+  nextMachine.data.projects[0].guard = 90;
+  w.sources[0].emit('panel', { id: 'machine', part: nextMachine, updatedAt: d.updatedAt });
+  frames(w);
+  assert.deepEqual(ticks(), ['90%']);
 });

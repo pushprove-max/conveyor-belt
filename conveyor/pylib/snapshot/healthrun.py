@@ -441,6 +441,7 @@ def body(f, k, c, r, old, v):
            "engineStopped": v["st"]["engine"], "waitingOnCard": stuck.waitingoncard(x), "unpushed": lp_["unpushed"],
            "pushError": pushcards(f, r, error, v["nt"]),
            "pushFailingSince": lp_["pushFailingSince"], "pushFails": lp_["pushFails"],
+           "ahead": len(v["ahead"]),
            "pushing": None if pu is None else {**{q: y for q, y in pu.items() if q != "base"}, "ahead": len(v["ahead"])},
            "pushLast": v["pl"],
            "pushWaits": stuck.pushwaits(pushwait(f), un, fail, m.loop, c, pu, t["turn"], now),

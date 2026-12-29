@@ -197,6 +197,40 @@ class WholeRuns(unittest.TestCase):
                 no_time = parts.fulltest(f, [{"number": 42}], read_at="2026-12-29T18:00:01Z")
             self.assertNotIn("closed", no_time["last"]["cases"][1])
 
+    def test_fulltest_marks_closed_case_cards(self):
+        """Bug (review E1): fulltest() checked only GitHub issue numbers for closed state, leaving issue-free
+        Tests page fix cards (case.card) treated as open after they closed, landed, or left cards.json."""
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "fulltest.jsonl")
+            run = {"kind": "run", "state": "failed", "time": "2026-12-29T18:00:00Z", "cases": [
+                {"case": "a: open", "verdict": "fix", "issue": None, "card": "c-open"},
+                {"case": "b: closed", "verdict": "fix", "issue": None, "card": "c-closed"},
+                {"case": "c: landed", "verdict": "fix", "issue": None, "card": "c-landed"},
+                {"case": "d: gone", "verdict": "fix", "issue": None, "card": "c-gone"},
+            ]}
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(run) + "\n")
+            cards = [
+                {"id": "c-open", "card": "c-open-run"},
+                {"id": "c-closed", "card": "c-closed-run"},
+                {"id": "c-landed", "card": "c-landed-run"},
+            ]
+            lines = [
+                {"step": "closed", "card": "c-closed-run"},
+                {"step": "landed", "card": "c-landed-run"},
+            ]
+            f = mock.Mock(cards=d, main=d, o={"branch": "main"}, path=lambda k: p, get=lambda k: None)
+            with mock.patch.object(parts, "pk", return_value="true"):
+                got = parts.fulltest(f, card_lines=lines, cards=cards)["last"]["cases"]
+                unknown_cards = parts.fulltest(f, card_lines=lines, cards=None)["last"]["cases"]
+                unknown_lines = parts.fulltest(f, card_lines=None, cards=cards)["last"]["cases"]
+            self.assertNotIn("closed", got[0])
+            self.assertIs(got[1].get("closed"), True)
+            self.assertIs(got[2].get("closed"), True)
+            self.assertIs(got[3].get("closed"), True)
+            for row in unknown_cards + unknown_lines:
+                self.assertNotIn("closed", row)
+
 
 class Notes(unittest.TestCase):
     def test_notes_reuses_canonical_filed_note_for_plugin_repo(self):
