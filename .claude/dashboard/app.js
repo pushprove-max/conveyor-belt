@@ -332,6 +332,7 @@
   }
   // Belt and Projects can each load without the other panel.
   const MACHINE_LIMIT = 'paused by all-projects daily limit';
+  const machineTone = (state) => state === 'running' ? 'ok' : ['stopped', 'control record unreadable'].includes(state) ? 'bad' : 'warn';
   function machineStateLabel(state) {
     if (state === 'control record unreadable') return 'Settings not read';
     if (state === MACHINE_LIMIT) return 'Paused by the all-projects daily limit';
@@ -977,6 +978,6 @@
   }
 
   window.DASH_APP = { openFeed, post, panel, head, start, core, part, use, control, goLogin, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, DEPENDS_MAX, partData: (id) => app.partData(id), get overlay() { return overlay; },
-    timezone, schedule, zoneLink, batchTime, stateLabel, machineStateLabel, MACHINE_LIMIT, parseStamp,
+    timezone, schedule, zoneLink, batchTime, stateLabel, machineStateLabel, machineTone, MACHINE_LIMIT, parseStamp,
     oldReading, textOrStatus, get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

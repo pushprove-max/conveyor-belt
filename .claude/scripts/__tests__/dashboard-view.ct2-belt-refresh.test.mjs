@@ -8,6 +8,39 @@ import { v2, live, two, shown, inspectSteps, key, $, coreOf } from './dashboard-
 
 const test = cases(import.meta.url);
 
+test('Live Floor put the pause panel and help above the tiles and exposed Start over on each row', async () => {
+  const w = v2({ query: '?tab=live&view=active' }), d = full(), c = d.panels.belt.data.cards[0];
+  c.acts = ['shut', 'land'];
+  d.panels.machine.data.projects[0].guard = 90;
+  deliver(w, d);
+  const belt = shown(w, 'belt'), bar = belt.querySelector(':scope > .panel-head');
+  assert.equal(belt.firstElementChild.querySelector('.belt-overview').nextElementSibling.className, 'belt-usage-section');
+  assert.equal(belt.firstElementChild.nextElementSibling, bar);
+  assert.deepEqual(Array.from(bar.querySelectorAll('[data-belt-view], .board-acts [data-act]'),
+    (x) => x.dataset.beltView || x.dataset.act), ['list', 'stages', 'pause', 'pause-timed', 'stop']);
+  assert.equal(belt.querySelectorAll('.belt-overview .belt-sub').length, 4);
+  assert.equal(belt.querySelectorAll('.slot-pips .used').length, 2);
+  const usage = belt.querySelector('.belt-usage[data-cli="claude"]');
+  assert.equal(usage.querySelector('.ct-meter-mark').style.left, '90%');
+  assert.equal(usage.querySelector('.belt-usage-head').lastChild.textContent, 'Safe');
+  const guide = bar.querySelector('.belt-guide');
+  assert.ok(guide.hidden && !belt.querySelector(':scope > .help-line'));
+  bar.querySelector('.belt-help').click();
+  assert.ok(!guide.hidden && guide.textContent.includes('Fix N'));
+  const row = bar.nextElementSibling.querySelector(`li[data-key*="${c.card}"]`);
+  assert.deepEqual(Array.from(row.querySelectorAll('.card-acts button'), (b) => b.textContent), ['Inspect', 'Stop & keep']);
+  row.querySelector('[data-act="inspect"]').click();
+  $(w, '#card-inspect .insp-tabs [data-tab="seats"]').click();
+  assert.ok($(w, '#card-inspect [data-act="skip-tests-land"]'));
+  const start = $(w, '#card-inspect [data-act="start-over"]');
+  start.click();
+  assert.ok(!w.posts.some((p) => p.url === 'control'));
+  start.click();
+  await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => p.body),
+    [{ action: 'start-over', args: [c.card], repo: c.repo }]);
+});
+
 test('List activity shows the session pulse and opens the same card, even after the worker changed tasks', () => {
   const w = v2({ query: '?tab=live&view=active' }), d = full(), c = d.panels.belt.data.cards[0];
   c.live = { action: 'Read: app.js', turns: 1 };

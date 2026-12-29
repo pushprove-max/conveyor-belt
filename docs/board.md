@@ -596,9 +596,8 @@ If the live feed stops, the Board keeps the open Tests or Self-heals list on scr
 When you use a compact Board snapshot with `shots` or `mockup-diff.mjs`, the tool reads both lists from the
 project host before it draws the page.
 
-A help line under a part of a panel says what that part means, for example under the heading of On the belt. A panel
-that is empty, or that cannot show its data, has no help line. The note under **Pause <project> after current** and
-the note under **Pause all projects** say what the button does, at each width.
+A help line under a part of a panel says what that part means. In **On the Belt**, press **?** beside the
+controls to read about the steps, the count and the pause buttons.
 
 - **Live Floor, Queue and Telemetry**: these destinations hold the panels **Pause and stop**, **Needs you**, **Health**,
   **On the belt**, **Lanes**, **Held and queued issues**, **All open issues**, **Push & Checks**, **Metrics**, **Cost**,
@@ -608,8 +607,9 @@ the note under **Pause all projects** say what the button does, at each width.
   is zero, the title is "Conveyor Board".
   The same actions as Pause and stop, Pause all projects, Push & Checks and Needs you are on the actions tab of the
   `/pulse` pane in Claude Code ([The actions tab](units.md#the-actions-tab)).
-  - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, a **For…** timed-pause
-    menu (**1 hour**, **2 hours**, **4 hours**, and **Until next 5h reset** when a future reset time is known), **Stop now and requeue N cards** and
+  - The **Pause and stop** controls sit beside **List** and **Stages**. Use **Pause after current**,
+    **Timed pause…** or **Stop now and requeue N cards**. The menu offers **1 hour**, **2 hours**, **4 hours**
+    and **Until next 5h reset** when the Board knows the next reset time. Press **?** for the project's state and
     the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. When a timed pause
     is active, a **Resumes in <remaining>** chip shows the live countdown beside the state chip (hover it for the end
     time). This is the one pause of a project. The pause is saved within seconds of your click, also while
@@ -840,9 +840,8 @@ the note under **Pause all projects** say what the button does, at each width.
     and amber in all other cases. When the next review answered findings of this review, the line shows a chip such as
     "2 of 2 fixes hold". While the Board reads the findings, the line shows "Reading the findings…". When the read
     fails, it shows "The findings did not come:" and why. An open line stays open when the Board updates.
-  - Follow-up cards: the head of **On the belt** shows a chip such as "2 follow-ups" after its count. It counts the
-    review follow-up cards on the belt, with or without a GitHub issue. A card that landed and waits for its push or
-    for its issue to close is not counted. The head of **Up Next, Build Order** shows a chip such as "3 follow-ups".
+  - A chip beside **Stages** counts review follow-ups in the queue or on hold. It leaves out cards on the belt.
+    The head of **Up Next, Build Order** shows a chip such as "3 follow-ups".
     It counts follow-up issues in Queue and follow-up cards that can start. Held cards stay in **Held**.
     Under Queue, one group lists the queued cards with no GitHub issue
     ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Above the list, one row holds
@@ -862,8 +861,8 @@ the note under **Pause all projects** say what the button does, at each width.
     issues separately. Beside it, **? Why held** explains each hold and how to move a card. It links to Rules.
   - **Time in column** sorts issues by when they entered the column. If you hold an issue and queue it again,
     its time in **Queue** starts when you queue it again. The Board keeps that time when you switch projects and come back.
-  - Card buttons: in **On the belt**, a card's buttons follow its steps on the same line, at the left. **Inspect**
-    opens the Card Inspector on the first press and sends no command. Each command button below shows only while its
+  - In **On the Belt**, **Inspect** opens the Card Inspector on the first press and sends no command.
+    Open the last tab for the card's commands under the seats. Each command button below shows only while its
     command can act on the card now, and acts on the second press. The first press changes its text to say what the
     second press does.
     - **Skip tests, land** shows while the test run of the card's Test step runs. It does not show while the card
@@ -883,7 +882,7 @@ the note under **Pause all projects** say what the button does, at each width.
       step (unless it waits for room under the cap), or one that has begun filing its follow-ups or slices.
 
     The build machine's answer shows under the buttons. When the build machine refuses, the answer says why, and you
-    can press the button again. When the line has no room, the buttons go under the steps, at the left.
+    can press the button again.
 - **3D View** opens the Factory Floor. Each crate moves along its lane from **Build** to **Push**. An amber arc
   shows a return to an earlier step or a review that sent a card to **Fix**. Stuck cards have red lanes.
   The four bays show up to three cards each. On a phone the bays form two rows.
@@ -995,7 +994,7 @@ F-number explanation that you opened in Declined stays open.
 The heading shows the view, its area in blue and the project scope. The page stays in the centre of the window
 and is at most 1360 pixels wide. A view with one panel stays open, even if you closed it on an earlier visit.
 If the panel has a count, it appears beside the page title.
-On **On the Belt**, you can fold each panel with the arrow in its heading. Its count stays up to date.
+In **On the Belt**, press **?** to show the arrows that fold the controls and the cards. The count stays up to date.
 Open it to see the latest data.
 
 A running card's step changes on the Board at once. Its action, cost, tokens, reply count and time since its
@@ -1825,34 +1824,32 @@ a card shows as a link chip, and a file, a test, a rule, a lane or a commit show
 
 ### On the Belt
 
-**On the Belt** is the first view of Live Floor. Its heading has the count of cards building of the **Cards at once**
-limit of the project that **Show** picks, and the toggle **List** and **Stages**. A chip such as "2 follow-ups queued or held" counts
-the review follow-ups of those projects that are queued or held.
-A follow-up on the belt is not counted. The view opens at **List**. The count and the toggle also show when no card is on the belt.
+**On the Belt** opens at **List**. The top row shows the loop state and the latest pick time among the cards
+in view. Each square in **Active slots** is one slot up to the **Cards at once** limit. The line below shows
+how many slots each project uses. **Today spend** shows the cost, how many cards landed today and how many
+are active now. **LLM / CLI quotas** shows each weekly percentage or marks a 5-hour reading with **5h**.
 
-The top row shows the loop status, slots in use, today's spend and how many weekly limits the Board read.
 **LLM & CLI Usage Limits** shows one card for each account. When projects share a Claude account, the card names
 all the projects in view that use it. Each bar shows the share used for the week or the 5-hour window.
-Only windows with a reading have a bar. A reading of zero counts. Antigravity and OpenCode each have one card
+A guard mark stays on the bar even when the reading is missing. A reading of zero counts. Antigravity and OpenCode each have one card
 that names the projects using that CLI and shows **This CLI gives no limits** in place of the bars.
 **Not reported** means the Board has no reading from a CLI that reports limits.
+If you set no weekly API cap and the Board priced every request, the API card shows **No cap set**.
+The **LLM / CLI quotas** tile counts that reading.
 A mark shows where the guard pauses picks. If the projects have different guards, the mark shows the lowest one.
 Reset times and step times use your time zone and the clock you chose in **Preferences**.
 Claude readings are for the accounts the cards use. Codex and the weekly API cap show readings from the Board
 machine. Use **Guard limits** to open Rules or **Quota health** to check the readings.
 
-In **Pause and stop**, use **For…** to pause picks for a set time. Cards in progress can finish.
-In both **List** and **Stages**, the chips for each recorded model step show its model, effort and cost when known.
+Below the limits, switch between **List** and **Stages** or use **Timed pause…** to pause picks for a set time.
+Cards in progress can finish. Press **?** for help. Open **Step models** in **List** to see the model, effort
+and cost of each recorded step. **Stages** shows these chips on each card.
 
-- **List** shows a row for each card. The row has the card's head (its reference, marks, title and lane), one line
-  under it and its steps. The line shows when the card started and its overall time, a chip for its step, the time
-  in this step while a step runs (for example "3 min in this step"), the project, the model and effort, and the cost.
-  A card with no step in work shows no time in the step. Its small buttons follow its steps on the same line, at the
-  left: **Inspect**, **Stop, keep work** and **Start over**. When the line has no room, they go under the steps, at
-  the left. **Stop, keep work** and **Start over** act on the second press. All text on
-  the row is the size of the title or smaller. Click **now:** for live activity. The row does not show the reviews, the time since the last
-  output, "Review 3 passed", "Back to Build" or the card's notes: open **Inspect** to see them. With no card, the list
-  says "The belt is empty".
+- **List** shows the project, issue, lane and step above the title. Below it are the model and effort, time in
+  the current step, overall time, cost and step chips. Point to the time chip for the start time. Click **now:**
+  for live activity. On the right, **Inspect** opens the Card Inspector. **Stop & keep** stops the card on the
+  second press and keeps its work. To discard that work, open **Inspect**, select the last tab and press
+  **Start over** twice under the seats. With no card, the list says "The belt is empty".
 - A card's steps in **List** end at **Land**. One push takes all the landings that wait for that project.
   The push has its own row and does not add to the count of cards building. Open **In this push** or
   **Waiting for the next push** to see each landing's time, name, title and cost. Both lists start open.

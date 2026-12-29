@@ -155,11 +155,20 @@
     // and take no space: they are out of the page.
     const focused = doc.activeElement;
     panels.forEach((p, id) => { if (tabOf(id) !== app.tab && p.el.parentNode === app.grid) p.el.remove(); });
-    l.order.forEach((id, i) => {
+    // Live Floor keeps the loop's own frame and controls in the belt toolbar, even on a belt read error.
+    const belt = app.fixedLayout && panels.get('belt');
+    let i = 0;
+    l.order.forEach((id) => {
       const p = panels.get(id);
       const canCollapse = collapsible(id), collapsed = l.collapsed.includes(id), size = l.sizes[id];
       const was = p.el.dataset.collapsed;  // undefined until the layout has been applied once
-      if (app.grid.children[i] !== p.el) app.grid.insertBefore(p.el, app.grid.children[i] || null);
+      if (id === 'board-loop' && belt) {
+        const head = belt.heading.parentElement;
+        if (p.el.parentElement !== head) head.append(p.el);
+      } else {
+        if (app.grid.children[i] !== p.el) app.grid.insertBefore(p.el, app.grid.children[i] || null);
+        i++;
+      }
       p.el.hidden = l.hidden.includes(id);
       p.el.dataset.size = size;
       p.tools.size.value = size;

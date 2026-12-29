@@ -337,11 +337,11 @@ test('a Performance read in flight is cancelled when Health is collapsed', () =>
 // ---- a panel's length ----
 // On the belt with n cards: a list cut at its length (5 cards), with no Show more of its own.
 const beltOf = (n) => { const d = full(); const c = d.panels.belt.data.cards[0]; d.panels.belt.data.cards = Array.from({ length: n }, (_, i) => ({ ...clone(c), card: `c9-${100 + i}`, issue: 100 + i, title: `Issue ${i}` })); d.panels.belt.data.cap = n; return d; };
-const foot = (w, id) => panel(w, id).querySelector('.panel-foot');
+const foot = (w, id) => panel(w, id).querySelector(':scope > .panel-foot');
 test('a long list scrolls inside its panel, says how many rows there are, and shows all with one control', () => {
   const w = v2({ query: '?tab=overview' });
   deliver(w, beltOf(23));
-  const body = panel(w, 'belt').querySelector('.panel-body');
+  const body = panel(w, 'belt').querySelector(':scope > .panel-body');
   assert.ok(body.classList.contains('scrolls'), 'the body scrolls; the head stays');
   assert.match(body.style.maxHeight, /^\d+px$/, 'cut at its length');
   assert.equal(foot(w, 'belt').hidden, false);
@@ -376,7 +376,7 @@ test('a resize of the window cuts a panel to its length again at the height its 
     return real.call(this);
   };
   deliver(w, beltOf(23));
-  const body = panel(w, 'belt').querySelector('.panel-body');
+  const body = panel(w, 'belt').querySelector(':scope > .panel-body');
   const at = (h) => `${Math.max(48, Math.ceil(5 * h + 16))}px`;
   assert.equal(body.style.maxHeight, at(20), 'cut after its fifth row');
   w.rowH = 45;
@@ -682,22 +682,23 @@ const tall = (w, el) => { const s = w.getComputedStyle(el); return Math.max(pars
 // own smaller height (.machine .btn at 32px) over the phone's rule. A control v2 hides (ct-shell.js fixLayout) is not
 // one a finger can reach. The top row (.topbar) is left out: the owner approved 36px for each of its controls in the
 // mockup of #2949 (ct-shell.css, the tablet and phone block), so its Menu at 36px is by design, not a short control.
-// A belt card's buttons on its track's line (CARD_ROW) are 30px at every width, by the owner's mockup of the compact
-// card row (ct-panels.css .track-line): they are checked at 30px, not at 44px; the Card Inspector's keep 44px.
-const CARD_ROW = '.track-line .card-acts .btn';
+// Live Floor's small buttons are 36px on a phone. The Card Inspector keeps 44px.
+const LIVE_SMALL = '#panel-belt .panel-head .btn, #panel-belt .pause-timed, .belt-usage-head .btn, .belt-card .live-action';
+const CARD_ROW = '.belt-card > .card-acts .btn';
 for (const tab of ['overview', 'rules']) {
-  test(`at 390px each listed control on ${tab} is 44px high or more, but a card row's buttons at 30px`, () => {
+  test(`at 390px each listed control on ${tab} is 44px high or more, with small Live Floor buttons at 36px`, () => {
     const w = tab === 'rules' ? page(390, 'rules') : phoneOverviewWithDock();
     const short = [], seen = new Set(), row = [];
     for (const sel of CONTROLS) for (const el of w.document.querySelectorAll(sel)) {
       if (el.closest('[hidden], [data-ct-off], .topbar')) continue;
       seen.add(sel);
       if (el.matches(CARD_ROW)) row.push(tall(w, el));
+      else if (el.matches(LIVE_SMALL)) assert.ok(tall(w, el) >= 36, `${el.textContent} is ${tall(w, el)}px`);
       else if (tall(w, el) < 44) short.push(`${sel} "${el.textContent.trim().slice(0, 30)}" ${tall(w, el)}px`);
     }
     for (const sel of DRAWN[tab]) assert.ok(seen.has(sel), `${tab} draws a ${sel} to check`);
-    assert.deepEqual(short, [], `${tab} at 390px: each control but a card row's buttons is 44px high or more`);
-    assert.deepEqual(row.filter((px) => px !== 30), [], `${tab} at 390px: each button on a card's row is 30px high: ${row.join(', ')}`);
+    assert.deepEqual(short, [], `${tab} at 390px: each full-size control is 44px high or more`);
+    assert.deepEqual(row.filter((px) => px !== 36), [], `${tab} at 390px: each button on a card's row is 36px high: ${row.join(', ')}`);
     if (tab === 'overview') assert.ok(row.length > 0, 'overview draws a card\'s row buttons to check');
   });
 }

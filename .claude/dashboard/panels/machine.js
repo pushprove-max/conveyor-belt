@@ -16,8 +16,7 @@
 // The same part draws All projects, first on the Rules tab (<PART>-all, below).
 (function () {
   const PART = 'machine';
-  const { MACHINE_LIMIT: LIMIT, machineStateLabel: stateLabel } = window.DASH_APP;
-  const STATE = { running: 'ok', paused: 'warn', stopped: 'bad', 'paused by guard': 'warn', [LIMIT]: 'warn', 'control record unreadable': 'bad' };
+  const { MACHINE_LIMIT: LIMIT, machineStateLabel: stateLabel, machineTone } = window.DASH_APP;
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   // The share of the all-projects daily limit where no project starts a new card (machinedaywhy(),
   // conveyor/lib/records.sh): All projects' bar and Machine Pulse (parts/ct-shell.js) put their mark there.
@@ -91,7 +90,7 @@
     // with no price a chip of their own.
     const slots = measure('Cards at once', num(p.used) ? String(p.used) : '—', num(p.cap) ? String(p.cap) : null);
     slots.classList.add('project-slots');
-    head.append(name, ctx.chip(p.state ? stateLabel(p.state) : 'State not read', STATE[p.state] || 'warn'), slots,
+    head.append(name, ctx.chip(p.state ? stateLabel(p.state) : 'State not read', machineTone(p.state)), slots,
       measure('Landed today', num(p.landedToday) ? String(p.landedToday) : '—'), measure('Cost today', ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0)));
     if (num(p.todayLeftOut) && p.todayLeftOut > 0) head.append(ctx.chip(`${p.todayLeftOut} ${p.todayLeftOut === 1 ? 'step has' : 'steps have'} no price`, 'warn'));
     li.append(head);
@@ -134,7 +133,7 @@
     head.append(h('span', 'title', f.group ? `Foreman of the group ${names.join(', ')}` : `Foreman of ${names[0]}`));
     names.forEach((r) => head.append(ctx.tag(r)));
     // Its project (one of its group) the all-projects limit paused: the limit's chip, as on the project's section.
-    if (names.some((r) => limited.has(r))) head.append(ctx.chip(stateLabel(LIMIT), STATE[LIMIT]));
+    if (names.some((r) => limited.has(r))) head.append(ctx.chip(stateLabel(LIMIT), machineTone(LIMIT)));
     const meta = h('p', 'row-meta');
     if (f.held) {
       head.append(ctx.chip('A session holds the role', 'ok'));

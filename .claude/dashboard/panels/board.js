@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Board (the owner chose the O2 mockup): the loop on the host's main checkout, steered from here. A
-// control bar (the loop's state, and when paused who paused it and how to resume; "Pause <project> after current" or
+// control bar (the loop's state, and when paused who paused it and how to resume; "Pause after current" or
 // "Resume <project>"; "Stop now and requeue N cards" with a second click; the weekly limit meter
 // with the guard's mark; cards at once, the guard, the models and the judge are set on the Rules tab; today's landed
 // count and cost are the machine head's tiles), then Push landed, Push now and Run full test suite with what they act
@@ -8,7 +8,7 @@
 // until tapped). The cards being built, in review, that need the owner or that landed today are in Overview's On the
 // belt, Needs you and Landed today, not in a column here. A card is dragged between Held and Queue, or onto a
 // queued card to go before it; at phone width each card has Hold, Queue, Move up and
-// Move down (the keyboard: arrow keys on a card). Each of these, and Pause <project> after current and Resume <project>, acts on one click
+// Move down (the keyboard: arrow keys on a card). Each of these, and Pause after current and Resume <project>, acts on one click
 // and the line that says it was done has Undo, which sends the opposite change. Stop now, which cannot be undone, acts
 // on a second click that names what it ends. Every change is one
 // POST control to the page's own host, which runs it on the Conveyor host; the record the host answers with is shown
@@ -437,7 +437,7 @@
     const cost = `${live} ${live === 1 ? 'card' : 'cards'}`;
     // Pause and Resume undo each other; Stop now cannot be undone (the work in progress is lost): its second click says so.
     if (mode === 'run') {
-      acts.append(button(`Pause ${repo} after current`, null, 'pause', `Pause ${repo} after current: the cards in progress finish, and Conveyor picks nothing new`, () => send('pause', [], null, null, (r) => send('resume', [], null, r))));
+      acts.append(button('Pause after current', 'btn-quiet', 'pause', `Pause ${repo} after current: the cards in progress finish, and Conveyor picks nothing new`, () => send('pause', [], null, null, (r) => send('resume', [], null, r))));
       const reset = d.guard && typeof d.guard.fiveHourResetsAt === 'string' ? d.guard.fiveHourResetsAt : null;
       if (window.DASH_APP.timedPause) acts.append(window.DASH_APP.timedPause.select(h, 'pause-timed', `Pause ${repo} for a set time`, reset, (args) => send('pause', args, null, null, (r) => send('resume', [], null, r))));
     }

@@ -119,7 +119,7 @@ const PANELS = [
       c.review = 3; c.track.label = 'review 3 of 3';
       c.reviews.push({ round: 2, verdict: 'NO-GO', counts: c.reviews[0].counts, sec: 120, fixed: true });
     }),
-    parts: (row) => [row.querySelector(':scope > .row-main > .issue'), row.querySelector(':scope > .reviews > li')].filter(Boolean),
+    parts: (row) => [row.querySelector(':scope > .row-main .issue'), row.querySelector(':scope > .reviews > li')].filter(Boolean),
     churn: (d) => { const cs = d.panels.belt.data.cards; cs.push(newCard(cs[1], 'c8-80', 80)); cs.shift(); },
     gone: ['sample:c3-63'], came: ['widgetshop:c8-80'] },
   { id: 'needs', opts: {},
@@ -436,7 +436,7 @@ function checkInPlace(p) {
   expand(w, panelId);  // collapsed, a panel is not drawn until it opens
   if (p.base) p.base(data);
   deliver(w, data);
-  const body = shown(w, panelId).querySelector('.panel-body'), was = p.rows(body);
+  const body = shown(w, panelId).querySelector(':scope > .panel-body'), was = p.rows(body);
   assert.ok(was.size >= (p.least || 2) && p.gone.every((k) => was.has(k)), `${p.id} draws ${p.least || 2} rows or more, ${p.gone} among them: ${[...was.keys()].join(', ')}`);
   // A row with no title of its own (a label, a figure or a button: the panel's untitled) is checked as the node it was.
   const titles = new Map([...was].map(([k, row]) => {
@@ -599,12 +599,12 @@ function scrolledDown(w) {
   w.relayout();
   const read = shownPanels(w).pop();
   w.y = read.getBoundingClientRect().top + 50;
-  const body = panel(w, 'belt').querySelector('.panel-body');
+  const body = panel(w, 'belt').querySelector(':scope > .panel-body');
   let inner = 120;
   Object.defineProperty(body, 'scrollTop', { configurable: true, get: () => inner, set: (v) => { inner = v; } });
   const health = panel(w, 'health');
   health.querySelector('details.checks-fine').open = true;
-  const nodes = [...new Set([...shownPanels(w), panel(w, 'belt'), health])].flatMap((el) => [el, el.querySelector('.panel-body')])
+  const nodes = [...new Set([...shownPanels(w), panel(w, 'belt'), health])].flatMap((el) => [el, el.querySelector(':scope > .panel-body')])
     .concat(Array.from(panel(w, 'belt').querySelectorAll('ul.belt > li')), Array.from(health.querySelectorAll('[data-check]')));
   return { y: w.y, read, body, nodes, health };
 }
@@ -735,7 +735,7 @@ test('a polled refresh that changes the values of every panel keeps the page scr
 // one too, as a cut passed with no cut written).
 const CARD_PX = 65;
 function clamped(w) {
-  const p = panel(w, 'belt'), body = p.querySelector('.panel-body');
+  const p = panel(w, 'belt'), body = p.querySelector(':scope > .panel-body');
   const content = () => p.querySelectorAll('ul.belt > li').length * CARD_PX;
   let box = 300, inner = 0;
   const room = () => Math.max(0, content() - (box === null ? content() : box));
