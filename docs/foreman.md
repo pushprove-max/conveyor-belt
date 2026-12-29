@@ -553,10 +553,6 @@ seconds again:
   each such issue: `#<n> is held as new, not released, and the Foreman did not file it: <title> (opened by
   @<login>)`. The issues that one read finds share one wake, and the watcher names each issue in one wake only. The
   Foreman asks you about them, and `conveyor.sh control release <issue>` lets the loop build the ones you say yes to.
-  For a pipeline file, CLI setting or model, the Foreman or a lane must first give the issue
-  [the three lines](configuration.md#the-pack) `Owner:`, `Cost:` and `Simpler:`. The picker question must name
-  the same setting or method in backticks and give the exact cost line when the change adds cost.
-  If that way fails, the Foreman asks again for the new one. You can release the issue on the Board yourself.
   Before the Foreman or a lane releases an issue, Conveyor checks for work on the same files. It checks running
   cards, open issues that are neither held nor landed, and the other issues in the same command. For work on the
   same part of a file, put `Depends on: #N` in the issue that must wait. For different parts, give the reason

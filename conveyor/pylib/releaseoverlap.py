@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 from .claim.args import ID
@@ -29,6 +30,16 @@ def open_issues(stream):
             raise ValueError(f"cannot read open issue list at entry {i}: expected a unique issue number, title and body")
         issues[row["number"]] = row
     return issues
+
+
+def release_fix(issue, run):
+    fix = re.search(r"^Release fix: (\S+)$", issue["body"], re.MULTILINE)
+    if not fix or not run.exists():
+        return False
+    release = json.loads(run.read_text())
+    return (release.get("kind") == "release" and release.get("version") == fix[1]
+            and release.get("state") == "failed" and not release.get("restarted")
+            and any(x.get("issue") == issue["number"] for x in release.get("fixes", [])))
 
 
 def output(folder, *args):
@@ -107,3 +118,25 @@ def check(main, state, cards, issues, held, batch, compare):
         raise ValueError("\n" + "\n".join(conflicts) +
                          "\nAdd Depends on: #N or Beside: #N <reason> on its own line in the issue body."
                          "\nFor a card without an issue, use Depends on: <card id> or Beside: <card id> <reason>.")
+
+
+if __name__ == "__main__":
+    from .snapshot.records import adopted
+    from .snapshot.upnext import repair_title
+
+    state, cards, main, followup, owners, *numbers = sys.argv[1:]
+    try:
+        issues = open_issues(sys.stdin)
+        batch = set(map(int, numbers))
+        compare = []
+        for n in sorted(batch):
+            if n not in issues:
+                raise ValueError(f"cannot read open issue #{n}")
+            if not release_fix(issues[n], Path(cards, "release/run.json")) and not repair_title(issues[n]["title"]):
+                compare.append(n)
+        if compare:
+            with open(3) as control:
+                held = adopted(json.load(control), list(issues.values()), followup, json.loads(owners), None, None)["held"]
+            check(main, state, Path(cards), issues, held, batch, compare)
+    except (ValueError, OSError, TypeError, KeyError) as error:
+        sys.exit(f"conveyor: release refused: {error}")

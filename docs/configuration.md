@@ -168,25 +168,7 @@ Some pack settings that this site names:
   **Switching trackers.** Changing `tracker.type` on an existing project refuses while cards run on that project. After
   you switch in **Rules → Issue tracker**, Conveyor holds open issues on the new tracker until you release them.
 - `pipelineFiles`: the files that change how cards are built, reviewed, fixed, tested, landed or pushed. A follow-up
-  that changes one is filed held. When the Foreman or a lane releases an issue that names one of these files,
-  a CLI setting or a model, the issue needs these lines.
-  - `Owner:` gives the ruling ID for your yes. Put the setting or method in backticks in both the issue and
-    the question. A release fix for a release you ordered needs no ruling ID.
-    For several issues, ask “Which issues may I build?” Give each option the issue number, such as `#5`,
-    alone or with the exact issue title after a space. Use the number alone if the title has a comma.
-    Select the options you approve.
-    Type "build all of them", "release all cards" or "I want you to build all of them" as a separate message to approve each
-    issue that gives its ruling ID. A question or a condition does not count as an order.
-  - `Cost:` gives the extra model calls, tokens and time per card. Copy the whole line into the question.
-    For no added cost, write `Cost: none` and give the reason.
-  - `Simpler:` lists each cheaper way and why you left it out, or says `none known`.
-
-  A repair that adds no call, wait or setting can use your words or your standing approval.
-  A word before an equals sign counts as a CLI setting only when it is a setting of an AI CLI, such as
-  `approval_policy` or `skills.bundled.enabled`. The Foreman and the research lane send your answers
-  before they run `control release` or `control now` on another machine. For a typed message or standing
-  approval, they send the ruling ID, its source and whether it has an answer. For an order to build all
-  the issues, they send the fixed phrase "build all of them". Your full message stays on your machine.
+  that changes one is filed held.
   **Needs you** and **Cost** show [new kinds of model calls and rises in step cost](cards.md#how-a-card-goes).
   Only you can clear those notices.
 - `labels.areaPaths`: the path-to-area map. `paths` gives the area label of each path from the top of your checkout. A

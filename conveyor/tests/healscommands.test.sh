@@ -38,6 +38,21 @@ hcauto() {
   hcloop auto on > /dev/null 2>&1 || fail "auto on failed"
 }
 
+# A broken or unreadable ruling log used to send a partial replacement to the host.
+t_hcsendbroken() {
+  local out
+  local -x CONVEYOR_FOREMAN_ASK="cat > '$T/$CASE/calls'"
+  setup '[]'
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$ST/auto/sent"
+  echo '{"ssh":"build.example.com","records":[{"repo":"origin","main":"/remote/origin"}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  echo '["Keep"]' > "$ST/auto/sent/origin.json"
+  printf '%s\n' '{"source":"ask","question":"Ship?","answer":"Yes"}' '{"source":' > "$T/$CASE/rulings.jsonl"
+  out=$(hcloop auto send 2>&1) && fail "sent a partial ruling log"
+  [[ $out == *"line 2: invalid JSON"* ]] || fail "missing ruling error: $out"
+  CONVEYOR_RULING_LOG=$T/$CASE loop auto send && fail "sent a directory as an empty log"
+  [ ! -e "$T/$CASE/calls" ] || fail "asked the host to replace its saved rulings"
+}
+
 # Bug it catches: `auto send` read a missing sent file as "", not as the empty list of profile items it stands for, so
 # with no profile and no earlier send it sent the owner's picker answers to the build host, which needed no update.
 t_hcsendnone() {

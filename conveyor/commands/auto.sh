@@ -38,15 +38,14 @@
 #   A blocked-card decision whose issue was already retried (answered with its recommended option) for the same block
 #   reason is left for the owner, not retried again. The owner's own "Retry keeping the work" counts; their "Fresh retry" does not.
 #   The Foreman's pass first sends the owner's rulings to the hosts (hostrulings), so the engine there reads the new ones.
-# - rulings: picker answers and release approvals from the Foreman's ruling log (hostrulings there), read on stdin
+# - rulings: the owner's picker answers from the ruling log of the Foreman's machine (hostrulings there), read on stdin
 #   and kept as <state folder>/auto/rulings.jsonl, in place of the last ones sent: decide reads them beside this
 #   machine's ruling log. The row of the owner's profile items sent with them ({source: "profile", held}) is kept in
 #   the same file, and decide holds those items as it holds the profile's (lib/standing.sh profileheld).
 # - send: the owner's rulings and profile items sent again to each host whose last send (hostrulings) carried other
 #   profile items, so an item the owner adds to the profile holds there before the Foreman's next `auto decide`, and
 #   an item they take out stops holding there, whether auto is on or off: the watcher's review-retry asks the host's
-#   `auto reserved` in both. With CONVEYOR_RULINGS_NOW set (remote control release or now), to each host, as
-#   the release there checks the owner's answer. The Foreman's Stop hook runs it (foreman/stop.sh state) at the end of each turn.
+#   `auto reserved` in both. The Foreman's Stop hook runs it (foreman/stop.sh state) at the end of each turn.
 #   Fails, each host not reached named on stderr (hostrulings), when the items were not sent to a host or the profile
 #   cannot be read; a host not reached is sent them again at the next run, as its last send still carries the old items.
 # The owner's way of deciding is read from the project's ruling log (conveyor/guards/lib/rulings.sh rulings_log: every
@@ -100,18 +99,34 @@ remote() {
   } < <(CONVEYOR_MAIN=$MAIN bash -c '. "$1" > /dev/null && printf "%s\n" "$(host_ssh)" && mine' _ "$HERE/foreman/lib.sh" 2>/dev/null)
   return 0
 }
-# hostrulings <repo>: picker answers and release approvals sent to the record's host (`auto rulings`
+# Check each line before replacing a host's copy. Typed and standing answers stay on the owner's machine.
+transferrows() {
+  jq -ncR --arg side "$1" '
+    # input_line_number misses a final row without a newline.
+    foreach inputs as $row (0; . + 1;
+    . as $n | $row | (try fromjson catch error("line \($n): invalid JSON"))
+    | if type != "object" then error("line \($n): expected a ruling")
+      elif .void == true then empty
+      elif .void != null and .void != false then error("line \($n): invalid void flag")
+      elif .source == "ask" and (.question | type == "string") and (.answer | type == "string")
+        then {id, utc, source, question, answer, pick}
+      elif $side == "send" and (.source | IN("prompt", "standing", "lane-fast", "lane-research"))
+        and (.answer == null or (.answer | type == "string")) then empty
+      elif $side == "receive" and .source == "profile" and (.held | type == "array" and all(.[]; type == "string"))
+        then {source, held}
+      else error("line \($n): invalid ruling") end)'
+}
+# hostrulings <repo>: the owner's picker answers of this machine's ruling log sent to the record's host (`auto rulings`
 # there), as the owner answers on this machine and the decide pass there reads their rulings; and with them one row
 # {source: "profile", held}, the items of the owner's profile (profileheld), as the profile is in the Foreman's folder
 # on this machine, not there, and the decide pass there must hold them too. Fails when not sent, or when the profile
 # cannot be read (then nothing is sent). The items sent are kept in $AD/sent/<repo>.json, which send reads.
 hostrulings() {
   local f out rc h
+  [ -n "$RL" ] || { echo "conveyor: auto: cannot locate the ruling log for $1" >&2; return 1; }
   h=$(profileheld) || { echo "conveyor: auto: $1, on its host: the owner's profile could not be read, so the owner's rulings were not sent there" >&2; return 1; }
   f=$(mktemp) || return 1
-  # Send a fixed phrase for a build order and only the presence of other typed or standing answers.
-  [ -z "$RL" ] || [ ! -e "$RL" ] || PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.releasecost --send "$RL" > "$f" \
-    || { rm -f "$f"; return 1; }
+  [ ! -e "$RL" ] || transferrows send < "$RL" > "$f" || { rm -f "$f"; return 1; }
   jq -cn --argjson h "$h" '{source: "profile", held: $h}' >> "$f" || { rm -f "$f"; return 1; }
   out=$(ASK_IN=$f CONVEYOR_MAIN=$MAIN bash "$HERE/foreman/foreman.sh" ask "$1" auto rulings 2>&1); rc=$?; rm -f "$f"
   if [ "$rc" = 0 ]; then mkdir -p "$AD/sent" && printf '%s\n' "$h" > "$AD/sent/${1//\//_}.json" || :
@@ -235,18 +250,9 @@ EOF
     fi ;;
   rulings)
     # One file, so one rename keeps the rulings and the profile items sent with them together.
-    mkdir -p "$AD" && jq -ncR '
-      inputs | (try fromjson catch error("line \(input_line_number): invalid JSON"))
-      | if .void == true then empty
-        elif .void != null and .void != false then error("line \(input_line_number): invalid void flag")
-        elif .source == "ask" and (.question | type == "string") then .
-        elif ((.source == "prompt" and (.answer == true or .answer == "build all of them"))
-              or (.source == "standing" and .answer == true))
-          and (.id | type == "string" and length > 0) then {id, source, answer}
-        elif .source == "profile" and (.held | type == "array" and all(.[]; type == "string")) then {source, held}
-        else error("line \(input_line_number): invalid ruling") end' > "$AD/rulings.$$.new" \
+    mkdir -p "$AD" && transferrows receive > "$AD/rulings.$$.new" \
       && mv "$AD/rulings.$$.new" "$AD/rulings.jsonl" || { rm -f "$AD/rulings.$$.new"; die "the rulings of the owner's machine could not be kept in $AD/rulings.jsonl"; }
-    echo "auto: $(jq -nR '[inputs | fromjson | select(.source != "profile")] | length' "$AD/rulings.jsonl") ruling(s) and $(jq -nR '[inputs | fromjson | select(.source == "profile") | .held[]] | unique | length' "$AD/rulings.jsonl") item(s) of the owner's profile from the owner's machine kept in $AD/rulings.jsonl" ;;
+    echo "auto: $(jq -nR '[inputs | fromjson | select(.source == "ask")] | length' "$AD/rulings.jsonl") ruling(s) and $(jq -nR '[inputs | fromjson | select(.source == "profile") | .held[]] | unique | length' "$AD/rulings.jsonl") item(s) of the owner's profile from the owner's machine kept in $AD/rulings.jsonl" ;;
   send)
     # Not only while auto is on: the host's watcher holds review blocks by the items it last got (`auto reserved`,
     # pylib/foreman/common_wake.py retryable()) whatever the mode, so an item the owner takes out must stop holding there too.
@@ -256,7 +262,7 @@ EOF
     rc=0
     while IFS= read -r rep; do
       s=$(cat "$AD/sent/${rep//\//_}.json" 2>/dev/null) || s='[]'
-      [ -z "${CONVEYOR_RULINGS_NOW:-}" ] && [ "$s" = "$h" ] || hostrulings "$rep" || rc=1
+      [ "$s" = "$h" ] || hostrulings "$rep" || rc=1
     done < <(remote)
     exit "$rc" ;;
   decide)

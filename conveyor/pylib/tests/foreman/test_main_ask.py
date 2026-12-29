@@ -39,30 +39,6 @@ class AskPlanMockup(unittest.TestCase):
         self.assertIn(f"the mockup {gone} is not a file that can be read: nothing filed", err)
 
 
-class AskRelease(unittest.TestCase):
-    def test_release_on_another_machine_sends_the_answers_first(self):
-        # Bug it catches: the owner's yes stayed on the Foreman's machine, so the release on the build machine refused.
-        for host, action in (("build.example.com", "release"), ("build.example.com", "now"), ("", "release")):
-            with mock.patch.object(common, "mine", return_value=[("alpha", "/main")]), \
-                    mock.patch.object(common, "host_ssh", return_value=host), \
-                    mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN_ASK": ""}), \
-                    mock.patch.object(common, "_limited", return_value=(0, "")) as run:
-                self.assertEqual(main.ask_cmd(["alpha", "control", action, "5"]), 0)
-            commands = [call.args[0] for call in run.call_args_list]
-            self.assertEqual(len(commands), 2 if host else 1)
-            if host:
-                self.assertEqual(commands[0][-2:], ["auto", "send"])
-            self.assertTrue(commands[-1][-1].endswith(f" control {action} 5"))
-
-    def test_failed_send_stops_release_before_it_reads_stale_answers(self):
-        with mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN_ASK": ""}), \
-                mock.patch.object(common, "_limited", return_value=(1, "send failed")) as run:
-            result = common.ask("alpha", "/remote/alpha", "control", "release", "5", host="build.example.com", merge=True)
-        self.assertEqual(result, (1, "send failed"))
-        run.assert_called_once()
-        self.assertEqual(run.call_args.args[0][-2:], ["auto", "send"])
-
-
 class AskTimeout(unittest.TestCase):
     def test_retry_stopped_at_limit_was_silent(self):
         err = io.StringIO()
