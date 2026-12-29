@@ -229,6 +229,7 @@ class AzdoForge(ForgeBase):
         state = _FROM_AZDO_PR_STATUS.get(raw_status, raw_status.upper()) if isinstance(raw_status, str) else None
         closed_date = pr.get("closedDate") if isinstance(pr.get("closedDate"), str) else None
         last_merge = pr.get("lastMergeCommit")
+        source = pr.get("lastMergeSourceCommit")
         merge_oid = (
             last_merge.get("commitId")
             if isinstance(last_merge, Mapping) and isinstance(last_merge.get("commitId"), str) and last_merge.get("commitId")
@@ -239,6 +240,7 @@ class AzdoForge(ForgeBase):
             "title": pr.get("title"),
             "state": state,
             "headRefName": _strip_ref(pr.get("sourceRefName")),
+            "headRefOid": source.get("commitId") if isinstance(source, Mapping) else None,
             "baseRefName": _strip_ref(pr.get("targetRefName")),
             "mergedAt": closed_date if raw_status == "completed" else None,
             "closedAt": closed_date if raw_status in ("completed", "abandoned") else None,
@@ -364,7 +366,7 @@ class AzdoForge(ForgeBase):
             raise ForgeError("Azure Repos update PR API did not return a JSON object")
         return {"number": num, "updated": True}
 
-    def pr_merge(self, number: int | str, *, method: str | None = None) -> dict[str, Any]:
+    def pr_merge(self, number: int | str, *, method: str | None = None, head: str | None = None) -> dict[str, Any]:
         """Complete an active Azure Repos pull request using merge, squash, or rebase."""
         num = parse_number(number, "PR number")
         merge_method = "merge" if method is None else method
@@ -383,6 +385,8 @@ class AzdoForge(ForgeBase):
         commit_id = source_commit.get("commitId") if isinstance(source_commit, Mapping) else None
         if not isinstance(commit_id, str) or not commit_id:
             raise ForgeError(f"Azure Repos PR #{num} did not include lastMergeSourceCommit.commitId")
+        if head is not None and head != commit_id:
+            raise ForgeError(f"Azure Repos PR #{num} moved from {head} to {commit_id}")
         payload = {
             "status": "completed",
             "lastMergeSourceCommit": {"commitId": commit_id},

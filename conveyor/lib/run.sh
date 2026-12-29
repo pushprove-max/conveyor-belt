@@ -194,7 +194,7 @@ cardsother() { # <the loop's own cards, one a line>
 }
 # Wait for the timer, one of the loop's cards (mine), the
 # machine hold's look (prober, which runends() waits for), the Self-heals upkeep job (keeper, which
-# runends() and a restart wait for) or the sort the pick waits for (sorter, healsonce()) ends, at once when one has ended already. The other jobs (take, relfixes, needsask, maintest, idlemerge) never end it:
+# runends() waits for) or the sort the pick waits for (sorter, healsonce()) ends, at once when one has ended already. The other jobs (take, relfixes, needsask, maintest, idlemerge) never end it:
 # A bare wait -n used to return for unrelated jobs and spin the loop.
 # Bash retains a finished job's status. A wait on it always returns at once,
 # so only include the prober while it runs.
@@ -285,9 +285,9 @@ turnopen() {
   check || return 1
   stdbkeeps || return 1
   pushensure open || return 1
-  # The script a `serve` restarts on, once no Self-heals upkeep job (keeper, turnask()) runs: the pinned
-  # commit's install, or the checkout's own (its new code); no upkeep job starts then, as the restart would
-  # wait for it. turnrestart joins the worker before exec. due: the script (turndue()). A loop from its checkout restarts only once this process has run RESTARTGAP seconds (lib/paths.sh; SECONDS starts again at each exec): till then it picks on, each card on the checkout's new code (cardon()), and pushes, so landings of engine code a few minutes apart make one restart, not one each.
+  # A restart stops repeatable upkeep under the docs lock and waits for a review and its filing.
+  # No new upkeep starts while a restart is due.
+  # turnrestart joins the worker before exec. due: the script (turndue()). A loop from its checkout restarts only once this process has run RESTARTGAP seconds (lib/paths.sh; SECONDS starts again at each exec): till then it picks on, each card on the checkout's new code (cardon()), and pushes, so landings of engine code a few minutes apart make one restart, not one each.
   restartdue
   restartcheck
   if [ -n "${worker:-}" ] && [ -z "$firstturn" ]; then
@@ -302,8 +302,8 @@ turnopen() {
   packturn
   [ -n "$nopack" ] || { fullreap || :; relpaused || :; } # a full test or release run whose process is gone (fullreap(), lib/fulltest.sh; relpaused(), lib/pick.sh)
   # A pack that follows the plugin's main or its releases: its pushed main, or newest release, is looked at once a minute (take(),
-  # lib/install.sh), a job beside the cards, never counted as one and given no run lock; a commit it takes is restarted
-  # on at a later check unless it changes no engine code (stale()).
+  # lib/install.sh), a job beside the cards, never counted as one and given no run lock. A take wakes the loop
+  # to restart unless the commit changes no engine code (stale()).
   if [ -n "$serve" ] && [ -z "$nopack" ] && [ $((SECONDS - ttook)) -ge "$UPKEEPGAP" ] && { [ -z "$taker" ] || ! p_jobruns "$taker"; } \
     && packget plugin.follow f && [ -n "$f" ]; then
     ttook=$SECONDS; ( take ) 8>&- < /dev/null & taker=$!
@@ -645,8 +645,8 @@ upkeepend() {
       ! upkeeps || endall "$keeper"
     else
       echo "conveyor: cannot lock $DOCSDRIFT to stop filing. Waiting for the job to finish." >&2
-      while upkeeps; do wait "$keeper" 2>/dev/null; done
     fi
+    while upkeeps; do wait "$keeper" 2>/dev/null; done
     [ -z "$d" ] || exec {d}>&-
   fi
   [ -z "${batcher:-}" ] || while p_jobruns "$batcher"; do wait "$batcher" 2>/dev/null; done
@@ -690,7 +690,7 @@ turnask() {
   # the minute), so it does not end with a docs sweep ready that a card's drift made after the last job started.
   fudepthcap
   if ! upkeeps; then
-    if [ -z "${restartsince:-}${new:-}" ] && [ $((SECONDS - ${ktried:--1000000})) -ge "$UPKEEPGAP" ]; then
+    if [ -z "${restartsince:-}${due:-}${new:-}" ] && [ $((SECONDS - ${ktried:--1000000})) -ge "$UPKEEPGAP" ]; then
       ktried=$SECONDS
       ( turnupkeep ) 8>&- < /dev/null & jobmark keeper "$!" || return 1
     fi

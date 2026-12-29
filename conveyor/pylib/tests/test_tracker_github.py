@@ -341,7 +341,8 @@ class GitHubForgeAndBridgeTests(unittest.TestCase):
             self.assertTrue(forge.merge_commit_allowed())
             pr = forge.pr_create(title="T", body="B", head="feat", base="main")
             self.assertEqual(pr["number"], 12)
-            self.assertTrue(forge.pr_merge(12, method="squash")["merged"])
+            self.assertTrue(forge.pr_merge(12, method="squash", head="a" * 40)["merged"])
+            self.assertEqual(seen[-1][0][-2:], ["--match-head-commit", "a" * 40])
             self.assertEqual(forge.commit_status_get("abc123")[0]["state"], "success")
             self.assertEqual(
                 forge.commit_status_set("abc123", state="success", context="conveyor/release-suite")["state"],

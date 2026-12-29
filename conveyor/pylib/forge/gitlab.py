@@ -403,6 +403,7 @@ def _norm_mr(mr: dict[str, Any], *, host: str, repo: str, include_body: bool = F
         "title": mr.get("title"),
         "state": state,
         "headRefName": mr.get("source_branch"),
+        "headRefOid": mr.get("sha"),
         "baseRefName": mr.get("target_branch"),
         "mergedAt": mr.get("merged_at"),
         "closedAt": mr.get("closed_at"),
@@ -606,7 +607,7 @@ class GitLabForge(ForgeBase):
             raise ForgeError("GitLab edit MR API did not return a JSON object")
         return {"number": num, "updated": True}
 
-    def pr_merge(self, number: int | str, *, method: str | None = None) -> dict[str, Any]:
+    def pr_merge(self, number: int | str, *, method: str | None = None, head: str | None = None) -> dict[str, Any]:
         """Merge a merge request using merge or squash (refuses unsupported synchronous rebase)."""
         num = parse_number(number, "MR number")
         merge_method = "merge" if method is None else method
@@ -616,7 +617,9 @@ class GitLabForge(ForgeBase):
             )
         if merge_method == "rebase":
             raise ForgeError("GitLab merge API does not support synchronous method='rebase'; use 'merge' or 'squash'")
-        payload = {"squash": True} if merge_method == "squash" else {}
+        payload: dict[str, Any] = {"squash": True} if merge_method == "squash" else {}
+        if head is not None:
+            payload["sha"] = head
         data = self._request("PUT", f"{self._project_path()}/merge_requests/{num}/merge", body=payload)
         if not isinstance(data, dict):
             raise ForgeError("GitLab merge MR API did not return a JSON object")

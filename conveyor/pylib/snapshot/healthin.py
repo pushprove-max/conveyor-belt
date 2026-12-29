@@ -766,16 +766,15 @@ def _obj(x):
 
 def prsync(f, c):
     """prsync(): LANDPR brought up to date with the landing pull request GitHub has (no GitHub folder)."""
-    lp = readjson(f.path("LANDPR"))
-    openpr = isinstance(lp, dict) and lp.get("merged") is None and lp.get("closed") is None and isnum(lp.get("number"))
-    if landas(f, c) != "pr" and not openpr:
-        return
-    with open(os.path.join(f.st, "pushed.lock"), "a") as lk:
+    with open(f.path("LANDPR") + ".lock", "a") as lk:
         try:
             fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        _sync(f, lp)
+        lp = readjson(f.path("LANDPR"))
+        openpr = isinstance(lp, dict) and lp.get("merged") is None and lp.get("closed") is None and isnum(lp.get("number"))
+        if landas(f, c) == "pr" or openpr:
+            _sync(f, lp)
 
 
 def _sync(f, lp):

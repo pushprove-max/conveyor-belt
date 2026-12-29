@@ -120,6 +120,20 @@ t_nosystemd() {
     || fail "install-service working path did not replace old unit: $(cat "$d/mutated" 2>/dev/null); $out"
 }
 
+# A foreground Board without a service manager made take wait fail before recording worked.
+t_takeboardfailure() {
+  local d=$T/$CASE out
+  ns_setup "$d"
+  tune 'del(.plugin.commit) | .plugin.follow = "main"' || fail "cannot set follow main"
+  out=$(
+    foreground_board "$A"
+    cd "$NS_REPO" && "${NS_ENV[@]}" bash "$D/conveyor/conveyor.sh" take wait 2>&1
+  ) || fail "a Board restart failure failed the take: $out"
+  [[ $out == *"dashboard.sh --loop"* && $out == *"the Board could not be started again on $B"* ]] &&
+    jq -e --arg b "$B" '.commit == $b and (.worked | strings | length > 0)' "$NS_REPO/.git/conveyor-engine.json" >/dev/null ||
+    fail "take lost the Board error or did not record success on $B: $out"
+}
+
 # Bug it catches (D3, #3809; E1, E2): board() dropped --password-file without adding admin, hid can-open refusal behind
 # the systemd --user probe, wrote dashboard.service/USES, or omitted forwarded BOARD_ENV_KEYS in its foreground hint.
 t_boardnosystemd() {

@@ -6,6 +6,7 @@
 # `conveyor.sh take stale`: the line that says the project runs an old engine here, with no remote read (stalenote()):
 # nothing when it does not. The Foreman's start and Pulse print it.
 . "$HERE/lib/prompts.sh" || exit 1
+. "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/pick.sh" || exit 1
 . "$HERE/lib/run.sh" || exit 1
 . "$HERE/lib/machine.sh" || exit 1

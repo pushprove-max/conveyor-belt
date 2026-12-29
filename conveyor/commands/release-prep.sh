@@ -870,7 +870,7 @@ release() { # <version>
   # it), which must hold the files checked. Only $pr, the
   # one read above, is merged (exit 2 when another is open now), so the merge checked is the one made.
   if [ -n "$pr" ]; then
-    out=$(prmerge release "$pr" 2>&1); rc=$?
+    out=$(prmerge release "$pr" "" "$sha" 2>&1); rc=$?
     [ $rc = 0 ] || [ $rc = 3 ] || { echo "conveyor: release: refused, nothing tagged or released: the landing pull request was not merged: ${out:0:600}" >&2; return 1; }
     printf '%s\n' "$out"
     m=$(relatmerge "$pr") || { echo "conveyor: release: refused, nothing tagged or released: $m" >&2; return 1; }

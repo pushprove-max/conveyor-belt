@@ -857,8 +857,8 @@ The pack's `plugin` names the engine the project runs, in one of three ways:
   `vX.Y.Z` tag with a GitHub release that is not a draft or a prerelease. The loop looks for a new release about once a
   minute. It installs and checks a new release, then takes it. When `gh` is missing or signed out, `take` and `doctor`
   use the newest `vX.Y.Z` Git tag. The doctor report tells you when it used tags.
-- `{"follow": "main"}`, to test changes before they are released. The loop takes each new commit of the plugin's
-  pushed `main` in the same way.
+- `{"follow": "main"}`, to test changes before they are released. When Conveyor merges a landing pull request here,
+  it checks the plugin's `main` at once. The loop also checks about once a minute for merges made elsewhere.
 - `plugin.commit`: the project runs exactly that commit. Nothing changes when `main` moves or a release is published.
   Repo-level `plugin.commit` takes precedence over machine-wide `updates` settings and `updates.pin` in
   `~/.config/conveyor/host.json`. Machine-wide updates, rollbacks, and pins skip projects that set `plugin.commit`.
@@ -884,10 +884,10 @@ On an SSH client or without an installed engine, a checkout Board still fast-for
 - On the Board, **Rules › All projects** holds the machine-wide update and pin controls. Only a Board admin can run
   update actions, change policy, pin, unpin, or roll back ([Board](board.md#all-projects)).
 
-The loop moves to the new engine at its next pick when the new commit changes engine code, when the loop cannot read
-which files the commit changes, or when you change `plugin.commit` and the loop runs from an installed commit
-([Configuration](configuration.md#the-pack)). After a commit that changes no engine code, the loop goes on with no
-restart. A card in flight goes on with the new engine
+When Conveyor takes a commit, it wakes the loop. The loop restarts if the commit changes engine code or the loop
+cannot read which files changed. It stops Self-heals upkeep that can run again. A whole-feature review can finish
+and file its findings. If you change `plugin.commit`, a loop that runs from an installed commit checks the new pin
+at its next pick ([Configuration](configuration.md#the-pack)). A card in flight goes on with the new engine
 from its next step. The step in progress ends on the old engine, and the card keeps its worktree, its files and the
 steps it passed. No passed step runs again, and the card is not stopped or retried. A loop that runs from a checkout
 with no uncommitted engine changes gives each card it starts a copy of the engine files of its commit. A commit that

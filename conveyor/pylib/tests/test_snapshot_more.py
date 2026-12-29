@@ -328,6 +328,23 @@ class CardsFolder(unittest.TestCase):
 
 
 class LoopState(unittest.TestCase):
+    def test_prsync_cannot_rewrite_the_merges_record(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as d:
+            f = mock.Mock(st=d, o={"branch": "main"})
+            pr = os.path.join(d, "landingpr.json")
+            f.path.return_value = pr
+            snapfix.write(pr, '{"number":7,"url":"original"}')
+            repo = {"repo": {"full_name": "o/r"}}
+            opened = [{"number": 7, "head": repo, "base": repo, "html_url": "updated"}]
+            with mock.patch.object(healthin, "_ghjson", return_value=opened):
+                with open(pr + ".lock", "a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    healthin.prsync(f, {"landAs": "pr"})
+                    self.assertEqual(healthin.readjson(pr)["url"], "original")
+                healthin.prsync(f, {"landAs": "pr"})
+                self.assertEqual(healthin.readjson(pr)["url"], "updated")
+
     def test_statenow(self):
         # The loop's state as state() words it: the record unread, paused, stopped, the guard, the disk floor and the
         # daily dollar limit, in that order.

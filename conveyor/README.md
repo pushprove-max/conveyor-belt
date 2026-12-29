@@ -442,7 +442,8 @@ The event or clock tells the loop which work to do.
   The pick does not wait for the job. A stop of the loop ends the job
   too. If the job is filing an issue, a stop of the loop itself first lets it record the issue's number on its list,
   whereas stopping the machine service (`conveyor.sh machine`) signals the whole process tree including the upkeep job's
-  children and can interrupt an in-flight filing. A restart on new code and the end of a `run` wait for the job to end.
+  children and can interrupt an in-flight filing. A restart on new code stops upkeep once any filing is safe.
+  The end of a `run` waits for the job to end.
 - `turnpicks` picks an issue and starts its card. It keeps picking below the cap to fill
   the free slots. Each further pick reads the cap again from the control record, stops while a session's API-side
   error is fresh, and makes every check the first pick made. Picks stop when one starts no card.

@@ -189,8 +189,9 @@ restartwait() {
 restartcheck() {
   if [ -z "$new" ]; then restartsince='' restartwhy=''; return 0; fi
   restartsince=${restartsince:-$EPOCHSECONDS}
-  if upkeeps; then restartwait "Self-heals upkeep"
-  elif pushbusy; then restartwait "the push"
+  # Stop only repeatable upkeep. The batch can be filing a review and must finish.
+  if upkeeps; then batcher='' upkeepend; fi
+  if pushbusy; then restartwait "the push"
   elif [ -n "${reviver:-}" ]; then restartwait "the lost card check"
   elif [ -n "${archiver:-}" ]; then restartwait "the archive job"
   elif [ -n "${checker:-}" ]; then restartwait "the issue check"
@@ -207,6 +208,11 @@ dispatchpick() {
       printf -v "$job" %s ''
     fi
   done
+  # A take can wake a loop just after its scheduled look. Run the restart path on that
+  # wake and when a job holding a pending restart ends.
+  if [ -n "${serve:-}" ] && { [ "$eventkind" = wake ] || [ -n "${restartsince:-}" ]; } && stale; then
+    eventkind=timer
+  fi
   case $eventkind in
     run|timer)
       deadline='' turnstart=$SECONDS
@@ -270,7 +276,7 @@ dispatchpick() {
   fi
   # The first issue list can arrive after startup. A bounded run may end on that wake.
   if [ "$asking" = 1 ] && [ "$now" = running ] && [ "$building" -lt "$cap" ] && [ -s "$SELFHEALS" ] &&
-      [ -z "${batcher:-}${restartsince:-}" ] && (( SECONDS - ${btried:--1000000} >= UPKEEPGAP )); then
+      [ -z "${batcher:-}${restartsince:-}${due:-}" ] && (( SECONDS - ${btried:--1000000} >= UPKEEPGAP )); then
     # upkeepend sends TERM and waits so any in-flight filing finishes healsholdnow() and prints its result.
     btried=$SECONDS
     ( batchstop=''; trap 'batchstop=1' TERM

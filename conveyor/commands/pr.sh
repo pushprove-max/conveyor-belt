@@ -3,7 +3,7 @@
 # rule Merge PR says (prmerge(), lib/push.sh). With a number (the Board's and the pane's Merge send the one their
 # confirm showed), only that pull request is merged. With none open and the last one merged, it says so, and exits 0. Exit 2:
 # no pull request is open, and none is recorded merged, or the open one is not the number given; 1: GitHub refused the merge (the
-# pull request stays open, and the Board shows why); 3: merged, but main or an issue was not brought in line after it.
+# pull request stays open, and the Board shows why); 3: merged, but updating main, the engine or an issue failed.
 # --time <zone>: the Board's time zone, which a refusal by GitHub's limit gives its reset time in (mergeone()).
 # Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" || exit 1

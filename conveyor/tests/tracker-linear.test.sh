@@ -385,7 +385,7 @@ t_linearlandasprandnone() {
   [[ $pt == *'## ENG-42 (no title)'* ]] || fail "prtext() stripped ENG-42 from redacted heading: $pt"
   la_eng eval "record c42 42 pushed ok '{\"sha\":\"$sha\",\"pr\":11}'" || fail "could not seed pushed line"
   out=$(GITLAB_TOKEN="glpat_pr_tok" LIN_GL_VIS=internal \
-    LIN_GL_PRS='[{"iid":11,"title":"T","state":"opened","source_branch":"conveyor/landing","target_branch":"main","source_project_id":10,"target_project_id":10,"web_url":"https://gitlab.example.com/group/sub/app/-/merge_requests/11"}]' \
+    LIN_GL_PRS='[{"iid":11,"title":"T","state":"opened","sha":"'"$sha"'","source_branch":"conveyor/landing","target_branch":"main","source_project_id":10,"target_project_id":10,"web_url":"https://gitlab.example.com/group/sub/app/-/merge_requests/11"}]' \
     lin_pair_eng eval 'prfetch() { git rev-parse refs/heads/main; }; landpr "c42 42 '"$sha"'"'); rc=$?
   [ "$rc" = 0 ] && [ "$out" = 11 ] && [ ! -s "$LIN_GH_LOG" ] \
     && grep -q '"method": "PUT".*/merge_requests/11"' "$LIN_FORGE_LOG" \
@@ -420,10 +420,10 @@ t_linearlandasprandnone() {
     || fail "pushfill pr with Linear+GitLab failed: rc=$rc out=$out forge=$(cat "$LIN_FORGE_LOG") gh=$(cat "$LIN_GH_LOG")"
   : > "$LIN_LOG"
   out=$(GITLAB_TOKEN="glpat_pr_tok" LIN_GL_VIS=internal \
-    LIN_GL_PRS='[{"iid":11,"title":"T","state":"opened","source_branch":"conveyor/landing","target_branch":"main","source_project_id":10,"target_project_id":10,"web_url":"https://gitlab.example.com/group/sub/app/-/merge_requests/11"}]' \
+    LIN_GL_PRS='[{"iid":11,"title":"T","state":"opened","sha":"'"$sha"'","source_branch":"conveyor/landing","target_branch":"main","source_project_id":10,"target_project_id":10,"web_url":"https://gitlab.example.com/group/sub/app/-/merge_requests/11"}]' \
     lin_pair_eng eval 'prmain() { :; }; mergeone button 11'); rc=$?
   [ "$rc" = 0 ] && [ ! -s "$LIN_GH_LOG" ] \
-    && grep -q '"method": "PUT".*/merge_requests/11/merge"' "$LIN_FORGE_LOG" \
+    && jq -se --arg h "$sha" 'any(.method == "PUT" and (.path | endswith("/merge_requests/11/merge")) and .body.sha == $h)' "$LIN_FORGE_LOG" >/dev/null \
     && jq -se 'any(.[]; .variables.input.stateId == "st-done")' < "$LIN_LOG" >/dev/null \
     || fail "mergeone() with Linear+GitLab failed: rc=$rc out=$out forge=$(cat "$LIN_FORGE_LOG") lin=$(cat "$LIN_LOG")"
 

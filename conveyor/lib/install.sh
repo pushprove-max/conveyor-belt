@@ -308,11 +308,11 @@ hooksmissing() { # <folder>
 # For a pack that follows the plugin's main or its releases (docs/setup.md, Following releases or main, or pinning a commit), what keeps the project up
 # to date on this machine, with nobody asked: run by the loop once a minute, beside its cards and never one
 # of them, and by shim.sh (`conveyor.sh take`): first, on a machine that has taken no commit yet, then beside a hook
-# once a minute at most. For releases, _su_release_lookup uses the newest version tag if gh is missing or signed out.
+# once a minute. A local merge checks main immediately. For releases, _su_release_lookup uses the newest version tag if gh is missing or signed out.
 # When headof (main or releases) returns a commit this project has not taken,
 # that commit is installed (install()), its own pack check is run on the project's
 # pack, and every hook the project's .claude/settings.json runs through shim.sh must be in it. Then it is the
-# project's current engine (ENGINE): the loop restarts on it at its next pick when it changes engine code or the files
+# project's current engine (ENGINE): the loop wakes and restarts when it changes engine code or the files
 # it changes cannot be read, else goes on as it is (stale(), above), and shim.sh runs
 # hooks from it; cards in flight end on the engine they started on. A commit that fails its check or lacks a hook is
 # not taken and not tried again: the project stays on its engine, and ENGINE's refused (Needs you, in the snapshot)
@@ -322,10 +322,10 @@ hooksmissing() { # <folder>
 # queue behind it; a commit pushed after the running take read main is taken at the next look). `take wait`, for a
 # caller that needs a commit taken before it goes on (setup, install-service, board, shim.sh's first take and its
 # repair of a missing install), waits for the running take instead, then takes.
-take() { # [wait] [--force]
+take() { # [wait|merged] [--force]; merged waits for an earlier look and checks only main
   local a wait='' force=''
   for a in "$@"; do
-    case $a in wait) wait=1 ;; --force) force=1 ;; *) echo "usage: take [wait] [--force]" >&2; return 2 ;; esac
+    case $a in wait) wait=1 ;; merged) wait=merged ;; --force) force=1 ;; *) echo "usage: take [wait] [--force]" >&2; return 2 ;; esac
   done
   ( if [ -n "$wait" ]; then flock -w 600 9 || { echo "conveyor: another take of the plugin's main did not end" >&2; exit 1; }
     else flock -n 9 || { echo "conveyor: another take of the plugin's Conveyor runs now: this one ends"; exit 0; }; fi
@@ -355,6 +355,7 @@ taken() { # [force: 1] [wait: 1]
   local f h u n why t c mode pin_c force=${1:-} wait=${2:-} cur held='' tc tn rel
   packget plugin.follow f || return 1; [ -n "$f" ] || return 0
   followpolicy "$f" mode pin_c f || return $?
+  [ "$wait" != merged ] || [ "$f" = main ] || return 0
   # Listed for the prune of every other project of this machine, whose host file may not name this one.
   grep -qxF "$MAIN" "$FOLLOWERS" 2>/dev/null || { mkdir -p "${FOLLOWERS%/*}" && echo "$MAIN" >> "$FOLLOWERS"; } || return 1
   # ENGINE's lock (emptied by take()) gets the commit this take read and its name, for stalenote().
@@ -389,9 +390,8 @@ taken() { # [force: 1] [wait: 1]
     # A record that is not there, empty or not JSON is begun again. Following releases, the release's tag is kept
     # beside its commit (release), for doctor.
     enginerecord "$ENGINE" "$tc" "$why" "$rel" || return 1
-    if [ -z "$why" ]; then echo "conveyor: took Conveyor commit $tc of $tn: the loop restarts on it at its next pick unless it changes no engine code"
-      # The Board does not restart on it by itself: one on the commit before is started again on this one.
-      [ -n "$held" ] || boardrenew
+    if [ -z "$why" ]; then echo "conveyor: took Conveyor commit $tc of $tn: the loop wakes and restarts unless it changes no engine code"
+      wakeloop
     else echo "conveyor: did not take Conveyor commit $tc of $tn, as $why; the project stays on $(jq -r '.commit // "no commit"' "$ENGINE")" >&2; fi
   fi
   # The project's commit whose install is gone (main has not moved since, or its newest commit was refused) is
@@ -402,6 +402,10 @@ taken() { # [force: 1] [wait: 1]
     [ -z "$t" ] || printf '%s\n' "$t"
     echo "conveyor: Conveyor commit $c, the project's engine, was not installed: installed it again"
   fi
+  # Merge can run inside the Board service. Leave renewal to the next ordinary
+  # look, which checks the running Board even when the engine is already current.
+  # boardrenew reports its own failure. It does not change the outcome of the take.
+  [ "$wait" = merged ] || [ -n "$held" ] || boardrenew || :
   # The engine update that put this engine in place may have been an older engine's install(), with no auto-update
   # step: this engine writes it, while no write is recorded (aucatchup(), lib/lean.sh). A failure does not stop the take.
   { declare -F aucatchup >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && aucatchup >&2 || :

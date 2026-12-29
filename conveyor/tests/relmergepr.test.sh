@@ -179,7 +179,7 @@ t_relfixidlemerge() {
   mv -f "$ST/testactions/cards.bak" "$ST/testactions/cards.json" || fail "could not restore TACARDS"
   # Now idlemerge() sees the release wait limit (no release work ready), merges #7 despite #5 and c_other, and relfixes() restarts release-prep.
   out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "idlemerge failed after all fixes landed: $out"
-  [ "$(la_prst 7)" = MERGED ] && grep -qx 'pr merge 7 --merge' "$STUB/pr-calls" \
+  [ "$(la_prst 7)" = MERGED ] && grep -qx "pr merge 7 --merge --match-head-commit $(git -C "$T/$CASE/origin" rev-parse main^2)" "$STUB/pr-calls" \
     || fail "idlemerge did not merge #7 after all release fixes landed (with unrelated #5 and $c_other queued): $(cat "$STUB/pr-calls"); $out"
   out=$(la_eng eval "$go" 2>&1) || fail "relfixes failed after merge: $out"
   [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
@@ -208,7 +208,7 @@ t_relpreptacards() {
   # With no ready no-issue cards, an open unheld issue must not stop release-prep's idle merge (release limit stays on for upnext).
   jq -n '{cards: []}' > "$ST/testactions/cards.json" || fail "could not clear TACARDS"
   out=$(CONVEYOR_GITHUB=$T/$CASE loop release-prep 1.1.0 2>&1) || fail "release-prep did not merge #7 with only open issue #5 waiting: $out"
-  [ "$(la_prst 7)" = MERGED ] && grep -qx 'pr merge 7 --merge' "$STUB/pr-calls" \
+  [ "$(la_prst 7)" = MERGED ] && grep -qx "pr merge 7 --merge --match-head-commit $(git -C "$T/$CASE/origin" rev-parse main^2)" "$STUB/pr-calls" \
     || fail "release-prep did not merge #7 with only open issue #5 and no ready no-issue cards: $(cat "$STUB/pr-calls"); $out"
 }
 
@@ -299,6 +299,6 @@ t_idlemergewhole() {
   touch "$ST/pushed.prtested.failed"
   out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "idlemerge failed with only ended cards and whole-10: $out"
   [ ! -e "$ST/pushed.prtested.failed" ] || fail "idle merge left failed tests for the next PR"
-  [ "$(la_prst 7)" = MERGED ] && grep -qx 'pr merge 7 --merge' "$STUB/pr-calls" \
+  [ "$(la_prst 7)" = MERGED ] && grep -qx "pr merge 7 --merge --match-head-commit $(git -C "$T/$CASE/origin" rev-parse main^2)" "$STUB/pr-calls" \
     || fail "idlemerge did not merge #7 when only ended cards and whole-10 were in the records: $(cat "$STUB/pr-calls"); $out"
 }

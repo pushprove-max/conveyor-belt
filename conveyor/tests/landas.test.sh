@@ -20,7 +20,9 @@
 # `conveyor.sh <args>` as loop runs it, from a copy of the engine with no lib/fulltest.sh: a command that loads a lib it
 # does not use (issue 465: pr.sh loaded lib/fulltest.sh) fails here, at the load.
 la_nofull() { # <args...>
-  [ -d "$T/$CASE/eng" ] || { copy_engine "$T/$CASE/eng" && rm -f "$T/$CASE/eng/lib/fulltest.sh"; } \
+  # The state reader needs the pricing script beside this engine (summaries.version).
+  [ -d "$T/$CASE/eng" ] || { ln -s "$SRC/../.claude" "$T/$CASE/.claude" &&
+    copy_engine "$T/$CASE/eng" && rm -f "$T/$CASE/eng/lib/fulltest.sh"; } \
     || fail "the engine could not be copied"
   CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$T/$CASE/eng/conveyor.sh" "$@"
 }
@@ -132,7 +134,7 @@ t_prbutton() {
   [ "$out" = '[7,"https://github.com/o/r/pull/7",1]' ] || fail "health does not give the open pull request, its link and its card count: $out"
   echo OPEN > "$STUB/state.1"
   out=$(la_nofull pr merge 2>&1) || fail "pr merge failed (it runs with no lib/fulltest.sh, which it does not use): $out"
-  grep -qx 'pr merge 7 --merge' "$STUB/pr-calls" && [ "$(la_prst 7)" = MERGED ] || fail "pull request 7 was not merged with a merge commit: $(cat "$STUB/pr-calls")"
+  grep -qx "pr merge 7 --merge --match-head-commit $(git -C "$T/$CASE/origin" rev-parse main^2)" "$STUB/pr-calls" && [ "$(la_prst 7)" = MERGED ] || fail "pull request 7 was not merged with a merge commit: $(cat "$STUB/pr-calls")"
   [ "$(git -C "$R" rev-parse main)" = "$(git -C "$T/$CASE/origin" rev-parse main)" ] && [ -z "$(git -C "$R" status --porcelain --untracked-files=no)" ] \
     || fail "main here is not origin's default branch after the merge: $out"
   [ "$(cat "$STUB/closed" 2>/dev/null)" = 1 ] || fail "issue 1, still open after the merge, was not closed: $(cat "$STUB/closed" 2>&1)"
@@ -248,6 +250,68 @@ t_prclosedopen() {
   [ "$(grep -o '^Closes #[0-9]*' <<<"$body" | paste -sd ' ')" = 'Closes #1 Closes #2' ] \
     || fail "the push into #8, opened on GitHub after #7 closed unmerged, dropped card 1: $body"
 }
+# Pause the real push inside Git, before or just after it updates the remote ref.
+la_pushbarrier() {
+  local hook
+  setup '[]'; la_prstub
+  if [ "$1" = pre-push ]; then hook=$R/.git/hooks/$1; else hook=$T/$CASE/origin/hooks/$1; fi
+  tune '.push.landAs = "pr"'
+  la_land 1; la_eng push c1 1 || fail "the first push failed"
+  la_land 2
+  ev_open testing && ev_open finish || fail "cannot open push barriers"
+  { echo '#!/usr/bin/env bash'
+    printf 'echo testing > %q && read -rt 30 _ < %q\n' "$T/$CASE/ev/testing" "$T/$CASE/ev/finish"
+  } > "$hook" && chmod +x "$hook" || fail "cannot install $hook"
+  la_eng push c2 2 & p=$!
+  ev_wait testing || fail "later push never reached $hook"
+}
+# A push held the merge lock throughout its pre-push tests. The previous head
+# must merge before the later push can leave its test barrier.
+t_prduringtests() {
+  local p out rc=0
+  la_pushbarrier pre-push
+  out=$(loop pr merge 7 2>&1) || rc=$?
+  ev_signal finish
+  wait "$p" && [ "$rc" = 0 ] && [ "$(la_prst 7)" = MERGED ] && [ "$(la_prst 8)" = OPEN ] \
+    || fail "merge waited for tests or the later push lost its own PR: $out"
+}
+
+# Git can publish the next head before its pushed lines exist. Merging it then
+# misses the new issue and leaves the push trying to open an empty PR.
+t_prpublishing() {
+  local p out rc=0
+  la_pushbarrier post-receive
+  out=$(loop pr merge 7 2>&1) || rc=$?
+  ev_signal finish
+  wait "$p" && [ "$rc" = 1 ] && [[ $out == *"still recording its cards"* ]] &&
+    [ "$(la_prst 7)" = OPEN ] && [ "$(st 'select(.card == "c2" and .step == "pushed") | .pr')" = 7 ] \
+    || fail "merged before the new head's cards were recorded: $out"
+}
+
+# A failed card read after GitHub merged looked like an empty list of issues to close.
+t_prcardsfailed() {
+  local out
+  setup '[]'; la_prstub
+  tune '.push.landAs = "pr"'
+  la_land 1; la_eng push c1 1 || fail "the push failed"
+  out=$(la_eng eval 'stdb() { echo "state read failed" >&2; return 1; }; prmerge button 7' 2>&1)
+  [ "$?" = 3 ] && [ "$(la_prst 7)" = MERGED ] && [[ $out == *"state read failed"*"cannot read the cards"* ]] \
+    || fail "lost the merge or the card read error: $out"
+}
+
+# A writer moves LANDING after the list reply. GitHub must reject the stale head.
+t_prmoved() {
+  local out
+  setup '[]'; la_prstub
+  tune '.push.landAs = "pr"'
+  la_land 1; la_eng push c1 1 || fail "the push failed"
+  # shellcheck disable=SC2016 # runs in the gh fixture
+  echo 'git -C "$(cat "$STUB/origin")" update-ref refs/heads/conveyor/landing refs/heads/main' > "$STUB/pulls-then"
+  out=$(loop pr merge 7 2>&1)
+  [ "$?" = 1 ] && [[ $out == *"head changed from"* ]] && [ "$(la_prst 7)" = OPEN ] \
+    || fail "merged a moved branch or lost the reason: $out"
+}
+
 # Issue 464. Bug it catches: when a card landed on main here after the push (main and origin's default branch have
 # diverged), Merge left main without origin's merge commit (prff() did not merge it in with remerge()), so the next
 # push to conveyor/landing would not hold the merge, or main would lose the landed card.

@@ -2931,9 +2931,13 @@ can still send commits.
 
 ## Merge PR
 
-Merge PR sets who merges the pull request of Land as `pr`.
+Merge PR sets who merges the pull request of Land as `pr`. You can merge the pushed commit while the next push
+runs its tests. If the branch moves after Conveyor reads the head commit, the merge fails. Check the new head
+before you try again.
 
 - `button` (the default): only you merge it. Use **Merge** in Push and tests on the Board's Overview tab, or `conveyor.sh pr merge`.
+  When a merge updates the engine, the loop tries to restart an older Board at its next check for updates.
+  If the Board cannot restart, Conveyor reports the error and keeps the new engine.
 - `release`: the release merges it. `release-prep` runs the whole suite on `conveyor/landing` while its pull request
   is open, and on the default branch on GitHub when none is open. `release` checks
   that head first: the checkout must be on the local default branch, at the head of `conveyor/landing`, while the pull
