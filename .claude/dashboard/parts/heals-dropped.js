@@ -105,9 +105,22 @@
     return { toggle, reset, harmCount, harmStuck, harmNone, harmList, histCount, q, chips, noneEl, listEl, more, moreCount, moreBtn };
   }
 
-  function drawChips(chips, gone) {
-    const by = new Map();
-    gone.forEach((e) => { if (e && e.dropped && e.dropped.why) by.set(e.dropped.why, (by.get(e.dropped.why) || 0) + 1); });
+  function reasonCount(lists, key) {
+    let count = 0;
+    for (const r of lists) {
+      const total = window.CT_SHELL.droppedCount(r);
+      if (key === 'all') count += total;
+      else if (r.droppedByReason) count += r.droppedByReason[key] ?? 0;
+      else {
+        const rows = (r.dropped || []).filter((e) => e && e.dropped);
+        if (rows.length < total) return 'Count unavailable';
+        count += rows.filter((e) => e.dropped.why === key).length;
+      }
+    }
+    return count;
+  }
+
+  function drawChips(chips, lists) {
     S.ctx.list(chips, REASONS, ([k]) => k, ([k, label]) => {
       const b = h('button', `sh-chip sh-drop-${k}`);
       b.type = 'button'; b.dataset.why = k; b.dataset.focus = `dropped-why:${k}`;
@@ -116,7 +129,7 @@
       return b;
     }, (b, [k]) => {
       S.ctx.setAttr(b, 'aria-pressed', String(S.dropWhy === k));
-      S.ctx.setText(b.lastChild, String(k === 'all' ? gone.length : by.get(k) || 0));
+      S.ctx.setText(b.lastChild, String(reasonCount(lists, k)));
     });
   }
 
@@ -163,15 +176,16 @@
     }
 
     // 2. Filterable, paginated dropped history.
-    const total = m.lists.reduce((n, r) => n + window.CT_SHELL.droppedCount(r), 0);
+    const total = reasonCount(m.lists, 'all');
     const truncated = total > gone.length, omitted = total - gone.length;
     ctx.setText(ui.histCount, truncated ? `${total} (${gone.length} loaded)` : String(total));
     if (ui.q.value !== S.dropQ) ui.q.value = S.dropQ;
-    drawChips(ui.chips, gone);
+    drawChips(ui.chips, m.lists);
     const filtered = cards.filterDropped(gone, { q: S.dropQ, why: S.dropWhy });
     const page = cards.droppedPage(filtered, S.dropLimit);
     ui.noneEl.hidden = page.total > 0;
-    if (page.total === 0) ctx.setText(ui.noneEl, gone.length ? 'No dropped entry matches this search or reason.' : truncated ? 'Dropped entries not loaded.' : 'No dropped entry yet.');
+    if (page.total === 0) ctx.setText(ui.noneEl, truncated ? 'No match. Only loaded rows were searched.'
+      : gone.length ? 'No dropped entry matches this search or reason.' : 'No dropped entry yet.');
     ui.listEl.hidden = page.total === 0;
     patch(ui.listEl.querySelector('tbody'), page.items.map((e) => goneEl(e, 'history')));
     drawMore(ui, page, omitted, truncated);

@@ -37,6 +37,17 @@ t_archfindings() {
     || fail "archive run left wrong findings in live lists or archive: $(cat "$T/$CASE/run.out")"
 }
 
+# History lost the builder's evidence once the card's records moved to the archive.
+t_archdonewhen() {
+  setup '[]'
+  mkdir -p "$ST/archive" || fail "archive directory"
+  printf '%s\n' '{"card":"c20260501T000000-test-2","step":"build","doneWhenItems":[{"n":1,"text":"Check","said":"passed"}]}' |
+    gzip -c > "$ST/archive/cards-2026-05.jsonl.gz" || fail "archive the build"
+  loop history donewhen c20260501T000000-test-2 |
+    jq -e '.items == [{n:1,text:"Check",builder:"passed",reviewer:null}]' >/dev/null ||
+    fail "history donewhen lost archived evidence"
+}
+
 # A full snapshot used to leave a second database of runs beside state.db.
 t_archkeepsruns() {
   setup '[]'

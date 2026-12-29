@@ -803,7 +803,8 @@ Tests:
   before **Masks missing** (P2) and **Silent degrade** (P3).
 - `fallback-audit dismiss <pair id> --why <reason>` dismisses a finding. `fallback-audit restore <pair id>` opens it again.
 - `fallback-audit verify [<pair id>]` checks landed fixes on the default branch. A missing file or symbol gives
-  `Could not verify`. A fallback in the same symbol gives `Still present`. A clean scan gives `Verified`.
+  `Could not verify`. A match for the finding's pair ID gives `Still present`. If the scan finishes without
+  errors and finds no match, it gives `Verified` even if the same function has another fallback.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `optimize-plan build <id>` queues one Optimize card from a plan at the current commit of main. Read
   `testactions/<id>.json` in the state folder first. If either model says `KEEP`, the record gives the reason.

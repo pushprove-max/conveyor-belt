@@ -315,6 +315,7 @@ class Heals(unittest.TestCase):
                         {"dropped": {"time": "d", "why": "harm", "filed": "t-1", "ended": True, "state": "closed"}},
                         {"dropped": {"time": "c", "why": "harm", "filed": 100201, "ended": True, "state": "landed"}},{"dropped": {"time": "b"}}, {"dropped": {"time": "a"}}, {}],
             "droppedTotal": 6,
+            "droppedByReason": {"harm": 4},
             "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None, "fix": None,
             "fixable": {"ids": [], "estimate": 0.10}, "stepModels": None,
             **{key: {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": []}
@@ -364,6 +365,8 @@ class Heals(unittest.TestCase):
                 got = heals.healssnap(F(st), recs)
         ids = [x.get("id") for x in got["dropped"]]
         self.assertEqual(got["droppedTotal"], 265)
+        # Counting only loaded rows hid older fixes from the reason chips.
+        self.assertEqual(got["droppedByReason"], {"expired": 251, "harm": 6, "fixed": 8})
         self.assertEqual(len(got["dropped"]), 205)  # 200 newest regular + harm-5d + harm-30d + expired-harm-10d + fix-latest + both-harm-fix
         for must_keep in ("r000", "r199", "harm-5d", "harm-30d", "expired-harm-10d", "fix-latest", "both-harm-fix"):
             self.assertIn(must_keep, ids)

@@ -744,7 +744,8 @@ the note under **Pause all projects** say what the button does, at each width.
   - **Held and queued issues** stacks **Up Next (build order)** above **Held Back**, beside the **Issue Inspector** (a drawer at the right on narrow screens). A card that Conveyor builds or reviews is in On
     the belt. A card that stops for you is in Needs you. A card that landed today is in Landed today. In those three
     panels, a card of the project shown has its **Done when** line, its stalls, its split and its seats
-    ([Settings for one card](#settings-for-one-card)) under its row. Open the **Done when** line to see each item in
+    ([Settings for one card](#settings-for-one-card)) under its row. You can also read the items on an archived card.
+    Open the **Done when** line to see each item in
     its own block. The block shows the item, then the builder's evidence with a **Met** or **Not met** pill, then the
     reviewer's verdict (**Evidence holds** when the evidence is good). When the builder gave no line for the item, the
     block says so, and when the review gave no verdict, the block has no Reviewer row. The left rule of the block is
@@ -5221,8 +5222,9 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   "Showing N of M" and **Show 50 more** (or the remaining count) to load the next page. Live refreshes keep your open
   rows and page size. When you change the filter or pick another project in **Show**, the list returns to the first 50
   rows. The live snapshot keeps all 30-day **Moved up to harm** entries, every row from the latest fix run, and the
-  newest 200 remaining dropped entries. The badge and header show the exact total count; when entries are left out, the
-  header also shows how many are loaded and the footer shows how many are not loaded. The **To Harm (30d)**
+  newest 200 remaining dropped entries. The badge, header and reason filters count all entries. Search covers only
+  the loaded rows. When entries are left out, the header shows how many are loaded and the footer shows how many
+  are not loaded. The **To Harm (30d)**
   tile and section read all 30-day harm entries (from both dropped and re-listed expired marks). In Dropped History,
   **Reason** shows a chip (expired, dropped by you, moved up to harm in red, or fixed on main in green) and
   **Issue / Card** shows the issue link, such as #77, or a card ID with no link. The card is the one filed for

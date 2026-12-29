@@ -399,6 +399,7 @@ def _panel_declined(records, cerr):
             "docs": docs,
             "dropped": [_heal_dropped(x, r) for x in each(sh.get("dropped"), True) if isinstance(x, dict)],
             "droppedTotal": _dropped_total(sh.get("droppedTotal")),
+            "droppedByReason": sh.get("droppedByReason"),
         })
     return {
         "error": None,

@@ -10,6 +10,30 @@
 # pl_setup: a main with no issue and the stand-in for the four CLIs.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
 
+# A burst launched one event parser per line and rescanned the whole run for each usage update.
+t_planwatchburst() {
+  setup '[]'
+  local d=$ST/plans/p1
+  mkdir -p "$d/runs" || fail "plan directory"
+  echo '{"cli":"claude","model":"claude-sonnet-5-5","effort":"high"}' > "$d/plan.json"
+  jq -cn 'range(3) | {type:"assistant",message:{content:[{type:"text",text:tostring}],usage:{input_tokens:.}}}' > "$d/runs/1.test.prompt"
+  # Run the real output pipe with a frozen clock. The prompt supplies the CLI stream.
+  fx_in '. "$HERE/lib/planrun.sh" || exit 1
+    unset EPOCHREALTIME
+    EPOCHREALTIME=1000000000.000000
+    planlocked() { :; }
+    planexec() { cat; }
+    planuse() { echo price >> "$PLANS/p1/prices"; }
+    jq() {
+      if [[ $* == *"$PLANTEXT"* ]]; then echo parser >> "$PLANS/p1/parsers"; fi
+      command jq "$@"
+    }
+    planrun p1 1 10 "" "" test'
+  [ "$RC" = 0 ] && [ "$(cat "$d/parsers")" = parser ] && [ "$(cat "$d/prices")" = price ] &&
+    jq -se 'map(.text) == ["0\n","1\n","2\n"]' "$d/events.jsonl" >/dev/null ||
+    fail "plan burst lost events or repeated parsing or pricing: $(cat "$T/$CASE/run.out")"
+}
+
 pl_delta() {
   jq -cn --arg t "$2" --arg cli "$1" 'if $cli == "claude" then
     {type:"stream_event", event:{type:"content_block_delta", delta:{type:"text_delta",text:$t}}}

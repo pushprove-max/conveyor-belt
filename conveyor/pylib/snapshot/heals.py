@@ -3,7 +3,8 @@
 newest first with its areas, the lines a batch card holds (batched, plus fixed-by-batch dropped {id: filed} entries so
 capping dropped keeps batch-fix history), the bounded dropped entries (all 30-day harm entries from dropped or expired
 marks, all entries from the latest heals fix run, and up to the newest DROPPED_CAP remaining entries) with
-droppedTotal (the count of dropped entries before capping), the last sort, the record of the last `heals check` (check;
+droppedTotal and droppedByReason (overall and per-reason counts before capping), the last sort,
+the record of the last `heals check` (check;
 each entry's own check, as its line holds it but an old reader name, checkby()) and of the last `heals fix` with its entries (fix), what a start
 of `heals fix` takes now (fixable), and the default model of each step (stepModels). Each self-heals entry carries where it points, as
 a batch packs it (healspos(), HEALSPOSJQ, lib/healspos.sh): the file its finding names (fileof(), AREAJQ,
@@ -348,7 +349,7 @@ def _is_harm_30d(x, cutoff):
 def _bound_dropped(xs, now, fix_id):
     """Keep all 30-day harm entries (matching harmMark(): dropped first, else expired), all entries from the latest
     heals fix run (fix.run == fix_id), and up to the newest DROPPED_CAP remaining entries; returns
-    (kept_newest_first, total, dropped_batched), where total counts entries with a dropped object before capping and
+    (kept_newest_first, total, by_reason, dropped_batched), with totals before capping, including entries without a reason in total.
     dropped_batched maps {id: filed} for every dropped fixed-by-batch entry so capping never drops batch-fix state."""
     # Sort valid ISO timestamps ahead of malformed strings (e.g. "not-a-date") so bad dates cannot displace real rows.
     def sort_key(x):
@@ -359,12 +360,15 @@ def _bound_dropped(xs, now, fix_id):
 
     ordered = sort_by(xs, sort_key)[::-1]
     cutoff = now - HARM_DAYS * 86400
-    kept, rest, total, dropped_batched = [], 0, 0, {}
+    kept, rest, total, by_reason, dropped_batched = [], 0, 0, {}, {}
     for x in ordered:
         d = x.get("dropped")
         is_entry = isinstance(d, dict)
         if is_entry:
             total += 1
+            why = d.get("why")
+            if isinstance(why, str):
+                by_reason[why] = by_reason.get(why, 0) + 1
             if (isinstance(x.get("id"), str) and d.get("why") == "fixed"
                     and _id_ok(d.get("batch")) and _id_ok(d.get("filed"))):
                 dropped_batched.setdefault(x["id"], d["filed"])
@@ -376,7 +380,7 @@ def _bound_dropped(xs, now, fix_id):
         elif rest < DROPPED_CAP:
             kept.append(x)
             rest += 1
-    return kept, total, dropped_batched
+    return kept, total, by_reason, dropped_batched
 
 
 def summary(f, cards, ended):
@@ -384,7 +388,7 @@ def summary(f, cards, ended):
     ds = stream(os.path.join(f.st, "docsdrift.jsonl"))
     xs = stream(os.path.join(f.st, "healsdropped.jsonl"))
     fix = readjson(os.path.join(f.st, "healsfix.json"))
-    kept, _, batched = _bound_dropped(xs, f.clock(), g(fix, "id"))
+    kept, _, _, batched = _bound_dropped(xs, f.clock(), g(fix, "id"))
     opened = _open(es)
     return {"harms": harmrecords(f, kept + es, cards, ended),
             "openIds": [x["id"] for x in opened if isinstance(x.get("id"), str)],
@@ -407,7 +411,7 @@ def healssnap(f, cards=(), ended=None, snap=None, actions=None):
         es, xs = [checkby(x) for x in stream(sh)], [checkby(x) for x in stream(os.path.join(f.st, "healsdropped.jsonl"))]
         fix = fixpart(f)
         fix_id = fix.get("id") if isinstance(fix, dict) and isinstance(fix.get("id"), str) and fix["id"] else None
-        kept, dropped_total, dropped_batched = _bound_dropped(xs, f.clock(), fix_id)
+        kept, dropped_total, by_reason, dropped_batched = _bound_dropped(xs, f.clock(), fix_id)
         en = healsended(f, kept + es, cards, ended, snap)
         o = [{**x, **healspos(x, m, f.cards or "", tm, nm)} for x in _open(es)]
         o = harmends([{**x, "heal": healof(x)} for x in o], en)
@@ -425,6 +429,7 @@ def healssnap(f, cards=(), ended=None, snap=None, actions=None):
                 records[action].append(record)
         return {"entries": o, "areas": _areas(o), "batched": {**dropped_batched, **_held(es)}, "docs": {"entries": do, "areas": _areas(do), "batched": _held(ds)}, "dropped": dropped,
                 "droppedTotal": dropped_total,
+                "droppedByReason": by_reason,
                 "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "check": checkpart(f), "fix": fix,
                 "fixable": fixable(f, es, m), "stepModels": stepmodels(f),
                 **{subdir: auditpart(acts, records[action], subdir) for action, subdir in audits.items()}}

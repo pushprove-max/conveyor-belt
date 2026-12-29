@@ -206,6 +206,7 @@ def _rich_fixture():
                  "dropped": {"time": AT, "why": "aged"}},
             ],
             "droppedTotal": 5500,
+            "droppedByReason": {"fixed": 5499, "harm": 1},
         },
         suiteDefaults={"size": "8x16", "idleStop": "", "dir": 123},
         checkRun={"name": "ci", "done": 2, "all": 3, "counts": {"failed": 1}},
@@ -591,6 +592,8 @@ class SnapshotPanelsTest(unittest.TestCase):
         self.assertEqual(panels["board"]["data"]["unpushed"][0]["title"], "Update the Board")
         self.assertEqual(panels["belt"]["data"]["pushes"][0]["unpushed"][0]["title"], "Update the Board")
         history = json.loads(self._run_py_panels("history", paths))
+        # History must carry full reason counts even when the panel has only a few rows.
+        self.assertEqual(history["panels"]["declined"]["data"]["heals"][0]["droppedByReason"], {"fixed": 5499, "harm": 1})
         self.assertEqual(history["panels"], {k: panels[k] for k in ("landed", "metrics", "cost", "declined")})
 
     def test_error_and_empty_records(self):

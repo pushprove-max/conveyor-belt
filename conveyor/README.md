@@ -3787,8 +3787,9 @@ with the saved one before it sends a pair to the judge.
 
 After a fix lands, check it on the default branch. A later audit that omits a finding leaves its status alone.
 
-- `conveyor.sh fallback-audit verify [<pair id>]` looks for any fallback in the original symbol.
-  A match gives `Still present`. A clean scan gives `Verified`. A missing file or symbol gives `Could not verify`.
+- `conveyor.sh fallback-audit verify [<pair id>]` looks for the finding's pair ID.
+  A match gives `Still present`. A scan that finishes without errors and finds no match gives `Verified`,
+  even if another fallback remains in the same symbol. A missing file or symbol gives `Could not verify`.
 - `conveyor.sh guard-audit verify [<pair id>]` checks the saved inputs (the witness) against the pinned scan.
   It replays those inputs and checks current values. The guard must accept both sets for `Verified`.
   A rejection gives `Still present`. A missing or changed guard kind or an unusable witness gives `Could not verify`.

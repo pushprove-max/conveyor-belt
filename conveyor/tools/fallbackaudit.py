@@ -63,11 +63,11 @@ def verify_finding(repo, sha_ref, project, pair_id, site_path, caller_path, area
         if (path, symbol) not in symbols:
             return result('Could not verify', f'{path} or symbol {symbol} missing or unreadable')
     for item in report['candidates']:
-        if item['id'] == pair_id or (item['path'], item['symbol']) == targets[0]:
+        if item['id'] == pair_id:
             return result('Still present', f'fallback in {site_path} at {site_symbol}')
     if report['coverage']['parseErrors']:
         return result('Could not verify', 'scan had parse errors')
-    return result('Verified', f'no fallback in {site_path} at {site_symbol}')
+    return result('Verified', f'fallback {pair_id} absent in {site_path} at {site_symbol}')
 
 
 if __name__ == '__main__':

@@ -268,7 +268,8 @@
 #   the docs list (DOCSDRIFT) as {entries (each with its heal), areas, batched} alike; dropped, the entries that left
 #   the list (HEALSDROPPED, healsexpire()), each as its line is with dropped: {time, why}, newest first, bounded to
 #   all 30-day harm entries (dropped or expired marks), all entries from the latest `heals fix` run, and up to the
-#   newest DROPPED_CAP remaining entries; droppedTotal, the count of entries with a dropped object before capping.
+#   newest DROPPED_CAP remaining entries. Before capping, droppedTotal counts entries with a dropped object
+#   and droppedByReason counts them by their dropped.why string.
 #   Each harm mark of both (dropped or expired, why harm, with filed: the card
 #   that move up to harm filed) has ended: true when that card has ended, else false (healsended()), and state: landed,
 #   closed, in flight, queued, blocked or no record (healsended(), from the card lines and inFlight, belt, queue and needsYou); sorted, the last sort of the queued follow-ups (HEALSSORT): {time, ended, items (how many it

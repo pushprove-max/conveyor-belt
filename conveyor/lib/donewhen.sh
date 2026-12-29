@@ -400,9 +400,9 @@ donewhen() { # <worktree> <issue json> [<the reply, in place of the last session
 # takes the first record whose line starts with it. The newest review's records are tried first, each review's in the
 # order it keeps them, so a record of the same or an older review whose line only starts with this one (the line cut
 # elsewhere) is not used; a line cut inside the finding keeps what it has. items is [] when no line of the card has the check.
-# It reads the retried and live lines; dwdetailof reads the record lines on stdin, as `conveyor.sh diag` gives it a
+# It reads archived, retried and live lines. dwdetailof reads the record lines on stdin, as `conveyor.sh diag` gives it a
 # card's lines with the archive's (cardrecords(), lib/dwopen.sh).
-dwdetail() { { olds; recs; } 2>/dev/null | dwdetailof "$1"; } # <card>
+dwdetail() { cardlines "$1" 2>/dev/null | dwdetailof "$1"; } # <card>
 dwdetailof() { # <card>; the record lines on stdin, oldest first
   jq -cRn --arg c "$1" '[inputs | fromjson? | objects | select(.card == $c)] as $l
     | ([$l | to_entries[] | select(.value.doneWhenItems | type == "array")] | last) as $b
