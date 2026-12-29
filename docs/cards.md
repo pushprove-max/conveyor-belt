@@ -743,7 +743,8 @@ its reply ends with one of two lines (or puts the line just before a trailing `#
   `c1.trailers`, too) that is not an issue comment's link, or no path in `conveyor/state/` (a state file, or the state folder itself), no issue and no comment. When the
   line has an evidence part (`; evidence:`), the precheck and the review read only the paths, issues and comments after it. When the
   session ends with such a line anyway, the card is blocked with no review, and the reason names each path. Else a
-  reviewer checks each `Done when` item against the evidence that the line names. For each issue comment that the
+  reviewer gets the full report, including any measurements in the `Done when` section. The reviewer checks
+  each item against the evidence that the line names. For each issue comment that the
   line names, as `#<n> comment <id>` or by its link (`.../issues/<n>#issuecomment-<id>`), Conveyor reads the comment
   from GitHub at the review, and the reviewer sees its author, its time and its text cut at 4000 characters. A comment
   that GitHub does not give shows as "GitHub did not give this comment.", and the review goes on. A comment that is

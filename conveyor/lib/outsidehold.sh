@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# The hold of each issue a DONE-OUTSIDE line names, for its review (outsidefacts(), lib/followups.sh, which sources
-# this file; #2726: the reviewer could not see a filed issue's hold and blocked the card for lack of proof).
+# The hold of each issue a DONE-OUTSIDE line names, for its review (outsidefacts(), lib/doneoutside.sh).
+# #2726: the reviewer could not see a filed issue's hold and blocked the card for lack of proof.
 
 # Prints each issue <line> names, a number a line, in order, once each, at most 50: `#a to #b` (or through, -, –, ..)
 # gives each issue from a to b when b is above a and at most 50 more, else a and b.
@@ -10,7 +10,7 @@ outsidenums() { # <DONE-OUTSIDE line>
     | awk '!s[$0]++ && ++n <= 50'
 }
 
-# A path in the state folder a DONE-OUTSIDE line can name, the folder itself too: outsidefacts() (lib/followups.sh)
+# A path in the state folder a DONE-OUTSIDE line can name, the folder itself too: outsidefacts() (lib/doneoutside.sh)
 # reads each, and outsidebad() takes each (bug: outsidebad() refused the bare `conveyor/state/` that the review reads).
 OUTSIDESTATEPATH='conveyor/state/[^[:space:]`"'"'"',;:)]*'
 # A comment link a DONE-OUTSIDE line can name: https://github.com/<owner>/<repo>/issues/<n>#issuecomment-<id>.
@@ -73,7 +73,7 @@ outsideevidence() { # <DONE-OUTSIDE line>
 
 # What a reply's DONE-OUTSIDE line (endline()) names that its review cannot read, one problem a line; nothing when the
 # reply ends with no DONE-OUTSIDE line or the line holds. The review is shown only records in conveyor/state/, issues
-# named as #<number> and issue comments (outsidecomments()) (outsidefacts(), lib/followups.sh), so the line must name
+# named as #<number> and issue comments (outsidecomments()) (outsidefacts(), lib/doneoutside.sh), so the line must name
 # one of them, and each path it names must be under conveyor/state/ or be a comment link (#2961: lines that named a picture in /tmp, a card's .trailers file or no evidence at
 # all each went to a review that blocked the card). A path is a word with a `/`, or a file name with no folder (a
 # name, a dot and an extension of two or more characters that starts with a letter, an optional `:<line>`; #2971: a
