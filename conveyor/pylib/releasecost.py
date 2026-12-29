@@ -66,9 +66,9 @@ def ordered(row):
     a = row.get("answer")
     if row.get("source") != "prompt" or not isinstance(a, str):
         return False
-    order = r"build (?:all of them|them all|all (?:the )?(?:cards|issues|waves))"
+    order = r"(?:build|release) (?:all of them|them all|all (?:the )?(?:cards|issues|waves))"
     return re.fullmatch(
-        rf"(?:(?:please |i want you to )?{order}|i told you to {order}(?:\. why are you asking me again)?)[.!]?",
+        rf"(?:(?:please |i want you to )?{order}|i told you to {order}(?:\. why are you asking me again(?: about each one)?)?)[.!]?",
         " ".join(a.lower().split())) is not None
 
 

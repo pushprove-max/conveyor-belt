@@ -116,13 +116,19 @@ t_releaseordered() {
   local -x CONVEYOR_FOREMAN=1
   # A question or a condition containing the exact phrase used to release the issue.
   for no in "do not build all of them" "don't build all of them" "build all of them except 5" "what did you build?" \
-    "did you build all of them?" "ask me before you build all of them" "build all of them if I agree"; do
+    "did you build all of them?" "ask me before you build all of them" "build all of them if I agree" "do not release all cards" "release all cards?"; do
     jq -cn --arg a "$no" '{id:"typed",source:"prompt",answer:$a}' > "$CONVEYOR_RULING_LOG"
     out=$(loop control release 5 2>&1) && fail "released on: $no"
     [[ $out == *'no owner approval'* ]] || fail "$no: $out"
   done
   jq -cn '{id:"typed",source:"prompt",answer:"i told you to build all of them. why are you asking me again"}' > "$CONVEYOR_RULING_LOG"
   loop control release 5 || fail "the owner ordered all of them"
+  # The owner's own two messages of 2026-12-28 were refused, as only one exact sentence was an order.
+  for no in "i told you to build all of them. why are you asking me again about each one" "please release all cards"; do
+    loop control hold 5 || fail "could not hold the issue again"
+    jq -cn --arg a "$no" '{id:"typed",source:"prompt",answer:$a}' > "$CONVEYOR_RULING_LOG"
+    loop control release 5 || fail "no order: $no"
+  done
 }
 
 # A Foreman released work across a running card's staged change, unseen in its issue.
