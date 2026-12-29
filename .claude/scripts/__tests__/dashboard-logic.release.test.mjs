@@ -103,6 +103,42 @@ test('Failed tests: reads Node errors and area chips from reasons and fileAreas 
   assert.equal(g.mod.rules.stepOf(`failed: ${bareLine}`, { step: 'release' }, noPaths.failed), null);
 });
 
+// Bug it catches (F1 follow-up / E1 of #4508): when Release runs its own suite via the Board pool (.conveyor/test-full.sh:461),
+// the progress mark records only the file path (slashes replaced by colons, or the bare root filename) and alone is empty,
+// while relsuite() saves every failed case line in reasons and stepOf() suppresses them for the file row.
+// failed-tests.js previously dropped the error (returning "Failed with no message") or kept only the first failed case.
+test('Failed tests: keeps every saved Node error when Release pool progress marks record only the file path', () => {
+  const app = { core: (init) => init({ bind: () => {} }), part: (_, make) => { app.tests = make(); } };
+  for (const part of ['app-steps', 'failed-tests']) {
+    vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${part}.js`, import.meta.url), 'utf8'), { window: { DASH_APP: app } });
+  }
+  const nestedFile = '.claude/scripts/__tests__/dashboard-logic.board-select.test.mjs';
+  const nestedCases = [
+    ['selDrawn: a selected pin the filter hides stays selected', '0.7ms', 'board.querySelectorAll is not a function'],
+    ['run: a batch that ends on another project names the project it went to, and links there', '0.5ms', 'missing link'],
+    ['run: a refusal whose line another project kept is not given that line as its reason', '0.4ms', 'wrong reason'],
+    ['run and bar: a running batch in one project does not block selection actions in another project', '0.3ms', 'button disabled'],
+  ];
+  const nestedLines = nestedCases.map(([n, ms, err]) => `✖ ${n} (${ms}): TypeError [Error]: ${err} (at ${nestedFile}:2: check())`);
+  const rootFile = 'root.test.mjs';
+  const rootLine = '✖ clicks (0.4ms): TypeError [Error]: bad click (at root.test.mjs:5: click())';
+  const reasons = [...nestedLines.map((l) => `failed: ${nestedFile}: ${l}`), `failed: ${rootFile}: ${rootLine}`];
+  const got = app.tests.groups({
+    cases: ['.claude:scripts:__tests__:dashboard-logic.board-select.test.mjs', rootFile],
+    alone: [],
+    files: { failed: [nestedFile, rootFile] },
+    fileAreas: { [nestedFile]: 'Board', [rootFile]: 'Board' },
+    reasons,
+  });
+  assert.deepEqual(Array.from(got.failed, (r) => [r.file, Array.from(r.tests, (t) => [t.name, t.why, t.output])]), [
+    [rootFile, [['clicks', 'bad click', rootLine]]],
+    [nestedFile, nestedCases.map(([n, , err], i) => [n, err, nestedLines[i]])],
+  ]);
+  for (const r of reasons) {
+    assert.equal(g.mod.rules.stepOf(r, { step: 'release' }, got.failed), null, r);
+  }
+});
+
 test('fileResult: a suite chip must count a file with two failed cases once and never invent a total', () => {
   const run = { files: { done: 3, of: 4 }, cases: ['a.js: one', 'a.js: two', 'b.js: three'] };
   const plain = g.mod.rules.fileResult(run);

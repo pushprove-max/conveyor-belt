@@ -85,6 +85,18 @@ CUTJQ='def cut: if length <= 200 then . else (.[0:201] | sub("\\s+\\S*$"; "")) a
 # its last one (it ends with that frame), read at the end of the traceback: pyend(<line>), its exception line, the first
 # that starts with no space and is no `Traceback` header.
 FRAMEJQ='def frame: [(capture($rx) | . + {py: false}), (select($pyrx != "") | capture($pyrx) | . + {py: true})][0] | if . == null then null else . as $m | (first([$wdr, $wd][] | . as $x | select($x != "" and ($m.p | startswith($x + "/")))) // null) as $d | (if $d then $m.p[($d | length) + 1:] else null end) as $f | {f: (if $f and ($f | test("(^|/)(node_modules|\\.\\.)(/|$)") | not) then $f else null end), n: $m.n, py: $m.py} end; def pyend($l): ($l | test("^\\S")) and ($l | test("^Traceback ") | not);'
+# Timed Node spec failure lines and their indented error message, shared by testfails() (lib/testrun.sh),
+# caselines() (lib/bugcase.sh) and cardread() (lib/flaky.sh). Needs NAMEDJQ and frame (FRAMEJQ) before it.
+# shellcheck disable=SC2034 # read by lib/testrun.sh, lib/bugcase.sh and lib/flaky.sh
+NODEMSGJQ='def nodefail: capture("^\\s*✖ (?<c>.+) \\([0-9.]+ms\\)$").c;
+  def nodemsgline($fs; $fr): $fr == null and test("^\\s+\\S")
+    and ([split("== ")[1:][] | named($fs) // empty] == [])
+    and (test("^\\s*(ℹ |[✔✖] |(not )?ok |---|\\.\\.\\.|-- (ok|FAIL|timeout|notrun) |TESTRUN )") | not);
+  def nodemsgs($fs): reduce .[] as $l ({mc: null, msg: {}};
+    ([$l | nodefail][0]) as $nc | ($l | frame) as $fr
+    | if $nc then .mc = (if .msg[$nc] then null else $nc end)
+      elif .mc and ($l | nodemsgline($fs; $fr)) then .msg[.mc] = ($l | gsub("^\\s+|\\s+$"; "")) | .mc = null
+      else .mc = null end) | .msg;'
 # The jq def tapun: a TAP name with its escapes read back (TAP writes `\` as `\\` and `#` as `\#`), so it is the name
 # the case has. tapjq below and CASETEXTJQ (lib/bugcase.sh) read names with it.
 TAPUNJQ='def tapun: gsub("\\\\(?<c>[\\\\#])"; .c);'

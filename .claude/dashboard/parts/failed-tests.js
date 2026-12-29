@@ -101,20 +101,34 @@
     return rest === name || rest.startsWith(`${name}:`) || rest.startsWith(`${name} (`);
   }
 
-  function reasonLine(reasons, file, name) {
+  function reasonLines(reasons, file, name) {
+    const out = [];
     for (const r of reasons) {
       if (typeof r !== 'string' || !r.startsWith('failed: ')) continue;
       const rest = r.slice(8);
       if (file && rest.startsWith(`${file}: `)) {
         const cand = rest.slice(file.length + 2);
-        if (caseMatchesLine(cand, name)) return cand;
+        if (name === file || caseMatchesLine(cand, name)) out.push(cand);
       } else if (file && name === file && (rest === file || rest.startsWith(`${file} (at `))) {
-        return rest;
+        out.push(rest);
       } else if ((!file || name === file) && caseMatchesLine(rest, name)) {
-        return rest;
+        out.push(rest);
       }
     }
-    return '';
+    return out;
+  }
+
+  function caseFromLine(line, file) {
+    const first = typeof line === 'string' ? line.split(/[\r\n]/, 1)[0].trim() : '';
+    const { said } = window.DASH_APP.caseParts({ name: '', line: first });
+    const fail = /^FAIL \[([^\]]+)\]: /.exec(said);
+    if (fail) return fail[1];
+    const tap = /^not ok \d+ (?:- )?(.+?)(?:\s*#.*)?$/.exec(said);
+    if (tap) return tap[1].trim();
+    const node = /^✖ (.+?) \(\d+(?:\.\d+)?\s*(?:ms|s)\)(?:: |$)/.exec(said);
+    if (node) return node[1].trim();
+    if (said.startsWith('✖ ')) return said.slice(2).trim();
+    return file;
   }
 
   function groups(run) {
@@ -137,17 +151,33 @@
         if (job && !row.job) row.job = job;
       }
       const flaky = c.verdict === 'flaky';
-      const line = (typeof c === 'object' ? c.line : '') || reasonLine(reasons, file, name);
+      const ownLine = typeof c === 'object' ? c.line : '';
+      const lines = ownLine ? [ownLine] : reasonLines(reasons, file, name);
       const timed = late.has(key) || late.has(name);
+      const reran = c.verdict === 'failed' || c.verdict === 'fix' || (Array.isArray(c.runs) && c.runs.includes('failed'));
       const issue = typeof c === 'object' && Number.isInteger(c.issue) && c.issue > 0 ? c.issue : null;
       const issueClosed = Boolean(issue && typeof c === 'object' && c.closed === true);
       const noFixWhy = typeof c === 'object' && c.verdict === 'fix' && !issue && typeof c.why === 'string' && c.why.trim() ? c.why.trim() : null;
+      const reused = typeof c === 'object' && c.reused === true;
+      if (!ownLine && !alone.length && name === file && lines.length > 0) {
+        const seen = new Set();
+        for (const l of lines) {
+          const caseName = caseFromLine(l, file);
+          const caseId = file + ': ' + caseName;
+          if (seen.has(l) || (caseId !== id && judged.has(caseId))) continue;
+          seen.add(l);
+          judged.add(caseId);
+          const output = stripJob(l, job);
+          const caseTimed = timed || late.has(caseName) || late.has(caseId);
+          files.get(file).tests.push({ name: caseName, flaky, reran, issue, issueClosed, noFixWhy, reused,
+            output, why: flaky && !l && !caseTimed ? '' : reason(l || (caseTimed ? 'Timed out' : ''), caseName, caseId, file, job, Boolean(output)) });
+        }
+        return;
+      }
+      const line = lines[0] || '';
       const output = typeof c === 'object' && typeof c.output === 'string' && c.output.trim()
         ? c.output : stripJob(line, job);
-      files.get(file).tests.push({ name, flaky,
-        reran: c.verdict === 'failed' || c.verdict === 'fix' || (Array.isArray(c.runs) && c.runs.includes('failed')),
-        issue, issueClosed, noFixWhy,
-        reused: typeof c === 'object' && c.reused === true,
+      files.get(file).tests.push({ name, flaky, reran, issue, issueClosed, noFixWhy, reused,
         output, why: flaky && !line && !timed ? '' : reason(line || (timed ? 'Timed out' : ''), name, key, file, job, Boolean(output)) });
     }
     // suiteprog's progress marks can be bare case names, hashes or paths with colons.

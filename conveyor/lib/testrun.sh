@@ -87,7 +87,7 @@ testfails() { # <test output file> <exit> [the pack's field of the run's command
   done
   out=$(sed 's/\x1b\[[0-9;]*m//g' "$1" 2>/dev/null | tr -d '\000\r' | awk '{ k = /== / || /^[[:space:]]*(not ok |ok |✔|✖)/ || /^FAIL \[/ || /^ *[.][.][.]$/ || (/^ *---$/ && prev ~ /^ *(not )?ok /) || /\/[^():]*:[0-9]+:[0-9]+\)?([[:space:]]*[{])?[[:space:]]*$/ || /^[[:space:]]*File "\//; if (py && /^[^[:space:]]/ && !/^Traceback /) { k = 1; py = 0 }; if (/^[[:space:]]*File "\//) py = 1; if (/^FAIL: /) k = 1; if (deep != "") { k = 1; if (index($0, deep) != 1) deep = "" }; if (blk != "" && ($0 ~ /^ *failureType: / || $0 == blk "expected:" || $0 == blk "actual:")) { k = 1; deep = blk "  " }; if (blk != "" && index($0, blk) == 1 && substr($0, length(blk) + 1) ~ /^(expected|actual): /) k = 1; if (nx && blk == "" && /^[[:space:]]+[^[:space:]]/ && !/^[[:space:]]*(ℹ |[✔✖] |(not )?ok |---|\.\.\.|-- (ok|FAIL|timeout|notrun) |TESTRUN )/) k = 1; if (/^ *[.][.][.]$/) blk = ""; if (/^ *---$/ && prev ~ /^ *not ok /) blk = substr($0, 1, length($0) - 3); nx = /^[[:space:]]*✖ .+ \([0-9.]+ms\)$/; prev = $0; if (k) print }' | jq -cRn --arg rc "$2" --arg sec "$(cat "${1%.test}.limit" 2>/dev/null || echo "${TEST_TIMEOUT:-}")" --arg cmd "$cmd" --argjson own "$own" --slurpfile log <(printf '%s' "$log") --slurpfile rec <(cat "${records[@]}" 2>/dev/null | jq -cR 'fromjson? // empty') \
     --slurpfile late <(cat "${1%.test}.testlog"/cases/timedout/* 2>/dev/null) \
-    --arg rx "${FRAMERX:-}" --arg pyrx "${PYFRAMERX:-}" --arg wd "$wd" --arg wdr "$wdr" '$log[0] as $log | '"$NAMEDJQ ${FRAMEJQ:-def frame: null; def pyend(\$l): false;} ${RECJQ:-def recs(\$r; \$l): .;} $(tapjq 2>/dev/null || printf %s 'def tapname: .; def tapyaml: .;')"'
+    --arg rx "${FRAMERX:-}" --arg pyrx "${PYFRAMERX:-}" --arg wd "$wd" --arg wdr "$wdr" '$log[0] as $log | '"$NAMEDJQ ${FRAMEJQ:-def frame: null; def pyend(\$l): false;} ${NODEMSGJQ:-def nodefail: empty; def nodemsgs(\$fs): [] | from_entries;} ${RECJQ:-def recs(\$r; \$l): .;} $(tapjq 2>/dev/null || printf %s 'def tapname: .; def tapyaml: .;')"'
     '"$CUTJQ $(partjq 2>/dev/null || printf %s 'def tapvals: {}; def faillines($fs; $f): {};')"'
     def failcase: [capture("^FAIL \\[(?<c>[^\\]]+)\\]: "), (capture("^\\s*not ok [0-9]+ (- )?(?<c>.*\\S)") | tapname), capture("^\\s*✖ (?<c>.+) \\([0-9.]+ms\\)$")][0].c;
     # Only narrow a file stop to cases when every selected case has a result or a timeout.
@@ -98,15 +98,7 @@ testfails() { # <test output file> <exit> [the pack's field of the run's command
       | $f]) as $log
     | (if $log.files == [] and $cmd != "" then $cmd else null end) as $only | (if ($log.failed | length) == 1 then $log.failed[0] else "" end) as $one
     | ([inputs] | tapyaml) as $ls | ($log.order | map(length)) as $ns | ($ls | tapvals) as $ea | ($ls | faillines($log.order | flatten; $only)) as $fl
-    | (reduce $ls[] as $l ({mc: null, msg: {}};
-        ([$l | capture("^\\s*✖ (?<c>.+) \\([0-9.]+ms\\)$").c][0]) as $nc
-        | ($l | frame) as $fr
-        | if $nc then .mc = (if .msg[$nc] then null else $nc end)
-          elif .mc and $fr == null and ($l | test("^\\s+\\S"))
-            and ([$l | split("== ")[1:][] | named($log.order | flatten) // empty] == [])
-            and ($l | test("^\\s*(ℹ |[✔✖] |(not )?ok |---|\\.\\.\\.|-- (ok|FAIL|timeout|notrun) |TESTRUN )") | not)
-          then .msg[.mc] = ($l | gsub("^\\s+|\\s+$"; "")) | .mc = null
-          else .mc = null end) | .msg) as $msg
+    | ($ls | nodemsgs($log.order | flatten)) as $msg
     # $at: of each failing case, [file, line] of the first place a stack after its failure line names in the worktree
     # (FRAMEJQ); a passed case line or a `== ` line of a file of the run (not the `=== ` of an assertion node prints before
     # the stack) ends the search. $fat: of each file of the run, the first such place after its `== ` line that no

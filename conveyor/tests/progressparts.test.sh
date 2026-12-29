@@ -100,3 +100,46 @@ t_nodemsgfail() {
     and ($cs[] | select(.name == "no message") | .line | (contains("ℹ") | not) and (contains("at n.test.mjs:2")))
   ' "$T/$CASE/run.out" >/dev/null || fail "testfails dropped Node error message or leaked non-message line: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (F2 follow-up of #4508): testfails() joins a Node spec failure's indented error line onto .line,
+# so caselines() in bugcase.sh failed to match the separated summary/detail lines and bugcases() rejected the proof.
+t_nodemsgbugcase() {
+  setup '[]'
+  local long="long $(printf 'x%.0s' $(seq 1 205))"
+  fx_wt ':' n.test.mjs $'const board = {};\nboard.querySelectorAll();\n'
+  mkdir -p "$FXWT.testlog"
+  printf '%s\n' '== n.test.mjs' '-- FAIL n.test.mjs' > "$FXWT.testlog/files"
+  printf '%s\n' '== n.test.mjs' \
+    '✖ type error (0.7ms)' \
+    '✖ other error (0.2ms)' \
+    "✖ $long (0.5ms)" \
+    'ℹ tests 3' \
+    'ℹ fail 3' \
+    '✖ failing tests:' \
+    '' \
+    'test at n.test.mjs:1:1' \
+    '✖ type error (0.7ms)' \
+    '  TypeError [Error]: board.querySelectorAll is not a function' \
+    "      at TestContext.<anonymous> (file://$FXWT/n.test.mjs:2:7)" \
+    'test at n.test.mjs:3:1' \
+    '✖ other error (0.2ms)' \
+    '  AssertionError: wrong value' \
+    "      at TestContext.<anonymous> (file://$FXWT/n.test.mjs:2:7)" \
+    'test at n.test.mjs:4:1' \
+    "✖ $long (0.5ms)" \
+    '  TypeError [Error]: cut line error matches' \
+    "      at TestContext.<anonymous> (file://$FXWT/n.test.mjs:2:7)" \
+    'test at n.test.mjs:5:1' \
+    '✖ frame only (0.1ms)' \
+    "      at frameOnlyFn (file://$FXWT/n.test.mjs:2:7)" \
+    '-- FAIL n.test.mjs' > "$FXWT.test"
+  fx_in 'bugcases "$FXWT" 1 "{\"body\":\"Bug error: board.querySelectorAll is not a function\"}" n.test.mjs'
+  [ "$RC" = 0 ] && jq -e '[.[].case] == ["type error"]' "$T/$CASE/run.out" >/dev/null \
+    || fail "bugcases missed the Node spec failure matching Bug error (exit $RC): $(cat "$T/$CASE/run.out")"
+  fx_in 'bugcases "$FXWT" 1 "{\"body\":\"Bug error: cut line error matches\"}" n.test.mjs'
+  [ "$RC" = 0 ] && jq -e --arg l "$long" '[.[].case] == [$l]' "$T/$CASE/run.out" >/dev/null \
+    || fail "bugcases missed the cut Node spec failure matching Bug error (exit $RC): $(cat "$T/$CASE/run.out")"
+  fx_in 'bugcases "$FXWT" 1 "{\"body\":\"Bug error: frameOnlyFn\"}" n.test.mjs'
+  [ "$RC" = 0 ] && jq -e '[.[].case] == ["frame only"]' "$T/$CASE/run.out" >/dev/null \
+    || fail "bugcases misparsed the stack frame under frame only (exit $RC): $(cat "$T/$CASE/run.out")"
+}
