@@ -206,19 +206,20 @@
   }
   // The Board's clock and date in Preferences. Calendar-only values can specify UTC.
   const stampFormats = new Map();
-  function stamp(ms, { date = false, time = true, seconds = false, zone } = {}) {
+  function stamp(ms, { date = false, time = true, seconds = false, zone, showZone = false } = {}) {
     // A page that has not read the layout yet reads the kept Time and Date.
     const p = prefs || prefsOf(stored()), h24 = p.time === '24-hour';
     zone ??= zoneId();
-    const key = `${zone} ${h24}`;
+    const key = `${zone} ${h24} ${showZone}`;
     if (!stampFormats.has(key)) {
       stampFormats.set(key, new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: h24 ? 'h23' : 'h12',
+        timeZoneName: showZone ? 'short' : undefined,
         year: 'numeric', month: '2-digit', day: '2-digit', hour: 'numeric', minute: '2-digit', second: '2-digit' }));
     }
     const v = Object.fromEntries(stampFormats.get(key).formatToParts(ms).map((x) => [x.type, x.value]));
     const day = p.date === 'dd/mm/yyyy' ? `${v.day}/${v.month}/${v.year}` : `${v.month}/${v.day}/${v.year}`;
     const hm = `${h24 ? v.hour.padStart(2, '0') : v.hour}:${v.minute}${seconds ? `:${v.second}` : ''}${h24 ? '' : ` ${v.dayPeriod}`}`;
-    return [date && day, time && hm].filter(Boolean).join(', ');
+    return [date && day, time && (showZone ? `${hm} ${v.timeZoneName}` : hm)].filter(Boolean).join(', ');
   }
   // Invert a full stamp. Check both sides of a clock change so a skipped or repeated hour cannot
   // silently select a different instant. Matching the stamp also rejects dates such as 31 February.
@@ -328,6 +329,14 @@
   function stateLabel(state) {
     return state.replace(/^paused by quiet hours \(until ((?:[01]\d|2[0-3]):[0-5]\d) UTC\)$/,
       (_, end) => `paused by quiet hours (until ${schedule().label(end)})`);
+  }
+  // Belt and Projects can each load without the other panel.
+  const MACHINE_LIMIT = 'paused by all-projects daily limit';
+  function machineStateLabel(state) {
+    if (state === 'control record unreadable') return 'Settings not read';
+    if (state === MACHINE_LIMIT) return 'Paused by the all-projects daily limit';
+    const label = stateLabel(state);
+    return label.charAt(0).toUpperCase() + label.slice(1);
   }
   // One line for a loop that picks nothing: who paused it and how to start it again. name: the project, or null for the whole machine; guard: the weekly-limit guard's percent, or null; reason: why the
   // loop paused itself (a sign-in failure: health's reason, shown beside it), or null; day: {spent: the snapshot's cost.today, estimate: how many of today's steps it prices as an estimate, limit: the rule dayusd, reading: the weekly percent the guard holds against}, a figure not a number left out. Nothing for a loop that runs. The daily-limit guard (daywhy(), conveyor/lib/records.sh) counts no estimated step, while cost.today does: spent is named only when estimate is a known 0, so the line never shows a spend that is not the guard's.
@@ -750,7 +759,8 @@
   // (its default length: how many rows it shows, or 'all'), rowSelector (what one of its rows is; default '.rows > li'),
   // rowsOnly (true: with none of its rows it has no rows, and is not measured by the blocks of its body: rowsOf()),
   // render, empty, error, isEmpty, and optionally count, tick, away() (called while the layout or shell leaves it out
-  // of view: another tab's, hidden, collapsed or data-ct-off; applyLayout and ct-shell.js), same and attention(data)
+  // of view: another tab's, hidden, collapsed or data-ct-off; applyLayout and ct-shell.js),
+  // expanded() (called after applyLayout unhides a collapsed panel's body, even without a render), same and attention(data)
   // (how many things on it need the owner: the count on its tab), and folded(data, ctx, body) (called in place of render
   // while it is collapsed or hidden by data-ct-off: defer() in parts/app-feed.js; it draws nothing in its body, but may
   // keep state on it for tick or shared views, as Declined and Board do), and projects (true: it lists rows of every project, each naming its repo, so
@@ -966,6 +976,6 @@
   }
 
   window.DASH_APP = { openFeed, post, panel, head, start, core, part, use, control, goLogin, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, DEPENDS_MAX, partData: (id) => app.partData(id), get overlay() { return overlay; },
-    timezone, schedule, zoneLink, batchTime, stateLabel, parseStamp,
+    timezone, schedule, zoneLink, batchTime, stateLabel, machineStateLabel, MACHINE_LIMIT, parseStamp,
     oldReading, textOrStatus, get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

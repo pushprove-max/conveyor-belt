@@ -12,8 +12,8 @@
   'use strict';
   let K, C;  // the panel's kit, and the panel's ctx of the draw in progress
   const PERIODS = {
-    h24: { tab: '24 hours', name: 'last 24 hours', prev: 'previous 24 hours', bucket: 'per running hour' },
     d7: { tab: '7 days', name: 'last 7 days', prev: 'previous 7 days', bucket: 'average per running hour, by day' },
+    h24: { tab: '24 hours', name: 'last 24 hours', prev: 'previous 24 hours', bucket: 'per running hour' },
   };
   // The figures of Cost by step, Time in each step and By model: the read Pulse and the Desktop view share
   // (parts/metrics-read.js, loaded before this part).
@@ -282,7 +282,12 @@
     thead.append(top);
     rows.forEach((cells) => {
       const tr = h('tr');
-      cells.forEach((c, i) => { const el = h(i ? 'td' : 'th', i ? 'r' : null); el.append(c); if (i && c === K.NONE) el.classList.add('unknown'); tr.append(el); });
+      cells.forEach((c, i) => {
+        const el = h(i ? 'td' : 'th', i ? 'r' : null);
+        el.append(c ?? K.NONE);
+        if (i && (c == null || c === K.NONE)) el.classList.add('unknown');
+        tr.append(el);
+      });
       body.append(tr);
     });
     t.append(thead, body);

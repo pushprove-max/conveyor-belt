@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Health: is the machinery running. Its part: {host: {name, reachable, error}, records | null (one per Conveyor
 // record: repoUrl (its repository's https address, else null), snapshotAt (when its kept snapshot was made, by the Board's clock, or null), snapshotEvery (the seconds after snapshotAt that the live feed reads it again, or null), snapshotBuildP95 (the p95 of a snapshot build's seconds on its host, or null), loop, state (as its control record says: a loop it stops is off, not stopped), newest, stuck, unpushed, fullTest, pushing ({stale} while a push is in progress | null), pushError, pushFailingSince, lastPushAt, gh, diskFreeKb, cycles, flaky: [{case, count, issue, files, url}] | null, untimed: the last card test runs that recorded no test times, 0 when one did | null, split: {kept, wouldSplit: {cards, reviewed, go, fixes}, split} | null: the cards the rule Split large issues checked, report: {runner, format, path, env, args, option}, the pack's test.report | null, timesPlan: {kind: report | wrap | card | any, ...} | null (what Record test times would do), quarantined: [{line, field, time}] | null: the card records' lines set aside, unknownRecords: {count, newest, line} | null: the card records of a field or step the engine does not know, serviceOld: {commit, refused, project} | null: the machine's Conveyor runs another commit, whose check refuses the pack), limit | null (the
-// usage-limit reading of this machine's own login: only its Codex reading and, with billing "api", its api block (the week's dollars against the weekly cap) show here), limitError,
+// usage limits: only the newest Codex reading from either machine and, with billing "api", the api block (the week's dollars against the weekly cap) show here), limitError,
 // limits: [{repo, account (null: the default login), uses (build, review), pct, readAt, email}] | null (the weekly limit of each account the cards run on, as the build machine's guard reads it),
 // accounts: {error, list: [{machine (null: this machine), name, email, usedPct, fiveHourPct, resetsAt, readAt (when its figures were read), error,
 // usedFor: [what it is used for] | null, cards (a card runs on it; null: not known), others (the Rules tab can move its work to another account)}]} | null,
@@ -11,7 +11,7 @@
 // problems each Foreman noted, their file, and the Board's copy of it)}.
 // A row whose chip is a fault or a warning is failing: the failing rows come first, faults before warnings, each with
 // one line of what to do next ("Next: …"); the rows that are fine fold into one "N checks fine" that opens to them,
-// except rows marked alwaysShow (such as Conveyor update status rows), which stay visible with their Next line.
+// except accounts and billing, and rows marked alwaysShow (such as Conveyor update status rows).
 // A row is one plain line: a long or many-line text (a push's output) shows its first line, cut, and the whole under
 // "Show output"; a one-line error shows a plain sentence of what failed, the raw line under "Raw error"; a wait given in
 // seconds ("retry after 1022 s") reads "try again in 17 min".
@@ -374,6 +374,7 @@ window.DASH_APP.panel({
       if (typeof r.diskFreeKb === 'number' && r.diskFreeKb < 10485760) check(`Disk${of}`, ctx.chip('Low', 'warn'), `${(r.diskFreeKb / 1048576).toFixed(1)} GB free for cards`).next =
         'Free space on the disk that holds the cards folder.';
     });
+    const billingStart = rows.length;
     const lim = d.limit;
     // The bar is drawn with a scale, so its change is a transform.
     const bar = (pct, says) => {
@@ -392,7 +393,8 @@ window.DASH_APP.panel({
     const api = lim && lim.billing === 'api' ? lim.api : null;
     if (api) {
       const capped = typeof api.limitUsd === 'number' && api.limitUsd > 0;
-      const resets = typeof api.timeLeftSec === 'number' ? `resets in ${ctx.dur(api.timeLeftSec)}` : null;
+      const resets = api.resetsAt ? `resets at ${ctx.when(api.resetsAt)}`
+        : typeof api.timeLeftSec === 'number' ? `resets in ${ctx.dur(api.timeLeftSec)}` : null;
       const partial = api.complete ? null : 'the Board did not read and price every request';
       if (typeof api.spentUsd !== 'number') {
         check('Weekly spend', ctx.chip('Not read', 'warn'), capped ? `the weekly cap is ${ctx.money(api.limitUsd)}, but the Board could not price the spend this week` : 'the Board could not price the spend this week, and there is no weekly cap', resets).next =
@@ -417,7 +419,7 @@ window.DASH_APP.panel({
       s.append(`from ${ctx.clock(iso)}, `, ctx.since(iso, ' ago'));
       return s;
     };
-    const OLD_NEXT = 'The Board reads it again by itself when the wait from the usage server ends. The reason is beside it. Until then, these figures stay this old.';
+    const OLD_NEXT = 'The Board keeps the last reading and tries again automatically.';
     // The 7-day limit of each account the cards run on, as the build machine's guard reads it (limits), never this
     // machine's own login: the cards can run on another account. One row for one account; with more (a project's
     // builder and reviewer accounts, or more projects), each row names its project and account.
@@ -475,16 +477,17 @@ window.DASH_APP.panel({
         used ? ctx.chip(`${Math.round(a.usedPct)}% used`, idle ? 'quiet' : a.usedPct >= 90 ? 'bad' : age ? 'warn' : 'quiet') : ctx.chip('Not read', idle ? 'quiet' : 'warn'),
         a.email || 'no email recorded', age, typeof a.fiveHourPct === 'number' ? `5-hour window ${Math.round(a.fiveHourPct)}%` : null,
         Array.isArray(a.usedFor) ? a.usedFor.join('; ') : 'the Board does not know its use: it did not read the records', used && !age ? null : why);
+      if (a.resetsAt) row.dd.append(h('span', 'detail', `Resets at ${ctx.when(a.resetsAt)}`));
       if (idle) return;
-      const reset = typeof a.resetsAt === 'string' && a.resetsAt ? ` at ${ctx.when(a.resetsAt)}` : '';
       const doc = h('a', null, 'Accounts');
       doc.href = ACCOUNTS_DOC; doc.target = '_blank'; doc.rel = 'noopener';
       row.next = !used ? 'The Board reads it again in about a minute. If an account has no login, sign in to it again on its machine.'
         : a.usedPct < 90 && age ? OLD_NEXT
-        : a.others === true ? `Move this account's work to another on the Rules tab, or wait for its reset${reset}.`
-        : [`Wait for its reset${reset}. To move its work to another account, add one to `, h('code', null, 'accounts'), ` in ${ctx.machine === 'the build machine' ? "the build machine's" : 'the'} host file (`, doc, ').'];
+        : a.others === true ? "Move this account's work to another on the Rules tab, or wait for its reset."
+        : ['Wait for its reset. To move its work to another account, add one to ', h('code', null, 'accounts'), ` in ${ctx.machine === 'the build machine' ? "the build machine's" : 'the'} host file (`, doc, ').'];
     });
     if (acc && acc.error) check(d.host.local === true ? 'Accounts' : 'Host accounts', ctx.chip('Not read', 'warn'), error(acc.error)).next = 'The Board reads them again in about a minute.';
+    const billing = new Set(rows.slice(billingStart));
     // A checkout that could not be brought forward says why; the last move says whether the dashboard restarted on it. main ahead of origin/main (ahead, a count) says so,
     // with Push landed and Push now (DASH_APP.pushPair) for the steered record on one machine (host.local) only while a card that landed there waits for a push (the engine refuses push-now with none). That record is read from the whole part (ctx.unfiltered): with Show at another project, d holds that project's record alone.
     // A Board the plugin installed (install, its version or "install") does not update the project's checkout: the row
@@ -554,17 +557,23 @@ window.DASH_APP.panel({
     });
     const pane = pluginPane(bugs, ctx);
     // Failing first (faults, then warnings, each in the order drawn), each with its next step before its output; the
-    // rest (unless alwaysShow is set) fold into "N checks fine". While a check here is a fault or another panel could
+    // rest (except billing and alwaysShow) fold into "N checks fine". While a check here is a fault or another panel could
     // not read its data (ctx.faults()), the Data row and its restart stay out of the fold, where the texts that name
     // the restart send the owner (#115).
     const rank = (row) => healthRank(row.dd);
     const shown = (row) => rank(row) < 2 || row.alwaysShow || (row === data && (rows.some((r) => rank(r) === 0) || ctx.faults()));
     const failing = rows.filter(shown).sort((a, b) => rank(a) - rank(b));
-    const fine = rows.filter((row) => !shown(row));
+    const fine = rows.filter((row) => !shown(row) && !billing.has(row));
+    const pace = rows.filter((row) => billing.has(row) && !shown(row));
     const list = (rs) => {
       const dl = h('dl', 'checks');
       rs.forEach((row) => {
-        if (row.next && (rank(row) < 2 || row.alwaysShow)) {
+        const level = rank(row);
+        if (level < 2) {
+          row.dt.prepend(level === 0 ? ctx.chip('Fault', 'bad') : ctx.chip('Warning', 'warn'));
+          row.dt.dataset.level = level === 0 ? 'bad' : 'warn';
+        }
+        if (row.next && (level < 2 || row.alwaysShow)) {
           const p = h('p', 'check-next', 'Next: ');
           p.append(...[].concat(row.next)); // a next step is its text, or its text and nodes (a link)
           row.dd.insertBefore(p, row.dd.querySelector(':scope > details.output'));
@@ -577,15 +586,20 @@ window.DASH_APP.panel({
     // what the owner opened stays open through a refresh: "checks fine", each row's "Show output" and Work now. A row
     // that turns failing or fine moves between the list and the fold.
     const keyed = (n, key) => { n.dataset.key = key; return n; };
-    const out = [];
+    const out = [keyed(h('h3', 'group-title', 'Health checks'), 'checks-title')];
     if (failing.length) out.push(keyed(list(failing), 'failing'));
-    if (pane) out.push(keyed(pane, 'pane'));
     if (fine.length) {
       const det = h('details', 'checks-fine');
       det.append(h('summary', null, `${fine.length} ${fine.length === 1 ? 'check' : 'checks'} fine`), list(fine));
       out.push(keyed(det, 'fine'));
     }
-    out.push(keyed(healthWorkView(ctx, d), 'work'));
+    if (pace.length) {
+      const cards = h('div', 'billing-pace');
+      cards.append(...pace.map((row) => keyed(list([row]), row.dt.dataset.key)));
+      out.push(keyed(h('h3', 'group-title', 'Accounts & API billing pace'), 'pace-title'), keyed(cards, 'pace'));
+    }
+    if (pane) out.push(keyed(pane, 'pane'));
+    out.push(keyed(window.DASH_APP.use('health-work', {}).view(ctx, d), 'work'));
     // Under the Status, Performance and Machine tuning tabs (parts/health-tuning.js): out is the Status tab's. The checks failing (faults and warnings) are v2's Telemetry badge (parts/ct-shell.js healthFaults).
     ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el, d.host.local === true, d.cliVersions)); el.dataset.faults = String(rows.filter((r) => rank(r) < 2).length);
     // The Data row kept reads the stream of this draw when tick draws its age (dataRow).
@@ -695,9 +709,9 @@ const PLUGIN_FAILED = new Map();
 const PLUGIN_PREVIEW = new Map();
 const PLUGIN_PREVIEW_IDS = { n: 0, next() { this.n += 1; return this.n; } };
 const PLUGIN_FILED = [];
-function pluginHitList(p, ctx) {
+function pluginHitList(p, hits, ctx) {
   const h = ctx.h, ul = h('ul', 'plugin-hits'), rules = window.DASH_APP.use('health-plugin', {});
-  p.hits.forEach((hit) => {
+  hits.forEach((hit) => {
     const target = hit.field === 'title' ? p.title : p.body;
     const base = p.hitBase ? p.hitBase[hit.field] : undefined;
     const slice = rules.privacyHitSlice(target.value, hit, base);
@@ -737,12 +751,19 @@ function pluginPreview(n, k, ctx) {
   const doc = p.title.ownerDocument, on = [p.title, p.body].find((x) => x === doc.activeElement);
   const caret = on ? [on.selectionStart, on.selectionEnd] : null;
   const send = h('button', 'btn', p.busy ? 'Filing…' : 'File the issue');
-  send.type = 'button'; send.dataset.act = 'plugin-file'; send.disabled = p.busy;
+  const rules = window.DASH_APP.use('health-plugin', {});
+  const review = () => rules.privacyReview(p.hits, p.accepted, { title: p.title.value, body: p.body.value });
+  const { remaining, blocked } = review();
+  send.type = 'button'; send.dataset.act = 'plugin-file'; send.disabled = p.busy || blocked;
+  // The two editor nodes survive refreshes. Only redraw when a hit leaves or returns, not on every keystroke.
+  p.title.oninput = p.body.oninput = () => {
+    const next = review().remaining;
+    if (next.length !== remaining.length || next.some((hit, i) => hit !== remaining[i])) ctx.redraw();
+  };
   send.addEventListener('click', () => {
     // The title as sent: the field stays editable while the request is out, and the filed list names what was filed.
     const title = p.title.value, body = p.body.value;
-    const rules = window.DASH_APP.use('health-plugin', {});
-    const accepted = rules.buildAcceptedPayload(p.hits, p.accepted);
+    const accepted = rules.buildAcceptedPayload(remaining, p.accepted);
     const payload = accepted.length ? { file: n.file, line: n.line, title, body, accepted } : { file: n.file, line: n.line, title, body };
     p.busy = true; p.error = null;
     ctx.redraw();
@@ -770,7 +791,8 @@ function pluginPreview(n, k, ctx) {
   box.append(h('p', 'row-meta', `Read the title and the body, and change them as necessary. File the issue files them in ${p.repo} on GitHub.`),
     field('Title', p.title), field('Body', p.body));
   if (p.error) box.append(h('p', 'warn-note', p.error));
-  if (p.hits && p.hits.length) box.append(pluginHitList(p, ctx));
+  if (remaining.length) box.append(h('strong', null, 'Privacy check before filing'), pluginHitList(p, remaining, ctx));
+  if (blocked) acts.append(h('span', 'row-meta', 'Change each token. Change or accept each other hit before you file.'));
   box.append(acts);
   if (on) window.queueMicrotask(() => { if (on.isConnected) { ctx.focusQuiet(on); on.setSelectionRange(...caret); } });
   return box;
@@ -846,55 +868,6 @@ function pluginPane(bugs, ctx) {
     pane.append(done);
   }
   return pane;
-}
-// Work now: what keeps the Conveyor host busy now, as the page server reads it (GET work: `conveyor.sh work` of each
-// record): the busy processes by card and step, the heaviest first, a closed card's marked left over with the command
-// that stops them, then the busy work no card owns. Read when the owner first opens it and on "Read again", never with
-// the live feed; what was read, and whether it is open, are kept here through the panel's redraws (d: the panel's data).
-const healthWork = { open: false, busy: false, data: null, error: null };
-function healthWorkView(ctx, d) {
-  const all = (ctx.unfiltered && ctx.unfiltered()) || d, h = ctx.h, w = healthWork, records = (all && Array.isArray(all.records) ? all.records : []).filter((r) => r && typeof r === 'object'); // the whole host's records (ctx.unfiltered), as GET work's: with Show at one project, d holds its record alone, which the one-record rule below gave another project's busy card
-  const recordOf = (project) => records.find((r) => r.repo === project) || (records.length === 1 ? records[0] : null); // a busy card's project's Health record: the one of its name, else a Board of one project's one record (a host file with no records names it "project", the engine by its checkout's folder)
-  const read = () => {
-    if (w.busy) return;
-    w.busy = true; w.error = null;
-    ctx.redraw();
-    window.fetch('work').then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${r.status}`)))))
-      .then((x) => { w.data = x && typeof x === 'object' ? x : null; }, (e) => { w.error = e && e.message ? e.message : 'no answer'; w.data = null; })
-      .then(() => { w.busy = false; ctx.redraw(); });
-  };
-  const det = h('details', 'work-now');
-  det.open = w.open;
-  det.addEventListener('toggle', () => { w.open = det.open; if (det.open && !w.data && !w.error) read(); });
-  det.append(h('summary', null, 'Work now'));
-  const pct = (n) => `${Number(n) || 0}% of a core`;
-  const procs = (list) => {
-    const ul = h('ul', 'work-procs');
-    // Each keyed by its process id: the panel is drawn in place (ctx.patch), each process's line the node it is.
-    (Array.isArray(list) ? list : []).forEach((x) => { const li = h('li', null, `${pct(x.cpu)}  ${x.pid}  ${String(x.command || '')}`); li.dataset.key = `pid:${x.pid}`; ul.append(li); });
-    return ul;
-  };
-  if (w.busy) det.append(h('p', 'work-state', 'Reading what keeps the machine busy…'));
-  else if (w.error) det.append(h('p', 'work-state', `The Board could not read the work now: ${w.error}`));
-  else if (w.data) {
-    const groups = Array.isArray(w.data.groups) ? w.data.groups : [], other = Array.isArray(w.data.other) ? w.data.other : [];
-    if (!groups.length && !other.length) det.append(h('p', 'work-state', 'Nothing is busy.'));
-    groups.forEach((g) => {
-      const div = h('div', g.closed ? 'work-group work-left' : 'work-group');
-      const head = h('p', 'work-head fact-row'), repo = ctx.text.repoOf(recordOf(g.project)); // as parts (ctx.text): its issue (a link to issueUrl, falling back to repoUrl; else card id), its step (or left-over work) a chip, its CPU a measure
-      const issueItem = g.issue ? g : { name: String(g.card || '') };
-      head.append(ctx.text.named(g.issue ? 'issue' : 'card', ctx.text.issueLabel(issueItem), ctx.text.issueHref(issueItem, repo)), h('span', null, `(${g.project})`), g.closed ? ctx.chip('closed: left over', 'warn') : ctx.chip(`${g.step || 'unknown'} step`, 'info'), ctx.text.measure('CPU', pct(g.cpu))); div.append(head, procs(g.processes));
-      if (g.stop) { const p = h('p', 'work-stop', 'Stop them: '); p.append(h('code', null, g.stop)); div.append(p); }
-      det.append(div);
-    });
-    if (other.length) { const div = h('div', 'work-group work-other'); div.append(h('p', 'work-head', 'No card owns'), procs(other)); det.append(div); }
-  }
-  const again = h('button', 'btn btn-quiet', 'Read again');
-  again.type = 'button';
-  again.disabled = w.busy;
-  again.addEventListener('click', read);
-  det.append(again);
-  return det;
 }
 // A row's place: 0 a fault (its chip bad), 1 a warning, 2 fine (ok, quiet, or no chip).
 function healthRank(dd) {

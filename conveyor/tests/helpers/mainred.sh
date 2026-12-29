@@ -38,11 +38,10 @@ eng() { ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; cd "$R" && . "$
 # moves (land), the second has no LANDING, and origin's copy of LANDING here is a commit of its own (track). The card's
 # worktree is made, then main moves a commit on. Main's pre-push hook, a stand-in, adds a line of its stdin to
 # $STUB/hookin, and to $STUB/hookat its folder, that folder's commit, its arguments and whether the card's live record
-# is there, at each run; then, with $STUB/hook-sleep, it sleeps that many seconds times the load factor it is given; it
+# is there, at each run. It then runs the optional hook commands before it
 # names 4 tests, of which 2 fail and it exits 1 when its second argument is <the URL that fails> ($STUB/hook-fails),
 # else none fail and it exits 0. Sets sha, main's commit, land and track.
-pushnochangeset() { # [the URL that fails]
-  local nap='[ ! -e "$STUB/hook-sleep" ] || sleep "$(awk -v s="$(cat "$STUB/hook-sleep")" -v f="${CONVEYOR_LOAD_FACTOR:-1}" "BEGIN { print s * f }")"' # sleep: the check's own time, which a time limit cuts
+pushnochangeset() { # [the URL that fails] [hook commands]
   setup '[]'
   [ -z "${1:-}" ] || echo "$1" > "$STUB/hook-fails"
   tune '.push.landAs = "pr" | .push.env = {GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "remote.origin.pushurl", GIT_CONFIG_VALUE_0: "../../pushed.git", GIT_CONFIG_KEY_1: "remote.origin.pushurl", GIT_CONFIG_VALUE_1: "../../second.git"}'
@@ -50,7 +49,7 @@ pushnochangeset() { # [the URL that fails]
     && git -C "$R" push -q --no-verify "$T/$CASE/pushed.git" "$land:refs/heads/conveyor/landing" || fail "the push URLs' repositories could not be made"
   printf '%s\n' '#!/usr/bin/env bash' 'cat >> "$STUB/hookin"; f=PASSED; [ "$2" != "$(cat "$STUB/hook-fails" 2>/dev/null)" ] || f=FAILED' \
     'printf "%s\n" "$(pwd -P)" "$(git rev-parse HEAD)" "$1 $2" "$([ -e "$PWD.live" ] && echo live || echo none)" >> "$STUB/hookat"' \
-    "$nap" \
+    "${2:-}" \
     'printf "%s\n" "PASSED tests/a_test.py::test_one" "$f tests/b_test.py::test_two" "PASSED tests/c_test.py::test_three" "$f tests/d_test.py::test_four"' \
     '[ "$f" = PASSED ]' > "$R/.git/hooks/pre-push" && chmod +x "$R/.git/hooks/pre-push" \
     && track=$(git -C "$R" commit-tree 'HEAD^{tree}' -m landing) && git -C "$R" update-ref refs/remotes/origin/conveyor/landing "$track" \

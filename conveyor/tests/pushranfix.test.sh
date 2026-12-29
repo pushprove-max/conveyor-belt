@@ -250,18 +250,18 @@ t_batchoff() {
     fail "ordinary push ran batch checks: $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
 }
 
-# The loop's socket and chosen push leaked into fileeach at c2 and pushfile's rerun at c1.
+# The loop's socket, chosen push and PR pass path leaked into fileeach at c2 and pushfile's rerun at c1.
 t_pushfileenv() {
   pushfix true
   tune '.test.wholeCommands = []'
   cat > "$STUB/one" <<'EOF'
-echo "$(git rev-parse HEAD) $1 ${CONVEYOR_TEST_N:+side}${CONVEYOR_STDB_SOCK+socket}${push_choice+choice}" >> "$STUB/ran"
+echo "$(git rev-parse HEAD) $1 ${CONVEYOR_TEST_N:+side}${CONVEYOR_STDB_SOCK+socket}${push_choice+choice}${PUSHTESTED+prpass}" >> "$STUB/ran"
 bash "$1"
 EOF
   # Report a free slot even on a one-core host so the push takes the fileeach path.
   pushnow 'slot_used() { echo 0; }
     unset CONVEYOR_TEST_N
-    export CONVEYOR_STDB_SOCK="$STUB/loop.sock" CONVEYOR_STDB_DIRECT=1
+    export CONVEYOR_STDB_SOCK="$STUB/loop.sock" CONVEYOR_STDB_DIRECT=1 PUSHTESTED="$PUSHED.prtested"
     '"$PUSHTURN"
   grep -qxF "$l2 lib/cart.test.js side" "$STUB/ran" &&
     grep -qxF "$l1 lib/cart.test.js " "$STUB/ran" ||

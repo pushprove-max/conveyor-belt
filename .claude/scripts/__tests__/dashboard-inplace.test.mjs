@@ -308,14 +308,12 @@ const PANELS = [
     untitled: () => true,
     rename: (d) => { d.panels.tests.data.tests.settings.files['conveyor/tests/e2e.test.sh'].slowOnPurpose += RENAMED; },
     renamed: (body) => [[body.querySelector('[data-limit="purpose"] .tests-purpose[data-file="conveyor/tests/e2e.test.sh"]'),
-      `conveyor/tests/e2e.test.sh · runs the whole loop${RENAMED}×`]],
+      `conveyor/tests/e2e.test.sh · runs the whole loop${RENAMED}`]],
     parts: (row) => [row.querySelector(':scope > .rules-key > .board-label')],
-    // The hard box row comes when a snapshot first sets settings.box, and it is the panel's one row that can come or
-    // go: none leaves. Bug it catches: a refresh that rebuilds Test limits when that row first comes. Before it comes,
-    // Slow on purpose is the one row (least: 1), and it must stay the node it was.
-    least: 1,
-    churn: (d) => { d.panels.tests.data.tests.settings.box = { on: true }; },
-    gone: [], came: ['limit:box'] },
+    // Losing the survey hours must not rebuild the fixed hard box or slow file rows.
+    least: 2,
+    churn: (d) => { delete d.panels.tests.data.tests.settings.survey.hours; },
+    gone: ['limit:survey-hour'], came: [] },
   // #1939, the Self-heals page (parts/heals-page.js): Overview & Areas keeps tiles and area cards in place across
   // refreshes (Entries and Docs render lazily on their own subribbon views and are checked below).
   { id: 'selfheals', opts: { tab: 'selfheals' },

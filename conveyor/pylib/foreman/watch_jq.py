@@ -24,9 +24,12 @@ SUITE = r'''def took: if . < 3600 then "\(. / 60 | floor)m" else "\(. / 3600 | f
 # The issues of a snapshot, or of its history ($hist: `conveyor.sh history`, null when not read), whose card pushed:
 # landed and not in health's unpushed, or in pushedCards. The snapshot holds only the newest of both lists (#544:
 # with 110 pushed today an awaited issue among the oldest was in neither, and never woke the Foreman).
-PUSHED = r'''def pushed($hist): [.health.unpushed | arrays | .[] | objects | .card] as $unpushed
-  | [(., ($hist | objects)) | (.metrics.cards | arrays | .[] | objects | select(.state == "landed" and (.card | IN($unpushed[]) | not)) | .issue | numbers),
-     (.pushedCards | arrays | .[] | objects | .issue | numbers)];'''
+PUSHED = r'''def pushunknown: .health.pushing.unknown != null;
+def pushed($hist): if pushunknown then [] else
+  (.health.unpushed | type == "array") as $known |
+  [.health.unpushed | arrays | .[] | objects | .card] as $unpushed
+  | [(., ($hist | objects)) | (select($known) | .metrics.cards | arrays | .[] | objects | select(.state == "landed" and (.card | IN($unpushed[]) | not)) | .issue | numbers),
+     (.pushedCards | arrays | .[] | objects | .issue | numbers)] end;'''
 
 # A card by its issue, "#n"; a main-red fix card, which has no issue (issue 0), by its name, "Main is red (<commit>)"
 # (rows.jq), its blocked and stuck lines (who) with " (card <id>)", as follow-ups share a name; one of no name by its card ID.
@@ -345,7 +348,7 @@ def problems():
 
 
 # Ask for history only when the snapshot does not show an awaited or owed issue as pushed.
-HISTNEED = PUSHED + r'''pushed(null) as $p | any($await[], $owed[]; .[0] | IN($p[]) | not)'''
+HISTNEED = PUSHED + r'''pushed(null) as $p | (pushunknown | not) and any($await[], $owed[]; .[0] | IN($p[]) | not)'''
 
 # The snapshot once ps shows the engine it names stopped (health engineStopped) runs or has ended: a card it held is
 # no longer held by it (one whose own process is stopped stays, as that stop; one with an overdue test or a

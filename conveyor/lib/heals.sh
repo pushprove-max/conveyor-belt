@@ -102,15 +102,15 @@ healsbusy() { # <scratch folder>
 # The list's lock is held from the reading of the entries to their mark: two asks at once file one batch. Exit 2 when
 # the area has no open entry whose card has ended.
 # The Board's batch sheet (the Self-heals page, parts/heals-page.js) names the entries it keeps (<id>..., of any area: the card still has
-# <area>'s label), its title (--title) and level (--prio P2 or P3, a label as healsharm() maps one; else the pack's last
+# <area>'s label), its title (--title) and level (--prio P1, P2 or P3, a label as healsharm() maps one; else the pack's last
 # priority), and files it held (--held: a card with no GitHub issue held as it is made, an issue made with the built
 # label, then held, healsholdnow()) or queued (--queue: an issue released at once, healsholdnow(), so a project whose
 # new issues start held does not hold it). Named ids that are not open entries of the list file nothing (exit 2); one
 # whose card has not ended waits, as above. --count (the sheet's card count) files nothing: it prints the number of
 # cards the same ask would file now, from the same entries, waits and packing (0 when none is ready), and exits 0. It
 # takes no lock, as it writes nothing: the sheet asks it again while a filing of the list runs, and it must not wait.
-healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...]
-  local use="usage: conveyor.sh heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same]"
+healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P1|P2|P3] [--title <text>] [<id>...]
+  local use="usage: conveyor.sh heals batch <area | -> [--held | --queue | --count] [--prio P1|P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same]"
   [[ $# -ge 1 && -n $1 && $1 != *$'\n'* && ${2:-docs} =~ ^(docs)?$ ]] || { echo "$use" >&2; return 2; }
   local a=$1 lf=$SELFHEALS what='self-heals list' kind='Self-heals batch' pack=healsparts held='' queued='' count='' lvl='' name=''; [ "$a" != - ] || a=''
   [ -z "${2:-}" ] || lf=$DOCSDRIFT what='docs list' kind='Docs sweep' pack=healsgroups
@@ -119,7 +119,7 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     --held) [ -z "$queued$count" ] || { echo "$use" >&2; return 2; }; held=held; shift ;;
     --queue) [ -z "$held$count" ] || { echo "$use" >&2; return 2; }; queued=1; shift ;;
     --count) [ -z "$held$queued" ] || { echo "$use" >&2; return 2; }; count=1; shift ;;
-    --prio) [[ ${2:-} =~ ^P[23]$ ]] || { echo "$use" >&2; return 2; }; lvl=${2#P}; shift 2 ;;
+    --prio) [[ ${2:-} =~ ^P[123]$ ]] || { echo "$use" >&2; return 2; }; lvl=${2#P}; shift 2 ;;
     --title) [[ -n ${2:-} && ${#2} -le 200 && $2 != *$'\n'* ]] || { echo "$use" >&2; return 2; }; name=$2; shift 2 ;;
     *) break ;; esac; done
   healsidsok hd "$@" || { echo "$use" >&2; return 2; }

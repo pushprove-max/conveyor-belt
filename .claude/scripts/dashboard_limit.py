@@ -12,8 +12,8 @@
       and both keep their reads there. Every reader on a machine (the Board, the engine's guard, the Foreman's
       watcher) passes the machine's one folder, ${XDG_CACHE_HOME:-~/.cache}/conveyor/accounts: a reader that kept its
       own, or none, asked again inside the wait another reader's 429 named, and the account stayed refused for days.
-  dashboard_limit.py account
-      {folder, email} of the Claude account in use: the config folder whose metadata file was written last.
+  dashboard_limit.py account <snapshot> <now-epoch>
+      The active Claude account and the build machine readings for this collect.
   dashboard_limit.py accounts <cache-dir> [<usage-file>]
       Every Claude account this machine can read, each with its own usage (accounts()). The email is for the
       Board alone: it is never written anywhere else. With dashboard.sh's usage file (its copy of fetch's
@@ -222,6 +222,13 @@ def build(status, usage_path, now, cache_dir, projects, sessions=None, roots=Non
 
 def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=None):
     usage_data, read_at = cached_usage(status, usage_path)
+    readings = _usage.collected_usage()
+    active = readings.get("account") or {}
+    host_read = readings.get("claude", {}).get(active.get("email"))
+    from_host = host_read and host_read["bodyAt"] > (read_at or 0)
+    if from_host:
+        usage_data = dict(host_read["body"], account=active)
+        read_at = host_read["bodyAt"]
     at = min(read_at, int(now)) if read_at is not None else None
     seven = (usage_data or {}).get("seven_day") or {}
     five = (usage_data or {}).get("five_hour") or {}
@@ -251,7 +258,7 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
     reqs = [r for r in loaded if r[0] >= start] if loaded is not None else None
     out.update({
         "account": account,
-        # When the figures were read: the usage file's own time (dashboard.sh's cached() replaces it only on a read that worked).
+        # Keep the source time even when the snapshot is reused.
         "readAt": _usage.iso(read_at) if live else None,
         "windowStart": _usage.iso(start) if live else None,
         "resetsAt": _usage.iso(reset) if live else None,
@@ -264,7 +271,18 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
         "cacheWrites24h": _requests.cache_writes(loaded, now, places),
         "codex": _requests.codex(sessions, now),
     })
-    out["codex"]["subscription"] = _requests.codex_subscription(sessions)
+    if from_host:
+        # A failed local fetch does not mean the selected reading is missing.
+        out["fromHost"] = True
+        if reset is None:
+            # The guard can report a percent without a reset. No pace can be inferred.
+            out.update(usedPct=used, readAt=_usage.iso(read_at))
+    cx = readings.get("codex")
+    if cx and _usage.epoch(cx["readAt"]) > (_usage.epoch(out["codex"]["readAt"]) or 0):
+        out["codex"] = cx
+        cx.update(_usage.pace(cx["usedPct"], _usage.epoch(cx["resetsAt"]), now), subscription=True)
+    else:
+        out["codex"]["subscription"] = _requests.codex_subscription(sessions)
     out["codex"]["history"] = _requests.codex_history(cache_dir, out["codex"], now)
     # The subscription keys above are the same in both modes; API mode adds its own block beside them.
     mode, limit = _requests.billing(cache_dir)
@@ -310,9 +328,7 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
     fm = _requests.codex_requests(private, os.path.join(cache_dir, "foreman-requests.json"), midnight, now, lost)
     out["outside"] = _requests.outside_cost(((rows, places), (cx, cx_places)), host, checkout, midnight, now, holders, fm)
     # Codex reports read errors in lost. Neither CLI needs a session folder until first use.
-    unread = bool(lost) or (rows is None and not _requests.gone(projects))
-    out["outside"]["Foreman"]["partial"] = unread
-    out["outsidePartial"] = unread or bool(out["outside"]["Lanes"].get("unmetered"))
+    out["outside"]["Foreman"]["partial"] = bool(lost) or (rows is None and not _requests.gone(projects))
     out["today"] = {k: today[k] for k in ("windowStart", "spentUsd", "claudeUsd", "codexUsd", "estimatedUsd", "requests",
                                           "unpricedRequests", "unpricedModels", "complete")}
     json.dump(out, sys.stdout)
@@ -325,8 +341,9 @@ def main(argv):
     if len(argv) in (3, 4) and argv[1] == "accounts":
         json.dump(_usage.accounts(argv[2], time.time(), argv[3] if len(argv) == 4 else None), sys.stdout)
         return 0
-    if argv[1:] == ["account"]:
-        json.dump(_usage.active_folder(), sys.stdout)
+    if len(argv) == 4 and argv[1] == "account":
+        with open(argv[2]) as f:
+            json.dump(_usage.snapshot_usage(json.load(f), float(argv[3])), sys.stdout)
         return 0
     if len(argv) == 2 and argv[1] == "cards":
         json.dump(_pricing.card_costs(json.load(sys.stdin)), sys.stdout)

@@ -422,9 +422,14 @@ def guardaccts(h):
             p = os.path.join(f.home, ".claude.json")
         e = readjson(p) if p != "/.claude.json" else None
         e = ((e or {}).get("oauthAccount") or {}).get("emailAddress") if isinstance(e, dict) else None
-        r = guardlast(f, a) or {}
+        week, five = guardlast(f, a, "stored") or (None, None)
+        r = week or {}
         x = {"account": a or None, "uses": [s], "pct": r.get("pct"), "readAt": r.get("time"),
              "email": e if isinstance(e, str) and e else None}
+        if r.get("resetsAt"):
+            x["resetsAt"] = r["resetsAt"]
+        if five:
+            x.update(fiveHourPct=five["pct"], fiveHourResetsAt=five["resetsAt"])
         if x["account"] in by:
             by[x["account"]]["uses"].append(s)
         else:

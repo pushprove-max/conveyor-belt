@@ -79,13 +79,18 @@ def _save(path, n):
         pass
 
 
+def push_unknown(health):
+    pushing = health.get("pushing") if isinstance(health, dict) else None
+    return isinstance(pushing, dict) and "unknown" in pushing
+
+
 def _failing(rec):
-    """`jq -e '.health | objects | .pushFailingSince == null'` fails: the snapshot does not say the push goes through."""
+    """Keep the block until a readable snapshot says the push no longer fails."""
     vs = common_wake.vals(rec)
     if not vs or not all(v is None or isinstance(v, dict) for v in vs):
         return True
     h = (vs[-1] or {}).get("health")
-    return not isinstance(h, dict) or h.get("pushFailingSince") is not None
+    return not isinstance(h, dict) or h.get("pushFailingSince") is not None or push_unknown(h)
 
 
 def _cleared(repo, rec, cur, f, seen):

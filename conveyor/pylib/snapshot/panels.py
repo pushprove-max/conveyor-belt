@@ -604,7 +604,10 @@ def _build_full_panels(conv, lim, dec, lanes, fm, kinds, sd0, upd, conv_upd, cli
     for row in blocked:
         sent = requests.get((row["repo"], row.get("card")))
         if row.get("push") and sent:
-            row["pushAskedAt"] = sent if sent > fnt.get("push/" + row["repo"], "") else None
+            answered = fnt.get("push/" + row["repo"], "")
+            row["pushAskedAt"] = sent if sent > answered else None
+            if answered >= sent:
+                row["pushAnsweredAt"] = answered
     has_cr = records is not None and any(isinstance(g(r, "snap"), dict) and "checkRun" in r["snap"] for r in records)
     runs = (
         {"checkRuns": [{**g(r, "snap", "checkRun"), "repo": g(r, "repo")}

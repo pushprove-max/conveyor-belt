@@ -5,7 +5,6 @@
   {"kind": "testRules", "from": ["needsYou", "testRules"], "title": "Test issues held"},
   {"kind": "nightly", "from": ["needsYou", "nightly"], "title": "Nightly run off"},
   {"kind": "prices", "from": ["needsYou", "prices"], "title": "Models with no price"},
-  {"kind": "costAlerts", "from": ["cost", "alerts"], "title": "Model costs"},
   {"kind": "unserved", "from": ["queue", "unserved"], "title": "Kinds no lane takes"},
   {"kind": "before", "from": ["needsYou", "before"], "title": "Approve before build"},
   {"kind": "pipeline", "from": ["needsYou", "pipeline"], "title": "Pipeline changes held for you"},

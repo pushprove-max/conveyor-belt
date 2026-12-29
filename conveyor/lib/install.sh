@@ -405,14 +405,25 @@ taken() { # [force: 1] [wait: 1]
   # Merge can run inside the Board service. Leave renewal to the next ordinary
   # look, which checks the running Board even when the engine is already current.
   # boardrenew reports its own failure. It does not change the outcome of the take.
-  [ "$wait" = merged ] || [ -n "$held" ] || boardrenew || :
+  local BOARD_WAIT='' notice_key=''
+  if [ "$wait" != merged ] && [ -z "$held" ]; then
+    # Only the loop (run's local serve) shows its output there. A hook logs its own take.
+    notice_key=boardWait
+    [ -z "${serve:-}" ] || notice_key=loopBoardWait
+    boardrenew take "$notice_key" || :
+  fi
   # The engine update that put this engine in place may have been an older engine's install(), with no auto-update
   # step: this engine writes it, while no write is recorded (aucatchup(), lib/lean.sh). A failure does not stop the take.
   { declare -F aucatchup >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && aucatchup >&2 || :
   prune ${why:+"$tc"} || return
   # The time of this take, which worked, for stalenote(): the takes of setup, the loop and `conveyor.sh take` write no
   # line in ENGINELOG.
-  t=$(mktemp "$ENGINE.XXXXXX") && jq '. + {worked: (now | todate)}' "$ENGINE" > "$t" && mv "$t" "$ENGINE" || { rm -f "$t"; return 1; }
+  # Keep the notice across looks under the take lock. Clear it once renewal can proceed.
+  t=$(mktemp "$ENGINE.XXXXXX") && jq --arg notice "$BOARD_WAIT" --arg key "$notice_key" '
+    .worked = (now | todate) |
+    if $key == "" then .
+    elif $notice == "" then del(.boardWait, .loopBoardWait) else .[$key] = $notice end
+  ' "$ENGINE" > "$t" && mv "$t" "$ENGINE" || { rm -f "$t"; return 1; }
 }
 # Old installs: of the commits this project took (ENGINE's taken), the newest updates.keepVersions stay (default 3),
 # plus updates.pin.commit, and so does each one a card
@@ -966,28 +977,4 @@ boardold() {
     olderthan "$c" "$p" || continue
     printf '%s\t%s\t%s\n' "$pid" "$c" "$p"
   done < <(boardloops)
-}
-# A Board that runs older Conveyor than the project's (boardold), with its feed, started again on the project's
-# install: that install's `board` command rewrites its service and restarts it, and an old loop still running after that
-# (one no service runs, started by hand) is stopped. Run by setup, install-service and take. Nothing when no Board is
-# old. Not while a release run of any project of the machine is under way, or may be (relanywhere()): a run started
-# from the Board ends with its service; it says what to run once the run ends.
-boardrenew() {
-  local old pid c p r
-  BOARD_RENEWED=0
-  old=$(boardold) && [ -n "$old" ] || return 0
-  IFS=$'\t' read -r _ c p <<<"$old"
-  if r=$(relanywhere); then
-    echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p, but a release run of $r is under way and a restart would end it: once it ends, run conveyor.sh board in $MAIN to start it on $p" >&2
-    return 0
-  elif [ $? = 2 ]; then echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p, but a restart could end a release run of a project of $HOST, whose records do not read: correct them, then run conveyor.sh board in $MAIN to start it on $p" >&2; return 0; fi
-  echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p: starting it again on $p"
-  [[ $p =~ ^[0-9a-f]{40}$ ]] && [ -f "$VERSIONS/$p/conveyor/conveyor.sh" ] \
-    && (cd "$MAIN" && CONVEYOR_MAIN=$MAIN "$BASH" "$VERSIONS/$p/conveyor/conveyor.sh" board </dev/null) \
-    || { echo "conveyor: the Board could not be started again on $p: run conveyor.sh board in the project's checkout" >&2; return 1; }
-  # shellcheck disable=SC2034 # BOARD_RENEWED is read by setup() in lib/setup.sh
-  BOARD_RENEWED=1
-  while IFS=$'\t' read -r pid c _; do
-    kill "$pid" 2>/dev/null && echo "conveyor: stopped the Board loop on Conveyor commit $c (pid $pid), which no service runs"
-  done < <(boardold)
 }

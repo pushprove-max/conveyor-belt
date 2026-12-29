@@ -24,6 +24,58 @@ swerunsfx() {
     && tail -n 1 "$B/runs.jsonl" > "$B/live.json" || fail "the runs and results could not be written"
 }
 
+# History used to refresh project data for every arm. The newest finished snapshot
+# has the guard figures, while the run lines and preflight checks live beside it.
+t_swehistorykept() {
+  swe; swerunsfx
+  local o hook=$T/$CASE/snap-hook
+  printf '#!/bin/sh\ntouch "$SWE_FX/snapshot-started"\n' > "$hook" && chmod +x "$hook" || fail "snapshot hook"
+  echo '{"control":{"guard":null},"limits":[]}' > "$ST/snapshot.json"
+  touch -t 202601010000 "$ST/snapshot.json"
+  jq -cn --arg main "$EB" '{control:{account:"bench",guard:80},limits:[{account:"bench",pct:20},{account:"review",pct:85}],
+    bench:{versions:[{name:"main",commit:$main}]}}' > "$ST/snapshot.live.json"
+  o=$(CONVEYOR_SNAP_HOOK=$hook loop bench swe history) || fail "could not read kept runs"
+  [ ! -e "$SWE_FX/snapshot-started" ] || fail "history built a snapshot"
+  jq -e --arg first "$R1" --arg second "$R2" --arg third "$R3" '
+    .guard == {conveyor:true,agent:false} and .weekLeft == {conveyor:15,agent:80,shared:false,stop:20}
+    and [.runs[].id] == [$third,$second,$first] and .runs[2].cols[0].resolved == 1' <<<"$o" >/dev/null \
+    || fail "history lost the kept guard, order or result: $(jq -c '{guard,weekLeft,runs}' <<<"$o")"
+}
+
+# A reviewer on a separate Claude login left the agent guard blind to the
+# builder's account. Equal readings from different accounts are not shared.
+t_swehistoryagent() {
+  swe; swerunsfx
+  local o
+  jq -cn '{time:(now|todate), account:"bench", pct:95}' > "$ST/limit.jsonl"
+  echo '{"control":{"account":"bench","guard":80},"limits":[{"account":"review","pct":95}]}' > "$ST/snapshot.json"
+  o=$(loop bench swe history) || fail "history lost the builder account"
+  jq -e '.guard.agent and .weekLeft.agent == 5 and .weekLeft.shared == false' <<<"$o" >/dev/null \
+    || fail "history ignored the separate agent guard: $(jq -c '{guard,weekLeft}' <<<"$o")"
+}
+
+# A rejected control record hid every kept run, even with a finished snapshot.
+t_swehistorycontrol() {
+  swe; swerunsfx
+  local o
+  echo '{"control":{"account":"bench","guard":80},"limits":[]}' > "$ST/snapshot.json"
+  echo '{"mode":"fast"}' > "$ST/control.json"
+  o=$(loop bench swe history) || fail "bad control hid history"
+  jq -e '(.runs | length) == 3 and .defaults == null and .weekLeft.stop == null' <<<"$o" >/dev/null \
+    || fail "history used unavailable control settings"
+}
+
+# A failed catalogue lookup used to abort history before it read the runs.
+t_swehistorycatalog() {
+  swe; swerunsfx
+  fx_in 'export HERE=$SRC RTAG=x
+    . "$SRC/lib/install.sh" && . "$SRC/bench/swe.sh" || exit 9
+    modelcatalog() { return 1; }
+    swe_main history > "$ST/history.json"'
+  [ "$RC" = 0 ] && jq -e '(.runs | length) == 3 and .choices == null' "$ST/history.json" >/dev/null \
+    || fail "missing catalogue hid history: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug (#1053): a failed, refused or test run stayed in the Benchmarks lists, Compare and the infographic for good. An
 # archived run is marked archived in history and show (the Board leaves it out of those), keeps its line, tail and
 # results, and restore takes the mark off; the other runs' lines stay as they were.

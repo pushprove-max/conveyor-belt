@@ -13,7 +13,27 @@
   const cliNames = { claude: 'Claude Code', codex: 'Codex CLI', opencode: 'OpenCode', antigravity: 'Antigravity', unknown: 'Unknown CLI' };
   // The weekly guard can report a five-hour hold. Never use that reading as a week's percentage.
   function usageRows(machine, board, health, cards, only, { cliOf, SEATS }) {
-    const rows = [], lim = health?.limit;
+    const rows = [], shared = new Map(), lim = health?.limit;
+    function addReading(key, row) {
+      const prev = shared.get(key);
+      if (!prev) {
+        shared.set(key, row);
+        rows.push(row);
+        return;
+      }
+      prev.projects = [...new Set([...prev.projects, ...row.projects])];
+      prev.names = [...new Set([...prev.names, ...row.names])];
+      if (row.message) return;
+      // A newer reading can remove a window. Only fill gaps from the same sample.
+      const newer = num(row.week.pct) && (!num(prev.week.pct) || (Date.parse(row.readAt) || 0) > (Date.parse(prev.readAt) || 0));
+      if (newer) prev.readAt = row.readAt;
+      prev.error ||= row.error;
+      for (const k of ['week', 'five']) {
+        const marks = [prev[k].mark, row[k].mark].filter(num);
+        if (newer || (row.readAt === prev.readAt && !num(prev[k].pct) && num(row[k].pct))) prev[k] = row[k];
+        if (marks.length) prev[k].mark = Math.min(...marks);
+      }
+    }
     for (const project of list(machine?.projects)) {
       const repo = project?.repo;
       if (!repo || (only && only !== repo)) continue;
@@ -42,7 +62,7 @@
       const accounts = list(health?.limits).filter((a) => a?.repo === repo);
       if (accounts.length) add('claude');
       for (const [cli, names] of seats) {
-        const base = { repo, cli, title: Object.hasOwn(cliNames, cli) ? cliNames[cli] : cli, names: [...names] };
+        const base = { projects: [repo], cli, title: Object.hasOwn(cliNames, cli) ? cliNames[cli] : cli, names: [...names] };
         if (cli === 'claude') {
           for (const a of accounts.length ? accounts : [null]) {
             const g = !a || (a.account || null) === (guard?.account || null) ? guard : null;
@@ -51,14 +71,18 @@
             const five = accounts.length <= 1 || !weekly ? g : null;
             const login = list(health?.accounts?.list).find((x) => x?.cards && (a?.email ? x.email === a.email : a?.account && x.name === a.account));
             const roles = accounts.length <= 1 ? base.names : list(a.uses).map((use) => ({ build: 'Builder', review: 'Reviewer', fix: 'Fix' })[use] || use);
-            rows.push({ ...base, names: roles, account: a?.account || (accounts.length > 1 ? 'Default account' : null), readAt: a?.readAt || g?.readAt, error: login?.error || g?.said,
+            const account = a ? a.account : g?.account;
+            const key = a?.email || login?.email;
+            addReading(key ? `email:${key}` : `claude:${account || ''}`, { ...base, names: roles, account: account || (accounts.length > 1 ? 'Default account' : null), readAt: a?.readAt || g?.readAt, error: login?.error || g?.said,
               week: { pct: a ? a.pct : weekly ? g?.reading : null, mark: project.guard, reset: (weekly && g?.resetsAt) || login?.resetsAt },
               five: { pct: five?.fiveHourReading ?? login?.fiveHourPct, mark: guard?.fiveHourAt, reset: five?.fiveHourResetsAt } });
           }
-        } else {
-          const cx = cli === 'codex' ? lim?.codex : null;
-          rows.push({ ...base, readAt: cx?.readAt,
+        } else if (cli === 'codex') {
+          const cx = lim?.codex;
+          addReading(cli, { ...base, readAt: cx?.readAt,
             week: { pct: cx?.usedPct, reset: cx?.resetsAt }, five: { pct: cx?.fiveHour?.usedPct, reset: cx?.fiveHour?.end } });
+        } else {
+          addReading(cli, { ...base, message: 'This CLI gives no limits' });
         }
       }
     }
@@ -68,18 +92,23 @@
         week: { pct: capped && num(api.spentUsd) ? api.spentUsd / api.limitUsd * 100 : null, reset: api?.resetsAt } });
     }
     return rows.map((r) => {
+      if (!num(r.five?.pct)) delete r.five;
       const windows = [r.week, r.five].filter(Boolean);
       for (const w of windows) w.hit = num(w.mark) && num(w.pct) && w.pct >= w.mark;
       const hit = windows.some((w) => w.hit);
       const guarded = windows.filter((w) => num(w.mark));
       const status = hit ? ['Guard reached', 'bad'] : guarded.some((w) => !num(w.pct)) ? ['Missing reading', 'warn']
         : guarded.length ? ['Below guard', 'ok'] : null;
-      return { ...r, status };
+      if (r.cli !== 'api' && !r.message && !num(r.week.pct)) {
+        delete r.week;
+        if (!r.five && !r.error) r.message = 'Not reported';
+      }
+      return { ...r, repo: r.projects?.join(', '), status };
     });
   }
   function usageSummary(machine, only, rows) {
     const totals = only ? list(machine?.projects).find((p) => p?.repo === only) : machine;
-    return { totals, quotas: rows.filter((r) => num(r.week.pct)).length };
+    return { totals, quotas: rows.filter((r) => num(r.week?.pct) || num(r.five?.pct)).length };
   }
   // The six steps of a card's track, in order: the Stages board's columns. Push is the terminus: a landed card waits
   // there for its push or for its issue to close.

@@ -212,7 +212,11 @@
   // Amber at SOON days or less.
   function remaining(r) {
     const box = h('span', `sh-left${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`);
-    box.append(h('span', 'sh-left-n', daysLeft(r)));
+    const ring = h('span', 'sh-left-n', r.stays ? '∞' : r.left === null ? NOT_READ : `${r.left}d`);
+    if (r.stays || r.left !== null) ring.classList.add('sh-days-ring', r.stays ? 'bad' : r.left <= SOON ? 'warn' : 'ok');
+    ring.title = daysLeft(r);
+    ring.setAttribute('aria-label', ring.title);
+    box.append(ring);
     return box;
   }
 
@@ -256,8 +260,8 @@
       return line;
     }).filter((line) => line.textContent.toLowerCase().includes(q));
   }
-  // Clickable KPI tiles jump to filtered Entries (on: all entries; seen, leaving, unchanged: filtered) or Dropped & Harm (harm).
-  const TILE_LIST = [['on', 'Active'], ['bugs', 'Real Bugs', 'Stays', 'bad'], ['seen', 'Seen Again'],
+  // Ready focuses the area cards. The other tiles open Entries or Dropped & Harm.
+  const TILE_LIST = [['on', 'Active'], ['ready', 'Ready to batch', `≥ ${READY}`, 'info'], ['seen', 'Seen Again'],
     ['leaving', `Leave in ${SOON}d`, 'Soon', 'warn'], ['unchanged', 'Unchanged'], ['harm', `To Harm (${HARMED}d)`]];
   function tilesEl() {
     const box = h('div', 'sh-tiles vfy-kpis cols-6');
@@ -275,8 +279,9 @@
   function drawTiles(m) {
     const areas = areasOf(m.es), harms = harmsOf(m), stuck = harms.filter(cards.isStuckHarm).length;
     const sources = (audit) => new Set(m.es.filter(r => r.e.issue && isAudit(r.e) === audit).map(r => `${r.e.repo}:${r.e.issue}`)).size;
+    const { ready } = cards.splitAreas(areas, READY);
     const said = { on: [m.es.length, `Across ${plural(areas.length, 'area', 'areas')}`],
-      bugs: [m.es.filter(r => r.kind === 'harm').length, 'Never expire'],
+      ready: [plural(ready.length, 'area', 'areas'), `${plural(ready.reduce((n, a) => n + a.rs.length, 0), 'entry', 'entries')} ready now`],
       seen: [m.es.filter(r => TILES.seen(r, m)).length, `Last ${LATELY} days`],
       leaving: [m.es.filter(TILES.leaving).length, 'Expiring soon'],
       unchanged: [m.es.filter(TILES.unchanged).length, 'Fixed-unchanged'],
@@ -299,6 +304,7 @@
       const p = S.parts;
       if (p.panes.areas.hidden || p.areasGroups.hidden) return;
       p.areaSearch.value = '';
+      p.areaSort.selectedIndex = 0;
       drawAreas(S.m);
       S.ctx.focusInto(p.readySec.hidden ? p.areaSearch : p.readySec.querySelector('.sh-area-batch'));
       return;
@@ -306,8 +312,8 @@
     if (k === 'harm') { S.tile = null; openView('dropped'); return; }
     S.q = '';
     S.parts.entriesWork.querySelector('input[type=search]').value = '';
-    S.kind = k === 'bugs' ? 'harm' : 'all';
-    S.tile = k === 'on' || k === 'bugs' ? null : k;
+    S.kind = 'all';
+    S.tile = k === 'on' ? null : k;
     S.pill = null;
     S.area = 'all';
     openView('entries');
@@ -330,6 +336,15 @@
     const { parts, unread, stay, unit, ends } = window.DASH_APP.use('heals-cards').ageParts(a.rs, num(a.rs[0] && a.rs[0].days));
     const names = !unit ? ['young', 'middle', 'leaving soon'] : [`0–${ends[0]} ${unit}s`, `${ends[0]}–${ends[1]} ${unit}s`, `${plural(ends[1], unit, `${unit}s`)} or more, leaving soon`];
     const age = h('p', 'sh-age', `Age: ${parts.map((n, i) => `${n} of ${names[i]}`).join(', ')}${unread ? `, ${unread} ${NOT_READ}` : ''}${stay ? `, no expiry: ${plural(stay, 'Real bug', 'Real bugs')}` : ''}`);
+    const bar = h('span', 'sh-distribution sh-age-bar');
+    for (const [i, count] of parts.entries()) {
+      if (!count) continue;
+      const segment = h('span', ['fresh', 'mid', 'old'][i]);
+      segment.style.flexGrow = count;
+      segment.title = `${names[i]}: ${count}`;
+      bar.append(segment);
+    }
+    if (bar.childElementCount) age.append(bar);
     return age;
   }
   const areaRows = (es, repo, area) => es.filter((r) => r.e.repo === repo && (r.e.area || null) === area);
@@ -343,7 +358,7 @@
     const review = h('button', 'btn sh-area-batch', 'Review batch');
     review.type = 'button'; review.dataset.act = 'heals-batch';
     review.addEventListener('click', () => openSheet('batch', a.repo, a.area, areaRows(S.m.es, a.repo, a.area).sort(byLeft).map((r) => r.key)));
-    const view = h('button', 'btn btn-quiet', 'View');
+    const view = h('button', 'btn btn-quiet', 'Entries →');
     view.onclick = () => pickPill({ repo: a.repo, area: a.area, kind: 'all' }, true);
     top.append(view, review);
     card.append(top, h('div', 'sh-distribution'), h('div', 'sh-pills'), h('p', 'sh-age'), h('p', 'sh-area-foot'));
@@ -379,8 +394,7 @@
     }));
     ctx.setText(foot, n >= READY ? '' : `${READY - n} more to batch`);
     foot.hidden = n >= READY;
-    top.children[2].hidden = n >= READY;
-    ctx.setText(review, n >= READY ? 'Batch area' : 'Review batch');
+    ctx.toggle(review, 'btn-quiet', n < READY);
     ctx.toggle(review, 'btn-primary', n >= READY);
   }
   // Press a kind pill on an area card (jump: true opens Entries filtered to that area and kind), or clear it in Entries.
@@ -498,7 +512,7 @@
   // The control that has the focus (its data-focus), and the focus given back to the control drawn in its place: a row,
   // a chip, a tool action, or the summary or guide link of "What is a self-heal?" that the owner works from the
   // keyboard keeps the focus when the list or the page is drawn again.
-  const focusOf = () => { const a = document.activeElement; return a && a.dataset && a.closest('.sh-entries, .sh-about, .sh-tiles, .sh-areas, .sh-pane-ssot, .sh-pane-fallbacks, .sh-pane-guards, .sh-pane-tools, .sh-pane-dropped') ? a.dataset.focus || null : null; };
+  const focusOf = () => { const a = document.activeElement; return a && a.dataset && a.closest('.sh-entries, .sh-head-side, .sh-tiles, .sh-areas, .sh-pane-ssot, .sh-pane-fallbacks, .sh-pane-guards, .sh-pane-tools, .sh-pane-dropped') ? a.dataset.focus || null : null; };
   const refocus = (k) => {
     const el = k && Array.from(S.el.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k && liveCtl(x));
     if (el && document.activeElement !== el) S.ctx.focusQuiet(el);
@@ -837,11 +851,8 @@
     areaSort.setAttribute('aria-label', 'Sort areas');
     for (const label of ['Most entries', 'Most real bugs', 'Area name']) areaSort.append(h('option', null, label));
     areaSort.onchange = () => drawAreas(S.m);
-    const jump = h('button', 'btn btn-quiet', 'Ready to batch');
-    jump.dataset.tile = 'ready';
-    jump.onclick = () => jumpTile('ready');
     areaSearch.placeholder = 'Filter areas (/)';
-    controls.append(h('span', 'sh-hint', 'Click a tile or kind pill to see matching entries.'), jump, areaSort, areaSearch);
+    controls.append(h('span', 'sh-hint', 'Click a tile or kind pill to see matching entries.'), areaSort, areaSearch);
     const noAreas = h('p', 'sh-none', 'No area matches this search.');
     areasGroups.append(controls, noAreas, ready.sec, below.sec);
     paneAreas.append(tiles, areasEmpty, areasGroups);

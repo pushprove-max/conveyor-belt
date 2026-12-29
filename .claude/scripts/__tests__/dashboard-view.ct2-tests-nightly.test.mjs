@@ -32,7 +32,8 @@ test('Tests page head: the nightly notice is a chip linked to the rule in each v
   const w = show(WORDS), a = tp(w).querySelector('a.tests-nightly');
   assert.ok(a, `no nightly chip in the Test Map view's head: ${tp(w).outerHTML.slice(0, 600)}`);
   assert.equal(tp(w).querySelector('.vfy-head > h3 + a.tests-nightly'), a, 'the notice follows the view title');
-  assert.equal(a.textContent, WORDS);
+  assert.equal(a.textContent, 'Nightly off');
+  assert.equal(a.title, WORDS);
   assert.ok(a.querySelector('.chip, [class*="chip"]'), `the words are not drawn as a chip: ${a.outerHTML}`);
   const url = new URL(a.href, 'https://board.example.com/');
   assert.deepEqual(['tab', 'rule', 'project', 'repo'].map((k) => url.searchParams.get(k)), ['rules', 'nightly', 'sample', 'sample'],
@@ -49,7 +50,8 @@ const shownIn = (view, id) => {
   const p = panel(w, id), a = p.querySelector('a.tests-nightly');
   assert.ok(a, `no nightly chip in the ${view} view's panel ${id}: ${p.outerHTML.slice(0, 600)}`);
   assert.equal(p.querySelector('.vfy-head > h3 + a.tests-nightly'), a, `the notice follows the title of ${id}`);
-  assert.equal(a.textContent, WORDS);
+  assert.equal(a.textContent, 'Nightly off');
+  assert.equal(a.title, WORDS);
   assert.equal(new URL(a.href, 'https://board.example.com/').searchParams.get('rule'), 'nightly', `the chip's link: ${a.href}`);
   // The next snapshot turns the rule on and changes nothing else of the view's own part: the chip goes all the same.
   next(w, withWords(null));
@@ -157,7 +159,8 @@ test('Diff Scan with no project that releases: the nightly chip heads the empty 
   deliver(w, noRelease(WORDS));
   const p = panel(w, 'release-diffscan'), body = p.querySelector('.panel-body'), a = body.querySelector('a.tests-nightly');
   assert.ok(a, `no nightly chip in the empty Diff Scan: ${p.outerHTML.slice(0, 600)}`);
-  assert.equal(a.textContent, WORDS);
+  assert.equal(a.textContent, 'Nightly off');
+  assert.equal(a.title, WORDS);
   const empty = body.querySelector('.state-empty');
   assert.ok(empty && /No project releases with Conveyor/.test(empty.textContent), `the empty state went: ${body.outerHTML.slice(0, 600)}`);
   assert.ok(a.compareDocumentPosition(empty) & w.Node.DOCUMENT_POSITION_FOLLOWING, `the chip is not above the empty state: ${body.outerHTML.slice(0, 600)}`);

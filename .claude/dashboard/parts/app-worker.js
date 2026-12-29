@@ -58,7 +58,7 @@
       case 'bash': case 'command': case 'runcommand': case 'shell': return command(input);
       default:
         if (/^waiting (?:on card|for card)|^queued for the next batch/.test(action)) return 'Waiting for its turn to land';
-        if (/^(?:waiting|the (?:replay judge|judge|fast resolver))\b/i.test(action)) return status(action);
+        if (/^(?:waiting|running|the (?:replay judge|judge|fast resolver))\b/i.test(action)) return status(action);
         return command(input ? tool : action);
     }
   }

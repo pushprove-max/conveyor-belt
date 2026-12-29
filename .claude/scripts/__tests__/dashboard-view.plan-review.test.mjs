@@ -188,9 +188,10 @@ test('the drawer sorts findings by severity and distinguishes the two red levels
 test('optional review posts only the selected reviewer, highlights the quoted task and records each choice on its own round', async () => {
   const plan = { ...PLAN, round: null, saved: { ...PLAN.saved, review: false } };
   const w = await page(plan);
-  $(w, '#plan-document').click();
+  $(w, '#plan-file-step').click();
   await settle();
   assert.match($(w, '.plan-file-controls').textContent, /M1 button "Save"/);
+  $(w, '#plan-document').click();
   $(w, '#btn-open-drawer').click();
   // A draft without images used to show an empty screenshot section, and backdrop clicks left the drawer open.
   assert.doesNotMatch($(w, '.plan-doc').textContent, /Attached reference screenshots/);

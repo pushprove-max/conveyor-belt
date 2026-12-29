@@ -281,7 +281,7 @@ status_to_json() { # <snapshot json> <now epoch>
         },
         belt: $belt,
         queue: $queue,
-        unpushedCount: ((($h.unpushed | arrays) // []) | length),
+        unpushedCount: (if $h.pushing.unknown != null or $h.unpushed == null then null else ($h.unpushed | length) end),
         needsYou: {
           count: ($items | length),
           items: $items
@@ -324,7 +324,7 @@ status_format_text() { # <status json>
       ("usage guard: weekly \(pct(.guard.weeklyPct; .guard.weeklyAt)), 5h \(pct(.guard.fiveHourPct; .guard.fiveHourAt))"),
       ("queue: \(.queue.ready) ready, \(.queue.waiting) waiting, \(.queue.held) held"
         + (if .queue.openKnown then "" else " (open issues unknown)" end)
-        + "; unpushed: \(.unpushedCount)"),
+        + "; unpushed: \(.unpushedCount // "unknown")"),
       ("belt: \(.belt | length) active"),
       (.belt[] | "  \(cardref) [\(.step // "?")] \(.elapsedSec | took) \(.model // "-") \(.title | gsub("\\s+"; " ") | .[0:60])"),
       ("needs you: \(.needsYou.count)"),

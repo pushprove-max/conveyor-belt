@@ -5,7 +5,7 @@
 // pattern a refresh landed out of File selected cards, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, advance, tick, lostBody, cases, cssAt, cssRule, measures, P, TA, T0, key, act } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, advance, tick, lostBody, cases, cssAt, cssRule, measures, P, TA, STORE, T0, key, act } from './dashboard-view.helpers.mjs';
 import { coreOf, v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -114,14 +114,20 @@ test('Issue filing keeps the 200 when the reply body is lost and closes the fili
   assert.equal(tp(w).querySelector('[data-act="issue-file"]'), null);
 });
 
-test('Survey hours must keep the host hour and show the previous local date across a half-hour offset', () => {
-  const d = snap(), w = v2({ query: '?tab=tests&view=settings' });
-  d.panels.tests.data.tests.settings.survey = { on: 'weekly', hour: 3, hostOffset: 330, next: '2026-11-16', last: null };
+test('Survey hours convert across midnight with a half-hour offset without changing the saved build hour', async () => {
+  const d = snap(), sv = d.panels.tests.data.tests.settings.survey;
+  Object.assign(sv, { on: 'weekly', next: '2026-12-28', hours: Array.from({ length: 24 }, (_, i) => Date.UTC(2026, 11, 28, i - 5, -30)) });
+  const w = v2({ query: '?tab=tests&view=settings', store: { [STORE]: JSON.stringify({ time: '24-hour', date: 'dd/mm/yyyy' }) } });
   deliver(w, d);
-  const field = sp(w).querySelector('[data-act="survey-hour-field"]');
-  assert.equal(field.value, '3');
-  assert.equal(field.selectedOptions[0].textContent, '4:30 PM');
-  assert.match(sp(w).querySelector('#tests-survey').textContent, /11\/15\/2026, 4:30 PM/);
+  const hour = act(sp(w), 'survey-hour-field');
+  assert.equal(hour.value, '3');
+  assert.equal(hour.options.length, 24);
+  assert.equal(hour.selectedOptions[0].textContent, '16:30 EST');
+  assert.match(sp(w).textContent, /27\/12\/2026, 16:30 EST/);
+  TA.pick(hour, '4');
+  act(sp(w), 'survey-hour-save').click();
+  await settle();
+  assert.deepEqual(w.posts.pop().body.args, ['survey-hour', '4']);
 });
 
 test('Survey save timeout leaves the result unknown in both settings notes', async () => {
@@ -211,8 +217,11 @@ test('Commit patterns: Run scan\'s Started box stays after a switch to another p
 const settingsOf = (d) => { const w = v2({ query: '?tab=tests&view=settings' }); deliver(w, d); return w; };
 const ruleBox = (w, name) => Array.from(sp(w).querySelectorAll('.tests-rule')).find((r) => r.dataset.rule === name);
 
-test('Settings keeps rule changes and slow file chip edits local until Save and sends the chosen file', async () => {
+test('Settings shows the fixed hard box without snapshot metadata and keeps slow files read-only during rule edits', async () => {
   const w = settingsOf(snap());
+  const box = sp(w).querySelector('[data-limit="box"]');
+  assert.match(box.textContent, /Hard box for each test file.*On \(pack-owned\)/);
+  assert.equal(box.querySelector('button, input, select'), null);
   const rule = () => ruleBox(w, 'over usual');
   act(rule(), 'rule-on-field').click();
   assert.equal(act(rule(), 'rule-on-field').textContent, 'Paused');
@@ -220,16 +229,10 @@ test('Settings keeps rule changes and slow file chip edits local until Save and 
   act(rule(), 'rule-on-save').click();
   await settle(); await settle();
   assert.deepEqual(w.posts.pop().body.args, ['set', 'over usual', 'on', 'false']);
-  TA.pick(act(sp(w), 'slow-add'), MERGE);
-  type(act(sp(w), 'slow-mark-field'), 'Checks a timeout');
-  act(sp(w), 'slow-mark-save').click();
-  await settle(); await settle();
-  assert.deepEqual(w.posts.pop().body.args, ['slow-mark', MERGE, 'Checks a timeout']);
-  const chip = sp(w).querySelector(`.tests-purpose[data-file="${MERGE}"]`);
-  act(chip, 'slow-remove').click();
-  act(sp(w), 'slow-mark-save').click();
-  await settle(); await settle();
-  assert.deepEqual(w.posts.pop().body.args, ['slow-mark-clear', MERGE]);
+  const chip = sp(w).querySelector('.tests-purpose');
+  assert.match(chip.textContent, /runs the whole loop/);
+  assert.equal(chip.querySelector('button'), null);
+  assert.equal(act(sp(w), 'slow-add'), null);
 });
 
 test('Settings keeps the seat draft and open guards across refresh and Cancel restores the saved seat', () => {
@@ -237,7 +240,7 @@ test('Settings keeps the seat draft and open guards across refresh and Cancel re
   const field = (key) => act(sp(w), 'tmodel-' + key);
   assert.ok(field('save').disabled);
   assert.equal(sp(w).querySelector('.tests-auto-extra summary').textContent, 'Guards and filing log', 'the guards fold needs a visible name');
-  sp(w).querySelector('.tests-auto-extra').open = true;
+  assert.ok(sp(w).querySelector('.tests-auto-extra').open, 'guards and the filing log must be visible on first draw');
   TA.pick(field('effort'), 'high');
   next(w, d);
   assert.ok(sp(w).querySelector('.tests-auto-extra').open);
@@ -677,6 +680,10 @@ test('File Explorer & Tests badge: exclude deleted historical files from active 
   assert.equal(tp(w).querySelector('[data-figure="files"] .rules-big').textContent, '3', 'Timed files counts active files only');
   assert.equal(tp(w).querySelector('[data-figure="slower"] .rules-big').textContent, '1', 'Files slower than usual counts active files only');
   assert.equal(tp(w).querySelector('[data-figure="waits"] .rules-big').textContent, '1', 'Files that wait counts active files only');
+  assert.equal(tp(w).querySelectorAll('.tests-figs .vfy-kpi').length, 5);
+  assert.match(tp(w).querySelector('[data-figure="wait"]').textContent, /Slot Wait.*3% wait/);
+  assert.match(tp(w).querySelector('[data-figure="run"]').textContent, /Run Time.*97% work/);
+  assert.equal(tp(w).querySelectorAll('[data-act="filter"]').length, 15);
   assert.equal(tp(w).querySelector('[data-filter="all"]').textContent, 'All 3', 'All filter counts active files only');
   assert.equal(tp(w).querySelector('[data-filter="flaky"]').textContent, 'Flaky 1', 'Flaky filter counts active files only');
   assert.equal(w.document.querySelector('#nav-tests .nav-badge').textContent, '1', 'Tests badge counts only active tracked flaky/slower files');
@@ -760,6 +767,12 @@ test('History view: shows deleted historical files read-only separate from Remov
   assert.equal(filter(), 'Filter removed files (/)');
   const removedFiles = Array.from(tp(w).querySelectorAll('.tests-removed .tests-gone'), (el) => el.dataset.file);
   assert.deepEqual(removedFiles, [OPT_GONE], 'Removed by Optimize keeps only Optimize-removed files');
+  assert.deepEqual(Array.from(tp(w).querySelectorAll('.tests-removed th'), th => th.textContent),
+    ['Removed File', 'Action', 'Its last run', 'Its median', 'Landed', 'Destination / Coverage', 'Issue']);
+  const removed = tp(w).querySelector('.tests-gone').cells;
+  assert.equal(removed[2].textContent, '8.0 CPU s');
+  assert.equal(removed[3].textContent, '8.0 CPU s');
+  assert.match(removed[4].textContent, /2026/);
   // Test edits by cards preserves edits of deleted historical files.
   act(tp(w), 'tab-history-edits').click();
   const editFiles = Array.from(tp(w).querySelectorAll('.tests-edits .tests-edit'), (el) => el.dataset.file);
@@ -803,6 +816,9 @@ test('History view: shows deleted historical files read-only separate from Remov
   assert.equal(gotoFiles.includes(MERGE), true, 'active file in Recent actions keeps goto button');
   assert.equal(gotoFiles.includes(DELETED), false, 'deleted historical file in Recent actions has no Explorer goto button');
   assert.ok(rec.querySelector(`[data-item="optimize|402|${DELETED}"]`), 'Recent actions keeps Optimize filing of deleted historical file');
+  Array.from(tp(w).querySelectorAll('.tests-filters button')).find(b => b.textContent === 'Optimize').click();
+  assert.ok(tp(w).querySelector('[data-item^="optimize|"]'));
+  assert.equal(tp(w).querySelector('.tests-result-row[data-id]'), null, 'Optimize must exclude Judge and Run');
   type(tp(w).querySelector('.vfy-search'), MERGE);
   const judge = () => [...tp(w).querySelectorAll('.tests-filters button')].find((b) => b.textContent === 'Judge');
   judge().click();

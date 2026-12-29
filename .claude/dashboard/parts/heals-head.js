@@ -10,7 +10,10 @@ window.DASH_APP.part('heals-head', ({ S, h, swap, daysSaid, NOT_READ }) => {
     const box = h('details', 'sh-about'), sum = h('summary', 'btn btn-quiet', 'What is a self-heal?');
     sum.dataset.focus = 'about';
     box.open = S.aboutOpen;
-    box.addEventListener('toggle', () => { S.aboutOpen = box.open; });
+    box.addEventListener('toggle', () => {
+      S.aboutOpen = box.open;
+      sum.textContent = box.open ? 'Hide guide' : 'What is a self-heal?';
+    });
     const ul = h('ul', 'sh-about-list');
     [['what', 'A self-heal is a failure that fixes itself: a card waits longer, a step runs again, or wrong text is corrected at the next poll or turn. Nothing stays broken.'],
       ['harm', 'The judge sorts each review finding that it accepts by what its failure does. A harm finding gets a follow-up card at once. Harm is: data is lost or written wrong, wrong code lands or pushes, a check passes that should fail, the belt is stuck until a person frees it, a step stops and nobody is told, private text is published, or a security hole opens.'],
@@ -19,10 +22,8 @@ window.DASH_APP.part('heals-head', ({ S, h, swap, daysSaid, NOT_READ }) => {
       ['drop', dropSaid(null)],
       ['logs', 'A finding seen in real logs or records is harm, also when it heals itself. A finding with no kind is harm.'],
     ].forEach(([k, text]) => { const li = h('li', null, text); li.dataset.about = k; ul.append(li); });
-    const more = h('p', 'sh-about-more');  // Harm or self-heals: the help dialog on index.html (parts/heals-help.js)
-    more.append('The full rules: ', help.control(ul), ' in docs/cards.md.');
-    box.append(sum, ul, more);
-    return box;
+    box.append(sum, ul);
+    return [box, help.control(ul)];
   }
   function headEl() {
     const ctx = S.ctx, box = h('div', 'sh-head'), side = h('div', 'sh-head-side');
@@ -35,7 +36,7 @@ window.DASH_APP.part('heals-head', ({ S, h, swap, daysSaid, NOT_READ }) => {
       // jump's new address alone (goTo's set): put in this one, Back brought them back here.
       ctx.goTo('rules', RULES_AT);
     });
-    side.append(pill, h('span', 'sh-hint', 'Real bugs never expire'), h('span', 'sh-read'), aboutEl(), link);
+    side.append(pill, h('span', 'sh-hint', 'Real bugs never expire'), h('span', 'sh-read'), ...aboutEl(), link);
     box.append(side);
     return box;
   }

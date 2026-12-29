@@ -3,8 +3,9 @@
 For D7, the replay used the last 30 commits on main through `6584d8e67` that changed a file in
 `conveyor/lib/` or `conveyor/pylib/`. The newest commit comes first.
 
-Each count gives the number of reruns among **five traced test files** only. The counts exclude the rest
-of the suite. The two columns show how many files would run if the cache checked whole files or functions.
+The replay traced five files in `conveyor/tests/` only. They were `recordwhy.test.sh`, `askedtrim.test.sh`,
+`testselnot.test.sh`, `slicesrelbody.test.sh` and `askedfiled.test.sh`. The two columns show how many of
+these files would run again if the cache checked whole files or functions.
 
 | Main commit | Whole files | Functions |
 | --- | ---: | ---: |

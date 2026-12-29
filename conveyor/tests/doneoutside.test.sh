@@ -29,6 +29,7 @@ dosetup() { # <issue> [<before>] [<line>]
 }
 
 # A targeted retry lost the only evidence of the filing and asked about a staged change instead.
+# Both reviews lost the report and the measured result outside the DONE-OUTSIDE line.
 t_doneoutsideconfirm() {
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   dosetup 7 'issue="{\"body\":\"Done when: File the issue\"}"
@@ -37,12 +38,18 @@ t_doneoutsideconfirm() {
         printf "%s\n" "$2" > "$STUB/confirmation"
         printf "DONE-WHEN: D1 holds\nVERDICT: GO\n"
       else
+        printf "%s\n" "$2" > "$STUB/initial"
         echo "VERDICT: GO"
       fi > "$1.review"
       echo "{}"
-    }'
+    }' $'DONE-OUTSIDE: filed #8\n\n## Done when\nD1 met: #8 records 17 saved passes.'
+  local prompt
+  for prompt in "$STUB/initial" "$STUB/confirmation"; do
+    grep -qxF '> Filed the work as #8.' "$prompt" && grep -qxF '> D1 met: #8 records 17 saved passes.' "$prompt" \
+      || fail "outside review lost the report or its measured result in $prompt"
+  done
   grep -qxF 'D1: File the issue' "$STUB/confirmation" && grep -qxF '## Issue #8' "$STUB/confirmation" \
-    && grep -qxF 'DONE-OUTSIDE: filed #8' "$STUB/confirmation" && [ "$(cat "$STUB/closed")" = 7 ] \
+    && grep -qxF '> DONE-OUTSIDE: filed #8' "$STUB/confirmation" && [ "$(cat "$STUB/closed")" = 7 ] \
     || fail "missing targeted issue evidence or close after confirmation: $(st 'select(.step == "blocked") | .reason') $(cat "$T/$CASE/run.out" "$STUB/confirmation")"
 }
 

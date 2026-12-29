@@ -336,7 +336,7 @@ export const clone = (x) => JSON.parse(JSON.stringify(x));
 // tab) are each drawn as more than one panel, [id, title] in their part's order.
 export const SPLIT = {
   release: [['release', 'Release'], ['release-diffscan', 'Diff Scan']],
-  board: [['board-loop', 'Pause and stop'], ['board-push', 'Push and tests'], ['board', 'Held and queued issues']],
+  board: [['board-loop', 'Pause and stop'], ['board-push', 'Push & Checks'], ['board', 'Held and queued issues']],
   rules: [['rules-presets', 'Presets'], ['rules', 'Rules'],
     ['rules-produce', 'Queue forecast'], ['rules-prices', 'Model prices'], ['rules-issues', 'All open issues']],
   tests: [['tests', 'Tests'], ['tests-settings', 'Test settings']],
@@ -546,7 +546,7 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
     // The Benchmarks tab's history and a run's tasks (GET bench?repo=…[&run=…]): w.benchBody(url) is the server's JSON
     // for that address (null: it answers 502 with w.benchError); w.benchAsks lists the addresses asked.
     if (/^bench\?/.test(url)) {
-      assert.equal(opt, undefined, 'the benchmarks are read with a plain GET');
+      assert.ok(opt && Object.keys(opt).join() === 'signal' && opt.signal instanceof w.AbortSignal, `${url} is read with a plain GET and its abort signal`);
       (w.benchAsks = w.benchAsks || []).push(url);
       const b = w.benchBody ? w.benchBody(url) : null;
       return Promise.resolve(b ? { ok: true, status: 200, json: () => Promise.resolve(b) } : { ok: false, status: 502, text: () => Promise.resolve(w.benchError || 'no benchmarks') });
@@ -843,7 +843,7 @@ export const fail = (n, h, verdict, cases = ['mergeclean'], tail = null) => ({ c
 const file = (o) => ({ runs: [], timedRuns: 6, failedSteps: 0, flaky: 0, issue: null, slowOnPurpose: null, slower: false, ...o });
 export const TESTS = {
   settings: { slowIssues: false, slower: { share: 0.25, runs: 3, minRuns: 5 }, files: { 'conveyor/tests/e2e.test.sh': { slowOnPurpose: 'runs the whole loop' } },
-    survey: { on: 'off', hour: 3, last: null, next: null, hostOffset: 0 } },
+    survey: { on: 'off', hour: 3, last: null, next: null, hours: Array.from({ length: 24 }, (_, i) => Date.UTC(2026, 10, 10, i)) } },
   files: [
     file({ file: 'conveyor/tests/e2e.test.sh', cpu: 40, median: 39, change: 0.026, runs: [run(40, 30, 509, 1)], lastRun: { sec: 30, cpu: 40, clockPerCpu: 0.75 },
       slowOnPurpose: 'runs the whole loop', usual: 39 }),
@@ -1004,7 +1004,7 @@ export function full(now = T0) {
       lanes: { error: null, data: { records: [{
         repo: 'sample',
         fast: { present: true, branch: 'fix-123-fast', ahead: 2, subject: 'Second lane commit', first: 'First lane commit', dirty: 1, run: null, landing: { state: 'belt', card: 'c9-123', step: 'review', review: 1, of: 3, since: iso(now - 120000) } },
-        research: { present: true, branch: 'research-notes', ahead: 0, subject: null, first: null, dirty: 0, run: { startedAt: iso(now - 3600000), lastAt: iso(now - 60000), active: true, topic: 'Compare OCR vendors' } },
+        research: { present: true, branch: 'research-notes', ahead: 0, subject: null, first: null, dirty: 0, run: { startedAt: iso(now - 3600000), lastAt: iso(now - 60000), active: true, cli: 'codex', topic: 'Compare OCR vendors' } },
       }], cardsError: null } },
       cost: { error: null, data: {
         cards: { day: '2026-11-09', todayUsd: 4.25, weekUsd: 14, perLandedUsd: 1, landedAfter: { 1: 3, 2: 1, 3: 0, more: 0 }, unpricedSteps: 0, perCard: [
@@ -1050,7 +1050,7 @@ export const EMPTY = {
 // What each panel must say in each of its three states. Cost's per-card table reads as its cells run together: a
 // card's Today then its 7 days ('$0.00$6.25').
 export const SAYS = {
-  machine: { title: 'Projects and Foremen', count: '1', data: ['sample', 'Running', 'Cards at once2 of 3', 'Landed today2', 'Cost today$4.25',
+  machine: { title: 'Projects & Foremen', count: '1', data: ['sample', 'Running', 'Cards at once2 of 3', 'Landed today2', 'Cost today$4.25',
     'Rules: buildsP0, P1, P2, P3Follow-upsNeverarea:infra', 'Builderclaude-opus-5-5 · highReviewergpt-6.1-sol · medium', 'Open its Board', 'Open its rules',
     'Foremen', 'Foreman of sample', 'A session holds the role', 'claimed 2 h 00 min ago', 'last woken 10 min ago', '1 waiting on it', 'Conveyor: sample: blocked: #13'],
   empty: 'No project on the build machine', failed: 'The Board could not read the projects' },
@@ -1062,7 +1062,7 @@ export const SAYS = {
     'Turning P2 off would skip 2 of the 3 queued issues. Turning Follow-ups off would skip 1 of the 3 queued issues.',
     'Never build', 'labels Conveyor skips', 'area:infra', 'Cards at once', 'cards on the belt at once, in any step; a card that lands or pushes does not count', 'the default', 'Pause at the weekly Claude limit', 'Conveyor starts no new card when your weekly Claude use reaches this percent.', 'Off', '90%', '95%', '98%', 'Used44%',
     'Builder', 'Builds the card and fixes findings.', 'Reviewer', 'Reviews each round of changes.',
-    'Queue forecast', 'Ready to build', 'Waiting on another card', 'Held', 'Skipped by rules', 'Next up', '#21', 'Later', 'Last', 'Second half', 'waits on #20', 'ready',
+    'Queue Forecast', 'Ready to build', 'Waiting on another card', 'Held', 'Skipped by rules', 'Next up', '#21', 'Later', 'Last', 'Second half', 'waits on #20', 'ready',
     'Forecast for the queue: about $2.85.', 'Skipped', 'Infra thing', 'Conveyor never builds area:infra'],
   empty: 'No rules to show', failed: 'The Board could not read the rules' },
   needs: { title: 'Needs you', count: '3', data: ['Button copy', 'Staff see a new button.', 'Waiting for your yes', 'Broken build', 'tests failed twice', 'Blocked', 'Ship it?', 'Retry puts #13 back in the queue, and a new card builds it in its turn.', 'Blocked because: tests failed twice. Retry starts a new card, from the kept work if there is any.'], empty: 'Nothing needs you', failed: 'The Board could not read Needs you' },
@@ -1078,15 +1078,15 @@ export const SAYS = {
   // With no run going the tab opens on the Scoreboard (#1177), which reads the runs when it is shown.
   bench: { title: 'Benchmarks', count: '', data: ['Scoreboard', 'Plan a Run','This page answers: Which way of building a change resolves the most real issues', 'Reading the runs…'],
     empty: 'No benchmarks to show', failed: 'The Board could not read the benchmarks' },
-  landed: { title: 'Landed today', count: '2', data: ['Landed one', '2 reviews', 'started 10:30 AM', '30 min overall', 'landed 11:00 AM', '$2.50', 'Landed and pushed', 'follow-ups #31', 'Before deploy: Run migration 0004. Without it: the new column is missing. At db/0004.sql:1', 'Fixed before', 'Already fixed', '2 cards, $3.00 at list prices'], empty: 'No card landed today', failed: 'The Board could not read the landed cards' },
+  landed: { title: 'Landed Today', count: '2', data: ['Landed one', '2 reviews', 'started 10:30 AM', '30 min overall', 'landed 11:00 AM', '$2.50', 'Landed and pushed', 'follow-ups #31', 'Before deploy · Rollout action', 'Run migration 0004', 'Without it', 'the new column is missing', 'db/0004.sql:1', 'Fixed before', 'Already fixed', '2 cards, $3.00 at list prices'], empty: 'No card landed today', failed: 'The Board could not read the landed cards' },
   release: { title: 'Release', count: '', data: ['sample', 'Newest release v1.2.0', '2 changes since', 'Notes missing', '1.3.0.md in the state folder: missing: Draft notes writes it',
     'Draft notes', 'Show 2 changes'], empty: 'No project releases with Conveyor.', failed: 'The Board could not read the release state' },
-  declined: { title: 'Declined findings', count: '1', data: ['#63', '[P1] b.txt:2 no mark here', 'declined by the judge', '30 min ago', 'Why the judge declined it', 'its proof needs a stub built to misbehave', 'Build this finding (costs a build)',
+  declined: { title: 'Declined Findings', count: '1', data: ['#63', '[P1] b.txt:2 no mark here', 'declined by the judge', '30 min ago', 'Why the judge declined it', 'its proof needs a stub built to misbehave', 'Build this finding (costs a build)',
     'Dismiss (do not build)', 'Dismiss all shown (1)', 'Show every line'], empty: 'No declined finding', failed: 'The Board could not read the declined findings' },
-  health: { title: 'Health', count: '', data: ['buildhost', 'Reachable', 'Conveyor', 'Running', 'Last push', 'All pushed', 'Usage limit', '44% of the 7-day limit used', 'account default, noreply-a@example.com: build and fix and reviews', 'checks fine'], empty: 'No health reading yet', failed: 'The Board could not read Health' },
-  lanes: { title: 'Lanes', count: '', data: ['Fast lane', 'Not committed', '1 file changed, not committed', 'Branch:fix-123-fast', 'Landing: on the belt', 'Review1 of 3', 'Research lane', 'Working: Compare OCR vendors, last activity 1 min ago', 'Branch:research-notes'], empty: 'No lanes set up', failed: 'The Board could not read the lanes' },
-  cost: { title: 'Cost', count: '', data: ['$4.25', 'Cost of cards today', '$14.00', 'Cost of cards, last 7 days', '$1.00', 'Landed in the last 7 days3after 1 review1after 2 reviews', 'Per card, last 7 days', 'Landed days ago', '$0.00$6.25', 'Broken build', 'Blocked', '$0.75$3.50','Every session on this machine: $12.50 today, $80.00 this limit week.'], empty: 'No spend in the last 7 days', failed: 'The Board could not read Cost' },
-  metrics: { title: 'Metrics', count: '', data: ['Lead time (opened to landed)', 'Median1 h 58 min90th2 h 21 min', 'Passed first review', '66.7%', 'Findings per card', 'Block rate', 'Block rate50% 1timeout1visible change',
+  health: { title: 'Health Status', count: '', data: ['buildhost', 'Reachable', 'Conveyor', 'Running', 'Last push', 'All pushed', 'Usage limit', '44% of the 7-day limit used', 'account default, noreply-a@example.com: build and fix and reviews', 'checks fine'], empty: 'No health reading yet', failed: 'The Board could not read Health' },
+  lanes: { title: 'Lanes', count: '', data: ['Fast lane', 'Not committed', '1 file changed, not committed', 'Branch:fix-123-fast', 'Landing: on the belt', 'Review1 of 3', 'Research lane', 'Working: Compare OCR vendors, last activity 1 min ago', 'Branch:research-notes', 'codex'], empty: 'No lanes set up', failed: 'The Board could not read the lanes' },
+  cost: { title: 'Cost & Judge Replay', count: '', data: ['$4.25', 'Cost of cards today', '$14.00', 'Cost of cards, last 7 days', '$1.00', 'Landed in the last 7 days3after 1 review1after 2 reviews', 'Per card, last 7 days', 'Landed days ago', '$0.00$6.25', 'Broken build', 'Blocked', '$0.75$3.50','Every session on this machine: $12.50 today, $80.00 this limit week.'], empty: 'No spend in the last 7 days', failed: 'The Board could not read Cost' },
+  metrics: { title: 'Metrics & Projections', count: '', data: ['Lead time (opened to landed)', 'Median1 h 58 min90th2 h 21 min', 'Passed first review', '66.7%', 'Findings per card', 'Block rate', 'Block rate50% 1timeout1visible change',
     'Per landed card', 'Cost$4.50Tokens2.3M', 'claude-sonnet-5-5Cost$3.00Tokens1.5M', 'Waiting on the owner', 'Of the most, on average43.8% At most4','Load at most4.5Disk free at least0 GBMemory used at most12 GB', '1pushed', '1failed', '9cards ended7landed2blocked',
     'Landed one', 'Lead1 h 36 min', 'Waiting for room1 min', 'waited oncap2 minDepends on1 min', 'main broken by c4-6', 'Diff2filesAdded+30Removed−4','Weekly limit2 pts', 'Findings2P11P2', 'Old record', 'Lead—', 'Diff—', 'blocked: timeout',
     'Landed, today / 7 days', 'Card picked to landed (median)','Passed first review', 'Cost per landed card', 'All numbers', 'Recent cards',

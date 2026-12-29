@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Self-heals tab's Harm or self-heals control, under What is a self-heal? (parts/heals-page.js asks for it by name,
+// The Self-heals tab's Harm or self-heals control, beside What is a self-heal? (parts/heals-head.js asks for it by name,
 // DASH_APP.use). On index.html it is a button that opens the help dialog in the Board: a modal in the one overlay slot
 // (parts/ct-overlays.js; Esc and Done close it and give the focus back to the button) that shows the rules of the list
-// it opens from, as they are drawn then, and a link to the full rules in docs/cards.md. On index.html, which has no
-// overlay slot, it is that link.
+// it opens from, as they are drawn then, and a link to the full rules in docs/cards.md. Without an overlay slot it is that link.
 (() => {
   'use strict';
   let h, doc;

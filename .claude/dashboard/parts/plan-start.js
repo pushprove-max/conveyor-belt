@@ -343,7 +343,6 @@
     startBtn.append(' ', costHintEl(h, ctx, null, seat));
     const update = () => {
       const used = CT().planStartText(dr).length;
-      count.hidden = !used || (issue && !dr.brief);
       count.textContent = `${used.toLocaleString('en-US')} / ${brief.maxLength.toLocaleString('en-US')} characters`;
       const needProject = Boolean(api.projectRepos?.length);
       const project = dr.targetRepo;
@@ -372,10 +371,10 @@
   }
   function composerBox(h, { saved, dr }, card) {
     const box = h(saved ? 'details' : 'section', 'new-plan');
-    const heading = h(saved ? 'summary' : 'h2', null, 'New plan');
+    const heading = h(saved ? 'summary' : 'h2', null, 'Start a Plan');
     heading.id = 'plan-new';
     if (saved) {
-      box.open = Boolean(dr.composing || CT().planDraftState(dr).hasDraft);
+      box.open = dr.composing !== false || CT().planDraftState(dr).hasDraft;
       heading.addEventListener('click', () => { dr.composing = !box.open; });
     }
     box.append(heading, card);

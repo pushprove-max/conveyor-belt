@@ -322,6 +322,64 @@ def priced_steps(db, folder, prices=None):
                     yield views.enc(step)
 
 
+def bench_prices(db, request, prices):
+    """Mean session cost for each requested model, or all sessions for the empty name."""
+    # Keep only the usage needed to estimate a model with no priced sessions.
+    # Read the requested models after the scan so the shell can resolve the
+    # builder and the saved recipes while SQLite reads the published steps.
+    totals = {}
+    steps = []
+    if meta(db):
+        # A rebuild writes next_step. Only step has finished prices.
+        for usd, detail in db.execute("""
+                SELECT usd, json_extract(detail,'$.pricedAs','$.time','$.usage','$.unread','$.step')
+                FROM step WHERE usd>0"""):
+            model, when, usage, unread, kind = json.loads(detail)
+            for key in (("", model) if model else ("",)):
+                total, count = totals.get(key, (0, 0))
+                totals[key] = total + usd, count + 1
+            steps.append((when, usage, unread, kind))
+    models = json.load(request)
+    if not isinstance(models, list) or not all(isinstance(m, str) for m in models):
+        raise ValueError("benchmark models must be a JSON list of strings")
+    result = {}
+    for model in set(models):
+        if model in totals:
+            total, count = totals[model]
+            result[model] = {"session": total / count}
+        elif steps:
+            with PRICE_LOCK:
+                estimate = trial_mean(steps, model, prices)
+            if estimate is not None:
+                result[model] = {"session": estimate, "estimate": True}
+        result.setdefault(model, {"session": None})
+    return result
+
+
+def trial_mean(steps, model, prices):
+    """Reprice a single model's tokens without building a card's per-model report.
+    As in work_cost, exclude unread estimates and keep the rate on each step's date."""
+    from .snapshot import healthin
+    pricing = healthin.dashboard(SimpleNamespace(code=str(Path(__file__).resolve().parents[1])))._pricing
+    pricing._reset_builtins()
+    pricing.use_prices(prices)
+    rate = pricing.known(model)
+    calc = pricing._CardPricing(False, None)
+    amounts = []
+    for when, usage, unread, kind in steps:
+        step = {"time": when, "usage": usage, "unread": unread, "step": kind, "model": model}
+        if calc.unread(step):
+            continue
+        counts = calc.nums(usage, ("input", "write", "write1h", "read", "output"))
+        if rate and counts:
+            usd = calc.single_usd(step, counts, rate)[0]
+        else:
+            usd = calc.usd(step, None)[0]
+        if usd is not None:
+            amounts.append(usd)
+    return round(sum(amounts), 4) / len(amounts) if amounts else None
+
+
 def price(row, config):
     from .snapshot import healthin
     if row["steps"]:

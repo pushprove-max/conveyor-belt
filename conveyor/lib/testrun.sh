@@ -657,7 +657,8 @@ testcap() { # <file>...
 # is read as no map (the links and the names still give tests), a change to a test map of the project's own (the
 # pack's test.map path) selects, with its links' tests, the tests of each source the map changes, those it gave the
 # source before and those it gives now (as the project's selector of the changed tests runs them, whose count the stop
-# on a card's run allows: watch(), lib/session.sh), and a change that selects none prints the first line alone. Given two commits, the change between them stands in for the staged change (a landing's own change, pushtests(), lib/push.sh).
+# on a card's run allows: watch(), lib/session.sh), and a change that selects none prints the first line alone.
+# Given two commits, testsel() uses the change between them in place of the staged change.
 # A helper, setup, fixture, mock or stub file (or one in a folder inside a test folder whose name holds such a word,
 # tests/usage-stub/; a folder above the test folder, as mock-server/tests/, counts only by its whole name), that many
 # tests may read (shared): no test of its own (testsel(), listcmd()). A file named as a test (<name>.test.<ext>,

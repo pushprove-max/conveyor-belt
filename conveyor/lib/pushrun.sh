@@ -138,7 +138,7 @@ pushchanged() { # <worktree> <failed files> <landing>...
 
 # Only the selection moves forward. The failure search and batch checks still need all landings.
 pushresume() {
-  local prev commits l links selected tracked newer=() results
+  local prev commits='' l links selected tracked newer=() results history commit tree parent others base
   if ! results=$(jq -esr '
     def files: type == "array" and all(type == "string" and length > 0 and (test("[\\n\\r]|(^|/)\\.\\.(/|$)|^/") | not));
     select(length == 1) | .[0] | select(keys == ["chosen","failed","key","passed","sha"]
@@ -155,12 +155,29 @@ pushresume() {
     return 1
   fi
   # Settings or a hand commit can invalidate passes, but a tracked failure still needs a retry.
-  priorfailed=$(jq -r '.failed[]?' "$failedrun") || return 1
+  priorfailed=${results#"$prev"}
+  priorfailed=${priorfailed#$'\n'}
   if [ -z "$resultkey" ] || [ "$resultkey" != "$(jq -r .key "$failedrun")" ]; then
     echo "conveyor: push test settings, commands or tools changed or could not be read since $prev" >&2
     return 1
   fi
-  commits=$(git rev-list "$prev..$sha") || return 1
+  # A PR can bring in a second history without changing main's tree. Only that merge is free.
+  history=$(git log --first-parent --format='%H %T %P' "$prev..$sha") || return 1
+  base=$sha
+  while read -r commit tree parent others; do
+    [ -n "$commit" ] || break
+    base=$parent
+    if [ -n "$others" ]; then
+      local before
+      before=$(git rev-parse "$parent^{tree}") || return 1
+      [ "$tree" != "$before" ] || continue
+    fi
+    commits+=${commits:+$'\n'}$commit
+  done <<<"$history"
+  if [ "$base" != "$prev" ]; then
+    echo "conveyor: failed push $prev is outside the first-parent history of $sha" >&2
+    return 1
+  fi
   for l in "${lands[@]}"; do
     [[ $'\n'$commits$'\n' != *$'\n'"${l%% *}"$'\n'* ]] || newer+=("$l")
   done
@@ -225,6 +242,8 @@ pushprobe() {
 }
 
 pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
+  # A PR supplies the pass path by temporary assignment. A nested push must use its own state.
+  export -n PUSHTESTED
   local c=$1 n=$2 sha=$3 wt=$CARDS/pushtest lands=() fs=() bad=() l f s i tc fc lm by old what why='' all='' x took=$SECONDS tested=${PUSHTESTED:-$PUSHED.tested}
   local -A fat=() # why each failed file failed (pushfile()), which the reason gives after the landing that broke it
   local mode trace='' skip run=() how=one TC_CMD skipped=0 FS_STORED

@@ -536,7 +536,7 @@ def _panel_cost(records, cerr, lim):
         sessions = {
             "todayUsd": g(lim_obj, "today", "spentUsd"),
             "todayComplete": bool(tc),
-            "outside": g(lim_obj, "outside"), "outsidePartial": g(lim_obj, "outsidePartial"),
+            "outside": g(lim_obj, "outside"),
             "buildCosts": [g(r, "snap", "cost", "outside") for r in records or []],
             "weekUsd": g(lim_obj, "cost", "week"),
             "unpricedRequests": g(lim_obj, "cost", "unpricedRequests"),
@@ -545,7 +545,6 @@ def _panel_cost(records, cerr, lim):
         "error": None,
         "data": {
             "cards": None if records is None else _cost_cards(records),
-            "costAlerts": [_tag(x, r) for r in records or [] for x in g(r, "snap", "cost", "alerts") or []],
             "cardsError": cerr,
             "sessions": sessions,
             "sessionsError": g(lim, "error"),

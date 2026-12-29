@@ -102,6 +102,7 @@ test('Suite Reset: the open asks for the report, four tiles, the files of a pres
   tile(w, 'never').click();
   assert.equal(tile(w, 'never').getAttribute('aria-pressed'), 'true');
   const files = Array.from(view(w).querySelectorAll('.tests-reset-file'), (r) => r.dataset.file);
+  assert.match(fileRow(w, 't/h.test.sh').textContent, /last change 12\/01\/2026/, 'a git date must not move to the previous day');
   assert.equal(files.length, 50, 'the first page of the tile');
   assert.ok(files.every((f) => f === 't/h.test.sh' || f.startsWith('t/n')), `a file of another class: ${files}`);
   assert.ok(view(w).querySelector('[data-act="list-more"]').textContent.includes('Show 50 more'));

@@ -10,6 +10,16 @@ for (const name of ['update-rules', 'health-clis-rules']) {
 const { count, table } = win.HEALTH_CLIS;
 const row = (state) => ({ state, busyCards: [], busyProcesses: [] });
 
+test('the roster counts a CLI once across two machines and never reports unknown workers as idle', () => {
+  const cli = row('up-to-date');
+  const data = { twoMachine: true, host: { clis: { claude: cli } }, history: [], drift: { clis: { claude: {} } },
+    local: { clis: { claude: { ...cli, busyProcesses: [{ role: 'review', pid: 42 }] } } } };
+  const result = table(data);
+  assert.deepEqual([result.tracked, result.drift, result.busy], [1, 1, 1]);
+  data.host.busyUnknown = true;
+  assert.equal(table(data).busy, null);
+});
+
 test('a timeout before smoke shows the update error without blaming smoke', () => {
   const history = [{ machine: 'host', status: 'failed', smokeOk: null, error: 'update timed out after 300s' }];
   const result = table({ host: { clis: {} }, history }).history[0];

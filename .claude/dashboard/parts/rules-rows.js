@@ -279,7 +279,7 @@
     ['split', ['split-donewhen', 'split-files', 'split-areas', 'split-chars'], (c, r) => r.split === 'off', 'Split large issues is Off: these limits apply once it is Shadow or On.'],
     ['judge', ['judge-always'], (c) => c.judgeOn !== true, 'The Judge is Off: these kinds apply once it is On.'],
     ['land-as', ['pr-merge'], (c) => landNow(c) !== 'pr', 'Send landed cards to is Main: there is no pull request to merge.'],
-    ['suite-mode', ['atonce'], (c) => c.suiteMode === 'serial', 'Release suite mode is One by one: a release runs one test file at a time unless you pick In parallel for it. Run full test suite and Push landed in Push and tests still use this.'],
+    ['suite-mode', ['atonce'], (c) => c.suiteMode === 'serial', 'Release suite mode is One by one: a release runs one test file at a time unless you pick In parallel for it. Run full test suite and Push landed in Push & Checks still use this.'],
     ['testskip', ['teststep'], (c, r) => r.testskip === true, 'Run the Test step is Off: there is no Test step to skip.'],
   ];
   // Each such row sits under its rule's row (data-parent), dimmed while that rule is off (data-dim), with the note; its

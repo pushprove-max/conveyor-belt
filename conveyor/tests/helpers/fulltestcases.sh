@@ -7,7 +7,10 @@ ftpushdone() { flock -w "${WAIT_CEILING:-120}" "$ST/release.landing" true && [ !
 # Cached templates for cases starting from a landed card on main (rules.push off, test.full set): made once per run
 # under a lock so parallel workers do not race to build duplicates.
 ftlandmake() { # <folder>
-  ( CASE=${1#"$T/"}; setup "[$(issue 7 2026-01-01)]"; ftland; ckpt_end )
+  ( CASE=${1#"$T/"}; setup "[$(issue 7 2026-01-01)]"
+    # In ftsuite, net.test is a failed step with no file. The other results name tracked files.
+    touch "$R"/{ok,code,old,flaky}.test && git -C "$R" add ok.test code.test old.test flaky.test || exit 1
+    ftland; ckpt_end )
 }
 ftnowmake() { # <folder>
   ( CASE=${1#"$T/"}; ftnow; ckpt_end )

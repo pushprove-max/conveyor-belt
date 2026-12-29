@@ -204,10 +204,17 @@ t_termread() {
   echo '{"blocked":[]}' > "$HOME/health"
   local wake=$T/fd/pending/block.wake p
   printf '%s\n' 'Conveyor: alpha: blocked: #7' 'alpha: #7 is blocked since 2026-12-08T09:58:00Z: tests failed' > "$wake"
-  WAITS=$SRC/../tests/wait.sh bash "$SRC/waiter.sh" <<<'{"session_id":"s1"}' & p=$!
+  # Waiting for the waiter alone left its detached reviver alive. All descendants inherit fd 6.
+  mkfifo "$T/alive" || fail "cannot make the waiter barrier"
+  WAITS=$SRC/../tests/wait.sh bash "$SRC/waiter.sh" 6>"$T/alive" <<<'{"session_id":"s1"}' & p=$!
+  exec 6<"$T/alive"
   wait_until "test -f $HOME/reading" || fail "waiter never read health"
   PYTHONPATH=$SRC/.. pylockat off </dev/null || fail "off failed to stop the waiter"
   wait "$p" || fail "waiter did not stop cleanly"
+  local rc=0
+  read -r -t "$WAIT_CEILING" _ <&6 || rc=$?
+  exec 6<&-
+  [ "$rc" = 1 ] || fail "waiter descendants did not close the pipe after off (read $rc)"
   [ -f "$HOME/returned" ] || fail "health did not return while off waited for the lock"
   [ -s "$wake" ] || fail "waiter processed health after TERM and removed the wake"
 }

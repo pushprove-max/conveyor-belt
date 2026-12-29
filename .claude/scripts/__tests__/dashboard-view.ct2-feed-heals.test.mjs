@@ -58,7 +58,7 @@ test('a panel kept through a read error takes a new Time into its time tooltips'
   const before = times().map((t) => t.dataset.form);
   $(w, '#customize-open').click();
   $(w, '#customize input[name="choice-time"][value="24-hour"]').click();
-  assert.equal(w.document.getElementById('clock').textContent, '12:00:00', 'the page is in 24-hour Time');
+  assert.equal(w.document.getElementById('clock').textContent, '12:00:00 EST', 'the page is in 24-hour Time');
   const after = times().map((t) => t.dataset.form);
   assert.ok(after.every((f, i) => f !== before[i]), `Time 12-hour -> 24-hour: each kept tooltip is in the new form (${before} -> ${after})`);
 });

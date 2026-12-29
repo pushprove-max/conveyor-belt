@@ -36,6 +36,7 @@ def issuepick: .step == "seats" and .card == "seats-\(.issue)";
 # own) and rounds then (card.sh loopstop()), else null. One line: history reviews (revdetail(), lib/donewhen.sh) reads it.
 def loopend: if (.stop | type) == "string" then {stop, own: .pass, rounds} else null end;
 def endline: {step, result, sha, reason, retriedWhy, tail, kept, time, retriedAt, followups, rollout, diff, paths, batch, limit, waitsOn, filing, open};
+def checkfailed: if (.step | IN("build", "fix", "rebase")) and ((.doneWhen.failed? // []) | length > 0) then true else null end;
 def stepname: if type == "string" then {build:"build", lint:"lint", review:"review", fix:"fix", test:"tests", fit:"fit", land:"landing"}[.] else null end;
 # Keep a start through its own result, including calls beside the step. Also read by recordsnow.
 def lateststart:
@@ -172,7 +173,7 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                waits,
                # A build, fix or rebase line whose Done-when check failed items: the fix that starts next is the reply
                # check's (donewhen.sh checked()), which the track draws on the step of the session it checks.
-               checkFailed: (if (.step | IN("build", "fix", "rebase")) and ((.doneWhen.failed? // []) | length > 0) then true else null end),
+               checkFailed: checkfailed,
                stop: (if .step != "blocked" then null else .reason | if startswith($nodeps) then "deps" elif startswith("worktree:") then "worktree" elif startswith("brief:") then "brief" elif startswith($yes) or startswith($lintyes) then "yes" else null end end),
                # A review's judge: {ran: true, accepted, declined, outside (how many findings it accepted, declined and found
                # outside the card's change, filed as follow-ups; outside only when it found any), selfheals (how many it wrote to

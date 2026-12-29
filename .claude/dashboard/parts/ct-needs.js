@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Action Dock header and filters follow the groups that panels/needs.js drew.
+window.CT_NEEDS = function drawNeeds(ctx) {
+  'use strict';
+  const { app, p, el, dock, keyed, fig, h, counts, c } = ctx;
+  const CT = window.CT_SHELL;
+  // Its count, the project Scope shows (none at every project: the mockup's M7374), and Expand or Compact.
+  function drawDockHead() {
+    const n = c ? c.all : null, count = el.querySelector('.dock-count'), wide = el.querySelector('#dock-expand-btn');
+    const scope = el.querySelector('.dock-scope'), one = app.projectOnly();
+    if (keyed(count, [n])) count.replaceChildren(app.chip(`${fig(n)} open`, n === null ? 'quiet' : n ? 'warn' : 'ok'));
+    if (keyed(scope, [one])) scope.replaceChildren(...(one ? [app.tag(one)] : []));
+    if (keyed(wide, [dock.wide])) {
+      wide.title = dock.wide ? 'Switch to compact dock' : 'Expand Needs You to 1080px at most';
+      wide.setAttribute('aria-label', dock.wide ? 'Compact dock' : 'Expand dock');
+      wide.replaceChildren(app.icon(dock.wide ? 'shrink' : 'expand'));
+    }
+  }
+  // Keep all five counts together, including zeroes. When a filter empties, focus follows the selection.
+  function drawFilters() {
+    const pilot = el.querySelector('#btn-autopilot-drawer');
+    const board = app.lacks('board') ? null : app.partData('board');
+    const repo = board ? app.project(board)?.repo : app.projectOnly();
+    const a = CT.autopilotOf(app.partData(CT.DOCKED), repo);
+    const label = CT.autopilotLabel(a);
+    if (keyed(pilot, [label])) pilot.textContent = label;
+    const box = el.querySelector('.dock-filters'), on = c ? CT.DOCK_FILTERS : [];
+    app.setHidden(box, !on.length);
+    if (!keyed(box, [on, c, dock.filter])) return;
+    const was = box.contains(document.activeElement) ? document.activeElement.dataset.dockFilter : null;
+    box.replaceChildren(...on.map(([k, label]) => {
+      const b = h('button', `tab dock-fbtn${dock.filter === k ? ' active' : ''}`);
+      b.type = 'button'; b.dataset.dockFilter = k; b.setAttribute('aria-pressed', String(dock.filter === k));
+      b.disabled = k !== 'all' && !c[k];
+      b.append(h('span', null, label), h('span', 'ct-mono', ` (${c[k]})`));
+      return b;
+    }));
+    if (!was) return;
+    const again = box.querySelector(`[data-dock-filter="${was}"]:enabled`) || box.querySelector('[aria-pressed="true"]');
+    if (again) DASH_FOCUS.focusQuiet(again); else { p.el.tabIndex = -1; DASH_FOCUS.focusQuiet(p.el); }
+  }
+  // The panel's groups under the mockup's sections (CT.dockSections, M6850-6862): each section's head, its title and
+  // count, before its groups. A group's own title shows under Pipeline & System Alerts alone (ct-shell.css). Each section is
+  // one bordered deck (ct-shell.css): its head opens it, each of its groups carries its key (data-dock-in), and its last
+  // group shown closes it (data-dock-end). The groups stay children of the panel's body, where panels/needs.js finds
+  // them. The nodes move only when their order is wrong: a node moved loses the focus in it.
+  function drawSections() {
+    const groups = Array.from(p.body.querySelectorAll('section.group[data-group]')), box = groups.length ? groups[0].parentElement : p.body;
+    const heads = new Map(Array.from(box.querySelectorAll(':scope > .dock-sec'), (x) => [x.dataset.dockSec, x])), want = [];
+    CT.dockSections(groups.map((g) => g.dataset.group), counts).forEach((s) => {
+      const head = heads.get(s.key) || h('h3', 'dock-sec'), gs = s.groups.map((k) => groups.find((g) => g.dataset.group === k));
+      heads.delete(s.key);
+      app.setData(head, 'dockSec', s.key);
+      if (keyed(head, [s.title, s.n, s.tone])) head.replaceChildren(h('span', null, s.title), app.chip(fig(s.n), s.n === null ? 'quiet' : s.tone));
+      app.setHidden(head, gs.every((g) => g.hidden));
+      app.setAttr(head, 'data-dock-off', CT.dockShows(dock.filter, s.key) ? null : '');
+      const end = gs.filter((g) => !g.hidden).pop();
+      gs.forEach((g) => {
+        app.setAttr(g, 'data-dock-alert', s.key === 'alerts' ? '' : null);
+        app.setAttr(g, 'data-dock-in', s.key);
+        app.setAttr(g, 'data-dock-end', g === end ? '' : null);
+      });
+      want.push(head, ...gs);
+    });
+    heads.forEach((x) => x.remove());
+    // They go before the line that says the snapshot is behind (ctx.behind, app-tabs.js), which stays under the groups.
+    const now = Array.from(box.children).filter((x) => want.includes(x)), tail = box.querySelector(':scope > .behind');
+    if (now.length !== want.length || now.some((x, i) => x !== want[i])) { if (tail) tail.before(...want); else box.append(...want); }
+  }
+  drawDockHead();
+  drawFilters();
+  drawSections();
+  p.body.querySelectorAll('section.group[data-group]').forEach((g) => app.setAttr(g, 'data-dock-off', CT.dockShows(dock.filter, g.dataset.group) ? null : ''));
+};

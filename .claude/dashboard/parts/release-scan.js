@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Release panel's diff scan warnings (above the version and Release <version> in panels/release.js, which asks
+// The Release panel's diff scan warnings (below the version and Release <version> in panels/release.js, which asks
 // for it by name: DASH_APP.use): the snapshot's release.patternWarnings, release-prep's diff scan from the newest tag
 // to the commit it tested (lib/relscan.sh): {sha, baseTag, count, items: [{kind, id, severity, file, line, summary}],
 // error}. A callout shows while count is 1 or more, with each warning kept (at most 20) and its file:line; none for
@@ -77,8 +77,8 @@
     const repoUrl = repoOf(ctx, rec);
     ul.append(...lines.map((l) => fill(ctx, h('li'), l, repoUrl, pw)));
     if (n > lines.length) ul.append(fill(ctx, h('li'), `${n - lines.length} more not shown here.`));
-    box.prepend(h('strong', 'why-label', 'Diff scan warnings'));
-    const id = `release-${VIEW}`, go = h('a', 'btn btn-quiet release-scan-open', 'Open the Diff Scan');
+    box.prepend(h('strong', 'why-label', 'Diff Scan Warnings'));
+    const id = `release-${VIEW}`, go = h('a', 'btn btn-quiet release-scan-open', 'Open the Diff Scan →');
     go.href = ctx.panelHref(id); go.dataset.act = 'release-scan-open';
     go.addEventListener('click', (e) => { if (plain(e)) return; e.preventDefault(); ctx.goTo(id); });
     box.append(ul, go);
@@ -157,7 +157,7 @@
   const WHY_MAX = 200;  // a reason's most characters, as the Board server takes it
   const keyOf = (repo, pw, x) => JSON.stringify([repo, pw.sha, pw.baseTag, x.id, x.file, x.line]);
   // A warning release-scan dismiss takes: a pattern id and a line (a cascade has neither).
-  const dismissable = (x) => typeof x.id === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(x.id) && Number.isInteger(x.line) && x.line > 0;
+  const dismissable = (x) => x.kind !== 'cascade' && typeof x.id === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(x.id) && Number.isInteger(x.line) && x.line > 0;
   const idChip = (ctx, id) => ctx.h('span', 'chip chip-quiet release-scan-id', id);
   // A control of the warning of key k, w as this draw has it: fn(k, w) on a click. A node ctx.patch keeps takes this
   // draw's listeners (carry(), parts/app-parts.js), so the click reads the draw now.
@@ -371,7 +371,7 @@
     li.appendChild(h('div', 'row-main')).append(h('span', 'title', String(rec.repo || '')));
     const say = (s) => li.appendChild(fill(ctx, h('p', 'row-meta'), s));
     if (!obj(pw)) { say(noScanText(rec)); return li; }
-    const run = scanRun(rec), at = run && typeof run.since === 'string' ? ` by release-prep at ${ctx.when(run.since)}` : '';
+    const run = scanRun(rec), at = run && typeof run.since === 'string' ? ` by release-prep at ${ctx.when(run.since, { showZone: true })}` : '';
     const n = found(pw);
     if (typeof pw.baseTag !== 'string') { say(`No release is tagged yet, so the diff scan${at} read no commits.`); return li; }
     const err = typeof pw.error === 'string' ? line(pw.error) : '';

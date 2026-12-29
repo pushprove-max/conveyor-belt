@@ -51,6 +51,11 @@ t_tcpruneshared() {
   fx_wt 'echo true > card.test.sh' main.test.sh true
   # shellcheck disable=SC2016 # expanded by fx_in
   fx_in 'cachedeps() { echo "$STUB/tracer.so"; }
+    # Git 2.34 refused -z and stopped every store above the limit.
+    git() {
+      [[ " $* " != *" worktree list "*"-z "* ]] || return 129
+      command git "$@"
+    }
     TC_CMD=run TC_KEEP=1
     echo "F card.test.sh" > "$STUB/reads"
     tc_store "$FXWT" card.test.sh "$STUB/reads" 0 || exit 10

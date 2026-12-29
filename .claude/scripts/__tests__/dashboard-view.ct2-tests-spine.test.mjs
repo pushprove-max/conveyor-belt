@@ -63,7 +63,8 @@ test('Tests page head: a warning chip linked to Skip the Test step while runs is
   off.panels.tests.data.tests.spine.runs = false;
   const w = show(off), a = tp(w).querySelector('a[data-act="spine-rule"]');
   assert.ok(a, `no Spine warning in the Tests page head: ${tp(w).outerHTML.slice(0, 600)}`);
-  assert.equal(a.textContent, 'The Spine is set, but cards do not run it: Skip the Test step is on');
+  assert.equal(a.textContent, 'Spine off');
+  assert.equal(a.title, 'The Spine is set, but cards do not run it: Skip the Test step is on');
   assert.ok(a.querySelector('.chip.chip-warn'), `the warning is not a warning chip: ${a.outerHTML}`);
   assert.equal(new URL(a.href, 'https://board.example.com/').searchParams.get('rule'), 'testskip', `the link: ${a.href}`);
   next(w, withSpine());
@@ -84,11 +85,10 @@ test('Tests page head: the Spine warning of a steered project links to that proj
   assert.deepEqual(['rule', 'repo', 'project'].map((k) => url.searchParams.get(k)), ['testskip', 'b', null], `the link: ${a.href}`);
 });
 
-// Bug it catches: a snapshot from an engine with no spine part (or one with an empty list) breaks the Tests page, or
-// draws a Spine filter or chip of nothing.
-test('Tests: a snapshot with no spine part draws no Spine chip and no Spine filter', () => {
+test('Tests: no Spine keeps the zero-count filter without marking unrelated files', () => {
   const w = show(snap());
-  assert.equal(spineFilter(w), null, 'a Spine filter with no spine part');
+  assert.equal(spineFilter(w).textContent, 'Spine 0');
+  assert.equal(spineFilter(w).disabled, true);
   assert.deepEqual(names(w), [X, E2E, MERGE].sort(), 'the rows with no spine part');
   for (const f of [X, E2E, MERGE]) assert.ok(!hasSpine(w, f), `a Spine mark on ${f} with no spine part: ${chips(w, f)}`);
 });

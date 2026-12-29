@@ -10,7 +10,7 @@
 // the snapshot's drafts and main's written say; a version with no notes says so under it) with two buttons, always both: a run button whose
 // label follows the state, and Release <version>, disabled with what it waits for in its text until the version has
 // notes (its draft in the state folder, or notes on main) and the suite passed on main's head (a full test run that passed there counts), and for a version released
-// already; above them, release-prep's diff scan warnings (parts/release-scan.js), which disable nothing, with a shortcut to the Tests
+// already; below them, release-prep's diff scan warnings (parts/release-scan.js), which disable nothing, with a shortcut to the Tests
 // tab's Diff Scan (a panel of this part, from the same file: diffPanel()); and the
 // changes since the tag, closed until opened. Each button acts on a
 // second click. Draft notes, Run the full test suite, Run suite again and Run again on the new main send `conveyor.sh release-run prep
@@ -401,7 +401,8 @@
     li.dataset.state = state;
     mark.dataset.state = state;
     m.setAttribute('aria-hidden', 'true');
-    box.append(m, h('span', 'step-name', name));
+    const title = { 'Release notes': '1. Release Notes', 'Full suite': '2. Full Release Suite', Release: '3. Release' };
+    box.append(m, h('span', 'step-name', title[name]));
     mark.append(box);
     // The line is a text, or a span that holds a time as well (the suite's): a span goes in as it is, as h() writes
     // only text.
@@ -760,7 +761,7 @@
       any.title = `Make the tag v${v} and the GitHub release over this failed suite. Its status stays failed, and the release says who released it over which failures.`;
       s2.append(ctx.twice(any, 'final', ask, () => send(ctx, rec.repo, ['anyway', v], `Release ${v} started over the failed suite.`)));
     }
-    const steps = h('ol', 'rows numbered compact release-steps');
+    const steps = h('ol', 'rows release-steps');
     steps.append(s1, s2, s3);
     // The version and two buttons, always both: the run button (its label follows the state) sends release-run prep
     // <version>, which releases nothing; Release <version> sends release-run <version> (the green suite run, or the
@@ -772,8 +773,8 @@
     const [label, ask, title, what] = s.moved ? ['Run again on the new main', 'Click again to run the suite on the new main',
       'Run the whole suite on main\'s head. It releases nothing.', 'The suite runs again on the new main.']
       : !notes ? ['Draft notes', 'Click again to draft the notes', `release-prep writes a draft of the release notes to ${v}.md in the state folder, then runs the whole suite on main's head. It releases nothing. The release writes the draft as docs/releases/${v}.md.`, 'The notes draft is being written, then the suite runs.']
-      : [s.passed || s.notStarted ? 'Run suite again' : 'Run the full test suite', 'Click again to run the suite', 'Run the whole suite on main\'s head. It releases nothing.', 'The suite is running.'];
-    const btn = h('button', 'btn', label);
+      : [s.passed || s.failed || s.notStarted ? 'Run suite again' : 'Run the full test suite', 'Click again to run the suite', 'Run the whole suite on main\'s head. It releases nothing.', 'The suite is running.'];
+    const btn = h('button', 'btn btn-primary', label);
     btn.type = 'button'; btn.dataset.act = 'release-prep'; btn.title = title;
     btn.disabled = s.going || s.closing || !VERSION.test(v);
     const waits = waitsOf(v, m, s, run, notes, green);
@@ -805,7 +806,7 @@
     ctx.twice(rel, 'spend', `Click again to release ${v}. ${suiteSaid}.`, () => {
       if (!waits) start([v], `Release ${v} started.`, !s.reuse && !(green && !s.passed));
     });
-    go.append(input, btn, rel);
+    go.append(h('span', 'board-label', 'Next version'), input, btn, rel);
     // Release without tests (`release-run skip <version>`, actions.json release-skip): the tag and the GitHub release with
     // no suite run, a release-prep of that version under way stopped first. When it shows, for which version and when a
     // click can send it: skipOf() (parts/release-skip.js), as the Pulse pane offers it. It is disabled too while a click's
@@ -833,7 +834,7 @@
       t.setAttribute('role', 'status');
       go.append(t);
     }
-    // The diff scan's warnings above the version and Release, which they never disable (parts/release-scan.js).
+    // The diff scan's warnings follow the controls and never disable Release (parts/release-scan.js).
     const scan = window.DASH_APP.use('release-scan', { list }).scanPart(ctx, m.patternWarnings, rec);
     card.append(head);
     if (m.versionCommandMissing === true) {
@@ -841,7 +842,7 @@
         'The release will tag the commit and write release notes. Your version files will stay unchanged. To update them, set `release.versionCommand` in `.conveyor/project.json`.',
         null, new Set(), 'why'));
     }
-    card.append(steps, ...(scan ? [scan] : []), go);
+    card.append(go, ...(scan ? [scan] : []), steps);
     // The question shows while it is of the version in the field and the button pressed can still run: no run under
     // way, and Release waiting for nothing.
     const a = asking.get(rec.repo);

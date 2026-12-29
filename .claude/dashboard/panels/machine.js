@@ -16,15 +16,8 @@
 // The same part draws All projects, first on the Rules tab (<PART>-all, below).
 (function () {
   const PART = 'machine';
-  const LIMIT = 'paused by all-projects daily limit';
+  const { MACHINE_LIMIT: LIMIT, machineStateLabel: stateLabel } = window.DASH_APP;
   const STATE = { running: 'ok', paused: 'warn', stopped: 'bad', 'paused by guard': 'warn', [LIMIT]: 'warn', 'control record unreadable': 'bad' };
-  // A state is said in the Board's words: its record's name for an unread record is not one of them, and the
-  // all-projects limit's chip is the machine head's (head.js).
-  const WORDS = new Map([['control record unreadable', 'Settings not read'], [LIMIT, 'Paused by the all-projects daily limit']]);
-  function stateLabel(state) {
-    const label = window.DASH_APP.stateLabel(state);
-    return WORDS.get(state) || label.charAt(0).toUpperCase() + label.slice(1);
-  }
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   // The share of the all-projects daily limit where no project starts a new card (machinedaywhy(),
   // conveyor/lib/records.sh): All projects' bar and Machine Pulse (parts/ct-shell.js) put their mark there.
@@ -50,7 +43,7 @@
     const list = names.map(String);
     return isGroup && list.length > 1 ? list : [list[0]];
   };
-  window.DASH_MACHINE_RULES = { limitedRepos, meterOver, foremanLinks, PAUSE_AT, stateLabel };
+  window.DASH_MACHINE_RULES = { limitedRepos, meterOver, foremanLinks, PAUSE_AT };
 
   // Its rules as the Board's facts (ctx.text): the priorities it builds and the labels it never builds as measures,
   // follow-ups on or off as a chip.
@@ -184,7 +177,15 @@
     const projects = h('ul', 'projects');
     (d.projects || []).forEach((p) => projects.append(project(p, ctx)));
     // The Foremen heading is marked (data-shown) only while it has Foremen under it: its help line goes under it then.
-    const fhead = h('h3', 'group-title', 'Foremen'), addBtn = addProjectBtn(ctx), out = [...(addBtn ? [addBtn] : []), projects, fhead];
+    const header = h('div', 'ct-between'), actions = h('div', 'ct-row-wrap'), addBtn = addProjectBtn(ctx);
+    if (addBtn) actions.append(addBtn);
+    const limits = h('button', 'btn btn-quiet', 'All-projects limits →');
+    limits.type = 'button';
+    limits.dataset.act = 'open-limits';
+    limits.addEventListener('click', () => ctx.setTab('rules', true, { view: 'projects' }));
+    actions.append(limits);
+    header.append(h('h3', 'group-title', `Projects on this machine (${projects.childElementCount})`), actions);
+    const fhead = h('h3', 'group-title', 'Foremen'), out = [header, projects, fhead];
     if (!Array.isArray(d.foremen)) out.push(ctx.unread('The Board could not read the Foremen, so it shows none. It reads them again in about a minute.', d.foremenError));
     else {
       // Filtered to one project, its Foreman only (its own, or its group's).

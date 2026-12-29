@@ -55,11 +55,11 @@ class LaneRun(unittest.TestCase):
         runs = self.lookup("/a b", "/shared", "/idle", "/a")
         self.assertEqual(runs["/a b"], {
             "startedAt": "2023-11-14T22:13:20Z", "lastAt": "2023-11-14T22:13:20Z",
-            "active": True, "topic": "x" * 160,
+            "active": True, "cli": "antigravity", "topic": "x" * 160,
         })
         self.assertEqual(runs["/shared"], {
             "startedAt": "2023-11-14T22:13:20Z", "lastAt": "2023-11-14T22:13:30Z",
-            "active": True, "topic": "busy",
+            "active": True, "cli": "opencode", "topic": "busy",
         })
         self.assertFalse(runs["/idle"]["active"])
         self.assertIsNone(runs["/a"])
@@ -108,9 +108,9 @@ class LaneRun(unittest.TestCase):
             os.utime(path, (1700000090 - i,) * 2)
         self.assertEqual(self.lookup("/lane", "/excluded", "/other"), {
             "/other": {"startedAt": "2023-11-14T22:13:20Z", "lastAt": "2023-11-14T22:13:20Z",
-                       "active": False, "topic": "other"},
+                       "active": False, "cli": "antigravity", "topic": "other"},
             "/lane": {"startedAt": "2023-11-14T22:13:20Z", "lastAt": "2023-11-14T22:14:50Z",
-                      "active": True, "topic": "0 " + "y" * 158},
+                      "active": True, "cli": "codex", "topic": "0 " + "y" * 158},
             "/excluded": None,
         })
 

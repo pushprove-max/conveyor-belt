@@ -167,6 +167,11 @@ t_researchexec() {
   jq -e --arg p "file://$engine/opencode/v2" '.plugin == [$p] and .permission == {skill: "deny"}' \
     "$cfg/research.opencode.json" >/dev/null || fail "opencode exec config missing v2 guard plugin"
   [ ! -w "$w/a.txt" ] || fail "opencode exec left tracked file writable"
+  # The CLI signals its waiting parent after ageing the mark to simulate a terminal hangup after midnight.
+  local hup=0
+  RESEARCH_BOARD="$SRC/../.claude/scripts" RESEARCH_HANGUP=1 loop lane research exec --cli opencode > "$STUB/hangup" 2>&1 || hup=$?
+  [ "$hup" = 129 ] && [ "$ld/opencode-unmetered" -nt "$STUB/yesterday" ] ||
+    fail "hangup after midnight lost the last active day (exit $hup): $(cat "$STUB/hangup")"
 
   # 4. Antigravity: guard hook wired to $cfg/research.settings, exec'd with model/effort.
   tune '.lanes.research = {cli:"antigravity", model:"gem-1", effort:"high"}'
@@ -257,6 +262,7 @@ t_researchexecoverride() {
   mkdir -p "$engine/lanes" "$CODEX_HOME"
   local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
   researchver "${engine%/conveyor}"
+  researchtimeout
   researchexec_stubs
 
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}
@@ -372,6 +378,7 @@ t_researchdetach() {
   mkdir -p "$engine/lanes"
   local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
   researchver "${engine%/conveyor}"
+  researchtimeout
   researchexec_stubs
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}'
 

@@ -216,13 +216,19 @@ def keepkeys(rec, hist=True):
     while a card is open on the belt (belt, landed not true), its longwait:<card> key, so an intervening poll while it
     runs between waits does not drop the key and let a later wait (with carried wait time) wake again."""
     v = _last(rec)
+    h = v.get("health") if v is not None else None
+    # An unreadable push record hides both rows and skips the history read.
+    unknown = pushblock.push_unknown(h)
     # A new held issue's key stays always: while it is closed, its hold either stays (until a fresh read sees a
     # higher-numbered open issue, snapshot/records.py) or is added again when it reopens (stateReason REOPENED), so
     # dropping the key would wake again on reopen.
-    keep = ["newheld:"] + ([] if hist else ["owed:"])
+    keep = ["newheld:"]
+    if not hist or unknown:
+        keep.append("owed:")
+    if unknown:
+        keep.append("push(:|$)")
     if v is None:
         return "|".join(keep)
-    h = v.get("health")
     q = v.get("queue")
     cs = q.get("cards") if isinstance(q, dict) else None
     keep += [f"fuchanged:{re.escape(x['card'])}:" for x in cs if isinstance(x, dict) and isinstance(x.get("card"), str)

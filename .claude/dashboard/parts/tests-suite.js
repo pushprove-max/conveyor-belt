@@ -497,14 +497,20 @@
   const shownRepo = () => (S.d && typeof S.d.repo === 'string' ? S.d.repo : null);
   function nightlyChip(t = tests(), ctx = S.ctx, repo = shownRepo()) {
     const words = t && typeof t.nightlyOff === 'string' ? t.nightlyOff : '';
-    return words ? window.DASH_APP.ruleChip(ctx, words, 'nightly', 'tests-nightly', 'nightly-rule', repo) : null;
+    if (!words) return null;
+    const link = window.DASH_APP.ruleChip(ctx, 'Nightly off', 'nightly', 'tests-nightly', 'nightly-rule', repo);
+    link.title = words;
+    return link;
   }
   // The Tests page head's Card Spine warning while the Spine is set and the rule Skip the Test step is on (tests.spine,
   // spineOff(), parts/tests-runs.js), in a link to that rule (?rule=testskip); else none. t, ctx and repo: as
   // nightlyChip's.
   function spineChip(t = tests(), ctx = S.ctx, repo = shownRepo()) {
     const words = window.DASH_TESTS_RULES.spineOff(t && t.spine);
-    return words ? window.DASH_APP.ruleChip(ctx, words, 'testskip', 'tests-spine-off', 'spine-rule', repo) : null;
+    if (!words) return null;
+    const link = window.DASH_APP.ruleChip(ctx, 'Spine off', 'testskip', 'tests-spine-off', 'spine-rule', repo);
+    link.title = words;
+    return link;
   }
   // The Tests page head's Release-Tier chip, with a Card Spine (tests.releaseTier): "Release Tier: <n> files · last whole
   // run <date>", a warning when that run is old or there is none (releaseLine(), parts/tests-runs.js); else none.

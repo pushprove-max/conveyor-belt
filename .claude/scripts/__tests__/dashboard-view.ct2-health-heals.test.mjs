@@ -174,16 +174,17 @@ test('plugin preview shows hit rows, Change it selects the match, and re-check c
   rows1()[2].querySelector('[data-act="plugin-hit-change"]').click();
   assert.equal(bodyEl.value.slice(bodyEl.selectionStart, bodyEl.selectionEnd), home);
 
-  // Edit title and re-submit: fixed row goes, remaining hits stay.
+  // A corrected field removes its row without submitting the other hits to the server.
+  bodyEl.value = bodyInit;
   titleEl.value = 'fix generic bug';
-  w.replies['plugin-file'] = { ok: false, status: 422, text: () => Promise.resolve(JSON.stringify({ error: 'nothing was filed: the privacy check found 3 hits', hits: hits1.slice(1) })) };
-  noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').click();
-  await settle(); await settle(); await settle();
-  assert.equal(rows1().length, 3, 'fixed private term row cleared after re-check');
+  titleEl.dispatchEvent(new w.Event('input'));
+  assert.equal(rows1().length, 3, 'fixed private term row cleared after editing');
+  assert.ok(noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').disabled);
   assert.doesNotMatch(panel(w, 'health').querySelector('.plugin-hits').textContent, /SecretWord/);
 
   // Edit body and re-submit: clean check files the issue with the new text.
   bodyEl.value = 'clean body';
+  bodyEl.dispatchEvent(new w.Event('input'));
   w.replies['plugin-file'] = { ok: true, status: 200, text: () => Promise.resolve('https://github.com/example/conveyor-belt/issues/9') };
   noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').click();
   await settle(); await settle(); await settle();
@@ -241,7 +242,11 @@ test('plugin preview supports Accept/Undo on non-token rows, hides Accept on tok
   toggleOf(rows()[2]).click();
   const bodyEl = panel(w, 'health').querySelector('textarea.plugin-body');
   const bodyWithNew = `contact ${email}\npath ${home}\n${email2}`;
+  const fileButton = () => noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]');
+  assert.ok(fileButton().disabled, 'accepting every warning must not unblock a token');
   bodyEl.value = bodyWithNew;
+  bodyEl.dispatchEvent(new w.Event('input'));
+  assert.equal(fileButton().disabled, false, 'the server can check the edited text once the token is gone');
   const newHit = { field: 'body', line: 3, start: 0, end: email2.length, text: email2, kind: 'email' };
   w.replies['plugin-file'] = {
     ok: false, status: 422,
@@ -260,7 +265,9 @@ test('plugin preview supports Accept/Undo on non-token rows, hides Accept on tok
   assert.equal(toggleOf(rows()[3]).textContent, 'Accept', 'new hit row starts unaccepted');
 
   // Accept the new row; a non-422 failure (502) keeps every accept so retry sends all four triples (E3).
+  assert.ok(fileButton().disabled, 'a new warning blocks filing until reviewed');
   toggleOf(rows()[3]).click();
+  assert.equal(fileButton().disabled, false);
   w.replies['plugin-file'] = { ok: false, status: 502, text: () => Promise.resolve('nothing was filed: gh failed') };
   noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').click();
   await settle(); await settle(); await settle();

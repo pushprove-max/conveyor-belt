@@ -46,12 +46,9 @@
         fig('waits', 'Waits > 2× CPU', counts.waits || 0, 'Clock time > 2× recorded CPU', 'I/O or sleep', 'info'));
     }
     const took = (s) => num(s) === null ? '—' : S.ctx.took(s);
-    const times = fig('wait', '7d Card Test Steps', took(st.runSec), `${took(st.waitSec)} slot wait · ${num(st.count) ?? '—'} steps`,
-      window.DASH_TESTS_RULES.workShare(st), 'ok');
-    times.querySelector('.vfy-kpi-val').dataset.figure = 'run';
-    el.append(times);
-    const unkept = num(tests().unkept);
-    if (unkept !== null) el.append(fig('unkept', 'Passes Not Kept', unkept, 'Last test run with the cache', 'Test cache', unkept ? 'warn' : 'ok'));
+    const { workShare } = window.DASH_TESTS_RULES;
+    el.append(fig('wait', 'Slot Wait (7d)', took(st.waitSec), 'Waiting for free test slot', workShare(st, true), 'ok'),
+      fig('run', 'Run Time (7d)', took(st.runSec), `${num(st.count) ?? '—'} timed card test steps`, workShare(st), 'ok'));
     return el;
   }
 
@@ -83,8 +80,8 @@
   // Its state in one paragraph: its CPU s now, after which Optimize cards, and its trend.
   function stateOf(f) {
     if (f.wholeOnly === true) return 'This file runs only in whole-suite runs (wholeOnly in the pack): a card\'s Test step never runs it. It runs other test files, and each of them is timed on its own.';
-    if (!timed(f)) return 'Not timed yet: no run of it is on record.';
-    if (wallOnly(f)) return `Wall only: no CPU time is on record. Its last run took ${clockTook((obj(f.lastRun) || {}).sec)}. ${wallWhy(f)}`;
+    if (!timed(f)) return f.lastRun ? 'No time recorded for this file.' : 'No run on record.';
+    if (wallOnly(f)) return `Wall only: no CPU time is on record. ${wallWhy(f)}`;
     const done = gains(f), mark = shown(`mark:${f.file}`);
     const after = done.length ? ` after ${COUNT[done.length] || done.length} Optimize ${done.length === 1 ? 'card' : 'cards'} (${done.map((x) => pct(x.g.change)).join(', then ')})` : '';
     const s = mark ? `Slow on purpose: ${mark}.` : `${one(f.cpu)} CPU s${after}.`;
@@ -342,14 +339,7 @@
     c.title = `The card's own change made it fail: ${cards.map((x) => (num(x.issue) ? `#${x.issue}` : String(x.card))).join(', ')}. Caught counts one only when its card landed and left the file as it was.`;
     if (cards.length) notes.append(c);
     if ((num(f.runsOnRecord) || 0) >= NEVER && num(f.caught) === 0) notes.append(h('span', 'tests-quiet tests-never', 'Never caught anything'));
-    if (timed(f)) {
-      const last = obj(f.lastRun) || {};
-      const took = h('span', 'tests-quiet', `Timed runs: ${num(f.timedRuns) ?? '—'} · Last run took ${clockTook(last.sec)}`);
-      if (num(last.sec) !== null && typeof last.time === 'string' && !Number.isNaN(Date.parse(last.time))) {
-        took.title = `${S.ctx.stamp(Date.parse(last.time), { date: true, seconds: true })}, ${window.DASH_TESTS_RULES.runKind(last) || 'card'}`;
-      }
-      notes.append(took);
-    }
+    if (timed(f)) notes.append(h('span', 'tests-quiet', `Timed runs: ${num(f.timedRuns) ?? '—'}`));
     ov.append(diagnosis(f, readOnly));
     if (notes.childNodes.length) ov.append(notes);
     if (acts) ov.append(acts);
@@ -520,9 +510,10 @@
   function filterBar(files, counts) {
     const h = S.ctx.h, bar = h('div', 'tests-filters');
     bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', 'Show the files');
-    [['all', 'All', files.length]].concat(MARKS.filter(([k]) => counts[k]).map(([k, name]) => [k, name, counts[k]])).forEach(([k, name, n]) => {
+    [['all', 'All', files.length]].concat(MARKS.map(([k, name]) => [k, name, counts[k]])).forEach(([k, name, n]) => {
       const b = button(`${name} ${n}`, 'vfy-tab-pill', 'filter', `${name}: ${n} ${n === 1 ? 'file' : 'files'}`, () => { S.filter = k; draw(); say(`Showing: ${name}`); });
       b.dataset.filter = k; b.setAttribute('aria-pressed', String(S.filter === k));
+      b.disabled = n === 0;
       bar.append(b);
     });
     return bar;
@@ -604,9 +595,15 @@
     // A row the search found by a case name, not by its path, names that case beside the file name.
     const hit = !readOnly && caseHit(f, q);
     if (hit) fileCell.append(h('span', 'tests-quiet tests-matched', `Case: ${hit}`));
+    const last = obj(f.lastRun), at = Date.parse(last?.time);
+    const date = Number.isNaN(at) ? 'date unavailable' : S.ctx.stamp(at, { date: true, seconds: true });
+    const took = num(last?.sec) === null ? 'no time recorded' : `took ${clockTook(last.sec)}`;
+    const run = h('div', 'tests-quiet', last ? `Last run ${date} · ${took}` : 'No run on record');
+    if (last) run.title = window.DASH_TESTS_RULES.runKind(last) || 'card';
     const chips = fileChips(f, any);
+    if (!readOnly) fileCell.append(run);
     if (readOnly) {
-      tr.append(fileCell, cell(seconds(f.cpu), 'tests-num'), cell(f.lastRun?.time ? S.ctx.when(f.lastRun.time) : '—'), cell(chips.childElementCount ? chips : '—'));
+      tr.append(fileCell, cell(seconds(f.cpu), 'tests-num'), cell(run), cell(chips.childElementCount ? chips : '—'));
     } else if (!timed(f)) {
       // A file never timed: one cell in place of its timing figures, then its Mutants caught, which no run gives.
       const none = cell('Not timed yet', 'tests-untimed');
@@ -657,8 +654,10 @@
     const tone = window.DASH_TESTS_RULES.deltaTone(num(f.change));
     const caught = cell(num(f.caught) === null ? '—' : String(f.caught), 'tests-num tests-caught');
     if (num(f.caught) !== null) caught.title = `Edited until it passed: ${num(f.changedToPass) || 0}`;
+    const took = cell(clockTook(last.sec), 'tests-num');
+    if (last.time) took.title = S.ctx.when(last.time);
     return [cell(seconds(f.cpu), 'tests-num'), cell(seconds(f.median), 'tests-num'), cell(pct(f.change), `tests-num tests-delta-${tone}`),
-      cell(bars(f)), cell(num(last.clockPerCpu) === null ? '—' : `${one(last.clockPerCpu)}×`, 'tests-num'), caught, mutTd(f)]
+      cell(bars(f)), cell(String(num(f.timedRuns) ?? '—'), 'tests-num'), took, cell(num(last.clockPerCpu) === null ? '—' : `${one(last.clockPerCpu)}×`, 'tests-num'), caught, mutTd(f)]
       .map((td, i) => { td.dataset.label = COLS[i + 1][1]; return td; });
   }
   // The Mutants caught cell of file f, timed or not (fileRow, figureCells): "—" before a check; when and on which
@@ -672,48 +671,26 @@
 
   // ---- Test limits ----
   function limits() {
-    const h = S.ctx.h, el = section('tests-limits section-box', 'Test Limits & Survey', PACK), s = settings();
-    const active = list(tests().files).filter((f) => window.CT_SHELL.activeTestFile(f) && !f.wholeOnly && typeof f.file === 'string');
-    const files = new Set([...Object.keys(obj(s.files) || {}), ...active.map((f) => f.file)]);
-    const chips = h('div', 'tests-filters'), pick = h('select', 'field');
-    pick.setAttribute('aria-label', 'Add a slow file');
-    pick.dataset.act = 'slow-add';
-    const prompt = h('option', '', 'Add a file…');
-    prompt.value = '';
-    pick.append(prompt);
-    for (const file of files) {
+    const h = S.ctx.h, el = section('tests-limits section-box', 'Pack Test Settings & Survey', PACK), s = settings();
+    const chips = h('div', 'tests-filters');
+    for (const file of Object.keys(obj(s.files) || {})) {
       const reason = shown(`mark:${file}`);
       if (!reason) continue;
       const chip = h('span', 'chip chip-quiet tests-purpose');
       chip.dataset.file = file;
       S.ctx.text.fill(chip, `\`${file}\` · ${reason}`, null, new Set(), 'notes');
-      chip.append(button('×', 'btn-quiet', 'slow-remove', `Remove ${file}`, () => {
-        S.slowFile = file;
-        S.drafts.set(dk(`mark:${file}`), '');
-        draw();
-      }));
       chips.append(chip);
     }
-    for (const { file } of active) {
-      if (shown(`mark:${file}`)) continue;
-      const option = h('option', '', file);
-      option.value = file;
-      pick.append(option);
-    }
-    if (files.has(S.slowFile) && !shown(`mark:${S.slowFile}`)) pick.value = S.slowFile;
-    pick.onchange = (e) => { S.slowFile = e.currentTarget.value; draw(); };
-    // #457's row, only when the snapshot names it. The pack's slowIssues has no effect now, so it has no row (issue 2641):
-    // an On / Off toggle that changes nothing.
-    const box = obj(s.box);
-    if (box) el.append(row('box', 'Hard box for each test file', 'A test file gets no more CPU or memory than its test slot. The engine sets this. You cannot change it.', null, h('span', 'board-value', box.on === false ? 'Off' : 'On')));
+    el.append(row('box', 'Hard box for each test file', 'The engine sets the CPU and memory limits for each test slot.', null,
+      S.ctx.chip('On (pack-owned)', 'ok')));
     el.append(surveyPart(), history());
-    el.append(row('purpose', 'Slow on purpose', 'The CPU test rules file no issue about these files.', null, chips, pick));
-    if (files.has(S.slowFile)) el.append(markEditor(S.slowFile));
+    el.append(row('purpose', `Files slow on purpose (${chips.childElementCount} · read-only from pack)`, 'The CPU test rules file no issue about these files.', null,
+      chips.childElementCount ? chips : h('span', 'board-from', 'None')));
     return el;
   }
   // Test history: "Test history starts at", the control record's testsFrom, which the snapshot gives as
   // settings.historyStart. The figures, failures, card steps, whole-suite run and drafts count only the runs on or after
-  // it; nothing is deleted. A section of its own: it saves to the control record, the Test limits to the pack file.
+  // it. Nothing is deleted. The cutoff saves to the control record and the survey settings to the pack file.
   function history() {
     const el = section('tests-history', 'Test history', CONTROL);
     // Keep complete drafts in UTC across preference changes. Leave incomplete input as typed.
@@ -911,6 +888,10 @@
   // Build the Tests panel's child sections for the active view (called inside placed() so kept fields take fresh handlers).
   function testsParts(has, t, every, files, deleted, gone) {
     const chips = headChips();
+    const unkept = num(t?.unkept);
+    if (has('table') && unkept !== null) {
+      chips.push(S.ctx.chip(`Passes Not Kept: ${unkept}`, unkept ? 'warn' : 'ok'));
+    }
     const title = has('table') ? 'File Explorer' : has('map') ? 'Test Map & Suite Speed'
       : has('history') ? 'Edits, Removed & Actions' : 'Suite Reset';
     const parts = has('patterns') ? [] : [window.DASH_APP.use('verify-ui', S.ctx).panelHeadEl(title, chips, S.d.repo)];

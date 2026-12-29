@@ -164,6 +164,49 @@ def _count_cache_parses(*paths):
 
 
 class RequestCacheAndRows(unittest.TestCase):
+    def test_codex_does_not_drop_a_zero_secondary_window_or_reuse_it_after_removal(self):
+        now = 1800000000
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {
+            "XDG_DATA_HOME": tmp, "CONVEYOR_CODEX_REVIEW_HOME": tmp,
+        }):
+            log = Path(tmp) / "card.jsonl"
+            event = json.loads(_codex_limit_line(now, 18, now + limit.DAY))
+            event["payload"]["rate_limits"]["secondary"] = {
+                "window_minutes": 300, "used_percent": 0, "resets_at": now + 600,
+            }
+            log.write_text(json.dumps(event) + "\n")
+            self.assertEqual(limit.codex(tmp, now)["fiveHour"], {"usedPct": 0, "end": limit.iso(now + 600)})
+            event["payload"]["rate_limits"]["secondary"] = None
+            with log.open("a") as f:
+                f.write(json.dumps(event) + "\n")
+            self.assertIsNone(limit.codex(tmp, now).get("fiveHour"))
+
+    def test_yesterdays_codex_and_another_claude_login_cannot_displace_the_card_readings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            now = MIDWEEK_NOW
+            reset = now + limit.DAY
+            sessions = root / "sessions"
+            sessions.mkdir()
+            (sessions / "old.jsonl").write_text(_codex_limit_line(now - limit.DAY, 18, reset))
+            account = {"email": "a@example.com", "folder": tmp}
+            row = {"email": account["email"], "readAt": limit.iso(now - 180), "pct": 61, "resetsAt": limit.iso(reset)}
+            cx = {"readAt": limit.iso(now), "usedPct": 10, "resetsAt": limit.iso(reset), "windowStart": limit.iso(reset - limit.WEEK)}
+            snap = {"codexLimit": cx, "limits": [row, dict(row, pct=80, readAt=limit.iso(now - 400))]}
+            other = {"limits": [dict(row, email="b@example.com", pct=99, readAt=limit.iso(now))]}
+            with mock.patch.object(limit, "active_folder", return_value=account):
+                readings = limit._usage.snapshot_usage({"records": [{"snap": snap}, {"snap": other}]}, now)
+                self.assertFalse(limit._usage.snapshot_usage({"records": [{"snap": other}]}, now)["skip"])
+                self.assertFalse(limit._usage.snapshot_usage({"records": [{"snap": snap}]}, now + 120)["skip"])
+            path = root / "readings"
+            path.write_text(json.dumps(readings))
+            env = {"PP_LIMIT_READINGS": str(path), "PP_SCRATCH": tmp, "HOME": tmp,
+                   "CONVEYOR_CODEX_REVIEW_HOME": tmp, "XDG_DATA_HOME": tmp}
+            rc, out = _run_build("not-measured", root / "missing", now, root, root / "projects", sessions, env=env)
+            self.assertEqual(rc, 0)
+            self.assertEqual((out["codex"]["usedPct"], out["codex"]["readAt"]), (10, cx["readAt"]))
+            self.assertEqual((out["usedPct"], out["readAt"]), (61, row["readAt"]))
+
     def test_foreman_streams_survive_scratch_cleanup_without_recounting_agy_resumes(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sys, "path", sys.path.copy()):
             holders = limit._usage.project_states({}, tmp)
@@ -237,11 +280,10 @@ class RequestCacheAndRows(unittest.TestCase):
             self.assertIsNone(out["outside"]["Lanes"]["tokens"])
             self.assertIsNone(out["outside"]["Lanes"]["usd"])
             self.assertTrue(out["outside"]["Lanes"]["unmetered"])
-            self.assertTrue(out["outsidePartial"])
             # An ended session must not leave every later day unknown.
             _, later = _run_build("missing", root / "usage", MIDWEEK_NOW + limit.DAY, root,
                                   root / "projects", root / "sessions", [tmp], env)
-            self.assertFalse(later["outsidePartial"])
+            self.assertFalse(later["outside"]["Lanes"].get("unmetered"))
 
     def test_unmetered_lane_does_not_hide_codex_read_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -277,11 +319,11 @@ class RequestCacheAndRows(unittest.TestCase):
             env = {"PP_HOST": "", "CONVEYOR_SCRATCH": tmp, "CONVEYOR_CODEX_REVIEW_HOME": tmp + "/review", "XDG_DATA_HOME": tmp}
             _, out = _run_build("missing", root / "usage", MIDWEEK_NOW, root, projects, root / "sessions", [tmp], env)
             self.assertEqual(out["today"]["requests"], 1)
-            self.assertFalse(out["outsidePartial"])
+            self.assertFalse(out["outside"]["Foreman"]["partial"])
             # A missing Claude folder is harmless too, but a non-directory still signals a failed read.
             for folder, partial in ((root / "absent", False), (log, True)):
                 _, out = _run_build("missing", root / "usage", MIDWEEK_NOW, root, folder, root / "sessions", [tmp], env)
-                self.assertEqual(out["outsidePartial"], partial)
+                self.assertEqual(out["outside"]["Foreman"]["partial"], partial)
 
     def test_outside_sessions_are_priced_separately_from_cards_and_personal_work(self):
         # Bug: the project filter lost lanes and temporary worktrees, and the machine total included personal work.

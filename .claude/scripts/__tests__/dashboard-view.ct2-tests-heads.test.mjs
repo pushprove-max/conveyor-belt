@@ -10,6 +10,72 @@ import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 const test = cases(import.meta.url);
 const { snap, tp } = TA;
 
+test('Commit Patterns keeps a typed model when changing effort with no listed models', async () => {
+  const w = v2({ query: '?tab=tests&view=patterns' });
+  const d = snap();
+  d.panels.tests.data.clis.opencode = { models: [], efforts: ['medium', 'high'] };
+  deliver(w, d);
+  await settle();
+  const field = key => tp(w).querySelector(`[data-act="pattern-${key}"]`);
+  TA.pick(field('cli'), 'opencode');
+  TA.type(field('model'), 'prov/m-2');
+  TA.pick(field('effort'), 'high');
+  assert.equal(field('model').value, 'prov/m-2');
+  field('run').click();
+  await settle();
+  assert.deepEqual(w.posts.find(p => p.body.action === 'pattern-scan')?.body.args.slice(-2),
+    ['--model', 'opencode:prov/m-2:high']);
+});
+
+test('File Explorer keeps the last cache loss count visible outside the five timing tiles', () => {
+  const w = v2({ query: '?tab=tests&view=explorer' });
+  const d = snap();
+  d.panels.tests.data.tests.unkept = 3;
+  deliver(w, d);
+  assert.match(tp(w).textContent, /Passes Not Kept: 3/);
+  assert.equal(tp(w).querySelectorAll('.tests-figs .vfy-kpi').length, 5);
+});
+
+test('Typing an unlisted scan model must replace Default effort with the actual override effort', async () => {
+  const w = v2({ query: '?tab=tests&view=patterns' });
+  const d = snap({ model: { cli: 'opencode', model: 'prov/m', effort: null } });
+  d.panels.tests.data.clis.opencode = { models: [], efforts: ['low', 'medium'] };
+  deliver(w, d);
+  await settle();
+  const field = key => tp(w).querySelector(`[data-act="pattern-${key}"]`);
+  TA.type(field('model'), 'prov/m-2');
+  assert.equal(field('effort').value, 'medium');
+  assert.equal(field('model').value, 'prov/m-2');
+});
+
+test('Commit Patterns shows Default effort instead of low and sends the displayed effort after a model-only change', async () => {
+  const w = v2({ query: '?tab=tests&view=patterns' });
+  deliver(w, snap({ model: { cli: 'claude', model: 'claude-sonnet-5-5', effort: null } }));
+  await settle();
+  const field = key => tp(w).querySelector(`[data-act="pattern-${key}"]`);
+  assert.equal(field('effort').selectedOptions[0].textContent, 'Default effort');
+  TA.pick(field('model'), 'claude-opus-5-5');
+  assert.equal(field('effort').value, 'medium');
+  field('run').click();
+  await settle();
+  assert.deepEqual(w.posts.find(p => p.body.action === 'pattern-scan')?.body.args.slice(-2),
+    ['--model', 'claude:claude-opus-5-5:medium']);
+});
+
+test('Commit Patterns exposes the inherited model and effort before a CLI override and sends the changed effort', async () => {
+  const w = v2({ query: '?tab=tests&view=patterns' });
+  deliver(w, snap());
+  await settle();
+  const field = key => tp(w).querySelector(`[data-act="pattern-${key}"]`);
+  assert.equal(field('model').value, 'claude-sonnet-5-5');
+  assert.equal(field('effort').value, 'medium');
+  TA.pick(field('effort'), 'high');
+  field('run').click();
+  await settle();
+  assert.deepEqual(w.posts.find(p => p.body.action === 'pattern-scan')?.body.args.slice(-2),
+    ['--model', 'claude:claude-sonnet-5-5:high']);
+});
+
 // Bug it catches: only a Tests panel's tick drew the head notices again, and a Tests panel collapsed before its first
 // part never draws, so Diff Scan kept the Release Tier line in the normal colour after the limit.
 test('Diff Scan view: the Release Tier line turns to a warning as the clock passes 14 days with both Tests panels collapsed from the start', () => {

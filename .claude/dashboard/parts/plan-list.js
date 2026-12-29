@@ -23,7 +23,7 @@
     notice(h, box, r, api);
     if (r.stale && !api.locked) return studio.prepend(box);
     studio.querySelectorAll('.onboard-work button, .onboard-work input, .onboard-work select, .onboard-work textarea, #plan-budget-edit, #plan-budget-continue, #plan-budget-dialog button, #plan-budget-dialog input').forEach((b) => {
-      if (!b.matches('#plan-cancel, #plan-close, #plan-review-close, #plan-review-stop, #plan-note-close, .plan-dec-row, #plan-dec-prev, #plan-dec-next, .plan-file-dec, #plan-md-copy, #plan-md-download, .plan-copy-answer, .plan-point-more, .opt-zoom')) b.disabled = true;
+      if (!b.matches('#plan-cancel, #plan-close, #plan-review-close, #plan-review-stop, #plan-note-close, .plan-dec-row, #plan-dec-prev, #plan-dec-next, #plan-dec-draft, .plan-file-dec, #plan-go-file, #plan-md-copy, #plan-md-download, .plan-copy-answer, .plan-point-more, .opt-zoom')) b.disabled = true;
     });
     if (box.childNodes.length) studio.prepend(box);
   }
@@ -41,7 +41,7 @@
     search.placeholder = 'Filter plans...';
     search.value = state.q;
     search.addEventListener('input', () => { state.q = search.value.slice(0, search.maxLength); onFilter(); });
-    const group = h('div', 'filter-pills');
+    const group = h('div', 'filter-pills ct-seg');
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', 'Plan status');
     const pills = new Map();
@@ -226,6 +226,7 @@
     const initial = compute();
     const box = h('section', 'plan-resume');
     box.setAttribute('aria-label', 'Saved plans');
+    box.append(h('h2', 'board-head', 'Saved Plans'));
     const blocked = Boolean(!r.list || r.failed || r.readOnly);
     if (draft.listNotice) {
       const status = h('div', 'plan-bar plan-trash-status', draft.listNotice);

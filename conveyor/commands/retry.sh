@@ -643,7 +643,7 @@ STUCKALIVE=$(stuckalive "$2") SHUTLEAVES=$(shutleaves "$2")
 # review-land for the legacy CONVEYOR_REVIEWLAND flag; CONVEYOR_RETRYBY when set
 # (needsask()'s answer to a decision, lib/needsask.sh; a Foreman's command, foreman/lib.sh ask()). Else the owner's
 # (the command line, the Board's Retry and Fix): only the owner's own retry lets review-retry give the issue back once
-# more (REVIEWAGAIN, lib/views.sh). Not CONVEYOR_FOREMAN: a Board started from a Foreman session inherits it.
+# more (REVIEWAGAIN, lib/views.sh). The Board clears CONVEYOR_FOREMAN for owner actions.
 if [ -n "${CONVEYOR_REVIEWRETRY:-}" ]; then RETRYBY=review-retry; elif [ -n "${CONVEYOR_REVIEWLAND:-}" ]; then RETRYBY=review-land; else RETRYBY=${CONVEYOR_RETRYBY:-owner}; fi
 # The owner's answer to a card waiting for their yes (CONVEYOR_RETRYYES: the Board's Approve and Decline, the decision's
 # "Approve and retry", yescards(), lib/needsask.sh) is kept as retriedBy yes (RETRYREC, read by retry(), lib/issues.sh),

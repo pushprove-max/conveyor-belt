@@ -112,6 +112,13 @@ class HealsHarmAgain(unittest.TestCase):
                 body = act('heals', *args)
                 self.assertEqual((self.ctl(body), calls()), (400, ''), f'heals_step_model_refused: POST /control {body} answered {self.out!r}')
 
+    def test_batch_sheet_p1_reaches_the_host(self):
+        for kind, entry in [('batch', ID), ('docs', 'd0123456789ab')]:
+            fresh_control()
+            args = [kind, 'area:board', '--held', '--prio', 'P1', '--title', 'Batch', entry]
+            self.assertEqual(self.ctl(act('heals', *args)), 200)
+            self.assertEqual(self.ran(), ['heals', *args])
+
     def test_docs_count_reaches_its_command_and_writes_no_ruling(self):
         # Bug it catches (issue 3539): POST /control refused `heals docs <area> --count <docs id>...` or logged a
         # ruling row for it, so the Board's Docs batch sheet could not show its multi-card count.

@@ -197,16 +197,34 @@
     if (f.mode === 'diff') mode.append(field('pattern-diff', 'Diff scan: base..head or a commit SHA', f.diff, (v) => { f.diff = v; }, { placeholder: 'base..head', max: 120 }));
     const src = h('div', 'tests-act-row tests-patterns-source');
     src.append(filled('span', 'board-label', 'Source', null), seatSelect('pattern-source', 'Source of this scan', SOURCES, sourceOf(f), (x) => { f.source = x; }));
-    const clis = Object.keys(obj(S.d.clis) || {}), seat = tmodel(), model = h('div', 'tests-act-row tests-patterns-model');
-    model.append(h('span', 'board-label', 'Model'), seatSelect('pattern-cli', 'CLI of this scan', [['', seat ? `Tests model (${seat.cli} · ${seat.model})` : 'Tests model']].concat(clis.map((c) => [c, c])), f.cli,
-      (x) => { Object.assign(f, { cli: x, model: x ? modelsOf(x)[0] || '' : '', effort: x ? effortFor(x, f.effort) : '' }); draw(); }));
-    if (f.cli) {
-      const ms = modelsOf(f.cli);
-      model.append(ms.includes(f.model) ? seatSelect('pattern-model', 'Model of this scan', ms.map((m) => [m, m]), f.model, (x) => { f.model = x; })
-        : field('pattern-model', 'Model of this scan, not listed', f.model, (v) => { f.model = v; }, { placeholder: `a ${f.cli} model`, max: 192 }),
-      seatSelect('pattern-effort', 'Effort of this scan', effortsOf(f.cli).map((e) => [e, e]), f.effort, (x) => { f.effort = x; }));
-    }
-    return [mode, src, model];
+    const clis = Object.keys(obj(S.d.clis) || {}), seat = tmodel();
+    const cli = f.cli || seat?.cli, model = f.cli ? f.model : seat?.model, effort = f.cli ? f.effort : seat?.effort;
+    const group = (label, input) => {
+      const el = h('label', 'tests-scan-field');
+      el.append(h('span', 'board-label', label), input);
+      return el;
+    };
+    const choose = (values) => {
+      // A scan override requires a concrete effort even when the Tests seat leaves it to the CLI.
+      if (!f.cli) Object.assign(f, { cli, model, effort: effort ?? effortFor(cli, '') });
+      Object.assign(f, values);
+    };
+    const pick = seatSelect('pattern-cli', 'CLI of this scan', [['', seat ? `Tests model (${seat.cli})` : 'Choose CLI']].concat(clis.map((c) => [c, c])), f.cli,
+      (x) => { Object.assign(f, { cli: x, model: x ? modelsOf(x)[0] || '' : '', effort: x ? effortFor(x, effort) : '' }); draw(); });
+    const models = cli ? modelsOf(cli) : [], efforts = cli ? effortsOf(cli) : [];
+    const options = (xs, v) => (v && !xs.includes(v) ? [v, ...xs] : xs).map((x) => [x, x]);
+    const modelInput = cli && !models.length
+      ? field('pattern-model', 'Model of this scan, not listed', model || '', (v) => {
+        const inherited = !f.cli;
+        choose({ model: v });
+        if (inherited) draw();
+      }, { placeholder: `a ${cli} model`, max: 192 })
+      : seatSelect('pattern-model', 'Model of this scan', options(models, model), model, (x) => { choose({ model: x }); draw(); });
+    const effortOptions = options(efforts, effort);
+    if (seat && !f.cli && effort === null) effortOptions.unshift(['', 'Default effort']);
+    const effortInput = seatSelect('pattern-effort', 'Effort of this scan', effortOptions, effort ?? '', (x) => { choose({ effort: x }); draw(); });
+    modelInput.disabled = effortInput.disabled = !cli;
+    return [mode, src, group('CLI', pick), group('Model', modelInput), group('Effort', effortInput)];
   }
   // The flags of Run scan, or why it cannot start (a string). A path or range typed goes as typed: the build machine
   // checks it (dashboard_server_patterns.py) and its refusal shows under Run scan (runRow()).
@@ -259,7 +277,7 @@
     const bar = verify().scanBarEl(row, caption, mark);
     if (!s) return [bar];
     return [bar, filled('p', 'tests-fact tests-refused', s.state === 'refused' ? `Not started: ${s.text}`
-      : `The build machine took the scan at ${S.ctx.stamp(s.took)}, but the Board has not shown it running.`, null)];
+      : `The build machine took the scan at ${S.ctx.stamp(s.took, { date: true, showZone: true })}, but the Board has not shown it running.`, null)];
   }
   // Run scan sent and not yet shown in the data: runBox()'s look, with a bar that goes on, and the build machine's answer.
   function sentBox(s) {
@@ -414,13 +432,14 @@
     });
     return ul;
   }
-  function patternRow(l, p, cs, pk, repo) {
+  function patternRow(l, p, cs, pk, repo, pairing) {
     const mine = cs.filter((c) => c.pattern === p.id);
     const selected = mine.some((c) => !gone(p.id) && !filedOf(l, c.n) && pk.cards.has(c.n));
     const h = S.ctx.h, li = h('li', `tests-patterns-pattern vfy-card sev-${p.severity}${gone(p.id) ? ' dismissed' : selected ? ' selected' : ''}`);
     li.dataset.item = `pattern:${p.id}`;
     const meta = h('div', 'vfy-meta'), per = num(p.baselinePerWeek);
     meta.append(S.ctx.chip(String(p.severity), TONE[p.severity] || 'quiet'));
+    if (pairing) meta.append(h('span', 'chip chip-purple', pairing));
     if (p.tier) meta.append(S.ctx.chip(TIERS.find(([id]) => id === p.tier)?.[1] || p.tier, 'info'));
     meta.append(S.ctx.chip(per === null ? 'Recurs: not known' : `Recurs ${per}/wk`, 'quiet'), filled('span', '', `\`${p.target}\``, repo));
     const m = matchText(p);
@@ -708,11 +727,15 @@
     pats.forEach((p) => {
       const mine = cs.filter((c) => c.pattern === p.id);
       if (!mine.length && matches(f, p)) rows.push({ p });
-      mine.forEach((c) => {
+      mine.forEach((c, i) => {
         const cur = edits.get(c.n) || c;
         // An edit can remove the last search match while the user is still typing.
         const filter = editing === `card:${c.n}` ? { tier: f.tier } : f;
-        if (matches(filter, p, cur.title, cur.body, c.rule, c.note, c.n)) rows.push({ p, c });
+        if (matches(filter, p, cur.title, cur.body, c.rule, c.note, c.n)) {
+          const pair = mine.length === 2 ? ` · paired with #${mine[1 - i].n}` : '';
+          const pairing = mine.length > 1 ? `Multi-card pattern (${i + 1} of ${mine.length}${pair})` : '';
+          rows.push({ p, c, pairing });
+        }
       });
     });
     const number = (row) => row.c?.n ?? Infinity;
@@ -736,10 +759,10 @@
     const bar = verify().selToolbarEl(ids, new Set(sel.map((c) => c.n)), select, expander(pk.specs, visible.map((c) => c.n), 'specs'));
     d.append(tierBar(pats, f, true), bar, ul);
     if (!rows.length) d.append(h('p', 'board-from', noneText(patternsOf(l), pats) || 'No proposals match these filters.'));
-    rows.forEach(({ p, c }) => {
+    rows.forEach(({ p, c, pairing }) => {
       const item = h('li'), list = h('ul', 'tests-list');
       item.dataset.item = c ? `proposal:${c.n}` : `proposal:${p.id}`;
-      list.append(patternRow(l, p, c ? [c] : [], pk, repo));
+      list.append(patternRow(l, p, c ? [c] : [], pk, repo, pairing));
       item.append(list);
       ul.append(item);
     });
@@ -875,7 +898,7 @@
     const info = typeof scan.watermarkSha === 'string' ? `${n === null ? 'Unknown commits' : plural(n, 'commit', 'commits')} since last scan · Watermark ${scan.watermarkSha.slice(0, 7)}` : 'Not scanned yet';
     el.append(verify().panelHeadEl('Commit Patterns', chips, info), strip);
     const day = l && dayOf(l.start || l.end);
-    const mark = h('span', 'tests-patterns-mark', l ? `Last scan: ${S.ctx.when(l.end || l.start)} · ${plural(pats.length, 'pattern', 'patterns')}, ${plural(shown.length, 'card', 'cards')}.` : 'No completed scan yet.');
+    const mark = h('span', 'tests-patterns-mark', l ? `Last scan: ${S.ctx.when(l.end || l.start, { showZone: true })} · ${plural(pats.length, 'pattern', 'patterns')}, ${plural(shown.length, 'card', 'cards')}.` : 'No completed scan yet.');
     if (day) tabs.append(h('span', 'vfy-utility', `Counts as of ${day}`));
     if (a || (s && s.state !== 'refused' && !late(s))) {
       const live = a ? runBox(a) : sentBox(s);

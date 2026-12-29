@@ -249,7 +249,8 @@
     pre.open = S.preview;
     pre.addEventListener('toggle', (e) => { S.preview = e.currentTarget.open; });
     pre.append(h('summary', null, 'Preview prompt'), lines);
-    box.append(rows, keyed(pre, 'tuning-preview'));
+    head.append(rows);
+    box.append(keyed(pre, 'tuning-preview'));
     return box;
   }
   // wake(el): the panel's tick, which starts the Performance tab's live reads again when they may run. bare(ctx, el,

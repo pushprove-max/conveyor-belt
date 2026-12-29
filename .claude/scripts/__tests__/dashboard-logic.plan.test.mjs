@@ -338,12 +338,13 @@ test('repair includes each named source issue once and keeps its batch number', 
   assert.equal(repairRequest([{ kind: 'planItems', issue: 2 }], source), null);
 });
 
-test('point text and choices preserve slash pairs and quoted labels in issue titles', () => {
+test('draft fixes preserve issue titles and match batch positions even for path-only titles', () => {
   const { pointView } = pfCtx.window.PLAN_FILE_EDIT;
-  const list = [{ at: 1, title: 'Add read/write mode' }, { at: 2, title: 'Hide `Retry` on saved drafts src/view.js' }];
+  const list = [{ at: 1, pos: '@1', title: 'Add read/write mode' }, { at: 2, pos: '@2', title: 'Hide `Retry` on saved drafts src/view.js' }, { at: 3, pos: '@3', title: 'src/file.js' }];
+  assert.match(pointView({ kind: 'cause', issue: 3 }, list).text, /^@3 · /);
   assert.match(pointView({ kind: 'cause', issue: 2 }, list).text, /^Hide Retry on saved drafts · /);
-  assert.deepEqual(plain(pointView({ kind: 'planItem' }, list).choices.slice(0, 2)),
-    [[1, 'Add to 1 · Add read/write mode'], [2, 'Add to 2 · Hide Retry on saved drafts']]);
+  assert.deepEqual(plain(pointView({ kind: 'planItem' }, list).choices),
+    [[1, 'Add to @1 · Add read/write mode'], [2, 'Add to @2 · Hide Retry on saved drafts'], [3, 'Add to @3'], ['leave', 'Leave it out']]);
 });
 
 test('planner prose keeps code examples and questions after markup or raw payloads in both roles', () => {
@@ -582,11 +583,11 @@ test('plan file controlRows: each issue that holds a line, a refused range line 
     '<script>v.innerHTML = "<div class=\'x\' role="tab">" + n + "</div>"</script>'].join('\n');
   const no = 'conveyor: planissues: issue 3: "Mockup lines: L2": "L2" is not M<a>-<b> or M<a>; nothing filed';
   const r = plain(PF.controlRows(html, [x(1, [[3, 3]]), x(2, [[3, 4], [7, 7]]), x(3, no), x(4, null)]));
-  assert.deepEqual(r.rows, [{ line: 2, tag: 'button', label: 'Go now', ats: [] }, { line: 3, tag: 'nav', label: '', ats: ['Issue 1', 'Issue 2'] },
-    { line: 4, tag: 'h2', label: 'Title', ats: ['Issue 2'] }, { line: 5, tag: 'button', label: 'Stop', ats: [] },
-    { line: 7, tag: 'select', label: 'My issues', ats: ['Issue 2'] }, { line: 8, tag: 'div', label: '" + n + "', ats: [] }]);
-  assert.deepEqual(r.bad, [`The filing will refuse Issue 3: ${no}`]);
-  // Bug it catches (E2-E4 of #3607): control map chips and refusal lines kept raw @k outside batches with @k dependencies.
+  assert.deepEqual(r.rows, [{ line: 2, tag: 'button', label: 'Go now', ats: [] }, { line: 3, tag: 'nav', label: '', ats: ['@1', '@2'] },
+    { line: 4, tag: 'h2', label: 'Title', ats: ['@2'] }, { line: 5, tag: 'button', label: 'Stop', ats: [] },
+    { line: 7, tag: 'select', label: 'My issues', ats: ['@2'] }, { line: 8, tag: 'div', label: '" + n + "', ats: [] }]);
+  assert.deepEqual(r.bad, [`The filing will refuse @3: ${no}`]);
+  // The map and refusal must use the same batch positions with or without dependencies.
   const dep = plain(PF.controlRows(html, [x(1, [[3, 3]]), { ...x(2, [[3, 4]]), body: 'Depends on: @1\nMockup lines: M3-4' }, x(3, no)]));
   assert.deepEqual(dep.rows[1].ats, ['@1', '@2']);
   assert.deepEqual(dep.bad, [`The filing will refuse @3: ${no}`]);
@@ -919,8 +920,8 @@ test('plan decisions and settled rows (#3605): optimistic chosenOf, Previous/Nex
 
 // Bug it catches (#3607, E1, E5): unfiled issue chips showed cryptic "Mockup decisions to register", filed UI/child
 // issues with unregistered mockups or unattached sub-issues showed unfiled copy ("Mockup attached" / "once filed"),
-// and gate() leaked @k on dependency-free batches.
-test('plan file issueBadgeCopy and gate: separates unfiled vs filed mockup/attach badges and omits @k without dependencies', () => {
+// and the gate named a different issue label than the card in dependency-free batches.
+test('plan file issueBadgeCopy and gate: separates unfiled vs filed mockup/attach badges and matches batch chips without dependencies', () => {
   const x = (more) => ({ at: 1, pos: '@1', role: 'Issue', title: 'T', body: 'B', ui: true, mockupLines: 'Mockup lines: M1-2',
     mockupRanges: [[1, 2]], batchMockup: 'decisions', seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
   const unfiled = plain(PF.issueBadgeCopy(x(), null, undefined));
@@ -952,7 +953,7 @@ test('plan file issueBadgeCopy and gate: separates unfiled vs filed mockup/attac
   assert.equal(g.why, 'Approve the visible change of Issue 1 first.');
   const multiNoDeps = { id: '0123456789ab', planRev: 1, batch: [x({ at: 1 }), x({ at: 2, seen: 'change', section: 'A button.' })], filing: null };
   assert.equal(PF.gate(multiNoDeps, { pre: { rev: 1, key: PF.preKey(multiNoDeps), ok: true }, yes: {} }).why,
-    'Approve the visible change of Issue 2 first.');
+    'Approve the visible change of @2 first.');
   const multiWithDeps = { id: '0123456789ab', planRev: 1,
     batch: [x({ at: 1 }), x({ at: 2, body: 'Depends on: @1', seen: 'change', section: 'A button.' })], filing: null };
   assert.equal(PF.gate(multiWithDeps, { pre: { rev: 1, key: PF.preKey(multiWithDeps), ok: true }, yes: {} }).why,
@@ -1045,11 +1046,11 @@ test('plan file visibleNeed and issueBadgeCopy: distinguishes missing section fr
   );
 });
 
-// Bug it catches (#3607): single-issue plans and dependency-free batches exposed raw @1 / @k notation, or matched @1
+// Bug it catches (#3607): single-issue plans exposed raw @1 notation, or matched @1
 // inside fenced code blocks.
-test('plan file issueChipOf and hasDepRefs: omits @k jargon on single-issue and dependency-free batches', () => {
+test('plan file issueChipOf and hasDepRefs: numbers multi-issue batches even without dependencies', () => {
   assert.deepEqual(plain(PF.issueChipOf({ at: 1, pos: '@1', role: 'Issue' }, true)), { text: 'Issue 1', title: '' });
-  assert.deepEqual(plain(PF.issueChipOf({ at: 1, pos: '@1', role: 'Parent' }, false)), { text: 'Issue 1 · Parent', title: '' });
+  assert.deepEqual(plain(PF.issueChipOf({ at: 1, pos: '@1', role: 'Parent' }, false)), { text: '@1 · Parent', title: '' });
   const multiDep = plain(PF.issueChipOf({ at: 2, pos: '@2', role: 'Child' }, true));
   assert.equal(multiDep.text, '@2 · Child');
   assert.match(multiDep.title, /@2.*Depends on/);

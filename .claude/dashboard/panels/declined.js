@@ -35,6 +35,7 @@
   // More than 7 days old at now, the page's clock: a line of the snapshot's lines turns so before the next snapshot moves
   // it to the rest. A line with no readable time is not. Date.now is the clock ctx.now reads (app.js); count() has no ctx.
   const expired = (x, now) => Date.parse(x.time) + KEEP <= now;
+  const expiryText = (left, ctx) => left > 0 && left <= WARN ? `Expires in ${ctx.dur(left / 1000)}` : '';
   // When the first of lines still in the panel at now leaves it (KEEP after its time), or null when none will: the clock
   // (tick) draws the panel again then, so its counts (its heading, Open ≤7d, Dismiss all) drop a line not drawn too.
   const nextLeave = (lines, now) => lines.reduce((m, x) => { const t = Date.parse(x.time) + KEEP; return t > now && (m === null || t < m) ? t : m; }, null);
@@ -303,7 +304,7 @@
   const noAnswer = (e) => ({ ok: false, localError: e?.localError, said: window.DASH_APP.NO_ANSWER });
   window.DASH_APP.panel({
     id: 'declined',
-    title: 'Declined findings',
+    title: 'Declined Findings',
     help: [['.panel-head', 'afterend', 'The judge did not send these findings to the builder. P0 is the most serious level, P3 the least.']],  // app.js, panel()
     size: 'wide',
     tab: 'overview',
@@ -312,6 +313,7 @@
     projects: true,
     declinedOf: 'declined',
     rows: 5, // the step of its list (ctx.more)
+    rowSelector: '.declined-picks > li, .declined-dismissed .rows > li',
     // The live part's rest holds the newest lines the snapshot keeps; the others come from the history.
     older: (d, o) => Object.assign({}, d, { rest: joinRest(d.rest, o.rest) }),
     count: (d) => shown(d, Date.now()).length,
@@ -329,6 +331,40 @@
       // The list and its Show more box stay in the panel; what is around them, and each row kept, is drawn in place
       // (#1940, ctx.patch): a row keeps its node and an open F-number explanation, and shows its new text.
       const ul = el.querySelector(':scope > ul.rows') || h('ul', 'rows');
+      const picks = el.querySelector('.declined-picks') || h('ul', 'declined-picks');
+      // Keep the action buttons in their keyed rows. Picking a detail never changes the bulk targets.
+      const status = (x) => x.dismissed ? 'Dismissed' : typeof x.built === 'number' ? 'Built' : x.old ? 'Expired' : '';
+      const expiry = (el, x) => {
+        const leaves = Date.parse(x.time) + KEEP;
+        if (!Number.isFinite(leaves)) return;
+        el.dataset.leaves = String(leaves);
+        const text = expiryText(leaves - ctx.now(), ctx);
+        if (text) el.append(h('span', 'row-meta mark expires', text));
+      };
+      const pick = (id) => {
+        picks.current = id;
+        for (const item of picks.children) item.lastChild.setAttribute('aria-pressed', String(item.targetKey === id));
+        for (const item of ul.children) item.hidden = item.dataset.key !== id;
+      };
+      const makePick = () => {
+        const item = h('li'), button = h('button', 'declined-pick');
+        button.type = 'button';
+        button.addEventListener('click', () => pick(item.targetKey));
+        item.append(h('div', 'row-meta'), button);
+        return item;
+      };
+      const updatePick = (item, x) => {
+        item.targetKey = key(x);
+        const meta = h('div', 'row-meta');
+        // A local issue opens with a button, so keep the link outside the selection button.
+        meta.append(ctx.tag(x.repo), ctx.issueLink(x), ctx.chip(WHO[x.by] || 'no one named', 'quiet'), ctx.since(x.time, ' ago'));
+        const done = status(x);
+        if (done) meta.append(ctx.chip(done, done === 'Built' ? 'ok' : 'quiet'));
+        else expiry(meta, x);
+        const title = T.firstRaw(x.finding || 'no finding');
+        ctx.patchRow(item.firstChild, meta);
+        ctx.patch(item.lastChild, [T.fill(h('strong'), title, null, new Set(), 'declined')]);
+      };
       // Every line, for a reason that names a finding of another card: memoized by (d.lines, d.rest), read by each row (near).
       const ix = indexOf(d.lines, d.rest);
       // Marks lines dismissed on the host, one request a project of at most DISMISS_MAX lines (more lines, more
@@ -387,14 +423,14 @@
       const row = (x, ns) => {
         const k = key(x);
         // A line done with (dismissed, built or more than 7 days old) is greyed, and tagged so beside its issue.
-        const done = x.dismissed ? 'Dismissed' : typeof x.built === 'number' ? 'Built' : x.old ? 'Expired' : '';
+        const done = status(x);
         const li = h('li', done ? 'row is-done' : 'row');
         const head = h('div', 'row-main');
-        head.append(ctx.issueLink(x));
+        head.append(ctx.tag(x.repo), ctx.issueLink(x));
         if (done) head.append(h('span', 'chip chip-quiet done-tag', done));
         head.append(findingEl(x, ns.known));
         const meta = h('p', 'row-meta');
-        meta.append(ctx.tag(x.repo), h('span', null, `declined by ${WHO[x.by] || 'no one named'}`), ctx.since(x.time, ' ago'));
+        meta.append(h('span', null, `declined by ${WHO[x.by] || 'no one named'}`), ctx.since(x.time, ' ago'));
         li.append(head, meta, ...why(x, h, ns));
         if (x.dismissed) {
           const m = h('p', 'row-meta mark');
@@ -404,19 +440,15 @@
         if (x.old) li.append(h('p', 'row-meta mark', 'More than 7 days old'));
         // An open line about to leave the panel says when, before it goes; tick (below) brings the note in and counts it
         // down, as a line stays the same in the snapshot until it leaves.
-        const leaves = Date.parse(x.time) + KEEP;
-        if (!done && Number.isFinite(leaves)) {
-          li.dataset.leaves = String(leaves);
-          const left = leaves - ctx.now();
-          if (left > 0 && left <= WARN) li.append(h('p', 'row-meta mark expires', `Expires in ${ctx.dur(left / 1000)}`));
-        }
+        if (!done) expiry(li, x);
         if (typeof x.built === 'number') { li.append(h('p', 'row-meta mark', `Filed as #${x.built}`)); return li; }
         if (x.dismissed) return li;
         rowActions(x, k, li);
         return li;
       };
       const view = ctx.param('declined');
-      const lines = view === 'all' ? every(d, ctx) : view ? every(d, ctx).filter((x) => x.card === view) : shown(d, ctx.now());
+      const all = every(d, ctx);
+      const lines = view === 'all' ? all : view ? all.filter((x) => x.card === view) : shown(d, ctx.now());
       this.folded(d, ctx, el);
       // The rows drawn now ("Dismiss all shown" takes their open lines, no more; "Dismiss all" takes every line counted).
       let drawn = [];
@@ -474,7 +506,7 @@
       });
       // Each view's way to the others, with the count of lines it shows: the panel's open lines (Open ≤7d), every line.
       if (view === 'all') { const b = btn(`Open ≤7d (${shown(d, ctx.now()).length})`, 'declined-panel', true); b.addEventListener('click', () => go(null)); bar.append(b); }
-      else { const b = btn(`Show every line (${every(d, ctx).length})`, 'declined-all', true); b.addEventListener('click', () => go('all')); bar.append(b); }
+      else { const b = btn(`Show every line (${all.length})`, 'declined-all', true); b.addEventListener('click', () => go('all')); bar.append(b); }
       if (view && view !== 'all') { const b = btn('Show all cards', 'declined-list', true); b.addEventListener('click', () => go(null)); bar.append(' ', b); }
       bar.append(' ', said0);
       // The collector gives them newest first. A row is kept by its line (repo:id): "Show 5 more" adds the new rows
@@ -484,7 +516,7 @@
       // owner opened stays open.
       const soon = (x) => { const left = Date.parse(x.time) + KEEP - ctx.now(); return left > 0 && left <= WARN; };
       const sig = (x, ns) => { const k = key(x); return JSON.stringify([x, refSig(x, ns), busy.has(k), filed.has(k), said.get(k) || '', soon(x)]); };
-      const rows = (ls) => ctx.list(ul, ls, key, (x) => {
+      const rows = (list, ls) => ctx.list(list, ls, key, (x) => {
         const ns = near(x, ix);
         return Object.assign(row(x, ns), { sig: sig(x, ns), fresh: true });
       }, (li, x) => {
@@ -494,7 +526,23 @@
       });
       const listKey = view ? `declined:${view}` : 'declined';
       const kept = el.querySelector(`:scope > .show-more[data-list="declined:${listKey}"]`);
-      ctx.patch(el, [bar, ul, ctx.more(listKey, lines, (ls) => { drawn = ls; rows(ls); drawAll(); }, undefined, kept)]);
+      const more = ctx.more(listKey, lines, (ls) => {
+        drawn = ls;
+        rows(ul, ls);
+        ctx.list(picks, ls, (x) => `pick:${key(x)}`, makePick, updatePick);
+        pick(ls.some((x) => key(x) === picks.current) ? picks.current : picks.firstChild?.targetKey);
+        drawAll();
+      }, undefined, kept);
+      const dismissed = view ? [] : all.filter((x) => x.dismissed);
+      const parts = [bar, picks, more, ul];
+      if (dismissed.length) {
+        const fold = el.querySelector('.declined-dismissed') || h('details', 'declined-dismissed');
+        const history = fold.querySelector('ul') || h('ul', 'rows');
+        const page = ctx.more('dismissed', dismissed, (ls) => rows(history, ls), undefined, fold.querySelector('.show-more'));
+        ctx.patch(fold, [h('summary', null, `Dismissed (${dismissed.length})`), history, page]);
+        parts.push(fold);
+      }
+      ctx.patch(el, parts);
     },
     // Each second: an unchanged snapshot does not draw the panel again, so the clock moves "Expires in" on. A line drawn
     // that comes within 2 days of leaving, or past it, has the panel drawn again (its note comes or goes); else the text
@@ -505,11 +553,11 @@
       let moved = typeof el.nextLeave === 'number' && el.nextLeave <= ctx.now();
       if (moved) el.nextLeave = nextLeave(el.leaving || [], ctx.now());
       if (el.hidden || el.closest('[data-ct-off]')) { if (moved) ctx.redraw(); return; }
-      el.querySelectorAll('.rows > .row[data-leaves]').forEach((li) => {
+      el.querySelectorAll('[data-leaves]').forEach((li) => {
         const left = Number(li.dataset.leaves) - ctx.now();
         const note = li.querySelector(':scope > .expires');
-        if ((left > 0 && left <= WARN) !== Boolean(note)) { moved = true; return; }
-        const text = note ? `Expires in ${ctx.dur(left / 1000)}` : null;
+        const text = expiryText(left, ctx);
+        if (Boolean(text) !== Boolean(note)) { moved = true; return; }
         if (note && note.textContent !== text) note.textContent = text;
       });
       if (moved) ctx.redraw();

@@ -108,6 +108,7 @@ if sys.argv[2] == "opencode":
 with open(sys.argv[1], "w", encoding="utf-8") as f:
   json.dump(out, f)
 ' "$STUB/exec-$name.json" "$name" "$@"
+if [ "${RESEARCH_HANGUP:-}" = 1 ]; then kill -HUP "$PPID"; fi
 EOF
   chmod +x "$STUB/record-cli"
   local c

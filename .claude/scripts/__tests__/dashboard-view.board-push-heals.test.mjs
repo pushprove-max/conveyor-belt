@@ -94,6 +94,7 @@ test('a push in progress says how far main is ahead, with no push ended before i
 // reader turned on went off at each snapshot.
 test('the Push log keeps its Wrap over a new line of the hook', () => {
   const w = page(running({ tail: ['running the suite', '1/3 passed'] }));
+  assert.equal(state(w).querySelector('.term-title').textContent, 'Push log · started 11:59:00 AM');
   state(w).querySelector('.term-box .term-wrap').click();
   assert.ok(state(w).querySelector('.term-box > .term-body').classList.contains('wrap'), 'Wrap turned on');
   next(w, snap(running({ tail: ['running the suite', '1/3 passed', '2/3 passed'] })));

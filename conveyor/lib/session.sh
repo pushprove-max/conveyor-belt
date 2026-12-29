@@ -158,7 +158,7 @@ holds() { # <worktree>: when it last changed, epoch seconds: the newest of its f
 }
 watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the program that runs it: codex for a Codex build, fix or rebase, antigravity for an agy one] [the effort it runs at] [the CLI its seat runs it on: the live record's seatCli, which stopped() puts on its line as cli and the Card Inspector's running step reads]
   local pid=$1 f=$2 out=$3 st='' new who rc=0 timer n have=0 size=0 now logs outs roll='' rsize=0 wt=${3%.live} was='' seen=$EPOCHSECONDS at lines=0 rhave=0 rn cs dn cx=false ag=false wn wb wk=0 gk='' cpu=0 cpt=0 pin='' tp='' tt='' tk=0 me=$BASHPID
-  local awake seen_awake wall=$seen prev_wall prev_awake elapsed agyb=null cxb=null cxrun=null since=$EPOCHREALTIME
+  local awake seen_awake wall=$seen prev_wall prev_awake elapsed agyb=null cxb=null cxrun=null
   local ROOM_ACTION='' room=''
   if [ "$4" != test ]; then awake=$(p_awake); seen_awake=$awake; fi
   [ "${6:-}" != codex ] || cx=true; [ "${6:-}" != antigravity ] || { ag=true; agyb=$(agybaseof "$f"); }; IFS=$'\t' read -r tp tt < <(stdb ask card "${wt##*/}" 2>/dev/null | jq -rs 'map(objects | select(.step == "worktree" and (.pid | type) == "number")) | last | select(.) | "\(.pid)\t\(.started // "")"' 2>/dev/null); p_alive "$tp" "$tt" || tp='' # tp: the card's own process, the pid and start of its last worktree line (as health and retry read it), while it runs; none for a live file that is not a card's (a run on main, a snapshot)
@@ -309,16 +309,6 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
     fi
     jq -rn --argjson s "$seen" '$s | todate' > "$wt.stalled"; kill "$pid" 2>/dev/null; wait "$pid" 2> "$f.wait"; rc=$?; break
   done; WAITSAID='' WAITLOST=''; [ ! -e "$f.wait" ] || { WAITSAID=$(head -n 1 "$f.wait"); ! grep -q 'is not a child of this shell' "$f.wait" || WAITLOST=1; cat "$f.wait" >&2; rm -f "$f.wait"; } # what the shell's own wait said (<output file>.wait, read, put whole on watch()'s stderr, the card log of every step, and removed), for session1(): WAITSAID, its first line; WAITLOST=1 when it lost the step's exit status ("pid N is not a child of this shell", exit 127); neither when no wait said anything
-  # Read before review and judge remove their rollouts. A retry may use a different CLI.
-  if [ "$4" != test ] && [ -n "${8:-}" ] && [ -s "$f" ]; then
-    local coststep=$4
-    [ "$f" != "$wt.judge.events" ] || [ "$4" != review ] || coststep=judge
-    local project=''
-    if [ "$8" = claude ]; then project=$(claudeprojdir "$wt" "${dir:-}"); fi
-    if [ "$8" = codex ] && [ -z "$roll" ]; then roll=$(rollout "$f"); fi
-    PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.stepcost "$ST/stepcost.json" "$wt" "$coststep" "${since/,/.}" "$RAN" "$8" "$f" "$roll" "$project" "$MAIN" ||
-      echo "conveyor: could not count $8 sessions for $wt $coststep" >&2
-  fi
   # A run given TEST_GIVEN files that ended between two looks (a fast runner that ran more and exited) is counted once more, whole, and file by file (wideeach()): over the count, it is a wide run all the same.
   [ "$4" != test ] || [ -z "${TEST_GIVEN:-}" ] || [ -e "$wt.wide" ] || wideeach "$wt" "$wk" > /dev/null || { mapfile -t logs < <(testlogs "$wt"); wn=$(testprogress -w "$wt" "$f" "${logs[@]}" | jq -r --argjson st "$st" '[.run + (.over // 0), .of // $st.list.files // 0] | max' 2>/dev/null); ! [[ $wn =~ ^[0-9]+$ ]] || [ "$wn" -le "$TEST_GIVEN" ] || echo "$wn" > "$wt.wide"; }
   WATCHED=$st; rm -f "$out" "$out.tmp" "$out.act" "$out.act.tmp" "$out.act.r"; return $rc # WATCHED: the last record of the live file, which goes now, for liveusage() in the caller's shell (codexreview()); empty when none was written

@@ -395,11 +395,14 @@ test('Diff Scan: the "do not stop a release" line, the legend of the kinds prese
 // Bug it catches (#3054): a legend of every kind in place of those the table holds; no Severity column when a warning
 // has one, or a blank in place of the dash in a row with none.
 test('Diff Scan: with a severity, the Severity column and a dash in a row with none', () => {
-  const casc = { kind: 'cascade', id: null, severity: 'P1', file: 'bin/y.sh', line: null, summary: 'findings in a burst' };
+  // Cascade must remain informational even if the scan supplies a line and id.
+  const casc = { kind: 'cascade', id: 'burst', severity: 'P1', file: 'bin/y.sh', line: 12, summary: 'findings in a burst' };
   const w = page(scan([SLEEP, casc]));
   assert.deepEqual(legend(w), ['Pattern one of the patterns file.', 'Cascade a file whose review findings came in a burst.']);
   assert.ok(heads(w).includes('Severity'), `no Severity column with a severity: ${heads(w)}`);
   assert.deepEqual(rows(w).map((r) => r.querySelector('.release-scan-sev').textContent), ['—', 'P1']);
+  assert.equal(rows(w)[1].querySelector('input[type=checkbox]'), null);
+  assert.doesNotMatch(rows(w)[1].textContent, /Dismiss/);
 });
 
 // Bug it catches (#3054): the line on what the warnings mean drawn for a scan with no warning.

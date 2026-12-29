@@ -21,7 +21,7 @@ const SHELL_TERM = read('parts/ct-shell-term.js');
 const SHELL_UPDATE = read('parts/ct-shell-update.js');
 const SHELL_ALERTS = read('parts/ct-shell-alerts.js');
 const NOTIFY = read('parts/ct-notify.js');
-const SHELL = read('parts/ct-shell-heals-keys.js') + '\n' + read('parts/ct-shell-drawn.js') + '\n' + read('parts/ct-shell.js');
+const SHELL = read('parts/ct-shell-heals-keys.js') + '\n' + read('parts/ct-shell-drawn.js') + '\n' + read('parts/ct-needs.js') + '\n' + read('parts/ct-shell.js');
 // window.CT_SHELL, for the destinations' list, views and palette.
 // panels/index.js first, as the page loads it: the Benchmarks views are its list.
 export const CT = (() => { const win = {}; new Function('window', read('panels/index.js'))(win); new Function('window', RULES)(win); return win.CT_SHELL; })();

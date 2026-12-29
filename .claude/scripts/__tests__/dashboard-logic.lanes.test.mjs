@@ -8,8 +8,17 @@ import vm from 'node:vm';
 const src = readFileSync(new URL('../../dashboard/panels/lanes.js', import.meta.url), 'utf8');
 const parts = {}, noop = () => {};
 vm.runInNewContext(src, { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; }, panel: noop } } });
-const { commandOf, canOpenTerminal, laneHref, MAKE, LAND, RESET, RESEARCH } = parts['lanes-rules']();
+const { laneStatus, commandOf, canOpenTerminal, laneHref, MAKE, LAND, RESET, RESEARCH } = parts['lanes-rules']();
 const fast = (o) => ({ present: true, ahead: 2, dirty: 0, landing: { state: 'none' }, ...o });
+
+test('Commits ahead do not replace the lane activity chip or hide unread changes', () => {
+  const idle = laneStatus(fast({ subject: 'Ready to land' }));
+  assert.equal(idle.word, 'Idle');
+  assert.equal(idle.detail, 'Ready to land');
+  assert.equal(laneStatus(fast({ dirty: null })).word, 'Change not read');
+  assert.equal(laneStatus(fast({ dirty: 1 })).word, 'Not committed');
+  assert.equal(laneStatus(fast({ dirty: 1, run: { active: true } })).word, 'Working');
+});
 
 // Bug it catches: land and reset were offered while the Fast lane had files not committed, and lanehere
 // (conveyor/lib/lane.sh) refuses either with a tracked change, so the command the Board gave failed.

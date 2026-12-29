@@ -164,7 +164,8 @@ for worktree in "$FL" "$RSL"; do
   else touch -t 202601010000 "$project/run.jsonl"; fi
 done
 run
-q '.panels.lanes.data.records[0] | .fast.run.topic == "Claude work" and .research.run.topic == "Codex work"' "each lane must show its newest session"
+q '.panels.lanes.data.records[0] | .fast.run.topic == "Claude work" and .fast.run.cli == "claude"
+  and .research.run.topic == "Codex work" and .research.run.cli == "codex"' "each lane must show the CLI and topic of its newest session"
 grep -qF 'window.DASH = ' <<<"$(head -c 14 "$D")" || fail "data.js must assign window.DASH"
 q '(.updatedAt | fromdateiso8601) > 0' "the snapshot carries when it was collected"
 PAGE_PANELS=$(node -e 'const window = {}; eval(require("fs").readFileSync(process.argv[1], "utf8")); console.log(JSON.stringify(window.DASH_PANELS.slice().sort()))' "$VIEW/panels/index.js")
@@ -920,7 +921,7 @@ run CONVEYOR_WORKSPACES="$T/ov-ws" CONVEYOR_SCRATCH="$T/ov-scr"
 # Worktree layout vs installed-plugin layout: worktree copy uses primary checkout's BOARD/VIEW_SRC; non-git install keeps its own.
 mkdir -p "$MAIN/.claude/dashboard" "$T/wt-base/Fast-lane/.claude/scripts" "$T/inst/.claude/scripts" "$T/inst/conveyor/lib" "$T/wt-base/Fast-lane/conveyor/lib"
 for d in "$T/wt-base/Fast-lane" "$T/inst"; do
-  cp "$SOURCE/.claude/scripts/dashboard.sh" "$SOURCE/.claude/scripts/dashboard_panels.sh" "$SOURCE/.claude/scripts/dashboard_service.sh" "$SOURCE/.claude/scripts/dashboard_ssh.sh" "$d/.claude/scripts/"
+  cp "$SOURCE/.claude/scripts/dashboard.sh" "$SOURCE/.claude/scripts/dashboard_panels.sh" "$SOURCE/.claude/scripts/dashboard_service.sh" "$SOURCE/.claude/scripts/dashboard_ssh.sh" "$SOURCE/.claude/scripts/dashboard_limit.sh" "$d/.claude/scripts/"
   cp "$SOURCE/conveyor/lib/ghremote.sh" "$SOURCE/conveyor/lib/heals.sh" "$SOURCE/conveyor/lib/hostlocal.sh" "$SOURCE/conveyor/lib/portable.sh" "$d/conveyor/lib/"
 done
 wt_res=$(unset CONVEYOR_MAIN; CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$T/wt-base/Fast-lane/.claude/scripts/dashboard.sh" 'ensure_board; printf "%s\t%s\t%s\n" "$PP_MAIN" "$BOARD" "$VIEW_SRC"')
@@ -958,6 +959,8 @@ HPID=$!
 trap 'kill "${HPID:-}" "${PPID_PUB:-}" 2>/dev/null || true' EXIT
 read -r _ < "$T/lck.ready"
 rm -f "$OUT/data.js"
+# Earlier collector checks can outlast STREAM_FRESH. A stale feed skips the lock and returns success.
+touch -c "$OUT/stream.json"
 rc=0
 lerr=$(CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$DASH" 'PUBLISH_LOCK_WAIT=1; ensure_board; republish' 2>&1) || rc=$?
 [ "$rc" -eq 1 ] && [ ! -e "$OUT/data.js" ] && [[ $lerr == *".publish.lock"* ]] || fail "contended republish did not fail bounded without writing data.js: rc=$rc err=$lerr"

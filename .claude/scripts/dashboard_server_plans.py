@@ -333,6 +333,8 @@ def plan_script(act, conv, plan, body, main):
         return f'{conv} plan move {q(plan)} --to {q(body["to"])} --rev {int(body["rev"])}'
     if act in ('preflight', 'file', 'edit', 'choice', 'recover', 'rename', 'copy', 'delete', 'restore', *PLAN_CHANGES):
         command = 'edit' if act == 'choice' else act
+        if act == 'file':
+            conv = _base.OWNER_ENV + conv
         desc = f' --description {q(body["description"])}' if 'description' in body else ''
         return f'{conv} plan {command} {q(plan)} {plan_rev_args(act, body)}{desc}'
     if act == 'decide':

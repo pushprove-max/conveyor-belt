@@ -5,7 +5,6 @@ snapshot every 30 s). Run by conveyor/unit/unit.sh when pylib/watch.py changes:
 PYTHONPATH=conveyor python3 -S -m unittest."""
 # unit: conveyor/pylib/watchpoll.py
 import fcntl
-import importlib
 import json
 import os
 import queue
@@ -21,51 +20,7 @@ import unittest
 from unittest import mock
 
 from pylib import watch
-
-ENV = 'CONVEYOR_WATCH_REFRESH'
-
-
-def load(value):
-    """watch imported again with CONVEYOR_WATCH_REFRESH=<value> (None: unset); the env is put back as it was."""
-    old = os.environ.pop(ENV, None)
-    try:
-        if value is not None:
-            os.environ[ENV] = value
-        return importlib.reload(watch)
-    finally:
-        os.environ.pop(ENV, None)
-        if old is not None:
-            os.environ[ENV] = old
-
-
-def snap(at, age, *cards):
-    """A snapshot as `conveyor.sh snapshot` prints it, its belt each (card, step, landed)."""
-    return {'snapshotAt': at, 'snapshotAge': age, 'health': {'models': {}},
-            'belt': [{'card': c, 'step': step, 'landed': landed, 'done': {}} for c, step, landed in cards]}
-
-
-class Base(unittest.TestCase):
-    def setUp(self):
-        load(None)
-        self.addCleanup(importlib.reload, watch)  # the module as the env has it, for the next test
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.state, self.cards, self.main = (os.path.join(tmp.name, n) for n in ('state', 'cards', 'main'))
-        for d in (self.state, self.cards, self.main):
-            os.makedirs(d)
-        send = mock.patch.object(watch.Out, 'send')
-        self.send = send.start()
-        self.addCleanup(send.stop)
-
-    def stream(self):
-        s = watch.Stream(self.state, self.cards, self.main)
-        self.addCleanup(shutil.rmtree, s.github, True)
-        return s
-
-    def lines(self):
-        """The snapshot lines sent: (why, the card steps of its belt)."""
-        return [(c.kwargs['why'], [b['step'] for b in c.kwargs['snap']['belt']])
-                for c in self.send.call_args_list if c.args == ('snapshot',)]
+from pylib.tests.watchhelpers import ENV, Base, load, snap
 
 
 class ChangeOnly(Base):
@@ -539,6 +494,7 @@ class InputAsks(Base):
     def test_each_snapshot_input_asks_for_a_snapshot(self):
         host, own = os.path.join(self.main, 'cfg', 'host.json'), os.path.join(self.main, 'own', 'map.json')
         inputs = [('a suite plan', os.path.join(self.state, 'testactions', 'plan.json')),
+                  ('an idle update check', os.path.join(self.main, 'conveyor', 'update-check.json')),
                   ('a decline', os.path.join(self.state, 'declined.jsonl')),
                   # Health stayed stale when only the record server fault or dispatch waits changed.
                   ('a record server fault', os.path.join(self.state, 'record.error')),

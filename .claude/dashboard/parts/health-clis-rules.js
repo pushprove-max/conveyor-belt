@@ -68,7 +68,12 @@
   function table(data, me) {
     const keys = machines(data), admin = window.UPDATE_RULES.isAdmin(me);
     const names = new Set(keys.flatMap((key) => Object.keys(data[key].clis)));
+    const readings = keys.flatMap((key) => Object.values(data[key].clis));
     return {
+      tracked: names.size,
+      drift: [...names].filter((cli) => data.twoMachine && Object.hasOwn(data.drift.clis, cli)).length,
+      busy: keys.some((key) => data[key].busyUnknown || data[key].error) ? null
+        : readings.reduce((n, r) => n + r.busyCards.length + r.busyProcesses.length, 0),
       columns: keys.map(label),
       polling: keys.some((key) => active(data[key].worker)),
       rows: Array.from(names, (cli) => ({

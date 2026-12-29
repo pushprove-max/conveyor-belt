@@ -175,6 +175,13 @@ def build(f, err):
                 out = snaptail.tail(f, record, k, saw, pr, aj, err, tp, sp)
             if out is None:
                 return None
+            home = f.o.get("codexhome") or os.path.join(f.home, ".codex")
+            try:
+                usage = healthin.dashboard(f).codex(os.path.join(home, "sessions"), f.clock(), home=f.home)
+                if usage["readAt"]:
+                    out["codexLimit"] = usage
+            except OSError as exc:
+                print(f"conveyor: cannot read Codex usage: {exc}", file=err)
             # Only the build host has the plan and self-heal ledgers for this checkout.
             try:
                 out["cost"]["outside"] = healthin.dashboard(f).build_host_cost(f.st, f.clock())

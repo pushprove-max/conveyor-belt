@@ -80,7 +80,7 @@
     const title = h('h3', 'sh-sub');
     title.append(...areaHead(place), ' ', h('span', 'sh-area-n chip chip-quiet'));
     head.append(all, title, ...(m.many ? [S.ctx.tag(a.repo)] : []));
-    const sweep = h('button', 'btn sh-docs-sweep', 'File docs sweep card');
+    const sweep = h('button', 'btn btn-primary sh-docs-sweep', 'Review batch');
     sweep.type = 'button'; sweep.dataset.act = 'heals-docs';
     sweep.addEventListener('click', () => openSheet('docs', a.repo, a.area, areaRows(filtered, a.repo, a.area).sort((x, y) => y.time - x.time).map((r) => r.key)));
     head.append(sweep);
@@ -89,7 +89,7 @@
   }
   function fillArea(sec, a) {
     const ctx = S.ctx, all = sec.querySelector('.sh-docs-head .sh-check');
-    ctx.setText(sec.querySelector('.sh-docs-sweep'), `File docs sweep card (${a.rs.length})`);
+    ctx.setText(sec.querySelector('.sh-docs-sweep'), `Review batch (${a.rs.length})`);
     ctx.setText(sec.querySelector('.sh-area-n'), String(a.rs.length));
     let n = 0;
     for (const r of a.rs) if (picks.has(r.key)) n += 1;

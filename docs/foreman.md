@@ -566,8 +566,6 @@ seconds again:
   If the issue has closed, Conveyor names the card and issue and compares only the worktree changes.
   Check the closed issue for files the card has yet to edit.
   [The release command](commands.md) lists each overlap that still needs an answer.
-  **Needs you** and **Cost** show a new kind of model call on its first card and a rise of more than 25%
-  in a step's median calls, tokens or wait after an engine update. Only you can clear either notice.
   This wake leaves out issues the Foreman filed with `gh issue create` or `foreman.sh ask`.
   `foreman.sh ask <project> foreman status` shows only that project. Its Needs-you lines leave out those issues
   even when the project is on another machine. This wake also leaves out the parent issue of a plan with two or

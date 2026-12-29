@@ -19,7 +19,9 @@ const heads = (w) => Array.from(tp(w).querySelectorAll('.tests-table thead .test
 // shows a bare number, or one under the wrong name.
 test('Tests on a phone: each figure cell of a file row has its column\'s heading as data-label', () => {
   const w = show(), row = rowOf(w, MERGE), cells = Array.from(row.children);
-  assert.deepEqual(heads(w), ['Test File', 'CPU Now', 'Median', 'vs Med', 'Last Runs', 'Clock/CPU', 'Caught', 'Mutants', 'Status']);
+  assert.deepEqual(heads(w), ['Test File', 'CPU Now', 'Median', 'vs Med', 'Last Runs', 'Runs', 'Last Took', 'Clock/CPU', 'Caught', 'Mutants', 'Status']);
+  assert.equal(row.querySelector('[data-label="Runs"]').textContent, '7');
+  assert.equal(row.querySelector('[data-label="Last Took"]').textContent, '30 s');
   assert.deepEqual(cells.slice(1, -1).map((td) => td.dataset.label), heads(w).slice(1, -1), `the figure cells of ${MERGE}`);
 });
 // A wholeOnly file's cost sentence must stay available in its drawer.
@@ -286,6 +288,18 @@ function withWall(over = {}) {
     lastRun: { sec: 4.2, cpu: null, clockPerCpu: null }, timedRuns: 0, slower: false, hollow: null, waits: null, ...over });
   return show(d);
 }
+
+test('Explorer hid the last run date without seconds and required hover with seconds', () => {
+  const d = snap(), files = d.panels.tests.data.tests.files, time = '2026-11-09T12:34:56Z';
+  files.find((f) => f.file === MERGE).lastRun.time = time;
+  Object.assign(files.find((f) => f.file === X), { cpu: null, runs: [{ time, result: 'ok' }], lastRun: { time, sec: null } });
+  files.push({ file: WALL, runs: [], lastRun: null, cpu: null, tracked: true });
+  const w = show(d);
+  assert.match(rowOf(w, X).textContent, /Last run \d+\/\d+\/2026, \d+:\d+:56.*no time recorded/);
+  assert.match(rowOf(w, MERGE).textContent, /Last run \d+\/\d+\/2026, \d+:\d+:56.*took 30 s/);
+  assert.match(rowOf(w, WALL).textContent, /No run on record/);
+  assert.doesNotMatch(open(w, X).textContent, /no run of it is on record/i);
+});
 
 test('Explorer shows the Wall only reason once in Overview on phones and desktops', () => {
   for (const width of [1024, 390]) {

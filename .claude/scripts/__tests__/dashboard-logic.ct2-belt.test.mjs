@@ -26,10 +26,49 @@ test('A five-hour hold cannot replace the weekly reading or leak into another pr
   assert.equal(rows.length, 2);
   assert.equal(rows[0].week.pct, 0);
   assert.equal(rows[0].week.mark, undefined, 'A five-hour hold must not enable an unset weekly guard');
-  assert.equal(rows[0].five.pct, undefined);
+  assert.equal(rows[0].five, undefined, 'A missing five-hour reading must not draw a bar');
   assert.equal(rows[1].week.pct, 56);
   assert.equal(rows[1].five.pct, 99);
   assert.ok(!rows[1].week.reset);
+});
+test('Codex omits an absent secondary window but keeps a reported zero', () => {
+  const machine = { projects: [{ repo: 'app' }] };
+  const codex = { usedPct: 18, fiveHour: null };
+  const rows = () => R.usageRows(machine, null, { limit: { codex } }, [{ repo: 'app', cli: 'codex' }], null, { SEATS: [] });
+  assert.equal(rows()[0].five, undefined);
+  codex.fiveHour = { usedPct: 0, end: 'reset' };
+  const [row] = rows();
+  assert.equal(row.week.pct, 18);
+  assert.equal(row.five.pct, 0);
+  assert.equal(row.five.reset, 'reset');
+});
+test('Shared Antigravity and OpenCode seats give one explanation per CLI without duplicate cards or empty bars', () => {
+  const machine = { projects: [{ repo: 'app' }, { repo: 'lib' }] };
+  const cards = machine.projects.flatMap(({ repo }) => [{ repo, cli: 'antigravity' }, { repo, cli: 'opencode' }]);
+  const rows = R.usageRows(machine, null, {}, cards, null, { SEATS: [] });
+  assert.deepEqual(Array.from(rows, (row) => row.cli).sort(), ['antigravity', 'opencode']);
+  for (const row of rows) {
+    assert.equal(row.repo, 'app, lib');
+    assert.equal(row.message, 'This CLI gives no limits');
+    assert.equal(row.week, undefined);
+    assert.equal(row.five, undefined);
+  }
+  assert.equal(R.usageSummary(machine, null, rows).quotas, 0);
+});
+test('Shared Claude logins keep both projects, the newest reading and the first guard to pause picks', () => {
+  const machine = { projects: [{ repo: 'app', guard: 75 }, { repo: 'lib', guard: 90 }] };
+  const email = 'shared@example.com';
+  const limits = [
+    { repo: 'app', email, account: 'a', pct: 70, readAt: '2026-01-01T10:00:00Z' },
+    { repo: 'lib', email, account: 'b', pct: 80, readAt: '2026-01-01T11:00:00Z' },
+  ];
+  const board = { repo: 'app', guard: { account: 'a', fiveHourReading: 55 } };
+  const rows = R.usageRows(machine, board, { limits }, [], null, { SEATS: [] });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].repo, 'app, lib');
+  assert.equal(rows[0].week.pct, 80);
+  assert.equal(rows[0].week.hit, true);
+  assert.equal(rows[0].five, undefined);
 });
 test('A five-hour hold at 80 cannot turn a weekly reading of 84 red below its own guard', () => {
   const machine = { projects: [{ repo: 'app', guard: 90 }] };

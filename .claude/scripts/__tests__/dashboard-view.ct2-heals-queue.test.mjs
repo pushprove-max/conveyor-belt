@@ -86,6 +86,8 @@ test('Drop keeps the completed wave and identifies the unanswered wave on timeou
 // Bug it catches: a Real bug row with no button of its own, or one drawn on a row of another kind.
 test('Real bug row: Queue harm card on its meta line, none on a row of another kind', () => {
   const rs = rows(show());
+  assert.equal(rs.get('bug1').querySelector('.sh-days-ring').textContent, '∞', 'a real bug must not show an expiry date');
+  assert.equal(rs.get('cln').querySelector('.sh-days-ring').textContent, '29d', 'the ring should count days left, not age');
   assert.equal(queue(rs.get('bug1')) && queue(rs.get('bug1')).textContent, 'Queue harm card');
   assert.ok(queue(rs.get('bug1')).matches('button.btn'), 'Queue harm card is a site button');
   assert.equal(rs.get('cln').querySelector('.sh-row-meta button'), null, 'a Cleanup row has no button');
@@ -333,6 +335,11 @@ test('Docs sheet: asks heals docs --count and shows the multi-card count on the 
   await settle(); await settle(); await settle();
   assert.equal(w.document.querySelector('.sh-sheet [data-act="sheet-queue"]').textContent, 'File 2 docs sweep cards and queue');
   assert.match(w.document.querySelector('.sh-sheet .sh-sheet-said').textContent, /2\s*cards estimated/);
+  assert.ok(w.document.querySelector('.sh-sheet-card + .sh-sheet-entries'), 'the card editor must precede a long entry list');
+  w.document.querySelector('.sh-sheet-head button').click();
+  await settle();
+  assert.ok(w.document.querySelector('.sh-drawer').hidden, 'Close must hide the drawer');
+  assert.equal(w.posts.filter(p => p.url === 'control').length, 1, 'Close must not send another request after the count');
 });
 
 // Bug it catches: a sheet the address opened (a reload) had no control in focus as its drawer opened, so the drawer
@@ -448,6 +455,11 @@ test('Batch sheet > 400: quick-keep buttons, sequential wave progress, and parti
   doc.querySelector('.sh-sheet [data-act="sheet-keep-all"]').click(); await settle();
   assert.match(doc.querySelector('.sh-sheet .sh-sheet-n').textContent, /Entries kept 420 of 420/);
 
+  // A redraw between waves must not reset a P1 selection to the sheet's initial P2.
+  const priority = doc.querySelector('.sh-sheet-prio');
+  assert.equal(priority.value, 'P2');
+  priority.value = 'P1';
+  priority.dispatchEvent(new w.Event('change'));
   // File all 420: wave 1 (250 alpha) succeeds, wave 2 (170 beta) fails -> sheet retains only the 170 unfiled beta entries
   // and keeps wave 1's filed card line visible in both the sheet note and the page note.
   let wave1, wave2;
@@ -468,6 +480,7 @@ test('Batch sheet > 400: quick-keep buttons, sequential wave progress, and parti
   const filePosts = w.posts.filter((p) => p.url === 'control' && p.body.args.includes('--queue'));
   assert.deepEqual(filePosts.map((p) => p.body.args.slice(7).length), [250, 170], 'file cohesion splits 250 alpha and 170 beta into 2 waves');
   const titleOf = (p) => p.body.args[p.body.args.indexOf('--title') + 1];
+  assert.deepEqual(filePosts.map((p) => p.body.args[p.body.args.indexOf('--prio') + 1]), ['P1', 'P1']);
   assert.deepEqual(filePosts.map(titleOf), [
     'Self-heals batch: board (wave 1 of 2, 250 entries)',
     'Self-heals batch: board (wave 2 of 2, 170 entries)',

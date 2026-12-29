@@ -875,6 +875,8 @@ class Stream:
         # lib/decision.sh: snapprint takes its question out of Needs you); the pack; the release run; and the map the
         # project keeps itself.
         files.add(os.path.join(self.state, 'testactions'), 'tests', lambda n: not n.startswith('neverloads'))
+        cache = os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache')
+        files.add(os.path.join(cache, 'conveyor'), 'update', ('update-check.json',))
         if self.host:
             hostdir, hostname = os.path.split(self.host)
             files.add(hostdir, 'host', (hostname,))

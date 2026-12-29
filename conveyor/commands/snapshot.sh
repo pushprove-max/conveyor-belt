@@ -810,15 +810,19 @@ recordsnow() { # <snapshotAt> [<counts>]
       # A result can cross the snapshot boundary. Keep its start and count reviews in record order.
       if (e == "review") reviews[c]++
       if (e == "start") {
+        # The reply that caused a fix can precede the kept snapshot.
+        if (p && reply[c] != "" && index($0, "\"of\":\"fix\"")) print reply[c]
+        delete reply[c]
         sub(/^{/, "{\"roundNow\":" (reviews[c]+1) ",")
         prior[c] = p ? "" : $0
       } else if (e ~ /^(build|fix|review|lint|fit|test|land|decision|rebase|blocked)$/) {
+        reply[c] = (!p && e ~ /^(build|fix|rebase)$/ && index($0, "\"doneWhen\"")) ? $0 : ""
         if (p && prior[c] != "") print prior[c]
         delete prior[c]
       }
       if (p) print }' "$STATE" \
     | jq -cnR --slurpfile k "$KEPT" --argjson loop "$b" --argjson here "$here" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --rawfile ids <(LC_ALL=C grep -o '^{"card":"[^"]*"' "$STATE") \
-      --slurpfile tc "$tc" --slurpfile mr "$mr" --rawfile ctl "$c" --slurpfile d "$HERE/lib/control-defaults.json" "$(sed -n '/^def replaced:/,/;$/p; /^def filingfail:/,/;$/p; /^def stepname:/p; /^def lateststart:/,/;$/p' "$HERE/jq/rows.jq")"'
+      --slurpfile tc "$tc" --slurpfile mr "$mr" --rawfile ctl "$c" --slurpfile d "$HERE/lib/control-defaults.json" "$(sed -n '/^def replaced:/,/;$/p; /^def filingfail:/,/;$/p; /^def checkfailed:/p; /^def stepname:/p; /^def lateststart:/,/;$/p' "$HERE/jq/rows.jq")"'
       '"$(sed -n '/^ *def sixsteps(/,/end);$/p' "$HERE/jq/track.jq")"'
       ($tc[0] + $mr[0] | replaced) as $replaced |
       ($ids | split("\n") | map(select(. != "") | .[9:-1]) | INDEX(.)) as $have
@@ -860,7 +864,8 @@ recordsnow() { # <snapshotAt> [<counts>]
             $row.track as $t
             | (if $t.at == 2 or $t.steps[2].state == "done" then 2 else 0 end) as $base
             | (if $row.step == "fix" and $t.at == 0 then "review" else null end) as $gate
-            | sixsteps(map(if .step == "lint" then .gate = .lint.gate else . end); $base; $gate).cur
+            | sixsteps(map(if .step == "lint" then .gate = .lint.gate else .checkFailed = checkfailed end); $base; $gate)
+            | {sessionAt: .cur, replyFix: .rc}
           else null end;
         def yes: (.reason | type) == "string" and (.reason | startswith($yes) or startswith($lintyes));
         # Not blocked: a card blocked to be shut at once for a privacy hit (PRIVSHUT, privshut(), lib/cardland.sh), as
@@ -876,8 +881,8 @@ recordsnow() { # <snapshotAt> [<counts>]
              | {card: .[0].card, issue: $p.issue, name: $names[.[0].card], title: $titles[.[0].card], lane: ($p.lane // null), cardKind: ($p.cardKind // null),
                 mainRed: ($p.mainRed // null), entry: ($p.entry // null), step: (stepof($l) // "brief"), review: roundof($l), stepAt: ($l.time // last.time), landed: false, fromRecords: true}],
          steps: ([$new | group_by(.card)[] | select($onbelt[.[0].card] != null and $ended[.[0].card] == null) | stepline as $l | select($l != null)
-           | {key: .[0].card, value: {step: stepof($l), at: $l.time, review: roundof($l), before: $l.before,
-               sessionAt: sessionAt($l; $onbelt[.[0].card])}}] | from_entries),
+           | {key: .[0].card, value: ({step: stepof($l), at: $l.time, review: roundof($l), before: $l.before}
+               + sessionAt($l; $onbelt[.[0].card]))}] | from_entries),
          lines: ([$new[].card] | unique),
          asked: ([$new | group_by(.card)[] | last | select(.step == "decision") | {key: .card, value: .time}] | from_entries),
          gone: ([$s.health | objects | (.blocked, .waiting) | arrays | .[] | objects | .card | strings]

@@ -131,22 +131,6 @@ t_releasebadapproval() {
   jq -se 'length == 1 and .[0].held == ["Keep"]' "$ST/auto/rulings.jsonl" || fail "replaced the profile on error"
 }
 
-# A Foreman session could clear either type of notice without the owner's decision.
-t_costowner() {
-  setup '[]'
-  mkdir -p "$ST/foreman"
-  echo 'session 1' > "$ST/foreman/session"
-  echo '{"alerts":{"guardian":{"calls":1},"rise":{"card":"first","rise":{"calls":[1,2]}}}}' > "$ST/stepcost.json"
-  local name out
-  for name in guardian rise; do
-    out=$(CLAUDE_CODE_SESSION_ID=session loop control cost-allow "$name" 2>&1) && fail "Foreman allowed $name"
-    [[ $out == *'cost-allow'* && $out == *'Foreman session'* && $out != *'fast lane'* ]] || fail "wrong refusal: $out"
-  done
-  jq -e '.alerts | length == 2' "$ST/stepcost.json" || fail "a refusal cleared a notice"
-  loop control cost-allow guardian && loop control cost-allow rise || fail "owner refused"
-  jq -e '.allowed == ["guardian"] and .alerts == {}' "$ST/stepcost.json" || fail "wrong allowance"
-}
-
 # Bug it catches: another tab queued #5 after the Board chose the batch `release --plain 5 6` and before the host read
 # the record under its lock. The host skipped #5, but its line named 5 and 6, so the Board could not tell that this
 # release did not release #5, and Undo of Order first held #5 again. The line names only the issues it released.

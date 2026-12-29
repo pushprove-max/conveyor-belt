@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Tests page's words for what ran a run of a test file (the snapshot's tests part: a file's runs and lastRun),
 // rules that use nothing of the page (window.DASH_TESTS_RULES): panels/tests.js's runBy (the Timeline, the Optimize
-// preview's Last runs) and parts/tests-rows.js (Last run took on hover) read them; parts/tests-suite.js reads
+// preview's Last runs) and parts/tests-rows.js (run kind on hover over Last run) read them; parts/tests-suite.js reads
 // releaseLine (the Release Tier's line at the page's head) and spineOff (the Card Spine's warning), which
 // parts/rules-spine.js reads too; parts/tests-rows.js reads mapOwn (the test map's state line and controls), and it and parts/tests-actions.js
 // read optKey (an Optimize filing's row key); parts/tests-actions.js, panels/tests.js and parts/tests-mutation.js read
@@ -121,9 +121,10 @@
       reason: a.slowOnPurpose || a.rootCause,
     };
   }
-  function workShare({ runSec, waitSec }) {
+  function workShare({ runSec, waitSec }, wait = false) {
     if (!Number.isFinite(runSec) || !Number.isFinite(waitSec) || runSec + waitSec <= 0) return '';
-    return `${Math.round(100 * runSec / (runSec + waitSec))}% work`;
+    const work = Math.round(100 * runSec / (runSec + waitSec));
+    return wait ? `${100 - work}% wait` : `${work}% work`;
   }
   const deltaTone = (change) => change > 0.2 ? 'bad' : change < -0.05 ? 'ok' : 'muted';
   window.DASH_TESTS_RULES = { workShare, deltaTone, planFacts, planSeconds, runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, autoRuleFields, sortFiles, putBack, spineSet, hollowIndex };

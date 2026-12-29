@@ -254,6 +254,24 @@ class SnapshotRows(unittest.TestCase):
         self.assertEqual((cards_landed, export_landed), (False, False))
         self.assertEqual(json.loads(self.build())["landedCount"], 2)
 
+    def test_benchmark_history_does_not_rebuild_stale_summaries(self):
+        # Opening live card tables for history started a rebuild before it could show the runs.
+        with open(self.path, "a") as fh:
+            fh.write(self.asm.line(self.asm.OPEN, 5, "build", "03:30:00", model="claude-sonnet-4-5",
+                                   usage={"input": 1000000, "output": 0, "read": 0, "write": 0, "write1h": 0}) + "\n")
+        self.build()
+        with open(self.path, "a") as fh:
+            fh.write(self.asm.line(self.asm.OPEN, 5, "review", "03:31:00", model="claude-sonnet-4-5",
+                                   usage={"input": 2000000, "output": 0, "read": 0, "write": 0, "write1h": 0}) + "\n")
+        out = io.StringIO()
+        models = ["", "claude-sonnet-4-5", "example-model"]
+        rates = {"example-model": {"input": 7, "output": 9, "cacheRead": 1}}
+        with contextlib.redirect_stdout(out), mock.patch("pylib.summarybuild.ensure", side_effect=AssertionError("rebuild")), \
+                mock.patch("sys.stdin", io.StringIO(json.dumps(models))):
+            self.assertEqual(records.state.main(["state.py", self.st, "kept-prices", json.dumps(rates)]), 0)
+        self.assertEqual(json.loads(out.getvalue()), {
+            "": {"session": 3}, "claude-sonnet-4-5": {"session": 3}, "example-model": {"session": 7, "estimate": True}})
+
     def test_benchmark_reads_session_price_from_snapshot_without_old_price_file(self):
         with open(self.path, "a") as fh:
             fh.write(self.asm.line(self.asm.OPEN, 5, "build", "03:30:00", model="claude-sonnet-4-5",

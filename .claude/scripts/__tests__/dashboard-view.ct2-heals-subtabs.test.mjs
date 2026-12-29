@@ -54,6 +54,16 @@ const subTabs = (w) => Array.from(w.document.querySelectorAll('#subribbon [role=
 });
 const activePane = (w) => Array.from(w.document.querySelectorAll('#panel-selfheals .sh-pane')).filter(shown).map((p) => p.dataset.view);
 
+test('Harm or self-heals opens without first expanding the guide and returns focus on Done', () => {
+  const w = show();
+  const button = $(w, '.sh-head-side > [data-focus="about-link"]');
+  button.click();
+  assert.equal($(w, '.sh-about').open, false);
+  assert.match($(w, '#sh-help').textContent, /Real bug does not expire/);
+  $(w, '[data-act="help-done"]').click();
+  assert.equal(w.document.activeElement, button);
+});
+
 test('Self-heals shortcuts stay in the active view and do not step while typing', async () => {
   const w = show('?tab=selfheals&view=entries', { entries: [
     ENTRY('one', 'area:a', { finding: '[P1] a.js:4 old value - How: stale - Fix: read again' }),
@@ -109,7 +119,7 @@ test('All three audits keep their controls and read-only tabs with all projects 
 });
 
 // A combined audit must page across projects without enabling single-project actions.
-test('Combined audit pages the first 50 verified findings and filters on priority', () => {
+test('Combined audit pages the first 50 verified findings and filters only by the exact condition', () => {
   const d = full(T0);
   d.panels.declined.data.heals = ['sample', 'widgetshop'].map((repo, i) => ({
     repo, days: 30, entries: [], dropped: [], docs: { entries: [] },
@@ -122,7 +132,9 @@ test('Combined audit pages the first 50 verified findings and filters on priorit
   assert.equal(rows().length, 50);
   $(w, '.sh-ssot [data-act="list-more"]').click();
   assert.equal(rows().length, 51);
-  $(w, '.sh-ssot [data-cond="P2"]').click();
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-ssot [data-cond]'), b => b.dataset.cond),
+    ['all', 'Diverged', 'Bypass', 'Exact copy']);
+  $(w, '.sh-ssot [data-cond="Bypass"]').click();
   assert.equal(rows().length, 1);
   assert.equal(rows()[0].querySelector('.project-tag').dataset.project, 'widgetshop');
   assert.equal(rows()[0].querySelector('input'), null);
@@ -135,7 +147,7 @@ test('Docs area selection excludes filtered rows and Invert keeps checked rows o
   const bar = $(w, '.sh-docs .vfy-selbar');
   bar.querySelector('[data-act="pick-all"]').click();
   $(w, '.sh-docs [data-filter="fixed"]').click();
-  assert.equal($(w, '.sh-docs-sweep').textContent, 'File docs sweep card (1)');
+  assert.equal($(w, '.sh-docs-sweep').textContent, 'Review batch (1)');
   Array.from(bar.querySelectorAll('button')).find((b) => b.textContent === 'Invert').click();
   assert.equal($(w, '.sh-docs .vfy-dock .sh-bar-n').textContent, '1 selected');
   assert.equal($(w, '.sh-doc .sh-check').checked, false);
@@ -275,8 +287,10 @@ test('Tile and pill jumps: KPI tiles route to filtered Entries or Dropped & Harm
   assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-area-group[data-group="below"] .sh-area'), (c) => c.dataset.area), ['area:engine/review', '']);
 
   assert.deepEqual(Array.from(w.document.querySelectorAll('.vfy-kpis.cols-6 button'), b => b.dataset.tile),
-    ['on', 'bugs', 'seen', 'leaving', 'unchanged', 'harm']);
+    ['on', 'ready', 'seen', 'leaving', 'unchanged', 'harm']);
   assert.equal($(w, '.sh-distribution .sh-k-wait').style.flexGrow, '9');
+  assert.match($(w, '.sh-tile[data-tile="ready"]').textContent, /1 area10 entries ready now/);
+  assert.deepEqual(Array.from($(w, '.sh-age-bar').children, el => el.style.flexGrow), ['9', '1']);
   $(w, '[data-tile="ready"]').click();
   assert.ok(w.document.activeElement.closest('[data-group="ready"]'), 'Ready tile reaches the first batch');
 

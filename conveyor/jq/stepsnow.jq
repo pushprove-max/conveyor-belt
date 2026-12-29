@@ -33,6 +33,8 @@
                             then del(.ready) | .state = (if $old == "tests" and $st == "fix" then "failed" else "done" end)
                             else . end)
                         | .[$idx] |= (if type == "object" then .state = "now" | if $ready then .ready = true else del(.ready) end else . end)
+                        | if $idx == 0 and $now.replyFix then .[0].replyFix = "now"
+                          elif .[0].replyFix == "now" then .[0].replyFix = "done" else . end
                         | if $idx == 1 then .[1].n = ($now.review // 0) else . end
                       )
                   else . end

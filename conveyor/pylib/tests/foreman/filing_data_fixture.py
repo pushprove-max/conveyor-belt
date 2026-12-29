@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Shared fixtures for pylib/foreman/filing_data.py tests (test_filing_data.py and test_filing_data_host.py)."""
+"""Shared fixtures for Foreman filing data and watcher tests."""
 import os
 import subprocess
 import tempfile

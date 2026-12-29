@@ -260,18 +260,18 @@ def _codex_last(f, now):
             except ValueError:
                 continue
             p = r.get("payload") if isinstance(r, dict) else None
-            p = p.get("rate_limits") if isinstance(p, dict) else None
-            p = p.get("primary") if isinstance(p, dict) else None
+            limits = p.get("rate_limits") if isinstance(p, dict) else None
+            p = limits.get("primary") if isinstance(limits, dict) else None
             # A reading past its reset is no reading (pace() nulls it): the search goes on.
             if isinstance(p, dict) and p.get("window_minutes") == 10080 and _num(p.get("used_percent")) \
                     and _num(p.get("resets_at")) and p["resets_at"] > now:
-                return (p["used_percent"], p["resets_at"], _usage.epoch(r.get("timestamp")))
+                return (p["used_percent"], p["resets_at"], _usage.epoch(r.get("timestamp")), limits.get("secondary"))
         stop = start
     return None
 
 
-def codex(sessions_dir, now):
-    """Codex's own 7-day reading: the last `rate_limits.primary` with a 10080-minute window.
+def codex(sessions_dir, now, *, home=None):
+    """Codex's last 7-day primary reading and its optional 5-hour secondary window.
 
     Newest session files first, each read backward from its end until a reading
     is found. Every key is None with no reading or past its
@@ -283,7 +283,7 @@ def codex(sessions_dir, now):
         return out
     # As in requests(): a deleted path is gone, one that cannot be read may hold the newest reading.
     files, unread = [], []
-    for folder in codex_sources(sessions_dir):
+    for folder in codex_sources(sessions_dir, home):
         for root, _, names in os.walk(folder, onerror=lambda e: isinstance(e, FileNotFoundError) or unread.append(e)):
             for n in names:
                 if n.endswith(".jsonl"):
@@ -316,11 +316,14 @@ def codex(sessions_dir, now):
     if unread:
         print(f"dashboard_limit: {len(unread)} Codex session path(s) could not be read, so the Codex reading is unknown: {unread[0]}", file=sys.stderr)
     elif best:
-        used, reset, at = best
+        used, reset, at, five = best
         out = _usage.pace(used, reset, now)
         live = out["usedPct"] is not None
         out.update(windowStart=_usage.iso(reset - _usage.WEEK) if live else None, resetsAt=_usage.iso(reset) if live else None,
                    readAt=_usage.iso(at) if live and at is not None else None)
+        if isinstance(five, dict) and five.get("window_minutes") == _usage.FIVE_HOURS // 60 and _num(five.get("used_percent")) \
+                and _num(five.get("resets_at")) and five["resets_at"] > now:
+            out["fiveHour"] = {"usedPct": five["used_percent"], "end": _usage.iso(five["resets_at"])}
     return out
 
 
@@ -719,11 +722,15 @@ def cache_writes(rows, now, places=None):
             "cards": sorted(cards.values(), key=lambda c: (-(c["write"] + c["write1h"]), c["card"], c["first"]))}
 
 
-def codex_sources(sessions):
+def codex_sources(sessions, home=None):
     """The Codex session folders that build reads.
 
     Review panes run with CODEX_HOME=~/.codex-review; a test points CONVEYOR_CODEX_REVIEW_HOME at a temp folder so it
     never reads real spend. With no Codex folder at all, Codex spend stays not measured."""
-    review = os.environ.get("CONVEYOR_CODEX_REVIEW_HOME") or os.path.expanduser("~/.codex-review")
-    data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    # A snapshot for another home must not mix in this process's session folders.
+    here = os.path.expanduser("~")
+    home = home or here
+    env = os.environ if home == here else {}
+    review = env.get("CONVEYOR_CODEX_REVIEW_HOME") or os.path.join(home, ".codex-review")
+    data = env.get("XDG_DATA_HOME") or os.path.join(home, ".local/share")
     return [sessions, os.path.join(review, "sessions"), os.path.join(data, "conveyor", "codex", "sessions")] if sessions else []

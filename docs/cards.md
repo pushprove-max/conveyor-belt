@@ -4,16 +4,6 @@ Each open issue becomes one card. The card goes through Pick, Build, Review, Tes
 sends it to a fix session and then to review again. A card that needs a person stops on the Board's Needs you, with
 its work kept, until you retry or close it.
 
-At the end of a step, Conveyor reads the CLI's session files. If a CLI starts a kind of session the step
-has never allowed, **Needs you** and **Cost** show the first card, the kind, the calls, tokens and seconds
-spent waiting. **Allow** accepts that kind for that step and CLI. Press **Stop the belt** twice to stop
-the project now and put its active cards back in the queue.
-
-After an engine update, Conveyor compares the next 10 cards with the 30 before it for the same step and CLI.
-If the median calls, tokens or seconds per card rise by more than 25%, both pages show the two medians and
-the landings in the update. If a CLI did not run in the 30 earlier cards, Conveyor also checks the cost of
-its child sessions per card against zero. **Allow** clears that notice only. Only you can clear either kind of notice.
-
 The queue is the list of open issues that Conveyor saves on the build machine. A reader asks GitHub for
 the open issues at intervals set by `tunables.poll` and `tunables.idle` in the project pack.
 A release, `control now` or an issue filed through Conveyor wakes the reader.
@@ -743,7 +733,8 @@ its reply ends with one of two lines (or puts the line just before a trailing `#
   `c1.trailers`, too) that is not an issue comment's link, or no path in `conveyor/state/` (a state file, or the state folder itself), no issue and no comment. When the
   line has an evidence part (`; evidence:`), the precheck and the review read only the paths, issues and comments after it. When the
   session ends with such a line anyway, the card is blocked with no review, and the reason names each path. Else a
-  reviewer checks each `Done when` item against the evidence that the line names. For each issue comment that the
+  reviewer gets the full report, including any measurements in the `Done when` section. The reviewer checks
+  each item against the evidence that the line names. For each issue comment that the
   line names, as `#<n> comment <id>` or by its link (`.../issues/<n>#issuecomment-<id>`), Conveyor reads the comment
   from GitHub at the review, and the reviewer sees its author, its time and its text cut at 4000 characters. A comment
   that GitHub does not give shows as "GitHub did not give this comment.", and the review goes on. A comment that is
@@ -1574,7 +1565,7 @@ The list is fixed in batches, by area. The Board's Self-heals tab splits into ei
 ([Self-heals tab](board.md#self-heals-tab)). When a project has no active self-heals entries, only **Overview & Areas**
 and **Entries** show the empty-list state, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm**
 stay usable. **Overview & Areas** shows each area with all of its
-entries and their count. "Batch area" or "Review batch" on an area opens the batch sheet, which files the area's entries in batch
+entries and their count. **Review batch** on an area opens the batch sheet, which files the area's entries in batch
 cards of at most `rules.batchsize` entries each (10 at first). When you keep more than 400 entries in the batch sheet
 (for a self-heals batch or a docs sweep), the Board groups kept entries by primary file and splits both card counting
 and filing into sequential waves of up to 400 entries. Each wave shows live progress and gets its own wave number in
@@ -1651,7 +1642,7 @@ so its review reports a change to what the code does.
 
 The docs list is fixed in the same way, in docs sweep cards of at most `rules.batchsize` entries each (10 at first) grouped by file for each area, so that the docs match what users see. An
 entry of the docs list never expires. On the Board's Self-heals tab, the Docs list shows each area with its entries,
-and "File docs sweep card" opens the batch sheet, which files docs sweep cards that have the area's entries as their scope.
+and **Review batch** opens the batch sheet for that area's docs sweep cards.
 `conveyor.sh heals docs <area>` does the same from the command line. While the loop runs with the rule
 `rules.docsweeps` on (`conveyor.sh control rules docsweeps=on`), it also files docs sweep cards for an area that
 has entries and no open docs sweep card, at most one sweep for each area in 24 hours. When all cards of that sweep land or close
@@ -2244,7 +2235,7 @@ if the command and inputs still match. Conveyor can keep a pass on the first try
 A file with `noCache` set to `true` cannot use a kept pass.
 
 At the end of the run, Conveyor lists each file whose pass it could not keep and gives the reason.
-On the Tests page, **Passes Not Kept** shows the count for the last run with the cache.
+In **Tests**, the **File Explorer** header shows **Passes Not Kept** for the last run with the cache.
 Each new kind of fault goes on the [self-heals list](#harm-or-self-heals).
 If an input changed during the run and Conveyor could not keep the pass, it queues the file for one more try.
 The loop retries it outside the push, only when a test slot is free and no card or push waits for one.

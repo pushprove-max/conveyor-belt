@@ -289,7 +289,9 @@
     const tail = Array.isArray(r.tail) ? r.tail.filter((x) => typeof x === 'string') : [];
     const line = pushStr(r.line) && !tail.includes(r.line) ? [S.ctx.h('span', 'board-push-line', r.line)] : [];
     const sec = drawnSection(), was = sec ? sec.querySelector('.board-push-state > .term-box') : null;
-    return tail.length ? [...line, S.ctx.text.termBox(tail.join('\n'), { title: 'Push log', was })] : line;
+    const started = S.ctx.parse(r.started);
+    const title = started === null ? 'Push log' : `Push log · started ${S.ctx.stamp(started, { seconds: true })}`;
+    return tail.length ? [...line, S.ctx.text.termBox(tail.join('\n'), { title, was })] : line;
   }
   // rec()'s section of Push & Checks as the last draw put it in the page (pushTests sets its data-repo), or null.
   function drawnSection() {
@@ -427,6 +429,7 @@
     const cards = h('span', 'board-push-list');
     (un || []).forEach((x) => { const item = h('span', 'board-push-item', typeof x.name === 'string' && x.name ? x.name : `#${x.issue}`); item.dataset.issue = String(x.issue); item.title = String(x.card || ''); cards.append(item); });
     const { push, pushNow, whyNot } = pushPair(un, f, off);
+    push.classList.add('btn-primary');
     landed.append(h('span', 'board-label', 'Landed, not pushed'), h('span', 'board-value', un === null ? 'not known' : `${un.length} landed, not pushed`),
       ...(un && un.length ? [cards] : []), push, pushNow, ...whyNot.map(why));
     const ps = pushState();
@@ -501,7 +504,7 @@
     runBtn.disabled = !!off;
     const run = f && f.running && typeof f.running === 'object' ? f.running : null;
     const now = run ? h('span', 'board-from', `${run.how === 'anyway' ? 'pushing' : 'running'} on ${short(run.sha)}${run.how === 'push' ? ', to push it if green' : ''}`) : null;
-    if (now && typeof run.since === 'string') now.append(' · ', S.ctx.since(run.since, ' ago'));
+    if (now && typeof run.since === 'string') now.append(` · started ${S.ctx.clock(run.since)} · `, S.ctx.since(run.since, ' ago'));
     full.append(h('span', 'board-label', 'Full test suite'), runBtn, ...(now ? [now] : []), ...(off ? [why(off)] : []));
     const rel = releaseOf(), relNow = releaseRunning(rel);
     if (relNow) full.insertBefore(relNow, runBtn.nextSibling);
@@ -510,22 +513,11 @@
   }
   // The runs of fullTest f under the newest (f.runs[1..9], its records only): at most 9; [] with one run or none.
   const earlierOf = (f) => (isObj(f) && Array.isArray(f.runs) ? f.runs.filter(isObj).slice(1, 10) : []);
-  // Earlier runs, under the line: earlierOf(f) as rows in one closed fold (kept open over a redraw: foldOpen); null
-  // with one run or none. It takes a whole line of .board-ctl, and a row wraps on a phone (ct-panels.css).
   function earlierRuns(f) {
-    const h = S.ctx.h, runs = earlierOf(f);
+    const runs = earlierOf(f);
     if (!runs.length) return null;
-    const det = h('details', 'board-push-fold board-push-earlier'), ul = h('ul', 'rows compact'), key = `${rec().repo || ''}:earlier-runs`;
-    det.dataset.figure = 'earlier-runs'; det.open = foldOpen(key, (y) => y.dataset.figure === 'earlier-runs');
-    det.addEventListener('toggle', (e) => { if (e.currentTarget.open) S.casesOpen.add(key); else S.casesOpen.delete(key); });
-    det.append(h('summary', null, `Earlier runs (${runs.length}) ›`), ul);
-    runs.forEach((r) => {
-      const state = String(r.state || ''), li = h('li', 'row board-push-run'), age = h('span', 'board-push-age'), sec = num(r.sec);
-      if (S.ctx.parse(r.time) !== null) age.append(S.ctx.since(r.time, ' ago'));
-      const rest = h('span', 'board-push-run-rest', `${byOf(r)} · ${num(r.done) ?? 0} done, ${num(r.failed) ?? 0} failed${sec > 0 ? ` · took ${S.ctx.dur(sec)}` : ''}`);
-      ul.append(li); li.append(S.ctx.chip(state, state === 'passed' ? 'ok' : 'warn'), h('code', null, short(r.sha)), rest, age);
-    });
-    return det;
+    const table = window.DASH_APP.use('board-runs', { S, short, num, byOf, foldOpen });
+    return table(rec().repo || '', runs);
   }
   // Whether the release record rel runs its suite now: running, not ended, and its tests started (suiteStarted,
   // release-prep.sh). While it drafts its notes it is running with no suite yet.

@@ -14,11 +14,11 @@
   const took = (sec) => (sec < 60 ? `${Math.max(0, Math.round(sec))} s` : sec < 3600 ? `${Math.floor(sec / 60)} min` : `${Math.floor(sec / 3600)} h ${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')} min`);
   const clock = (iso) => { const t = parse(iso); return t === null ? 'not read' : stamp(t); };
   // A time of day, with the date when it is not today (when a card was picked up).
-  function when(iso) {
+  function when(iso, { showZone = false } = {}) {
     const t = parse(iso);
     if (t === null) return 'not read';
     const day = (ms) => stamp(ms, { date: true, time: false });
-    return stamp(t, { date: day(t) !== day(now()) });
+    return stamp(t, { date: showZone || day(t) !== day(now()), showZone });
   }
   // A model ID as the Board shows it: an alias in a project's pack (Rules, Model prices) is the display name of the
   // model it means, and a model the pack gives a display name, or names aliases of, has that name; ":fast" stays on. Any other ID is shown
@@ -813,7 +813,7 @@
       b.dataset.act = 'local-issue-open';
       b.dataset.repo = itemRepo;
       b.dataset.issue = String(num);
-      b.addEventListener('click', () => window.DASH_LOCAL_ISSUES.openIssue(itemRepo, num, b));
+      b.addEventListener('click', (e) => window.DASH_LOCAL_ISSUES.openIssue(itemRepo, num, e.currentTarget));
       return b;
     }
     const href = issueHref(item, repo);
@@ -902,7 +902,14 @@
   const pageOf = (scope, key) => { const v = keptGet('pages', scope, key); return v === 'all' || (Number.isInteger(v) && v > 0) ? v : undefined; };
   const rowsAbove = (box) => {
     const sib = box.dataset.at === 'before' ? 'nextElementSibling' : 'previousElementSibling'; let c = box[sib]; const t = c && (c.matches('table') ? c : c.querySelector(':scope > table'));
-    if (t) return Array.from(t.tBodies).flatMap((b) => Array.from(b.rows)).filter((tr) => !tr.hasAttribute('data-detail'));
+    const tables = t ? [t] : [];
+    // One pager follows all the project groups, including groups with no filed rows.
+    for (let group = c; group?.matches('.sh-ssot-group'); group = group.previousElementSibling) {
+      const table = group.querySelector(':scope > .vfy-table > table');
+      if (table) tables.unshift(table);
+    }
+    if (tables.length) return tables.flatMap(table => Array.from(table.tBodies))
+      .flatMap(b => Array.from(b.rows)).filter(tr => !tr.hasAttribute('data-detail'));
     while (c && !c.matches('ul, ol') && !c.querySelector('ul, ol')) c = c[sib];
     return c ? Array.from(c.querySelectorAll('li')).filter((li) => !li.hasAttribute('data-heading') && (!li.parentElement.closest('li') || !c.contains(li.parentElement.closest('li')))) : [];
   };

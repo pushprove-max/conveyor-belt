@@ -60,6 +60,20 @@ t_filecannotrun() {
     fail "missing command counted as a test failure: $(cat "$d/void" "$d/run.out")"
 }
 
+# A missing function inside a running test voided the whole run as a missing runner.
+t_filemissingfunction() {
+  local d=$T/$CASE
+  setup '[]'
+  tune '.test.fileCommand = "bash"'
+  fx_wt : broken.test.sh 'set -e; missing_test_function'
+  printf 'fail\tbroken.test.sh\n' > "$FXWT.rerun"
+  fx_in "tests '$FXWT' test.fileCommand alone
+    rc=\$?
+    ! voidrun '$FXWT' \"\$rc\" && testfails '$FXWT.test' \"\$rc\" > '$d/results'"
+  [ "$RC" = 0 ] && jq -e '[.files[].file] == ["broken.test.sh"]' "$d/results" >/dev/null ||
+    fail "missing function did not reach a fix: $(cat "$d/run.out")"
+}
+
 # Whole files log no case selection. A syntax error must still reach a fix round.
 t_filewholefailure() {
   local d=$T/$CASE
@@ -271,7 +285,9 @@ t_packpartialhistory() {
       bash .conveyor/test-file.sh small.test.py &&
       CONVEYOR_TEST_CASES=$'small.test.py\tone' bash .conveyor/test-file.sh small.test.py &&
       printf 'fail\tsmall.test.py\ttwo\n' > "$d/rerun" &&
-      CONVEYOR_TEST_RERUN=$d/rerun bash .conveyor/test-full.sh &&
+      # A nested -- ok line made the outer cache look for a manifest for the fixture.
+      CONVEYOR_TEST_RERUN=$d/rerun bash .conveyor/test-full.sh > "$d/inner.log" &&
+      grep -qxF -- '-- ok small.test.py' "$d/inner.log" &&
       [ "$(<runs)" = $'\n-k *.one\n-k *.two' ] &&
       [ "$(wc -l < "$d"/shares/times.*)" -eq 1 ]
   ) || fail "selected cases in the card or suite runner changed whole-file temp history or did not run"

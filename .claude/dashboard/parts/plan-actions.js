@@ -233,7 +233,7 @@
     } else delete st.filingStarted;
     if (ps.state !== 'filed') return false;
     for (const j of filing.issues) appendIssueLink(h, row, j);
-    const queue = h('a', 'btn', 'Open Queue');
+    const queue = h('a', 'btn', 'Open Queue →');
     queue.href = CT().addressOf(window.location.href, 'queue', 'board');
     row.append(queue);
     return true;
@@ -367,7 +367,7 @@
     row.append(
       api.button(h, 'Raise limit & continue', 'btn btn-primary', 'plan-budget-continue', contOff,
         () => api.openBudget(plan, 'continue', 'plan-budget-continue')),
-      api.button(h, 'New plan', 'btn', 'plan-at-cap', dr.busy, () => api.screen('list', null, 'new')));
+      api.button(h, 'New plan', 'btn', 'plan-at-cap', dr.busy, () => api.screen('list')));
     return [
       h('strong', null, 'Cost limit reached'),
       h('span', null, `${spent}. Raise the cost limit to continue this plan, or start a new plan.`),

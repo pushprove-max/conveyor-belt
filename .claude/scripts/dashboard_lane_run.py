@@ -134,17 +134,17 @@ def main(argv=None):
     home = Path.home()
     runs = dict.fromkeys(args.worktrees)
     latest = {}
-    for store in (
-        antigravity(home, args.now),
-        opencode(Path(os.getenv("XDG_DATA_HOME") or home / ".local/share")),
-        codex(Path(os.getenv("CODEX_HOME") or home / ".codex"), runs),
+    for cli, store in (
+        ("antigravity", antigravity(home, args.now)),
+        ("opencode", opencode(Path(os.getenv("XDG_DATA_HOME") or home / ".local/share"))),
+        ("codex", codex(Path(os.getenv("CODEX_HOME") or home / ".codex"), runs)),
     ):
         for cwd, start, last, running, topic in store:
             if cwd not in runs or last is None or (cwd in latest and latest[cwd] >= last):
                 continue
             try:
                 runs[cwd] = {
-                    "startedAt": iso(start), "lastAt": iso(last),
+                    "cli": cli, "startedAt": iso(start), "lastAt": iso(last),
                     "active": bool(running) or args.now - last < args.active, "topic": topic,
                 }
             except (ValueError, OverflowError, OSError):

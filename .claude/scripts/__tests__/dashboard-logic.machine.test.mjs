@@ -9,14 +9,14 @@ import vm from 'node:vm';
 const src = readFileSync(new URL('../../dashboard/panels/machine.js', import.meta.url), 'utf8');
 const appSrc = readFileSync(new URL('../../dashboard/app.js', import.meta.url), 'utf8');
 const headSrc = readFileSync(new URL('../../dashboard/head.js', import.meta.url), 'utf8');
-const ctx = { window: { DASH_APP: { panel() {} } } };
-vm.runInNewContext(src, ctx);
-const R = () => ctx.window.DASH_MACHINE_RULES;
 const LIMIT = 'paused by all-projects daily limit';
 
 const headWin = { document: {} };
 headWin.window = headWin;
 vm.runInNewContext(appSrc, headWin);
+headWin.DASH_APP.panel = () => {}; // The rules need the app's state labels but no page layout.
+vm.runInNewContext(src, { window: headWin });
+const R = () => headWin.DASH_MACHINE_RULES;
 vm.runInNewContext(headSrc, { window: headWin });
 const TP = () => headWin.DASH_APP.timedPause;
 

@@ -56,7 +56,7 @@
     // Its help lines (app.js, panel()): the 90th of the cycle tile (none while it has too few cards), the times of
     // Recent cards, and the chart of why cards stopped.
     help: [['[data-tile="cycle"] .tile-sub:not(.unknown)', 'afterend', '90th: 9 of 10 cards were faster than this.'],
-      ['h3.group-title', 'afterend', 'lead: issue opened to landed. cycle: card picked to landed. — means no data.'],
+      ['h3.recent-title', 'afterend', 'lead: issue opened to landed. cycle: card picked to landed. — means no data.'],
       ['figure[data-chart="blocks"]:not([data-none]) figcaption.group-title', 'afterend', 'A blocked card stopped before it landed. It waits in the panel Needs you.']],
     size: 'wide',
     tab: 'overview',
@@ -339,7 +339,7 @@
         const det = h('details', 'metrics-all');
         det.open = allOpen;
         det.addEventListener('toggle', () => { allOpen = det.open; ctx.relength(); });
-        det.append(h('summary', null, 'All numbers'), t);
+        det.append(h('summary', null, `All numbers (${ROWS.length} metrics · Today vs Last 7 days)`), t);
         return det;
       }
 
@@ -572,7 +572,7 @@
         const listKey = recs.length > 1 ? `cards:${rec.repo}` : 'cards';
         const fresh = (c) => Object.assign(row(c), { fresh: true });
         const rows = (cs) => ctx.list(body, cs, (c) => `${c.repo}/${c.card}`, fresh, (tr, c) => { if (tr.fresh) tr.fresh = false; else ctx.patchRow(tr, row(c)); });
-        out.push(h('h3', 'group-title', 'Recent cards'), tbl, ctx.more(listKey, newest, rows, undefined, el.querySelector(`:scope > .show-more[data-list="metrics:${listKey}"]`)));
+        out.push(h('h3', 'group-title recent-title', 'Recent cards'), tbl, ctx.more(listKey, newest, rows, undefined, el.querySelector(`:scope > .show-more[data-list="metrics:${listKey}"]`)));
       }
       // Drawn in place (#1940, ctx.patch): the tiles, charts and tables show their new figures in the nodes they are, and
       // All numbers and a card's open timeline stay open.

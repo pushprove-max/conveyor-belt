@@ -40,6 +40,15 @@ sbsizes() {
     '[$c[0].cards[]? | .id as $id | [$h[] | select(.batched == $id)] | length] | sort | reverse'
 }
 
+# The Board offered P1 but the batch command refused it before filing.
+t_healsbatchpriority() {
+  local out
+  sbsetup
+  sbentries area:engine self-heals 1 1
+  out=$(loop heals batch area:engine --held --prio P1 --title Batch h-1 2>&1) || fail "P1 batch refused: $out"
+  jq -e 'any(.cards[]; .labels | index("P1"))' "$(nicards)" >/dev/null || fail "P1 batch lost its priority: $out"
+}
+
 # Bug it catches: the size of a batch card was the constant HEALSBATCHMAX, so rules.batchsize was not read. With it 5,
 # the Board's count of 12 ready entries of one area is 3, and the filing makes cards of 5, 5 and 2.
 t_healsbatchsize() {

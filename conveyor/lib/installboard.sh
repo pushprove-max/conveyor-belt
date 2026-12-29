@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Sourced by lib/install.sh: Board virtualenv and conveyor-term user-service helpers.
+# Sourced by lib/install.sh: Board renewal, virtualenv and conveyor-term user-service helpers.
 
 # Validates each package in BOARD_PKGS imports cleanly from the Board's virtualenv after filling from <req>.
 # Skips wsproto and h11 when terminal mode is off (matching doctor()).
@@ -95,4 +95,40 @@ termservice_ensure() { # <scripts-dir>
     echo "warning: could not resolve conveyor-term unit path from $svc${unit:+ (${unit//$'\n'/; })} for prune() protection" >&2
   fi
   echo "conveyor: ensured the conveyor-term service from $svc"
+}
+
+# A Board that runs older Conveyor than the project's (boardold), with its feed, started again on the project's
+# install: that install's `board` command rewrites its service and restarts it, and an old loop still running after that
+# (one no service runs, started by hand) is stopped. Run by setup, install-service and take. Nothing when no Board is
+# old. Not while a release run of any project of the machine is under way, or may be (relanywhere()): a run started
+# from the Board ends with its service. A take checks again on the next look.
+boardrenew() {
+  local old pid c p r reason='' previous
+  BOARD_RENEWED=0
+  old=$(boardold) && [ -n "$old" ] || return 0
+  IFS=$'\t' read -r _ c p <<<"$old"
+  if r=$(relanywhere); then
+    reason="a release run of $r is under way. A restart would end the run"
+  elif [ $? = 2 ]; then
+    reason="Conveyor cannot read the project records in $HOST. Correct the records"
+  fi
+  if [ -n "$reason" ]; then
+    if [ "${1:-}" = take ]; then
+      BOARD_WAIT="conveyor: the Board still runs Conveyor commit $c because $reason. Conveyor will check again on the next look and restart the Board on $p when it is safe."
+      previous=$(jq -r --arg key "$2" '.[$key] // empty' "$ENGINE") || return 1
+      [ "$previous" = "$BOARD_WAIT" ] || echo "$BOARD_WAIT" >&2
+    else
+      echo "conveyor: the Board still runs Conveyor commit $c because $reason. When no release run is in progress, run conveyor.sh board in $MAIN to start it on $p." >&2
+    fi
+    return 0
+  fi
+  echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p: starting it again on $p"
+  [[ $p =~ ^[0-9a-f]{40}$ ]] && [ -f "$VERSIONS/$p/conveyor/conveyor.sh" ] \
+    && (cd "$MAIN" && CONVEYOR_MAIN=$MAIN "$BASH" "$VERSIONS/$p/conveyor/conveyor.sh" board </dev/null) \
+    || { echo "conveyor: the Board could not be started again on $p: run conveyor.sh board in the project's checkout" >&2; return 1; }
+  # shellcheck disable=SC2034 # BOARD_RENEWED is read by setup() in lib/setup.sh
+  BOARD_RENEWED=1
+  while IFS=$'\t' read -r pid c _; do
+    kill "$pid" 2>/dev/null && echo "conveyor: stopped the Board loop on Conveyor commit $c (pid $pid), which no service runs"
+  done < <(boardold)
 }

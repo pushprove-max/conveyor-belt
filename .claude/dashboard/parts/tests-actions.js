@@ -392,7 +392,7 @@
     if (S.historyTab === 'edits') parts.push(editsSection(every, rows, edits.filter((e) => matches(e.file, e.card, e.issue, editSaid(e)))));
     if (S.historyTab === 'removed') parts.push(removed(gone.filter((f) => matches(f.file, ...optsOf(f).flatMap((o) => [o.issue, o.fix, ...list(o.into)]))), rows));
     if (S.historyTab === 'actions') {
-      const pills = ui.pillsEl(['All', 'Judge', 'Run', 'Mutation', 'Debug'], S.actionType, (type) => { S.actionType = type; draw(); });
+      const pills = ui.pillsEl(['All', 'Optimize', 'Judge', 'Run', 'Mutation', 'Debug'], S.actionType, (type) => { S.actionType = type; draw(); });
       pills.querySelectorAll('button').forEach((b) => b.classList.add('vfy-tab-pill'));
       parts.push(pills);
       parts.push(recent(all, rows, items.filter(({ a, f, o, file }) => {
@@ -458,14 +458,11 @@
   function removed(gone, rows) {
     const h = S.ctx.h, el = h('section', 'tests-removed');
     el.append(h('h3', 'board-head', 'Removed by Optimize'));
-    historyTable(el, gone, ['Removed File', 'Action', 'Before → After', 'Destination / Coverage', 'Issue'], (f) => {
+    historyTable(el, gone, ['Removed File', 'Action', 'Its last run', 'Its median', 'Landed', 'Destination / Coverage', 'Issue'], (f) => {
       const o = optsOf(f).find((x) => x.state === 'landed' && (x.fix === 'deleted' || x.fix === 'merged')) || {}, T = S.ctx.text;
-      const action = h('div'), times = h('div', 'fact-row'), gain = gainOf(o);
-      action.append(S.ctx.chip(o.fix || 'removed', 'ok'));
-      if (o.landed) action.append(T.measure('Landed', S.ctx.when(o.landed)));
-      if (gain) times.append(gainSaid(gain));
-      times.append(T.measure('Its last run', `${one(f.cpu)} CPU s`), T.measure('Its median', `${one(f.median)} CPU s`));
-      const tr = historyRow('tests-gone', T.named('file', f.file), action, times,
+      const cpu = (v) => num(v) === null ? '—' : `${one(v)} CPU s`;
+      const tr = historyRow('tests-gone', T.named('file', f.file), S.ctx.chip(o.fix || 'removed', 'ok'),
+        cpu(f.cpu), cpu(f.median), o.landed ? S.ctx.when(o.landed, { showZone: true }) : '—',
         intoEl(o, '', rows) || 'No test file is on record for its cases.',
         num(o.issue) !== null || typeof o.name === 'string' ? S.ctx.issueLink(o) : '—');
       tr.dataset.file = f.file;
@@ -564,26 +561,26 @@
     return el;
   }
   // ---- Test-speed survey: the pack's test.survey and test.surveyHour (conveyor/README.md, The test-speed survey), as
-  // the snapshot's tests.settings.survey gives them (surveystate(), lib/survey.sh). Off (the default), Weekly or
-  // Monthly, and the hour, 00 to 23, each saved as Test limits saves (setting(): Unsaved, then Save sends `conveyor.sh
+  // the snapshot's tests.settings.survey gives them (surveystate(), snapshot/suite.py). Off (the default), Weekly or
+  // Monthly, and the build machine's hour, 00 to 23 (setting(): Unsaved, then Save sends `conveyor.sh
   // test-settings survey <off | weekly | monthly>` or `survey-hour <hour>`), and a line with the last survey filed and
-  // the next due date, or "Off: no survey is filed". A snapshot with no survey state (an older engine) shows no rows.
+  // the next due date, or Off. A snapshot with no survey state shows no rows.
   // The line reads the values shown (a value saved here and not yet in a snapshot, else the snapshot's): the next date
   // is the snapshot's only while both are the snapshot's own, as the engine works it out from them.
   const SURVEYS = [['off', 'Off'], ['weekly', 'Weekly'], ['monthly', 'Monthly']];
-  // Option values remain whole host hours even when the local labels have a fractional offset.
-  function surveyTime(sv, hour) {
-    const day = sv.next || new Date(S.ctx.now() + sv.hostOffset * 60000).toISOString().slice(0, 10);
-    return Date.parse(day + 'T00:00:00Z') + (hour * 60 - sv.hostOffset) * 60000;
+  function surveyHour(sv, hour, date = false) {
+    const at = sv.hours?.[hour];
+    if (at === null) return `Hour ${hour} skipped by the clock change`;
+    if (!Number.isFinite(at)) return 'Survey time not supplied by the build machine';
+    return S.ctx.stamp(at, { date, showZone: true });
   }
   function surveySaid(sv) {
     const on = shown('survey'), hour = shown('surveyHour');
-    if (on === 'off') return 'Off: no survey is filed';
-    const last = obj(sv.last), when = last && typeof last.at === 'string' ? ` ${S.ctx.when(last.at)}` : '';
+    const last = obj(sv.last), when = last && typeof last.at === 'string' ? ` ${S.ctx.when(last.at, { showZone: true })}` : '';
     const filed = last ? `#${num(last.issue) === null ? '?' : last.issue}${when}` : 'none yet';
-    const due = typeof sv.next === 'string' && /^\d+$/.test(hour) ? S.ctx.stamp(surveyTime(sv, hour), { date: true }) : 'not known';
-    const next = on !== inForce('survey') || hour !== inForce('surveyHour') ?'shown once the build machine reads the new setting'
-      : due;
+    const next = on === 'off' ? 'Off'
+      : on !== inForce('survey') || hour !== inForce('surveyHour') ? 'shown once the build machine reads the new setting'
+      : typeof sv.next === 'string' ? surveyHour(sv, hour, true) : 'not known';
     return `Last survey filed: ${filed}. Next due: ${next}.`;
   }
   function surveyPart() {
@@ -591,19 +588,16 @@
     const el = section('tests-survey', `Test-speed survey (${window.DASH_APP.timezone().abbr})`, sv ? PACK : null);
     el.id = 'tests-survey';
     if (!sv) { el.append(h('p', 'board-from', 'The build machine does not name the survey. It runs an older Conveyor.')); return el; }
-    if (!Number.isInteger(sv.hostOffset)) {
-      el.append(h('p', 'board-from', 'The build machine did not report its time zone. Update Conveyor to set the survey hour.'));
-      return el;
-    }
-    const hourSaid = (v) => S.ctx.stamp(surveyTime(sv, Number(v)));
-    const hours = Array.from({ length: 24 }, (_, i) => [String(i), hourSaid(i)]);
     el.querySelector('.tests-set-head').append(' ', window.DASH_APP.zoneLink('Change timezone'));
     el.append(row('survey', 'Survey', 'A card that runs each test file alone while the machine is quiet, and records its clock and CPU seconds. Off by default.', null,
       ...setting('survey', { act: 'survey', label: 'Test-speed survey', choices: SURVEYS, check: () => null, send: (v) => control(['survey', v]),
         said: (v) => `Test-speed survey is now ${(SURVEYS.find(([k]) => k === v) || [v, v])[1]}` })));
-    el.append(row('survey-hour', 'Survey hour', `The time in ${window.DASH_APP.timezone().id} when the survey is filed and its card runs.`, null,
-      ...setting('surveyHour', { act: 'survey-hour', label: 'Survey hour', choices: hours, check: () => null, send: (v) => control(['survey-hour', v]),
-        said: (v) => `Survey hour is now ${hourSaid(v)}` })));
+    if (Array.isArray(sv.hours) && sv.hours.length === 24) {
+      const choices = sv.hours.map((_, i) => [String(i), surveyHour(sv, i)]);
+      el.append(row('survey-hour', 'Survey hour', 'Times use your time zone. The build machine keeps the schedule on its clock.', null,
+        ...setting('surveyHour', { act: 'survey-hour', label: 'Survey hour', choices, check: () => null, send: (v) => control(['survey-hour', v]),
+          said: (v) => `Survey hour is now ${surveyHour(sv, v)}` })));
+    } else el.append(h('p', 'board-from', 'The build machine did not supply the survey hours.'));
     el.append(row('survey-state', 'Last and next', 'The last survey issue filed, and the day the next one is due.', null, h('span', 'board-value', surveySaid(sv))));
     return el;
   }
@@ -634,7 +628,7 @@
     all.forEach((x) => rs.append(autoRule(x)));
     el.append(rs);
     const extras = h('details', 'tests-auto-extra');
-    extras.open = !!S.setEl.querySelector('.tests-auto-extra[open]');
+    extras.open = S.setEl.querySelector('.tests-auto-extra')?.open ?? true;
     extras.append(h('summary', null, 'Guards and filing log'), autoGuards(), autoLog(r));
     el.append(extras);
     return el;

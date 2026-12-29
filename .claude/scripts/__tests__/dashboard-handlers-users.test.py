@@ -175,9 +175,6 @@ class Users(unittest.TestCase):
         for b in ('add zed role admin', 'role ana role admin', 'role max role member', 'reset max', 'mfa-off max', 'revoke max device all', 'remove max', 'remove bo'):
             self.assertEqual(ua(ana, *b.split()).status, 403, f'member_refused_every_user_action: {b}')
         self.assertEqual(dh.read(AUTH), before, 'member_refused_every_user_action: the store changed')
-        # A member could clear a cost notice without the owner's approval.
-        fresh_control()
-        self.assertEqual((dh.ctl(act('cost-allow', 'codex build guardian'), ana).status, calls()), (403, ''))
         # Where a release's suite runs sends the release commit to that machine: a member's change is refused and reaches
         # no host; Check the box, which only reads, answers a member, with --no-create (bug: it could create a devbox).
         for b in ('suite-machine ssh box.example.com', 'suite-machine devbox', 'suite-machine local'):

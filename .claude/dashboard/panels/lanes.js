@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Lanes: the owner's worktrees beside the belt, for each project (record) of the host file. Its part: {records:
 // [{repo, fast, research}], cardsError}; a lane is null when the host file names no folder for it, else {present, branch,
-// ahead, subject, dirty, tracked, resetBlocked, run: {startedAt, lastAt, active, topic} | null}, and fast also carries landing: the card
+// ahead, subject, dirty, tracked, resetBlocked, run: {cli, startedAt, lastAt, active, topic} | null}, and fast also carries landing: the card
 // that lands its change ({state: none | belt | waiting | blocked | landed, ...}), null when the cards were not read.
 // Each lane is a card: its project's tag, the lane's name and state, its branch with the commits ahead of main and the
 // files not committed each as a count of its own, and the command that applies to it now with Copy.
@@ -39,27 +39,30 @@
     else p.append(ctx.chip('Not landing', 'quiet'), fill(ctx, h('span'), `\`${LAND}\` starts it`));
     return box;
   }
-  // What is true of the lane, the first that holds: a session working in it, uncommitted files, commits ahead of
-  // main, else idle. A chip in the head and the sentence under the branch line, which counts the commits ahead and
-  // the files not committed each in a chip of its own.
+  // Commits ahead of main have their own chip. A clean lane can be idle with commits ready to land.
+  function laneStatus(l) {
+    if (l.run?.active) return { word: 'Working', tone: 'ok' };
+    if (typeof l.dirty === 'number' && l.dirty > 0) {
+      return { word: 'Not committed', tone: 'quiet', detail: `${n(l.dirty, 'file', 'files')} changed, not committed` };
+    }
+    if (l.dirty === 0 && typeof l.ahead === 'number') {
+      return { word: 'Idle', tone: 'quiet', detail: l.ahead > 0 ? l.subject : null };
+    }
+    return { word: 'Change not read', tone: 'warn' };
+  }
   function status(l, head, li, ctx) {
-    const h = ctx.h, run = l.run;
-    let word, tone, line = null;
-    if (run && run.active) {
-      word = 'Working'; tone = 'ok';
+    const h = ctx.h, run = l.run, { word, tone, detail } = laneStatus(l);
+    let line = null;
+    if (run?.active) {
       line = h('p', 'reason');
-      line.append(h('span', null, `Working: ${run.topic || 'no prompt yet'}, last activity `), ctx.since(run.lastAt, ' ago'));
-    } else if (typeof l.dirty === 'number' && l.dirty > 0) {
-      word = 'Not committed'; tone = 'info'; line = h('p', 'reason', `${n(l.dirty, 'file', 'files')} changed, not committed`);
-    } else if (typeof l.ahead === 'number' && l.ahead > 0) {
-      word = 'Ahead of main'; tone = 'info'; line = h('p', 'reason', `${n(l.ahead, 'commit', 'commits')} ahead of main${l.subject ? `: ${l.subject}` : ''}`);
-    } else if (l.ahead === 0) { word = 'Idle'; tone = 'quiet'; }
-    else { word = 'Change not read'; tone = 'warn'; }
+      line.append(fill(ctx, h('span'), `Working: ${run.topic || 'no prompt yet'}, last activity `), ctx.since(run.lastAt, ' ago'));
+    } else if (detail) line = fill(ctx, h('p', 'reason'), detail);
     head.append(ctx.chip(word, tone));
     const meta = h('p', 'row-meta lane-branch');
     meta.append(h('span', null, 'Branch:'), l.branch ? h('code', null, l.branch) : h('span', null, 'none'));
-    if (typeof l.ahead === 'number' && l.ahead > 0) meta.append(ctx.chip(`${l.ahead} ahead`, 'info'));
+    if (typeof l.ahead === 'number' && l.ahead > 0) meta.append(ctx.chip(`${n(l.ahead, 'commit', 'commits')} ahead of main`, 'ok'));
     if (typeof l.dirty === 'number' && l.dirty > 0) meta.append(ctx.chip(`${l.dirty} uncommitted`, 'warn'));
+    if (run?.cli) meta.append(ctx.chip(run.cli, 'quiet'));
     if (run && !run.active) meta.append(h('span', null, 'last session'), ctx.since(run.lastAt, ' ago'));
     li.append(meta);
     if (line) li.append(line);
@@ -91,7 +94,7 @@
   const laneOpenKind = (name) => (name === 'Research lane' ? 'lane-research' : 'lane-fast');
   const laneHref = (name, repo) => `/terminal?open=${laneOpenKind(name)}&repo=${encodeURIComponent(String(repo))}`;
   function openLaneLink(ctx, name, repo) {
-    const a = ctx.h('a', 'btn btn-quiet lane-term-link', 'Open in Terminal');
+    const a = ctx.h('a', 'btn btn-primary lane-term-link', 'Open in Terminal');
     a.href = laneHref(name, repo);
     a.dataset.act = name === 'Research lane' ? 'open-research-lane' : 'open-fast-lane';
     a.target = '_blank';
@@ -101,7 +104,7 @@
   function lane(name, repo, l, ctx, more) {
     const h = ctx.h, li = h('li', 'row finding-card lane-card');
     const head = h('div', 'row-main');
-    head.append(ctx.tag(repo), h('span', 'title', name));
+    head.append(h('span', name === 'Fast lane' ? 'chip chip-info' : 'chip chip-purple', name), ctx.tag(repo));
     li.append(head);
     li.dataset.lane = name;
     li.dataset.repo = repo;
@@ -115,12 +118,12 @@
     if (canOpenTerminal(name, l, ctx.terminalsOn())) {
       const acts = h('div', 'row-acts lane-acts');
       acts.append(openLaneLink(ctx, name, repo));
-      li.append(acts);
+      head.append(acts);
     }
     return li;
   }
   // The rules, for their plain tests (dashboard-logic.lanes.test.mjs).
-  window.DASH_APP.part('lanes-rules', () => ({ commandOf, canOpenTerminal, laneHref, MAKE, LAND, RESET, RESEARCH }));
+  window.DASH_APP.part('lanes-rules', () => ({ laneStatus, commandOf, canOpenTerminal, laneHref, MAKE, LAND, RESET, RESEARCH }));
   window.DASH_APP.panel({
     id: 'lanes',
     title: 'Lanes',

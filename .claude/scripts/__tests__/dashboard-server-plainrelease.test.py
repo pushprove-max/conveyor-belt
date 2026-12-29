@@ -6,6 +6,7 @@ control call. A shape POST /control refuses is answered with the action and argu
 Board's Merge): a merge made with a failed follow-up (`pr merge` exit 3) is answered as done, with both lines."""
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -30,10 +31,12 @@ class PlainRelease(unittest.TestCase):
         dh.write(conv, 'test -z "$CONVEYOR_FOREMAN$CLAUDE_CODE_SESSION_ID$CONVEYOR_LANE"\n', 0o755)
         env = dict(os.environ, CONVEYOR_FOREMAN='1', CLAUDE_CODE_SESSION_ID='session', CONVEYOR_LANE='research')
         for action, args in [('release', ['5']), ('now', ['5']), ('unlabel', ['5', 'held']),
-                             ('cost-allow', ['codex build guardian'])]:
+                             ('retry', ['5']), ('comment-retry', ['5', 'Try again']),
+                             ('heals', ['batch', 'engine', '--queue'])]:
             script = dh.ds.control_script(action, args, HM, None, HM)
             run = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, check=False)
-            self.assertEqual(run.returncode, 0, f'{action}: {run.stderr}')
+            with self.subTest(action=action):
+                self.assertEqual(run.returncode, 0, f'{action}: {run.stderr}')
 
     def test_answer_keeps_the_engine_line(self):
         # Bug it catches: the answer was cut to its last line, the record, so the Board could not read which issues the
@@ -82,6 +85,21 @@ class PlainRelease(unittest.TestCase):
         out = dh.ctl(act('merge-pr', '5'), self.ct)
         self.assertEqual(out.status, 409, f'merge_refused: POST /control merge-pr 5 answered {out!r}, calls {calls()!r}')
 
+    def wait_for_merge(self, timeout):
+        # Startup can outlast the short watchdog under load. Wait for stdout without consuming
+        # the merge line, then time the real communicate and its subsequent pipe drain.
+        communicate = subprocess.Popen.communicate
+        self.merge_started = None
+
+        def after_ready(proc, *args, **kwargs):
+            if self.merge_started is None and kwargs.get('timeout') == timeout:
+                ready, _, _ = select.select([proc.stdout], [], [], 10)
+                self.assertTrue(ready, 'child did not report the merge before the watchdog started')
+                self.merge_started = time.monotonic()
+            return communicate(proc, *args, **kwargs)
+
+        return mock.patch.object(subprocess.Popen, 'communicate', after_ready)
+
     def test_merge_pr_timeout_outlasts_push_fetch_and_reports_post_merge_stall_as_done(self):
         # Bug it catches (self-heals h3a626121eb4a, h0c90c2790911): merge-pr had no CONTROL_TIMEOUT entry (100 s total),
         # far below default pushTimeout (900 s) for prfetch(), and a timeout after GitHub merged still returned 504 so
@@ -93,7 +111,7 @@ class PlainRelease(unittest.TestCase):
         # watchdog: exercises real run_script() SIGKILL + pipe drain on a stalled post-merge fetch (0.2 s limit).
         fresh_control()
         dh.write(os.path.join(dh.F, 'pr-stall'), '1')
-        with mock.patch.object(dh.ds, 'control_timeout', return_value=0.2):
+        with mock.patch.object(dh.ds, 'control_timeout', return_value=0.2), self.wait_for_merge(0.2):
             out = dh.ctl(act('merge-pr', '5'), self.ct)
         self.assertEqual(out.status, 200, f'post_merge_stall: POST /control merge-pr 5 answered {out!r}')
         self.assertIn('conveyor: pull request #5 is merged into origin/main', out.text, f'post_merge_stall: {out!r}')
@@ -127,11 +145,10 @@ class PlainRelease(unittest.TestCase):
             'print("conveyor: pull request #5 is merged into origin/main", flush=True); '
             'time.sleep(5)'
         )
-        t0 = time.monotonic()
         try:
-            with self.assertRaises(subprocess.TimeoutExpired) as ctx:
+            with self.wait_for_merge(0.3), self.assertRaises(subprocess.TimeoutExpired) as ctx:
                 dh.ds.run_script([sys.executable, '-c', child, pidfile], 0.3)
-            elapsed = time.monotonic() - t0
+            elapsed = time.monotonic() - self.merge_started
             exc = ctx.exception
             self.assertLess(elapsed, 2.0, f'run_script blocked {elapsed:.2f}s waiting on escaped child pipes')
             self.assertEqual(exc.timeout, 0.3, f'run_script lost caller timeout: {exc.timeout!r}')

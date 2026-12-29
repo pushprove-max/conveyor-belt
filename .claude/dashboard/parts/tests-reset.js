@@ -207,7 +207,10 @@
     const days = rep.days === null ? '' : ` in ${rep.days} days`;
     const med = r.med === null ? 'No time' : `${Math.round(r.med * 10) / 10} s`;
     const changes = r.cards ? `${plural(r.cards, 'card')} changed it${days}` : `No card changed it${days}`;
-    key.append(h('code', 'tests-reset-path', r.file), h('span', 'rules-what', `${changes} · ${r.last ? `last change ${r.last}` : 'no change in git'}`));
+    // Git supplies a calendar date. Keep that day even west of UTC.
+    const at = S.ctx.parse(r.last);
+    const last = at === null ? 'date not read' : S.ctx.stamp(at, { date: true, time: false, zone: 'UTC' });
+    key.append(h('code', 'tests-reset-path', r.file), h('span', 'rules-what', `${changes} · ${r.last ? `last change ${last}` : 'no change in git'}`));
     const by = d.blocked.get(r.file), now = d.state.get(r.file), seg = h('span', 'rules-seg');
     seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', `The plan for ${r.file}`);
     let reason = null;

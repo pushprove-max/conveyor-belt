@@ -173,24 +173,16 @@ html[data-motion="off"] .spinner { animation: none; }
 .needs-deck-canvas .rows:has(> .ops-item) { gap: 12px; }
 .needs-deck-canvas .group:has(.ops-item) > .group-title { display: none; }
 .needs-deck-canvas .group[data-dock-in]:has(.ops-item) { padding-block: 6px; }
-/* The cards carry their own headings. Keep the alerts frame for mixed groups. */
+/* Give operations cards more room when they fill the dock. */
 .action-dock:has(.group:not([hidden], [data-dock-off]) .ops-item):not(:has(.group:not([hidden], [data-dock-off]) .rows > :not(.ops-item))) {
   @media (min-width: 1101px) { &:not(.expanded) { width: min(680px, 50vw, calc(100vw - 560px)); } }
   &:has([data-group="pipeline"]:not([hidden], [data-dock-off]) .auto-filed) {
     border-left: 0;
     @media (min-width: 1101px) { &:not(.expanded) { width: min(740px, calc(100vw - 560px)); } }
   }
-  @media (max-width: 1100px) { width: min(680px, 100%); }
+  @media (min-width: 721px) and (max-width: 1100px) { width: min(680px, 100%); }
   & .dock-body { background: var(--bg); padding: 16px 24px 58px; }
   & .panel-body { padding: 0; }
-}
-.needs-deck-canvas .panel-body:has(.ops-item):not(:has([data-dock-alert]:not([hidden]) .rows > :not(.ops-item))) {
-  & [data-dock-sec="alerts"] { display: none; }
-  & .group[data-dock-alert] { border: 0; padding-inline: 0; }
-}
-.needs-deck-canvas .panel-body {
-  & :is([data-dock-sec="pipeline"], [data-dock-sec="blocked"]):has(+ .group .ops-item):not(:has(+ .group .rows > :not(.ops-item))) { display: none; }
-  & .group:is([data-group="pipeline"], [data-group="blocked"]):has(.ops-item):not(:has(.rows > :not(.ops-item))) { border: 0; padding-inline: 0; }
 }
 .needs-deck-canvas .ops-item {
   padding: 16px 18px; border-radius: 12px; color: var(--text); font: 14px/1.5 system-ui, -apple-system, sans-serif;
@@ -237,7 +229,7 @@ html[data-motion="off"] .spinner { animation: none; }
 .action-dock .panel { margin: 0; border: 0; box-shadow: none; background: transparent; }
 .action-dock .group[data-dock-off], .action-dock .dock-sec[data-dock-off], .dock-sec[hidden] { display: none; }
 /* Each section's head, its title and count (the mockup's M6850-6862), over its groups: a group's own title shows under
-   System & Queue Alerts alone, where the section holds more than one kind. */
+   Pipeline & System Alerts alone, where the section holds more than one kind. */
 .dock-sec { display: flex; align-items: center; gap: 7px; margin: 4px 0 0; font-size: var(--fs-sm); font-weight: 700; }
 /* Each section is one bordered deck (parts/ct-shell.js drawSections): the head opens it, its groups (data-dock-in) are
    its sides, and its last group shown (data-dock-end) closes it. */
@@ -615,10 +607,8 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
 @media (max-width: 1100px) {
   .action-dock, .action-dock.expanded { position: fixed; right: 0; top: var(--ct-top-h); bottom: 0; z-index: 38; width: min(440px, 95vw); box-shadow: var(--shadow); }
 }
-/* Under 560px the dock starts under the KPI row while it is in view (parts/ct-top.js sets --ct-kpi-end), so the
-   project picker at the row's end is not under the dock. */
-@media (max-width: 559px) {
-  .action-dock, .action-dock.expanded { top: max(var(--ct-top-h), var(--ct-kpi-end, 0px)); }
+@media (max-width: 720px) {
+  .action-dock, .action-dock.expanded { inset: 0; width: 100vw; max-height: none; z-index: 55; }
 }
 /* Coarse-pointer and phone controls outside the fixed-height top bar (--ct-top-h) keep 44px touch targets. */
 @media (pointer: coarse), (max-width: 700px) {

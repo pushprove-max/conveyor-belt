@@ -896,11 +896,12 @@ redholdwait() { # <worktree> <the card's id>
   done
   rm -f "$1.live" "$1.idle"
 }
-# When mainfailure() sends a card here, it waits until main's state changes: main is at
-# another commit than <main's commit>, and the run on main there (mainprobe(), one for every card waiting there,
-# issue 1313) no longer reproduces all the failures. For `<file>: <name>`, the named case must fail without timing out.
+# When mainfailure() sends a card here, it waits for main to move. At each new commit, mainprobe() runs once
+# for all cards waiting there (issue 1313). A card keeps waiting only if every failure still counts as main's
+# (verdicts()): each failure recurs, no waiting file has a saved pass on that content, and at least one control
+# passes if test.control lists any. For `<file>: <name>`, the named case must fail without timing out.
 # For `<file>` alone, the file must name no cases and report a failure line or location. An exit code alone does not count.
-# While each fails at main's new commit, it waits on at that commit. Its live record says so (mainWait:
+# The card's live record says what it waits for (mainWait:
 # {cases: <case>...}, which run.sh redfix() reads) and is brought up to date as it waits (so `health` does not call it
 # stuck). It only sleeps there: <worktree>.idle stands
 # meanwhile, so the machine's count leaves it out (idle()); the card cap counts it. It ends too once the main-red record

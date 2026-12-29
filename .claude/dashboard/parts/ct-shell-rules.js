@@ -33,7 +33,7 @@
       ['guards', 'Guard Conflicts', ['selfheals']],
       ['tools', 'Checks & Auto-Fix', ['selfheals']], ['dropped', 'Dropped & Harm', ['selfheals']]],
     benchmarks: window.DASH_BENCH_PAGES.map(([k, label]) => [k, label, null]),  // panels/index.js: the panel's own pages
-    telemetry: [['health', 'Health Status', ['health']], ['clis', 'AI CLIs', ['health']], ['perf', 'Performance (8 charts)', ['health']], ['tuning', 'Machine Tuning', ['health']],
+    telemetry: [['health', 'Health Status', ['health']], ['clis', 'AI CLIs', ['health']], ['perf', 'Performance', ['health']], ['tuning', 'Machine Tuning', ['health']],
       ['metrics', 'Metrics & Projections', ['metrics']], ['cost', 'Cost & Judge Replay', ['cost']], ['projects', 'Projects & Foremen', ['machine']]],
     rules: [['projects', 'All projects', ['machine-all']], ['rules', 'Rules (7 groups)', ['rules']], ['lanes', 'Lanes', ['rules']],
       ['presets', 'Presets', ['rules-presets']], ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']], ['add-project', 'Add project', []]],
@@ -407,7 +407,7 @@
   const handledCount = (a) => Number.isSafeInteger(a?.handledToday) && a.handledToday >= 0 ? a.handledToday : '—';
   function autopilotLabel(a) {
     if (typeof a?.on !== 'boolean') return 'Autopilot unavailable';
-    return `Autopilot ${a.on ? 'ON' : 'OFF'} · ${handledCount(a)} auto-handled · Rules`;
+    return `Autopilot ${a.on ? 'ON' : 'OFF'} · ${handledCount(a)} · Rules`;
   }
   function canUndoAuto(r) {
     return !r.void && typeof r.id === 'string' && /^[A-Za-z0-9]+-\d{8}-\d{6}-[0-9a-z]+-[0-9a-z]+$/.test(r.id)
@@ -443,11 +443,12 @@
   // Whether filter f shows the panel's group, or the dock's section of that key (DOCK_SECTIONS).
   const dockShows = (f, group) => f === 'all' || dockFilterOf(group) === f;
   // The dock's sections, in the mockup's order (M7401-7408), each [key, title, the tone of its count]: each section
-  // holds the panel's group of its key, and System & Queue Alerts holds each other group (each kind with no section
+  // holds the panel's group of its key, and Pipeline & System Alerts holds each other group (each kind with no section
   // here, one added to the list later too). The mockup's indigo and violet counts are info here: app.chip() has no such tone.
   const DOCK_SECTIONS = Object.freeze([['opened', 'Issues from others', 'info'], ['asks', 'Active Asks', 'warn'], ['decisions', 'Open Decisions', 'info'],
     ['waiting', 'Approve visible change', 'info'], ['before', 'Approve before build', 'info'], ['blocked', 'Blocked cards', 'bad'],
-    ['pipeline', 'Pipeline changes held for you', 'warn'], ['alerts', 'System & Queue Alerts', 'bad']]);
+    ['pipeline', 'Pipeline changes held for you', 'warn'], ['heldCards', 'Held cards', 'warn'],
+    ['covered', 'Covered findings', 'info'], ['alerts', 'Pipeline & System Alerts', 'bad']]);
   const dockSectionOf = (group) => (DOCK_SECTIONS.some(([k]) => k === group) ? group : 'alerts');
   // The sections of the panel's groups (their keys, in the panel's order) with each one's count (counts: {group: n},
   // panels/needs.js counts(); a count that is not a whole number above 0 counts nothing): [{key, title, tone, n,

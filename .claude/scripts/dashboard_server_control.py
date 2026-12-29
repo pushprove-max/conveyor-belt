@@ -168,8 +168,6 @@ def control_ok(body):
             and isinstance(body['args'], list) and all(isinstance(a, str) for a in body['args']) and _base.undoes_ok(body)):
         return False
     a, v = body['action'], body['args']
-    if a == 'cost-allow':
-        return len(v) == 1 and re.fullmatch(r'[ -~]{1,512}', v[0]) is not None
     if a == 'ask-push' and 'setup' in body:
         return False
     # Order first's release --plain <issue>...: as release; its Undo's hold --released <UTC time> <issue>...: as hold
@@ -322,7 +320,7 @@ def _heals_ok(v):
         return (n == 3 and _base.HEALS_ID.fullmatch(v[2]) is not None) if v[:2] == ['harm', '--again'] else n - 1 <= (_base.HEALS_HARM_MAX if v[0] == 'harm' else 400) and all(any(r.fullmatch(x) for r in ids) for x in v[1:])
     if not (n >= 2 and v[0] in ('batch', 'docs') and (v[1] == '-' or _base.LABEL.fullmatch(v[1]) is not None)):
         return n >= 2 and v[0] in HEALS_STEPS and seat_args_ok(v[1:], 'default')
-    # The batch sheet's: --held or --queue, --prio P2|P3, --title <text>, in that order, then the entries it keeps (of its list).
+    # The batch sheet's: --held or --queue, --prio P1|P2|P3, --title <text>, in that order, then the entries it keeps (of its list).
     rest = v[2:]
     entry = _base.DOCS_ID if v[0] == 'docs' else _base.HEALS_ID
     if rest[:1] == ['--count']:  # the batch sheet's card count (it files nothing): --count, then the 1 to 400 entries it keeps
@@ -330,7 +328,7 @@ def _heals_ok(v):
     if rest[:1] in (['--held'], ['--queue']):
         rest = rest[1:]
     if rest[:1] == ['--prio']:
-        if len(rest) < 2 or rest[1] not in ('P2', 'P3'):
+        if len(rest) < 2 or rest[1] not in ('P1', 'P2', 'P3'):
             return False
         rest = rest[2:]
     if rest[:1] == ['--title']:
@@ -689,10 +687,7 @@ def control_script(action, args, main, today, record=None, user=None):
     The script itself is always main's, as dashboard.sh runs it for every record. Every GitHub write goes through its
     gh-write (the privacy gate, plan section 8, P5); a refused write fails the command, so the Board shows the error."""
     q = shlex.quote
-    conv = 'CONVEYOR_MAIN=%s bash %s' % (q(record or main), q(main + '/conveyor/conveyor.sh'))
-    # Board actions belong to the user who pressed the button, even when a Foreman started the Board.
-    if action in ('release', 'now', 'unlabel', 'cost-allow', 'test-issue', 'optimize-plan'):
-        conv = 'CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= CONVEYOR_LANE= ' + conv
+    conv = f'{_base.OWNER_ENV}CONVEYOR_MAIN={q(record or main)} bash {q(main + "/conveyor/conveyor.sh")}'
     if action == 'undo-auto':
         # Read the same two logs as triage on the record's host, including a group's shared Foreman.
         return f'''{_base.portable_path(main)}MAIN={q(record or main)}

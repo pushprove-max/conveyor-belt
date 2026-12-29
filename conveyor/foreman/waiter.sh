@@ -121,7 +121,7 @@ pending_check() {
 foreman "$SID" || exit 0
 # Terminal and native consumers call --pending under claim.lock.
 if [ "$MODE" = --pending ]; then
-  pending_check || exit 1
+  pending_check
   pending_run '' "$CHECKED"
   exit 0
 fi
@@ -374,7 +374,7 @@ ACK=$(mktemp "$FD/ack.XXXXXX") || { why='no temporary file could be made'; exit 
 deliver() {
   : > "$ACK"
   live
-  pending_check || return 1
+  pending_check
   local text; text=$(exec 7>&-; pending_run "$ACK" "$CHECKED") || return 1
   # k: the stop sent-stop names, the turn the wake opens follows it: this stop's KEY, or for another hook (the
   # session's start) the transcript's last reply now, empty before the session's first one.

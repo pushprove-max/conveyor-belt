@@ -54,7 +54,7 @@ test('Plan shows four steps, names saved cards and explains GitHub confirmation 
   deliver(w, full());
   await settle(); await settle();
   const expectNote = () => $(w, '#plan-composer-expect');
-  $(w, '#plan-new').click();
+  assert.ok($(w, '#plan-new').parentElement.open);
   assert.ok(expectNote(), 'composer workflow note is drawn');
   const notice = 'Starting a plan does not change GitHub. Confirm before you file issues or update an existing issue.';
   assert.equal(expectNote().textContent, notice);
@@ -65,20 +65,20 @@ test('Plan shows four steps, names saved cards and explains GitHub confirmation 
   $(w, '#gh-3341').click();
   assert.equal(expectNote().textContent, notice);
   const stepLabels = () => [...w.document.querySelectorAll('.subtabs button')].map((b) => b.textContent);
-  assert.deepEqual(stepLabels(), ['1. Brief', '2. Decisions (0/0)', '3. Draft & review', '4. Preflight & file']);
+  assert.deepEqual(stepLabels(), ['1. Brief & Plans', '2. Decisions (0/0)', '3. Draft & Review', '4. Preflight & File']);
   assert.equal($(w, '#plan-back').getAttribute('aria-current'), 'step');
   assert.equal($(w, '#plan-file-step').disabled, true, 'Step 4 stays disabled for a plan with no draft');
   assert.equal($(w, '.subbar-crumb-label').textContent, 'Plan:');
   // Opening the drafted plan shows Open breadcrumb and enables Step 4.
   $(w, `#plan-resume-${drafted.id}`).click();
-  assert.deepEqual(stepLabels(), ['1. Brief', '2. Decisions (1/1)', '3. Draft & review', '4. Preflight & file']);
+  assert.deepEqual(stepLabels(), ['1. Brief & Plans', '2. Decisions (1/1)', '3. Draft & Review', '4. Preflight & File']);
   assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'step');
   assert.equal($(w, '#plan-file-step').disabled, false, 'Step 4 enables once a draft exists');
   assert.equal($(w, '.subbar-crumb-label').textContent, 'Open:');
   assert.equal($(w, '#plan-subbar-target').textContent, 'Workflow stepper rollout');
   $(w, '#plan-file-step').click();
   assert.equal($(w, '#plan-file-step').getAttribute('aria-current'), 'step');
-  assert.ok($(w, '#plan-file-preview'), 'clicking Step 4 opens the document and preflight/file section');
+  assert.ok($(w, '#plan-file-preview'), 'clicking Step 4 opens the preflight and filing section');
   assert.ok($(w, '.subbar #plan-back.done'));
   $(w, '#plan-switch').click();
   assert.equal($(w, '#plan-switch').getAttribute('aria-expanded'), 'true');
@@ -222,9 +222,8 @@ test('Empty Trash hides when empty, disables read-only, confirms count, purges s
   assert.equal(w.document.querySelectorAll('.plan-resume-row').length, 1, 'only the failed plan remains in Trash');
 });
 
-// Bug it catches (#3609 E6): Step 4 ('file') was excluded from the document-view redraw signature, partsOf mockup
-// tracking, and review drawer dismiss cache update, so approving wording kept File gated, delayed mockup reads stayed
-// on "Reading the mockup", and dismissing then reopening the review drawer failed to redraw on Step 4.
+// Missing redraws left File disabled after approval, kept the mockup loading or prevented the review drawer reopening.
+// Keep the case name for exact-name reruns. The drawer now reopens after returning to Step 3.
 test('Step 4 (4. Preflight & File) redraws on wording approval, delayed mockup read, and review drawer reopen', async () => {
   const sha = 'a'.repeat(64);
   const body = 'Benefit: Clear stepper.\nMockup lines: M1-1\n## What customers or staff will see\nShows a new stepper.\n';
@@ -282,15 +281,17 @@ test('Step 4 (4. Preflight & File) redraws on wording approval, delayed mockup r
   assert.equal($(w, '#plan-file').disabled, true, 'File stays disabled before visible wording approval');
   assert.ok($(w, '#plan-file-yes-1'), 'Approve wording button is shown');
   $(w, '#plan-file-yes-1').click();
-  assert.equal($(w, '#plan-file-yes-1'), null, 'Approve wording button clears after approval on Step 4');
+  assert.equal($(w, '#plan-file-yes-1').textContent, 'Approved ✓');
+  assert.ok($(w, '#plan-file-yes-1').disabled);
+  assert.match($(w, '.plan-file-visible.approved').textContent, /Shows a new stepper\./, 'approval must keep the exact wording visible');
   assert.match($(w, '#plan-file-preview').textContent, /Visible wording approved/);
   assert.equal($(w, '#plan-file').disabled, false, 'File enables after approving wording on Step 4');
 
-  // Review drawer opens, dismiss updates renderParts on Step 4, and clicking Review again reopens it.
+  $(w, '#plan-document').click();
   $(w, '#btn-open-drawer').click();
-  assert.ok($(w, '.plan-review-drawer')?.open, 'review drawer opens on Step 4');
+  assert.ok($(w, '.plan-review-drawer')?.open, 'review drawer opens on Step 3');
   $(w, '#plan-review-close').click();
-  assert.equal($(w, '.plan-review-drawer'), null, 'review drawer closes on Step 4');
+  assert.equal($(w, '.plan-review-drawer'), null, 'review drawer closes on Step 3');
   $(w, '#btn-open-drawer').click();
-  assert.ok($(w, '.plan-review-drawer')?.open, 'review drawer reopens on Step 4 after dismiss');
+  assert.ok($(w, '.plan-review-drawer')?.open, 'review drawer reopens on Step 3 after dismiss');
 });

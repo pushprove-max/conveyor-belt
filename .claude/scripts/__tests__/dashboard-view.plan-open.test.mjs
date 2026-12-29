@@ -156,7 +156,7 @@ test('All Plans keeps the decision count, Planner menus follow the roster and St
   const p = { ...RUNNING, decisions, cli: 'codex', model: 'gpt-6.1-sol', effort: 'low' };
   const w = await onPlan([p]);
   const tabs = () => Array.from(w.document.querySelectorAll('.subtabs button'));
-  assert.deepEqual(tabs().map((b) => b.textContent), ['1. Brief', '2. Decisions (4/5)', '3. Draft & review', '4. Preflight & file']);
+  assert.deepEqual(tabs().map((b) => b.textContent), ['1. Brief & Plans', '2. Decisions (4/5)', '3. Draft & Review', '4. Preflight & File']);
   assert.equal(tabs()[3].disabled, true);
   tabs()[0].click();
   assert.ok($(w, '.plan-resume'));
@@ -295,8 +295,8 @@ test('Saved plans isolates projects and opens each saved plan and the inline dra
     assert.deepEqual(Array.from(layout, (el) => el.matches('.composer-card') ? 'composer' : el.matches('.plans-toolbar') ? 'toolbar' : 'grid'),
       ['composer', 'toolbar', 'grid']);
     assert.equal($(w, '.plan-resume h1, .plan-resume #plan-new, #plan-empty-new'), null);
-    assert.equal(Boolean($(w, 'details:not([open]) > #plan-new')), rows[repo].length > 0,
-      'only projects with saved plans fold the blank composer');
+    assert.equal(Boolean($(w, 'details[open] > #plan-new')), rows[repo].length > 0,
+      'saved plans must not hide the brief');
     assert.deepEqual(Array.from(w.document.querySelectorAll('.plan-resume-row .plan-title'), (b) => b.textContent), rows[repo].map((p) => p.title));
     for (const p of rows[repo]) {
       $(w, `#plan-resume-${p.id}`).click();
@@ -448,7 +448,7 @@ const DECIDED = { ...PLAN, saved: { ...SAVED, decision: false, mockup: true, rev
   round: { round: 1, state: 'done', key: { planRev: 1 }, seats: [], decisionIds: { d1: 'D-01', d2: 'D-02' },
     manifest: [{ artifact: 'decision/d1', sha256: sha('a') }, { artifact: 'decision/d2', sha256: sha('b') }],
     findings: [{ id: 'F1', seat: 1, severity: 'P1', title: 'D-01 keeps no backup', disposition: { state: 'accept' } }] } };
-test('the panel frees the fixed dock, the canvas excludes the subbar and categories stay quiet', async () => {
+test('decision actions stay in flow, the canvas excludes the subbar and categories stay quiet', async () => {
   const labels = ['Technical', 'Visual', 'Information Architecture', 'Interaction', 'Other'];
   const decisions = labels.map((category, i) => ({ ...DECIDED.decisions[1], id: 'D-0' + (i + 1), category }));
   const w = await onPlan([{ ...PLAN, decisions }]);
@@ -457,9 +457,20 @@ test('the panel frees the fixed dock, the canvas excludes the subbar and categor
   style.textContent = cssAt(1440);
   w.document.head.append(style);
   const canvas = $(w, '.plan-studio > .subbar + .plan-canvas');
-  assert.equal(w.getComputedStyle(canvas).maxWidth, '1080px');
+  // A centered parent can move the whole header even when .plan-head itself starts at the left.
+  const headerStyle = (sel) => w.getComputedStyle($(w, '.plan-studio ' + sel));
+  assert.equal(headerStyle('.subbar-inner').justifyContent, 'space-between');
+  assert.notEqual(headerStyle('.subbar-nav').justifyContent, 'center');
+  assert.equal(headerStyle('.plan-tools').width, '100%');
+  assert.equal(w.getComputedStyle(canvas.closest('.panel')).maxWidth, '1328px');
+  assert.equal(w.getComputedStyle(canvas).width, '100%');
   assert.equal(w.getComputedStyle(canvas.closest('.panel')).contain, 'none');
-  assert.equal(w.getComputedStyle(canvas.querySelector('.float-dock')).position, 'fixed');
+  const actions = canvas.querySelector('.plan-dec-actions');
+  assert.equal(w.getComputedStyle(actions).display, 'flex');
+  assert.ok(['', 'static'].includes(w.getComputedStyle(actions).position), 'quick picks must not cover the decision');
+  for (const id of ['plan-customize', 'plan-more', 'plan-dec-prev', 'plan-dec-next', 'plan-send-choices', 'plan-dec-draft']) {
+    assert.ok(actions.querySelector('#' + id), id + ' must share the decision action row');
+  }
   labels.forEach((label, i) => {
     $(w, '#plan-dec-' + (i + 1)).click();
     const pill = $(w, '.plan-decisions .cat-pill');
@@ -535,8 +546,8 @@ test('long names and four choices keep the active decision, comparison scroll, n
     // An unclosed Plan rule nested the rest of the sheet and stripped the Board header of its layout.
     assert.equal(css('.topbar').display, 'flex');
     assert.equal($(w, '#plan-back').tabIndex, 0);
-    click('#plan-back', '1. Brief');
-    assert.equal(w.document.activeElement.id, 'plan-new', 'focus stays outside the folded composer');
+    click('#plan-back', '1. Brief & Plans');
+    assert.equal(w.document.activeElement.id, 'plan-brief', 'focus returns to the open composer');
     assert.equal($(w, '.plan-title').textContent, p.name);
     assert.equal(css('.plan-title').overflowWrap, 'anywhere');
     assert.equal(css('.plan-list-info').minWidth, '0px');
@@ -593,7 +604,7 @@ test('long names and four choices keep the active decision, comparison scroll, n
   assert.match($(w, 'dialog.plan-confirm').textContent, /Option C, changed: Keep it visible/);
   click('#plan-cancel', 'Cancel');
   assert.equal(w.document.activeElement.id, 'plan-send-choices');
-  click('#plan-document', '3. Draft & review');
+  click('#plan-document', '3. Draft & Review');
   assert.ok($(w, '#plan-document-view'));
   $(w, '#plan-stage-2').click();
   await pick('#plan-clear', 'Clear pick');
@@ -1260,12 +1271,12 @@ test('live 2-second poll patches banner and spend in place, structural redraw re
   assert.notEqual(updatedB, frameB, 'changed visualHtml replaces iframe B');
   assert.ok(updatedB.srcdoc.endsWith(htmlB2), 'updated iframe carries new visualHtml');
 
-  // Non-id focus fallback across a structural redraw (e.g. a <summary> without an id on the Plan document view).
+  // The issue disclosure on Step 4 must keep focus across a structural redraw even without an id.
   const batch = [{ at: 1, title: 'Task 1', body: 'Body text', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }];
   w.listNow = [{ ...w.listNow[0], planRev: 3, batch, batchFresh: true }];
   advance(w, 30000);
   await settle(); await settle();
-  $(w, '#plan-document').click();
+  $(w, '#plan-file-step').click();
   await settle();
   const summary = $(w, '[data-markdown="@1"] summary');
   assert.equal(summary.id, '', 'summary control has no id');
@@ -1352,7 +1363,7 @@ test('Decisions dock clarifies controls, supports Previous navigation, and allow
   };
 
   assert.doesNotMatch($(w, '#plan-dec-custom').placeholder, /Snooze 1 hour/i, 'hardcoded Snooze placeholder is gone');
-  assert.equal($(w, '#plan-dec-prev').textContent, '← Previous');
+  assert.equal($(w, '#plan-dec-prev').textContent, '← Prev');
   assert.equal($(w, '#plan-dec-prev').disabled, true, 'Previous is disabled on Decision 1');
   assert.equal($(w, '#plan-dec-next').className, 'btn btn-sm', 'Next decision is neutral while unpicked');
   assert.match($(w, '#plan-apply').title, /with or without a choice.*paid run/i);
@@ -1360,7 +1371,8 @@ test('Decisions dock clarifies controls, supports Previous navigation, and allow
   assert.match($(w, '.plan-dec-dock-help').textContent, /Send note.*change this decision.*Get 4 more options/i);
   const toggle = $(w, '#plan-customize'), panel = w.document.getElementById(toggle.getAttribute('aria-controls'));
   assert.equal(toggle.getAttribute('aria-expanded'), 'false');
-  assert.ok(panel.hidden && panel.contains($(w, '#plan-dec-custom')) && panel.contains($(w, '#plan-apply')) && panel.contains($(w, '#plan-more')));
+  assert.ok(panel.hidden && panel.contains($(w, '#plan-dec-custom')) && panel.contains($(w, '#plan-apply')));
+  assert.equal($(w, '#plan-more').closest('[hidden]'), null, 'more options must be available without Customize');
   toggle.click();
   assert.equal(toggle.getAttribute('aria-expanded'), 'true');
   assert.equal(panel.hidden, false);
@@ -1519,17 +1531,17 @@ test('Plan keeps one project switcher, prevents collapsing Plan, aligns header a
   await settle();
   assert.equal($(w, '.plan-head .chip-info')?.textContent, 'claude · claude-opus-5-5 · high');
 
-  // Switch to Plan (3. Draft & Review): header stays left-aligned, .plan-credit omitted, and all 3 cards share 1080px max-width.
+  // A second width cap on one card used to leave extra gutters inside the Plan panel.
   $(w, '#plan-document').click();
   await settle(); await settle();
   assert.notEqual(w.getComputedStyle($(w, '.plan-head')).justifyContent, 'center', 'Plan header stays left-aligned');
   assert.equal($(w, '.plan-credit'), null, 'IMPLEMENTATION PLAN omits redundant Planned with subtitle');
-  const docWidth = w.getComputedStyle($(w, '.plan-doc')).maxWidth;
-  const srcWidth = w.getComputedStyle($(w, '.plan-source')).maxWidth;
-  const issWidth = w.getComputedStyle($(w, '#plan-file-preview')).maxWidth;
-  assert.equal(docWidth, '1080px', 'IMPLEMENTATION PLAN aligns to 1080px canvas');
-  assert.equal(srcWidth, docWidth, 'Plan · current shares IMPLEMENTATION PLAN max-width');
-  assert.equal(issWidth, docWidth, 'Issues shares IMPLEMENTATION PLAN max-width');
+  for (const selector of ['.plan-doc', '.plan-source', '#plan-file-preview']) {
+    if (selector === '#plan-file-preview') $(w, '#plan-file-step').click();
+    const style = w.getComputedStyle($(w, selector));
+    assert.equal(style.width, '100%', selector);
+    assert.ok(['', 'none', '100%'].includes(style.maxWidth), selector + ' has a narrower cap');
+  }
 });
 
 // Bug it catches (#3611): New Idea brief textarea ignored Cmd+Enter / Ctrl+Enter, submitted on blank brief or
@@ -1828,7 +1840,7 @@ test('run completion fires toast with Open action and opt-in browser Notificatio
   openBtn.click();
   await settle(); await settle();
   assert.equal(w.document.documentElement.dataset.ctDest, 'plan');
-  assert.ok($(w, '#plan-document-view'), 'Open jumps to 3. Draft & review for a finished draft');
+  assert.ok($(w, '#plan-document-view'), 'Open jumps to 3. Draft & Review for a finished draft');
 
   // Plans list (unopened plan, so readLog does not follow it): switching to Live, hiding and showing the browser tab
   // must restart the list poll so the completion toast still fires when the plan later ends.
@@ -2064,7 +2076,7 @@ test('plan header shows the plan project chip before the plan id on every stage'
   $(w, `#plan-resume-${plan.id}`).click();
   await settle(); await settle();
 
-  for (const [sel, stage] of [['#plan-stage-2', '2. Decisions'], ['#plan-document', '3. Draft & review'], ['#plan-file-step', '4. Preflight & file']]) {
+  for (const [sel, stage] of [['#plan-stage-2', '2. Decisions'], ['#plan-document', '3. Draft & Review'], ['#plan-file-step', '4. Preflight & File']]) {
     $(w, sel).click();
     await settle();
     const head = $(w, '.plan-head');
@@ -2112,7 +2124,7 @@ test('plan header marks a plan whose project is no longer in the host file as no
   next(w, stale);
   await settle(); await settle();
 
-  for (const [sel, stage] of [['#plan-stage-2', '2. Decisions'], ['#plan-document', '3. Draft & review'], ['#plan-file-step', '4. Preflight & file']]) {
+  for (const [sel, stage] of [['#plan-stage-2', '2. Decisions'], ['#plan-document', '3. Draft & Review'], ['#plan-file-step', '4. Preflight & File']]) {
     $(w, sel).click();
     await settle();
     const proj = $(w, '.plan-head .plan-project-chip');

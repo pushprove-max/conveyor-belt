@@ -20,7 +20,6 @@ test('Every Needs you kind offers an action and Retry the fix targets the blocke
   data.engines = [{ ...base, commit: 'abcd123' }];
   data.testRules = [{ ...base, time: since, matched: 4, cap: 3 }];
   data.prices = [{ repo, models: ['sample'] }];
-  entries.costAlerts = [{ repo, card: id, title: 'codex build guardian', reason: '2 calls, 32,148 tokens, 9.665 seconds waiting' }];
   data.unserved = [{ repo, kind: 'feature', count: 1 }];
   for (const kind of ['stopped', 'nightly', 'whole', 'pick']) entries[kind] = [base];
   entries.heldCards = [{ ...base, issue: 0, card: 'c3-0', label: 'Held' }];
@@ -63,18 +62,6 @@ test('Every Needs you kind offers an action and Retry the fix targets the blocke
   cards.blocked[1].foreman = { note: 'Retry?', since: new Date().toISOString(), ask: true };
   w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
   assert.equal(row('pushes').classList.contains('is-foreman'), false);
-  // A cost row could lose its target or stop running cards on the first click.
-  const cost = row('costAlerts');
-  assert.match(cost.textContent, /32,148 tokens/);
-  cost.querySelector('[data-act="cost-allow"]').click();
-  await settle();
-  assert.deepEqual(w.posts.at(-1).body, { repo, action: 'cost-allow', args: ['codex build guardian'] });
-  const stop = cost.querySelector('[data-act="stop"]');
-  stop.click();
-  assert.equal(w.posts.at(-1).body.action, 'cost-allow');
-  stop.click();
-  await settle();
-  assert.deepEqual(w.posts.at(-1).body, { repo, action: 'stop', args: [] });
   assert.ok(w.DASH_APP.stoppedOf(data).some(x => x.push));
 });
 
@@ -392,6 +379,9 @@ test('Held cards without issues raise the badge and each button targets its own 
   }));
   const w = live({ query: '?tab=overview', open: ['needs'] }, d);
   assert.equal($(w, '#pill-needs').getAttribute('aria-label'), 'Needs you: 2');
+  // Held cards lost their heading under Held Intake because it belonged to Ops & Deps.
+  $(w, '[data-dock-filter="held"]').click();
+  assert.ok($(w, '[data-dock-sec="heldCards"]:not([hidden], [data-dock-off])'));
   const rows = w.document.querySelectorAll('.needs-deck-canvas [data-group="heldCards"] .ops-item');
   assert.equal(rows.length, 2);
   for (const [i, label] of ['Release', 'Shut'].entries()) {
@@ -515,7 +505,7 @@ test('Needs You keeps untriaged cards, separates push failures and refreshes the
   });
   // A Rules click must reach the drawer listener and leave its trigger marked through a refresh.
   const pilot = $(w, '#btn-autopilot-drawer');
-  assert.equal(pilot.textContent, 'Autopilot ON · 4 auto-handled · Rules');
+  assert.equal(pilot.textContent, 'Autopilot ON · 4 · Rules');
   let trigger;
   w.addEventListener('open-drawer', (e) => { trigger = e.target; }, { once: true });
   pilot.click();
@@ -527,7 +517,7 @@ test('Needs You keeps untriaged cards, separates push failures and refreshes the
   assert.equal(deck.querySelector('.needs-hero .dock-count').textContent, '5 open');
   assert.deepEqual(tabs().map((b) => b.textContent), ['All (5)', 'Blocked (1)', ...labels.slice(2)]);
   assert.ok(tabs()[4].classList.contains('active'));
-  assert.equal(pilot.textContent, 'Autopilot ON · 5 auto-handled · Rules');
+  assert.equal(pilot.textContent, 'Autopilot ON · 5 · Rules');
   assert.ok(pilot.classList.contains('active'));
 });
 

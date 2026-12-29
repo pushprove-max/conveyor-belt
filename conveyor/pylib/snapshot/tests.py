@@ -38,6 +38,7 @@ from .linesum import sha
 from .metrics import med as median
 from .metrics import r3
 from .parts import git, keyed
+from .suitefiles import suitehistory
 from .testfiles import testowners, testtracked
 from .testhist import (
     Owners,
@@ -211,7 +212,7 @@ class Part:
         self.place = {}
         for i, y in enumerate(y for y in (readtext(os.path.join(muts, "asked")) or "").split("\n") if y != ""):
             self.place[y] = i + 1
-        self.su = jsonl(readtext(os.path.join(f.st, "suiteruns.jsonl")))
+        self.su = suitehistory(f)
         self.sv = testsurvey(f)
         rl = readtext(os.path.join(f.st, "testrules.jsonl")) or ""
         rs = rl.split("\n")

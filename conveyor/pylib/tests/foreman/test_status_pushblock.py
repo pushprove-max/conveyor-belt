@@ -15,7 +15,7 @@ import shutil
 import tempfile
 import unittest
 
-from pylib.foreman import common, watch_conveyor, watch_jq
+from pylib.foreman import common, pushblock, watch_conveyor, watch_jq
 from pylib.foreman import watch_record as R
 from pylib.snapshot import snapneeds
 
@@ -45,6 +45,14 @@ class PushBlockResume(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as o:
             watch_conveyor.status_needs("acme", s, NOW)
         return [x for x in o.getvalue().splitlines() if "push blocked" in x]
+
+    def test_unknown_push_does_not_clear_a_reported_block(self):
+        path = self.t + "/conveyor-pushblock-acme.json"
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"woken": True}, f)
+        rec = json.dumps({"health": {"pushing": {"unknown": "Cannot read push records"}, "pushFailingSince": None}})
+        self.assertEqual(pushblock.pushsame("acme", rec, [], R.SEEN), [])
+        self.assertTrue(os.path.exists(path))
 
     def test_disk_floor_asks_no_resume(self):
         # The disk floor: the line names the state, and no resume.

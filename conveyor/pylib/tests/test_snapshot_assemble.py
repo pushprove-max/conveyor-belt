@@ -71,6 +71,30 @@ class Assemble(unittest.TestCase):
     def run_(self, args):
         return run_in(self.st, args)
 
+    def test_live_snapshot_does_not_leave_usage_on_the_build_machine(self):
+        with tempfile.TemporaryDirectory() as home:
+            os.environ.update(CONVEYOR_CODEX_REVIEW_HOME=home, XDG_DATA_HOME=home)
+            at = "2026-11-10T11:57:00Z"
+            primary = {"window_minutes": 10080, "used_percent": 10, "resets_at": NOW + 86400}
+            def reading(stamp):
+                return json.dumps({"timestamp": stamp, "payload": {"rate_limits": {"primary": primary}}})
+
+            write(home + "/cards/sessions/card.jsonl", reading(at))
+            # The caller's XDG data folder used to override the snapshot home's own reading.
+            write(home + "/conveyor/codex/sessions/other.jsonl", reading("2026-11-10T11:59:00Z"))
+            reset = assemble.hostcli.todate(NOW + 86400)
+            path = os.path.join(self.st, "limit.jsonl")
+            self.addCleanup(os.remove, path)
+            write(path, json.dumps({"time": at, "pct": 61, "resetsAt": reset, "fiveHourPct": 0}) + "\n")
+            with mock.patch.object(assemble.hostcli, "subaccts", return_value=[("build", "")]), \
+                    mock.patch.object(assemble.hostcli.time, "time", return_value=NOW):
+                rc, out, err = self.run_([*self.args, "panel=live", "codexhome=" + home + "/cards"])
+            self.assertEqual(rc, 0, err)
+            snap = json.loads(out)
+            cx = snap["codexLimit"]
+            self.assertEqual((cx["readAt"], cx["usedPct"]), (at, 10))
+            self.assertEqual((snap["limits"][0]["resetsAt"], snap["limits"][0]["fiveHourPct"]), (reset, 0))
+
     def test_foreman_delivery(self):
         """A stale consumer must not hide a disconnected chat or the wakes left when monitoring expires."""
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(parts, "foremandir", return_value=folder):
