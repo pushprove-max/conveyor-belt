@@ -5,7 +5,7 @@
 // starts in, so a run sets it). Lines:
 //   F <relpath>  a file in the repository that was read, run, or looked at (stat, access, readlink) and exists
 //   M <relpath>  a path in the repository that was looked for and is missing (ENOENT, ENOTDIR)
-//   D <relpath>  a folder in the repository that was opened or listed (opendir, open of a folder): a file added to it
+//   D <relpath>  a folder in the repository that was opened or listed (opendir, scandir, open of a folder): a file added to it
 //                can change the run
 //   F <link>     a read under a CONVEYOR_DEPS_LINKS target. tc_store adds the package inputs.
 //   L <relpath>  a code load. S is a metadata probe, counted whole unless paired with L.
@@ -548,7 +548,7 @@ static void record_abs(const char *inside, int ok, int err, int listed, int foll
 }
 
 // Records the path <p> (from <dirfd>) after a call that succeeded (<ok>) or failed with errno <err>. <listed>: the
-// call opens a folder to list it (opendir, open with O_DIRECTORY). <follow>: the call reads what the path leads to
+// call opens a folder to list it (opendir, scandir, open with O_DIRECTORY). <follow>: the call reads what the path leads to
 // (an open, a run), so when a link is on the path, the file it leads to is recorded too.
 static void record(int dirfd, const char *p, int ok, int err, int listed, int follow) {
   char a[PATH_MAX], target[PATH_MAX];
@@ -775,6 +775,35 @@ DIR *opendir(const char *p) {
   DIR *d = real_(p);
   DONE(d != NULL, p, AT_FDCWD, 1, 1, 1);
   return d;
+}
+// glibc scans open the folder internally, bypassing the opendir hook.
+int scandir(const char *p, struct dirent ***list, int (*filter)(const struct dirent *),
+            int (*compare)(const struct dirent **, const struct dirent **)) {
+  REAL(scandir);
+  int rc = real_(p, list, filter, compare);
+  DONE(rc >= 0, p, AT_FDCWD, 1, 1, 1);
+  return rc;
+}
+int scandir64(const char *p, struct dirent64 ***list, int (*filter)(const struct dirent64 *),
+              int (*compare)(const struct dirent64 **, const struct dirent64 **)) {
+  REAL(scandir64);
+  int rc = real_(p, list, filter, compare);
+  DONE(rc >= 0, p, AT_FDCWD, 1, 1, 1);
+  return rc;
+}
+int scandirat(int dirfd, const char *p, struct dirent ***list, int (*filter)(const struct dirent *),
+              int (*compare)(const struct dirent **, const struct dirent **)) {
+  REAL(scandirat);
+  int rc = real_(dirfd, p, list, filter, compare);
+  DONE(rc >= 0, p, dirfd, 1, 1, 1);
+  return rc;
+}
+int scandirat64(int dirfd, const char *p, struct dirent64 ***list, int (*filter)(const struct dirent64 *),
+                int (*compare)(const struct dirent64 **, const struct dirent64 **)) {
+  REAL(scandirat64);
+  int rc = real_(dirfd, p, list, filter, compare);
+  DONE(rc >= 0, p, dirfd, 1, 1, 1);
+  return rc;
 }
 int execve(const char *p, char *const argv[], char *const envp[]) {
   REAL(execve);
