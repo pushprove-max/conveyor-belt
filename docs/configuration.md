@@ -2805,24 +2805,24 @@ shows that id with the note "no longer a built-in preset", and so does the Prese
 presets stay as they are, also a preset that you copied from one of them. A new preset of yours never gets one of
 these ids. No built-in preset sets a model.
 
-Factory default (version 4) holds the rules that Conveyor recommends for a new project. It sets Cards at once (`cap`) to `8`.
-It sets 8 lanes: lanes 1 and 2 take `release`, `issue`, `followup`, `test`; lanes 3 and 4 take `release`, `issue`,
-`followup`, `heal`, `test`; lanes 5 and 6 take `release`, `followup`, `heal`, `test`, `issue`; lane 7 takes `red`,
-`hand`, `followup`, `issue`; lane 8 takes `followup`, `issue`, `heal`. Lanes do not lend themselves. The weekly pause is
+Factory default (version 5) holds the rules that Conveyor recommends for a new project. It sets Cards at once (`cap`) to `6`.
+It sets 6 lanes: lanes 1, 4 and 5 take `release`, `followup`, `issue`, `heal`, `test`; lanes 2 and 3 take `release`,
+`followup`, `issue`, `test`, `heal`; lane 6 takes `red`, `hand`. Lanes do not lend themselves. The weekly pause is
 off. Test files at once is 8, in parallel, on this machine (`suiteMachine` `local`). New issues start held, and a
-collaborator's new issues start in the queue. Test before a push, push, the judge and the dependency guard are on. It clears both judge lists: the levels the
+collaborator's new issues start in the queue. Test before a push is off. Push, the judge and the dependency guard are on.
+The judge skips a review with a P0 or P1 finding (`judgeSkipP01`): all its findings go to the fix. The preset clears both judge lists: the levels the
 judge can decline as rare (`judgeRare`) and the kinds it always accepts (`judgeAlways`). Land
-as is `pr` and Merge PR is `release`. Fix session is `resume`. The rules: P0 to P3 and follow-ups on, visible changes
+as is `pr` and Merge PR is `idle`. Fix session is `resume`. The rules: P0 to P3 and follow-ups on, visible changes
 off, Split large issues on, Pick settings off, lint on, Test step on, Stop a card's tests at the first failure off, Only the Test step runs
-tests off, Skip the Test step off, Push after a combined test run off (after 2 landings, `pushbatchtests` set to `linked`). Of the rules of
+tests off, Skip the Test step off, Push after a combined test run on (after 5 landings, `pushbatchtests` set to `linked`). Of the rules of
 Cards with no GitHub issue, only the foreman's issues are on. Self-heals expiry is 90 days, Batch card size 10,
 follow-up depth 3, `blockrun` 3, the dollar limits 20 a card, 50 an issue and none a day. `flakyheld`, `docsweeps`,
 `harmbatch` and `healbatch` are off, `serena` and Never build are empty, and
-reviews are 3 to 4. Factory default sets no seat, model, CLI or account. A rule that a control record does not hold
+reviews are 2 to 3. Factory default sets no seat, model, CLI or account. A rule that a control record does not hold
 keeps the value Conveyor gives it. Factory default changes a project only in three cases: you apply it, you confirm its values in the Board's Setup with
 **Factory defaults** picked on Step 0 (clicking **Keep this value** on a row saves that rule's preset value at once,
 and clicking **Next** or **Finish** saves the remaining rules of that step), or `/conveyor-belt:setup` writes the
-project's first control record. A project that applied version 1, 2 or 3 keeps its values and shows "version 4 is ready".
+project's first control record. A project that applied an earlier version keeps its values and shows "version 5 is ready".
 
 A preset can set Cards at once, the weekly pause, Test files at once, the release suite mode, the test rules, Test
 before a push, the combined test run, the builder, reviewer, judge and Tests seats, the judge's settings, the
