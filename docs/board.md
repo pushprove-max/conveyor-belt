@@ -2669,7 +2669,13 @@ for the capability comparison table.
   variable), and open **Advanced mapping & defaults** for state maps and optional settings. For **Linear**, choose
   whether to pair a Git forge (**Auto from git remote**) or push plain Git commits (**Plain Git push only (Main)**).
   With **Local Markdown**, `tracker.forge` set to `auto` or `same` also uses the Git remote for pull or merge requests.
+- For **Azure DevOps**, the Board shows the preset that matches the state map. Other maps show **Custom**.
+  Choose **Legacy HTML compatibility** to turn off Markdown writes.
 - Click **Test connection** to check auth, access, labels, and visibility without saving.
+  If the Board cannot read credential profiles or running cards, it shows the error above the form.
+- You can save a change to the sign-in method or environment variable alone. If you choose **Local token store**,
+  enter a token before you save unless the profile already has one for this provider. When you keep the same provider,
+  Save keeps settings you set in the project file that have no field on the form.
 - The preview separates what saves to `.conveyor/project.json` (no secrets) from what saves locally in
   `$XDG_CONFIG_HOME/conveyor/tracker-auth.json` (fallback `$HOME/.config/conveyor/tracker-auth.json`, mode `0600`).
   Admins can click **Save tracker settings**, **Discard**, or **Remove** on unused credential profiles. Non-admin users
