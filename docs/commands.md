@@ -879,11 +879,13 @@ Tests:
   boundary: a builder can read the state folder, and the pilot only marks that read.
 - `hidden list <issue>` prints each stored file of the issue as `<path>: <says>`.
 - `hidden drop <issue>` deletes the issue's hidden test files.
-- `shots <mockup.html> <page.html> [--data <snapshot.json>]` takes pictures of a mockup and of a page in a browser,
-  to show spacing, color and wrapping. Run it in a card's worktree. It writes PNG files to `<worktree>.shots.d/shots/`,
-  beside the worktree: the mockup and the page, each 1280, 660 and 390 CSS pixels wide and the full page up to 6,000 pixels
-  high. Then it prints their paths. The mockup also gets pictures of each view that a click on one of its tabs or
-  `data-stage` buttons opens, as `mockup-<n>-<width>.png` for the nth view. When a view control is disabled until another
+- `shots <mockup.html> <page.html>... [--data <snapshot.json>]` takes pictures of a mockup and of one or more pages
+  in a browser, to show spacing, color and wrapping. Run it in a card's worktree. It writes PNG files to
+  `<worktree>.shots.d/shots/`, beside the worktree: the mockup and each page (`page-<width>.png`, then
+  `page-<n>-<width>.png` for extra pages), each 1280, 660 and 390 CSS pixels wide and the full page up to 6,000 pixels
+  high. Then it prints their paths. The mockup also gets pictures of each view that a click on one of its tabs,
+  `data-stage` buttons or single-selected `aria-pressed` picker buttons opens, as `mockup-<n>-<width>.png` for the nth
+  view. When a view control is disabled until another
   button unlocks it, `shots` first clicks the first enabled button that unlocks it. For each of these views, a line
   on stderr names the clicks that opened it. Without `jsdom`, `shots` can still picture a static mockup.
   For a mockup with scripts, it names the missing `jsdom` and exits 1.

@@ -490,7 +490,7 @@ def commits_behind(f, sha):
     return int(n) if n.isdigit() else None
 
 
-def fulltest(f):
+def fulltest(f, issues=None, read_at=None):
     ft = pk(f, "test.full", "")
     p = f.path("FULLTEST")
     fr = None
@@ -509,6 +509,18 @@ def fulltest(f):
     except ValueError:
         last = None
     last = last if isinstance(last, dict) else None
+    open_nums = {x.get("number") for x in issues if isinstance(x, dict)} if isinstance(issues, list) else None
+    run_at = fromdate_or(last.get("time")) if isinstance(last, dict) else None
+    list_at = fromdate_or(read_at) if read_at is not None else None
+    fresh = list_at is not None and run_at is not None and list_at > run_at
+    if last is not None and open_nums is not None and fresh and isinstance(last.get("cases"), list):
+        last = {**last, "cases": [
+            {**c, "closed": True}
+            if isinstance(c, dict) and isinstance(c.get("issue"), int) and not isinstance(c.get("issue"), bool)
+            and c["issue"] > 0 and c["issue"] not in open_nums
+            else c
+            for c in last["cases"]
+        ]}
     runs = wholeruns(f.cards)
     seen = {}
 

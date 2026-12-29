@@ -737,6 +737,7 @@ def inputs(f, err, *, live=False):
     tt = tacards(f)
     guardargs = k.readings, k.samples, k.guardlog, lines, every
     windows = livepart(k, "guards", guardargs, lambda: guardwindows(*guardargs)) if live else guardwindows(*guardargs)
+    issues_read_at = cards.readat(iss, f.path("ISSUESREAD"))
     i = ({"hs": h, "control": c, "all": [cs, waits], "asks": asks, "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
             "readings": k.readings, **picks, "live": lv["live"], "others": h.pop("others"),
             "fuch": parts.fufiles(f, tt["queued"]),
@@ -748,9 +749,9 @@ def inputs(f, err, *, live=False):
             # The issues still filing follow-ups as the open issues were read (filingnow(), DEPS), each with its state
             # (filingstates()), from the card lines health read (health_() read them above): the queue's cards with no
             # GitHub issue wait on them.
-            "fn": cards.filingstates(healthrun.recs(f, k)[0], cards.readat(iss, f.path("ISSUESREAD"))),
+            "fn": cards.filingstates(healthrun.recs(f, k)[0], issues_read_at),
             "rb": release.relbodies(f, c),
-            "mt": parts.maintest(f, iss), "ft": parts.fulltest(f), "su": alt(release.suites(f), []), "rl": release.releasemain(f),
+            "mt": parts.maintest(f, iss), "ft": parts.fulltest(f, iss, read_at=issues_read_at), "su": alt(release.suites(f), []), "rl": release.releasemain(f),
             "dr": release.driftof(f, *(k.drift or (k.cards, k.retried))),
             "fl": parts.flaky(f, ht, iss, defs, refs, c, rem), "eng": parts.engrefused(f), "wh": parts.wholefailed(f), "hd": parts.dropped(f),
             "tr": parts.testrulesburst(f), "np": np_, "smp": k.samples, "pu": k.pushes + apushes, "every": every,

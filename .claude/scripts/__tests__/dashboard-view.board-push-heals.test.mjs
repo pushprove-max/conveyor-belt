@@ -250,6 +250,67 @@ test('Push & Checks action box reads case-level fix issues and filing failure re
   assert.doesNotMatch(limited.textContent, /Run the suite again to see if they still fail/);
 });
 
+// Bug it catches (F3, E1, E5): fullTest.last stores filed issue numbers on cases without a top-level fixes list.
+// When open.issues omits #77 (e.g. a cached feed read before fullfix() filed it), the client must NOT mark #77 closed;
+// it trusts the server's closed: true flag. When closed: true is set, the action box stops saying "Conveyor is fixing
+// this", offers rerun, and keeps "(reused)" alongside "closed" for reused fix issues.
+test('Push & Checks treats only server-marked closed case issues as closed, keeps reused label, and offers rerun', () => {
+  const showCases = (cases, openIssues) => shown(page((b) => {
+    b.repoUrl = 'https://github.com/example/sample';
+    if (openIssues !== undefined) b.open = { ...b.open, issues: openIssues };
+    b.fullTest = {
+      command: true, why: null, running: null,
+      runs: [{ kind: 'full test', sha: 'abc1234def01', state: 'failed', started: iso(T0 - 2 * 3600000), time: iso(T0 - 3600000) }],
+      last: { kind: 'run', sha: 'abc1234def01', state: 'failed', started: iso(T0 - 2 * 3600000), time: iso(T0 - 3600000), cases },
+    };
+  }), 'board-push');
+  const staleFeed = showCases([{ file: 'a.test.sh', case: 'a.test.sh: one', verdict: 'fix', issue: 77 }], []);
+  assert.match(staleFeed.querySelector('.failed-next').textContent, /Conveyor is fixing this/);
+  assert.equal(staleFeed.querySelector('.failed-next [data-act="full-test"]'), null, 'no rerun button when open.issues merely omits a newly filed issue');
+  assert.equal(staleFeed.querySelector('.failed-fix-link').textContent, 'Fix card #77');
+
+  const oneClosed = showCases([{ file: 'a.test.sh', case: 'a.test.sh: one', verdict: 'fix', issue: 77, closed: true }], []);
+  assert.match(oneClosed.querySelector('.failed-next').textContent, /1 test failed in the last full run, and no card fixes it\./);
+  assert.doesNotMatch(oneClosed.querySelector('.failed-next').textContent, /Conveyor is fixing this/);
+  assert.ok(oneClosed.querySelector('.failed-next [data-act="full-test"]'), 'rerun button shown when server marks fix issue closed');
+  assert.equal(oneClosed.querySelector('.failed-fix-link').textContent, 'Fix card #77 (closed)');
+
+  const reusedClosed = showCases([{ file: 'a.test.sh', case: 'a.test.sh: one', verdict: 'fix', issue: 77, reused: true, closed: true }], []);
+  assert.equal(reusedClosed.querySelector('.failed-fix-link').textContent, 'Fix card #77 (reused, closed)');
+  assert.ok(reusedClosed.querySelector('.failed-next [data-act="full-test"]'), 'rerun button shown when reused fix issue is closed');
+
+  const mixed = showCases([
+    { file: 'a.test.sh', case: 'a.test.sh: open', verdict: 'fix', issue: 42 },
+    { file: 'b.test.sh', case: 'b.test.sh: closed', verdict: 'fix', issue: 77, closed: true },
+  ], [{ issue: 42 }]);
+  assert.match(mixed.querySelector('.failed-next').textContent, /1 test covered by open fix cards; 1 test failed without one\./);
+  assert.ok(mixed.querySelector('.failed-next [data-act="full-test"]'), 'rerun button shown when one failure has only a closed issue');
+});
+
+// Bug it catches (F4): both Failed tests and Flaky tests draw details.failed-file with data-file only, so leaving a
+// file's failed row open made a newly drawn flaky row for the same file inherit open=true on redraw.
+test('a new flaky row for a file with an open failed row starts closed on redraw', () => {
+  const draw = (cases) => (b) => {
+    b.releaseRun = null;
+    b.fullTest = {
+      command: true, why: null, running: null,
+      runs: [{ kind: 'full test', sha: 'abc1234def01', state: 'failed', started: iso(T0 - 2 * 3600000), time: iso(T0 - 3600000) }],
+      last: { kind: 'run', sha: 'abc1234def01', state: 'failed', started: iso(T0 - 2 * 3600000), time: iso(T0 - 3600000), cases },
+    };
+  };
+  const w = page(draw([{ file: 'mix.test.ts', case: 'mix.test.ts: fail', verdict: 'fix', issue: 12 }]));
+  const rows = () => Array.from(shown(w, 'board-push').querySelectorAll('details.failed-file'));
+  assert.equal(rows().length, 1);
+  assert.equal(rows()[0].open, true, 'failed row starts open');
+  next(w, snap(draw([
+    { file: 'mix.test.ts', case: 'mix.test.ts: fail', verdict: 'fix', issue: 12 },
+    { file: 'mix.test.ts', case: 'mix.test.ts: flake', verdict: 'flaky' },
+  ])));
+  assert.equal(rows().length, 2, 'failed and flaky rows are both drawn');
+  assert.equal(rows()[0].open, true, 'failed row stays open');
+  assert.equal(rows()[1].open, false, 'new flaky row starts closed instead of inheriting failed row open state');
+});
+
 // Bug it catches: Health's redraw after its Push now click (armRedraw) took data-armed off every two-click button
 // that was not the Board's armed one, Restart the Board's feed (ctx.twice) too, though it still waited for its second
 // click: the page's reload check then no longer saw it.

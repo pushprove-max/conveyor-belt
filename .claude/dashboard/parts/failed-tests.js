@@ -11,7 +11,7 @@
 
   function fullRunNext(behind, data) {
     const failedTests = data.failed.flatMap((r) => r.tests.filter((t) => !t.flaky));
-    const uncovered = failedTests.filter((t) => !(t.issue > 0));
+    const uncovered = failedTests.filter((t) => !(t.issue > 0) || t.issueClosed);
     const fixReasons = [...new Set(uncovered.map((t) => t.noFixWhy).filter(Boolean)
       .map((s) => s.replace(/\s*No issue filed\.?$/i, '').trim()).filter(Boolean))];
     const parts = [];
@@ -64,9 +64,10 @@
       const line = typeof c === 'object' ? c.line : '';
       const timed = late.has(key) || late.has(name);
       const issue = typeof c === 'object' && Number.isInteger(c.issue) && c.issue > 0 ? c.issue : null;
+      const issueClosed = Boolean(issue && typeof c === 'object' && c.closed === true);
       const noFixWhy = typeof c === 'object' && c.verdict === 'fix' && !issue && typeof c.why === 'string' && c.why.trim() ? c.why.trim() : null;
       files.get(file).tests.push({ name, flaky, reran: c.verdict === 'failed' || c.verdict === 'fix',
-        issue, noFixWhy,
+        issue, issueClosed, noFixWhy,
         reused: typeof c === 'object' && c.reused === true,
         output: c.output, why: flaky && !line && !timed ? '' : reason(line || (timed ? 'Timed out' : ''), name, key) });
     }
@@ -100,7 +101,7 @@
     const byIssue = new Map();
     for (const row of rows) {
       for (const t of row.tests) {
-        if (t.flaky || !(t.issue > 0)) continue;
+        if (t.flaky || !(t.issue > 0) || t.issueClosed) continue;
         if (!byIssue.has(t.issue)) byIssue.set(t.issue, { issue: t.issue, state: 'open', files: [], fromCases: true });
         const f = byIssue.get(t.issue);
         if (!f.files.includes(row.file)) f.files.push(row.file);
@@ -136,6 +137,7 @@
       const summary = fold.querySelector(':scope > summary') || h('summary');
       const body = fold.querySelector(':scope > .failed-body') || h('div', 'failed-body');
       fold.dataset.file = file;
+      fold.dataset.verdict = flaky ? 'flaky' : 'failed';
       const sumParts = [h('code', null, label)];
       summary.title = file;
       if (area) sumParts.push(chip(area, 'quiet'));
@@ -150,7 +152,8 @@
         if (t.flaky && !flaky) head.append(chip('Flaky', 'warn'));
         if (t.issue > 0) {
           const link = ctx.issueLink({ issue: t.issue, url: opts.repoUrl ? `${opts.repoUrl}/issues/${t.issue}` : undefined }, repo);
-          const label = `Fix card #${t.issue}${t.reused ? ' (reused)' : ''}`;
+          const tags = [t.reused ? 'reused' : '', t.issueClosed ? 'closed' : ''].filter(Boolean);
+          const label = `Fix card #${t.issue}${tags.length ? ` (${tags.join(', ')})` : ''}`;
           link.classList.add('failed-fix-link');
           if (link.matches?.('a,button')) link.classList.add('push-sha');
           link.textContent = label;
@@ -202,7 +205,7 @@
     const tests = failed.flatMap((row) => row.tests.filter((t) => !t.flaky));
     const n = tests.length;
     const fromCases = fixes.length > 0 && fixes.every((f) => f.fromCases);
-    const uncovered = fromCases ? tests.filter((t) => !(t.issue > 0)).length : 0;
+    const uncovered = fromCases ? tests.filter((t) => !(t.issue > 0) || t.issueClosed).length : 0;
     box.append(h('strong', null, !fixes.length
       ? `${count(n, 'test')} failed in the last full run, and no card fixes ${n === 1 ? 'it' : 'them'}.`
       : blocked ? 'Needs attention. Conveyor will not restart the suite by itself.'

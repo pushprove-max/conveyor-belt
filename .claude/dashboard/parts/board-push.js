@@ -97,14 +97,17 @@
       const all = [...data.failed, ...data.flaky];
       const failedRows = tests.splitVerdict(all, false), flakyRows = tests.splitVerdict(all, true);
       const nextData = { ...data, failed: failedRows };
-      const opts = { unit: 'test', flakyNote: FLAKY_NOTE, repoUrl: rec().repoUrl || rec().url,
-        foldOpen: (file, fallback) => foldOpen(file, (y) => y.dataset.file === file, fallback) };
+      const opts = (flaky) => {
+        const kind = flaky ? 'flaky' : 'failed';
+        return { unit: 'test', flakyNote: FLAKY_NOTE, repoUrl: rec().repoUrl || rec().url,
+          foldOpen: (file, fallback) => foldOpen(`${kind}:${file}`, (y) => y.dataset.file === file && y.dataset.verdict === kind, fallback) };
+      };
       if (failedRows.length) {
         const behind = num((run?.behind != null ? run : x)?.behind);
         box.append(tests.action(S.ctx, rec(), nextData, tests.fullRunNext(behind, nextData), runSuiteButton('full-test-rerun', fullOff())));
-        box.append(tests.group(S.ctx, rec().repo, failedRows, false, x, opts));
+        box.append(tests.group(S.ctx, rec().repo, failedRows, false, x, opts(false)));
       }
-      if (flakyRows.length) box.append(tests.group(S.ctx, rec().repo, flakyRows, true, x, opts));
+      if (flakyRows.length) box.append(tests.group(S.ctx, rec().repo, flakyRows, true, x, opts(true)));
     }
     return box;
   }
@@ -505,9 +508,11 @@
     const all = tests ? [...tests.failed, ...tests.flaky] : null;
     const nFail = tests ? countTests(tests.failed, false) : null;
     const nFlaky = all ? countTests(all, true) : num(result.flaky);
-    const nRedFiles = Array.isArray(result.red) && result.red.length ? result.red.length : (num(result.failed) > 0 ? num(result.failed) : 0);
+    const nRedFiles = Array.isArray(result.red) ? result.red.length : 0;
+    const nFailed = num(result.failed) > 0 ? num(result.failed) : 0;
     const label = red ? (nFail !== null && nFail > 0 ? `${nFail} ${nFail === 1 ? 'test fails' : 'tests fail'}`
-      : nRedFiles > 0 ? `${nRedFiles} ${nRedFiles === 1 ? 'file fails' : 'files fail'}` : 'Failed')
+      : nRedFiles > 0 ? `${nRedFiles} ${nRedFiles === 1 ? 'file fails' : 'files fail'}`
+        : nFailed > 0 ? `${nFailed} failed` : 'Failed')
       : green ? 'Passed'
         : flaky ? (nFlaky !== null && nFlaky > 0 ? `${nFlaky} ${nFlaky === 1 ? 'test' : 'tests'} flaky` : 'Flaky')
           : cut ? 'Cut short' : state === 'error' ? 'Did not run' : state;

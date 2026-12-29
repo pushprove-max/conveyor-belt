@@ -192,7 +192,8 @@ mockupreviewshots() { # <worktree>
       [[ -f $start && $f -nt $start ]] || continue
       case ${f,,} in *.png|*.jpg|*.webp) ;; *) continue ;; esac
       printf '%s\n' "$f"
-      (( ++n < 12 )) || return 0
+      # Three mockup views and three pages at the three default widths produce 18 images; cap at 24.
+      (( ++n < 24 )) || return 0
     done < <(shotfind "$dir")
   done
   [ "$n" -gt 0 ] || echo 'No screenshots are available. Say that you could not check the rendering.'

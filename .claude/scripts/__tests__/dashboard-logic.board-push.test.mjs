@@ -46,9 +46,15 @@ test('Last full test run never attributes old failures or reused files to a newe
     ...Array.from({ length: 4 }, (_, i) => ({ case: `w${i}.test.ts: flaky ${i}`, verdict: 'flaky' })),
   ] };
   assert.deepEqual(summary({ last: ten }), ['6 tests fail', 'bad', '59 commits behind main']);
-  // Bug it catches (E5): a release run with no action record holds failed file counts in suite-runs.jsonl, not test counts.
+  // Bug it catches (F1 / E5): suite-runs.jsonl stores failed case counts in `failed` and failed file names in `red`.
+  // When `red` is empty or absent (e.g., two failed TAP cases in one file without `-- FAIL` markers), the tile must not
+  // label `failed` as a file count.
   assert.deepEqual(summary({ runs: [{ kind: 'release', state: 'failed', failed: 12, sha: 'def5678' }] }),
-    ['12 files fail', 'bad', 'def5678']);
+    ['12 failed', 'bad', 'def5678']);
+  assert.deepEqual(summary({ runs: [{ kind: 'release', state: 'failed', red: [], failed: 2, sha: 'tap1234' }] }),
+    ['2 failed', 'bad', 'tap1234']);
+  assert.deepEqual(summary({ runs: [{ kind: 'release', state: 'failed', red: ['a.test.sh', 'b.test.sh'], failed: 3, sha: 'red1234' }] }),
+    ['2 files fail', 'bad', 'red1234']);
   // Bug it catches (E2): suiteSummary must count flaky cases that share a file with a repeat failure.
   assert.deepEqual(summary({ last: { state: 'flaky', kind: 'run', sha: 'mix1234', cases: [
     { file: 'mix.test.ts', case: 'mix.test.ts: fail', verdict: 'fix' },

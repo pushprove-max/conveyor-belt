@@ -163,6 +163,40 @@ class WholeRuns(unittest.TestCase):
             self.assertNotIn("behind", missing["runs"][0])
             self.assertNotIn("behind", missing["last"])
 
+    def test_fulltest_marks_closed_case_issues(self):
+        """Bug (F3, E1): fulltest() omitted open-issue checks, then marked absent issues closed even when the open-issue
+        list predated the run (the feed-cache gap) or had no read timestamp. Only a list read strictly after the run's
+        time may mark an absent case issue closed=True."""
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "fulltest.jsonl")
+            run = {"kind": "run", "state": "failed", "time": "2026-12-29T18:00:00Z", "cases": [
+                {"case": "a: one", "verdict": "fix", "issue": 42},
+                {"case": "b: two", "verdict": "fix", "issue": 77},
+            ]}
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(run) + "\n")
+            f = mock.Mock(cards=d, main=d, o={"branch": "main"}, path=lambda k: p, get=lambda k: None)
+            with mock.patch.object(parts, "pk", return_value="true"):
+                fresh = parts.fulltest(f, [{"number": 42}], read_at="2026-12-29T18:00:01Z")
+                stale = parts.fulltest(f, [{"number": 42}], read_at="2026-12-29T17:59:59Z")
+                same_sec = parts.fulltest(f, [{"number": 42}], read_at="2026-12-29T18:00:00Z")
+                no_read_at = parts.fulltest(f, [{"number": 42}], read_at=None)
+                unknown = parts.fulltest(f, None, read_at="2026-12-29T18:00:01Z")
+                empty_fresh = parts.fulltest(f, [], read_at="2026-12-29T18:00:01Z")
+            self.assertNotIn("closed", fresh["last"]["cases"][0])
+            self.assertIs(fresh["last"]["cases"][1].get("closed"), True)
+            self.assertNotIn("closed", stale["last"]["cases"][1])
+            self.assertNotIn("closed", same_sec["last"]["cases"][1])
+            self.assertNotIn("closed", no_read_at["last"]["cases"][1])
+            self.assertNotIn("closed", unknown["last"]["cases"][1])
+            self.assertIs(empty_fresh["last"]["cases"][0].get("closed"), True)
+            self.assertIs(empty_fresh["last"]["cases"][1].get("closed"), True)
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({k: v for k, v in run.items() if k != "time"}) + "\n")
+            with mock.patch.object(parts, "pk", return_value="true"):
+                no_time = parts.fulltest(f, [{"number": 42}], read_at="2026-12-29T18:00:01Z")
+            self.assertNotIn("closed", no_time["last"]["cases"][1])
+
 
 class Notes(unittest.TestCase):
     def test_notes_reuses_canonical_filed_note_for_plugin_repo(self):

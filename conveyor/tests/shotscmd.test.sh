@@ -500,3 +500,37 @@ t_shotscmdsandbox() {
     grep -qF "cannot isolate builder writes" "$T/$CASE/sb.err" && grep -qF "cannot isolate builder writes" "$T/$CASE/sb2.err" && grep -qF "unsafe builder file" "$T/$CASE/sb3.err"'
   [ "$RC" = 0 ] || fail "buildersandbox shot mount/symlink checks failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (F2, E3): shots.sh accepted only one <page> argument and cleared .shots.d/shots on every call, writing
+# every view to the same page-<wd>.png path; mockup-run.mjs also ignored aria-pressed view pickers, leaving only
+# Release mockup images and Landed Today page images. Running shots with all three Board views (Release, Push & Checks,
+# Landed Today) plus an untrusted extra page saves mockup, mockup-1, mockup-2, page, page-1, page-2 and page-3 without
+# overwriting, and enforces trust per page (the untrusted extra page runs inert).
+t_shotscmdmultipage() {
+  command -v node >/dev/null || fail "node is needed for the browser step"
+  local d=$T/$CASE b=$T/$CASE/dashboard out rc=0 tabs f
+  setup '[]'
+  mkdir -p "$b" && printf '<script src="data.js"></script><script src="app.js"></script>\n' > "$b/index.html" \
+    && git -C "$R" add . 2>/dev/null || true
+  mkdir -p "$R/docs" && cp "$b/index.html" "$R/docs/board.html" && printf '{"panels":{}}\n' > "$d/snap.json" \
+    && printf '<html><body><div class="pick"><button data-v="a" aria-pressed="true">One</button><button data-v="b" aria-pressed="false">Two</button><button data-v="c" aria-pressed="false">Three</button></div><section id="v-a">A</section><section id="v-b" hidden>B</section><section id="v-c" hidden>C</section><script>document.querySelector(".pick").addEventListener("click",(e)=>{const v=e.target.dataset.v;if(!v)return;for(const x of document.querySelectorAll(".pick button"))x.setAttribute("aria-pressed",x.dataset.v===v);for(const k of["a","b","c"])document.getElementById("v-"+k).hidden=k!==v;});</script></body></html>' > "$d/picker.html" \
+    && printf '<p>untrusted</p>\n' > "$d/untrusted.html" \
+    && shotsstub "$d" "$d/browsers/chromium-1/chrome-linux/chrome" && : > "$d/browsers/chromium-1/INSTALLATION_COMPLETE" || fail "fixtures"
+  if shotsnojsdom; then return 0; fi
+  out=$(cd "$R" && SHOTS_WIDTHS='1440 390' SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log \
+    loop shots "$d/picker.html" "$R/docs/board.html?tab=overview&view=release" "$R/docs/board.html?tab=overview&view=push" "$R/docs/board.html?tab=overview&view=landed" "$d/untrusted.html" --data "$d/snap.json" 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "multi-page shots failed (exit $rc): $out"
+  for f in mockup mockup-1 mockup-2 page page-1 page-2 page-3; do
+    [ -s "$R.shots.d/shots/$f-1440.png" ] && [ -s "$R.shots.d/shots/$f-390.png" ] \
+      && grep -qxF "$R.shots.d/shots/$f-1440.png" <<<"$out" && grep -qxF "$R.shots.d/shots/$f-390.png" <<<"$out" \
+      || fail "missing $f pair in shots output: $out"
+  done
+  [ "$(grep -c '\.png$' <<<"$out")" = 14 ] || fail "expected 14 images (3 mockup views + 4 pages at 2 widths): $out"
+  tabs=$(shotstabs "$d/cdp.log") || fail "cdp.log unreadable"
+  jq -e 'length == 14
+    and (.[6:8] | all(.url | test("view=release&dock=closed$")) and all(.off == null and .fetch == null and .evals == 1))
+    and (.[8:10] | all(.url | test("view=push&dock=closed$")) and all(.off == null and .fetch == null and .evals == 1))
+    and (.[10:12] | all(.url | test("view=landed&dock=closed$")) and all(.off == null and .fetch == null and .evals == 1))
+    and (.[12:14] | all(.url | test("/page\\.html$")) and all(.off != null and .fetch != null and .evals == 0))' <<<"$tabs" >/dev/null \
+    || fail "multi-page trust or URLs wrong: $tabs"
+}

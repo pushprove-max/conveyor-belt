@@ -19,13 +19,15 @@ mockupreviewpass() {
   [ -s "$STUB/instructions" ] || fail "no review instructions"
 }
 
+# Bug it catches (E4): the review brief stopped at 12 images, dropping the Landed Today page images when three mockup
+# views and three Board views are captured at the three default widths (18 images). It now keeps up to 24.
 t_mockupreviewcapture() {
   mockupreviewpass '
     echo "<main>Page</main>" > "$wt.mockup.html"
     mkdir -p "$wt.shots.d/shots" "$wt/renders"
     touch -t 202001010000 "$wt.shots.d/shots/00.png" "$wt/renders/old.png"
     mockupshots "$wt" > "$STUB/builder"
-    touch "$wt.shots.d/shots"/{01.jpg,02.webp,{03..12}.png} "$wt/renders/build.png" "$wt/source.txt"
+    touch "$wt.shots.d/shots"/{01.jpg,02.webp,{03..24}.png} "$wt/renders/build.png" "$wt/source.txt"
     git -C "$wt" add -A && git -C "$wt" ls-files --error-unmatch source.txt || exit 1'
   local p=$STUB/instructions
   grep -qF 'mkdir -p renders && touch renders/view.png' "$STUB/builder" && grep -qF 'Look:' "$STUB/builder" \
@@ -34,8 +36,8 @@ t_mockupreviewcapture() {
     || fail "capture failed or a build or fix staged a screenshot"
   ! grep -E '/(00|old|build)\.png$' "$p" || fail "the reviewer got stale pictures from a prior route or the build"
   grep -qxF '# Visual mockup check' "$p" && grep -qF "$FXWT.mockup.html" "$p" && grep -qxF "$FXWT/renders/view.png" "$p" \
-    && grep -qxF "$FXWT.shots.d/shots/01.jpg" "$p" && grep -qxF "$FXWT.shots.d/shots/02.webp" "$p" && [ "$(grep -cF "$FXWT.shots.d/shots/" "$p")" = 11 ] \
-    || fail "the reviewer did not get the mockup and twelve images across both folders"
+    && grep -qxF "$FXWT.shots.d/shots/01.jpg" "$p" && grep -qxF "$FXWT.shots.d/shots/02.webp" "$p" && [ "$(grep -cF "$FXWT.shots.d/shots/" "$p")" = 23 ] \
+    || fail "the reviewer did not get the mockup and twenty-four images across both folders"
 }
 
 # A claim fit once staged screenshots that the shell left out of the same card.

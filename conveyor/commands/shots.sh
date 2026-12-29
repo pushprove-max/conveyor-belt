@@ -54,10 +54,10 @@ shotsnote() {
 }
 
 # The browser step: <program> started with no window, its DevTools protocol driven by node, one tab a picture. Writes
-# mockup-<width>.png, mockup-<n>-<width>.png of the mockup's nth other view, and page-<width>.png to <out>, and the
-# mockup's view names to <out>.views; <profile> is its own profile folder. Exit 0 once all are written.
-shotsbrowse() { # <program> <out> <profile> <mockup> <page[?address]> <snapshot or ''> <1: the page may run scripts, or ''>
-  node --input-type=module -e "$SHOTS_JS" "$1" "$2" "$3" "$4" "$5" "$6" "$HERE/../.claude/scripts/mockup-diff.mjs" "$SHOTS_WIDTHS" "$SHOTS_HIGH" "$7" < /dev/null
+# mockup-<width>.png, mockup-<n>-<width>.png of the mockup's nth other view, and page-<width>.png (plus page-<n>-<width>.png
+# for extra pages) to <out>, and the mockup's view names to <out>.views; <profile> is its own profile folder.
+shotsbrowse() { # <program> <out> <profile> <mockup> <page[?address]> <snapshot or ''> <trust list> [extra page...]
+  node --input-type=module -e "$SHOTS_JS" "$1" "$2" "$3" "$4" "$5" "$6" "$HERE/../.claude/scripts/mockup-diff.mjs" "$SHOTS_WIDTHS" "$SHOTS_HIGH" "$7" "${@:8}" < /dev/null
 }
 read -r -d '' SHOTS_JS <<'EOF' || : # read ends 1 at the text's end, which has no NUL
 import { spawn } from 'node:child_process';
@@ -66,7 +66,9 @@ import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [bin, out, profile, mockup, page, data, diffjs, widths, high, trusted] = process.argv.slice(1);
+const [bin, out, profile, mockup, page, data, diffjs, widths, high, trusted, ...morePages] = process.argv.slice(1);
+const pages = [page, ...morePages];
+const trustList = trusted.split(',');
 const W = widths.split(' ').map(Number);
 const H = Number(high);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
@@ -231,9 +233,8 @@ async function shoot(b, url, name, width, { wait = false, inert = false } = {}) 
 
 // Playwright's own flags where they matter: --password-store=basic and --use-mock-keychain, or the first page over
 // http waits about 25 s for the desktop's keyring; srgb, so a colour is the same on every host.
-// The page runs its scripts only when shots() found it trusted (shotstrusted()). Any other page, such as a generated
+// Each page runs its scripts only when shots() found it trusted (shotstrusted()). Any other page, such as a generated
 // mockup given as the page, is shot as the mockup is.
-const run = trusted === '1';
 // The mockup's views as its scripts drew them (drawn(), in mockup-diff.mjs's locked-down child, as its compare runs
 // it), with no code of the mockup left in them: once loaded, then in each
 // view the child's walk opens (each stage and tab, a locked stage once a button unlocks it). They are mockup.html, then
@@ -253,17 +254,6 @@ for (const [n, v] of views.entries()) {
   if (n) process.stderr.write(`shots: ${names[n]} is the mockup after a click on ${v.clicks.map((c) => JSON.stringify(c)).join(', then ')}\n`);
 }
 fs.writeFileSync(`${out}.views`, `${names.join('\n')}\n`);
-// The address part gets dock=closed when its query has no dock part, so the Board's pictures show the page, not the
-// Needs you dock drawn over it at 390 px (parts/ct-shell.js); a caller's dock part (dock=open to picture the dock) is
-// kept. Other pages keep their address. A #fragment stays after the query.
-const { file, at: given } = address(page);
-const pageBody = fs.readFileSync(file);
-const board = boardPage(pageBody.toString());
-const source = data || (board && path.join(path.dirname(file), 'data.js'));
-const cut = given.indexOf('#');
-const query = cut < 0 ? given : given.slice(0, cut);
-const at = !board || /[?&]dock([=&]|$)/.test(query) ? given
-  : (query === '' || query === '?' ? '?dock=closed' : `${query}&dock=closed`) + (cut < 0 ? '' : given.slice(cut));
 const child = spawn(bin, ['--headless', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
   '--no-default-browser-check', '--password-store=basic', '--use-mock-keychain', '--disable-background-networking',
   '--disable-component-update', '--disable-extensions', '--disable-dev-shm-usage', '--force-color-profile=srgb',
@@ -272,21 +262,37 @@ let srv = null; let msrv = null; let connected = false;
 try {
   const b = await connect(await listening(child));
   connected = true;
-  let url = pathToFileURL(file).href + at;
-  if (!run) {
-    srv = await serveInert({ 'page.html': pageBody });
-    url = `http://127.0.0.1:${srv.address().port}/page.html`;
-  } else if (source) {
-    srv = await serve(path.dirname(file), snapshotOf(source));
-    url = `http://127.0.0.1:${srv.address().port}/${encodeURIComponent(path.basename(file))}${at}`;
-  }
   msrv = await serveInert(Object.fromEntries(Object.entries(bodies).map(([k, v]) => [`${k}.html`, v])));
   for (const name of names) {
     for (const w of W) await shoot(b, `http://127.0.0.1:${msrv.address().port}/${name}.html`, name, w, { inert: true });
   }
-  for (const w of W) {
-    const failure = await shoot(b, url, 'page', w, run ? { wait: board } : { inert: true });
-    if (failure) process.exitCode = Math.max(process.exitCode || 0, failure);
+  for (const [pi, pg] of pages.entries()) {
+    const pRun = (trustList[pi] ?? '') === '1';
+    const pname = pi ? `page-${pi}` : 'page';
+    // The address part gets dock=closed when its query has no dock part, so the Board's pictures show the page, not the
+    // Needs you dock drawn over it at 390 px (parts/ct-shell.js); a caller's dock part (dock=open to picture the dock) is
+    // kept. Other pages keep their address. A #fragment stays after the query.
+    const { file, at: given } = address(pg);
+    const pageBody = fs.readFileSync(file);
+    const board = boardPage(pageBody.toString());
+    const source = data || (board && path.join(path.dirname(file), 'data.js'));
+    const cut = given.indexOf('#');
+    const query = cut < 0 ? given : given.slice(0, cut);
+    const at = !board || /[?&]dock([=&]|$)/.test(query) ? given
+      : (query === '' || query === '?' ? '?dock=closed' : `${query}&dock=closed`) + (cut < 0 ? '' : given.slice(cut));
+    let url = pathToFileURL(file).href + at;
+    srv?.close(); srv = null;
+    if (!pRun) {
+      srv = await serveInert({ 'page.html': pageBody });
+      url = `http://127.0.0.1:${srv.address().port}/page.html`;
+    } else if (source) {
+      srv = await serve(path.dirname(file), snapshotOf(source));
+      url = `http://127.0.0.1:${srv.address().port}/${encodeURIComponent(path.basename(file))}${at}`;
+    }
+    for (const w of W) {
+      const failure = await shoot(b, url, pname, w, pRun ? { wait: board } : { inert: true });
+      if (failure) process.exitCode = Math.max(process.exitCode || 0, failure);
+    }
   }
   await b.send('Browser.close').catch(() => {});
 } catch (e) {
@@ -341,7 +347,7 @@ shotsboards() {
 }
 
 shotsdue() { [ "$SECONDS" -ge "$SHOTS_DUE" ]; } # slot_take's stop (SLOT_STOP): the slot's wait has passed
-shotsusage() { echo "usage: conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>]" >&2; }
+shotsusage() { echo "usage: conveyor.sh shots <mockup.html> <page.html>[?<address>]... [--data <snapshot.json>]" >&2; }
 shotsend() { # <pg> <w> <tmp>
   local n
   if [ -n "$1" ]; then
@@ -372,8 +378,8 @@ shotscount() ( # <dir> <check|start|refund>
   echo $((10#$n + 1)) > "$dir/count" || { echo "shots: $dir/count cannot be written; no pictures taken" >&2; return 1; }
 )
 # Run the browser step inside a scratch folder that shots()'s trap removes if killed.
-shotsrun() { # <lfd> <bin> <tmp> <mockup> <page> <data> <run> <dir>
-  local lfd=$1 bin=$2 tmp=$3 m=$4 p=$5 data=$6 run=$7 dir=$8 out=$3/new prof=$3/profile sm='' rc f n wd names=()
+shotsrun() { # <lfd> <bin> <tmp> <mockup> <data> <run> <dir> <page...>
+  local lfd=$1 bin=$2 tmp=$3 m=$4 data=$5 run=$6 dir=$7 out=$3/new prof=$3/profile sm='' rc f n wd i names=() pages=("${@:8}")
   if ! mkdir -p "$out" "$prof"; then
     exec {lfd}>&-; echo "shots: $out cannot be made; no pictures taken" >&2; return 1
   fi
@@ -386,7 +392,7 @@ shotsrun() { # <lfd> <bin> <tmp> <mockup> <page> <data> <run> <dir>
   # step's whole group, and the watcher, holding neither the lock nor the slot, goes with its own.
   set -m
   ( { [ -z "$sm" ] || slot_mine; } && shotscount "$dir" start &&
-    shotsbrowse "$bin" "$out" "$prof" "$m" "$p" "$data" "$run" ) & pg=$!
+    shotsbrowse "$bin" "$out" "$prof" "$m" "${pages[0]}" "$data" "$run" "${pages[@]:1}" ) & pg=$!
   ( exec {lfd}>&- </dev/null >/dev/null 2>&1; [ -z "${SLOT_FD:-}" ] || exec {SLOT_FD}>&-; [ -z "${SLOT_CAPFD:-}" ] || exec {SLOT_CAPFD}>&-
     sleep "$SHOTS_LIMIT"; : > "$out.late"; kill -TERM -- -"$pg"; sleep 5; kill -KILL -- -"$pg" ) & w=$!
   set +m
@@ -411,9 +417,11 @@ shotsrun() { # <lfd> <bin> <tmp> <mockup> <page> <data> <run> <dir>
   [ "$rc" != 0 ] || { mapfile -t names < "$out.views"; } 2>/dev/null || rc=1
   [ "$rc" != 0 ] || [ "${names[0]-}" = mockup ] || rc=1
   for f in "${names[@]}"; do [[ $f =~ ^mockup(-[0-9]{1,3})?$ ]] || rc=1; done
-  rm -f "$out.views"; names+=(page)
+  rm -f "$out.views"
+  names+=(page)
+  for ((i = 1; i < ${#pages[@]}; i++)); do names+=("page-$i"); done
   for wd in $SHOTS_WIDTHS; do for f in "${names[@]}"; do
-    [ -s "$out/$f-$wd.png" ] || [[ $partial == 1 && $f == page ]] || rc=1
+    [ -s "$out/$f-$wd.png" ] || [[ $partial == 1 && $f =~ ^page(-[0-9]{1,3})?$ ]] || rc=1
   done; done
   if [ "$rc" != 0 ]; then echo "shots: the browser took no pictures (exit $rc); no pictures taken" >&2; return 1; fi
   if ! mkdir -p "$dir/shots"; then
@@ -431,13 +439,21 @@ shotsrun() { # <lfd> <bin> <tmp> <mockup> <page> <data> <run> <dir>
 }
 # The run: see the head of this file. Exit 0 with the paths printed (the mockup's, those of each other view of it in
 # order, then the page's), else 1 to 6. A partial run prints the paths it kept.
-shots() { # <mockup> <page[?address]> [--data <snapshot>]
-  local m p data wt dir bin f lk lfd='' rc pg='' w='' tmp='' nb why run=''
-  [[ $# == 2 || ( $# == 4 && $3 == --data ) ]] || { shotsusage; return 2; }
-  m=$1 p=$2 data=${4-}
+shots() { # <mockup> <page[?address]>... [--data <snapshot>]
+  local m p data='' wt dir bin f lk lfd='' rc pg='' w='' tmp='' nb why run='' pages=() runs=()
+  if [ $# -ge 2 ] && [ "${@: -2:1}" = --data ]; then
+    data=${@: -1}; set -- "${@:1:$#-2}"
+  fi
+  [ $# -ge 2 ] || { shotsusage; return 2; }
+  m=$1; shift
   # conveyor.sh has moved to the main checkout by now: a relative path is of the folder it was called from (CALLED).
-  [[ $m == /* ]] || m=$CALLED/$m; [[ $p == /* ]] || p=$CALLED/$p; [ -z "$data" ] || [[ $data == /* ]] || data=$CALLED/$data
-  for f in "$m" "${p%%[?#]*}" ${data:+"$data"}; do
+  [[ $m == /* ]] || m=$CALLED/$m; [ -z "$data" ] || [[ $data == /* ]] || data=$CALLED/$data
+  for p in "$@"; do
+    [ "$p" != --data ] || { shotsusage; return 2; }
+    [[ $p == /* ]] || p=$CALLED/$p
+    pages+=("$p")
+  done
+  for f in "$m" ${data:+"$data"}; do
     [ -f "$f" ] && [ -r "$f" ] || { echo "shots: $f is not a file that can be read; no pictures taken" >&2; return 2; }
   done
   # The Board's page (it loads app.js, which reads data.js) opened from disk has no data.js: its pictures would show
@@ -446,18 +462,25 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
   # with a data.js beside it (the installed Board, which the Board publishes with its data) reads that file from disk,
   # so it is not refused. Bug: the installed Board was refused though it shows its data. A snapshot is read with
   # snapshotOf() whatever the page is (exit 11). Bug: a page shot with no scripts took a snapshot with no panels object.
-  nb=''; [ -n "$data" ] || [ -f "$(dirname "${p%%[?#]*}")/data.js" ] || nb=1
-  if [ -n "$data$nb" ]; then
-    rc=0; why=$(node --input-type=module -e "$SHOTS_CHECK" "${p%%[?#]*}" "$HERE/../.claude/scripts/mockup-diff.mjs" "$data" "$nb" 2>&1 >/dev/null < /dev/null) || rc=$?
-    case $rc in
-      0) ;;
-      11) echo "shots: ${why:0:300}; no pictures taken" >&2; return 2 ;;
-      10) echo "shots: ${p%%[?#]*} is the Board's page, which shows no data with no --data <snapshot.json>; no pictures taken" >&2; return 2 ;;
-      *) echo "shots: ${p%%[?#]*} cannot be read as a page (exit $rc); no pictures taken" >&2; return 2 ;;
-    esac
-  fi
+  for p in "${pages[@]}"; do
+    f=${p%%[?#]*}
+    [ -f "$f" ] && [ -r "$f" ] || { echo "shots: $f is not a file that can be read; no pictures taken" >&2; return 2; }
+    nb=''; [ -n "$data" ] || [ -f "$(dirname "$f")/data.js" ] || nb=1
+    if [ -n "$data$nb" ]; then
+      rc=0; why=$(node --input-type=module -e "$SHOTS_CHECK" "$f" "$HERE/../.claude/scripts/mockup-diff.mjs" "$data" "$nb" 2>&1 >/dev/null < /dev/null) || rc=$?
+      case $rc in
+        0) ;;
+        11) echo "shots: ${why:0:300}; no pictures taken" >&2; return 2 ;;
+        10) echo "shots: $f is the Board's page, which shows no data with no --data <snapshot.json>; no pictures taken" >&2; return 2 ;;
+        *) echo "shots: $f cannot be read as a page (exit $rc); no pictures taken" >&2; return 2 ;;
+      esac
+    fi
+  done
   wt=$(git -C "$CALLED" rev-parse --show-toplevel 2>/dev/null) && [ -n "$wt" ] || { echo "shots: $CALLED is in no worktree; no pictures taken" >&2; return 2; }
-  ! shotstrusted "${p%%[?#]*}" "$wt" || run=1
+  for p in "${pages[@]}"; do
+    if shotstrusted "${p%%[?#]*}" "$wt"; then runs+=(1); else runs+=(0); fi
+  done
+  run=$(IFS=,; printf '%s' "${runs[*]}")
   bin=$(shotsbin) || { echo "shots: no browser on this host" >&2; return 6; }
   dir=$wt.shots.d
   shotscount "$dir" check || return $?
@@ -472,7 +495,7 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
     || { exec {lfd}>&-; echo "shots: a temporary folder cannot be made; no pictures taken" >&2; return 1; }
   # Remove the scratch folder and stop the browser group if killed (e.g. a card command timeout).
   trap 'shotsend "$pg" "$w" "$tmp"' EXIT; trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
-  rc=0; shotsrun "$lfd" "$bin" "$tmp" "$m" "$p" "$data" "$run" "$dir" || rc=$?
+  rc=0; shotsrun "$lfd" "$bin" "$tmp" "$m" "$data" "$run" "$dir" "${pages[@]}" || rc=$?
   shotsend "$pg" "$w" "$tmp"; trap - EXIT TERM INT HUP
   return "$rc"
 }
