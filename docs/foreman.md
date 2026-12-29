@@ -1333,7 +1333,8 @@ asks the host about the record over ssh. Open decisions for that record come fro
   `auto decide` leaves a marked question open in both `on` and `narrow` under "Waiting for the owner" with the reason
   "hard to undo", even when it has a recommended option or your ruling log holds the same answer to the same question.
   The mark stays in the question everywhere it shows. A question that only has the words "one-way" in its text is not
-  marked. A band above the prompt shows whether auto is on.
+  marked. A band above the prompt shows whether auto is on. Each open session checks the mode and decision
+  count when it prepares a prompt and before it opens a picker.
 - Three `needs you` items from the engine are open decisions too, so auto decides them like any other
   ([Cards](cards.md)). A card that is blocked with its work kept: the recommended step is "Retry keeping the work",
   which gives the card back as `conveyor.sh retry <issue>` does. Auto retries an issue once for one block reason: when
