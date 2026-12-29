@@ -7,9 +7,6 @@ set -u
 SRC=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export CONVEYOR_HOOK_FIRE_LOG=/dev/null XDG_DATA_HOME=$T/data TMPDIR=$T/tmp CONVEYOR_REVIEW_GATE_BYPASS=1
-# CONVEYOR_GUARD_BIN selects the Rust guard binary; unset it so guard-dispatch.sh runs the shell path (this fixture
-# sets XDG_DATA_HOME=$T/data with no binary there).
-unset CONVEYOR_GUARD_BIN
 mkdir -p "$T/tmp"
 HOOK=$SRC/conveyor/guards/adversarial-review-gate.sh
 PASS=0 FAIL=0

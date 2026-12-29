@@ -37,12 +37,6 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=${XDG_CONFIG_HO
 # and the engine they load looks for no folder of the machine's (its versions folder, VERSIONS in lib/paths.sh).
 # shellcheck disable=SC2034 # read by the cases that call the page server
 BOARDPY=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/board-venv/bin/python3
-# Existing ~/.cargo and ~/.rustup, named before HOME changes, for guardrs.test.sh when sourced by conveyor.test.sh
-# (--per-file-report or a direct case run, where guardrs.test.sh's top-level guardrs_cenv() does not run).
-# shellcheck disable=SC2034 # read by guardrs.test.sh
-HOST_CARGO_HOME=${CARGO_HOME:-}; [ -n "$HOST_CARGO_HOME" ] || [ ! -d "$HOME/.cargo" ] || HOST_CARGO_HOME=$HOME/.cargo
-# shellcheck disable=SC2034 # read by guardrs.test.sh
-HOST_RUSTUP_HOME=${RUSTUP_HOME:-}; [ -n "$HOST_RUSTUP_HOME" ] || [ ! -d "$HOME/.rustup" ] || HOST_RUSTUP_HOME=$HOME/.rustup
 unset XDG_DATA_HOME
 export HOME=$T/home; mkdir -p "$HOME"
 export GIT_CONFIG_GLOBAL=/dev/null; . "$SRC/lib/testgit.sh"; testgit "$T/gitconfig" || { echo "lib.sh: the cases' git config $T/gitconfig could not be made" >&2; exit 1; }
@@ -117,10 +111,8 @@ CASE_RED=${CONVEYOR_TEST_RED:-}; unset CONVEYOR_TEST_RED
 # testonce() cleared them passed them to every test file it started: a case's own engine then ran the loop's check,
 # found its fixture's main red and ran no test (mainredreplaced.test.sh failed in every pre-review run).
 # CONVEYOR_TEST_SHARES is the shares folder a traced run of this file was given (fileeach()): a case's runner finds its own.
-# CONVEYOR_GUARD_BIN selects the Rust guard binary over the shell wrappers; unset it so wrapper cases always test sh
-# unless a case sets it explicitly.
 unset CARDCTL CONVEYOR_CARD_SETTINGS CONVEYOR_OPENCODE_PLUGIN CONVEYOR_CODEX_GUARD CONVEYOR_CARD_RULES CONVEYOR_CARD CONVEYOR_FOREMAN CLAUDE_CODE_SESSION_ID CONVEYOR_TEST_SLOTS \
-  CONVEYOR_TEST_SHARES CONVEYOR_MAIN CONVEYOR_FOREMAN_DIR CLAUDE_PROJECT_DIR CONVEYOR_CARDS TEST_STILL TEST_PACKONLY TEST_HARD TEST_GIVEN PACK MUT_RUN CONVEYOR_GUARD_BIN
+  CONVEYOR_TEST_SHARES CONVEYOR_MAIN CONVEYOR_FOREMAN_DIR CLAUDE_PROJECT_DIR CONVEYOR_CARDS TEST_STILL TEST_PACKONLY TEST_HARD TEST_GIVEN PACK MUT_RUN
 # `release-run ... --machine local` exports CONVEYOR_RELEASE_MACHINE to the suite it runs, this one included: a case
 # that reads the suiteMachine rule (hostrule) would take this machine, whatever its fixture's rule says. A case that
 # wants it passes `--machine local` to the engine.

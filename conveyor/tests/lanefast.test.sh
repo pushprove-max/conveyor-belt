@@ -285,10 +285,14 @@ t_lanefastprobe() {
      $(git -C "$lane" rev-parse HEAD) == "$(git -C "$R" rev-parse HEAD)" ]] || fail "Fast probes changed the lane"
 
   # Direct shell probes missed a refusal from the interactive Codex hook.
+  printf '%s\n' '#!/bin/bash' 'if [[ $1 == --kill-after=5 && $3 == bash && $4 == -c ]]; then echo "hook refused list" >&2; exit 2; fi' \
+    "exec \"$(type -P timeout)\" \"\$@\"" > "$STUB/timeout"
+  chmod +x "$STUB/timeout"
   for action in create check; do
-    out=$(cd "$lane" && CONVEYOR_GUARD_BIN=invalid loop lane fast "$action" --cli codex 2>&1) && fail "$action bypassed Codex"
-    [[ $out == *"Fast self-check list failed:"*"CONVEYOR_GUARD_BIN=invalid"* ]] || fail "$action lost Codex refusal: $out"
+    out=$(cd "$lane" && loop lane fast "$action" --cli codex 2>&1) && fail "$action bypassed Codex"
+    [[ $out == *"Fast self-check list failed:"*"hook refused list"* ]] || fail "$action lost Codex refusal: $out"
   done
+  rm "$STUB/timeout"
 
   printf '#!/bin/sh\necho "cannot list" >&2\nexit 1\n' > "$STUB/ls"
   chmod +x "$STUB/ls"

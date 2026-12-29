@@ -886,8 +886,8 @@ nopass() { # <worktree> <the run's record>
 # TEST_HARD, when set, is a limit in seconds (scaled, as above) that timeout itself keeps: the run ends there even while a runner of the
 # command waits for a whole-suite turn, which stops testclock's clock (the check on main, mainred.sh verdicts()).
 # The command gets none of the engine's own settings (TEST_STILL, TEST_GIVEN, TEST_HARD, TEST_PACKONLY, TEST_TIMED, PACK,
-# MUT_RUN and CONVEYOR_GUARD_BIN; one set in front of a call, `VAR=value tests`, or exported in the loop's shell): a test
-# that calls the engine or a guard wrapper would read them as its own. A setting for the command itself is a CONVEYOR_ one
+# MUT_RUN; one set in front of a call, `VAR=value tests`, or exported in the loop's shell): a test
+# that calls the engine would read them as its own. A setting for the command itself is a CONVEYOR_ one
 # (CONVEYOR_TEST_ONESLOT, CONVEYOR_SUITE_FILES).
 # Runs <command>... with <name> set to <value> for that call only, and not exported, as a prefix assignment would be
 # (`<name>=<value> <command>`): a test command the call starts would inherit it (.conveyor/lint-prefix.sh).
@@ -929,7 +929,7 @@ testonce() { # <worktree> <cmd>
   [ -z "${TALIMIT:-}" ] || talimit "$lim"
   [ "$hard" = 0 ] || hard=$(awk -v n="$hard" -v f="$lf" "$LOADSCALE") || hard=$TEST_HARD
   # Unsetting card's local rank can expose an exported outer value. Remove it from the command environment too.
-  ({ [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || testgit "$1.gitconfig"; } && cd "$1" && unset TEST_STILL TEST_GIVEN TEST_HARD TEST_PACKONLY TEST_TIMED PACK MUT_RUN CONVEYOR_TEST_LANDING CONVEYOR_GUARD_BIN CONVEYOR_STDB_SOCK && { if [ -n "${TEST_SUITE_CORES:-}" ]; then slot_suite "$TEST_SUITE_CORES" "$1.cores"; else { [ -n "$SLOT_HOME" ] || slot_mine; } && { [ -z "${TEST_SUITE_ONE_CMD:-}" ] || [ -z "$SLOT_CPUS" ] || { read -ra _sc <<<"$SLOT_CPUS" && printf '1 %s\n' "${#_sc[@]}" > "$1.cores"; }; }; fi; } && testtmpenv "$1.test" && { [ ${#REPORT_ENV[@]} = 0 ] || export "${REPORT_ENV[@]}"; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TURNWAIT=$1.turnwait \
+  ({ [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || testgit "$1.gitconfig"; } && cd "$1" && unset TEST_STILL TEST_GIVEN TEST_HARD TEST_PACKONLY TEST_TIMED PACK MUT_RUN CONVEYOR_TEST_LANDING CONVEYOR_STDB_SOCK && { if [ -n "${TEST_SUITE_CORES:-}" ]; then slot_suite "$TEST_SUITE_CORES" "$1.cores"; else { [ -n "$SLOT_HOME" ] || slot_mine; } && { [ -z "${TEST_SUITE_ONE_CMD:-}" ] || [ -z "$SLOT_CPUS" ] || { read -ra _sc <<<"$SLOT_CPUS" && printf '1 %s\n' "${#_sc[@]}" > "$1.cores"; }; }; fi; } && testtmpenv "$1.test" && { [ ${#REPORT_ENV[@]} = 0 ] || export "${REPORT_ENV[@]}"; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TURNWAIT=$1.turnwait \
     CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh CONVEYOR_LOAD_LIVE=$(loadlive) CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_RERUN=$r CONVEYOR_TEST_FILELIST=$given CONVEYOR_TEST_CASES=${TEST_CASES:-} exec env -u CONVEYOR_TEST_LANDING "${KEEP[@]}" timeout --kill-after=30 "$hard" "${priority[@]}" bash -c "$2" > "$1.test" 2>&1 < /dev/null 8>&-) &
   pid=$!; testclock $pid "$1.turnwait" "$lim" & clock=$!
   watch $pid "$1.test" "$1.live" test; rc=$?
