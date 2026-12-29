@@ -133,7 +133,7 @@ const PANELS = [
       n.cards.blocked[0].foreman = { note: 'looking at the logs', ask: false, since: n.cards.blocked[0].since };
       n.cards.before = [{ repo: 'sample', issue: 14, title: 'Green Pay', section: 'Staff see a green button.', since: n.cards.waiting[0].since, url: `${P}/14` }];
     },
-    rows: (body) => byKey(body.querySelectorAll(['waiting', 'blocked', 'before', 'newKind'].map((g) => `[data-group="${g}"] li[data-key]`).join(', ')), (n) => n.dataset.key),
+    rows: (body) => byKey(body.querySelectorAll(['waiting', 'blocked', 'foremanHas', 'before', 'newKind'].map((g) => `[data-group="${g}"] li[data-key]`).join(', ')), (n) => n.dataset.key),
     title: (row) => row.querySelector(':scope > .row-main > .title'),
     // Bugs it catches: a new Foreman note, or the whole card read after its records, drew the row anew; and a row kept
     // showed its old section, note or reason, as each was drawn only when the row was made.
@@ -149,7 +149,7 @@ const PANELS = [
     renamed: (body) => [
       [body.querySelector('[data-group="newKind"] li > .reason'), 'it still waits on the owner'],
       [body.querySelector('[data-group="waiting"] li > .reason'), 'What customers or staff will see: Staff see a new blue button.'],
-      [body.querySelector('[data-group="blocked"] li > .foreman-note'), /^Foreman: fix card filed · /],
+      [body.querySelector('[data-group="foremanHas"] li > .foreman-note'), /^Foreman: fix card filed · /],
       [body.querySelector('[data-group="before"] li'), /Staff see a blue button\./],
     ],
     parts: (row) => [row.querySelector(':scope > .row-main > .issue'), row.querySelector(':scope > .yes input')].filter(Boolean),

@@ -574,3 +574,24 @@ test('paletteHits matches hint text with backticks stripped', () => {
   assert.deepEqual(plain(CT.paletteHits(entries, 'v1.60.0').map((e) => e.label)), ['Open Conveyor Update details']);
   assert.deepEqual(plain(CT.paletteHits(entries, 'drift').map((e) => e.label)), ['Open Conveyor Update details']);
 });
+
+// Bug it catches (#4512): foremanHas must be ordered last with quiet tone and stay visible under All and Blocked filters.
+test('dockSections places foremanHas last with quiet tone and dockShows shows it under All and Blocked', () => {
+  const secs = plain(CT.dockSections(['foremanHas', 'blocked', 'alerts', 'asks'], { foremanHas: 2, blocked: 1, alerts: 1, asks: 0 }));
+  assert.deepEqual(secs.map((s) => [s.key, s.title, s.tone, s.n]), [
+    ['asks', 'Active Asks', 'warn', 0],
+    ['blocked', 'Blocked cards', 'bad', 1],
+    ['alerts', 'Pipeline & System Alerts', 'bad', 1],
+    ['foremanHas', 'Foreman has it', 'quiet', 2],
+  ]);
+  assert.equal(CT.dockShows('all', 'foremanHas'), true);
+  assert.equal(CT.dockShows('blocked', 'foremanHas'), true);
+  assert.equal(CT.dockShows('asks', 'foremanHas'), false);
+  assert.equal(CT.dockShows('alerts', 'foremanHas'), false);
+  assert.equal(CT.dockShows('held', 'foremanHas'), false);
+  // Bug it catches (#4512 E1): Blocked stays selectable when all blocked cards belong to the Foreman.
+  const zero = CT.dockCounts({ blocked: 0 });
+  assert.equal(CT.dockFilter('blocked', zero, 1), 'blocked');
+  assert.equal(CT.dockFilter('blocked', zero, 0), 'all');
+  assert.equal(CT.dockFilter('asks', zero, 1), 'all');
+});

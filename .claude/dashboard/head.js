@@ -247,7 +247,9 @@
     const c = d?.cards;
     if (!Array.isArray(c?.waiting) || !Array.isArray(c.blocked)) return null;
     const covered = Array.isArray(d.entries?.covered) ? d.entries.covered.filter((x) => x && typeof x === 'object') : [];
-    return c.waiting.concat(c.blocked.filter(c => !c.push || !window.DASH_APP.needActions.pushOwner(c)), asksOf(d), heldCardsOf(d), covered);
+    const { pushOwner, givenOf, foremanOwned } = window.DASH_APP.needActions;
+    const given = givenOf(d);
+    return c.waiting.concat(c.blocked.filter((x) => !foremanOwned(x, given) && (!x.push || !pushOwner(x, given))), asksOf(d), heldCardsOf(d), covered);
   };
   window.DASH_APP.stoppedOf = stoppedOf;
   window.DASH_APP.head({

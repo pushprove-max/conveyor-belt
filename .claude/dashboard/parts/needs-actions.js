@@ -15,16 +15,25 @@ const FIXES = [
   const target = (c) => (c.issue === 0 && typeof c.card === 'string' && c.card ? c.card : String(c.issue));
   const isPart = (c) => c.issue === 0 && window.DASH_APP.text.splitPart(c.name);
   const hasFresh = (c) => isPart(c) && c.waitsOn === null;
+  // The Foreman's note on a blocked card (foreman/note.sh): a non-empty note while its session lives.
+  // foremanHas: the Foreman works on the card (a note that is not a question to the owner).
+  const foremanOf = (c) => (c && c.foreman && typeof c.foreman === 'object' && typeof c.foreman.note === 'string' && c.foreman.note.trim() ? c.foreman : null);
+  const foremanHas = (c) => { const f = foremanOf(c); return !!f && f.ask !== true; };
+  const retriedOf = (d) => (Array.isArray(d?.retried) ? d.retried : []).filter((x) => x && typeof x.card === 'string');
+  const givenOf = (d) => new Set(retriedOf(d).map((x) => `${x.repo}\n${x.card}`));
+  const isGiven = (given, c) => given.has(`${c.repo}\n${c.card}`);
+  // A blocked card (including a failed push row) belongs to Foreman has it while it has a work note and was not given back.
+  const foremanOwned = (c, given) => !isGiven(given, c) && foremanHas(c);
   // Cover the interval between POST acceptance and the next shared panel.
   const sending = new Map();
   const pushKey = (repo, card) => repo + '/' + card;
   function sentPush(repo, card) {
     sending.set(pushKey(repo, card), new Date().toISOString());
   }
-  function pushOwner(c) {
+  function pushOwner(c, given) {
     if (!c.push || c.fix?.state !== 'blocked') return null;
     const key = pushKey(c.repo, c.fix.card);
-    const note = c.foreman;
+    const note = given && isGiven(given, c) ? null : c.foreman;
     const local = sending.get(key);
     if (local && [c.pushAskedAt, c.pushAnsweredAt, note?.since].some(at => Date.parse(at) >= Date.parse(local))) {
       sending.delete(key);
@@ -50,5 +59,5 @@ const FIXES = [
     return [['retry', 'Retry the fix', 'r', [c.fix.card]], ['retry-fresh', 'Start the fix over', 'f', [c.fix.card]],
       ['ask-push', 'Ask the Foreman', 'a', [c.fix.card]]];
   }
-  window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh, sentPush, pushOwner, pushActions, pushFailures };
+  window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh, foremanOf, foremanHas, retriedOf, givenOf, isGiven, foremanOwned, sentPush, pushOwner, pushActions, pushFailures };
 })();

@@ -752,6 +752,10 @@
     const mod = app.modules.get(CT.DOCKED), d = app.partData(CT.DOCKED);
     try { return d && typeof mod.counts === 'function' ? mod.counts(app.shownData(mod, d)) : null; } catch { return null; }
   }
+  function foremanCount() {
+    const mod = app.modules.get(CT.DOCKED), d = app.partData(CT.DOCKED);
+    try { return d && typeof mod.foremanCount === 'function' ? mod.foremanCount(app.shownData(mod, d)) : 0; } catch { return 0; }
+  }
   function drawDock() {
     const el = byId('action-dock'), p = docked();
     if (!p || !el.contains(p.el)) return;
@@ -771,9 +775,9 @@
   function drawDockState() {
     const el = byId('action-dock'), p = docked();
     if (!p || !el.contains(p.el)) return;
-    const counts = groupCounts(), c = CT.dockCounts(counts);
-    dock.filter = CT.dockFilter(dock.filter, c);
-    window.CT_NEEDS({ app, p, el, dock, keyed, fig, h, counts, c });
+    const counts = groupCounts(), c = CT.dockCounts(counts), foreman = foremanCount();
+    dock.filter = CT.dockFilter(dock.filter, c, foreman);
+    window.CT_NEEDS({ app, p, el, dock, keyed, fig, h, counts, c, foreman });
   }
   // Shows (on) or hides the dock, optionally switching its filter. Shown, the panel takes the focus; hidden with the focus in it, the pill takes it.
   function showDock(on, filter) {

@@ -230,7 +230,7 @@
       mark(f);
       let o = old.find((n) => !used.has(n) && n.partKind === f.partKind);
       if (o && o.made !== f.made) {
-        if (o.shell === f.shell && !f.children.length && !f.matches(CONTROLS)) { retext(o, f); o.made = f.made; }
+        if (o.shell === f.shell && (!f.children.length || o.matches(TITLES)) && !f.matches(CONTROLS)) { const held = heldFocus(o); retext(o, f); giveFocus(held, o); o.made = f.made; }
         else if (o.shell === f.shell && o.matches(INNER)) { renew(o, f); o.made = f.made; }
         else {
           // The focus in o (a list's name opened with "N more") goes to the same node in f, as place() gives it (heldFocus).

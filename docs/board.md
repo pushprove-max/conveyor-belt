@@ -1403,8 +1403,8 @@ On wider screens, the dock starts open on the right.
 Use `dock=closed` or `dock=open` in the page's address (`index.html?dock=closed`) to set how the dock starts.
 The page reads this part only when it opens, and does not change it in the address. The dock holds the Needs you
 panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
-**Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you**, **Held cards**, **Covered findings** and
-**Pipeline & System Alerts**, each with its count. When the Board cannot read Needs you, it keeps the last rows and each
+**Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you**, **Held cards**, **Covered findings**,
+**Pipeline & System Alerts** and **Foreman has it**, each with its count. When the Board cannot read Needs you, it keeps the last rows and each
 count shows a dash. **Pipeline & System Alerts** holds the other kinds.
 The dock header shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
 wider, and **Compact** makes it narrow again. **Close**, the **Needs you** button of the strip, the
@@ -1417,7 +1417,7 @@ The tabs stay in view as you scroll.
 | Tab | What you see |
 | --- | --- |
 | **All** | All open items |
-| **Blocked** | Blocked cards |
+| **Blocked** | Blocked cards and Foreman has it |
 | **Questions** | Asks and decisions |
 | **Ops & Deps** | Push failures, dependencies and system alerts |
 | **Held Intake** | Approvals, held cards with no GitHub issue, held pipeline changes and issues from others |
@@ -2014,7 +2014,15 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   checks blocked a second time, after their one fix session, has no failed test run: the output of the checks is in
   that closed part, not next to the one-sentence reason. The step where it failed shows as a red chip, such as
   **Failed at Test**, then **Step** (such as "4 of 6", with a bar) and, when Conveyor knows how long the step ran, **Ran for**. When the project has a repository address, the issue
-  that the Retry and Fix lines name is a link to its page.
+  that the Retry and Fix lines name is a link to its page. A blocked card or failed push with a Foreman note (not
+  `--ask`) leaves the **Needs you** count, **All** and **Blocked**, and each project's count. It shows in
+  **Foreman has it** after all other groups, with a quiet count, its number and title, the note and its age,
+  **Why it blocked** folded, and no **Recommended** button. A blocked card keeps its actions (**Retry**, **Land it**,
+  **Retry fresh**, **Fix**, **Hold**, **Close**, **Change Done-when** where eligible, and **Custom…** on a card with
+  a GitHub issue) and keeps **Inspect diff** folded. A card whose work is already on main keeps **Shut card** (with
+  `--done` for a split part). A failed push keeps its push actions and shows its failed files in **Why it blocked**.
+  With only such cards, the dock shows **Nothing needs you** above the group, and **Blocked** stays openable
+  so you can view them. A note with `--ask` stays under **Blocked cards** (or **Push**) and counts.
 - **Push.** A failed push and its blocked fix share one row. It lists the failed files, the last failure
   line saved for each, why the fix stopped and how many landings wait. **Open the log** shows the output.
   **Retry the fix** (R) keeps the work. **Start the fix over** (F) drops it. **Ask the Foreman** (A)

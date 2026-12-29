@@ -1115,8 +1115,13 @@ writes one line about it with `foreman.sh note <card> <what it does>`. The start
 `foreman.sh procedures "<section>"` form for taking a blocked card, and this step uses the `"A blocked card you take"`
 section. `/pulse` then
 shows the card under `FOREMAN HAS IT`, with the note and its age, in place of the block reason, and not under
-`NEEDS YOU`. On the Board, the card shows the note and its age, marked `Foreman has it`, after the cards that wait
-for you, in Overview's Needs you panel. A card that waits for your answer to the
+`NEEDS YOU`. On the Board, the card (or a failed push with a work note) leaves the **Needs you** count and shows in
+**Foreman has it** after all other groups in Needs you, with a quiet count. Its row shows the card number and title,
+the note and its age, **Why it blocked** folded, and no **Recommended** button. A blocked card keeps its actions
+(with **Custom…** on a card with a GitHub issue) and keeps **Inspect diff** folded. A card whose work is already on
+main keeps **Shut card** (with `--done` for a split part), and a failed push keeps its push actions and failed-file
+list in **Why it blocked**. With only such cards, the dock shows **Nothing needs you** above the group, and
+**Blocked** stays openable. A card that waits for your answer to the
 Foreman's picker gets `foreman.sh note <card> --ask <the question>`: it stays under Needs you, with
 `waits for your answer` and the note. When the command saves either note, it tells you where to see it
 in `/pulse` and on the Board. In Antigravity, run the command from a shell that the Foreman's session
