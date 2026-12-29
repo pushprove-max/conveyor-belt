@@ -220,6 +220,7 @@ test('Quick picks target the visible decision and planner steps replace stale pr
     assert.deepEqual(picks(w).at(-1), ['D3', id, plan.planRev - 1]);
     assert.equal($(w, '.qp-btn[aria-pressed=true]').textContent, id);
   }
+  click('Customize ▾');
   const input = $(w, '#plan-dec-custom');
   input.value = 'Snooze one hour';
   input.dispatchEvent(new w.Event('input', { bubbles: true }));
@@ -240,7 +241,8 @@ test('Quick picks target the visible decision and planner steps replace stale pr
     w.logReply = { events: [{ run: plan.run, kind: 'end', state: 'done' }], cursor: plan.planRev, more: false };
     advance(w, 2000);
     await settle(); await settle();
-    assert.equal($(w, '.quick-picks').textContent, ids);
+    const buttons = $(w, '.quick-picks').querySelectorAll('.qp-btn');
+    assert.deepEqual(Array.from(buttons, (b) => b.textContent), [...ids]);
     assert.ok($(w, '.opt-preview iframe').srcdoc.endsWith(d.options[0].visualHtml));
     assert.equal($(w, '.cmp-table td:last-child').textContent, label + ids.at(-1));
   }
