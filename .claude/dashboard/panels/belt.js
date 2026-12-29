@@ -234,7 +234,7 @@
     const spend = num(totals?.todayUsd) ? ctx.money(totals.todayUsd, totals.todayEstimate > 0) : 'Not priced';
     const priced = ctx.text.measure('Today spend', spend);
     if (totals?.todayLeftOut > 0) priced.append(ctx.chip(`${totals.todayLeftOut} unpriced`, 'warn'));
-    overview.append(ctx.text.measure('Loop status', totals?.state ? window.DASH_MACHINE_RULES.stateLabel(totals.state) : 'Not reported'),
+    overview.append(ctx.text.measure('Loop status', totals?.state ? DA.machineStateLabel(totals.state) : 'Not reported'),
       ctx.text.measure('Active slots', slotCount(d)), priced,
       ctx.text.measure('LLM / CLI quotas', rows.length ? `${quotas} of ${rows.length} read` : 'Not reported'));
     const section = h('div', 'belt-usage-section');

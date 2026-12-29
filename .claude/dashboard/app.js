@@ -330,6 +330,14 @@
     return state.replace(/^paused by quiet hours \(until ((?:[01]\d|2[0-3]):[0-5]\d) UTC\)$/,
       (_, end) => `paused by quiet hours (until ${schedule().label(end)})`);
   }
+  // Belt and Projects can each load without the other panel.
+  const MACHINE_LIMIT = 'paused by all-projects daily limit';
+  function machineStateLabel(state) {
+    if (state === 'control record unreadable') return 'Settings not read';
+    if (state === MACHINE_LIMIT) return 'Paused by the all-projects daily limit';
+    const label = stateLabel(state);
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  }
   // One line for a loop that picks nothing: who paused it and how to start it again. name: the project, or null for the whole machine; guard: the weekly-limit guard's percent, or null; reason: why the
   // loop paused itself (a sign-in failure: health's reason, shown beside it), or null; day: {spent: the snapshot's cost.today, estimate: how many of today's steps it prices as an estimate, limit: the rule dayusd, reading: the weekly percent the guard holds against}, a figure not a number left out. Nothing for a loop that runs. The daily-limit guard (daywhy(), conveyor/lib/records.sh) counts no estimated step, while cost.today does: spent is named only when estimate is a known 0, so the line never shows a spend that is not the guard's.
   function pausedSaid(state, name, guard, reason, day = {}) {
@@ -968,6 +976,6 @@
   }
 
   window.DASH_APP = { openFeed, post, panel, head, start, core, part, use, control, goLogin, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, DEPENDS_MAX, partData: (id) => app.partData(id), get overlay() { return overlay; },
-    timezone, schedule, zoneLink, batchTime, stateLabel, parseStamp,
+    timezone, schedule, zoneLink, batchTime, stateLabel, machineStateLabel, MACHINE_LIMIT, parseStamp,
     oldReading, textOrStatus, get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());
