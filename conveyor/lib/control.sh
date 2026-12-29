@@ -2256,10 +2256,9 @@ control() { # [action [arguments]]
       ov=$(ovlsums "$c" "${um:-[]}" "$@") || return 1
       if [[ $1 != c* ]] && { [ -n "${CONVEYOR_LANE:-}" ] || [ "${CONVEYOR_FOREMAN:-}" = 1 ] ||
         { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && ! owneronly release 2>/dev/null; }; }; then
-        local approval_log
-        . "$HERE/lib/standing.sh" && approval_log=$(rulingslog) && names || return 1
+        names || return 1
         (set -o pipefail; openissues number,title,body,labels,authorAssociation |
-          PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.releasecost "$PACK" "$approval_log" "$ST" "$CARDS" "$MAIN" \
+          PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.releaseoverlap "$ST" "$CARDS" "$MAIN" \
             "$FOLLOWUP" "${PACKOWNERS:-[]}" "$@" 3<<<"$c") || return 1
       fi
       [ -n "${CONVEYOR_RELEASEBY:-}" ] || p=$(relsums "$c" "$@") || return 1

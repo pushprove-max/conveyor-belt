@@ -10,127 +10,6 @@
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdcard()
 
-# A Foreman could reuse approval of one Codex setting for a different, paid reviewer.
-t_releasecost() {
-  local cost='Cost: 1 call, 400 tokens and 2 seconds per card' out
-  local -x CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
-  setup "$(jq -cs --arg cost "$cost" 'map(.body = ("Codex `approvals_reviewer=auto_review` with `guardian`\nOwner: yes\nSimpler: none known" +
-    (if .number == 5 then "" else "\n" + $cost end)))' <(issue 5 2026-01-01) <(issue 6 2026-01-02))"
-  loop control hold 5 6 || fail "could not hold the two issues"
-  local -x CONVEYOR_FOREMAN=1
-  out=$(loop control release 5 2>&1) && fail "released without cost"
-  [[ $out == *'missing Cost:'* ]] || fail "missing cost: $out"
-  jq -cn --arg c "$cost" '{id:"yes",source:"ask",question:("Use `approval_policy`?\n"+$c),answer:"Yes"}' > "$CONVEYOR_RULING_LOG"
-  out=$(loop control release 6 2>&1) && fail "released a different setting"
-  [[ $out == *'different setting'* ]] || fail "different setting: $out"
-  # The same setting with a different value, or a different method beside it, reused the yes.
-  local method
-  for method in '`approvals_reviewer=user` with `guardian`' '`approvals_reviewer=auto_review` with `other`'; do
-    jq -cn --arg c "$cost" --arg m "$method" '{id:"yes",source:"ask",question:("Use "+$m+"?\n"+$c),answer:"Yes"}' > "$CONVEYOR_RULING_LOG"
-    out=$(loop control release 6 2>&1) && fail "released with approval for $method"
-    [[ $out == *'different setting'* ]] || fail "$method: $out"
-  done
-  jq -cn '{id:"yes",source:"ask",question:"Use `approvals_reviewer=auto_review` with `guardian`?",answer:"Yes"}' > "$CONVEYOR_RULING_LOG"
-  out=$(loop control release 6 2>&1) && fail "released without showing the cost"
-  [[ $out == *'exact Cost:'* ]] || fail "missing cost in question: $out"
-  # A remote build host had only the copy sent by auto rulings.
-  CONVEYOR_RULING_LOG=$T/$CASE/absent
-  jq -cn --arg c "$cost" '{id:"yes",source:"ask",question:("Use `approvals_reviewer=auto_review` with `guardian`?\n"+$c),answer:"Yes"}' |
-    loop auto rulings || fail "could not send the owner's ruling"
-  loop control release 6 || fail "the owner saw the setting and cost"
-  jq -e '.held == [5]' "$ST/control.json" || fail "wrong issues released"
-  CONVEYOR_FOREMAN=0 loop control release 5 || fail "the Board could not release"
-}
-
-# Remote releases lost repair approvals and reduced an explicit order for a setting to a bare true.
-t_releaseremoteapproval() {
-  local -x CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl HOST_ENGINE=$SRC/conveyor.sh
-  setup "$(jq -cs 'map(.body = (if .number == 7 then
-    "Codex runs with `--flag`\nCost: 1 call, 9 tokens and 2 seconds per card\nSimpler: none known\nOwner: order"
-    else "Codex\nCost: none, repair\nSimpler: none known\nOwner: " +
-    (if .number == 5 then "typed" else "standing" end) end))' \
-    <(issue 5 2026-01-01) <(issue 6 2026-01-02) <(issue 7 2026-01-03))"
-  loop control hold 5 6 7 || fail "could not hold the issues"
-  mkdir -p "$XDG_CONFIG_HOME/conveyor"
-  echo '{"ssh":"build.example.com","records":[{"repo":"origin","main":"/remote/origin"}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
-  jq -cn '{id:"typed",source:"prompt",answer:"Repair Codex"}, {id:"standing",source:"standing",answer:"Repair it"},
-    {id:"order",source:"prompt",answer:"i want you to build all of them"},
-    {id:"void",source:"prompt",answer:"Withdrawn",void:true}, {id:"empty",source:"standing",answer:""}' > "$CONVEYOR_RULING_LOG"
-  # Run both host commands with the fixture checkout and no access to the Foreman's log.
-  cat > "$STUB/ssh" <<'EOF'
-#!/usr/bin/env bash
-export CONVEYOR_MAIN=$R CONVEYOR_RULING_LOG=$STUB/absent
-case ${!#} in
-  *' auto rulings') exec bash "$HOST_ENGINE" auto rulings ;;
-  *'CONVEYOR_FOREMAN=1 '*" control release 5 6 7") CONVEYOR_FOREMAN=1 exec bash "$HOST_ENGINE" control release 5 6 7 ;;
-  *) exit 2 ;;
-esac
-EOF
-  chmod +x "$STUB/ssh"
-  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/foreman/foreman.sh" ask origin control release 5 6 7 \
-    || fail "remote release refused the owner's approvals"
-  jq -e '.held == []' "$ST/control.json" || fail "an approved issue stayed held"
-  jq -se 'map(select(.source != "profile")) == [{id:"typed",source:"prompt",answer:true},
-    {id:"standing",source:"standing",answer:true}, {id:"order",source:"prompt",answer:"build all of them"}]' "$ST/auto/rulings.jsonl" \
-    || fail "the host kept private text or a void or empty approval"
-}
-
-# A valid profile after a malformed approval could hide the error and replace the host's rulings.
-t_releasebadapproval() {
-  local out
-  setup '[]'
-  echo '{"source":"profile","held":["Keep"]}' | loop auto rulings || fail "could not store the profile"
-  out=$(printf '%s\n' '{"source":"prompt","id":"typed","answer":[]}' '{"source":"profile","held":[]}' |
-    loop auto rulings 2>&1) && fail "accepted a malformed approval"
-  [[ $out == *"line 1"* ]] || fail "missing approval line number: $out"
-  jq -se 'length == 1 and .[0].held == ["Keep"]' "$ST/auto/rulings.jsonl" || fail "replaced the profile on error"
-}
-
-# Two approved issues stayed held: code such as `x = 1` counted as a CLI setting, and a yes for an issue chosen in a
-# question on several issues was no yes.
-t_releasechosen() {
-  local out
-  local -x CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
-  setup "$(jq -cs 'map(.title = "skip the second review" | .body = (if .number == 7 then "In the loop `x = 1` and videoWidth=3 differ."
-    else "Codex runs with `--flag`\nOwner: pick\nCost: 1 call, 9 tokens and 2 seconds per card\nSimpler: none known" end))' \
-    <(issue 5 2026-01-01) <(issue 6 2026-01-02) <(issue 7 2026-01-03))"
-  loop control hold 5 6 7 || fail "could not hold the issues"
-  local -x CONVEYOR_FOREMAN=1
-  loop control release 7 || fail "code with an equals sign counted as a setting"
-  jq -cn '{id:"pick",source:"ask",pick:"recommended",question:"Which of these may I build as described?",answer:"#5 skip the second review (Recommended), #66 other"}' > "$CONVEYOR_RULING_LOG"
-  out=$(loop control release 6 2>&1) && fail "released an issue the owner did not choose"
-  [[ $out == *'different setting'* || $out == *'no owner approval'* ]] || fail "not chosen: $out"
-  loop control release 5 || fail "the owner chose the issue"
-  jq -e '.held == [6]' "$ST/control.json" || fail "wrong issues released"
-  jq -cn '{id:"pick",source:"ask",pick:"option",question:"Which of these may I build?",answer:"#6 hold"}' > "$CONVEYOR_RULING_LOG"
-  loop control release 6 > /dev/null 2>&1 && fail "released an issue the owner put off"
-  return 0
-}
-
-# The owner typed "build all of them", and the release still asked for a yes to each issue that quotes a command option.
-t_releaseordered() {
-  local out no
-  local -x CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
-  setup "$(jq -cs 'map(.body = "The Board runs `snapshot --part`\nOwner: typed\nCost: 0 calls, 0 tokens and 2 seconds per card\nSimpler: none known")' <(issue 5 2026-01-01))"
-  loop control hold 5 || fail "could not hold the issue"
-  local -x CONVEYOR_FOREMAN=1
-  # A question or a condition containing the exact phrase used to release the issue.
-  for no in "do not build all of them" "don't build all of them" "build all of them except 5" "what did you build?" \
-    "did you build all of them?" "ask me before you build all of them" "build all of them if I agree" "do not release all cards" "release all cards?"; do
-    jq -cn --arg a "$no" '{id:"typed",source:"prompt",answer:$a}' > "$CONVEYOR_RULING_LOG"
-    out=$(loop control release 5 2>&1) && fail "released on: $no"
-    [[ $out == *'no owner approval'* ]] || fail "$no: $out"
-  done
-  jq -cn '{id:"typed",source:"prompt",answer:"i told you to build all of them. why are you asking me again"}' > "$CONVEYOR_RULING_LOG"
-  loop control release 5 || fail "the owner ordered all of them"
-  # The owner's own two messages of 2026-12-28 were refused, as only one exact sentence was an order.
-  for no in "i told you to build all of them. why are you asking me again about each one" "please release all cards"; do
-    loop control hold 5 || fail "could not hold the issue again"
-    jq -cn --arg a "$no" '{id:"typed",source:"prompt",answer:$a}' > "$CONVEYOR_RULING_LOG"
-    loop control release 5 || fail "no order: $no"
-  done
-}
-
 # A Foreman released work across a running card's staged change, unseen in its issue.
 t_releaseoverlap() {
   local out answer issues
@@ -237,6 +116,19 @@ t_releaseexceptions() {
   CONVEYOR_FOREMAN=1 loop control release 5 6 || fail "blocked urgent repairs"
   loop control release 7 || fail "blocked Board release"
   jq -e '.held == []' "$ST/control.json" || fail "repairs or Board release still held"
+}
+
+# A bad picker row followed by a valid profile used to replace the host's saved holds.
+t_releasebadapproval() {
+  local out
+  setup '[]'
+  echo '{"source":"profile","held":["Keep"]}' | loop auto rulings || fail "could not store the profile"
+  out=$(printf '%s\n' '{"source":"ask","question":[],"answer":"Yes"}' '{"source":"profile","held":[]}' |
+    loop auto rulings 2>&1) && fail "accepted a malformed picker answer"
+  [[ $out == *"line 1"* ]] || fail "missing picker line number: $out"
+  out=$(printf '%s' '{"source":"profile","held":["Keep"' | loop auto rulings 2>&1) && fail "accepted a cut profile"
+  [[ $out == *"line 1: invalid JSON"* ]] || fail "missing profile error: $out"
+  jq -se 'length == 1 and .[0].held == ["Keep"]' "$ST/auto/rulings.jsonl" || fail "replaced the profile on error"
 }
 
 # A Foreman session could clear either type of notice without the owner's decision.

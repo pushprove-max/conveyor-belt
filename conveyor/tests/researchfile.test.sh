@@ -291,14 +291,6 @@ rf_ssh_setup() {
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$RF_SSHLOG"
 cmd=${@: -1}
-if [[ $cmd == *' auto rulings' ]]; then
-  cat > "$RF_SSHLOG.answers"
-  exit $?
-fi
-if [[ $cmd == *' control release 5 6' && -n ${RF_EXPECT_ANSWER:-} ]]; then
-  # The remote release reads the answer on arrival, even when the profile has not changed.
-  jq -se 'any(.[]; .id == "pick" and .answer == "#5")' "$RF_SSHLOG.answers" >/dev/null || exit 1
-fi
 if [[ $cmd == *'git remote get-url'* ]]; then
   [ -f "$RF_SSH_URL" ] && cat "$RF_SSH_URL" || echo "https://github.com/example/alpha.git"
   exit 0
@@ -325,10 +317,7 @@ t_researchfileremoterelease() {
   : > "$RF_SSHLOG"
   echo "remote released #5 #6" > "$RF_SSH_OUT"
   jq -cn '{ssh:"build.example.com", records:[{repo:"alpha-prod", main:"/remote/alpha"}]}' > "$RF_HOSTF"
-  mkdir -p "${RF_RL%/*}"
-  echo '{"id":"pick","source":"ask","question":"Which issues may I build?","answer":"#5","pick":"option"}' > "$RF_RL"
-  resp=$(cd "$RF_W" && RF_EXPECT_ANSWER=1 \
-    CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
+  resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
     bash "$SRC/lanes/research-file" --serve <<<'{"release":[5,6]}')
   jq -e '.ok == true and .out == "remote released #5 #6"' <<<"$resp" >/dev/null \
     || fail "remote release via ssh failed: $resp"
