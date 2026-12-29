@@ -876,8 +876,19 @@ the note under **Pause all projects** say what the button does, at each width.
 
     The build machine's answer shows under the buttons. When the build machine refuses, the answer says why, and you
     can press the button again. When the line has no room, the buttons go under the steps, at the left.
-- **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
-  Click a card to open its details. Under **Reviews**, each review is one row: its state chip, for example **Review
+- **3D View** opens the Factory Floor. Each crate moves along its lane from **Build** to **Push**. An amber arc
+  shows a return to an earlier step or a review that sent a card to **Fix**. Stuck cards have red lanes.
+  The four bays show up to three cards each. On a phone the bays form two rows.
+  Select a state or step to filter the cards. **Find a card** searches by issue number, title or project.
+  **Command** shows the whole floor. **Hero** looks along the lanes. **Top** looks down. **Focus** follows
+  the selected crate. **Auto-Orbit** moves the camera. **Reset View** returns to **Command**.
+  The clock and the times on a card use your local time zone and the **Time** setting.
+  Hover over a crate for its title. Select it to open the inspector beside the floor or below it on a narrow screen.
+  **Previous card** and **Next card** move through the filtered cards. **Focus Cam** shows the selected crate in 3D.
+  **List** includes every card in the bays and opens the same inspector. The Board shows **List** if WebGL
+  is unavailable. If the floor loses its WebGL context, it returns when the browser restores it.
+  You can hold a queued issue, release a held issue, retry a blocked card or approve a change.
+  Under **Reviews**, each review is one row: its state chip, for example **Review
   2: changes asked**, and one mark for each severity count, for example **1 P1** and **2 P2**. The row has no judge
   chips, and nothing in it opens a list of findings. A card that waits on others has a chip with only its state,
   **Held** or **Waiting**. A card on the belt that waits for another card to land first also shows **Waiting**, in
@@ -885,7 +896,7 @@ the note under **Pause all projects** say what the button does, at each width.
   Each issue is a link to it on GitHub, also an issue of another repository, when the card has a GitHub issue. When
   the Board has a card for that issue, in this project or in another, its title and its state as a chip follow, for
   example **Queued** or **Held**. The line shows 3 issues and a button such as **13 more** that shows the others. The
-  last line shows the measure **Cost so far** and, for a card on the belt, a count tile such as **3 turns in this
+  inspector shows the measure **Cost so far** and, for a card on the belt, a count tile such as **3 turns in this
   step**.
 - **Rules**: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model prices**, one
   at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects), [Rules presets](#rules-presets)).

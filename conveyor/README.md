@@ -4347,7 +4347,7 @@ left out. `--full` prints all of it. A missing or wrong argument exits 2, and a 
 
 ## Belt 3D
 
-The Board's 3D View tab (after Overview; `?tab=belt3d` opens it) shows a factory floor: one belt lane for each card
+The Board's 3D View tab (`?tab=belt3d` opens it) shows a factory floor with one belt lane for each card
 on the belt, with six pads (Build, Review, Fix, Test, Land, Push), each coloured by what happened at that step, and the
 card's crate on the step it is in. Each lane has the card's number and title at its left (a long name or title ends in
 "…" before the Build step) and its live status at its right. **Test: getting ready** shows no count or time.
@@ -4359,8 +4359,9 @@ and each step. Its **Just landed** count is of the newest landed cards that the 
 **Landed today** tile gives the count of the day. A card that split its issue landed nothing, so it is not in the
 **Just landed** bay or its count. Hover a card for its full title; click it for its six steps and their times, its review rounds, why it
 is stuck or what it waits on, and its cost. It reads the snapshot's cards and nothing else, and draws only while it is
-in view; with motion off nothing glides and the belts stand still. The upper left corner names the host.
-The upper right corner shows how many slots are in use.
+in view. With motion off nothing glides and the belts stand still. The upper left corner names the host and shows
+how many slots are in use. The upper right shows your local time and the loop state. **List** gives you the same
+card details and actions without WebGL.
 
 It draws with three.js 0.170.0 (MIT), vendored in `.claude/dashboard/vendor/three/` with its licence and each
 file's sha256 in the README there, and fetched only when the panel is first shown: the page loads nothing from another

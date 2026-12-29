@@ -153,7 +153,7 @@
   }
   // The one formatter of every time and date the Board writes, in the Time and Date set in Customize: "3:04 PM" or
   // "15:04", "11/18/2026" or "18/11/2026". ms: a time in ms. date: the date first ("11/18/2026, 3:04 PM"); time: false
-  // for the date alone; seconds: with the seconds; zone: a time zone (Belt 3D's ET clock), else the browser's own.
+  // for the date alone; seconds: with the seconds; zone: a time zone, else the browser's own.
   const stampFormats = new Map();
   function stamp(ms, { date = false, time = true, seconds = false, zone } = {}) {
     // A page that has not read the layout yet reads the kept Time and Date.

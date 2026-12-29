@@ -1,23 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Belt 3D: the factory floor. One belt lane a card on the belt, with six pads (Build, Review, Fix, Test, Land, Push),
-// each the colour of what happened at that step, and the card's crate on the step it is in; the card's number and title
-// at the left of its lane, its live status at the right ("Test 142/205" and a bar from its track's tests, else its
-// files, else the time in its step). Below them a red lane a stuck card (Needs you: blocked, or waiting for the owner's
-// yes), with its reason. Four bays along the bottom: queued, waiting on another card (and on which), held, and just
-// landed. A header strip counts every state and each step; a card's tooltip on hover has its full title, and a click
-// opens its details beside the floor (below it on a phone): its six steps and their times, its test bar, its review rounds, why it is stuck,
-// what it waits on and its cost. A button in the panel's header shows the panel full screen, or where the browser has
-// no full screen (Safari on iPhone) or refuses it, makes the panel fill the browser window; there the header is set
-// aside and the button, to leave, is at the header strip's right end (in the header, shown, while there is no strip).
-// A running card that went back a step (issue 423: from its track's records) is amber, the Board's warn colour: the
-// belt between the two steps (the scene's), "← back to <step>" over it, its crate's round badge past the first round,
-// and a second line under its status, "← went back from <step> at <time> ET"; all of it goes once it moves on past
-// the step it went back from.
-// On a phone (up to 700px wide, out of full screen) the floor is not drawn: the panel is a plain list of the same lanes,
-// each card with the step it is in and its minutes there (issue 414).
-// Behind the floor, a holographic control deck (the owner's mockup, issue 393): a rolling grid and rings
-// (app.css .b3-deck, under the floor), and in the corners readouts of the snapshot's own values: the host, the slots
-// in use of those in force (the head's figure), the time in ET and the machine's loop state (.b3-hud).
+// The live Factory Floor and its List share one snapshot, selection and inspector.
 // Its part: {repos, belt, queue: {next, held, waiting} | null, needs, landed, byRepo, deck: {host, state, used, cap}}
 // (dashboard.sh), the snapshot's cards and nothing else. Nothing is simulated or estimated.
 // Every word is this file's own HTML, made once and written in place, each at a fixed size, so a refresh moves nothing;
@@ -50,7 +32,7 @@
   const str = (v) => (typeof v === 'string' ? v : '');
 
   // One panel on the page: its elements and its scene live from one refresh to the next.
-  const view = { root: null, stage: null, labels: null, sum: null, list: null, listSig: '', listRows: new Map(), counts: {}, steps: [], tip: null, tipParts: null, detail: null, close: null, detailSig: '', note: null, heads: [], bayHeads: [],
+  const view = { root: null, stage: null, labels: null, sum: null, list: null, listSig: '', listRows: new Map(), counts: {}, steps: [], tip: null, tipParts: null, detail: null, nav: null, detailSig: '', note: null, heads: [], bayHeads: [],
     rows: [], rowOf: new Map(), laneCards: [], tags: new Map(), landedShown: [], badges: new Map(), order: new Map(), seq: 0, cards: [], byKey: new Map(), byIssue: new Map(), unread: new Set(), multi: false, lanes: -1, hover: null, pin: null,
     ctx: null, scene: null, loading: false, failed: false, raf: null, last: 0, still: false, seenAt: 0, resized: false, roomed: false, inView: true, filled: null, deck: null, ro: null };
 
@@ -77,12 +59,13 @@
       .map((r, i, a) => (r.reply && i > 0 ? { pos: a[i - 1].pos, time: r.time } : { pos: r.pos, time: r.time }));
     return seq.concat({ pos: at, time: NaN });
   }
-  // Issue 423: the last time the card went from a step back to one before it (a NO-GO review's fix and the review
-  // again, failed tests and their fix, a landing that met a conflict and the review after its rebuild): from, to and
-  // when the step it left ended. It holds until the card moves on past the step it went back from: back at that step
-  // (Review 2's NO-GO and Fix 2) it still holds.
+  // A review sent to Fix is rework too. Ignore repeated records within one step.
   function backOf(seq, at) {
-    for (let j = seq.length - 1; j > 0; j -= 1) if (seq[j].pos < seq[j - 1].pos) return at <= seq[j - 1].pos ? { from: seq[j - 1].pos, to: seq[j].pos, time: seq[j - 1].time } : null;
+    for (let j = seq.length - 1; j > 0; j -= 1) {
+      const { pos: from, time } = seq[j - 1], to = seq[j].pos;
+      if (from === to) continue;
+      return at === to && (to < from || (from === 1 && to === 2)) ? { from, to, time } : null;
+    }
     return null;
   }
   // The round of the step it is in: a review's or fix's count (as "Review 2" says), else how many times it came to it.
@@ -191,9 +174,7 @@
   // A running card that went back: the way it went (from, to), else null; its status's amber second line; its round,
   // past the first, else null.
   const backWay = (c) => (c.kind === 'run' && c.back ? c.back : null);
-  // A time in New York, as the deck's ET clock, in the Board's Time (Customize).
-  const ET = (ms, seconds) => view.ctx.stamp(ms, { seconds, zone: 'America/New_York' });
-  const backLine = (b) => (b ? `← went back from ${NAMES[b.from]}${Number.isNaN(b.time) ? '' : ` at ${ET(b.time)} ET`}` : '');
+  const backLine = (b) => (b ? `↩ ${NAMES[b.from]} → ${NAMES[b.to]}${Number.isNaN(b.time) ? '' : ` at ${view.ctx.stamp(b.time)}`}` : '');
   const roundShown = (c) => (c.kind === 'run' && num(c.round) && c.round > 1 ? c.round : null);
   // A card's number, or a main-red fix card's name (it has no issue): "Main is red (<commit>)".
   const no = (c) => c.name || `#${c.issue}`;
@@ -215,6 +196,14 @@
 
   // ---- writes that touch the page only when something changed ----
   const txt = (el, t) => view.ctx.setText(el, t);
+  function cardText(el, text, c) {
+    if (el.raw === text && el.source === c.url) return el;
+    el.raw = text;
+    el.source = c.url;
+    el.replaceChildren();
+    view.ctx.text.fill(el, text, view.ctx.text.repoOf(c), new Set(), 'title');
+    return el;
+  }
   const cls = (el, name) => { if (el.className !== name) el.className = name; };
   const attr = (el, k, v) => view.ctx.setAttr(el, k, v);
   // A bar filled to a share (0 to 1), by its transform, so its fill glides without laying the page out again.
@@ -279,41 +268,41 @@
       const next = view.rows.find((x, j) => j > i && x.name.isConnected);
       if (next) next.name.before(...els(r)); else view.labels.append(...els(r));
     });
-    // The stage is as deep as the floor (2.6 of its lengths a lane and 12.4 for the heads and the bays, belt3d-scene.js), set
+    // The stage is as deep as the floor (3.05 of its lengths a lane and 12.4 for the heads and the bays, belt3d-scene.js), set
     // only when the number of lanes changes.
-    if (view.lanes !== list.length) { view.lanes = list.length; view.stage.style.setProperty('--b3-depth', String(2.6 * list.length + 12.4)); }
+    if (view.lanes !== list.length) { view.lanes = list.length; view.stage.style.setProperty('--b3-depth', String(3.05 * list.length + 12.4)); }
     room();
     list.forEach((c, i) => {
       const r = view.rows[i], stuck = c.kind === 'blocked', hot = c.key === view.hover || c.key === view.pin;
       cls(r.name, `b3-lb b3-nm${stuck ? ' bad' : ''}${hot ? ' hot' : ''}`);
       attr(r.name, 'data-issue', String(c.issue));
       txt(r.name.firstChild, no(c));
-      txt(r.name.lastChild, c.title || 'untitled');
+      cardText(r.name.lastChild, c.title || 'untitled', c);
       const p = progress(c);
       cls(r.now, `b3-lb b3-st${stuck ? ' bad' : ''}${p ? ' tests' : ''}${p && p.failed ? ' fail' : ''}`);
       txt(r.text, status(c, true));
       if (p) fill(r.bar, p.share);
-      txt(r.why, stuck ? c.reason : '');
+      cardText(r.why, stuck ? c.reason : '', c);
       const b = backWay(c);
       txt(r.ret, backLine(b));
       cls(r.back, `b3-lb b3-bk${b ? '' : ' off'}`);
-      txt(r.back, b ? `← back to ${NAMES[b.to]}` : '');
+      txt(r.back, b ? `${b.to < b.from ? '←' : '↪'} back to ${NAMES[b.to]}` : '');
       c.steps.forEach((s, k) => { cls(r.marks[k], `b3-lb b3-mk ${s.state}`); txt(r.marks[k], SIGN[s.state] || ''); });
     });
   }
-  // ---- on a phone, the lanes as a plain list: each card, the step it is in, and its time there (since it stopped,
-  // for a stuck card) ----
-  // Issue 414 (UX28): at a phone's width the floor shrank to a thumbnail whose words were specks. app.css shows this
-  // list in its place up to 700px; wider, the floor shows and the list does not.
-  const phone = () => typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 700px)').matches;
+  // List mode includes the full queues, including cards beyond the three staging slots.
   // Whole minutes, so the list changes once a minute; an hour or more as hours and minutes.
   const minutes = (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`);
   // A card in its test run says how far it has got, as its lane on the floor does (progress(): the file that runs now).
   const said = (c) => { const p = c.kind === 'run' ? progress(c) : null; return p ? `${stepName(c)} · ${p.text}` : stepName(c); };
   function drawList(list) {
     const h = view.ctx.h;
-    const rows = list.map((c) => ({ key: `card:${c.key}`, cardKey: c.key, bad: c.kind === 'blocked', text: [named(c), c.title || 'untitled',
-      c.kind === 'blocked' ? (c.yes ? 'Waiting for your yes' : `Stuck at ${NAMES[c.at]}`) : said(c), Number.isNaN(c.since) ? '' : minutes(mins(c))] }));
+    const rows = list.map((c) => ({
+      key: `card:${c.key}`, cardKey: c.key, kind: c.back ? 'rework' : c.kind, url: c.url,
+      steps: c.steps.map((s) => s.state),
+      text: [no(c), c.title || 'untitled', c.kind === 'run' ? said(c) : status(c),
+        num(c.since) && c.kind !== 'landed' ? minutes(mins(c)) : '', c.usd === null ? '' : view.ctx.money(c.usd, c.estimate), view.multi ? c.repo : ''],
+    }));
     const shown = rows.length ? rows : [{ key: 'none', bad: false, text: null }];
     const sig = JSON.stringify(shown);
     if (view.listSig === sig) return;
@@ -322,14 +311,29 @@
     // A card's row is kept by its card (ctx.list): a refresh changes its words in place, and adds or takes out only the
     // rows of the cards that came or left.
     view.ctx.list(view.list, shown, (r) => r.key, (r) => {
-      if (!r.text) return h('li', 'b3-row-none', 'No card is on the belt or stuck.');
+      if (!r.text) return h('li', 'b3-row-none', 'No cards match.');
       const li = h('li', 'b3-row');
-      li.append(h('b'), h('span', 'b3-row-title'), h('span', 'b3-row-step'), h('span', 'b3-row-min'));
+      li.tabIndex = 0;
+      li.setAttribute('role', 'button');
+      const select = () => pick(r.cardKey);
+      li.addEventListener('click', select);
+      li.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); }
+      });
+      li.append(h('b'), h('span', 'b3-row-title'), h('span', 'b3-row-step'), h('span', 'b3-row-min'),
+        h('span', 'usd'), h('small'), h('span', 'pips'), h('span', 'b3v-state'));
+      li.children[6].append(...NAMES.map(() => h('i')));
       return li;
     }, (li, r) => {
       if (!r.text) return;
-      view.ctx.toggle(li, 'bad', r.bad);
-      r.text.forEach((t, i) => txt(li.children[i], t));
+      cls(li, `b3-row k-${r.kind}`);
+      r.steps.forEach((state, i) => cls(li.children[6].children[i], `s-${state}`));
+      txt(li.children[7], r.kind === 'rework' ? 'Rework' : HEAD[r.kind]);
+      r.text.forEach((t, i) => {
+        if (i === 1) cardText(li.children[i], t, view.byKey.get(r.cardKey));
+        else txt(li.children[i], t);
+      });
+      press(li, view.pin === r.cardKey);
       view.listRows.set(r.cardKey, { step: li.children[2], min: li.children[3] });
     });
   }
@@ -364,12 +368,13 @@
     const inBay = new Map();
     view.landedShown = [];
     BAYS.forEach(([kind], j) => {
-      const list = of(kind), head = view.bayHeads[j];
-      txt(head.count, tally(kind));
+      const all = of(kind), list = all.filter(matches), head = view.bayHeads[j];
+      txt(head.count, view.unread.has(kind) ? '—' : String(list.length));
       txt(head.more, list.length > SHOWN ? `${SHOWN} shown` : '');
+      const selected = list.findIndex((c) => c.key === view.pin);
       for (let i = 0; i < Math.min(SHOWN, list.length); i += 1) {
-        const c = list[i];
-        inBay.set(c.key, { card: c, bay: j, slot: i, line: bayLine(c, i) });
+        const c = list[i === SHOWN - 1 && selected >= SHOWN ? selected : i];
+        inBay.set(c.key, { card: c, bay: j, slot: i, line: bayLine(c, all.indexOf(c)) });
         if (kind === 'landed' && !Number.isNaN(c.since)) view.landedShown.push(c);
       }
     });
@@ -379,16 +384,22 @@
       cls(t.el, `b3-lb b3-bc${hot ? ' hot' : ''}`);
       attr(t.el, 'data-issue', String(c.issue));
       txt(t.no, no(c));
-      txt(t.title, c.title || 'untitled');
+      cardText(t.title, c.title || 'untitled', c);
       txt(t.sub, b.line);
     });
     return inBay;
   }
-  // ---- the header strip: a count a state, and a count a step of the running cards, zeros dimmed ----
+  // Count the same lanes that a step filter selects.
+  const atStep = (c, i) => (c.kind === 'run' || c.kind === 'blocked') && c.at === i;
   function drawSum() {
-    Object.keys(HEAD).forEach((k) => txt(view.counts[k], tally(k)));
-    const run = of('run');
-    view.steps.forEach((s, i) => { const n = run.filter((c) => c.at === i).length; txt(s.lastChild, String(n)); cls(s, n ? 'b3-step' : 'b3-step z'); });
+    Object.entries(view.counts).forEach(([k, el]) => {
+      txt(el, k === 'all' ? String(view.cards.length) : k === 'rework' ? String(view.cards.filter(backWay).length) : tally(k));
+      press(el.parentElement, view.filter === k);
+    });
+    view.steps.forEach((el, i) => {
+      txt(el.lastChild, String(view.cards.filter((c) => atStep(c, i)).length));
+      press(el, view.step === i);
+    });
   }
 
   // ---- the deck behind the floor: its picture made once, its readouts written in place ----
@@ -431,7 +442,7 @@
     // the head). The "On the belt" tile counts the cards against the card cap instead, so its figure can differ.
     // The header strip's counts are not repeated here (issue 413).
     txt(r.slots, !num(d.used) ? 'SLOTS — IN USE' : `SLOTS ${d.used}${num(d.cap) ? ` OF ${d.cap}` : ''} IN USE`);
-    txt(r.clock, `ET ${ET(Date.now(), true)}`);
+    txt(r.clock, view.ctx.stamp(Date.now(), { seconds: true }));
     cls(r.dot, state === 'running' ? 'on' : 'off');
     txt(r.word, state === 'running' ? 'LIVE' : (state || '—').toUpperCase());
   }
@@ -442,7 +453,7 @@
     cls(p.dot, `b3-dot-${c.kind}`);
     txt(p.no, named(c));
     const ttl = c.title || 'untitled';
-    if (p.title.data !== ttl) p.title.data = ttl;
+    cardText(p.title, ttl, c);
     const line = `${say(c)}. Click for details.`;
     if (p.say.data !== line) p.say.data = line;
   }
@@ -468,15 +479,24 @@
     if (el.style.transform !== v) el.style.transform = v;
   }
   function pick(key) {
+    if (view.pin && view.listRows.has(view.pin)) press(view.listRows.get(view.pin).step.parentNode, false);
     view.pin = key && view.byKey.has(key) ? key : null;
+    if (view.pin && view.listRows.has(view.pin)) press(view.listRows.get(view.pin).step.parentNode, true);
+    view.detail.scrollTop = 0;
+    // Inspector navigation can select a card beyond the three shown in a bay.
+    if (view.pin && !view.state.cards.some((c) => c.key === view.pin)) draw();
     details();
     syncHot();
-    if (view.state) view.state.open = view.pin !== null;
+    if (view.state) {
+      view.state.open = view.pin !== null;
+      view.state.selected = view.pin;
+    }
     run();
   }
   function details() {
     const box = view.detail, c = view.pin ? view.byKey.get(view.pin) : null;
     // Closed, it is out of sight and inert: nothing in it takes the focus. The old text stays while it slides away.
+    view.body.classList.toggle('open', Boolean(c));
     if (!c) { view.pin = null; box.classList.remove('open'); box.toggleAttribute('inert', true); return; }
     const ctx = view.ctx, h = ctx.h;
     // Each card it waits on as its line draws it (dep, below): a change of that card alone draws the details again.
@@ -485,7 +505,7 @@
       return d && [d.url, d.title, chipWord(d) || status(d), shownKind(d)];
     });
     const runAll = c.steps[3] && c.steps[3].state === 'now' ? runs(c, c.steps[3]) : '';
-    const sig = JSON.stringify([c, view.multi, status(c), time(c), runAll, on]);
+    const sig = JSON.stringify([c, ctx.hours(), view.multi, status(c), time(c), runAll, on]);
     box.classList.add('open');
     box.toggleAttribute('inert', false);
     if (sig === view.detailSig) return;
@@ -505,7 +525,10 @@
       li.append(h('span', null, MARK[s.state]), i === c.at && c.kind === 'run' ? stepName(c) : i === 0 && s.state === 'done' && s.replyFix === 'done' ? 'Build · reply check fixed' : i === 0 && s.state === 'done' && s.lintFix === 'done' ? 'Build · lint fixed' : s.name, h('em', null, when));
       six.append(li);
     });
-    const parts = [h('div', 'b3-eyebrow', KIND[c.kind]), head, h('p', 'b3-ttl', c.title || 'untitled'), chip, six];
+    ctx.patch(view.statusRow, [chip, view.focusCam]);
+    const parts = [h('div', 'b3-eyebrow', KIND[c.kind]), head, cardText(h('p', 'b3-ttl'), c.title || 'untitled', c), view.statusRow];
+    if (c.back) parts.push(h('p', 'why-block b3-return', backLine(c.back)));
+    parts.push(h('h3', null, 'Pipeline'), six);
     const tests = c.tests, p = progress(c);
     if (p && c.files && c.files.now) {
       const pb = h('div', 'b3-pb'), bar = h('i');
@@ -533,13 +556,18 @@
         parts.push(p);
       });
     }
-    if (c.kind === 'blocked') parts.push(h('h3', null, c.yes ? 'Waiting for your yes' : 'Stuck because'), h('p', 'why', c.reason), h('p', null, Number.isNaN(c.since) ? '' : `${c.yes ? 'Waiting' : 'Stuck'} for ${time(c)}.`));
+    if (c.kind === 'blocked') {
+      const reason = h('div', 'why-block why');
+      ctx.text.fill(reason, c.reason, ctx.text.repoOf(c), new Set(), 'why');
+      parts.push(h('h3', null, c.yes ? 'Waiting for your yes' : 'Stuck because'), reason);
+      if (num(c.since)) parts.push(h('p', null, `Since ${ctx.stamp(c.since, { date: true })} · ${time(c)}`));
+    }
     // A card c waits on, as parts (ctx.text): its issue a link (the found card's address, else the one ctx.text.issueRef
     // makes from c's own), then, when the Board has that card (find), its title and its state a chip in the colour of
     // the state shown (shownKind). A list of them shows 3 and an "N more" button for the others (names), in one line.
     const dep = (n) => {
       const d = find(c, n), x = ctx.text.issueRef(c.url, n), to = d && typeof d.url === 'string' ? d.url : x && x.url, s = h('span', 'b3-dep');
-      s.append(ctx.text.named('issue', ref(n), to || undefined), ...(d ? [...(d.title ? [h('span', null, d.title)] : []), ctx.chip(chipWord(d) || status(d), TONE[shownKind(d)] || 'quiet')] : []));
+      s.append(ctx.text.named('issue', ref(n), to || undefined), ...(d ? [...(d.title ? [cardText(h('span'), d.title, d)] : []), ctx.chip(chipWord(d) || status(d), TONE[shownKind(d)] || 'quiet')] : []));
       return s;
     };
     const deps = (...xs) => { const p = h('p', 'fact-row b3-deps'); p.append(...xs); return p; };
@@ -558,16 +586,17 @@
     // Drawn in place (ctx.patch): the text is redrawn as the card's time runs, and a node drawn anew lost what it held.
     // The × (already in the box) stays: one drawn anew between its press and its release lost the click (the browser
     // gives it to the element pressed, then gone), so the details did not close. A link kept keeps the keyboard focus.
-    ctx.patch(box, [view.close, ...parts]);
+    ctx.patch(box, [view.nav, ...parts, view.inspector.actions(c, ctx)]);
   }
 
   // ---- what the scene draws, as plain data and the elements it places ----
   function draw() {
     if (!view.ctx) return;
-    const list = lanes();
+    if (view.pin && (!view.byKey.has(view.pin) || !matches(view.byKey.get(view.pin)))) view.pin = null;
+    const list = lanes().filter(matches);
     view.laneCards = list;
     drawRows(list);
-    drawList(list);
+    drawList(list.concat(view.cards.filter((c) => (c.at < 0 || c.at === 6) && matches(c))));
     const inBay = drawBays();
     drawBadges(list);
     drawSum();
@@ -579,6 +608,7 @@
       ...Array.from(inBay.values(), ({ card: c, bay, slot }) => ({ key: c.key, from: c.from, kind: c.kind, row: null, at: c.at, bay, slot, tag: view.tags.get(c.key).el, badge: null })),
     ];
     view.state = {
+      camera: view.camera, auto: view.auto, selected: view.pin,
       open: view.pin !== null, heads: view.heads, bays: view.bayHeads.map((b) => b.el),
       rows: list.map((c, i) => ({ key: c.key, stuck: c.kind === 'blocked', live: c.kind === 'run', hot: c.key === view.hover || c.key === view.pin, at: c.at,
         steps: c.steps.map((s) => s.state), name: view.rows[i].name, now: view.rows[i].now, marks: view.rows[i].marks,
@@ -610,7 +640,12 @@
       const t = view.tags.get(c.key);
       if (t) txt(t.sub, status(c));
     });
-    if (view.ro) txt(view.ro.clock, `ET ${ET(Date.now(), true)}`);
+    if (view.listMode) of('landed').forEach((c) => {
+      const row = view.listRows.get(c.key);
+      if (!row) return;
+      txt(row.step, status(c));
+    });
+    if (view.ro) txt(view.ro.clock, view.ctx.stamp(Date.now(), { seconds: true }));
     if (view.pin) details();
     if (view.hover && !view.tip.hidden) {
       const c = view.byKey.get(view.hover);
@@ -621,15 +656,15 @@
   // ---- the frame loop: only while the panel is in view and the page is ----
   // A collapsed panel's body is hidden, but shown full screen, or filling the window, all the same (app.css
   // .panel:fullscreen, .panel.b3-fill).
-  // On a phone, out of full screen, the floor is not shown (the lanes' list is, app.css): it is neither fetched nor drawn.
+
   function visible() {
     const r = view.root, fs = document.fullscreenElement || view.filled, hid = r && r.closest('[hidden]');
     const shown = !hid || Boolean(fs && fs !== hid && fs.contains(hid) && hid.classList.contains('panel-body'));
-    return Boolean(r && r.isConnected && shown && view.inView && document.visibilityState !== 'hidden' && (fs || !phone()));
+    return Boolean(r && r.isConnected && shown && view.inView && document.visibilityState !== 'hidden' && !view.listMode);
   }
   // Once the scene says it has settled (every spring at rest, nothing pulsing) no frame is asked for (#569) until an
   // update, a resize, the pointer on another card, the details opening or closing, or the panel back in sight runs it again.
-  function run() {
+  function run(immediate = false) {
     if (view.raf !== null || !view.scene || !visible()) return;
     view.still = false;
     view.last = view.seenAt = Date.now();
@@ -642,11 +677,13 @@
       // A frame reads no layout unless the window was resized since the last frame: a read each frame laid the page
       // out 60 times a second and made a scroll stutter (#562).
       if (view.resized) { view.resized = false; room(); }
-      view.still = view.scene.frame(view.state, dt) === true;
+      try { view.still = view.scene.frame(view.state, dt) === true; }
+      catch (e) { fail(`The floor stopped drawing: ${e.message}. Showing List.`); return; }
       // The scene's resize, in that frame, may have asked for the next one already.
       if (!view.still && view.raf === null) view.raf = window.requestAnimationFrame(frame);
     };
-    view.raf = window.requestAnimationFrame(frame);
+    if (immediate) frame();
+    else view.raf = window.requestAnimationFrame(frame);
   }
   function webgl() {
     try { const c = document.createElement('canvas'); return Boolean(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; }
@@ -655,24 +692,36 @@
     view.failed = true;
     view.note.textContent = text;
     view.note.hidden = false;
-    view.labels.hidden = true;
+    view.three.disabled = true;
+    view.focusCam.disabled = true;
+    setMode(true);
   }
   // The scene's code (and three.js with it) is fetched the first time the panel is shown.
   function load() {
     if (view.scene || view.loading || view.failed || !visible()) return;
-    if (!webgl()) { fail('This browser gives no WebGL, so the Board cannot draw the floor. Every other panel works as before.'); return; }
+    if (!webgl()) { fail('WebGL is unavailable. The Board shows all cards in List.'); return; }
     view.loading = true;
     const mod = window.DASH_BELT3D_SCENE ? Promise.resolve(window.DASH_BELT3D_SCENE) : import(new URL('belt3d-scene.js', document.baseURI).href);
     mod.then((m) => {
       view.scene = m.createScene({ host: view.stage, labelsEl: view.labels, hover: tip, pick, wake: run });
+      view.stage.addEventListener('webglcontextlost', (event) => {
+        const resume = !view.listMode;
+        fail('WebGL lost the floor. Showing List.');
+        event.target.addEventListener('webglcontextrestored', () => {
+          view.failed = false;
+          view.three.disabled = false;
+          view.focusCam.disabled = false;
+          view.note.hidden = true;
+          if (resume) setMode(false);
+        }, { once: true });
+      }, true);
       view.loading = false;
-      run();
+      run(true);
     }).catch((e) => { view.loading = false; fail(`The Board could not draw the floor: ${String((e && e.message) || e)}`); });
   }
   function wake() { load(); if (visible() && !view.roomed && view.stage.getClientRects().length) view.resized = true; run(); }
 
-  // ---- full screen: the whole panel, by the browser's Fullscreen API, its header set aside and this button moved ----
-  // from the header to the header strip's right end (issue 421), and back on leaving.
+  // Full screen sets the panel header aside. Its button stays in the strip.
   // Where that API is missing or refuses, the same button makes the panel fill the browser window instead (app.css
   // .b3-fill), the page behind it held still. The button, Esc or the browser's own way out bring it back; on the way
   // in and out, and on each resize of the window (a turn of the phone; not one of the height alone) while it fills it,
@@ -689,13 +738,11 @@
     const show = () => {
       const on = document.fullscreenElement === panel || view.filled === panel, label = on ? 'Leave full screen' : 'Show Belt 3D full screen';
       b.setAttribute('aria-label', label); b.title = label;
-      b.replaceChildren(ctx.icon(on ? 'shrink' : 'expand'));
-      // Full screen the button sits at the header strip's right end and the header is set aside (app.css
-      // .b3-headless); out of it, back first in the header's tools. A failed or empty refresh takes the floor, its
-      // strip with it, out of the panel: the button goes back to the header, shown again, or full screen would be
-      // left with no way out on a phone. Moved from the page to the page, a button that had the focus keeps it.
-      const strip = on && el.contains(view.sum), home = strip ? view.sum : bar;
-      panel.classList.toggle('b3-headless', strip);
+      txt(b, on ? 'Exit' : 'Fullscreen');
+      b.classList.add('b3v-btn');
+      // Keep a way out of fullscreen in the header even if an error replaces the floor.
+      const strip = el.contains(view.sum), home = strip ? view.sum : bar;
+      panel.classList.toggle('b3-headless', on && strip);
       if (b.parentNode !== home) {
         const had = document.activeElement === b;
         if (strip) home.append(b); else home.prepend(b);
@@ -740,26 +787,109 @@
     show();
   }
 
+  function matches(c) {
+    if (view.query && !`${no(c)} ${c.title} ${c.repo}`.toLowerCase().includes(view.query)) return false;
+    if (view.filter === 'rework' ? !backWay(c) : view.filter !== 'all' && c.kind !== view.filter) return false;
+    return view.step < 0 || atStep(c, view.step);
+  }
+  function press(b, on) {
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+  function setMode(list) {
+    view.listMode = list;
+    view.stage.hidden = list;
+    view.list.hidden = !list;
+    if (list) tickClock();
+    press(view.three, !list);
+    press(view.flat, list);
+    tip(null);
+    if (!list) { draw(); view.resized = true; wake(); }
+  }
+  function controls(h) {
+    const button = (name, fn, cls) => {
+      const b = h('button', cls, name);
+      b.type = 'button';
+      b.addEventListener('click', fn);
+      return b;
+    };
+    Object.assign(view, { filter: 'all', step: -1, query: '', camera: 'Command', auto: false });
+    const refresh = () => {
+      tip(null);
+      draw();
+      run();
+    };
+    view.sum = h('div', 'b3v-strip');
+    const pills = h('div', 'b3v-pills');
+    const filters = { all: 'All', run: HEAD.run, blocked: HEAD.blocked, rework: 'Rework', waiting: HEAD.waiting, held: HEAD.held, queued: HEAD.queued, landed: HEAD.landed };
+    Object.entries(filters).forEach(([k, name]) => {
+      const b = button('', () => { view.filter = k === view.filter ? 'all' : k; refresh(); }, `b3v-pill k-${k} b3-k-${k}`);
+      view.counts[k] = h('b');
+      b.append(h('i'), name, view.counts[k]);
+      pills.append(b);
+    });
+    pills.append(h('span', 'b3v-rule'));
+    view.steps = NAMES.map((n, i) => {
+      const b = button(n, () => { view.step = view.step === i ? -1 : i; refresh(); }, 'b3v-pill step');
+      b.append(h('b'));
+      pills.append(b);
+      return b;
+    });
+    const search = h('input', 'b3v-find');
+    search.type = 'search';
+    search.placeholder = 'Find a card';
+    search.setAttribute('aria-label', search.placeholder);
+    search.addEventListener('input', () => { view.query = search.value.trim().toLowerCase(); refresh(); });
+    pills.append(search);
+    const mode = h('div', 'b3v-seg');
+    view.three = button('3D', () => setMode(false));
+    view.flat = button('List', () => setMode(true));
+    press(view.three, true);
+    press(view.flat, false);
+    mode.append(view.three, view.flat);
+    view.sum.append(pills, mode);
+    view.dock = h('div', 'b3v-dock');
+    const inner = h('div', 'b3v-dock-in'), cams = h('div', 'b3v-seg');
+    const change = (camera, auto) => {
+      view.state.camera = view.camera = camera;
+      view.state.auto = view.auto = auto;
+      Array.from(cams.children).forEach((b) => press(b, b === orbit ? auto : b.textContent === camera));
+      run();
+    };
+    for (const name of ['Command', 'Hero', 'Top', 'Focus']) {
+      const b = button(name, () => {
+        if (name === 'Focus' && !view.pin) pick(view.state.cards[0]?.key);
+        change(name, false);
+      });
+      press(b, name === view.camera);
+      cams.append(b);
+    }
+    const orbit = button('Auto-Orbit', () => change(view.camera, !view.auto));
+    press(orbit, false);
+    cams.append(orbit);
+    inner.append(cams, button('Reset View', () => change('Command', false), 'b3v-btn'));
+    view.dock.append(inner);
+    view.inspector = window.DASH_APP.use('belt3d-actions', { view, named, matches, pick });
+    view.nav = h('div', 'b3-nav');
+    for (const [label, glyph, delta] of [['Previous card', '‹', -1], ['Next card', '›', 1], ['Close', '×', 0]]) {
+      const b = button(glyph, () => delta ? view.inspector.move(delta) : pick(null), 'b3-close');
+      b.setAttribute('aria-label', label);
+      view.nav.append(b);
+    }
+    view.statusRow = h('div', 'b3-status-row');
+    view.focusCam = button('Focus Cam', () => {
+      if (view.listMode) setMode(false);
+      change('Focus', false);
+      view.stage.scrollIntoView({ block: 'nearest' });
+    }, 'b3v-btn b3-focus');
+  }
+
   function build(ctx) {
-    const h = ctx.h, root = h('div', 'b3');
+    const h = ctx.h, root = h('div', 'b3 b3v');
     view.stage = h('div', 'b3-stage');
     view.labels = h('div', 'b3-labels');
-    // The header strip: every state's count, and each step's of the running cards, so it never changes length; full
-    // screen, the full-screen button joins it after the counts (fullTool).
-    view.sum = h('div', 'b3-sum b3-glass');
-    const ks = h('span', 'b3-ks');
-    Object.keys(HEAD).forEach((k) => {
-      const s = h('span', `b3-k b3-k-${k}`);
-      view.counts[k] = h('b', null, '0');
-      s.append(h('i'), HEAD[k], view.counts[k]);
-      ks.append(s);
-      if (k === 'run') {
-        const steps = h('span', 'b3-steps');
-        view.steps = NAMES.map((n) => { const x = h('span', 'b3-step z'); x.append(n, h('b', null, '0')); steps.append(x); return x; });
-        ks.append(steps);
-      }
-    });
-    view.sum.append(ks);
+    controls(h);
+
     // The column heads over the lanes, and the bays' heads.
     view.heads = ['Card', ...NAMES, 'Right now'].map((n, i) => {
       const el = h('div', 'b3-lb b3-hd');
@@ -775,7 +905,7 @@
     view.labels.append(...view.heads, ...view.bayHeads.map((b) => b.el));
     view.tip = h('div', 'b3-tip b3-glass');
     view.tip.hidden = true;
-    const tipTop = h('div'), tipNo = h('b'), tipTitle = document.createTextNode('');
+    const tipTop = h('div'), tipNo = h('b'), tipTitle = h('span');
     tipTop.append(tipNo, tipTitle);
     const tipSmall = h('small'), tipDot = h('i'), tipSay = document.createTextNode('');
     tipSmall.append(tipDot, tipSay);
@@ -784,24 +914,18 @@
     view.detail = h('aside', 'b3-detail b3-glass');
     view.detail.setAttribute('aria-live', 'polite');
     view.detail.toggleAttribute('inert', true);
-    view.close = h('button', 'b3-close', '×');
-    view.close.type = 'button'; view.close.setAttribute('aria-label', 'Close');
-    view.close.addEventListener('click', () => pick(null));
-    view.detail.append(view.close);
+    view.detail.append(view.nav);
     view.note = h('p', 'warn-note b3-note');
-    view.note.hidden = true;
-    // The details are the panel's, not the stage's: beside the floor they lie over the stage's right, and on a phone,
-    // with no room beside it, they open below it (app.css).
-    view.stage.append(...buildDeck(h), view.labels, view.sum, view.note, view.tip);
-    // On a phone, the lanes' list in the floor's place (app.css).
-    const flat = h('div', 'b3-phone');
+    view.stage.append(...buildDeck(h), view.labels, view.tip, view.dock);
     view.list = h('ol', 'b3-list');
-    view.list.setAttribute('aria-label', 'Cards on the belt: each card, its step and its minutes there');
-    flat.append(h('p', 'b3-list-note', 'Each card on the belt: the step it is in and its minutes there. A wider screen shows the 3D floor.'), view.list);
-    root.append(view.stage, view.detail, flat);
+    view.list.hidden = true;
+    view.list.setAttribute('aria-label', 'Factory cards');
+    view.body = h('div', 'b3-body');
+    view.body.append(view.stage, view.list, view.detail);
+    root.append(view.sum, view.note, view.body);
+    view.note.hidden = true;
     view.root = root;
     if (typeof window.IntersectionObserver === 'function') {
-      view.inView = false;
       new window.IntersectionObserver((es) => { view.inView = es.some((e) => e.isIntersecting); wake(); }).observe(root);
     }
     document.addEventListener('visibilitychange', wake);
@@ -837,6 +961,7 @@
       if (!view.root) { build(ctx); fullTool(ctx, el); }
       if (el.firstChild !== view.root) el.replaceChildren(view.root);
       view.cards = model(d);
+      if (!view.state) view.pin = (view.cards.find(backWay) || view.cards[0])?.key ?? null;
       view.deck = d.deck && typeof d.deck === 'object' ? d.deck : null;
       view.byKey = new Map(view.cards.map((c) => [c.key, c]));
       view.byIssue = new Map();

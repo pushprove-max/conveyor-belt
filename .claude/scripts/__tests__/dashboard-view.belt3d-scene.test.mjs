@@ -7,14 +7,15 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { register, createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { deliver, next, full, tick, frames, settle, expand, iso, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, full, tick, frames, settle, expand, iso, T0, STORE } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const VIEW = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../dashboard');
 const THREE_URL = pathToFileURL(path.join(VIEW, 'vendor/three/three.module.min.js')).href;
 const STUB = `data:text/javascript,${encodeURIComponent(`export * from ${JSON.stringify(THREE_URL)};
 export class WebGLRenderer { constructor() { this.domElement = document.createElement('canvas'); this.shadowMap = {}; this.capabilities = { getMaxAnisotropy: () => 1 }; }
-  setPixelRatio() {} setSize(w, h) { globalThis.sized = [w, h]; } render() {} }
+  setPixelRatio() {} setSize(w, h) { globalThis.sized = [w, h]; }
+  render(scene, camera) { this.domElement.onFrame?.(scene, camera); } }
 export class PMREMGenerator {
   fromScene(room) {
     globalThis.pmrem = { room, disposed: false, resources: [] };
@@ -159,7 +160,7 @@ const PANEL_SCENE = `HTMLCanvasElement.prototype.getContext = function (k) { ret
   window.DASH_BELT3D_SCENE = { createScene(o) {
     window.b3hover = o.hover; window.b3pick = o.pick; window.b3wake = o.wake;
     return {
-      frame(st, dt) { window.b3frames.push({ motion: st.motion, open: st.open, rows: st.rows.length, cards: st.cards.length, cardKeys: st.cards.map((c) => c.key), dt }); return true; },
+      frame(st, dt) { window.b3frames.push({ camera: st.camera, selected: st.selected, motion: st.motion, open: st.open, rows: st.rows.length, cards: st.cards.length, cardKeys: st.cards.map((c) => c.key), dt }); return true; },
       resize() { window.b3resizes += 1; },
     };
   } };`;
@@ -179,10 +180,10 @@ function clockSnap() {
   return d;
 }
 
-async function openPanel(opts = {}) {
+async function openPanel(opts = {}, snapshot = clockSnap()) {
   const w = v2({ tab: 'belt3d', list: ['belt3d'], extra: PANEL_SCENE, ...opts });
   expand(w, 'belt3d');
-  deliver(w, clockSnap());
+  deliver(w, snapshot);
   const stage = $(w, '.b3-stage');
   stage.getClientRects = () => [{ left: 0, top: 0, width: 1200, height: 700 }];
   stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1200, height: 700 });
@@ -190,6 +191,114 @@ async function openPanel(opts = {}) {
   frames(w);
   return { w, stage };
 }
+
+test('belt3d: a restored canvas resumes the floor without overriding a chosen List', async () => {
+  const { w, stage } = await openPanel();
+  try {
+    const canvas = w.document.createElement('canvas');
+    stage.append(canvas);
+    const modes = w.document.querySelectorAll('.b3v-strip .b3v-seg button');
+    for (const list of [false, true]) {
+      if (list) modes[1].click();
+      canvas.dispatchEvent(new w.Event('webglcontextlost'));
+      assert.ok(stage.hidden && modes[0].disabled);
+      const before = w.b3frames.length;
+      canvas.dispatchEvent(new w.Event('webglcontextrestored'));
+      frames(w);
+      assert.equal(stage.hidden, list);
+      assert.equal(modes[0].disabled, false);
+      assert.equal(w.b3frames.length > before, !list);
+    }
+  } finally { w.close(); }
+});
+
+test('belt3d: a failed push without a fix card cannot send Retry', async () => {
+  const d = clockSnap();
+  d.panels.belt3d.data.needs.push({ repo: 'sample', card: 'push', issue: 0, kind: 'blocked', title: 'Push failed' });
+  const { w } = await openPanel({}, d);
+  try {
+    w.b3pick('sample:push');
+    assert.match($(w, '.b3-detail.open').textContent, /Push failed/);
+    assert.deepEqual([...w.document.querySelectorAll('.b3-actions button')].map((b) => b.textContent), ['Open Needs you →']);
+  } finally { w.close(); }
+});
+
+test('belt3d: Test counts the stuck lane and inspector navigation follows the filter and focuses the crate', async () => {
+  const { w, stage } = await openPanel();
+  try {
+    const testStep = w.document.querySelectorAll('.b3v-pill.step')[3];
+    assert.equal(testStep.querySelector('b').textContent, '2');
+    testStep.click();
+    w.b3pick('sample:c2-13');
+    $(w, '[aria-label="Next card"].b3-close').click();
+    assert.match($(w, '.b3-detail.open h2').textContent, /#9/);
+    $(w, '[aria-label="Previous card"].b3-close').click();
+    stage.scrollIntoView = () => {};
+    $(w, '.b3-focus').click();
+    frames(w);
+    assert.equal(w.b3frames.at(-1).rows, 2);
+    assert.equal(w.b3frames.at(-1).camera, 'Focus');
+    assert.equal(w.b3frames.at(-1).selected, 'sample:c2-13');
+  } finally { w.close(); }
+});
+
+test('belt3d: a stuck reason links to the file in the issue repository', async () => {
+  const d = clockSnap();
+  d.panels.belt3d.data.needs[1].reason = 'see `lib/a.sh:12`';
+  const { w } = await openPanel({}, d);
+  try {
+    w.b3pick('sample:c2-13');
+    assert.equal($(w, '.b3-detail .why a').href, 'https://github.com/example/sample-project/blob/HEAD/lib/a.sh#L12');
+  } finally { w.close(); }
+});
+
+// The old floor forced Eastern time. The list and the inspector must keep the same selection and local time.
+test('belt3d: a rework selection survives switching views with the local 24-hour clock', async () => {
+  const { w, stage } = await openPanel({ store: { [STORE]: JSON.stringify({ time: '24-hour' }) } });
+  try {
+    const clock = new Date(w.clock), pad = (n) => String(n).padStart(2, '0');
+    assert.equal($(w, '.b3-ro.bl').textContent, [clock.getHours(), clock.getMinutes(), clock.getSeconds()].map(pad).join(':'));
+    $(w, '.b3-k-rework').click();
+    const modes = w.document.querySelectorAll('.b3v-strip .b3v-seg button');
+    modes[1].click();
+    assert.equal(stage.hidden, true);
+    const selected = $(w, '.b3-list [aria-pressed=true]');
+    assert.match(selected.textContent, /#63/);
+    assert.equal(selected.querySelectorAll('.pips i').length, 6);
+    assert.match($(w, '.b3-detail.open .b3-return').textContent, /Fix → Review at \d\d:\d\d$/);
+    modes[0].click();
+    frames(w);
+    assert.equal(stage.hidden, false);
+    assert.deepEqual([...w.b3frames.at(-1).cardKeys], ['sample:c3-63']);
+  } finally { w.close(); }
+});
+
+// A missing context used to leave a blank stage. Even cards outside the three bay slots need their live actions.
+test('belt3d: without WebGL a fourth queued issue can be found, inspected and held', async () => {
+  const w = v2({ tab: 'belt3d', extra: 'HTMLCanvasElement.prototype.getContext = () => null;' });
+  try {
+    const d = full(), queue = d.panels.belt3d.data.queue.next;
+    queue.push({ ...queue[0], issue: 22 }, { repo: 'widgetshop', issue: 23, title: 'More work' });
+    expand(w, 'belt3d');
+    deliver(w, d);
+    await settle();
+    assert.equal($(w, '.b3-list').hidden, false);
+    assert.match($(w, '.b3-note').textContent, /WebGL/);
+    const field = $(w, '.b3v-find');
+    field.value = '#23';
+    field.dispatchEvent(new w.Event('input'));
+    const rows = w.document.querySelectorAll('.b3-list > li');
+    assert.equal(rows.length, 1);
+    rows[0].click();
+    assert.match($(w, '.b3-detail.open').textContent, /More work/);
+    const hold = $(w, '.b3-actions button');
+    hold.click();
+    assert.equal(w.posts.some((p) => p.url === 'control'), false);
+    hold.click();
+    await settle();
+    assert.deepEqual(w.posts.find((p) => p.url === 'control')?.body, { repo: 'widgetshop', action: 'hold', args: ['23'] });
+  } finally { w.close(); }
+});
 
 test('belt3d redraw must drop the Test clock and file progress while getting ready', async () => {
   const { w } = await openPanel();
@@ -366,6 +475,38 @@ test('belt3d panel: hovering the same key repositions tooltip and refreshes cont
     w.b3hover(null, 0, 0);
     assert.equal(tip.hidden, true, 'leaving hover hides tooltip');
   } finally { w.close(); }
+});
+
+// A narrow scene must still submit its lanes and all four bays to Three.js when the camera changes.
+test('belt3d scene: compact cameras render the selected crate, return arc and both rows of bays', () => {
+  const s = open(390, 700), lane = row('sample:c1-1');
+  lane.back = { from: 1, to: 2 };
+  lane.at = 2;
+  const card = { key: lane.key, kind: 'run', row: 0, at: 2, bay: null, badge: el() };
+  let scene, camera;
+  s.host.querySelector('canvas').onFrame = (world, cam) => { scene = world; camera = cam; };
+  const model = { ...state([lane], [card]), selected: card.key };
+  const views = new Set();
+  for (const preset of ['Command', 'Hero', 'Top', 'Focus']) {
+    s.frame({ ...model, camera: preset }, 0.016);
+    views.add(camera.position.toArray().join(','));
+  }
+  assert.equal(views.size, 4);
+  const bays = [];
+  let arc, crate;
+  scene.traverseVisible((o) => {
+    if (bayEls.includes(o.element)) bays.push(o.position);
+    if (o.isLine && !o.isLineSegments) arc = o;
+    if (o.userData.card === card.key) crate = o.parent;
+  });
+  assert.equal(bays.length, 4);
+  assert.equal(new Set(bays.map((p) => p.z)).size, 2);
+  assert.equal(new Set(bays.map((p) => p.x)).size, 2);
+  assert.ok(arc.scale.x > 0, 'Review to Fix travels right');
+  assert.equal(arc.parent.position.x + arc.scale.x, crate.position.x);
+  const before = camera.position.clone();
+  s.frame({ ...model, camera: 'Focus', auto: true, motion: true }, 0.05);
+  assert.ok(camera.position.distanceTo(before) > 0, 'auto-orbit moves the focus camera');
 });
 
 // Bug it catches: departing crates kept CSS2DObject tag/badge attached while fading out, so CSS2DRenderer re-appended
