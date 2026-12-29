@@ -21,7 +21,7 @@ made, by this clock, which names the kept snapshot whose lag the Board's Health 
 after a line that changed something (a content line) or a stream that went down. Changes to figures and actions alone
 wait until the next publication or urgent change. Beats and clock lines leave it as it is.
 After every line, and every TICK seconds, it replaces <dashboard folder>/stream-alive.json (ALIVE: {heardAt,
-host}, under ALIVE_MAX bytes), units-feed.json (below) and idle.json (IDLE: {idle, since}, idle_doc: idle after
+host}, under ALIVE_MAX bytes) and idle.json (IDLE: {idle, since}, idle_doc: idle after
 IDLE_AFTER s of a live stream with no content line, cleared by the next one; dashboard.sh's cycle runs every 600 s
 while it is set); dashboard.sh's heartbeat copies the alive file into alive.js, and the page counts the stream's age
 from that. After a line that changed something it
@@ -38,7 +38,8 @@ A stream that ends, or says nothing for DEAD seconds (the host beats every 10 s)
 down its last snapshot stays, marked stale (live false, with heardAt), and records is null only until every record
 has sent one. stream-alive.json is written at least every TICK seconds while this runs, so its age says whether it
 does (dashboard_panels.sh stream_conv). Pulse reads units-feed.json: stream.json as it would be now, each snapshot
-cut to what Pulse draws, written as often as the alive file, as Pulse takes its age for the feed's.
+cut to what Pulse draws. Figures alone wait for the next tick, action or urgent change. Its mtime
+is refreshed even when the bytes stay the same, as Pulse takes its age for the feed's.
 Test seams: CONVEYOR_STREAM_DEAD, CONVEYOR_STREAM_TICK and CONVEYOR_STREAM_BACKOFF (the first wait, s).
 """
 import calendar
@@ -310,18 +311,19 @@ def config(main):
 
 FIGURES = ('tokens', 'usd', 'usdKnown', 'notPriced', 'reading')   # a live card's figures: its counts, and whether its usage is read yet
 # watch.py sends the turn count, last output time and current action in live. Only snapshots carry live.at.
-LIVE_FIGURES = ('turns', 'lastOutputAt', 'action', 'actionAt')
+LIVE_FIGURES = ('turns', 'lastOutputAt')
+LIVE_ACTIONS = ('action', 'actionAt')
 
 
-def figures_only(old, new):
-    """True if only figures or actions can have changed since the previous live overlay.
+def figures_only(old, new, live_fields=LIVE_FIGURES):
+    """True if only figures and the named live fields can have changed since the previous overlay.
     The first overlay and changes to cards, steps, files or atEnd are urgent."""
     def rest(c):
         if not isinstance(c, dict):
             return c
         c = {k: v for k, v in c.items() if k not in FIGURES}
         if isinstance(c.get('live'), dict):
-            c['live'] = {k: v for k, v in c['live'].items() if k not in LIVE_FIGURES}
+            c['live'] = {k: v for k, v in c['live'].items() if k not in live_fields}
         return c
     return isinstance(old, dict) and old.keys() == new.keys() and all(rest(old[k]) == rest(new[k]) for k in new)
 
@@ -347,19 +349,33 @@ def idle_doc(d, content, now):
     return {'idle': idle, 'since': iso(content + IDLE_AFTER if idle else content)}
 
 
-def put(out, d, whole=True, idle=None):
-    """<out>/stream.json replaced by d, whole: a reader never sees half of it; with whole false (a line that changed
-    nothing, a tick, or a deferred live line) it is left as it is. Then <out>/units-feed.json: the same, each snapshot cut to what Pulse draws
-    (units_doc), so it stays under the cap Pulse reads under as the history grows. Then <out>/stream-alive.json
-    (alive_doc), the same way, and last <out>/idle.json (idle: idle_doc's), when given. True when all were written."""
+def put(out, d, whole=True, idle=None, feed=None, defer_units=False):
+    """Replace stream.json when whole, then refresh Pulse, alive and (when given) idle, each atomically.
+    Feed owns the last successful Pulse bytes under wlock. The startup error has no feed."""
     tmp = os.path.join(out, '.stream.json.%d' % threading.get_ident())
-    docs = ([('stream.json', d)] if whole else []) + [('units-feed.json', units_doc(d)), (ALIVE, alive_doc(d))] + ([(IDLE, idle)] if idle else [])
+    units = 'units-feed.json'
+    docs = ([('stream.json', d)] if whole else []) + [(units, d), (ALIVE, alive_doc(d))] + ([(IDLE, idle)] if idle else [])
     try:
         for name, doc in docs:
-            with open(tmp, 'w') as f:
-                json.dump(doc, f, separators=(',', ':'))
+            path = os.path.join(out, name)
+            if name == units:
+                last = feed.units_bytes if feed else None
+                data = last if defer_units and last is not None else json.dumps(units_doc(doc), separators=(',', ':')).encode()
+                if data == last:
+                    try:
+                        os.utime(path, None)
+                        continue
+                    except FileNotFoundError:
+                        pass  # Recreate a removed file with the same bytes.
+                with open(tmp, 'wb') as f:
+                    f.write(data)
+            else:
+                with open(tmp, 'w') as f:
+                    json.dump(doc, f, separators=(',', ':'))
             os.chmod(tmp, 0o644)
-            os.replace(tmp, os.path.join(out, name))
+            os.replace(tmp, path)
+            if name == units and feed:
+                feed.units_bytes = data
     except OSError as e:
         sys.stderr.write(f'dashboard_stream: could not write the feed: {e}\n')
         try:
@@ -426,6 +442,8 @@ class Feed:
         self.gone = False               # the host file changed: stream.json is no longer this feed's
         self.owed = False               # the last write of stream.json failed (put()): write() tries it again
         self.stream_pending = False     # a deferred live change waits to be flushed to stream.json before publish
+        self.units_bytes = None
+        self.units_pending = False      # an early stream.json flush must not also flush Pulse
         self.content = time.time()      # when the last content line came (the feed's start before the first): idle_doc
 
     # ---- one record's stream ----
@@ -633,6 +651,7 @@ class Feed:
 
     def take(self, rec, ev):
         kind, now, changed, slow = ev.get('type'), time.time(), False, False
+        action_changed = False
         with self.lock:
             rec['heardAt'] = now
             if kind == 'snapshot' and isinstance(ev.get('snap'), dict):
@@ -646,7 +665,11 @@ class Feed:
             elif kind in ('same', 'loop', 'issuesNow'):
                 changed = {'same': self.take_same, 'loop': self.take_loop, 'issuesNow': self.take_issues_now}[kind](rec, ev, now)
             elif kind == 'live' and isinstance(ev.get('cards'), dict) and rec['snap'] is not None:
-                slow = figures_only(rec['overlay'], ev['cards'])
+                if figures_only(rec['overlay'], ev['cards']):
+                    self.units_pending = True
+                    slow = True
+                elif figures_only(rec['overlay'], ev['cards'], LIVE_FIGURES + LIVE_ACTIONS):
+                    action_changed = slow = True
                 rec['overlay'] = ev['cards']
                 changed = True
             elif kind == 'retried' and isinstance(ev.get('cards'), list):
@@ -659,11 +682,10 @@ class Feed:
                 self.take_error(rec, ev, now)
                 changed = True
             self.content = now if changed else self.content  # a content line ends idle (idle_doc); a beat or clock line does not
-        # For an urgent change, stream.json is replaced before the publisher is told, so a publish that starts at once
-        # reads this change; a line that changed nothing (a beat, a clock line) or a deferred live line replaces
-        # only the small files now (put), and deferred changes are flushed to stream.json before the next publish
-        # or urgent write.
-        self.write(changed and not slow, pending=changed and slow)
+        # Urgent changes reach stream.json before the publisher wakes. Figures and actions wait for
+        # publication or an urgent write there. Pulse gets actions now, but figures alone wait for
+        # the next tick, action or urgent change. Every line refreshes alive and idle.
+        self.write(changed and not slow, pending=changed and slow, refresh_units=action_changed)
         if changed:
             if not slow:
                 self.urgent.set()
@@ -671,8 +693,7 @@ class Feed:
         return kind == 'snapshot'
 
     def down(self, rec, why, unreachable):
-        # A refusal that repeats the last one (still down, the same error) changes nothing: as take()'s line that
-        # changed nothing, it replaces only the small files and builds no data.js.
+        # A repeated refusal refreshes the feed without asking for a data.js build.
         with self.lock:
             changed = rec['up'] or rec['error'] != why or rec['unreachable'] != unreachable
             if rec['up']:
@@ -719,8 +740,10 @@ class Feed:
             out_belt.append(nb)
         return dict(snap, belt=out_belt) if changed else snap
 
-    def doc(self):
+    def doc(self, refresh_units=False):
         with self.lock:
+            if refresh_units:
+                self.units_pending = False
             recs = list(self.recs)
             # A record whose stream is open but whose last snapshot failed is stale like one whose stream is down: its
             # age is that of its last good snapshot, and its error is the failure.
@@ -743,10 +766,10 @@ class Feed:
                                'rebuilding': [{'repo': r['repo'], 'lag': max(0, int(time.time() - r['keptAt'])), 'keptAt': iso(r['keptAt'])}
                                               for r in recs if r['keptAt'] is not None and not stale(r)]}}
 
-    def write(self, whole=True, pending=False):
+    def write(self, whole=True, pending=False, refresh_units=False):
         # One write at a time: a document built earlier never replaces one built later; none once the host file changed.
         # whole: stream.json too (put). pending: a deferred live change whose stream.json write waits for the next
-        # whole write or publish (flush_stream), while the small files (units-feed, alive, idle) are still written now.
+        # whole write or publish (flush_stream). A tick or action refreshes Pulse even without a whole write.
         # A stream.json that could not be written (owed) is written by each write after, a line that changed nothing or
         # a tick too, until one works; then data.js is built from it.
         with self.wlock:
@@ -756,7 +779,7 @@ class Feed:
             whole = whole or owed
             if pending:
                 self.stream_pending = True
-            ok = self._write(whole=whole)
+            ok = self._write(whole=whole, refresh_units=whole or refresh_units)
             if whole:
                 self.owed = not ok
                 if ok:
@@ -772,7 +795,7 @@ class Feed:
                 return False
             if not (self.stream_pending or self.owed):
                 return True
-            ok = self._write(whole=True)
+            ok = self._write(whole=True, refresh_units=False)
             self.owed = not ok
             if ok:
                 self.stream_pending = False
@@ -836,11 +859,12 @@ class Feed:
         self._run_publish()
         end()
 
-    def _write(self, d=None, whole=True):
-        d = d or self.doc()
+    def _write(self, d=None, whole=True, refresh_units=True):
+        d = d or self.doc(refresh_units)
         with self.lock:
             content = self.content
-        return put(self.out, d, whole, idle_doc(d, content, time.time()))
+            defer_units = self.units_pending and not refresh_units
+        return put(self.out, d, whole, idle_doc(d, content, time.time()), self, defer_units)
 
     # ---- data.js, built again after a change: one build at a time, at most every GAP s (SLOW s for figures
     # and actions alone), and the changes during the wait or a build give one more ----
@@ -882,7 +906,7 @@ class Feed:
             if now != (self.cfg, None):
                 self.changed(now[0][0] if now[1] is None else now[0])
             # The alive file's age says this feed runs (stream_conv); stream.json and data.js stay as they are.
-            self.write(whole=False)
+            self.write(whole=False, refresh_units=True)
 
     def run(self):
         os.makedirs(self.out, exist_ok=True)

@@ -851,7 +851,9 @@ parts `/pulse` and the pane draw, so the Tests page's history does not grow it. 
 own settings, not the session's: the Board's folder outside the project checkout (`conveyor.sh state-dir --dashboard`, or `dashboard/` in the state folder on an older engine). When it cannot be named (no Board
 job here, or no state folder), each poll asks again, the board is read from the host, and a line under it says
 `units: the live feed's folder was not found (no Board job here, or its state folder cannot be named); reading the host`.
-While that file is fresh (written in the last 30 s), the board is read from it: once a second the mod looks at it, and
+The Board refreshes the file's date even when its contents stay the same. Pulse shows a new action
+at once. Changes to figures alone wait for the next feed update, every 10 s.
+While that file is fresh (updated in the last 30 s), the board is read from it: once a second the mod looks at it, and
 a file that changed is drawn at once (a rewrite that only moved its heartbeat, `stream.heardAt`, is not built into a
 board again), so a card's step or a control change is in the views within about 2 seconds; the minute's fetch then
 asks no host for the snapshots, nor for the test map when the feed has it (below); it still reads the lanes. A stream that is down keeps its last board, with a note under it:

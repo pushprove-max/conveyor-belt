@@ -513,11 +513,16 @@ class FiguresCoalescing(unittest.TestCase):
             sig0 = self._stat_sig(stream_path)
             f.content = time.time() - ds.IDLE_AFTER - 10
 
-            f.take(rec, self._live(20, 2, last_output_at="2026-01-02T03:04:07Z"))
-            f.take(rec, {"type": "beat"})
-            f.take(rec, self._live(30, 3, last_output_at="2026-01-02T03:04:08Z"))
-            f.write(whole=False)  # clean ticker tick during the burst must not flush stream.json
-            f.take(rec, self._live(40, 4, last_output_at="2026-01-02T03:04:09Z"))
+            units = os.path.join(out, "units-feed.json")
+            # A burst used to project and replace the entire Pulse feed on every line.
+            with mock.patch.object(ds, "units_doc", wraps=ds.units_doc) as project:
+                f.take(rec, self._live(20, 2, last_output_at="2026-01-02T03:04:07Z"))
+                f.take(rec, {"type": "beat"})
+                f.take(rec, self._live(30, 3, last_output_at="2026-01-02T03:04:08Z"))
+                f.take(rec, self._live(40, 4, last_output_at="2026-01-02T03:04:09Z"))
+                project.assert_not_called()
+            self.assertEqual(self._card(units)["live"]["turns"], 1)
+            f.write(whole=False, refresh_units=True)
 
             self.assertEqual(self._stat_sig(stream_path), sig0, "figures-only burst rewrote stream.json")
             self.assertEqual(self._card(stream_path)["tokens"], {"claude": 10, "codex": 0})
@@ -525,8 +530,7 @@ class FiguresCoalescing(unittest.TestCase):
             self.assertTrue(f.dirty.is_set(), "figures-only burst did not wake publisher")
             self.assertFalse(f.urgent.is_set(), "figures-only burst marked urgent")
             self.assertFalse(f.owed)
-            # Small files must still reflect the latest figures, heartbeat, and non-idle state immediately.
-            units_card = self._card(os.path.join(out, "units-feed.json"))
+            units_card = self._card(units)
             self.assertEqual(units_card["tokens"], {"claude": 40, "codex": 0})
             self.assertEqual(units_card["live"]["turns"], 4)
             with open(os.path.join(out, ds.ALIVE)) as fp:
@@ -536,22 +540,35 @@ class FiguresCoalescing(unittest.TestCase):
             with open(os.path.join(out, ds.IDLE)) as fp:
                 self.assertFalse(json.load(fp)["idle"], "figures-only live events did not clear idle.json")
 
-            # A tool call alone used to rewrite the entire stream for each new action.
-            f.take(rec, self._live(40, 4, action="Edit", last_output_at="2026-01-02T03:04:09Z"))
-            self.assertEqual(self._card(os.path.join(out, "units-feed.json"))["live"]["action"], "Edit")
+            # Pending figures must not hold back a new Pulse action or force an early stream.json write.
+            f.take(rec, self._live(41, 4, last_output_at="2026-01-02T03:04:09Z"))
+            f.take(rec, self._live(41, 4, action="Edit", last_output_at="2026-01-02T03:04:09Z"))
+            self.assertEqual(self._card(units)["live"]["action"], "Edit")
             self.assertEqual(self._stat_sig(stream_path), sig0, "action alone rewrote stream.json")
             self.assertFalse(f.urgent.is_set())
 
+            f.take(rec, self._live(42, 4, action="Edit", last_output_at="2026-01-02T03:04:09Z"))
             published, fake_publish = self._publish_recorder(stream_path)
             with mock.patch.object(ds, "SLOW", 0.0), mock.patch.object(ds, "GAP", 0.0), \
                     mock.patch.object(ds.subprocess, "Popen", side_effect=self._fake_popen(fake_publish)):
                 f.publish_next()
 
             self.assertEqual(len(published), 1)
-            self.assertEqual(published[0]["tokens"], {"claude": 40, "codex": 0})
+            self.assertEqual(published[0]["tokens"], {"claude": 42, "codex": 0})
             self.assertEqual(published[0]["live"]["turns"], 4)
             self.assertEqual(published[0]["live"]["action"], "Edit")
             self.assertFalse(f.stream_pending or f.dirty.is_set() or f.owed)
+            self.assertEqual(self._card(units)["tokens"]["claude"], 41)
+            f.write(whole=False, refresh_units=True)
+            self.assertEqual(self._card(units)["tokens"]["claude"], 42)
+
+            # A clean tick must keep Pulse fresh without replacing identical bytes.
+            os.utime(units, (1, 1))
+            before = os.stat(units)
+            f.write(whole=False, refresh_units=True)
+            after = os.stat(units)
+            self.assertEqual(after.st_ino, before.st_ino)
+            self.assertGreater(after.st_mtime_ns, before.st_mtime_ns)
 
     def test_step_change_clears_stale_live_data_immediately_without_duplicate_write(self):
         with tempfile.TemporaryDirectory() as out:
@@ -640,12 +657,12 @@ class FiguresCoalescing(unittest.TestCase):
             real_put, real_write, real_flush = ds.put, f.write, f.flush_stream
             first_whole = [True]
 
-            def gated_put(out_dir, d, whole=True, idle=None):
+            def gated_put(out_dir, d, whole=True, idle=None, *args):
                 if whole and first_whole[0]:
                     first_whole[0] = False
                     in_flush.set()
                     self.assertTrue(allow_flush_end.wait(5), "test barrier allow_flush_end timed out")
-                return real_put(out_dir, d, whole=whole, idle=idle)
+                return real_put(out_dir, d, whole, idle, *args)
 
             def gated_flush():
                 ok = real_flush()

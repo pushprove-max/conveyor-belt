@@ -210,7 +210,7 @@ let feedAt = -1
 // The feed text that board came from, its heartbeat left out (feedText): set with feedAt, so a rewrite that only beat
 // is not drawn again.
 let feedKey: string | null = null
-// The Board rewrites units-feed.json at least every 10 s with only stream.heardAt moved: the text with that left
+// The Board refreshes units-feed.json even when only stream.heardAt moved: the text with that left
 // out says whether the board changed. A stream that is down keeps it, as its note gives that time.
 const feedText = (text: string) => {
   try {

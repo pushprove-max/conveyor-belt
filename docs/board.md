@@ -976,7 +976,8 @@ its head, for example **Dismiss all** in Declined. Until that update, the button
 it, with the latest count.
 
 A running card's step changes on the Board at once. Its action, cost, tokens, reply count and time since its
-last output can be up to 15 s behind. Pulse shows the new action at once. If the page cannot keep its
+last output can be up to 15 s behind. Pulse shows the new action at once. Its figures can be up to
+10 s behind. If the page cannot keep its
 live connection open, it reads the Board's data every 15 s, and the action and figures can be up to 30 s behind.
 
 On the belt, a running card shows the model of its step with the effort beside it, for example "Claude Opus 5.6 at
