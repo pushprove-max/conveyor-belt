@@ -152,9 +152,11 @@ test('Release: the notes link and guarded step buttons must stay with their own 
   assert.equal(cards().length, 2);
   const [a, b] = cards();
   // A row puts short controls beside the version and wraps longer ones against the left edge.
+  // Bug it catches (follow-up of #4496): .release-red .release-version kept height: 28px from .release-info .release-version,
+  // making the wrapped summary card at 390 px 6 px taller than the mockup and pushing the three step cards down.
   const style = w.document.createElement('style');
   w.document.head.append(style);
-  for (const width of [1440, 1280]) {
+  for (const width of [1440, 1280, 390]) {
     style.textContent = cssAt(width);
     for (const card of [a, b]) {
       const head = card.querySelector('.release-head');
@@ -163,6 +165,7 @@ test('Release: the notes link and guarded step buttons must stay with their own 
       assert.equal(box.flexDirection, card === b ? 'row' : 'column');
       assert.equal(box.alignItems, 'center');
       assert.equal(box.gap, card === b ? '8px' : '12px');
+      assert.equal(w.getComputedStyle(card.querySelector('.release-version')).height, card === b ? 'auto' : '28px');
     }
   }
   style.remove();
