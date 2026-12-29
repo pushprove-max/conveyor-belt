@@ -4,32 +4,593 @@
 # in a bash that has loaded the builtins (tools/sh-accel/load.sh, through BASH_ENV), in a process group of its own and
 # pinned to the slot's core, as the worker that starts it is. It is sourced, not run as a script: bash then holds no
 # descriptor of this file, whose read offset each fork would share. It makes itself the subreaper of what it starts,
-# once; starts the slot's state daemon (pylib.state --daemon on <sock>.stdb, its pid in <sock>.stdb.pid); writes 0 to
-# <ready file> once it listens
+# once; starts the slot's state daemon (pylib.state --daemon on <sock>.stdb, its pid in <sock>.stdb.pid); preloads the
+# engine's library functions once (into <sock>.preload) so fx_in and loop forks skip reading unchanged function-only
+# libraries and function bodies; writes 0 to <ready file> once it listens
 # (anything else: it did not start, and its error output says why); and serves zygote_call on <sock>
 # (tools/sh-accel/conveyor_builtins.c) until <owner pid>, the runner, has ended. <room> is room alone: a fork shows its
 # caller's command line in the space this shell's own takes.
 # Each call runs in a fork, from the line after zygote_serve on: with each variable this shell exported unset, no trap,
-# a new $RANDOM and SECONDS, it sources the call's file (ZYG_REQ) and exits with what that returns. A fork is a copy:
-# nothing a call sets reaches this shell or the next call.
-zy_s=$1 zy_o=$2 zy_r=$3
+# a new $RANDOM and SECONDS, it keeps the preloaded functions for `# zyg:fx` and `# zyg:loop` calls (unsetting them for
+# other calls so `declare -F` matches a fresh bash), sources the call's file (ZYG_REQ) and exits with what that
+# returns. A fork is a copy: nothing a call sets reaches this shell or the next call.
+zy_s=$1 zy_o=$2 zy_r=$3 zy_e=$4
 { type zygote_serve > /dev/null 2>&1 && subreaper; } \
   || { echo "zygote: the builtins are not loaded, or this shell could not be made the subreaper" >&2; echo 1 > "$zy_r"; exit 1; }
 # The daemon's first line says it listens. Its pipe stays open: a daemon that writes to its stdout later is not ended
 # by a closed pipe. A fork does not hold it (zygote_call closes each descriptor that is not the caller's).
 # It runs in the engine folder: -m puts the folder it runs in first on the path, so a pylib/ elsewhere is never run.
-exec {zy_d}< <(cd "$4" && PYTHONPATH="$4" exec python3 -S -m pylib.state --daemon "$zy_s.stdb")
+exec {zy_d}< <(cd "$zy_e" && PYTHONPATH="$zy_e" exec python3 -S -m pylib.state --daemon "$zy_s.stdb")
 zy_p=$!
 # Its pid, for the CPU time of each case (tests/zygcall.sh zyg_ticks).
 { read -r -u "$zy_d" zy_v && [ "$zy_v" = ready ] && echo "$zy_p" > "$zy_s.stdb.pid"; } \
   || { echo "zygote: the state daemon did not start" >&2; echo 1 > "$zy_r"; exit 1; }
+
+# Preload the engine's library functions once before zygote_serve. Pure function-only libraries are skipped completely
+# in forks; mixed libraries run only their top-level code in each fork so paths.sh, records.sh and control.sh see the
+# fork's CONVEYOR_MAIN, HOME, XDG_CONFIG_HOME and pack. Files whose functions reference BASH_SOURCE are sourced from
+# $zy_e/lib during preload so BASH_SOURCE[0] keeps its real path; files the splitter cannot split cleanly or whose
+# stripped top-level code fails `bash -n` fall back to symlinks (loaded in full in each fork).
+zy_preload_src='' zy_preload_dir='' zy_pf=()
+zy_preload() {
+  local pd=$zy_s.preload info bs=() f v base=() rc=0
+  local -A bset=()
+  [ -f "$zy_e/conveyor.sh" ] && [ -f "$zy_e/commands/run.sh" ] && [ -d "$zy_e/lib" ] || return 0
+  rm -rf "$pd" && mkdir -p "$pd/lib" "$pd/init/main" "$pd/init/cards" "$pd/init/home" "$pd/init/cfg" || return 1
+  info=$(python3 -S - "$zy_e" "$pd" <<'PY'
+import os, re, shlex, subprocess, sys
+
+src, pd = sys.argv[1], sys.argv[2]
+lib_dir = os.path.join(src, "lib")
+pd_lib = os.path.join(pd, "lib")
+
+# Symlink entries of src other than lib, commands and conveyor.sh (each handled separately) and non-.sh files of src/lib.
+for entry in os.listdir(src):
+    if entry in ("lib", "commands", "conveyor.sh"):
+        continue
+    dst = os.path.join(pd, entry)
+    if not os.path.lexists(dst):
+        os.symlink(os.path.join(src, entry), dst)
+for entry in os.listdir(lib_dir):
+    if not entry.endswith(".sh"):
+        dst = os.path.join(pd_lib, entry)
+        if not os.path.lexists(dst):
+            os.symlink(os.path.join(lib_dir, entry), dst)
+
+texts = {}
+def read_lib(name):
+    if name not in texts:
+        try:
+            with open(os.path.join(lib_dir, name)) as fh:
+                texts[name] = fh.read()
+        except OSError:
+            texts[name] = None
+    return texts[name]
+
+# Scan only top-level code (not function bodies) so lazily-sourced dependencies like requires.sh are not preloaded.
+def find_sourced(text):
+    res = []
+    for m in re.finditer(r'(?:^|\n|&&|\|\||;|\{)[ \t]*\.[ \t]+"?\$(?:HERE|CODE|\{BASH_SOURCE\[0\]%/\*\})/([^"\s;&|)]+)"?', text):
+        rel = m.group(1)
+        if "$" in rel:
+            continue
+        if rel.startswith("lib/"):
+            dep = rel[4:]
+        elif "/" not in rel:
+            dep = rel
+        else:
+            continue
+        if dep.endswith(".sh") and os.path.isfile(os.path.join(lib_dir, dep)):
+            res.append(dep)
+    return res
+
+def run_sh_libs():
+    out = []
+    with open(os.path.join(src, "commands", "run.sh")) as fh:
+        for line in fh:
+            m = re.match(r'^\. "\$HERE/lib/([^"]+)"', line)
+            if m and os.path.isfile(os.path.join(lib_dir, m.group(1))):
+                out.append(m.group(1))
+    return out
+
+def match_heredoc(line, j):
+    m = len(line)
+    k = j + 2
+    strip_tabs = False
+    if k < m and line[k] == "-":
+        strip_tabs = True
+        k += 1
+    while k < m and line[k] in " \t":
+        k += 1
+    delim = []
+    while k < m and line[k] not in " \t\r\n;&|()<>":
+        if line[k] in "'\"":
+            q = line[k]
+            k += 1
+            while k < m and line[k] != q:
+                delim.append(line[k])
+                k += 1
+            if k < m:
+                k += 1
+        elif line[k] == "\\" and k + 1 < m:
+            delim.append(line[k + 1])
+            k += 2
+        else:
+            delim.append(line[k])
+            k += 1
+    return "".join(delim), strip_tabs, k
+
+def scan_state(line, st):
+    # mode stack entries: 'sq', 'dq', 'sub' (for $(...)), 'par' (nested parens inside $(...))
+    stack, pending = st
+    j = 0
+    m = len(line)
+    while j < m:
+        ch = line[j]
+        top = stack[-1] if stack else ""
+        if top == "asq":
+            if ch == "\\" and j + 1 < m:
+                j += 2
+                continue
+            if ch == "'":
+                stack.pop()
+            j += 1
+            continue
+        if top == "sq":
+            if ch == "'":
+                stack.pop()
+            j += 1
+            continue
+        if top == "dq":
+            if ch == "\\" and j + 1 < m:
+                j += 2
+                continue
+            if ch == '"':
+                stack.pop()
+                j += 1
+                continue
+            if ch == "$" and j + 1 < m and line[j + 1] == "(":
+                stack.append("sub")
+                j += 2
+                continue
+            j += 1
+            continue
+        if ch == "\\" and j + 1 < m:
+            j += 2
+            continue
+        if ch == "$" and j + 1 < m and line[j + 1] == "'":
+            stack.append("asq")
+            j += 2
+            continue
+        if ch == "'":
+            stack.append("sq")
+            j += 1
+            continue
+        if ch == '"':
+            stack.append("dq")
+            j += 1
+            continue
+        if ch == "$" and j + 1 < m and line[j + 1] == "(":
+            stack.append("sub")
+            j += 2
+            continue
+        if top == "sub":
+            if ch == "(":
+                stack.append("par")
+                j += 1
+                continue
+            if ch == ")":
+                stack.pop()
+                j += 1
+                continue
+        elif top == "par":
+            if ch == "(":
+                stack.append("par")
+                j += 1
+                continue
+            if ch == ")":
+                stack.pop()
+                j += 1
+                continue
+        if ch == "#":
+            if j == 0 or line[j - 1] in " \t;&|()":
+                break
+            j += 1
+            continue
+        if ch == "<" and j + 1 < m and line[j + 1] == "<":
+            if j + 2 < m and line[j + 2] == "<":
+                j += 3
+                continue
+            d, strip_t, k = match_heredoc(line, j)
+            if d:
+                pending.append((d, strip_t))
+            j = k
+            continue
+        j += 1
+    return (stack, pending)
+
+def match_fn(line):
+    m = re.match(r'^function[ \t]+([A-Za-z_][A-Za-z0-9_]*)(?:[ \t]*\(\))?[ \t]*([{(])', line)
+    if m:
+        return m.group(1), m.group(2)
+    m = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*([{(])', line)
+    if m:
+        return m.group(1), m.group(2)
+    return None, None
+
+def one_line_closed(line, opener, closer):
+    rest = line.rstrip("\r\n")
+    if opener == "{":
+        return bool(re.search(r'[;&][ \t]*\}([ \t]*[0-9]*>+[ \t]*[^ \t;&|#]+)*[ \t]*(#.*)?$', rest))
+    return bool(re.search(r'\)[ \t]*([0-9]*>+[ \t]*[^ \t;&|#]+)*[ \t]*(#.*)?$', rest)) and not re.search(r'\(\)[ \t]*\([ \t]*(#.*)?$', rest)
+
+def split_bash(text):
+    lines = text.splitlines(keepends=True)
+    n = len(lines)
+    i = 0
+    funcs = []
+    top = []
+    seen = set()
+    while i < n:
+        line = lines[i]
+        name, opener = match_fn(line)
+        if name is None:
+            top.append(line)
+            st = scan_state(line, ([], []))
+            i += 1
+            while i < n and (st[0] or st[1]):
+                ln = lines[i]
+                top.append(ln)
+                if st[1] and not st[0]:
+                    d, strip_t = st[1][0]
+                    if (ln.lstrip("\t") if strip_t else ln).rstrip("\r\n") == d:
+                        st[1].pop(0)
+                    i += 1
+                    continue
+                st = scan_state(ln, st)
+                i += 1
+            continue
+        if name in seen:
+            return None, None, False
+        seen.add(name)
+        closer = "}" if opener == "{" else ")"
+        body = [line]
+        st = scan_state(line, ([], []))
+        i += 1
+        closed = (not st[0] and not st[1] and one_line_closed(line, opener, closer))
+        while i < n and not closed:
+            ln = lines[i]
+            body.append(ln)
+            if st[1] and not st[0]:
+                d, strip_t = st[1][0]
+                if (ln.lstrip("\t") if strip_t else ln).rstrip("\r\n") == d:
+                    st[1].pop(0)
+                i += 1
+                continue
+            if not st[0] and ln.startswith(closer):
+                closed = True
+                i += 1
+                break
+            st = scan_state(ln, st)
+            i += 1
+        if not closed:
+            return None, None, False
+        funcs.append((name, "".join(body)))
+    return funcs, "".join(top), True
+
+run_libs = run_sh_libs()
+roots = [x for x in ("portable.sh", "nofsmonitor.sh", "paths.sh", "records.sh") if os.path.isfile(os.path.join(lib_dir, x))]
+roots.extend(run_libs)
+reachable = []
+seen_r = set()
+parsed = {}
+unsplit = set()
+fn_only = set()
+bs_files = []
+q = list(roots)
+while q:
+    name = q.pop(0)
+    if name in seen_r:
+        continue
+    seen_r.add(name)
+    reachable.append(name)
+    txt = read_lib(name)
+    if txt is None:
+        unsplit.add(name)
+        continue
+    funcs, top, ok = split_bash(txt)
+    if not ok:
+        unsplit.add(name)
+        continue
+    parsed[name] = (funcs, top)
+    exec_lines = [l for l in top.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    if not exec_lines:
+        fn_only.add(name)
+    for dep in find_sourced(top):
+        if dep not in seen_r:
+            q.append(dep)
+
+# Symlink any lib/*.sh not reachable (e.g. pack.sh called via bash "$SLOT_LIB/pack.sh", or lazy libs like requires.sh).
+for entry in os.listdir(lib_dir):
+    if entry.endswith(".sh") and entry not in seen_r:
+        dst = os.path.join(pd_lib, entry)
+        if not os.path.lexists(dst):
+            os.symlink(os.path.join(lib_dir, entry), dst)
+
+# Rewrite top-level source lines: skip fn_only libs, strip declare -F guards on mixed libs so their top-level code runs.
+decl_src_re = re.compile(
+    r'(\bdeclare\s+-F\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:>\s*/dev/null(?:\s+2>&1)?|&>/dev/null)?\s*\|\|\s*)(\.\s+"?(?:\$HERE|\$CODE|\$\{BASH_SOURCE\[0\]%/\*\})/(?:lib/)?([A-Za-z0-9_.-]+\.sh)"?)'
+)
+plain_src_re = re.compile(
+    r'(^|[;&|]\s*|\|\|\s*|&&\s*)(\.\s+"?(?:\$HERE|\$CODE|\$\{BASH_SOURCE\[0\]%/\*\})/(?:lib/)?([A-Za-z0-9_.-]+\.sh)"?)'
+)
+
+def rewrite_top(name, top):
+    out = []
+    key = name.replace("'", "")
+    for line in top.splitlines(keepends=True):
+        s = line.lstrip()
+        if not s or s.startswith("#"):
+            continue
+        def repl_decl(m):
+            tgt = m.group(3)
+            if tgt in fn_only:
+                return ":"
+            return m.group(2)
+        if decl_src_re.search(line):
+            line = decl_src_re.sub(repl_decl, line)
+        elif plain_src_re.search(line) and line[0] not in " \t":
+            def repl_plain(m):
+                tgt = m.group(3)
+                if tgt in fn_only:
+                    return m.group(1) + ":"
+                return m.group(0)
+            line = plain_src_re.sub(repl_plain, line)
+        out.append(line)
+    body = "".join(out)
+    if not body.strip():
+        return ""
+    if name in ("portable.sh", "nofsmonitor.sh", "paths.sh", "records.sh"):
+        return body
+    return f"[[ ${{_zt[{shlex.quote(key)}]:-}} ]] && return 0\n_zt[{shlex.quote(key)}]=1\n" + body
+
+to_check = []
+for name in reachable:
+    dst = os.path.join(pd_lib, name)
+    if name in unsplit:
+        os.symlink(os.path.join(lib_dir, name), dst)
+        continue
+    funcs, top = parsed[name]
+    if name in fn_only:
+        with open(dst, "w") as out:
+            out.write("")
+        continue
+    rewritten = rewrite_top(name, top)
+    if not rewritten.strip():
+        fn_only.add(name)
+        with open(dst, "w") as out:
+            out.write("")
+        continue
+    with open(dst, "w") as out:
+        out.write(rewritten)
+    to_check.append((name, dst))
+
+if to_check:
+    chk = subprocess.run(
+        ["bash", "-c", 'for f in "$@"; do bash -n "$f" 2>/dev/null || printf "%s\\n" "$f"; done', "_"] + [d for _, d in to_check],
+        stdout=subprocess.PIPE, text=True
+    )
+    bad_dsts = set(chk.stdout.splitlines())
+    for name, dst in to_check:
+        if dst in bad_dsts:
+            os.unlink(dst)
+            os.symlink(os.path.join(lib_dir, name), dst)
+            unsplit.add(name)
+
+# Files without BASH_SOURCE inside any function go into all-fns.sh (1 open total per file);
+# files with BASH_SOURCE inside any function are sourced directly from src/lib during preload.
+all_fns_chunks = []
+for name in reachable:
+    if name in unsplit:
+        continue
+    funcs, _ = parsed[name]
+    if any("BASH_SOURCE" in b for _, b in funcs):
+        bs_files.append(name)
+    else:
+        for _, b in funcs:
+            all_fns_chunks.append(b if b.endswith("\n") else b + "\n")
+
+with open(os.path.join(pd, "all-fns.sh"), "w") as out:
+    out.write("".join(all_fns_chunks))
+
+# Extract git() and envof() from conveyor.sh so preloaded forks reuse the engine's own definitions without copying them.
+c_envof = ""
+with open(os.path.join(src, "conveyor.sh")) as fh:
+    c_text = fh.read()
+c_funcs, _, c_ok = split_bash(c_text)
+if not c_ok:
+    raise SystemExit("conveyor.sh could not be split")
+for fn_name, body in c_funcs:
+    if fn_name == "git":
+        with open(os.path.join(pd, "all-fns.sh"), "a") as out:
+            out.write(body if body.endswith("\n") else body + "\n")
+    elif fn_name == "envof":
+        c_envof = body if body.endswith("\n") else body + "\n"
+if not c_envof:
+    raise SystemExit("envof() not found in conveyor.sh")
+
+# Rewrite conveyor.sh and the Zygote-safe command scripts into pd so `loop` calls keep preloaded functions too.
+src_lib_re = re.compile(r'(^|[;&| \t{])(\.[ \t]+"?\$HERE/lib/([A-Za-z0-9_.-]+\.sh)"?)')
+cmd_dir = os.path.join(src, "commands")
+pd_cmd = os.path.join(pd, "commands")
+os.makedirs(pd_cmd, exist_ok=True)
+loop_cmds = {"run.sh", "control.sh", "state-dir.sh", "snapshot.sh", "snapshot-inputs.sh", "check.sh", "cards.sh", "health.sh"}
+
+def rewrite_cmd_lines(text, is_snapshot=False):
+    out = []
+    for line in text.splitlines(keepends=True):
+        s = line.lstrip()
+        if not s or s.startswith("#"):
+            out.append(line)
+            continue
+        def repl_lib(m):
+            tgt = m.group(3)
+            if tgt in fn_only:
+                return m.group(1) + ":"
+            return f"{m.group(1)}. {shlex.quote(os.path.join(pd_lib, tgt))}"
+        line = src_lib_re.sub(repl_lib, line)
+        if is_snapshot:
+            line = line.replace(
+                '. "$HERE/commands/snapshot-inputs.sh"',
+                f'. {shlex.quote(os.path.join(pd_cmd, "snapshot-inputs.sh"))}',
+            )
+            line = line.replace(
+                '. "$HERE/lib/$l.sh"',
+                f'. {shlex.quote(pd_lib)}/"$l.sh"',
+            )
+        out.append(line)
+    return "".join(out)
+
+cmd_checks = []
+for entry in os.listdir(cmd_dir):
+    src_e = os.path.join(cmd_dir, entry)
+    dst_e = os.path.join(pd_cmd, entry)
+    if entry not in loop_cmds or not os.path.isfile(src_e):
+        if not os.path.lexists(dst_e):
+            os.symlink(src_e, dst_e)
+        continue
+    with open(src_e) as fh:
+        rew = rewrite_cmd_lines(fh.read(), is_snapshot=(entry == "snapshot.sh"))
+    if entry == "run.sh":
+        rew = rew.replace('\nrun "${2:-}"', '\nunset _zt\nrun "${2:-}"')
+    with open(dst_e, "w") as out:
+        out.write(rew)
+    cmd_checks.append((dst_e, src_e))
+
+# Build pd/conveyor.sh: keeps HERE pointing at src, initializes _zt, routes lib/ and ZYG_LOOP command sources through pd.
+c_out = []
+here_re = re.compile(r'^HERE=\.; \[\[ \$\{BASH_SOURCE\[0\]\} != \*/\* \]\] \|\| HERE=\$\{BASH_SOURCE\[0\]%/\*\}; HERE=\$\(cd "\$HERE" && pwd -P\)\s*$')
+for line in c_text.splitlines(keepends=True):
+    if here_re.match(line):
+        c_out.append(f"HERE={shlex.quote(src)}\ndeclare -A _zt=()\n")
+        continue
+    s = line.lstrip()
+    if s and not s.startswith("#"):
+        def repl_c_lib(m):
+            tgt = m.group(3)
+            if tgt in fn_only:
+                return m.group(1) + ":"
+            return f"{m.group(1)}. {shlex.quote(os.path.join(pd_lib, tgt))}"
+        line = src_lib_re.sub(repl_c_lib, line)
+        if line.strip() == '. "$HERE/commands/$CMD_RUN"':
+            c_out.append(f"P_DIR={shlex.quote(lib_dir)} _LANENOTE_DIR={shlex.quote(lib_dir)} SLOT_LIB={shlex.quote(lib_dir)}\n")
+            c_out.append(f'. {shlex.quote(pd_cmd)}/"$CMD_RUN"\n')
+            continue
+    c_out.append(line)
+pd_conveyor = os.path.join(pd, "conveyor.sh")
+if os.path.islink(pd_conveyor):
+    os.unlink(pd_conveyor)
+with open(pd_conveyor, "w") as out:
+    out.write("".join(c_out))
+cmd_checks.append((pd_conveyor, None))
+
+if cmd_checks:
+    chk = subprocess.run(
+        ["bash", "-c", 'for f in "$@"; do bash -n "$f" 2>/dev/null || printf "%s\\n" "$f"; done', "_"] + [d for d, _ in cmd_checks],
+        stdout=subprocess.PIPE, text=True
+    )
+    bad_cmds = set(chk.stdout.splitlines())
+    for dst_e, orig_e in cmd_checks:
+        if dst_e in bad_cmds:
+            os.unlink(dst_e)
+            if orig_e is not None:
+                os.symlink(orig_e, dst_e)
+
+# Build run-top.sh: runs top-level code only, skipping pure function-only libs.
+lines = [
+    "set -uo pipefail",
+    c_envof.rstrip("\n"),
+    "envof < <(env -0)",
+    f"HERE={shlex.quote(src)}",
+    "exec {LOGFD}>&2",
+    "declare -A _zt=()",
+]
+if os.path.isfile(os.path.join(lib_dir, "portable.sh")):
+    if "portable.sh" not in fn_only:
+        lines.append(f". {shlex.quote(os.path.join(pd_lib, 'portable.sh'))} || exit 1")
+    lines.append("p_path && p_tools || exit 1")
+if os.path.isfile(os.path.join(lib_dir, "nofsmonitor.sh")):
+    if "nofsmonitor.sh" not in fn_only:
+        lines.append(f". {shlex.quote(os.path.join(pd_lib, 'nofsmonitor.sh'))} || exit 1")
+    lines.append('nofsmonitor || { echo "conveyor: GIT_CONFIG_COUNT=$GIT_CONFIG_COUNT is not a count" >&2; exit 1; }')
+if os.path.isfile(os.path.join(lib_dir, "paths.sh")):
+    lines.append(f'. {shlex.quote(os.path.join(pd_lib, "paths.sh"))} "$@" || exit 1')
+lines.append("unset ASKRESUME ASKSEAT")
+if os.path.isfile(os.path.join(lib_dir, "records.sh")):
+    lines.append(f'. {shlex.quote(os.path.join(pd_lib, "records.sh"))} "$@" || exit 1')
+for name in run_libs:
+    if name in fn_only:
+        continue
+    lines.append(f". {shlex.quote(os.path.join(pd_lib, name))} || exit 1")
+lines.append("unset _zt")
+lines.append(f"P_DIR={shlex.quote(lib_dir)} _LANENOTE_DIR={shlex.quote(lib_dir)} SLOT_LIB={shlex.quote(lib_dir)}")
+
+with open(os.path.join(pd, "run-top.sh"), "w") as out:
+    out.write("\n".join(lines) + "\n")
+
+for name in bs_files:
+    print(name)
+PY
+) || { rc=$?; echo "zygote: preload split failed (exit $rc); forks will load in full" >&2; rm -rf "$pd"; return "$rc"; }
+  mapfile -t bs <<<"$info"
+  mapfile -t base < <(compgen -v)
+  local oldpwd=$PWD errf=$pd/init/err
+  # Load functions once into this shell (using a throwaway git repo that is deleted right after).
+  ( git init -q "$pd/init/main" ) || { echo "zygote: preload init repo failed; forks will load in full" >&2; rm -rf "$pd"; return 1; }
+  if ! {
+    HERE=$zy_e CODE=$zy_e
+    export CONVEYOR_MAIN=$pd/init/main CONVEYOR_CARDS=$pd/init/cards HOME=$pd/init/home XDG_CONFIG_HOME=$pd/init/cfg
+    . "$pd/all-fns.sh" || return 1
+    ! declare -F p_path >/dev/null || { p_path && p_tools; } || return 1
+    for f in "${bs[@]}"; do
+      [ -n "$f" ] || continue
+      . "$zy_e/lib/$f" state-dir > /dev/null || { echo "failed sourcing lib/$f" >&2; return 1; }
+    done
+  } 2> "$errf"; then
+    echo "zygote: preload source failed ($(tail -n 3 "$errf" | tr '\n' ' ')); forks will load in full" >&2
+    cd "$oldpwd" 2>/dev/null || :
+    rm -rf "$pd"
+    return 1
+  fi
+  cd "$oldpwd" 2>/dev/null || :
+  # Record all preloaded engine function names (excluding zy_preload itself) so zyg_fx keeps them winning over
+  # colliding case functions.
+  unset -f zy_preload
+  mapfile -t zy_pf < <(compgen -A function)
+  printf '%s\n' "${zy_pf[@]}" > "$pd/fns" || { echo "zygote: could not write $pd/fns" >&2; rm -rf "$pd"; return 1; }
+  # Close LOGFD if preload opened one, remove temp repo, and unset every variable preload added.
+  [ -z "${LOGFD:-}" ] || [ "$LOGFD" -le 2 ] 2>/dev/null || eval "exec ${LOGFD}>&-" 2>/dev/null || :
+  rm -rf "$pd/init"
+  for v in "${base[@]}"; do bset[$v]=1; done
+  for v in $(compgen -v); do
+    [[ $v == zy_* || -n ${bset[$v]+x} ]] || unset "$v" 2>/dev/null || :
+  done
+  zy_preload_src=$zy_e zy_preload_dir=$pd
+}
+zy_preload || { unset -f zy_preload 2>/dev/null || :; zy_preload_src='' zy_preload_dir='' zy_pf=(); }
+
 zygote_serve "$zy_s" "$zy_o" ZYG_REQ "$zy_p" "$zy_r"; zy_v=$?
 [ "$zy_v" = 0 ] || exit "$zy_v"
 # A call's fork, from here on.
 for zy_v in $(compgen -e); do unset "$zy_v"; done 2> /dev/null
 trap - EXIT INT TERM HUP QUIT
 SECONDS=0 RANDOM=$BASHPID
-unset zy_s zy_o zy_r zy_d zy_p zy_v
+zy_h=''
+read -r zy_h < "$ZYG_REQ" 2>/dev/null || :
+if { [ "$zy_h" != '# zyg:fx' ] && [ "$zy_h" != '# zyg:loop' ]; } || [ -z "$zy_preload_src" ]; then
+  [ "${#zy_pf[@]}" = 0 ] || unset -f "${zy_pf[@]}" 2>/dev/null || :
+fi
+unset zy_s zy_o zy_r zy_d zy_p zy_v zy_e zy_h zy_preload_src zy_preload_dir zy_pf
 # shellcheck disable=SC1090 # the call's file, written by its caller (tests/lib.sh loop() and fx_in())
 . "$ZYG_REQ"
 exit

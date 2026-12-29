@@ -324,8 +324,8 @@ engine_once() { # <commands>
 # of the case's main ($R), cards under the case's folder, with <commands> run there (eval); its output in run.out, its
 # exit in $RC, the first line of what the review is shown (<worktree>.unfixed of $FXWT) in $WHY.
 # FXWT is none until a case's fx_wt makes its worktree: set here, as a case file run alone sources no other file's.
-# Where the case's slot has a Zygote (zyg_ok), the shell is a fork of it (zyg_fx); else it is a subshell of the case.
-# Each call loads the engine again, in either one.
+# Where the case's slot has a Zygote (zyg_ok) on $SRC, the shell is a fork of it (zyg_fx) that keeps preloaded
+# functions and replays only top-level code when available; else it loads the engine in full.
 FXWT=$T/none
 fx_load() { # <commands>
   export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
@@ -336,7 +336,7 @@ fx_load() { # <commands>
 fx_in() { # <commands>
   # Stage fixtures that start after cardopen have no review brief.
   set -- "rprompt=''; $1"
-  if zyg_ok; then zyg_fx "$1" > "$T/$CASE/run.out" 2>&1; RC=$?
+  if zyg_ok && [ "$SRC" = "${ZYG_SRC:-}" ]; then zyg_fx "$1" > "$T/$CASE/run.out" 2>&1; RC=$?
   else ( fx_load "$1" ) > "$T/$CASE/run.out" 2>&1; RC=$?; fi
   [ "$RC" != 9 ] || fail "the engine could not be loaded: $(cat "$T/$CASE/run.out")"
   # shellcheck disable=SC2034 # read by the cases of fixcheck.test.sh and runcheck.test.sh
@@ -361,7 +361,7 @@ fx_wt() { # <change> [<file> <content>]...
 # The engine, as `bash conveyor.sh <command>`; a Zygote-safe command (ZYG_LOOP) in a fork of the case's slot Zygote
 # where there is one (zyg_ok, zyg_loop).
 loop() {
-  if [[ $ZYG_LOOP == *" ${1:-} "* ]] && zyg_ok; then zyg_loop "$@"; return; fi
+  if [[ $ZYG_LOOP == *" ${1:-} "* ]] && zyg_ok && [ "$SRC" = "${ZYG_SRC:-}" ]; then zyg_loop "$@"; return; fi
   CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" "$@"
 }
 # The tunables, models and checks are the pack's: a case changes them in main's pack, for the rest of the case
