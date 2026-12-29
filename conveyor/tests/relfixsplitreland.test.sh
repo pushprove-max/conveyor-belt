@@ -173,3 +173,49 @@ t_relfixhistoricalsplit() {
     && jq -e '.restarted != null and .fixes == [{issue: 31, state: "landed"}]' "$RUN" > /dev/null \
     || fail "unrelated historical split blocked ordinary release on remote-only trunk (exit $RC): $(cat "$RUN" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
 }
+
+# F1 proof (E6). Bug it catches: after relfixes() recorded a split fix as landed on trunk (holding for the other
+# part's commit on main) and defaultBranch switched back to main, $prevIssues still contained the split issue from its
+# prior landed split entry, so relfixentries() kept it as closed after splitlanded() and splitafter() discarded the
+# trunk landing and blocked a later ordinary fix from restarting the release.
+t_relfixsplitdiscardedprev() {
+  local base one oneb two three go
+  setup "[$(rlfix 30 CLOSED | jq -c '.createdAt = "2026-11-19T08:00:00Z"')]"
+  base=$(git -C "$R" rev-parse HEAD)
+  git -C "$R" branch trunk "$base" || fail "could not create trunk branch"
+  git -C "$R" commit -q --allow-empty -m 'part 1 on main' && one=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" commit -q --allow-empty -m 'part 2 on main' && two=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" push -q origin main || fail "could not commit on main"
+  git -C "$R" checkout -q trunk && git -C "$R" commit -q --allow-empty -m 'part 1 on trunk' && oneb=$(git -C "$R" rev-parse trunk) \
+    && git -C "$R" push -q origin trunk && git -C "$R" checkout -q main || fail "could not commit on trunk"
+  mkdir -p "$ST/testactions" && jq -n '{cards: [
+    {id: "p1", card: "p1b", was: ["p1", "p1a"], file: null, label: "part 1", labels: [], parent: 30, title: "part 1", body: "Part 1.", time: "2026-11-19T08:02:00Z", held: false},
+    {id: "p2", card: "p2", was: [], file: null, label: "part 2", labels: [], parent: 30, title: "part 2", body: "Part 2.", time: "2026-11-19T08:02:00Z", held: false}]}' > "$ST/testactions/cards.json" || fail "could not write TACARDS"
+  jq -cn --arg one "$one" --arg oneb "$oneb" --arg two "$two" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T08:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T08:02:00Z", split: {hash: "h", mode: "on", size: {areas: 1, chars: 1, doneWhen: 1, files: 1}, verdict: "split", why: "two parts", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T08:03:00Z"},
+     {card: "p1a", issue: 0, step: "picked", entry: "p1", time: "2026-11-19T08:10:00Z"},
+     {card: "p1a", issue: 0, step: "landed", time: "2026-11-19T08:20:00Z", sha: $one, product: false},
+     {card: "p2", issue: 0, step: "landed", time: "2026-11-19T08:40:00Z", sha: $two, product: false},
+     {card: "p1b", issue: 0, step: "picked", entry: "p1", time: "2026-11-19T11:25:00Z"},
+     {card: "p1b", issue: 0, step: "landed", time: "2026-11-19T11:30:00Z", sha: $oneb, product: false}) | line' >> "$ST/cards.jsonl"
+  rlrun .
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  # On trunk: relfixes records #30 as landed and holds for p2's commit on main.
+  tune '.defaultBranch = "trunk"'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e --arg two "$two" '.restarted == null and .fixes == [{issue: 30, ids: ["p1b", "p2"], state: "landed"}] and .held.reason == "commit" and .held.missing == [$two]' "$RUN" > /dev/null \
+    || fail "on trunk, relfixes did not record #30 landed and hold for p2 (exit $RC): $(cat "$RUN" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
+  # Switch back to main, land and push ordinary fix #31: #30 must be dropped and release-prep must start.
+  tune '.defaultBranch = "main"'
+  jq -c --argjson f31 "$(rlfix 31 CLOSED)" '. + [$f31]' "$STUB/issues.json" > "$STUB/issues.new" && mv "$STUB/issues.new" "$STUB/issues.json" || fail "could not add #31"
+  git -C "$R" commit -q --allow-empty -m 'fix 31 on main' && three=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" push -q origin main || fail "could not push fix 31 on main"
+  jq -cn --arg three "$three" '{card: "c31", issue: 31, step: "landed", time: "2026-11-19T12:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $three, reason: "", product: false}' >> "$ST/cards.jsonl"
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
+    && jq -e '.restarted != null and .fixes == [{issue: 31, state: "landed"}]' "$RUN" > /dev/null \
+    || fail "previously recorded trunk split landing blocked ordinary fix #31 after switching back to main (exit $RC): $(cat "$RUN" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
+}

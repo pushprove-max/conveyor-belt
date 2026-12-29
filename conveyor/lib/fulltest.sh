@@ -771,7 +771,7 @@ relstopwaiting() { # [<version> | <since>]
 # here), $c the card records' lines, $t the Tests page's cards, $p the run record's last fixes; rellimit() reads it
 # the same way. An open fix needs no time test; a landed or closed one is kept when filed after $s, when its
 # landed/closed record (or, for a closed split, a part's landed/closed record) is dated after $s, or (for a closed one)
-# when $p already lists it (so a close on GitHub with no card record does not drop it).
+# when $p already lists it (not a landed split with ids; a close on GitHub with no card record is not dropped).
 # fixesOwn (relfixown(), lib/relfix.sh): the closed fix issues the owner let start, so rellimit() can tell them from an outsider's.
 # A red run whose wait the owner stopped (waitStopped: relstopwaiting()) never starts again by itself:
 # a stop between the read and the lock (as the issues are read) is found again under the lock, and it does not restart;
@@ -818,7 +818,7 @@ RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\
   def relfixentries($v; $s; $n; $c; $t; $p; $live; $off; sp): ($c | map(select(.step == "landed") | .issue)) as $landed
   | ($c | map(select(.step == "landed" and (.time // "") > $s) | .issue)) as $landedAfter
   | ($c | map(select(.step == "closed" and (.time // "") > $s) | .issue)) as $closedAfter
-  | ($p | map(select(type == "object") | .issue | numbers)) as $prevIssues
+  | ($p | map(select(type == "object" and ((.state == "landed" and has("ids")) | not)) | .issue | numbers)) as $prevIssues
   | ($p | map(select(type == "object" and .issue == null) | .card | strings)) as $prevCards
   | relfixre($v) as $re | ($t | map(.filed | numbers)) as $filed
   | ([.[] | select(((.body // "") | test($re)) and (.number | IN($filed[]) | not))
