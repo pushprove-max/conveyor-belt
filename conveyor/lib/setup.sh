@@ -339,7 +339,10 @@ setup() { # as SETUP_USAGE
     setup_q_run interactive late || return 1
   else
     setup_q_run need early || return 1
-    if [ -z "$bo" ]; then routeask || return; setup_q_run need route || return 1; fi
+    if [ -z "$bo" ] && [ ${#need[@]} = 0 ]; then
+      routeask || return
+      setup_q_run need route || return 1
+    fi
     setup_q_run need late || return 1
     setup_q_run need project || return 1
   fi
@@ -2329,6 +2332,7 @@ doctor() {
     sw=$(seatwarns)
     while IFS= read -r e; do [ -z "$e" ] || echo "warning: $e"; done <<<"$sw"
     routes || { bad=1; build_bad=1; }
+    # routes accepts exit 0 even with an empty stream. askcheck requires an answer from askmodel at low effort.
     askcheck || { bad=1; build_bad=1; }
     doctorclaude
   fi

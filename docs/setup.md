@@ -571,6 +571,8 @@ For Codex, it looks only when Codex is installed. A second route is one of these
 When setup finds no key for a CLI, it first asks where you keep one (`--claude-key`, `--codex-key`): `none` when you
 use no API key, `settings`, or the path of a key file (below).
 
+In a script, setup waits for the early answers, including `--fast-lane` and `--research-lane`, before it asks
+about routes or makes a model call to check them.
 Setup checks each route with one real call before it offers it: the CLI's own login, each proxy through the CLI, and
 the API with your key. It shows each route that it checked. A route that fails is shown with the reason, and is not
 offered. Each role is offered only the routes of its own CLI. When a role has more than its CLI's own login, setup
