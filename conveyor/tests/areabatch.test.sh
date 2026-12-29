@@ -127,13 +127,11 @@ t_fullfixlockfail() {
   mkdir -p "$d/slots/shares" "$d/bin" "$XDG_CONFIG_HOME/conveyor" \
     && : > "$d/slots/shares/lock" \
     && printf '{"testSlots":1,"testSlotsDir":"%s/slots","testTmpMB":1,"testTmpWaitSec":0}\n' "$d" > "$XDG_CONFIG_HOME/conveyor/host.json" \
-    && printf '%s\n' "slot_pool() { SLOT_DIR='$d/slots' SLOT_N=1 SLOT_HOME='' SLOT_TAG=''; }" 'slot_held() { return 1; }' \
-      'slot_free() { :; }' 'slot_mine() { :; }' 'slot_take() { :; }' > "$d/slots.sh" \
     && printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/flock.args"\nargs=()\nwhile [ $# -gt 0 ]; do\n  if [ "$1" = -w ] && [ "${2:-}" = 60 ]; then args+=(-w 1); shift 2; else args+=("$1"); shift; fi\ndone\nexec "%s" "${args[@]}"\n' "$d" "$rf" > "$d/bin/flock" \
     && chmod +x "$d/bin/flock" \
     || fail "could not prepare the held shares lock"
   exec {holdfd}>> "$d/slots/shares/lock" && flock -xn "$holdfd" || { exec {holdfd}>&-; fail "could not hold shares lock"; }
-  fx_in 'PATH="$T/$CASE/bin:$PATH" CONVEYOR_TEST_SLOTS="$T/$CASE/slots.sh" CONVEYOR_SUITE_MODE=serial fulljudge "$R" HEAD suite '\''{"files":[{"file":"a.test.sh","cases":[]}]}'\'''
+  fx_in 'PATH="$T/$CASE/bin:$PATH" CONVEYOR_SUITE_MODE=serial fulljudge "$R" HEAD suite '\''{"files":[{"file":"a.test.sh","cases":[]}]}'\'''
   exec {holdfd}>&-
   [ ! -e "$STUB/filed" ] && grep -q '^-w 60 ' "$d/flock.args" \
     && grep -q 'the lock of the shares folder' "$R.test" \
