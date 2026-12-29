@@ -66,9 +66,9 @@
     const { n, best, conv, st } = L, name = conv.a.col.label || conv.a.label;
     const none = st.shared.filter((id) => !st.arms.some((a) => K.said(a.cells.get(id)) === 'yes')).length;
     const link = K.button('See them on the task map', 'btn-link', 'to-map', 'See them on the task map', () => K.go('map'));
-    return K.grid('4', K.stat(`${best.k}/${n}`, `Best resolved (${best.a.label})`, lastMove(best)),
+    return K.grid('4', K.stat(K.pct(best.k / n), 'Best resolved', [`${best.k} of ${n} · ${best.a.label} `, lastMove(best)]),
       K.stat(K.usd(conv.perResolved), `${name}: cost per resolved task`, K.chip('list prices, all sessions', 'quiet')),
-      K.stat(K.fmtMin(conv.f.minutes), `${name}: minutes a task`, K.chip('median, this machine', 'quiet')), K.stat(String(none), 'Tasks no arm resolves', link));
+      K.stat(K.fmtMin(conv.f.minutes), `${name}: minutes a task`, K.chip('median, this machine', 'quiet')), K.stat(`${none} / ${n}`, 'Tasks no arm resolves', link));
   }
 
   // ---- the leaderboard and the value chart ----
@@ -81,15 +81,15 @@
   function leaderRow(r, i, L) {
     const prev = L.rows[i - 1], broke = r.of('broke'), arm = K.armSaid(r.a);
     if (r.a.kind === 'conveyor') arm.append(' ', K.chip('Conveyor', 'info'));
-    return [{ v: K.sub(String(r.tier), prev && prev.tier === r.tier ? 'tie' : ''), c: 'bench-rank' }, arm, { v: [h('b', null, String(r.k)), `/${r.n}`], c: 'r' }, K.ciBar(r.k, r.n, r.a.s),
+    return [{ v: K.sub(String(r.tier), prev && prev.tier === r.tier ? 'tie' : ''), c: 'bench-rank' }, arm, { v: [h('b', null, `${K.pct(r.k / r.n)} (${r.k}/${r.n})`), K.ciBar(r.k, r.n)] },
       { v: r.clean === null ? K.NOT_KEPT : String(r.clean), c: 'r' }, { v: broke === null ? K.NOT_KEPT : broke >= 0.15 * r.n ? K.chip(String(broke), 'bad') : String(broke), c: 'r' },
-      { v: K.sub(K.usd(r.perResolved), r.f.est ? 'from tokens' : ''), c: 'r' }, { v: r.f.minutes === null ? K.NOT_KEPT : String(Math.round(r.f.minutes)), c: 'r' },
-      { v: r.fired === null ? K.NOT_KEPT : r.fired < 0.95 ? K.chip(K.pct(r.fired), 'warn') : K.pct(r.fired), c: 'r' }];
+      { v: r.fired === null ? K.NOT_KEPT : r.fired < 0.95 ? K.chip(K.pct(r.fired), 'warn') : K.pct(r.fired), c: 'r' },
+      { v: K.sub(K.usd(r.perResolved), r.f.est ? 'from tokens' : ''), c: 'r' }, { v: r.f.minutes === null ? K.NOT_KEPT : String(Math.round(r.f.minutes)), c: 'r' }];
   }
   function leaderboard(L) {
     const s = K.box('Leaderboard', `Arms in the same tier are not told apart by ${L.n} tasks. The bar is the 95% range of the resolve rate.`);
-    s.append(K.table(['Tier', 'Arm', ['Resolved', 'r'], 'Resolve rate, 95% range', ['Clean', 'r', 'Resolved, lint clean, at most twice the size of the reference fix, and no file the reference fix leaves alone'],
-      ['Broke tests', 'r', 'Tasks where the patch broke tests that passed before'], ['$ / resolved', 'r'], ['Min', 'r'], ['Fired', 'r']], L.rows.map((r, i) => leaderRow(r, i, L)), 'bench-leader',
+    s.append(K.table(['Tier', 'Arm', 'Resolved (95% CI)', ['Clean', 'r', 'Resolved, lint clean, at most twice the size of the reference fix, and no file the reference fix leaves alone'],
+      ['Broke tests', 'r', 'Tasks where the patch broke tests that passed before'], ['Fired', 'r'], ['$/resolved', 'r'], ['Min', 'r']], L.rows.map((r, i) => leaderRow(r, i, L)), 'bench-leader',
     (tr, i) => { const r = L.rows[i]; tr.dataset.cmp = r.a.arm; tr.classList.add('bench-click'); tr.addEventListener('click', () => toCompare(L, r)); }),
     K.note(`Click an arm to compare it with Conveyor. "From tokens": the agent arm reports tokens but no usage by model, so its cost is its tokens at the model's list price, an estimate. An arm that did not fire fails the task.`));
     return s;
@@ -123,7 +123,7 @@
     return g;
   }
   function value(L) {
-    const s = K.box('Value: resolve rate against cost', 'Up is better, left is cheaper. The line joins the arms that no other arm beats on both.'), c = L.conv, ref = L.ref, gap = c.k - ref.k;
+    const s = K.box('Value & Pareto frontier', 'Up is better, left is cheaper. The line joins the arms that no other arm beats on both.'), c = L.conv, ref = L.ref, gap = c.k - ref.k;
     s.append(chart(L));
     if (c !== ref && gap > 0 && c.f.cost !== null && ref.f.cost !== null) s.append(K.callout(`${c.a.label} buys its ${gap} extra fixes at ${K.usd((c.f.cost - ref.f.cost) / gap)} each over ${ref.a.label}.`));
     return s;
@@ -235,7 +235,9 @@
 
   // ---- where Conveyor loses tasks, what the arms agree on, the next run ----
   const LOSS = [['build', 'Build: wrong or no change'], ['review', 'Review: passed a wrong change'], ['fix round', 'Fix round: broke it again'], ['test step', 'Test step: tests wrong'], ['blocked', 'Blocked: never landed']];
-  function lossRow(label, v, tot) { const d = h('div', 'bench-lrow'), top = h('div', 'bench-row bench-space'); top.append(h('span', null, label), h('b', null, String(v))); d.append(top, K.bar(tot ? v / tot : 0, 'bench-fill-bad')); return d; }
+  function countRow(label, v, tot, tone) {
+    return K.add(h('div', 'bench-lrow'), [h('span', null, label), K.bar(tot ? v / tot : 0, tone), h('b', null, String(v))]);
+  }
   // With no Conveyor arm (L.conv falls back to the best arm) there is no box: its count would be another arm's losses.
   function losses(L) {
     const c = L.conv;
@@ -243,20 +245,18 @@
     const lost = c.f.cs.filter((x) => K.said(x) === 'no'), by = new Map();
     lost.forEach((x) => { const w = K.lossOf(x); if (w) by.set(w, (by.get(w) || 0) + 1); });
     const s = K.box('Where Conveyor loses tasks', `The first step where each unresolved task went wrong (${K.plural(lost.length, 'task')}).`);
-    s.append(...LOSS.map(([k, l]) => lossRow(l, by.get(k) || 0, lost.length)), K.note('The biggest bar is where an engine change gains the most.'));
+    s.append(...LOSS.map(([k, l]) => countRow(l, by.get(k) || 0, lost.length, 'bench-fill-bad')), K.note('The biggest bar is where an engine change gains the most.'));
     return s;
   }
   function agree(L) {
-    const m = L.rows.length, c = Array(m + 1).fill(0), s = K.box('What it agrees on', `Tasks by how many of the ${m} arms resolve them.`), cols = h('div', 'bench-cols');
+    const m = L.rows.length, c = Array(m + 1).fill(0), s = K.box('What arms agree on', `Tasks by how many of the ${m} arms resolve them.`);
     L.st.shared.forEach((id) => { c[L.st.arms.filter((a) => K.said(a.cells.get(id)) === 'yes').length] += 1; });
-    const top = Math.max(...c, 1);
     c.forEach((v, i) => {
-      const col = h('div', 'bench-col'), b = h('span', i === 0 ? 'bench-colbar bench-fill-bad' : i === m ? 'bench-colbar bench-fill-ok' : 'bench-colbar bench-fill');
-      b.style.height = `${v / top * 90}px`; col.dataset.arms = String(i);
-      col.append(h('span', null, String(v)), b, h('span', 'bench-muted', String(i)));
-      cols.append(col);
+      const row = countRow(K.plural(i, 'arm'), v, L.n, i === 0 ? 'bench-fill-bad' : i === m ? 'bench-fill-ok' : 'bench-fill');
+      row.dataset.arms = String(i);
+      s.append(row);
     });
-    s.append(cols, K.note('Left: no arm resolves them. Right: every arm does, so they tell the arms apart only on cost. The middle decides the ranking.'));
+    s.append(K.note('Tasks that every arm resolves tell the arms apart only on cost. The middle decides the ranking.'));
     return s;
   }
   // The next run: the two leading arms in one tier with three times the tasks, an arm that did not always fire, and the
@@ -397,7 +397,7 @@
   }
   function fewBoard(rows) {
     const n = Math.max(...rows.map((r) => r.n), 0), s = K.box('Leaderboard', n === 1 ? 'One task each. The ranges show how little one task says.' : '');
-    s.append(K.table(['Arm', ['Resolved', 'r'], 'Resolve rate, 95% range', ['Cost', 'r'], ['Tokens', 'r'], ['Minutes', 'r']], rows.map((r) => [K.armSaid(r.a), { v: `${r.k}/${r.n}`, c: 'r' }, K.ciBar(r.k, r.n, r.a.s),
+    s.append(K.table(['Arm', ['Resolved', 'r'], 'Resolve rate, 95% range', ['Cost', 'r'], ['Tokens', 'r'], ['Minutes', 'r']], rows.map((r) => [K.armSaid(r.a), { v: `${r.k}/${r.n}`, c: 'r' }, K.ciBar(r.k, r.n),
       { v: K.usd(r.f.cost), c: 'r' }, { v: K.kTok(r.f.tokens), c: 'r' }, { v: r.f.wall === null ? K.NOT_KEPT : String(r.f.wall), c: 'r' }]), 'bench-leader', byArm(rows)),
     ...fewCostNote(rows), h('h3', 'bench-h', 'Hidden tests and patch quality'),
     K.table(['Arm', ['Code lines', 'r'], ['Test lines', 'r'], ['Files', 'r']], rows.map(fewLines), null, byArm(rows)), h('p', 'bench-note', patchSaid(rows)), fewHidden(rows));
@@ -446,8 +446,12 @@
   }
   function fullPage(st) {
     const L = boardOf(st);
-    return [verdictOf(L), stats(L), jumps(L), K.grid('main', jumpAt('leaderboard', leaderboard(L)), jumpAt('value', value(L))), K.grid('2', jumpAt('hidden', hidden(L)), jumpAt('patch', quality(L))),
-      jumpAt('loc', K.grid('2', loc(L), effort(L))), jumpAt('losses', K.grid('3', losses(L), agree(L), nextRun(L))), jumpAt('history', historyFold())];
+    const verdict = verdictOf(L);
+    verdict.append(K.button('Plan next run →', 'btn-sm btn-primary', 'to-plan', 'Plan next run', () => K.go('plan')));
+    return [verdict, stats(L), jumps(L), jumpAt('leaderboard', leaderboard(L)),
+      K.grid('2', jumpAt('value', value(L)), jumpAt('hidden', hidden(L))),
+      K.grid('2', jumpAt('patch', quality(L)), jumpAt('loc', loc(L))), effort(L),
+      jumpAt('losses', K.grid('3', losses(L), agree(L), nextRun(L))), jumpAt('history', historyFold())];
   }
   function score() {
     const top = K.answers(Q);

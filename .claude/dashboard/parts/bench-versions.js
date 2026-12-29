@@ -58,13 +58,15 @@
     if (!dr) return null;
     const b = K.obj(dr.before) || {}, a = K.obj(dr.after) || {};
     const s = K.box('Drift watch: the belt\'s own cards', `Cards that ended on the engine commit before (${K.plural(K.num(b.cards) || 0, 'card')}) and on ${groupName(a)} (${K.plural(K.num(a.cards) || 0, 'card')}).`, 'bench-drift');
+    const metrics = K.grid('3');
+    s.append(metrics);
     DRIFT.map((x) => driftRow(x, dr)).forEach((r) => {
       const row = h('div', 'bench-drow'), top = h('div', 'bench-row bench-space'), line = h('div', 'bench-row bench-nowrap');
       row.dataset.figure = r.k;
       top.append(h('span', null, r.label), K.chip(r.word[0], r.word[1]));
       line.append(h('span', 'bench-muted bench-dv', r.fmt(r.b)), spark(r), h('b', 'bench-dv', r.fmt(r.a)));
       row.append(top, line);
-      s.append(row);
+      metrics.append(row);
     });
     s.append(K.note('A difference does not name its cause: the two groups built different issues.'));
     return s;
@@ -239,7 +241,7 @@
     }
     const flips = flipsBox(vs); // Start the diff before trendBox draws its changed steps.
     return [K.answers(Q, 'Two sources: benchmark runs of each version, and the cards the belt builds anyway (the drift watch, at no cost).'), versionVerdict(vs),
-      K.grid('main', trendBox(vs), driftBox() || K.box('Drift watch: the belt\'s own cards', K.NOT_KEPT)), flips];
+      trendBox(vs), flips, driftBox() || K.box('Drift watch: the belt\'s own cards', K.NOT_KEPT)];
   }
 
   // ---- Compare ----
@@ -263,7 +265,7 @@
     // Drawn through K.go, which keeps the sides in the address: the sides as Compare shows them (defaults(): the second
     // picked the same as the first is another), never one side twice.
     sel.addEventListener('change', () => { K.B.cmp[which] = sel.value; K.B.cmp.n += 1; defaults(opts); K.go('compare'); });
-    return sel;
+    return K.add(h('label', 'bench-row bench-small'), [which === 'a' ? 'Arm A' : 'Arm B', sel]);
   }
   function defaults(opts) {
     const c = K.B.cmp, has = (id) => opts.some((o) => o.id === id);
@@ -287,15 +289,22 @@
     const { f, same } = flipIn(e?.data, id, A.cells.get(id), Bs.cells.get(id));
     return same && f?.reading ? f.reading : diffStatus(e) || h('span', 'bench-muted', K.NOT_KEPT);
   }
-  function boxOf(label, v, tone) { const d = h('div', `bench-four bench-four-${tone}`); d.append(h('div', 'bench-four-n', String(v)), h('div', 'bench-small', label)); return d; }
+  function boxOf(label, v) { const d = h('div', 'bench-four'); d.append(h('div', 'bench-four-n', String(v)), h('div', 'bench-small', label)); return d; }
   function pair(label, a, b, fmt, A, Bs) {
     const d = h('div', 'bench-pair'), m = Math.max(K.num(a) || 0, K.num(b) || 0) || 1;
     // Each bar is named by the first 2 words of its arm's label, the whole label when those would name both alike, and
     // the arm's ID when the whole labels are alike too (two saved arms of one name on one engine version).
     const short = (s) => s.label.split(' ').slice(0, 2).join(' '), same = short(A) === short(Bs), whole = A.label === Bs.label;
     const name = (s) => (whole ? String(s.arm) : same ? s.label : short(s));
-    d.append(h('div', 'bench-muted bench-small', label));
-    [[A, a, 'bench-fill'], [Bs, b, 'bench-fill-warn']].forEach(([s, v, cls]) => d.append(K.add(h('div', 'bench-row bench-nowrap'), [h('span', 'bench-muted bench-pl', name(s)), K.bar((K.num(v) || 0) / m, cls), h('b', 'bench-pv', fmt(v))])));
+    const head = h('div', 'bench-row');
+    head.append(h('strong', null, label));
+    d.append(head);
+    [[A, a, 'bench-fill-ok'], [Bs, b, 'bench-fill']].forEach(([s, v, cls]) => {
+      const value = K.add(h('span', 'bench-pv'), [h('span', 'sr-only', name(s)), fmt(v)]);
+      value.title = name(s);
+      head.append(value);
+      d.append(K.bar((K.num(v) || 0) / m, cls));
+    });
     return d;
   }
   function costBox(A, Bs, fa, fb, n, d) {
@@ -320,12 +329,13 @@
   function differ(A, Bs, x) {
     const s = K.box('Where they differ', 'Every task falls in one box. Only the two "only" boxes move the score.'), fl = x.onlyA.map((id) => [id, A, Bs]).concat(x.onlyB.map((id) => [id, Bs, A])).slice(0, 12);
     const diff = fl.length && wantDiff(A.key, Bs.key, false, K.B.cmp.n, fl.map(([id]) => id));
-    s.append(K.add(h('div', 'bench-grid bench-g-2 bench-fours'), [boxOf('Both resolve', x.both, 'ok'), boxOf(`Only ${A.label}`, x.onlyA.length, 'info'), boxOf(`Only ${Bs.label}`, x.onlyB.length, 'warn'), boxOf('Neither', x.none, 'quiet')]),
-      h('h3', 'bench-h', 'The flipped tasks'),
+    s.append(K.add(h('div', 'bench-grid bench-g-2 bench-fours'), [boxOf('Both resolve', x.both), boxOf(`Only ${A.label}`, x.onlyA.length), boxOf(`Only ${Bs.label}`, x.onlyB.length), boxOf('Neither', x.none)]));
+    const flips = K.box('The flipped tasks');
+    flips.append(
       K.table(['Task', 'Resolved by', 'First step apart', 'Why, in short'], fl.map(([id, w, l]) => [{ v: id, c: 'mono' }, K.armSaid(w), whereApart(id, w, l), { v: readingOf(id, A, Bs, diff), c: 'bench-small bench-muted' }]), 'bench-flips',
         (tr, i) => { tr.dataset.task = fl[i][0]; tr.classList.add('bench-click'); tr.addEventListener('click', () => K.openTask(fl[i][0])); }),
       K.note('"Why, in short" is one model call\'s reading of the facts of both runs, and is labelled as such on the Board.'));
-    return s;
+    return [s, flips];
   }
   function fewCompare(A, Bs, ids, fa, fb) {
     const n = ids.length, one = n === 1 ? ids[0] : null, s = K.box(one ? `Cost and time on ${one}` : 'Cost and time on the shared tasks'), x = headToHead(A, Bs, ids);
@@ -350,8 +360,8 @@
     const ids = Array.from(A.cells.keys()).filter((id) => K.graded(A.cells.get(id)) && K.graded(Bs.cells.get(id))), fa = K.figsOf(A, ids), fb = K.figsOf(Bs, ids);
     const pick = K.add(h('div', 'bench-row bench-pickers'), [picker('a', opts), h('span', 'bench-muted', 'against'), picker('b', opts), h('span', 'bench-muted bench-small', `on the ${K.plural(ids.length, 'task')} both ran`)]);
     if (ids.length < 3) return [top, pick, ...fewCompare(A, Bs, ids, fa, fb)];
-    const x = headToHead(A, Bs, ids);
-    return [top, pick, cmpVerdict(A, Bs, x, fa, fb), K.grid('main', differ(A, Bs, x), costBox(A, Bs, fa, fb, x.n, x.d))];
+    const x = headToHead(A, Bs, ids), [counts, flips] = differ(A, Bs, x);
+    return [top, pick, cmpVerdict(A, Bs, x, fa, fb), K.grid('2', counts, costBox(A, Bs, fa, fb, x.n, x.d)), flips];
   }
   window.DASH_APP.part('bench-versions', function (shared) {
     K = shared;

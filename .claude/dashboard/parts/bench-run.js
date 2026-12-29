@@ -97,14 +97,20 @@
     d.title = c && c.state === 'interrupted' ? 'Stop ended this work' : 'Waiting';
     return d;
   }
-  function cellGrid(data, cols) {
+  function cellGrid(data, cols, squares) {
     const g = h('div', 'bench-cellgrid'), r = data.run, rid = r && typeof r.id === 'string' ? r.id : '';
     g.dataset.key = `cellgrid:${rid}`;
     g.style.gridTemplateColumns = cols.length ? `var(--bench-task-col, minmax(10rem, 16rem)) repeat(${cols.length}, minmax(4rem, 1fr))` : 'var(--bench-task-col, minmax(10rem, 16rem))';
     g.append(keyed(h('div', 'bench-gh'), `gh:${rid}|`), ...cols.map((c) => keyed(K.add(h('div', 'bench-gh'), [K.dot(c.s), K.colName(c)]), `gh:${rid}|${c.arm}`)));
     K.list(data.tasks).filter(K.obj).forEach((t) => {
       g.append(keyed(h('div', 'bench-gt mono', t.id), `gt:${rid}|${t.id}`));
-      cols.forEach((c) => g.append(cellOf(K.list(t.cells).find((y) => K.obj(y) && y.arm === c.arm), r, t.id, c.arm)));
+      cols.forEach((c) => {
+        const cell = cellOf(K.list(t.cells).find((y) => K.obj(y) && y.arm === c.arm), r, t.id, c.arm);
+        const square = keyed(h('i', cell.className), cell.dataset.key);
+        square.title = `${t.id} · ${K.colName(c)} · ${cell.title || cell.textContent}`;
+        squares.append(square);
+        g.append(cell);
+      });
     });
     return g;
   }
@@ -114,11 +120,13 @@
     // A task an arm did not run (image, sandbox or grade failed) is no loss. It is left out for every arm, so all arms are
     // scored on the same tasks and the gap beside the noise note is a gap on those tasks.
     const shared = K.list(data.tasks).filter((t) => K.obj(t) && cols.every((c) => K.graded(cell(t, c))));
-    cols.forEach((c) => {
-      const k = shared.filter((t) => K.said(cell(t, c)) === 'yes').length, top = h('div', 'bench-row bench-space');
-      top.append(K.add(h('span'), [K.dot(c.s), K.colName(c)]), h('b', null, `${k} of ${shared.length}`));
-      s.append(K.add(h('div', 'bench-lrow'), [top, K.ciBar(k, shared.length, c.s)]));
+    const rows = cols.map((c) => {
+      const k = shared.filter((t) => K.said(cell(t, c)) === 'yes').length;
+      const active = K.list(data.tasks).filter((t) => K.obj(t) && cell(t, c)?.state === 'active').length;
+      const rate = shared.length ? ` (${K.pct(k / shared.length)})` : '';
+      return [[K.dot(c.s), K.colName(c)], [h('b', null, `${k} of ${shared.length}${rate}`), K.ciBar(k, shared.length)], { v: String(active), c: 'r' }];
     });
+    s.append(K.table(['Arm', 'Resolved (95% CI)', ['In flight', 'r']], rows, 'bench-live-score'));
     s.append(K.note(`${K.plural(shared.length, 'task')}: only a difference of ${K.noiseSaid(shared.length)} or more shows.`));
     return s;
   }
@@ -140,10 +148,14 @@
   function going(data) {
     const r = data.run, cols = K.paint(K.colsOf(r).map((c) => ({ ...c }))), p = pace(r, cols, data), leg = h('div', 'bench-legend');
     LEGEND.forEach(([c, l]) => leg.append(K.add(h('span'), [h('i', c), l])));
-    const grid = K.add(K.box('Tasks by arm', 'One row a task, one column an arm. Green resolved, red unresolved, blue working now, grey waiting.'), [cellGrid(data, cols), leg]);
-    const side = K.add(K.box('Score so far', 'Tasks that every arm finished.'), [scoreSoFar(data, cols),
-      K.add(h('div', 'bench-row'), [K.stopRun(r.id, typeof r.stopping === 'string'), h('span', 'bench-note', 'Keeps the finished tasks.')]), K.refusedAt(`stop-${r.id}`)]);
-    return [liveVerdict(r, cols, p, data), liveStats(cols, p, data), K.grid('main', grid, side), tail(data, cols)].filter(Boolean);
+    const squares = h('div', 'bench-progress'), matrix = K.fold(`matrix-${r.id}`, 'Task and arm names');
+    matrix.append(cellGrid(data, cols, squares));
+    const grid = K.add(K.box('Tasks by arm', K.plural(K.list(data.tasks).length, 'task')), [squares, leg, matrix]);
+    const stop = K.add(h('div', 'bench-row bench-stop'), [h('span', 'bench-small bench-muted', 'Keeps the finished tasks.'), K.stopRun(r.id, typeof r.stopping === 'string')]);
+    const side = K.box('Score so far', 'Tasks that every arm finished.');
+    side.prepend(stop);
+    side.append(K.refusedAt(`stop-${r.id}`), scoreSoFar(data, cols));
+    return [liveVerdict(r, cols, p, data), liveStats(cols, p, data), side, grid, tail(data, cols)].filter(Boolean);
   }
   // The mockup's line: when the last run ended, after how long. A run that did not start, or has no end recorded, has neither.
   function lastLine(r, took) {
@@ -227,11 +239,12 @@
       model: typeof s.model === 'string' && s.model ? s.model : null, tokens: t || null };
   }
   // A step's facts under the timeline (a bar is too short to hold them), as stepSaid gives them: its word, its result as
-  // a chip, then Model and Tokens as measures, each only when kept.
-  function stepFacts(s) {
+  // a chip, then Time, Model and Tokens as measures, each only when kept.
+  function stepFacts(s, ms) {
     const f = stepSaid(s), T = K.B.ctx.text, el = h('span', 'fact-row bench-swim-step');
     el.dataset.step = s.step;
     el.append(h('b', null, f.word), ...(f.result ? [K.chip(...f.result)] : []),
+      ...(ms === null ? [] : [T.measure('Time', K.B.ctx.took(ms / 1000))]),
       ...(f.model ? [T.measure('Model', f.model)] : []), ...(f.tokens ? [T.measure('Tokens', `${K.kTok(f.tokens)} tok`)] : []));
     return el;
   }
@@ -248,7 +261,7 @@
       span.style.left = `${x / total * 100}%`; span.style.width = `calc(${w[i] / total * 100}% - 2px)`; span.title = stepWord(s); span.dataset.step = s.step;
       x += w[i]; d.append(span);
     });
-    return { d, timed, facts: K.add(h('div', 'bench-swim-facts'), steps.map(stepFacts)) };
+    return { d, timed, facts: K.add(h('div', 'bench-swim-facts'), steps.map((s, i) => stepFacts(s, timed ? w[i] : null))) };
   }
   function cardSteps(id, arms) {
     const a = arms.find((x) => x.kind === 'conveyor' && K.list((x.cells.get(id) || {}).steps).length);
@@ -375,8 +388,8 @@
     sel.addEventListener('change', () => K.openTask(sel.value));
     return K.add(h('div', 'bench-row bench-tasknav'), [K.button(label, 'btn-quiet', 'task-back', label, () => K.go(from[0])), K.add(h('label', 'bench-row'), [h('span', 'bench-muted', 'Switch task:'), sel])]);
   }
-  function tools(id, arms, st) {
-    const pk = `patch-${id}`, lk = `logs-${id}`, row = h('div', 'bench-row bench-tools'), [btn, ...why] = again(id, arms), out = [taskNav(id, st), row, ...why];
+  function tools(id, arms) {
+    const pk = `patch-${id}`, lk = `logs-${id}`, row = h('div', 'bench-row bench-tools'), [btn, ...why] = again(id, arms), out = [];
     const po = K.B.folds.has(pk), lo = K.B.folds.has(lk);
     row.append(toggle('Open the patch', 'open-patch', pk, po), toggle('Open the logs', 'open-logs', lk, lo), btn);
     if (po) {
@@ -390,7 +403,7 @@
       if (!logs.length) out.push(h('p', 'bench-small bench-log', K.NOT_KEPT));
       logs.forEach((a) => out.push(logBox(a, id)));
     }
-    return out.filter(Boolean);
+    return { actions: row, feedback: why.filter(Boolean), details: out };
   }
   // Arm a's log of task id in the Board's terminal box (numbered lines, failures on top, Copy and Wrap), titled as the
   // mockup's. The same log at a redraw is the node shown (outputText: patch() keeps it whole), so its Wrap and Copy act
@@ -415,9 +428,12 @@
     const what = n === 0 ? 'No arm resolves it: look at the task before you blame an arm.' : n === m ? 'An easy task: it tells the arms apart only on cost and time.' : 'A task that tells the arms apart.';
     const v = K.verdict(n === m && m ? 'ok' : n === 0 ? 'bad' : 'warn', `${repoOf(id)} · ${id}`, title || id, m ? `${n} of ${m} arms resolve it. ${what}` : K.NOT_KEPT);
     if (!m) return [top, v];
-    const left = K.add(eachArm(id, arms), cardSteps(id, arms));
-    const right = K.add(K.box('This task over time', 'Each dot is one run of the Conveyor arm on this task.'), [overTime(id), facts(id, arms, n), ...tools(id, arms, st)]);
-    return [top, v, K.grid('main', left, right)];
+    const { actions, feedback, details } = tools(id, arms);
+    const controls = K.add(h('div', 'bench-row bench-space'), [taskNav(id, st), actions]);
+    const right = K.add(K.box('Task facts'), [facts(id, arms, n), h('h3', 'bench-h', 'This task over time'),
+      K.note('Each dot is one run of the Conveyor arm on this task.'), overTime(id)]);
+    return [top, controls, ...feedback, v, K.grid('2', eachArm(id, arms), right),
+      K.add(h('section', 'bench-box'), cardSteps(id, arms)), ...details];
   }
 
   // ---- Task map ----
@@ -442,7 +458,6 @@
     if (!ran) { const s = keyed(h('span', 'bench-sq'), key); s.title = `${id}: not run yet`; s.dataset.t = id; return s; }
     const ok = by === 'all' ? k === arms.length : K.said(one.cells.get(id)) === 'yes', none = by === 'all' ? k === 0 : !ok;
     const b = keyed(h('button', `bench-sq ${ok ? 'bench-sq-all' : none ? 'bench-sq-none' : 'bench-sq-some'}`), key);
-    if (!ok && !none) b.style.background = `color-mix(in srgb, var(--ok) ${Math.round(k / arms.length * 100)}%, var(--warn))`;
     b.type = 'button'; b.dataset.t = id; b.dataset.act = `sq-${id}`;
     b.title = `${id}${st.titles.get(id) ? `: ${st.titles.get(id)}` : ''}. ${k} of ${arms.length} arms resolve it. Click to open.`;
     b.setAttribute('aria-label', b.title);
@@ -465,7 +480,7 @@
     const by2 = new Map();
     ids.forEach((id) => { const r = repoOf(id); if (!by2.has(r)) by2.set(r, []); by2.get(r).push(id); });
     return Array.from(by2.entries()).sort((a, b) => b[1].length - a[1].length).map(([r, ts]) => {
-      const g = keyed(h('div', 'bench-repo'), `repo:${r}`), head = h('div', 'bench-small'), ran = ts.filter((id) => st.arms.some((a) => K.graded(a.cells.get(id)))).length;
+      const g = keyed(h('section', 'bench-box bench-repo'), `repo:${r}`), head = h('div', 'bench-row bench-space'), ran = ts.filter((id) => st.arms.some((a) => K.graded(a.cells.get(id)))).length;
       g.dataset.repo = r;
       head.append(h('b', null, r), ' ', K.add(h('span', 'fact-row bench-repo-n'), [K.B.ctx.text.count(ts.length, ts.length === 1 ? 'task' : 'tasks'), K.B.ctx.text.count(ran, 'run')]));
       g.append(head, keyed(K.add(h('div', 'bench-tmap'), ts.map((id) => square(id, st, by))), `tmap:${r}`));
@@ -491,7 +506,7 @@
     // With no pinned order (its task list is not on the build machine) the map has the tasks of the runs alone.
     const said = order.length ? `All ${size} tasks of SWE-bench Verified, by repository` : `The ${ids.length} tasks of the runs, by repository`;
     const head = K.add(h('div', 'bench-row bench-space'), [h('h3', 'bench-h', said),K.add(h('span', 'bench-row bench-small'), [h('span', 'bench-muted', 'Colour by'), sel])]);
-    const card = bindMap(keyed(K.add(h('section', 'bench-box'), [head, mapLegend(K.B.by), ...groups(ids, st, K.B.by)]), 'box:task-map'));
+    const card = bindMap(keyed(K.add(h('div', 'bench-map'), [head, mapLegend(K.B.by), ...groups(ids, st, K.B.by)]), 'box:task-map'));
     return [top, K.verdict('warn', 'Coverage', `${ran.length} of ${size} tasks have results. ${none.length} of them no arm resolves.`, w), card];
   }
   window.DASH_APP.part('bench-run', function (shared) {

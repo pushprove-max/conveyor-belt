@@ -242,14 +242,14 @@
     b.append(f);
     return b;
   }
-  // The resolve rate of k of n with its 95% range (Wilson), in the arm's colour. Of no task (n 0) there is no rate: the
+  // The resolve rate of k of n with its 95% range (Wilson). Of no task (n 0) there is no rate: the
   // range has no point, so it does not read as 0%.
-  function ciBar(k, n, s) {
-    const [lo, hi] = wilson(k, n), d = h('div', 'bench-ci'), band = h('span', `bench-ci-band bench-s${s || 7}`);
+  function ciBar(k, n) {
+    const [lo, hi] = wilson(k, n), d = h('div', 'bench-ci'), band = h('span', 'bench-ci-band');
     d.title = `95% range ${pct(lo)} to ${pct(hi)}`;
     band.style.left = `${lo * 100}%`; band.style.width = `${(hi - lo) * 100}%`;
     d.append(band);
-    if (n) { const pt = h('span', `bench-ci-pt bench-s${s || 7}`); pt.style.left = `calc(${k / n * 100}% - 1px)`; d.append(pt); }
+    if (n) { const pt = h('span', 'bench-ci-pt'); pt.style.left = `${k / n * 100}%`; d.append(pt); }
     return d;
   }
   const SVG = 'http://www.w3.org/2000/svg';
