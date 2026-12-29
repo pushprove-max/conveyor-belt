@@ -580,9 +580,13 @@
     acts.append(copy, note);
     return acts;
   }
-  function deliveryStatus(d) {
+  function pendingWakes(lines) {
+    return lines.filter((line) => !line.startsWith('Keepalive:'));
+  }
+  function deliveryStatus(d, waiting) {
     if (!d || d.monitoring === 'off') return null;
-    const n = d.pendingCount, stopped = d.monitoring === 'expired';
+    const n = waiting?.length ?? (d.pendingSummary ? pendingWakes(d.pendingSummary).length : d.pendingCount);
+    const stopped = d.monitoring === 'expired';
     const missing = d.delivery === 'missing';
     const count = n + (n === 1 ? ' wake' : ' wakes');
     const label = stopped ? 'Monitoring stopped' + (n ? ' · ' + count + ' saved' : '')
@@ -625,7 +629,7 @@
     if (state === 'stale-held') age.append(' · paused at the limit');
     return age;
   }
-  Object.assign(findingText, { deliveryStatus, wakeList, oldReading, limitAge });
+  Object.assign(findingText, { pendingWakes, deliveryStatus, wakeList, oldReading, limitAge });
   // A raw text (an issue's section, the line a dependency was read from) in a box of cls: one row a line that has
   // text, its code spans and file paths with a line (path:line) drawn as a finding's (fill), then Copy (copyActs, with
   // label) for the text as is.

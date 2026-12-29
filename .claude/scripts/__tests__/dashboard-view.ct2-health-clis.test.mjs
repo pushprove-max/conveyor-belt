@@ -81,7 +81,7 @@ test('idle Local update waits three seconds per read, stops at done and keeps ad
   data.history.push({ machine: 'local', cli: 'claude', status: 'done', ts: data.checkedAt,
     fromVersion: '1.0', toVersion: '2.0', smokeOk: true, modelsCount: 4, outputTail });
   await poll();
-  assert.match(cell('local').textContent, /2\.0.*Up to date.*\/opt\/local\/claude/);
+  assert.match(cell('local').textContent, /Up to date.*2\.0.*\/opt\/local\/claude/);
   assert.match($(w, '.cli-entry').textContent, /Local · claude · 1\.0 → 2\.0.*Smoke passed · 4 models refreshed/);
   assert.equal($(w, '.cli-entry details pre').textContent, outputTail);
   assert.equal($(w, '.cli-entry pre').childElementCount, 0);
@@ -107,7 +107,7 @@ test('Host card and Local Foreman each need a second click and polling continues
   Object.assign(data.host.clis.claude, { state: 'up-to-date', version: '2.0' });
   data.local.worker.state = 'verifying';
   await poll();
-  assert.match(cell('host').textContent, /2\.0.*Up to date/);
+  assert.match(cell('host').textContent, /Up to date.*2\.0/);
   assert.match(cell('local').textContent, /verifying/);
   data.local.worker.state = 'failed';
   data.local.clis.claude.state = 'update-available';
@@ -239,9 +239,9 @@ test('AI CLIs counts before opening, reads live paths and busy history, then rep
   for (const key of ['host', 'local']) {
     for (const cli of names) assert.ok(view().textContent.includes(`/opt/${key}/${cli}`), `${key} ${cli} path`);
   }
-  assert.match(view().querySelector('.cli-drift').textContent, /claude.*1\.0 → 2\.0.*#412 \(build\).*2\.0/);
+  assert.match(view().querySelector('.cli-drift').textContent, /Claude Code.*1\.0 → 2\.0.*#412 \(build\).*2\.0/);
   assert.match(view().textContent, /foreman \(PID 73\)/);
-  assert.match(view().textContent, /antigravity.*Latest version unknown.*Unmanaged/);
+  assert.match(view().textContent, /Antigravity.*Latest version unknown.*Unmanaged/);
   assert.match(view().textContent, /Host · codex · 0.9 → 1.0.*Smoke passed · 3 models refreshed/);
   assert.doesNotMatch(view().textContent, /private log|Copy command/);
   assert.equal(view().querySelector('button'), null);
@@ -255,7 +255,7 @@ test('AI CLIs counts before opening, reads live paths and busy history, then rep
   frames(w);
   assert.equal(badge(), '2');
   assert.equal(view().querySelector('.cli-drift'), null);
-  assert.match(view().textContent, /codex.*1\.0 → 3\.0/);
+  assert.match(view().textContent, /Codex CLI.*1\.0 → 3\.0/);
   assert.deepEqual(requests, ['GET']);
 });
 
@@ -292,8 +292,8 @@ test('admin Check now replaces versions, badge and Checked without a feed push a
   assert.equal(stamp(), checked.checkedAt);
   assert.equal($(w, '#sub-clis .sub-count').textContent, '1');
   const rows = $(w, '.cli-versions tbody').rows;
-  assert.match(rows[1].textContent, /codex.*1\.0 → 3\.0.*Requires sudo/);
-  assert.match(rows[3].textContent, /antigravity.*Latest version unknown.*Unmanaged/);
+  assert.match(rows[1].textContent, /Codex CLI.*1\.0 → 3\.0.*Requires sudo/);
+  assert.match(rows[3].textContent, /Antigravity.*Latest version unknown.*Unmanaged/);
   assert.equal(rows[3].querySelector('button'), null);
   const copy = rows[1].querySelector('.cli-copy');
   assert.equal(copy.textContent, 'Copy command');

@@ -362,6 +362,9 @@ class RequestCacheAndRows(unittest.TestCase):
             _, out = _run_build("missing", root / "usage", now, root, projects, sessions, [str(repo)],
                                 {"PP_HOST": str(host), "CONVEYOR_SCRATCH": tmp, "CONVEYOR_CODEX_REVIEW_HOME": tmp + "/review"})
             self.assertEqual(out["today"]["requests"], 2)
+            # Cost lost other working folders and the private Foreman when it used the strip's project total.
+            self.assertEqual(out["machineToday"]["requests"], 5)
+            self.assertGreater(out["machineToday"]["spentUsd"], out["today"]["spentUsd"])
             self.assertEqual({k: v["tokens"] for k, v in out["outside"].items()},
                              {"Foreman": 340, "Lanes": 150})
             for group in out["outside"].values():

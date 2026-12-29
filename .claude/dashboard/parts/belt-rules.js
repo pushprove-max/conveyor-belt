@@ -326,5 +326,5 @@
       return { repo: s.repo, at: s.at, notice: `${age} minute${age === 1 ? '' : 's'} old. ${why}` };
     }));
   }
-  window.BELT_RULES = { usageRows, usageSummary, ageLines, STAGES, FIXES, DIFF_SOURCES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, diffBytes, diffMeta, passedChip, backChips, waitWords, testSkippedNow, idleWords, sameCard };
+  window.BELT_RULES = { cliNames, usageRows, usageSummary, ageLines, STAGES, FIXES, DIFF_SOURCES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, diffBytes, diffMeta, passedChip, backChips, waitWords, testSkippedNow, idleWords, sameCard };
 })();

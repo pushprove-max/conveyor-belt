@@ -27,6 +27,9 @@ test('stepPills: the model pill is the id without claude-, coloured and named by
     { cls: 'tl-model cli-claude', said: 'Model: claude-opus-5-5 (Claude Code)', code: 'opus-5-5' });
   assert.equal(app.stepPills({ state: 'done', model: 'gpt-5.5', cli: 'codex' }, card)[0].cls, 'tl-model cli-codex');
   assert.equal(app.stepPills({ state: 'done', model: 'gemini-3', cli: 'gemini' }, card)[0].cls, 'tl-model cli-gemini');
+  for (const cli of ['opencode', 'antigravity']) {
+    assert.equal(app.stepPills({ model: 'custom', cli })[0].cls, `tl-model cli-${cli}`);
+  }
   assert.deepEqual(plain(app.stepPills({ state: 'done', model: 'm-1', cli: 'other' }, card)[0]), { cls: 'tl-model chip-quiet', said: 'Model: m-1', code: 'm-1' });
 });
 

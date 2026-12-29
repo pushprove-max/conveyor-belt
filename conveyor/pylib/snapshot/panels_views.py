@@ -662,7 +662,7 @@ def _tests_of(rec):
 def _inforce(obj):
     if not isinstance(obj, dict):
         return None
-    return {"model": obj.get("model"), "effort": obj.get("effort")}
+    return {"model": obj.get("model"), "effort": obj.get("effort"), "cli": obj.get("agent")}
 
 
 def _dayusd(rec):

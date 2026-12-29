@@ -68,7 +68,10 @@
   function seats(m, ctx, compact = false) {
     const p = ctx.h('p', 'project-models fact-row');
     const measure = (name, value, seat) => {
-      if (!compact) return ctx.text.measure(name, value);
+      if (!compact) {
+        const model = seat?.model ? ctx.metaPills({ parts: [seat] }) : value;
+        return ctx.text.measure(name, name === 'Judge' && m.judge?.on === false ? ctx.chip('Off', 'quiet') : model);
+      }
       const chip = ctx.chip(value, 'quiet');
       chip.title = `${name} · ${value}`;
       chip.setAttribute('aria-label', chip.title);
@@ -77,7 +80,7 @@
     };
     if (!m || typeof m !== 'object') p.append(measure('Models', 'not read'));
     else p.append(measure('Builder', modelOf(m.builder), m.builder), measure('Reviewer', modelOf(m.reviewer), m.reviewer),
-      measure('Judge', judgeOf(m.judge), m.judge?.on ? m.judge : null));
+      measure('Judge', judgeOf(m.judge), m.judge?.on === true ? m.judge : null));
     return p;
   }
 
@@ -119,9 +122,12 @@
     li.dataset.project = p.repo; li.dataset.state = String(p.state); li.dataset.key = `project:${p.repo}`;
     const head = h('div', 'project-head'), name = h('h3', 'project-name');
     name.append(ctx.tag(p.repo));
-    // Its state a chip; its cards of its own cap a measure with its bar, landed today and today's cost measures; steps
-    // with no price a chip of their own.
-    head.append(name, ctx.chip(p.state ? stateLabel(p.state) : 'State not read', machineTone(p.state)), projectSlots(p, ctx),
+    const value = h('span', 'ct-row-wrap');
+    if (Number.isInteger(p.cap) && p.cap > 0 && num(p.used)) value.append(ctx.text.slotPips(p.cap, p.used));
+    value.append(`${num(p.used) ? p.used : '—'}/${num(p.cap) ? p.cap : '—'}`);
+    const slots = measure('Cards at once', value);
+    slots.classList.add('project-slots');
+    head.append(name, ctx.chip(p.state ? stateLabel(p.state) : 'State not read', machineTone(p.state)), slots,
       landedToday(p, ctx), measure('Cost today', ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0)));
     if (num(p.todayLeftOut) && p.todayLeftOut > 0) head.append(ctx.chip(`${p.todayLeftOut} ${p.todayLeftOut === 1 ? 'step has' : 'steps have'} no price`, 'warn'));
     li.append(head);
@@ -165,7 +171,6 @@
     li.dataset.projects = names.join(' '); li.dataset.held = String(f.held === true); li.dataset.key = `foreman:${names.join(' ')}`;
     const head = h('div', 'row-main');
     head.append(h('span', 'title', f.group ? `Foreman of the group ${names.join(', ')}` : `Foreman of ${names[0]}`));
-    names.forEach((r) => head.append(ctx.tag(r)));
     // Its project (one of its group) the all-projects limit paused: the limit's chip, as on the project's section.
     if (names.some((r) => limited.has(r))) head.append(ctx.chip(stateLabel(LIMIT), machineTone(LIMIT)));
     const meta = h('p', 'row-meta');
@@ -181,9 +186,9 @@
     if (f.lastWakeAt) { const w = h('span', null, 'last woken '); w.append(ctx.since(f.lastWakeAt, ' ago')); meta.append(w); }
     if (f.lastNoteAt) { const w = h('span', null, 'last note '); w.append(ctx.since(f.lastNoteAt, ' ago')); meta.append(w); }
     if (!f.lastWakeAt && !f.lastNoteAt) meta.append(h('span', null, 'never woken yet'));
-    const status = ctx.text.deliveryStatus(f.delivery);
-    const waiting = f.delivery?.pendingSummary ?? f.waiting ?? [];
-    if (status) head.append(ctx.chip(status.label, status.warn ? 'warn' : 'ok'));
+    const waiting = ctx.text.pendingWakes(f.delivery?.pendingSummary ?? f.waiting ?? []);
+    const status = ctx.text.deliveryStatus(f.delivery, waiting);
+    if (status) meta.append(ctx.chip(status.label, status.warn ? 'warn' : 'ok'));
     meta.append(h('span', null, waiting.length ? `${waiting.length} waiting on it` : 'nothing waiting on it'));
     li.append(head, meta);
     if (waiting.length) li.append(ctx.text.wakeList(waiting));
@@ -218,11 +223,14 @@
     limits.addEventListener('click', () => ctx.setTab('rules', true, { view: 'projects' }));
     actions.append(limits);
     header.append(h('h3', 'group-title', `Projects on this machine (${projects.childElementCount})`), actions);
-    const fhead = h('h3', 'group-title', 'Foremen'), out = [header, projects, fhead];
+    const fhead = h('h3', 'group-title', 'Foremen');
+    const projectBox = h('section', 'machine-section'), foremanBox = h('section', 'machine-section');
+    projectBox.append(header, projects);
+    foremanBox.append(fhead);
     const only = ctx.param('project'), repos = Array.isArray(d.repos) ? d.repos : [];
-    out.push(foremen(d, ctx, fhead, repos.includes(only) ? only : null));
+    foremanBox.append(foremen(d, ctx, fhead, repos.includes(only) ? only : null));
     // Keep each project's section and each Foreman's row across snapshots.
-    ctx.patch(el, out);
+    ctx.patch(el, [projectBox, foremanBox]);
     if (held) { const again = el.querySelector(`.project${ofProject(held[0])} [data-act="${held[1]}"]`); ctx.focusQuiet(again); }
   }
 
@@ -243,7 +251,7 @@
     tab: 'rules',
     order: 2,  // after the Rules panel
     closed: true,
-    help: [['h3.group-title[data-shown]', 'afterend', 'A Foreman is a Claude Code session that watches one project and brings you what needs you.']],  // app.js, panel()
+    help: [['h3.group-title[data-shown]', 'beforeend', 'Per-project and grouped Foreman sessions.']],
     rows: 'all',
     rowSelector: '.projects > li, .foremen > li',
     projects: true,

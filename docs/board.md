@@ -909,6 +909,7 @@ controls to read about the steps, the count and the pause buttons.
 - **Rules**: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model prices**, one
   at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects), [Rules presets](#rules-presets)).
   **Telemetry › Projects & Foremen** shows the rules and the builder, reviewer and judge for each project.
+  The model chip takes the colour of its CLI. The chip beside it shows the effort.
   Select **All-projects limits** to open **Rules › All projects**. Each project card shows the
   project's state line, with **Open its Board**, **Open its rules** and **Open Foreman**, and no pause button or card list for a project
   (pause a project in Pause and stop). When terminals are enabled, **Open Foreman** switches to the in-Board
@@ -918,6 +919,7 @@ controls to read about the steps, the count and the pause buttons.
   blocked card shows in Needs you holds the role, and each card that Needs you marks **Foreman has it** counts as
   waiting on it. Its row shows the time of its last note, also after the note ends, lists each item waiting on it,
   and, when terminals are enabled, includes **Open Foreman** (one link per project for a group Foreman).
+  The list, its count and the status strip leave out keepalive messages that refresh the cache.
   In that list, a card with a GitHub issue shows as `#<issue>`, and a card with no issue (such as a main-red fix) shows
   its card name, or its card id when it has no name. On Live Floor, Queue and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it. An Undo of a change to the pins stays
@@ -2311,10 +2313,11 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   Rules, even when the five-hour guard pauses picks. Reset times use your clock. A reading that needs attention
   appears with the faults or warnings above.
 - Open **Telemetry › AI CLIs** to see which versions and binary paths the Conveyor service uses for `claude`, `codex`, `opencode`
-  and `antigravity`. On an SSH setup, each CLI card shows **Host** and **Local**. **Drift** marks versions that
+  and `antigravity`. Each card has a coloured CLI chip. A long path shows its start and end. Hold the pointer
+  over it to read the full path. On an SSH setup, each CLI card shows **Host** and **Local**. **Drift across hosts** marks versions that
   differ. The badge counts updates and versions below the minimum on each machine. **Latest version unknown**
   adds nothing to the count. The live feed refreshes the cached versions. Open the view for a fresh status
-  reading, including busy cards and other processes. Open **Update history** below the cards to see earlier updates.
+  reading, including busy cards and other processes. Open **Update history** above the cards to see earlier updates.
   Members have read-only access.
   Admins can select **Check now** to refresh the versions, badge and **Checked** time. The badge
   updates even if you open **Health Status** before the check ends. Only admins
@@ -3256,22 +3259,27 @@ If you stop a Self-heals check, Conveyor counts the calls that reported usage. I
 you stop a fix during a session, the run shows no price.
 Calls with no record stay out of these rows.
 
-In **Telemetry › Cost & Judge Replay**, **First review GO** appears beside the spend figures.
+In **Telemetry › Cost & Judge Replay**, **Cost of cards today** also shows what Claude and Codex
+sessions cost across all projects on the machine that runs the Board. The line names the machine.
+It includes requests outside project folders and appears only if the Board read a request there today.
+**Limit week** appears under the seven-day card cost. A green **Landed** chip
+marks each landed card in the table. **Retried** has a warning chip. **First review GO** appears beside the spend figures.
 It shows the share of reviewed cards that passed on the first review and landed in the last 7 days.
 The tile appears only if a reviewed card landed in that period.
-Under **Landed in the last 7 days**, the green tiles count cards that landed after 1, 2, 3 or more reviews.
-**Unpriced steps** lists the steps that the figures leave out. Count tiles show how
+Under **Landed in the last 7 days**, the tiles count cards that landed after 1, 2, 3 or more than 3 reviews.
+**Unpriced steps** lists the steps that the figures leave out. Chips show how
 many steps each figure leaves out, such as **1** today. **Per card, last 7 days** is a table with a row for each card: **Card**, **Status**, **Runs**, **Today** and
-**7 days**. The **Cost** panel then shows **Cost by card group and builder model**: one row for each group and
+**7 days**. On a phone, scroll the table sideways to see all five columns.
+The **Cost** panel then shows **Cost by card group and builder model**: one row for each group and
 builder, with its cards, the spend per landed card, the share of cards that landed with no retry, the review rounds
 per landed card and the cards still open. The spend is all the steps of those cards, also the steps of the earlier
 blocked, stopped and retried cards of the same issue. A card is still open when it is on the belt or blocked; a card
 that you retried or stopped is not. When one of the steps has no price, the spend is "unknown" ([Pick settings](configuration.md#pick-settings)).
 
-Beside that table, the **Cost** panel shows **Judge replay** for each project. It shows the last replay as measures:
-**Model**, **Effort**, **Ran**, **Agreed with the recorded judge** (the findings that the replay judge ruled on as
-your judge did, with a bar), **Cost** and the cost of the recorded judge. Count tiles show the reviews and the
-findings with no answer. When reviews were left out, a reason block **Left out** says why. Each finding where the
+Below that table, **Judge replay** shows the model, effort, time and review count of each project's last replay.
+The ring shows how often the two judges agreed. The bars compare the cost of the replay with the cost
+of the recorded judge on the same reviews. The panel counts findings with no answer and reviews left out.
+When reviews were left out, a reason block **Left out** says why. Each finding where the
 rulings are different shows its issue as a link, then the ruling of **The recorded judge** and the ruling of **The
 replay**, each as a chip, and the replay judge's reason in a reason block. Choose a model and an effort, then click **Estimate the cost**. The panel shows the estimate, and **Run the
 replay**. Click it two times to start the replay. Only an admin can start a replay. The result shows in the panel when the replay ends ([Judge replay](configuration.md#judge-replay)).

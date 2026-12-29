@@ -230,7 +230,11 @@ const PANELS = [
     rows: (body) => new Map([...byKey(body.querySelectorAll('.board-col .bcard'), (n) => `${n.dataset.col}:${n.dataset.issue}`),
       ...byKey(body.querySelectorAll('.board-parent'), (n) => `parent:${n.dataset.issue}`),
       ...byKey(body.querySelectorAll('.board-part'), (n) => `part:${n.dataset.part}`)]),
-    title: (row) => row.querySelector(':scope > .bcard-top .board-title, :scope > .board-title, :scope > summary > .board-parent-title, :scope > .board-part-title'),
+    title: (row) => {
+      if (row.matches('.bcard')) return row.querySelector('.bcard-top > .queue-body > .board-title');
+      if (row.matches('.board-parent')) return row.querySelector('summary > .board-parent-title');
+      return row.querySelector(':scope > .board-part-title');
+    },
     // Kept too, with no row of their own above: the filter row and each group of Held (F2 of #1936's review: a
     // replaceChildren on either passed the check).
     kept: (body) => [body.querySelector('.board-viewbar'), body.querySelector('.board-chipbar'), ...body.querySelectorAll('.board-col[data-col="held"] .board-group')],
@@ -365,10 +369,13 @@ const PANELS = [
     gone: ['sample:Research lane'], came: ['widgetshop:Fast lane'] },
   // Cost: a row a card of the last 7 days, by project and card (its Show more box kept with it).
   { id: 'cost', opts: {},
-    rows: (body) => byKey(body.querySelectorAll(':scope > table.per-card > tbody > tr'), (n) => n.dataset.key),
+    rows: (body) => byKey(body.querySelectorAll('.card-costs > table.per-card > tbody > tr'), (n) => n.dataset.key),
     title: (row) => row.querySelector(':scope > td > .row-main > .title'),
     rename: (d) => { const c = d.panels.cost.data; c.cards.perCard.forEach((x) => { x.title += RENAMED; }); c.sessions.todayComplete = false; },
-    renamed: (body) => [[Array.from(body.querySelectorAll(':scope > p.foot')).pop(), /today \(the Board did not read every request\)/]],
+    renamed: (body) => [
+      [body.querySelector('[data-figure="today"] .session-spend'), /today: \$12\.50 \(the Board did not read every request\)/],
+      [body.querySelector('[data-figure="week"] .help-line'), /Dollars at list prices/],
+    ],
     parts: (row) => [row.querySelector(':scope > td > .row-main'), row.querySelector(':scope > td > .row-main > .issue')],
     churn: (d) => { const cs = d.panels.cost.data.cards.perCard; cs.push(newCard(cs[0], 'c8-80', 80)); cs.shift(); },
     gone: ['sample/c3-63'], came: ['sample/c8-80'] },

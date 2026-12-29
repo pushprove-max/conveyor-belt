@@ -34,7 +34,7 @@ test('returning to AI CLIs before Check now finishes must not leave stale versio
     host: { clis: { codex: { ...codex, state: 'update-available', latest: '3.0' } } } }) });
   await settle();
   assert.equal($(w, '#sub-clis .sub-count')?.textContent, '1');
-  assert.match($(w, '.cli-versions tbody').textContent, /codex.*1\.0 → 3\.0.*Update available/);
+  assert.match($(w, '.cli-versions tbody').textContent, /Codex CLI.*Update available.*1\.0 → 3\.0/);
   assert.equal($(w, '.health-clis time').dateTime, d.updatedAt);
 });
 
