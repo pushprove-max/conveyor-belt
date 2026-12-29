@@ -231,6 +231,16 @@
     const box = h('section', 'plan-resume');
     box.setAttribute('aria-label', 'Saved plans');
     const { repo, r } = currentView().target;
+    // An open plan can return to another project's list. Keep each project's notice visible once.
+    for (const source of new Set([workspace.repo, repo].filter(Boolean))) {
+      const { listNotice } = window.PLAN_STATE.draftOf(source);
+      if (!listNotice) continue;
+      const status = h('div', 'plan-bar plan-trash-status');
+      status.setAttribute('role', 'status');
+      if (source !== repo) status.append(ctx.chip(source, 'quiet'));
+      status.append(ctx.text.fill(h('span'), listNotice, '', new Set(), 'reason'));
+      box.append(status);
+    }
     if (!repo) {
       const status = h('div', 'plan-list-status');
       status.append(h('h2', null, 'Choose a project to see its plans.'));
@@ -251,11 +261,6 @@
     });
     const initial = compute();
     const blocked = Boolean(!r.list || r.failed || r.readOnly);
-    if (draft.listNotice) {
-      const status = h('div', 'plan-bar plan-trash-status', draft.listNotice);
-      status.setAttribute('role', 'status');
-      box.append(status);
-    }
     let trashBar = null, emptyEl = null;
     const change = (p, act, fields) => changePlan(h, ctx, api, r, draft, p, act, fields);
     const grid = h('div', 'plans-grid');

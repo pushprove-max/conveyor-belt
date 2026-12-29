@@ -1472,6 +1472,67 @@ test('All projects leaked the default list after loading and opened plans under 
   assert.ok($(w, '#plan-resume-' + other.id));
 });
 
+test('All projects lost the saved list after starting a plan in the workspace project and going back', async () => {
+  const plans = { sample: [] };
+  const w = await page('?tab=plan&view=brief', plans, twoProjects());
+  choose(w, '#plan-start-project', 'sample');
+  type(w, '#plan-brief', 'Add board filters');
+  $(w, '#plan-start').click();
+  const started = { ...PLAN, id: 'fedcba987654' };
+  plans.sample = [started];
+  await settle(); await settle();
+  assert.ok($(w, '.plan-head').textContent.includes(started.id));
+  $(w, '#plan-back').click();
+  assert.equal($(w, '#plan-start-project').value, 'sample');
+  assert.ok($(w, '#plan-resume-' + started.id));
+});
+
+test('Opening workspace Decisions replaced the chosen project and erased its unsent issue and notes', async () => {
+  const w = await page('?tab=plan&view=brief', { sample: [PLAN] }, twoProjects());
+  const fetch = w.fetch;
+  w.fetch = (url, opt) => url === 'api/plans/issues?repo=widgetshop'
+    ? Promise.resolve(reply({ issues: [{ number: 7, title: 'Board filters' }] })())
+    : fetch(url, opt);
+  choose(w, '#plan-start-project', 'widgetshop');
+  $(w, '#plan-src-issue').click();
+  await settle();
+  $(w, '#gh-7').click();
+  type(w, '#gh-refine-note', 'Only for widgetshop');
+  step(w, 2).click();
+  assert.ok($(w, '.plan-head').textContent.includes(PLAN.id));
+  $(w, '#plan-back').click();
+  assert.equal($(w, '#plan-start-project').value, 'widgetshop');
+  assert.equal($(w, '#gh-sel-num').textContent, 'widgetshop#7');
+  assert.equal($(w, '#gh-refine-note').value, 'Only for widgetshop');
+});
+
+async function deleteWorkspacePlan(choice) {
+  const plans = { sample: [PLAN] };
+  const w = await page('?tab=plan&view=brief', plans, twoProjects());
+  assert.equal($(w, '#plan-start-project').value, '');
+  if (choice) choose(w, '#plan-start-project', choice);
+  step(w, 2).click();
+  $(w, '#plan-header-more').click();
+  $(w, '#plan-delete-' + PLAN.id).click();
+  $(w, '#plan-confirm-trash').click();
+  plans.sample = [{ ...PLAN, planRev: 2, deletedAt: PLAN.updated }];
+  await settle(); await settle();
+  return w;
+}
+
+test('Decisions without a project choice hid the Trash notice after deleting the workspace plan', async () => {
+  const w = await deleteWorkspacePlan();
+  assert.deepEqual([...w.document.querySelectorAll('.plan-resume .plan-trash-status')].map((el) => el.textContent),
+    ['Moved to Trash. Use Trash to restore this plan.']);
+  assert.equal($(w, '#plan-start-project').value, 'sample');
+});
+
+test('Choosing another project hid the workspace Trash notice after Delete from Decisions', async () => {
+  const w = await deleteWorkspacePlan('widgetshop');
+  assert.equal($(w, '#plan-start-project').value, 'widgetshop');
+  assert.match($(w, '.plan-resume .plan-trash-status').textContent, /sample.*Moved to Trash\. Use Trash to restore this plan\./s);
+});
+
 test('Undo after opening another saved plan left the new workspace locked', async () => {
   const other = { ...PLAN, id: 'ba9876543210' };
   const plans = { sample: [], widgetshop: [PLAN, other] };

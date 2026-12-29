@@ -296,8 +296,8 @@
     if (a.act === 'start' && dr.targetRepo === postRepo) {
       Object.assign(dr, CT().planStartLeft(dr, sent));
       dr.shots = []; dr.shotError = '';
-      // Resetting the project also clears any issue and notes edited during Start.
-      if (!dr.record) dr.startRepo = '';
+      // Keep the workspace selection for Back and for notices after Delete.
+      if (!sameRepo && !dr.record) dr.startRepo = '';
     }
     openTaken(targetDr, a, j, status);
     if (a.act === 'start') {
@@ -560,7 +560,11 @@
     const dr = draftOf(repo);
     Object.assign(dr, { screen: name, open: id, composing: true, wait: null, waitBrief: '', budgetDialog: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
     window.PLAN_ACTIONS.dropArm(dr);
-    if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
+    if (id) {
+      if (!targetRepoOf(dr, view)) dr.startRepo = repo;
+      dr.last = id;
+      dr.sections[id] = stage ?? dr.sections[id] ?? 2;
+    }
     if (repo !== view.repo) return view.steering ? view.ctx.steer(repo) : view.choose(repo);
     followLive(view.repo);
     paint();

@@ -1591,7 +1591,10 @@ The open plan header stays left-aligned across **2. Decisions**, **3. Draft & Re
 
 Choose **New idea** and write your **Brief**. When **Show** is set to **All projects** across multiple projects, choose a **Project** in the composer before you start a plan. The **Project** menu starts on **Choose a project**, and **Start planning →** stays off until you pick a project and write a brief (or pick a GitHub issue). When **Show** filters to one project, the composer has no **Project** menu and starts the plan in that project; **Start planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub issue**.
 Under **All projects**, choose a **Project** to see its saved plans and load its GitHub issues. Changing the project clears the selected issue and its notes.
-When you switch projects in the heading or open a saved plan, **Project** shows that project. **1. Brief & Plans** keeps its saved list.
+When you switch projects in the heading or start a plan, **1. Brief & Plans** shows that project's saved plans.
+If you open **2. Decisions** before you choose a project, **Project** shows the open plan's project when you return.
+If you already chose a project, you keep that choice, the selected issue and your notes.
+If you delete the open plan, the list tells you how to restore it from **Trash**. If the notice names another project, choose that project before you open **Trash**.
 The list shows the open issue count and each open issue's number, labels and title. Search by number, title or label.
 **Refresh issues** reads the open issues from GitHub again.
 Pick an issue to read its formatted Markdown body in a scrollable box. **Load & refine issue →** changes to **Refine** with the issue number. Click **Clear** to remove the selection.
