@@ -243,6 +243,11 @@ t_lanefastfiles() {
   fl_install
   mkdir -p "$FL/reports/research"
   echo '<p>view</p>' > "$FL/reports/research/view.html"
+  # The Bash screen dropped Read events with no command, so the filer lost the opened HTML path.
+  fl_pre '' "$FL" '{tool_name:"Read",tool_input:{file_path:($d + "/reports/research/view.html")}}' \
+    || fail "Read reports/research/view.html failed"
+  jq -e --arg path "$FL/reports/research/view.html" '.[1] == $path' "$ST/lanes/research-filer/opened.jsonl" >/dev/null \
+    || fail "Read reports/research/view.html did not record the opened file"
   tune '.review.pageFiles=[".claude/dashboard/"]'
   out=$(cd "$FL" && "$SRC/lanes/research-file" Page <<<'.claude/dashboard/test.js' 2>&1) && fail "fast filed without mockup"
   [[ $out == *--mockup*reports/research/view.html* ]] || fail "missing fast candidate: $out"

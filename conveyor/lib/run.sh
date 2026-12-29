@@ -776,10 +776,7 @@ issuework() {
   # nothing moves. The shut card ends closed in the card records, so pick does not take its issue from an open list
   # asked before it closed; once it is opened again, a later check gives it back (reopened(), below). The issue leaves
   # ISSUES too, so the sample does not count it queued.
-  t=$(jq -rs 'map(select(.step != "push")) | group_by(.card)[]
-    | select((map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | . as $e
-        | [range(length) as $i | $e[$i] | select(.step != "pushed" and (.step != "blocked" or ($e[$i + 1:] | all(.step == "blocked"))))] | last | .step) == "blocked")
-    | .[0].issue' < <(turncards history) 2>/dev/null | sort -un)
+  t=$(blockedissues) || { echo "conveyor: could not list the blocked issues" >&2; return 1; }
   for n in $(closedissues "$(for p in $t; do [ -n "${shuts[$p]:-}" ] || echo "$p"; done)" "$([ "$asking" != 1 ] || [ "$now" != running ] || printf '%s' "$issues")"); do shuts[$n]=1; done
   if [ ${#shuts[@]} != 0 ]; then
     t=$(printf '%s\n' "${!shuts[@]}" | jq -cs .)

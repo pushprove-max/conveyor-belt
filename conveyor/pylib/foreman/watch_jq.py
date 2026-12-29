@@ -142,6 +142,10 @@ PROBLEMS_BODY = r'''
         | ["landed:\(.[0]):\(.[1])", $kind, "#\(.[0])", "#\(.[0]) landed\(if $sha == "" then "" else " as \($sha[0:12])" end): your step is due"]),
         ([$await[] | select(.[0] | IN($pushed[])) | "landed:\(.[0]):\(.[1])"] as $fresh
         | $ARGS.named.kept // [] | .[] | select(.key | IN($await[] | "landed:\(.[0]):\(.[1])") and (IN($fresh[]) | not)) | [.key, $kind, .issues, .text])),
+    # Absence only counts after a history read and a complete listing. A held landing can age out of history.
+    ($await[] | select((.[0] | IN(($ARGS.named.closed // [])[]) and (IN($pushed[]) | not))
+        and ("landed:\(.[0]):\(.[1])" | IN(($ARGS.named.kept // [])[].key) | not))
+      | ["closed:\(.[0]):\(.[1])", "closed without landing", "#\(.[0])", "#\(.[0]) closed without landing"]),
     owed($pushed), # an owed-check line of state.md whose issue landed (OWED), once a line
     # A held follow-up card not on the belt whose `Where:` file has a commit on main since the card was made (the
     # snapshot's queue.cards fileChanged, pylib/snapshot/parts.py fufiles()): once a card and commit, as its key holds
@@ -340,11 +344,8 @@ def problems():
     return SUITE + PUSHED + REF + ONE + STUCKKEY + STUCKROW + LONGWAITROW + OWED + PROBLEMS_BODY
 
 
-# Whether the history must be asked for: an awaited issue, or an issue of an owed-check line, not pushed by the
-# snapshot alone, or an awaited issue pushed with no commit in the snapshot's landings (today's only), pushedCards or
-# metrics.cards (their newest only): its wake names the commit the history holds. Its arguments: await and owed.
-HISTNEED = PUSHED + r'''pushed(null) as $p | [.landed, .pushedCards, .metrics.cards | arrays | .[] | objects | select((.sha | strings | . != "") and (.state | IN(null, "landed"))) | .issue] as $l
-        | any($await[]; .[0] | (IN($p[]) | not) or (IN($l[]) | not)) or any($owed[]; .[0] | IN($p[]) | not)'''
+# Ask for history only when the snapshot does not show an awaited or owed issue as pushed.
+HISTNEED = PUSHED + r'''pushed(null) as $p | any($await[], $owed[]; .[0] | IN($p[]) | not)'''
 
 # The snapshot once ps shows the engine it names stopped (health engineStopped) runs or has ended: a card it held is
 # no longer held by it (one whose own process is stopped stays, as that stop; one with an overdue test or a

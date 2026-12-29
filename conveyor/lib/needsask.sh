@@ -7,7 +7,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # nightly whole test (needsmain(), below); and the auto pass that answers them while auto is on
 # (needsauto(), at the end), with the standing review-retry (needsretry()) and, when the host file names a webhook,
 # one notice for each card that waits for the owner (needsnotify(), below). The loop runs them as one job (needsjob()).
-# needsask() looks at the card records and the ledger once. The loop (`serve`) calls it once a minute, a job beside
+# needsask() skips unchanged records and decisions after a successful pass. The loop (`serve`) calls it once a minute, a job beside
 # the cards. A `run` calls only askcards(), for its own cards (runasks(), below).
 #   - Each card blocked with a kept patch (an issue's card, not one stopped for the owner's yes: yescards(), below) that
 #     has no decision yet gets one, id `blocked-<card>`, once: its recommended option is NEEDSASK_RETRY, the others NEEDSASK_FRESH and
@@ -81,32 +81,51 @@ recsboth() {
   # shellcheck disable=SC2034 # rb_cs and rb_old name the caller's variables (local -n)
   { flock -s 5 && rb_cs=$(stdb ask lines cards) && rb_old=$(stdb ask lines retried); } 5>>"$STATE.checked.lock"
 }
+# A job runs in a fresh fork. Keep the pre-read key only after a successful pass.
+# Attempts to change a decision or retry a card require another look, even if
+# the action failed before it could change the ledger or the records.
 needsask() {
+  local led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl} key f=$ST/needsask.key needs_pending=0
+  key=$(p_filekeys "$STATE" "$RETRIED" "$led" "${led%.jsonl}.answeredby.jsonl") || return 1
+  [ ! -f "$f" ] || [ "$key" != "$(<"$f")" ] || return 0
+  needsaskpass || return 1
+  [ "$needs_pending" = 0 ] || return 0
+  printf '%s\n' "$key" > "$f.$BASHPID" && mv -f "$f.$BASHPID" "$f"
+}
+needsaskpass() {
   local dec=$HERE/../.claude/scripts/decision.sh led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
-  local cs old rows='[]' c n k r r1 e id ans asked by opts q h lines
+  local cs old candidates rows='[]' c n k r r1 e id ans asked by opts q h lines
   local -A issue=()
   # The cards blocked now: a card's last closing line is a blocked one, so a card retried (its lines moved to the
   # retried file), shut or landed is not here. Not a card of a main-red fix (issue 0), nor one stopped for the owner's yes,
   # nor one blocked to be shut for a privacy hit (PRIVSHUT, privshut()): this job can read it before the shut, and nothing waits for the owner there.
   recsboth cs old || { echo "conveyor: the card records could not be read; no blocked card was put to the owner" >&2; return 1; }
-  askcards "$cs" || :
-  yescards "$cs" || :
+  askcards "$cs" || needs_pending=1
+  yescards "$cs" || needs_pending=1
   [ ! -e "$led" ] || rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) || { echo "conveyor: the decision ledger $led could not be read" >&2; return 1; }
+  candidates=$(jq -rs --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --arg rb "$REVIEWBLOCK" --slurpfile old <(printf '%s' "$old") "$REVIEWAGAIN"'retrylines($old) as $all
+    | group_by(.card)[] | select(all(.step != "pushed"))
+    | map(select(.step | IN("landed", "closed", "blocked"))) | last | select(. != null and .step == "blocked" and .issue > 0 and (.kept // "") != ""
+      and ((.reason // "") | startswith($yes) or startswith($lintyes) or startswith($priv) | not))
+    | [.card, .issue, .kept, ((.reason // "") | gsub("\\s+"; " ")),
+       (if (.reason // "" | test($rb)) then reviewretried(.issue; $all).reason // "" | gsub("\\s+"; " ") else "" end)] | join("\t")' <<<"$cs") || return 1
   while IFS=$'\t' read -r c n k r r1; do
+    [ -n "$c" ] || continue
     [ -s "$ST/$k/$c.patch" ] && issue[$c]=$n || continue
     # r1: the block review-retry gave back, when this card came after that retry: both reasons are asked. The row is
     # joined with tabs, not @tsv: the reasons hold no tab or line break (gsub below), and @tsv doubles each backslash.
     h="Card $c (#$n) is blocked with its work kept:"
     # The reason of this block alone is kept on each pass (askthis), for a question put before it was kept too.
     [ -z "$r1" ] || { h="Card $c (#$n) $RRAGAIN, its work kept in $ST/$k/$c.patch:"
-      askthis "blocked-$c" "$r" || echo "conveyor: the block reason of decision blocked-$c could not be kept in $ST/auto/asked" >&2
+      askthis "blocked-$c" "$r" || { needs_pending=1; echo "conveyor: the block reason of decision blocked-$c could not be kept in $ST/auto/asked" >&2; }
       r="this block: $r; the block review-retry gave back: $r1"; }
     if jq -e --arg id "blocked-$c" 'any(.[]; .id == $id)' <<<"$rows" >/dev/null; then
-      askkeep "blocked-$c" "$r" || echo "conveyor: the whole block reason of decision blocked-$c could not be kept in $ST/auto/asked" >&2
+      askkeep "blocked-$c" "$r" || { needs_pending=1; echo "conveyor: the whole block reason of decision blocked-$c could not be kept in $ST/auto/asked" >&2; }
       continue
     fi
     # --reask: decision.sh refuses as a repeat a question like one answered in the last 24 hours (the issue's earlier
     # card, retried by hand): this card is a new one, and its id is the check that it is put once.
+    needs_pending=1
     opts=$(jq -cn --arg a "$NEEDSASK_RETRY" --arg b "$NEEDSASK_FRESH" --arg c "$NEEDSASK_HELD" '[$a, $b, $c]')
     # The two reasons after a review-retry are asked whole, not cut (askcut()): card.sh names a new P0 before the
     # finding whose fix did not hold, so a cut can drop that finding. auto decide holds such a question whatever it holds.
@@ -116,12 +135,7 @@ needsask() {
       "$NEEDSASK_RETRY" "conveyor engine: card $c blocked" --options "$opts" --reask "a new card, $c, is blocked" 2>&1 >/dev/null) \
       && echo "conveyor: card $c (#$n) is blocked with its work kept: put to the owner as decision blocked-$c" >&2 \
       || echo "conveyor: decision blocked-$c could not be put to the owner: ${e//$'\n'/ }" >&2
-  done < <(jq -rs --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --arg rb "$REVIEWBLOCK" --slurpfile old <(printf '%s' "$old") "$REVIEWAGAIN"'retrylines($old) as $all
-    | group_by(.card)[] | select(all(.step != "pushed"))
-    | map(select(.step | IN("landed", "closed", "blocked"))) | last | select(. != null and .step == "blocked" and .issue > 0 and (.kept // "") != ""
-      and ((.reason // "") | startswith($yes) or startswith($lintyes) or startswith($priv) | not))
-    | [.card, .issue, .kept, ((.reason // "") | gsub("\\s+"; " ")),
-       (if (.reason // "" | test($rb)) then reviewretried(.issue; $all).reason // "" | gsub("\\s+"; " ") else "" end)] | join("\t")' <<<"$cs")
+  done <<<"$candidates"
   [ -e "$led" ] || return 0
   rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) || { echo "conveyor: the decision ledger $led could not be read" >&2; return 1; }
   # Split on the unit separator, not on a tab: read joins tabs, so an empty answer would move the asking time into it.
@@ -137,15 +151,16 @@ needsask() {
     [ -n "$id" ] || continue # no decision: the one empty line of an empty list
     c=${id#blocked-}
     if [ -z "$ans" ] && [ -z "${issue[$c]:-}" ]; then
+      needs_pending=1
       CONVEYOR_MAIN=$MAIN bash "$dec" answer "$id" "$NEEDSASK_GONE" --asked-at "$asked" >/dev/null 2>&1 \
         && echo "conveyor: decision $id is closed: card $c is no longer blocked with its work kept" >&2
     elif [ -n "${issue[$c]:-}" ]; then
       case $ans in
-        "$NEEDSASK_RETRY") echo "conveyor: decision $id is answered \"$ans\": retry ${issue[$c]}" >&2
+        "$NEEDSASK_RETRY") needs_pending=1; echo "conveyor: decision $id is answered \"$ans\": retry ${issue[$c]}" >&2
           CONVEYOR_RETRYBY=$by bash "$HERE/conveyor.sh" retry "${issue[$c]}" < /dev/null ;;
-        "$NEEDSASK_FRESH") echo "conveyor: decision $id is answered \"$ans\": retry ${issue[$c]} --fresh" >&2
+        "$NEEDSASK_FRESH") needs_pending=1; echo "conveyor: decision $id is answered \"$ans\": retry ${issue[$c]} --fresh" >&2
           CONVEYOR_RETRYBY=$by bash "$HERE/conveyor.sh" retry "${issue[$c]}" --fresh < /dev/null ;;
-        "$RLCLOSED") locked rlreopen "$id" "$c" "${issue[$c]}" ;;
+        "$RLCLOSED") needs_pending=1; locked rlreopen "$id" "$c" "${issue[$c]}" ;;
       esac
     fi
   done <<<"$lines"
@@ -182,19 +197,10 @@ needsask() {
 NEEDSASK_ASKGONE='Closed: the card no longer waits on this decision'
 askcards() {
   local dec=$HERE/../.claude/scripts/decision.sh led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
-  local rows='[]' a c t e row id ans k by
+  local candidates rows='[]' a c t e row id ans k by
   local -A at=()
   [ ! -e "$led" ] || rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) || { echo "conveyor: the decision ledger $led could not be read; no card's decision was put to the owner" >&2; return 1; }
-  while IFS= read -r a; do
-    [ -n "$a" ] || continue
-    c=$(jq -r .card <<<"$a") t=$(jq -r .time <<<"$a"); at[$c]=$t
-    [ -z "${2:-}" ] || grep -qxF -- "$c" <<<"$2" || continue
-    jq -e --arg id "ask-$c" --arg s "conveyor engine: card $c asked at $t" 'any(.[]; .id == $id and (.source == $s or (.source | startswith($s + ";"))))' <<<"$rows" >/dev/null && continue
-    e=$(CONVEYOR_MAIN=$MAIN bash "$dec" add "ask-$c" "$(jq -r .question <<<"$a")" "$(jq -r .default <<<"$a")" "conveyor engine: card $c asked at $t" \
-      --options "$(jq -c .options <<<"$a")" --reask "card $c asked at $t" 2>&1 >/dev/null) \
-      && echo "conveyor: card $c asks the owner a decision: put to the owner as decision ask-$c" >&2 \
-      || echo "conveyor: decision ask-$c could not be put to the owner: ${e//$'\n'/ }" >&2
-  done < <(jq -cs -L "$HERE/guards/lib" --argjson m "$ASKOMAX" 'include "decision-id";
+  candidates=$(jq -cs -L "$HERE/guards/lib" --argjson m "$ASKOMAX" 'include "decision-id";
     group_by(.card)[] | last | select(.step == "decision" and (.decision | type) == "object" and (.decision.options | type) == "array" and all(.decision.options[]; type == "string"))
     | (.decision.options | recindex) as $r
     | (.decision.options | unmarked | to_entries | map(.value |= gsub("[\\p{C}\\p{Z}]"; " "))) as $e
@@ -205,10 +211,22 @@ askcards() {
         | if ([$v[] | select(. == $x)] | length) > 1 and ($y | IN($v[]) | not) then $y else $x end)) as $d
     | (first($l, $v, $d | select((unique | length) == length)) // $n) as $o
     | {card, time, question: "Card \(.card) (#\(.issue)) asks: \(.decision.question)",
-       default: (if $r == null then "none" else $o[$r] end), options: $o}' <<<"$1")
+       default: (if $r == null then "none" else $o[$r] end), options: $o}' <<<"$1") || return 1
+  while IFS= read -r a; do
+    [ -n "$a" ] || continue
+    c=$(jq -r .card <<<"$a") t=$(jq -r .time <<<"$a"); at[$c]=$t
+    [ -z "${2:-}" ] || grep -qxF -- "$c" <<<"$2" || continue
+    jq -e --arg id "ask-$c" --arg s "conveyor engine: card $c asked at $t" 'any(.[]; .id == $id and (.source == $s or (.source | startswith($s + ";"))))' <<<"$rows" >/dev/null && continue
+    needs_pending=1
+    e=$(CONVEYOR_MAIN=$MAIN bash "$dec" add "ask-$c" "$(jq -r .question <<<"$a")" "$(jq -r .default <<<"$a")" "conveyor engine: card $c asked at $t" \
+      --options "$(jq -c .options <<<"$a")" --reask "card $c asked at $t" 2>&1 >/dev/null) \
+      && echo "conveyor: card $c asks the owner a decision: put to the owner as decision ask-$c" >&2 \
+      || echo "conveyor: decision ask-$c could not be put to the owner: ${e//$'\n'/ }" >&2
+  done <<<"$candidates"
   [ -e "$led" ] || return 0
   rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) || { echo "conveyor: the decision ledger $led could not be read; no card's decision is read in this pass" >&2; return 1; }
   rows=$(askedby "$led" "$rows") || { echo "conveyor: the decision ledger $led or its mark file could not be read; no card's decision is read in this pass" >&2; return 1; }
+  candidates=$(jq -c --arg re "$CARDIDRE" '.[] | .id as $i | select(($i | startswith("ask-")) and ($i[4:] | test($re)) and (.source | startswith("conveyor engine: card " + $i[4:] + " asked at ")))' <<<"$rows") || return 1
   while IFS= read -r row; do
     [ -n "$row" ] || continue
     id=$(jq -r .id <<<"$row") ans=$(jq -r '.answer // ""' <<<"$row") by=$(jq -r ._by <<<"$row"); c=${id#ask-}
@@ -216,6 +234,7 @@ askcards() {
     if [ -n "${at[$c]:-}" ] && jq -e --arg s "conveyor engine: card $c asked at ${at[$c]}" '.source == $s or (.source | startswith($s + ";"))' <<<"$row" >/dev/null; then
       [ -n "$ans" ] && [ -e "$CARDS/$c/$ASKFILE" ] && [ ! -e "$CARDS/$c.decided" ] || continue
       k=$(jq -r --arg a "$ans" '.options // [] | index($a) // empty | . + 1' <<<"$row")
+      needs_pending=1
       [ -n "$k" ] || {
         CONVEYOR_MAIN=$MAIN bash "$dec" reopen "$id" >/dev/null 2>&1 \
           && echo "conveyor: decision $id is open again: its answer \"$ans\" is none of its options, and card $c still waits" >&2 \
@@ -225,10 +244,11 @@ askcards() {
       [ "$by" != owner ] || by=''
       CONVEYOR_DECIDEBY=$by bash "$HERE/conveyor.sh" decide "$c" "$k" --asked "${at[$c]}" < /dev/null >&2
     elif [ -z "$ans" ]; then
+      needs_pending=1
       CONVEYOR_MAIN=$MAIN bash "$dec" answer "$id" "$NEEDSASK_ASKGONE" --asked-at "$(jq -r .askedAt <<<"$row")" >/dev/null 2>&1 \
         && echo "conveyor: decision $id is closed: card $c no longer waits on it" >&2
     fi
-  done < <(jq -c --arg re "$CARDIDRE" '.[] | .id as $i | select(($i | startswith("ask-")) and ($i[4:] | test($re)) and (.source | startswith("conveyor engine: card " + $i[4:] + " asked at ")))' <<<"$rows") # CARDIDRE: lib/control.sh
+  done <<<"$candidates"
   return 0
 }
 # yescards <card records>, in each pass of needsask(): a card, of a GitHub issue or of none (issue 0), whose last
@@ -255,26 +275,28 @@ askcards() {
 NEEDSASK_YES='Approve and retry' NEEDSASK_YESGONE='Closed: the card no longer waits for your yes'
 yescards() {
   local dec=$HERE/../.claude/scripts/decision.sh led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
-  local rows='[]' c n w t e id ans asked by lines opts b rc
+  local candidates rows='[]' c n w t e id ans asked by lines opts b rc
   local -A what=() iss=()
   [ ! -e "$led" ] || rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) || { echo "conveyor: the decision ledger $led could not be read; no card held for your yes was put to the owner" >&2; return 1; }
   opts=$(jq -cn --arg a "$NEEDSASK_YES" --arg b "$NEEDSASK_HELD" '[$a, $b]')
-  while IFS=$'\t' read -r c n w t; do
-    [ -n "$c" ] || continue
-    what[$c]=$w iss[$c]=$n
-    jq -e --arg id "yes-$c" 'any(.[]; .id == $id)' <<<"$rows" >/dev/null && continue
-    e=$(CONVEYOR_MAIN=$MAIN bash "$dec" add "yes-$c" "Card $c (#$n) needs your yes on $w.${t:+ $t.}" "$NEEDSASK_YES" "conveyor engine: card $c held for your yes" \
-      --options "$opts" --reask "a new card, $c, is held for your yes" 2>&1 >/dev/null) \
-      && echo "conveyor: card $c (#$n) is held for your yes: put to the owner as decision yes-$c" >&2 \
-      || echo "conveyor: decision yes-$c could not be put to the owner: ${e//$'\n'/ }" >&2
-  done < <(jq -rs --arg yes "$YES" --arg lintyes "$LINTYES" '
+  candidates=$(jq -rs --arg yes "$YES" --arg lintyes "$LINTYES" '
     group_by(.card)[] | (map(select(.step == "picked")) | first) as $p | select(all(.step != "pushed") and ($p.issue | type) == "number")
     | map(select(.step | IN("landed", "closed", "blocked"))) | last | select(. != null and .step == "blocked")
     | (.reason // "" | gsub("[\\p{C}\\s]+"; " ") | gsub("(?<k>condition)\\s*:"; "\(.k)"; "i")) as $r
     | (if ($r | startswith($lintyes)) then "a lint policy change: " + ($r[($lintyes | length):] | sub("^it changes lint policy: "; ""))
        elif ($r | startswith($yes)) then "a visible change: " + $r[($yes | length):] else empty end) as $w
     | [.card, $p.issue, ($w | sub("[. ]+$"; "")),
-       (if ($r | startswith($lintyes)) then $p.title // "" | gsub("[\\p{C}\\s]+"; " ") | sub("[. ]+$"; "") else "" end)] | map(tostring) | join("\t")' <<<"$1")
+       (if ($r | startswith($lintyes)) then $p.title // "" | gsub("[\\p{C}\\s]+"; " ") | sub("[. ]+$"; "") else "" end)] | map(tostring) | join("\t")' <<<"$1") || return 1
+  while IFS=$'\t' read -r c n w t; do
+    [ -n "$c" ] || continue
+    what[$c]=$w iss[$c]=$n
+    jq -e --arg id "yes-$c" 'any(.[]; .id == $id)' <<<"$rows" >/dev/null && continue
+    needs_pending=1
+    e=$(CONVEYOR_MAIN=$MAIN bash "$dec" add "yes-$c" "Card $c (#$n) needs your yes on $w.${t:+ $t.}" "$NEEDSASK_YES" "conveyor engine: card $c held for your yes" \
+      --options "$opts" --reask "a new card, $c, is held for your yes" 2>&1 >/dev/null) \
+      && echo "conveyor: card $c (#$n) is held for your yes: put to the owner as decision yes-$c" >&2 \
+      || echo "conveyor: decision yes-$c could not be put to the owner: ${e//$'\n'/ }" >&2
+  done <<<"$candidates"
   [ -e "$led" ] || return 0
   rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) && rows=$(askedby "$led" "$rows") \
     && lines=$(jq -r --arg re "$CARDIDRE" '.[] | select((.id | startswith("yes-")) and (.id[4:] | test($re)))
@@ -284,9 +306,12 @@ yescards() {
     [ -n "$id" ] || continue # no decision: the one empty line of an empty list
     c=${id#yes-}
     if [ -z "${what[$c]+held}" ]; then
-      [ -n "$ans" ] || { CONVEYOR_MAIN=$MAIN bash "$dec" answer "$id" "$NEEDSASK_YESGONE" --asked-at "$asked" >/dev/null 2>&1 \
-        && echo "conveyor: decision $id is closed: card $c no longer waits for your yes" >&2; }
+      [ -z "$ans" ] || continue
+      needs_pending=1
+      CONVEYOR_MAIN=$MAIN bash "$dec" answer "$id" "$NEEDSASK_YESGONE" --asked-at "$asked" >/dev/null 2>&1 \
+        && echo "conveyor: decision $id is closed: card $c no longer waits for your yes" >&2
     elif [ "$ans" = "$NEEDSASK_YES" ]; then
+      needs_pending=1
       n=${iss[$c]}; [ "$n" != 0 ] || n=$c # what `retry` takes: the issue, or the card with no issue
       echo "conveyor: decision $id is answered \"$ans\": approve and retry $n" >&2
       if ! grep -qxF -- "$id"$'\t'"$asked" "$ST/auto/yes-written" 2>/dev/null; then
@@ -309,6 +334,7 @@ yescards() {
       CONVEYOR_RETRYBY=$by CONVEYOR_RETRYYES=$c bash "$HERE/conveyor.sh" retry "$n" < /dev/null >&2 \
         || echo "conveyor: card $c holds its approval line, and its retry was refused; it is tried again in the next pass" >&2
     elif [ -n "$ans" ] && [ "$ans" != "$NEEDSASK_HELD" ]; then
+      needs_pending=1
       CONVEYOR_MAIN=$MAIN bash "$dec" reopen "$id" >/dev/null 2>&1 \
         && echo "conveyor: decision $id is open again: its answer \"$ans\" is none of its options, and card $c still waits for your yes" >&2 \
         || echo "conveyor: decision $id is answered \"$ans\", which is none of its options, and could not be opened again: card $c waits for the owner" >&2

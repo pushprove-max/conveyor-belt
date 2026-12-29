@@ -328,6 +328,9 @@ fallbackrule() {
 # The review prompt, with the pack's owner, product paths and realistic-proof bar put in their places by names().
 # Its first sentence (REVIEWHEAD) asks for a review of the whole staged change; the review of a fix alone (FIXREVIEW, card()) is given FIXREVIEW in its place. REUSECHECK is its one reuse check, the judge's too (JUDGE's <reuse>, judgeprompt() in lib/review.sh).
 
+VISIBLEANSWER='`USER-VISIBLE: no`, or
+`USER-VISIBLE: yes: <one sentence: what a customer or staff member would see or do differently>`. Answer it from
+the change itself, whatever the issue says.'
 REVIEWHEAD='Review the staged change in this worktree (`git diff --cached`) against the issue below.'
 REUSECHECK='Search the repo for existing equivalents before approving new helpers. A change that writes its own copy of a helper, parser, formatter or fact the project already has, in place of using it, is a P1 harm finding (a style-only copy is a P2 harm finding) that names the canonical file and line and proves it serves the same contract (a thin wrapper that delegates to the canonical implementation is valid).'
 # shellcheck disable=SC2034 # used in lib/card.sh and lib/review.sh
@@ -389,9 +392,7 @@ A problem outside the issue is one line `NEW CARD: what` and never holds the ver
 in order, for the change to work once deployed (a migration before the deploy, a new environment value, a flag) is
 no defect: write it as one line `ROLLOUT: <the action> | <what fails without it> | <file:line>`. It never holds the
 verdict, and a defect is always a finding, never a ROLLOUT line. Start the review without a `Status:` line or
-any other preamble. Write only the specified lines. Second to last line, exactly: `USER-VISIBLE: no`, or
-`USER-VISIBLE: yes: <one sentence: what a customer or staff member would see or do differently>`. Answer it from
-the change itself, whatever the issue says.<yes>
+any other preamble. Write only the specified lines. Second to last line, exactly: '"$VISIBLEANSWER"'<yes>
 Last line, exactly: `VERDICT: GO` or `VERDICT: NO-GO`.'
 # What REVIEW says in its <yes> place while the control record's rule "visible changes need the owner's yes" is on
 # (yesrule(); REVIEW), and while it is off (REVIEWOFF: no approval line is required).
@@ -525,8 +526,8 @@ SEE='def section: [.body // "" | splits("\r?\n")] as $l
 LEVEL='def rank($l; $prio): [range($prio | length) as $i | select($prio[$i] | IN($l[])) | $i] | first // ($prio | length);
   def level($l; $prio): rank($l; $prio) as $r | if $r == ($prio | length) then "P3" else [$r, 3] | min | "P\(.)" end;'
 # What the reviewer checks against the issue's section or approval conditions.
-HELD='Check the section or conditions under `# The approved visible change`. On this review the second to last
-line answers whether the change matches it, in place of no or yes, exactly: `USER-VISIBLE: matches` when what the
+HELD='Check the section or conditions under `# The approved visible change`. The USER-VISIBLE
+line answers whether the change matches it, in place of no or yes, exactly: `USER-VISIBLE: matches` when the
 change meets every condition and shows customers or staff exactly what the section specifies, or, with no
 section, when it meets every condition. Otherwise write `USER-VISIBLE: differs: <one
 sentence: only how it differs: more, less or other, wording included>` when it differs in any way. Answer it from

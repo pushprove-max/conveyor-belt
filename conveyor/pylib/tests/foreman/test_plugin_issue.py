@@ -156,8 +156,9 @@ class Hook(Base):
 
     def test_fast_lane_cannot_draw_data_without_a_writer(self):
         os.environ["CONVEYOR_LANE"] = "fast"
-        out, _ = self.filing('## Controls\n- "Plan": no action\n' + FORM)
+        out, calls = self.filing('## Controls\n- "Plan": no action\n' + FORM)
         self.assertIn("## Data", self.denied(out), out)
+        self.assertEqual(calls, [], "the judge ran before the Data refusal")
 
     def test_outside_repo_needs_no_conveyor_sections(self):
         out, calls = self.filing("A short question.", options=" -R example/outside")

@@ -381,7 +381,7 @@ def shared_reading(usage_file, folder):
 def account_reading(cache_dir, folder, now):
     """{at, next, body, bodyAt, error} of `folder`'s account, kept in <cache_dir>/account-<sha8 of the folder>.json and
     read again only once `next` has passed: ACCOUNT_TTL after a read, and after a failed one the `retry after <n> s`
-    it named, else ACCOUNT_TTL. A failed read keeps the last figures and their time (bodyAt). fetch() keeps
+    it named if positive, else ACCOUNT_TTL. A failed read keeps the last figures and their time (bodyAt). fetch() keeps
     its reads of the account in use here too, so a 429 deadline outlives a switch whichever path was refused."""
     cache, kept = account_cache(cache_dir, folder)
     if isinstance(kept.get("next"), (int, float)) and now < kept["next"]:
@@ -419,13 +419,11 @@ def note(cache, kept, now, body, why):
             new = {"at": now, "next": now + ACCOUNT_TTL, "body": body, "bodyAt": now, "error": None}
         else:
             wait = re.search(r"retry after ([0-9]+) s", why)
-            new = {"at": now, "next": now + max(ACCOUNT_TTL, int(wait.group(1)) if wait else 0),
+            # A positive Retry-After can be shorter than ACCOUNT_TTL. Zero names no wait, as in dashboard.sh.
+            delay = int(wait.group(1)) if wait else 0
+            new = {"at": now, "next": now + (delay or ACCOUNT_TTL),
                    "body": kept.get("body") if isinstance(kept.get("body"), dict) else None,
                    "bodyAt": kept.get("bodyAt") if isinstance(kept.get("bodyAt"), (int, float)) else None, "error": why}
-            # The wait the answer named (a 429's Retry-After) is kept as named, a shorter one than ACCOUNT_TTL too:
-            # raised to it, the read dashboard.sh retries at that named time was refused by this kept deadline.
-            if wait:
-                new["next"] = now + int(wait.group(1))
         # A kept 429 still in force stays, its reason and its deadline with it: a read that started later can end with
         # a later `next` (a success at T+1 has T+1+ACCOUNT_TTL, past a 429's T+ACCOUNT_TTL), and fetch() waits only on
         # a 429's reason; that later `next` is not the 429's wait, so it does not lengthen it. Only a 429 of this read

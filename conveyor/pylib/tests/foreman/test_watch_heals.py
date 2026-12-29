@@ -7,6 +7,9 @@ dropped at the health recheck. Run by conveyor/unit/unit.sh when one of those
 files changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone: python3
 conveyor/pylib/tests/foreman/test_watch_heals.py."""
 # unit: conveyor/pylib/foreman/watch_record.py
+# unit: conveyor/pylib/foreman/watch_conveyor.py
+# unit: conveyor/pylib/foreman/overlines.py
+# unit: conveyor/pylib/tests/foreman/filing_data_fixture.py
 # unit: conveyor/pylib/foreman/watch_jq.py
 # unit: conveyor/pylib/foreman/common_wake.py
 import importlib
@@ -25,6 +28,7 @@ common_wake = importlib.import_module("pylib.foreman.common_wake")
 watch_conveyor = importlib.import_module("pylib.foreman.watch_conveyor")
 R = importlib.import_module("pylib.foreman.watch_record")
 fx = importlib.import_module("pylib.tests.foreman.watcherfx")
+host = importlib.import_module("pylib.tests.foreman.filing_data_fixture")
 KINDS, T, NOW = fx.KINDS, fx.T, fx.NOW
 
 
@@ -69,6 +73,121 @@ class CancelledHeldLanding(Watcher):
     def test_cancelled_wait_drops_the_kept_landing(self):
         self.assertIn("landed:1:1", self.rows("[[1,1]]"), "a kept landing still awaited is made again")
         self.assertNotIn("landed:1:1", self.rows("[]"), "a kept landing whose wait the Foreman ended")
+
+
+class HistoryWaits(Watcher):
+    def setUp(self):
+        super().setUp()
+        R.RECS = [("acme", "remote/project")]
+        os.makedirs(self.t + "/remote/project/.conveyor")
+        os.makedirs(self.t + "/remote/project/conveyor")
+        os.makedirs(self.t + "/archive")
+        self.put("remote/project/.conveyor/project.json", "{}")
+        self.put("remote/project/conveyor/conveyor.sh", '[ "$1" = state-dir ] && echo "$TEST_STATE"\n')
+        self.put("cards.jsonl", "")
+        self.path = host.ssh(self, 'cd "$TEST_STATE" || exit 1\n' + host.RUN) + ":" + os.environ["PATH"]
+        self.snap: dict = {"belt": [], "open": {"issues": []}, "recordsNewer": False, "controlNewer": False,
+                           "health": {"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [], "time": T}}
+        self.history = {"metrics": {"cards": []}, "pushedCards": []}
+        self.reads = 0
+        self.status = 0
+
+    def ask(self, repo, main, what, *args, **kwargs):
+        if what == "history":
+            self.reads += 1
+            return self.status, json.dumps(self.history)
+        return 0, json.dumps(self.snap if what == "snapshot" else self.snap["health"])
+
+    def poll(self, deliver):
+        with mock.patch.object(R, "ask", side_effect=self.ask), mock.patch.object(common_wake, "ask", side_effect=self.ask), \
+                mock.patch.object(common, "host_ssh", return_value="example.com"), \
+                mock.patch.dict(os.environ, PATH=self.path, TEST_STATE=self.t), \
+                mock.patch.object(common, "pending_put", side_effect=deliver), mock.patch.object(watch_conveyor, "ended", return_value=False), \
+                mock.patch.object(R.Record, "asked", return_value=set()):
+            return watch_conveyor.Poll(NOW).run()
+
+    def test_closed_wait_repeats_history_forever(self):
+        self.put("await-acme.txt", "1\n2\n3\n4\n1")
+        self.snap["open"]["issues"] = [{"issue": 2}]
+        self.snap["belt"] = [{"issue": 3, "card": "c3"}]
+        self.history["pushedCards"] = [{"issue": 4, "sha": "abcd"}]
+        wakes = []
+
+        def deliver(text):
+            wakes.append(text)
+            return True
+
+        self.assertEqual(self.poll(deliver), 0)
+        self.assertEqual(common._read(self.t + "/await-acme.txt", whole=True), "1\n2\n3\n4\n1\n-1\n")
+        self.assertEqual(watch_conveyor.await_of("acme"), "[[2,1],[3,1]]")
+        self.assertIn("#4 landed as abcd", wakes[0])
+        self.snap.update(belt=[], pushedCards=[{"issue": 2}, {"issue": 3}])
+        self.assertEqual(self.poll(deliver), 0)
+        self.assertEqual(self.reads, 1)
+        self.assertEqual("".join(wakes).count("#1 closed without landing"), 1)
+        self.assertEqual(watch_conveyor.await_of("acme"), "[]")
+
+    def test_unread_lists_or_a_later_wait_must_not_cancel_the_issue(self):
+        self.put("await-acme.txt", "5\n")
+        self.status = 1
+        self.poll(self.fail)
+        self.status = 0
+        self.snap["open"] = None
+        self.poll(self.fail)
+        self.snap["open"] = {"issues": [{"issue": 6}]}
+
+        def renew(text):
+            self.assertIn("#5 closed without landing", text)
+            with open(self.t + "/await-acme.txt", "a", encoding="utf-8") as fh:
+                fh.write("5\n")
+            return True
+
+        self.assertEqual(self.poll(renew), 0)
+        self.assertEqual(watch_conveyor.await_of("acme"), "[[5,2]]")
+
+    def test_wait_filed_after_the_issue_read_loses_its_landing(self):
+        # The feed has read through #199 when the Foreman starts waiting for the newly filed #200.
+        self.snap["open"] = {"issues": [{"issue": 199}]}
+        self.put("await-acme.txt", "200\n")
+        self.poll(self.fail)
+        self.assertEqual(watch_conveyor.await_of("acme"), "[[200,1]]")
+        self.snap["pushedCards"] = [{"issue": 200, "sha": "def"}]
+        wake = mock.Mock(return_value=True)
+        self.assertEqual(self.poll(wake), 0)
+        self.assertIn("#200 landed as def", wake.call_args.args[0])
+
+    def test_pushes_older_than_history_are_reported_as_closed(self):
+        self.snap["open"] = {"issues": [{"issue": 10}]}
+        self.put("await-acme.txt", "7\n8\n9\n")
+        # The watcher was down until both pushes aged out. The archive has moved only the first.
+        for i, path in ((7, "archive/ended.jsonl"), (8, "cards.jsonl")):
+            self.put(path, json.dumps({"step": "pushed", "issue": i, "sha": f"abc{i}", "time": "2026-11-01T00:00:00Z"}) + "\n")
+        wake = mock.Mock(return_value=True)
+        self.assertEqual(self.poll(wake), 0)
+        self.assertIn("#7 landed as abc7", wake.call_args.args[0])
+        self.assertIn("#8 landed as abc8", wake.call_args.args[0])
+        self.assertEqual(common._read(self.t + "/await-acme.txt"), "7\n8\n9\n-9")
+
+    def test_failed_archive_read_cannot_prove_closure(self):
+        self.snap["open"] = {"issues": [{"issue": 10}]}
+        self.put("await-acme.txt", "7\n")
+        self.put("archive/ended.jsonl", "broken\n")
+        self.poll(self.fail)
+        self.assertEqual(watch_conveyor.await_of("acme"), "[[7,1]]")
+
+    def test_interrupted_snapshot_leaves_private_copies(self):
+        name = "conveyor-snapshot-acme.json"
+        path = self.t + "/" + name
+        self.put(name + ".tmp", "partial")
+        self.put(name + ".123", "old")
+        self.put(name + ".123.keep", "keep")
+        partial = os.stat(path + ".tmp")
+        self.poll(lambda text: True)
+        self.assertTrue(os.path.samestat(partial, os.stat(path)))
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(common._read(path)), self.snap)
+        self.assertFalse(os.path.exists(path + ".123"))
+        self.assertTrue(os.path.exists(path + ".123.keep"))
 
 
 class GitHubAlertOnce(Watcher):

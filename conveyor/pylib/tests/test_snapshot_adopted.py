@@ -119,8 +119,10 @@ class AdoptedHeld(unittest.TestCase):
             {"card": "c2-22", "issue": 22, "step": "picked"},
         ]]
         c = dict(record([], []), order=[20, 22])
-        with mock.patch.object(records, "ask", lambda st, qs: (lines,)):
+        # Adoption used to decode the same cards again to find pending filings.
+        with mock.patch.object(records, "ask", lambda st, qs: (lines,)), mock.patch.object(records, "loads", wraps=records.loads) as parse:
             self.assertEqual(records.adoptnow(f, dict(c), [issue(21)], io.StringIO())["order"], [22])
+            parse.assert_called_once_with(lines)
 
     def test_empty_list_drops_none(self):
         # Bug caught: with no open issue read, every number would count as closed and leave held.

@@ -104,13 +104,18 @@ def summary(f, ctl, paths, owners, lines):
             "spine": tests.spine(f.get("test.cardSpine"), su, ctl), "noTestsYet": f.get("test.command") == ""}
 
 
-def revisions(f, k, c, day):
+def commonkey(f, day):
+    """Take the action file stamps before a panel reads the shared records."""
+    acts = os.path.join(f.st, "testactions")
+    return digest(stats([f.pack, f.host, *testkeys.engine(f), *files(acts, "*.json"),
+                         *files(os.path.dirname(f.pack), "test-map*.json")]), day)
+
+
+def revisions(f, k, c, common):
     acts = os.path.join(f.st, "testactions")
     records = str(k.revs["selfheals"]) if k.revs else digest(k.cards, k.retried, k.ended)
-    common = digest(stats([f.pack, f.host, *testkeys.engine(f), *files(acts, "*.json"),
-                           *files(os.path.dirname(f.pack), "test-map*.json")]), day)
     active = parts.keyed(f, "activeActions", common, lambda: [
-        x for x in actrecords(acts, strict=False) if x.get("state") in ("queued", "running")])
+        x for x in (k.actions if hasattr(k, "actions") else actrecords(acts)).valid if x.get("state") in ("queued", "running")])
     running = [x for x in markdead(active) if x.get("state") in ("queued", "running")]
     runners = [readjson(os.path.join(f.st, name)) for name in ("healscheck.json", "healsfix.json")]
     states = [heals.ranout(x).get("state") for x in runners if isinstance(x, dict)]
@@ -118,11 +123,12 @@ def revisions(f, k, c, day):
                 (c or {}).get("heals"), ((c or {}).get("rules") or {}).get("healsdays"),
                 stats([*files(f.st, "heals*json*"), *files(f.st, "selfheals.jsonl"),
                        *files(f.st, "docsdrift.jsonl"), *files(acts, "*/*.json")]))
-    return records, common, hs, running
+    return records, hs, running
 
 
 def live(f, k, c, day):
-    records, common, hs, running = revisions(f, k, c, day)
+    common = commonkey(f, day)
+    records, hs, running = revisions(f, k, c, common)
     acts = os.path.join(f.st, "testactions")
     rounds = [{n: x.get(n) for n in ("round", "file", "state")} for x in running if x.get("action") == "debug" and x.get("round")]
     active = sorted({x["file"] for x in running if x.get("state") == "running" and x.get("action") == "run"

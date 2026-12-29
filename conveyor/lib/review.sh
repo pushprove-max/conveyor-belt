@@ -63,7 +63,7 @@ reviewproblem() { # <review file> <active Done-when numbers>, after reviewverdic
 POSTGOFIXREVIEW='Review the fix alone. The card passed review before this test fix or conflict merge. Review only
 the diff in the test fix or fast resolver section below. Use the staged change and issue as context only.
 Leaving a duplicate helper, parser, formatter, style or fact behind still fails the reuse check below.'
-review() { # <worktree> <brief> [instructions, in place of REVIEW] [confirm missing holds]
+review() { # <worktree> <brief> [instructions, in place of REVIEW] [confirm missing lines]
   local model effort agent s e rc t ins=${3:-$REVIEW} br=$2 PROXY_ROLE=reviewer # the reviewer's route (proxyroute())
   newtexts ins; newtexts br # the new code's texts in place of the old code's, for a card that switched (newtexts(), lib/session.sh)
   e=$(mktemp) || { echo "the reviewer's seat could not be looked up: no temporary file for its errors"; return 1; }; s=$(seat reviewer 2>"$e") || { s=$(tr -s '\n' ' ' < "$e"); rm -f "$e"; if [ -n "$s" ]; then echo "the reviewer's seat could not be worked out: ${s% }"; else echo "no reviewer model could be resolved"; fi; return 1; }; rm -f "$e"; jqget "$s" model model effort effort agent agent || { echo "the reviewer's seat is not one this engine reads: $s"; return 1; } # a failed lookup (seat()'s stderr, in $e) is named with its error, never taken for an empty seat
@@ -289,7 +289,7 @@ reviewtools() { # [noshell]
   local t=Read,Grep,Glob a=(); claudedyn # CLAUDE_PP, CLAUDE_RESTRICT (lib/control.sh)
   REVIEW_BIN='' REVIEW_SAY='You have no shell'; [ "${1:-}" = noshell ] || reviewbin
   if [ -n "$REVIEW_BIN" ]; then t+=,Bash a=(--allowedTools 'Bash(cb-ast:*)')
-    REVIEW_SAY="Your shell is read-only: it runs cb-ast, a read-only ast-grep (cb-ast run -p '<pattern>' -l <language> [<path>...]), and Claude Code's own read-only commands. It refuses every command that writes"; fi
+    REVIEW_SAY="Your shell is read-only: it runs cb-ast, a read-only ast-grep (cb-ast run -p '<pattern>' -l <language> [<path>...]), and Claude Code's own read-only commands. Run one command at a time. It refuses writes (including cb-ast write options), pipes (|), command chains (&&, ||, ;), redirects and environment variable prefixes"; fi
   REVIEW_TOOLS=(--permission-mode default "${CLAUDE_PP[@]}" "${CLAUDE_RESTRICT[@]}" --tools "$t" "${a[@]}" --setting-sources "" --strict-mcp-config)
 }
 # REVIEW_BIN: bin/ (cb-ast) when bin/ast-grep runs, else empty; reviewpath() puts it first on PATH (a Codex one too).

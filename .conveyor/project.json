@@ -77,16 +77,7 @@
       "conveyor/conveyor.test.sh": {
         "wholeOnly": true
       },
-      "conveyor/tests/pushblockfix.test.sh": {
-        "noCache": true
-      },
-      "conveyor/tests/healsbatchcount.test.sh": {
-        "noCache": true
-      },
-      "conveyor/tests/controlplainsec.test.sh": {
-        "noCache": true
-      },
-      "conveyor/tests/healsengine25.test.sh": {
+      "conveyor/tests/realclock.test.sh": {
         "noCache": true
       }
     },

@@ -116,10 +116,15 @@ class Collated(unittest.TestCase):
 class Paused(unittest.TestCase):
     def test_stale_control_refresh_stays_on_live_snapshot(self):
         common = idle_fresh.common
-        replies = [(0, '{"controlNewer":true}'), (0, '{"belt":[{"card":"c1"}]}')]
+        # A slow kept read used to time out before it could request the refresh.
+        def read(cmd, limit, *args, **kw):
+            if limit < 25:
+                return 124, ""
+            return (0, '{"belt":[{"card":"c1"}]}') if cmd.endswith("--fresh") else (0, '{"controlNewer":true}')
+
         with mock.patch.dict(os.environ, CONVEYOR_FOREMAN_ASK=""), \
                 mock.patch.object(common, "recmain", return_value="/remote/main"), \
-                mock.patch.object(common, "askrun", side_effect=replies) as run:
+                mock.patch.object(common, "askrun", side_effect=read) as run:
             idle_fresh.busy("example", set())
         self.assertEqual([call.args[0].split('bash "$e" ')[-1] for call in run.call_args_list],
                          ["snapshot --live", "snapshot --live --fresh"])

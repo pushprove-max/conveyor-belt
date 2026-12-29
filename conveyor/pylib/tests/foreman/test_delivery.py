@@ -663,6 +663,33 @@ class Delivery(Interactive):
             self.assertEqual(common_claim.claim("claude"), 0)
             self.assertTrue(common_claim._free(common.FD + "/waiter.lock", 0))
 
+    def test_zero_retry_keeps_backoff_and_recent_limit_wake(self):
+        """A zero wait caused immediate retries and hid a high reading. A refusal cannot renew old figures."""
+        os.environ["XDG_CACHE_HOME"] = self.t
+        os.environ.pop("CONVEYOR_FOREMAN_LIMIT_CMD", None)
+        os.environ.pop("CONVEYOR_FOREMAN_WAITER", None)
+        board = watch_idle.dashboard()
+        accounts = self.t + "/conveyor/accounts"
+        folder = self.t + "/active"
+        cache, _ = board.account_cache(accounts, folder)
+        body = {"seven_day": {"utilization": 92, "resets_at": "2030-01-01T00:00:00Z"}}
+        now = 1800000000
+        board.note(cache, {}, now - 1800, body, None)
+
+        def fetch(argv, limit):
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                return board.main(argv[1:]), out.getvalue()
+
+        with mock.patch.object(common, "_limited", fetch), mock.patch("time.time", return_value=now) as clock, \
+                mock.patch.object(board._usage, "config_folders", return_value=[(folder, folder + "/.claude.json")]), \
+                mock.patch.object(board._usage, "usage", return_value=(None, "rate limited (429); retry after 0 s")) as ask:
+            self.assertTrue(watch_limit.poll("90", self.t + "/seen"))
+            self.assertIn("saved reading", next(self.pending.iterdir()).read_text())
+            self.assertEqual(board.account_cache(accounts, folder)[1]["next"], now + board.ACCOUNT_TTL)
+            clock.return_value += 1
+            self.assertFalse(watch_limit.poll("90", self.t + "/other-seen"))
+            ask.assert_called_once_with(folder)
+
     def test_listener_status(self):
         """A reused waiter PID must neither report listening nor get TERM. A terminal never expects idle."""
         # The fetch checks the real waiter's command, lock and process start time together.
@@ -679,7 +706,7 @@ class Delivery(Interactive):
             self.assertNotIn("Claude limit unavailable", out.getvalue())
             self.assertIn("waiter: listening", out.getvalue())
             with mock.patch.dict(os.environ, CONVEYOR_FOREMAN_WAITER=pid), \
-                    mock.patch.object(watch_limit, "read_limit", side_effect=["", '{"seven_day":{"utilization":10}}']):
+                    mock.patch.object(watch_limit, "read_limit", side_effect=[("", ""), ('{"seven_day":{"utilization":10}}', "")]):
                 watch_limit.poll("90", self.t + "/seen")
                 terminal._health(sid)
                 self.assertIn("Claude limit unavailable", out.getvalue())
@@ -889,7 +916,7 @@ class Delivery(Interactive):
         """A full journal can hide a fitting batch. A Claude alert must not look like this driver's quota."""
         paid.return_value = self.event(reply="Idle")
         with common_claim.terminal_claim("codex", ""), mock.patch.object(
-                watch_limit, "read_limit", return_value='{"seven_day":{"utilization":92,"resets_at":"2030-01-01T00:00:00Z"}}'):
+                watch_limit, "read_limit", return_value=('{"seven_day":{"utilization":92,"resets_at":"2030-01-01T00:00:00Z"}}', "")):
             with mock.patch.object(picker, "owner", return_value=None):
                 step.turn(self.driver, "", self.reader, "one", owner="a" * 600)
             path = Path(common.FD, "turns.jsonl")

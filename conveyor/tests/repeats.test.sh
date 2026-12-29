@@ -310,6 +310,7 @@ t_repeatcap() {
   rprepeats c20261101T000000-x-1 "review 1: the last review holds a finding" c20261101T000000-x-2 "review 2: the last review holds a finding" \
     c20261101T000000-x-3 "review 3: the last review holds a finding"
   [ "$(rpfiled)" = 0 ] || fail "with three repeat issues open, a fourth signature filed one: $(cat "$STUB/filed")"
+  [ "$(cat "$STUB/state-batch")" = '100001 100002 100003' ] || fail "the cap did not check all three issues in one query: $(cat "$STUB/state-batch")"
   grep -q '3 repeat issues are open, the most at once; nothing filed until one is closed' "$T/$CASE/block.out" || fail "the cap was not said: $(cat "$T/$CASE/block.out")"
   echo CLOSED > "$STUB/state.100001"
   rprepeats c20261101T000000-x-4 "review 1: the last review holds a finding"

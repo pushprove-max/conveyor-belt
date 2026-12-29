@@ -190,7 +190,7 @@ class Part:
     """testspart()'s program: its inputs read once, then each file's row (row()) and the part (make()). lines: the
     record lines it reads (testlines(), read once by keys(); the part sorts them by time)."""
 
-    def __init__(self, f, lines, ctl, since, defs, refs, previous):
+    def __init__(self, f, lines, ctl, since, defs, refs, previous, judges):
         for x in PACKED:
             f.get(x)
         self.f, self.since = f, since
@@ -222,7 +222,7 @@ class Part:
         self.fd = [x for x in jsonl(rl) + tfl if x.get("event") == "filed"]
         self.ta = [x for x in tfl if isinstance(x.get("file"), str) and isnum(x.get("issue"))]
         self.tc = tacards(os.path.join(acts, "cards.json"))
-        self.tj = [{"file": x.get("file"), "end": x.get("end"), "waits": x.get("waits")} for x in stream(globbed(acts, ".json"))
+        self.tj = [{"file": x.get("file"), "end": x.get("end"), "waits": x.get("waits")} for x in judges
                    if x.get("action") == "judge" and x.get("state") == "done" and isinstance(x.get("file"), str) and isinstance(x.get("waits"), list)]
         self.code = sha(testkeys.stats(testkeys.engine(f)).encode("utf-8", "surrogateescape"))
         self.scan(previous.get("_scans", {}), defs is None)
@@ -395,11 +395,11 @@ class Part:
         return out
 
 
-def testspart(f, lines, ctl, since, defs, refs, previous=None):
+def testspart(f, lines, ctl, since, defs, refs, judges, previous=None):
     """testspart(): the tests part, None when the pack cannot be read or its jq stops on a value; lines the test lines
     (testkeys.lines())."""
     try:
-        p = Part(f, lines, ctl, since, defs, refs, previous or {})
+        p = Part(f, lines, ctl, since, defs, refs, previous or {}, judges)
         out = None if p.tc is None else p.make(previous or {})
         if out is not None and f.get("test.command") == "":
             out["noTestsYet"] = True
@@ -491,7 +491,7 @@ def releasetier(f, tf, su):
             "staleDays": int(d) if isinstance(d, str) and d.isdigit() else None}
 
 
-def parts(f, ks, ctl, since, defs, refs):
+def parts(f, ks, ctl, since, defs, refs, records):
     """(tests, testMap, the test actions' records) of the state folder now: tests and testMap kept in
     <state>/snapparts under their keys ks (testkeys.keys(), read before this reads any input), else computed and
     kept. The build's pause point tests (procs.snaphook()) is just after the tests part read its inputs, before it is
@@ -502,7 +502,7 @@ def parts(f, ks, ctl, since, defs, refs):
         if "files" in previous:
             previous["files"] = [loads(x["printed"]) if "printed" in x else x for x in previous["files"]]
         lines = ks.lines if callable(ks.lines) else [loads(line) for line in ks.lines]
-        t = testspart(f, lines, ctl, since, defs, refs, previous)
+        t = testspart(f, lines, ctl, since, defs, refs, records.prefix, previous)
         if t is not None and callable(lines):
             # Failure tails still need extraction. The remaining rows can go straight to the wire.
             t["files"] = [x if x["failures"] else {"file": x["file"], "printed": enc(x)} for x in t["files"]]
@@ -521,7 +521,7 @@ def parts(f, ks, ctl, since, defs, refs):
     r = None if t is None else testsreset.reset(f)
     if r is not None:
         t["reset"] = r
-    actions = testacts(f.st)
+    actions = testacts(f.st, records.actions)
     if f.o.get("panel") != "tests":
         exportactions(f.st, actions)
     return t, keyed(f, "testMap", ks.map, lambda: mapboard(f, ks.tool)), actions

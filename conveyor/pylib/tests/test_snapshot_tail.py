@@ -411,7 +411,7 @@ class Heals(unittest.TestCase):
                 write(os.path.join(root, "findings.json"), json.dumps({"findings": findings}))
             with mock.patch.object(heals, "actrecords", wraps=heals.actrecords) as scan:
                 snap = heals.healssnap(F(st))
-            scan.assert_called_once_with(acts, strict=False)
+            scan.assert_called_once_with(acts)
             for n, (folder, _) in enumerate(audits, 1):
                 part = snap[folder]
                 run = part["run"]
@@ -862,7 +862,11 @@ class Lanes(unittest.TestCase):
                 if n != "w4":
                     run("commit", "-q", "--allow-empty", "-m", f"{n} change", cwd=os.path.join(d, n))
             f = F(d, main=main, host=os.path.join(d, "host.json"), home=d, repo="example/ex", o={"branch": "main"})
-            self.assertEqual(snaptail.lanekeys(f), [{"issue": 7, "title": "lane one"}, {"issue": 0, "title": "w2 change"}])
+            # Ordinary worktrees used to start git even with no lane marker in their config.
+            run("config", "--worktree", "protocol.file.allow", "never", cwd=os.path.join(d, "w3"))
+            with mock.patch.object(snaptail, "git", wraps=snaptail.git) as git_calls:
+                self.assertEqual(snaptail.lanekeys(f), [{"issue": 7, "title": "lane one"}, {"issue": 0, "title": "w2 change"}])
+            self.assertCountEqual([os.path.basename(c.args[0]) for c in git_calls.call_args_list if c.args[1] == "config"], ["w2", "w4"])
             write(os.path.join(d, "host.json"), json.dumps({"lanesDir": "~/elsewhere"}))
             self.assertEqual(snaptail.lanekeys(f), [{"issue": 0, "title": "w2 change"}])
 

@@ -128,6 +128,7 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   again when it reopens. A card that
   stopped for your yes to a visible change is the exception: if the issue's `## What customers or staff will see`
   section changed after the card stopped, the issue asks for a different change, and the next card builds from nothing.
+  When Conveyor checks closed follow-ups for the new card's brief, it leaves out those that landed, even after it archives their cards.
   If a card landed once and then blocked on any filing failure, `retry <issue>` runs the filing step again, even
   after a push. For a card with no GitHub issue, use `retry <card id>`. Conveyor reads the list of held issues
   that your FILE answers filed and ends the card as landed without a new build. If the card still had review findings to file
@@ -680,7 +681,7 @@ Tests:
   "not enough runs on record to judge the test files".
 - `tests reset report --board` writes the same report, with the test files that load each file, the plan file and
   the plan file as committed on main with its git blob id and the results of the replay file, to `testsreset.json` in the state folder, for the Board's Suite reset view ([Tests page](board.md#suite-reset)).
-  The Board runs it when you open the view, and again when the report is more than one hour old.
+  The Board requests a new report when you open the view or return to it from another page.
 - `tests reset save <plan json>` writes the plan file from a JSON object with the four lists `spine`, `keep`, `remove`
   and `undecided`, and no other key. The Board's **Save plan** uses it. It refuses, and writes nothing, a `spine` or
   `remove` path that is not a test file that git tracks, a `keep` or `undecided` path that git does not track, a path
@@ -1694,6 +1695,9 @@ Reading the belt:
   processor time in seconds). Such a fork spun on a core, and may spin still. `conveyor.sh doctor` shows a `warning:` line for each one,
   with its pid, its age, its processor time and the `kill` command that stops it.
 - `status [--json]` prints one view of the project from local state without a Foreman session, model calls, GitHub calls, or a background snapshot build. It shows the loop state (`running`, `paused`, `paused by guard`, `paused by daily limit`, `stopped`, and `pauseUntil` when set), machine pause state, engine version and commit, cap usage (`N/M`), cached weekly and five-hour usage guard percentages, queue counts (`ready`, `waiting`, `held`, noting when open issues are unknown), unpushed landed commits, active belt cards (issue or card ID, step, elapsed time, model, and title), and the Needs you count with one-line reasons. Add `--json` to print a stable JSON object for scripts.
+  If a snapshot build failed or the card records are newer, `status` shows the age of the saved snapshot.
+  The text lists only active cards on the belt. The JSON keeps landed cards on the belt and gives the build error in
+  `snapshotFailed.error` if the build failed.
   If Conveyor cannot read `host.json`, the status report says so. If an update setting is invalid, `status` and
   `snapshot` write the reason to standard error.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.

@@ -8,7 +8,8 @@ that changes the items read (for example before the section or before one of its
 `## Cause` section with at least 20 real characters with `--kind fix` or a `## What happens now` section
 (issue_no_cause's rule), a `## Design` section with at least 20 real characters when the body has a `## What to build`
 section (issue_no_design), a `Benefit:` or `Guards:` line (issue_no_benefit) and
-a `## Done when` section with a bullet (issueform, lib/issueform.sh), and, in a body with a `Mockup lines:` line, an
+a `## Done when` section with a bullet (issueform, lib/issueform.sh), exceptions for flat rules in docs
+(issue_no_exceptions), and, in a body with a `Mockup lines:` line, an
 `## Controls` section whose actions the Done-when bullets operate (filing_actions.issue_no_actions), and, in a body with
 a `Mockup lines:` line or a `## Controls` section, a `## Data` section that names each writer in the target checkout
 (filing_data.issue_no_data, _data_main). Each failed check prints the hook's refusal text,
@@ -27,6 +28,7 @@ from . import (
     filing_cause,
     filing_data,
     filing_donewhen,
+    filing_exceptions,
     filing_target,
 )
 
@@ -53,6 +55,9 @@ def check(body, kind, repo=""):
     if not ok:
         out.append(said)
     why = filing_actions.issue_no_actions(text)
+    if why:
+        out.append(why)
+    why = filing_exceptions.issue_no_exceptions(text)
     if why:
         out.append(why)
     try:

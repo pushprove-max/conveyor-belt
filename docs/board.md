@@ -3390,7 +3390,9 @@ log as not landed.
 
 In **Queue forecast** on **Queue** (**Queue Forecast**), "waiting on another card" opens the waiting list. It shows each waiting card with the cards it waits
 on, as "waits on #12 (testing), #13 (landed)". A review follow-up waits on its parent's `Depends on:` lines when
-Conveyor cannot read them, as "waits on the Depends on: lines of #7, which Conveyor cannot read". The **Wait for the issues it depends on** row sets the guard On or Off. With it Off,
+Conveyor cannot read them, as "waits on the Depends on: lines of #7, which Conveyor cannot read".
+Conveyor keeps a closed parent's lines for five minutes. If you edit them, a pick in that time can still use the old lines.
+The **Wait for the issues it depends on** row sets the guard On or Off. With it Off,
 each waiting GitHub issue that nothing else holds or skips has **Queue anyway**, which asks once and then sends `control force`.
 If another hold applies, the waiting list shows it too. For example, a new issue that still needs its first release
 shows "also new, not released". Waiting cards with no GitHub issue have no **Queue anyway**.
@@ -4686,7 +4688,7 @@ here is the one the commands read. The view changes nothing on main. The view ha
 `conveyor.sh tests reset replay` from a shell before you apply. The view shows the result of the last replay.
 
 When you open the view, or go back to it from another page of the Board, it asks the build machine for a new report. The report shows with the next update of the page.
-The Board also makes the report again when it is more than one hour old. The head of the view gives the number of test
+The Board shows the last report until the new one is ready. The head of the view gives the number of test
 files and of whole-suite runs on record. Under it, three steps show where you are: **1. Report**, **2. Your plan** and
 **3. Apply**.
 

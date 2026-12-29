@@ -4,10 +4,10 @@
 # extra review session runs. The change touches a trust boundary (trusted()) when a changed file matches a glob of the
 # pack's review.trustPaths (TRUSTPATHS, read by names() in lib/prompts.sh, which sources this file), or an added line
 # that is not all comment, of a file TRUSTSKIP does not skip, holds one of TRUSTRE's fixed strings or TRUSTWORD's
-# words, in any case. cardreview() (lib/card.sh) puts "trust": true on the card's review
+# words, or an auth term, in any case. cardreview() (lib/card.sh) puts "trust": true on the card's review
 # line when the review it ran got the check, and stopped() (lib/session.sh) on the line of such a review it ended.
 TRUSTRE=('eval ' 'exec(' 'child_process' 'subprocess' 'os.system' 'shell=True' 'Popen(' 'sh -c' 'bash -c' 'curl ' 'fetch('
-  'open(' 'readFile' 'writeFile' 'password' 'secret' 'auth' 'permission' 'SELECT ' 'INSERT ' 'UPDATE '
+  'open(' 'readFile' 'writeFile' 'password' 'secret' 'permission' 'SELECT ' 'INSERT ' 'UPDATE '
   'DELETE FROM' 'innerHTML' 'dangerouslySetInnerHTML')
 # Words that count only where no letter, digit or _ follows them: auth_token and access_token count, a count of a
 # model's tokens (tokens, input_tokens, token_count, token_usage) does not.
@@ -52,6 +52,8 @@ trusted() { # <worktree>
     BEGIN { n = split(tolower(ENVIRON["TR_PATS"]), p, "\n"); m = split(tolower(ENVIRON["TR_WORDS"]), w, "\n") }
     /^diff --git / { h = 0; next } /^@@/ { h = 1; next }
     h && /^\+/ { l = tolower(substr($0, 2)); if (l ~ /^[ \t]*(#|(\/\/|\/\*\*?|\*)([ \t]|$))/) next
+      # Match auth except author and its derivatives. Keep authorize and authorise.
+      if (l ~ /auth($|[^o]|o($|[^r])|ori[sz])/) { f = 1; exit }
       for (i = 1; i <= n; i++) if (p[i] != "" && index(l, p[i])) { f = 1; exit }
       for (i = 1; i <= m; i++) for (r = l; w[i] != "" && (k = index(r, w[i])); r = substr(r, k + 1))
         if (substr(r, k + length(w[i]), 1) !~ /[a-z0-9_]/) { f = 1; exit } }

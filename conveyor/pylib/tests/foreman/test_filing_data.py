@@ -113,6 +113,15 @@ class Hook(unittest.TestCase):
 
 
 class CheckIssue(unittest.TestCase):
+    def test_check_issue_catches_missing_exceptions_before_filing(self):
+        with tempfile.TemporaryDirectory() as m, mock.patch.dict(os.environ, {"CONVEYOR_MAIN": m, "XDG_CONFIG_HOME": m}):
+            body = m + "/body.md"
+            with open(body, "w") as f:
+                f.write(ONE.replace("The plan is stored.", "README.md never says X."))
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(check_issue.main([body]), 1, err.getvalue())
+            self.assertIn("Exceptions:", err.getvalue())
+
     def test_unreadable_target_does_not_leave_hook_prefix_on_benefit_refusal(self):
         with tempfile.TemporaryDirectory() as m, mock.patch.dict(os.environ, {"CONVEYOR_MAIN": m, "XDG_CONFIG_HOME": m}):
             body = m + "/body.md"

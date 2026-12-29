@@ -573,7 +573,7 @@ class Turn(unittest.TestCase):
         line = "Done without asking (review-retry): retried #7; logged as example."
         with mock.patch.object(actions, "guard"), mock.patch.object(history.stop, "check_reply"), \
                 mock.patch.object(common, "askrun", side_effect=[
-                    (0, json.dumps({"health": {"blocked": [block]}})), (0, "- review-retry: once"),
+                    (0, json.dumps({"blocked": [block]})), (0, "- review-retry: once"),
                     (0, '["password"]'), (0, "retried"), (0, line)]) as ask, mock.patch("sys.stdout", io.StringIO()) as out:
             self.files([{"act": act}])
         self.assertIn(line, out.getvalue())
@@ -595,8 +595,8 @@ class Turn(unittest.TestCase):
         card = "c20260101T000000-project-7"
         block = {"card": card, "issue": 7, "reason": "the fix for [P2] missing row did not hold after 1 round"}
         act = {"project": "project", "verb": "retry", "args": [card], "rulingId": None}
-        one = json.dumps({"health": {"blocked": [block]}})
-        two = json.dumps({"health": {"blocked": [block, dict(block, reason="password")]}})
+        one = json.dumps({"blocked": [block]})
+        two = json.dumps({"blocked": [block, dict(block, reason="password")]})
         standing = (0, "- review-retry: once")
         with mock.patch.object(actions, "guard"), mock.patch.object(history.stop, "check_reply"), \
                 mock.patch.object(picker, "open_question", return_value="waiting") as question, \
@@ -638,7 +638,7 @@ class Turn(unittest.TestCase):
                 mock.patch.object(common, "askrun", side_effect=[(0, ""), (0, ""), (1, ""), (0, "界" * 12000 + " " + link + " " + card)]) as ask:
             self.assertEqual(step.turn(self.driver, "go", self.reader), "a-1", self.err.getvalue())
         self.assertEqual([c.args[0].split('bash "$e" ')[1] for c in ask.call_args_list],
-                         ["foreman status project", "foreman status beta", "snapshot --live", "retry 7"])
+                         ["foreman status project", "foreman status beta", "health", "retry 7"])
         self.assertIn("CONVEYOR_MAIN=" + common.FD + "/beta ", ask.call_args.args[0])
         self.assertEqual(ask.call_args.args[1], 45)
         self.assertEqual(ask.call_args.kwargs["host"], "build.example.com")

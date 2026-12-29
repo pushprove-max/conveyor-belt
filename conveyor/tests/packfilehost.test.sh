@@ -106,7 +106,9 @@ t_packsharescan() {
     find() { echo "${CONVEYOR_DEPS_OUT-unset}" >> "$d/scans"; command find "$@"; }
     writefiles() {
       touch -t 200001010000 "$TMPDIR.pid" &&
-        dd if=/dev/zero of=large bs=1024 count=1024 2>/dev/null
+        dd if=/dev/zero of=large bs=1024 count=1024 2>/dev/null &&
+        mkdir -p node_modules conveyor/state &&
+        ln large node_modules/dependency && ln large conveyor/state/record
     }
     # A command-local assignment would expose the outer runner's trace when share_run unsets it.
     export CONVEYOR_DEPS_OUT=$d/trace
@@ -114,8 +116,33 @@ t_packsharescan() {
       share_run check "$d/tmp/f" writefiles > "$d/out"
     [ "$?" = 1 ] && [ "$(cat "$d/scans")" = unset ] && [ "$(cat "$d/shares/probes")" = $'probe\nprobe' ] &&
       [ -f "$d/shares/r.live" ] && [ ! -e "$d/shares/r.stale" ] &&
-      grep -qF "$PWD/large:" "$d/out" && grep -qF "KB in $PWD, outside its temp folder" "$d/out"
+      grep -qF "$PWD/large:" "$d/out" && grep -qF "KB in $PWD, outside its temp folder" "$d/out" &&
+      ! grep -Eq '/node_modules/dependency:|/conveyor/state/record:' "$d/out"
   ) || fail "wrong scan count, reservations or quota failures: $(cat "$d/scans" "$d/shares/probes" "$d/out")"
+}
+
+# The guard scanned small folders ten times a second. Keep fast checks as the folder fills.
+t_packsharepoll() {
+  local d=$T/$CASE
+  (
+    cd "$d" && mkdir checkout tmp && mkfifo sampled && cd checkout || exit 1
+    . "$SRC/../.conveyor/test-share.sh"
+    share_take() { SHARE_WAITED=''; }
+    du() {
+      if [ -s "$d/tmp/f.over" ]; then echo 960; else echo 16; fi
+    }
+    sleep() {
+      [ -s "$d/tmp/f.over" ] || return 0
+      echo "$1" >> "$d/delays"
+      if [ "$(tail -1 "$d/tmp/f.over")" = 960 ]; then
+        echo ready > "$d/sampled"
+        return 1
+      fi
+    }
+    wait_samples() { read -r -t 10 _ <> "$d/sampled"; }
+    SHARE=1 LIMKB=1024 SHARE_TIMES='' SPACE=/stub CONVEYOR_PFR_WORKERS='' share_run check "$d/tmp/f" wait_samples &&
+      [ "$(cat "$d/delays")" = $'0.5\n0.1' ]
+  ) || fail "wrong guard delays at 16 and 960 KB of 1024 KB: $(cat "$d/delays")"
 }
 
 # Doubling TSV escapes in the Node pattern matches the printed escapes and skips the failed case.

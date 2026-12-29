@@ -12,6 +12,34 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/branch.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh"
 
+# Unchanged live reads ran the correction again. A key sampled after it could
+# also hide a retry written while the correction was running.
+t_snapactscache() {
+  setup '[]'
+  keptline c20261101T000000-r-7 7 picked 2026-11-01T00:00:00Z
+  echo '{"belt":[],"health":{}}' > "$ST/snapshot.live.json"
+  fx_in '
+    CONVEYOR_SNAPWHY=kept
+    python3() {
+      if [[ $* == *" pylib.snapshot.acts "* ]]; then
+        echo run >> "$ST/calls"
+        command python3 "$@" || return 1
+        # The retry writer publishes after Python reads and before snapupdate saves.
+        if [ ! -s "$RETRIED" ]; then cat "$STATE" > "$RETRIED" && touch -t 202601010000 "$RETRIED"; fi
+      else command python3 "$@"; fi
+    }
+    live() ( . "$HERE/commands/snapshot.sh" snapshot --live )
+    live && live && live || exit 1
+    [ "$(wc -l < "$ST/calls")" -eq 2 ] || exit 2
+    touch -t 202601010001 "$STATE"
+    live || exit 3
+    touch -t 202611020000 "$ST/snapshot.live.json"
+    live || exit 4
+    [ "$(wc -l < "$ST/calls")" -eq 4 ]'
+  [ "$RC" = 0 ] && jq -es 'length == 5 and all(.health.pushFails == 0)' "$T/$CASE/run.out" >/dev/null ||
+    fail "live correction missed reuse or invalidation ($RC): $(head -c 500 "$T/$CASE/run.out")"
+}
+
 # A live read waited on the full refresh instead of showing the new step during a summary build.
 t_snapbusybuild() {
   local c=c20261101T000000-belt-7 now lk start s

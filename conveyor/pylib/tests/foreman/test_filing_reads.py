@@ -189,21 +189,21 @@ class InProcess(unittest.TestCase):
         self.assertIn("the filing checks did not run (ValueError: bad body)", d["permissionDecisionReason"])
 
     def test_fast_check_no_regex_bypass(self):
-        # Bug caught (follow-up #0 E1): fast_check() skipped parsing when _fast_mentions() found no plain-text
-        # gh+edit or control+release words, letting $'...' quotes, ${...} expansions, or piped shells bypass scoping.
+        # Quoted gh and computed subcommands still need scoping when the target is present.
         denied_cmds = [
             "gh issue -R other/beta edit 5 --body x",
             "gh -R other/beta issue edit 5 --body x",
             'g"h" issue edit 5 -R other/beta --body x',
             r"gh issue -R other/beta $'\x65dit' 5 --body x",
             "e=ed; gh issue -R other/beta ${e}it 5 --body x",
-            r"g$''h issue -R other/beta $'\x65dit' 5 --body x",
-            "g=g; e=ed; ${g}h issue -R other/beta ${e}it 5 --body x",
-            r"printf '\x67h issue -R other/beta \x65dit 5 --body x' | bash",
             "bash -c 'conveyor.sh control release 5'",
             "eval 'gh issue -R other/beta edit 5 --body x'",
         ]
         allowed_cmds = [
+            # Built-up names with no target in the text are outside the Fast check.
+            (r"g$''h issue -R other/beta $'\x65dit' 5 --body x", None),
+            ("g=g; e=ed; ${g}h issue -R other/beta ${e}it 5 --body x", None),
+            (r"printf '\x67h issue -R other/beta \x65dit 5 --body x' | bash", None),
             ("gh issue edit 5 --body-file b.md", True),
             ("gh issue edit 5 -R example/alpha --title 'Updated'", True),
             ("ls -la", None),
@@ -248,6 +248,8 @@ class InProcess(unittest.TestCase):
             "gh issue view 5 && gh api -X PATCH repos/other/beta/issues/5 -f body=x",
         ]
         allowed_cmds = [
+            # A shell with -c used to be refused even when it ran only git.
+            ("bash -c 'git status'", None),
             ("gh issue view 5", None),
             ("gh issue list", None),
             ("gh pr view 12", None),
@@ -320,9 +322,18 @@ class InProcess(unittest.TestCase):
                 self.assertIs(got, False, f"expected deny for {cmd!r}, got {got!r}")
                 self.assertTrue(reasons, f"missing deny reason for {cmd!r}")
 
+    def test_fast_filing_does_not_refuse_git_substitution_without_a_target(self):
+        payload = hook('x=$(git rev-parse HEAD); git log -1 "$x"')
+        out = io.StringIO()
+        with mock.patch.object(run, "IN", payload), mock.patch.object(run, "VALS", [json.loads(payload)]), \
+                mock.patch.object(filing_fast, "fast_lane_context", return_value=("/tmp/alpha", "example/alpha")), \
+                mock.patch.object(filing.lane_files, "activity", return_value=()), \
+                mock.patch.object(common, "foreman", return_value=False), mock.patch("sys.stdout", out):
+            self.assertEqual(main._filing_hook("filing"), 0)
+        self.assertEqual(out.getvalue(), "", payload)
+
     def test_fast_check_unparsed_ordinary_commands(self):
-        # Bug caught (self-heals hfd7460fa60be): _fast_part_unsafe returned True for every part strict_words refused,
-        # blocking ordinary Fast lane commands with $VAR, globs, or plain stream redirections.
+        # Unparsed commands without a target used to be refused even for ordinary shell work.
         allowed_cmds = [
             "echo $HOME",
             'printf \'%s\\n\' "$HOME"',
@@ -331,24 +342,23 @@ class InProcess(unittest.TestCase):
             "bash conveyor/conveyor.test.sh lanefastedit 2>&1 | tail -5",
             "cat foo > /tmp/out",
             'echo "$HOME" && ls *.md',
+            "bash conveyor/conveyor.test.sh 2>&1 | bash",
+            "g*h issue edit 5 -R other/beta",
+            "env /usr/bin/g[h] issue edit 5 -R other/beta --body x",
+            "timeout 9 /usr/bin/g? issue edit 5 -R other/beta --body x",
+            "ls | xargs /usr/bin/g[h] issue edit 5 -R other/beta --body x",
+            "g=g; ${g}h issue -R other/beta",
+            "env $CMD",
+            "echo $HOME | sh",
         ]
         denied_cmds = [
             "echo $(gh issue edit 5 -R other/beta --body x)",
             "echo `gh issue edit 5 -R other/beta --body x`",
             "npm test > $(gh issue edit 5 -R other/beta)",
-            "bash conveyor/conveyor.test.sh 2>&1 | bash",
-            "g*h issue edit 5 -R other/beta",
-            # Bug caught (E1): checking globs only in ws[0] let wrapper arguments hide gh.
-            "env /usr/bin/g[h] issue edit 5 -R other/beta --body x",
-            "timeout 9 /usr/bin/g? issue edit 5 -R other/beta --body x",
-            "ls | xargs /usr/bin/g[h] issue edit 5 -R other/beta --body x",
             "e=ed; gh issue -R other/beta ${e}it 5 --body x",
-            "g=g; ${g}h issue -R other/beta",
             "gh issue view $N",
-            "env $CMD",
             "cat <<EOF\ngh issue edit 5\nEOF",
             "npm test > /tmp/out 2>&1 && gh api repos/other/beta",
-            "echo $HOME | sh",
         ]
         with mock.patch.object(filing_fast, "fast_lane_context", lambda _ev: ("/tmp/alpha", "example/alpha")), \
                 mock.patch.object(filing_fast, "_git_main", lambda _d: "/tmp/alpha"):

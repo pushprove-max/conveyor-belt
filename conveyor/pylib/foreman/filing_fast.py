@@ -546,6 +546,9 @@ def fast_check(deny):
     if got is None:
         return None
     event, cmd = got
+    # Check the whole command, including heredoc bodies, before either parser can refuse it.
+    if not _fast_has_target(cmd):
+        return None
     fast = fast_lane_context(event)
     if fast is None:
         return None

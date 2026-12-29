@@ -32,7 +32,6 @@ import re
 import sys
 import time
 
-from ..rowsview import g
 from ..snapshot.facts import writeatomic
 from . import common, relheld
 from .flaky_fresh import split
@@ -72,11 +71,6 @@ def idlerepos(paths):
     return [r for r, _ in idlelines(paths)]
 
 
-def current(v):
-    """`.controlNewer == false and .recordsNewer == false` of one value."""
-    return g(v, "controlNewer") is False and g(v, "recordsNewer") is False
-
-
 def fresh_ok(v):
     """`type == "object" and .controlNewer != true and .recordsNewer != true` of one value."""
     return isinstance(v, dict) and v.get("controlNewer") is not True and v.get("recordsNewer") is not True
@@ -92,10 +86,10 @@ def busy(repo, held):
     main_ = common.recmain(repo)
     if not main_:
         return unread
-    rc, snap = common.ask(repo, main_, "snapshot", limit=10)
+    rc, snap = common.ask(repo, main_, "snapshot")
     if rc != 0 or not jq_e(snap, lambda v: isinstance(v, dict)):
         return unread
-    if not jq_e(snap, current):
+    if not jq_e(snap, relheld.current):
         rc, snap = common.ask(repo, main_, "snapshot", "--fresh")
         if rc != 0 or not jq_e(snap, fresh_ok):
             return 3, None

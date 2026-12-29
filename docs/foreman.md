@@ -54,7 +54,9 @@ messages from the queue when it accepts the reply. If the terminal closes first,
 gets the pending messages.
 Only Claude Code sends cache pings and renews its hook. Usage alerts show Claude usage.
 The prompt names the CLI and shows the Conveyor, limit and alerts watchers. Claude Code also
-shows the idle watcher in `/pulse`. If the limit watcher cannot read Claude usage, you see
+shows the idle watcher in `/pulse`. If Claude returns no usage, the limit watcher can use the
+active account's last reading for up to 30 minutes or until the weekly reset, whichever comes
+first. The alert says when it uses a saved reading. If neither reading is available, you see
 `Claude limit unavailable`. The delivery status, last poll and waiter status follow the watcher list.
 When the project changes engines, the terminal finishes the current call and reloads with the
 same role. If the install is missing, the messages stay in the queue.
@@ -117,7 +119,10 @@ line that it adds or changes must quote your answer and cite a valid ruling that
 that file uses. You can give the answer in your own words without a special question. To delete a
 line, the Foreman must match it with its valid ruling citation. A void ruling does not count.
 The Foreman can append an issue number to
-`await-<project>.txt` to wait for it or a negative number to cancel. It cannot edit the checkout.
+`await-<project>.txt` to wait for it or a negative number to cancel. If the issue closes without
+landing, the watcher tells the Foreman once and ends the wait. It checks older pushes first.
+If the issue number is higher than any open or landed issue in the snapshot, the watcher keeps
+waiting for evidence of a push or a later issue list. The Foreman cannot edit the checkout.
 
 If the Foreman driver cannot confirm which conversation answered, it pauses and leaves the work pending.
 It ignores progress messages. It accepts one final request after the CLI exits successfully. Each step has
@@ -167,8 +172,9 @@ the plugin gives a new top-level session its Foreman instructions. Before tool c
 shared Bash and file-edit guards from `hooks/hooks.json` and checks shell commands that file issues.
 After shell calls, it holds filed issues in Conveyor and surfaces hold warnings in session context.
 Read-only tools skip these checks. Say “take on the Foreman role”
-to claim the session. The plugin checks the waiter at each step and tool call.
-It listens for wakes even while the session sits idle. If OpenCode refuses a wake three times,
+to claim the session. In a Foreman session, the plugin checks the waiter at each step and tool call
+and listens for wakes even while the session sits idle. In other sessions, it checks the role again
+on a new prompt or when the session goes idle after a turn. If OpenCode refuses a wake three times,
 the plugin saves it for the next turn and pauses sends until the wake leaves the queue.
 The terminal Foreman keeps its private OpenCode profile.
 
@@ -359,7 +365,7 @@ If the project's Claude list lacks that default, setup tells you and uses the fi
 Foreman's own model. Run `/conveyor-belt:setup --foreman` again
 after you change it. If the project's Claude models do not include the name, the subagents use the Foreman's model.
 The Foreman warns you if it reads the list at startup and the name is still missing. If setup cannot read the
-list, it keeps your choice.
+list, it tells you why and keeps your choice.
 A value with the wrong type or characters stops setup with an error line that names `foreman.subagentModel`
 ([Configuration](configuration.md#the-foremans-subagent-model)).
 
@@ -812,8 +818,8 @@ first.
 A `## Done when` line that asks a doc, a guide, a README or the brief to state a flat rule (it names a doc, such as
 `docs/`, `README`, `.md`, `brief`, `guide` or `help text`, and has a word such as `no`, `never`, `only`, `every`,
 `all`, `nothing`, `none` or `always`) needs a line `Exceptions:` in the `## Design` section. That line names each case
-the rule does not cover, or says `none, checked in <file:function>`. If the line is missing, the filing command does
-not run, and the Foreman is told which `## Done when` line needs it. A line with such a word and no doc, such as "no
+the rule does not cover, or says `none, checked in <file:function>`. If the line is missing, `check-issue` and the
+filing hook name the `## Done when` line that needs it. The filing command does not run. A line with such a word and no doc, such as "no
 card starts while paused", is a test of behaviour and needs no `Exceptions:` line.
 
 Each issue that the Foreman files needs a line `Benefit: <the live case it fixes, or the gain as measured>` or

@@ -485,7 +485,7 @@ queuedfar() { # [the parents' lines json]
 }
 # The `Depends on:` lines of the parent issue of each waiting review follow-up, as testpick() reads them (parentlines(),
 # lib/partwait.sh): {"<parent>": its lines, or null when they cannot be read}. A parent in <the open issues> (a json
-# list, as openissues() gives it; none when left out) is read from there, the others are asked of GitHub. Fails when
+# list, as openissues() gives it; none when left out) is read from there. Other parents use parentlines' cache. Fails when
 # the record or the card records cannot be read, and (3) when a question of GitHub got no answer (parentlines()).
 queuedparents() { # [the open issues json]
   local have rec
@@ -497,7 +497,7 @@ queuedparents() { # [the open issues json]
 # GitHub, and a file removed and written again changed the answers' sum (snapghsum(), commands/snapshot.sh), so an idle
 # belt was built again (#2975). cardfar is worked from cardparents, so a failed read of the parents keeps both. With no
 # record of the cards nothing runs. The open issues kept there (issues, a json list) give their parents' bodies, so an
-# open parent is not asked of GitHub again; with no such list, each is.
+# open parent is not asked of GitHub again. Without the list, parentlines checks its cache for each parent.
 queuedfarkeep() {
   local cp open
   [ -s "${TACARDS:-}" ] || return 0

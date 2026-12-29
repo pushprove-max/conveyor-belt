@@ -1354,13 +1354,18 @@ batchdue() {
 # release once each fix card has landed, so `relfixes()` can restart the release (issue 3685). With no push owed and none running, the landed
 # cards whose commits reached the remote's default branch with no push that worked get their pushed lines
 # (pushfillnow(): issue 3153).
-# Whether any landed card with a commit in the live card records lacks a pushed line (fast local check so pushturn()
-# never fetches origin when every landed card already has its pushed line).
+# pushcards excludes the history of the last successful push. No fetch can fill a gap there.
 pushunpushed() {
+  local ids p off
   # A subshell resets the loop's caught URG trap before bash 5.3 sets up the pipe. A signal during setup can
   # leave the parent waiting for the writer with the read end open. The pipe fills and the reader never starts.
-  ( stdb ask lines cards 2>/dev/null | jq -se 'map(select(.step == "pushed") | .card) as $have
-    | any(.[]; .step == "landed" and (.sha | type) == "string" and .sha != "" and (.card | IN($have[]) | not))' ) > /dev/null 2>&1
+  ids=$(stdb ask lines cards | jq -rs 'INDEX(.[] | select(.step == "pushed"); .card) as $have
+    | .[] | select(.step == "landed" and $have[.card] == null) | .sha | strings | select(test("^([0-9a-f]{40}|[0-9a-f]{64})$"))') || return 1
+  [ -n "$ids" ] || return 1
+  p=$(pushed) || return 0
+  # A commit missing locally may arrive with the fetch.
+  off=$(git rev-list -1 --stdin "^$p" <<<"$ids") || return 0
+  [ -n "$off" ]
 }
 # Fetches origin's default branch and fills missing pushed lines (pushfillnow()) when a landed card has none, at most
 # once per IDLE seconds (fillat, cleared whenever a push starts so the worker right after a failed push always checks).

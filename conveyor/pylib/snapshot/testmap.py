@@ -6,7 +6,7 @@ import fcntl
 import os
 import subprocess
 
-from .acts import Bad, actrecords, markdead, values
+from .acts import Bad, markdead, values
 from .facts import PackError, readtext
 from .heals import mapsources
 from .jqv import JqError, each, g, group_by, isnum, jlen, jround, sort_by, unique
@@ -183,10 +183,10 @@ def mapboard(f, tool=None):
         return None
 
 
-def testacts(st):
+def testacts(st, records):
     """Test actions, newest first. Read the log only on a detail or full export request."""
     d = os.path.join(st, "testactions")
-    a = markdead(sort_by(actrecords(d), lambda x: x.get("start"))[::-1])
+    a = markdead(sort_by(records, lambda x: x.get("start"))[::-1])
     top, old = a[:SHOWN], a[SHOWN:]
     rs = [x["round"] for x in top if x.get("action") == "debug" and isinstance(x.get("round"), str)]
     for grp in group_by([x for x in old if x.get("action") == "debug" and isinstance(x.get("round"), str)], lambda x: x.get("file")):
@@ -205,6 +205,7 @@ def testacts(st):
     kept = [p for p, *_ in group_by(plans, lambda x: x.get("file")) if p not in top and
             (p.get("verdict") == "KEEP" or (p.get("verdict") == "OPTIMIZE" and not p.get("built")))]
     out = sort_by(top + judged + debug + live + kept, lambda x: x.get("start"))[::-1]
+    out = [x.copy() for x in out]
     for x in out:
         i = x.get("id")
         x["hasText"] = isinstance(i, str) and len(i) == 12 and all(c in "0123456789abcdef" for c in i) and os.path.isfile(os.path.join(d, i + ".txt"))

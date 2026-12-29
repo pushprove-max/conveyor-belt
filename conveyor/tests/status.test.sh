@@ -246,6 +246,11 @@ t_statuskept() {
   printf -v snap_t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 120))
   touch -t "$snap_t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "touch snapshot failed"
 
+  # E1: A newer full export hid the feed's next failed live build.
+  cp "$ST/snapshot.json" "$ST/snapshot.live.json" || fail "seed live snapshot"
+  TZ=UTC touch -t 202001010000 "$ST/snapshot.live.json" || fail "date live snapshot"
+  printf '%s\n' '{"since":"2020-01-01T00:00:00Z","error":"feed timed out"}' > "$ST/snapshot.live.json.failed"
+
   # Mutate control.json, limit.jsonl, and cards.jsonl after snapshot.json
   st_ctl_patch '.mode = "pause" | .pauseUntil = $pu' --arg pu "$pu"
   jq -cn --arg t "$now" --arg rw "$reset_w" --arg r5 "$reset_5" \
@@ -271,10 +276,14 @@ t_statuskept() {
     and .guard.weeklyPct == 55
     and .guard.fiveHourPct == 33
     and .recordsNewer == true
+    and .snapshotFailed == {since:"2020-01-01T00:00:00Z", error:"feed timed out"}
     and ([.belt[] | select(.issue == 30)] | length == 0)
     and .needsYou.count == 1
     and (.needsYou.items[0] | .kind == "blocked" and .issue == 30 and (.reason | contains("late failure")))
   ' <<<"$out" >/dev/null || fail "kept snapshot overlay mismatch: $out"
+  out=$(loop status) || fail "status after feed failure failed"
+  grep -Eq '^snapshot: [0-9]+m old, build failed: feed timed out$' <<<"$out" \
+    || fail "status hid the feed failure or used the old live snapshot age: $out"
 
   # Bad args exit 2 on stderr
   local bad

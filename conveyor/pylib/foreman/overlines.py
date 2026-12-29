@@ -49,6 +49,15 @@ def waits(line):
             for m in (x.group(0) for x in WAITS.finditer(line))]
 
 
+def issue_range(v, issues):
+    """Open issue numbers and the upper bound and build time for closed()."""
+    ids = {tostring(opt(x, "issue")) for x in issues if isnum(opt(x, "issue"))}
+    land = opt(v, "landed")
+    ns = [x for x in (opt(y, "issue") for y in issues + (land if isinstance(land, list) else [])) if isnum(x)]
+    top = max(ns) if ns else None
+    return ids, (top if isinstance(top, int) else None, epoch(opt(v, "snapshotAt")))
+
+
 def snaps(paths):
     """The kept snapshots' open issues (each number as jq -r writes it) and their limits, [(top, built)]: the highest
     issue number each names (open or landed; None for none) and its snapshotAt in epoch seconds (None when it does not
@@ -66,12 +75,9 @@ def snaps(paths):
         if not any(isinstance(a, list) for a in arrs):
             return None, []
         for v, a in zip(vs, arrs):
-            a = a if isinstance(a, list) else []
-            ids.update(tostring(opt(x, "issue")) for x in a if isnum(opt(x, "issue")))
-            land = opt(v, "landed")
-            ns = [x for x in (opt(y, "issue") for y in a + (land if isinstance(land, list) else [])) if isnum(x)]
-            top = max(ns) if ns else None
-            lims.append((top if isinstance(top, int) else None, epoch(opt(v, "snapshotAt"))))
+            opened, bound = issue_range(v, a if isinstance(a, list) else [])
+            ids.update(opened)
+            lims.append(bound)
     return (ids, lims) if paths else (None, [])
 
 

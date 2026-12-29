@@ -605,21 +605,9 @@ noprice_() {
   modelcatalog a || return 1
   if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi
   packget prices p lanes.research r 2>/dev/null || return 1
-  # The model IDs the card sessions of the last 30 days ran, as the Board counts them under Seen (dashboard_limit.py
-  # card_costs, the steps rows.jq takes): a build's, fix's or rebase's are the models its result names (stats.byModel,
-  # else stats.models when it names one; <synthetic>, the name of a message no model answered, is none), else the model it was run on; a review's is its own model; a test runs none.
-  # A failed session or review is the blocked line's spent, at that line's time. A seat asked for one model can run
-  # another. Only the lines that name a model are parsed, and a line that does not read is skipped. No such line (grep
-  # fails, a missing file too) is no model.
-  since=$(jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) - 30 * 86400 | todate') || return 1
-  ran=$({ grep -hF '"model' "$STATE" "$RETRIED" 2>/dev/null || :; } | jq -nRc --arg s "$since" '[inputs | try fromjson catch null | objects
-      | if .step == "blocked" then (.spent | objects) + {time} else . end
-      | select((.step | IN("build", "review", "fix", "rebase")) and (.time | strings) >= $s)
-      | ((if .step != "review" then .stats | objects | ((.byModel | objects | keys | map(select(. != "<synthetic>")) | select(length > 0)) // (.models | arrays | map(select(. != "<synthetic>")) | select(length == 1))) else empty end) // [.model])
-      | .[] | strings | select(. != "")] | unique') || return 1
   # Each model with its CLI. A seat the record and pack leave unset (no judge, say) adds none, and fails no look.
   x=$({ for m in builder reviewer judge relnotes; do seat "$m" "$c" 2>/dev/null || :; done; } | jq -rs --argjson a "$a" --argjson c "$c" \
-      --argjson r "${r:-null}" --argjson ran "$ran" '[(.[] | [.agent, .model, "r"]), ($ran[] | ["", ., "r"]), ($a | objects | to_entries[] | (if .key == "codex" then "codex" else "" end) as $k
+      --argjson r "${r:-null}" '[(.[] | [.agent, .model, "r"]), ($a | objects | to_entries[] | (if .key == "codex" then "codex" else "" end) as $k
         | .value[]? | [$k, ., ""]), ($c.tests | objects | if .cli == "opencode" then ["", "opencode:" + .model, "r"] else [.cli, .model, "r"] end),
         ($r | objects | ["claude", .model, "r"])] | map(select(.[1] | strings)) | unique[] | map(. // "") | join("\u001f")') || return 1
   # A one-word name (sol, opus) is a family or an alias, no model ID: Codex runs a family's newest model (codexmodel()),
@@ -630,11 +618,34 @@ noprice_() {
   # for one only offered: ms holds them all, rs those run.
   y=$(while IFS=$'\037' read -r cli m u; do
       if [[ $m =~ ^[a-z]{2,}$ ]]; then [ "$cli" != codex ] || ! m=$(codexmodel "$m" 2>/dev/null) || printf '%s\037%s\n' "$u" "$m"; else printf '%s\037%s\n' "$u" "$m"; fi
-    done <<<"$x" | jq -Rsc '[splits("\n") | select(length > 0) | split("\u001f")] | [(map(.[1]) | unique), (map(select(.[0] == "r") | .[1]) | unique)]') \
-    && ms=$(jq -c '.[0]' <<<"$y") && rs=$(jq -c '.[1]' <<<"$y") || return 1
+    done <<<"$x" | jq -Rsc '[splits("\n") | select(length > 0) | split("\u001f")] | [(map(.[1]) | unique), (map(select(.[0] == "r") | .[1]) | unique)]') || return 1
+  # The model IDs the card sessions of the last 30 days ran, as the Board counts them under Seen (dashboard_limit.py
+  # card_costs, the steps rows.jq takes): a build's, fix's or rebase's are the models its result names (stats.byModel,
+  # else stats.models when it names one; <synthetic>, the name of a message no model answered, is none), else the model it was run on; a review's is its own model; a test runs none.
+  # A failed session or review is the blocked line's spent, at that line's time. A seat asked for one model can run
+  # another. Only the lines that name a model are parsed, and a line that does not read is skipped. No such line (grep
+  # fails, a missing file too) is no model.
+  since=$(jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) - 30 * 86400 | todate') || return 1
+  local files scan=$NOPRICE.scan
+  files=$(p_filekeys "$STATE" "$RETRIED") || return 1
+  # A record write or an expired session can leave the same models in use.
+  # Remember the scan separately so neither event alone rewrites noprice.json.
+  if [ ! -f "$scan" ] || ! ran=$(jq -ce --arg f "$files" --arg s "$since" '
+      select(.files == $f and .since <= $s and (.first == null or .first >= $s)) | .models | arrays' "$scan"); then
+    ran=$({ grep -hF '"model' "$STATE" "$RETRIED" 2>/dev/null || :; } | jq -nRc --arg f "$files" --arg s "$since" '[inputs | try fromjson catch null | objects
+      | if .step == "blocked" then (.spent | objects) + {time} else . end
+      | select((.step | IN("build", "review", "fix", "rebase")) and (.time | strings) >= $s)
+      | .time as $t | ((if .step != "review" then .stats | objects | ((.byModel | objects | keys | map(select(. != "<synthetic>")) | select(length > 0)) // (.models | arrays | map(select(. != "<synthetic>")) | select(length == 1))) else empty end) // [.model])
+      | .[] | strings | select(. != "" and (test("^[a-z]{2,}$") | not)) | [$t, .]]
+      | {files: $f, since: $s, first: (map(.[0]) | min), models: (map(.[1]) | unique)}') || return 1
+    printf '%s\n' "$ran" > "$scan.new" && mv -f "$scan.new" "$scan" || return 1
+    ran=$(jq -c .models <<<"$ran") || return 1
+  fi
+  y=$(jq -c --argjson ran "$ran" 'map(. + $ran | unique)' <<<"$y") || return 1
   k=$NOPRICE_RUN$'\037'$y$'\037'$p
   st=$(jq -ce 'objects' "$NOPRICE" 2>/dev/null) || st='{}'
   [ "$k" != "$(jq -r '.key' <<<"$st")" ] || return $rc
+  ms=$(jq -c '.[0]' <<<"$y") && rs=$(jq -c '.[1]' <<<"$y") || return 1
   # miss: the models with no price, the pack's prices put over the built-in table (what the Board lists). gaps: the
   # models run that the built-in table alone does not price: a pack's price for one leaves the table's gap.
   # The check reads its input from a here-string, not a pipe: a check that ends without reading it (one that fails to

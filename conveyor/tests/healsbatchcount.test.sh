@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine case: `heals batch <area> --count` (the Board's batch sheet asks it on each redraw, healsbatch(), lib/heals.sh)
-# ends at once while a filing of the same list runs, and prints the number of cards the filing would make.
+# Engine cases for batch selection, retries and the snapshot used to count a batch.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh" # nocachecheck()
 
 # A retry with no next card held review entries forever, even after the issue closed on GitHub.
 t_healsbatchretryclosed() {
@@ -82,33 +80,6 @@ t_healsbatcharchivedretry() {
     || fail "expected only archived landed/closed replacements h-close,h-land to batch while open/blocked wait (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl")"
 }
 
-# Bug it catches: the count took the list's lock, as a filing does, so it waited for each filing and each earlier count
-# to end (a traced run on the build machine spent 12.5 seconds in that wait). The test holds the lock as a filing does.
-# 100 entries of 30 files, of 10 cards. Card c0-1 is in flight, and so is c9-2, the Tests page's new card for c0-2
-# (its was): the 20 entries of the two wait (the entries' one pass looks both up). The other 80 pack into 9 cards: the
-# number the count printed before the change, with no lock held (10 with c0-2's entries, 12 with c0-1's too).
-# noCache: true (this file's test.files entry, .conveyor/project.json): the case reads the clock, so a kept pass of a
-# faster run says nothing of this one.
-t_healsbatchcount() {
-  local out rc s e fd i ms ids=()
-  setup '[]'
-  for ((i = 0; i < 100; i++)); do
-    ids+=("h-$i")
-    jq -cn --arg i "h-$i" --argjson n $((i % 10 + 1)) --arg f "[P2] src/f$((i % 30)).sh:$((i % 7 + 1)) fault $i. Proof: p" \
-      '{id: $i, card: "c0-\($n)", issue: $n, repo: "r", area: "area:engine", finding: $f, why: "w", effect: "self-heals", from: "review", time: "2026-11-30T00:00:00Z"}'
-  done > "$ST/selfheals.jsonl"
-  { for ((i = 2; i <= 10; i++)); do landed "$i"; done; landed 1 | jq -c '.step = "picked"'; landed 2 | jq -c '.card = "c9-2" | .step = "picked"'; } >> "$ST/cards.jsonl"
-  mkdir -p "$ST/testactions" && jq -cn '{cards: [{id: "abcabcabcabc", card: "c9-2", was: ["c0-2"], title: "t", body: "b", time: "2026-11-30T00:00:00Z"}]}' > "$ST/testactions/cards.json"
-  exec {fd}>>"$ST/selfheals.jsonl.lock" && flock "$fd" || fail "the list's lock could not be taken"
-  s=$EPOCHREALTIME
-  out=$(timeout "$(loadlimit 10)" bash -c 'CONVEYOR_MAIN=$1 CONVEYOR_CARDS=$2 bash "$3/conveyor.sh" heals batch area:engine --count "${@:4}"' _ "$R" "$T/$CASE/cards" "$SRC" "${ids[@]}" 2>&1 {fd}>&-); rc=$?
-  e=$EPOCHREALTIME
-  exec {fd}>&-
-  [ "$rc" = 0 ] && [ "$out" = 9 ] || fail "the count did not print 9 while a filing held the list's lock (rc $rc): $out"
-  ms=$(loadlimit 2000 10000)
-  (( (${e/./} - ${s/./}) / 1000 < ms )) || fail "the count of 100 entries took $(( (${e/./} - ${s/./}) / 1000 )) ms (limit $ms: 2000 times the load factor $CASE_LOAD)"
-}
-
 # Bugs it catches: (1) the count, which holds no lock, read the list once to check the named ids and again for the
 # entries, so a filing that marked the one named entry between the two reads made it print 0 with exit 0, where it
 # refuses that id (exit 2) or counts it. The filing marks it (as healsbatchone() does: a new file moved in place) in
@@ -127,7 +98,3 @@ t_healsbatchcountsnap() {
     || fail "healsbatch area:engine --count h-1, with h-1 marked by a filing during the count: not the count of the list it read (rc $RC): $(cat "$T/$CASE/run.out")"
   [ -z "$(ls -A "$tmp")" ] || fail "healsbatch area:engine --count h-1 left in TMPDIR: $(ls -A "$tmp")"
 }
-
-# Bug it catches: this repository's pack did not mark this file noCache, so a card's run (cardkeep(), lib/fullcache.sh)
-# kept off this file on a pass the cache held from a faster run, and t_healsbatchcount's clock was never read again.
-t_healsbatchcountnocache() { nocachecheck conveyor/tests/healsbatchcount.test.sh; }

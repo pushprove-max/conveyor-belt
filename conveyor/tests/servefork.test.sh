@@ -9,6 +9,30 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh"
 
+# Even a price cache hit used to grep both histories. A model must still age out on an idle belt.
+t_priceidle() {
+  setup '[]'
+  printf '%s\n' '{"step":"build","time":"2026-01-01T00:00:00Z","model":"sample-12"}' > "$ST/retried.jsonl"
+  fx_in 'export CONVEYOR_NOW=1769817600
+    grep() { [ "$1" != -hF ] || echo scan >> "$STUB/scans"; command grep "$@"; }
+    NOPRICE_CMD="echo check >> \"\$STUB/checks\"; jq .models > \"\$STUB/priced\" && echo []"
+    noprice && noprice || exit 2
+    grep -q sample-12 "$STUB/priced" || exit 3
+    # A second session of the same model and expiry of the first used to rerun both price checks.
+    before=$(p_filekey "$NOPRICE") || exit 5
+    echo "{\"step\":\"build\",\"time\":\"2026-01-02T00:00:00Z\",\"model\":\"sample-12\"}" >> "$STATE"
+    noprice || exit 6
+    CONVEYOR_NOW=$((CONVEYOR_NOW + 1))
+    noprice && noprice || exit 7
+    [ "$(wc -l < "$STUB/checks")" -eq 2 ] && [ "$(p_filekey "$NOPRICE")" = "$before" ] || exit 8
+    CONVEYOR_NOW=$((CONVEYOR_NOW + 86400))
+    noprice && ! grep -q sample-12 "$STUB/priced" || exit 4
+    echo "{\"step\":\"review\",\"time\":\"2026-01-03T00:00:00Z\",\"model\":\"sample-13\"}" >> "$STATE"
+    noprice && grep -q sample-13 "$STUB/priced"'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/scans")" -eq 5 ] \
+    || fail "unneeded price check or stale prices after expiry or append ($RC): $(cat "$STUB"/{scans,checks,priced} "$T/$CASE/run.out")"
+}
+
 # A fresh survey fork used to lose the last price key and run both checks again on unchanged inputs.
 t_serveprices() {
   setup '[]'

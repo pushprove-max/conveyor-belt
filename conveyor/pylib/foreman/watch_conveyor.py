@@ -37,10 +37,12 @@ record's own:
     longer wait (a live engine under a high machine load reads slowly)
   an awaited issue landed: $FD/await-<repo>.txt lists issue numbers, one per line, of the record <repo>, so a
     group's Foreman claimed in another checkout awaits the same issues of the same projects; one whose card has
-    pushed wakes once, naming the commit it landed as, but while another awaited issue of the record is on the belt and not
+    pushed wakes once, naming the commit when known, but while another awaited issue of the record is on the belt and not
     blocked, its wake is held, and the landings of the batch wake in one (holdlandings(); a restart of the waiter, or
     any other wake made from a snapshot, sends them). The Foreman only appends to it: what was dropped is counted in await-done-<repo>.txt
-    ("<issue> <its lines in await-<repo>.txt then>"), so a line appended later awaits it again; a line "-<issue>" it appends ends the wait for that issue with no wake, until a later line of the issue; and each issue an owed-check line of state.md names (common_wake.owed_lines) landed: "a check is owed for #<n>: <the line>", once a line
+    ("<issue> <its lines in await-<repo>.txt then>"), so a line appended later awaits it again. A negative number cancels
+    the wait. The watcher appends it after a wake for an issue closed without landing.
+  each issue an owed-check line of state.md names (common_wake.owed_lines) landed: "a check is owed for #<n>: <the line>", once a line
   a whole-suite run (a release's or the full test's, snapshot suites) that ended: its result, commit, reasons and
     failed cases (a full test run whose process is gone, with no result: an error, with that reason)
   the fix cards of a red release run (its record's fixes): each has landed, once, with release-prep started again
@@ -197,7 +199,11 @@ def _landed(x):
 
 
 def await_of(repo):
-    """[issue, its lines in await-<repo>.txt] for each awaited issue of the record past what was dropped, as JSON: the
+    return json.dumps(waits(repo, readtext(f"{common.FD}/await-{repo}.txt") or ""), separators=(",", ":"))
+
+
+def waits(repo, text):
+    """[issue, its lines in await-<repo>.txt] for each awaited issue of the record past what was dropped: the
     count is in its landed key, so an issue awaited again after its wake is a new key. A line "-<issue>" ends the wait
     for that issue's lines above it (no wake for them); a line of the issue below it awaits it again."""
     done = {}
@@ -205,24 +211,45 @@ def await_of(repo):
         w = x.split()
         done[w[0] if w else ""] = w[1] if len(w) > 1 else ""
     n, off = {}, {}
-    for x in lines(readtext(f"{common.FD}/await-{repo}.txt") or ""):
+    for x in lines(text):
         if re.fullmatch(r"[1-9][0-9]*", x):
             n[x] = n.get(x, 0) + 1
         elif re.fullmatch(r"-[1-9][0-9]*", x) and x[1:] in n:
             off[x[1:]] = n[x[1:]]
-    return json.dumps(sorted([int(i), c] for i, c in n.items() if c > R.anum(done.get(i, "")) and c > off.get(i, 0)), separators=(",", ":"))
+    return sorted([int(i), c] for i, c in n.items() if c > R.anum(done.get(i, "")) and c > off.get(i, 0))
+
+
+def end_closed(repo, closed):
+    """Under claim.lock with terminal edits, end only the waits still at the count reported by this poll."""
+    try:
+        with open(f"{common.FD}/await-{repo}.txt", "a+", encoding="utf-8", errors="surrogateescape") as fh:
+            fh.seek(0)
+            text = fh.read()
+            drops = [f"-{i}\n" for i, count in waits(repo, text) if (i, count) in closed]
+            if drops and not text.endswith("\n"):
+                fh.write("\n")
+            fh.writelines(drops)
+    except OSError as exc:
+        print(f"watch-conveyor: cannot end waits for {repo}: {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def donesave(repo):
     """await-done-<repo>.txt with each awaited issue whose landed key is reported: an awaited issue is dropped only once
     its wake is in pending or was reported before; await-<repo>.txt is never rewritten."""
     df = f"{common.FD}/await-done-{repo}.txt"
-    p = f"{repo}/landed:"
-    land = {}
+    land, closed = {}, set()
     for x in lines(readtext(R.SEEN) or ""):
-        k = x[len(p):].split(":")
-        if x.startswith(p) and len(k) == 2:
-            land[k[0]] = k[1]
+        if not x.startswith(repo + "/"):
+            continue
+        key = x[len(repo) + 1:].split(":")
+        if len(key) == 3 and key[0] == "landed":
+            land[key[1]] = key[2]
+        elif len(key) == 3 and key[0] == "closed":
+            closed.add((int(key[1]), int(key[2])))
+    if closed and common.locked(end_closed, repo, closed):
+        return False
     d = {}
     for x in lines(readtext(df) or ""):
         w = x.split()

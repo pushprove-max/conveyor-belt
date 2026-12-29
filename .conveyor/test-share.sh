@@ -284,15 +284,17 @@ share_largest() {
 # KILL 10 s later. It first stops the file (STOP, a builtin) and lets it go on (CONT) only once the TERM is sent: the
 # pkill that finds its children reads every process, 0.2 s and more on a busy machine, and a file wrote two shares in
 # that time. <mark> records each new peak for share_run, even if the test removes its files. It looks once the file has started and
-# then every 0.1 s: a look each 1 s let a file write a share and more before the first look (#1394). It first closes
-# every descriptor from 3 up it inherited: its `sleep` runs on for up to 0.1 s after share_run kills it, and held the
+# waits 0.5 s below half the share, 0.1 s otherwise. Keep the first look prompt (#1394). It first closes
+# every descriptor from 3 up it inherited: its `sleep` runs on for up to 0.5 s after share_run kills it, and held the
 # test file's slot (the lock its worker inherits, conveyor/lib/slots.sh) that long, so the suite's next file waited.
 share_guard() {
-  local p='' k f peak=0
+  local p='' k f peak=0 delay
   for f in /dev/fd/*; do f=${f##*/}; [[ $f =~ ^[0-9]+$ ]] && [ "$f" -ge 3 ] && eval "exec $f>&-" 2>/dev/null; done
   while :; do
+    delay=0.1
     if [ -n "$p" ] || read -r p < "$2"; then
       k=$(du -sk "$1"); k=${k%%[[:space:]]*}
+      if [[ $k =~ ^[0-9]+$ ]] && (( k * 2 < LIMKB )); then delay=0.5; fi
       if [ "${k:-0}" -gt "$peak" ]; then
         echo "$k" >> "$3" && peak=$k
       fi
@@ -303,7 +305,7 @@ share_guard() {
         sleep 10; pkill -KILL -P "$p"; kill -KILL "$p"; return 0
       fi
     fi
-    sleep 0.1 || return 0
+    sleep "$delay" || return 0
   done 2>/dev/null
 }
 
@@ -378,10 +380,11 @@ share_run() (
       echo "$label could not write its temp history to $SHARE_TIMES"; st=1
     fi
   fi
-  # The files new in the checkout ($PWD, its .git and the folder <folder> is in left out) since the command started:
+  # Count new checkout files outside Git, dependencies, engine state and the temp folder's parent.
   # the size limit kills only the command that writes, so a test whose last command passes exits 0 with a file cut at
   # its share there, and a test can write many files there that each stay under the limit (#1394).
-  pr=(find "$PWD" \( -path "$PWD/.git" -o -path "${ft%/*}" \) -prune -o -type f -newer "$ft.pid")
+  pr=(find "$PWD" \( -path "$PWD/.git" -o -path "$PWD/node_modules" -o -path "$PWD/conveyor/state"
+    -o -path "${ft%/*}" \) -prune -o -type f -newer "$ft.pid")
   # Only find prints absolute paths. du prefixes its lines with the allocated KB.
   while IFS= read -r f; do
     if [[ $f != /* ]]; then o=$f; continue; fi

@@ -6,6 +6,7 @@ usage is at or over the threshold, puts one wake in pending and exits: once per 
 a reading wakes at most once a day) are in limit-seen.txt, so a restart never repeats a wake.
 For tests: CONVEYOR_FOREMAN_LIMIT_CMD (run in place of the read; prints its JSON), CONVEYOR_FOREMAN_NOW (the clock),
 --once (one poll)."""
+import json
 import os
 import re
 import subprocess
@@ -15,23 +16,35 @@ import time
 from ..cardruns import epoch, isnum
 from ..rowsview import JqError, g, truth
 from ..snapshot.acts import values
-from . import common
+from . import common, watch_idle
 
 POLL_S = 300
 
 
 def read_limit():
-    """The reading's text: CONVEYOR_FOREMAN_LIMIT_CMD's output, else dashboard_limit.py fetch of the account in use (no
-    folder), its 429 deadline kept and honoured in the machine's one folder the Board and the engine's guard use too:
-    a poll every 5 minutes that ignored it kept the account refused for days. Its stderr is dropped."""
+    """Return the reading and a note when it came from the cache. The Board's fetch selects the active account
+    and shares its 429 deadline with the guard. Only an empty fetch permits a recent reading from that account."""
     cmd = os.environ.get("CONVEYOR_FOREMAN_LIMIT_CMD")
     if cmd:
         r = subprocess.run(["bash", "-c", cmd], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
-        return r.stdout.decode("utf-8", "replace")
+        return r.stdout.decode("utf-8", "replace"), ""
     cache = os.environ.get("XDG_CACHE_HOME") or os.environ.get("HOME", "") + "/.cache"
-    _, out = common._limited(["python3", os.path.join(os.path.dirname(common.CODE), ".claude/scripts/dashboard_limit.py"),
-                              "fetch", "", cache + "/conveyor/accounts"], 30)
-    return out
+    accounts = cache + "/conveyor/accounts"
+    rc, out = common._limited(["python3", os.path.join(os.path.dirname(common.CODE), ".claude/scripts/dashboard_limit.py"),
+                               "fetch", "", accounts], 30)
+    if out.strip():
+        return out, ""
+    board = watch_idle.dashboard()
+    _, kept = board.account_cache(accounts, board.active_folder()["folder"])
+    at, now = kept.get("bodyAt"), time.time()
+    body = kept.get("body")
+    week = common._field(body, "seven_day")
+    if not watch_idle.recent_usage(at, now) or not isnum(common._field(week, "utilization")):
+        return out, ""
+    reset = week.get("resets_at")
+    if reset is not None and not watch_idle.window_current("seven_day", reset, at, now):
+        return out, ""
+    return json.dumps(body), f" (saved reading, usage fetch returned no data, exit {rc})"
 
 
 def reading(text):
@@ -64,11 +77,12 @@ def reading(text):
 
 def poll(t, seen):
     """One poll at the threshold t (its digits, as given): True when a wake was put in pending."""
-    r = reading(read_limit())
+    text, source = read_limit()
+    r = reading(text)
     if waiter := os.environ.get("CONVEYOR_FOREMAN_WAITER"):
         state = "unavailable" if r is None else "available"
         with open(common.FD + "/waiter.log", "a", encoding="utf-8") as log:
-            log.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {waiter} Claude limit {state}\n")
+            log.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {waiter} Claude limit {state}{source}\n")
     if r is None:
         return False
     used, reset, hour = r
@@ -87,7 +101,7 @@ def poll(t, seen):
                 return False
     except OSError:
         pass  # as `! grep -qxF` of a file that does not read: not seen
-    if not common.pending_put(f"Claude 7-day usage limit at {used:.0f}% (threshold {t}%; resets {reset})\n"):
+    if not common.pending_put(f"Claude 7-day usage limit at {used:.0f}% (threshold {t}%; resets {reset}){source}\n"):
         return False
     try:
         with open(seen, "a", encoding="utf-8") as f:

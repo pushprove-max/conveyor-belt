@@ -195,7 +195,7 @@ def _snapshots(recs, tmp, lines, must):
     got: list = [(1, "")] * len(recs)
 
     def read(i, repo, main):
-        got[i] = ask(repo, main, "snapshot", limit=10, capture=True, err=f"{tmp}/{i}.err", envs={"ASK_LIMIT": "10"})
+        got[i] = ask(repo, main, "snapshot", capture=True, err=f"{tmp}/{i}.err")
 
     ts = [threading.Thread(target=read, args=(i, r, m)) for i, (r, m) in enumerate(recs)]
     for t in ts:

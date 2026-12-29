@@ -180,9 +180,9 @@ t_askheldquoted() {
 }
 
 # #3233's exception for a wait, from the default host file and pack: split part #12, released-but-held under #7, whose
-# body says `Depends on: #11`. relstop builds the snapshot for real (`snapshot --live --fresh`), so the wait is the pick's own.
-# Bugs it catches (review E7, E8): the hook read the waits of the kept snapshot, so a wait taken off on GitHub after that
-# snapshot still hid the part; and it took any closed line of #11's card as the end of the wait, so a shut card whose
+# body says `Depends on: #11`. relstop reads the real live snapshot, so the wait is the pick's own.
+# Bugs it catches (review E7, E8): a removed wait still hid the part after the records changed,
+# and the hook took any closed line of #11's card as the end of the wait, so a shut card whose
 # issue is still open, which the pick still waits on, made the hook refuse.
 t_askheldwaitstop() {
   setup "[$(issue 7 2026-01-01),$(issue 11 2026-01-01),$(issue 12 2026-01-01 | jq -c '.body = "Depends on: #11"')]"
@@ -203,6 +203,9 @@ t_askheldwaitstop() {
   # while the kept snapshot still shows it waiting on #11.
   jq -c 'map(if .number == 12 then .body = "b" else . end)' "$STUB/issues.json" > "$STUB/issues.json.new" \
     && mv -f "$STUB/issues.json.new" "$STUB/issues.json" || fail "#12's dependency could not be taken off"
+  # A new pick makes recordsNewer true. A GitHub edit alone does not invalidate kept waits.
+  fx_in 'append "$(line c2-11 11 picked ok)"'
+  [ "$RC" = 0 ] || fail "the new pick of #11 could not be written: $(cat "$T/$CASE/run.out")"
   out=$(relstop 2>&1)
   [[ $out == *"belt: not yet reported: released but held #12 (issue #7)"* ]] \
     || fail "the stop hook kept #12 out by a wait the kept snapshot showed and GitHub no longer has: $out"

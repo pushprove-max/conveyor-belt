@@ -45,6 +45,29 @@ t_linttoolpass() {
     [ "$(lintargs)" = 'run a.c b.c|run a.c' ] || fail "tool pass: $(lintargs); $(st 'select(.step == "lint")')"
 }
 
+# The recheck counted its base run twice and lost the fix time and slot wait.
+t_linttooltime() {
+  lintsetup
+  lintcmds '[{"files":["*.c"],"run":"$L {files}","fix":"printf \"BAD\\ngood\\n\" > {files}"}]'
+  lintwt a.c BAD
+  echo BAD >> "$W/a.c"
+  # Keep the old finding so both checks run on base. Give each check 1 s and 2 s wait,
+  # and the fix 7 s and 11 s wait, without depending on the host clock.
+  # shellcheck disable=SC2016 # expanded in fx_in
+  FXWT=$W fx_in 'eval "timedcall() $(declare -f lintcall | sed 1d)"
+    lintcall() {
+      local status=0
+      timedcall "$@" || status=$?
+      if [[ $3 == printf* ]]; then LINT_SEC=7 LINT_WAIT=11
+      else LINT_SEC=1 LINT_WAIT=2; fi
+      return "$status"
+    }
+    checkedgate() { return 0; }
+    git -C "$FXWT" add a.c && lintgate c7 7 "$FXWT" "{}" prompt br'
+  [ "$RC" = 2 ] && [ "$(st 'select(.step == "lint" and .result == "pass") | [.lint.commands[0].sec, .slotWait] | @tsv')" = $'11\t19' ] ||
+    fail "expected 11 seconds of lint and 19 seconds of slot wait: $(st 'select(.step == "lint")'); $(cat "$T/$CASE/run.out")"
+}
+
 # A session got both findings or the original code after a partial correction.
 t_linttoolpartial() {
   toolgate 'sed -i s/BAD/good/ "$1"' $'BAD\nBIG'

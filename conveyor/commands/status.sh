@@ -35,8 +35,7 @@ status_load_libs() {
 }
 
 status_read_kept() {
-  ( set -- status
-    if [ "$ST/snapshot.live.json" -nt "$ST/snapshot.json" ]; then set -- status --live; fi
+  ( set -- status --live
     # shellcheck source=commands/snapshot.sh
     . "$HERE/commands/snapshot.sh" )
 }
@@ -258,6 +257,7 @@ status_to_json() { # <snapshot json> <now epoch>
         time: ($h.time // ($now | todate)),
         snapshotAt: (.snapshotAt // $h.time // null),
         snapshotAge: (.snapshotAge // null),
+        snapshotFailed: .snapshotFailed,
         recordsNewer: (.recordsNewer == true),
         controlNewer: (.controlNewer == true),
         loop: {
@@ -308,13 +308,17 @@ status_format_text() { # <status json>
     def cardref: (.name | strings) // (.issue | numbers | select(. > 0) | "#\(.)") // (.card | strings) // "#\(.issue // 0)";
     def loopword: if .loop.running then "loop running" else "loop not running" end;
     def engword: [(.engine.version | strings), (.engine.commit | shortsha | select(. != ""))] | join(" ");
-    [
+    .belt |= map(select(.landed == false))
+    | [
       "\(.repo): \(loopword), \(.loop.state)"
         + (if .loop.pauseUntil != null then " (until \(.loop.pauseUntil))" else "" end)
         + (if .loop.machineHostUnread then "; host file unreadable (picks stopped)"
            elif .loop.machinePaused then "; machine paused" + (if .loop.machinePauseUntil != null then " until \(.loop.machinePauseUntil)" else "" end)
            else "" end)
         + (if engword != "" then "; engine \(engword)" else "" end),
+      (select(.snapshotFailed or .recordsNewer)
+        | "snapshot: \(.snapshotAge | took) old, "
+          + (if .snapshotFailed then "build failed: \(.snapshotFailed.error)" else "card records are newer" end)),
       (select(.loop.guardHold != null) | .loop.guardHold),
       "cap: \(.cap.used // "?")/\(.cap.max // "?")",
       ("usage guard: weekly \(pct(.guard.weeklyPct; .guard.weeklyAt)), 5h \(pct(.guard.fiveHourPct; .guard.fiveHourAt))"),

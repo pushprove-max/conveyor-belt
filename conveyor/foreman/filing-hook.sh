@@ -8,13 +8,25 @@
 # <filing | filed>` whole, which tests it again with the engine's own files.jq. Both hooks of a call run this same
 # copy, so a filing it lets through has its filed too. A filing hook for a command naming `testissue` goes on too: the
 # engine reads it by its allowlist and checks that the fix issue it files has a Cause section (foreman.sh filing:
-# pylib/foreman/filing_cause.py filing_read, issue_no_cause). So does one naming `card`: the engine's plan gate reads an
-# `ask <project> card` (pylib/foreman/filing_plan.py). Successful issue edits also reach filed to refresh releases.
-# In a Fast lane (CONVEYOR_LANE=fast or lanefastmain from lanefast.sh), every filing call reaches the
-# engine so PreToolUse checks never depend on a command regex.
+# pylib/foreman/filing_cause.py filing_read, issue_no_cause). Successful issue edits also reach filed to refresh releases.
 set -u
 case ${1:-} in filing | filed) ;; *) echo "usage: filing-hook.sh filing | filed" >&2; exit 2 ;; esac
 in=$(cat)
+# Skip files.jq and lane discovery for unrelated commands. Leave encoded text to files.jq (decoded),
+# and include lane releases and HTML reads (lane_files.activity) in the possible matches.
+cmd=$(jq -r '.tool_input.command // ""' <<<"$in") || exit 2
+case $cmd in
+  '') ;; # Read has a file_path and no command. Lanes still record it and check for stale mockups.
+  *'\x'* | *'\u'* | *%[[:xdigit:]][[:xdigit:]]*) ;;
+  *)
+    plain=${cmd//\\$'\n'/}
+    plain=${plain//[\$\'\"\\]/}
+    case $plain in
+      *gh* | *issue* | *graphql* | *curl* | *wget* | *release* | *.[hH][tT][mM]*) ;;
+      *) exit 0 ;;
+    esac
+    ;;
+esac
 is_fast() {
   [ "${CONVEYOR_LANE:-}" = fast ] && return 0
   local lib="${BASH_SOURCE[0]%/*}/lanefast.sh" d
@@ -25,6 +37,6 @@ is_fast() {
 }
 jq -e -f "${BASH_SOURCE[0]%/*}/files.jq" <<<"$in" >/dev/null 2>&1 \
   || { [ "$1" = filed ] && [[ $in == *PostToolUse* ]] && jq -e '.hook_event_name == "PostToolUse" and ((.tool_input.command // "") | gsub("\\\\\\n|[\"'\''\\\\]+"; "") | (test("\\bgh\\b") and test("\\bissue\\b") and test("\\bedit\\b")))' <<<"$in" >/dev/null 2>&1; } \
-  || { [ "$1" = filing ] && jq -e '.tool_input.command // "" | test("testissue|\\bcard\\b")' <<<"$in" >/dev/null 2>&1; } \
+  || { [ "$1" = filing ] && [[ $cmd == *testissue* ]]; } \
   || { [ "$1" = filing ] && { [ "${CONVEYOR_LANE:-}" = research ] || is_fast; }; } || exit 0
 exec "${BASH_SOURCE[0]%/*}/../../shim.sh" conveyor/foreman/foreman.sh "$1" <<<"$in"

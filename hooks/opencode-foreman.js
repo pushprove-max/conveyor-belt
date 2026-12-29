@@ -81,17 +81,24 @@ async function setup(ctx) {
   emitState(initialID, 'idle', '', initialParent, true)
 
   async function run(action, id, prompt) {
+    // Skip per-step checks until a prompt or the end of a turn that can include a picker claim.
+    if (action === 'check' && waiters.get(id)?.inactive) return ''
     if (!ctx.signal?.aborted && !waiters.has(id)) {
       waiters.set(id, { controller: new AbortController() })
     }
     const waiter = waiters.get(id)
     const { error, stdout } = await exec(action, id, { prompt })
-    if (waiter && !waiter.running && !waiter.controller.signal.aborted) {
+    if (waiter && (action === 'prompt' || action === 'drain')) {
+      waiter.inactive = false
+      // A wait started before the claim may still report the previous role.
+      waiter.recheck = waiter.running
+    }
+    if (waiter && !waiter.running && !waiter.inactive && !waiter.controller.signal.aborted) {
       waiter.running = true
       listenForWakes(id, waiter).catch(error => {
         if (error.name !== 'AbortError') console.error('conveyor-foreman', error)
-      }).finally(() => {
-        if (waiters.get(id) === waiter) waiters.delete(id)
+      }).then(inactive => {
+        if (!inactive && waiters.get(id) === waiter) waiters.delete(id)
       })
     }
     return error ? '' : stdout
@@ -102,9 +109,15 @@ async function setup(ctx) {
     const pause = ms => timers.setTimeout(ms, undefined, { signal })
     let failures = 0
     while (!signal.aborted) {
+      waiter.recheck = false
       const { error, stderr } = await exec('wait', id, {}, waiter)
       waiter.child = null
-      if (!error) return
+      if (!error) {
+        if (waiter.recheck) continue
+        waiter.running = false
+        waiter.inactive = true
+        return true
+      }
       const text = stderr?.trimEnd()
       if (error.code !== 2 || !text) {
         if (++failures === 5) return

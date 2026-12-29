@@ -292,7 +292,12 @@ class Same(unittest.TestCase):
         serena's first line, a gone run shown stopped, the solo key, or the versions in release order. And the latest
         pattern scan's filed cards dropped (filed always {}), so the Board no longer marks a filed scan card as filed,
         or kept with a value that is no text."""
-        py, _ = self.compare(True, FULL)
+        # A full build used to read the same plan again for scans, actions and audits.
+        with mock.patch("builtins.open", wraps=open) as opened:
+            py, _ = self.compare(True, FULL)
+        reads = [c for c in opened.call_args_list if str(c.args[0]).endswith("/testactions/p2.json")
+                 and "w" not in c.args[1:]]
+        self.assertEqual(len(reads), 1, reads)
         # The fixture reaches the branches it is built for: without them the comparison above proves little.
         self.assertEqual((py["survey"]["next"], py["survey"]["last"]), ("2026-11-23", {"period": "2026-W47", "issue": 12, "at": None}))
         p = py["suitePlan"]
@@ -357,7 +362,7 @@ class Same(unittest.TestCase):
             write(os.path.join(ta, "patterns.json"), json.dumps(store))
             sh = subprocess.run(["bash", "-c", '. "$1" && pssnap', "_", os.path.join(CONVEYOR, "lib", "patternscan.sh")], check=True,
                                 env={"PATH": os.environ.get("PATH", ""), "TESTACTS": ta, "MAIN": d, "BRANCH": "main"}, capture_output=True, text=True)
-            py = suite.psnap(types.SimpleNamespace(st=d))
+            py = suite.psnap(types.SimpleNamespace(st=d), assemble.acts.actrecords(ta))
         self.assertEqual(enc(py["tracked"]), enc(jqv.loads(sh.stdout)["tracked"]), "the Python tracked is the first, the shell's the second")
         self.assertEqual(py["tracked"], [
             {"id": "c1", "landedSha": "a" * 40, "before": {"hits": 2, "exposed": 50}, "after": {"hits": 0, "exposed": 120}, "outcome": "Lower after", "estimate": None},
