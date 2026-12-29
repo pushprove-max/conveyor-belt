@@ -312,11 +312,40 @@ class MachineInfoTest(unittest.TestCase):
         snap = json.loads(out)
         self.assertEqual(snap["health"]["machineCommit"], mc)
         self.assertEqual(snap["health"]["machineVersion"], "1.60.0")
-        # Bug caught (self-heals h5da238a50113): healthrun.body() sent ahead only inside pushing, leaving board.ahead
-        # absent when no push was running.
+        # Bug caught (review F2): with no Git remote and no pushed commit, healthrun.pushes() walked all of main, so
+        # health.ahead, pushing.ahead and pushLast.ahead reported the whole local history instead of None.
         self.assertIsNone(snap["health"]["pushing"])
-        self.assertIsInstance(snap["health"]["ahead"], int)
-        self.assertGreaterEqual(snap["health"]["ahead"], 1)
+        self.assertIsNone(snap["health"]["ahead"])
+        # Bug caught (self-heals h5da238a50113): healthrun.body() sent ahead only inside pushing, leaving board.ahead
+        # absent when no push was running once a remote commit exists.
+        main_dir = os.path.join(tmp, "main")
+        base_sha = subprocess.run(["git", "-C", main_dir, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        subprocess.run(["git", "-C", main_dir, "remote", "add", "origin", "https://example.com/example/ex.git"], check=True)
+        subprocess.run(["git", "-C", main_dir, "update-ref", "refs/remotes/origin/main", base_sha], check=True)
+        subprocess.run(["git", "-C", main_dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "ahead"], check=True)
+        with mock.patch.object(healthin.procs, "alive", return_value=True):
+            rc2, out2, err2 = asmfix.run_in(st, args + [f"versions={versions}"])
+        self.assertEqual(rc2, 0, err2)
+        snap = json.loads(out2)
+        self.assertIsNone(snap["health"]["pushing"])
+        self.assertEqual(snap["health"]["ahead"], 1)
+        # Bug caught (review E2 / E8): after removing the only remote, a saved pushed record still resolves locally;
+        # healthrun.pushes() must report ahead as None while keeping the saved pushed commit in the exclusion walk so
+        # already-pushed cards do not return to health.unpushed.
+        ahead_sha = subprocess.run(["git", "-C", main_dir, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        asmfix.write(os.path.join(st, "pushed"), f"{base_sha} origin main\n")
+        base_rec = {"tokens": {"claude": 0, "codex": 0}, "result": "ok", "reason": "", "repo": "ex"}
+        with open(os.path.join(st, "cards.jsonl"), "a", encoding="utf-8") as rf:
+            rf.write(json.dumps({**base_rec, "card": "c20261229T000010-ex-1", "issue": 1, "step": "landed", "sha": base_sha, "product": True, "time": "2026-12-29T00:00:00Z"}) + "\n")
+            rf.write(json.dumps({**base_rec, "card": "c20261229T000010-ex-1", "issue": 1, "step": "pushed", "sha": base_sha, "time": "2026-12-29T00:00:01Z"}) + "\n")
+            rf.write(json.dumps({**base_rec, "card": "c20261229T000011-ex-2", "issue": 2, "step": "landed", "sha": ahead_sha, "product": True, "time": "2026-12-29T00:00:02Z"}) + "\n")
+        subprocess.run(["git", "-C", main_dir, "remote", "remove", "origin"], check=True)
+        with mock.patch.object(healthin.procs, "alive", return_value=True):
+            rc3, out3, err3 = asmfix.run_in(st, args + [f"versions={versions}"])
+        self.assertEqual(rc3, 0, err3)
+        snap3 = json.loads(out3)
+        self.assertIsNone(snap3["health"]["ahead"])
+        self.assertEqual([x["card"] for x in snap3["health"]["unpushed"]], ["c20261229T000011-ex-2"])
         board_root = os.path.join(tmp, "board")
         asmfix.write(os.path.join(board_root, ".claude-plugin", "plugin.json"), json.dumps({"version": "1.61.0"}))
         pdir = os.path.join(tmp, "panels")

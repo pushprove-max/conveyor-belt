@@ -395,9 +395,9 @@ relstart() { # <command name> <version>. A record it replaces with no end is a d
   # release keeps the suite's commit, mode and cases from release-prep's pass of its version, or from a release of it
   # refused since (a retry takes the pass from the status and runs no suite). From release-prep's failed suite of its
   # version: that suite, and red, the failed run `release --anyway` may go over, kept through a refused release.
-  [ "$1" != release ] || was=$(jq -ce --arg v "$2" 'select(.version == $v and .sha != null) | (.endState // .state) as $st | if .step == "release-prep" and $st == "passed" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, cases, moved, reused, alone: (.alone // [])}
-    elif .step == "release-prep" and $st == "failed" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, cases, moved, reused, files, timedout, alone: (.alone // []), red: {sha, files: (.files.failed // []), cases}}
-    elif .step == "release" and $st == "refused" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, cases, reused, red, alone: (.alone // [])} else empty end' "$RELRUN" 2>/dev/null) || was=null
+  [ "$1" != release ] || was=$(jq -ce --arg v "$2" 'select(.version == $v and .sha != null) | (.endState // .state) as $st | if .step == "release-prep" and $st == "passed" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, suiteStarted, cases, moved, reused, alone: (.alone // [])}
+    elif .step == "release-prep" and $st == "failed" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, suiteStarted, cases, moved, reused, files, timedout, alone: (.alone // []), red: {sha, files: (.files.failed // []), cases}}
+    elif .step == "release" and $st == "refused" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, suiteStarted, cases, reused, red, alone: (.alone // [])} else empty end' "$RELRUN" 2>/dev/null) || was=null
   # by: what started the run when it was not the owner (CONVEYOR_RELEASE_BY: "fixes landed", relfixes(), lib/fulltest.sh).
   # full: true when a full `release-run <version>` started it (CONVEYOR_RELEASE_FULL=1, releasego()), else no key: the
   # restart after its fix cards land is then a full run too (relfixgo(), lib/fulltest.sh).
@@ -617,7 +617,7 @@ relsuite() { # <command name> <commit>
   # main as the suite starts: a card that lands while it runs moves it (the record's moved).
   m0=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)
   # The machine the suite runs on started (lib/suitehost.sh), then the most files at once (the record's atOnce): 1 in serial mode; in parallel relatonce().
-  relrec --arg s "$sha" '.sha = $s | del(.suiteResult)'; hoststart "$n" || return 1 # the record names the commit from the start, for the Board's line of the box's steps; a suiteResult kept by relstart() goes, as Pulse shows a box's counts once the record has one
+  relrec --arg s "$sha" '.sha = $s | del(.suiteResult, .suiteStarted)'; hoststart "$n" || return 1 # the record names the commit from the start, for the Board's line of the box's steps; a suiteResult kept by relstart() goes, as Pulse shows a box's counts once the record has one
   [ -n "$RELMODE" ] || RELMODE=$(ctl | jq -er '.suiteMode') || { echo "conveyor: $n: the control record's suiteMode cannot be read; nothing run" >&2; hostrelease "$n"; return 1; }
   at=1; [ "$RELMODE" != parallel ] || at=$(relatonce "$n") || { hostrelease "$n"; return 1; }
   relrec --arg s "$sha" --arg m "$m0" --arg md "$RELMODE" --argjson at "$at" '.sha = $s | .mode = $md | .atOnce = $at | .done = 0 | .failed = 0 | .cases = [] | .alone = [] | .moved = false | .reused = null | .main = (if $m == "" then null else $m end)'
@@ -860,7 +860,7 @@ release() { # <version>
     if [ "$state" = success ]; then
       # The record names the commit the pass is of; its cases, suite result, mode, files at once, machine and flaky verdicts are known
       # only from a run of that commit kept above.
-      relrec --arg s "$sha" 'if .sha == $s then . else .sha = $s | .done = 0 | .failed = 0 | .cases = [] | .reused = null | .mode = null | .atOnce = null | .machine = null | .alone = [] | del(.suiteResult) end'
+      relrec --arg s "$sha" 'if .sha == $s then . else .sha = $s | .done = 0 | .failed = 0 | .cases = [] | .reused = null | .mode = null | .atOnce = null | .machine = null | .alone = [] | del(.suiteResult, .suiteStarted) end'
       echo "conveyor: release: the whole suite passed on ${sha:0:12} (release-prep's status); it is not run again"
     else relsuite release "$sha" || { echo "conveyor: release: refused, nothing tagged or released: the whole suite did not pass on ${sha:0:12}" >&2; return 1; }; fi
   fi
@@ -903,7 +903,7 @@ release() { # <version>
   # Its GitHub release's body is the notes, then with --anyway the Known test failures section (known), in a scratch file outside the cards folder (gh_write writes that folder's path as <cards>).
   [ -z "$red" ] || relrec --arg by "$RELBY" '.anyway = (.red + {by: $by})'
   # No suite ran: the record drops an earlier suite relstart() kept, which the Foreman would show against this commit.
-  [ -z "$RELSKIP" ] || relrec --arg by "$RELBY" --arg at "$skipat" --arg s "${ran:-$sha}" '. + {skipped: {by: $by, at: $at}, sha: $s, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, red: null} | del(.suiteResult, .files, .timedout, .counts)'
+  [ -z "$RELSKIP" ] || relrec --arg by "$RELBY" --arg at "$skipat" --arg s "${ran:-$sha}" '. + {skipped: {by: $by, at: $at}, sha: $s, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, red: null} | del(.suiteResult, .suiteStarted, .files, .timedout, .counts)'
   [ -z "$known" ] || { body=$(mktemp) && { cat "$notes" && printf '%s\n' "$known"; } > "$body"; } \
     || { rm -f "$body"; echo "conveyor: release: v$v is pushed, but its GitHub release's body could not be written: make it from the tag with $notes and a $(sed -n '2s/^## //p' <<<"$known") section as its body" >&2; return 1; }
   gh_write release create "v$v" --verify-tag --title "$v" --notes-file "${body:-$notes}" < /dev/null; rc=$?

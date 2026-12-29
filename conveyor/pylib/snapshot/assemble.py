@@ -411,6 +411,14 @@ def tacards(f):
     return {"tac": tac, "tid": tid, "queued": es if isinstance(v.get("cards"), list) else None}
 
 
+def ftcards(f, tt=None):
+    """Tests page cards for fulltest closed-card checks: the list, [] when absent, or None when unreadable."""
+    queued = (tacards(f) if tt is None else tt)["queued"]
+    if queued is not None:
+        return queued
+    return [] if not os.path.exists(os.path.join(f.st, "testactions", "cards.json")) else None
+
+
 def far(f):
     """(cf, cp): queuedfar()'s and queuedparents()'s answers as kept in the GitHub folder (None with none), else read
     now (queued.py)."""
@@ -748,8 +756,7 @@ def inputs(f, err, *, live=False):
     guardargs = k.readings, k.samples, k.guardlog, lines, every
     windows = livepart(k, "guards", guardargs, lambda: guardwindows(*guardargs)) if live else guardwindows(*guardargs)
     issues_read_at = cards.readat(iss, f.path("ISSUESREAD"))
-    tc_path = os.path.join(f.st, "testactions", "cards.json")
-    ft_cards = tt["queued"] if tt["queued"] is not None else ([] if not os.path.exists(tc_path) else None)
+    ft_cards = ftcards(f, tt)
     i = ({"hs": h, "control": c, "all": [cs, waits], "asks": asks, "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
             "readings": k.readings, **picks, "live": lv["live"], "others": h.pop("others"),
             "fuch": parts.fufiles(f, tt["queued"]),

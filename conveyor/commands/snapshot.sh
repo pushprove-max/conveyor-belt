@@ -558,7 +558,7 @@ NOTESNOW=' (if ($r | type) == "object" and ($r.blocked | type) == "array" then [
 # Include landings, push failures and pull request membership even when no card has a new line.
 snapacts() { # <r>
   local ids a l
-  ids=$(jq -r '"\"step\":\"landed\"", "\"step\":\"push\"", "\"step\":\"pushed\"", "\"issue\":0,", (.lines[]? | "{\"card\":\"\(.)\",")' <<<"$1") || return 1
+  ids=$(jq -r '"\"step\":\"landed\"", "\"step\":\"push\"", "\"step\":\"pushed\"", "\"step\":\"closed\"", "\"issue\":0,", (.lines[]? | "{\"card\":\"\(.)\",")' <<<"$1") || return 1
   # shellcheck source=/dev/null # the engine's lib files SNAPLIBS names, in build order
   for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || return 1; done
   names && snapfacts || return 1
@@ -576,8 +576,9 @@ snapacts() { # <r>
 snapactskey() {
   (set -o pipefail
     { p_filekeys "$STATE" "$RETRIED" "$KEPT" "$CONTROL" "$MAINRED" "$PUSHED" "$ST/pushlast" "$LANDPR" "$MAIN/.conveyor/project.json" \
-        "$GITHUB/issues" "$ISSUES" "$ISSUES.retry" &&
+        "$TESTACTS/cards.json" "$GITHUB/issues" "$ISSUES" "$ISSUES.retry" &&
       git -C "$MAIN" for-each-ref --format='%(refname) %(objectname)' refs/heads refs/remotes &&
+      git -C "$MAIN" remote -v &&
       printf '%s\n' "$r"; } | p_sha256)
 }
 # Publish the key sampled before snapacts with its result in one rename. A
@@ -644,7 +645,7 @@ snapprint() {
   snapupdate
   if [ -n "$readrows" ]; then
     [ -z "$nf" ] || [[ $r != '{'* ]] || ! rr=$(jq -c --rawfile fn <(printf '%s' "$nj") "$na$nf"' if (.blocked | type) == "array" then .blocked |= noted(null) else . end' <<<"$r") || r=$rr
-    if [ "$readrows" != null ]; then readrows=$(jq -c 'del(.pushNow, .pushRows)' <<<"$r"); fi
+    if [ "$readrows" != null ]; then readrows=$(jq -c 'del(.pushNow, .pushRows, .ftCases)' <<<"$r"); fi
     printf -v rn '"recordsNow":%s,"recordsReadAt":%d.%03d,' "$readrows" $((ra / 1000)) $((ra % 1000))
   fi
   local sf; now=${EPOCHREALTIME/[.,]/}; now=$((10#$now / 1000)); m=$((now > m ? now - m : 0)); snapfailjson
@@ -717,6 +718,7 @@ snapprint() {
       | (.needsYou | objects | .covered | arrays) |= map(select((.issue // 0) > 0 or
           ($heldcards[.card] and $heldcards[.card].covered.sha == .sha)))'
   fi
+  jf+=' | if ($r.ftCases | type) == "array" then (.fullTest | objects | .last | objects).cases = $r.ftCases else . end'
   # recordsNow and the filter go by file (-f) too: either can be more than one argument may be (Linux: 128 KiB). Both are written by printf, a builtin (#2609).
   triage "$SNAPDEFS"'$rs[0] as $r | '"$na$jf" "${heldargs[@]}" --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile am <(printf '%s' "$am") --rawfile ctl <(printf '%s' "$ct") --slurpfile d "$HERE/lib/control-defaults.json" --rawfile pb <(printf '%s' "$pb") "$KEPT" | tail -c +2
 }

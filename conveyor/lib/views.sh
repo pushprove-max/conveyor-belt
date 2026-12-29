@@ -707,10 +707,16 @@ health() {
   for a in "$(pushed)" "refs/remotes/$REMOTE/$BRANCH"; do
     [ -z "$a" ] || ! git rev-parse -q --verify "$a^{commit}" >/dev/null 2>&1 || not+=("$a")
   done
+  local hasbase=false
+  if [ "${#not[@]}" != 0 ] && [ -n "$REMOTE" ] && git remote get-url -- "$REMOTE" >/dev/null 2>&1; then
+    hasbase=true
+  fi
   # The last push's ahead, counted now: the commits main had at its end that the remote still lacks (a push by hand
   # since then moves the remote; a landing since then is not counted).
-  [ "$pl" = null ] || ! pm=$(jq -re '.main | strings' <<<"$pl") || ! pn=$(git rev-list --count "$pm" --not "${not[@]}" 2>/dev/null) \
-    || pl=$(jq -c --argjson n "$pn" '.ahead = $n' <<<"$pl")
+  if [ "$pl" != null ] && pm=$(jq -re '.main | strings' <<<"$pl" 2>/dev/null); then
+    if [ "$hasbase" = false ]; then pl=$(jq -c '.ahead = null' <<<"$pl")
+    elif pn=$(git rev-list --count "$pm" --not "${not[@]}" 2>/dev/null); then pl=$(jq -c --argjson n "$pn" '.ahead = $n' <<<"$pl"); fi
+  fi
   # The commits the push in progress carries (its cards, below): those of its commit past what the remote held when it
   # began (its record's base). Not past the remote now: the push moves $PUSHED as git push ends, before it writes its
   # cards' pushed lines. A record with no base: past the remote now.
@@ -720,7 +726,7 @@ health() {
   # snapshot with no feed, snapask() asks (commands/snapshot.sh).
   [ -n "$GITHUB" ] || prsync
   # The records read beside it (pw, mh, rd, lp, lm, qt): one that is missing or empty starts no jq.
-  jq -cs --argjson loop "$loop" --argjson gh "$gh" --argjson ghr "$ghr" --arg ghwhy "$ghwhy" --arg ghread "$GHREAD" --argjson free "$free" --argjson stuck "$STUCK" --argjson sstuck "$SESSION_STUCK" --argjson casestuck "$CASE_STUCK" --argjson waitlimit "$WAIT_LIMIT" --argjson gone "$gone" --argjson own "$own" --argjson stopped "$stopped" --argjson spinning "$sf" --slurpfile livef <(printf '%s' "${lv:-{\}}") --argjson proof "$(proofs)" --argjson testout "$(testouts)" \
+  jq -cs --argjson loop "$loop" --argjson hasbase "$hasbase" --argjson gh "$gh" --argjson ghr "$ghr" --arg ghwhy "$ghwhy" --arg ghread "$GHREAD" --argjson free "$free" --argjson stuck "$STUCK" --argjson sstuck "$SESSION_STUCK" --argjson casestuck "$CASE_STUCK" --argjson waitlimit "$WAIT_LIMIT" --argjson gone "$gone" --argjson own "$own" --argjson stopped "$stopped" --argjson spinning "$sf" --slurpfile livef <(printf '%s' "${lv:-{\}}") --argjson proof "$(proofs)" --argjson testout "$(testouts)" \
     --arg state "$st" --arg why "$why" --arg gsaid "$gs" --argjson commit "$cm" --argjson only "$ol" --argjson ctl "$c" --argjson r "$r" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" \
     --slurpfile tc "$tc" --slurpfile mr "$mr" --argjson tracker "$tracker" \
     --slurpfile pw <([ ! -s "$PUSHWAIT" ] || jq -c 'objects | select(.at | strings | fromdate?)' "$PUSHWAIT" 2>/dev/null) --argjson turn "$((POLL > IDLE ? POLL : IDLE))" \
@@ -844,7 +850,7 @@ health() {
          + (if .kind == "check" then .check as $k | {fix: ([$rd[0][]? | select(.check == $k)] | last | if . == null then null elif .card == null then {card: null, state: "queued"} else holder(.card) end
            # A queued one under a loop limited by --only (only: true) is never picked by it either.
            | if . == null then null else . + {needsYou: ($loop != true or (.state | IN("blocked", "closed", "gone") or (. == "queued" and ($state != "running" or $only)) or (. == "landed" and $ctl.rules.push == false)))}
-             + (if $loop == true and $only and .state == "queued" then {only: true} else {} end) end)} else {} end) else null end), pushFailingSince: ($fail[0].time // null), pushFails: ($fail | length), ahead: ($ahead | length), pushing: (if $pushing == null then null else $pushing + {cards: $carried, ahead: ($ahead | length)} | del(.base) end), pushLast: $pushlast,
+             + (if $loop == true and $only and .state == "queued" then {only: true} else {} end) end)} else {} end) else null end), pushFailingSince: ($fail[0].time // null), pushFails: ($fail | length), ahead: (if $hasbase then ($ahead | length) else null end), pushing: (if $pushing == null then null else $pushing + {cards: $carried, ahead: (if $hasbase then ($ahead | length) else null end)} | del(.base) end), pushLast: $pushlast,
        pushWaits: (($pw[0] // null) as $w | ($un | last) as $u
          | if $u == null or $loop != true or $ctl.rules.push == false or ($pushing != null and ($pushing.stale | not)) or any($fail[]; .sha == $u.sha) then null
            elif $w != null and $w.sha == $u.sha and ($w.turns | numbers) >= 3 and ($w.held | type) == "string" then {held: $w.held, turns: $w.turns}

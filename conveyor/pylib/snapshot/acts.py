@@ -481,12 +481,13 @@ def endedrows(changed, st, kept, now, args):
         health,
         healthin,
         healthrun,
+        parts,
         records,
         rowsio,
         snapbelt,
         snapopen,
     )
-    from .assemble import closewait
+    from .assemble import closewait, ftcards
     from .facts import Facts, parse
     from .issues import snapissues
     from .release import relbodies
@@ -506,28 +507,34 @@ def endedrows(changed, st, kept, now, args):
         if key == "PUSHING":
             from .jqv import todate
             running["updated"] = todate(stamp)
-    ahead, nt, last = healthrun.pushes(f, ctl, last)
+    ahead, nt, last, has_base = healthrun.pushes(f, ctl, last)
     pending = health.unpushed(changed, set(ahead))
     ctx = {key: g(kept, "health", key) for key in ("loop", "state", "only")}
     red = records.redpush(readjson(f.path("MAINRED")))
     old = healthrun.healthlines(records.ask(st, [("lines", ["retried"])])[0]) if red else []
     error = health.pusherror(changed, old, set(ahead), red, {**ctx, "ctl": ctl})
+    ahead_count = len(ahead) if has_base else None
     push = healthrun.pushcards(f, changed, running, nt)
     if push is not None:
         del push["base"]
-        push["ahead"] = len(ahead)
+        push["ahead"] = ahead_count
     previous = g(kept, "health", "unpushed") or []
     names = {x["card"]: x["name"] for x in previous if x.get("name")}
     names.update(health.names(changed, old))
     lp, lm = healthrun.landprs(f)
-    current = health.withnames({"ahead": len(ahead), "unpushed": pending, "pushing": push, "pushLast": last,
+    current = health.withnames({"ahead": ahead_count, "unpushed": pending, "pushing": push, "pushLast": last,
                                 "landingPr": health.landingpr(changed, lp), "landingMerged": health.landingmerged(changed, lm),
                                 "pushError": healthrun.pushcards(f, changed, error, nt),
                                 **health.pushfailures(changed, pending)}, names)
     health.pushtitles(current, changed, old, previous)
+    ft_cards = ftcards(f)
+    cases = g(kept, "fullTest", "last", "cases")
+    ft_cases = parts.mark_cases(cases, cards=ft_cards, card_lines=changed) if isinstance(cases, list) and ft_cards is not None else None
     from .snapneeds import pushitem
     _, yes, lintyes = f.names()
     result = {"pushNow": current, "pushRows": pushitem({**current, **ctx}, ctl, (yes, lintyes))}
+    if ft_cases is not None and ft_cases != cases:
+        result["ftCases"] = ft_cases
     if not now.get("ended"):
         return result
     wait = closewait(f)

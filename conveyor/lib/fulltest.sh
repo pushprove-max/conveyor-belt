@@ -240,7 +240,7 @@ wholerun() { # <kind> <version or ""> <commit> <state> <started> <suiteprog() of
 # wholefound()), else now, a stop's.
 wholegone() { # <kind> <record> [end]
   local r
-  r=$(jq -ce 'objects | select((.suiteStarted | type) == "string" and .ended == null)' <<<"$2" 2>/dev/null) || return 0
+  r=$(jq -ce 'objects | select((.suiteStarted | type) == "string" and .ended == null and .suiteResult != "passed" and .suiteResult != "failed")' <<<"$2" 2>/dev/null) || return 0
   wholerun "$1" "$(jq -r '.version // ""' <<<"$r")" "$(jq -r .sha <<<"$r")" stopped "$(jq -r .suiteStarted <<<"$r")" \
     "$(jq -ce '.counts | objects' <<<"$r" || suiteprog "$CARDS/$([ "$1" = release ] && echo release || echo fulltest)/wt")" \
     "$(jq -c '.alone // []' <<<"$r")" "$(jq -r '.mode // ""' <<<"$r")" "$(jq -r '.atOnce // ""' <<<"$r")" \

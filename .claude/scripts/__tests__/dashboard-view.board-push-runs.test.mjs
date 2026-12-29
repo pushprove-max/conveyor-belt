@@ -75,6 +75,18 @@ test('Push & Checks: unflagged release row with flaky files labels listed count,
       suiteStarted: iso(T0 - 7200000), ended: iso(T0 - 3600000), files: { failed: files, done: 733, of: 746 }, alone });
   const exact = lastBox(live).querySelector('[data-figure="release-red"]');
   assert.match(flat(exact), /^Red files:.*and 7 more$/, flat(exact));
+  // Bug it catches (review F3): when release --anyway takes over a failed release-prep, it stays running with
+  // suiteResult='failed' and copied suiteStarted; relSuiteOn must stay false and the tile must show 12 files fail.
+  const d = full();
+  d.panels.board.data.fullTest = { command: true, why: null, running: null, last: actionLast(), runs: [row] };
+  d.panels.board.data.releaseRun = { kind: 'release', version: '1.67.0', sha: RED, step: 'release', state: 'running',
+    ended: null, suiteResult: 'failed', suiteStarted: iso(T0 - 7200000), files: { failed: files, done: 733, of: 746 }, alone };
+  const w = v2({ query: '?tab=overview&view=push' });
+  deliver(w, d);
+  const panel = shown(w, 'board-push');
+  assert.equal(panel.querySelectorAll('.push-val')[2].textContent, '12 files fail');
+  assert.equal(panel.querySelector('[data-figure="release-running"]'), null, 'copied finished suite must not show as running');
+  assert.match(flat(panel.querySelector('[data-figure="release-red"]')), /^Red files:.*and 7 more$/);
   // Bug it catches (self-heals hff75397e5fb8): a second release-prep run on the same sha/version with a different
   // suiteStarted must not replace the first run's red file list with the second run's rel.alone.
   const other = show({ last: actionLast(), runs: [line({ kind: 'release', version: '1.67.0', sha: RED, state: 'failed', done: 745, failed: 1, flaky: 0, red: ['tests/run1.test.sh'], redFiltered: true })] },

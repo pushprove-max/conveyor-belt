@@ -500,7 +500,7 @@
   }
   // Whether the release record rel runs its suite now: running, not ended, and its tests started (suiteStarted,
   // release-prep.sh). While it drafts its notes it is running with no suite yet.
-  const relSuiteOn = (rel) => !!(rel && rel.ended === null && rel.state === 'running' && typeof rel.suiteStarted === 'string');
+  const relSuiteOn = (rel) => !!(rel && rel.ended === null && rel.state === 'running' && typeof rel.suiteStarted === 'string' && rel.suiteResult !== 'passed' && rel.suiteResult !== 'failed');
   // Keep the tile on the same run as the result and its counts, even after a release.
   function suiteSummary(f, rel, { run, last }) {
     const active = isObj(f?.running) ? f.running : relSuiteOn(rel) && rel;

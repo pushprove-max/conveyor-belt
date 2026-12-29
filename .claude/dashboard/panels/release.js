@@ -327,8 +327,9 @@
     const mapping = going && run.coverage === 'running' && (said === 'passed' || said === 'failed');
     const mapFailed = mapping && said === 'failed';
     // suite: the open run's tests run from its record's suiteStarted to its suiteResult (relsuite() in release-prep.sh
-    // writes the one as they start and the other as they end, and takes out a suiteResult kept from before; relstart()
-    // writes a record with no suiteStarted). A record that names its commit or machine
+    // writes the one as they start and the other as they end, and clears both kept from before; release() clears both
+    // when reusing another commit's GitHub pass or skipping the suite; relstart() copies both when release takes over
+    // a passed or failed prep or a refused release of its version). A record that names its commit or machine
     // with none sets up the suite, reuses a pass with no test run (a full test run's, suitereuse() 3; release-prep's
     // status, release()), or keeps an earlier run's suite (relstart()); before that, it checks main or drafts the notes
     // (doing: openSaid()).

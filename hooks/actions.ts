@@ -150,7 +150,7 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
       if (x.kind !== 'release') return [{ at, text: x.ended === null ? 'running' : `${x.suiteResult || x.state} ${ago(x.ended)}` }]
       const ran = x.suiteResult !== '' ? !x.reusedWhole
         : x.suiteStarted !== null || (old && !x.waited && (x.ended === null || (x.state === 'stopped' && x.sha !== '')))
-      const kept = x.step === 'release' && x.suiteResult !== '' && x.suiteStarted === null && x.state !== 'failed' && !x.ownPass
+      const kept = x.step === 'release' && x.suiteResult !== '' && x.state !== 'failed' && !x.ownPass
       const text = x.ended === null ? x.suiteResult || 'running' : `${x.suiteResult || x.state || 'state not read'} ${ago(kept ? x.since ?? x.ended : x.ended)}`
       return ran ? [{ at, text: `${text} · release ${x.version}` }] : []
     })

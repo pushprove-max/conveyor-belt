@@ -198,10 +198,13 @@ test('the full test suite line ranks a published kept pass by the start of its s
   assert.equal(await fullTail([FULL_7D, { ...rel, ended: null }], null), 'passed · release 1.2.0')
 })
 // Catches a published kept pass aged from the publish time: a release-prep pass of 1.2.0, published a day later with
-// no suite run, showed `passed 1m ago`. Its record keeps the pass's since and suiteResult, no suiteStarted.
+// no suite run, showed `passed 1m ago`. With or without suiteStarted copied from release-prep, relstart keeps no
+// timedout list (ownPass false); a release's own passing suite writes timedout: [] (ownPass true) and ages from ended.
 test('the full test suite line ages a published kept pass from its suite, not from the publish time', async () => {
   const rel = relRec('1.2.0', 60 / 86_400, { since: at(1), suiteResult: 'passed' })
   assert.equal(await fullTail([FULL_7D, rel]), 'passed 24h 0m ago · release 1.2.0')
+  assert.equal(await fullTail([FULL_7D, { ...rel, suiteStarted: at(1) }]), 'passed 24h 0m ago · release 1.2.0')
+  assert.equal(await fullTail([FULL_7D, { ...rel, suiteStarted: at(1), timedout: [] }]), 'passed 1m ago · release 1.2.0')
 })
 // Catches a release suite stopped on an older engine dropped for the older failure: the stop leaves state stopped and
 // an end, but no suiteResult, and that engine writes no suiteStarted.
