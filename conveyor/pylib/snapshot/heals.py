@@ -392,7 +392,7 @@ def summary(f, cards, ended):
             "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "stepModels": stepmodels(f)}
 
 
-def healssnap(f, cards=(), ended=None, snap=None):
+def healssnap(f, cards=(), ended=None, snap=None, actions=None):
     """healssnap(): the selfheals part, with the card lines cards and the ended list's text ended (the snapshot's copy
     of each) for whether each move up to harm's card has ended, and the snapshot record snap ($d/out: its inFlight,
     belt, needsYou and queue) for where it is now; None where the shell's jq stops."""
@@ -417,7 +417,9 @@ def healssnap(f, cards=(), ended=None, snap=None):
         acts = os.path.join(f.st, "testactions")
         audits = {"ssot-audit": "ssot", "fallback-audit": "fallbacks", "guard-audit": "guards"}
         records = {action: [] for action in audits}
-        for record in actrecords(acts, strict=False):
+        if actions is None:
+            actions = actrecords(acts)
+        for record in actions.valid:
             action = record.get("action")
             if isinstance(action, str) and action in records:
                 records[action].append(record)

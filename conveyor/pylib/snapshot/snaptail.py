@@ -348,6 +348,24 @@ def git(path, *args):
     return r.stdout if r is not None and r.returncode == 0 else None
 
 
+def has_protocol_allow(path):
+    """Follow the worktree's .git link, whose directory name can differ from the checkout's."""
+    link = readtext(os.path.join(path, ".git"))
+    if not link or not link.startswith("gitdir: "):
+        return False
+    config = readtext(os.path.join(path, link[8:].rstrip("\n"), "config.worktree"))
+    if not config:
+        return False
+    protocol = False
+    for line in config.splitlines():
+        line = line.lstrip().lower()
+        if line.startswith("["):
+            protocol = line.startswith("[protocol]")
+        if protocol and re.match(r"allow\s*=", line):
+            return True
+    return False
+
+
 def lanekeys(f):
     """lanekeys(): of each lane of main holding a change, {issue, title}: the issue of its branch named as a card of
     this project, else 0, and the subject of its oldest commit main's branch has not."""
@@ -361,7 +379,8 @@ def lanekeys(f):
         q = os.path.realpath(p) if os.path.isdir(p) else None
         if q is None or q == f.main:
             continue
-        if not ((lane and q == lane) or (git(p, "config", "--worktree", "--get", "protocol.allow") or "").rstrip("\n") == "never"):
+        if q != lane and (not has_protocol_allow(p) or
+                          (git(p, "config", "--worktree", "--get", "protocol.allow") or "").rstrip("\n") != "never"):
             continue
         t = (git(p, "log", "--reverse", "--format=%s", f"refs/heads/{br}..HEAD") or "").split("\n")[0]
         if not t:
@@ -428,7 +447,7 @@ def tail(f, r, k, saw, pr, archjudged, err=sys.stderr, tp=None, sp=None):
     parsed = []
     dec = declined(f, k.declined, jrec, jold, archjudged, parsed=parsed)
     rr = reviewerrates(f, k.declined, jrec + jold, parsed=parsed)
-    sh = r["selfheals"] if "partRevs" in r else healssnap(f, k.cards, k.ended, r)
+    sh = r["selfheals"] if "partRevs" in r else healssnap(f, k.cards, k.ended, r, k.actions)
     r = full(f, r, dec, rr, sh, pr, mv, tp, sp)
     r["reviewStops"] = reviewstops([*archjudged, *jold, *jrec])
     if f.o.get("panel") == "live":

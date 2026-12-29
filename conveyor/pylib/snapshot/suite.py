@@ -12,7 +12,7 @@ import sys
 import time
 
 from . import procs, records
-from .acts import Bad, actrecords, deadpids, values
+from .acts import Bad, deadpids, values
 from .facts import PackError, readtext
 from .jqv import (
     JqError,
@@ -30,7 +30,7 @@ from .jqv import (
 )
 from .parts import branch, git, keyed
 from .testhist import fromstart, jsonl, r3, suitetimed
-from .tests import globbed, stream
+from .tests import stream
 
 SHA = r"^[0-9a-f]{7,64}$"
 TREND_MAX = 20
@@ -110,14 +110,9 @@ def short(r):
     return None if r is None else {"time": r["time"], "wall": r["wall"], "cpu": r["cpu"]}
 
 
-def newestplan(f):
-    """spsnap()'s first jq: the newest suite plan that ended done, None with none or when a record does not read."""
-    acts = os.path.join(f.st, "testactions")
-    try:
-        vs = values(globbed(acts, ".json"))
-    except Bad:
-        return None
-    ps = [x for x in vs if isinstance(x, dict) and x.get("action") == "suite-plan" and x.get("state") == "done"]
+def newestplan(records):
+    """The newest suite plan that ended done, None with none or malformed JSON."""
+    ps = [x for x in records if x.get("action") == "suite-plan" and x.get("state") == "done"]
     if not ps:
         return None
     p = sort_by(ps, lambda x: [x.get("start"), x.get("asked")])[-1]
@@ -179,7 +174,7 @@ def after(f, shas, runs):
 
 def spsnap(f, k, c):
     """tests.suitePlan: the newest suite plan that ended done, with before, landed and after; None with none."""
-    p = newestplan(f)
+    p = newestplan(k.actions.plans)
     if p is None:
         return None
     su = suiteruns(f, c)
@@ -405,11 +400,9 @@ PSHEALKEYS = ("promoteHarm", "dropStale", "escalationRadar", "clusters")
 PSNONE = {"watermarkSha": None, "lastScanId": None, "lastScanAt": None, "patterns": []}
 
 
-def psrecords(acts):
-    """The pattern scans' records of the test actions' folder acts, each file's objects in the order of the files'
-    names (each .json file but the store, patterns.json), as pssnap() reads them with jq -s: none when a file does not
-    read (actrecords())."""
-    return [x for x in actrecords(acts, "patterns.json") if x.get("action") == "pattern-scan"]
+def psrecords(records):
+    """The pattern scans in file order, excluding the patterns store."""
+    return [x for x in records if x.get("action") == "pattern-scan"]
 
 
 def psheals(acts, i):
@@ -426,7 +419,7 @@ def psheals(acts, i):
     return {k: sh.get(k) for k in PSHEALKEYS} if isinstance(sh, dict) else None
 
 
-def psnap(f):
+def psnap(f, records):
     """tests.patternScan (pssnap(), lib/patternscan.sh): {running: of all the pattern scans' records, the one running
     now (not one whose runner is gone), else the queued one asked first, else None; latest: the one that ended done
     last (the greatest end), with its selfHeals (psheals()) and filed, each card filed ({"<n>": its issue or card}, the text
@@ -435,7 +428,7 @@ def psnap(f):
     and tracked (the count of each landed pattern, pstracked()). With no store, those of the empty store; with a store that does not read (PSSTOREOK: one object whose
     patterns are objects with an id), each of them None."""
     acts = os.path.join(f.st, "testactions")
-    ps = psrecords(acts)
+    ps = psrecords(records.scans)
     dead = deadpids(ps)
     r = [x for x in ps if x.get("state") == "running" and not (isnum(x.get("pid")) and x["pid"] in dead)] \
         + sort_by([x for x in ps if x.get("state") == "queued"], lambda x: x.get("asked"))
@@ -446,18 +439,11 @@ def psnap(f):
         "filed": {k: v for k, v in x["filed"].items() if isinstance(v, str)} if isinstance(x.get("filed"), dict) else {},
         "selfHeals": psheals(acts, x.get("id"))}
 
-    def one(name):
-        try:
-            vs = values(readtext(os.path.join(acts, name)) or "")
-        except Bad:
-            return None
-        return vs[0] if len(vs) == 1 and isinstance(vs[0], dict) else None
-
-    if not os.path.exists(os.path.join(acts, "patterns.json")):
+    if records.store is None:
         w = PSNONE
     else:
-        w = one("patterns.json")
-        if w is None or not isinstance(w.get("patterns"), list) \
+        w = records.store[0] if len(records.store) == 1 else None
+        if not isinstance(w, dict) or not isinstance(w.get("patterns"), list) \
                 or not all(isinstance(p, dict) and isinstance(p.get("id"), str) for p in w["patterns"]):
             w = {**PSNONE, "patterns": None}
     h, n = w.get("watermarkSha"), None
@@ -495,4 +481,5 @@ def withweekly(sn, wcc):
 def parts(f, k, c, pool, key=None):
     """{survey, suitePlan, suiteNow, patternScan} of the state folder now (k: the records' copy, c: the control
     record)."""
-    return {"survey": surveystate(f), "suitePlan": spsnap(f, k, c), "suiteNow": spnow(f, c, pool, key), "patternScan": psnap(f)}
+    return {"survey": surveystate(f), "suitePlan": spsnap(f, k, c), "suiteNow": spnow(f, c, pool, key),
+            "patternScan": psnap(f, k.actions)}

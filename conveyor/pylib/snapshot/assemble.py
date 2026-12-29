@@ -580,10 +580,13 @@ def panels(f, snap, k, c):
     panel = f.o["panel"]
     day, since = parts.days(f.clock())[:2]
     r = {"control": c, "modelSettings": snap.get("modelSettings")}
+    if panel != "tests":
+        common = tabs.commonkey(f, day)
     if panel != "heals":
         ks = testkeys.keys(f, k, c, since)
         defs, refs = (None, None) if hasattr(k, "db") else parts.keyed(f, "owners", ks.owners, lambda: list(testowners(f)))
-        tp = tests.parts(f, ks, c, since, defs, refs)
+        k.actions = acts.actrecords(os.path.join(f.st, "testactions"))
+        tp = tests.parts(f, ks, c, since, defs, refs, k.actions)
         sp = suite.parts(f, k, c, machine(f)[0], ks.tests if hasattr(k, "db") else None)
         snaptail.testsin(f, r, tp, sp)
         if panel == "tests":
@@ -599,10 +602,10 @@ def panels(f, snap, k, c):
             if isinstance(opened, list):
                 r["open"] = {"issues": [{"issue": x.get("issue")} for x in opened]}
     if panel != "tests":
-        records_key, _, hs, _ = tabs.revisions(f, k, c, day)
+        records_key, hs, _ = tabs.revisions(f, k, c, common)
         rev = (snap.get("partRevs") or {}).get("heals")
         r["selfheals"] = parts.keyed(f, "heals", tabs.digest(hs, records_key, snap.get("snapshotAt"), rev),
-                                     lambda: tabs.heals.healssnap(f, k.cards, k.ended, snap))
+                                     lambda: tabs.heals.healssnap(f, k.cards, k.ended, snap, getattr(k, "actions", None)))
     if panel == "full":
         del r["control"], r["modelSettings"]
     return r
@@ -712,7 +715,8 @@ def inputs(f, err, *, live=False):
         rem = (summary["testSummary"] or {}).get("removed", ())
     else:
         with procs.stage("tests"):
-            tp = tests.parts(f, ks, c, since, defs, refs)
+            k.actions = acts.actrecords(os.path.join(f.st, "testactions"))
+            tp = tests.parts(f, ks, c, since, defs, refs, k.actions)
         rem = {x["file"] for x in (tp[0].get("files") or []) if isinstance(x, dict) and x.get("removed") is True} if isinstance(tp[0], dict) else ()
         sp = suite.parts(f, k, c, pool)
     tt = tacards(f)

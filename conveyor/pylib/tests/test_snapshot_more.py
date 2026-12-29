@@ -195,7 +195,7 @@ class Owners(unittest.TestCase):
             want = ["conveyor/pylib/foreman/tests/test_fm.py", "conveyor/pylib/tests/foreman/test_archive.py",
                     "conveyor/pylib/tests/test_codexstream.py", "conveyor/pylib/tests/test_snapshot_helpers.py", "t/a.test.sh"]
             self.assertEqual(testfiles.testtracked(f), want)
-            part = testsmod.testspart(f, [], {}, "2026-11-03", {}, {})
+            part = testsmod.testspart(f, [], {}, "2026-11-03", {}, {}, [])
             rows = {r["file"]: r for r in part["files"]}
             for p in want:
                 self.assertTrue(rows[p]["tracked"], f"{p} should be tracked")

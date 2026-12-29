@@ -492,7 +492,7 @@ def filingissues(cards):
     """The issues whose card still files its follow-ups (filingissues()): their last landed, filed or blocked line is a
     landed line with filing."""
     last = {}
-    for o in loads(cards):
+    for o in cards:
         i = o.get("issue")
         if isinstance(i, int) and not isinstance(i, bool) and o.get("step") in ("landed", "filed", "blocked"):
             last[i] = o.get("step") == "landed" and o.get("filing") is True
@@ -504,8 +504,9 @@ def adoptnow(f, c, issues, err, fresh=False, orderfresh=False):
     landed, fp = None, []
     if c.get("forced") != [] or c.get("order") != []:
         try:
-            (cards,) = ask(f.st, [("lines", ["cards"])])
-            landed = landedissues(f, loads(cards))
+            (lines,) = ask(f.st, [("lines", ["cards"])])
+            cards = loads(lines)
+            landed = landedissues(f, cards)
             fp = filingissues(cards) if c.get("order") != [] else []
         except Exception:  # noqa: BLE001 - the records do not read: forced and order keep every issue
             print("conveyor: the landed issues cannot be read from the card records; forced and order keep every issue they list until they can", file=err)

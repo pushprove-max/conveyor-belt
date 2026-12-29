@@ -12,6 +12,7 @@ run took (testfails() gives it the file ""), or the first try's record (<worktre
 import json
 import os
 import re
+from types import SimpleNamespace
 
 from ..views import Num, integer, nonumber
 from . import procs
@@ -28,26 +29,46 @@ class Bad(ValueError):
     """A value one of the shell's jq programs stops on: the check that reads it fails."""
 
 
-def actrecords(d, skip=None, *, strict=True):
-    """The objects of the test actions' records in the folder d, in the order of the files' names: each .json file not
-    hidden, as `jq -s` reads them; [] when the folder or (with strict) a file does not read. With skip (a file's name,
-    as pssnap() leaves out the store), that file and each link to nothing (the shell's [ -e ]) are left out. With
-    strict=False, unreadable or malformed files are skipped instead of dropping the folder."""
+def actrecords(d):
+    """Read the visible JSON files once in name order. Audits keep good files, judge waits keep
+    the prefix before bad JSON, and suite plans ignore missing files. Pattern scans exclude
+    the store and dangling links. The action list requires every file to read."""
     try:
-        names = sorted(n for n in os.listdir(d) if n.endswith(".json") and not n.startswith(".") and n != skip)
+        names = sorted(n for n in os.listdir(d) if n.endswith(".json") and not n.startswith("."))
     except OSError:
-        return []
-    a = []
-    for n in names:
-        if skip is not None and not os.path.exists(os.path.join(d, n)):
-            continue
+        names = []
+    valid, scans = [], []
+    prefix = store = None
+    unreadable = scan_error = False
+    for name in names:
+        path = os.path.join(d, name)
+        is_store = name == "patterns.json"
+        vs = []
         try:
-            with open(os.path.join(d, n), encoding="utf-8", errors="replace") as fh:
-                a += [v for v in values(fh.read()) if isinstance(v, dict)]
-        except (OSError, Bad):
-            if strict:
-                return []
-    return a
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                values(fh.read(), out=vs)
+        except OSError:
+            unreadable = True
+            if not os.path.exists(path):
+                continue
+        except Bad:
+            if prefix is None:
+                prefix = valid + [v for v in vs if isinstance(v, dict)]
+        else:
+            objects = [v for v in vs if isinstance(v, dict)]
+            valid.extend(objects)
+            if is_store:
+                store = vs
+            else:
+                scans.extend(objects)
+            continue
+        if is_store:
+            store = []
+        else:
+            scan_error = True
+    plans = valid if prefix is None else []
+    return SimpleNamespace(valid=valid, prefix=valid if prefix is None else prefix, plans=plans,
+                           actions=[] if unreadable else plans, scans=[] if scan_error else scans, store=store)
 
 
 def deadpids(a):

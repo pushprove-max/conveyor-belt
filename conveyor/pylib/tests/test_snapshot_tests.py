@@ -326,7 +326,8 @@ class LiveActs(unittest.TestCase):
                 write(os.path.join(st, "testactions", ident + ".json"), json.dumps(
                     {"id": ident, "action": "optimize" if verdict else "run", "file": file + ".test.sh",
                      "state": "done", "start": str(i), "verdict": verdict}))
-            self.assertEqual([(x["action"], x["verdict"]) for x in testmap.testacts(st)],
+            records = assemble.acts.actrecords(os.path.join(st, "testactions"))
+            self.assertEqual([(x["action"], x["verdict"]) for x in testmap.testacts(st, records.actions)],
                              [("run", None), ("optimize", "OPTIMIZE"), ("optimize", "KEEP")])
 
     def test_queued_past_the_cut_listed_once(self):
@@ -769,41 +770,26 @@ class Spine(unittest.TestCase):
 
 
 class Reset(unittest.TestCase):
-    """tests.reset (testsreset.py), the Board's Suite reset view, through a real build. The engine's run of `tests reset
-    report --board` is replaced by one that writes the file as the engine would (testsreset.build): the engine's own
-    case t_testsresetboard (conveyor/tests/testsreset.test.sh) tests what it writes."""
-
-    def build(self, main, st, d, then):
-        runs = []
-
-        def engine(f):
-            runs.append(f.st)
-            write(os.path.join(st, "testsreset.json"), json.dumps(then))
+    def build(self, main, st, d):
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(procs, "ncpu", lambda: 16), mock.patch.object(tests.testsreset, "build", engine), \
+        with mock.patch.object(procs, "ncpu", lambda: 16), mock.patch.object(subprocess, "run", wraps=subprocess.run) as runs, \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = assemble.run(st, snapfix.snapargs(main, d, LIMITS))
         self.assertEqual(rc, 0, err.getvalue()[-2000:])
-        return jqv.loads(out.getvalue())["tests"], runs
+        for call in runs.call_args_list:
+            self.assertNotIn("reset", call.args[0], call)
+        return jqv.loads(out.getvalue())["tests"]
 
-    def test_reset_read_fresh_built_again_after_an_hour_none_unopened(self):
-        """Bug caught: the Tests part has no reset for the Board's view, runs the engine on every build (the report
-        takes seconds, and the build runs every few seconds) or on a project whose view was never opened, keeps a
-        report over an hour old, or keeps the reset in the kept part, so a later build shows an old one."""
+    def test_snapshot_never_rebuilds_an_old_reset_report(self):
+        """An hourly rebuild blocked snapshots and retried every failure. Read the view's latest file on each build."""
         with tempfile.TemporaryDirectory() as d:
             main, st = fixture(d, False)
-            def iso(t):
-                return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
-            new = {"at": iso(NOW), "whole": 4, "need": 3, "rows": [], "plan": None}
-            t, runs = self.build(main, st, d, new)
-            self.assertEqual((t.get("reset"), runs), (None, []), "no file: the view was never opened")
-            fresh = dict(new, at=iso(NOW - 3500), whole=5)
-            write(os.path.join(st, "testsreset.json"), json.dumps(fresh))
-            t, runs = self.build(main, st, d, new)
-            self.assertEqual((t.get("reset"), runs), (fresh, []), "a report under an hour old is read as it is")
-            write(os.path.join(st, "testsreset.json"), json.dumps(dict(fresh, at=iso(NOW - 3700))))
-            t, runs = self.build(main, st, d, new)
-            self.assertEqual((t.get("reset"), runs), (new, [st]), "a report over an hour old is built again, then read")
+            self.assertNotIn("reset", self.build(main, st, d), "the view was never opened")
+            for age, whole in ((3500, 5), (3700, 4)):
+                at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - age))
+                report = {"at": at, "whole": whole, "need": 3, "rows": [], "plan": None}
+                write(os.path.join(st, "testsreset.json"), json.dumps(report))
+                self.assertEqual(self.build(main, st, d)["reset"], report)
 
     def test_mutation_runs_projected(self):
         """Bug caught (h43a65c3d8451): snapshot tests.py dropped mutation.runs, so a check that resumed and paused
@@ -814,7 +800,7 @@ class Reset(unittest.TestCase):
                    "seed": 1, "state": "stopped", "reason": "1 test run(s) on this machine ask for a test slot or hold one",
                    "mutants": [{}, {}], "tried": 1, "killed": 1, "survived": [], "noresult": 0, "notMutated": [], "end": None, "runs": 2}
             write(os.path.join(st, "testactions", "mutations", "abcdef012345.json"), json.dumps(mut))
-            t, _ = self.build(main, st, d, {"at": "2026-11-10T12:00:00Z", "whole": 1, "need": 1, "rows": [], "plan": None})
+            t = self.build(main, st, d)
             row = next(x for x in t["files"] if x["file"] == "t/a.test.sh")
             self.assertEqual(row["mutation"].get("runs"), 2)
 

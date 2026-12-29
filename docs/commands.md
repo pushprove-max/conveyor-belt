@@ -681,7 +681,7 @@ Tests:
   "not enough runs on record to judge the test files".
 - `tests reset report --board` writes the same report, with the test files that load each file, the plan file and
   the plan file as committed on main with its git blob id and the results of the replay file, to `testsreset.json` in the state folder, for the Board's Suite reset view ([Tests page](board.md#suite-reset)).
-  The Board runs it when you open the view, and again when the report is more than one hour old.
+  The Board requests a new report when you open the view or return to it from another page.
 - `tests reset save <plan json>` writes the plan file from a JSON object with the four lists `spine`, `keep`, `remove`
   and `undecided`, and no other key. The Board's **Save plan** uses it. It refuses, and writes nothing, a `spine` or
   `remove` path that is not a test file that git tracks, a `keep` or `undecided` path that git does not track, a path

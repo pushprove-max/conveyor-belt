@@ -4688,7 +4688,7 @@ here is the one the commands read. The view changes nothing on main. The view ha
 `conveyor.sh tests reset replay` from a shell before you apply. The view shows the result of the last replay.
 
 When you open the view, or go back to it from another page of the Board, it asks the build machine for a new report. The report shows with the next update of the page.
-The Board also makes the report again when it is more than one hour old. The head of the view gives the number of test
+The Board shows the last report until the new one is ready. The head of the view gives the number of test
 files and of whole-suite runs on record. Under it, three steps show where you are: **1. Report**, **2. Your plan** and
 **3. Apply**.
 
