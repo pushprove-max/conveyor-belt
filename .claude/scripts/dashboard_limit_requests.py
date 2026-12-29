@@ -19,6 +19,13 @@ def under(folder, roots):
     return not roots or (isinstance(folder, str) and any(folder == r or folder.startswith(r.rstrip("/") + "/") for r in roots))
 
 
+def _overlap_start(held, since):
+    """Start of the previous window if it reaches this call's window."""
+    if isinstance(held, list) and len(held) == 2 and all(isinstance(x, (int, float)) for x in held) and since <= held[1]:
+        return held[0]
+    return None
+
+
 def covered(held, since, now):
     """When a request cache's rows start being whole after a call from `since` at `now`.
 
@@ -27,9 +34,8 @@ def covered(held, since, now):
     ended: one starting later skips, unread, any file last written in between. Rows older than two weeks are
     dropped. stages() trusts a build's cost only from here on.
     """
-    a, b = held if isinstance(held, list) and len(held) == 2 else (None, None)
-    whole = all(isinstance(x, (int, float)) for x in (a, b)) and since <= b
-    return [max(min(a, since) if whole else since, now - 2 * _usage.WEEK), now]
+    start = _overlap_start(held, since)
+    return [max(min(start, since) if start is not None else since, now - 2 * _usage.WEEK), now]
 
 
 def gone(p):
@@ -68,8 +74,9 @@ def request_cache_scope():
 
 
 def _valid_claude_cache(cache):
-    return (isinstance(cache, dict) and cache.get("version") == 8
-            and all(isinstance(cache[k], dict) for k in ("offsets", "requests", "cwd", "session", "side"))
+    # Version 9 drops only the unused side map. Version 8 has the same rows and offsets.
+    return (isinstance(cache, dict) and cache.get("version") in (8, 9)
+            and all(isinstance(cache[k], dict) for k in ("offsets", "requests", "cwd", "session"))
             and all(isinstance(v, list) for v in cache["requests"].values())
             and isinstance(cache.get("unread", []), list))
 
@@ -81,63 +88,58 @@ def _valid_codex_cache(cache):
 
 
 def _load_cache(cache_path, valid):
-    """Return `(cache, from_memo)` from this build's cache scope or disk, or `(None, False)` if missing or invalid."""
+    """Return this build's request cache, or an empty dict if missing or invalid."""
     caches = _BUILD_CACHES
     key = os.path.abspath(cache_path) if caches is not None else None
-    from_memo = key is not None and key in caches
+    if key is not None and key in caches:
+        return caches[key]
     try:
-        if from_memo:
-            cache = caches[key]
-        else:
-            with open(cache_path) as f:
-                cache = json.load(f)
-        return (cache, from_memo) if valid(cache) else (None, False)
+        with open(cache_path) as f:
+            cache = json.load(f)
+        if not valid(cache):
+            return {}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None, False
+        return {}
+    if key is not None:
+        caches[key] = cache
+    return cache
 
 
 def _save_cache(cache_path, data):
-    """Atomically write `data` to `cache_path` (0600) and keep it in this build's cache scope."""
+    """Atomically write `data` to `cache_path` (0600)."""
     tmp = f"{cache_path}.{os.getpid()}"
     # The cache names transcripts, working folders and session ids: only its owner reads it.
     with _usage.private_open(tmp) as f:
         # json.dumps, not json.dump: same text through the C encoder. This file reaches 50 MB.
         f.write(json.dumps(data))
     os.replace(tmp, cache_path)
+
+
+def _load_state(cache_path, valid, since, now):
+    cache = _load_cache(cache_path, valid)
+    rows = cache.get("requests", {}), cache.get("cwd", {}), cache.get("session", {})
+    if reuses(cache, since, now):
+        return True, rows
+    # Keep the previous maps intact for comparison, including updates to existing request ids.
+    seen, where, sess = rows
+    return False, (cache, dict(seen), dict(where), dict(sess), set(cache.get("unread", [])))
+
+
+def _store_state(cache_path, cache, data, seen, where, sess, missing, since, now):
+    seen = {k: v for k, v in seen.items() if v[0] >= now - 2 * _usage.WEEK}
+    missing = {p for p in missing if not gone(p)}  # gone since: it spent nothing unseen
+    data.update(requests=seen, cwd={k: where.get(k) for k in seen}, session={k: sess.get(k) for k in seen},
+                unread=sorted(missing), complete=not missing)
+    held = cache.get("covered")
+    # A later cycle and end stamp alone need only reach the other readers in this build.
+    start = _overlap_start(held, since)
+    changed = start is None or start > since or any(cache.get(k) != v for k, v in data.items())
+    data.update(covered=covered(held, since, now), cycle=now)
+    if changed:
+        _save_cache(cache_path, data)
     if _BUILD_CACHES is not None:
         _BUILD_CACHES[os.path.abspath(cache_path)] = data
-
-
-def _load_claude_state(cache_path, since, now):
-    """Load or reuse the Claude request cache: `(True, (seen, where, sess))` on reuse, else `(False, state)`."""
-    cache, from_memo = _load_cache(cache_path, _valid_claude_cache)
-    if cache is None:
-        return False, ({}, {}, {}, {}, {}, set(), None)
-    offsets, seen, where, sess, side = cache["offsets"], cache["requests"], cache["cwd"], cache["session"], cache["side"]
-    missing, held = set(cache.get("unread", [])), cache.get("covered")
-    if reuses(cache, since, now):
-        if _BUILD_CACHES is not None and not from_memo:
-            _BUILD_CACHES[os.path.abspath(cache_path)] = cache
-        return True, (seen, where, sess)
-    if from_memo:
-        seen, where, sess, side = dict(seen), dict(where), dict(sess), dict(side)
-    return False, (offsets, seen, where, sess, side, missing, held)
-
-
-def _load_codex_state(cache_path, since, now):
-    """Load or reuse the Codex request cache: `(True, (seen, where, sess))` on reuse, else `(False, state)`."""
-    cache, from_memo = _load_cache(cache_path, _valid_codex_cache)
-    if cache is None:
-        return False, ({}, {}, {}, {}, set(), None)
-    files, seen, where, sess = cache["files"], cache["requests"], cache["cwd"], cache["session"]
-    missing, held = set(cache.get("unread", [])), cache.get("covered")
-    if reuses(cache, since, now):
-        if _BUILD_CACHES is not None and not from_memo:
-            _BUILD_CACHES[os.path.abspath(cache_path)] = cache
-        return True, (seen, where, sess)
-    if from_memo:
-        seen, where, sess = dict(seen), dict(where), dict(sess)
-    return False, (files, seen, where, sess, missing, held)
+    return seen
 
 
 def picked(seen, where, sess, since, now, roots, places):
@@ -164,10 +166,11 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
     # Version 5 also keeps requests logged without a requestId, version 6 each request's session,
     # version 7 whether it was a sidechain's, version 8 a line with neither requestId nor message id (counted
     # under its own uuid, which version 7 skipped at an offset it never reads again); an older cache is read again.
-    reused, state = _load_claude_state(cache_path, since, now)
+    reused, state = _load_state(cache_path, _valid_claude_cache, since, now)
     if reused:
         return picked(*state, since, now, roots, places)
-    offsets, seen, where, sess, side, missing, held = state
+    cache, seen, where, sess, missing = state
+    offsets = cache.get("offsets", {})
     # A file or folder deleted since it was listed is gone, and its cached rows stay. One that is there
     # and cannot be read leaves the totals unknown: a smaller number would read as measured.
     # `missing` carries such paths across calls until one reads them: a later call from a later `since`
@@ -215,7 +218,6 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
                         if row:
                             seen[_usage.request_key(r)] = row  # a streamed request's last line carries its final usage
                             where[_usage.request_key(r)], sess[_usage.request_key(r)] = r.get("cwd"), r.get("sessionId")
-                            side[_usage.request_key(r)] = r.get("isSidechain") is True
                 missing.discard(path)
             except FileNotFoundError:
                 missing.discard(path)
@@ -223,11 +225,7 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
             except OSError as e:
                 lost(e)
             live[path] = off
-    seen = {k: v for k, v in seen.items() if v[0] >= now - 2 * _usage.WEEK}
-    missing = {p for p in missing if not gone(p)}  # gone since: it spent nothing unseen
-    _save_cache(cache_path, {"version": 8, "offsets": live, "requests": seen, "cwd": {k: where.get(k) for k in seen},
-                             "session": {k: sess.get(k) for k in seen}, "side": {k: side.get(k, False) for k in seen},
-                             "unread": sorted(missing), "complete": not missing, "covered": covered(held, since, now), "cycle": now})
+    seen = _store_state(cache_path, cache, {"version": 9, "offsets": live}, seen, where, sess, missing, since, now)
     if unread:
         print(f"dashboard_limit: {len(unread)} transcript path(s) could not be read, so requests and cost are unknown: {unread[0]}", file=sys.stderr)
         return None
@@ -445,10 +443,11 @@ def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=Non
         return None
     # Version 6 prices an untiered response as unknown; a version-5 cache priced it as
     # standard and would never re-read it, so it is read again.
-    reused, state = _load_codex_state(cache_path, since, now)
+    reused, state = _load_state(cache_path, _valid_codex_cache, since, now)
     if reused:
         return picked(*state, since, now, roots, places)
-    files, seen, where, sess, missing, held = state
+    cache, seen, where, sess, missing = state
+    files = cache.get("files", {})
     live = {}
 
     def lost(e):  # requests()'s `missing`: kept across calls until a read clears it
@@ -521,11 +520,7 @@ def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=Non
                             where[bad], sess[bad] = cwd, name[:-6]
             missing.discard(path)
             live[path] = [off, model, tier, cwd]
-    seen = {k: v for k, v in seen.items() if v[0] >= now - 2 * _usage.WEEK}
-    missing = {p for p in missing if not gone(p)}  # gone since: it spent nothing unseen
-    _save_cache(cache_path, {"version": 6, "files": live, "requests": seen, "cwd": {k: where.get(k) for k in seen},
-                             "session": {k: sess.get(k) for k in seen},
-                             "unread": sorted(missing), "complete": not missing, "covered": covered(held, since, now), "cycle": now})
+    seen = _store_state(cache_path, cache, {"version": 6, "files": live}, seen, where, sess, missing, since, now)
     return picked(seen, where, sess, since, now, roots, places)
 
 
