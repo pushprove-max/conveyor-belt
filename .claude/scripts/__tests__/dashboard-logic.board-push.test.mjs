@@ -17,7 +17,17 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-text.js', imp
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 // parse: app.js's (ctx.parse: a time as ms, null for none), which newestRun orders by.
 const parse = (t) => { const v = typeof t === 'string' ? Date.parse(t) : NaN; return Number.isNaN(v) ? null : v; };
-const { lastHead, newestRun, partsDone } = parts['board-push']({ S: { ctx: { parse } }, num });
+const { lastHead, newestRun, partsDone, suiteSummary } = parts['board-push']({ S: { ctx: { parse, dur: (s) => `duration(${s})` } }, num });
+
+test('Suite Status never attributes old failures or reused files to a newer release', () => {
+  const last = { state: 'failed', kind: 'run', cases: [{ verdict: 'fix' }, { verdict: 'flaky' }, { verdict: 'fix' }],
+    reused: { ran: ['unit'], kept: 12 }, yieldSec: 18 };
+  const summary = (f) => [...suiteSummary(f, null, newestRun(f, null))];
+  assert.deepEqual(summary({ last }), ['Red · 2 bugs, 1 flaky', 'bad', 'Reran 1 file, reused 12 · Waited duration(18)']);
+  const runs = [{ kind: 'release', state: 'passed', sha: 'abc1234' }];
+  assert.deepEqual(summary({ last, runs }), ['Green', 'ok', 'abc1234']);
+  assert.deepEqual(summary({ last, runs, running: { sha: '123abcd' } }), ['Running', 'info', '123abcd']);
+});
 
 // Bug it catches (#3111): the Board's parent row said "3 of 9 done" for a parent of 9 parts, 3 closed, 5 landed and
 // still open, 1 in work. It draws the snapshot's open.umbrellas counts (the entry Pulse reads in

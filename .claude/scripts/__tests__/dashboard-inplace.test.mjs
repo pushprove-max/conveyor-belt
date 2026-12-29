@@ -193,7 +193,7 @@ const PANELS = [
       b.fullTest = { command: true, why: null, running: null, last: { time: d.updatedAt, id: '0123456789ab', kind: 'run', push: true, sha: 'abc1234def', state: 'failed', exit: 1, pushed: null,
         cases: ['t_one', 't_two', 't_three'].map((c) => ({ case: c, verdict: 'flaky' })) } };
     },
-    rows: (body) => new Map([...byKey(body.querySelectorAll('.board-push > .board-ctl'), (n) => `push:${n.dataset.push}`),
+    rows: (body) => new Map([...byKey(body.querySelectorAll('.board-push .board-ctl[data-push]'), (n) => `push:${n.dataset.push}`),
       ...byKey(body.querySelectorAll('.board-checkrun'), (n) => `run:${n.dataset.repo}`),
       ...byKey(body.querySelectorAll('.board-check-list > li'), (n) => `lane:${n.closest('.board-checkrun').dataset.repo}:${n.dataset.lane}`),
       ...byKey(body.querySelectorAll('.board-push-case'), (n) => `case:${n.dataset.case}`)]),
@@ -208,7 +208,7 @@ const PANELS = [
       b.checkRuns[0].lanes[2] = { name: 'e2e', state: 'passed', sec: 4 };
       b.fullTest.last.cases[1] = { case: 't_two', verdict: 'declined', why: 'outside the code' };
     },
-    renamed: (body) => [[body.querySelector('[data-push="landed"] > .board-value'), '3 landed, not pushed'], [body.querySelector('.board-check-list > li[data-lane="e2e"]'), /^e2e · passed/],
+    renamed: (body) => [[body.querySelector('[data-push="landed"] > .board-value'), '3 landed, not pushed'], [body.querySelector('.board-check-list > li[data-lane="e2e"] .chip-ok'), 'passed'],
       [body.querySelector('.board-push-case[data-case="t_two"] > .board-from'), 'declined: outside the code']],
     // Bug it catches too: a third landed card drew the landed cards anew (each was put in place as one part of its row).
     parts: (row) => [row.querySelector(':scope > [data-act="push-landed"]'), row.querySelector(':scope > [data-act="push-now"]'),

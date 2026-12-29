@@ -3689,12 +3689,20 @@ push row lists the landings that wait with the rule On or Off. **Push & Checks**
 pushed", including cards that landed on an earlier day. When a GitHub issue is still open, the Held column of
 Held and queued issues shows it as **Landed, not pushed**.
 
-**Push landed** and **Run full test suite** are in **Push & Checks** on **Live Floor**, which shows "N landed, not pushed".
-On the Control Tower v2 page, with every project shown, **Push & Checks** shows these controls for each
+In **Push & Checks** on **Live Floor**, each project starts with four tiles. **Unpushed Commits** shows how many
+commits main is ahead of the remote, or **Unknown** if the push record has no count. The line below counts only
+landed cards that wait for a push. **Suite Status** shows the current run or the latest result. **Check Run** shows
+how many lanes finished. **Landing PR** links to the open pull request.
+
+Each landing has a row with its short commit ID, issue number, title and age. Below the rows are **Push landed**,
+**Push now** and **Run full test suite**. When you can push over a failed run, **Push anyway** is on the same row.
+Click an action twice to confirm it.
+
+With every project shown, **Push & Checks** shows these controls for each
 project that has something to push or check: landed cards not pushed, a push under way, a full test run under way or
 red, a release's suite under way or red, an open Landing PR, or a check run. Each project's name is above its controls, and each button acts on that
-project. A check run shows **Lanes** as a measure, such as 3 of 5 with its bar, and **Left** with the time left. Under
-them, count tiles show the lanes passed, failed, running and queued. Each failed or running lane shows as code.
+project. Below the push controls, a check run shows the time left when the machine can estimate it.
+The bar and chips show how many lanes passed, failed, are running, were reused or are queued. Each failed or running lane shows as code.
 **Every lane** lists the lanes a few at a time: **Show more** shows more of them, and **Show all** shows all of them. When no project has something to push or check, each project shows its controls. While the Board asks the
 build machine for another project's data, a line says so. Push landed runs
 the project's full test suite, the `test.full` of the pack (the project's settings, `.conveyor/project.json`), on main.
@@ -3709,7 +3717,7 @@ comments, and no new issue is filed for that area. A case whose every failed run
 its reason. Any other failed case gets no issue: the result shows it as not confirmed as a code bug, with the reason, and says how many
 failures were not confirmed. When each failed case passes its rerun, Push landed pushes, and the result says
 "Flaky". Else it pushes nothing. A flaky case's row says "passed its one rerun". When a saved result ran a case again
-more than one time, or with the other failed cases, the row says that. **Push anyway**, beside a red result, pushes those commits after a confirm. It does not show when each landed commit
+more than one time, or with the other failed cases, the row says that. **Push anyway** pushes those commits after you confirm. It does not show when each landed commit
 that waits landed after that run ended. With Batch pushes after combined tests On, Push landed and Push anyway
 both require the batch checks to pass on the selected commit. **Run full
 test suite** runs the suite and pushes nothing. While a card's tests wait for a test slot, either run starts no new
@@ -3717,13 +3725,13 @@ test file. The files that run go on. A run that waited shows "Waited <time> for 
 its result. A release's suite does not wait for cards. A project with no `test.full` shows both buttons greyed
 (`conveyor/README.md`, The full test suite).
 
-The line under **Run full test suite** shows the newest whole-suite run of either starter: a **Run full test suite**
-or **Push landed** run, or the suite of a release. It shows the run's chip, "Passed on <commit>: 1043 done, 0 failed",
+The suite results have a separate box below the push controls and any landing PR and check run. The first result
+is the newest run from **Run full test suite**, **Push landed** or a release. It shows the run's chip, "Passed on <commit>: 1043 done, 0 failed",
 what started it ("by release 1.36.0" or "by Run full test suite") and its age at the end, for example "2 h 00 min
 ago". The failed-cases fold and the notes on flaky, declined and not confirmed cases and on the wait for a test slot
 belong to a run of the action: they show only under that very run, not under a later **Push landed** that reused its
 pass. A record from the engine before the run's start was kept in it shows under the run it ended within, on the same
-commit. Under a release's run, **Push anyway** still shows while the action's last run is red and a landed commit that landed before that run ended waits.
+commit. After a release run, **Push anyway** still shows while the action's last run is red and a landed commit that landed before that run ended waits.
 When the newest run is a release's red run, the line names its red files, at most 5, then "and N more", with a
 link **Open the Release panel**, which opens that project's Release panel; a later release that skips the suite does
 not remove them. A suite running for a
@@ -3740,10 +3748,10 @@ A run of the action that
 ended with no result shows an `error` chip for 24 hours. After that, it shows as plain grey text with no chip: "The last
 full test, 18 days ago, ended without a result: <reason>". The Board counts the 24 hours to the time Conveyor read
 the project. A run that its time limit stopped shows a `cut` chip and says how many cases ran: "Cut short on <commit>:
-<reason>, and Conveyor pushed nothing". A failed run keeps its `failed` chip at any age. Its failed cases are in one closed fold under its line.
-The fold's title shows count tiles: the cases first, then each verdict, for example **113** failed cases, **5**
-confirmed as code bugs and **108** not confirmed as code bugs. The failed cases and the code bugs have red numbers. Open it to see each case and what Conveyor did with it. A fold you open stays open when the
-Board refreshes.
+<reason>, and Conveyor pushed nothing". A failed run keeps its `failed` chip at any age.
+**Suite Verdict Breakdown** opens under the result. The heading counts the cases by verdict.
+Each row shows the verdict, the failed case, its reason and the fix card number. The row says when Conveyor
+reused a fix card or filed no issue. Click the heading to close the list. It stays closed when the Board refreshes.
 
 Push landed, Run full test suite and Release share their results for each commit. When one of them passed on the
 commit, the next runs no test: Push landed pushes at once, and the result says "Reused the green run of <time> on
@@ -3787,7 +3795,7 @@ it, or it was merged already, the pull request and its button go from Push & Che
 shows Conveyor's reply. They do not come back while the Board's data still names that pull request. When GitHub merges
 it but Conveyor cannot then bring main up to date or close an issue, the pull request goes too, and the line also
 shows what failed. When GitHub refuses the merge (a failed check, a conflict), the
-pull request stays open, and GitHub's reason shows beside **Merge the pull request** ([Merge PR](configuration.md#merge-pr)).
+pull request stays open, and GitHub's reason shows above the push buttons ([Merge PR](configuration.md#merge-pr)).
 When the GitHub limit of the account is used up, the reason starts with "GitHub's limit for this account is used up;
 it resets at HH:MM", in your Board time zone. Click **Merge the pull request** again after that time.
 

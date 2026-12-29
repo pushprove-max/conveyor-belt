@@ -75,7 +75,7 @@
     dep: null, depText: '', depSaid: new Map(), selected: null, expanded: null, idle: null, bare: null, bareFor: null,  // render: the part that drew nothing, and the last part's text without readAt
     seats: null, picks: new Map(),  // the card whose Settings is open ({issue, draft}), and each card's Pick for me ({busy}, {data} or {error})
     dw: new Map(), dwOpen: new Set(),  // a card's Done-when items by card and check stamp ({busy, data, error}), and the cards whose line is open
-    partsOpen: new Set(), casesOpen: new Set(),  // the parents whose row of parts is open; the full test runs (project:run) whose failed cases fold is open
+    partsOpen: new Set(), casesOpen: new Set(),  // open parents; suite folds changed from their initial state
     merged: new Map(), count: null,  // the pull request a Merge GitHub took in each project (repo -> {number, at: its answer's time or null}), off the page (mergeCtl); the count pressed in the Status chip (statusChip())
     // out: the projects an action of this panel file is out for (send()); busy: one is out for the project on screen
     // (none drawn yet: for any), so its controls are off while another project's stay on.
@@ -519,26 +519,20 @@
     tile.setAttribute('aria-label', 'Check run');
     const label = r.repo === S.d.repo ? 'Check run' : `Check run, ${r.repo}`;
     if (r.error) { tile.append(h('span', 'board-label', label), h('span', 'warn-note', String(r.error))); return tile; }
-    const lanes = issues(r.lanes), c = r.counts || {}, n = (k) => num(c[k]) ?? 0;
+    const lanes = issues(r.lanes);
     const start = at(r.started), end = r.ended == null ? null : at(r.ended);
     const head = h('div', 'board-check-head');
     head.append(h('span', 'board-label', label), h('span', 'board-value', String(r.name || '')), h('code', null, String(r.sha || '').slice(0, 7)),
       start === null ? h('span', null, '') : r.ended == null ? counting(r.started) : h('span', null, end === null ? '' : S.ctx.took((end - start) / 1000)));
     // Its result once it ended: fail, the other result, or none.
     if (r.ended != null) head.append(S.ctx.chip(...(r.result === 'fail' ? ['Failed', 'bad'] : r.result ? ['Passed', 'ok'] : ['Ended', 'quiet'])));
-    // Its facts as parts (count tiles, measures, a lane's name as code: DASH_APP.text).
-    const done = num(r.done) ?? 0, all = num(r.all) ?? lanes.length, T = S.ctx.text;
-    const prog = h('div', 'board-ctl');
-    prog.append(T.measure('Lanes', done, all));
-    if (num(r.leftSec) !== null && r.ended == null) prog.append(T.measure('Left', `~${S.ctx.took(r.leftSec)}`));
-    const counts = h('p', 'board-split');
-    counts.append(T.count(n('passed'), 'passed', 'ok'), T.count(n('failed'), 'failed', 'bad'), T.count(n('running'), 'running', 'info'), T.count(n('queued'), 'queued'));
-    if (n('reused')) counts.append(T.count(n('reused'), 'reused'));
-    tile.append(head, prog, counts);
-    appendLanes(tile, key, lanes);
+    if (num(r.leftSec) !== null && r.ended == null) head.append(h('span', 'push-sub', `~${S.ctx.took(r.leftSec)} left`));
+    const view = window.DASH_APP.use('board-push-view', { S, num });
+    tile.append(head, ...view.progress(r));
+    appendLanes(tile, key, lanes, view.laneChip);
     return tile;
   }
-  function appendLanes(tile, key, lanes) {
+  function appendLanes(tile, key, lanes, laneChip) {
     const h = S.ctx.h, lane = (l) => S.ctx.text.named('lane', String(l.name));
     const failed = lanes.filter((l) => l && l.state === 'failed');
     if (failed.length) {
@@ -556,16 +550,17 @@
     }
     const det = h('details', 'board-check-lanes'), ul = h('ul', 'board-check-list');
     det.append(h('summary', null, `Every lane (${lanes.length})`), ul);
-    det.open = !!S.lanesOpen[key];
+    det.open = S.lanesOpen[key] !== false;
     det.addEventListener('toggle', () => { S.lanesOpen[key] = det.open; relength(); });
     // Show all keeps 'all', not a count: its button, kept in place (board-rows.js), shows every lane of a later run too.
     const shown = S.lanesShown[key] === 'all' ? lanes.length : S.lanesShown[key] || LANES;
     ul.append(...lanes.slice(0, shown).map((l) => {
       const li = h('li');
-      li.append(lane(l), ` · ${l.state}`);
+      li.append(lane(l));
       li.dataset.lane = String(l.name);  // its key in place (board-rows.js), so a refresh keeps each lane's own row
-      if (l.state === 'running') { if (at(l.started) !== null) li.append(' (', counting(l.started), ')'); }
-      else if (num(l.sec) !== null) li.append(` (${S.ctx.took(l.sec)})`);
+      if (l.state === 'running') { if (at(l.started) !== null) li.append(counting(l.started)); }
+      else if (num(l.sec) !== null) li.append(h('span', 'push-sub', S.ctx.took(l.sec)));
+      li.append(laneChip(l.state));
       return li;
     }));
     if (lanes.length > shown) {
@@ -692,9 +687,6 @@
   const lock = (root) => { S.ctx.textParts(root); busyOff(root, '.bcard button, .board-pin button, .board-inspector button, .board-inspector select'); };
   // The Overview's panels drawn from the one Board part: [id, title, place in the Overview's default order].
   const PANELS = [[LOOP, 'Pause and stop', 1], [PUSH, 'Push & Checks', 8], [PART, 'Held and queued issues', 6]];
-  // The help line under a panel's head (app.js, panel()). The lines in a body are drawn with their part (meanings(),
-  // pushTest()), as this file draws its bodies by itself.
-  const HELP = { [PUSH]: [['.panel-head', 'afterend', 'Push landed tests main, then pushes the landed cards. A green run of the same commit is not run again. A failed case that passed its one rerun does not stop the push.']] };
   // Draws the tab's panels (only: the one panel with that id), each in the place the page gave it (S.at). A draw from
   // render (rendered) does not work the lengths out: the page runs arrange() after it draws a part, which cuts every
   // panel once; relength() here would measure each panel's rows a second time.
@@ -726,7 +718,8 @@
     if (pushes) {
       if (!pushes.querySelector('.board-pushes')) pushes.replaceChildren(h('div', 'board-pushes'), noteLine(PUSH), h('div', 'board-check'));
       rows(pushes.querySelector('.board-pushes'), pushTests(S.raw && S.raw[0], window.DASH_APP.tab === 'overview' && !pushes.closest('[data-ct-off]')));
-      rows(pushes.querySelector('.board-check'), checkTiles());
+      const shown = new Set(Array.from(pushes.querySelectorAll('.board-push .board-checkrun'), (tile) => tile.dataset.repo));
+      rows(pushes.querySelector('.board-check'), runs().filter((r) => !shown.has(r.repo)).map(checkTile));
     }
     [top, pushes].forEach((x) => { if (x) busyOff(x, '.board-top button, .board-top select, .board-pushes button'); });
     if (el) cards(el, motion);
@@ -930,7 +923,7 @@
   // it uses from here and from the parts before it, and gives back what the others use.
   const shared = { STEP, KINDS, S, DEPENDS_MAX: window.DASH_APP.DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
-    draw, LONG, readOf, meanings };
+    draw, LONG, readOf, meanings, checkTile };
   ['board-rows', 'board-select', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-inspector', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { pushTests, drawnWhenShown, mergeFree, agedMark, splitNote, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, issueCards, foot, footChanged, filtering, sorted, shape, queueActions, viewParts, chipParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built,
@@ -957,7 +950,6 @@
     part: PART,
     rows: 'all',     // its own columns; a long Held group starts closed
     rowSelector: '.bcard',
-    help: HELP[id],
     // The Overview says when the loop is paused, or the guard has paused it: the pause is in Pause and stop, which
     // counts it, once.
     attention: id === LOOP ? (d) => (d.state === 'paused' || d.state === 'paused by guard' ? 1 : 0) : undefined,

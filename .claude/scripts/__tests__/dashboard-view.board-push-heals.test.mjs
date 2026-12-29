@@ -83,8 +83,9 @@ test('Push & Checks shows a read error instead of a running pre-push hook', () =
 
 // Bug it catches: the running view showed the last push's ahead, counted from that push's main commit, so a first
 // push (no pushLast) and the landings since the last push showed no count. It shows the push's own count now.
-test('a push in progress says how far main is ahead, with no push ended before it', () => {
+test('a push in progress counts all commits ahead in the tile and state, even on the first push', () => {
   const w = page(running({ ahead: 2 }));
+  assert.equal(shown(w, 'board-push').querySelector('.push-val').textContent, '2');
   const ahead = state(w).querySelector('.board-push-ahead');
   assert.ok(ahead, `no ahead line under the push in progress: ${state(w).textContent}`);
   assert.equal(ahead.textContent, 'Main is still 2 commits ahead of the remote.');
@@ -103,10 +104,8 @@ test('the Push log keeps its Wrap over a new line of the hook', () => {
   assert.ok(body.classList.contains('wrap'), 'Wrap stays on over the new line');
 });
 
-// Bug it catches: the fold was drawn open from S.casesOpen alone, which the toggle event sets. A browser queues that
-// event after the click, so a snapshot drawn between them closed the fold the reader had just opened. jsdom queues
-// the event the same way: the fold is opened here and the next snapshot drawn before it runs.
-test('a failed-cases fold opened just before a redraw stays open', () => {
+// A redraw before the queued toggle event used to undo the reader's click.
+test('a verdict breakdown starts open and stays closed when folded just before a redraw', () => {
   const red = (more) => (b) => {
     b.unpushed = more ? [...LANDED, { issue: 8, card: 'c6-8', name: '#8', since: iso(T0 - 300000) }] : LANDED;
     b.releaseRun = null;
@@ -114,11 +113,63 @@ test('a failed-cases fold opened just before a redraw stays open', () => {
       sha: 'abc1234def01', state: 'failed', exit: 1, pushed: null, cases: [{ case: 't_one', verdict: 'fix', issue: 12 }] } };
   };
   const w = page(red(false)), fold = () => shown(w, 'board-push').querySelector('details.board-push-fold');
-  assert.ok(fold(), 'the failed-cases fold is drawn');
-  fold().open = true;
+  assert.equal(fold().open, true, 'failures are visible on first draw');
+  fold().open = false;
   next(w, snap(red(true)));
   assert.ok(shown(w, 'board-push').querySelector('.board-push-item[data-issue="8"]'), 'the next snapshot is drawn');
-  assert.equal(fold().open, true, 'the fold stays open');
+  assert.equal(fold().open, false, 'the fold stays closed');
+  fold().open = true;
+  next(w, snap(red(false)));
+  assert.equal(fold().open, true, 'the reopened fold stays open');
+});
+
+test('a disabled suite explains why once beside its buttons, without a duplicate result', () => {
+  const w = page(b => { b.fullTest = { command: false }; });
+  const project = shown(w, 'board-push').querySelector('.board-push');
+  assert.match(project.querySelector('[data-push="landed"]').textContent, /no full test suite set up/);
+  assert.equal(project.textContent.match(/no full test suite set up/g).length, 1);
+});
+
+// A merge adds a commit but no landed card. Long waits and estimates must use the same units as the run details.
+test('Push & Checks separates inline landings and failures and never arms the other project', async () => {
+  const w = page((b) => {
+    b.repos = [b.repo, 'other'];
+    b.unpushed = LANDED;
+    b.fullTest = { command: true };
+    b.others = { other: { ...b, repo: 'other', landingPr: { number: 36 },
+      pushing: null, pushLast: { ahead: 3, ok: false },
+      checkRuns: [{ repo: 'other', name: 'CI', done: 3, all: 4, leftSec: 5400, lanes: [] }],
+      unpushed: [{ ...LANDED[0], sha: 'abcdef123456', title: 'Fix `build`' }, { issue: 8, title: 'Next', sha: '1234567', since: iso(T0) }],
+      fullTest: { command: true, last: { state: 'failed', kind: 'run', yieldSec: 1500, cases: [
+        { case: 'first', verdict: 'fix', issue: 19, reused: true, why: 'Wrong `tag`' },
+        { case: 'second', verdict: 'flaky' },
+      ] } } } };
+  });
+  const root = shown(w, 'board-push'), other = root.querySelector('.board-push[data-repo="other"]');
+  assert.deepEqual([...other.firstElementChild.querySelectorAll('.push-label')].map((x) => x.textContent),
+    ['Unpushed Commits', 'Suite Status', 'Check Run CI', 'Landing PR']);
+  assert.deepEqual([...other.querySelectorAll('.push-val')].map((x) => x.textContent), ['3', 'Red · 1 bug, 1 flaky', '3 / 4', 'PR #36']);
+  assert.deepEqual([...other.querySelectorAll('.push-tiles .push-sub')].map(x => x.textContent),
+    ['other · 2 landed cards', 'Waited 25 min', '~1 h 30 min ETA']);
+  const list = other.querySelector('.board-push-list');
+  assert.equal(list.children.length, 2);
+  assert.match(list.firstChild.textContent, /abcdef1#7Fix build.*ago/);
+  assert.equal(list.firstChild.querySelector('code').textContent, 'build');
+  assert.equal(list.lastChild.dataset.issue, '8');
+  assert.equal(list.nextElementSibling.dataset.act, 'push-landed');
+  assert.match(other.querySelector('.board-push-sum').textContent, /Suite Verdict Breakdown/);
+  const rows = other.querySelectorAll('.board-push-case');
+  assert.equal(rows.length, 2);
+  assert.match(rows[0].textContent, /bugfirstFix card #19 \(reused\)Wrong tag/);
+  assert.equal(rows[0].querySelector('.board-from code').textContent, 'tag');
+  assert.match(rows[1].textContent, /flakysecondNo issue filed/);
+  const run = (repo) => root.querySelector(`.board-push[data-repo="${repo}"] [data-act="full-test"]`);
+  run('sample').click();
+  run('other').click();
+  assert.equal(w.posts.length, 0);
+  run('other').click();
+  await settle();
+  assert.deepEqual(w.posts.map(({ body }) => [body.action, body.repo]), [['full-test', 'other']]);
 });
 
 // Bug it catches: Health's redraw after its Push now click (armRedraw) took data-armed off every two-click button
