@@ -286,7 +286,7 @@ window.DASH_APP.panel({
         const rate = (g) => (g.reviewed ? `first-review GO ${Math.round((g.go / g.reviewed) * 100)}%, ${(g.fixes / g.reviewed).toFixed(2)} fix rounds` : 'no review yet');
         // Its GO rate counts as the metrics' first-review rate does (ownverdict, conveyor/jq/metrics.jq), and has the same tip (panels/metrics.js).
         // ctx.tip() sets data-tip with the title, so a tap opens the tip on a phone too.
-        ctx.tip(check(`Split check${of}`, ctx.chip(`${k.cards + w.cards + n} checked`, 'ok'),
+        ctx.tip(check(`Split check${of} (excludes archived cards)`, ctx.chip(`${k.cards + w.cards + n} checked`, 'ok'),
           `kept ${k.cards} (${rate(k)}); would split ${w.cards} (${rate(w)})${n ? `; split into slices ${n}` : ''}`).dt,
         'A first review counts as passed when the judge accepted none of its findings.');
       }

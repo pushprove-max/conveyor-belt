@@ -338,20 +338,18 @@
       }
 
       // Reviewers: a row for each reviewer model and effort (the record's reviewerRates, the snapshot's, of the review
-      // lines of 30 days in the live records, so an archived card is left out, most reviews first): its reviews,
+      // lines of the last 30 days, most reviews first): its reviews,
       // findings, what the judge accepted, declined and found outside the change, the declined share and the declined
       // findings by kind. Keyed by its key (ctx.patch).
       function reviewers(r) {
         const t = h('table', 'metrics-table metrics-reviewers'), thead = h('thead'), body = h('tbody'), top = h('tr');
         const COLS = ['Reviewer', 'Reviews', 'Findings', 'Accepted', 'Declined', 'Outside', 'Declined share', 'Declined by kind'];
-        // The mockup's title. The Board's own footnote (not the mockup's) says what the figures are and that an archived
-        // card is left out of them.
         t.append(h('caption', 'group-title', 'Reviewers (30 days)'));
         COLS.forEach((x, i) => top.append(h('th', i > 0 && i < 7 ? 'r' : null, x)));
         thead.append(top);
         const list = r.reviewerRates.filter((x) => x && typeof x === 'object' && typeof x.key === 'string');
         if (!list.length) {
-          const tr = h('tr'), td = h('td', 'unknown', 'No review the judge ruled on in the last 30 days, archived cards left out.');
+          const tr = h('tr'), td = h('td', 'unknown', 'The judge ruled on no reviews in the last 30 days.');
           td.colSpan = COLS.length; tr.dataset.key = 'none'; tr.append(td); body.append(tr);
         }
         list.forEach((x) => {
@@ -364,9 +362,7 @@
             cell(num(x.declinedPct) ? `${x.declinedPct}%` : NONE, 6, 'r'), cell(kinds.length ? facts(...kinds.map(([k, n]) => N(n, k))) : NONE, 7, 'rr-kinds'));
           body.append(tr);
         });
-        const foot = h('tfoot'), fr = h('tr'), fd = h('td', 'foot', 'What the judge did with the findings of each reviewer. Archived cards are left out.');
-        fd.colSpan = COLS.length; fr.append(fd); foot.append(fr);
-        t.append(thead, body, foot);
+        t.append(thead, body);
         return t;
       }
 

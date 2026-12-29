@@ -253,6 +253,7 @@ def _rich_fixture():
             "rates": {"h24": {"buckets": [{"start": "2026-12-09T11:00:00Z", "runningHours": 1}],
                               "cardsPerHour": 1.5, "usdPerHour": 3.25},
                       "d7": {"runningHours": 10, "landed": 5, "usd": 20.5, "cardsPerHour": 0.5, "usdPerHour": 2.05}},
+            "limitReadings24h": [[NOW - 3600, "", 32], [NOW - 600, "", 40]],
             "projection": {"limitPts24h": 8},
             "cards": [{"card": "c1", "issue": 10, "title": "first", "state": "landed", "at": AT,
                        "metrics": {"leadSec": 1000}, "name": "n"}],
@@ -282,6 +283,7 @@ def _rich_fixture():
             "rates": {"h24": {"buckets": [{"start": "2026-12-09T10:00:00Z", "runningHours": 1}],
                               "cardsPerHour": 0.5, "usdPerHour": 1.5},
                       "d7": {"runningHours": 5, "landed": 3, "usd": 9.5, "cardsPerHour": 0.6, "usdPerHour": 1.9}},
+            "limitReadings24h": [[NOW - 7200, "", 28], [NOW - 3600, "", 32]],
             "projection": {"limitPts24h": 4},
             "cards": [{"card": "c3", "issue": 20, "title": "other", "state": "closed", "at": AT,
                        "metrics": {"leadSec": 800}}],
@@ -565,7 +567,10 @@ class SnapshotPanelsTest(unittest.TestCase):
             data = json.loads(limited)["panels"][name]["data"]
             self.assertEqual(data["limit"], {"pct": 40, "from": "loop", "readAt": old, "state": "backoff"})
             self.assertEqual(data["others"]["p1"]["limit"], {"pct": 55, "from": "loop", "readAt": old, "state": None})
-        self.assertEqual(json.loads(header)["projection"], json.loads(limited)["panels"]["metrics"]["data"]["limitProjection"])
+        # Matching nulls hid a missing projection in limit.json.
+        projection = json.loads(header)["projection"]
+        self.assertEqual(projection, {"ptsPerHour": 6, "projectedPct": 52, "hoursToReset": 2})
+        self.assertEqual(projection, json.loads(limited)["panels"]["metrics"]["data"]["limitProjection"])
         full = self._run_py_panels("full", paths, fnt=fnt_s, inst="aaaaaaaaaaaa", idle="null")
         panels = json.loads(full)["panels"]
         self.assertEqual(panels["belt"]["data"]["snapshots"][0],

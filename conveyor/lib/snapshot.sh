@@ -433,8 +433,9 @@ SNAPKEEP=20 PUSHKEEP=100
 # prev); costly's dollars are usdKnown, cardUsdLimit the rule cardusd (null when off); byOrigin, of h24 and d7, each card
 # origin's cards, landed, blocked and usd (HISTORY has both as metrics.origins). projection, at h24's rates, every
 # hour ahead a running hour: queued (the issues of queue.order), queueEmptyHours and queueEmptyAt, dayUsd (cost.today),
-# dayUsdAtMidnight, yesterdayUsd (the priced steps of yesterday) and limitPts24h (the weekly limit points the cards that
-# ended in the 24 hours used, a card with none read left out); a figure whose rate is null is null.
+# dayUsdAtMidnight, yesterdayUsd (the priced steps of yesterday) and limitPts24h (the sum of increases in each
+# account's weekly limit readings within the 24 hours); a figure whose rate is null is null. Metrics also carries
+# limitReadings24h ([epoch seconds, account, percent]) so the Board can merge readings across projects.
 # Each card's runs (cardruns() of pylib/snapshot/metrics.py): given cards, every card of each issue among them, the
 # card with its metrics and its runs' sums, then its waits of the first kind, then of the second. It reads, past the
 # cards of the card's issue, only the time, the samples, their period and YES.

@@ -134,7 +134,7 @@ def kinds(dl):
 
 def reviewerrates(f, dl, lines, *, parsed=None):
     """reviewerrates(): by reviewer model and effort, the judge's rulings of its reviews of the last 30 days, most
-    reviews first; dl the declined list's text lines, lines the review lines (live, then retried). None where the
+    reviews first; dl the declined list's text lines, lines the archived, retried and live review lines. None where the
     shell's jq stops."""
     try:
         if parsed is None:

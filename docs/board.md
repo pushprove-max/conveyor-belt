@@ -643,7 +643,8 @@ the note under **Pause all projects** say what the button does, at each width.
   - **Metrics** shows **Passed first review**: the share of cards whose first review passed. A first review counts as
     a pass when its verdict is `GO`. A `NO-GO` counts as a pass too when the judge accepted none of its findings: it
     declined each one, or found it outside the card's change. With no ruling of the judge, the verdict counts. The
-    Split check row of Health counts its first-review GO rate the same way. To see this rule, put the pointer on or tap
+    Split check row of Health counts its first-review GO rate the same way. That row excludes archived cards.
+    To see this rule, put the pointer on or tap
     the **Passed first review** tile, its row in **All numbers** or the Split check row.
   - **Metrics** has two tabs in its head, **24 hours** and **7 days**. 7 days shows first. Each rate is per running
     hour: a clock hour in which a step ran, priced or not, or a card landed. **Cost by step** includes whole-feature
@@ -684,6 +685,8 @@ the note under **Pause all projects** say what the button does, at each width.
     sum over its running hours. The tiles and the two trend charts compare with the period before: the 24 hours or the
     7 days before those. **Projection** gives four figures: when the queue is empty, the day's spend at midnight, the
     weekly limit at the reset, and the cards before the reset, with a chart of the weekly limit since the last reset.
+    For points per running hour, the Board adds the increases in each account's weekly readings over the last
+    24 hours. When projects share an account, the Board combines their readings and counts each increase once.
     The Board keeps 30 days of weekly readings in `limit-history.jsonl` and five-hour readings in
     `limit-5h-history.jsonl` in its cache folder. Each five-hour reading includes the reset time and, when known,
     the account folder.
@@ -737,8 +740,7 @@ the note under **Pause all projects** say what the button does, at each width.
     counts as accepted, or as outside when the judge found it outside the change. The row also shows the declined
     share as a percent, and the declined findings by kind as count tiles, such as **2** claim wrong. A declined finding keeps the kind
     of the ruling it had at that review, also when it is ruled again later. Only a review that the judge ruled on
-    counts. A card that Conveyor has archived is not counted, also when its review is less than 30 days old. On a
-    phone, each reviewer is a block with a label over each figure.
+    counts. On a phone, each reviewer is a block with a label over each figure.
   - **Held and queued issues** stacks **Up Next (build order)** above **Held Back**, beside the **Issue Inspector** (a drawer at the right on narrow screens). A card that Conveyor builds or reviews is in On
     the belt. A card that stops for you is in Needs you. A card that landed today is in Landed today. In those three
     panels, a card of the project shown has its **Done when** line, its stalls, its split and its seats

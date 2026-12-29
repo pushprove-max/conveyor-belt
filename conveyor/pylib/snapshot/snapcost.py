@@ -203,7 +203,18 @@ def forecast_times(qh, du, uph, nowt):
             "dayUsdAtMidnight": None if du is None or uph is None else r4(du + uph * (86400 - (lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec)) / 3600)}
 
 
-def projection(s, r, nowt):
+def limitpoints(readings):
+    """Parallel cards share the account's meter. A reset starts a new baseline."""
+    previous = {}
+    points = 0
+    for _, account, pct in sorted(readings, key=lambda r: r[0]):
+        if account in previous:
+            points += max(0, pct - previous[account])
+        previous[account] = pct
+    return jround(points * 100) / 100
+
+
+def projection(s, r, nowt, readings):
     i = s.i
     o = g(i["q"], "order")
     qn = len(o) if isinstance(o, list) else None
@@ -213,11 +224,9 @@ def projection(s, r, nowt):
     du = priced([x for x in st if day(x.get("time")) == i["day"]]) if i["priced"] else None
     uph = r.get("usdPerHour")
     yd = lday(i["t0d"] - 43200)
-    b0 = fromdate(r["buckets"][0]["start"]) if r.get("buckets") else None
-    lim = [g(c, "metrics", "limit", "used") for c in s.all0 if g(c, "x", "endAt") is not None and b0 is not None and fromdate(c["x"]["endAt"]) >= b0]
     return {"queued": qn, "queueEmptyHours": qh, "dayUsd": du, **forecast_times(qh, du, uph, nowt),
             "yesterdayUsd": priced([x for x in st if day(x.get("time")) == yd]) if i["priced"] else None,
-            "limitPts24h": jround(alt(add([u for u in lim if isnum(u)]), 0) * 100) / 100}
+            "limitPts24h": limitpoints(readings)}
 
 
 def splitlines(s, run):
@@ -330,5 +339,11 @@ def metrics(s):
     m.update(resumeroll(ended(s, lambda d: d >= sn)))
     cu = alt(g(alt(g(alt(s.ctl, {}), "rules"), {}), "cardusd"), 0)
     m["rates"] = rates(s.all0, s.laterk, i["smp"], i["pu"], i["every"], s.waits, nowt, i["t0w"], i["t0p"], m["week"], m["prev"], cu if cu > 0 else None)
-    m["projection"] = projection(s, m["rates"]["h24"], nowt)
+    h24 = m["rates"]["h24"]
+    start = fromdate(h24["buckets"][0]["start"]) if h24.get("buckets") else None
+    # The Board needs the individual readings to merge projects that share an account.
+    m["limitReadings24h"] = [] if start is None else [
+        [at, r.get("account") or "", r["pct"]] for r in i["readings"]
+        if isnum(r.get("pct")) and start <= (at := fromdate(r.get("time"))) <= nowt]
+    m["projection"] = projection(s, h24, nowt, m["limitReadings24h"])
     return m
