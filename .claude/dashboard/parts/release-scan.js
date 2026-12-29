@@ -157,7 +157,7 @@
   const WHY_MAX = 200;  // a reason's most characters, as the Board server takes it
   const keyOf = (repo, pw, x) => JSON.stringify([repo, pw.sha, pw.baseTag, x.id, x.file, x.line]);
   // A warning release-scan dismiss takes: a pattern id and a line (a cascade has neither).
-  const dismissable = (x) => typeof x.id === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(x.id) && Number.isInteger(x.line) && x.line > 0;
+  const dismissable = (x) => x.kind !== 'cascade' && typeof x.id === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(x.id) && Number.isInteger(x.line) && x.line > 0;
   const idChip = (ctx, id) => ctx.h('span', 'chip chip-quiet release-scan-id', id);
   // A control of the warning of key k, w as this draw has it: fn(k, w) on a click. A node ctx.patch keeps takes this
   // draw's listeners (carry(), parts/app-parts.js), so the click reads the draw now.
@@ -371,7 +371,7 @@
     li.appendChild(h('div', 'row-main')).append(h('span', 'title', String(rec.repo || '')));
     const say = (s) => li.appendChild(fill(ctx, h('p', 'row-meta'), s));
     if (!obj(pw)) { say(noScanText(rec)); return li; }
-    const run = scanRun(rec), at = run && typeof run.since === 'string' ? ` by release-prep at ${ctx.when(run.since)}` : '';
+    const run = scanRun(rec), at = run && typeof run.since === 'string' ? ` by release-prep at ${ctx.when(run.since, { showZone: true })}` : '';
     const n = found(pw);
     if (typeof pw.baseTag !== 'string') { say(`No release is tagged yet, so the diff scan${at} read no commits.`); return li; }
     const err = typeof pw.error === 'string' ? line(pw.error) : '';

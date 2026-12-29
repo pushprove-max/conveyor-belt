@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // One set of filters and tabs for single-project and read-only code audits.
-window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, auditLabel, defaultPrio }) => {
+window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, auditLabel }) => {
   const { h } = inst.deps;
   let pager;
   function page(rows) {
@@ -47,7 +47,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', `Filter ${inst.cfg.name} findings by condition`);
     const by = new Map();
     for (const f of data.open) {
-      for (const key of [f.condition, defaultPrio(inst, f.condition)]) by.set(key, (by.get(key) || 0) + 1);
+      by.set(f.condition, (by.get(f.condition) || 0) + 1);
     }
     inst.chips.forEach(({ label, chip, tone, key: k }) => {
       const b = h('button', `sh-chip sh-ssot-cond-${chip}`);

@@ -11,7 +11,7 @@
 // wait and their run time. A figure that counts the files of a status is a button that shows that status alone, as
 // its filter chip does.
 // The table, one row a test file (every test file of main's checkout, run or not): a checkbox and the file, CPU s now,
-// median, change against its own median, its last runs as bars (oldest first), clock against CPU, Caught (#75: the card test
+// median, change against its own median, its last runs as bars (oldest first), run count, last duration, clock against CPU, Caught (#75: the card test
 // steps it failed whose landed change left it as it was; the times it was edited until it passed, on hover), and its status
 // chips and issue link. Overview has the timed run count, last run time and reasons. A file with no CPU or clock time on
 // record shows "Not timed yet" in place of its figures and comes after the timed files (by name, it sorts as any
@@ -81,8 +81,8 @@
 // Its More menu holds Explain the slowdown, Mutation check, Split it (#768: an issue preview to split
 // the file; disabled on a runner; a button of the row, primary, when the judge's newest verdict is split), Keep a case off,
 // Close its issue as done and Mark as slow on purpose (it asks for the reason).
-// Test settings, Test limits. Its rows save to the pack file (this project): the files slow on purpose (a
-// list), and, only when the snapshot names it, the hard box of each test file (settings.box: {on}). "Test history starts at" (settings.historyStart) saves to the control
+// Test settings shows the pack's list of files slow on purpose and the fixed hard box rule for each test file
+// as read-only. "Test history starts at" (settings.historyStart) saves to the control
 // record; the table, the failures and the Fix failures and Fix the waiting drafts count only what is on or after it.
 // Every value is typed or picked first: the row says Unsaved, with Save and Cancel, as on the Rules tab, and only Save
 // sends it: POST control {action: test-settings, args, repo}
@@ -175,7 +175,7 @@
     notes: new Map(),    // the row's line of an Optimize or a Mutation check asked here, by dk(file): {what, state: sending | asked | done | refused, text}
     barText: new Set(),  // the ids of the actions whose text is open in the bar
     texts: new Map(),    // each action's text as seen here, by id: the snapshot holds the end of a long one only
-    historyTab: 'edits', historyQuery: '', actionType: 'All', slowFile: '',
+    historyTab: 'edits', historyQuery: '', actionType: 'All',
     keptPlans: new Set(),
     ask: null,           // the open preview of an issue or setting
     stopping: new Set(),    // the ids of the actions a Stop was sent for
@@ -302,15 +302,14 @@
     ['change', 'vs Med', (f) => num(f.change), 'CPU s now against its median. Above 0% it is slower than usual.'],
     ['runs', 'Last Runs', (f) => { const c = list(f.runs).filter(obj).map((r) => num(r.cpu)).filter((x) => x !== null); return c.length ? Math.max(...c) : null; },
       'The CPU seconds of its last runs, oldest first.'],
+    ['count', 'Runs', (f) => num(f.timedRuns), 'The runs on record that have a CPU time.'],
+    ['took', 'Last Took', (f) => num(f.lastRun?.sec), 'The clock time of its newest run. Point at a time to see when it ran.'],
     ['clock', 'Clock/CPU', (f) => num((obj(f.lastRun) || {}).clockPerCpu), 'Wall time divided by CPU time. Above 2× the file waits more than it works.'],
     ['caught', 'Caught', (f) => num(f.caught), 'The card test steps it failed whose landed change left it as it was: the fix went into the code. Point at a count to see how often it was edited until it passed.'],
     ['mutants', 'Mutants', (f) => { const m = mutDone(f); return m ? m.killed / m.of : null; },
       'Its newest mutation check: the mutants (small changes to the code it tests) it caught, of those made. Point at a count to see when the check ran and on which commit.'],
     ['status', 'Status', (f) => (look(f) ? 100 : 0) + marks(f).length, 'What needs a look first, then the other marks of the file.']];
-  const SORTS = COLS.concat([
-    ['count', 'Runs', (f) => (list(f.runs).length ? num(f.timedRuns) || 0 : null), 'The runs on record that have a CPU time.'],
-    ['took', 'Last run took', (f) => num((obj(f.lastRun) || {}).sec), 'The clock time of its newest run. Point at a time to see when it ran.'],
-  ]);
+  const SORTS = COLS;
 
   // where: the panel the action came from (S.from at its click, by default now): an answer that comes later is said
   // there, though the reader has clicked in the other panel since.
@@ -838,7 +837,7 @@
       reading.clear();
       following.clear();
       S.open.clear(); S.filter = 'all'; S.query = ''; S.refused = null; S.ask = null;
-      Object.assign(S, { historyTab: 'edits', historyQuery: '', actionType: 'All', slowFile: '', rsQuery: '' });
+      Object.assign(S, { historyTab: 'edits', historyQuery: '', actionType: 'All', rsQuery: '' });
       S.sel.clear(); S.answers = null; S.menu = null; S.edit.clear(); S.mapSent = null; S.mapRefused = null;
       // Run scan's state (S.psSent, parts/tests-patterns.js) is kept: each project's shows on that one alone.
     }

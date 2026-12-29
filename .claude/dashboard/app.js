@@ -206,19 +206,20 @@
   }
   // The Board's clock and date in Preferences. Calendar-only values can specify UTC.
   const stampFormats = new Map();
-  function stamp(ms, { date = false, time = true, seconds = false, zone } = {}) {
+  function stamp(ms, { date = false, time = true, seconds = false, zone, showZone = false } = {}) {
     // A page that has not read the layout yet reads the kept Time and Date.
     const p = prefs || prefsOf(stored()), h24 = p.time === '24-hour';
     zone ??= zoneId();
-    const key = `${zone} ${h24}`;
+    const key = `${zone} ${h24} ${showZone}`;
     if (!stampFormats.has(key)) {
       stampFormats.set(key, new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: h24 ? 'h23' : 'h12',
+        timeZoneName: showZone ? 'short' : undefined,
         year: 'numeric', month: '2-digit', day: '2-digit', hour: 'numeric', minute: '2-digit', second: '2-digit' }));
     }
     const v = Object.fromEntries(stampFormats.get(key).formatToParts(ms).map((x) => [x.type, x.value]));
     const day = p.date === 'dd/mm/yyyy' ? `${v.day}/${v.month}/${v.year}` : `${v.month}/${v.day}/${v.year}`;
     const hm = `${h24 ? v.hour.padStart(2, '0') : v.hour}:${v.minute}${seconds ? `:${v.second}` : ''}${h24 ? '' : ` ${v.dayPeriod}`}`;
-    return [date && day, time && hm].filter(Boolean).join(', ');
+    return [date && day, time && (showZone ? `${hm} ${v.timeZoneName}` : hm)].filter(Boolean).join(', ');
   }
   // Invert a full stamp. Check both sides of a clock change so a skipped or repeated hour cannot
   // silently select a different instant. Matching the stamp also rejects dates such as 31 February.

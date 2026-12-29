@@ -1565,7 +1565,7 @@ The list is fixed in batches, by area. The Board's Self-heals tab splits into ei
 ([Self-heals tab](board.md#self-heals-tab)). When a project has no active self-heals entries, only **Overview & Areas**
 and **Entries** show the empty-list state, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm**
 stay usable. **Overview & Areas** shows each area with all of its
-entries and their count. "Batch area" or "Review batch" on an area opens the batch sheet, which files the area's entries in batch
+entries and their count. **Review batch** on an area opens the batch sheet, which files the area's entries in batch
 cards of at most `rules.batchsize` entries each (10 at first). When you keep more than 400 entries in the batch sheet
 (for a self-heals batch or a docs sweep), the Board groups kept entries by primary file and splits both card counting
 and filing into sequential waves of up to 400 entries. Each wave shows live progress and gets its own wave number in
@@ -1642,7 +1642,7 @@ so its review reports a change to what the code does.
 
 The docs list is fixed in the same way, in docs sweep cards of at most `rules.batchsize` entries each (10 at first) grouped by file for each area, so that the docs match what users see. An
 entry of the docs list never expires. On the Board's Self-heals tab, the Docs list shows each area with its entries,
-and "File docs sweep card" opens the batch sheet, which files docs sweep cards that have the area's entries as their scope.
+and **Review batch** opens the batch sheet for that area's docs sweep cards.
 `conveyor.sh heals docs <area>` does the same from the command line. While the loop runs with the rule
 `rules.docsweeps` on (`conveyor.sh control rules docsweeps=on`), it also files docs sweep cards for an area that
 has entries and no open docs sweep card, at most one sweep for each area in 24 hours. When all cards of that sweep land or close
@@ -2235,7 +2235,7 @@ if the command and inputs still match. Conveyor can keep a pass on the first try
 A file with `noCache` set to `true` cannot use a kept pass.
 
 At the end of the run, Conveyor lists each file whose pass it could not keep and gives the reason.
-On the Tests page, **Passes Not Kept** shows the count for the last run with the cache.
+In **Tests**, the **File Explorer** header shows **Passes Not Kept** for the last run with the cache.
 Each new kind of fault goes on the [self-heals list](#harm-or-self-heals).
 If an input changed during the run and Conveyor could not keep the pass, it queues the file for one more try.
 The loop retries it outside the push, only when a test slot is free and no card or push waits for one.

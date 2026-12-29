@@ -82,7 +82,7 @@ test('normalizeSsot, sortOpen, and filterOpen handle malformed payloads and orde
   assert.equal(norm.present, true);
   assert.deepEqual(plain(ssot.sortOpen(norm.open).map((x) => x.pairId)), [P1, P2, P3]);
   assert.deepEqual(plain(ssot.filterOpen(norm.open, 'Bypass').map((x) => x.pairId)), [P2]);
-  assert.deepEqual(plain(ssot.filterOpen(norm.open, 'P1').map(x => x.pairId)), [P1], 'priority pills must use the priority on the card');
+  assert.deepEqual(plain(ssot.filterOpen(norm.open, 'P1')), [], 'priority must not match a condition');
   assert.equal(norm.dismissed.length, 0);
   assert.equal(norm.filed.length, 1);
 });

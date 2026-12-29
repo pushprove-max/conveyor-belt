@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Self-heals tab's batch sheet (parts/heals-page.js asks for it by name, DASH_APP.use, with what it shares). On
 // index.html it is a drawer at the right, in the one overlay slot (parts/ct-overlays.js), over the page, which stays drawn
-// under it: the list keeps its scroll. On index.html, which has no overlay slot, it is drawn in place of the page. An
-// area card's Batch area or Review batch, the bar's Batch fix, the detail panel's Add to the <area> batch and a docs area's
-// File docs sweep card open it (open). The address names the open sheet (?sheet=<list>|<project>|<area>): Back closes
+// under it: the list keeps its scroll. Without an overlay slot, it is drawn in place of the page. An
+// area's Review batch in either list, the selection bar and the detail panel's Add to the <area> batch
+// open it (open). The address names the open sheet (?sheet=<list>|<project>|<area>): Back closes
 // it, Forward and a reload open it again with the entries it had, those left out still out (a link: the area's entries, then as it had them once one is left out or added). The owner keeps or leaves out each
 // entry (and adds entries of other areas of that project), edits the card's title and level, and files it held or
 // queued: `conveyor.sh heals batch|docs <area> --held|--queue --prio P<n> --title <t> <id>...`, the kept entries alone.
@@ -53,7 +53,7 @@
     if (window.history.state && window.history.state.sheet === at) { shut = at; window.history.back(); } else goAddr(null, false);
   }
   const closeSheet = () => { leave(); S.ctx.redraw(); };
-  // The control on the page that opens sheet sh: its area's Batch area, Review batch or File docs sweep card, read when the drawer
+  // The control on the page that opens sheet sh: its area's Review batch, read when the drawer
   // closes (the page may have drawn it again). If the original area has no entries left (after a reload or another
   // filing), fall back to another visible area button of the same project (preferring an area still in the sheet), then
   // the selected Self-heals sub-tab, then any visible focusable control in S.el so Cancel, Self-heals list and Esc
@@ -78,7 +78,7 @@
   };
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept but those
   // of off. count: the last count asked (countOf, parts/heals-cards.js), null before the first.
-  const make = (list, repo, area, keys, off = []) => ({ list, repo, area, keys: keys.slice(), keep: new Set(keys.filter((k) => !off.includes(k))), title: null, prio: 'P3', adding: false, note: '', count: null });
+  const make = (list, repo, area, keys, off = []) => ({ list, repo, area, keys: keys.slice(), keep: new Set(keys.filter((k) => !off.includes(k))), title: null, prio: 'P2', adding: false, note: '', count: null });
   function open(list, repo, area, keys) {
     shut = null;
     S.sheet = make(list, repo, area, keys);
@@ -191,7 +191,11 @@
       b.addEventListener('click', () => { if (b.hasAttribute('data-armed')) b.dataset.armFor = keptOf(sheetModel(S.m)); });
     });
     acts.append(cancel, held, queue);
-    head.append(main);
+    const close = h('button', 'btn btn-quiet', 'Close');
+    close.type = 'button';
+    close.addEventListener('click', closeSheet);
+    main.prepend(h('span', 'vfy-label', 'Batch Card Sheet'));
+    head.append(main, close);
     // The footer (sticky, ct-floor.css: it stays in view as the entries scroll): the project, the entries kept, the cards
     // they make once counted, and the filing buttons: the project a measure, the entries and the cards count tiles.
     const T = S.ctx.text, facts = h('p', 'sh-sheet-said fact-row');
@@ -214,7 +218,7 @@
     const note = said(h('p', 'sh-note'), sh.note, {}, true);
     note.setAttribute('aria-live', 'polite');
     const split = h('div', 'sh-split sh-sheet-split');
-    split.append(sheetEntries(v), sheetCard(v));
+    split.append(sheetCard(v), sheetEntries(v));
     box.append(crumb, head, note, split, foot);
     return box;
   }
@@ -296,10 +300,10 @@
       const off = fileOff(sheetModel(S.m));
       root().querySelectorAll('.sh-sheet [data-act="sheet-held"], .sh-sheet [data-act="sheet-queue"]').forEach((b) => { b.disabled = off; });
     });
-    ['P3', 'P2'].forEach((p) => { const o = h('option', null, p); o.value = p; o.selected = sh.prio === p; prio.append(o); });
+    ['P1', 'P2', 'P3'].forEach((p) => { const o = h('option', null, p); o.value = p; o.selected = sh.prio === p; prio.append(o); });
     prio.dataset.focus = 'prio';
     prio.addEventListener('change', () => { sh.prio = prio.value; });
-    const lt = h('label', 'sh-sheet-field', 'Title'), lp = h('label', 'sh-sheet-field', 'Priority');
+    const lt = h('label', 'sh-sheet-field', 'Card Title'), lp = h('label', 'sh-sheet-field', 'Priority');
     lt.append(name); lp.append(prio);
     const dl = h('dl', 'sh-facts'), dd = h('dd', null);
     // A sheet of no area sends '-': the engine then labels the card as healsbatch() does (filearea(), lib/areas.sh).

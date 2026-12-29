@@ -36,6 +36,8 @@ test('proposalRows: searching a local edit must not select sibling cards or sort
   assert.deepEqual(ids({ sort: 'number' }), [1, 2, 3]);
   assert.deepEqual(ids({ sort: 'severity' }), [1, 3, 2]);
   assert.deepEqual(ids({ query: 'EDITED', tier: 'LINT' }), [3]);
+  assert.equal(api.proposalRows(pats, cards, edits, { query: 'edited' })[0].pairing,
+    'Multi-card pattern (1 of 2 · paired with #1)', 'search must not hide the paired card number');
   assert.deepEqual(ids({ query: 'edited', tier: 'REFACTOR' }), []);
 });
 

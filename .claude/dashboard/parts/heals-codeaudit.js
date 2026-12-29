@@ -73,7 +73,7 @@
 
   function filterOpen(inst, items, cond = 'all', query = '') {
     const q = query.trim().toLowerCase();
-    return sortOpen(inst, items).filter((f) => (!cond || cond === 'all' || f.condition === cond || defaultPrio(inst, f.condition) === cond) &&
+    return sortOpen(inst, items).filter((f) => (!cond || cond === 'all' || f.condition === cond) &&
       (!q || [f.summary, f.pairId, f.condition, f.kind, f.trigger, f.impact, f.hiddenEffect, f.fix,
         ...[f[inst.leftKey], f[inst.rightKey]].flatMap((loc) => [loc?.path, loc?.symbol, loc?.quote])]
         .some((s) => str(s).toLowerCase().includes(q))));
@@ -555,7 +555,7 @@
     if (run && run.end) meta.append(h('span', 'sh-hint', `Last audit ${chk.day(run.end, true)}`));
     if (meta.childNodes.length) left.append(meta);
     const row = h('div', 'vfy-scan-row');
-    const scope = h('label', 'sh-ssot-scope', 'Scope');
+    const scope = h('label', 'sh-ssot-scope', 'Area path (optional)');
     scope.append(makeAreaInput(inst, x.repo, run));
     row.append(scope, makeRunButton(inst, x.repo, run));
     if (!isRunning(run)) {
@@ -861,7 +861,7 @@
     const projects = m.lists.map(x => ({ x, data: normalizeSsot(x[inst.cfg.key]) }));
     const { tiles, tabs, combined } = inst.nav.controls(projects.map(p => p.data));
     const row = h('div', 'vfy-scan-row');
-    row.append(h('span', 'sh-hint', 'Scope'), makeAreaInput(inst, null, null), makeRunButton(inst, null, null));
+    row.append(h('span', 'sh-hint', 'Area path (optional)'), makeAreaInput(inst, null, null), makeRunButton(inst, null, null));
     const scan = inst.verify.scanBarEl(row, h('span', '', m.lists.length
       ? 'Showing all projects (read-only). Pick one project in Show to run an audit, file cards, or dismiss findings.'
       : 'No project loaded. Pick a project in Show.'), '');
@@ -953,7 +953,7 @@
       pane.replaceChildren(sec);
     }
     inst.verify = window.DASH_APP.use('verify-ui', S.ctx);
-    if (!inst.nav) inst.nav = window.DASH_APP.use('heals-audit-tabs', { inst, redrawNow, resetFilters, auditLabel, defaultPrio });
+    if (!inst.nav) inst.nav = window.DASH_APP.use('heals-audit-tabs', { inst, redrawNow, resetFilters, auditLabel });
     if (m.lists.length !== 1) renderAllProjects(inst, sec, m);
     else renderSingle(inst, sec, m.lists[0], m);
   }
@@ -969,9 +969,7 @@
       cfg, ui, deps, quotesEl, locText,
       leftKey: cfg.leftKey || 'canonical', rightKey: cfg.rightKey || 'copy',
       conditions: new Map(chips.map((c) => [c.key, c])),
-      chips: [{ key: 'all', label: 'All', chip: 'all' },
-        ...Array.from(new Set(chips.map(c => c.priority))).sort().map(key => ({ key, label: key, chip: key })),
-        ...chips],
+      chips: [{ key: 'all', label: 'All', chip: 'all' }, ...chips],
       START_NOTE: `${cfg.name} audit started.`,
       STOP_NOTE: `${cfg.name} audit stop requested.`,
     };

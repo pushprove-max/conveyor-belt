@@ -14,11 +14,11 @@
   const took = (sec) => (sec < 60 ? `${Math.max(0, Math.round(sec))} s` : sec < 3600 ? `${Math.floor(sec / 60)} min` : `${Math.floor(sec / 3600)} h ${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')} min`);
   const clock = (iso) => { const t = parse(iso); return t === null ? 'not read' : stamp(t); };
   // A time of day, with the date when it is not today (when a card was picked up).
-  function when(iso) {
+  function when(iso, { showZone = false } = {}) {
     const t = parse(iso);
     if (t === null) return 'not read';
     const day = (ms) => stamp(ms, { date: true, time: false });
-    return stamp(t, { date: day(t) !== day(now()) });
+    return stamp(t, { date: showZone || day(t) !== day(now()), showZone });
   }
   // A model ID as the Board shows it: an alias in a project's pack (Rules, Model prices) is the display name of the
   // model it means, and a model the pack gives a display name, or names aliases of, has that name; ":fast" stays on. Any other ID is shown

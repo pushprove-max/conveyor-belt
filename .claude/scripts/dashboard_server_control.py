@@ -320,7 +320,7 @@ def _heals_ok(v):
         return (n == 3 and _base.HEALS_ID.fullmatch(v[2]) is not None) if v[:2] == ['harm', '--again'] else n - 1 <= (_base.HEALS_HARM_MAX if v[0] == 'harm' else 400) and all(any(r.fullmatch(x) for r in ids) for x in v[1:])
     if not (n >= 2 and v[0] in ('batch', 'docs') and (v[1] == '-' or _base.LABEL.fullmatch(v[1]) is not None)):
         return n >= 2 and v[0] in HEALS_STEPS and seat_args_ok(v[1:], 'default')
-    # The batch sheet's: --held or --queue, --prio P2|P3, --title <text>, in that order, then the entries it keeps (of its list).
+    # The batch sheet's: --held or --queue, --prio P1|P2|P3, --title <text>, in that order, then the entries it keeps (of its list).
     rest = v[2:]
     entry = _base.DOCS_ID if v[0] == 'docs' else _base.HEALS_ID
     if rest[:1] == ['--count']:  # the batch sheet's card count (it files nothing): --count, then the 1 to 400 entries it keeps
@@ -328,7 +328,7 @@ def _heals_ok(v):
     if rest[:1] in (['--held'], ['--queue']):
         rest = rest[1:]
     if rest[:1] == ['--prio']:
-        if len(rest) < 2 or rest[1] not in ('P2', 'P3'):
+        if len(rest) < 2 or rest[1] not in ('P1', 'P2', 'P3'):
             return False
         rest = rest[2:]
     if rest[:1] == ['--title']:

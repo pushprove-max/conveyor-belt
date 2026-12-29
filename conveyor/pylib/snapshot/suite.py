@@ -71,7 +71,7 @@ def surveyday(on, t):
 
 
 def surveystate(f):
-    """Survey settings for the Board, including the host clock's offset from UTC in minutes."""
+    """The survey for Test settings, including the instants of the build machine's hours on the due day."""
     try:
         on, hour = surveyon(packtext(f, "test.survey")), packtext(f, "test.surveyHour")
     except PackError:
@@ -100,10 +100,13 @@ def surveystate(f):
                 break
         else:
             return None
-    # The scheduler reads localtime on this host, which can differ from the Board server.
-    if nx:
-        t = time.localtime(time.mktime(time.strptime(f"{nx} {hour}", "%Y-%m-%d %H")))
-    return {"on": on, "hour": hour, "last": last, "next": nx, "hostOffset": t.tm_gmtoff // 60}
+    # Resolve each wall hour separately. A clock change can skip an hour on this date.
+    day = d if nx else t
+    hours = []
+    for i in range(24):
+        at = time.mktime((*day[:3], i, 0, 0, 0, 0, -1))
+        hours.append(int(at * 1000) if time.localtime(at)[:4] == (*day[:3], i) else None)
+    return {"on": on, "hour": hour, "last": last, "next": nx, "hours": hours}
 
 
 # lib/suiteplan.sh

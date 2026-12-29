@@ -121,9 +121,10 @@
       reason: a.slowOnPurpose || a.rootCause,
     };
   }
-  function workShare({ runSec, waitSec }) {
+  function workShare({ runSec, waitSec }, wait = false) {
     if (!Number.isFinite(runSec) || !Number.isFinite(waitSec) || runSec + waitSec <= 0) return '';
-    return `${Math.round(100 * runSec / (runSec + waitSec))}% work`;
+    const work = Math.round(100 * runSec / (runSec + waitSec));
+    return wait ? `${100 - work}% wait` : `${work}% work`;
   }
   const deltaTone = (change) => change > 0.2 ? 'bad' : change < -0.05 ? 'ok' : 'muted';
   window.DASH_TESTS_RULES = { workShare, deltaTone, planFacts, planSeconds, runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, autoRuleFields, sortFiles, putBack, spineSet, hollowIndex };

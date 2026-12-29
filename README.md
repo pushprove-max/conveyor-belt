@@ -244,7 +244,7 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 <tr>
 <td width="50%" valign="middle">
 
-**Self-heals and docs sweeps.** The Self-heals tab collects self-healing findings, cleanup items and docs drift by area so Conveyor does not build them one by one. Choose **Batch area** or **Review batch** to bundle entries into one card, move an entry up to harm or drop it. Under **Checks & Auto-Fix**, **Run check now** finds entries that main already fixed. **Run comment fix** corrects wrong comments and doc text.
+**Self-heals and docs sweeps.** The Self-heals tab collects self-healing findings, cleanup items and docs drift by area so Conveyor does not build them one by one. Choose **Review batch** on an area to group entries into cards. In **Entries**, you can move an entry up to harm or drop it. Under **Checks & Auto-Fix**, **Run check now** finds entries that main already fixed. **Run comment fix** corrects wrong comments and doc text.
 
 [Docs](docs/board.md#self-heals-tab)
 

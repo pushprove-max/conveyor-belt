@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | ->
+# `conveyor.sh heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P1|P2|P3] [--title <text>] [<id>...] | heals docs <area | ->
 # [the same] | heals harm <id>... | heals harm --again <id> | heals drop <id>... | heals areas | heals check [stop [<run id>]] | heals check keep <id>... | heals fixed <id>... | heals fix [land <run id> | stop [<run id>]]`:
 # the self-heals list and the docs list (lib/heals.sh). sort: the queued follow-up cards and open finding issues sorted
 # by the judge's kinds (healssort()); batch: audit cards of at most rules.batchsize entries each (healsbatchmax()), grouped by file, line and test (healsgroups()), for
@@ -34,4 +34,4 @@ declare -F deps > /dev/null || . "$HERE/lib/push.sh" || exit 1 # deps(): setup f
 names || exit 1
 case ${2:-}:$# in sort:2) healssort ;; batch:[3-9]|batch:[1-9][0-9]*) healsbatch "$3" '' "${@:4}" ;; docs:[3-9]|docs:[1-9][0-9]*) healsbatch "$3" docs "${@:4}" ;;
   harm:*) if [ "${3:-}" = --again ]; then healsharmagain "${@:4}"; else healsharm "${@:3}"; fi ;; drop:*) healsdiscard "${@:3}" ;; areas:2) healsareas ;; check:*) healscheck "${@:3}" ;; fixed:*) healscheckfixed "${@:3}" ;; fix:*) healsfix "${@:3}" ;;
-  *) echo "usage: conveyor.sh heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same] | heals harm <id>... | heals harm --again <id> | heals drop <id>... | heals areas | heals check [stop [<run id>]] | heals check keep <id>... | heals fixed <id>... | heals fix [land <run id> | stop [<run id>]]" >&2; exit 2 ;; esac
+  *) echo "usage: conveyor.sh heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P1|P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same] | heals harm <id>... | heals harm --again <id> | heals drop <id>... | heals areas | heals check [stop [<run id>]] | heals check keep <id>... | heals fixed <id>... | heals fix [land <run id> | stop [<run id>]]" >&2; exit 2 ;; esac

@@ -66,7 +66,7 @@
   // check record rec (recOf's) when it made c (c.run: its id), for a check from before an entry kept them.
   const checkNamesOf = (c, rec) => { const m = ranOn(c); return namesOf(m.first || m.second ? c : rec && c.run && rec.id === c.run ? rec : null); };
   const runNames = (repo, c) => checkNamesOf(c, recOf(listFor(repo)));
-  const day = (t, time) => { const ms = S.ctx.parse(t); return ms === null ? 'not read' : S.ctx.stamp(ms, { date: true, time }); };
+  const day = (t, time) => { const ms = S.ctx.parse(t); return ms === null ? 'not read' : S.ctx.stamp(ms, { date: true, time, showZone: time }); };
   const read = (rec) => num(obj(obj(rec.models).first).entries);
   // What the page draws of check record rec (recOf's): the title line's count, a step card's done and of, the Still
   // open tile's split; and who read an entry's check c. n: the readers' short names (namesOf).

@@ -19,7 +19,9 @@ const heads = (w) => Array.from(tp(w).querySelectorAll('.tests-table thead .test
 // shows a bare number, or one under the wrong name.
 test('Tests on a phone: each figure cell of a file row has its column\'s heading as data-label', () => {
   const w = show(), row = rowOf(w, MERGE), cells = Array.from(row.children);
-  assert.deepEqual(heads(w), ['Test File', 'CPU Now', 'Median', 'vs Med', 'Last Runs', 'Clock/CPU', 'Caught', 'Mutants', 'Status']);
+  assert.deepEqual(heads(w), ['Test File', 'CPU Now', 'Median', 'vs Med', 'Last Runs', 'Runs', 'Last Took', 'Clock/CPU', 'Caught', 'Mutants', 'Status']);
+  assert.equal(row.querySelector('[data-label="Runs"]').textContent, '7');
+  assert.equal(row.querySelector('[data-label="Last Took"]').textContent, '30 s');
   assert.deepEqual(cells.slice(1, -1).map((td) => td.dataset.label), heads(w).slice(1, -1), `the figure cells of ${MERGE}`);
 });
 // A wholeOnly file's cost sentence must stay available in its drawer.

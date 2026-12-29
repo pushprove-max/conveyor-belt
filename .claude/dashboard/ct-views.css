@@ -249,6 +249,7 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .tests-refused { color: var(--bad); }
 /* An opened row's More menu opens on a line of its own, under the actions. */
 .tests-more-menu { display: contents; }
+.tests-more-menu [data-act="more"]::after { content: " â–¾"; }
 .tests-menu { flex-basis: 100%; display: flex; flex-direction: column; align-items: flex-start; padding: var(--sp-1); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 /* Test settings (issue 1088): a section's heading is larger than a row's label; where it saves is said once under it.
    Every row's label column has one width, so the controls start in one column, and each control is as wide as its
@@ -782,6 +783,20 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
 .vfy-utility, .vfy-scan-row .btn-primary, .vfy-scanlive .tests-box-btns, .vfy-tools, .vfy-meta button { margin-inline-start: auto; }
 .vfy-kpis, .vfy-quotes, .vfy-radar { display: grid; gap: 10px; overflow-wrap: anywhere; }
 .vfy-kpis { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.sh-age-bar { margin-top: var(--sp-1); }
+.sh-age-bar .fresh { background: var(--ok); }
+.sh-age-bar .mid { background: var(--info); }
+.sh-age-bar .old { background: var(--warn); }
+.sh-days-ring {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 28px;
+  border-radius: 50%; border: 2px solid currentColor; font: 700 10.5px var(--mono);
+}
+.sh-days-ring.ok { color: var(--ok); }
+.sh-days-ring.warn { color: var(--warn); }
+.sh-days-ring.bad { color: var(--bad); }
+.sh-drawer .sh-sheet .sh-sheet-split { grid-template-columns: minmax(0, 1fr); }
+.sh-drawer .sh-sheet .sh-sheet-card { position: static; max-height: none; }
+.vfy-head :is(.tests-nightly, .tests-spine-off) .chip { background: var(--quiet-bg); color: var(--quiet); }
 .vfy-kpi, .vfy-card, .vfy-scanbar, .vfy-scanlive {
   min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px;
   background: var(--surface); color: var(--text); overflow-wrap: anywhere;
@@ -801,6 +816,8 @@ button.vfy-kpi:hover, .vfy-kpi.active { border-color: var(--accent); }
 .vfy-scan-row, .vfy-scan-note { width: 100%; }
 .vfy-scan-row { gap: 10px; }
 .vfy-scan-row > div { gap: 6px; min-width: 0; }
+.vfy-scan-row .tests-scan-field { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.tests-scan-field .field { min-width: 0; max-width: 100%; }
 .vfy-scan-note { justify-content: space-between; }
 .vfy-scanbar .field, .vfy-tools .field, .vfy-dismiss-bar input {
   flex: initial; min-width: 0; max-width: 100%; min-height: 32px; padding: 4px 10px; background: var(--surface); font-size: var(--fs-sm);
@@ -969,11 +986,14 @@ button.vfy-tab-pill[aria-pressed="true"]:not(.vfy-tabs > button) { color: var(--
   .vfy-kpis { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 699px) {
-  .vfy-kpis, .vfy-quotes, .vfy-radar, .vfy-pair { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
+  .vfy-quotes, .vfy-radar, .vfy-pair { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
   .vfy-drawer { padding-left: 16px; }
   .vfy-tools, .vfy-utility { margin-inline-start: 0; }
   .vfy-scanbar > *, .vfy-tools { max-width: 100%; }
   .tests-patterns-drawer:has(.vfy-dock) { padding-bottom: 10rem; }
+}
+@media (max-width: 520px) {
+  .vfy-kpis { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 600px) {
