@@ -10,11 +10,13 @@ from .schema import load
 KEYS = ('card', 'issue', 'title', 'cardKind', 'lane', 'pickedAt', 'step', 'stepAt', 'entry', 'mainRed')
 
 
-def next_step(line):
-    """The record transitions in snapshot.sh's stepof, between explicit starts."""
+def next_step(line, current):
+    """Keep a step through its own result, as rowsview.latest_start does."""
     step = line['step']
     if step == 'start':
         return START_STEP.get(line['of'])
+    if step in START_STEP and START_STEP[step] == current:
+        return None
     if step == 'review':
         return {'GO': 'tests', 'NO-GO': 'fix'}.get(line.get('result'), 'review')
     if step == 'test':
@@ -67,10 +69,10 @@ class Belt:
             return True
         if card not in self.rows:
             return False
-        name = next_step(line)
+        row = self.rows[card]
+        name = next_step(line, row['step'])
         if not name:
             return False
-        row = self.rows[card]
         if step == 'start' or row['step'] != name:
             row.update(step=name, stepAt=line['time'])
         return True

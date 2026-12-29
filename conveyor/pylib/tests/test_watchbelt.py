@@ -113,6 +113,23 @@ class BeltFeed(Base):
                 s.ask('record')
                 self.assertTrue(finished.wait(5))
 
+    def test_result_cannot_advance_build_or_erase_snapshot_track_on_replay(self):
+        s = self.stream()
+        at = watch.iso()
+        s.send_snapshot('start', time.monotonic(), snap(at, 0))
+        self.append({'step': 'picked'}, {'step': 'start', 'of': 'build', 'time': at})
+        changes = [('state', 'cards.jsonl')]
+        s.running.poll(changes, watch.Out.send, 0)
+        s.running.begin()
+        self.append({'step': 'build', 'time': watch.iso(time.time() + 1)})
+        s.running.poll(changes, watch.Out.send, 0)
+        live = self.board()['belt'][0]
+        current = snap(at, 0, ('short', 'build', False))
+        current['belt'][0].update(stepAt=at, track={'label': 'Build'})
+        s.send_snapshot('control', time.monotonic(), current)
+        self.assertEqual((live['step'], live['stepAt']), ('build', at))
+        self.assertEqual(self.board()['belt'][0]['track'], {'label': 'Build'})
+
     def test_same_read_cannot_erase_a_pick_or_lose_its_next_step(self):
         # A reread of the kept snapshot can finish before the new build.
         s = self.stream()

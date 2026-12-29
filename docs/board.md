@@ -45,6 +45,7 @@ request. If Anthropic refuses a request, the Board keeps the last reading. The l
 Choose a **Build matrix** row for the live command or test count. When tests run one file at a time,
 the bar counts finished files and the label shows the current file number. The six bars show Build, Review, Fix,
 Test, Land and Push. **Belt** shows each open card and marks steps that have run for ten minutes or more.
+When a step ends, its name stays on the card until the next step starts.
 **Board** shows the last five landings. **Landed** shows all of today's landings in the feed.
 Each row shows the cost and a tag for its push. A landed fix card reads **Fixed main** with the commit.
 Choose **Push** in the top strip to see each project's push above Pick order. Open **In this push** or
