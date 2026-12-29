@@ -6,14 +6,14 @@ import sys
 
 from . import heals, parts, suite, testkeys, testmap, tests
 from .acts import actrecords, markdead
-from .facts import PackError, readjson, readtext, writeatomic
+from .facts import PackError, readjson, writeatomic
 from .jqv import enc, g, loads, sort_by
 from .linesum import sha
+from .suitefiles import suitehistory
 from .testfiles import testowners, testtracked
 from .testhist import (
     Owners,
     fromstart,
-    jsonl,
     optimize,
     startlines,
     suitetimed,
@@ -70,7 +70,7 @@ def summary(f, ctl, paths, owners, lines):
     start = (ctl or {}).get("testsFrom") or ""
     cr = sort_by([loads(x) for x in lines], lambda x: x.get("time"))
     ls = startlines([x for x in cr if x.get("step") == "test"], start)
-    su = jsonl(readtext(os.path.join(f.st, "suiteruns.jsonl")))
+    su = suitehistory(f)
     w = suitetimed([x for x in su if fromstart(start, x)])
     runs = {}
     for x in testruns(ls, su) + tests.testsurvey(f):

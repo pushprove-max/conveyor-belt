@@ -4441,6 +4441,11 @@ The File Explorer table shows the active tracked test files on `main`. **CPU Now
 **Runs** counts timed runs. **Last Took** gives the clock time of the newest run. Point at it for the date.
 Then come **Clock/CPU**, **Caught**, **Mutants** and the status chips. A file with an issue links to it.
 Click a file to open **Overview**, **Timeline**, **Judge** and **Mutation** below the row.
+Each row shows the date and time of the last run and how long it took. If the runner gave no duration,
+the row says "no time recorded". A file with no run says "No run on record".
+For a whole suite, Conveyor checks file names against the commit that ran. A name without a folder
+counts only if one test file has that name. A failed step still appears in the suite result.
+
 The runs are those of card Test steps, of
 whole-suite runs (Run full test suite, Push landed, and the suite of a release) and of runs of chosen files by hand,
 and the times the test-speed survey saved in `.conveyor/test-times.json`. A file that only a run by hand ran shows as

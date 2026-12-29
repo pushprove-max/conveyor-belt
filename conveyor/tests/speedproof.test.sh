@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh"
 
 # The hollow check lost the judge's usage on success and failure, so neither reached the card limit.
 t_hollowspend() {
@@ -33,17 +34,14 @@ t_hollowspend() {
 # and tests/helpers/old.sh. mainrun-cmd logs each file it is asked to run, fails on any non-*.test.sh file (such as a
 # sourced helper), and reports 10 CPU s on slow.test.sh when it contains "slow", 4 when "fast", and 2 on any other test.
 sp_setup() {
-  local c
   setup '[]'
-  for c in 9 10 11; do
-    jq -cn --argjson c "$c" '{time: "2026-11-01T00:00:00Z", how: "full", sha: "abc", files: {"tests/slow.test.sh": {result: "ok", sec: $c, cpu: $c}}}' >> "$ST/suiteruns.jsonl"
-  done
   mkdir -p "$R/tests/helpers" \
     && echo 'slow' > "$R/tests/slow.test.sh" \
     && echo 'other' > "$R/tests/other.test.sh" \
     && echo 'helper() { :; }' > "$R/tests/helpers/old.sh" \
     && echo 'mod() { :; }' > "$R/tests/helpers/mod.sh" \
     && git -C "$R" add tests && git -C "$R" commit -qm 'initial tests and helper' || fail "main's test files"
+  tctimes tests/slow.test.sh 9 10 11
   cat > "$STUB/mainrun-cmd" <<'EOF'
 f=${CONVEYOR_TEST_FILE:-}; [ -n "$f" ] || exit 0
 echo "$f" >> "$STUB/sp-ran"

@@ -80,8 +80,8 @@
   // Its state in one paragraph: its CPU s now, after which Optimize cards, and its trend.
   function stateOf(f) {
     if (f.wholeOnly === true) return 'This file runs only in whole-suite runs (wholeOnly in the pack): a card\'s Test step never runs it. It runs other test files, and each of them is timed on its own.';
-    if (!timed(f)) return 'Not timed yet: no run of it is on record.';
-    if (wallOnly(f)) return `Wall only: no CPU time is on record. Its last run took ${clockTook((obj(f.lastRun) || {}).sec)}. ${wallWhy(f)}`;
+    if (!timed(f)) return f.lastRun ? 'No time recorded for this file.' : 'No run on record.';
+    if (wallOnly(f)) return `Wall only: no CPU time is on record. ${wallWhy(f)}`;
     const done = gains(f), mark = shown(`mark:${f.file}`);
     const after = done.length ? ` after ${COUNT[done.length] || done.length} Optimize ${done.length === 1 ? 'card' : 'cards'} (${done.map((x) => pct(x.g.change)).join(', then ')})` : '';
     const s = mark ? `Slow on purpose: ${mark}.` : `${one(f.cpu)} CPU s${after}.`;
@@ -339,14 +339,7 @@
     c.title = `The card's own change made it fail: ${cards.map((x) => (num(x.issue) ? `#${x.issue}` : String(x.card))).join(', ')}. Caught counts one only when its card landed and left the file as it was.`;
     if (cards.length) notes.append(c);
     if ((num(f.runsOnRecord) || 0) >= NEVER && num(f.caught) === 0) notes.append(h('span', 'tests-quiet tests-never', 'Never caught anything'));
-    if (timed(f)) {
-      const last = obj(f.lastRun) || {};
-      const took = h('span', 'tests-quiet', `Timed runs: ${num(f.timedRuns) ?? '—'} · Last run took ${clockTook(last.sec)}`);
-      if (num(last.sec) !== null && typeof last.time === 'string' && !Number.isNaN(Date.parse(last.time))) {
-        took.title = `${S.ctx.stamp(Date.parse(last.time), { date: true, seconds: true })}, ${window.DASH_TESTS_RULES.runKind(last) || 'card'}`;
-      }
-      notes.append(took);
-    }
+    if (timed(f)) notes.append(h('span', 'tests-quiet', `Timed runs: ${num(f.timedRuns) ?? '—'}`));
     ov.append(diagnosis(f, readOnly));
     if (notes.childNodes.length) ov.append(notes);
     if (acts) ov.append(acts);
@@ -602,9 +595,15 @@
     // A row the search found by a case name, not by its path, names that case beside the file name.
     const hit = !readOnly && caseHit(f, q);
     if (hit) fileCell.append(h('span', 'tests-quiet tests-matched', `Case: ${hit}`));
+    const last = obj(f.lastRun), at = Date.parse(last?.time);
+    const date = Number.isNaN(at) ? 'date unavailable' : S.ctx.stamp(at, { date: true, seconds: true });
+    const took = num(last?.sec) === null ? 'no time recorded' : `took ${clockTook(last.sec)}`;
+    const run = h('div', 'tests-quiet', last ? `Last run ${date} · ${took}` : 'No run on record');
+    if (last) run.title = window.DASH_TESTS_RULES.runKind(last) || 'card';
     const chips = fileChips(f, any);
+    if (!readOnly) fileCell.append(run);
     if (readOnly) {
-      tr.append(fileCell, cell(seconds(f.cpu), 'tests-num'), cell(f.lastRun?.time ? S.ctx.when(f.lastRun.time) : '—'), cell(chips.childElementCount ? chips : '—'));
+      tr.append(fileCell, cell(seconds(f.cpu), 'tests-num'), cell(run), cell(chips.childElementCount ? chips : '—'));
     } else if (!timed(f)) {
       // A file never timed: one cell in place of its timing figures, then its Mutants caught, which no run gives.
       const none = cell('Not timed yet', 'tests-untimed');

@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh"
 
 # Bug it catches: the brief of a stabilise card said the file must not cost more than 1.10 times what it costs on
 # main's code, "the CPU seconds above only when that run gives none", which reads as 1.10 times those CPU seconds;
@@ -22,12 +23,10 @@ t_h31stabbrief() {
 
 # Bug it catches: a failed main run must explain the median comparison, and a silent changed run needs CPU time.
 t_h31speedwhy() {
-  local wt=$T/$CASE/cards/c7 c
+  local wt=$T/$CASE/cards/c7
   setup '[]'
   echo slow > "$R/f.test.sh" && git -C "$R" add f.test.sh && git -C "$R" commit -qm 'a slow test' || fail "main's file"
-  for c in 21 22 23; do
-    jq -cn --argjson c "$c" '{time: "2026-11-01T00:00:00Z", how: "full", sha: "abc", files: {"f.test.sh": {result: "ok", sec: $c, cpu: $c}}}' >> "$ST/suiteruns.jsonl"
-  done
+  tctimes f.test.sh 21 22 23
   echo 'grep -q fast f.test.sh' > "$STUB/mainrun-cmd"
   git -C "$R" worktree add -q --detach "$wt" && echo fast > "$wt/f.test.sh" && git -C "$wt" add -A || fail "the card's change could not be staged"
   # shellcheck disable=SC2016 # expanded in fx_in's shell

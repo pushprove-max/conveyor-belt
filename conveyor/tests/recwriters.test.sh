@@ -9,6 +9,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # qrec()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/recwriters.sh" # snapfeed(), mkflock(), holdlock(), checkwait(), qmoved(), qmovedok()
 
@@ -435,12 +436,10 @@ t_reclist() {
 # (speedproof.sh speedproof(): 10 CPU s on main's code, 4 now), a push its pre-push hook refuses (push(): kind check, naming the check) and
 # the closed line of a card main already fixes (closed()).
 t_recother() {
-  local wt=$T/$CASE/cards/c7 c
+  local wt=$T/$CASE/cards/c7
   setup '[]'
   echo slow > "$R/f.test.sh" && git -C "$R" add f.test.sh && git -C "$R" commit -qm 'a slow test' || fail "main's file"
-  for c in 9 10 11; do
-    jq -cn --argjson c "$c" '{time: "2026-11-01T00:00:00Z", how: "full", sha: "abc", files: {"f.test.sh": {result: "ok", sec: $c, cpu: $c}}}' >> "$ST/suiteruns.jsonl"
-  done
+  tctimes f.test.sh 9 10 11
   # The file costs 10 CPU s on main's code (speedproof()'s run of it there, #1864) and 4 with the change.
   echo 'printf "TESTRUN sec\tf.test.sh\t1\t%s\n" "$(grep -q fast f.test.sh && echo 4 || echo 10)" > "$CONVEYOR_TEST_LOG/r"' > "$STUB/mainrun-cmd"
   printf '%s\n' '#!/usr/bin/env bash' 'echo "push-checks: FAILED fast-checks" >&2; exit 1' > "$R/.git/hooks/pre-push" && chmod +x "$R/.git/hooks/pre-push"

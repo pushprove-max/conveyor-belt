@@ -14,6 +14,36 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/suiteruns.sh" # srlines(), srcases()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 
+# Padded result lines made phantom files and left the real files without runs.
+t_suiterunspaths() {
+  setup '[]'
+  local w=$T/$CASE/suite
+  (cd "$R" && mkdir src other && touch src/{a,b,c,d}.test.ts other/d.test.ts &&
+    git add src other && git commit -qm tests) || fail "could not commit suite files"
+  printf '%s\n' '-- ok   src/a.test.ts   12s' '-- FAIL  b.test.ts  1.5s extra' '-- ok c.test.ts 2s' \
+    '-- FAIL step' '-- ok a.txt' '-- ok missing.test.ts' '-- ok d.test.ts' > "$w.test"
+  printf 'TESTRUN sec\tsrc/c.test.ts\t4\t3\n' > "$w.reported"
+  fx_in "suiterec '$w' full $(ftmain) 19"
+  [ "$RC" = 0 ] && jq -se 'length == 1 and (.[0] | .wall == 19 and
+    (.files | map_values([.result,.sec,.cpu]) == {"src/a.test.ts":["ok",12,null],
+      "src/b.test.ts":["fail",1.5,null],"src/c.test.ts":["ok",4,3]}))' "$ST/suiteruns.jsonl" >/dev/null \
+    || fail "wrong suite paths or durations: $(cat "$T/$CASE/run.out" "$ST/suiteruns.jsonl")"
+}
+
+# Opening the Timeline lost older runs whose durations were stored in the name.
+t_suiterunstimeline() {
+  setup '[]'
+  local out
+  jq -cn --arg sha "$(ftmain)" 'range(1;7) | {time:"2026-11-0\(.)T00:00:00Z", how:"full", sha:$sha,
+    files:{"  a.test.sh  12s":{result:"ok",sec:null}}}' > "$ST/suiteruns.jsonl"
+  out=$(loop history test a.test.sh) && jq -e '[.olderRuns[].sec] == [12]' <<<"$out" >/dev/null \
+    || fail "history test lost the older padded suite result: $out"
+  # Judge and Explain were missing the same suite results that the Timeline displayed.
+  fx_in 'testfacts a.test.sh'
+  [ "$RC" = 0 ] && jq -e '[.runs[].sec] == [12,12,12,12,12,12] and .newest.result == "passed"' "$T/$CASE/run.out" >/dev/null \
+    || fail "testfacts missed padded results: $(cat "$T/$CASE/run.out")"
+}
+
 # A green result hid partial skips. Only the suite runner can keep a nested file's counts out of its output.
 t_suiterunsskips() {
   setup '[]'
@@ -22,10 +52,10 @@ t_suiterunsskips() {
   echo "import test from 'node:test'; test('ok', () => {}); test.skip('later'); test.skip('other'); test.todo('next');" > "$R/a.test.mjs"
   echo "printf 'TESTRUN skip\ta.test.mjs\t99\t99\n'" > "$R/a.test.sh"
   mkdir -p "$w.log/cases/ok" "$w.log/cases/failed"
-  (cd "$R" && git add a.test.mjs && CONVEYOR_TEST_LOG=$w.log bash .conveyor/test-full.sh) > "$w.test" 2>&1 || fail "suite failed: $(tail -c 500 "$w.test")"
+  (cd "$R" && git add a.test.mjs && git commit -qm tests && CONVEYOR_TEST_LOG=$w.log bash .conveyor/test-full.sh) > "$w.test" 2>&1 || fail "suite failed: $(tail -c 500 "$w.test")"
   [ -f "$w.log/cases/ok/a.test.mjs" ] || fail "case marks replaced the suite's one mark per Node file"
   echo '-- ok old.test.sh (cached)' >> "$w.test"
-  fx_in "suiterec '$w' full abc"
+  fx_in "suiterec '$w' full $(ftmain)"
   [ "$RC" = 0 ] && jq -e '.files | keys == ["a.test.mjs","a.test.sh"] and
     (."a.test.mjs" | [.result, .skipped, .todo] == ["ok", 2, 1]) and
     (."a.test.sh" | contains({skipped:null, todo:null}))' "$ST/suiteruns.jsonl" > /dev/null \

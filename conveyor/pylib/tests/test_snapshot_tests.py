@@ -351,6 +351,39 @@ class LiveActs(unittest.TestCase):
             self.assertEqual([x["id"] for x in got], [x[0] for x in acts])
 
 
+class SuitePaths(unittest.TestCase):
+    def test_old_durations_made_phantom_rows_and_hid_the_real_run(self):
+        facts = importlib.import_module("pylib.snapshot.facts")
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, False)
+            sha = commit(main, "suite", {"src/a.test.ts": "", "other/a.test.ts": ""})
+            path = os.path.join(st, "suiteruns.jsonl")
+            line = jl({"time": "2026-11-09T00:00:00Z", "how": "full", "sha": sha, "files": {
+                "  src/a.test.ts   12s": {"result": "ok", "sec": None},
+                "a.test.ts": {"result": "fail"}, "step": {"result": "fail"}}})
+            write(path, line)
+            snapfix.gitdo(main, "rm", "-q", "src/a.test.ts")
+            snapfix.gitdo(main, "commit", "-qm", "remove")
+            pk = os.path.join(main, ".conveyor", "project.json")
+            pack = facts.readjson(pk)
+            pack["test"]["cardSpine"] = ["src/a.test.ts"]
+            write(pk, json.dumps(pack))
+            f = facts.Facts(st, facts.parse(snapfix.snapargs(main, d, LIMITS)))
+            part = tests.testspart(f, [], {}, "2026-11-01", None, None, [])
+            # The live Spine lost padded durations and each rebuild reread the same commit tree.
+            tabs = importlib.import_module("pylib.snapshot.tabs")
+            files = importlib.import_module("pylib.snapshot.testfiles")
+            fresh = facts.Facts(st, facts.parse(snapfix.snapargs(main, d, LIMITS)))
+            with mock.patch.object(files, "git", wraps=files.git) as git:
+                live = tabs.summary(fresh, {}, [], tabs.Owners([], []), [])
+            self.assertEqual(live["spine"]["total"], 12)
+            self.assertFalse([call for call in git.call_args_list if call.args[1] == "ls-tree"])
+            self.assertEqual([(x["file"], r["sec"], r["result"]) for x in part["files"] for r in x["runs"] if r.get("whole")],
+                             [("src/a.test.ts", 12, "ok")])
+            with open(path, encoding="utf-8") as stream:
+                self.assertEqual(stream.read(), line)
+
+
 class HandRuns(unittest.TestCase):
     """One build on a state folder whose suiteruns.jsonl has a whole-suite run, then two newer lines with wall null: a
     line written by hand in the shape the Foreman wrote (how full, with a note), then a run of chosen files by hand

@@ -2,6 +2,15 @@
 # Case helpers from testcards.test.sh that other case files use too: each file that uses one sources this file.
 
 # The helpers are named tc*: every case file is sourced into one shell, so a name another file uses would replace its.
+# Record timings at the commit that contains the test so the Tests part can resolve it.
+tctimes() { # <file> <CPU seconds>...
+  local file=$1 sha
+  shift
+  sha=$(git -C "$R" rev-parse HEAD) && jq -cn --arg sha "$sha" --arg f "$file" --args '
+    $ARGS.positional[] | tonumber as $c | {time: "2026-11-01T00:00:00Z", how: "full", sha: $sha,
+      files: {($f): {result: "ok", sec: $c, cpu: $c}}}' "$@" >> "$ST/suiteruns.jsonl" || fail "suite timings for $file"
+}
+
 # A case folder with no open issue and the rule off. Main holds f.test.sh (`echo slow`, its median on record 10 CPU s)
 # and g.test.sh (`echo other`), pushed. Each run under cards/mainrun/ runs the file test.fileCommand names
 # (CONVEYOR_TEST_FILE), names its cases one and two as passed, and times it at the CPU seconds $STUB/cpu-<file> holds
@@ -9,11 +18,9 @@
 # CPU seconds, so the pack's test.splitAllowance, 1, counts.
 tcsetup() {
   setup '[]'
-  local c; for c in 9 10 11; do
-    jq -cn --argjson c "$c" '{time: "2026-11-01T00:00:00Z", how: "full", sha: "abc", files: {"f.test.sh": {result: "ok", sec: $c, cpu: $c}}}' >> "$ST/suiteruns.jsonl"
-  done
   echo 'echo slow' > "$R/f.test.sh"; echo 'echo other' > "$R/g.test.sh"
   git -C "$R" add f.test.sh g.test.sh && git -C "$R" commit -qm 'two tests' && git -C "$R" push -q origin main || fail "main's files"
+  tctimes f.test.sh 9 10 11
   cat > "$STUB/mainrun-cmd" <<'EOF'
 f=${CONVEYOR_TEST_FILE:-}; [ -n "$f" ] || exit 0
 ! awk -F '\t' -v f="$f" '$1 == "fail" && $2 == f && $3 != "" { e = 1 } END { exit !e }' "${CONVEYOR_TEST_RERUN:-/dev/null}" || exit 0

@@ -86,6 +86,7 @@ t_fullpush() {
 # t_fullanyway.)
 t_fullred() {
   ftcopy ft_landed ftlandmake
+  tune '.tests.patterns = ["*.test"]'
   local A O0 c s
   ftsuite; : > "$STUB/full-slow"
   A=$(ftmain); O0=$(ftorigin)
@@ -99,7 +100,7 @@ t_fullred() {
   # Its wall is the run's own seconds, not its files' summed: the Suite speed box's full-suite wall time. Bug caught: a
   # writer that kept 0, or the files' seconds summed (none here), for a run that took a second more (full-slow).
   [ "$(jq -sc --arg a "$A" 'map([.how, .sha == $a, (.wall | numbers >= 1), (.files | map_values(.result))])' "$ST/suiteruns.jsonl" 2>&1)" \
-    = '[["full",true,true,{"ok.test":"ok","code.test":"fail","old.test":"fail","flaky.test":"fail","net.test":"fail"}]]' ] \
+    = '[["full",true,true,{"ok.test":"ok","code.test":"fail","old.test":"fail","flaky.test":"fail"}]]' ] \
     || fail "the whole run's files are not kept once for the Tests page: $(cat "$ST/suiteruns.jsonl" 2>&1)"
   [ "$(ftl '[.cases[] | [.case, .verdict, (.runs | join(","))]]')" = '[["code.test: breaks","fix","failed"],["flaky.test: flips","flaky","passed"],["net.test: fetch","declined","failed"],["old.test: old","unconfirmed","failed"]]' ] \
     || fail "the failed cases are not judged from one rerun each: $(ftl .cases)"
@@ -561,7 +562,7 @@ t_fullyieldsec() {
     deps() { :; }; slot_pool() { :; }; suitereuse() { return 1; }; suitekeep() { return 1; }
     tests() { printf "2\n3\n" >> "$CONVEYOR_TEST_YIELD"; echo "-- ok a.test.sh" > "$1.test"; }
     fullrun run "$(git rev-parse HEAD)" '\''bash full'\'' "" || exit 1
-    echo "-- ok a.test.sh" > "$T/$CASE/x.test"; suiterec "$T/$CASE/x" release abc 3 && suiterec "$T/$CASE/x" full abc 3 null \
+    echo "-- ok a.test.sh" > "$T/$CASE/x.test"; suiterec "$T/$CASE/x" release "$(git rev-parse HEAD)" 3 && suiterec "$T/$CASE/x" full "$(git rev-parse HEAD)" 3 null \
       && jq -c '\''[.how, (if has("yieldSec") then .yieldSec else "none" end)]'\'' "$SUITERUNS" > "$T/$CASE/rec"'
   [ "$RC" = 0 ] && [ "$(ftl '[.state, .yieldSec]')" = '["passed",5]' ] \
     || fail "the run's line does not carry yieldSec 5 (rc $RC): $(ftl .) $(tail -c 300 "$T/$CASE/run.out")"

@@ -2,6 +2,12 @@
 # The test files in the snapshot (README.md, The test files in the snapshot): the snapshot's tests part, and the
 # command that sets the pack's test settings the Board saves (conveyor.sh test-settings).
 
+# Read the same commit paths as the Python snapshot for the Timeline and the shell Tests part.
+suitehistory() {
+  [ -s "$SUITERUNS" ] || return 0
+  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.snapshot.suitefiles "$MAIN" "${SUITERUNS%/*}" < "$SUITERUNS"
+}
+
 # The part counts only what is on or after the test history's start (histstart(), below): each file's runs, failed
 # steps, failures, flaky entries and what they give (cpu, median, change, usual, slower); the records keep every line.
 # The snapshot's tests part, read from the card records (recs, olds: a retried card's runs count too), the pack, the
@@ -467,9 +473,10 @@ RUNDEFS='def testruns($ls; $su): ($ls[] | . as $l | (.times | objects) as $t | (
 # <file>`, GET /older of the page server): {file, olderRuns, olderEdits}, each newest first, as runs and edits have
 # them. The snapshot does not carry them, so it does not grow with every run on record (#251).
 testolder() {
-  local ln st
+  local ln st su
+  su=$(suitehistory) || return 1
   ln=$(testlines) || return 1; st=$(histstart) # as the Tests part, no run before the test history's start (HISTFROM)
-  printf '%s\n' "$ln" | jq -cRn --arg f "$1" --arg st "$st" --argjson keep "$TESTKEEP" --slurpfile su <(jq -cR 'fromjson? | objects' "$SUITERUNS" 2>/dev/null) --slurpfile sv <(testsurvey) "$RUNDEFS$HISTFROM"'
+  printf '%s\n' "$ln" | jq -cRn --arg f "$1" --arg st "$st" --argjson keep "$TESTKEEP" --slurpfile su <(printf '%s' "$su") --slurpfile sv <(testsurvey) "$RUNDEFS$HISTFROM"'
     [inputs | fromjson? | objects] | sort_by(.time) | . as $cr | (map(select(.step == "test")) | startlines($st)) as $ls
     | [testruns($ls; $su), $sv[0][] | select(.file == $f) | fromstart($st)] | sort_by(.time) as $r
     | {file: $f, olderRuns: ($r[:-$keep] | reverse | map(del(.file))), olderEdits: ([alledits($cr)[] | select(.file == $f)][$keep:])}'
@@ -516,7 +523,7 @@ testspart() { # <the first day of the 7 days, YYYY-MM-DD>
     | jq -cRn '[inputs | split("\t") | {f: .[0], c: .[1]}] | group_by(.f) | map({key: .[0].f, value: [.[].c] | unique}) | from_entries') || cs='{}'
   [ ${#ot[@]} = 0 ] || ! x=$(cd "$MAIN" && printf '%s\0' "${ot[@]}" | xargs -0 jq -cRn "$TESTEDIT_TABLE$TABLECASES" 2>/dev/null | jq -cs --slurpfile cs <(printf '%s' "$cs") '$cs[0] + add') || cs=$x
   ln=$(testlines) || return 1
-  su=$(rawok "$SUITERUNS")
+  su=$(suitehistory) || return 1
   sv=$(testsurvey)
   # The files each landed commit of a card with a failed test step changed, by its sha: {sha: [file...]}, from one git
   # call (a commit main's checkout does not have is left out). A path is a commit's key only when it is one of the
@@ -529,7 +536,7 @@ testspart() { # <the first day of the 7 days, YYYY-MM-DD>
   out=$(printf '%s\n' "$ln" | jq -cRn --arg since "$1" --argjson ctl "$CTL_V" --arg si "$si" --argjson sh "$sh" --argjson rn "$rn" --slurpfile ch <(printf '%s\n' "$ch") \
     --argjson mn "$mn" --slurpfile fs <(printf '%s' "$fs") --slurpfile fl <(printf '%s' "$fl") --slurpfile sf <(printf '%s' "$sf") --argjson keep "$TESTKEEP" --argjson days "$FLAKY_DAYS" \
     --slurpfile cs <(printf '%s' "$cs") --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") --argjson ru "$ru" --rawfile all <(printf '%s\0' "${tf[@]}") \
-    --slurpfile hv <(printf '%s' "$hv") --slurpfile px <(printf '%s' "$px") --slurpfile mu <(cat "$MUTS"/*.json 2>/dev/null | jq -c 'objects' 2>/dev/null) --rawfile mq "$(rawok "$MUTS/asked")" --rawfile su "$su" --slurpfile sv <(printf '%s' "$sv") --slurpfile last <(jq -ce 'objects' "$TESTRULES" 2>/dev/null || echo null) \
+    --slurpfile hv <(printf '%s' "$hv") --slurpfile px <(printf '%s' "$px") --slurpfile mu <(cat "$MUTS"/*.json 2>/dev/null | jq -c 'objects' 2>/dev/null) --rawfile mq "$(rawok "$MUTS/asked")" --rawfile su <(printf '%s' "$su") --slurpfile sv <(printf '%s' "$sv") --slurpfile last <(jq -ce 'objects' "$TESTRULES" 2>/dev/null || echo null) \
     --rawfile rl "$(rawok "$TESTRULESLOG")" --argjson shown "$TESTRULES_SHOWN" --rawfile tf "$(rawok "$TAFILED")" \
     --slurpfile tc <(jq -c '[.cards | arrays | .[] | objects | select(.file | type == "string") | {file, time, card: ((.card | strings) // null), id: ((.id | strings) // null), issue: null}]' "$TACARDS" 2>/dev/null || echo '[]') \
     --slurpfile tj <(cat "$TESTACTS"/*.json 2>/dev/null | jq -c 'objects | select(.action == "judge" and .state == "done" and (.file | type) == "string" and (.waits | type) == "array") | {file, end, waits}' 2>/dev/null) "$HISTFROM"'(($ctl | objects | .testsFrom) // "") as $st | $fs[0] as $fs | ($fl[0] | if (.entries | type) == "array" then .entries |= map(fromstart($st)) else . end) as $fl | $sf[0] as $sf | ($all | split("\u0000") | map(select(. != ""))) as $all | $hv[0] as $hv | $px[0] as $px | '"$JSONL$OWNERS$FAILURE$RUNDEFS$FLAKYAGAIN"'
@@ -616,7 +623,7 @@ testspart() { # <the first day of the 7 days, YYYY-MM-DD>
   nv=$(neverwhy "$(jq -c '[.files[] | select((.everRun | not) and (.removed | not)) | .file]' <<<"$out")") || nv='{}'
   packget test.report rp 2>/dev/null && [ -n "$rp" ] || rp=null
   cp=$(cpuplan 2>/dev/null) || cp=null
-  jq -c --slurpfile nv <(printf '%s' "$nv") --argjson rp "$rp" --argjson cp "$cp" --rawfile su "$su" "$JSONL$HISTFROM$SPTIMED"'(.settings.historyStart // "") as $st | $nv[0] as $nv | ($su | jsonl | map(fromstart($st))) as $su | .files |= map(.neverRun = ($nv[.file] // null))
+  jq -c --slurpfile nv <(printf '%s' "$nv") --argjson rp "$rp" --argjson cp "$cp" --rawfile su <(printf '%s' "$su") "$JSONL$HISTFROM$SPTIMED"'(.settings.historyStart // "") as $st | $nv[0] as $nv | ($su | jsonl | map(fromstart($st))) as $su | .files |= map(.neverRun = ($nv[.file] // null))
     | .settings.report = $rp | .settings.cpuTime = $cp | .suite = ($su | suitetimed | if . == null then null else {time, cpu} end)' <<<"$out"
 }
 # Why a test file of main's checkout with no run on record never ran (#189), when the engine can tell, for the
