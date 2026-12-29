@@ -918,6 +918,9 @@ Keys on the page:
   rollback, pin, unpin, sync, check, update, cancel, and retry entries. **Open Conveyor Update details** opens the
   Conveyor Update modal on its **Overview & Status** tab. The rollback and pin entries open the modal on its
   **Versions, Pin & Rollback** tab. Both tabs have **Auto-update settings →** to jump to **Rules › All projects**.
+  - If the release check fails and Conveyor knows of no update, Pulse, Rules and Health show **Check failed**
+    and the reason. In a blocked update, the scope table shows **Pre-check passed** only after step 2.
+    Until then, it shows **Not checked** for projects without a pin or a failed pack check.
   - **Overview & Status** shows the current version, any active pin banner, drift warnings, the machine-wide update
     scope table, and collapsible release notes. While draining or applying, it shows a 5-step progress list. When
     blocked before restart, it shows the pre-check output and **Sync Board** when the Board differs from the build

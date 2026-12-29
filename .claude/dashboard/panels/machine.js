@@ -462,6 +462,7 @@
       modeLine.append(chk, openV);
     }
     const items = [modeLine];
+    if (status.error) items.push(ctx.text.fill(h('span', 'board-note'), status.error, null, new Set(), 'declined'));
     if (!admin) items.push(h('span', 'upd-admin-lock', 'Read-only: signed in as a member. An admin manages Conveyor updates.'));
     if (pol.mode !== 'off') {
       const chLine = h('div', 'upd-rules-line');

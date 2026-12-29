@@ -479,6 +479,12 @@
     return null;
   }
 
+  function failedCheckChip(cu, state, upd) {
+    const error = nonEmpty(cu.error);
+    if (!error || upd || (state !== 'uptodate' && state !== 'off')) return null;
+    return { label: 'Check failed', tone: 'warn', spinner: false, error };
+  }
+
   function pulseVerChip(state, pin, drift, w, lat, run, upd) {
     if (state === 'pinned' && pin) return { label: `Pinned (${pin.version})`, tone: 'purple', spinner: false };
     if (state === 'blocked') return { label: drift.drift ? 'Blocked · Drift' : 'Blocked', tone: 'bad', spinner: false };
@@ -530,15 +536,16 @@
     const drift = driftOf(cu);
     const checking = opts.checking === true;
     const upd = hasUpdate(cu);
+    const failure = failedCheckChip(cu, state, upd);
     const checkedPart = typeof opts.checkedAgo === 'string' && opts.checkedAgo
       ? `Checked ${opts.checkedAgo}`
       : (nonEmpty(cu.checkedAt) ? 'Checked recently' : 'Not checked yet');
     return {
       state,
-      verChip: pulseVerChip(state, pin, drift, w, lat, run, upd),
+      verChip: failure || pulseVerChip(state, pin, drift, w, lat, run, upd),
       versionLine: pulseVersionLine(cu, drift, run),
       policyLabel: pol.channel ? pulsePolicyLabel(pin, pol) : UNKNOWN_POLICY,
-      metaLine: checking ? 'Checking GitHub releases…' : pol.channel ? `${checkedPart} · ${channelLabel(pol.channel)}` : '',
+      metaLine: checking ? 'Checking GitHub releases…' : failure ? failure.error : pol.channel ? `${checkedPart} · ${channelLabel(pol.channel)}` : '',
       drift,
       actions: pulseActions(pin, drift, run, upd, admin, checking),
       readonlyNote: admin ? null : 'Checking and updating Conveyor requires an Admin account.',
@@ -688,10 +695,12 @@
       ...(pin ? [{ id: 'unpin', label: 'Unpin', primary: true }] : []),
       { id: 'check', label: checking ? 'Checking…' : 'Check now', primary: false, disabled: checking },
     ], admin);
-    return healthRow('conveyor-version', 'Conveyor version', healthVerChip(state, pin, w),
-      healthVerText(cu, state, pin, drift, run, lat, w, upd), {
+    const failure = failedCheckChip(cu, state, upd);
+    const text = healthVerText(cu, state, pin, drift, run, lat, w, upd);
+    return healthRow('conveyor-version', 'Conveyor version', failure || healthVerChip(state, pin, w),
+      failure ? `${text} · ${failure.error}` : text, {
         actions,
-        next: healthVerNext(state, pin, pol, ref, w, run, lat, checkedPart, pinAgo, cu.autoSkipReason),
+        next: failure ? '' : healthVerNext(state, pin, pol, ref, w, run, lat, checkedPart, pinAgo, cu.autoSkipReason),
         output: outputText ? { tail: outputText, label: 'Show output' } : null,
         readonlyNote: admin ? null : 'Admin only',
       });
@@ -781,7 +790,7 @@
     const upd = hasUpdate(cu);
     const activeN = activeCardsOf(cu, opts);
     const out = [
-      { label: 'Open Conveyor Update details', hint: paletteStatusHint(state, pin, drift, w, lat, run, upd), group: 'Update', act: 'update-details' },
+      { label: 'Open Conveyor Update details', hint: failedCheckChip(cu, state, upd)?.label || paletteStatusHint(state, pin, drift, w, lat, run, upd), group: 'Update', act: 'update-details' },
       { label: 'Auto-update settings (Rules › All projects)', hint: pol.channel ? `Mode: ${pol.mode} · ${pol.channel}` : UNKNOWN_POLICY, group: 'Update', dest: 'rules', sub: 'projects' },
       { label: 'Open Telemetry › Health', hint: 'Version, launcher & service checks', group: 'Update', dest: 'telemetry', sub: 'health' },
     ];
@@ -929,7 +938,10 @@
     if (pin) return { label: `Pinned at ${pin.version}`, tone: 'purple' };
     if (state === 'blocked') return { label: 'Update blocked', tone: 'bad' };
     if (state === 'draining' || state === 'applying') return { label: opVerb(workerOf(cu)?.kind), tone: 'info' };
-    if (hasUpdate(cu) && lat) return { label: `${run.version ? `${run.version} → ` : ''}${lat.version} available`, tone: 'info' };
+    const upd = hasUpdate(cu);
+    if (upd && lat) return { label: `${run.version ? `${run.version} → ` : ''}${lat.version} available`, tone: 'info' };
+    const failure = failedCheckChip(cu, state, upd);
+    if (failure) return failure;
     return { label: run.version ? `Up to date (${run.version})` : 'Up to date', tone: 'ok' };
   }
 
@@ -948,6 +960,7 @@
     runningOf,
     latestOf,
     workerOf,
+    isBlockedLive,
     channelLabel,
     policyDetailsOf,
     validateWindow,

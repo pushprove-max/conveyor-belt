@@ -398,6 +398,7 @@
     }
     left.append(arrow, meta);
     const statusChip = ctx.R.rulesStatusChipOf(cu);
+    if (statusChip.error) left.append(ctx.fillText(h('div', 'ct-muted'), statusChip.error));
     const chipLabel = state === 'blocked' ? 'Stopped before restart' : (pin ? 'Pinned · auto-update paused' : statusChip.label);
     hero.append(left, ctx.chipEl(chipLabel, statusChip.tone, state === 'applying'));
     return hero;
