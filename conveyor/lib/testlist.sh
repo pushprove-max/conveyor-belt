@@ -727,6 +727,7 @@ mainlinks() { # <worktree> <the commit last tested on> [key]
 # test file, one to a test file whose last pass names more inputs than cachewhole() allows, and one of a key with a *
 # (src/x/**), as a file added under it is one no pass read. Prints nothing when the file or the pack cannot be read.
 linkslive() { # <worktree>
+  [ -f "$1/.conveyor/test-links.json" ] || return 0
   local s t p
   t=$(tc_allreads "$1" | awk -F'\t' -v w="$(cachewhole "$1")" 'NF - 3 <= w' | cut -f3-) || return 1
   s=$({ jq -r 'objects | keys[]' "$1/.conveyor/test-links.json" 2>/dev/null; cut -f1 <<<"$t"; } | awk NF | LC_ALL=C sort -u | testpaths) || return 0

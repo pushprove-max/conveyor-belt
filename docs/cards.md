@@ -2262,6 +2262,8 @@ Other files that passed stay out, even if they passed on the second try or the r
 used `all`. The push panel and log show the counts. A second failure keeps the passes that still apply.
 When the push reaches the remote, Conveyor clears this record. For tests before a pull request merge,
 Conveyor clears the separate record when the pull request merges.
+Before an idle merge or during release preparation, Conveyor skips files that passed before the push
+on the same commit. It still runs files that failed in the last merge attempt.
 After all searches finish, Conveyor files one main-fix card that names the failed tests and the landings
 it found. If Conveyor refuses a file, such as a shared helper, it reports why and records the other tests.
 If the search stops early, the next push tests the files again.

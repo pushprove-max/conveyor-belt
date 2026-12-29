@@ -10,6 +10,15 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
 
+# A project without test links paid for the full cache read on every selection.
+t_linkabsent() {
+  setup '[]'
+  rm -f "$R/.conveyor/test-links.json" || fail "remove fixture links"
+  fx_in 'tc_allreads() { touch "$STUB/read"; }
+    [ ! -f "$R/.conveyor/test-links.json" ] && linksto "$R" <<<a.txt'
+  [ "$RC" = 0 ] && [ ! -e "$STUB/read" ] || fail "linksto read manifests without links: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: a key matched within one folder only, so src/x/** gave a file 7 folders deep no linked test, in the
 # card's list and in narrow selection (testsel() read only the key that is the path), and main went red. Bug it catches
 # too: src/x/* began to cross a /, so src/x/a/b.ts got its test.

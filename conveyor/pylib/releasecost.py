@@ -6,6 +6,17 @@ import sys
 from pathlib import Path
 
 
+def read_rulings(rows):
+    for number, line in enumerate(rows, 1):
+        try:
+            row = json.loads(line)
+        except ValueError as exc:
+            raise ValueError(f"{rows.name} line {number}: {exc}") from exc
+        if not isinstance(row, dict):
+            raise TypeError(f"{rows.name} line {number}: expected a ruling")
+        yield row
+
+
 def rulings(logs):
     for log in logs:
         try:
@@ -13,14 +24,7 @@ def rulings(logs):
         except FileNotFoundError:
             continue
         with rows:
-            for number, line in enumerate(rows, 1):
-                try:
-                    row = json.loads(line)
-                except ValueError as exc:
-                    raise ValueError(f"{log} line {number}: {exc}") from exc
-                if not isinstance(row, dict):
-                    raise TypeError(f"{log} line {number}: expected a ruling")
-                yield row
+            yield from read_rulings(rows)
 
 
 def release_fix(issue, run):
@@ -55,6 +59,38 @@ def chosen(row, issue):
         return False
     matches = [label.removesuffix(" (Recommended)") for label in labels if label.partition(" ")[0] == number]
     return matches == [number] or matches == [f"{number} {issue['title']}"]
+
+
+def ordered(row):
+    """Require a complete order, including the owner's reminder about an earlier order."""
+    a = row.get("answer")
+    if row.get("source") != "prompt" or not isinstance(a, str):
+        return False
+    order = r"build (?:all of them|them all|all (?:the )?(?:cards|issues|waves))"
+    return re.fullmatch(
+        rf"(?:(?:please |i want you to )?{order}|i told you to {order}(?:\. why are you asking me again)?)[.!]?",
+        " ".join(a.lower().split())) is not None
+
+
+def send_rulings(rows):
+    """Send picker answers and release approvals without forwarding private messages."""
+    for number, row in enumerate(read_rulings(rows), 1):
+        if row.get("void") is True:
+            continue
+        if row.get("void") is not None and row["void"] is not False:
+            raise ValueError(f"{rows.name} line {number}: invalid void flag")
+        source = row.get("source")
+        if source == "ask":
+            sent = {key: row.get(key) for key in ("id", "utc", "source", "question", "answer", "pick")}
+        elif source in ("prompt", "standing"):
+            if row.get("answer") in (None, ""):
+                continue
+            if not isinstance(row["answer"], str):
+                raise ValueError(f"{rows.name} line {number}: expected a text answer")
+            sent = {"id": row.get("id"), "source": source, "answer": "build all of them" if ordered(row) else True}
+        else:
+            continue
+        print(json.dumps(sent))
 
 
 def check(issue, paths, logs, fix):
@@ -100,7 +136,7 @@ def check(issue, paths, logs, fix):
             continue
         if free and not settings and row.get("source") in ("standing", "prompt") and row.get("answer"):
             return
-        if chosen(row, issue):
+        if chosen(row, issue) or ordered(row):
             return
         q = row.get("question")
         if (row.get("source") != "ask" or not isinstance(q, str)
@@ -115,6 +151,14 @@ def check(issue, paths, logs, fix):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--send":
+        try:
+            with Path(sys.argv[2]).open() as rows:
+                send_rulings(rows)
+        except (ValueError, OSError, TypeError) as error:
+            sys.exit(f"conveyor: cannot send rulings: {error}")
+        sys.exit(0)
+
     from . import releaseoverlap
     from .snapshot.records import adopted
     from .snapshot.upnext import repair_title

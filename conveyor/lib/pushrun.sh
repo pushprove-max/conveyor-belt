@@ -187,6 +187,43 @@ pushresume() {
   echo "conveyor: $resume" >&2
 }
 
+pushsaved() { # <pass file>, saved holds its lines
+  if [ ${#saved[@]} = 2 ] && jq -es 'def files: type == "array" and all(type == "string" and length > 0 and (test("[\n\r]|(^|/)\\.\\.(/|$)|^/") | not));
+    length == 1 and (.[0] | keys == ["flaky","passed"] and (.passed | files)
+      and (.flaky | . == null or (keys == ["files","issues"] and (.files | files)
+        and (.issues | type == "array" and all(type == "number")))))' <<<"${saved[1]}" >/dev/null; then
+    return 0
+  fi
+  echo "conveyor: $1 line 2: invalid push results or extra lines; running the push checks again" >&2
+  return 1
+}
+
+# A different base can add tests to the PR. Keep only the overlap, never a failed PR file.
+pushprpasses() {
+  local saved=() selected oid='[0-9a-f]{40}([0-9a-f]{24})?'
+  mapfile -t saved < "$PUSHED.tested" || return 1
+  if ! [[ ${saved[0]:-} =~ ^$oid(\ batch(\ all)?\ ($oid(\ $oid)?)?)?(\ checks)?$ ]]; then
+    echo "conveyor: $PUSHED.tested line 1: invalid push pass key; running the push checks again" >&2
+    return 0
+  fi
+  [ "${saved[0]%% *}" = "$sha" ] && [[ ${saved[0]} != *" checks" ]] || return 0
+  [ ${#saved[@]} != 1 ] || return 0
+  pushsaved "$PUSHED.tested" || return 0
+  selected=$(printf '%s\n' "${fs[@]}" | jq -Rnc --argjson prior "$carried" --rawfile failed /dev/fd/3 --slurpfile pass /dev/fd/4 '
+    [inputs] as $due | ($pass[0].passed - ($failed | split("\n"))) as $ok |
+    ($due - $ok) as $run | {run:$run, keep:($prior + ($due - $run))}' 3<<<"$priorfailed" 4<<<"${saved[1]}") || return 1
+  carried=$(jq -c .keep <<<"$selected") || return 1
+  mapfile -t fs < <(jq -r '.run[]' <<<"$selected")
+}
+
+# The search may probe the same landing for several failed files in succession.
+pushprobe() {
+  [ "$probe" != "$1" ] || return 0
+  probe=''
+  pushwt "$wt.at" "$1" || return 1
+  probe=$1
+}
+
 pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   local c=$1 n=$2 sha=$3 wt=$CARDS/pushtest lands=() fs=() bad=() l f s i tc fc lm by old what why='' all='' x took=$SECONDS tested=${PUSHTESTED:-$PUSHED.tested}
   local -A fat=() # why each failed file failed (pushfile()), which the reason gives after the landing that broke it
@@ -223,15 +260,11 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   [ ! -f "$tested" ] || mapfile -t saved < "$tested"
   if [ "${saved[0]:-}" = "$pass" ]; then
     [ ${#saved[@]} = 1 ] && return 0
-    if [ ${#saved[@]} = 2 ] && jq -es 'def files: type == "array" and all(type == "string");
-      length == 1 and (.[0] | keys == ["flaky","passed"] and (.passed | files)
-        and (.flaky | . == null or (keys == ["files","issues"] and (.files | files)
-          and (.issues | type == "array" and all(type == "number")))))' <<<"${saved[1]}" >/dev/null; then
+    if pushsaved "$tested"; then
       PUSHPASS=$(jq -c .passed <<<"${saved[1]}")
       PUSHFLAKY=$(jq -c '.flaky // empty' <<<"${saved[1]}")
       return 0
     fi
-    echo "conveyor: $tested line 2: invalid push results or extra lines; running the push checks again" >&2
   fi
   rm -f "$wt.log" "$wt.at.log"
   # When batch checks are due, a push the run cannot test is not made: it fails, kind transport,
@@ -278,6 +311,12 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     what='changed by the landings since the last push'
     [ -z "$linkcommits" ] || what+=' or linked to a deferred card with no issue'
     [ -z "$priorfailed" ] || what+=' or failed in the last push'
+  fi
+  if [ "$tested" = "$PUSHED.prtested" ] && [ ${#fs[@]} != 0 ] && [ -f "$PUSHED.tested" ] && ! pushprpasses; then
+    why="cannot read push passes from $PUSHED.tested"
+    pushwt "$wt"
+    pushreadfail
+    return 1
   fi
   if [ ${#fs[@]} != 0 ] && [ "$mode" = manifest ] && [ -n "$fc" ]; then
     local cardkey suitekey='' cachewhy=''
@@ -352,18 +391,18 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
       done
     fi
     # The runs that look for the landing that broke a file go untraced (<fresh> 1).
-    local failures=()
+    local failures=() probe=''
     for f in "${bad[@]}"; do
       pushupdate search "$f"
       by=''
       for ((i = ${#lands[@]} - 1; i >= 0; i--)); do
         l=${lands[i]}; s=${l%% *}
-        if [ "$s" != "$sha" ]; then git cat-file -e "$s:$f" 2>/dev/null && pushwt "$wt.at" "$s" && ! pushfile "$wt.at" "$f" 1 || break; fi
+        if [ "$s" != "$sha" ]; then git cat-file -e "$s:$f" 2>/dev/null && pushprobe "$s" && ! pushfile "$wt.at" "$f" 1 || break; fi
         by=$l
       done
       # The oldest landing fails it too: when the commit before that landing fails it as well, no landing broke it.
       old=''; s=${by%% *}
-      if [ -n "$by" ] && [ "$by" = "${lands[0]}" ] && git cat-file -e "$s^:$f" 2>/dev/null && pushwt "$wt.at" "$s^" && ! pushfile "$wt.at" "$f" 1; then old=1; by=''; fi
+      if [ -n "$by" ] && [ "$by" = "${lands[0]}" ] && git cat-file -e "$s^:$f" 2>/dev/null && pushprobe "$s^" && ! pushfile "$wt.at" "$f" 1; then old=1; by=''; fi
       failures+=("$f" "$f" "$by")
       read -r s l _ <<<"$by"
       if [ -n "$s" ]; then why+="${why:+, }$f (broken by the landing ${s:0:12} of $l"

@@ -173,6 +173,8 @@ Some pack settings that this site names:
     For several issues, ask “Which issues may I build?” Give each option the issue number, such as `#5`,
     alone or with the exact issue title after a space. Use the number alone if the title has a comma.
     Select the options you approve.
+    Type "build all of them" or "I want you to build all of them" as a separate message to approve each
+    issue that gives its ruling ID. A question or a condition does not count as an order.
   - `Cost:` gives the extra model calls, tokens and time per card. Copy the whole line into the question.
     For no added cost, write `Cost: none` and give the reason.
   - `Simpler:` lists each cheaper way and why you left it out, or says `none known`.
@@ -180,7 +182,9 @@ Some pack settings that this site names:
   A repair that adds no call, wait or setting can use your words or your standing approval.
   A word before an equals sign counts as a CLI setting only when it is a setting of an AI CLI, such as
   `approval_policy` or `skills.bundled.enabled`. The Foreman and the research lane send your answers
-  before they run `control release` or `control now` on another machine.
+  before they run `control release` or `control now` on another machine. For a typed message or standing
+  approval, they send the ruling ID, its source and whether it has an answer. For an order to build all
+  the issues, they send the fixed phrase "build all of them". Your full message stays on your machine.
   **Needs you** and **Cost** show [new kinds of model calls and rises in step cost](cards.md#how-a-card-goes).
   Only you can clear those notices.
 - `labels.areaPaths`: the path-to-area map. `paths` gives the area label of each path from the top of your checkout. A
