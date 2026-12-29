@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// /units's polls (hooks/units.tsx) on a build machine's feed: undated snapshots (an older Board with no clocked) and
+// Pulse's polls (hooks/units.tsx) on a build machine's feed: undated snapshots (an older Board with no clocked) and
 // clearing cached fetched maps when collect() or poll() publishes a newer feed map.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

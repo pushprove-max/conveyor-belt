@@ -4,7 +4,7 @@
 # the project's commit (servicerenew()). Sourced by conveyor.sh. `conveyor.sh take wait`: the same, after a take
 # that runs now ends (one with no wait ends at once).
 # `conveyor.sh take stale`: the line that says the project runs an old engine here, with no remote read (stalenote()):
-# nothing when it does not. The Foreman's start and /units print it.
+# nothing when it does not. The Foreman's start and Pulse print it.
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/pick.sh" || exit 1
 . "$HERE/lib/run.sh" || exit 1

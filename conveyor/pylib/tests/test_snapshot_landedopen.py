@@ -98,7 +98,7 @@ class PushBatch(unittest.TestCase):
             belt = acts.endedrows([json.loads(x) for x in lines], st, record, now, args)["endBelt"]
             self.assertEqual({k: r["track"]["steps"][5]["state"] for k, r in belt.items()},
                              {asmfix.LANDED: "now", asmfix.OPEN: "now", asmfix.UNPUSHED: "todo"})
-            # An empty label makes On the belt and /units call the later landing a push in progress.
+            # An empty label makes On the belt and Pulse call the later landing a push in progress.
             self.assertEqual(belt[asmfix.UNPUSHED]["track"]["label"], "Landed, not pushed yet")
 
     def test_manual_failed_push_keeps_yesterdays_cost_and_todays_batch(self):

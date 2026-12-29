@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # hostfile.sh <checkout> -- the one reader of "which machine and which checkout" in the host file. dashboard.sh
 # (hostof, which doctor's Board check runs through dashboard.sh --check), dashboard_server.py (conveyor_host),
-# dashboard_stream.py (config) and hooks/units-fetch.sh all ask it, so the Board, its live feed and /units never
+# dashboard_stream.py (config) and hooks/units-fetch.sh all ask it, so the Board, its live feed and Pulse never
 # disagree about one file.
 # The file: this machine's host file when there is one, else <checkout>'s committed conveyor/host.json.
 # Prints one JSON line, {host, local, main, engine, target, records, error}, and exits 0, or {host, local, error} and

@@ -383,7 +383,7 @@ class Rows(unittest.TestCase):
 
     def test_a_landed_cards_asked_follow_ups_reach_its_row_and_track(self):
         """Bug caught: a card that landed, then filed only what the owner's FILE answers asked (a filed line
-        {asked: [...]}, landfile(), lib/cardland.sh), lost them: its row kept no asked, so the Board and /units named
+        {asked: [...]}, landfile(), lib/cardland.sh), lost them: its row kept no asked, so the Board and Pulse named
         no follow-up card id, and its filed log entry counted 0 follow-ups. rows.jq gives the same."""
         up = "c20261211T013310-conveyor-belt-0"
         lines = [line("picked", time="2026-11-01T06:00:00Z", title="t"), line("landed", time="2026-11-01T06:01:00Z", sha="abc"),

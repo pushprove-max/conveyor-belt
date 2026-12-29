@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# record-cli.sh <Claude login folder> -- the demo's beats 10 (/units beside the chat) and 11 (the Foreman), recorded
+# record-cli.sh <Claude login folder> -- the demo's beats 10 (Pulse beside the chat) and 11 (the Foreman), recorded
 # from a real Claude Code session with the plugin installed, in a Docker container whose user, host and home are
 # neutral (dev, acme, /home/dev), on the invented project example/acme-api. VHS drives the session from a script
 # (cli/cli.tape) and records it; cli/run.sh sets the container up. What the session shows is the demo's timeline
-# (timeline.js, by cli/mock.js): /units reads it as the Board's live feed, and the Foreman's watchers and its retry
+# (timeline.js, by cli/mock.js): Pulse reads it as the Board's live feed, and the Foreman's watchers and its retry
 # ask it through cli/conveyor.sh. No real repository, card or GitHub call is used.
 # The login folder is a Claude Code config folder signed in on Linux (it holds .credentials.json); it is mounted
 # read-only. Writes captures/beat9.mp4 and captures/foreman.mp4 beside this script, which make.sh cuts in.

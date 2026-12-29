@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """control_cli.py <action> <repo> [<arg>...] -- the command the Board's server runs for one action, printed for
-hooks/units-fetch.sh act to run on the host, so the /units pane and the Board send the same command.
+hooks/units-fetch.sh act to run on the host, so the Pulse pane and the Board send the same command.
 
 The action is an id of .claude/dashboard/actions.json, or the action an id's Undo sends. Each is the POST /control
 action of the same name, with these exceptions: full-test-push is full-test push (Push landed), retry-fresh is retry

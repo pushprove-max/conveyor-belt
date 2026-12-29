@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""units_snap() of dashboard_stream.py: the snapshot cut to what /units draws.
+"""units_snap() of dashboard_stream.py: the snapshot cut to what Pulse draws.
 
 Bug it catches: each pushedCards row kept its whole landed line (about 35 KB), and the list keeps every card of an
-open landing pull request, so the units feed of a project that merges at a release grew past the size cap of /units
-(4.2 MB) and the pane refused it. /units reads only card and pr of a row (prCardsOf(), hooks/sources.ts)."""
+open landing pull request, so the units feed of a project that merges at a release grew past the size cap of Pulse
+(4.2 MB) and the pane refused it. Pulse reads only card and pr of a row (prCardsOf(), hooks/sources.ts)."""
 import contextlib
 import fcntl
 import importlib.util
@@ -54,9 +54,9 @@ class UnitsSnap(unittest.TestCase):
         self.assertEqual(ds.units_snap({"pushedCards": rows, "health": {"landingPr": merged}})["pushedCards"], [])
 
     def test_full_test_keeps_running_and_runs(self):
-        # Bug it catches: fullTest was cut to command and running, so /units took every engine for one that writes no
+        # Bug it catches: fullTest was cut to command and running, so Pulse took every engine for one that writes no
         # suiteStarted (hooks/sources.ts suiteStarts), and Actions showed a release stopped before its tests started
-        # in place of the older full test result; and nulling an active fullTest.running object would make /units
+        # in place of the older full test result; and nulling an active fullTest.running object would make Pulse
         # offer Run full test suite while a run holds the lock.
         # Sending the failed files of every run bloated each update. Only an array signals support.
         running = {"pid": 42, "sha": "abc1234", "since": "2026-01-02T03:04:05Z"}
@@ -129,7 +129,7 @@ class StreamDoc(unittest.TestCase):
 
     def test_a_loop_line_with_no_counts_clears_the_kept_counts(self):
         # Bug it catches: a loop that starts while the snapshot rebuilds writes loop.json with no counts (sayself);
-        # the feed laid null over recordsNow only, so /units fell back to the kept health.building 1 and showed
+        # the feed laid null over recordsNow only, so Pulse fell back to the kept health.building 1 and showed
         # a card building when none was.
         f = ds.Feed("/nonexistent", "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main", [("sample", "/nonexistent/main")], None)
         kept = {"health": {"loop": False, "building": 1, "waitingCount": 2}, "recordsNow": {"building": 1, "waitingCount": 2}}
@@ -141,7 +141,7 @@ class StreamDoc(unittest.TestCase):
 
     def test_clocked_says_whether_read_at_was_moved_by_a_host_clock_line(self):
         # Bug it catches: readAt of a snapshot read over ssh before any clock line is the host's date, not moved by how
-        # far its clock is ahead, and /units could not tell it from a moved one, so it put a kept snapshot's older test
+        # far its clock is ahead, and Pulse could not tell it from a moved one, so it put a kept snapshot's older test
         # map over the map a fetch read after it. clocked is true only for a readAt that clock_ahead() moved.
         f = ds.Feed("/nonexistent", "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main", [("sample", "/nonexistent/main")], "owner@lab")
         rec, now = f.recs[0], 1_700_000_100
@@ -156,7 +156,7 @@ class StreamDoc(unittest.TestCase):
 
     def test_record_live_stays_true_when_another_project_fails(self):
         # Bug it catches (h9208cf3a21e2): doc() exposed only the aggregate stream.live, which turned false when a second
-        # project's snapshot failed, making /units poll testmap over ssh for the healthy first project.
+        # project's snapshot failed, making Pulse poll testmap over ssh for the healthy first project.
         f = ds.Feed("/nonexistent", "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main",
                     [("bakery", "/w/bakery"), ("oven", "/w/oven")], "owner@lab")
         now = 1_700_000_100

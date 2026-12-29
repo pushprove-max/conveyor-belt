@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The snapshot (the strip-down to Conveyor): one JSON object holding everything the Conveyor
-# views show, so the dashboard and /units read one record and cannot disagree. Every object in it that names a
+# views show, so the dashboard and Pulse read one record and cannot disagree. Every object in it that names a
 # main-red fix card (card), which has no issue (issue 0), also has name: "Main is red (<commit>)" (rows.jq). Each row
 # of belt, queue.cards, landed and needsYou.blocked labelled "Split part of #<n>" (name, or kind on a queued card) whose
 # card the split of #<n> names (the umbrella's sliceCards list) also has part: {n: its 1-based place in that list, of:
@@ -290,9 +290,9 @@
 #   lane left as it was is told its change landed however many land after it.
 # pushedCards: every card whose commit was pushed on a day of the 7 days to today, or into the open landing pull
 #   request (its pr, or health.landingPr's carried) on any day, whenever it landed (metrics.cards
-#   and landed go by the landing): card, issue, sha (its landed commit), time (the push), day (the push's day on this host, as day above), and pr (the landing pull request of Land as pr its pushed line names, absent for a push to main: /units draws the cards of the open one as waiting), and for a card of the open one (its pr, or health.landingPr's carried) inPr: true (snaptail.py cuts() uses it to keep the row past PUSHKEEP). The Foreman's watcher wakes on an awaited issue's push
+#   and landed go by the landing): card, issue, sha (its landed commit), time (the push), day (the push's day on this host, as day above), and pr (the landing pull request of Land as pr its pushed line names, absent for a push to main: Pulse draws the cards of the open one as waiting), and for a card of the open one (its pr, or health.landingPr's carried) inPr: true (snaptail.py cuts() uses it to keep the row past PUSHKEEP). The Foreman's watcher wakes on an awaited issue's push
 #   from it (#4042), and names its commit from sha: landed holds only today's landings (metrics.cards' sha, each card's
-#   landed commit, names it while the push is in no pushed line yet). It holds the newest PUSHKEEP of them, by the push, and past them each card of the open one (so /units draws every card its header counts): the watcher looks once a minute, and reads
+#   landed commit, names it while the push is in no pushed line yet). It holds the newest PUSHKEEP of them, by the push, and past them each card of the open one (so Pulse draws every card its header counts): the watcher looks once a minute, and reads
 #   HISTORY for an awaited issue that is in neither this list nor metrics.cards.
 # The lists that grow with every card that lands are cut to their newest SNAPKEEP, so a snapshot read every second
 # stays bounded for those lists (README.md describes the cuts): landed, metrics.cards, cost.cards,
@@ -311,7 +311,7 @@
 # testSlots: the machine's test-slot pool (lib/slots.sh), {used: the slots a test run holds now, of: the pool's size};
 #   null when the pool cannot be read.
 # testSkip: the rule Skip the Test step (rules.testskip of the control record, testskip(), lib/testrun.sh), true or
-#   false; null when the control record cannot be read. /units leaves out the Test column of a project with it true.
+#   false; null when the control record cannot be read. Pulse leaves out the Test column of a project with it true.
 # flaky: the cases of the flaky-test record (lib/flaky.sh) with entries in the last FLAKY_DAYS days to the health
 #   record's time, or kept off (by an older entry FLAKY_KEEP keeps, or by an open flaky issue even after all entries
 #   age out, as flakyoff() reads them all), most
@@ -450,7 +450,7 @@ SNAPKEEP=20 PUSHKEEP=100
 # checkRun, only when the pack's checks names a progress command: the check run it prints (pack.schema.json says its
 # shape) with counts ({passed, failed, running, queued, reused}), done (passed, failed and reused lanes), all, and
 # leftSec: while it runs and once a quarter of its lanes are done, the mean seconds of the done lanes with a time,
-# times the lanes not done, over the lanes running (at least 1); else null; and lines, the block /units prints above
+# times the lanes not done, over the lanes running (at least 1); else null; and lines, the block Pulse prints above
 # ON THE BELT: `CHECK RUN <name> <sha> · <done>/<all> lanes · <elapsed> · ~<left> left` (the result in place of the
 # time left once it ended), `✓ <passed> ✗ <failed> ▶ <running> … <queued>`, then up to 3 failed lanes and up to 3
 # running lanes with how long each has run. null when it printed nothing, or the run ended an hour or more ago. {error: "check run: progress unreadable: <the first line of why>"} when the command fails,

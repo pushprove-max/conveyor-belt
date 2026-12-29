@@ -306,7 +306,7 @@ fulltest() { # [--no-cache] [push | anyway <run id> [--by <who>]]
 # read, the refusal says so.
 # Refused (exit 2), with the reason and nothing pushed, when main holds no landed commit origin lacks, while a full
 # test run holds its lock (Run full test suite, Push landed or Push anyway), or while a release run is under way
-# (relshare()); a refusal is written as the last push (nowrefused()), so the Board and /units say why rather than
+# (relshare()); a refusal is written as the last push (nowrefused()), so the Board and Pulse say why rather than
 # show the push before it. The ask returns once the push has started:
 # it goes on in the background (its output in $PUSHNOW_LOG, the pre-push hook's in the push's own log: push()), so the
 # Board is not kept waiting for the pre-push hook.
@@ -340,7 +340,7 @@ pushnow() {
   echo "conveyor: main (${sha:0:12}) is being pushed through the pre-push hook, with no full test run"
 }
 # A Push now refused for <why>: says so (with quiet, the caller already did) and writes it as the last push that
-# ended (pushlast(), lib/push.sh: by now, started false, why), the result health, the Board and /units show.
+# ended (pushlast(), lib/push.sh: by now, started false, why), the result health, the Board and Pulse show.
 nowrefused() { # <why> [quiet]
   [ -n "${2:-}" ] || echo "conveyor: $1; nothing pushed" >&2
   pwhy=$1 pcheck='' plog='' PUSHBY=now pushlast '' ''

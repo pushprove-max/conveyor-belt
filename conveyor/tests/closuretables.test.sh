@@ -23,7 +23,7 @@ t_closuretables() {
   local c=$T/$CASE/co o=$T/$CASE/out
   mkdir -p "$c"
   ( cd "$SRC/.." && bash conveyor/tools/closure.sh | tar -cf - -T - ) | tar -C "$c" -xf - || fail "cannot copy the release set"
-  # Bug: a bare import (import './cells.js' in hooks/elements.ts) was not followed, so in a copy of the set /units and
+  # Bug: a bare import (import './cells.js' in hooks/elements.ts) was not followed, so in a copy of the set Pulse and
   # mockup-diff.mjs failed to load: each imports the width helper, which was not there.
   [ -f "$c/hooks/cells.js" ] || fail "the release set misses hooks/cells.js, which hooks/elements.ts loads by a bare import"
   echo 'hello() { :; }' > "$c/conveyor/commands/hello.sh" && echo 'extra() { :; }' > "$c/conveyor/lib/extra.sh" \

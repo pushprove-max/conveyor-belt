@@ -36,8 +36,8 @@
 # after 5 s, up to 3 times an hour each; past that one WATCHER DOWN wake names it, and it is
 # not started again until the next stop (a terminal retries after one look instead). watchers.down, in
 # the Foreman's folder, names each watcher the waiter that waiter.pid names leaves out or gave up on, one a line (no
-# file: none); it is written before waiter.pid, so /units (hooks/units-fetch.sh) never reads a watcher left out as one
-# still to start. /units calls only those down: any other watcher not running is starting (its pause above).
+# file: none); it is written before waiter.pid, so Pulse (hooks/units-fetch.sh) never reads a watcher left out as one
+# still to start. Pulse calls only those down: any other watcher not running is starting (its pause above).
 # The hook is ended at its 86400 s timeout, and nothing would start it again in a day with no wake: after 23 hours
 # with nothing it wakes the session with one renew line.
 # The text relayed is never cut: every wake names every item (watch-conveyor.sh). It is kept as last-wake.txt, so the
@@ -224,7 +224,7 @@ else
     # below stops. The lock is still held 5 s after the KILL only by another process that inherited fd 7. When the KILL
     # finds no process, the old waiter had ended, and another process holds the lock: a stop that read the same old
     # waiter took it first (its waiter runs), or one that inherited fd 7.
-    # waiter.ending names the waiter told to end before its TERM: /units (hooks/units-fetch.sh) reads its watchers,
+    # waiter.ending names the waiter told to end before its TERM: Pulse (hooks/units-fetch.sh) reads its watchers,
     # which it stops before it ends, as starting, not down, until this waiter writes its own waiter.pid.
     if waiter_matches "${old:-}" signal; then
       printf '%s\n' "$old" > "$FD/waiter.ending"
@@ -269,8 +269,8 @@ done 2>/dev/null < "$FD/watchers.pid"
 [ ${#orphans[@]} -eq 0 ] || { log "stops the watchers ${orphans[*]}, which a waiter killed before it could stop them left running"; stop_groups "${orphans[@]}"; }
 rm -f "$FD/watchers.pid"
 # downfile <watcher left out, or empty>: watchers.down names it; with none left out the file is removed. A file that
-# names it already is left as it is (a held waiter's starter wrote it: its time is since when /units shows it down);
-# another is written whole through a temporary file, so /units never reads it empty in between.
+# names it already is left as it is (a held waiter's starter wrote it: its time is since when Pulse shows it down);
+# another is written whole through a temporary file, so Pulse never reads it empty in between.
 downfile() {
   if [ -z "$1" ]; then rm -f "$FD/watchers.down"
   elif [ "$(cat "$FD/watchers.down" 2>/dev/null)" != "$1" ]; then

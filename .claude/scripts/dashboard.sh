@@ -597,7 +597,7 @@ foremen() { # <conveyor part>
       cp -p -- "$k" "$k.new" && jq -Rr --argjson g "$gone" '. as $m | select($g | any(.m == $m) | not)' "$k" > "$k.new" && mv -- "$k.new" "$k"; } 9>>"$dir/noprice.lock" ) \
       || echo "dashboard: the host's notes could not be added to or taken out of $dir/plugin-bugs.md" >&2
     sid='' since=''; { read -r sid since < "$dir/session"; } 2>/dev/null || true
-    # Use /units' foreman line for this folder. With no role or settings it emits no status.
+    # Use Pulse's foreman line for this folder. With no role or settings it emits no status.
     status=''
     if [ -s "$dir/session" ] || [ -f "$dir/settings.json" ]; then
       status=$(CONVEYOR_FOREMAN_DIR="$dir" bash "${HERE%/*/*}/hooks/units-fetch.sh" foreman) || return 1

@@ -176,8 +176,8 @@ t_setupmapcost() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'It takes about 4s or more: the last whole-suite run took 4s.' ] \
     || fail "mapcost did not name the whole-suite run's 4 s (rc $RC): $(cat "$T/$CASE/run.out")"
 }
-# Self-heals entry hf20a3baef70c. Bug it catches: desktopbundle() (`setup desktop`) still wrote "Conveyor /units" as
-# display_name (and "/units" in user_config.checkout.description) in manifest.json instead of /pulse.
+# Self-heals entry hf20a3baef70c. Bug it catches: desktopbundle() (`setup desktop`) still named the old command in
+# display_name and user_config.checkout.description in manifest.json instead of /pulse.
 t_setupdesktop() {
   setup '[]'
   local mf

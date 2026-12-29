@@ -58,9 +58,9 @@ t_snapslots() {
   [ "$(loop snapshot --fresh | jq -c .testSlots)" = '{"used":0,"of":2}' ] || fail "once slot 1 was given back: $(loop snapshot --fresh | jq -c .testSlots)"
 }
 
-# Bug it catches (#1923): the snapshot did not say whether the project skips its Test step, so /units drew a Test
+# Bug it catches (#1923): the snapshot did not say whether the project skips its Test step, so Pulse drew a Test
 # column whose cells only ever said skipped. testSkip is the control record's rule Skip the Test step: true once it is
-# turned on, false once off again, and null when the record cannot be read (/units then shows the column, as before).
+# turned on, false once off again, and null when the record cannot be read (Pulse then shows the column, as before).
 t_snaptestskip() {
   local got
   setup "[]"
@@ -139,7 +139,7 @@ t_snapfixlive() {
 
 # Bug (#839): the judge's check of a test file for hollow cases (testrun.sh, judgecall()) runs after the card's build
 # line, with no start line of its own, so the snapshot left out its live record: a wait there for the judge's CLI
-# (seatwait(), its live record's cli) was shown neither on the Board nor in /units.
+# (seatwait(), its live record's cli) was shown neither on the Board nor in Pulse.
 t_snapcliwait() {
   local s c=c20261117T100000-r-7
   setup "[]"
@@ -154,7 +154,7 @@ t_snapcliwait() {
   [ "$s" = '"waiting for codex: the judge is set to codex, and codex is not on PATH on this host now"' ] || fail "a judge's wait for its CLI after the build line is not shown: $s"
 }
 
-# Bug it catches (issue 1538): the Board and /units took a card in the step "landing" as one the card cap leaves out, but
+# Bug it catches (issue 1538): the Board and Pulse took a card in the step "landing" as one the card cap leaves out, but
 # that step also shows a card rebuilt after a landing conflict and one that waits for a release run, which the loop
 # counts, so they showed a free slot the loop did not have. A card is offCap only while the loop's land mark stands
 # (<worktree>.nocap holds land, capmark(), lib/runwake.sh) and it does not wait (<worktree>.idle).
@@ -277,7 +277,7 @@ t_snapshare() { snapboth snapsharecase; }
 # Bug it catches: the writer saw no edit in place of the pack (its test.map turned off, say), of the map file the
 # project keeps itself (test.map names it, here in .conveyor as .conveyor/engine-areas.json is), of the map Conveyor
 # makes (.conveyor/test-map.json, dropped from snapinputs), or of the release run's record (`release-run stop` writes
-# it alone), so /units and the Board kept the old map or a stopped release's wait until the kept snapshot was SNAPOLD
+# it alone), so Pulse and the Board kept the old map or a stopped release's wait until the kept snapshot was SNAPOLD
 # old. Each file is written in place (no rename: no folder's time moves) after the kept snapshot's build, dated 20 s
 # back (under SNAPOLD: due on a changed input alone).
 t_snapkeptinputs() {

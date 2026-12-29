@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The lines /units and the pane draw for a whole-suite run (suitesModel, hooks/sources.ts), read from one snapshot as
+// The lines /pulse and the pane draw for a whole-suite run (suitesModel, hooks/sources.ts), read from one snapshot as
 // the fetch gives it.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

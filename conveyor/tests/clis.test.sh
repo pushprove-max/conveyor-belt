@@ -228,7 +228,7 @@ t_cliback() {
 # Bug (#839): the card was blocked when the CLI stayed missing, and stayed blocked until someone retried it. Here two
 # cards, cap 2, build while codex (the reviewer) is on PATH; codex then goes and stays gone past the checks (four
 # each, SEAT_PAUSE apart, not waited out: watchturns): each card waits in its review, not blocked, its live record
-# naming codex and the snapshot (the Board, /units) showing that wait, its idle mark standing. The cap is then lowered
+# naming codex and the snapshot (the Board, Pulse) showing that wait, its idle mark standing. The cap is then lowered
 # to 1, so the two waits stand past it. Once codex is back, the loop's turns start the reviews in turn, on the cards'
 # own worktrees, with no build again and no retry, and both land.
 # A real loop, not a call of cliwake(): only run() calls it in a turn. A call alone passed with run() never calling it,

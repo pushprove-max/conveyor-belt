@@ -89,7 +89,7 @@ test('skipOf: a typed version with a part of seven digits is not offered for a p
 
 // Bug it catches (self-heals h846775817f61): if notAbove() uses VERSION (at most six digits a part) instead of
 // RELEASED, a CLI-created tag with a seven-digit part (v1.1700000.0) fails to match and skipOf() enables Release
-// without tests for 1.17.0, while /units treats a released draft as not released.
+// without tests for 1.17.0, while Pulse treats a released draft as not released.
 test('notAbove and skipOf: a CLI release tag with a seven-digit part still blocks lower or equal versions', () => {
   const { skipOf, notAbove } = g.DASH_RELEASE_SKIP, done = { state: 'released', version: '1.16.0' };
   assert.equal(notAbove('1.17.0', 'v1.1700000.0'), true, '1.17.0 is not above v1.1700000.0');

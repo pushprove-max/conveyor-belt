@@ -3,7 +3,7 @@
 # timeout: 120
 # Issue 1087: a subscription account's weekly limit was not read for days. Its usage endpoint answered 429, and while
 # the Board waited out the Retry-After, the Foreman's watcher (and the engine's guard, acctpaths.test.sh) asked the same
-# account every 5 minutes with no regard for it, so the endpoint kept refusing it and limit.json (what /units shows)
+# account every 5 minutes with no regard for it, so the endpoint kept refusing it and limit.json (what Pulse shows)
 # held no limit. Here the watcher's read is refused, its next poll inside the wait must not ask, and the reading
 # reaches limit.json at the first Board collect the wait allows, not earlier and not later: the Board, which got no
 # 429 itself, waits the 30 s left of the watcher's wait, not its own 300 s TTL. Whole collects (dashboard.sh):

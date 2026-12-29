@@ -434,7 +434,7 @@ t_contractclaudeempty() {
   grep -q '^the builder sent back an empty answer (exit 0, 1 turn)' "$T/$CASE/out" || fail "askmodel did not name the empty answer: $(cat "$T/$CASE/out")"
 }
 # Self-heals entry hcc4033e9caa7. Bug it catches: routecall()'s warning when claude reports token usage 0 in every
-# stream answer still named the removed /units command instead of /pulse.
+# stream answer still named the removed command instead of /pulse.
 t_contractzerousage() {
   local s
   s=$(cat <<'STUBEOF'

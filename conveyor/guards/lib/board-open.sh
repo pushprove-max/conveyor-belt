@@ -124,7 +124,7 @@ board_port() {
   printf '%s\n' "$p"
 }
 # board_url: the address board_open and `conveyor board --open` open, https://localhost:<port>/, the port
-# validated by board_port. /units links to the Board by the same address (hooks/units.tsx nameBoardUrl).
+# validated by board_port. Pulse links to the Board by the same address (hooks/units.tsx nameBoardUrl).
 board_url() {
   local port
   port=$(board_port) || return $?

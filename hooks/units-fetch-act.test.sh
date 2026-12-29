@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
-# hooks/units-fetch.sh act <repo> <action> [<arg>...]: the /units pane's press of a Board action runs the command
+# hooks/units-fetch.sh act <repo> <action> [<arg>...]: the Pulse pane's press of a Board action runs the command
 # control_cli.py prints for it on the host, the way the snapshots are asked: here when this checkout is a record of
 # the host file, else over ssh. Exit 0 with the host's answer on stdout is done; any other exit is refused, with the
 # reason on stderr. Bugs it catches: the action runs on the wrong machine or checkout; a refusal (by control_cli.py
@@ -90,7 +90,7 @@ same '--from with no action is refused, and nothing is asked' \
   "$(act "$M/other" --from lab "$M/bakery" bakery) $(wc -l < "$M/bin/targets" | tr -d ' ')"
 # The fetch with no live feed asks the host for each record's snapshot and cuts it there. Bug it catches: each
 # pushedCards row kept its whole landed line (about 35 KB), so 130 cards of an open landing pull request sent over
-# 4 MiB and /units refused the fetch as over its size cap. The pane counts those cards by card and pr alone
+# 4 MiB and Pulse refused the fetch as over its size cap. The pane counts those cards by card and pr alone
 # (hooks/sources.ts prCardsOf). Bug it also catches: the 99 pushes of other pull requests (pr 11), which the pane never
 # reads, were kept too; the card the open one carried from a closed one (old1, pr 9) stays.
 printf '%s\n' '#!/usr/bin/env bash' \
@@ -103,13 +103,13 @@ same 'a live fetch lost step rows or kept card history' '{"steps":[{"issue":7}]}
 same 'a fetch with no live feed: pushedCards keeps the open pull request rows, cut to card and pr, and stays small' \
   '131 c0 12 null null old1 small' \
   "$(jq -r '[(.pushedCards | length), .pushedCards[0].card, .pushedCards[0].pr, .pushedCards[0].landed, .pushedCards[0].issue, .pushedCards[-1].card] | map(tostring) | join(" ")' <<<"$snap" 2>&1) $([ "${#snap}" -lt 65536 ] && echo small || echo "big: ${#snap} bytes")" pushed-cards-cut
-# Bug it catches: fullTest was cut to command and running, so /units took every engine for one that writes no
+# Bug it catches: fullTest was cut to command and running, so Pulse took every engine for one that writes no
 # suiteStarted (hooks/sources.ts suiteStarts), and Actions showed a release stopped before its tests started in place
 # of the older full test result.
 same 'a fetch with no live feed keeps the runs marker without the failed files' '{"command":true,"running":null,"runs":[]}' "$(jq -c '.fullTest' <<<"$snap" 2>&1)" full-test-runs-cut
 # Map mode (hooks/units.tsx mapOfOwn) in a checkout named as the record bakery, served over ssh by lab, with lab's feed
 # down. Bug it catches: the maprec and maphost lines came before the map read over ssh, so a read that gave no map
-# printed them alone, and /units dropped the older fetch's map. A read that gives the map still prints all three.
+# printed them alone, and Pulse dropped the older fetch's map. A read that gives the map still prints all three.
 mkdir -p "$M/far/bakery/.conveyor" && echo '{}' > "$M/far/bakery/.conveyor/project.json"
 jq -n --arg b "$M/bakery" '{local: false, ssh: "lab", stream: {live: false}, records: [{repo: "bakery", main: $b, snap: {testMap: {state: "old"}}}]}' > "$T/feed.json"
 mapf() { (cd "$M/far/bakery" && HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.cache XDG_DATA_HOME=$DATA PATH=$M/bin:$PATH \
@@ -119,7 +119,7 @@ same 'map mode whose map read over ssh gives no map: no maprec or maphost line' 
 printf '%s\n' '#!/usr/bin/env bash' 'echo "{\"state\": \"running\"}"' > "$M/clone/conveyor/conveyor.sh"
 same 'map mode whose map read over ssh gives the map: maprec, maphost and testmap' 'maprec maphost testmap' "$(mapf)" map-read-rec
 # Map mode with lab's feed live and carrying the map. Bug it catches: map mode then read no map and printed maprec and
-# maphost alone, and /units kept the pinned engine's map, which that fetch may have read on another build machine.
+# maphost alone, and Pulse kept the pinned engine's map, which that fetch may have read on another build machine.
 jq -n --arg b "$M/bakery" '{local: false, ssh: "lab", stream: {live: true}, records: [{repo: "bakery", main: $b, clocked: true, snap: {testMap: {state: "old"}}}]}' > "$T/feed.json"
 same 'map mode with a live feed that carries the map still reads the map: maprec, maphost and testmap' 'maprec maphost testmap' "$(mapf)" map-live-feed-reads
 # Feed mode with two records when the other record failed (stream.live is false, bakery.live is true). Bug it catches

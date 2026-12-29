@@ -326,7 +326,7 @@ class Delivery(Interactive):
                 mock.patch.object(common, "_out", return_value=ps), mock.patch.object(common, "mine", return_value=[("alpha", self.t)]), \
                 mock.patch.object(common, "ask", return_value=(0, "")) as ask:
             waiter.write_text("50 - 20 agy\nstarted\n")
-            # Both success messages used to send users to the removed /units command.
+            # Both success messages used to send users to the removed command.
             for command, kind in ((args, "--ask"), ([args[0], "Checking"], "--does")):
                 with self.subTest(command=command), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
                     self.assertEqual(note.main(command), 0)
@@ -688,7 +688,7 @@ class Delivery(Interactive):
             out.seek(0)
             terminal._health(sid)
             self.assertNotIn("Claude limit unavailable", out.getvalue())
-            # Neither /units nor Foreman status should quote the last limit poll as the waiter's last words.
+            # Neither Pulse nor Foreman status should quote the last limit poll as the waiter's last words.
             log = Path(common.FD, "waiter.log")
             before = log.read_text()
             path.write_text(line + "\nWed Dec  2 00:00:00 1970\n")

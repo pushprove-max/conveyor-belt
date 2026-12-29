@@ -646,7 +646,7 @@ class Pages:
         {time, first: true}. That first send is kept only when no time.json is here yet, else refused with
         409, so a Time set since, maybe in another browser, stands. The file is linked into place, which fails when
         one is there, so no Time sent between the check and the write is overwritten.
-        Same checks and order as /answer. It is written whole to time.json in the served folder, where the /units
+        Same checks and order as /answer. It is written whole to time.json in the served folder, where the Pulse
         pane on this machine reads it (hooks/units.tsx readTime). It and open.json (set_open_at_start) are the only
         files this server writes there."""
         if not self.own_page():

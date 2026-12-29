@@ -15,7 +15,7 @@
     h24: { tab: '24 hours', name: 'last 24 hours', prev: 'previous 24 hours', bucket: 'per running hour' },
     d7: { tab: '7 days', name: 'last 7 days', prev: 'previous 7 days', bucket: 'average per running hour, by day' },
   };
-  // The figures of Cost by step, Time in each step and By model: the read /units and the Desktop view share
+  // The figures of Cost by step, Time in each step and By model: the read Pulse and the Desktop view share
   // (parts/metrics-read.js, loaded before this part).
   const READ = () => window.DASH_METRICS_READ;
   const FILL = { build: 'fill-s1', review: 'fill-s2', judge: 'fill-s3', fix: 'fill-s4' };
@@ -256,7 +256,7 @@
     const q = obj(ss.queue) && num(ss.queue.p50) ? ss.queue.p50 : null;
     const foot = h('p', 'foot', q === null ? `${K.NONE}: no landed card yet to give the time in the queue.`
       : `Before the pick-up, an issue waited ${C.dur(q)} in the queue (median). Lead time is the queue and the cycle together.`);
-    // A period with no landed card has no time per landed card: "none" for both, as /units and the Desktop view say it.
+    // A period with no landed card has no time per landed card: "none" for both, as Pulse and the Desktop view say it.
     if (!(W.landed > 0)) return figure('times', title, [h('p', 'metric-none unknown', 'Median: none · 90th percentile: none'), foot]);
     if (!rows.length) return figure('times', title, [none('not enough cards yet'), foot]);
     const most = Math.max(1, ...rows.map(([, x]) => Math.max(x.p50, num(x.p90) ? x.p90 : 0)));

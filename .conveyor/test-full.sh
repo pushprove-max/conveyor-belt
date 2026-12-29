@@ -7,7 +7,7 @@
 # in the temp space or unfinished when the engine batch filled its share. The run exits 1 in either case.
 # With the engine's test log folder (CONVEYOR_TEST_LOG), a file whose runner named none of its cases as ended there
 # (cases/ok, cases/failed) is named there itself, its path's slashes as colons, so a whole-suite run's progress (on the
-# Board and in /units) counts it and its failure.
+# Board and in Pulse) counts it and its failure.
 # Its first line, `TESTRUN cases=<n>`, is the whole run's total of those names, for that progress's total (fulltest.sh
 # suiteprog()): the engine's cases of the case files it runs and one for every other file. It does not run the engine's
 # runner, conveyor/conveyor.test.sh, which runs every case of the case files under conveyor/tests/ again: each engine

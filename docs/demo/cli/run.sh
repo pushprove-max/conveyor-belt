@@ -11,7 +11,7 @@ D=$P/docs/demo
 # The pin the project's pack names: the version folder that holds the plugin with the demo's engine.
 PIN=0000000000000000000000000000000000000000
 V=$HOME/.local/share/conveyor/versions/$PIN
-# The length of beat 10 (/units) as cli.tape shows it: the clip is cut there.
+# The length of beat 10 (Pulse) as cli.tape shows it: the clip is cut there.
 B9=9
 
 # Claude Code: the login, signed in, its first-run screens done and the project trusted.
@@ -31,7 +31,7 @@ ln -s "$V/conveyor/conveyor.sh" ~/bin/conveyor.sh
 export PATH=$HOME/bin:$PATH
 
 # The host file: this machine is the host (no ssh), with the one record. The Board job's unit names the live feed's
-# folder, which /units reads.
+# folder, which Pulse reads.
 mkdir -p ~/.config/conveyor ~/.config/systemd/user
 printf '%s\n' 'Example Client Ltd' > ~/.config/conveyor/terms
 jq -n --arg v "$V" '{terms: "~/.config/conveyor/terms", host: "acme", main: $v, records: [{repo: "acme-api", main: "/home/dev/acme-api"}]}' > ~/.config/conveyor/host.json

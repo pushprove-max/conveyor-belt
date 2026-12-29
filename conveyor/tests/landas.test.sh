@@ -32,7 +32,7 @@ la_nofull() { # <args...>
 # without each card's D<n> lines or its fix rounds (card 2 has two, card 1 none), or with the tests of its last test line (a
 # reused pass names none, a later run that selected no case or no file none) in place of the run that ran them, or only the files and
 # cases of its last run (a later run reruns only what changed) in place of those of all its runs; and a card pushed into the pull request shown on the Board's belt as
-# waiting for its issue to close (Push failed once the wait ends), when it closes only when the owner merges. Issue 1965: its pushedCards entry did not name the pull request (pr), so /units could not draw it as waiting in it.
+# waiting for its issue to close (Push failed once the wait ends), when it closes only when the owner merges. Issue 1965: its pushedCards entry did not name the pull request (pr), so Pulse could not draw it as waiting in it.
 # The pack sets pr; cards 1 and 2 land and push, then card 3. Their issues are open, as they are until the merge.
 t_landpr() {
   local o sha body want out
@@ -202,7 +202,7 @@ t_prclosed() {
   [ "$(grep -o '^Closes #[0-9]*' <<<"$body" | paste -sd ' ')" = 'Closes #1 Closes #2 Closes #3' ] \
     || fail "the push of card 3 into #7, reopened, dropped card 2, pushed into #8 closed unmerged: $body"
   [ "$(loop health | jq -c '[.landingPr.number, .landingPr.cards]')" = '[7,3]' ] || fail "health does not count card 2 in #7: $(loop health | jq -c .landingPr)"
-  # Review of issue 1965 and self-heals entry h7fa01c6a37e0: /units drew no row for card 2, carried into #7 (its pushed
+  # Review of issue 1965 and self-heals entry h7fa01c6a37e0: Pulse drew no row for card 2, carried into #7 (its pushed
   # line names #8), as it read only the pushed lines that name #7. health names it in carried, and pushedCards marks it inPr.
   body=$(loop snapshot --fresh | jq -c '[.health.landingPr.carried, [.pushedCards[] | select(.inPr == true) | [.card, .pr, has("landed")]] | sort]')
   [ "$body" = '[["c2"],[["c1",7,false],["c2",8,false],["c3",7,false]]]' ] || fail "the snapshot does not give card 2, carried into #7 from #8, as a card of #7 with inPr and no landed: $body"

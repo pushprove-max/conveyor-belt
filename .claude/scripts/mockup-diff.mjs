@@ -38,7 +38,7 @@ import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
-// The terminal-cell width rule /units counts with (frames()): it sets CONVEYOR_CELLS.
+// The terminal-cell width rule Pulse counts with (frames()): it sets CONVEYOR_CELLS.
 import '../../hooks/cells.js';
 
 // jsdom, loaded at its first use, not on import: conveyor.sh shots imports the snapshot and address helpers too,

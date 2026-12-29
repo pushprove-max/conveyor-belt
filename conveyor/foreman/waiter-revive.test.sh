@@ -107,8 +107,8 @@ t_stalekill() {
 }
 
 # Bug: the waiter a stop hands off to wrote watchers.down again with the same name its starter had just written, by a
-# truncating write: a /units fetch in between read an empty file and showed the watcher left out as starting, and the
-# write moved the file's time, which /units shows as down since. A stop's waiter that leaves out watch-x, as
+# truncating write: a Pulse fetch in between read an empty file and showed the watcher left out as starting, and the
+# write moved the file's time, which Pulse shows as down since. A stop's waiter that leaves out watch-x, as
 # watchers.down already says (an hour old), must leave the file and its time as they are.
 t_downkeep() {
   fixture downkeep
@@ -248,7 +248,7 @@ t_sessionend() {
 }
 
 # D1: a newest version whose waiter never runs is tried 10 times, no more, then one line in waiter.log says so.
-# Bug it catches: tries with no end, or an end that leaves no reason for /units and foreman status.
+# Bug it catches: tries with no end, or an end that leaves no reason for Pulse and foreman status.
 t_giveup() {
   fixture giveup
   rm "$V/$NEW/conveyor" && mkdir -p "$V/$NEW/conveyor/foreman" || fail "no stand-in version folder"
@@ -333,7 +333,7 @@ t_oldclaimage() {
   ) || exit 1
 }
 
-# Bugs (self-heals list): the status views (lib.sh down_since, for /units, and its twin common_wake.down_since) end an
+# Bugs (self-heals list): the status views (lib.sh down_since, for Pulse, and its twin common_wake.down_since) end an
 # outage at a waiter's "started from" line. The real waiter wrote it before it started its watchers, so one that then
 # ended (mktemp fails) ended the outage that a move began, as did the --check hook's notes on the way; and a waiter
 # that writes no such line once its watchers run leaves an old move as the start. The case reads the log the real

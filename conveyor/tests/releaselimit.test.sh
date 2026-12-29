@@ -489,7 +489,7 @@ t_rellimitstop() {
 }
 
 # Bug (#1711): while release 1.1.0 waited on its fix #21, the pick left #5 alone, but the snapshot listed #5 as queued
-# with no reason, so the Board, /units and `foreman status` did not say why it was not built. The snapshot gives #5
+# with no reason, so the Board, Pulse and `foreman status` did not say why it was not built. The snapshot gives #5
 # release "1.1.0" in order and next (#21, the release's own fix, none), and `foreman status` says it and the waiting
 # ordinary card wait for the release. Once `release-run stop` ends the wait, no issue or card has release, and the
 # status no longer says so. A card with no GitHub issue that is not the release's gets release too (queue.cards): the

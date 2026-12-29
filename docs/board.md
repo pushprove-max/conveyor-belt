@@ -52,7 +52,7 @@ When the checks pass, look for **Push to GitHub**.
 After more than 60 seconds without a sign from the push, you see **No sign from the push for 3 min**
 with the time since the last sign. If the process is gone, the Board says so at once.
 If the Board cannot reach the build machine, it reports the connection problem instead.
-If Conveyor cannot read the push records, Health, Push & Checks and `/units` show the error.
+If Conveyor cannot read the push records, Health, Push & Checks and Pulse show the error.
 If the push fails, check the first failure, the fix card and the next step. If landings wait, **Starts** gives
 the project's rule. If automatic pushes are off, use **Push now** to try again after a failure.
 When nothing waits and the last push succeeded, **Pushed** shows the commit and how long ago the push ended.
@@ -947,7 +947,7 @@ its head, for example **Dismiss all** in Declined. Until that update, the button
 it, with the latest count.
 
 A running card's step changes on the Board at once. Its action, cost, tokens, reply count and time since its
-last output can be up to 15 s behind. The `/units` view shows the new action at once. If the page cannot keep its
+last output can be up to 15 s behind. Pulse shows the new action at once. If the page cannot keep its
 live connection open, it reads the Board's data every 15 s, and the action and figures can be up to 30 s behind.
 
 On the belt, a running card shows the model of its step with the effort beside it, for example "Claude Opus 5.6 at
@@ -968,7 +968,7 @@ it shows "new card: details come with the next snapshot" in place of its model, 
 While a loop runs, the Board reads the project's live data, history, host activity, CLI status and
 benchmark results with the same copy of Conveyor as the loop.
 
-When a snapshot is more than 60 seconds old, Live Floor and `/units` show its age and why it is still on
+When a snapshot is more than 60 seconds old, Live Floor and Pulse show its age and why it is still on
 the screen. On an idle project, the next refresh may still be minutes away. The line says when it is
 not due yet. If Conveyor is building the card summaries again, the age applies to the last snapshot.
 The current step and its start time still come from the card records.
@@ -1023,7 +1023,7 @@ browser blocks notifications or does not support them, Preferences shows a note 
 the page. Click a notification to focus the Board window and open the matching **Needs you** filter, **Live Floor ›
 Release**, **Live Floor › Push & Checks**, or **Terminal**.
 
-The Board and Pulse (`/units`) use a WebSocket for live changes. You can keep several tabs open without making a click
+The Board and Pulse use a WebSocket for live changes. You can keep several tabs open without making a click
 wait for a free HTTP connection.
 
 The status mark in the head tells you how new the data is:

@@ -15,7 +15,7 @@ mappath() { echo "${PACK%/*}/test-map.json"; }
 # The run that makes the map, while it runs (setup's, mapbuild(); a refresh, mapcovon() to maprefresh()), says how far
 # it is in test-map.run.json beside the map (mapprogpath()): {pid, started, done, of}: the engine process it runs in,
 # when it started (seconds since 1970), and how many of its test files have run, of how many. A run that makes the map
-# removes the file; one that fails leaves {failed: <why>} (mapend()). /units reads it (mapstate()). MAPRUN, set by the
+# removes the file; one that fails leaves {failed: <why>} (mapend()). Pulse reads it (mapstate()). MAPRUN, set by the
 # caller, turns it on in mapcollect().
 mapprogpath() { echo "${PACK%/*}/test-map.run.json"; }
 # The file written, whole, from jq's output with <jq arguments>; with none (or jq failing), left as it was. The file
@@ -32,7 +32,7 @@ mapstep() { mapput -e --argjson d "$1" 'select(.pid) | .done = $d' "$(mapprogpat
 # with none.
 mapwhy() { head -n 1 "$1" 2>/dev/null | sed 's/; the end of its output:$//' | grep .; }
 mapend() { if [ $# = 0 ]; then rm -f "$(mapprogpath)"; else mapput -n --arg w "$1" '{failed: $w}'; fi; } # [<why it failed>]
-# The test map's state, as /units shows it (`conveyor.sh testmap`, hooks/units-fetch.sh), one JSON object:
+# The test map's state, as Pulse shows it (`conveyor.sh testmap`, hooks/units-fetch.sh), one JSON object:
 # {state: "running", done, of, started} while a run makes it (test-map.run.json, its process alive); {state: "failed",
 # why} after a run that failed, or whose process ended before it said how (killed), or for a map mapread() cannot
 # read; {state: "off"} with test.map off (a failed run before it is no matter); {state: "none"} with no made map; else {state: "made", sources, tests, age}:

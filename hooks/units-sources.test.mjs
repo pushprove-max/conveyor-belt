@@ -153,7 +153,7 @@ test('a live stream hid the age of a snapshot while card summaries rebuilt', () 
 
 test("a live feed whose record rebuilds on its kept snapshot gives no test map, so the fetch's newer map stays", () => {
   // Bug: a stream that came back with its rebuild timed out is live on its old snapshot (1 of 4); its board's map
-  // went over the map the fetch read while the stream was down (3 of 4), and /units showed the older one.
+  // went over the map the fetch read while the stream was down (3 of 4), and Pulse showed the older one.
   const feed = { host: 'buildbox', local: true, ssh: '', live: true, heardAt: NOW, error: '', rebuilding: [{ repo: 'bookstore', lag: 90 }],
     records: [{ repo: 'bookstore', main: '/r/bookstore', json: { ...SNAP, testMap: { state: 'running', done: 1, of: 4 } } }] }
   const b = boardOfFeed(feed, 'bookstore', '/r/bookstore', '', { ssh: '', main: '/r/bookstore' })

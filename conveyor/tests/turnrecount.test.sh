@@ -445,7 +445,7 @@ t_turnpauseroom() {
 
 # Self-heals entry hd305d1846df3. Bug it catches: loop.json was written before a turn's picks and after them only, so
 # a snapshot made between two picks read the count from before the first (recordsNow.building 0) beside the card it
-# started on the belt, and /units showed 0/4 slots. Here stdbkeeps(), which turnpicks() runs between two picks, reads
+# started on the belt, and Pulse showed 0/4 slots. Here stdbkeeps(), which turnpicks() runs between two picks, reads
 # loop.json after the first pick, then pauses the loop so the turn picks no more.
 t_picksaybuilding() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"; loop control cap 4 > /dev/null || fail "cap 4 was refused"

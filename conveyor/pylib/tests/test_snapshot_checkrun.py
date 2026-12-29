@@ -81,7 +81,7 @@ class ReleaseKeepsPrepCounts(unittest.TestCase):
     def test_a_release_that_reuses_the_prep_result_keeps_its_counts(self):
         """Bug caught: a release that took over release-prep's passed suite (suiteResult kept by relstart(),
         commands/release-prep.sh) had its record's counts replaced, while it ran, by suiteprog()'s raw counts from the
-        prep's worktree logs: the one case judged flaky counted as a failure, and /units showed `1 failure`."""
+        prep's worktree logs: the one case judged flaky counted as a failure, and Pulse showed `1 failure`."""
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         rd = os.path.join(d, "cards", "release")

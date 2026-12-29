@@ -221,7 +221,7 @@ def openpart(s):
     # Landed and open for unmet items, which no label or rule holds (landedopen()): apart from labelOrRule, in landedOpen (heldcount()).
     hc = {tostring(h["issue"]): heldcount(h) for h in hl}
     # Each part's built state: done when its issue is closed or it is built (partbuilt()); notClosed counts the done
-    # parts whose issue is still open, and built names them. /units and the Board draw these and do not count again.
+    # parts whose issue is still open, and built names them. Pulse and the Board draw these and do not count again.
     bt = {tostring(x.get("number")): [not truth(p.get("open")) or partbuilt(s, p.get("number"), hl, op) for p in x["parts"]]
           for x in op if alt(x.get("parts"), []) != []}
     bl = {k: [p.get("ref") for p, d in zip(x["parts"], bt[k]) if d and truth(p.get("open"))]

@@ -387,7 +387,7 @@
       }
     },
     "checks": {
-      "description": "Extra check commands run before a card lands, repo-relative: the list itself, or an object whose run is that list and whose progress is a command, run from the repo root, printing the current or most recent check run as one JSON object (nothing when there has been none) for the Board and /units: {name, sha, started, ended (null while it runs), result (pass, fail or null), lanes: [{name, state (queued, running, passed, failed or reused), started, sec}]}, times in UTC ISO.",
+      "description": "Extra check commands run before a card lands, repo-relative: the list itself, or an object whose run is that list and whose progress is a command, run from the repo root, printing the current or most recent check run as one JSON object (nothing when there has been none) for the Board and Pulse: {name, sha, started, ended (null while it runs), result (pass, fail or null), lanes: [{name, state (queued, running, passed, failed or reused), started, sec}]}, times in UTC ISO.",
       "type": ["array", "object"],
       "default": [],
       "items": { "type": "string", "minLength": 1 },

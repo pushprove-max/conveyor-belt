@@ -9,7 +9,7 @@
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let S, issues, ctl, lanes, relength, shape, startOn, laneWait, selKey, selBox, selAll;
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  // The open follow-up cards of the Board part (followups() of parts/app-followups.js, which /units uses too): of the
+  // The open follow-up cards of the Board part (followups() of parts/app-followups.js, which Pulse uses too): of the
   // cards on the belt (building and in review), of the part's cards in the control record's order, and of the issues
   // in Queue. soon combines ready follow-ups and other ready cards in pick order.
   function followups() {

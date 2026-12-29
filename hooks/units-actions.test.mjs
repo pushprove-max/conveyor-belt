@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The /units Actions tab's rows and the Desktop right-click menu (hooks/units-actions.tsx), drawn by direct calls of
+// The Pulse Actions tab's rows and the Desktop right-click menu (hooks/units-actions.tsx), drawn by direct calls of
 // actionsEl and menuEl against a fake engine. Each case loads its own copy of the module (its own menu read and
 // actions.json read) and restores the presses atom it changed.
 import { test } from 'node:test'

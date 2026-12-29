@@ -171,7 +171,7 @@ if [ "$follow" = 1 ]; then
   first=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/conveyor/conveyor.sh
   # The log of the takes started beside a hook, next to the engine record (ENGINELOG, lib/paths.sh): one JSON line a
   # take, the last 10 kept, and before them the newest that worked when none of them did: {time, by (the commit whose engine ran it, or "plugin copy"), exit, output (its last 2000
-  # characters), note}. doctor, the Foreman's start and /units read it (stalenote(), lib/install.sh).
+  # characters), note}. doctor, the Foreman's start and Pulse read it (stalenote(), lib/install.sh).
   log=$main/.git/conveyor-engine.log
   # logged <conveyor.sh> <by> [<note>] [wait]: one take by that engine, kept in the log; returns its exit code. With
   # wait (the plugin copy's take only), it waits for a take that runs now, not ending at once. Its output goes to a

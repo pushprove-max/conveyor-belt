@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The pick place of a card and the open follow-ups of a snapshot, the one source of both for the Board and for /units:
-// the Board loads this file before the other parts of app.js (DASH_APP.parts), and /units imports it
+// The pick place of a card and the open follow-ups of a snapshot, the one source of both for the Board and for Pulse:
+// the Board loads this file before the other parts of app.js (DASH_APP.parts), and Pulse imports it
 // (hooks/sources.ts). It sets DASH_FOLLOWUPS on the global object, as it uses nothing of the page.
 (() => {
   'use strict';
