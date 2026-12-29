@@ -99,6 +99,10 @@ t_nodemsgfail() {
     | ($cs[] | select(.name == "type error") | .line | contains("TypeError [Error]: board.querySelectorAll is not a function") and contains("at n.test.mjs:2"))
     and ($cs[] | select(.name == "no message") | .line | (contains("ℹ") | not) and (contains("at n.test.mjs:2")))
   ' "$T/$CASE/run.out" >/dev/null || fail "testfails dropped Node error message or leaked non-message line: $(cat "$T/$CASE/run.out")"
+  # Bug it catches (F1): failcase() repeated the timed Node failure pattern instead of calling nodefail.
+  fx_in '(NODEMSGJQ='\''def nodefail: empty; def nodemsgs($fs): {};'\''; testfails "$FXWT.test" 1)'
+  [ "$RC" = 0 ] && jq -e '(.files[] | select(.file == "n.test.mjs") | .cases) == []' "$T/$CASE/run.out" >/dev/null \
+    || fail "testfails parsed timed Node failure without nodefail (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches (F2 follow-up of #4508): testfails() joins a Node spec failure's indented error line onto .line,
@@ -139,7 +143,16 @@ t_nodemsgbugcase() {
   fx_in 'bugcases "$FXWT" 1 "{\"body\":\"Bug error: cut line error matches\"}" n.test.mjs'
   [ "$RC" = 0 ] && jq -e --arg l "$long" '[.[].case] == [$l]' "$T/$CASE/run.out" >/dev/null \
     || fail "bugcases missed the cut Node spec failure matching Bug error (exit $RC): $(cat "$T/$CASE/run.out")"
+  # Bug it catches: if nodemsgline() accepts a stack frame as a message, both testfails() and caselines() append
+  # frameOnlyFn and bugcases() still returns "frame only"; check testfails() keeps the frame out of .line.
+  fx_in 'testfails "$FXWT.test" 1'
+  [ "$RC" = 0 ] && jq -e '(.files[] | select(.file == "n.test.mjs") | .cases[] | select(.name == "frame only") | .line) | (contains("frameOnlyFn") | not) and contains("at n.test.mjs:2")' "$T/$CASE/run.out" >/dev/null \
+    || fail "testfails saved the stack frame as the error message for frame only (exit $RC): $(cat "$T/$CASE/run.out")"
   fx_in 'bugcases "$FXWT" 1 "{\"body\":\"Bug error: frameOnlyFn\"}" n.test.mjs'
   [ "$RC" = 0 ] && jq -e '[.[].case] == ["frame only"]' "$T/$CASE/run.out" >/dev/null \
     || fail "bugcases misparsed the stack frame under frame only (exit $RC): $(cat "$T/$CASE/run.out")"
+  # Bug it catches (F1): caselines() duplicated nodemsgs() message selection and trimming instead of calling nodemsgs().
+  fx_in '(NODEMSGJQ="${NODEMSGJQ/def nodemsgs/def _nodemsgs}"'\'' def nodemsgs($fs): _nodemsgs($fs) | map_values("from-nodemsgs");'\''; bugcases "$FXWT" 1 "{\"body\":\"Bug error: board.querySelectorAll is not a function\"}" n.test.mjs)'
+  [ "$RC" = 0 ] && jq -e '[.[].case] == ["type error"]' "$T/$CASE/run.out" >/dev/null \
+    || fail "bugcases bypassed nodemsgs() on the Node spec fixture (exit $RC): $(cat "$T/$CASE/run.out")"
 }

@@ -283,13 +283,12 @@
         output.querySelector('summary').classList.add('btn');
         actions.append(output);
       } else {
-        const none = button(h, 'Show output', () => {});
-        none.disabled = true;
-        none.title = 'No output was kept for this run.';
-        actions.append(none);
+        const empty = h('details', 'output');
+        empty.append(h('summary', 'btn', 'Show output'), text.fill(h('div', 'failed-meta'), 'No output was kept for this run.'));
+        actions.append(empty);
       }
       actions.append(button(h, 'Open in Tests', () => {
-        ctx.goTo('tests', { testFile: file, view: 'explorer', repo, project: repo, filter: null, fixfails: null });
+        ctx.goTo('tests', { testFile: isFilePath(file) ? file : null, view: 'explorer', repo, project: repo, filter: null, fixfails: null });
         ctx.pickRepo(repo);
       }));
       bodyParts.push(actions);

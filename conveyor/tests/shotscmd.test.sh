@@ -508,12 +508,14 @@ t_shotscmdsandbox() {
 # all 3 default widths, assert data.js serves that exact snapshot (keeping the extra page inert), and check it in jsdom.
 t_shotscmdmultipage() {
   command -v node >/dev/null || fail "node is needed for the browser step"
-  local d=$T/$CASE b=$T/$CASE/dashboard out rc=0 tabs f
+  local d=$T/$CASE b=$T/$CASE/dashboard out rc=0 tabs f fixed_now=1797768000000
   setup '[]'
   if shotsnojsdom; then return 0; fi
   mkdir -p "$b" "$R/docs" && printf '<script src="data.js"></script><script src="app.js"></script>\n' > "$b/index.html" \
     && cp "$b/index.html" "$R/docs/board.html" && git -C "$R" add docs/board.html 2>/dev/null || true
-  node --max-old-space-size=4096 "$SRC/tests/helpers/shots-failure-snap.mjs" \
+  # Pin Date.now() (distinct from helpers T0) so this cacheable test has no wall-time dependency (realclock.test.sh:351).
+  node --max-old-space-size=4096 --import="data:text/javascript,Date.now=()=>${fixed_now};" \
+    "$SRC/tests/helpers/shots-failure-snap.mjs" \
     "$SRC/../.claude/scripts/__tests__/dashboard-view.helpers.mjs" "$d/snap.json" || fail "snapshot fixture"
   printf '<html><body><div class="pick"><button data-v="a" aria-pressed="true">One</button><button data-v="b" aria-pressed="false">Two</button><button data-v="c" aria-pressed="false">Three</button></div><section id="v-a">A</section><section id="v-b" hidden>B</section><section id="v-c" hidden>C</section><script>document.querySelector(".pick").addEventListener("click",(e)=>{const v=e.target.dataset.v;if(!v)return;for(const x of document.querySelectorAll(".pick button"))x.setAttribute("aria-pressed",x.dataset.v===v);for(const k of["a","b","c"])document.getElementById("v-"+k).hidden=k!==v;});</script></body></html>' > "$d/picker.html" \
     && printf '<p>untrusted</p>\n' > "$d/untrusted.html" \
@@ -532,13 +534,13 @@ t_shotscmdmultipage() {
     and (.[15:18] | all(.url | test("view=landed&dock=closed$")) and all(.off == null and .fetch == null and .evals == 1))
     and (.[18:21] | all(.url | test("/page\\.html$")) and all(.off != null and .fetch != null and .evals == 0))' <<<"$tabs" >/dev/null \
     || fail "multi-page trust or URLs wrong: $tabs"
-  node --max-old-space-size=4096 --input-type=module - "$d/cdp.log" "$d/snap.json" "$SRC/../.claude/scripts/__tests__" "$SRC/tests/helpers/shots-failure-snap.mjs" <<'EOF' || fail "served data.js did not render approved failure states"
+  node --max-old-space-size=4096 --input-type=module - "$d/cdp.log" "$d/snap.json" "$SRC/../.claude/scripts/__tests__" "$SRC/tests/helpers/shots-failure-snap.mjs" "$fixed_now" <<'EOF' || fail "served data.js did not render approved failure states"
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { pathToFileURL } from 'node:url';
-const [logPath, snapPath, testDir, helperPath] = process.argv.slice(2);
-const { deliver } = await import(pathToFileURL(`${testDir}/dashboard-view.helpers.mjs`).href);
+const [logPath, snapPath, testDir, helperPath, fixedNow] = process.argv.slice(2);
+const { deliver, full } = await import(pathToFileURL(`${testDir}/dashboard-view.helpers.mjs`).href);
 const { v2, shown } = await import(pathToFileURL(`${testDir}/dashboard-view.ct2-helpers.mjs`).href);
 const { REL_FAILED, REL_FLAKY, PUSH_FAILED, PUSH_FLAKY } = await import(pathToFileURL(helperPath).href);
 const served = fs.readFileSync(logPath, 'utf8').trim().split('\n').map(JSON.parse).filter((e) => typeof e.data === 'string');
@@ -548,7 +550,7 @@ const sandbox = { window: {} };
 vm.runInNewContext(served[0].data, sandbox);
 const snap = JSON.parse(JSON.stringify(sandbox.window.DASH));
 assert.deepEqual(snap, JSON.parse(fs.readFileSync(snapPath, 'utf8')), 'served data.js must match snap.json');
-assert.ok(Math.abs(Date.now() - Date.parse(snap.updatedAt)) < 5 * 60000, 'snapshot must use the current clock');
+assert.equal(snap.updatedAt, full(Number(fixedNow)).updatedAt, 'snapshot must use the injected Date.now() clock');
 const rowsOf = (el) => [...el.querySelectorAll('.failed-file > summary')].map((s) => s.textContent);
 for (const [q, id, check] of [
   ['?tab=overview&view=release', 'release', (el, w) => {
@@ -582,6 +584,6 @@ for (const [q, id, check] of [
     assert.match(el.querySelector('.landed-built')?.textContent || '', /What it built[\s\S]*The webhook test now reads only the files it checks\./);
     assert.match(el.textContent, /Save a record on GitHub/);
   }],
-]) { const w = v2({ query: q }); w.clock = Date.parse(snap.updatedAt) + 20000; deliver(w, snap); check(shown(w, id), w); }
+]) { const w = v2({ query: q }); w.clock = Number(fixedNow); deliver(w, snap); check(shown(w, id), w); }
 EOF
 }

@@ -1298,14 +1298,14 @@ test('plan decisions sendChoicesHelp names unreadable decisions instead of askin
   assert.match(D.sendChoicesHelp(true, 0), /follow-up questions before drafting/);
 });
 
-// Bug it catches (#3606): Plan duplicated the steering bar's project picker when All projects was active, and
+// Bug it catches (#3606): Plan duplicated the shell scope chip's project picker when All projects was active, and
 // repeated the active Planner seat across header, banner, and document even when the recorded seat matched.
 test('planShowLocalPicker and planSameSeat hide duplicate pickers and matching seat badges', () => {
   assert.equal(CT.planShowLocalPicker(['a'], false), false);
   assert.equal(CT.planShowLocalPicker(['a', 'b'], true), false,
-    'omits local picker when the shell steering bar is shown');
+    'omits local picker when the shell scope chip is shown');
   assert.equal(CT.planShowLocalPicker(['a', 'b'], false), true,
-    'shows local picker with 2+ repos when the shell steering bar is not shown');
+    'shows local picker with 2+ repos when the shell scope chip is not shown');
   assert.equal(CT.planShowLocalPicker([], false), false);
   assert.equal(CT.planShowLocalPicker(null, false), false);
   assert.equal(CT.planShowLocalPicker(['a', ''], false), false);

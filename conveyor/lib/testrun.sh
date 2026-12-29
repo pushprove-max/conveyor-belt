@@ -89,7 +89,7 @@ testfails() { # <test output file> <exit> [the pack's field of the run's command
     --slurpfile late <(cat "${1%.test}.testlog"/cases/timedout/* 2>/dev/null) \
     --arg rx "${FRAMERX:-}" --arg pyrx "${PYFRAMERX:-}" --arg wd "$wd" --arg wdr "$wdr" '$log[0] as $log | '"$NAMEDJQ ${FRAMEJQ:-def frame: null; def pyend(\$l): false;} ${NODEMSGJQ:-def nodefail: empty; def nodemsgs(\$fs): [] | from_entries;} ${RECJQ:-def recs(\$r; \$l): .;} $(tapjq 2>/dev/null || printf %s 'def tapname: .; def tapyaml: .;')"'
     '"$CUTJQ $(partjq 2>/dev/null || printf %s 'def tapvals: {}; def faillines($fs; $f): {};')"'
-    def failcase: [capture("^FAIL \\[(?<c>[^\\]]+)\\]: "), (capture("^\\s*not ok [0-9]+ (- )?(?<c>.*\\S)") | tapname), capture("^\\s*✖ (?<c>.+) \\([0-9.]+ms\\)$")][0].c;
+    def failcase: [capture("^FAIL \\[(?<c>[^\\]]+)\\]: ").c, (capture("^\\s*not ok [0-9]+ (- )?(?<c>.*\\S)") | tapname | .c), nodefail][0];
     # Only narrow a file stop to cases when every selected case has a result or a timeout.
     ($log | .failed += [(.limit - .notrun - .host - .failed)[] as $f
       | [$late[] | select(.file == $f)] as $stops

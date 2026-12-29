@@ -39,6 +39,9 @@ test('Failed tests: relnotes logs leaked into notes and file totals counted flak
   assert.equal(g.mod.rules.stepOf('a.sh: relnotes: failed', run, failed), null);
   assert.equal(g.mod.rules.stepOf('release notes missing', run, failed), 0);
   assert.equal(g.mod.rules.stepOf('the whole suite failed on d2cdb3ec0032 (exit 1; its output is in /tmp/release/wt.test); a failing status is posted', run, failed), null);
+  // Bug it catches (#4508 follow-up F4): release-prep.sh:865 saves "the whole suite did not pass on <sha>", which
+  // missed the earlier filter and leaked into step 2.
+  assert.equal(g.mod.rules.stepOf('the whole suite did not pass on d2cdb3ec0032', run, failed), null);
   assert.equal(app.tests.groups({ ...run, fixes: [{ issue: 1, state: 'open' }] }).blocked, false);
   assert.equal(app.tests.groups({ ...run, fixes: [{ issue: 1, state: 'closed' }] }).blocked, true);
   assert.equal(app.tests.groups({ ...run, waitStopped: '2026-12-01T10:00:00Z' }).blocked, true);

@@ -32,9 +32,8 @@ CASETEXTJQ='def res: test("^\\s*((not )?ok\\b|[✔✖] |FAIL \\[)|^\\((pass|fail
   def endsat($k): [., tapun] | any(sub(" \\(at .*\\)$"; "") | contains($k) and (split($k) | last | test("^(\\s*(#.*|\\([0-9]+(\\.[0-9]+)?m?s\\)))?$")));
   def caselines($sec; $c): ($sec | length) as $len
     | [range($len) as $i | ($sec[$i] | sub("^\\s+"; "")) as $l
-      | ([$sec[$i] | nodefail][0]) as $nc
-      | (if $nc and ($sec[$i + 1] // "") != "" and ($sec[$i + 1] | nodemsgline([]; ($sec[$i + 1] | frame)))
-         then $sec[$i + 1] | gsub("^\\s+|\\s+$"; "") | cut else "" end) as $nx
+      | ([$sec[$i] | nodefail][0] as $nc
+         | if $nc then $sec[$i:$i + 2] | nodemsgs([])[$nc] // "" | cut else "" end) as $nx
       | ($l | contains($c.case) or (tapun | contains($c.case))) as $n
       | ($l | sub(" \\(at .*\\)$"; "")) as $s
       | ($l | cut | sub(" \\(at .*\\)$"; "")) as $k

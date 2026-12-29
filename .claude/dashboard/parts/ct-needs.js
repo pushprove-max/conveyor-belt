@@ -2,7 +2,7 @@
 // The Action Dock header and filters follow the groups that panels/needs.js drew.
 window.CT_NEEDS = function drawNeeds(ctx) {
   'use strict';
-  const { app, p, el, dock, keyed, fig, h, counts, c } = ctx;
+  const { app, p, el, dock, keyed, fig, h, counts, c, foreman = 0 } = ctx;
   const CT = window.CT_SHELL;
   // Its count, the project Scope shows (none at every project: the mockup's M7374), and Expand or Compact.
   function drawDockHead() {
@@ -26,12 +26,12 @@ window.CT_NEEDS = function drawNeeds(ctx) {
     if (keyed(pilot, [label])) pilot.textContent = label;
     const box = el.querySelector('.dock-filters'), on = c ? CT.DOCK_FILTERS : [];
     app.setHidden(box, !on.length);
-    if (!keyed(box, [on, c, dock.filter])) return;
+    if (!keyed(box, [on, c, dock.filter, foreman])) return;
     const was = box.contains(document.activeElement) ? document.activeElement.dataset.dockFilter : null;
     box.replaceChildren(...on.map(([k, label]) => {
       const b = h('button', `tab dock-fbtn${dock.filter === k ? ' active' : ''}`);
       b.type = 'button'; b.dataset.dockFilter = k; b.setAttribute('aria-pressed', String(dock.filter === k));
-      b.disabled = k !== 'all' && !c[k];
+      b.disabled = k !== 'all' && !c[k] && !(k === 'blocked' && foreman > 0);
       b.append(h('span', null, label), h('span', 'ct-mono', ` (${c[k]})`));
       return b;
     }));
@@ -47,7 +47,8 @@ window.CT_NEEDS = function drawNeeds(ctx) {
   function drawSections() {
     const groups = Array.from(p.body.querySelectorAll('section.group[data-group]')), box = groups.length ? groups[0].parentElement : p.body;
     const heads = new Map(Array.from(box.querySelectorAll(':scope > .dock-sec'), (x) => [x.dataset.dockSec, x])), want = [];
-    CT.dockSections(groups.map((g) => g.dataset.group), counts).forEach((s) => {
+    const secCounts = counts ? { ...counts, foremanHas: foreman } : counts;
+    CT.dockSections(groups.map((g) => g.dataset.group), secCounts).forEach((s) => {
       const head = heads.get(s.key) || h('h3', 'dock-sec'), gs = s.groups.map((k) => groups.find((g) => g.dataset.group === k));
       heads.delete(s.key);
       app.setData(head, 'dockSec', s.key);

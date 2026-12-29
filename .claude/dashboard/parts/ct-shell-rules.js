@@ -393,7 +393,7 @@
   // and its filters, each [key, label]. Operations include push failures split from blocked cards by the panel.
   const DOCKED = 'needs';
   const DOCK_FILTERS = Object.freeze([['all', 'All'], ['blocked', 'Blocked'], ['asks', 'Questions'], ['alerts', 'Ops & Deps'], ['held', 'Held Intake']]);
-  const DOCK_OF = Object.freeze({ asks: 'asks', decisions: 'asks', waiting: 'held', before: 'held', pipeline: 'held', heldCards: 'held', covered: 'held', blocked: 'blocked', opened: 'held' });
+  const DOCK_OF = Object.freeze({ asks: 'asks', decisions: 'asks', waiting: 'held', before: 'held', pipeline: 'held', heldCards: 'held', covered: 'held', blocked: 'blocked', opened: 'held', foremanHas: 'blocked' });
   const dockFilterOf = (group) => (Object.prototype.hasOwnProperty.call(DOCK_OF, group) ? DOCK_OF[group] : 'alerts');
   function safeControls(items, isGiven) {
     const controls = new Map();
@@ -451,7 +451,8 @@
   }
   // The filter the dock shows: want while it is a filter that counts something (c: dockCounts()), else All, so a
   // filter whose last item was answered goes back to All.
-  const dockFilter = (want, c) => (want !== 'all' && DOCK_FILTERS.some(([k]) => k === want) && obj(c) && c[want] > 0 ? want : 'all');
+  const dockFilter = (want, c, foreman = 0) => (want !== 'all' && DOCK_FILTERS.some(([k]) => k === want) && obj(c)
+    && (c[want] > 0 || (want === 'blocked' && Number.isInteger(foreman) && foreman > 0)) ? want : 'all');
   // Whether filter f shows the panel's group, or the dock's section of that key (DOCK_SECTIONS).
   const dockShows = (f, group) => f === 'all' || dockFilterOf(group) === f;
   // The dock's sections, in the mockup's order (M7401-7408), each [key, title, the tone of its count]: each section
@@ -460,7 +461,7 @@
   const DOCK_SECTIONS = Object.freeze([['opened', 'Issues from others', 'info'], ['asks', 'Active Asks', 'warn'], ['decisions', 'Open Decisions', 'info'],
     ['waiting', 'Approve visible change', 'info'], ['before', 'Approve before build', 'info'], ['blocked', 'Blocked cards', 'bad'],
     ['pipeline', 'Pipeline changes held for you', 'warn'], ['heldCards', 'Held cards', 'warn'],
-    ['covered', 'Covered findings', 'info'], ['alerts', 'Pipeline & System Alerts', 'bad']]);
+    ['covered', 'Covered findings', 'info'], ['alerts', 'Pipeline & System Alerts', 'bad'], ['foremanHas', 'Foreman has it', 'quiet']]);
   const dockSectionOf = (group) => (DOCK_SECTIONS.some(([k]) => k === group) ? group : 'alerts');
   // The sections of the panel's groups (their keys, in the panel's order) with each one's count (counts: {group: n},
   // panels/needs.js counts(); a count that is not a whole number above 0 counts nothing): [{key, title, tone, n,

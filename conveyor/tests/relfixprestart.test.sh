@@ -77,3 +77,406 @@ t_relkeptprestart() {
     && jq -e '.fixes == [{issue: 41, state: "closed"}, {issue: 42, state: "landed"}, {issue: 43, state: "closed"}, {issue: 44, state: "open"}, {issue: 47, state: "open"}]' "$RUN" > /dev/null \
     || fail "relfixes/relkept asked wrong pre-start issues ($(sed 's/.*issues\///' "$STUB/issue-asked" 2>/dev/null | sort -u | tr '\n' ' ')) or wrote wrong fixes (exit $RC): $(cat "$RUN" "$T/$CASE/run.out" 2>/dev/null)"
 }
+
+# Issue 4509. Bug it catches: a fix issue that Conveyor split read as closed with no landed card, as only its parts have
+# landed lines, so the release waited for the owner. With both parts landing on their first attempts, the look waits for
+# the commit of part 2 on the remote and only then starts release-prep.
+t_relfixsplit() {
+  local go one two
+  setup "[$(issue 30 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')]"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main \
+    && git -C "$R" commit -q --allow-empty -m 'part 2' && two=$(git -C "$R" rev-parse HEAD) || fail "the commits could not be made"
+  jq -cn --arg one "$one" --arg two "$two" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T11:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T11:02:00Z", split: {verdict: "split", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T11:03:00Z"},
+     {card: "p1", issue: 0, step: "landed", time: "2026-11-19T11:30:00Z", sha: $one, product: false},
+     {card: "p2", issue: 0, step: "landed", time: "2026-11-19T11:40:00Z", sha: $two, product: false}) | line' >> "$ST/cards.jsonl"
+  rlrun '.fixes = [{issue: 30, state: "open"}]'
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e --arg two "$two" '.restarted == null and .fixes == [{issue: 30, ids: ["p1", "p2"], state: "landed"}] and .held.missing == [$two]' "$RUN" > /dev/null \
+    || fail "the look did not wait for the commit of part 2 (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+  git -C "$R" push -q origin main || fail "main could not be pushed"
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
+    || fail "release-prep did not start with both parts on the remote (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Issue 4509 (D2). Bug it catches: a split fix issue with one part shut must stay closed and start no run.
+t_relfixsplitshut() {
+  local go one
+  setup "[$(issue 30 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')]"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main || fail "the commit could not be made"
+  jq -cn --arg one "$one" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T11:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T11:02:00Z", split: {verdict: "split", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T11:03:00Z"},
+     {card: "p1", issue: 0, step: "landed", time: "2026-11-19T11:30:00Z", sha: $one, product: false},
+     {card: "p2", issue: 0, step: "closed", time: "2026-11-19T11:31:00Z"}) | line' >> "$ST/cards.jsonl"
+  rlrun '.fixes = [{issue: 30, state: "open"}]'
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] && jq -e '.restarted == null and .fixes == [{issue: 30, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "with a part shut, #30 is not closed (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Issue 4509 (E1). Bug it catches: a split fix created and split before .since whose last part landed after .since was
+# dropped on the first look because the umbrella card closed before .since and run.json.fixes had no entry for it.
+t_relfixsplitprestart() {
+  local go one two
+  setup "[$(issue 30 2026-11-19T08:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')]"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" commit -q --allow-empty -m 'part 2' && two=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main || fail "the commits could not be made"
+  jq -cn --arg one "$one" --arg two "$two" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T08:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T08:02:00Z", split: {verdict: "split", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T08:03:00Z"},
+     {card: "p1", issue: 0, step: "landed", time: "2026-11-19T08:10:00Z", sha: $one, product: false},
+     {card: "p2", issue: 0, step: "landed", time: "2026-11-19T09:30:00Z", sha: $two, product: false}) | line' >> "$ST/cards.jsonl"
+  rlrun .
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
+    && jq -e '.restarted != null and .fixes == [{issue: 30, ids: ["p1", "p2"], state: "landed"}]' "$RUN" > /dev/null \
+    || fail "pre-existing split whose last part landed after .since did not land and restart (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Issue 4509 (E1). Bug it catches: a split whose parts all landed before .since was promoted to landed once GitHub
+# closed the umbrella after an earlier look recorded it open.
+t_relfixsplitallbefore() {
+  local go one two
+  setup "[$(issue 30 2026-11-19T08:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')]"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" commit -q --allow-empty -m 'part 2' && two=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main || fail "the commits could not be made"
+  jq -cn --arg one "$one" --arg two "$two" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T08:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T08:02:00Z", split: {verdict: "split", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T08:03:00Z"},
+     {card: "p1", issue: 0, step: "landed", time: "2026-11-19T08:10:00Z", sha: $one, product: false},
+     {card: "p2", issue: 0, step: "landed", time: "2026-11-19T08:20:00Z", sha: $two, product: false}) | line' >> "$ST/cards.jsonl"
+  rlrun '.fixes = [{issue: 30, state: "open"}]'
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] && jq -e '.restarted == null and .fixes == [{issue: 30, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "split whose parts all landed before .since was promoted to landed (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Issue 4509 (E2). Bug it catches: a retried GitHub split part kept the part's issue number on its new landed card, so
+# the look accepted it and restarted instead of leaving the umbrella closed.
+t_relfixsplitretry() {
+  local go one two
+  setup "[$(issue 30 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')]"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" commit -q --allow-empty -m 'part 2' && two=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main || fail "the commits could not be made"
+  jq -cn --arg one "$one" --arg two "$two" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T11:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T11:02:00Z", split: {verdict: "split", cards: [], filed: [31, 32]}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T11:03:00Z"},
+     {card: "c2-31", issue: 31, step: "landed", time: "2026-11-19T11:30:00Z", sha: $one, product: false},
+     {card: "c1-32", issue: 32, step: "landed", time: "2026-11-19T11:40:00Z", sha: $two, product: false}) | line' >> "$ST/cards.jsonl"
+  jq -cn 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c1-31", issue: 31, step: "picked", time: "2026-11-19T11:05:00Z"},
+     {card: "c1-31", issue: 31, step: "blocked", time: "2026-11-19T11:10:00Z", retriedAt: "2026-11-19T11:15:00Z"}) | line' > "$ST/retried.jsonl"
+  rlrun '.fixes = [{issue: 30, state: "open"}]'
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] && jq -e '.restarted == null and .fixes == [{issue: 30, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "retried GitHub split part promoted #30 to landed (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Issue 4509 (E3). Bug it catches: removing `Release fix:` from a released split fix issue's live body after its parts
+# landed still promoted it to landed because relkept() recovered it and relfixtexts() restored the approved body.
+t_relfixsplitnolabel() {
+  local go one two
+  setup "[$(issue 30 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix it." | .state = "CLOSED"')]"
+  rlyes 30 $'Fix it.\n\nRelease fix: 1.1.0'
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" commit -q --allow-empty -m 'part 2' && two=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main || fail "the commits could not be made"
+  jq -cn --arg one "$one" --arg two "$two" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T11:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T11:02:00Z", split: {verdict: "split", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T11:03:00Z"},
+     {card: "p1", issue: 0, step: "landed", time: "2026-11-19T11:30:00Z", sha: $one, product: false},
+     {card: "p2", issue: 0, step: "landed", time: "2026-11-19T11:40:00Z", sha: $two, product: false}) | line' >> "$ST/cards.jsonl"
+  rlrun '.fixes = [{issue: 30, state: "open"}]'
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] && jq -e '.restarted == null and .fixes == [{issue: 30, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "split fix whose Release fix line was removed promoted #30 to landed (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Issue 4509 (E4). Bug it catches: a stopped release wait still recorded a split fix as landed when its parts landed
+# after release-run stop, both before the look read run.json and when stop raced between the read and relfixgo()'s lock.
+t_relfixsplitstop() {
+  local go one two
+  setup "[$(issue 30 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')]"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" commit -q --allow-empty -m 'part 2' && two=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main || fail "the commits could not be made"
+  jq -cn --arg one "$one" --arg two "$two" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T11:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T11:02:00Z", split: {verdict: "split", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T11:03:00Z"},
+     {card: "p1", issue: 0, step: "landed", time: "2026-11-19T11:30:00Z", sha: $one, product: false},
+     {card: "p2", issue: 0, step: "landed", time: "2026-11-19T11:40:00Z", sha: $two, product: false}) | line' >> "$ST/cards.jsonl"
+  rlrun '.waitStopped = "2026-11-19T11:20:00Z" | .fixes = [{issue: 30, state: "open"}] | .fixesRead = 1'
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] && jq -e '.restarted == null and .fixes == [{issue: 30, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "stopped release wait promoted #30 to landed (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Issue 4509 (E4 race). Invariant: once release-run stop writes waitStopped, a concurrent relfixes look that already read
+# waitStopped: null must write the split fix as closed, leave held null, and never restart.
+t_relfixsplitstoprace() {
+  local go one two
+  setup "[$(issue 30 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')]"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main \
+    && git -C "$R" commit -q --allow-empty -m 'part 2' && two=$(git -C "$R" rev-parse HEAD) || fail "the commits could not be made"
+  jq -cn --arg one "$one" --arg two "$two" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T11:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T11:02:00Z", split: {verdict: "split", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T11:03:00Z"},
+     {card: "p1", issue: 0, step: "landed", time: "2026-11-19T11:30:00Z", sha: $one, product: false},
+     {card: "p2", issue: 0, step: "landed", time: "2026-11-19T11:40:00Z", sha: $two, product: false}) | line' >> "$ST/cards.jsonl"
+  rlrun '.fixes = [{issue: 30, state: "open"}]'
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }
+    eval "real_$(declare -f relfixgo)"
+    relfixgo() { command bash "$HERE/conveyor.sh" release-run stop 1.1.0 > /dev/null || return 1; declare -F relrunjq > /dev/null || . "$HERE/lib/relrun.sh" || return 1; real_relfixgo "$@"; }
+    cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e '.waitStopped != null and .restarted == null and .held == null and .fixes == [{issue: 30, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "release-run stop racing relfixgo still promoted #30 or set held/restarted (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Self-heals (fulltest.sh:775). Bug it catches: splitlanded() required the original slice card id on the landed line,
+# so an unpicked split part landed via land-branch (whose picked line records the slice id in .entry) left the fix
+# closed instead of promoting it to landed; also verifies a retried land-branch slice (by .entry in retried.jsonl) stays closed.
+t_relfixsplitlandbranch() {
+  local go one two
+  setup "[$(issue 30 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')]"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main \
+    && git -C "$R" commit -q --allow-empty -m 'part 2' && two=$(git -C "$R" rev-parse HEAD) || fail "the commits could not be made"
+  jq -cn --arg one "$one" --arg two "$two" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T11:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T11:02:00Z", split: {verdict: "split", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T11:03:00Z"},
+     {card: "clb", issue: 0, step: "picked", time: "2026-11-19T11:20:00Z", branch: "p1", entry: "p1"},
+     {card: "clb", issue: 0, step: "landed", time: "2026-11-19T11:30:00Z", sha: $one, product: false},
+     {card: "p2", issue: 0, step: "landed", time: "2026-11-19T11:40:00Z", sha: $two, product: false}) | line' >> "$ST/cards.jsonl"
+  rlrun '.fixes = [{issue: 30, state: "open"}]'
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e --arg two "$two" '.restarted == null and .fixes == [{issue: 30, ids: ["clb", "p2"], state: "landed"}] and .held.missing == [$two]' "$RUN" > /dev/null \
+    || fail "land-branch split part did not promote #30 and wait for part 2 push (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+  git -C "$R" push -q origin main || fail "main could not be pushed"
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
+    || fail "release-prep did not start after both parts pushed (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+  # A retried land-branch slice (entry: "p1" in retried.jsonl) must not promote #30.
+  rm -f "$STUB/release-run"
+  jq -cn 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "clb0", issue: 0, step: "picked", time: "2026-11-19T11:10:00Z", branch: "p1", entry: "p1"},
+     {card: "clb0", issue: 0, step: "blocked", time: "2026-11-19T11:12:00Z", retriedAt: "2026-11-19T11:15:00Z"}) | line' > "$ST/retried.jsonl"
+  rlrun '.fixes = [{issue: 30, state: "open"}] | .restarted = null'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] && jq -e '.restarted == null and .fixes == [{issue: 30, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "retried land-branch slice part promoted #30 (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Self-heals (fulltest.sh:774). Bug it catches: a shut GitHub split part followed by a land-branch landing (which leaves
+# the shut card in cards.jsonl rather than retried.jsonl) still counted as landed and restarted; also checks a landed
+# line with an empty sha keeps the split fix closed.
+t_relfixsplitfiledshut() {
+  local go one two
+  setup "[$(issue 30 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')]"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" commit -q --allow-empty -m 'part 2' && two=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main || fail "the commits could not be made"
+  jq -cn --arg one "$one" --arg two "$two" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T11:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T11:02:00Z", split: {verdict: "split", cards: [], filed: [31, 32]}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T11:03:00Z"},
+     {card: "c1-31", issue: 31, step: "picked", time: "2026-11-19T11:05:00Z"},
+     {card: "c1-31", issue: 31, step: "blocked", time: "2026-11-19T11:10:00Z"},
+     {card: "c1-31", issue: 31, step: "closed", time: "2026-11-19T11:12:00Z", reason: "shut by the owner"},
+     {card: "c2-31", issue: 31, step: "landed", time: "2026-11-19T11:30:00Z", sha: $one, product: false},
+     {card: "c1-32", issue: 32, step: "landed", time: "2026-11-19T11:40:00Z", sha: $two, product: false}) | line' >> "$ST/cards.jsonl"
+  rlrun '.fixes = [{issue: 30, state: "open"}]'
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] && jq -e '.restarted == null and .fixes == [{issue: 30, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "shut GitHub split part landed via land-branch still promoted #30 (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+  # A landed line without a sha before a second landing with a sha must also keep #30 closed.
+  jq -c 'if .card == "c1-31" and .step == "closed" then .step = "landed" | .sha = "" | .reason = "" else . end' "$ST/cards.jsonl" > "$ST/cards.new" \
+    && mv -f "$ST/cards.new" "$ST/cards.jsonl" || fail "could not rewrite cards.jsonl"
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] && jq -e '.restarted == null and .fixes == [{issue: 30, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "split part with empty-sha landed line still promoted #30 (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Self-heals (fulltest.sh:880, relfix.sh:142). Bug it catches: relkept() returned a deleted issue's saved body with no
+# marker, so relfixes() treated it as live and promoted the split fix to landed even though the live body was gone.
+t_relfixsplitdeleted() {
+  local go one two
+  setup '[]'
+  rlyes 30 $'Fix it.\n\nRelease fix: 1.1.0'
+  echo 30 > "$STUB/deleted"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" commit -q --allow-empty -m 'part 2' && two=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main || fail "the commits could not be made"
+  jq -cn --arg one "$one" --arg two "$two" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T11:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T11:02:00Z", split: {verdict: "split", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T11:03:00Z"},
+     {card: "p1", issue: 0, step: "landed", time: "2026-11-19T11:30:00Z", sha: $one, product: false},
+     {card: "p2", issue: 0, step: "landed", time: "2026-11-19T11:40:00Z", sha: $two, product: false}) | line' >> "$ST/cards.jsonl"
+  rlrun '.fixes = [{issue: 30, state: "open"}]'
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] && jq -e '.restarted == null and .fixes == [{issue: 30, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "deleted split fix issue promoted #30 using saved body (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# Self-heals (fulltest.sh:852, 724, 931). Bug it catches: stopping a release wait while a split fix was waiting for a
+# push (held.reason == "commit") left the split fix marked landed and held set, and the next relfixes() look hit
+# done) return 0 ;; before demoting it to closed.
+t_relfixsplitstoppush() {
+  local go one two
+  setup "[$(issue 30 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')]"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main \
+    && git -C "$R" commit -q --allow-empty -m 'part 2' && two=$(git -C "$R" rev-parse HEAD) || fail "the commits could not be made"
+  jq -cn --arg one "$one" --arg two "$two" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T11:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T11:02:00Z", split: {verdict: "split", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T11:03:00Z"},
+     {card: "p1", issue: 0, step: "landed", time: "2026-11-19T11:30:00Z", sha: $one, product: false},
+     {card: "p2", issue: 0, step: "landed", time: "2026-11-19T11:40:00Z", sha: $two, product: false}) | line' >> "$ST/cards.jsonl"
+  rlrun '.fixes = [{issue: 30, state: "open"}]'
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e --arg two "$two" '.restarted == null and .fixes == [{issue: 30, ids: ["p1", "p2"], state: "landed"}] and .held.missing == [$two]' "$RUN" > /dev/null \
+    || fail "first look did not record commit hold for #30 (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+  loop release-run stop 1.1.0 > /dev/null || fail "release-run stop failed"
+  jq -e '.waitStopped != null and .held == null and .restarted == null and .fixes == [{issue: 30, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "release-run stop left split fix #30 landed or held set: $(cat "$RUN")"
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e '.waitStopped != null and .held == null and .restarted == null and .fixes == [{issue: 30, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "next look after release-run stop did not keep #30 closed (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+  # Also verify relfixes() heals an already-stopped record left with held.reason == "commit" and a landed split fix.
+  jq -c --arg one "$one" --arg two "$two" '.fixes = [{issue: 30, ids: ["p1", "p2"], state: "landed"}] | .held = {reason: "commit", head: $one, missing: [$two], looks: 1} | .fixesRead = 1' "$RUN" > "$RUN.new" \
+    && mv -f "$RUN.new" "$RUN" || fail "could not write stopped commit-held record"
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e '.waitStopped != null and .held == null and .restarted == null and .fixes == [{issue: 30, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "relfixes did not demote commit-held split fix on already-stopped record (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+}
+
+# E1 (c20261229T203804). Bug it catches: relstopwaiting() and relfixgo() applied a release-wide held.reason == "commit"
+# check to every landed split fix, closing fully pushed split fix #30 when only a separate fix's commit was missing.
+t_relfixsplitstopother() {
+  local go one two three four
+  setup "$(jq -cs . \
+    <(issue 30 2026-11-19T11:00:00Z P1 | jq -c '.body = "Split 30.\n\nRelease fix: 1.1.0" | .state = "CLOSED"') \
+    <(issue 35 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix 35.\n\nRelease fix: 1.1.0" | .state = "CLOSED"'))"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" commit -q --allow-empty -m 'part 2' && two=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main \
+    && git -C "$R" commit -q --allow-empty -m 'fix 35' && three=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" commit -q --allow-empty -m 'part 31-2' && four=$(git -C "$R" rev-parse HEAD) || fail "the commits could not be made"
+  jq -cn --arg one "$one" --arg two "$two" --arg three "$three" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T11:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T11:02:00Z", split: {verdict: "split", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T11:03:00Z"},
+     {card: "p1", issue: 0, step: "landed", time: "2026-11-19T11:30:00Z", sha: $one, product: false},
+     {card: "p2", issue: 0, step: "landed", time: "2026-11-19T11:40:00Z", sha: $two, product: false},
+     {card: "c35", issue: 35, step: "landed", time: "2026-11-19T11:45:00Z", sha: $three, product: false}) | line' >> "$ST/cards.jsonl"
+  rlrun '.fixes = [{issue: 30, state: "open"}, {issue: 35, state: "open"}]'
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e --arg three "$three" '.restarted == null and .fixes == [{issue: 30, ids: ["p1", "p2"], state: "landed"}, {issue: 35, state: "landed"}] and .held.missing == [$three]' "$RUN" > /dev/null \
+    || fail "first look did not record only #35 missing commit (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+  loop release-run stop 1.1.0 > /dev/null || fail "release-run stop failed"
+  jq -e '.waitStopped != null and .held == null and .restarted == null and .fixes == [{issue: 30, ids: ["p1", "p2"], state: "landed"}, {issue: 35, state: "landed"}]' "$RUN" > /dev/null \
+    || fail "release-run stop closed fully pushed split fix #30 when only #35 was unpushed: $(cat "$RUN")"
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e '.waitStopped != null and .held == null and .fixes == [{issue: 30, ids: ["p1", "p2"], state: "landed"}, {issue: 35, state: "landed"}]' "$RUN" > /dev/null \
+    || fail "next look after stop changed pushed split fix #30 (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+  # Already-stopped record with pushed #30, unpushed #31 and unpushed #35: only #31 is demoted to closed.
+  jq -c --argjson i31 "$(issue 31 2026-11-19T11:00:00Z P1 | jq -c '.body = "Split 31.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')" '. + [$i31]' "$STUB/issues.json" > "$STUB/issues.new" \
+    && mv -f "$STUB/issues.new" "$STUB/issues.json" || fail "could not add #31 to issues.json"
+  jq -cn --arg one "$one" --arg four "$four" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c31", issue: 31, step: "picked", time: "2026-11-19T11:01:00Z"},
+     {card: "c31", issue: 31, step: "split", result: "split", time: "2026-11-19T11:02:00Z", split: {verdict: "split", cards: ["q1", "q2"], filed: []}},
+     {card: "c31", issue: 31, step: "closed", time: "2026-11-19T11:03:00Z"},
+     {card: "q1", issue: 0, step: "landed", time: "2026-11-19T11:31:00Z", sha: $one, product: false},
+     {card: "q2", issue: 0, step: "landed", time: "2026-11-19T11:41:00Z", sha: $four, product: false}) | line' >> "$ST/cards.jsonl"
+  jq -c --arg two "$two" --arg three "$three" --arg four "$four" \
+    '.fixes = [{issue: 30, ids: ["p1", "p2"], state: "landed"}, {issue: 31, ids: ["q1", "q2"], state: "landed"}, {issue: 35, state: "landed"}]
+     | .held = {reason: "commit", head: $two, missing: [$three, $four], looks: 1} | .fixesRead = 1' "$RUN" > "$RUN.new" \
+    && mv -f "$RUN.new" "$RUN" || fail "could not write stopped commit-held record"
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e '.waitStopped != null and .held == null and .fixes == [{issue: 30, ids: ["p1", "p2"], state: "landed"}, {issue: 31, state: "closed"}, {issue: 35, state: "landed"}]' "$RUN" > /dev/null \
+    || fail "relfixes demoted pushed #30 or failed to demote unpushed #31 (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+  # Unread remote head (.held.head == null) cannot prove #30 is pushed, so stop closes #30.
+  jq -c '.waitStopped = null | .fixes = [{issue: 30, ids: ["p1", "p2"], state: "landed"}] | .held = {reason: "commit", head: null, missing: [], looks: 1}' "$RUN" > "$RUN.new" \
+    && mv -f "$RUN.new" "$RUN" || fail "could not write unread-head record"
+  loop release-run stop 1.1.0 > /dev/null || fail "release-run stop failed for unread head"
+  jq -e '.waitStopped != null and .held == null and .fixes == [{issue: 30, state: "closed"}]' "$RUN" > /dev/null \
+    || fail "release-run stop kept #30 landed when held.head was null: $(cat "$RUN")"
+}
+
+# Self-heals (fulltest.sh:817, E3). Bug it catches: classifying split landings in relfixentries() must keep
+# TACARDS.filed #30 excluded, drop rejected pre-start #31 (.split.keep false), keep listed rejected pre-start #34
+# closed (.split.keep true), and promote eligible pre-start split #35; relfixsplit() must carry no duplicate filter.
+t_relfixsplitelig() {
+  local go one two
+  setup "$(jq -cs . \
+    <(issue 30 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"') \
+    <(issue 31 2026-11-19T08:00:00Z P1 | jq -c '.body = "Old split.\n\nRelease fix: 1.1.0" | .state = "CLOSED"') \
+    <(issue 34 2026-11-19T08:00:00Z P1 | jq -c '.body = "Listed split.\n\nRelease fix: 1.1.0" | .state = "CLOSED"') \
+    <(issue 35 2026-11-19T08:00:00Z P1 | jq -c '.body = "Good split.\n\nRelease fix: 1.1.0" | .state = "CLOSED"'))"
+  mkdir -p "$ST/testactions" \
+    && jq -n '{cards: [{id: "ct30", filed: 30, title: "Filed card", body: "Local card", time: "2026-11-19T10:50:00Z", card: "ct30"}]}' > "$ST/testactions/cards.json" \
+    || fail "could not write TACARDS"
+  git -C "$R" commit -q --allow-empty -m 'part 1' && one=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" commit -q --allow-empty -m 'part 2' && two=$(git -C "$R" rev-parse HEAD) && git -C "$R" push -q origin main || fail "the commits could not be made"
+  jq -cn --arg one "$one" --arg two "$two" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c30", issue: 30, step: "picked", time: "2026-11-19T11:01:00Z"},
+     {card: "c30", issue: 30, step: "split", result: "split", time: "2026-11-19T11:02:00Z", split: {verdict: "split", cards: ["p1", "p2"], filed: []}},
+     {card: "c30", issue: 30, step: "closed", time: "2026-11-19T11:03:00Z"},
+     {card: "p1", issue: 0, step: "landed", time: "2026-11-19T11:30:00Z", sha: $one, product: false},
+     {card: "p2", issue: 0, step: "landed", time: "2026-11-19T11:40:00Z", sha: $two, product: false},
+     {card: "c31", issue: 31, step: "picked", time: "2026-11-19T08:01:00Z"},
+     {card: "c31", issue: 31, step: "split", result: "split", time: "2026-11-19T08:02:00Z", split: {verdict: "split", cards: [], filed: [32, 33]}},
+     {card: "c31", issue: 31, step: "closed", time: "2026-11-19T08:03:00Z"},
+     {card: "c2-32", issue: 32, step: "landed", time: "2026-11-19T09:30:00Z", sha: $one, product: false},
+     {card: "c1-33", issue: 33, step: "landed", time: "2026-11-19T09:40:00Z", sha: $two, product: false},
+     {card: "c34", issue: 34, step: "picked", time: "2026-11-19T08:01:00Z"},
+     {card: "c34", issue: 34, step: "split", result: "split", time: "2026-11-19T08:02:00Z", split: {verdict: "split", cards: [], filed: [38, 39]}},
+     {card: "c34", issue: 34, step: "closed", time: "2026-11-19T08:03:00Z"},
+     {card: "c2-38", issue: 38, step: "landed", time: "2026-11-19T09:30:00Z", sha: $one, product: false},
+     {card: "c1-39", issue: 39, step: "landed", time: "2026-11-19T09:40:00Z", sha: $two, product: false},
+     {card: "c35", issue: 35, step: "picked", time: "2026-11-19T08:01:00Z"},
+     {card: "c35", issue: 35, step: "split", result: "split", time: "2026-11-19T08:02:00Z", split: {verdict: "split", cards: [], filed: [36, 37]}},
+     {card: "c35", issue: 35, step: "closed", time: "2026-11-19T08:03:00Z"},
+     {card: "c1-36", issue: 36, step: "landed", time: "2026-11-19T09:30:00Z", sha: $one, product: false},
+     {card: "c1-37", issue: 37, step: "landed", time: "2026-11-19T09:40:00Z", sha: $two, product: false}) | line' >> "$ST/cards.jsonl"
+  jq -cn 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+    ({card: "c1-32", issue: 32, step: "picked", time: "2026-11-19T08:05:00Z"},
+     {card: "c1-32", issue: 32, step: "blocked", time: "2026-11-19T08:10:00Z", retriedAt: "2026-11-19T08:15:00Z"},
+     {card: "c1-38", issue: 38, step: "picked", time: "2026-11-19T08:05:00Z"},
+     {card: "c1-38", issue: 38, step: "blocked", time: "2026-11-19T08:10:00Z", retriedAt: "2026-11-19T08:15:00Z"}) | line' > "$ST/retried.jsonl"
+  rlrun '.fixes = [{issue: 34, state: "open"}]'
+  # HEAD's copied relfixsplit() filter gave identical output for #30/#31; also verify relfixsplit() carries no duplicate filter.
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes && fn=$(declare -f relfixsplit) && ! grep -q "relfixre\|TACARDS" <<<"$fn"'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e '.restarted == null and .fixes == [{issue: 34, state: "closed"}, {issue: 35, ids: ["c1-36", "c1-37"], state: "landed"}]' "$RUN" > /dev/null \
+    || fail "relfixes split eligibility mismatch or relfixsplit copied filter (exit $RC): $(cat "$RUN" "$T/$CASE/run.out")"
+}

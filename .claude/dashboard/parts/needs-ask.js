@@ -140,17 +140,120 @@
     box.append(note, triageDetails(x, kind, ctx, fill));
     return box;
   }
+  function pushWaitChip(x, ctx) {
+    const n = x.unpushed?.length;
+    return n ? ctx.chip(n === 1 ? '1 landing waits' : n + ' landings wait', 'warn') : null;
+  }
+  function actionButton(h, x, form, submit) {
+    return (label, action, args, cls) => {
+      const b = h('button', 'btn ' + cls, label);
+      b.type = 'button';
+      b.dataset.act = JSON.stringify([x.repo, action, args]);
+      b.addEventListener('click', () => submit(action, args));
+      form.append(b);
+      return b;
+    };
+  }
+  function pushActionButtons(x, button, recommended = true) {
+    const pr = x.landingPr?.number, merge = Number.isSafeInteger(pr) && pr > 0;
+    const n = x.unpushed?.length, commits = n === 1 ? 'commit' : 'commits';
+    if (x.fix?.state === 'blocked') {
+      for (const [id, name, key, args] of window.DASH_APP.needActions.pushActions(x)) {
+        const fresh = id === 'retry-fresh';
+        const control = button(name, fresh ? 'retry' : id, fresh ? [...args, '--fresh'] : args, recommended && id === 'retry' ? 'rec-btn btn-ok' : 'alt-btn');
+        control.dataset.key = key;
+        control.setAttribute('aria-keyshortcuts', key);
+      }
+      return;
+    }
+    button(n ? `Push now · Pushes ${n} ${commits}` : 'Push now', 'push-now', [], recommended ? 'rec-btn btn-ok' : 'alt-btn');
+    if (merge) button(`Merge PR #${pr}`, 'merge-pr', [String(pr)], 'alt-btn');
+  }
+  // Reuse row nodes when a card moves between Needs you groups (e.g. blocked <-> Foreman has it)
+  // so open Inspect diff / output folds and keyboard focus survive the move.
+  function collectCardMoves(el, items, groups, ctx) {
+    const targetGroup = new Map();
+    for (const k of groups) {
+      for (const x of items[k] || []) targetGroup.set(`${x.repo}\n${x.card}`, k);
+    }
+    const moved = new Map(), wasActive = document.activeElement;
+    let keepFocus = false;
+    for (const k of groups) {
+      const rows = el.querySelector(`[data-group="${k}"] .rows`);
+      if (!rows) continue;
+      for (const li of rows.children) {
+        const id = li.dataset?.card;
+        const to = id ? targetGroup.get(id) : null;
+        if (!to || to === k) continue;
+        moved.set(id, li);
+        if (wasActive && li.contains(wasActive)) keepFocus = true;
+      }
+    }
+    return {
+      moved,
+      restore() {
+        if (keepFocus && wasActive?.isConnected && document.activeElement !== wasActive) {
+          ctx.focusQuiet(wasActive);
+        }
+      },
+    };
+  }
+  function syncRowAttrs(li, fresh) {
+    li.classList.toggle('ops-item', fresh.classList.contains('ops-item'));
+    if (fresh.tabIndex === 0) li.tabIndex = 0;
+    else if (li.getAttribute('tabindex') === '0') li.removeAttribute('tabindex');
+  }
+  // Keep a pending row's Undo bar and disable any triage controls drawn during a redraw or group move.
+  function renewRow(li, fresh, ctx, keepPending) {
+    const answer = keepPending && li.classList.contains('is-pending') ? li.querySelector(':scope > .answer') : null;
+    ctx.renew(li, fresh);
+    syncRowAttrs(li, fresh);
+    if (!answer) return;
+    const now = li.querySelector(':scope > .answer');
+    if (now && now !== answer) now.replaceWith(answer);
+    else if (!now) li.insertBefore(answer, li.querySelector(':scope > .row-meta'));
+    li.querySelectorAll(':scope > .triage').forEach((el) => el.querySelectorAll(actionControls).forEach((x) => { x.disabled = true; }));
+  }
+  function shutCardButton(x, button, cls) {
+    return button('Shut card', 'shut', x.part ? [x.card, '--done'] : [x.card], cls);
+  }
+  function pushFailureRows(x, ctx, fill) {
+    return window.DASH_APP.needActions.pushFailures(x).map(([file, line]) => {
+      const row = ctx.h('div', 'why-block');
+      row.append(ctx.text.named('test', file), ' ', fill(ctx.h('span'), line));
+      return row;
+    });
+  }
+  function customRow(x, ctx, sent) {
+    const { h } = ctx, box = h('div', 'triage');
+    const fill = (el, s) => ctx.text.fill(el, s, x.repoUrl || null, new Set(), 'why');
+    if (x.push) {
+      const form = h('div', 'act-row'), { note, submit } = submission(x, ctx, sent, box, fill);
+      pushActionButtons(x, actionButton(h, x, form, submit), false);
+      box.append(form, note);
+      return box;
+    }
+    // Work already on main: Shut card, as opsRow() has it. Only --done records a split part as landed, and starts the parts that wait on it.
+    if (x.onMain === true) {
+      const form = h('div', 'act-row'), { note, submit } = submission(x, ctx, sent, box, fill);
+      shutCardButton(x, actionButton(h, x, form, submit), 'alt-btn');
+      box.append(form, note);
+      return box;
+    }
+    if (!(x.issue > 0)) return null;
+    const form = h('div', 'answer');
+    const { toggle, wrap, note, show } = triageControls(x, 'blocked', ctx, sent, box, fill);
+    show(false);
+    form.append(toggle);
+    box.append(form, wrap, note);
+    return box;
+  }
   function opsDiagnostic(x, ctx, fill, kind) {
     const { h } = ctx;
     const diag = h('div', 'diag-strip');
     const { diag: reason, guardrail, recommended } = x.triage || {};
     if (x.push) {
-      for (const [file, line] of window.DASH_APP.needActions.pushFailures(x)) {
-        const row = h('div', 'why-block');
-        row.append(ctx.text.named('test', file), ' ', fill(h('span'), line));
-        diag.append(row);
-      }
-      diag.append(fill(h('div', 'why-block'), x.reason || ''));
+      diag.append(...pushFailureRows(x, ctx, fill), fill(h('div', 'why-block'), x.reason || ''));
       if (x.foreman?.note) diag.append(fill(h('div'), x.foreman.note));
       return diag;
     }
@@ -164,24 +267,14 @@
     return diag;
   }
   function pushControls(x, ctx, head, fill, button) {
-    const pr = x.landingPr?.number, merge = Number.isSafeInteger(pr) && pr > 0;
-    const n = x.unpushed?.length, commits = n === 1 ? 'commit' : 'commits';
+    const wait = pushWaitChip(x, ctx);
     head.append(ctx.chip('Push', 'bad'), fill(ctx.h('span'), x.title || 'Push failed'));
-    if (n) head.append(ctx.chip(n === 1 ? '1 landing waits' : n + ' landings wait', 'warn'));
+    if (wait) head.append(wait);
     if (x.fix?.state === 'blocked') {
-      const { pushOwner, pushActions } = window.DASH_APP.needActions;
-      const since = pushOwner(x);
+      const since = window.DASH_APP.needActions.pushOwner(x);
       if (since) head.append(ctx.chip(since, 'info'));
-      for (const [id, name, key, args] of pushActions(x)) {
-        const fresh = id === 'retry-fresh';
-        const control = button(name, fresh ? 'retry' : id, fresh ? [...args, '--fresh'] : args, id === 'retry' ? 'rec-btn btn-ok' : 'alt-btn');
-        control.dataset.key = key;
-        control.setAttribute('aria-keyshortcuts', key);
-      }
-      return;
     }
-    button(n ? `Push now · Pushes ${n} ${commits}` : 'Push now', 'push-now', [], 'rec-btn btn-ok');
-    if (merge) button(`Merge PR #${pr}`, 'merge-pr', [String(pr)], 'alt-btn');
+    pushActionButtons(x, button, true);
   }
   function heldCardControls(x, h, head, fill, button) {
     head.append(fill(h('span'), x.title), fill(h('span', 'hint'), x.label));
@@ -214,14 +307,7 @@
     const fill = (el, s) => ctx.text.fill(el, s, x.repoUrl || null, new Set(), 'why-said');
     const li = h('li', 'row ops-item'), head = h('div', 'item-title');
     const box = h('div', 'triage'), form = h('div', 'act-row'), { note, submit } = submission(x, ctx, sent, box, fill);
-    const button = (label, action, args, cls) => {
-      const b = h('button', 'btn ' + cls, label);
-      b.type = 'button';
-      b.dataset.act = JSON.stringify([x.repo, action, args]);
-      b.addEventListener('click', () => submit(action, args));
-      form.append(b);
-      return b;
-    };
+    const button = actionButton(h, x, form, submit);
     if (kind === 'whole') {
       wholeDismissControls(x, ctx, sent, li, head, form, note, fill);
     } else if (kind === 'stopped' || kind === 'nightly') {
@@ -231,7 +317,7 @@
       else button('Enable nightly', 'rules', ['nightly=on'], 'rec-btn btn-ok');
     } else if (kind === 'onMain') {
       head.append(ctx.chip('ALREADY ON MAIN', 'ok'), ctx.cardLink(x), fill(h('span'), x.title || x.card));
-      button('Shut card', 'shut', x.part ? [x.card, '--done'] : [x.card], 'rec-btn btn-ok');
+      shutCardButton(x, button, 'rec-btn btn-ok');
       if (triage) standingControls(x, ctx, sent, form, fill);
     } else if (kind === 'heldCards') {
       heldCardControls(x, h, head, fill, button);
@@ -338,5 +424,5 @@
   function sentNote(i) {
     return `Sent option ${i + 1}. The card goes on with it, unless its dollar limit is spent: then it blocks. The Board shows which in about a minute.`;
   }
-  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote, choices, triageRow, opsRow, actionControls }));
+  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote, choices, triageRow, customRow, opsRow, pushFailureRows, pushWaitChip, collectCardMoves, syncRowAttrs, renewRow, actionControls }));
 })();

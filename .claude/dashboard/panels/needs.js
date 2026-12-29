@@ -7,9 +7,7 @@
 // a second click (Retry costs a new build; Close cannot be undone, and says so), and Hold (POST /control unblock: one
 // click with Undo, a release); a split part also Retry fresh and Change Done-when (blockedActions). A card whose reason has a fix Conveyor runs itself (FIXES) also has Fix, which says
 // what it does. The line above its buttons names the step its kind of block takes (STEPS). One its host already gave back by a retry (retried, not held) shows "Retried, waiting for its
-// turn", with no buttons. A blocked card the Foreman has (its note, foreman/note.sh) is marked "Foreman has it", says the note and its
-// age above why it failed, and comes after the cards that wait for the owner; one that waits for the owner's answer
-// says so. Its part:
+// turn", with no buttons. A blocked card the Foreman has (its note, foreman/note.sh) leaves the Needs you count and shows in its own "Foreman has it" group at the end, with the note and its age, "Why it blocked" folded, and its actions without Recommended; one that waits for the owner's answer stays under Blocked cards and counts. Its part:
 // {cards: {waiting, blocked, asks} | null, cardsError, decisions | null, decisionsError, retrying, retried, kinds, entries,
 // behind ([{repo, at}]: a project whose snapshot is behind its card records, whose waiting and blocked cards are then
 // the ones its records hold blocked now: dashboard.sh; a card only the records hold has fromRecords true, and no track or
@@ -85,7 +83,7 @@ const stepOf = (c, said) => {
   const kind = STEPS.find(([re]) => re.test(head));
   return kind ? kind[1] : `Blocked because: ${String(said).replace(/[.…]+$/, '')}. Retry starts a new card, from the kept work if there is any.`;
 };
-const { fixOf, target, isPart, hasFresh } = window.DASH_APP.needActions;
+const { fixOf, target, isPart, hasFresh, foremanOf, foremanHas, retriedOf, givenOf, isGiven: cardGiven, foremanOwned, pushOwner } = window.DASH_APP.needActions;
 const testsOf = (d) => (Array.isArray(d.tests) ? d.tests : []);
 const enginesOf = (d) => (Array.isArray(d.engines) ? d.engines : []);
 const testRulesOf = (d) => (Array.isArray(d.testRules) ? d.testRules : []);
@@ -94,16 +92,15 @@ const unservedOf = (d) => (Array.isArray(d.unserved) ? d.unserved.filter((x) => 
 // The kinds of Needs you, in order (kinds: .claude/scripts/dashboard_needs.json, the list the Foreman watcher reads too), each
 // a group here. A kind with a row of its own below reads its own part; any other (one added to the list later) shows
 // its entries (entries[kind]), so no kind is on the list and missing here.
-// The Foreman's note on a blocked card (foreman: {note, ask, since}, which the snapshot gives while the Foreman's
-// session that wrote it lives and the card stays blocked: foreman/note.sh), else null. foremanHas: the Foreman works on
-// the card (a note that is not a question to the owner): its row says so, and comes after the cards that wait for the owner.
-const foremanOf = (c) => (c && c.foreman && typeof c.foreman === 'object' && typeof c.foreman.note === 'string' ? c.foreman : null);
-const foremanHas = (c) => { const f = foremanOf(c); return !!f && f.ask !== true; };
+// The Foreman's note and retried helpers live in parts/needs-actions.js so head.js shares them.
 const kindsOf = (d) => (Array.isArray(d.kinds) ? d.kinds.filter((k) => k && typeof k.kind === 'string' && typeof k.title === 'string') : []);
 const OWN = { tests: testsOf, engines: enginesOf, testRules: testRulesOf, prices: pricesOf, unserved: unservedOf, before: beforeOf, pipeline: pipelineOf, farDeps: farDepsOf,
   heldCards: (d) => window.DASH_APP.heldCardsOf(d),
-  waiting: (d) => (d.cards ? d.cards.waiting : []), blocked: (d) => (d.cards?.blocked || []).filter((x) => !x.push),
-  pushes: (d) => (d.cards?.blocked || []).filter((x) => x.push), asks: (d) => window.DASH_APP.asksOf(d) };
+  waiting: (d) => (d.cards ? d.cards.waiting : []),
+  blocked: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => !x.push && !foremanOwned(x, g)); },
+  foremanHas: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => foremanOwned(x, g)); },
+  pushes: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => x.push && !foremanOwned(x, g)); },
+  asks: (d) => window.DASH_APP.asksOf(d) };
 // The held issues a collaborator or someone outside the project opened (cards.opened, dashboard_panels.sh): one item a project, "N issues from collaborators
 // wait for your yes", with Read them and Later (the item leaves the panel until the issues waiting change; the top band still counts it). Read them walks
 // through them one issue at a time, each with Queue #N (POST /control release of that one issue), Next and Stop. An address with walk
@@ -214,7 +211,7 @@ function drawBatch(el, ctx, controls) {
   bar.hidden = controls.size === bar.sent.size;
   return bar;
 }
-const deckKinds = (d) => [...kindsOf(d), { kind: 'pushes', title: 'Push failures' }];
+const deckKinds = (d) => [...kindsOf(d), { kind: 'pushes', title: 'Push failures' }, { kind: 'foremanHas', title: 'Foreman has it' }];
 const itemsOf = (d) => Object.fromEntries([...deckKinds(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
   : (Array.isArray(d.entries?.[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', d.decisions || []]]);
 const needsPanel = {
@@ -237,12 +234,16 @@ const needsPanel = {
   // Each group's count as count() sums them ({kind: n, decisions, opened}): index.html's Action Dock counts its filters
   // from them (parts/ct-shell-rules.js dockCounts).
   counts(d) {
-    return { ...Object.fromEntries(Object.entries(itemsOf(d)).map(([k, xs]) => [k, Array.isArray(xs) ? xs.filter(x => !x.push || !window.DASH_APP.needActions.pushOwner(x)).length : 0])), opened: openedShown(d) };
+    const g = givenOf(d);
+    return { ...Object.fromEntries(Object.entries(itemsOf(d)).filter(([k]) => k !== 'foremanHas').map(([k, xs]) => [k, Array.isArray(xs) ? xs.filter((x) => !x.push || !pushOwner(x, g)).length : 0])), opened: openedShown(d) };
+  },
+  foremanCount(d) {
+    return itemsOf(d).foremanHas.length;
   },
   // The same part drawn again: the walk-through still reads the address (its walk).
   same(el, d, ctx) { needsOpened(el, d, ctx); window.DASH_APP.needsDrawn?.(); if (window.CT_SHELL) window.DASH_APP.use('needs-autopilot', { ctx }); },
   // A list that was not read (cards.before null) is never "nothing".
-  isEmpty(d) { return Boolean(d.cards && d.decisions && !d.decisionsError && d.cards.before !== null) && !itemsOf(d).pushes.length && this.count(d) === 0; },
+  isEmpty(d) { return Boolean(d.cards && d.decisions && !d.decisionsError && d.cards.before !== null) && !itemsOf(d).pushes.length && !itemsOf(d).foremanHas.length && this.count(d) === 0; },
   // Drawn again while empty, in place (parts/app-feed.js drawBody): the fix cards opened with "N more" keep the focus.
   emptyInPlace: true,
   empty(el, ctx, d) {
@@ -272,21 +273,21 @@ const needsPanel = {
       if (groupOf(key)) continue;
       const group = h('section', 'group'), decisions = groupOf('decisions'); group.dataset.group = key;
       group.append(h('h3', 'group-title', title), h('p', 'warn-note'), h('ul', 'rows'));
-      const before = key === 'pushes' ? groupOf('shutDeps') || decisions : decisions;
+      const before = key === 'foremanHas' ? null : key === 'pushes' ? groupOf('shutDeps') || decisions : decisions;
       el.insertBefore(group, before || null);
     }
     // A blocked card its host already gave back (retried: the record's retried lines, read at once, before the
     // snapshot that drops the card) waits for its new card: it is drawn anew, with no buttons, until that snapshot.
     // One a Hold gave back (held: its issue held) waits for its release, not its turn, and is not shown as retried.
-    const back = (Array.isArray(d.retried) ? d.retried : []).filter((x) => x && typeof x.card === 'string');
+    const back = retriedOf(d);
     const retried = new Set(back.filter((x) => x.held !== true).map((x) => `${x.repo}\n${x.card}`));
-    const given = new Set(back.map((x) => `${x.repo}\n${x.card}`));
+    const given = givenOf(d);
     const isRetried = (c) => retried.has(`${c.repo}\n${c.card}`);
     // The retry and the Hold end the Foreman's note on the card (conveyor.sh foreman note), so a card given back shows
     // none, and is not grouped by the note, before the snapshot that drops it comes.
-    const isGiven = (c) => given.has(`${c.repo}\n${c.card}`);
+    const isGiven = (c) => cardGiven(given, c);
     const noteOf = (c) => (isGiven(c) ? null : foremanOf(c));
-    const hasNote = (c) => !isGiven(c) && (c.push ? !!window.DASH_APP.needActions.pushOwner(c) : foremanHas(c));
+    const hasNote = (c) => !isGiven(c) && (foremanHas(c) || !!pushOwner(c));
     // A row held, or whose note changes, keeps its node, with the Undo of the Hold (a row drawn anew loses it): its note
     // and its chip are set in place (show).
     const foremanChip = () => ctx.chip('Foreman has it', 'info');
@@ -300,9 +301,16 @@ const needsPanel = {
     const onMain = (c) => c.onMain === true && !isGiven(c);
     const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}`, blocked: (c) => onMain(c) ? `onMain:${c.repo}:${c.card}` : `blocked:${c.card}${isRetried(c) ? ':retried' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
     keyOf.pushes = (x) => `push:${x.repo}:${x.card}:${x.since}`;
+    keyOf.foremanHas = (c) => (c.push ? keyOf.pushes(c) : `blocked:${c.card}`);
     keyOf.whole = (x) => `whole:${x.repo}#${x.issue}:${x.since}`;
     const items = itemsOf(d);
-    const bar = drawBatch(el, ctx, window.CT_SHELL.safeControls(items, isGiven));
+    const onlyForeman = Boolean(d.cards && d.decisions && !d.decisionsError && d.cards.before !== null)
+      && this.count(d) === 0 && !items.pushes.length && !items.blocked.length && items.foremanHas.length > 0;
+    let calm = el.querySelector(':scope > .foreman-only-empty');
+    if (onlyForeman) {
+      if (!calm) { calm = ctx.state('empty', 'Nothing needs you', 'The Foreman has the blocked cards below.'); calm.classList.add('foreman-only-empty'); el.prepend(calm); }
+    } else if (calm) calm.remove();
+    const bar = drawBatch(el, ctx, window.CT_SHELL.safeControls({ ...items, foremanHas: [] }, isGiven));
     const sendChoice = (ctx, body, row) => {
       if (!row) return controlSaid(ctx, body);
       const [key] = window.CT_SHELL.safeControls({ rows: [row] }, isGiven).keys();
@@ -400,7 +408,7 @@ const needsPanel = {
       return does;
     };
     const blockedRow = (c, li, head, meta, n, again) => {
-      const { lead, rest } = ctx.failureShort(c), acts = !c.push && !again;
+      const { lead, rest } = ctx.failureShort(c), acts = !c.push && !again && !isGiven(c);
       const does = retryHint(c, n, again);
       // The Foreman's note and its age, above why the card failed: "Foreman: <note>", or "Waits for your answer: <note>".
       const f = noteOf(c);
@@ -412,7 +420,7 @@ const needsPanel = {
         li.append(p);
       }
       li.append(lead);
-      const triage = !again && askPart.triageRow(c, 'blocked', ctx, sendChoice);
+      const triage = !again && !isGiven(c) && askPart.triageRow(c, 'blocked', ctx, sendChoice);
       if (triage) li.append(triage);
       const more = triage ? triage.querySelector('.block-more') : h('details', 'block-more');
       if (!triage) more.append(h('summary', null, 'The full reason and every step'));
@@ -421,8 +429,7 @@ const needsPanel = {
         const fix = fixOf(c);
         li.append(h('p', 'hint block-step', stepOf(c, ctx.failure(c).said)));
         if (fix) { const p = h('p', 'hint fix-does'); p.append(...fix[2](n)); li.append(p); }
-        const amend = isPart(c) ? window.DASH_APP.use('needs-amend', {}) : null;
-        li.append(blockedActions(c, fix), ...(amend && amend.amendable(c) ? [amend.amendBox(c, named(c), ctx, hasFresh(c))] : []));
+        li.append(...blockedActs(c, fix));
         more.append(does);
       } else if (!triage) li.append(does);
       more.append(...history(c));
@@ -445,9 +452,10 @@ const needsPanel = {
     // A part blocked on a sibling shut without landing (waitsOn) has no Retry fresh: `retry` of it retries the sibling,
     // so --fresh would drop the sibling's kept work, not the part's (lib/issues.sh retry(), partsib()). Only a row that
     // says it waits on none (waitsOn null) has it: a row with no waitsOn at all cannot tell, so it has no Retry fresh.
-    const blockedActions = (c, fix) => issueActions(c, [['retry', 'Retry', 'spend', `Click again to retry ${named(c)}`, 'Retried'],
+    const blockedActs = (c, fix, fresh = hasFresh(c)) => { const a = isPart(c) ? window.DASH_APP.use('needs-amend', {}) : null; return [blockedActions(c, fix, fresh), ...(a && a.amendable(c) ? [a.amendBox(c, named(c), ctx, hasFresh(c))] : [])]; };
+    const blockedActions = (c, fix, fresh = hasFresh(c)) => issueActions(c, [['retry', 'Retry', 'spend', `Click again to retry ${named(c)}`, 'Retried'],
       ...(c.canLand === true ? [['land', 'Land it', 'spend', `Click again to land ${named(c)}. Open findings become released follow-ups.`, 'Queued to land', ['retry', '--land']]] : []),
-      ...(hasFresh(c) ? [['fresh', 'Retry fresh', 'spend', `Click again to retry ${named(c)} without its kept work`, 'Retried', ['retry', '--fresh']]] : []),
+      ...(fresh ? [['fresh', 'Retry fresh', 'spend', `Click again to retry ${named(c)} without its kept work`, 'Retried', ['retry', '--fresh']]] : []),
       ...(fix ? [['fix', 'Fix', 'spend', `Click again to fix ${named(c)}`, 'Fixed', ['retry', ...fix[1]]]] : []),
       ...(c.issue > 0 ? [['unblock', 'Hold', null, null, 'Held']] : [])]);
     // A pipeline change held for the owner is queued (control release), one click with Undo (control hold), or its
@@ -463,7 +471,7 @@ const needsPanel = {
       const t = named(c), buttons = [];
       const all = [...acts, ['close', 'Close', 'final', `Click again: close ${t} for good. Conveyor never builds it`, 'Closed']];
       const row = () => box.closest('li');
-      const busy = (on) => { buttons.forEach((b) => { b.disabled = on; b.hidden = on && row() && row().classList.contains('is-pending'); }); };
+      const busy = (on) => { buttons.forEach((b) => { b.disabled = on; b.hidden = on && row() && row().classList.contains('is-pending'); }); row()?.querySelectorAll(':scope > .triage').forEach((el) => el.querySelectorAll(askPart.actionControls).forEach((x) => { x.disabled = on; })); };
       const ask = (action, more = []) => {
         if (typeof c.repo !== 'string' || !c.repo) { note.textContent = `Not sent: the Board does not know which repository ${t} is in.`; return null; }
         busy(true);
@@ -846,7 +854,23 @@ const needsPanel = {
       li.append(meta);
       return li;
     };
-    const make = { tests: testsRow, engines: engineRow, testRules: testRuleRow, prices: pricesRow, unserved: unservedRow, before: beforeRow, pipeline: pipelineRow, farDeps: farDepRow, waiting: cardRow('waiting'), blocked: cardRow('blocked'), asks: (x) => askPart.askRow(x, ctx, cardLink(x), sendChoice), decisions: decisionRow };
+    const foremanRow = (c) => {
+      const { lead, rest } = ctx.failureShort(c), li = h('li', c.push ? 'row is-foreman ops-item' : 'row is-foreman'), head = h('div', 'row-main'), f = noteOf(c);
+      const fill = (el, s) => ctx.text.fill(el, s, ctx.text.repoOf(c), new Set(), 'why-said');
+      if (c.push && c.fix?.state === 'blocked') li.tabIndex = 0;
+      const wait = c.push ? askPart.pushWaitChip(c, ctx) : null;
+      head.append(cardLink(c), fill(h('span', 'title'), c.title || 'untitled'), ...(wait ? [wait] : []), foremanChip());
+      li.append(head);
+      if (f) { const p = fill(h('p', 'reason foreman-note'), `Foreman: ${f.note}`); p.append(' · ', ctx.since(f.since, ' ago')); li.append(p); }
+      const more = h('details', 'block-more'), custom = askPart.customRow(c, ctx, sendChoice), meta = h('p', 'row-meta');
+      const actions = c.push || onMain(c) ? [custom] : [...blockedActs(c, fixOf(c), hasFresh(c) || (c.issue > 0 && !!c.triage && askPart.choices(c, 'blocked').some((a) => a.action === 'retry' && String(a.args[0]) === String(c.issue) && a.args.includes('--fresh')))), ...(custom ? [custom] : [])];
+      more.append(h('summary', null, 'Why it blocked'), ...(c.push ? askPart.pushFailureRows(c, ctx, fill) : []), lead, ...(rest ? [rest] : []), ...history(c));
+      li.dataset.card = `${c.repo}\n${c.card}`; more.open = opened.has(li.dataset.card);
+      meta.append(ctx.tag(c.repo), ctx.since(c.since, ' ago'));
+      li.append(more, ...actions, meta);
+      return li;
+    };
+    const make = { tests: testsRow, engines: engineRow, testRules: testRuleRow, prices: pricesRow, unserved: unservedRow, before: beforeRow, pipeline: pipelineRow, farDeps: farDepRow, waiting: cardRow('waiting'), blocked: cardRow('blocked'), foremanHas: foremanRow, asks: (x) => askPart.askRow(x, ctx, cardLink(x), sendChoice), decisions: decisionRow };
     const opsCard = (x, kind) => {
       const li = askPart.opsRow(x, { ...ctx, cardLink }, sendChoice, kind);
       if (x.push && x.check && x.fix?.state !== 'blocked') li.querySelector('.diag-strip').append(retryHint(x));
@@ -895,6 +919,7 @@ const needsPanel = {
       ? askPart.opsRow(x, ctx, sendChoice) : entryRow(x);
     for (const key of Object.keys(items)) if (!Object.hasOwn(make, key)) make[key] = entryRow;
     [opened, stepsOpen] = openNow();
+    const moves = askPart.collectCardMoves(el, items, ['blocked', 'pushes', 'foremanHas'], ctx);
     for (const key of Object.keys(items)) {
       const g = el.querySelector(`[data-group="${key}"]`), warn = g.querySelector('.warn-note');
       warn.textContent = errors[key] || '';
@@ -923,14 +948,20 @@ const needsPanel = {
         const a = document.activeElement;
         // A kept row shows the row drawn anew from its new part, and stays the node it is (ctx.renew): its new title,
         // note, section or steps show in it, and its typed text and open folds stay.
-        ctx.list(rows, xs, keyOf[key], (x) => Object.assign(ctx.marked(make[key](x)), { fresh: true }), (li, x) => {
+        ctx.list(rows, xs, keyOf[key], (x) => {
+          const isMove = key === 'blocked' || key === 'pushes' || key === 'foremanHas';
+          const prev = isMove ? moves.moved.get(`${x.repo}\n${x.card}`) : null;
+          if (prev) { moves.moved.delete(`${x.repo}\n${x.card}`); return prev; }
+          return Object.assign(ctx.marked(make[key](x)), { fresh: true });
+        }, (li, x) => {
           const before = li.querySelector(':scope > details.block-more > details.output');
-          if (li.fresh) li.fresh = false; else ctx.renew(li, make[key](x));
+          if (li.fresh) li.fresh = false;
+          else { const fresh = make[key](x); askPart.renewRow(li, fresh, ctx, key === 'blocked' || key === 'foremanHas'); }
           li.card = x; ctx.toggle(li, 'is-new', isNew.has(keyOf[key](x)));
-          const block = key === 'blocked' || key === 'pushes';
+          const block = key === 'blocked' || key === 'pushes' || key === 'foremanHas';
           if (block) { ctx.toggle(li, 'is-foreman', hasNote(x)); outputOf(li, x, before); } else if (key === 'waiting') shotsIn(li, x);
-          if (block || key === 'waiting') window.DASH_APP.cardFoot?.(li, 'needs', x, ctx.redraw, key === 'waiting' || (!x.push && !isRetried(x)));  // seats, Done when (panels/board.js): no buttons where blockedRow has none
-          if (key === 'blocked' || key === 'waiting') window.DASH_APP.use('belt-inspect', {}).diffIn?.(li, x, ctx);
+          if (block || key === 'waiting') window.DASH_APP.cardFoot?.(li, 'needs', x, ctx.redraw, key === 'waiting' || (key === 'blocked' && !x.push && !isGiven(x)));  // seats, Done when (panels/board.js): no buttons where blockedRow has none
+          if (key === 'blocked' || (key === 'foremanHas' && !x.push) || key === 'waiting') window.DASH_APP.use('belt-inspect', {}).diffIn?.(li, x, ctx);
         });
         recs.forEach((was, k) => {
           const now = was.isConnected ? null : Array.from(rows.children).find((n) => n.dataset.key && idOf(n) === k);
@@ -948,13 +979,13 @@ const needsPanel = {
       if (key !== 'blocked') { show(items[key]); continue; }
       // The blocked cards, newest first (sorted by project, the newest first in each project), five at a time.
       const apart = ctx.sorted();
-      // The cards the Foreman has (hasNote) come after those that wait for the owner, in the same order.
-      const newest = items.blocked.slice().sort((a, b) => (hasNote(a) - hasNote(b)) || (apart && a.repo !== b.repo ? (a.repo < b.repo ? -1 : 1) : String(b.since || '').localeCompare(String(a.since || ''))));
+      const newest = items.blocked.slice().sort((a, b) => (apart && a.repo !== b.repo ? (a.repo < b.repo ? -1 : 1) : String(b.since || '').localeCompare(String(a.since || ''))));
       let drawn = false;
       const more = ctx.more('blocked', newest, (xs) => { if (drawn) [opened, stepsOpen] = openNow(); show(xs); }), old = g.querySelector('.show-more');
       drawn = true;
       if (old) old.replaceWith(more); else g.append(more);
     }
+    moves.restore();
     needsOpened(el, d, ctx);
     // Under the groups, each project whose snapshot is behind its card records (ctx.behind).
     ctx.behind(el, d.behind);

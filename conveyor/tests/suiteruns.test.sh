@@ -76,7 +76,7 @@ t_suiterunspoolskips() {
 }
 
 # SRKEYS: the fields of a line, sorted, as #3062's Design names them.
-SRKEYS='["atOnce","done","failed","flaky","kind","machine","mode","red","sec","sha","started","state","time","version"]'
+SRKEYS='["atOnce","done","failed","flaky","kind","machine","mode","red","redFiltered","sec","sha","started","state","time","version"]'
 
 # Bug (#3062): a run of Run full test suite kept only its own record (fulltest.jsonl, its last run read), so no list of
 # the whole-suite runs held it. Its end adds one line of kind "full test", version null, with every field. Bug: the
@@ -142,15 +142,29 @@ t_suiterunsrelred() {
     || fail "release-prep's red line does not name its red files: $(cat "$f" 2>&1) $(tail -c 400 <<<"$out")"
 }
 
-# Bug (#4508 E4): wholerun() copied suiteprog().files.failed verbatim into red, including files whose failed cases all
-# passed alone (verdict flaky), so after "Release without tests" cleared release/run.json alone, the tile jumped from
-# 12 to 13 failed files.
+# Bug (#4508 E4, follow-up F2, review E5): wholerun() copied suiteprog().files.failed verbatim into red, including
+# files whose failed cases all passed alone (verdict flaky). New rows now write redFiltered: true with flaky-only files
+# removed, while starting release-prep leaves older unflagged rows in suite-runs.jsonl untouched (no backfill).
 t_suiterunsflakyred() {
-  setup '[]'; mkdir -p "$T/$CASE/cards"
+  local out f=$T/$CASE/cards/suite-runs.jsonl
+  runsetup "$(srcases alpha)"
+  mkdir -p "$T/$CASE/cards/release"
   fx_in "wholerun release 1.2.0 abc failed 2026-12-07T10:00:00Z \
     '{\"done\":9,\"failed\":4,\"files\":{\"failed\":[\"a.test.sh\",\"flaky.test.sh\",\"mixed.test.sh\"]}}' \
     '[{\"case\":\"a.test.sh: t\",\"verdict\":\"failed\"},{\"case\":\"flaky.test.sh: t\",\"verdict\":\"flaky\"},{\"case\":\"mixed.test.sh: t1\",\"verdict\":\"flaky\"},{\"case\":\"mixed.test.sh: t2\",\"verdict\":\"failed\"}]' \
     serial 1"
-  [ "$(srlines '[.red, .flaky]')" = '[["a.test.sh","mixed.test.sh"],2]' ] \
-    || fail "wholerun kept a flaky-only file in red or dropped a mixed file: $(srlines . 2>&1)"
+  [ "$(srlines '[.red, .flaky, .redFiltered]')" = '[["a.test.sh","mixed.test.sh"],2,true]' ] \
+    || fail "wholerun kept a flaky-only file in red, dropped a mixed file, or omitted redFiltered: $(srlines . 2>&1)"
+  # Older unflagged row whose release/run.json still has matching alone verdicts: release-prep must not rewrite it.
+  printf '%s\n' \
+    '{"kind":"release","started":"2026-12-07T09:00:00Z","sha":"old1","red":["a.test.sh","flaky.test.sh"],"flaky":1}' \
+    '{"kind":"full test","started":"2026-12-07T08:00:00Z","sha":"other","red":["keep.test.sh"],"flaky":0}' \
+    'not-json' > "$f"
+  printf '%s\n' '{"kind":"release","step":"release-prep","version":"1.1.0","state":"failed","ended":"2026-12-07T09:05:00Z","since":"2026-12-07T08:59:00Z","suiteStarted":"2026-12-07T09:00:00Z","sha":"old1","suiteResult":"failed","files":{"failed":["a.test.sh","flaky.test.sh"]},"alone":[{"case":"a.test.sh: t","verdict":"failed"},{"case":"flaky.test.sh: t","verdict":"flaky"}]}' > "$T/$CASE/cards/release/run.json"
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep 1.1.0 failed: $out"
+  [ "$(sed -n 1p "$f")" = '{"kind":"release","started":"2026-12-07T09:00:00Z","sha":"old1","red":["a.test.sh","flaky.test.sh"],"flaky":1}' ] \
+    && [ "$(sed -n 2p "$f")" = '{"kind":"full test","started":"2026-12-07T08:00:00Z","sha":"other","red":["keep.test.sh"],"flaky":0}' ] \
+    && [ "$(sed -n 3p "$f")" = 'not-json' ] \
+    && [ "$(jq -c '[.step, .version, .sha]' "$T/$CASE/cards/release/run.json")" != '["release-prep","1.1.0","old1"]' ] \
+    || fail "release-prep rewrote an old suite-runs.jsonl row: $(cat "$f") | $(cat "$T/$CASE/cards/release/run.json")"
 }

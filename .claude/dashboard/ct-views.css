@@ -266,12 +266,17 @@ p.failed-meta { margin: 6px 0 0; }
 .failed-actions .output { margin: 0; }
 .failed-actions .output[open] { flex-basis: 100%; }
 .failed-actions .output > summary { list-style: none; }
+.failed-actions .output > summary::-webkit-details-marker { display: none; }
 @media (max-width: 600px) {
   .release-red .release-go { margin-left: 0; }
   .release-red .section-head { justify-content: flex-start; }
   .release-red .release-line time { white-space: normal; }
   .failed-file > summary .chip:last-child, .failed-fix .btn { margin-left: 0; }
   .failed-body > div { padding-left: 14px; }
+  .board-push-last > .failed-box:not(.failed-next) { padding: 10px; }
+  .board-push-last > .failed-box .failed-file > summary { padding: 10px; gap: 6px 8px; }
+  .board-push-last > .failed-box .failed-file > summary code { flex: 1 1 0%; min-width: 0; overflow-wrap: anywhere; }
+  :root .board-push-last > .failed-box .failed-actions .btn { padding: 6px 10px; font-size: 12.5px; }
 }
 .release-machine-steps { margin: 0; padding: 0; list-style: none; gap: 4px; }
 .release-machine-steps .chip { border-radius: 4px; padding: 2px 6px; font-size: 10px; font-weight: 700; }
@@ -1414,7 +1419,6 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
 .plan-studio .saved-card-open { margin-left: 0; }
 @media (max-width: 550px) {
   .plan-studio .saved-card { padding: 10px; }
-  .plan-studio .plan-filters { padding: 0; }
 }
 .plan-studio .plan-decisions { gap: 10px; }
 .plan-studio .plan-reply { background: var(--surface-2); }

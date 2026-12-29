@@ -230,7 +230,7 @@
       mark(f);
       let o = old.find((n) => !used.has(n) && n.partKind === f.partKind);
       if (o && o.made !== f.made) {
-        if (o.shell === f.shell && !f.children.length && !f.matches(CONTROLS)) { retext(o, f); o.made = f.made; }
+        if (o.shell === f.shell && (!f.children.length || o.matches(TITLES)) && !f.matches(CONTROLS)) { const held = heldFocus(o); retext(o, f); giveFocus(held, o); o.made = f.made; }
         else if (o.shell === f.shell && o.matches(INNER)) { renew(o, f); o.made = f.made; }
         else {
           // The focus in o (a list's name opened with "N more") goes to the same node in f, as place() gives it (heldFocus).
@@ -424,6 +424,7 @@
     const where = [], nth = like(o).indexOf(a), caret = a.matches(TYPED) ? [a.value, a.selectionStart, a.selectionEnd] : null;
     for (let x = a; x !== o; x = x.parentElement) where.unshift(Array.prototype.indexOf.call(x.parentElement.children, x));
     return (to) => {
+      if (a.isConnected && to && to.contains(a)) { if (document.activeElement !== a && !a.disabled) DASH_FOCUS.focusQuiet(a); return; }
       const b = !to || to.nodeType !== 1 ? null : like(to)[nth] || where.reduce((n, i) => (n ? n.children[i] : null), to);
       if (!b || b.tagName !== a.tagName || b.disabled || typeof b.focus !== 'function') return;
       DASH_FOCUS.focusQuiet(b);

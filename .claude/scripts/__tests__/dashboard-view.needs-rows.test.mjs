@@ -190,11 +190,11 @@ test('Waiting row: the changed-file list a full snapshot adds keeps the focus an
 test('Blocked row: a new Foreman note keeps the focus on the output it did not change', () => {
   const w = needsPage();
   deliver(w, withOutput('looking at the logs'));
-  const copy = body(w).querySelector('li[data-key="blocked:c2-13"] details.output button');
+  const copy = body(w).querySelector('[data-group="foremanHas"] li[data-key="blocked:c2-13"] details.output button');
   copy.focus();
   assert.equal(w.document.activeElement, copy);
   next(w, withOutput('fix card filed'));
-  assert.equal(body(w).querySelector('li[data-key="blocked:c2-13"] details.output button'), copy, 'the output is the node it was');
+  assert.equal(body(w).querySelector('[data-group="foremanHas"] li[data-key="blocked:c2-13"] details.output button'), copy, 'the output is the node it was');
   assert.equal(w.document.activeElement, copy, 'and its Copy button keeps the focus');
 });
 

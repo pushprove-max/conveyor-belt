@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { cases, contrast, cssBlock, cssVars, full, settle } from './dashboard-view.helpers.mjs';
+import { cases, contrast, cssBlock, cssVars, frames, full, settle } from './dashboard-view.helpers.mjs';
 import { live, $, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -54,10 +54,26 @@ test('Every Needs you kind offers an action and Retry the fix targets the blocke
   key(w, 'r', row('pushes'));
   await settle();
   assert.deepEqual(w.posts.at(-1).body, { repo, action: 'retry', args: [cards.blocked[1].card] });
-  // A work note used to return the row to the owner just as the Foreman took it.
+  // A work note moves the push row into Foreman has it (matching /pulse) and out of Needs you counts.
   cards.blocked[1].foreman = { note: 'Checking', since: new Date().toISOString(), ask: false };
   w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
-  assert.match(row('pushes').textContent, /With the Foreman since/);
+  assert.equal(row('pushes'), null, 'Foreman-owned push leaves Push failures');
+  assert.match(row('foremanHas').textContent, /Foreman: Checking/);
+  // Bug it catches (#4512 E8): Foreman-owned push row keeps its waiting-landings count chip.
+  assert.match(row('foremanHas').textContent, /1 landing waits/);
+  // Bug it catches (#4512 E4): Foreman-owned push row keeps its failed-file summary inside Why it blocked.
+  const fmMore = row('foremanHas').querySelector(':scope > details.block-more');
+  assert.match(fmMore.textContent, /a\.test.*FAIL last.*b\.test.*ERROR second/);
+  // Bug it catches (#4512 E6): Foreman-owned push row keeps non-Recommended owner actions and keyboard shortcuts.
+  assert.equal(row('foremanHas').querySelector('.rec-btn'), null, 'Foreman-owned push has no Recommended button');
+  assert.deepEqual([...row('foremanHas').querySelectorAll('.act-row button')].map((b) => b.textContent),
+    ['Retry the fix', 'Start the fix over', 'Ask the Foreman']);
+  const postsBefore = w.posts.length;
+  row('foremanHas').focus();
+  key(w, 'r', w.document.activeElement);
+  await settle();
+  assert.equal(w.posts.length, postsBefore + 1, 'pressing R in Foreman has it sends a new request');
+  assert.deepEqual(w.posts.at(-1).body, { repo, action: 'retry', args: [cards.blocked[1].card] });
   assert.equal(w.DASH_APP.stoppedOf(data).some(x => x.push), false);
   cards.blocked[1].foreman = { note: 'Retry?', since: new Date().toISOString(), ask: true };
   w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
@@ -537,6 +553,10 @@ test('Row Shut card sends --done only for an already-on-main split part', async 
       repo, issue: 0, card: 'c2-plain-0', title: 'Plain card on main', onMain: true,
       triage: { safe: false, diag: 'Already on main.', recommended: { action: 'shut', args: ['c2-plain-0'], label: 'Shut' } },
     },
+    {
+      repo, issue: 0, card: 'c2-has-0', title: 'Split part the Foreman has', onMain: true, part: { n: 2, of: 2 },
+      foreman: { note: 'Checks the part', ask: false, since: '2026-12-29T20:00:00Z' },
+    },
   ];
   const w = live({ open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
   const rows = () => deck.querySelectorAll('[data-group="blocked"] .rows > li');
@@ -545,8 +565,299 @@ test('Row Shut card sends --done only for an already-on-main split part', async 
   await settle();
   rows()[1].querySelector('.rec-btn').click();
   await settle();
+  // Bug it catches (#4512): the Foreman's row had Close, which records no landed part, so the parts after it never start.
+  [...deck.querySelectorAll('[data-group="foremanHas"] .rows > li button')].find((b) => b.textContent === 'Shut card').click();
+  await settle();
   assert.deepEqual(w.posts, [
     { url: 'control', body: { repo, action: 'shut', args: ['c2-part-0', '--done'] } },
     { url: 'control', body: { repo, action: 'shut', args: ['c2-plain-0'] } },
+    { url: 'control', body: { repo, action: 'shut', args: ['c2-has-0', '--done'] } },
   ]);
+});
+
+// Bug it catches (#4512): a blocked card the Foreman has counted in Needs you (red pill 1, All/Blocked 1) and stayed
+// under Blocked cards with Recommended instead of moving to its own Foreman has it group with quiet count and Custom….
+test('A blocked card the Foreman has leaves Needs you counts and moves to Foreman has it', () => {
+  const d = full(), part = d.panels.needs, data = part.data;
+  const base = data.cards.blocked[0];
+  data.cards.waiting = [];
+  data.cards.asks = [];
+  data.cards.before = [];
+  data.cards.pipeline = [];
+  data.decisions = [];
+  data.cards.blocked = [{
+    ...base,
+    title: 'Fix `needs.js` count',
+    foreman: { note: 'Running `conveyor.sh retry`', ask: false, since: base.since },
+    triage: { diag: 'Review stopped.', recommended: { action: 'review', label: 'Review', args: [base.issue] } },
+  }];
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+  const pill = $(w, '#pill-needs');
+  assert.equal(pill.getAttribute('aria-label'), 'Needs you: 0');
+  assert.ok(pill.classList.contains('zero'), 'pill is green when only Foreman-owned blocked cards remain');
+  assert.equal(deck.querySelector('.needs-hero .dock-count').textContent, '0 open');
+  assert.equal(deck.querySelector('[data-dock-filter="all"]').textContent, 'All (0)');
+  const blockedBtn = deck.querySelector('[data-dock-filter="blocked"]');
+  assert.equal(blockedBtn.textContent, 'Blocked (0)');
+  // Bug it catches (#4512 E1): Blocked must stay enabled so the owner can open Foreman has it when count is 0.
+  assert.equal(blockedBtn.disabled, false, 'Blocked filter stays enabled when Foreman has blocked cards');
+  blockedBtn.click();
+  frames(w);
+  assert.equal(deck.querySelector('[data-dock-filter="blocked"]').getAttribute('aria-pressed'), 'true');
+  assert.match(deck.querySelector('.foreman-only-empty').textContent, /Nothing needs you/);
+  const sec = deck.querySelector('.dock-sec[data-dock-sec="foremanHas"]');
+  assert.ok(sec && !sec.hidden && !sec.hasAttribute('data-dock-off'), 'Foreman has it section is visible under Blocked filter');
+  assert.equal(sec.firstElementChild.textContent, 'Foreman has it');
+  assert.equal(sec.lastElementChild.textContent, '1');
+  assert.ok(sec.lastElementChild.classList.contains('chip-quiet'), 'Foreman has it count chip uses quiet tone');
+  const row = deck.querySelector('[data-group="foremanHas"] .rows > li');
+  assert.ok(row, 'card is in Foreman has it group');
+  assert.match(row.querySelector('.row-main').textContent, new RegExp(`#${base.issue}`));
+  // Bug it catches (#4512 E5): title and Foreman note must use shared text renderer for backticks.
+  assert.equal(row.querySelector('.title code.why-code')?.textContent, 'needs.js');
+  assert.doesNotMatch(row.querySelector('.title').textContent, /`/);
+  assert.equal(deck.querySelector('[data-group="blocked"]').hidden, true, 'Blocked cards group is hidden');
+  assert.equal(row.querySelector('.foreman-note code.why-code')?.textContent, 'conveyor.sh retry');
+  assert.doesNotMatch(row.querySelector('.foreman-note').textContent, /`/);
+  assert.match(row.querySelector('.foreman-note').textContent, /^Foreman: Running conveyor\.sh retry · /);
+  const more = row.querySelector(':scope > details.block-more');
+  assert.equal(more.open, false, 'Why it blocked is folded');
+  assert.equal(more.querySelector('summary').textContent, 'Why it blocked');
+  // Bug it catches (#4512 E3): blocked card keeps its collapsed Inspect diff fold in Foreman has it.
+  const diff = row.querySelector(':scope > details.diff-fold');
+  assert.ok(diff && !diff.open, 'Inspect diff fold stays present and collapsed');
+  assert.equal(row.querySelector('.rec-btn'), null, 'no Recommended button in Foreman has it');
+  assert.ok([...row.querySelectorAll('button')].some((b) => b.textContent === 'Custom…'), 'Custom… stays available');
+  // Bug it catches (#4512 E4): live retried/held event clears the note before the next snapshot in rows AND counts.
+  data.retried = [{ repo: base.repo, card: base.card, held: true }];
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  frames(w);
+  assert.equal(pill.getAttribute('aria-label'), 'Needs you: 1');
+  assert.equal(pill.classList.contains('zero'), false);
+  assert.equal(deck.querySelector('.needs-hero .dock-count').textContent, '1 open');
+  assert.equal(deck.querySelector('[data-dock-filter="all"]').textContent, 'All (1)');
+  assert.equal(deck.querySelector('[data-dock-filter="blocked"]').textContent, 'Blocked (1)');
+  assert.ok(deck.querySelector('[data-group="blocked"] .rows > li'));
+  assert.equal(deck.querySelector('[data-group="foremanHas"]').hidden, true);
+  data.retried = [];
+  // Switching the note to --ask puts the card back under Blocked cards and counts it as 1.
+  data.cards.blocked[0] = { ...data.cards.blocked[0], foreman: { note: 'Retry now?', ask: true, since: base.since } };
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  frames(w);
+  assert.equal(pill.getAttribute('aria-label'), 'Needs you: 1');
+  assert.equal(pill.classList.contains('zero'), false);
+  assert.ok(deck.querySelector('[data-group="blocked"] .rows > li'));
+  assert.equal(deck.querySelector('[data-group="foremanHas"]').hidden, true);
+  // With no note (Foreman session ended), it stays under Blocked cards and counts as 1.
+  data.cards.blocked[0] = { ...data.cards.blocked[0], foreman: null };
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  frames(w);
+  assert.equal(pill.getAttribute('aria-label'), 'Needs you: 1');
+  assert.equal(pill.classList.contains('zero'), false);
+  assert.ok(deck.querySelector('[data-group="blocked"] .rows > li'));
+  assert.equal(deck.querySelector('[data-group="foremanHas"]').hidden, true);
+  // Bug it catches (#4512 E7): moving a card between Blocked and Foreman has it preserves open Inspect diff and focus.
+  const openDiff = deck.querySelector('[data-group="blocked"] .rows > li > details.diff-fold');
+  const openSum = openDiff.querySelector('summary');
+  openDiff.open = true;
+  openSum.focus();
+  assert.equal(w.document.activeElement, openSum);
+  data.cards.blocked[0] = { ...data.cards.blocked[0], foreman: { note: 'Investigating', ask: false, since: base.since } };
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  frames(w);
+  assert.equal(deck.querySelector('[data-group="foremanHas"] .rows > li > details.diff-fold'), openDiff, 'Inspect diff node survives move to Foreman has it');
+  assert.equal(openDiff.open, true, 'Inspect diff stays open in Foreman has it');
+  assert.equal(w.document.activeElement, openSum, 'focus stays on Inspect diff summary in Foreman has it');
+  data.cards.blocked[0] = { ...data.cards.blocked[0], foreman: { note: 'Retry now?', ask: true, since: base.since } };
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  frames(w);
+  assert.equal(deck.querySelector('[data-group="blocked"] .rows > li > details.diff-fold'), openDiff, 'Inspect diff node survives move back to Blocked');
+  assert.equal(openDiff.open, true, 'Inspect diff stays open back in Blocked');
+  assert.equal(w.document.activeElement, openSum, 'focus stays on Inspect diff summary back in Blocked');
+  // Bug it catches (#4512 E6): non-push Foreman-owned card without a GitHub issue keeps non-Recommended actions.
+  data.cards.blocked = [{ ...base, card: 'c4-0', issue: 0, name: 'Main is red (abc1234)',
+    foreman: { note: 'Tracing red main', ask: false, since: base.since } }];
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  frames(w);
+  const noIssueRow = deck.querySelector('[data-group="foremanHas"] .rows > li');
+  assert.equal(noIssueRow.querySelector('.rec-btn'), null, 'no Recommended button on Foreman-owned card without issue');
+  assert.deepEqual([...noIssueRow.querySelectorAll('.answer button')].map((b) => b.textContent), ['Retry', 'Close']);
+  // Bug it catches (#4512 E1): Foreman-owned blocked GitHub card keeps Land it, Fix, Hold and Custom… without Recommended.
+  data.cards.blocked = [{
+    ...base,
+    repoUrl: 'https://github.com/example/sample',
+    title: 'Fix `panels/needs.js:865` count',
+    canLand: true,
+    reason: 'worktree: the kept patch of card c2-13 could not be taken out of the worktree',
+    foreman: { note: 'Checking', ask: false, since: base.since },
+    triage: { diag: 'Blocked.', recommended: { action: 'retry', label: 'Retry', args: [base.issue] } },
+  }];
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  frames(w);
+  const fullRow = deck.querySelector('[data-group="foremanHas"] .rows > li');
+  assert.equal(fullRow.querySelector('.rec-btn'), null, 'no Recommended button on Foreman-owned blocked card');
+  assert.deepEqual([...fullRow.querySelectorAll('.answer:not(.custom-wrap) button')].map((b) => b.textContent), ['Retry', 'Land it', 'Fix', 'Hold', 'Close', 'Custom…']);
+  assert.equal(fullRow.querySelector('.custom-wrap').hidden, true);
+  // Bug it catches (#4512 E5): updating surrounding title text keeps focus on a file link whose href stays the same.
+  const titleLink = fullRow.querySelector('.row-main > .title a');
+  assert.ok(titleLink, 'title file link is rendered');
+  titleLink.focus();
+  assert.equal(w.document.activeElement, titleLink);
+  data.cards.blocked[0] = { ...data.cards.blocked[0], title: 'Fix `panels/needs.js:865` count now' };
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  frames(w);
+  const afterLink = deck.querySelector('[data-group="foremanHas"] .rows > li .row-main > .title a');
+  assert.equal(afterLink.getAttribute('href'), titleLink.getAttribute('href'));
+  assert.equal(w.document.activeElement, afterLink, 'file link keeps focus after surrounding title edit');
+  // Bug it catches (#4512 E1): Foreman-owned eligible split part keeps Change Done-when.
+  data.cards.blocked = [{
+    ...base,
+    issue: 0,
+    card: 'c2-part-1',
+    name: 'Split part of #13',
+    part: { n: 1, of: 2 },
+    waitsOn: null,
+    foreman: { note: 'Checking part', ask: false, since: base.since },
+  }];
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  frames(w);
+  const partRow = deck.querySelector('[data-group="foremanHas"] .rows > li');
+  assert.deepEqual([...partRow.querySelectorAll('.answer button')].map((b) => b.textContent), ['Retry', 'Retry fresh', 'Close', 'Change Done-when']);
+});
+
+// Bug it catches (fm-has follow-ups F1, F2, F3, F4):
+// - F1: Foreman work note dropped Retry fresh from a GitHub card blocked at its dollar cap.
+// - F2: Asking the Foreman again dropped a blocked push with an unanswered --ask note from Needs you counts.
+// - F3: Hold left Custom… active on a Foreman-owned GitHub card, allowing comment-retry after hold acceptance.
+// - F4: Title refresh moved focus off a still-connected second file link onto a newly added matching first link.
+test('fm-has follow-ups keep cap Retry fresh, --ask push count, locked Custom… on Hold, and link focus', async () => {
+  const d = full(), data = d.panels.needs.data, part = d.panels.needs;
+  const base = data.cards.blocked[0];
+  data.cards.waiting = [];
+  data.cards.asks = [];
+  data.cards.before = [];
+  data.cards.pipeline = [];
+  data.decisions = [];
+  // F1 + F3 + F4 on a Foreman-owned GitHub card blocked at its dollar cap.
+  data.cards.blocked = [{
+    ...base,
+    repoUrl: 'https://github.com/example/sample',
+    title: 'Fix. See `panels/needs.js:865`.',
+    foreman: { note: 'Checking cap', ask: false, since: base.since },
+    triage: { diag: 'Reached the dollar cap.', recommended: { label: 'Bump to $30', action: 'retry', args: [base.issue, '--usd', 30] } },
+  }];
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+  const pill = $(w, '#pill-needs');
+  const fmRow = () => deck.querySelector('[data-group="foremanHas"] .rows > li');
+
+  // F1: Retry fresh stays available and targets the issue with --fresh.
+  const freshBtn = [...fmRow().querySelectorAll('.answer:not(.custom-wrap) button')].find((b) => b.textContent === 'Retry fresh');
+  assert.ok(freshBtn, 'F1: dollar-cap card keeps Retry fresh in Foreman has it');
+  freshBtn.click();
+  freshBtn.click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { repo: base.repo, action: 'retry', args: [String(base.issue), '--fresh'] } }]);
+  // Fresh row without pending state for F4 and F3.
+  data.retried = [];
+  const nextCard = { ...data.cards.blocked[0], card: 'c2-cap-f3f4' };
+  data.cards.blocked = [nextCard];
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  frames(w);
+
+  // F4: Focus the link in the second sentence; adding the same link in the first sentence must not steal focus.
+  const linksBefore = [...fmRow().querySelectorAll('.row-main > .title a')];
+  assert.equal(linksBefore.length, 1);
+  linksBefore[0].focus();
+  assert.equal(w.document.activeElement, linksBefore[0]);
+  data.cards.blocked = [{ ...nextCard, title: 'Fix `panels/needs.js:865`. See `panels/needs.js:865`.' }];
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  frames(w);
+  const linksAfter = [...fmRow().querySelectorAll('.row-main > .title a')];
+  assert.equal(linksAfter.length, 2);
+  assert.equal(linksAfter[1], linksBefore[0], 'F4: second sentence link stays in the DOM');
+  assert.equal(w.document.activeElement, linksBefore[0], 'F4: focus stays on the second link, not the new first link');
+
+  // F3: Hold disables Custom…, its input, and Run after acceptance; a refused Hold re-enables them.
+  const customToggle = [...fmRow().querySelectorAll('.triage button')].find((b) => b.textContent === 'Custom…');
+  customToggle.click();
+  const customInput = fmRow().querySelector('.custom-wrap input');
+  const customRun = fmRow().querySelector('.custom-wrap button');
+  customInput.value = 'Retry with narrower scope';
+  const holdBtn = [...fmRow().querySelectorAll('.answer button')].find((b) => b.textContent === 'Hold');
+  w.reply = new Response('Hold refused', { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  holdBtn.click();
+  await settle();
+  assert.equal(customToggle.disabled, false, 'F3: refused Hold re-enables Custom…');
+  assert.equal(customInput.disabled, false, 'F3: refused Hold re-enables Custom… input');
+  assert.equal(customRun.disabled, false, 'F3: refused Hold re-enables Custom… Run');
+  w.posts.splice(0);
+  w.reply = undefined;
+  holdBtn.click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { repo: base.repo, action: 'unblock', args: [String(base.issue)] } }]);
+  assert.equal(customToggle.disabled, true, 'F3: accepted Hold disables Custom…');
+  assert.equal(customInput.disabled, true, 'F3: accepted Hold disables Custom… input');
+  assert.equal(customRun.disabled, true, 'F3: accepted Hold disables Custom… Run');
+  customRun.click();
+  await settle();
+  assert.deepEqual(w.posts, [], 'F3: clicking Run after Hold sends no comment-retry');
+  // Bug it catches (E1): live held event moves the card to Blocked cards before the next snapshot;
+  // it must not replace disabled controls with an enabled triage bar or drop Undo.
+  data.retried = [{ repo: base.repo, card: nextCard.card, held: true }];
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  frames(w);
+  assert.equal(deck.querySelector('[data-group="foremanHas"]').hidden, true, 'E1: held card leaves Foreman has it');
+  const heldRow = deck.querySelector('[data-group="blocked"] .rows > li');
+  assert.ok(heldRow, 'E1: held card moves to Blocked cards');
+  assert.equal(heldRow.querySelector('.triage'), null, 'E1: held card renders no triage bar or Custom… in Blocked cards');
+  assert.ok([...heldRow.querySelectorAll('button')].some((b) => b.textContent === 'Undo'), 'E1: held card keeps Undo after live held event');
+  assert.equal([...heldRow.querySelectorAll('.answer button:not(.btn-undo)')].filter((b) => !b.hidden && !b.disabled).length, 0, 'E1: held card has no active action buttons');
+  customRun.click();
+  await settle();
+  assert.deepEqual(w.posts, [], 'E1: clicking Run after live held event sends no comment-retry');
+  // Dropping the Foreman note while the row is still pending must keep newly drawn triage controls disabled.
+  data.retried = [];
+  data.cards.blocked = [{ ...nextCard, foreman: null }];
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  frames(w);
+  const pendingRow = deck.querySelector('[data-group="blocked"] .rows > li');
+  assert.ok(pendingRow.querySelector('.triage'), 'E1: triage bar drawn after note clears without retried');
+  assert.ok([...pendingRow.querySelectorAll('.triage button:not(.save-rule), .triage input')].every((el) => el.disabled), 'E1: pending Hold disables all triage controls after note clears');
+  assert.ok([...pendingRow.querySelectorAll('button')].some((b) => b.textContent === 'Undo'), 'E1: pending Hold keeps Undo after note clears');
+  const pendingRun = pendingRow.querySelector('.custom-wrap button');
+  pendingRun.click();
+  await settle();
+  assert.deepEqual(w.posts, [], 'E1: clicking Run while pending sends no comment-retry');
+
+  // F2: Asking the Foreman again on a blocked push with an unanswered --ask note keeps it in Needs you counts.
+  const pushId = 'c20261219T090000-sample-0';
+  data.cards.blocked = [{
+    repo: base.repo,
+    since: base.since,
+    issue: 0,
+    name: 'Push',
+    card: pushId,
+    push: true,
+    fix: { card: pushId, state: 'blocked' },
+    title: '1 test file failed, and the fix is blocked',
+    failedChecks: ['a.test'],
+    reason: 'Build stopped',
+    excerpt: '== a.test\nFAIL boom',
+    foreman: { note: 'Retry or drop?', ask: true, since: '2020-01-01T00:00:00Z' },
+  }];
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  frames(w);
+  assert.equal(pill.getAttribute('aria-label'), 'Needs you: 1');
+  const askBtn = [...deck.querySelectorAll('[data-group="pushes"] .act-row button')].find((b) => b.textContent === 'Ask the Foreman');
+  assert.ok(askBtn);
+  askBtn.click();
+  await settle();
+  frames(w);
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { repo: base.repo, action: 'ask-push', args: [pushId] } }]);
+  assert.equal(pill.getAttribute('aria-label'), 'Needs you: 1', 'F2: pill count keeps push row with unanswered --ask note');
+  assert.equal(deck.querySelector('.needs-hero .dock-count').textContent, '1 open', 'F2: dock count keeps push row');
+  assert.equal(deck.querySelector('[data-dock-filter="all"]').textContent, 'All (1)', 'F2: All filter keeps push row');
+  const pushRow = deck.querySelector('[data-group="pushes"] .rows > li');
+  assert.ok(pushRow && !pushRow.classList.contains('is-foreman'), 'F2: push row stays under Push, not Foreman has it');
+  assert.equal(deck.querySelector('[data-group="foremanHas"]').hidden, true, 'F2: Foreman has it stays hidden');
 });
