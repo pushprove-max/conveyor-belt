@@ -562,12 +562,14 @@ def _d7_of(r):
     return d7 if isinstance(d7, dict) else {}
 
 
-def _parse_ag_ts(s):
-    if not isinstance(s, str) or not s:
-        return None
+def iso_epoch(s, dt=None):
+    """Parse an ISO-8601 timestamp (trailing Z, numeric offsets, fractional seconds) to epoch seconds, or None."""
     try:
-        return datetime.fromisoformat(s[:-1] + "+00:00" if s.endswith("Z") else s).timestamp()
-    except ValueError:
+        # Python 3.9/3.10 fromisoformat() rejects trailing Z; ruff 0.17 enables FURB162 by default.
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        return (datetime if dt is None else dt).fromisoformat(s).timestamp()
+    except (AttributeError, ValueError):
         return None
 
 
@@ -582,7 +584,7 @@ def live_ag_groups(groups, nowt):
         item = dict(grp)
         reset = item.get("resetsAt")
         if isinstance(reset, str) and reset:
-            ep = _parse_ag_ts(reset)
+            ep = iso_epoch(reset)
             if ep is None or ep <= nowt:
                 item["usedPct"] = None
                 item["resetsAt"] = None
@@ -590,7 +592,7 @@ def live_ag_groups(groups, nowt):
         if isinstance(five, dict):
             end = five.get("end")
             if isinstance(end, str) and end:
-                ep = _parse_ag_ts(end)
+                ep = iso_epoch(end)
                 if ep is None or ep <= nowt:
                     item["fiveHour"] = None
         out.append(item)

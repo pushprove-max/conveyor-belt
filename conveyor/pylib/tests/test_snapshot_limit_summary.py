@@ -287,6 +287,45 @@ class LimitSummaryTest(unittest.TestCase):
                 self.assertEqual((both_expired["usedPct"], both_expired["resetsAt"], both_expired["fiveHour"]), (None, None, None))
             self.assertEqual(run.call_count, 0)
 
+    def test_antigravity_expiry_reuses_shared_timestamp_parser(self):
+        # Bug it catches (F3): panels_hist copied datetime.fromisoformat parsing into _parse_ag_ts instead of
+        # sharing one parser with dashboard_limit_usage.epoch(), risking drift between fresh and cached responses.
+        from unittest import mock
+
+        from pylib.snapshot import facts as snap_facts
+        from pylib.snapshot import healthin, panels_hist
+
+        self.assertFalse(hasattr(panels_hist, "_parse_ag_ts"))
+        now = 1800000000
+        usage = healthin.dashboard(snap_facts.Facts.for_project(".", ".", "p0", ""))
+        self.assertEqual(usage.epoch("2026-12-01T02:00:00+02:00"), usage.epoch("2026-12-01T00:00:00Z"))
+        self.assertEqual(panels_hist.iso_epoch("2026-12-01T00:00:00.500Z"), usage.epoch("2026-12-01T00:00:00Z") + 0.5)
+        self.assertIsNone(panels_hist.iso_epoch("not-a-date"))
+        groups = [
+            {"name": "Z-expired", "usedPct": 100.0, "resetsAt": usage.iso(now - 1), "fiveHour": None},
+            {"name": "Offset-expired", "usedPct": 100.0, "resetsAt": "2027-01-15T10:00:00+02:00", "fiveHour": None},
+            {"name": "Frac-live", "usedPct": 20.0, "resetsAt": "2027-01-15T08:00:00.500Z", "fiveHour": None},
+            {"name": "Bad-reset", "usedPct": 90.0, "resetsAt": "not-a-date", "fiveHour": None},
+        ]
+        # 2027-01-15T08:00:00Z == 1800000000
+        live = {g["name"]: g for g in panels_hist.live_ag_groups(groups, now)}
+        self.assertIsNone(live["Z-expired"]["usedPct"])
+        self.assertIsNone(live["Offset-expired"]["usedPct"])
+        self.assertEqual(live["Frac-live"]["usedPct"], 20.0)
+        self.assertIsNone(live["Bad-reset"]["usedPct"])
+        # Confirm both usage.epoch and live_ag_groups call panels_hist.iso_epoch.
+        calls = []
+        real_iso_epoch = panels_hist.iso_epoch
+
+        def spy(s, dt=None):
+            calls.append(s)
+            return real_iso_epoch(s, dt=dt)
+
+        with mock.patch.object(panels_hist, "iso_epoch", spy):
+            usage.epoch("2027-01-15T08:00:01Z")
+            panels_hist.live_ag_groups([{"name": "G", "usedPct": 1.0, "resetsAt": "2027-01-15T08:00:02Z"}], now)
+        self.assertEqual(calls, ["2027-01-15T08:00:01Z", "2027-01-15T08:00:02Z"])
+
 
 if __name__ == "__main__":
     unittest.main()

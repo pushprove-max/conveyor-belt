@@ -6,7 +6,7 @@ import './units-load.helpers.mjs'
 import { fetchedOf } from './units-fetch-lines.mjs'
 
 const { activityModel, ageNotes, boardOf, boardOfFeed, headerModel, landedModel, matrixModel, OLD_MAP_FETCH, paneParts, parseFetch, parseLimit, parseStream, pickModel, queueModel, tableText } = await import('./sources.ts')
-const { C, cols, plain } = await import('./elements.ts')
+const { C, cols, plain, spread } = await import('./elements.ts')
 
 const NOW = Date.UTC(2026, 11, 8, 18, 0, 0)
 const ago = min => new Date(NOW - min * 60_000).toISOString()
@@ -599,4 +599,12 @@ test('Machine details draws one Weekly meter per CLI without clipping at 40 colu
   const dock18 = paneParts({ ...s, limit: fiveFull }, 18, 0, true).rest.map(plain)
   assert.ok(dock18.slice(1, 5).every(l => cols(l) <= 18), dock18.slice(1, 5).join('\n'))
   assert.match(dock18.join('\n'), /Antigravity\n▰{10} 100% \(…/)
+  // Bug it catches (F2, E5): spread() had a second `' '.repeat(...)` padding expression in its empty-left branch.
+  // Source check because both paths return identical output for every (left, right, w), so no I/O call can distinguish them.
+  assert.equal(spread.toString().match(/\.repeat\(/g)?.length, 1)
+  const val20 = [{ t: '▰'.repeat(10) + ' 100% (5h)' }]
+  assert.deepEqual(spread([], val20, 22), [{ t: '  ' }, ...val20])
+  assert.deepEqual(spread([], val20, 20), val20)
+  assert.equal(plain(spread([], val20, 18)), '▰'.repeat(10) + ' 100% (…')
+  assert.deepEqual(spread([], null, 22), [])
 })

@@ -67,14 +67,22 @@ def iso(t):
     return datetime.fromtimestamp(t, timezone(timedelta(0))).strftime("%Y-%m-%dT%H:%M:%SZ")  # Python 3.9+; ruff 0.17 enables UP017 by default
 
 
+_ENGINE = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
+_PANELS_HIST = None
+
+
+def _panels_hist():
+    global _PANELS_HIST
+    if _PANELS_HIST is None:
+        if _ENGINE not in sys.path:
+            sys.path.insert(0, _ENGINE)
+        from pylib.snapshot import panels_hist
+        _PANELS_HIST = panels_hist
+    return _PANELS_HIST
+
+
 def epoch(s):
-    try:
-        # Python 3.9/3.10 fromisoformat() rejects trailing Z; ruff 0.17 enables FURB162 by default.
-        if s.endswith("Z"):
-            s = s[:-1] + "+00:00"
-        return datetime.fromisoformat(s).timestamp()
-    except (AttributeError, ValueError):
-        return None
+    return _panels_hist().iso_epoch(s, dt=datetime)
 
 
 def active_folder(found=None):
@@ -295,11 +303,7 @@ def foreman_sessions(host, checkout, *, history=False):
 
 def live_ag_groups(groups, now):
     """Drop Antigravity weekly or five-hour buckets whose reset time has passed (or cannot be parsed)."""
-    engine = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
-    if engine not in sys.path:
-        sys.path.insert(0, engine)
-    from pylib.snapshot.panels_hist import live_ag_groups as _live
-    return _live(groups, now)
+    return _panels_hist().live_ag_groups(groups, now)
 
 
 def snapshot_usage(snapshot, now):

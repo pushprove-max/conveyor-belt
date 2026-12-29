@@ -153,8 +153,9 @@
             const login = matched.find((x) => x.cards) || matched[0];
             const roles = accounts.length <= 1 ? base.names : list(a.uses).map((use) => ({ build: 'Builder', review: 'Reviewer', fix: 'Fix' })[use] || use);
             const key = a?.email || login?.email;
-            const slotDefault = loginName === null || matched.some((x) => x.default === true);
-            const slotAliases = [...new Set(matched.flatMap((x) => aliasesOf(x.name, x.listedAs, x.default)).filter((n) => typeof n === 'string'))];
+            const hostMatched = matched.filter((x) => (x.machine ?? null) === hostName);
+            const slotDefault = loginName === null || hostMatched.some((x) => x.default === true);
+            const slotAliases = [...new Set(hostMatched.flatMap((x) => aliasesOf(x.name, x.listedAs, x.default)).filter((n) => typeof n === 'string'))];
             const slotKey = claudeKey(key, hostName, loginName, slotAliases, slotDefault);
             const rowBase = { ...base, names: roles, machine: hostName, email: key || null, account: account || (accounts.length > 1 ? 'Default account' : null) };
             addReading(slotKey, { ...rowBase, readAt: a?.readAt || g?.readAt, error: login?.error || g?.said,

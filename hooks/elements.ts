@@ -57,9 +57,10 @@ export const fitWidth = (line: Line, w: number): Line => {
 export const spread = (left: Line, right: Seg | Line | null, w: number): Line => {
   const r = right ? (Array.isArray(right) ? right : [right]) : []
   const rw = cols(plain(r))
-  if (!left.length) return !r.length ? [] : rw > w ? fitWidth(r, w) : rw === w ? r : [{ t: ' '.repeat(w - rw) }, ...r]
-  if (!r.length || rw + 3 > w) return fitWidth(left, w)
-  const l = fitWidth(left, w - rw - 2)
+  if (!left.length) {
+    if (!r.length || rw >= w) return fitWidth(r, w)
+  } else if (!r.length || rw + 3 > w) return fitWidth(left, w)
+  const l = left.length ? fitWidth(left, w - rw - 2) : []
   return [...l, { t: ' '.repeat(w - cols(plain(l)) - rw) }, ...r]
 }
 

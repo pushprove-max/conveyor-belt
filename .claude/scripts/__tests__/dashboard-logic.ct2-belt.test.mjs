@@ -229,6 +229,45 @@ test('usageRows includes uncovered Board Claude logins and disambiguates duplica
     ['other@example.com', 20, null],
     ['work@example.com', 68, 'HTTP 401'],
   ]);
+
+  // Bug it catches (F1, E1): a Board implicit login (machine: null, default: true) sharing the build host's
+  // literal "default" email poisoned slotDefault on the build host, attaching the signed-out "work" error to "default".
+  const crossMachineDefault = {
+    host: { name: 'buildbox', local: false },
+    limits: [
+      { repo: 'p0', account: 'default', email: 'other@example.com', pct: 20, readAt: '2026-12-29T18:00:00Z', uses: ['build'] },
+      { repo: 'p0', account: 'work', email: 'work@example.com', pct: 68, readAt: '2026-12-29T18:00:00Z', uses: ['review'] },
+    ],
+    accounts: { list: [
+      { machine: null, name: 'default', listedAs: ['work'], default: true, email: 'other@example.com', usedPct: 20, readAt: '2026-12-29T18:00:00Z' },
+      { machine: 'buildbox', name: 'default', listedAs: ['default'], default: false, email: 'other@example.com', usedPct: 20, readAt: '2026-12-29T18:00:00Z' },
+      { machine: 'buildbox', name: 'work', listedAs: ['work'], default: true, email: null, usedPct: null, error: 'HTTP 401' },
+    ] },
+  };
+  const crossRows = R.usageRows(machine, null, crossMachineDefault, [], null, { SEATS: [] }).filter((r) => r.cli === 'claude');
+  assert.deepEqual(Array.from(crossRows, (r) => [r.email, r.week.pct, r.error ?? null]), [
+    ['other@example.com', 20, null],
+    ['work@example.com', 68, 'HTTP 401'],
+  ]);
+
+  // Same cross-machine email case when the signed-out build host account also has no email on limits[].
+  const crossNoWorkEmail = {
+    host: { name: 'buildbox', local: false },
+    limits: [
+      { repo: 'p0', account: 'default', email: 'other@example.com', pct: 20, readAt: '2026-12-29T18:00:00Z', uses: ['build'] },
+      { repo: 'p0', account: 'work', email: null, pct: null, readAt: null, uses: ['review'] },
+    ],
+    accounts: { list: [
+      { machine: null, name: 'default', default: true, email: 'other@example.com', usedPct: 20, readAt: '2026-12-29T18:00:00Z' },
+      { machine: 'buildbox', name: 'default', listedAs: ['default'], default: false, email: 'other@example.com', usedPct: 20, readAt: '2026-12-29T18:00:00Z' },
+      { machine: 'buildbox', name: 'work', listedAs: ['work'], default: true, email: null, usedPct: null, error: 'HTTP 401' },
+    ] },
+  };
+  const crossNoEmailRows = R.usageRows(machine, null, crossNoWorkEmail, [], null, { SEATS: [] }).filter((r) => r.cli === 'claude');
+  assert.deepEqual(Array.from(crossNoEmailRows, (r) => [r.account, r.email, r.error ?? null]), [
+    ['default', 'other@example.com', null],
+    ['work', null, 'HTTP 401'],
+  ]);
 });
 
 // Bug it catches (#4510 E17): Antigravity Claude and GPT visibility depended on project order and omitted the group
