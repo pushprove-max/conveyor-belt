@@ -10,7 +10,6 @@ import re
 from pylib.nofollow import read as nofollowread
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LIMIT = re.compile(r'wc -c < "\$f"\)" -le (\d+)')
 # A rule of fewer content words is not compared; the start of a list item; the tiers of a card that adds a check, and
 # the sentence their note ends with.
 MINWORDS = 5
@@ -62,13 +61,6 @@ def packof(repo):
 
 def defenses(repo):
     """The rules and lint commands a card works under; a pack of a shape it does not know is a ValueError."""
-    limit = None
-    try:
-        with open(os.path.join(CONVEYOR, 'tests', 'cardrules.test.sh'), encoding='utf-8') as fh:
-            m = LIMIT.search(fh.read())
-            limit = int(m[1]) if m else None
-    except OSError:
-        pass
     areas, cmds = packof(repo)
     scripts = []
     for i, c in enumerate(cmds, 1):
@@ -90,7 +82,7 @@ def defenses(repo):
         arearules = [{'glob': g, 'file': f, 'words': count(os.path.join(repo, f))} for g, f in areas.items()]
     finally:
         os.close(top)
-    return {'cardCoreWords': words(corerules()), 'cardCoreLimit': limit, 'cardRulesWords': rules,
+    return {'cardCoreWords': words(corerules()), 'cardRulesWords': rules,
             'areaRules': arearules, 'lintScripts': scripts}
 
 

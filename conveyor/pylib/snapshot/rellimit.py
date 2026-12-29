@@ -11,7 +11,7 @@ import sys
 from . import procs, records
 from .cards import carddeps, cardkind
 from .facts import PackError, readjson, readtext
-from .jqv import isnum, loads, sort_by, unique
+from .jqv import alt, isnum, loads, sort_by, unique
 from .upnext import openedby
 
 NONE = {"issues": [], "cards": []}
@@ -199,7 +199,7 @@ def fixes(f, r, issues, lines, ta, ctl):
     ys = fixtexts(f, issues, ctl)
     opn = [x.get("number") for x in issues]
     tids = [y for t in ta for y in [t.get("id"), t.get("card"), *(t.get("was") or [])] if isinstance(y, str)]
-    own = r.get("fixesOwn") or []
+    own = alt(r.get("fixesOwn"), [])
     if not (isinstance(own, list) and all(isnum(x) for x in own)):
         raise ValueError("its fixesOwn is not a list of issue numbers")
     old = [x for x in (r.get("fixes") if isinstance(r.get("fixes"), list) else [])
@@ -256,8 +256,9 @@ def rellimit(f, issues, ctl, cards, ended):
                 s = pausefixes(f, r, issues, lines, ta, c)
                 return s if s["issues"] or s["cards"] else None
             s = fixes(f, r, issues, lines, ta, c)
-        except (OSError, ValueError, PackError):
-            return None
+        except (OSError, ValueError, PackError) as exc:
+            print(f"conveyor: cannot read the release fix set: {exc}", file=sys.stderr)
+            return NONE
         k = "wait" if s == "wait" else "fix" if s else k
         return s if k == "fix" else NONE if k == "wait" else None
     return NONE if k in ("run", "held") else None

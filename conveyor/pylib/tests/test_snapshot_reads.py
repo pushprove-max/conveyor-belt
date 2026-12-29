@@ -337,6 +337,22 @@ class ReleaseFix(unittest.TestCase):
             snapfix.write(os.path.join(f.st, "testactions", "cards.json"), enc({"cards": [tfix, tfu]}))
             self.assertEqual(rellimit.rellimit(f, iss30, {"held": [30]}, [enc(base_lines[0]), enc(tlines[0])], ""), rellimit.NONE)
 
+    def test_unreadable_fix_set_does_not_show_ordinary_issues_as_ready(self):
+        assemble = importlib.import_module("pylib.snapshot.assemble")
+        with tempfile.TemporaryDirectory() as d:
+            f = self._facts(d)
+            run = {"step": "release", "version": "1.1.0", "ended": "2026-11-19T10:00:00Z"}
+            issues = [{"number": 5, "title": "Ordinary", "body": "", "labels": [], "waits": []}]
+            # A bad fixesOwn fails in fixes(). A non-string landing time fails the refused run's cutoff comparison.
+            for fields, lines in [({"state": "failed", "fixesOwn": ["bad"]}, []),
+                                  ({"state": "failed", "fixesOwn": {}}, []),
+                                  ({"state": "refused"}, [enc({"step": "landed", "time": 1})])]:
+                with self.subTest(fields=fields):
+                    snapfix.write(os.path.join(f.cards, "release", "run.json"), enc({**run, **fields}))
+                    rw = assemble.relwait(f, issues, {"mode": "pause"}, mock.Mock(cards=lines, ended=""))
+                    self.assertEqual(rw, {"issues": [], "cards": [], "version": "1.1.0"})
+                    self.assertEqual(cards.nextup(issues, rw)[0]["release"], "1.1.0")
+
     def test_refused_release_limit_under_pause_and_running(self):
         # Bug it catches (#3992 E1): snapshot rellimit.kind() did not recognize step=release state=refused under pause,
         # so queue.releaseLimit was null and ordinary queued cards lost "waits for release <version>". Also verifies

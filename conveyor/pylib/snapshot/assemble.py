@@ -60,8 +60,8 @@ from . import control as readcontrol
 from .facts import Facts, PackError, Refused, parse, readjson, readtext
 from .jqv import JqError, alt, enc, fromdate, isnum, tostring
 from .metrics import guardwindows
+from .rellimit import NONE, rellimit
 from .rellimit import held as relheld
-from .rellimit import rellimit
 from .testfiles import testowners
 from .upnext import expanded, pending, resumedsplits, upnext
 
@@ -341,12 +341,12 @@ def keptpicks(f, c, iss, k, cs, old, landed, area, fu, builtl, only):
 
 
 def relwait(f, iss, c, k):
-    """rw: the release limit while it is on ({issues, cards, version}), as a dry pick reads it; None while it is off
-    or a record does not read."""
+    """The active limit with its version, empty if the fix set cannot be read. None while the limit is off."""
     try:
         rl = rellimit(f, iss, c, k.cards, k.ended)
-    except (OSError, ValueError, TypeError, AttributeError):
-        return None
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        print(f"conveyor: cannot read the release limit: {exc}", file=sys.stderr)
+        rl = NONE
     r = readjson(os.path.join(f.cards, "release", "run.json"))
     v = r.get("version") if isinstance(r, dict) else None
     # While a run holds the release hold, its own version (relhold(), lib/push.sh): a new run waits there for a

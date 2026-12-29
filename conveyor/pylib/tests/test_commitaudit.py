@@ -423,6 +423,8 @@ class Similar(unittest.TestCase):
                          {'.conveyor/rules/src.md': len(SRCRULE.split()), '.conveyor/rules/web.md': len(WEBRULE.split()) + len(WEBHEAD.split()) + 2,
                           'linked.md': None})
         self.assertIsInstance(got['cardRulesWords'], int)
+        # The missing card rules test used to leave a null byte limit in the model's dossier.
+        self.assertNotIn('cardCoreLimit', got)
 
 
 class SamplesCap(unittest.TestCase):
