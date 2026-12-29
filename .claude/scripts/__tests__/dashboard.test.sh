@@ -320,7 +320,8 @@ q '.panels.health.data.accounts.list | any(.machine == null and .email == "norep
 q '.panels.health.data | .limits == [{repo: "sample", account: null, uses: ["build", "review"], pct: 3, readAt: "'"$NOWISO"'", email: "noreply-a@example.com"},
     {repo: "widgetshop", account: "second", uses: ["build"], pct: 40, readAt: "'"$NOWISO"'", email: "noreply-c@example.com"}, {repo: "widgetshop", account: "third", uses: ["review"], pct: null, readAt: null, email: null}]' \
   "the limit panel has each account the cards run on, with the build machine's reading and login, not this machine's 92% of account B"
-q '.panels.board.data.limit == {pct: 3, from: "loop"} and .panels.board.data.others.widgetshop.limit == {pct: 40, from: "loop"}' \
+q '.panels.board.data.limit == {pct: 3, from: "loop", readAt: "'"$NOWISO"'", state: null}
+    and .panels.board.data.others.widgetshop.limit == {pct: 40, from: "loop", readAt: "'"$NOWISO"'", state: null}' \
   "a record with no guard reading shows its accounts' highest reading, never this machine's own login's"
 # Bug it catches: the Board part left out health's runState and nowMax, so the Board judged a Run the host took with
 # its own copy of the picker's checks and promised Start now a slot beyond the cap that the engine had no room for.
@@ -383,7 +384,7 @@ q '.panels.needs.data.decisions == [] and .panels.health.data.limitError != null
 # #858: the plugin's pane reads the limit from limit.json alone, as data.js outgrows any reader's cap; a publish that left it out
 # or stale lost the pane's weekly limit and pause warning.
 # The feed's snapshot has no rates, so no hour ran: the projection is there, each figure null.
-jq -e --argjson d "$(json)" '. == {limit: ($d.panels.health.data.limit | {usedPct, resetsAt}), projection: {ptsPerHour: null, projectedPct: null, hoursToReset: null}}
+jq -e --argjson d "$(json)" '. == {limit: ($d.panels.health.data.limit | {usedPct, resetsAt, readAt, reading}), projection: {ptsPerHour: null, projectedPct: null, hoursToReset: null}}
   and .limit.usedPct == 41.5' "$OUT/limit.json" >/dev/null \
   || fail "limit.json beside data.js holds the health panel's usedPct and resetsAt: $(cat "$OUT/limit.json" 2>&1)"
 [ -z "$(find "$OUT" -maxdepth 1 \( -name '.run.*' -o -name '.data.js.*' -o -name '.publish.lock' \) | sed -n 1p)" ] || fail "--publish leaves a temporary file or its lock: $(ls -A "$OUT")"

@@ -732,7 +732,7 @@ def _conveyor_update(conv, records, inst, cupd, skipped, board_ver, board_root):
 def limit_summary(doc):
     """Build line 1 of `panels limit`: {limit, projection}."""
     hl = g(doc, "panels", "health", "data", "limit")
-    lim_out = {"usedPct": hl.get("usedPct"), "resetsAt": hl.get("resetsAt")} if isinstance(hl, dict) else None
+    lim_out = {k: hl.get(k) for k in ("usedPct", "resetsAt", "readAt", "reading")} if isinstance(hl, dict) else None
     proj = g(doc, "panels", "metrics", "data", "limitProjection")
     return {"limit": lim_out, "projection": proj if proj is not None else {"ptsPerHour": None, "projectedPct": None, "hoursToReset": None}}
 

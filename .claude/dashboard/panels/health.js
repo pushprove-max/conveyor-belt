@@ -412,7 +412,7 @@ window.DASH_APP.panel({
     // An old reading says when it was read and how long ago ("from 9:00 AM, 6 h 00 min ago"):
     // its figures may no longer be true. Null for a newer one, or one with no time.
     const old = (iso) => {
-      if (!window.DASH_APP.oldReading(iso)) return null;
+      if (!ctx.text.oldReading(iso)) return null;
       const s = h('span', 'detail');
       s.append(`from ${ctx.clock(iso)}, `, ctx.since(iso, ' ago'));
       return s;

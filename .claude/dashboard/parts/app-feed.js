@@ -574,6 +574,7 @@
     setText(byId('clock'), stamp(t, { seconds: true }));
     app.retryParts(t);
     doc.querySelectorAll('time[data-since]').forEach((el) => {
+      if (el.dataset.showParentAfter) setHidden(el.parentElement, t <= Number(el.dataset.showParentAfter));
       const off = Number(el.dataset.offset) || 0;
       const text = ago(t - sinceMs(el) + off * 1000) + (el.dataset.suffix || '');
       if (el.textContent !== text) el.textContent = text;

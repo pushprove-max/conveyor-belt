@@ -71,7 +71,8 @@ collect
 # The wait is over: the next collect asks, and limit.json holds the reading.
 pass 31
 collect
-[ "$(asks)" = 2 ] && jq -e --arg r "$reset" '.limit == {usedPct: 45, resetsAt: $r}' "$OUT/limit.json" >/dev/null \
+[ "$(asks)" = 2 ] && jq -e --arg r "$reset" '(.limit.readAt | fromdateiso8601) and
+  .limit == {usedPct: 45, resetsAt: $r, reading: "fresh", readAt: .limit.readAt}' "$OUT/limit.json" >/dev/null \
   || fail "the first collect after the 429's wait did not write the reading to limit.json: asked $(asks), $(cat "$OUT/limit.json")"
 
 # A kept failure other than a 429 (here a network error, 300 s from its `next`) says nothing of the endpoint's wait:

@@ -592,7 +592,33 @@
     });
     return ul;
   }
-  Object.assign(findingText, { deliveryStatus, wakeList });
+  function readingCutoff(iso) {
+    const t = parse(iso);
+    return t === null ? null : t + 15 * 60 * 1000;
+  }
+  function oldReading(iso) {
+    const cutoff = readingCutoff(iso);
+    return cutoff !== null && now() > cutoff;
+  }
+  function limitAge(limit) {
+    const { readAt, state } = limit;
+    const cutoff = readingCutoff(readAt);
+    if (cutoff === null && state !== 'stale-held') return null;
+    const age = h('span', 'board-from', 'Old reading');
+    if (cutoff !== null) {
+      const elapsed = since(readAt, ' ago');
+      if (state !== 'stale-held') {
+        // The same snapshot can stay on screen past the cutoff. Let the clock reveal the label in place.
+        elapsed.dataset.showParentAfter = cutoff;
+        age.hidden = now() <= cutoff;
+      }
+      age.append(' · ', elapsed);
+    }
+    if (state === 'backoff') age.append(' · waiting to read again');
+    if (state === 'stale-held') age.append(' · paused at the limit');
+    return age;
+  }
+  Object.assign(findingText, { deliveryStatus, wakeList, oldReading, limitAge });
   // A raw text (an issue's section, the line a dependency was read from) in a box of cls: one row a line that has
   // text, its code spans and file paths with a line (path:line) drawn as a finding's (fill), then Copy (copyActs, with
   // label) for the text as is.

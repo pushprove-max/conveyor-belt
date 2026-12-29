@@ -12,7 +12,6 @@ from .jqv import (
     each,
     g,
     isnum,
-    jmax,
     truth,
     unique,
 )
@@ -183,14 +182,15 @@ def _limits_of(records):
 
 
 def _limit_of(snap):
-    pcts = [x.get("pct") for x in each(g(snap, "limits"), True) if isinstance(x, dict) and isnum(x.get("pct"))]
-    m = jmax(pcts) if pcts else None
-    gr = g(snap, "health", "guard", "reading")
-    if gr is not None:
-        return {"pct": gr, "from": "loop"}
-    if m is not None:
-        return {"pct": m, "from": "loop"}
-    return None
+    source = g(snap, "health", "guard")
+    pct = g(source, "reading")
+    if pct is None:
+        accounts = (x for x in each(g(snap, "limits"), True) if isinstance(x, dict) and isnum(x.get("pct")))
+        source = max(accounts, key=lambda x: x["pct"], default=None)
+        if source is None:
+            return None
+        pct = source["pct"]
+    return {"pct": pct, "from": "loop", "readAt": source.get("readAt"), "state": source.get("state")}
 
 
 def _open_of(rec):

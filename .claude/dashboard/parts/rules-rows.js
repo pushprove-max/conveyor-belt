@@ -422,7 +422,7 @@
     el.append(row('guard', 'Pause at the weekly Claude limit', 'Conveyor starts no new card when your weekly Claude use reaches this percent.',
       seg('Pause at the weekly Claude limit', choice('Off', 'guard-off', 'Pause when the weekly limit reaches: off', guard === null, () => { if (guard !== null) send('guard', ['off'], null, ['guard', [String(guard)]]); }),
       ...pcts.map((p) => choice(`${p}%`, `guard-${p}`, `Pause Conveyor when the weekly limit reaches ${p} percent`, guard === p, () => { if (guard !== p) send('guard', [String(p)], null, ['guard', [guard === null ? 'off' : String(guard)]]); }))),
-      reading, guard === null ? S.ctx.chip('no guard set', 'warn') : null));
+      reading, lim === null ? null : S.ctx.text.limitAge(d.limit), guard === null ? S.ctx.chip('no guard set', 'warn') : null));
     const name = 'Pause at the 5-hour Claude limit', pick = h('select', 'field board-select');
     pick.dataset.act = 'guard-5h';
     pick.setAttribute('aria-label', name);

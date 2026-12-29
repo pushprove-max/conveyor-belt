@@ -32,6 +32,9 @@ To open or close the machine details, press **m** or choose **Machine** at the b
 
 On **Board**, choose the bug count to read the Foreman's notes. Open **Machine** to check the waiter,
 watchers, test map and weekly limit. Choose a **Needs you** row to open the card in **Needs**.
+The weekly limit meter on **Board** and the **Used** percentage in **Rules** show the age of a
+reading after 15 minutes, even if the page receives no new data. If Conveyor pauses at the limit
+on an old reading, the age appears at once.
 Choose a **Build matrix** row for the live command or test count. When tests run one file at a time,
 the bar counts finished files and the label shows the current file number. The six bars show Build, Review, Fix,
 Test, Land and Push. **Belt** shows each open card and marks steps that have run for ten minutes or more.
