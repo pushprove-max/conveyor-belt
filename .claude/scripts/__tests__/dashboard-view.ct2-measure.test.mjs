@@ -77,6 +77,54 @@ test('a refresh with a tip open reads the tip\'s item at the next frame, not aft
   assert.equal(asked.includes(item), true, 'the next frame places the tip under its item');
 });
 
+function waitingBoard() {
+  const w = v2({ width: 1440, reducedMotion: true, extra: `
+    window.termsReply = new Promise((resolve) => { window.resolveTerms = resolve; });
+    DASH_APP.core((app) => {
+      app.headMod.tiles.unshift({ key: 'extra', label: 'Extra', panel: 'board', read: () => ({ value: 1 }) });
+      return {};
+    });
+  ` });
+  const strip = $(w, '#kpi-strip'), { box, tiles } = coreOf(w).headView;
+  assert.equal(tiles.length, 8);
+  // The box shrinks to 900 px after six figures fit, leaving 50 px beside the time.
+  Object.defineProperty(box, 'clientWidth', { get: () => strip.hidden ? 0 : Math.min(950, 150 * box.querySelectorAll('.stat:not([hidden])').length) });
+  let reads = 0;
+  for (const { a } of tiles) a.getBoundingClientRect = () => { reads += 1; return { width: 150 }; };
+  const hidden = () => Array.from(box.querySelectorAll('.stat[hidden]'), (a) => a.dataset.stat);
+  async function reply(mode) {
+    w.resolveTerms({ ok: true, status: 200, json: async () => ({ mode, unlocked: true, sessions: [] }) });
+    await settle();
+    await settle();
+  }
+  return { w, strip, hidden, reply, reads: () => reads };
+}
+
+test('a snapshot before Terminal replies off still fits the figures when Live Floor appears', async () => {
+  const { w, strip, hidden, reply } = waitingBoard();
+  deliver(w, full());
+  frame(w);
+  assert.equal(strip.hidden, true);
+  assert.deepEqual(hidden(), []);
+  await reply('off');
+  assert.equal(strip.hidden, false);
+  assert.deepEqual(hidden(), ['week', 'per']);
+});
+
+test('leaving Terminal fits the figures before they overlap the update time and the same room needs no second fit', async () => {
+  const { w, strip, hidden, reply, reads } = waitingBoard();
+  await reply('local');
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
+  $(w, '#nav-live').click();
+  assert.equal(strip.hidden, false);
+  assert.deepEqual(hidden(), ['week', 'per']);
+  const first = reads();
+  $(w, '#nav-queue').click();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'queue');
+  assert.deepEqual(hidden(), ['week', 'per']);
+  assert.equal(reads(), first, 'the next page leaves the fitted figures alone');
+});
+
 test('the feed\'s events of one version draw the tiles once, at the next frame; an event for another tab measures nothing; a new Density fits them again', () => {
   const w = v2({ feed: true, reducedMotion: true });
   // jsdom lays nothing out: the tiles' line is given a width, so the tiles are fitted (and measured) as in a browser.

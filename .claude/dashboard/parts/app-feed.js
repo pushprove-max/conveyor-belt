@@ -521,7 +521,7 @@
     app.headView.fitted = null;
     tiles.forEach((t) => { t.a.hidden = false; });
     box.style.minWidth = '';
-    if (!box.clientWidth) return;  // not laid out (hidden, or no layout at all): fitted at the next drawHead()
+    if (!box.clientWidth) return;  // Leave the fit unset so the shell refits when it shows the strip.
     app.headView.fitted = fitKey();
     // The phone strip scrolls all its figures together, including the feed state.
     if (app.fixedLayout && window.innerWidth <= 700) {

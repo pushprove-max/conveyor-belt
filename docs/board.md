@@ -545,7 +545,8 @@ thing that you set once.
 
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
 to build**, **Landed today** and **Needs you**. On a phone, swipe sideways to see all the tiles.
-On wider screens, some tiles drop out when space runs short. **Cost today** and **Needs you** always show
+On wider screens, the Board hides tiles as needed to leave room for the update time, even on the first page
+you open from Terminal. **Cost today** and **Needs you** always show
 (on a tablet or a phone, [Control Tower v2](#control-tower-v2) says
 where they are). The machine head in Machine Pulse shows the machine's name under **Build machine** or **This
 machine**, the machine's state as a chip, then two measures. **Slots** shows "N of M" with a bar under it: the slots
