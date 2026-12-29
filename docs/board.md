@@ -3770,12 +3770,15 @@ Setup sets `test.full` to your test command in a new pack. Green, it pushes the 
 it runs each failed case again one time, at once, and judges it. Only an engine case, a case of a node test file, or a
 case of a Python test file runs by itself: another shell test file runs whole. A suite that stops at its time limit
 ends as cut: it lists its failed cases, runs none of them alone, and does not run the suite again. A case that passes its rerun
-goes on the flaky-test record. A case that fails its rerun, with a landed commit as its likely cause, is
-confirmed. The confirmed cases are grouped by the area of their test file, and each area gets a P1 fix issue for each
-10 of its cases. When the area already has an open issue from an earlier run, all its new cases go to that issue as
-comments, and no new issue is filed for that area. A case whose every failed run fails for the machine, the network or a missing program is declined, with
-its reason. Any other failed case gets no issue: the result shows it as not confirmed as a code bug, with the reason, and says how many
-failures were not confirmed. When each failed case passes its rerun, Push landed pushes, and the result says
+goes on the flaky-test record. A timeout, a killed rerun or a failure of the machine, network or a missing
+program gets no issue. The result gives the reason. Conveyor also files nothing when the cause stays unknown.
+
+If the case fails again in the code, Conveyor files a fix even when it cannot name a landed card as the cause.
+Each P1 issue covers up to 10 cases in one area. Conveyor skips cases that an open fix card or issue already names.
+It adds new cases to the area's open full test issue as comments. Each run opens at most 5 issues.
+The run record lists the cases left out. The last log line says how many batches were left out.
+
+When each failed case passes its rerun, Push landed pushes, and the result says
 "Flaky". Else it pushes nothing. A flaky case's row says "passed its one rerun". When a saved result ran a case again
 more than one time, or with the other failed cases, the row says that. **Push anyway** pushes those commits after you confirm. It does not show when each landed commit
 that waits landed after that run ended. With Batch pushes after combined tests On, Push landed and Push anyway

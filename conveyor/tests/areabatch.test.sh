@@ -1,13 +1,146 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Engine cases: the grouping of failed cases by the area of their test file (lib/areabatch.sh), through the full test's
-# fix issues (fullfix(), lib/fulltest.sh) and the flaky test issues (flakyfile(), lib/flaky.sh).
+# fix issues (fullfix(), lib/fullfix.sh) and the flaky test issues (flakyfile(), lib/flaky.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh" # utcat()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pick.sh" # pickfn()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltestcases.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/loopstdb.sh"
+
+# Bug: a failed rerun without readable output was treated as proof of a code failure.
+t_fullfixunknown() {
+  setup '[]'
+  fx_in 'fullalone() { echo failed; }
+    CONVEYOR_SUITE_MODE=serial fulljudge "$STUB/isolated" HEAD suite '\''{"files":[{"file":"a.test","cases":[]}]}'\'''
+  [ ! -e "$STUB/filed" ] && jq -e 'length == 1 and .[0].verdict == "unconfirmed" and (.[0].why | contains("could not read"))' "$T/$CASE/run.out" >/dev/null \
+    || fail "a missing rerun log was judged as a code failure: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: filtering out an old case must still send a new case to the area's open issue.
+t_fullfixcomment() {
+  setup '[]'
+  echo OPEN > "$STUB/state.7"
+  echo '{"cases":[{"case":"a.test","area":"other","issue":7}]}' > "$ST/fulltest.jsonl"
+  fx_in 'jq -cn '\''["a.test", "b.test"][] | {case: ., line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix" &&
+    fullfix HEAD "$STUB/fix"'
+  [ ! -e "$STUB/filed" ] && grep -q "^7 --body" "$STUB/comments" && [ "$(grep "^Case: " "$STUB/comments")" = "Case: b.test" ] \
+    || fail "the comment on issue 7 did not contain just the new case: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: an open issue or a Tests page card can already cover a case before the first full run.
+t_fullfixcovered() {
+  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Fix a.test: one"')]"
+  fx_in 'testcard b.test "Fix b.test" "Fix b.test: two" >/dev/null &&
+    jq -cn '\''["a.test: one", "b.test: two", "a.test: ones"][] | {case: ., line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix" &&
+    fullfix HEAD "$STUB/fix"'
+  jq -e 'map(select(.issue == 7 or .card != null) | .case) == ["a.test: one","b.test: two"]' "$T/$CASE/run.out" >/dev/null \
+    && jq -se 'length == 1 and (.[0].body | [scan("(?m)^Case: (.*)$") | .[0]]) == ["a.test: ones"]' "$STUB/filed" >/dev/null \
+    || fail "the judge duplicated an open fix or mistook a longer name for a covered case: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: after a push, no landing could be named, so six repeat failures got no issues.
+t_fullpushedfix() {
+  setup '[]'
+  ftfailfiles 6 "expected 1, got 2"
+  tune '.labels.areaPaths = {paths: {"n1.test":"area:a","n2.test":"area:a","n3.test":"area:a"}, other:"area:b"}'
+  [ "$(ftmain)" = "$(ftorigin)" ] || fail "the test commit is ahead of origin"
+  # Only successive full runs exercise the handoff from the first run record to the next judge.
+  loopstdb full-test >/dev/null || fail "the first run did not start"
+  ftended 1
+  jq -se 'length == 2 and (map([.body | scan("(?m)^Case: (.*)$") | .[0]]) | sort) ==
+    [["n1.test","n2.test","n3.test"],["n4.test","n5.test","n6.test"]]
+    and all(.[]; .body | contains("It fails on the commit that is on GitHub. No landed card can be named as the cause."))' "$STUB/filed" >/dev/null \
+    || fail "the six failures did not get one issue per area: $(ftl .cases)"
+  echo OPEN > "$STUB/state"
+  loopstdb full-test >/dev/null || fail "the second run did not start"
+  ftended 2
+  jq -se 'length == 2 and all(.[]; (.cases | length) == 6 and all(.cases[]; .verdict == "fix" and .runs == ["failed"]))
+    and (.[0].cases | map(.issue)) == [100101,100101,100101,100102,100102,100102]
+    and (.[1].cases | map(.issue)) == (.[0].cases | map(.issue)) and all(.[1].cases[]; .reused)' "$ST/fulltest.jsonl" >/dev/null \
+    && [ "$(wc -l < "$STUB/filed")" -eq 2 ] && [ ! -s "$STUB/comments" ] || fail "the second run duplicated cases or lost their links: $(ftl .cases)"
+}
+
+# Bug: a single widespread failure can open more than five issues and hide the unfiled batches.
+t_fullfixlimit() {
+  setup '[]'
+  ftfailfiles 60 "expected 1, got 2"
+  # The full command writes the final log line and persists the judge's omitted cases.
+  loopstdb full-test >/dev/null || fail "the run did not start"
+  ftended 1
+  [ "$(wc -l < "$STUB/filed")" -eq 5 ] && [ "$(grep -c ' alone$' "$STUB/fulls")" = 60 ] \
+    && jq -e '([.cases[] | select(.issue != null)] | length) == 50 and
+      ([.cases[] | select(.issue == null and .leftOutBatch == 1) | .case] | sort) == [range(51;61) | "n\(.).test"]' "$ST/fulltest.jsonl" >/dev/null \
+    && [[ $(tail -n 1 "$ST/fulltest.jsonl.log") == *"1 batch left out"* ]] \
+    || fail "the run did not file five batches and report the sixth: $(tail -n 2 "$ST/fulltest.jsonl.log")"
+}
+
+# Bug: an isolated rerun that hits a case timeout or never starts (exits 1) was judged as a code failure and filed.
+t_fullfixnotrun() {
+  setup '[]'
+  fx_in 'fullalone() {
+      mkdir -p "$1.testlog"
+      case $3 in
+        *slow*) printf "FAIL [slow]: timed out after 5 s (its file'\''s # timeout: line); the case and its process group were stopped\n" > "$1.test" ;;
+        *) printf "== b.test\n-- notrun b.test\n" > "$1.testlog/test-full.log"; printf "test-full: b.test did not start: no room\n" > "$1.test" ;;
+      esac
+      echo failed
+    }
+    CONVEYOR_SUITE_MODE=serial fulljudge "$STUB/isolated" HEAD suite '\''{"files":[{"file":"a.test","cases":[{"name":"slow","line":"x"}]},{"file":"b.test","cases":[]}]}'\'''
+  [ ! -e "$STUB/filed" ] \
+    && jq -e 'length == 2
+      and (map(select(.case == "a.test: slow"))[0] | .verdict == "declined" and .runs == ["timeout"])
+      and (map(select(.case == "b.test"))[0] | .verdict == "unconfirmed" and (.why | contains("did not start")))' "$T/$CASE/run.out" >/dev/null \
+    || fail "timed-out or unstarted isolated reruns were judged as code failures: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: the judge missed open fixes filed with File this fix on the Tests page ("Fix <case> in <file>").
+t_fullfixdebug() {
+  setup "[$(issue 7 2026-01-01 | jq -c '.title = "Fix one in a.test" | .body = "A debug run of the case \"one\" of a.test (claude · opus · high) found this.\n\n## Done when\n- The case one fails no more."')]"
+  fx_in 'testcard b.test "Fix two in b.test" "A debug run of the case \"two\" of b.test (claude · opus · high) found this." >/dev/null &&
+    jq -cn '\''["a.test: one", "b.test: two", "a.test: ones"][] | {case: ., line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix" &&
+    fullfix HEAD "$STUB/fix"'
+  jq -e 'map(select(.issue == 7 or .card != null) | .case) == ["a.test: one","b.test: two"]' "$T/$CASE/run.out" >/dev/null \
+    && jq -se 'length == 1 and (.[0].body | [scan("(?m)^Case: (.*)$") | .[0]]) == ["a.test: ones"]' "$STUB/filed" >/dev/null \
+    || fail "the judge duplicated a File this fix issue/card or matched a longer case name: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: an outside contributor's issue (even in startSeen) or a held issue could suppress a fix and appear as its card.
+t_fullfixoutsider() {
+  setup "$(jq -cn '[{number: 7, title: "Held", body: "Fix b.test: two", createdAt: "2026-01-01T00:00:00Z", labels: [], authorAssociation: "OWNER"},
+    {number: 8, title: "Support", body: "Seen a.test: one fail on my laptop", createdAt: "2026-01-01T00:00:00Z", labels: [], authorAssociation: "NONE"}]')"
+  loop control hold 7 >/dev/null && jq -c '.startSeen += [8]' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "control fixture failed"
+  fx_in 'jq -cn '\''["a.test: one", "b.test: two"][] | {case: ., line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix" &&
+    fullfix HEAD "$STUB/fix"'
+  jq -se 'length == 1 and (.[0].body | [scan("(?m)^Case: (.*)$") | .[0]]) == ["a.test: one","b.test: two"]' "$STUB/filed" >/dev/null \
+    || fail "a held or outsider issue suppressed a fix: $(cat "$T/$CASE/run.out" "$STUB/filed" 2>&1)"
+}
+
+# Bug: an unpushed local commit with no landed card falsely claimed the failure happened on GitHub.
+t_fullcauseunpushed() {
+  setup '[]'
+  echo local >> "$R/a.txt"; git -C "$R" commit -qam 'Local unpushed commit' || fail "commit failed"
+  fx_in 'fullcause HEAD '\''{"files":[{"file":"a.test","cases":[]}]}'\'' '\''{"file":"a.test","case":null,"name":"a.test"}'\'''
+  grep -qF 'unpushed commit with no landed card' "$T/$CASE/run.out" && ! grep -qF 'on the commit that is on GitHub' "$T/$CASE/run.out" \
+    || fail "unpushed commit without a landed card was blamed on GitHub: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: reusing an older issue for a repeat failure made the judge send new cases to it instead of the newest filed issue.
+t_fullfixnewest() {
+  setup '[]'
+  echo OPEN > "$STUB/state.100101"; echo OPEN > "$STUB/state.100102"
+  jq -cn '{cases: (([range(1;11) | {case: "c\(.).test", area: "other", issue: 100101, reused: false}])
+    + [{case: "c11.test", area: "other", issue: 100102, reused: false}])}' > "$ST/fulltest.jsonl"
+  jq -cn '{cases: [{case: "c1.test", area: "other", issue: 100101, reused: true}]}' >> "$ST/fulltest.jsonl"
+  fx_in 'jq -cn '\''{case: "c12.test", line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix" &&
+    fullfix HEAD "$STUB/fix"'
+  [ ! -e "$STUB/filed" ] && grep -q '^100102 --body' "$STUB/comments" && ! grep -q '^100101 --body' "$STUB/comments" \
+    || fail "new case was sent to the older reused issue instead of the newest filed issue: $(cat "$STUB/comments" "$T/$CASE/run.out" 2>&1)"
+}
 
 # Bug it catches: a bundle of one area must hold at most 10 cases, in the order fullfix() is given them. A grouping
 # that put all 11 cases of the area other in one issue, lost the eleventh, or did not keep that order files other

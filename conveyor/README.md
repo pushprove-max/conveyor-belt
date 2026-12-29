@@ -3362,24 +3362,23 @@ time. A run on a remote machine (a box) also runs them one at a time. The verdic
   memory, `command not found`, `exec: <program>: not found`, `sh: <n>: <program>: not found`, `is not on PATH`,
   `spawn <program> ENOENT`, or `No such file or directory` on the line where a shell or `env` starts a program):
   outside the code, recorded as declined with that reason.
-- confirmed as a code bug: it failed its rerun, the rerun's output has none of those words, and a landed commit plausibly
-  caused it (the case is run alone once more at the commit origin has: when it passes there, the newest landed commit
-  that changed the case's file, else the newest landed commit). It gets a fix card. The confirmed cases of one run are
-  grouped by the area of their test file: the first area that the pack's `test.map` names the file in, when that map
-  is a file of lines of areas that the engine can read, else the area label from
-  the pack's `labels.areaPaths`, else `other`. Each area gets one issue for each 10 of its cases, at the pack's second priority
-  (P1), titled "Full test suite fails: <n> cases in <area> at <commit>". The issue lists each case with its failure
-  line, its rerun and that commit, then has one Done-when line for each case. While an issue that the judge filed
-  for the same area is open, a later run adds all its new cases of that area to the newest such issue as comments, and
-  files no new issue for that area.
-- any other failure (it was already failing before the landed commits: it fails alone at origin's commit too, or no
-  landed commit is unpushed) is not confirmed as a code bug, and no issue is filed.
+- failed its rerun without those signs of trouble outside the code. Conveyor files a fix issue even if no
+  landed card explains the failure. When origin lacks landed commits, Conveyor also runs the case alone at
+  origin's commit. If it passes there, the issue names the newest landed commit that changed the file, or
+  the newest landing if none changed it.
+- cause unknown because Conveyor could not run the comparison. Conveyor files no issue.
 
-Each failed case that is neither flaky nor confirmed, declined ones too, goes under `unconfirmed` on the run's line
-in `fulltest.jsonl`: its case, its failure line and why (the matched words, or why no landed commit is the cause).
-The run's log ends with "<n> failures not confirmed as code bugs: no issue filed". The Board lists each failed case
-and what was done with it, and says how many failures were not confirmed. A release's suite judges its failed cases
-as before: a case that fails its one rerun blocks the release.
+Conveyor groups cases by test file area. It uses the first area for the file in the pack's `test.map`,
+then the area from `labels.areaPaths` if the map gives none, then `other`. Each issue lists up to 10 cases
+in one area, with each failure line, rerun, cause and Done-when item. It gets the pack's second priority (P1).
+
+Conveyor skips cases that an open issue or fix card already names. It adds new cases as comments to the
+area's newest open full test issue. A run opens at most 5 issues. The run's line in `fulltest.jsonl` lists
+the cases left out with their batch numbers (`leftOutBatch`). The last log line gives the number of batches left out.
+
+The run lists declined cases and other failures it could not confirm under `unconfirmed`, with the failure
+line and reason. The Board shows each failed case and its result. In a release, a case that fails its
+rerun blocks the release.
 
 ## Test actions
 

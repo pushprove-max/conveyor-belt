@@ -2,14 +2,30 @@
 # The one rerun alone of each of a red run's failed cases, as fulljudge() (lib/fulltest.sh) reads it, and the reruns
 # side by side in parallel mode (fullside()). Sourced by lib/fulltest.sh.
 # One run of <unit> alone in <worktree> (fullalone()), printed as `<result><TAB><what it says>`: empty when it passed,
-# code when it failed with no words outside the code (FULL_OUTSIDE) in its output, else why it failed outside the code.
+# code when it failed with no words outside the code (FULL_OUTSIDE) in its output, else why it failed or is unknown.
 fullonce() { # <worktree> <testfails() of the run> <unit>
-  local r v=''
-  r=$(fullalone "$1" "$2" "$3") || r=failed
+  local r v='' tf why
+  r=$(fullalone "$1" "$2" "$3") || { printf 'failed\tnot known: could not start the isolated rerun\n'; return; }
   case $r in
     timeout) v="it timed out alone, under load" ;;
     killed) v="it was killed" ;;
-    failed) if v=$(grep -Eio -m 1 "$FULL_OUTSIDE" "$1.test" 2>/dev/null) && v=${v%%$'\n'*} && [ -n "$v" ]; then v="the machine, the network or a missing program: $v"; else v=code; fi ;;
+    failed)
+      if v=$(grep -Eio -m 1 "$FULL_OUTSIDE" "$1.test" 2>/dev/null); then
+        v="the machine, the network or a missing program: ${v%%$'\n'*}"
+      elif [ "$?" != 1 ]; then
+        v="not known: could not read the isolated rerun output"
+      elif ! tf=$(testfails "$1.test" 1 test.full 2>/dev/null) \
+        || ! why=$(jq -r 'if (.notRun // []) != [] or (.host // []) != [] then "notstart"
+          elif (.ownLimit // []) != [] or any(.files[]?.cases[]?; .timedOut == true) then "timeout"
+          else "code" end' <<<"$tf"); then
+        v="not known: could not read the isolated rerun result"
+      else
+        case $why in
+          timeout) r=timeout; v="it timed out alone, under load" ;;
+          notstart) v="not known: the isolated rerun did not start" ;;
+          *) v=code ;;
+        esac
+      fi ;;
   esac
   printf '%s\t%s\n' "$r" "$v"
 }
