@@ -885,7 +885,7 @@
     if (rulesTracker) pick.append(button('Open Issue tracker', 'btn-quiet', 'rules-find-tracker', null, openTracker));
     const both = h('div', 'rules-indexed');
     both.append(pick, sets);
-    el.append(h('p', 'rules-hint', 'Choose a group or search for a rule to edit it in place.'), both);
+    el.append(both);
   }
   // The seven groups (SETS) as sections, each part's rows in a .rules-card; rowsOf(keys) gives the rows (rulesIndexed).
   function rulesSets(h, rowsOf) {
@@ -930,7 +930,7 @@
     const choices = Array.from(r.querySelectorAll('.rules-ctl .rules-tog, .rules-ctl option, .rules-ctl label'), (x) => x.textContent || x.value || '');
     const what = r.querySelector('.rules-key > .rules-what');
     const text = [name, gname, r.dataset.rule, r.querySelector('.board-label').textContent, what ? what.textContent : '',
-      ...choices, r.dataset.find || ''].join('\n').toLowerCase();
+      r.querySelector('.rule-explanation')?.textContent, ...choices, r.dataset.find || ''].join('\n').toLowerCase();
     findCache.set(r, { name, text });
     return text;
   }

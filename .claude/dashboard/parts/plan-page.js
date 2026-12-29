@@ -747,7 +747,7 @@
     const seat = activeSeat(dr, plan);
     const planner = plannerEl(h, ctx, dr, seat, dr.screen === 'work' ? plan?.id : undefined);
     const tools = dr.screen === 'work' && window.PLAN_ACTIONS.el(h, ctx, plan, api, dr, seat);
-    studio.append(window.PLAN_STATE.subbar(h, ctx, dr, selected, planner, button, screen, tools), canvas);
+    studio.append(window.PLAN_STATE.subbar(h, ctx, selected, planner, tools), canvas);
     const stop = stopFor(dr, r);
     canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop, toggleNotify }));
     if (dr.screen !== 'work') {
@@ -848,13 +848,6 @@
     if (dr.screen !== 'work') parts.target = [dr.targetRepo, view.target.problem, view.target.running];
     return parts;
   }
-  function holdDrawer(el) {
-    const saved = el.querySelector('.plan-review.drawer')?.scrollTop || 0;
-    return () => {
-      const next = el.querySelector('.plan-review.drawer');
-      if (next && saved > 0) next.scrollTop = saved;
-    };
-  }
   function composerTarget(dr) {
     const repo = targetRepoOf(dr, view);
     syncTarget(dr, repo);
@@ -890,11 +883,12 @@
     if (shows(el, repo) && view.renderSig === JSON.stringify(partsOf(repo, dr, r, plan, selected, now))) {
       retryTalk(dr, plan);
       patch.patchLive(view, dr, r, plan, selected, { button, armOn, stop: stopFor(dr, r), toggleNotify });
+      window.PLAN_STATE.publishTabs(ctx, dr, selected, r.list, screen);
       scrollBar(dr);
       return;
     }
     const savedFocus = patch.captureFocus(el);
-    const restoreIssues = window.PLAN_FILE.hold(el), restoreActivity = patch.holdActivity(el), restoreDrawer = holdDrawer(el);
+    const restoreIssues = window.PLAN_FILE.hold(el), restoreActivity = patch.holdActivity(el), restoreDrawer = patch.holdDrawer(el);
     const savedScroll = window.DASH_APP.holdScroll?.();
     bindPaste(null);
     const studio = studioEl(ctx, repo, dr, r, plan);
@@ -917,6 +911,7 @@
     view.renderParts = afterParts;
     view.renderSig = JSON.stringify(afterParts);
     view.liveSig = patch.liveSigOf(selected, dr);
+    window.PLAN_STATE.publishTabs(ctx, dr, selected, r.list, screen);
   }
   function sameView(el, repo, global, machine, d) {
     return Boolean(view && view.el === el && view.repo === repo && view.global === global && view.machine === machine && d);
@@ -951,6 +946,7 @@
     if (!CT() || !setView(el, data, ctx, global, choice)) return;
     const { repo, d, drawnRepos: drawn, drawnLocalPicker } = view;
     if (!d) {
+      window.DASH_APP.planTabs?.(null);
       bindPaste(null);
       const why = ctx.askRules(repo, Boolean(choice));
       const items = [ctx.state(why ? 'error' : 'loading', why ? 'Could not read plans' : 'Reading plans…', why || '')];
@@ -987,8 +983,14 @@
     reads: ['health', 'machine'],
     rows: 'all',
     isEmpty: () => false,
-    empty(el) { el.replaceChildren(); },
-    error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the projects', message)); },
+    empty(el) {
+      window.DASH_APP.planTabs?.(null);
+      el.replaceChildren();
+    },
+    error(el, message, ctx) {
+      window.DASH_APP.planTabs?.(null);
+      el.append(ctx.state('error', 'The Board could not read the projects', message));
+    },
     tick: window.PLAN_ACTIONS.tick,
     render: show,
     same: show,

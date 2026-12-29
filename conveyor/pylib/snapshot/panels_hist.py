@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import calendar
 import math
+import socket
 import time
 
 from .heals import healof
@@ -532,10 +533,12 @@ def _panel_cost(records, cerr, lim):
         return {"error": f"Nothing could be read. Cards: {cerr}. Usage: {g(lim, 'error')}.", "data": None}
     sessions = None
     if lim_obj is not None:
-        tc = g(lim_obj, "today", "complete")
+        today = g(lim_obj, "machineToday")
         sessions = {
-            "todayUsd": g(lim_obj, "today", "spentUsd"),
-            "todayComplete": bool(tc),
+            "machine": socket.gethostname(),
+            "todayRequests": g(today, "requests"),
+            "todayUsd": g(today, "spentUsd"),
+            "todayComplete": bool(g(today, "complete")),
             "outside": g(lim_obj, "outside"),
             "buildCosts": [g(r, "snap", "cost", "outside") for r in records or []],
             "weekUsd": g(lim_obj, "cost", "week"),

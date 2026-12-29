@@ -326,9 +326,16 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
     private = {os.path.join(state, "foreman/clients/codex/.codex/sessions") for state in holders}
     private = {os.path.realpath(d) for d in private} - {os.path.realpath(d) for d in codex_dirs}
     fm = _requests.codex_requests(private, os.path.join(cache_dir, "foreman-requests.json"), midnight, now, lost)
-    out["outside"] = _requests.outside_cost(((rows, places), (cx, cx_places)), host, checkout, midnight, now, holders, fm)
+    # Cost counts all working folders, including private Foreman profiles. Only the strip uses local().
     # Codex reports read errors in lost. Neither CLI needs a session folder until first use.
-    out["outside"]["Foreman"]["partial"] = bool(lost) or (rows is None and not _requests.gone(projects))
+    machine_rows = [] if rows is None and _requests.gone(projects) else rows
+    machine_cx = cx or []
+    if fm:
+        machine_cx = machine_cx + fm
+    machine = _requests.api_week(None, machine_rows, now, machine_cx, bool(lost), midnight)
+    out["machineToday"] = {k: machine[k] for k in ("spentUsd", "requests", "complete")}
+    out["outside"] = _requests.outside_cost(((rows, places), (cx, cx_places)), host, checkout, midnight, now, holders, fm)
+    out["outside"]["Foreman"]["partial"] = bool(lost) or machine_rows is None
     out["today"] = {k: today[k] for k in ("windowStart", "spentUsd", "claudeUsd", "codexUsd", "estimatedUsd", "requests",
                                           "unpricedRequests", "unpricedModels", "complete")}
     json.dump(out, sys.stdout)

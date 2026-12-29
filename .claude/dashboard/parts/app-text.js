@@ -293,7 +293,8 @@
   const PLACE = String.raw`\S+?:[0-9]+(?:[–-][0-9]+)?|(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[A-Za-z0-9]+`;
   const PLACE_AT = new RegExp(String.raw`^(${PLACE})[:,]?\s+(?=\S)`);
   // A place with a line: the review keeps its lines under "file:line" keys only, so a file alone has no "Reviewed lines".
-  const lined = (place) => typeof place === 'string' && /:[0-9]+(?:[–-][0-9]+)?$/.test(place);
+  const LINE_RANGE = /:([0-9]+)(?:[–-]([0-9]+))?$/;
+  const lined = (place) => typeof place === 'string' && LINE_RANGE.test(place);
   // Shortens the legacy `no live benefit: ...` paragraph from older snapshots or records to the rule name alone.
   const NO_BENEFIT = 'no live benefit';
   const ruleName = (rule) => (typeof rule === 'string' && rule.startsWith(`${NO_BENEFIT}:`) ? NO_BENEFIT : rule);
@@ -504,9 +505,14 @@
           if (!xs.length) { body.replaceChildren(h('p', 'finding-lines-note', 'The review kept no lines for this place.')); return; }
           body.replaceChildren(...xs.flatMap((x) => {
             const from = num(x.from) ? x.from : 1, pre = h('code', 'finding-lines-text');
+            const range = LINE_RANGE.exec(x.at);
             x.lines.forEach((l, i) => {
               if (i) pre.append('\n');
-              pre.append(h('span', 'finding-lines-n', `${from + i}`), ` ${typeof l === 'string' ? l : ''}`);
+              const n = from + i;
+              const cited = range && n >= Number(range[1]) && n <= Number(range[2] || range[1]);
+              const row = h('span', cited ? 'finding-source is-cited' : 'finding-source');
+              row.append(h('span', 'finding-lines-n', String(n)), ` ${typeof l === 'string' ? l : ''}`);
+              pre.append(row);
             });
             const side = x.side === 'old' ? "Main's side: lines the change deleted" : x.side === 'fix' ? 'Before the fix: lines the fix deleted' : "The change's side";
             return [h('p', 'finding-lines-note', side), pre];
@@ -580,9 +586,13 @@
     acts.append(copy, note);
     return acts;
   }
-  function deliveryStatus(d) {
+  function pendingWakes(lines) {
+    return lines.filter((line) => !line.startsWith('Keepalive:'));
+  }
+  function deliveryStatus(d, waiting) {
     if (!d || d.monitoring === 'off') return null;
-    const n = d.pendingCount, stopped = d.monitoring === 'expired';
+    const n = waiting?.length ?? (d.pendingSummary ? pendingWakes(d.pendingSummary).length : d.pendingCount);
+    const stopped = d.monitoring === 'expired';
     const missing = d.delivery === 'missing';
     const count = n + (n === 1 ? ' wake' : ' wakes');
     const label = stopped ? 'Monitoring stopped' + (n ? ' · ' + count + ' saved' : '')
@@ -625,7 +635,7 @@
     if (state === 'stale-held') age.append(' · paused at the limit');
     return age;
   }
-  Object.assign(findingText, { deliveryStatus, wakeList, oldReading, limitAge });
+  Object.assign(findingText, { pendingWakes, deliveryStatus, wakeList, oldReading, limitAge });
   // A raw text (an issue's section, the line a dependency was read from) in a box of cls: one row a line that has
   // text, its code spans and file paths with a line (path:line) drawn as a finding's (fill), then Copy (copyActs, with
   // label) for the text as is.

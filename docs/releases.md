@@ -543,9 +543,9 @@ and cases. The record of the release (`release/run.json` in the cards folder) ke
 privacy check reads `<who>` and these names before anything is tagged. If it finds something, the command stops and releases
 nothing.
 
-On the Board, the Release panel shows **Release anyway** beside a failed suite on the head of `main`. The first click
-shows the failed files and cases. The second click runs `conveyor.sh release-run anyway <version>`, with you, the Board
-user, as `<who>`.
+When the suite fails on the head of `main`, the Board shows **Release anyway** in the version box and in step 3 of
+the Release panel. The first click shows the failed files and cases. The second click runs
+`conveyor.sh release-run anyway <version>`, with you, the Board user, as `<who>`.
 
 `release-run anyway` waits for the release for a short time, less than the time limit of a Foreman `ask`. When the
 release ends in that time, the command shows its output: the release line, or the refusal and its reason. When the

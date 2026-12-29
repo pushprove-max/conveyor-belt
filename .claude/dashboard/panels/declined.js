@@ -9,11 +9,11 @@
 // finding as an ordinary issue, through POST /control build with the line's repository and id; the line is greyed in
 // place at once, and built is that issue once it is filed, the line then saying so in place of the button. "Dismiss"
 // (one line, on a second click that says it is for good), "Dismiss all shown (n)" and "Dismiss all (n)" (in the panel's
-// heading, confirmed by a second click: the n open lines drawn; every line the panel counts, drawn or not) mark lines dismissed, through POST /control dismiss, one a
+// toolbar, confirmed by a second click: the n open lines drawn; every line the panel counts, drawn or not) mark lines dismissed, through POST /control dismiss, one a
 // project (400 lines at most a request): they leave the panel and its count at once, and stay in the list. The
 // reviewer is told the reasons of the lines not built, dismissed or not,
-// so it does not raise them again. An open line with 2 days or less before it leaves the panel (7 days after its time)
-// says when: "Expires in 1 d 4 h", brought in and counted down by the clock. "Show every line (n)" (?declined=all) shows the rest too, each marked: dismissed (by
+// so it does not raise them again. An open line shows the days left. In the last 2 days it
+// shows the countdown: "Expires in 1 d 4 h", brought in and counted down by the clock. "Show every line (n)" (?declined=all) shows the rest too, each marked: dismissed (by
 // whom, when), filed, or more than 7 days old; "Open ≤7d (n)" goes back to the panel's lines. A review's declined count (ctx.judged, on a card's review steps) opens
 // the panel on that card's lines alone, every one of them (?declined=<card>), with a note that says so, a button to
 // every line and one back to the list ("Show all cards"). A dismissed, built or old line is greyed and tagged Dismissed, Built or Expired.
@@ -27,20 +27,29 @@
   // no answer yet) and gone (dismissed here: {time, by}, until a snapshot has the line in its rest).
   // filed: the lines the host filed here, greyed until a list shows them built.
   const said = new Map(), busy = new Set(), gone = new Map(), filed = new Set();
-  let allSaid = ''; // the host's answer to "Dismiss all shown" or "Dismiss all", when it refused
-  // By button: the keys of the lines "Dismiss all shown" or "Dismiss all" was first clicked for; a second click sends
+  let allSaid = ''; // the host's answer to a bulk dismissal, when it refused
+  // By button: the keys of the lines the first click named. A second click sends
   // them only while they are still its targets, so a click never dismisses lines its count did not name.
   const allArmed = {};
   const key = (x) => `${x.repo}:${x.id}`;
   // More than 7 days old at now, the page's clock: a line of the snapshot's lines turns so before the next snapshot moves
   // it to the rest. A line with no readable time is not. Date.now is the clock ctx.now reads (app.js); count() has no ctx.
   const expired = (x, now) => Date.parse(x.time) + KEEP <= now;
-  const expiryText = (left, ctx) => left > 0 && left <= WARN ? `Expires in ${ctx.dur(left / 1000)}` : '';
+  const soon = (left) => left > 0 && left <= WARN;
+  const expiryText = (left, ctx) => soon(left) ? `Expires in ${ctx.dur(left / 1000)}` : left > WARN ? `${ctx.dur(left / 1000)} left` : '';
   // When the first of lines still in the panel at now leaves it (KEEP after its time), or null when none will: the clock
   // (tick) draws the panel again then, so its counts (its heading, Open ≤7d, Dismiss all) drop a line not drawn too.
   const nextLeave = (lines, now) => lines.reduce((m, x) => { const t = Date.parse(x.time) + KEEP; return t > now && (m === null || t < m) ? t : m; }, null);
-  window.DASH_APP.part('declined-rules', () => ({ expired, nextLeave, indexOf, near, refSig, leadPlace }));
-  const shown = (d, now) => d.lines.filter((x) => !gone.has(key(x)) && !expired(x, now));
+  // A reason alone cannot hide a line that carries a priority or a source location.
+  const noFinding = /\b(?:not (?:an? )?|no |does not (?:report|describe|raise|identify|contain|state) (?:an? )?)(?:(?:real|actual|actionable|concrete|review) )?(?:finding|defect|bug)s?\b/i;
+  const intro = /^(?:(?:claim wrong|cannot happen|fixed|rare case|not this change|other):\s*)?(?:(?:this|it|the)(?: line)? is )?(?:just |only )?(?:an? )?(?:preamble|introductory prose|heading)\b/i;
+  const preamble = (x) => {
+    if (x.priority || x.file || x.line || !(noFinding.test(x.why) || intro.test(x.why))) return false;
+    const text = x.finding || '';
+    return !/\bP\d\b|:\d+|\bline\s+\d+\b/i.test(text) && !place.test(text);
+  };
+  const shown = (d, now) => d.lines.filter((x) => !gone.has(key(x)) && !expired(x, now) && !preamble(x));
+  window.DASH_APP.part('declined-rules', () => ({ expired, nextLeave, indexOf, near, refSig, leadPlace, shown }));
   // Every line, newest first (kept together by project when the lists are sorted so); one of the rest, or one expired
   // since the snapshot, that is neither dismissed nor built is old (more than 7 days); one dismissed here carries that
   // dismissal.
@@ -71,6 +80,12 @@
   // The text formatting every panel shares (app.js, findingText): the sentences, the code spans and the links to a
   // file's line, in the line's repository (repoUrl: a main-red fix card has no issue url).
   const T = window.DASH_APP.text;
+  const place = new RegExp(String.raw`(?:^|[\s\x60(])(?:${T.PLACE})(?=$|[\s\x60),.:])`);
+  const summary = (x) => {
+    const text = x.finding || 'no finding';
+    const { m, at, sentence } = T.findingOf(text);
+    return { level: m?.[1], location: at?.[1], title: T.firstRaw(sentence || text) };
+  };
   const { sentences, barePaths } = T;
   const codeEl = (x, s, known, cls) => T.codeEl(x.repoUrl, s, known, `${cls}-at`);
   // A finding, as "[P<n>] <file>:<line> <claim>. <more> Proof: <proof>": a head line (the level as a coloured badge,
@@ -89,8 +104,7 @@
   };
   // The Card Inspector's judge lists (parts/belt-reviews.js sorted()) draw each finding with it too.
   window.DASH_APP.part('declined-finding', () => findingEl);
-  // The line's reason, in its own block under the finding: a tinted panel with a left rule in the colour of who
-  // declined it, led by a bold "Why the judge declined it" (or the code, or the owner). Each sentence is a line of its
+  // The reason appears below the proof. Each sentence is a line of its
   // own; text in backticks and a bare path with a line are code, and a file and line a link to them on GitHub. In the judge's, each F<n> (the
   // n-th finding of the card's review it was declined in, as the judge numbered them: the snapshot's round and
   // findings) is a button: on hover and on click (a line under the reason, a second click hides it) it says which
@@ -270,7 +284,7 @@
     const box = h('div', 'reason why-block');
     box.dataset.by = WHO[x.by] ? x.by : 'none';
     const body = h('div', 'why-text');
-    box.append(h('strong', 'why-label', WHO[x.by] ? `Why ${WHO[x.by]} declined it` : 'Why it was declined'), body);
+    box.append(h('strong', 'why-label', 'Why it was declined'), body);
     const said = h('p', 'row-meta finding-said');
     said.hidden = true;
     const refs = [], opener = (el, tell) => addOpener(refs, said, el, tell);
@@ -305,7 +319,6 @@
   window.DASH_APP.panel({
     id: 'declined',
     title: 'Declined Findings',
-    help: [['.panel-head', 'afterend', 'The judge did not send these findings to the builder. P0 is the most serious level, P3 the least.']],  // app.js, panel()
     size: 'wide',
     tab: 'overview',
     order: 13,
@@ -328,9 +341,9 @@
     },
     render(el, d, ctx) {
       const h = ctx.h;
+      const priority = (level) => level === 'P2' ? ctx.chip(level, 'warn') : ctx.levelChip(level);
       // The list and its Show more box stay in the panel; what is around them, and each row kept, is drawn in place
       // (#1940, ctx.patch): a row keeps its node and an open F-number explanation, and shows its new text.
-      const ul = el.querySelector(':scope > ul.rows') || h('ul', 'rows');
       const picks = el.querySelector('.declined-picks') || h('ul', 'declined-picks');
       // Keep the action buttons in their keyed rows. Picking a detail never changes the bulk targets.
       const status = (x) => x.dismissed ? 'Dismissed' : typeof x.built === 'number' ? 'Built' : x.old ? 'Expired' : '';
@@ -338,32 +351,63 @@
         const leaves = Date.parse(x.time) + KEEP;
         if (!Number.isFinite(leaves)) return;
         el.dataset.leaves = String(leaves);
-        const text = expiryText(leaves - ctx.now(), ctx);
-        if (text) el.append(h('span', 'row-meta mark expires', text));
+        const left = leaves - ctx.now(), text = expiryText(left, ctx);
+        if (text) el.append(h('span', soon(left) ? 'chip chip-warn expires soon' : 'chip chip-warn expires', text));
       };
       const pick = (id) => {
         picks.current = id;
-        for (const item of picks.children) item.lastChild.setAttribute('aria-pressed', String(item.targetKey === id));
-        for (const item of ul.children) item.hidden = item.dataset.key !== id;
+        for (const item of picks.children) {
+          const active = item.targetKey === id;
+          item.querySelector('.declined-pick').setAttribute('aria-pressed', String(active));
+          const detail = item.lastChild.firstChild;
+          detail.hidden = !active;
+          const code = active && detail.querySelector('.finding-lines');
+          if (code && !code.dataset.initialized) {
+            code.dataset.initialized = 'yes';
+            code.open = true;
+          }
+        }
       };
       const makePick = () => {
         const item = h('li'), button = h('button', 'declined-pick');
         button.type = 'button';
         button.addEventListener('click', () => pick(item.targetKey));
-        item.append(h('div', 'row-meta'), button);
+        const check = h('input');
+        check.type = 'checkbox';
+        check.addEventListener('change', () => {
+          if (check.checked) selected.add(item.targetKey);
+          else selected.delete(item.targetKey);
+          picks.refreshSelection();
+        });
+        const card = h('div', 'declined-summary'), body = h('div', 'declined-body');
+        body.append(h('div', 'row-meta'), button, h('div', 'declined-location'));
+        card.append(check, body);
+        item.append(card, h('ul', 'rows'));
         return item;
       };
       const updatePick = (item, x) => {
         item.targetKey = key(x);
-        const meta = h('div', 'row-meta');
-        // A local issue opens with a button, so keep the link outside the selection button.
-        meta.append(ctx.tag(x.repo), ctx.issueLink(x), ctx.chip(WHO[x.by] || 'no one named', 'quiet'), ctx.since(x.time, ' ago'));
+        const card = item.firstChild, body = card.lastChild, check = card.firstChild;
+        const { level, location, title } = summary(x);
         const done = status(x);
+        check.hidden = !!done;
+        check.disabled = !!done;
+        check.setAttribute('aria-label', `Select ${x.repo} ${labelOf(x)}: ${title}`);
+        card.classList.toggle('is-done', !!done);
+        const meta = h('div', 'row-meta');
+        if (level) meta.append(priority(level));
+        const issue = h('span', 'sha-chip');
+        issue.append(x.repo, ' ', ctx.issueLink(x));
+        meta.append(issue, ctx.chip(`by ${x.by || 'no one named'}`, 'quiet'));
         if (done) meta.append(ctx.chip(done, done === 'Built' ? 'ok' : 'quiet'));
         else expiry(meta, x);
-        const title = T.firstRaw(x.finding || 'no finding');
-        ctx.patchRow(item.firstChild, meta);
-        ctx.patch(item.lastChild, [T.fill(h('strong'), title, null, new Set(), 'declined')]);
+        ctx.patchRow(body.firstChild, meta);
+        ctx.patch(body.querySelector('button.declined-pick'), [T.fill(h('strong'), title, null, new Set(), 'declined')]);
+        const at = h('div', 'declined-location');
+        if (location) at.append(h('code', null, location), ' · ');
+        at.append(ctx.since(x.time, ' ago'));
+        ctx.patchRow(body.lastChild, at);
+        rows(item.lastChild, [x]);
       };
       // Every line, for a reason that names a finding of another card: memoized by (d.lines, d.rest), read by each row (near).
       const ix = indexOf(d.lines, d.rest);
@@ -387,7 +431,7 @@
         note.setAttribute('aria-live', 'polite');
         // "Build this finding (costs a build)" files it as an issue, so it costs a build: it asks for a second click (ctx.twice: the first click arms it for 5 s). Dismiss
         // cannot be undone: a second click too.
-        const b = h('button', 'btn', 'Build this finding (costs a build)'), off = h('button', 'btn btn-quiet', 'Dismiss (do not build)');
+        const b = h('button', 'btn btn-primary', 'Build this finding (costs a build)'), off = h('button', 'btn btn-quiet', 'Dismiss (do not build)');
         b.type = 'button'; off.type = 'button';
         b.dataset.act = 'build'; off.dataset.act = 'dismiss';
         // The row and its note on the page: the row drawn in place keeps its own, and these buttons may be a later draw's.
@@ -426,21 +470,44 @@
         const done = status(x);
         const li = h('li', done ? 'row is-done' : 'row');
         const head = h('div', 'row-main');
-        head.append(ctx.tag(x.repo), ctx.issueLink(x));
+        const finding = findingEl(x, ns.known);
+        const proof = finding.querySelector('.declined-proof');
+        const reviewed = finding.querySelector('.finding-lines');
+        const title = finding.querySelector('.declined-head');
+        const placeChip = h('span', 'sha-chip');
+        placeChip.append(x.repo);
+        if (title) {
+          const badge = title.querySelector('.declined-level');
+          head.append(badge.dataset.level === 'none' ? badge : priority(badge.dataset.level));
+          placeChip.append(' · ', title.lastElementChild);
+          const ids = title.querySelector('.declined-ids');
+          if (ids) head.append(ids);
+          title.remove();
+        }
+        head.append(placeChip);
         if (done) head.append(h('span', 'chip chip-quiet done-tag', done));
-        head.append(findingEl(x, ns.known));
-        const meta = h('p', 'row-meta');
+        else expiry(head, x);
+        const meta = h('span', 'row-meta');
         meta.append(h('span', null, `declined by ${WHO[x.by] || 'no one named'}`), ctx.since(x.time, ' ago'));
-        li.append(head, meta, ...why(x, h, ns));
+        head.append(ctx.issueLink(x), meta, finding);
+        const explanation = h('div', 'declined-explanation');
+        if (proof) {
+          const label = proof.querySelector('.declined-proof-label');
+          label.textContent = 'Reviewer proof';
+          explanation.append(label, proof);
+        }
+        explanation.append(...why(x, h, ns));
+        li.append(head, explanation);
+        if (reviewed) {
+          reviewed.dataset.key = JSON.stringify([x.repo, x.card, x.review, x.finding]);
+          li.append(reviewed);
+        }
         if (x.dismissed) {
           const m = h('p', 'row-meta mark');
           m.append(h('span', null, `Dismissed by ${x.dismissed.by || 'no one named'}`), ctx.since(x.dismissed.time, ' ago'));
           li.append(m);
         }
         if (x.old) li.append(h('p', 'row-meta mark', 'More than 7 days old'));
-        // An open line about to leave the panel says when, before it goes; tick (below) brings the note in and counts it
-        // down, as a line stays the same in the snapshot until it leaves.
-        if (!done) expiry(li, x);
         if (typeof x.built === 'number') { li.append(h('p', 'row-meta mark', `Filed as #${x.built}`)); return li; }
         if (x.dismissed) return li;
         rowActions(x, k, li);
@@ -452,27 +519,49 @@
       this.folded(d, ctx, el);
       // The rows drawn now ("Dismiss all shown" takes their open lines, no more; "Dismiss all" takes every line counted).
       let drawn = [];
-      const bar = h('p', 'foot');
+      const bar = el.querySelector('.declined-toolbar') || h('div', 'declined-toolbar');
+      const actions = bar.querySelector('.declined-actions') || h('div', 'declined-actions');
+      const context = [];
+      const tools = el.querySelector('.declined-selection') || h('div', 'declined-selection');
+      const dock = el.querySelector('.declined-dock') || h('div', 'vfy-dock declined-dock');
+      dock.setAttribute('role', 'region');
+      dock.setAttribute('aria-label', 'Bulk selection actions');
+      const count = dock.querySelector('.sel-count') || h('span', 'sel-count');
+      const clear = h('button', 'btn btn-quiet sel-clear', 'Clear');
+      clear.type = 'button';
+      clear.addEventListener('click', () => {
+        selected.clear();
+        picks.refreshSelection();
+      });
+      const selected = picks.selected ||= new Set();
+      const available = new Set(all.filter((x) => open(x, ctx.now())).map(key));
+      for (const id of selected) if (!available.has(id)) selected.delete(id);
+      const ui = window.DASH_APP.use('verify-ui', ctx);
+      picks.refreshSelection = () => {
+        for (const item of picks.children) item.firstChild.firstChild.checked = selected.has(item.targetKey);
+        const visible = drawn.filter((x) => open(x, ctx.now())).map(key);
+        ctx.patch(tools, [ui.selToolbarEl(visible, selected, (next) => {
+          selected.clear();
+          for (const id of next) selected.add(id);
+          picks.refreshSelection();
+        })]);
+        drawAll();
+      };
       const btn = (text, act, quiet) => { const b = h('button', quiet ? 'btn btn-quiet' : 'btn', text); b.type = 'button'; b.dataset.act = act; return b; };
       const go = (v) => { ctx.params({ declined: v }); this.render(el, d, ctx); ctx.relength(); };
-      // The bar's note on the page: the bar is drawn in place, so the note of this draw may not be the one shown.
-      // A text goes to both: the note on the page shows it now, and this draw's (patch copies it onto the page) keeps it.
-      const said0 = h('span', 'answer-note'), note0 = (s) => {
-        said0.textContent = s;
-        const live = el.querySelector(':scope > p.foot > .answer-note');
-        if (live && live !== said0) live.textContent = s;
-      };
+      const said0 = bar.querySelector('.answer-note') || h('span', 'answer-note');
+      const note0 = (s) => { said0.textContent = s; };
       said0.setAttribute('aria-live', 'polite');
-      if (view === 'all') bar.append(h('span', null, 'Every line: dismissed, filed and older ones too. '));
-      else if (view) bar.append(h('span', null, lines.length ? `Showing the ${lines.length === 1 ? 'line' : `${lines.length} lines`} of ${typeof lines[0].name === 'string' && lines[0].name ? lines[0].name : `#${lines[0].issue}`} only. ` : 'No line of that card is in the list. '));
-      else if (!lines.length) bar.append(h('span', null, 'Nothing to look at: you dismissed or filed each line, or the line is more than 7 days old. '));
-      // "Dismiss all shown (n)" and "Dismiss all (n)", in the panel's heading and coloured as a warning, unlike the
-      // harmless buttons below: the first click asks, the second sends the n lines its count named, and only while
+      if (view && view !== 'all') context.push(h('span', null, lines.length ? `Showing the ${lines.length === 1 ? 'line' : `${lines.length} lines`} of ${typeof lines[0].name === 'string' && lines[0].name ? lines[0].name : `#${lines[0].issue}`} only. ` : 'No line of that card is in the list. '));
+      else if (!lines.length) context.push(h('span', null, 'No open findings. '));
+      // For each bulk dismissal the first click asks, the second sends the n lines its count named, and only while
       // those same lines are its targets. "Dismiss all shown" takes the open lines drawn; "Dismiss all", on the panel's
       // own list (not a card's lines or every line), takes every line the panel counts, drawn or not. They cannot be
       // undone, and the second-click text says so.
       const ids = (xs) => xs.map(key).join(' ');
+      const selection = { act: 'dismiss-selected', where: 'selected', targets: () => all.filter((x) => selected.has(key(x)) && open(x, ctx.now()) && !busy.has(key(x))) };
       const bulks = [
+        selection,
         { act: 'dismiss-all', label: 'Dismiss all shown', where: 'shown', targets: () => drawn.filter((x) => open(x, ctx.now()) && !busy.has(key(x))) },
         { act: 'dismiss-every', label: 'Dismiss all', where: 'in the panel, drawn or not', targets: () => (view ? [] : shown(d, ctx.now()).filter((x) => open(x, ctx.now()) && !busy.has(key(x)))) },
       ];
@@ -483,17 +572,18 @@
           if (allArmed[u.act] && allArmed[u.act] !== ids(u.xs)) allArmed[u.act] = null;
           const on = Boolean(allArmed[u.act]);
           const n = u.xs.length === 1 ? 'the line' : `the ${u.xs.length} lines`;
-          u.b.textContent = on ? `Click again to dismiss ${n} for good` : `${u.label} (${u.xs.length})`;
+          u.b.textContent = on ? `Click again to dismiss ${n} for good` : u === selection ? `Dismiss ${u.xs.length}` : `${u.label} (${u.xs.length})`;
           u.b.setAttribute('aria-pressed', String(on));
           u.b.toggleAttribute('data-armed', on);
           if (on) ask = `Click again to dismiss ${n} ${u.where}: they leave the panel, and the reviewer still does not raise them again.`;
         });
         note0(ask || allSaid);
-        ctx.headActs(...bulks.filter((u) => u.xs.length).map((u) => u.b));
+        ctx.patch(actions, bulks.filter((u) => u !== selection && u.xs.length).map((u) => u.b));
+        dock.hidden = !selection.xs.length;
+        count.textContent = `${selection.xs.length} declined findings selected`;
       };
       bulks.forEach((u) => {
-        u.b = btn('', u.act);
-        u.b.classList.add('btn-warn');
+        u.b = btn('', u.act, u !== selection);
         u.b.addEventListener('click', () => {
           const xs = u.targets();
           if (!xs.length) return;
@@ -504,37 +594,52 @@
           dismiss(xs, (bad) => { allSaid = bad.map((r) => r.localError || `Not dismissed: ${r.said}`).join('; '); });
         });
       });
+      selection.b.classList.add('btn-armed');
+      ctx.patch(dock, [count, clear, selection.b]);
       // Each view's way to the others, with the count of lines it shows: the panel's open lines (Open ≤7d), every line.
-      if (view === 'all') { const b = btn(`Open ≤7d (${shown(d, ctx.now()).length})`, 'declined-panel', true); b.addEventListener('click', () => go(null)); bar.append(b); }
-      else { const b = btn(`Show every line (${all.length})`, 'declined-all', true); b.addEventListener('click', () => go('all')); bar.append(b); }
-      if (view && view !== 'all') { const b = btn('Show all cards', 'declined-list', true); b.addEventListener('click', () => go(null)); bar.append(' ', b); }
-      bar.append(' ', said0);
+      const filters = h('div', 'seg');
+      const filter = (label, act, value) => {
+        const b = btn(label, act);
+        b.className = '';
+        b.setAttribute('aria-pressed', String((view || null) === value));
+        b.addEventListener('click', () => go(value));
+        filters.append(b);
+      };
+      filter(`Open ≤7d (${shown(d, ctx.now()).length})`, 'declined-panel', null);
+      filter(`Show every line (${all.length})`, 'declined-all', 'all');
+      if (view && view !== 'all') { const b = btn('Show all cards', 'declined-list', true); b.addEventListener('click', () => go(null)); context.push(b); }
+      ctx.patch(bar, [filters, ...context, actions, said0]);
       // The collector gives them newest first. A row is kept by its line (repo:id): "Show 5 more" adds the new rows
       // under the ones shown, which stay the same nodes and keep an open F-number explanation; the focus moves to the
       // first new row. A row kept whose line, the lines its reason may name, its answer or its "Expires in" note (tick)
-      // changed shows it as drawn now (ctx.patchRow); an unchanged one is left as it is, so the F-number explanation the
+      // changed shows it as drawn now. An unchanged one is left as it is, so the F-number explanation the
       // owner opened stays open.
-      const soon = (x) => { const left = Date.parse(x.time) + KEEP - ctx.now(); return left > 0 && left <= WARN; };
-      const sig = (x, ns) => { const k = key(x); return JSON.stringify([x, refSig(x, ns), busy.has(k), filed.has(k), said.get(k) || '', soon(x)]); };
+      const sig = (x, ns) => { const k = key(x); return JSON.stringify([x, refSig(x, ns), busy.has(k), filed.has(k), said.get(k) || '', soon(Date.parse(x.time) + KEEP - ctx.now())]); };
       const rows = (list, ls) => ctx.list(list, ls, key, (x) => {
         const ns = near(x, ix);
         return Object.assign(row(x, ns), { sig: sig(x, ns), fresh: true });
       }, (li, x) => {
         if (li.fresh) { li.fresh = false; return; }
         const ns = near(x, ix), s = sig(x, ns);
-        if (li.sig !== s) { li.sig = s; ctx.patchRow(li, row(x, ns)); }
+        if (li.sig === s) return;
+        li.sig = s;
+        const fresh = row(x, ns);
+        const kept = li.querySelector(':scope > .finding-lines');
+        // The toggle handler owns the fold's body, including a read still in flight.
+        li.className = fresh.className;
+        ctx.patch(li, Array.from(fresh.children, (child) =>
+          kept && child.dataset.key === kept.dataset.key ? kept : child));
       });
       const listKey = view ? `declined:${view}` : 'declined';
       const kept = el.querySelector(`:scope > .show-more[data-list="declined:${listKey}"]`);
       const more = ctx.more(listKey, lines, (ls) => {
         drawn = ls;
-        rows(ul, ls);
         ctx.list(picks, ls, (x) => `pick:${key(x)}`, makePick, updatePick);
         pick(ls.some((x) => key(x) === picks.current) ? picks.current : picks.firstChild?.targetKey);
-        drawAll();
+        picks.refreshSelection();
       }, undefined, kept);
-      const dismissed = view ? [] : all.filter((x) => x.dismissed);
-      const parts = [bar, picks, more, ul];
+      const dismissed = view ? [] : all.filter((x) => x.dismissed && !preamble(x));
+      const parts = [bar, tools, picks, more];
       if (dismissed.length) {
         const fold = el.querySelector('.declined-dismissed') || h('details', 'declined-dismissed');
         const history = fold.querySelector('ul') || h('ul', 'rows');
@@ -542,6 +647,7 @@
         ctx.patch(fold, [h('summary', null, `Dismissed (${dismissed.length})`), history, page]);
         parts.push(fold);
       }
+      parts.push(dock);
       ctx.patch(el, parts);
     },
     // Each second: an unchanged snapshot does not draw the panel again, so the clock moves "Expires in" on. A line drawn
@@ -557,7 +663,7 @@
         const left = Number(li.dataset.leaves) - ctx.now();
         const note = li.querySelector(':scope > .expires');
         const text = expiryText(left, ctx);
-        if (Boolean(text) !== Boolean(note)) { moved = true; return; }
+        if (Boolean(text) !== Boolean(note) || (note && note.classList.contains('soon') !== soon(left))) { moved = true; return; }
         if (note && note.textContent !== text) note.textContent = text;
       });
       if (moved) ctx.redraw();

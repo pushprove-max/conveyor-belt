@@ -118,7 +118,7 @@
       ['start', 'Where new issues start', 'start', 'start-collaborator', 'start-outside', 'flakyheld'], ['split', 'Large issue splitting', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars']]],
     ['models', 'Models & AI', 'Choose who builds, reviews, judges and writes release notes.', [['reviews', 'Reviews', 'reviewsmax', 'reviewsmin', 'minorstop', 'p3fix', 'reviewstops'], ['seats', 'Card seats', 'builder', 'build-prompt', 'fix-session', 'reviewer', 'judge', 'judge-always', 'relnotes'],
       ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts & code search', 'account', 'review-account', 'serena'], ['healsmodels', 'Self-heals', ...HEALS_KEYS]]],
-    ['belt', 'Belt & lanes', 'How many cards run at the same time, and on which cores.', [['concurrency', 'Belt concurrency', 'cap', 'lanes', 'quiet'], ['host', 'Host resources', 'cores']]],
+    ['belt', 'Belt & lanes', 'How many cards run at the same time, and on which cores.', [['concurrency', 'Belt concurrency', 'cap', 'quiet', 'lanes'], ['host', 'Host resources', 'cores']]],
     ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'willcheck', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
       ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'nightly']]],
     ['landing', 'Landing & push', 'Decide how finished cards reach the repository.', [['publish', 'Approvals & publishing', 'visible', 'push', 'land-as', 'pr-merge'],
@@ -164,7 +164,7 @@
   // cores: the machine's cores kept for the user as
   // the snapshot says ({reserved, slots, unavailable}; null: an engine that does not say).
   // drafts: each project's roles picked here and not yet saved (draftOf), as DRAFT_KEY keeps them. Model prices
-  // (pricesSection): priceEdit, the price open in Change this price as typed, and its place (at); priceAdd, the Add
+  // (pricesSection): priceEdit, the price open in Edit as typed, and its place (at); priceAdd, the Add
   // model form as typed; priceFind, the Find a model typed; priceSaved, each project's pack prices as the changes saved
   // here left them, by repo, until a snapshot read after them (savedShown); priceThis, the model picked for each ID's
   // This is…; priceOpen, the fold of the other models (rest) and each line (line:<id>) opened. standingSaved, pickSaved and splitSaved, by repo too: the pack's standing kinds, its pick lists of Pick

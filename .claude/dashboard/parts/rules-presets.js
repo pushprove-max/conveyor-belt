@@ -401,7 +401,7 @@
   // The preset in force for the Rules tab's views (parts/rules-studio.js): its name, and how many rows of the Rules panel differ from it (the rows presetMarks marks); null when none is in force.
   function presetNow() {
     const f = inForce(ctlNow());
-    return f ? { name: named(f), version: f.field.version, drift: Object.values(ROWS).filter((ks) => ks.some((k) => f.changed.includes(k))).length } : null;
+    return f ? { name: named(f), version: f.field.version, ready: f.ready, drift: Object.values(ROWS).filter((ks) => ks.some((k) => f.changed.includes(k))).length } : null;
   }
   // ---- Presets: one panel above the rules (redesign B, #1885) ----
   // The panel: the line Preset in use, then the list and the preset picked side by side (one under the other on a tablet or a phone: ct-board.css). With no presets in the snapshot (an older Conveyor) it says so.
@@ -429,7 +429,7 @@
   // record of it), and Change preset: the preset chosen in its menu (P.to, so a draw keeps the choice), applied as Apply does with no rule skipped, one write and one Undo for that project.
   function onMachine() {
     const h = S.ctx.h, sec = h('section', 'pre-machine'), tbl = h('table', 'pre-table pre-projects'), thead = h('thead'), head = h('tr'), body = h('tbody'), all = ordered();
-    ['Project', 'Preset', 'Change preset'].forEach((t) => head.append(h('th', null, t)));
+    ['Project', 'Preset in Force', 'Rule Drift', 'Change Preset'].forEach((t) => head.append(h('th', null, t)));
     thead.append(head); tbl.append(thead, body);
     projects().forEach(([repo, rec]) => {
       const tr = h('tr'), f = inForce(rec), cur = h('td'), ch = h('td', 'pre-change');
@@ -445,7 +445,11 @@
           return p ? applyTo(p, [], repo, repo === S.d.repo ? `applied ${p.name}` : `applied ${p.name} to ${repo}`) : false;
         }));
       }
-      tr.append(h('td', null, repo), cur, ch);
+      const drift = h('td');
+      if (!f) drift.append(h('span', 'board-from', rec ? 'No preset pinned' : 'Not read'));
+      else if (f.changed.length) drift.append(S.ctx.chip(`${plural(f.changed.length, 'rule', 'rules')} modified`, 'warn'));
+      else drift.append(S.ctx.chip('Matches preset', 'ok'));
+      tr.append(h('td', null, repo), cur, drift, ch);
       body.append(tr);
     });
     const scroll = h('div', 'pre-tscroll'); scroll.append(tbl);
@@ -525,6 +529,15 @@
     if (active) head.append(S.ctx.chip('Active here', 'ok'));
     head.append(countChip(rec, p));
     if (!p.builtin) head.append(deleteBtn(p, 'card'));
+    for (const key of ANYSEAT) {
+      const seat = at(p.set, key);
+      if (seat?.model) {
+        const chip = S.ctx.chip(S.ctx.modelName(seat.model), 'quiet');
+        chip.title = `${nameOf(key)} · ${seatSaid(seat)}`;
+        if (seat.cli) chip.classList.add(`cli-${seat.cli}`);
+        hl.append(chip);
+      }
+    }
     hl.append(...highlights(p.set).map((t) => S.ctx.chip(t, 'quiet')));
     const used = h('span', u.length ? 'pre-used' : 'board-from pre-used', u.length ? u.join(', ') : 'no project'); used.title = `Used by ${used.textContent}`;
     foot.append(hl, h('span', 'board-label', 'Used by'), used);
@@ -744,11 +757,11 @@
     },
   };
   function editRow(k) {
-    const h = S.ctx.h, e = P.edit, [, name, what, , kind] = RULE.get(k), inP = e.on.has(k), r = h('div', `rules-row${inP ? '' : ' pre-row-off'}`), key = h('div', 'rules-key'), box = h('div', 'rules-ctl');
+    const h = S.ctx.h, e = P.edit, [, name, what, , kind] = RULE.get(k), inP = e.on.has(k), r = h('div', `rules-row${inP ? '' : ' pre-row-off'}`), box = h('div', 'rules-ctl');
     r.dataset.rule = k;
     // A batch rule's words name the Batch card size in force: the draft's when it is in the preset, else the project's.
     const said = typeof what === 'function' ? what(SH.batchSize({ batchsize: e.on.has('batchsize') ? e.set.batchsize : at(ctlNow(), 'batchsize') })) : what;
-    key.append(h('span', 'board-label', name), h('span', 'rules-what', said));
+    const key = window.DASH_APP.ruleKey(S.ctx, `preset:${k}`, h('span', 'board-label', name), said);
     const lab = h('label', 'pre-inset'), cb = h('input');
     cb.type = 'checkbox'; cb.checked = inP; cb.dataset.act = `preset-in-${k}`; cb.setAttribute('aria-label', `${name} in the preset`);
     // Put in, a rule takes the project's value shown: Lanes only the lanes the editor shows (editLanes), none past its cap.

@@ -26,6 +26,13 @@
     } else if (!cn && nn) row.append(nn);
     else if (cn && !nn) cn.remove();
   }
+  function holdDrawer(el) {
+    const saved = el.querySelector('.plan-review.drawer')?.scrollTop || 0;
+    return () => {
+      const next = el.querySelector('.plan-review.drawer');
+      if (next && saved > 0) next.scrollTop = saved;
+    };
+  }
   function holdActivity(root) {
     const list = root.querySelector('.plan-activity-list');
     if (!list || !list.dataset.activityKey) return () => {};
@@ -94,11 +101,12 @@
       const next = window.CT_SHELL.planCardMeta(item, { money: ctx.money }).spend;
       const cur = card.querySelector('.saved-card-spend');
       if (next) {
-        const text = `· ${next}`;
-        if (cur) { if (cur.textContent !== text) cur.textContent = text; }
+        if (cur?.textContent === next) continue;
+        const chip = window.PLAN_LIST.spendChip(ctx, next);
+        if (cur) cur.replaceWith(chip);
         else {
-          const meta = card.querySelector('.saved-card-meta'), time = meta?.querySelector('time');
-          if (meta) meta.insertBefore(ctx.h('span', 'saved-card-spend', text), time ? time.nextSibling : null);
+          const meta = card.querySelector('.saved-card-meta');
+          if (meta) meta.insertBefore(chip, meta.querySelector('.chip:not(.saved-card-seat)'));
         }
       } else if (cur) cur.remove();
     }
@@ -212,5 +220,5 @@
     const rail = active.parentElement;
     rail.scrollLeft = window.CT_SHELL.navLeft(rail.getBoundingClientRect(), active.getBoundingClientRect(), rail.scrollLeft);
   }
-  window.PLAN_PATCH = { liveSigOf, patchLive, patchDecisionsInPlace, holdActivity, captureFocus, restoreFocus, centerDecision };
+  window.PLAN_PATCH = { liveSigOf, patchLive, patchDecisionsInPlace, holdActivity, holdDrawer, captureFocus, restoreFocus, centerDecision };
 })();

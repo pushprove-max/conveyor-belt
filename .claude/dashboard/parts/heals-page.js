@@ -814,25 +814,34 @@
   function toolsPane() {
     const pane = h('div', 'sh-pane sh-pane-tools'), toolsSec = h('section', 'sh-tools-pane'), toolsBar = h('div', 'sh-tools-bar');
     pane.dataset.view = 'tools';
-    const actGroup = (title, description, button, ...status) => {
+    const actGroup = (title, description, button, status, steps, box) => {
       const g = h('div', 'sh-tool-item vfy-card');
-      g.append(h('h3', 'sh-sub', title), ...status, h('p', 'sh-hint', description), button);
+      const head = h('div', 'sh-chk-head');
+      head.append(h('h3', 'sh-sub', title), status, button);
+      g.append(head, h('p', 'sh-hint', description));
+      if (steps) {
+        const chips = h('div', 'sh-chips');
+        chips.append(...steps.map((label) => S.ctx.chip(label, 'quiet')));
+        g.append(chips, box);
+      }
       return g;
     };
+    const chkBox = chk.boxEl(), fixBox = fix.boxEl();
     toolsBar.append(
-      actGroup('Check Which Are Fixed', 'Check active entries and Docs against main.', chk.button(), chk.readEl()),
-      actGroup('Fix Comments', 'Update stale comments and docs on main.', fix.button(), fix.readEl()),
+      actGroup('Check Which Are Fixed', 'Check active entries and Docs against main.', chk.button(), chk.readEl(),
+        ['First reader', 'Second reader', 'Reconcile verdicts'], chkBox),
+      actGroup('Fix Comments & Docs Pass', 'Update stale comments and docs on main.', fix.button(), fix.readEl(),
+        ['Pick comment entries', 'Fixer edits worktree', 'Judge verifies diffs', 'Ready to land'], fixBox),
       actGroup('Audit Self-Heal Patterns', 'Scan the Self-heals list for repeated findings.', audit.button(), S.ctx.chip('Cross-view', 'info')));
     const results = h('button', 'btn btn-quiet', 'Open results');
     results.onclick = () => S.ctx.goTo('tests', { view: 'patterns' });
-    toolsBar.lastChild.append(results);
-    const chkBox = chk.boxEl(), fixBox = fix.boxEl();
+    toolsBar.lastChild.firstChild.append(results);
     const sortSec = h('section', 'sh-sort-log'), sortLog = h('div', 'sh-sort-log-lines');
     const filters = filterTools(log, { all: 'All', harm: 'Harm', heals: 'Self-heals', docs: 'Docs' }, 'Search sort log', drawLog);
     const logEmpty = h('p', 'sh-none', 'No project matches this filter.');
     sortSec.append(h('h3', 'sh-sub', 'Queued Follow-Up Sort Log'),
       h('p', 'sh-hint', 'Filter projects by their current entries. The last sort gives totals only.'), filters, logEmpty, sortLog);
-    toolsSec.append(toolsBar, chkBox, fixBox, sortSec);
+    toolsSec.append(toolsBar, sortSec);
     pane.append(toolsSec);
     return { pane, parts: { toolsBar, chkBox, fixBox, sortLog, logEmpty } };
   }

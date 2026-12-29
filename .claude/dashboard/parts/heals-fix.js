@@ -120,7 +120,16 @@
     return (Array.isArray(rec && rec.landing) ? rec.landing.map(obj) : [])
       .filter((l) => l.landed === true && l.nothing !== true && !(base && typeof l.sha === 'string' && l.sha.length >= 7 && base.startsWith(l.sha))).length;
   };
-  const logic = { fixable, short, estimate, chipsOf, tilesOf, costsOf, commitsOf, notLanded, savedCount };
+  // A stopped fix marks what landed before it stopped. A stopped check publishes no counts.
+  const hasResults = (rec) => rec.state === 'done' || rec.state === 'stopped';
+  function summary(rec) {
+    const ready = hasResults(rec), c = ready ? obj(rec.counts) : {}, haveEntries = ready && Array.isArray(rec.entries);
+    const landed = n0(c.judgeLanded) === null || n0(c.secondLanded) === null ? null : c.judgeLanded + c.secondLanded;
+    const rejected = linesOf(rec).filter(({ judge }) => judge?.grade && judge.grade !== 'correct');
+    return [['Comments fixed', landed], ['Escalated larger', haveEntries ? costsOf(rec).second.entries : null],
+      ['Judge rejected', haveEntries ? rejected.length : null]];
+  }
+  const logic = { fixable, short, estimate, chipsOf, tilesOf, costsOf, commitsOf, notLanded, savedCount, summary };
 
   const STEPS = [['fixer', (m) => `1. ${short(m.fixer)} fixes`, 'One session for each file, comment and doc text only', ''],
     ['checks', () => '2. No code changed?', 'Only comment or doc text changed in one file, within the size limit', ' files'],
@@ -153,12 +162,11 @@
   const priceOf = (usd, atDefault, about) => (usd !== null ? `about ${S.ctx.money(usd)}${about}` : atDefault ? '' : 'no estimate for this model');
   // The ask of a start of n entries at usd.
   const askOf = (n, usd, atDefault) => { const p = priceOf(usd, atDefault, ''); return `Click again to fix ${plural(n, 'comment entry', 'comment entries')}${p ? ` (${p})` : ''}`; };
-  // The button's title: one project to show, the ids to count (unknown: n null on a start), else what a run does at per an entry.
-  function titleOf(x, unknown, per, atDefault) {
-    if (!x) return audit.ONE;
+  // The button's title for one project, including the price per entry when known.
+  function titleOf(fixer, unknown, per, atDefault) {
     if (unknown) return 'The entries a run takes could not be read: main\'s files were not listed';
     const p = priceOf(per, atDefault, ' an entry');
-    return `${fixerOf(x) || 'The fixer'} fixes, a judge reads each change, a larger model takes the rest${p ? `: ${p}` : ''}`;
+    return `${fixer || 'The fixer'} fixes, a judge reads each change, a larger model takes the rest${p ? `: ${p}` : ''}`;
   }
   function draw(head) {
     const x = listOf(), rec = recOf(x), part = x && x.fixable, rs = fixable(rowsOf(x), part), n = rs ? rs.length : null;
@@ -170,7 +178,8 @@
     let b = head.querySelector('.sh-fixrun-btn');
     if (b.dataset.sig !== sig) { const f = make(sig, mode, ask, repo, mode === 'stop' ? rec.id : null, fixer); b.replaceWith(f); b = f; }
     b.disabled = !x || S.busy || mode === 'none' || unknown;
-    S.ctx.setAttr(b, 'title', titleOf(x, unknown, estimate(part, 1, at, rec, now), at));
+    if (x) S.ctx.setAttr(b, 'title', titleOf(fixer, unknown, estimate(part, 1, at, rec, now), at));
+    else audit.choose(b);
     const count = savedCount(rec), key = JSON.stringify([repo, rec && rec.id, count]);
     let land = head.querySelector('[data-act="heals-fix-land"]');
     if (land && land.dataset.sig !== key) { land.remove(); land = null; }
@@ -185,7 +194,7 @@
   }
   // The line under the button: the last ended run's, else the count of the entries a start takes (n), else none.
   function readSaid(rec, n) {
-    if (rec && (rec.state === 'done' || rec.state === 'stopped')) {
+    if (rec && hasResults(rec)) {
       const c = obj(rec.counts);
       return `last fix run ${chk.day(rec.ended, true)}: ${(num(c.judgeLanded) || 0) + (num(c.secondLanded) || 0)} landed of ${linesOf(rec).length}`;
     }
@@ -196,6 +205,7 @@
   const boxEl = () => { const box = h('section', 'sh-chk sh-fixrun'); box.hidden = true; return box; };
   function drawBox(m) {
     const ctx = S.ctx, box = S.parts.fixBox, x = listOf(), rec = recOf(x);
+    if (!x) return chk.drawRuns(box, m.lists, recOf, summary, 'Fix run cost');
     box.hidden = !rec;
     if (!rec) { box.replaceChildren(); return; }
     const [word, tone] = chk.STATE[rec.state], t0 = ctx.parse(rec.started), t1 = ctx.parse(rec.ended);
@@ -209,7 +219,7 @@
     head.append(ctx.chip(`${ctx.money(rec.usd)}${rec.state === 'running' ? ' so far' : ''}`, 'quiet'));
     const out = [head];
     if (rec.state === 'failed' && rec.reason) out.push(said(h('p', 'sh-hint'), `Why it failed: ${rec.reason}`, x));
-    const finished = rec.state === 'done' || rec.state === 'stopped';
+    const finished = hasResults(rec);
     if (!finished || (Array.isArray(rec.steps) && rec.steps.some((s) => s?.started))) out.push(stepsEl(rec));
     if (finished) out.push(...doneEls(rec, x));
     patch(box, out);

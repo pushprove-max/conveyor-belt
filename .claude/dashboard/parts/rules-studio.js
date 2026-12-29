@@ -3,22 +3,21 @@
 // setup's overlay, so each draw reads the project the setup just took (S.d); boot.js loads it before the panels. Above
 // the panels (#rules-subnav, before #grid and the setup's line) it draws a button for each view, each with a live count,
 // and on the right a search of every rule and the preset in force. The view is the address's ?view= (with none:
-// Onboarding & Setup (setup) while the project is not set up and its setup asks a rule, else Rules: a project set up
+// Setup Wizard (setup) while the project is not set up and its setup asks a rule, else Rules: a project set up
 // before stays on Rules, its new rules counted as new on the setup's button); #grid's data-rules-view names it, each of the
-// tab's panels not in it (but All projects, ALL, the machine's, in Projects) has data-view-off, and ct-base.css shows only the view's panel (the setup's box, #onboard, for
+// tab's panels not in it has data-view-off, and ct-base.css shows only the view's panel (the setup's box, #onboard, for
 // setup); the layout packs only the panels shown (app-layout.js). The setup view opens the setup, by its button or the address,
 // or with none to show, the Setup complete card (a project set up; else a line); the setup shut (Later, Finish) shows Rules (or, with Rules hidden, the first view shown). ?rule= at load opens Rules, expanded, where rules-rows.js picks the
 // rule's group (a link in the page sets ?view= with it: panels/needs.js); ?group= at load the same, at that group. The bar is drawn again after draws of
 // the Rules panels (panels/rules.js draw(), unless views is false on a filter-only redraw), so its counts and preset follow a change made here. While the tab shows
 // the project choice (All projects), the bar hides and every panel shows, the choice with them. Under the buttons, the
-// bar's summary strip (tiles()) opens Presets, Lanes or a group of Rules. The Undo bar sits below #grid.
+// bar's summary strip (tiles()) opens Presets, Lanes or a group of Rules. Undo shares the search row.
 (() => {
   'use strict';
   // Each view: key, name, the panel it shows (null: the setup's box), and what its count counts.
   // Lanes shows the Rules panel with its Belt concurrency card alone (lanesIndex, parts/rules-lanes.js).
   const VIEWS = [['rules', 'Rules', 'rules', 'rules differ from the preset in force'], ['lanes', 'Lanes', 'rules', 'cards at once, each a lane'], ['presets', 'Presets', 'rules-presets', 'presets'],
-    ['setup', 'Onboarding & Setup', null, 'rules to review'], ['prices', 'Model prices', 'rules-prices', 'models have no price'], ['projects', 'Projects', 'machine', 'projects']];
-  const ALL = 'machine-all';  // the panel the Projects view shows above its own
+    ['setup', 'Setup Wizard', null, 'rules to review'], ['prices', 'Model prices', 'rules-prices', 'models have no price'], ['projects', 'Projects', 'machine-all', 'projects']];
   const KEYS = VIEWS.map(([k]) => k);
   let sh;  // the Rules part's shared parts (panels/rules.js)
   // nav: the bar, once made; d and ctx: the part and the overlay's ctx of the last draw; rule: the address had ?rule= or ?group= at
@@ -45,35 +44,54 @@
     if (k === 'presets') return sh.PANELS.find((x) => x[0] === 'rules-presets')[4](S.d);
     if (k === 'setup') return c ? sh.onbTodo(c).length : null;
     if (k === 'prices') return S.d.prices && typeof S.d.prices === 'object' ? sh.priceFacts(S.d.prices).unpriced.length : null;
-    // Projects: the count its panel, Projects and Foremen, shows in its head (putCount(), parts/app-feed.js, of the data
-    // as the panel shows it, cut to the project the page is filtered to); none while the panel shows none.
-    const shown = document.getElementById('panel-machine-count');
-    const n = shown && !shown.hidden ? Number(shown.textContent) : NaN;
-    return Number.isInteger(n) ? n : null;
+    return document.querySelector('.allp-matrix tbody')?.rows.length ?? null;
   }
   // View v shown: kept in the address (a reload or a link keeps it).
   function go(v) { N.ctx.params({ view: v }); paint(); }
   // The preset and lane tiles open their views. The other tiles open their Rules group.
   const TILES = ['preset', 'belt', 'models', 'landing', 'spend'];
   function tileValue(k, c) {
-    const m = sh.S.d.modelSettings, g = c && sh.num(c.guard);
+    const m = sh.S.d.modelSettings;
     if (k === 'preset') return sh.presetNow()?.name || 'No preset';
     if (!c) return 'Not read';
     if (k === 'belt') return `${sh.plural(sh.capOf(sh.S.d, c), 'card', 'cards')} at once`;
-    if (k === 'models') return m && m.builder ? `Builder: ${sh.roleInForce('builder', 'model', m.builder).s.model || 'the default'}` : 'No models named yet';
-    if (k === 'landing') return `Landed cards go to ${sh.landNow(c) === 'pr' ? 'a pull request' : 'main'}`;
-    return g === null ? 'No weekly limit pause' : `Pause at ${g}% of the weekly limit`;
+    if (k === 'models') {
+      const ids = ['builder', 'reviewer'].map((key) => m?.[key] && sh.roleInForce(key, key === 'builder' ? 'model' : key, m[key]).s.model);
+      return ids.some(Boolean) ? ids.map((id) => id ? sh.S.ctx.modelName(id) : 'Default').join(' + ') : 'No models named yet';
+    }
+    if (k === 'landing') return sh.landNow(c) === 'pr' ? 'Pull request' : 'Main';
+    const day = c.rules?.dayusd;
+    return day > 0 ? `$${day}/day` : day === undefined ? 'Daily cap not read' : 'No daily cap';
+  }
+  function tileDetail(k, c) {
+    if (!c) return 'Settings not read';
+    const r = c.rules || {}, flag = (v) => v === true ? 'on' : v === false ? 'off' : 'not read';
+    if (k === 'preset') {
+      const p = sh.presetNow();
+      if (!p) return sh.S.d.repo;
+      return [p.version ? `v${p.version} applied` : 'Version not read', p.ready ? `v${p.ready} ready` : `${p.drift} modified`].join(' · ');
+    }
+    if (k === 'belt') {
+      const co = sh.S.cores, cores = co && !co.unavailable ? `${co.reserved.length} cores reserved` : 'Cores not read';
+      const quiet = r.quiet === null ? 'No quiet hours' : sh.quietOk(r.quiet) ? `Quiet ${window.DASH_APP.schedule().label(r.quiet)}` : 'Quiet hours not read';
+      return `${cores} · ${quiet}`;
+    }
+    if (k === 'models') return `Judge ${flag(c.judgeOn)} · Auto-pick ${r.pick ?? 'not read'}`;
+    if (k === 'landing') return `Auto-push ${flag(r.push)} · Batch ${flag(r.pushbatch)}`;
+    const pct = (v) => v === null ? 'off' : sh.num(v) === null ? 'not read' : `${v}%`;
+    return `Weekly ${pct(c.guard)} · 5h ${pct(c.guard5h)}`;
   }
   function tiles() {
     const h = N.ctx.h, c = record(), strip = h('div', 'rules-summary');
     strip.setAttribute('role', 'group'); strip.setAttribute('aria-label', 'Summary of the rules');
     strip.append(...TILES.map((k) => {
-      const name = k === 'preset' ? 'Active preset' : sh.SETS.find((s) => s[0] === k)[1], value = tileValue(k, c);
+      const name = k === 'preset' ? `Active preset (${sh.S.d.repo})` : sh.SETS.find((s) => s[0] === k)[1], value = tileValue(k, c);
       const b = sh.button('', 'btn-quiet rules-tile', `rules-tile-${k}`, `${name}: ${value}. Show ${k === 'preset' ? 'Presets' : k === 'belt' ? 'Lanes' : `the ${name} rules`}`, () => {
         if (k === 'belt') { N.ctx.expand('rules'); go('lanes'); }
         else jump(k);
       });
       b.append(h('span', 'rules-tile-name', name), window.DASH_APP.text.fill(h('span', 'rules-tile-value'), value, null, new Set(), 'notes'));
+      b.append(window.DASH_APP.text.fill(h('span', 'rules-tile-detail'), tileDetail(k, c), null, new Set(), 'notes'));
       return b;
     }));
     return strip;
@@ -125,7 +143,7 @@
     if (p) side.append(N.ctx.chip(p.drift ? `${p.drift} modified from preset` : 'Matches preset', p.drift ? 'warn' : 'quiet'));
     const out = [views, side, tiles()];
     if (v === 'add-project') return out;
-    // Onboarding & Setup with no setup to show (its line and its box hidden) for a project set up (its record confirms
+    // Setup Wizard with no setup to show (its line and its box hidden) for a project set up (its record confirms
     // a rule: onbSetUp): the Setup complete card, whose Back to Rules shows the Rules view. It sends nothing. A record
     // that confirms none (an older engine's, with no onboarded key, which cannot save one) gets a line, not the card.
     const idle = v === 'setup' && (!OB.line || OB.line.hidden) && (!OB.box || OB.box.hidden);
@@ -135,7 +153,14 @@
       done.setAttribute('aria-label', 'Setup complete');
       done.append(h('h3', 'board-head', 'Setup complete'), h('p', 'board-from', 'Conveyor is set up for this project. No new rule waits for review.'),
         sh.button('Back to Rules', 'btn-primary', 'onboard-complete-back', 'Back to the Rules view', () => go('rules')));
-      out.push(done);
+      const setup = h('div', 'rules-complete'), rail = h('section', 'rules-box'), steps = h('ol', 'onboard-steps');
+      steps.append(h('li', 'onboard-done', '0. Starting preset or project'));
+      sh.onbSteps(record().onboarded.rules).forEach(([name, keys], i) => {
+        steps.append(h('li', 'onboard-done', `${i + 1}. ${name} · ${keys.length}/${keys.length}`));
+      });
+      rail.append(h('h3', 'board-head', 'Setup steps'), steps);
+      setup.append(rail, done);
+      out.push(setup);
     }
     // A view whose panel is hidden in Customize (by a view button, a tile or the address): a line says where to bring
     // it back, in the words of the head's tiles (ctx.hiddenSaid, app-feed.js goTo()), so the view is not empty with no
@@ -156,15 +181,15 @@
     N.busy = true;
     try { paintNow(grid, ctx); } finally { N.busy = false; }
   }
-  // The Undo bar (#2538, slice 2): after #grid, pinned to the bottom of the window (ct-base.css), the line Last change here
+  // The Undo bar shares the search row. It keeps the line Last change here
   // as the Rules panel's head draws it (lastLine), shown in each view. Its Undo asks
   // again for a change that skips queued issues and refuses one for another project (undoAsk), and sends no lanes
   // changed since (lanesStill). Its controls are off while a change is out (lock), as a panel's are.
-  function undoBar(grid, ctx, on, at) {
+  function undoBar(ctx, on, at) {
     if (on && !N.undo) {
       N.undo = ctx.h('section', 'rules-undo-bar');
       N.undo.id = 'rules-undo-bar'; N.undo.setAttribute('aria-label', 'Undo the last change'); N.undo.hidden = true;
-      grid.after(N.undo);
+      N.nav.append(N.undo);
     }
     if (!N.undo) return;
     ctx.setHidden(N.undo, !on);
@@ -199,16 +224,18 @@
     const on = onTab(), at = Array.from(sh.S.at.values()).find((p) => p.ctx && typeof p.ctx.list === 'function');
     if (on && !N.nav) {
       N.nav = ctx.h('section', 'rules-subnav');
+      N.content = ctx.h('div', 'rules-subnav-content');
+      N.nav.append(N.content);
       N.nav.id = 'rules-subnav'; N.nav.setAttribute('aria-label', 'Rules views'); N.nav.hidden = true;
       // On a direct Add project link the wizard can mount before the setup line.
       document.querySelector('#project-wizard, #onboard-line, #grid').before(N.nav);
     }
     if (N.nav) ctx.setHidden(N.nav, !on);
-    undoBar(grid, ctx, on, at);
+    undoBar(ctx, on, at);
     if (isWizard()) {
       if (on) {
-        if (at) sh.placed(N.nav, () => parts('add-project'), () => {}, at.ctx);
-        else N.nav.replaceChildren(...parts('add-project'));
+        if (at) sh.placed(N.content, () => parts('add-project'), () => {}, at.ctx);
+        else N.content.replaceChildren(...parts('add-project'));
       }
       paintWizard(grid, ctx);
       return;
@@ -218,23 +245,21 @@
     if (on && N.rule) { N.rule = false; ctx.params({ view: 'rules' }); ctx.expand('rules'); }
     const v = on ? viewNow() : null, panel = v && VIEWS.find(([k]) => k === v)[2];
     ctx.setAttr(grid, 'data-rules-view', v);
-    // All projects (panels/machine.js), the machine's own settings, shows above Projects only: in another view, one
-    // project's, it would push that view's panel down.
-    const shows = (p) => p.id === `panel-${panel}` || (v === 'projects' && p.id === `panel-${ALL}`);
+    // All projects has its own copy of the matrix and Foremen. Telemetry owns the machine panel.
+    const shows = (p) => p.id === `panel-${panel}`;
     grid.querySelectorAll(':scope > .panel[data-tab="rules"]').forEach((p) => ctx.setAttr(p, 'data-view-off', v && !shows(p) ? 'true' : null));
     // Setup opens the setup, once each time it is picked (by its button or the address), as its line's Set up does.
     const setupFor = v === 'setup' ? sh.S.d.repo : null;
     if (setupFor !== null && N.setupFor !== setupFor) { sh.OB.later.delete(setupFor); sh.drawOnboard(true); }
     N.setupFor = setupFor;
     if (!on) { N.shown = null; return; }
-    if (at) sh.placed(N.nav, () => parts(v), () => {}, at.ctx); else N.nav.replaceChildren(...parts(v));
+    if (at) sh.placed(N.content, () => parts(v), () => {}, at.ctx); else N.content.replaceChildren(...parts(v));
     // Into or out of Lanes: the Rules panel shows its rows for the view now (index() ends with lanesIndex), as a view
     // picked does not draw the panel again.
     const side = (N.shown === 'lanes') !== (v === 'lanes') && document.querySelector('#panel-rules .rules-indexed');
     if (side) sh.index(side.closest('.rules-side'));
     if (N.shown !== v && at) at.ctx.relength();  // another view: the tab is laid out with its panels only
-    // Projects opens Projects and Foremen when it starts collapsed, once each time the view is picked.
-    if (v === 'projects' && N.shown !== 'projects') ctx.expand('machine');
+    if (v === 'projects' && N.shown !== 'projects') ctx.expand(panel);
     if (v === 'presets' && N.shown !== 'presets') sh.retryPreset();
     N.shown = v;
   }

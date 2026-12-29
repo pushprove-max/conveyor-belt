@@ -82,6 +82,7 @@
     healthView();
     testsView();
     healsView();
+    if (cur.dest === 'plan') syncPlan(true);
     if (DA.projectWizard && typeof DA.projectWizard.redraw === 'function') DA.projectWizard.redraw();
     // Panels of the active tab deferred while hidden under data-ct-off draw immediately once shown again (unless collapsed).
     if (tab === app.tab) {
@@ -406,20 +407,52 @@
   const rulesCount = (k) => { const c = document.querySelector(`#rules-subnav [data-act="rules-view-${k}"] > .panel-count`); return c && c.textContent !== '' ? c.textContent : null; };
   // Rules with no view in the address: the view parts/rules-studio.js shows.
   const activeSub = () => cur.sub || (cur.dest === 'rules' && app.grid.dataset.rulesView) || null;
+  // A link can arrive before the first plan list. Once it arrives, the page owns changes
+  // from opening a saved plan, starting a run or losing the selected plan.
+  let planFlow, pendingPlanAddress = false;
+  function syncPlan(address) {
+    // A project switch also loads a list. Only replay an actual navigation.
+    pendingPlanAddress = address && !planFlow?.ready;
+    if (!planFlow?.ready) return drawSub();
+    const { active, steps } = planFlow;
+    if (address && cur.sub !== active && !steps[cur.sub].off) return planFlow.open(cur.sub);
+    if (cur.sub !== active) {
+      cur.sub = last.plan = document.documentElement.dataset.ctSub = active;
+      write(!address);
+    }
+    drawSub();
+    drawTitle();
+  }
+  DA.planTabs = (flow, open) => {
+    planFlow = flow && { ...flow, open };
+    if (started && !jumping && cur.dest === 'plan') syncPlan(pendingPlanAddress);
+  };
   function drawSub(on = activeSub()) {
-    const el = byId('subribbon'), subs = subsOf(cur.dest).filter(([k]) => !(cur.dest === 'rules' && k === 'add-project')), repos = app.repoNames(), one = app.projectOnly(), m = app.machinePart();
+    const el = byId('subribbon'), subs = subsOf(cur.dest).filter(([k]) => k !== 'add-project' || upd.isAdmin()), repos = app.repoNames(), one = app.projectOnly(), m = app.machinePart();
     const figs = CT.subFigures(cur.dest, { count: panelCount, read, rules: rulesCount,
       cliUpdates: cur.dest === 'telemetry' && DA.use('health-clis', {}).count(read('health')?.cliVersions), faults: healthFaults(), money: app.money, one });
     app.setHidden(el, !subs.length);
-    if (!keyed(el, [cur.dest, on, figs, repos, one, m && m.host])) return;
+    const steps = cur.dest === 'plan' && planFlow?.steps;
+    if (!keyed(el, [cur.dest, on, subs.length, figs, steps, repos, one, m && m.host])) return;
     if (!subs.length) { el.replaceChildren(); return; }
     const tabs = h('div', 'sub-tabs');
     tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', `${destOf(cur.dest)[1]} views`);
     subs.forEach(([k, label]) => {
-      const b = h('button', `sub-tab${k === on ? ' active' : ''}`, label);
+      const b = h('button', `sub-tab${k === on ? ' active' : ''}`, k === 'add-project' ? `+ ${label}` : label);
       b.type = 'button'; b.dataset.sub = k; b.id = `sub-${k}`; b.tabIndex = k === on || (!on && k === subs[0][0]) ? 0 : -1;
       b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(k === on));
-      if (figs[k] !== undefined) b.append(h('span', 'sub-count', figs[k]));
+      if (cur.dest === 'plan') {
+        const step = steps?.[k];
+        b.disabled = !step || Boolean(step.off);
+        if (step) {
+          b.id = step.id;
+          if (step.title) b.title = step.title;
+          if (step.done) b.classList.add('done');
+          if (k === on) b.setAttribute('aria-current', 'step');
+          figs[k] = step.count;
+        }
+      }
+      if (figs[k] !== undefined) b.append(h('span', 'sub-count', String(figs[k])));
       tabs.append(b);
     });
     const fleet = h('div', 'ct-row sub-fleet');
@@ -450,8 +483,7 @@
   }
   function drawTitle() {
     const view = cur.dest === 'benchmarks' ? app.grid.querySelector('.bench-page')?.dataset.page : activeSub();
-    const step = cur.dest === 'plan' && document.querySelector('.subtab[aria-current="step"]')?.id;
-    app.setText(byId('page-title'), CT.pageTitle(cur.dest, view || cur.sub, step));
+    app.setText(byId('page-title'), CT.pageTitle(cur.dest, view || cur.sub));
   }
   // Move the live count so local panel redraws also update the page heading.
   let counted = null;
@@ -816,15 +848,20 @@
     const b = e.target.closest('[data-sub]'), by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
     if (!b || !by) return;
     e.preventDefault();
-    const subs = subsOf(cur.dest), i = subs.findIndex((s) => s[0] === b.dataset.sub);
-    pickSub(subs[(i + by + subs.length) % subs.length][0]);
+    const subs = Array.from(byId('subribbon').querySelectorAll('[data-sub]:enabled')), i = subs.indexOf(b);
+    if (i < 0) return;
+    pickSub(subs[(i + by + subs.length) % subs.length].dataset.sub, true);
   }
   // View k of the destination in view picked from the ribbon (a click, Enter or an arrow): the ribbon is drawn anew,
-  // so the focus goes to k's new tab, not to the page.
-  function pickSub(k) {
-    go(cur.dest, k);
-    const again = byId(`sub-${k}`);
-    DASH_FOCUS.focusQuiet(again);
+  // so restore focus for arrow navigation. Brief and File focus the composer and Issues on activation.
+  function pickSub(k, arrow = false) {
+    if (cur.dest === 'plan') {
+      if (!planFlow || planFlow.steps[k].off) return;
+      planFlow.open(k);
+      if (!arrow && (k === 'brief' || k === 'file')) return;
+    } else if (cur.dest === 'rules' && k === 'add-project') DA.openAddProject();
+    else go(cur.dest, k);
+    DASH_FOCUS.focusQuiet(byId('subribbon').querySelector(`[data-sub="${k}"]`));
   }
   // Before app.js's own keys (capture): 1 to 9 open the destinations, and app.js's 1 to 6 then do nothing. A modal or
   // a drawer stops them (parts/ct-overlays.js prevents the key's default before this runs).
@@ -871,11 +908,9 @@
     app.applyLayout();
   }
   function wire() {
-    // Plan and Benchmarks can replace their view without navigating the shell.
-    for (const id of ['plan', 'bench']) {
-      const p = app.panels.get(id);
-      if (p) new window.MutationObserver(drawTitle).observe(p.body, { childList: true, subtree: true, attributeFilter: ['aria-current', 'data-page'] });
-    }
+    // Benchmarks can replace its view without navigating the shell.
+    const bench = app.panels.get('bench');
+    if (bench) new window.MutationObserver(drawTitle).observe(bench.body, { childList: true, subtree: true, attributeFilter: ['data-page'] });
     const nav = byId('top-nav');
     nav.addEventListener('click', onNav);
     nav.addEventListener('scroll', navFade, { passive: true });
@@ -904,7 +939,21 @@
       if (!ev.data || typeof ev.data !== 'object' || ev.data.type !== 'conveyor-term-focus-escape') return;
       DASH_FOCUS.focusQuiet(byId('nav-terminal') || byId('top-nav'));
     });
-    window.addEventListener('popstate', () => { const was = app.tab; userMoved = true; autoOpenTerm = false; cur = fromAddress(); if (cur.dest === 'terminal' && term.isKnown() && !term.isOn()) cur = { dest: 'live', sub: firstSub('live') }; viewChanged(was); apply(); draw(); });
+    // app.js reads the address first on Back and on a hash change. Expand a Plan
+    // fragment before setTab writes the previous view over it.
+    window.addEventListener('popstate', () => {
+      if (window.location.hash.startsWith('#plan/')) expandAddress();
+    }, true);
+    window.addEventListener('popstate', () => {
+      const was = app.tab;
+      userMoved = true; autoOpenTerm = false; cur = fromAddress();
+      if (cur.dest === 'terminal' && term.isKnown() && !term.isOn()) cur = { dest: 'live', sub: firstSub('live') };
+      viewChanged(was); apply(); draw();
+    });
+  }
+  function expandAddress() {
+    const to = CT.destAddress(window.location.href);
+    if (to) window.history.replaceState(window.history.state, '', to);
   }
   const start0 = DA.start;
   // The shell starts once app.js's start has drawn the panels, even when its last step (the first read of the data)
@@ -925,7 +974,7 @@
     // which app.js's start reads (CT.destAddress).
     try {
       autoOpenTerm = CT.shouldAutoOpenTerm(window.location.href);
-      const to = CT.destAddress(window.location.href); if (to) window.history.replaceState(window.history.state, '', to);
+      expandAddress();
     } catch { /* a page opened from a file */ }
     try { start0(); } finally { if (app.grid && byId('top-nav') && !started) shell(); }
   };

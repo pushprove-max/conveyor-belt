@@ -16,6 +16,17 @@ vm.runInNewContext(read('app-text.js'), ctx);
 vm.runInNewContext(read('app-facts.js'), ctx);
 vm.runInNewContext(read('app-format.js'), ctx);
 
+test('ten cache keepalives do not inflate the Foreman queue or the status strip', () => {
+  const pings = Array.from({ length: 10 }, (_, i) => `Keepalive: idle 50 min, refreshing the 1-hour cache (ping ${i + 1} of 10)`);
+  const pendingSummary = [...pings, 'Build blocked'];
+  const { pendingWakes, deliveryStatus } = app.findingText;
+  assert.deepEqual(pendingWakes(pendingSummary), ['Build blocked']);
+  assert.deepEqual(pendingWakes(pings), []);
+  const d = { monitoring: 'running', delivery: 'missing', pendingSummary, pendingCount: 11 };
+  assert.equal(deliveryStatus(d).label, '1 wake waiting');
+  assert.equal(deliveryStatus(d, pendingWakes(pendingSummary)).label, '1 wake waiting');
+});
+
 // Bug it catches: deliveryStatus returned a recover flag that rendered manual Copy wake and Copy terminal command
 // recovery buttons, or mislabelled an expired/disconnected chat with or without pending wakes.
 test('deliveryStatus: reports compact status labels and warn flags without a recover flag', () => {

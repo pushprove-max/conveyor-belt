@@ -3,10 +3,81 @@
 // the next one. The panel's rules that use no page: dashboard-logic.release.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, full, cases, act, settle, next } from './dashboard-view.helpers.mjs';
+import { deliver, full, cases, act, settle, next, clone, cssAt } from './dashboard-view.helpers.mjs';
 import { telemetryPage } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+
+test('Release: the last tag must not hide the next version’s blocked reason in step 3', () => {
+  const d = full(), rec = d.panels.release.data.records[0];
+  rec.suites = [{ kind: 'release', step: 'release', version: '1.2.0', state: 'released',
+    since: d.updatedAt, ended: d.updatedAt, sha: rec.release.head }];
+  const w = telemetryPage('release');
+  deliver(w, d);
+  const step = w.document.querySelector('#panel-release [data-step="release"]');
+  assert.equal(act(step, 'release').disabled, true);
+  assert.match(step.textContent, /Waiting/);
+  assert.match(step.textContent, /Blocked: needs the release notes draft 1\.3\.0\.md in the state folder/);
+});
+
+test('Release: the notes link and guarded step buttons must stay with their own project after a redraw', async () => {
+  const d = full(), records = d.panels.release.data.records, first = records[0];
+  first.release.drafts = [first.release.next];
+  const second = clone(first);
+  second.repo = 'second';
+  records.push(second);
+  for (const r of records) {
+    r.suites = [{ kind: 'release', step: 'release-prep', version: r.release.next, since: d.updatedAt, ended: d.updatedAt,
+      state: 'passed', sha: r.release.head, files: { done: 2, of: 2, failed: [] } }];
+  }
+  second.release.patternWarnings = { count: 1, sha: second.release.head,
+    items: [{ kind: 'trap', id: 'PAT-1', severity: 'P1', file: 'src/a.js', line: 2, summary: 'Long explanation' }] };
+  Object.assign(second.suites[0], { state: 'failed', files: { done: 2, of: 2, failed: ['a.js'] },
+    machine: { kind: 'ssh', name: 'worker', step: 'done', secs: { run: 4 } } });
+  const w = telemetryPage('release', { query: '?tab=overview&view=release&notesOf=second&notes=1.3.0#release-notes' });
+  w.notesBody = () => ({ text: 'Fixed.', source: 'draft' });
+  deliver(w, d);
+  await settle(); await settle();
+  const cards = () => w.document.querySelectorAll('#panel-release .release-record');
+  assert.equal(cards().length, 2);
+  const [a, b] = cards();
+  // A row puts short controls beside the version and wraps longer ones against the left edge.
+  const style = w.document.createElement('style');
+  w.document.head.append(style);
+  for (const width of [1440, 1280]) {
+    style.textContent = cssAt(width);
+    for (const card of [a, b]) {
+      const head = card.querySelector('.release-head');
+      assert.ok(head.querySelector(':scope > .release-info + .release-go'));
+      const box = w.getComputedStyle(head);
+      assert.equal(box.flexDirection, 'column');
+      assert.equal(box.alignItems, 'center');
+      assert.equal(box.gap, '12px');
+    }
+  }
+  style.remove();
+  assert.ok(b.querySelector('[data-step="release-notes"] details[open] #release-notes'));
+  assert.ok(!a.querySelector('.release-preview').open);
+  assert.ok(b.querySelector('[data-step="release-notes"] .release-changes'));
+  assert.ok(act(b.querySelector('.release-head'), 'release-prep'));
+  assert.match(b.querySelector('.release-scan-summary').textContent, /PAT-1.*src\/a.js:2/);
+  assert.doesNotMatch(b.querySelector('.release-scan').textContent, /Long explanation/);
+  assert.ok(act(b, 'release-scan-open').href);
+  const suite = b.querySelector('[data-step="full-suite"]');
+  assert.ok(suite.querySelector('.segbar .bench-fill-bad'));
+  assert.match(suite.querySelector('[data-step="run"]').textContent, /4 s/);
+  const release = (i, action) => act(cards()[i].querySelector('[data-step="release"]'), action);
+  assert.equal(release(1, 'release').disabled, true);
+  for (const [i, action] of [[1, 'release-anyway'], [0, 'release']]) {
+    const before = w.posts.length;
+    release(i, action).click();
+    assert.equal(w.posts.length, before);
+    release(i, action).click();
+    await settle(); await settle();
+  }
+  assert.deepEqual(w.posts.map(({ body }) => [body.repo, ...body.args]),
+    [['second', 'anyway', '1.3.0'], ['sample', '1.3.0']]);
+});
 
 test('Release warns once without blocking Draft notes and clears the warning on refresh', () => {
   const d = full();

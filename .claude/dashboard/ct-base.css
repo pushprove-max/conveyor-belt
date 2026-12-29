@@ -275,15 +275,8 @@ button, input { font: inherit; color: inherit; }
 .rules-tile { display: grid; justify-items: start; gap: 2px; text-align: left; white-space: normal; }
 .rules-tile-name { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); }
 .rules-tile-value { overflow-wrap: anywhere; }
-/* The Undo bar: the last change made here and its Undo, pinned to the bottom of the window while it has an Undo. It is
-   never taller than the room the page leaves for it (--undo-room): a line that wraps more (a long preset name on a
-   phone) scrolls in the bar. */
-:root { --undo-room: 5rem; }
-.rules-undo-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 0 var(--sp-5); background: var(--bg); color: var(--text); border-top: 1px solid var(--border);
-  max-height: var(--undo-room); overflow-y: auto; }
+.rules-subnav-content { display: contents; }
 .rules-undo-bar[hidden] { display: none; }
-/* The page leaves room under the panels for the bar, so it covers no rule at the foot of the page. */
-#grid:has(+ .rules-undo-bar:not([hidden])) { padding-bottom: var(--undo-room); }
 #grid[data-rules-view] > .panel[data-view-off],
 #onboard:has(~ #grid[data-rules-view]:not([data-rules-view="setup"])) { display: none; }
 .onboard-title { font-size: var(--fs-lg); }
@@ -315,21 +308,18 @@ button, input { font: inherit; color: inherit; }
 .plan-canvas, .subbar-inner { width: 100%; min-width: 0; }
 .plan-studio .onboard-line { margin: 0; }
 .plan-studio .subbar { background: var(--surface); border-bottom: 1px solid var(--border); padding: 6px 0; }
-.subbar-inner, .subbar-nav, .plan-tools, .inline-seat-bar, .subtabs, .run-banner { display: flex; align-items: center; flex-wrap: wrap; }
+.subbar-inner, .subbar-nav, .plan-tools, .inline-seat-bar, .run-banner { display: flex; align-items: center; flex-wrap: wrap; }
 .subbar-inner { justify-content: space-between; gap: var(--sp-3); }
 .subbar-nav { gap: var(--sp-2); min-width: 0; }
 .subbar-crumb { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-2); font-size: var(--fs-xs); min-width: 0; max-width: 36ch; }
 .subbar-crumb-label { font-weight: 700; color: var(--muted); flex: none; }
 .subbar-target { font-size: var(--fs-xs); font-weight: 600; color: var(--text); max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.subtabs { gap: 3px; background: var(--surface-2); padding: 3px; border-radius: var(--radius); border: 1px solid var(--border); }
-.subtab { border: 0; background: transparent; padding: 5px 10px; border-radius: var(--radius-sm); font-size: var(--fs-xs); font-weight: 700; color: var(--muted); cursor: pointer; }
 @media (max-width: 959px) {
-  .subtab, .filter-pill, .plans-search { min-height: 44px; }
+  .filter-pill, .plans-search { min-height: 44px; }
 }
-.subtab.done { color: var(--ok); }
-.subtab.done::before { content: "✓ "; }
-.subtab.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
-.subtab:disabled { opacity: .5; cursor: not-allowed; }
+.sub-tab.done { color: var(--ok); }
+.sub-tab.done::before { content: "✓ "; }
+.sub-tab:disabled { opacity: .5; cursor: not-allowed; }
 .inline-seat-bar { gap: 6px; min-width: 0; font-size: var(--fs-xs); color: var(--muted); }
 .inline-seat-bar .plan-seat-name { min-width: 0; }
 .inline-seat-bar select.field { font-family: inherit; max-width: 100%; padding: 5px var(--sp-2); border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); font-size: var(--fs-xs); font-weight: 600; }
@@ -401,12 +391,6 @@ button, input { font: inherit; color: inherit; }
 .edit-form { display: flex; flex-direction: column; gap: var(--sp-2); }
 .edit-form strong { font-size: var(--fs-xs); color: var(--accent); text-transform: uppercase; }
 .edit-form .field { width: 100%; padding: 7px 10px; border-radius: var(--radius-sm); background: var(--bg); font-size: var(--fs-sm); }
-@media (max-width: 700px) {
-  .plan-resume-row, .plan-filters { padding: var(--sp-3); }
-}
-@media (max-width: 550px) {
-  .plan-resume-row, .plan-filters { padding: 10px; }
-}
 /* New plan composer and Planner seat. */
 .plan-label { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .saved-card.is-selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -419,9 +403,9 @@ button, input { font: inherit; color: inherit; }
 .new-plan summary { cursor: pointer; }
 .composer-card { gap: 0; padding: 0 var(--sp-3) var(--sp-3); }
 .composer-card.drag-over { background: var(--info-bg); outline: 2px dashed var(--accent); }
-.composer-card .mode-seg { align-self: flex-start; margin-bottom: var(--sp-2); }
 .composer-expect { margin: 0 0 var(--sp-3); font-size: var(--fs-xs); color: var(--muted); line-height: 1.45; }
-.composer-project { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); flex-wrap: wrap; }
+.composer-project, .composer-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 100%; }
+.composer-project select { min-height: 26px; max-width: 100%; font-size: var(--fs-xs); }
 .composer-project-label { font-size: var(--fs-xs); font-weight: 700; color: var(--text); }
 .gh-count { margin: 0; }
 .mode-seg {
@@ -481,12 +465,7 @@ button, input { font: inherit; color: inherit; }
 #gh-refine-note { min-height: 68px; }
 
 /* Screenshot Drop / Paste Strip */
-.shot-bar {
-  margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-3); border-radius: var(--radius);
-  background: var(--bg); border: 1px dashed var(--border);
-  display: flex; flex-direction: column; gap: var(--sp-2);
-}
-.shot-bar-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; }
+.shot-bar, .shot-bar-top { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
 .shot-hint { font-size: var(--fs-xs); color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .shot-hint kbd {
   padding: 1px 5px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface);
@@ -507,8 +486,8 @@ button, input { font: inherit; color: inherit; }
 }
 .shot-remove:hover { background: var(--bad); }
 .composer-foot {
-  margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border);
-  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap;
+  margin-top: 6px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
 }
 .composer-start-error { font-size: var(--fs-xs); font-weight: 600; color: var(--bad); }
 .plan-thumb .shot-thumb { width: 100%; }
@@ -667,6 +646,7 @@ dialog.plan-confirm.plan-edit-modal { width: min(1120px, 94vw); max-width: 94vw;
   .plan-dec-actions input { min-width: 0; flex-basis: 100%; }
   .tradeoffs { grid-template-columns: 1fr; }
   .saved-card-foot { flex-wrap: wrap; }
+  .saved-card .card-icon-acts { display: contents; }
 }
 @media (pointer: coarse), (max-width: 660px) {
   .saved-card .btn-xs { min-height: 44px; padding: 6px 10px; }

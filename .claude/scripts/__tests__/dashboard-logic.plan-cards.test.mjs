@@ -45,8 +45,8 @@ test('planStageBadge derives labeled stage text and tone with precedence and rej
 // duplicated OpenCode prefix, or misformatted singular/plural/filtered Load GitHub Issue counts.
 test('planCardMeta formats spend and seat summary and planIssueCount formats open issue counts', () => {
   const money = (v) => `$${v.toFixed(2)}`;
-  assert.deepEqual(plain(CT.planCardMeta({ spent: 2.73, cli: 'claude', model: 'claude-opus-5-5', shots: [{}, {}] }, { money })),
-    { spend: '$2.73', seat: 'claude · claude-opus-5-5', shots: 2 });
+  assert.deepEqual(plain(CT.planCardMeta({ spent: 2.73, planusd: 10, cli: 'claude', model: 'claude-opus-5-5', shots: [{}, {}] }, { money })),
+    { spend: '$2.73 / $10.00', seat: 'claude · claude-opus-5-5', shots: 2 });
   assert.deepEqual(plain(CT.planCardMeta({ spent: 0, cli: 'opencode', model: 'opencode:vendor/gpt-6' }, { money, modelName: (m) => m.toUpperCase() })),
     { spend: '$0.00', seat: 'opencode · VENDOR/GPT-6', shots: 0 });
   assert.deepEqual(plain(CT.planCardMeta({ spent: 2.73, cli: 'claude', model: 'claude-opus-5-5' })),

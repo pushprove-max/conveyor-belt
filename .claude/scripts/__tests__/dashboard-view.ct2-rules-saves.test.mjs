@@ -430,6 +430,40 @@ test('Rules: Search rules reuses cached row search text, scopes relength, and in
   }
 });
 
+// A seat price had only a tile. Its table action must edit that model, even after regrouping.
+test('Model prices opens the seat model editor from the output price row', () => {
+  const d = full(), r = d.panels.rules.data, id = r.modelSettings.builder.model;
+  r.prices = { builtIn: [{ model: id, input: 4, output: 20, cacheRead: 0.4 }], overrides: {}, seen: [] };
+  const w = v2({ query: '?tab=rules&view=prices' });
+  deliver(w, d);
+  const row = pricesP(w).querySelector(`table tbody[data-model="${id}"]`);
+  assert.equal(row.querySelector('progress').value, 20);
+  assert.match(row.textContent, /~\$0\.6/);
+  act(row, 'price-edit').click();
+  assert.equal(act(row, 'price-input').value, '4');
+  assert.equal(act(row, 'price-output').value, '20');
+  assert.equal(w.posts.length, 0);
+});
+
+// When different seats run the standard and fast model, editing the fast row must not open two forms.
+test('Fast price edits stay on the chosen model row and save the fast ID', async () => {
+  const d = full(), r = d.panels.rules.data, id = r.modelSettings.builder.model, fast = `${id}:fast`;
+  r.modelSettings.reviewer.model = fast;
+  r.prices = { builtIn: [{ model: id, input: 4, output: 20, cacheRead: 0.4 },
+    { model: fast, input: 8, output: 40, cacheRead: 0.8 }], overrides: {}, seen: [] };
+  const w = v2({ query: '?tab=rules&view=prices' });
+  deliver(w, d);
+  const p = pricesP(w), row = p.querySelector(`table tbody[data-model="${fast}"]`);
+  act(row, 'price-edit').click();
+  assert.equal(p.querySelectorAll('[data-act="price-output"]').length, 1);
+  const output = act(row, 'price-output');
+  output.value = '42';
+  output.dispatchEvent(new w.Event('input'));
+  act(row, 'price-save').click();
+  await settle();
+  assert.deepEqual(w.posts.map((post) => post.body.args.slice(0, 5)), [['set', fast, '8', '42', '0.8']]);
+});
+
 // Bug it catches: typing in "Find a model" called unscoped draw(), redrawing every Rules panel and calling paintViews()
 // on every keystroke instead of scoping the redraw to rules-prices without paintViews().
 test('Model prices: Find a model redraws only rules-prices without paintViews, keeping focus, drafts and live prices', () => {
@@ -456,7 +490,7 @@ test('Model prices: Find a model redraws only rules-prices without paintViews, k
   const w = v2({ query: '?tab=rules' });
   deliver(w, d);
   const rest = () => pricesP(w).querySelector('details.rules-price-rest');
-  const shownModels = () => Array.from(rest().querySelectorAll('ul.rules-price-lines > li'), (li) => li.dataset.model);
+  const shownModels = () => Array.from(rest().querySelectorAll('table.rules-price-lines > tbody'), (body) => body.dataset.model);
   rest().open = true;
   rest().dispatchEvent(new w.Event('toggle'));
   act(pricesP(w), 'price-add').click();

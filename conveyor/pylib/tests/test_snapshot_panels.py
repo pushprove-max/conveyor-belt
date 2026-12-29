@@ -5,10 +5,12 @@ import io
 import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONVEYOR = os.path.dirname(os.path.dirname(HERE))
@@ -303,7 +305,9 @@ def _rich_fixture():
     lim = {
         "limit": {"usedPct": 40, "resetsAt": "2026-12-09T14:00:00Z",
                   "history": [{"at": "2026-12-09T11:30:00Z", "pct": 38}],
-                  "today": {"spentUsd": 12.5, "complete": True}, "cost": {"week": 55.25, "unpricedRequests": 2}},
+                  "today": {"spentUsd": 0, "requests": 0, "complete": False},
+                  "machineToday": {"spentUsd": 12.5, "requests": 7, "complete": True},
+                  "cost": {"week": 55.25, "unpricedRequests": 2}},
         "accounts": {
             "here": [{"name": "local", "email": "l@example.com", "usedPct": 10, "fiveHourPct": 5,
                       "resetsAt": AT, "readAt": AT, "error": None, "foreman": True}],
@@ -340,6 +344,9 @@ def _rich_fixture():
 
 class SnapshotPanelsTest(unittest.TestCase):
     def setUp(self):
+        hostname = unittest.mock.patch.object(socket, "gethostname", return_value="board-01")
+        hostname.start()
+        self.addCleanup(hostname.stop)
         self.tmp = tempfile.mkdtemp(prefix="snap-panels-test.")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.run_dir = os.path.join(self.tmp, "run")
@@ -539,8 +546,14 @@ class SnapshotPanelsTest(unittest.TestCase):
         projection = json.loads(header)["projection"]
         self.assertEqual(projection, {"ptsPerHour": 6, "projectedPct": 52, "hoursToReset": 2})
         self.assertEqual(projection, json.loads(limited)["panels"]["metrics"]["data"]["limitProjection"])
+        # Cost lost the local source and Projects lost the CLI for models without a known prefix.
         full = self._run_py_panels("full", paths, fnt=fnt_s, inst="aaaaaaaaaaaa", idle="null")
         panels = json.loads(full)["panels"]
+        self.assertEqual(panels["machine"]["data"]["projects"][0]["models"]["reviewer"]["cli"], "claude")
+        self.assertEqual(panels["cost"]["data"]["sessions"]["machine"], "board-01")
+        self.assertEqual(panels["cost"]["data"]["sessions"]["todayRequests"], 7)
+        self.assertEqual(panels["cost"]["data"]["sessions"]["todayUsd"], 12.5)
+        self.assertTrue(panels["cost"]["data"]["sessions"]["todayComplete"])
         self.assertEqual(panels["belt"]["data"]["snapshots"][0],
                          {"repo": "p0", "at": AT, "every": 300, "building": True, "failed": False, "down": False})
         cost = panels["cost"]["data"]

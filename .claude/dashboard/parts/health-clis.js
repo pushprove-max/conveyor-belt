@@ -80,17 +80,25 @@
       if (current === request) read(ctx, 'poll');
     }, 3000);
   }
-  function cell(ctx, item) {
+  function cell(ctx, item, machine) {
     const h = ctx.h, td = h('td');
+    const line = h('div', 'ct-between');
+    line.append(h('strong', null, machine));
+    td.append(line);
     const note = (s) => ctx.text.fill(h('div', 'detail'), s, null, new Set(), 'text-sentence');
     if (item.error) { td.append(note(item.error)); return td; }
-    const line = h('div', 'ct-row-wrap');
-    line.append(h('span', 'ct-mono', item.versions), ctx.chip(...item.status));
-    if (item.copy) line.append(ctx.rawButton(item.manualCommand, 'Copy command', 'cli-copy'));
-    td.append(line);
-    if (item.path) td.append(h('code', 'ct-dim', item.path));
+    line.append(ctx.chip(...item.status));
+    if (item.versions) td.append(h('strong', 'ct-mono', item.versions));
+    if (item.path) {
+      const path = h('code', 'cli-path'), [start, end] = rules.pathParts(item.path);
+      path.title = item.path;
+      path.append(h('span', null, start), h('span', null, end));
+      td.append(path);
+    }
     if (item.stage) td.append(ctx.chip(item.stage, 'info'));
-    for (const busy of item.busy) td.append(ctx.chip(busy, 'warn'));
+    for (const busy of item.busy) td.append(ctx.chip(`Busy: ${busy}`, 'warn'));
+    for (const s of item.notes) td.append(note(s));
+    if (item.copy) td.append(ctx.rawButton(item.manualCommand, 'Copy command', 'cli-copy'));
     if (item.update) {
       const force = item.update.force;
       const b = h('button', 'btn cli-update', force ? 'Update anyway' : 'Update');
@@ -101,24 +109,16 @@
         b.dataset.arm = JSON.stringify([item.update, item.busy]);
         ctx.twice(b, 'spend', 'Click again to update anyway', send);
       } else b.addEventListener('click', send);
-      (force ? td : line).append(b);
+      td.append(b);
     }
-    for (const s of item.notes) td.append(note(s));
     return td;
   }
   function count(cache) {
     if (checkedBadge && checkedBadge.key !== readingKey(cache)) checkedBadge = null;
     return checkedBadge ? checkedBadge.count : rules.count(cache);
   }
-  function header(ctx, button, live, data) {
-    const h = ctx.h, head = h('div', 'ct-between'), title = h('div', 'ct-row-wrap');
-    title.append(h('strong', null, live ? 'AI CLIs' : 'Cached AI CLIs'));
-    if (data?.checkedAt) {
-      const stamp = h('span', 'ct-dim', 'Checked ');
-      stamp.append(ctx.since(data.checkedAt, ' ago'));
-      title.append(stamp);
-    }
-    head.append(title);
+  function header(ctx, button) {
+    const head = ctx.h('div', 'ct-row-wrap cli-actions');
     if (window.DASH_APP.update?.isAdmin()) {
       head.append(button(ctx, 'Check now', () => { read(ctx, 'check'); ctx.redraw(); }, current.pending));
     }
@@ -143,8 +143,9 @@
     if (current.pending) box.append(h('div', 'ct-dim', 'Reading AI CLIs…'));
     if (current.actionError) box.append(ctx.state('error', ...current.actionError));
     if (current.readError) box.append(ctx.state('error', ...current.readError));
-    box.append(header(ctx, button, live, data));
+    const actions = header(ctx, button);
     if (!rules.valid(data)) {
+      box.append(actions);
       if (data) box.append(ctx.state('error', 'Invalid CLI cache', 'Health returned an invalid CLI reading.'));
       else if (!current.pending && !current.readError) box.append(h('div', null, 'No cached CLI reading.'));
       return box;
@@ -155,29 +156,40 @@
     const model = rules.table(reading, window.DASH_APP.update?.me());
     if (model.polling) poll(ctx, current);
     const stats = h('div', 'figures cli-stats');
-    for (const [label, value] of [['CLIs tracked', model.tracked], ['Host / local drift', reading.twoMachine ? model.drift : 'One machine'],
-      ['Busy cards & processes', model.busy ?? 'Unknown'], ['AI CLIs probe', live ? 'Live' : 'Cached']]) {
+    const probe = ctx.chip(live ? 'Live' : 'Cached', live ? 'ok' : 'quiet');
+    if (data.checkedAt) probe.append(' · ', ctx.since(data.checkedAt, ' ago'));
+    const drift = !reading.twoMachine ? ctx.chip('One machine', 'quiet') : reading.drift.error
+      ? ctx.chip('Unknown', 'warn') : ctx.chip(`${model.drift} drifted`, model.drift ? 'warn' : 'ok');
+    for (const [label, value, sub] of [
+      ['CLIs tracked', String(model.tracked), model.rows.map((r) => r.cli).join(' · ')],
+      ['Host / local drift', drift, reading.drift.error || model.rows.filter((r) => r.drift).map((r) => r.cli).join(' · ')
+        || (reading.twoMachine ? 'Version comparison' : 'No local comparison')],
+      ['Active workers', model.busy == null ? 'Unknown' : `${model.busy} busy`, 'Busy CLIs need two clicks to update'],
+      ['AI CLIs probe', probe, 'One update worker per machine at a time'],
+    ]) {
       const tile = h('div', 'figure');
-      tile.append(h('span', 'figure-label', label), h('strong', 'num', String(value)));
+      tile.append(h('span', 'figure-label', label), typeof value === 'string' ? h('strong', 'num', value) : value,
+        ctx.text.fill(h('span', 'tile-sub'), sub, null, new Set(), 'text-sentence'));
       stats.append(tile);
     }
-    box.append(stats);
+    box.append(stats, actions);
     const table = h('table', 'metrics-table cli-versions'), tr = table.createTHead().insertRow();
     tr.append(h('th', null, 'CLI'), ...model.columns.map((name) => h('th', null, name)));
     const body = table.createTBody();
     for (const row of model.rows) {
-      const line = body.insertRow(), name = h('th', null, row.cli);
-      if (row.drift) { line.className = 'cli-drift'; name.append(ctx.chip('Drift', 'warn')); }
-      line.append(name, ...row.cells.map((item, i) => {
-        const td = cell(ctx, item);
-        td.prepend(h('strong', 'figure-label', model.columns[i]));
-        return td;
-      }));
+      const line = body.insertRow(), name = h('th'), title = h('div', 'ct-between');
+      const names = window.BELT_RULES.cliNames;
+      title.append(h('span', `chip cli-${row.cli}`, Object.hasOwn(names, row.cli) ? names[row.cli] : row.cli));
+      if (row.drift) { line.className = 'cli-drift'; title.append(ctx.chip('Drift across hosts', 'warn')); }
+      else if (row.comparable) title.append(ctx.chip('In sync', 'ok'));
+      name.append(title);
+      line.append(name, ...row.cells.map((item, i) => cell(ctx, item, model.columns[i])));
     }
     const log = h('details', 'cli-history');
     log.dataset.key = 'cli-history';
     log.append(h('summary', null, `Update history (${model.history.length})`));
-    box.append(table, log);
+    actions.append(log);
+    box.append(table);
     if (!model.history.length) log.append(h('div', 'ct-dim', 'No updates recorded.'));
     for (const item of model.history) {
       const entry = h('div', 'cli-entry', item.title);

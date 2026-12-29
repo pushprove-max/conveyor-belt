@@ -16,7 +16,8 @@
   // the finished dollars that total counts, both the snapshot's (card: { usd, done }, the belt card's usd and done.usd,
   // snapbelt.py: one sum less the other, so no attempt is subtracted that the total does not count), never below 0;
   // none when either is no number.
-  const CLI_SAID = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' }, EFF = { low: 'low', medium: 'medium', high: 'high', xhigh: 'max', max: 'max' };
+  const CLI_SAID = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode', antigravity: 'Antigravity' };
+  const EFF = { low: 'low', medium: 'medium', high: 'high', xhigh: 'max', max: 'max' };
   function stepPills(s, card) {
     if (!s || typeof s.model !== 'string' || !s.model) return [];
     const cli = Object.hasOwn(CLI_SAID, s.cli) ? s.cli : null, { usd, done } = card || {};

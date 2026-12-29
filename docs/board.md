@@ -909,6 +909,7 @@ controls to read about the steps, the count and the pause buttons.
 - **Rules**: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model prices**, one
   at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects), [Rules presets](#rules-presets)).
   **Telemetry › Projects & Foremen** shows the rules and the builder, reviewer and judge for each project.
+  The model chip takes the colour of its CLI. The chip beside it shows the effort.
   Select **All-projects limits** to open **Rules › All projects**. Each project card shows the
   project's state line, with **Open its Board**, **Open its rules** and **Open Foreman**, and no pause button or card list for a project
   (pause a project in Pause and stop). When terminals are enabled, **Open Foreman** switches to the in-Board
@@ -918,6 +919,7 @@ controls to read about the steps, the count and the pause buttons.
   blocked card shows in Needs you holds the role, and each card that Needs you marks **Foreman has it** counts as
   waiting on it. Its row shows the time of its last note, also after the note ends, lists each item waiting on it,
   and, when terminals are enabled, includes **Open Foreman** (one link per project for a group Foreman).
+  The list, its count and the status strip leave out keepalive messages that refresh the cache.
   In that list, a card with a GitHub issue shows as `#<issue>`, and a card with no issue (such as a main-red fix) shows
   its card name, or its card id when it has no name. On Live Floor, Queue and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it. An Undo of a change to the pins stays
@@ -1035,16 +1037,27 @@ the screen. On an idle project, the next refresh may still be minutes away. The 
 not due yet. If Conveyor is building the card summaries again, the age applies to the last snapshot.
 The current step and its start time still come from the card records.
 
-In **Declined Findings**, each list entry shows its issue. In the last two days before an open
-finding expires, the entry shows the time left. Select a finding to see its proof, the reason and the available actions.
-The details appear beside the list on a wide screen and below it on a phone. The choice does not
-change which lines the bulk buttons count. When a new finding arrives, keyboard focus stays on
-the issue link or finding you were on if it is still in the list. If you open a local issue
-from the list or the details, press **Escape** to close the drawer and return focus to the issue button.
+In **Declined Findings**, **Open ≤7d** shows open findings from the last seven days. If the reason
+says a line is introductory text or is no finding, and the line has no priority, file or line number,
+Conveyor leaves it out of this list and its count. **Show every line** includes these lines.
 
-The Declined panel's heading has two buttons that dismiss lines for good. **Dismiss all shown (n)** dismisses the
-lines that the panel shows now. **Dismiss all (n)** dismisses every line that the panel counts, also the lines it does
-not show. Click the button, then click it again. If the lines that the button counts change before the second click,
+Each row shows the priority, project, issue, who declined the finding, the time left, the claim and
+the file and line when given. In the last two days, the time left changes from days to a countdown.
+Click a finding to open its details just below the row. Read **Reviewer proof** when the reviewer gave
+proof, **Why it was declined** and **Reviewed lines**. The first finding opens when you enter the list.
+When the Board refreshes the same finding, **Reviewed lines** stays open or closed as you left it.
+When a new finding arrives, keyboard focus stays on the issue link or finding you were on if it is
+still in the list. If you open a local issue from the list or the details, press **Escape** to close
+the drawer and return focus to the issue button.
+
+Use the boxes to select open lines. **Select all visible** checks every open line in view.
+**Invert** switches each of those boxes. **Clear** removes all selections. The bar at the bottom
+shows how many lines you selected, even when you switch to **Show every line**.
+Click **Dismiss n** twice to dismiss just those lines.
+
+**Dismiss all shown (n)** dismisses the open lines in view for good. **Dismiss all (n)** dismisses
+every line in **Open ≤7d**, including lines beyond the current page.
+Click the button, then click it again. If the lines that the button counts change before the second click,
 the button shows the new count and you must click two times again. A new line changes the count of **Dismiss all**.
 It changes the count of **Dismiss all shown** only if the panel shows the new line. The lines leave the open list and its count.
 Open **Dismissed** to read them again. **Show every line** includes them too. A dismissed or filed line has no
@@ -1052,11 +1065,12 @@ Build or Dismiss button. **Dismiss all shown** does not count a line that is mor
 **Show every line (n)** and **Open ≤7d (n)** change the view, and each shows the count of lines in that view. When
 the panel shows the lines of one card, **Show all cards** shows the lines of every card again.
 
-The Declined panel shows declined findings only. The Self-heals list, the Docs list and the dropped entries are on the
+The Self-heals list, the Docs list and the dropped entries are on the
 [Self-heals tab](#self-heals-tab).
 
-A finding that the judge declined has **Reviewed lines** under its file and line when it names a line. Open it to read
-the lines that the finding names, as the review that declined it read them. A finding that names a file with no line,
+A finding that the judge declined has **Reviewed lines** below the reason when it names a line.
+This section opens with the finding and highlights the lines it cites in the code the reviewer saw.
+A finding that names a file with no line,
 or that you or a check declined, has no **Reviewed lines**.
 
 **Build this finding (costs a build)** on a Declined line files the finding as an issue, and Conveyor builds it in its turn. Click it, then
@@ -1468,16 +1482,20 @@ On wider screens it returns to the state it had before you opened **Plan**.
 ## Plan page
 
 **Plan** opens on **1. Brief & Plans**, which holds the new-plan composer and the saved plans list. With several projects and **Show** at all projects, click the project name in the heading to switch projects. When **Show** filters the Board to one project, a project menu appears above the draft and changes only Plan.
-Write your brief in **Start a Plan**. If you have saved plans, click that heading to fold or reopen the form.
+To the right of **Start a Plan**, choose **New idea** or **Load GitHub issue**.
+When you see all projects, use the project menu beside these buttons to choose where to start the plan.
+If you have saved plans, click **Start a Plan** to fold or reopen the form.
 The highlighted card shows which plan the steps open.
 
-Choose **Active**, **Archived** or **Trash**. The counts cover the whole project. Search by name, id,
+To the right of **Saved Plans**, choose **Active**, **Archived** or **Trash**.
+The counts cover the whole project. Search by name, id,
 description or issue number. The most recently changed plan comes first. When a search matches no plans,
 **Clear search** clears the search box. When **Active** is empty while **Archived** or **Trash** holds plans,
 the list shows **No active plans yet** and offers **View Archived** when archived plans exist. Empty **Archived**
 and **Trash** lists show **No archived plans** and **Trash is empty**.
 
-Each card shows the name, description, a labeled stage badge (**Decisions 0/3**, **Decisions 3/3**, **Draft ready**, **Preflight passed**, **Filed**, **Running**, **Archived** or **Trash**), total spend, CLI and model, and time of the last change. It also shows the issue number
+Each card shows the project beside the plan name. Below the name and description, you can see the CLI and model,
+total spend and budget cap, stage (**Decisions 0/3**, **Decisions 3/3**, **Draft ready**, **Preflight passed**, **Filed**, **Running**, **Archived** or **Trash**) and time of the last change. The card also shows the issue number
 and screenshot count when present. A plan with no name shows the drafted plan heading, the first line of the brief, or **Plan** and the id.
 Click **Open →** to read **2. Decisions** for free. **1. Brief & Plans** keeps your search and filter. On a phone or touch screen, a card's buttons are larger, and on a narrow screen they wrap onto more lines.
 If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
@@ -1514,7 +1532,16 @@ If one automatic check times out or the host is busy, the Board marks the last l
 You can still change plans. If the next check also fails, you can only read plans or click **Stop** until a check succeeds.
 If the Board cannot refresh the list after a change, it blocks further changes at once. Only admins can change plans.
 
-The top bar shows four plan steps: **1. Brief & Plans**, **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**. **1. Brief & Plans** returns to the composer and saved plans list. **2. Decisions** shows how many choices you made and how many there are.
+The four tabs at the top of **Plan** show the steps. Each tab has a count.
+
+- **1. Brief & Plans** shows how many plans you have outside Trash.
+- **2. Decisions** shows how many choices you made and how many there are.
+- **3. Draft & Review** counts open findings in the latest review.
+- **4. Preflight & File** counts the issues in the draft.
+
+Open a step with its tab or add `#plan/brief`, `#plan/decisions`, `#plan/draft` or `#plan/file` to the Board address.
+You need a selected plan for the last three tabs. The fourth tab stays off until you have a draft or filing record.
+
 Click **3. Draft & Review** to read the saved draft, revise it or run an optional review. Click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Revise**.
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft
 when the planner finishes. To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
@@ -1544,7 +1571,7 @@ You can still copy an earlier answer while you wait to retry.
 **Save draft** and **Cancel** stay at the bottom as you scroll. If you changed the plan or an issue, Escape, **Cancel** and **Close** ask before discarding your edits.
 Escape has no effect while the Board saves. If a save fails, your edits stay in the dialog and focus moves to **Copy my edits**.
 Click **Copy my edits** to copy the plan and issues as JSON. Click **Load latest** and confirm to replace your edits with the saved draft.
-On **1. Brief & Plans**, the short title beside the steps identifies the selected plan. In an open plan, click **Saved plans** to switch plans. A check mark shows each completed step.
+On **1. Brief & Plans**, the short title below the tabs identifies the selected plan. In an open plan, click **Saved plans** to switch plans. A check mark shows each completed step.
 Before you open a plan, the later steps target only an active plan: a running active plan first, else the first active plan.
 After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **1. Brief & Plans** also clears the target.
 Use the **Planner** menus to pick a CLI, then a model and an effort. The choices depend on the previous menu.
@@ -2298,10 +2325,11 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   Rules, even when the five-hour guard pauses picks. Reset times use your clock. A reading that needs attention
   appears with the faults or warnings above.
 - Open **Telemetry › AI CLIs** to see which versions and binary paths the Conveyor service uses for `claude`, `codex`, `opencode`
-  and `antigravity`. On an SSH setup, each CLI card shows **Host** and **Local**. **Drift** marks versions that
+  and `antigravity`. Each card has a coloured CLI chip. A long path shows its start and end. Hold the pointer
+  over it to read the full path. On an SSH setup, each CLI card shows **Host** and **Local**. **Drift across hosts** marks versions that
   differ. The badge counts updates and versions below the minimum on each machine. **Latest version unknown**
   adds nothing to the count. The live feed refreshes the cached versions. Open the view for a fresh status
-  reading, including busy cards and other processes. Open **Update history** below the cards to see earlier updates.
+  reading, including busy cards and other processes. Open **Update history** above the cards to see earlier updates.
   Members have read-only access.
   Admins can select **Check now** to refresh the versions, badge and **Checked** time. The badge
   updates even if you open **Health Status** before the check ends. Only admins
@@ -2397,7 +2425,7 @@ Set up the first project on a machine with `conveyor setup` ([Setup](setup.md#se
 Board admin can add existing projects or create new projects on the Board. Non-admins see a note that an admin is
 needed to add a project.
 
-To open the wizard, click **Add project** in the **Show** scope menu in the top bar or in
+To open the wizard, click **Rules › + Add project**, or click **Add project** in the **Show** scope menu or in
 **Telemetry › Projects & Foremen** (`?tab=rules&view=add-project`).
 
 The wizard walks through six steps. Nothing changes on the build machine, in Git, or on the tracker until you confirm
@@ -2497,7 +2525,7 @@ The wizard warns you about the missing backup and missing pull requests before y
 
 ## Set up a new repository
 
-Until you set up a repository, the **Rules** tab opens on its **Onboarding & Setup** view, which shows the setup, and
+Until you set up a repository, the **Rules** tab opens on its **Setup Wizard** view, which shows the setup, and
 the tab's mark shows 1. In the other views of the tab, the line above the panels says that the project is not set up:
 click **Set up** on it to go back to the setup. No other
 tab shows the setup, and the Board does not open the Rules tab by itself. With **All projects** under **Show**, the
@@ -2516,7 +2544,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
    Judge, Findings the Judge always accepts, Fix P3 review findings, Auto-pick models by card group, Card account, Review account and Serena.
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
    Step 0 picks a preset or project that sets it.
-3. **Belt & lanes**: Cards at once, Lanes and Quiet hours.
+3. **Belt & lanes**: Cards at once, Quiet hours and Lanes.
 4. **Testing & checks**: Lint check, What the review will check, Run the Test step,
    Skip Test step at 1 card at once,
    Card Spine, Run tests in the Test step only, Stop a card's tests at the first failure,
@@ -2603,8 +2631,8 @@ this repository yet**. Its **Set up** button shows the setup again and moves the
 **Finish** records the setup in the project's control record. The setup closes and the focus moves to the page title.
 When a newer Conveyor has a
 rule that you did not set, the setup does not show by itself, and the Rules tab stays on the **Rules** view. The
-**Onboarding & Setup** button shows **<n> new**. A line on the Rules tab says **<n> new rules to review**. Its
-**Review** button, or the **Onboarding & Setup** button, shows the setup, titled **New rules for <owner/repo>**, with
+**Setup Wizard** button shows **<n> new**. A line on the Rules tab says **<n> new rules to review**. Its
+**Review** button, or the **Setup Wizard** button, shows the setup, titled **New rules for <owner/repo>**, with
 only the steps that hold the new rules. It opens on the first of these steps. Click **Back** to show Step 0.
 The setup changes only the rules it asks. A rule that you set before keeps its value, also when you pick a preset
 or a project on Step 0. When the control record marks a rule as set while the setup
@@ -2612,7 +2640,7 @@ is open, for example after a setup on another page or `conveyor.sh control onboa
 rule and keeps the step that it shows. The build machine refuses a change from the setup to a rule that
 is already set, and the setup shows its reason, such as **land-as is already set; the setup does not change it**.
 
-When all the rules are set, the **Onboarding & Setup** view shows a **Setup complete** card. Its **Back to Rules**
+When all the rules are set, **Setup Wizard** shows the completed steps beside **Setup complete**. Its **Back to Rules**
 button shows the Rules view. The card changes no rule. When the project's engine keeps no setup, a line says so in place
 of the card.
 
@@ -2640,29 +2668,29 @@ If you drop entries in Self-heals, the Board lists the waves it finished and nam
 If the build machine accepted an issue from the Tests tab but the reply lost its text, the Board says **Done**
 and closes the form. Check the issue list before you file it again.
 
-Until you set up the project, the Rules tab opens on its **Onboarding & Setup** view
+Until you set up the project, the Rules tab opens on **Setup Wizard**
 ([Set up a new repository](#set-up-a-new-repository)).
 
-A bar at the top of the Rules tab shows one view at a time: **Rules**, **Lanes**, **Presets**, **Onboarding & Setup**,
-**Model prices** and **Projects**. Each button shows a count: the rules that differ from the preset in force, the
-cards at once, the presets, the
-rules to review in the setup (**<n> new** for a project set up before), the models with no price, and the projects that
-**Projects and Foremen** shows (one when **Show** names a project). The view you choose stays in the address (`?view=`),
+The tabs at the top open **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard**
+and **Model Prices**. Admins can open **+ Add project** to start the project wizard.
+The tabs show the daily dollar limit, the rules that differ from the preset, the cards at once, the presets,
+the rules to review and the models with no price. The view you choose stays in the address (`?view=`),
 so a reload or a link opens it again. Another tab removes `?view=` from the address. A link to a rule (`?rule=`) opens the Rules view at the group of that rule, and
 opens the Rules panel if it is closed. A link to a group (`?group=`, for example `?group=automation`) does the same at
-that group. `?view=settings` is a second name of the Rules view. **Onboarding & Setup** opens the setup, also when the project has new rules to
+that group. `?view=settings` is a second name of the Rules view. **Setup Wizard** opens the setup, also when the project has new rules to
 review.
 **Set up later** and **Finish** show the Rules view, or the first view with a visible panel when Rules is hidden in
-**Customize**. **Projects** opens **Projects and Foremen**. The **Lanes** view
+**Customize**. The **Lanes** view
 shows the lanes of the project (**Belt & lanes**, below). In the
 bar, type in **Search any rule** to go to the Rules view and show only the rules that match, from all the rules, also
-when **Modified from preset** was on. This box and the search box in the Rules panel show the same text. The chip
+when **Modified from preset** was on. The chip
 beside the search box opens **Presets**. It shows the preset and version in use. The next chip shows how many rules differ. When you show all
 projects, the bar is not shown, and the tab shows all its panels with the project choice.
 
 Under the view buttons, a summary strip shows five tiles: **Active preset**, **Belt & lanes**, **Models & AI**,
-**Landing & push** and **Spend & limits**. The tiles show the preset, the cards at once, the Builder model,
-where landed cards go and the weekly limit pause. **Active preset** opens Presets. **Belt & lanes** opens Lanes.
+**Landing & push** and **Spend & limits**. The tiles show the preset, the cards at once, the Builder and Reviewer models,
+where landed cards go and the daily dollar limit. The second lines show the preset version, reserved cores and quiet
+hours, Judge and Auto-pick, push settings and the weekly and 5-hour limits. **Active preset** opens Presets. **Belt & lanes** opens Lanes.
 Each other tile opens its group in Rules.
 
 For split limits, batch landings, dollar limits, Self-heals expiry and batch size, click **−** or **+** or type
@@ -2670,11 +2698,13 @@ a whole number. In Rules, press Enter or leave the field to save. In All project
 
 ### All projects
 
-**All projects** is the first panel of the Rules tab, full width, with the chip **This machine**. It shows in the
-**Projects** view of the bar, above **Projects and Foremen**. In **Projects and Foremen**, each project shows its state
-as a chip, then the measures **Cards at once** (the cards running of its limit, with a bar), **Landed today** and **Cost today**. Its rules
-show as the measure **Rules: builds**, a **Follow-ups** or **No follow-ups** chip and the measure **Never**. Its seats
-show as three measures: **Builder**, **Reviewer** and **Judge**, each with its model, or "off" for a judge that is off.
+**All projects** shows the daily dollar limit and the update policy for this machine. Each colour on the spend bar
+shows one project's share. The table below shows each project's own limit and how much of it remains.
+The bar turns amber at 80% of the project's limit.
+The **Projects matrix** compares priorities, labels to skip, slots, cards landed today, spend, seats and state.
+If a project pauses, its row says why and how to resume. If Conveyor cannot read the settings, the row tells you
+which command to run. Open a project's Board
+or its rules from its row. **Foremen & pending wakes** lists the wakes each Foreman has yet to answer.
 **Raise or turn off the limit** in the machine head opens
 that view.
 
@@ -2692,10 +2722,11 @@ that view.
   Pin & Rollback** tab. Members see a note that an admin manages pins.
 
 - **All-projects daily dollar limit**: **Off** or **On**, a `$` field in whole dollars from 1 to 100000, and **Save**.
+  With the limit on, type an amount or select $50, $80, $120, $200 or $500. Click **Save** to apply it.
   When today's spend of every project on the machine together reaches 90% of the limit, no project starts a new card.
   Cards running finish. Picking starts again at midnight, or when you raise or turn off the limit. A bar shows today's
   spend, with a mark at the 90% point, and three measures under it: **Today** "$412.30 of $800.00", **Of the limit**
-  "52%" and **The pause comes at** "$720.00". The bar shows in the warning colour when the limit paused the picks. When you save a higher limit, the bar
+  "52%" and **The pause comes at** "$720.00". The bar has a warning border when the limit paused the picks. When you save a higher limit, the bar
   leaves the warning colour at once if the spend of today's steps with an exact price is under its new mark. The pause
   counts only the steps
   with an exact price, so a day with estimated steps can pass the mark before it pauses. **Save** is off until you change
@@ -2710,7 +2741,7 @@ The note below the limit shows the default path of the build machine's host file
 ### The Rules panel
 
 The **Rules** panel holds the settings. At its top, a line says when each change is saved. In every view of the Rules
-tab, the bar at the bottom of the window shows the last change you made here, with **Undo** when you can undo it.
+tab, the search row shows the last change you made here, with **Undo** when you can undo it.
 As an **Undo** of a setting saves, the build machine checks that
 no other save changed that setting since your change. This includes the settings in the project's
 `.conveyor/project.json`, such as the standing kinds, the split limits and the lists of **Auto-pick models by card
@@ -2718,19 +2749,19 @@ group**. When another save changed it (from another
 tab, or with `conveyor.sh`), the **Undo** keeps that save, saves nothing and says so, and **Last change here** shows no
 **Undo** for that change. The **Undo** of a lower **Cards at once** puts back the cap and the lanes it closed in one
 save: both, or neither. **Undo** asks for a second click when it would skip queued issues. It does nothing if the lanes have changed since.
-What happens to that **Undo** shows in the view you are in. In **Projects** and **Onboarding & Setup**, it shows in the bar. The bar stays until something else is said, also when no **Undo** is
+What happens to that **Undo** shows in the view you are in. In **All projects** and **Setup Wizard**, it shows in the bar. The bar stays until something else is said, also when no **Undo** is
 left.
 
-Above the rules are a search box and a row of group buttons: **Issue tracker** first, then the seven rule groups. A dot on a group button shows that a rule in that
+Above the rules is a row of group buttons, **Issue tracker** first, then the seven rule groups. A dot on a group button shows that a rule in that
 group differs from the preset in force. Click a group to show its rules under the buttons. Under the group name, a
 line shows how many rules and parts it shows, and the project, such as `9 rules · 3 sections · owner/repo`. In a
 group, each part of its rules is a card with a heading of its own and the number of its rules that show. You change
-each rule there, in its row. Type in the search box to
+each rule there, in its row. Click **?** beside a rule to read its longer help. Type in the search box to
 find a rule in all the groups. Type a provider name such as GitLab and click **Open Issue tracker** to edit its settings.
 The search reads the group name, the part heading, the rule name, the words under it,
 the names of its choices, the rule key and some more words for the rule, such as `budget`, `PR`, `github`, `claude` or
 `flaky`. Only the rules that match show, and a group with no match hides. When no rule matches, a line says so. Click
-**Modified from preset** beside the search box to show only the rules that differ from the preset in force, in all
+**Modified from preset** beside the groups to show only the rules that differ from the preset in force, in all
 the groups. The button shows how many there are. Click it again to turn the filter off: the search, or the group you chose,
 shows again. The group you chose, the
 search text and this filter stay only while the page is open.
@@ -2882,7 +2913,7 @@ for the capability comparison table.
      starting shape they are, or **Custom**, and the kinds of each lane, such as **Card 1: 2 kinds · Card 2: open**
      (the first six lanes, then how many more). Click **Open the Lanes view** to change them.
 
-     The **Lanes** view shows **Cards at once**, **Lanes** and **Quiet hours**. Click **+ Add lane** to raise
+     The **Lanes** view shows **Cards at once**, **Quiet hours**, the kinds, the lanes and the queue. Click **+ Add lane** to raise
      **Cards at once** by one. **Lanes** shows one
      lane for each card at once, up to 100, with the kinds of card that each lane can start
      ([Lanes](configuration.md#lanes)). The lanes
@@ -3075,16 +3106,16 @@ how to change it. Conveyor prices each step of a card with these prices. Each re
 With no cache write price, a 5-minute cache write costs 1.25 times the input price. A 1-hour cache write costs twice
 the input price. A price shows up to 4 decimal places.
 
-- The head line has one chip: "Each model in use has a price", or how many models in use have no price.
 - One tile for each seat: **Builder**, **Reviewer** and **Judge**. A tile shows the model of that seat, its ID, its
   input and output price in large figures ("$4 in", "$20 out"), and its cache read and cache write prices. A chip
   shows where the price comes from: "Built-in", "Set here" (your price, in the pack) or "No price" (each figure is
   a dash). Two seats on one model show that model in both tiles. A seat with no model says "no model set".
+- **Models in use** lists the seat models and says how many models in use have no price. In each price table,
+  the bar shows the output price. **Est. card** compares models for a card with 100,000 input tokens,
+  10,000 output tokens and no cache. A dash means the price is unknown.
 - **Also ran in the last 30 days** has one line for each model that this project's card sessions used and that no seat
   has. A model that the Tests step or the research lane is set to, and that no card session used, is in the fold
-  below. A line shows the model's name, its input and
-  output price ("$2 / $10") and the chip of where its price comes from. Press a line to open it: its ID, its marks
-  (Tests, research lane, or the number of sessions in the last 30 days), its other IDs, and its buttons.
+  below. Click the model name to see its ID, marks, other IDs and fast mode details.
 - **N other models, not in use** is a fold. Open it to see **Find a model**, **+ Add model** and the first 8 models.
   Type a model's ID, display name or one of its other IDs in **Find a model** to see up to 40 models that match. The
   fold lists first each model that a seat or the project's model list offers with no price
@@ -3110,13 +3141,13 @@ the input price. A price shows up to 4 decimal places.
   shows **This is…** and **Add as new model**.
 - A model's fast mode is a line in its tile or open line, with **Edit :fast**. A fast mode whose model has no price
   has a tile or line of its own. A seat that is set to a fast mode, by its ID or by an alias, shows the fast mode's
-  price in its tile, and **Change this price** changes that price. When card sessions used that model at its
+  price in its tile, and **Edit** changes that price. When card sessions used that model at its
   standard price, the model is a line under **Also ran**.
 - An OpenCode model says where its price comes from: "As OpenCode reports" (the default), "Set here" (**Set my
   price**; **Back to OpenCode's** undoes it), or the price of a known model, when you mark the ID with **This is…**.
   An OpenCode model that you add with **Add model** is like any added model.
 
-**Change this price** opens the price in place, in its tile or line: the display name, other IDs, and the four prices
+**Edit** opens the price in place, in its tile or line: the display name, other IDs, and the four prices
 (Input, Output, Cache read and Cache write, each "$ per 1M"). **Save** saves the changes and **Cancel** drops them. A
 price set here has **Reset to built-in**, which puts back the built-in price. When built-in prices change,
 Conveyor recalculates stored card costs. When two seats have one model, a change
@@ -3136,8 +3167,8 @@ days, has no price.
 
 **+ Add model** adds a model that the Board does not know: its ID as sessions report it, a display name, a provider,
 and its prices. "Same price as…" copies the prices of a known model. **Save model** saves it. You cannot add an ID that is an alias of
-a model in your pack: first open **Change this price** on that model and remove the ID from its Other IDs. When the ID
-belongs to a model with no line of its own (a fast mode, or a model with no price), there is no **Change this price**
+a model in your pack: first open **Edit** on that model and remove the ID from its Other IDs. When the ID
+belongs to a model with no line of its own (a fast mode, or a model with no price), there is no **Edit**
 and no Other IDs: remove the ID with `conveyor.sh prices alias <model> remove <id>`. An added model is priced like a built-in one, has
 an "added" mark when its line is open, and has **Remove**.
 
@@ -3240,22 +3271,28 @@ If you stop a Self-heals check, Conveyor counts the calls that reported usage. I
 you stop a fix during a session, the run shows no price.
 Calls with no record stay out of these rows.
 
-In **Telemetry › Cost & Judge Replay**, **First review GO** appears beside the spend figures.
+In **Telemetry › Cost & Judge Replay**, **Cost of cards today** also shows what Claude and Codex
+sessions cost across all projects on the machine that runs the Board. The line names the machine.
+It includes requests outside project folders. If there were no requests today, the Board hides the line.
+If the Board cannot read all requests, it shows a warning. An unused CLI needs no session folder.
+**Limit week** appears under the seven-day card cost. A green **Landed** chip
+marks each landed card in the table. **Retried** has a warning chip. **First review GO** appears beside the spend figures.
 It shows the share of reviewed cards that passed on the first review and landed in the last 7 days.
 The tile appears only if a reviewed card landed in that period.
-Under **Landed in the last 7 days**, the green tiles count cards that landed after 1, 2, 3 or more reviews.
-**Unpriced steps** lists the steps that the figures leave out. Count tiles show how
+Under **Landed in the last 7 days**, the tiles count cards that landed after 1, 2, 3 or more than 3 reviews.
+**Unpriced steps** lists the steps that the figures leave out. Chips show how
 many steps each figure leaves out, such as **1** today. **Per card, last 7 days** is a table with a row for each card: **Card**, **Status**, **Runs**, **Today** and
-**7 days**. The **Cost** panel then shows **Cost by card group and builder model**: one row for each group and
+**7 days**. On a phone, scroll the table sideways to see all five columns.
+The **Cost** panel then shows **Cost by card group and builder model**: one row for each group and
 builder, with its cards, the spend per landed card, the share of cards that landed with no retry, the review rounds
 per landed card and the cards still open. The spend is all the steps of those cards, also the steps of the earlier
 blocked, stopped and retried cards of the same issue. A card is still open when it is on the belt or blocked; a card
 that you retried or stopped is not. When one of the steps has no price, the spend is "unknown" ([Pick settings](configuration.md#pick-settings)).
 
-Beside that table, the **Cost** panel shows **Judge replay** for each project. It shows the last replay as measures:
-**Model**, **Effort**, **Ran**, **Agreed with the recorded judge** (the findings that the replay judge ruled on as
-your judge did, with a bar), **Cost** and the cost of the recorded judge. Count tiles show the reviews and the
-findings with no answer. When reviews were left out, a reason block **Left out** says why. Each finding where the
+Below that table, **Judge replay** shows the model, effort, time and review count of each project's last replay.
+The ring shows how often the two judges agreed. The bars compare the cost of the replay with the cost
+of the recorded judge on the same reviews. The panel counts findings with no answer and reviews left out.
+When reviews were left out, a reason block **Left out** says why. Each finding where the
 rulings are different shows its issue as a link, then the ruling of **The recorded judge** and the ruling of **The
 replay**, each as a chip, and the replay judge's reason in a reason block. Choose a model and an effort, then click **Estimate the cost**. The panel shows the estimate, and **Run the
 replay**. Click it two times to start the replay. Only an admin can start a replay. The result shows in the panel when the replay ends ([Judge replay](configuration.md#judge-replay)).
@@ -3347,7 +3384,7 @@ not shown. On a phone, the menu and **Overwrite** are on a line of their own.
 The list of presets is on the left. Type in **Find a preset** to show only the presets with those words in the name or
 the description. **All**, **Built-in** and **Saved** choose the kind, and each shows its count. Each preset is a card.
 A card shows the name and version, a **Built-in** or **Saved** chip, an **Active here** chip when this project uses the preset, all of
-the description, and up to 4 chips that sum up the rules of the preset, for example "2 cards", "Start: Held", "Target:
+the description, model chips in the colours of their programs, and up to 4 chips for rules such as "2 cards", "Start: Held", "Target:
 PR" or "$20/card". It also shows the changes of the preset against the rules now (**Same as now** when it has none)
 and **Used by**: the projects on this machine that use it. Click a card to pick the preset. A long list scrolls in its
 place.
@@ -3375,7 +3412,8 @@ downloads the preset file, and **Copy the command** copies the `conveyor.sh pres
 an account and the machine of the release suite: read it before you share it. **Used by** names the projects that use
 the preset.
 
-**Presets on this machine**, under the list, shows each project on this machine and the preset that it uses. A project
+**Presets on this machine**, under the list, shows each project on this machine and the preset that it uses.
+**Rule Drift** shows how many rules differ from the preset version that the project applied. A project
 with no preset shows **Custom rules**. Choose a preset in the menu of a project and press **Change preset**. This
 applies that preset to that project with none of its rows cleared, and with its own **Undo**. As with **Apply**, the
 build machine still keeps any rule it cannot change, such as a refused test-rule pair or a seat whose CLI is not
@@ -3801,11 +3839,11 @@ it resets at HH:MM", in your Board time zone. Click **Merge the pull request** a
 
 ## Release
 
-The Release view on Live Floor uses fixed panel widths. It shows one card for each project that releases with
-Conveyor: a project whose `main` has a `docs/releases/` folder. Other projects do not show. When no project releases
+On Live Floor, **Release** shows one card for each project whose `main` has a `docs/releases/` folder.
+Each button acts on its own project. When no project releases
 with Conveyor, the panel says "No project releases with Conveyor."
 
-The answer under the version buttons clears when a run starts or ends.
+The answer in the version box clears when a run starts or ends.
 
 An address that ends with `#release-notes` opens the Release panel. The release
 notes link in `/pulse` has this address. With `?notes=<version>` in the address, the version field of the project that
@@ -3814,16 +3852,18 @@ with that draft shows it. The other projects show their next version. The page t
 that `?notesOf=` names (for that version, or for its next version when that draft is gone). With no `?notesOf=`, it goes
 to the first project that shows that version, or, when none shows it, to the first project in the list that shows notes.
 
-The top row of a card shows the project, its newest release tag (or "No release yet"), the number of changes since that
-tag, and one status. The status is the first of these that applies: Suite failed or Suite passed while the run makes
+The version box shows the project, **Current tag** (or "No release yet"), **Next version**, the number of commits
+since the tag and the status chip. The box centres the version details above the release buttons.
+The status chip shows the first of these that applies: Suite failed or Suite passed while the run makes
 the coverage map or `release-prep` ends after its suite, Suite running (only while its tests run), Drafting notes (or Checking main when the version has
 notes, Setting up the suite while `release-prep` sets up the machine of its suite or uses a pass with no test run, or
 Release under way while `release` runs no tests), Suite failed, Main moved since the suite, Waits on its
 notes card, Released, Notes missing, Suite not run, Ready to release.
 
-Under the top row are three numbered steps. Each step has a mark: done, failed, in progress or to do.
+Below the version box and any Diff Scan warnings, three numbered steps each have a status chip.
 
-1. **Release Notes**: the notes draft `<version>.md` in the state folder, "drafted", or
+1. **Release Notes** has **Preview & Edit Notes** when notes exist and **Show N changes** when there are changes.
+   The step shows the notes draft `<version>.md` in the state folder, "drafted", or
    `docs/releases/<version>.md` on `main`, "written". With neither, the step says "missing: Draft notes writes it".
    The release writes the draft into its release commit as `docs/releases/<version>.md`. A run that an older version
    of Conveyor started can still wait for a card that adds the notes to `main`. Then the step is in progress, names
@@ -3839,8 +3879,8 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    refused, the failure reason shows under Full Release Suite, and **Release** does not count that run as a passed suite. While the suite runs, the measure **Test files** shows the test files done of all the test files, with a bar. A **Release** that uses
    a suite that passed or failed before runs no test file. It shows this bar from that suite's log when the release log
    has file totals. When `release-prep` reused an earlier green run and wrote no release log, the Board has no file
-   total and shows no bar. A red
-   count tile shows the number of files that failed, and their names are under it. **Fixes of this run** is a measure
+   total and shows no bar. When the suite ends with file totals, its chip shows files done out of all files and
+   how many failed. The bar shows passed, failed and remaining files. The step lists the failed files. **Fixes of this run** is a measure
    of the fix cards that landed of all the fix cards. A test case that ran out of time shows as "<case>: timed out". When release-prep runs the failed
    cases again, the step says how many of the failed cases are done, and what runs now, with when it last moved.
    Each failed case runs again one time. The bar then shows the test files of the run now. Under it, a "First run:" heading shows. Below the heading are the number of test
@@ -3856,7 +3896,8 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    suite runs again when their commits are on the branch it tests and no other card is open; "The suite runs again
    now" when Conveyor has started it; or, when a fix card was closed with no landed card, that the release waits for
    the Foreman.
-3. **Release**: the tag and the GitHub release.
+3. **Release** shows the tag and the GitHub release. The **Release** button here and the one in the version box
+   do the same thing. When the button is disabled, the step says why.
 
 When a run stops, each reason that it gave shows under its step: a notes reason under step 1, a suite reason under
 step 2, other reasons under step 3. The reasons show only while the version field has the version of that run.
@@ -3866,9 +3907,9 @@ than the newest tag. If there is none, it is the next minor version after the ne
 version, the card shows the steps and the buttons for that version. When the version has no notes draft in the state
 folder and no notes on `main`, a line under the field says so.
 
-The card has two buttons, in this order. The first writes the notes draft and runs the suite, or runs the suite. Its label follows the state: **Draft notes**,
-**Run the full test suite**, **Run suite again** or **Run again on the new main**. The second is **Release** with the version (for
-example **Release 1.0.0**). Click a button, then click again.
+The first button in the version box writes the notes draft and runs the suite, or runs the suite. Its label follows the state:
+**Draft notes**, **Run the full test suite**, **Run suite again** or **Run again on the new main**.
+**Release** shows the version (for example **Release 1.0.0**). Click the same button twice.
 
 When the button runs the suite, the second click asks "Run the test files one by one or in parallel?". This applies to
 **Draft notes**, **Run the full test suite**, **Run suite again**, **Run again on the new main**, and **Release** when it runs the suite first. Click
@@ -3893,9 +3934,10 @@ rule on this machine, the question has no machine part.
 
 While a run goes on a devbox or a box over ssh, step 2 shows a line with the machine, the box (the lease of a devbox,
 the address of an ssh box), the commit and when the run started. Under it are the steps of that machine, each a chip:
-**Start** (with its time), **Set up** (with its time), **Check out**, **Run**, **Make the
-coverage map** (only when the run makes one), **Bring back results** and **Give back the box**. A finished step is green, the step now is blue. A run on this machine shows no
-such line and no chips.
+**Start**, **Set up**, **Check out**, **Run suite**, **Coverage map** (only when the run makes one), **Bring back**
+and **Give back box**. The chips show the time for each step that has one. A finished step is green, the current
+step is blue and a failed step is red. After the suite ends, step 2 keeps the machine name and chips.
+A run on this machine shows no machine chips.
 
 When the machine fails to start, set up or check out, no test runs. The status is Suite not started. The chip of the
 failed step says why, for example "Start · not logged in to Namespace". One line says what to do. For a login, it says
@@ -3909,7 +3951,7 @@ To release from the panel:
 1. Make sure that the field has the version to release.
 2. If **Release** says "needs the release notes draft <version>.md in the state folder", click **Draft notes**.
    Conveyor writes the draft to `release/<version>.md` in the state folder, then runs the suite on the head of `main`.
-   No card starts, and nothing waits. The notes show under step 1. In `/pulse`, the line `Release notes <version>`
+   No card starts, and nothing waits. In step 1, click **Preview & Edit Notes** to read the notes. In `/pulse`, the line `Release notes <version>`
    on the actions tab ends with a Board address that names the project and the version and ends in
    `#release-notes`. That address opens this panel at those notes, under step 1 of that project
    ([/pulse](units.md#the-actions-tab)). For a version whose notes are already on `main`,
@@ -3930,30 +3972,25 @@ To release from the panel:
    click again. A **Run full test suite** that passed on the head of `main` also counts: step 2 says "The full test
    suite passed on <commit>", and the release uses that pass.
 
-**Release** is disabled until it can run. Its text says what it waits for. For a version that is released already, it
+**Release** is disabled until it can run. The button in the version box says what it waits for. For a version that is released already, it
 says "v<version> is already released". After a run ends, it can still give back its box and remove its work folder.
 Until then, the run button and **Release** stay disabled, and **Release** says "the run of <version> still ends".
 **Release anyway** does not show, and **Release without tests** is off.
 
 `release-prep` scans the changes since the newest tag for known bug patterns ([Releases](releases.md#making-a-release)).
-When the scan found 1 or more warnings, the **Diff Scan Warnings** box appears below the release controls. It says
-the tag and the commit of the scan and how many warnings it found. Under that, it lists the warnings in `items` of
-`release/run.json` (at most 20). The record keeps any further warnings in `more`. For each listed warning, the box
-shows its kind (trap, pattern or cascade), its pattern, its severity when it has one, its file and line, and what it
-found. When the project is on GitHub, the file and line is a link to that line in the commit of the
-scan, so the link still finds the line after it moves on the main branch. When the scan found more warnings than the box lists, the last line says how many it does not
-list. **Open the Diff Scan** under the list opens the [Diff Scan](#diff-scan) panel on the Tests tab, with the focus on
-it.
-Read the warnings before you release. They do not stop the release, and **Release** stays as the notes and the suite
-make it. The box does not show when the scan found no warnings, when the scan failed or when the project has no
-release tag.
+A yellow **Diff Scan Warnings** line below the version box shows the count and a summary of the warnings.
+It gives the kind, pattern, severity when known, file and line. On GitHub, each file link goes to the line in
+the commit that the scan read. Click **Open the Diff Scan** to read the full list in [Diff Scan](#diff-scan) on the Tests tab.
+
+Read the warnings before you release. They do not stop the release. The line does not show when the scan
+found no warnings, when the scan failed or when the project has no release tag.
 
 - **Draft notes**, **Run the full test suite**, **Run suite again** and **Run again on the new main** run `conveyor.sh release-run prep <version>`. Conveyor
   runs `conveyor.sh release-prep <version>` and nothing more. If the version has no notes in the state folder and none
   on `main`, it writes a draft of them to the state folder. Then it runs the suite on the head of `main`: the whole suite, or only some of its files
   ([Releases](releases.md)). An earlier suite run is a release's, a Run full test
   suite's or a Push landed's. When one of them passed on that same commit, no test runs. Step 2 says which: "Reused
-  the green run of <time> on <commit>", "Reran 1 file, reused 2 passed files from <commit>" or "Ran the whole suite".
+  the green run of <time> on <commit>", "Reran 1 file, reused 2 from <commit>" or "Ran the whole suite".
   These buttons do not release.
 - **Release** with the version runs `conveyor.sh release-run <version>`. The second click is your yes to the release.
   When the suite of that version passed on the head of `main`, and `main` did not move after it, Conveyor uses that
@@ -3969,15 +4006,15 @@ release tag.
   tests: click again`. A second click within 5 seconds runs `conveyor.sh release-run skip <version>`, with you as
   `<who>`. After 5 seconds the button forgets the first click. The head of the panel then says "released without the
   test suite". See [A release without the test suite](releases.md#a-release-without-the-test-suite).
-- **Release anyway** shows beside a failed suite on the head of `main`. A release that was refused after that failed
+- **Release anyway** shows in the version box and step 3 for a failed suite on the head of `main`. A release that was refused after that failed
   suite keeps it: step 2 still shows the suite as failed, with its mode. The first click shows the failed files and
   cases. The second click is your yes to release over them: Conveyor runs `conveyor.sh release-run anyway <version>`,
   and the release names you and the failures. The status of the suite stays failed
   ([A release over a failed suite](releases.md#a-release-over-a-failed-suite)).
 
-**Stop** shows while a run is in progress, and while a run waits for other open cards. During a
-run, a second click stops the processes of that run. Conveyor itself continues. During a run on a devbox, the line
-beside it says that Stop stops the run on the devbox and gives the box back.
+**Stop** shows in the version box while a run is in progress. A second click stops the processes of that run.
+Conveyor itself continues. For a devbox, step 2 says that Stop stops the run and gives the box back.
+**Stop** also shows while a run waits for other open cards.
 
 While a run that an older version of Conveyor started waits for its notes card, **Stop** shows in the notes step.
 After a second click, the wait ends. If the run started again before the click arrived, Conveyor stops nothing and the
@@ -4961,7 +4998,7 @@ If no scan found a warning, the heading shows no number. Read each row to see if
 When the scan found no warnings, the row says "no scan warnings". The row also says when no scan ran yet, when the
 last run was a `release`, which runs no scan, when the last run is a `release-prep` that has not written its scan yet,
 when the project has no release tag and when the scan failed, with the reason. The **Open the Diff Scan** link in the
-Release panel's **Diff Scan Warnings** box opens this panel.
+Release panel's **Diff Scan Warnings** line opens this panel.
 
 When the scan has a warning, the row says "These warnings do not stop a release. File a fix card for the real ones and
 dismiss the false ones." Under that line, a legend explains each kind that the table holds: a **Trap** is a pattern
@@ -5261,6 +5298,11 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   **Rules › Self-heals** opens **Automation & Foreman** for the project in **Show**. Set **Self-heals expiry** there.
   When a read fails, the tab keeps the last list and its read time.
 - **Checks & Auto-Fix** actions (`view=tools`): holds **Audit patterns**, **Run check now**, **Run comment fix with <fixer>**, their run boxes, and the **Queued follow-up sort log** outside the title line.
+  With several projects in **Show**, the two tools list the last run and cost for each project. Choose one project to start a run.
+  A dash means the run has no result for that count. A stopped check has no results. A stopped fix shows what landed before it stopped.
+  **Check Which Are Fixed** shows how many entries the check dropped, how many are still open and how many it marked fixed with no file change.
+  **Fix Comments & Docs Pass** counts fixes that landed from either model. **Escalated larger** counts entries sent to the second model.
+  **Judge rejected** counts entries the judge graded other than correct. The second model can fix an entry the judge rejected.
   **Open results** takes you to **Tests** › **Commit Patterns** without starting a scan.
   **Audit patterns** starts a pattern scan of the Self-heals list alone, for the project that the tab shows:
   click it, then click it again. The Tests tab of that project then opens (on Control Tower v2, at **Commit

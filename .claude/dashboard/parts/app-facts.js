@@ -30,15 +30,18 @@
     el.append(h('span', 'fact-label', label), v);
     if (of === undefined || of === null) { if (value instanceof window.Node) v.append(value); else v.textContent = String(value); return el; }
     const said = of === '%' ? String(value) : `${value} of ${of}`, x = amount(value), all = of === '%' ? 100 : amount(of);
+    const part = typeof share === 'number' && Number.isFinite(share) ? share : x !== null && all !== null && all > 0 ? x / all : 0;
+    v.append(said, ' ', factBar(part, said));
+    el.classList.add('fact-share');
+    return el;
+  }
+  function factBar(part, said) {
     const bar = h('span', 'fact-bar'), fill = h('span', 'fact-fill');
     bar.setAttribute('role', 'img');
     bar.setAttribute('aria-label', said);
-    const part = typeof share === 'number' && Number.isFinite(share) ? share : x !== null && all !== null && all > 0 ? x / all : 0;
     fill.style.width = `${Math.round(Math.max(0, Math.min(100, 100 * part)))}%`;
     bar.append(fill);
-    v.append(said, ' ', bar);
-    el.classList.add('fact-share');
-    return el;
+    return bar;
   }
   // A thing with a name: an issue or a card is a link chip (to href when it is a web address or one of this page's,
   // a GitHub page in a new tab; with no such href, the chip without a link); a file, a test, a rule, a lane or a commit
@@ -134,11 +137,17 @@
     return m ? { issue: Number(m[2]), name: m[0], url: swap(/[^/]+(\/-\/issues|\/issues)\/\d+$/, `${m[1]}$1/${m[2]}`) } : null;
   }
 
+  function slotPips(cap, used) {
+    const pips = h('span', 'slot-pips');
+    for (let i = 0; i < cap; i++) pips.append(h('i', i < used ? 'used' : null));
+    return pips;
+  }
+
   // Last, so that every name above is set before app.js reads what this part gives back.
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    Object.assign(app.findingText, { count, measure, named, names, issueRef });
+    Object.assign(app.findingText, { count, measure, factBar, named, names, issueRef, slotPips });
     return {};
   });
 })();

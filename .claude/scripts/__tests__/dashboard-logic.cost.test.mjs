@@ -4,9 +4,42 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
+const context = { window: { DASH_APP: { panel(panel) { this.cost = panel; } } } };
+vm.runInNewContext(readFileSync(new URL('../../dashboard/panels/cost.js', import.meta.url), 'utf8'), context);
+
+test('Cost hides an idle machine but keeps a zero-dollar request on its named machine', () => {
+  const sessions = { machine: 'board-01', todayRequests: 0, todayUsd: 0, weekUsd: 0, todayComplete: true };
+  const cards = { ...sessions, perCard: [] };
+  assert.equal(context.sessionToday(sessions), '');
+  sessions.todayRequests = 1;
+  assert.equal(context.sessionToday(sessions), 'Every session on board-01 today');
+  assert.equal(context.window.DASH_APP.cost.isEmpty({ sessions, cards }), false);
+  assert.match(context.sessionToday({ ...sessions, todayRequests: null }), /could not read/);
+});
+
+test('Cost showed landed and retried cards in grey and blocked cards as warnings', () => {
+  assert.deepEqual([...context.costChip('landed')], ['Landed', 'ok']);
+  assert.deepEqual([...context.costChip('blocked')], ['Blocked', 'bad']);
+  assert.deepEqual([...context.costChip('retried')], ['Retried', 'warn']);
+});
+
+test('the no-retry share was green even when every landed card needed a retry', () => {
+  const rate = (firstTry) => [...context.noRetryShare({ landed: 3, firstTry })];
+  assert.deepEqual(rate(0), ['0%', 'warn']);
+  assert.deepEqual(rate(2), ['67%', 'info']);
+  assert.deepEqual(rate(3), ['100%', 'ok']);
+  assert.equal(context.noRetryShare({ landed: 0, firstTry: 0 }), null);
+});
+
+test('Replay compares both costs on one scale and never claims savings against a zero or unknown price', () => {
+  const last = { agree: 42, findings: 46, recordedUsd: 2, usd: 0.5 };
+  assert.deepEqual({ ...context.replayFigures(last) }, { agreement: 91, change: -75, scale: 2 });
+  assert.equal(context.replayFigures({ ...last, recordedUsd: 0 }).change, null);
+  assert.equal(context.replayFigures({ ...last, usd: null }).change, null);
+  assert.equal(context.replayFigures({ ...last, findings: 0 }).agreement, null);
+});
+
 test('Cost keeps the card total separate and never counts an unpriced session as free', () => {
-  const context = { window: { DASH_APP: { panel() {} } } };
-  vm.runInNewContext(readFileSync(new URL('../../dashboard/panels/cost.js', import.meta.url), 'utf8'), context);
   const cards = { todayTokens: 90, todayUsd: 2 };
   const sessions = { outside: { Foreman: { tokens: 20, usd: 1 } }, buildCosts: [
     { Plans: { tokens: 5, usd: 1 }, 'Self-heals': { tokens: 2, usd: 1 },

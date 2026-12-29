@@ -433,7 +433,8 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
 }
 .sh-area-group + .sh-area-group { margin-top: var(--sp-3); }
 .sh-pane .sh-tool-item { gap: var(--sp-3); border-left-width: 1px; }
-.sh-pane .sh-tool-item .btn { margin-top: auto; order: 1; }
+.sh-tool-item > .sh-chk-head .btn:first-of-type { margin-inline-start: auto; }
+.sh-tool-item .btn { white-space: normal; overflow-wrap: anywhere; }
 .sh-pane .sh-rows, .sh-pane .sh-dropped { gap: 8px; }
 .sh-pane .sh-row { align-items: flex-start; padding: 12px 14px; border-radius: var(--radius); }
 .sh-entries .sh-open { flex-direction: column; align-items: flex-start; gap: 5px; }
@@ -480,17 +481,17 @@ button.sh-tile:hover { border-color: var(--accent); }
 button.sh-tile[aria-pressed="true"], button.fact-count[aria-pressed="true"] { border-color: var(--accent); background: var(--info-bg); }
 /* Checks & Auto-Fix pane (parts/heals-page.js, heals-check.js, heals-fix.js, heals-audit.js). */
 .sh-tools-pane, .sh-ssot, .sh-harm-section, .sh-dropped-section { display: flex; flex-direction: column; gap: var(--sp-2); }
-.sh-tools-bar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); }
-@media (max-width: 960px) {
-  .sh-tools-bar { grid-template-columns: minmax(0, 1fr); }
-}
+.sh-tools-bar { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
 .sh-distribution { display: flex; height: 6px; overflow: hidden; border-radius: var(--radius); }
 .sh-distribution > span { flex-basis: 0; min-width: 0; }
 .sh-distribution .sh-dot { display: block; width: 100%; height: 100%; border-radius: 0; }
 .sh-k-none .sh-dot { background: var(--muted); }
 .sh-detail .sh-proof { border-inline-start: 3px solid var(--info); }
 .sh-detail .sh-suggested { border-color: var(--ok); }
-.sh-tool-item { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
+.sh-tool-item { display: flex; flex-direction: column; gap: var(--sp-1); }
+.sh-tool-item > .sh-chips { flex-basis: auto; }
+.sh-tool-item > .sh-chk { padding: 0; border: 0; }
+.sh-tool-run { display: grid; gap: var(--sp-2); }
 .sh-sort-log { display: flex; flex-direction: column; gap: var(--sp-1); }
 .sh-sort-log-lines { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
 .sh-area-group { display: flex; flex-direction: column; gap: var(--sp-2); }

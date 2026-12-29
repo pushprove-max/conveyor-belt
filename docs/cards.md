@@ -1744,8 +1744,8 @@ starts with its level and `LIMIT CONFLICT:`, and the judge rules on it as on any
 Every finding that is declined is a line of the Declined list, with who declined it and why. A finding that the judge
 sorts as another kind than `harm` is not declined: it is on the self-heals list or the docs list (Harm or self-heals,
 above). The Board's Declined
-panel lists them, and "File as issue" files one as an issue (`conveyor/README.md`, Declined findings). A line's reason
-is in its own block under the finding, led by "Why the judge declined it" or "Why the code declined it". Each sentence
+panel lists them. "Build this finding (costs a build)" files one as an issue (`conveyor/README.md`, Declined findings).
+The reason appears under "Why it was declined" below the finding. Each sentence
 starts a new line, code shows in a code font, and a file and line in it opens that line on GitHub.
 
 `harm` findings still open after the last review become follow-up issues, as below, and these become cards of their

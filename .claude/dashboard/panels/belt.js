@@ -258,9 +258,7 @@
     const used = activeCount(d);
     const slots = tile('Active slots', num(d.cap) ? `${used} / ${d.cap}` : used, split);
     if (Number.isInteger(d.cap) && d.cap > 0) {
-      const pips = h('span', 'slot-pips');
-      for (let i = 0; i < d.cap; i++) pips.append(h('i', i < used ? 'used' : null));
-      slots.querySelector('.fact-value').append(pips);
+      slots.querySelector('.fact-value').append(ctx.text.slotPips(d.cap, used));
     }
     const spend = num(totals?.todayUsd) ? ctx.money(totals.todayUsd, totals.todayEstimate > 0) : 'Not priced';
     const priced = tile('Today spend', spend, num(totals?.todayUsd) && `${landed ?? 'Count not reported'} landed · ${used} active`);

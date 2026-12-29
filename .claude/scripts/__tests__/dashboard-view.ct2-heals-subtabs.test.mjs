@@ -167,6 +167,29 @@ test('finishing a fix run keeps the step times visible beside the results', () =
   });
 });
 
+test('switching to all projects keeps both tool results visible and disarms project actions', () => {
+  const w = show('?tab=selfheals&view=tools'), d = full();
+  $(w, '.sh-check-btn').click();
+  const run = { state: 'done', ended: AT, entries: [], counts: { open: 3, judgeLanded: 1, secondLanded: 1 } };
+  d.panels.declined.data.heals = [
+    { repo: 'sample', check: { ...run, usd: 0.25 }, fix: { ...run, usd: 1.5 } },
+    { repo: 'other', check: { ...run, usd: 0.5 } },
+  ];
+  next(w, d);
+  const [check, fix] = w.document.querySelectorAll('.sh-tool-item');
+  const texts = (el, sel) => Array.from(el.querySelectorAll(sel), (n) => n.textContent);
+  assert.deepEqual(texts(check, '.sh-chips .chip'), ['First reader', 'Second reader', 'Reconcile verdicts']);
+  assert.deepEqual(texts(fix, '.sh-chips .chip'), ['Pick comment entries', 'Fixer edits worktree', 'Judge verifies diffs', 'Ready to land']);
+  assert.deepEqual(texts(check, '.vfy-kpi-val'), ['—', '3', '—', '$0.25', '—', '3', '—', '$0.50']);
+  assert.deepEqual(texts(fix, '.vfy-kpi-val'), ['2', '0', '0', '$1.50']);
+  assert.match(fix.querySelector('[data-key="other"]').textContent, /other.*No run recorded/);
+  for (const sel of ['.sh-check-btn', '.sh-fixrun-btn', '.sh-audit']) {
+    const b = $(w, sel);
+    assert.ok(b.disabled && shown(b));
+    assert.match(b.textContent, /Choose sample or other first/);
+  }
+});
+
 test('Land the saved work needs two clicks and disappears after pruning', async () => {
   const id = 'ab1234567890', sel = '[data-act="heals-fix-land"]';
   const fix = { id, state: 'done', ended: AT, counts: { open: 1 }, models: {},

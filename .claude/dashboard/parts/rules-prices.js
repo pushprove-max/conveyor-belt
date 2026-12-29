@@ -17,7 +17,7 @@
   // the research lane's sessions ran (lane) is not listed, as the belt never runs it), one line a model; then the other
   // models folded (offered with no price, Claude, OpenAI and Other by family, newest first, then OpenCode), with Find a
   // model and + Add model: the first 8 show, and up to 40 that match what is typed. A line opens on a press. A tile and
-  // an open line have the fast mode's line (Edit :fast, Reset :fast), Change this price (the display name, other IDs
+  // an open line have the fast mode's line (Edit :fast, Reset :fast), Edit (the display name, other IDs
   // and the four prices, opened in place: Save sends what changed, `prices set`, `name`, `alias`; Cancel drops it;
   // Reset to built-in, `prices clear`, on a price set here) and Remove for an added model; an ID no model prices has
   // This is… (adds it as an alias of the model picked, the likely one picked first) and Add as new model. Every change
@@ -36,6 +36,11 @@
   // A gemini- ID is a model antigravity (agy) runs.
   const providerOf = (m, e) => (e && PROVIDERS.some(([k]) => k === e.provider) ? e.provider : m.startsWith('opencode:') ? 'opencode'
     : /^claude-/.test(m) ? 'claude' : /^gpt-/.test(m) ? 'openai' : /^gemini-/.test(m) ? 'antigravity' : 'other');
+  // The machine snapshot has model IDs and efforts, without the CLI.
+  window.DASH_APP.modelClass = (id, entry) => {
+    const provider = providerOf(id, entry);
+    return `cli-${provider === 'openai' ? 'codex' : provider}`;
+  };
   // The line a model is a version of (opus, sonnet; sol, astra), and its version as numbers, for newest first.
   const lineOf = (m) => { const x = /^claude-([a-z]+)-/.exec(m) || /^gpt-[\d.]+-([a-z]+)/.exec(m); return x ? x[1] : m; };
   const versionOf = (m) => (/^(?:claude-[a-z]+-|gpt-)([\d.-]+)/.exec(m) || [null, ''])[1].split(/[.-]/).filter(Boolean).map(Number);
@@ -173,8 +178,13 @@
     if (!p) { el.append(h('p', 'unknown', 'The model prices were not read.')); return el; }
     const P = priceFacts(p), also = alsoRan(P), seats = h('div', 'rules-price-seats');
     SEATS.forEach(([k, t]) => seats.append(tile(P, k, t)));
-    el.append(priceHead(P, also), seats);
-    if (also.length) el.append(h('h4', 'board-label rules-price-sub', 'Also ran in the last 30 days'), lines(P, also));
+    const active = [...new Set(ROLES.map((key) => P.seats[key]).filter(Boolean))];
+    const use = h('section', 'rules-box');
+    use.append(priceHead(P, also), lines(P, active.map((id) => [id, fastBase(P, id) ? 'model' : kindOf(P, id)])));
+    el.append(seats, use);
+    const recent = h('section', 'rules-box rules-recent');
+    recent.append(h('h4', 'group-title', `Also ran in the last 30 days (${also.length})`), lines(P, also));
+    el.append(recent);
     el.append(restBox(P, others(P, also)),
       h('p', 'board-from', 'With no cache write price, a 5-minute cache write costs 1.25 times the input price. A 1-hour cache write costs twice the input price.'));
     return el;
@@ -339,7 +349,7 @@
   const findOf = (P, m, more) => [m, P.nameOf(m), ...list(P.over[m] && P.over[m].aliases), ...(more || [])].join('\n').toLowerCase();
   const marks = (P, m) => [...(P.roles.get(m) || []).map((t) => S.ctx.chip(t, 'info')),
     ...(P.sessions.has(m) ? [S.ctx.chip(`${plural(P.sessions.get(m), 'session', 'sessions')} in 30 days`, 'quiet')] : [])];
-  // Change this price, open in place in its tile or line: display name and other IDs (not for a fast mode or an
+  // Edit, open in place in its tile or line: display name and other IDs (not for a fast mode or an
   // OpenCode model's own price), the four prices, and Save, Cancel and Reset to built-in on a price set here.
   function editRow(P, m) {
     const h = S.ctx.h, { over, built } = P;
@@ -420,14 +430,14 @@
   };
   // from: the prices the fields start at, for a fast mode the pack does not price (its row's second line). start: the
   // prices as opened, which Save compares with until a Save of this edit saves others (editSave). at: the place it is
-  // open in, a seat's tile (builder, reviewer, judge) or 'line'.
+  // open in, a seat's tile (builder, reviewer, judge) or a model row (line:<id>).
   const openEdit = (P, m, ratesOnly, from, at) => {
     const e = P.over[m] || {}, r = (ratesOnly ? (priced(e) ? e : from) : P.rateOf(m)) || {};
     const f = { ...Object.fromEntries(RATES.map((k) => [k, num(r[k]) !== null ? String(r[k]) : ''])), cacheWrite: startWrite(P, m, ratesOnly, from) };
     S.priceEdit = { model: m, at, ratesOnly, name: typeof e.name === 'string' ? e.name : '', aliases: list(e.aliases).slice(), alias: '', ...f, start: f };
     draw();
   };
-  // The model ID open in Change this price in the place at for id (id or its fast mode), or null.
+  // The model ID open in Edit in the place at for id (id or its fast mode), or null.
   const editIn = (at, id) => (S.priceEdit && S.priceEdit.at === at && (S.priceEdit.model === id || S.priceEdit.model === `${id}:fast`) ? S.priceEdit.model : null);
   // What id is: 'model' (a model of the built-in table or the pack; an OpenCode one only when the pack adds it), 'oc'
   // (an OpenCode ID: priced as OpenCode reports, at your price, or as the model it is marked as) or 'none' (no model
@@ -471,34 +481,67 @@
       h('span', 'board-from rules-price-cache', `cache read ${usd(r && r.cacheRead)} · cache write ${usd(r ? writeOf(r) : null)}`), ...more(P, id, kind, seat));
     return c;
   }
-  // The lines of items ([id, kind, class, note]), one a model.
-  const lines = (P, items) => { const ul = S.ctx.h('ul', 'rules-price-lines'); items.forEach((x) => ul.append(line(P, ...x))); return ul; };
+  // Keep the rate row and its full-width editor together when the table changes order.
+  function lines(P, items) {
+    const h = S.ctx.h, table = h('table', 'metrics-table rules-price-lines'), head = table.createTHead().insertRow();
+    for (const label of ['Model & aliases', 'In / 1M', 'Out / 1M', 'Cache R / W', ':fast in / out', 'Est. card', 'Actions']) head.append(h('th', null, label));
+    items.forEach((x) => table.append(line(P, ...x)));
+    return table;
+  }
+  // A fixed example makes the prices comparable even before a project has run a card.
+  const exampleCost = (r) => num(r?.input) === null || num(r.output) === null ? null : (100000 * r.input + 10000 * r.output) / 1e6;
   // One line a model: its name, input / output price and where it is from; a press opens it (S.priceOpen holds
   // line:<id>), with its ID, marks, other IDs and note, then what it has under them (more).
   function line(P, id, kind, cls, note) {
-    const h = S.ctx.h, li = h('li', `rules-price rules-price-line${cls ? ` ${cls}` : ''}`), b = h('button', 'rules-price-linebtn');
-    const key = `line:${id}`, ed = editIn('line', id), open = !!ed || S.priceOpen.has(key), { r, from } = priceOf(P, id, kind);
+    const h = S.ctx.h, li = h('tbody', `rules-price rules-price-line${cls ? ` ${cls}` : ''}`), b = h('button', 'rules-price-linebtn');
+    const key = `line:${id}`, ed = editIn(key, id), open = !!ed || S.priceOpen.has(key), { r, from } = seatPrice(P, id);
     li.dataset.model = id; li.dataset.group = `price:${id}`;
     b.type = 'button'; b.dataset.act = 'price-line'; b.setAttribute('aria-expanded', String(open));
-    b.append(h('span', 'rules-price-linename', nameIn(P, id, kind)), h('span', 'rules-price-lineprice', `${usd(r && r.input)} / ${usd(r && r.output)}`), source(from));
+    b.append(h('span', `rules-price-linename chip ${window.DASH_APP.modelClass(id, P.over[id])}`, nameIn(P, id, kind)), source(from));
     // Read at the press: its edit may have opened since the line was drawn.
     b.addEventListener('click', () => {
-      const now = editIn('line', id);
+      const now = editIn(key, id);
       if (!now && !S.priceOpen.has(key)) S.priceOpen.add(key);
       else { S.priceOpen.delete(key); if (now) S.priceEdit = null; }
       draw();
     });
-    li.append(b);
+    const row = li.insertRow(), model = row.insertCell(), cost = exampleCost(r);
+    model.append(b);
+    row.insertCell().textContent = usd(r?.input);
+    const output = row.insertCell();
+    output.append(usd(r?.output));
+    if (num(r?.output) !== null) {
+      const bar = h('progress');
+      bar.max = 80;
+      bar.value = r.output;
+      bar.setAttribute('aria-label', 'Output price per million tokens');
+      output.append(bar);
+    }
+    row.insertCell().textContent = r ? `${usd(r.cacheRead)} / ${usd(writeOf(r))}` : '—';
+    const fast = kind === 'model' && fastOf(P, id, P.over[id], priced(P.over[id]));
+    row.insertCell().textContent = fast ? `${usd(fast[0].input)} / ${usd(fast[0].output)}` : '—';
+    row.insertCell().textContent = cost === null ? '—' : `~${usd(cost)}`;
+    const actions = row.insertCell(), extra = [];
+    for (const part of more(P, id, kind, key)) {
+      if (part.matches('.rules-price-acts')) actions.append(part);
+      else {
+        const edit = part.querySelector('[data-act="price-fast-edit"]');
+        if (edit) actions.append(edit);
+        if (open) extra.push(part);
+      }
+    }
     if (!open) return li;
     const meta = h('div', 'rules-price-linemore'), als = kind === 'model' ? list(P.over[id] && P.over[id].aliases) : [];
     // An ID no model prices has its marks and sessions on the ID it is counted as (without a date or [1m]).
     meta.append(h('code', 'rules-price-id', id), ...(kind === 'model' && !P.built.has(id) ? [S.ctx.chip('added', 'quiet')] : []), ...marks(P, kind === 'none' ? P.priceAs(id) : id),
       ...(als.length ? [h('span', 'board-from', `also: ${als.join(', ')}`)] : []), ...(note ? [h('span', 'board-from', note)] : []));
-    li.append(meta, ...more(P, id, kind, 'line'));
+    const detail = li.insertRow().insertCell();
+    detail.colSpan = row.cells.length;
+    detail.append(meta, ...extra);
     return li;
   }
-  // What a tile or an open line has under its prices, for id (kind: kindOf) in its place at (a seat, or 'line'): a
-  // model's fast mode line, with Edit :fast and its Reset or Remove; Change this price, or the price open in it there;
+  // What a tile or an open line has under its prices, for id (kind: kindOf) in its place at (a seat or row key): a
+  // model's fast mode line, with Edit :fast and its Reset or Remove; Edit, or the price open in it there;
   // Remove for an added model. An OpenCode ID: Not <model>, Back to OpenCode's, or Set my price and This is…. An ID no
   // model prices: This is… and Add as new model, or Not <model> for a pack alias.
   // Remove :fast price of the fast mode m (<model>:fast), the pack's own price of it: `prices clear`, and an open
@@ -523,7 +566,7 @@
       else acts.append(button('Set my price', 'btn-quiet', 'price-oc-set', `Set your price of ${id}`, () => openEdit(P, id, true, undefined, at)), ...thisIs(P, id));
       return out;
     }
-    // A seat on a fast mode of a model: Change this price opens the fast mode's own price, at the price shown; one the
+    // A seat on a fast mode of a model: Edit opens the fast mode's own price, at the price shown; one the
     // pack prices that is not built in has Remove :fast price (a built-in one has Reset :fast in the open price). Open,
     // a price the pack sets has Remove :fast price beside the editor's Reset, as the model's own fast line has.
     if (fastBase(P, id)) {
@@ -531,7 +574,7 @@
         if (priced(over[id])) acts.append(fastRemove(id));
         return [editRow(P, ed), ...(acts.firstChild ? [acts] : [])];
       }
-      acts.append(button('Change this price', 'btn-quiet', 'price-edit', `Change the price of ${id}`, () => openEdit(P, id, true, seatPrice(P, id).r || undefined, at)));
+      acts.append(button('Edit', 'btn-quiet', 'price-edit', `Change the price of ${id}`, () => openEdit(P, id, true, seatPrice(P, id).r || undefined, at)));
       if (priced(over[id]) && !built.has(id)) acts.append(fastRemove(id));
       return out;
     }
@@ -547,7 +590,7 @@
       }
       out.unshift(fl);
     }
-    if (!ed) acts.append(button('Change this price', 'btn-quiet', 'price-edit', `Change the price of ${id}`, () => openEdit(P, id, false, undefined, at)));
+    if (!ed) acts.append(button('Edit', 'btn-quiet', 'price-edit', `Change the price of ${id}`, () => openEdit(P, id, false, undefined, at)));
     if (!built.has(id)) acts.append(button('Remove', 'btn-quiet', 'price-remove', `Remove ${id}`, () => priceRun([['remove', id]])));
     if (ed) out.push(editRow(P, ed));
     return out;
@@ -567,7 +610,7 @@
     const h = S.ctx.h, top = h('div', 'rules-price-head');
     const none = new Set([...ROLES.map((k) => P.seats[k]).filter((id) => id && seatPrice(P, id).from === 'none'),
       ...also.filter(([id, kind]) => priceOf(P, id, kind).from === 'none').map(([id]) => id)]);
-    top.append(h('span', 'board-from', 'Dollars for each million tokens. Conveyor prices each step of a card with these.'),
+    top.append(h('h3', 'group-title', 'Models in use'), h('span', 'board-from', 'Dollars per million tokens. The example card uses 100,000 input and 10,000 output tokens without cache.'),
       none.size ? S.ctx.chip(`${plural(none.size, 'model', 'models')} in use with no price`, 'bad') : S.ctx.chip('Each model in use has a price', 'ok'));
     return top;
   }
@@ -606,7 +649,7 @@
   // The other models (rest), folded: Find a model and + Add model (its form under them while open), then the first 8
   // lines, or up to 40 that match what is typed (an ID, name or other ID).
   function restBox(P, rest) {
-    const h = S.ctx.h, d = h('details', 'rules-price-rest'), find = h('input', 'field rules-field rules-price-search'), out = h('ul', 'rules-price-lines'), hint = h('p', 'board-from');
+    const h = S.ctx.h, d = h('details', 'rules-price-rest rules-box'), find = h('input', 'field rules-field rules-price-search'), hint = h('p', 'board-from');
     const top = h('div', 'rules-add rules-price-findrow');
     d.dataset.group = 'price:rest';
     d.open = S.priceOpen.has('rest') || !!S.priceAdd;
@@ -615,7 +658,7 @@
     find.setAttribute('aria-label', 'Find a model by ID, name or other ID');
     const fill = () => {
       const q = S.priceFind.trim().toLowerCase(), hit = q ? rest.filter(([id]) => findOf(P, id).includes(q)) : rest, n = q ? FOUND : FIRST;
-      out.replaceChildren(...hit.slice(0, n).map((x) => line(P, ...x)));
+      d.append(lines(P, hit.slice(0, n)), hint);
       hint.textContent = q && !hit.length ? 'No model matches.' : hit.length > n ? (q ? `The first ${n} of ${hit.length} that match show.` : `The first ${n} show. Type to find one of the others.`) : '';
       hint.hidden = !hint.textContent;
     };
@@ -624,7 +667,7 @@
     // views-bar pass (views false), as typing a filter changes no other panel or view count.
     find.addEventListener('input', () => { S.priceFind = find.value; draw(`${PART}-prices`, false); });
     top.append(find, button('+ Add model', 'btn-quiet', 'price-add', 'Add a model the table has not got', () => { S.priceAdd = S.priceAdd || addDraft(''); S.priceOpen.add('rest'); draw(); }));
-    d.append(h('summary', null, `${plural(rest.length, 'other model', 'other models')}, not in use`), top, ...(S.priceAdd ? [addForm(P)] : []), out, hint);
+    d.append(h('summary', null, `${plural(rest.length, 'other model', 'other models')}, not in use`), top, ...(S.priceAdd ? [addForm(P)] : []));
     fill();
     return d;
   }
@@ -659,16 +702,16 @@
     return form;
   }
   // Why Add model cannot save the model typed (f), or null. An ID another pack model has as an alias is refused first,
-  // priced or not, as `conveyor.sh prices add` refuses it: the × by it in Other IDs, in Change this price on that model,
-  // takes it off (each model in P.models has Change this price; only an alias seen or offered has a No price line). An
+  // priced or not, as `conveyor.sh prices add` refuses it: the × by it in Other IDs, in Edit on that model,
+  // takes it off (each model in P.models has Edit; only an alias seen or offered has a No price line). An
   // owner not in P.models (a fast mode, rates alone in Edit :fast, or an alias owner with no rates) has no Other IDs:
   // the refusal names the command.
   function addRefusal(P, f) {
     const m = f.model.trim(), n = f.name.trim(), v = PRICE_KEYS.map(([k]) => f[k].trim()), to = MODEL.test(m) ? P.packOf(m) : null;
     return !MODEL.test(m) ? 'Give the model ID, as sessions report it.'
       : to && !P.models.includes(to) ? `${m} is another ID of ${P.nameOf(to)}: first take it off with conveyor.sh prices alias ${to} remove ${m}.`
-      : to ? `${m} is another ID of ${P.nameOf(to)}: first take it off Other IDs in Change this price on ${P.nameOf(to)}.`
-        : P.isModel(m) || (P.aliasTo.has(m) && !P.unrated(m)) ? `${m} is priced already: use Change this price on it.`
+      : to ? `${m} is another ID of ${P.nameOf(to)}: first take it off Other IDs in Edit on ${P.nameOf(to)}.`
+        : P.isModel(m) || (P.aliasTo.has(m) && !P.unrated(m)) ? `${m} is priced already: use Edit on it.`
           : !n || n.length > 60 ? 'Give a display name of up to 60 characters.' : v.slice(0, 3).some((x) => !x) ? 'Give the input, output and cache read prices.' : null;
   }
   // Save in Add model (addForm): sends the model typed (f), or says what is missing.
@@ -682,6 +725,6 @@
   window.RULES_PRICES = { priceFacts, pricesShown, priceOf, seatPrice, usd };
   window.DASH_APP.part('rules-prices', function (shared) {
     ({ MODEL, ROLES, PART, S, num, list, ctl, plural, say, run, button, draw } = shared);
-    return { savedShown, shownCopy, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, priceWords, priceUndo, pricesSection, priceFacts, priceRowOf, addSave };
+    return { savedShown, shownCopy, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, priceWords, priceUndo, pricesSection, priceFacts, priceRowOf, addSave, exampleCost };
   });
 })();

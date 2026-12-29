@@ -20,6 +20,7 @@
         return object(rows) && (Object.keys(rows).length || data[key].error)
           && Object.values(rows).every((r) => object(r) && Object.hasOwn(states, r.state)
             && (r.version == null || typeof r.version === 'string') && (r.latest == null || typeof r.latest === 'string')
+            && (r.path == null || typeof r.path === 'string')
             && Array.isArray(r.busyCards) && r.busyCards.every(object)
             && Array.isArray(r.busyProcesses) && r.busyProcesses.every(object));
       });
@@ -65,6 +66,12 @@
       manualCommand: r.manualCommand,
     };
   }
+  // Leave the executable visible even when the directory needs a second cut in a narrow box.
+  function pathParts(path) {
+    const chars = Array.from(path), tail = Math.min(14, Math.floor(chars.length / 2));
+    return [chars.length > 32 ? chars.slice(0, 17).join('') + '…' : chars.slice(0, chars.length - tail).join(''),
+      chars.slice(chars.length - tail).join('')];
+  }
   function table(data, me) {
     const keys = machines(data), admin = window.UPDATE_RULES.isAdmin(me);
     const names = new Set(keys.flatMap((key) => Object.keys(data[key].clis)));
@@ -78,6 +85,7 @@
       polling: keys.some((key) => active(data[key].worker)),
       rows: Array.from(names, (cli) => ({
         cli, drift: data.twoMachine && Object.hasOwn(data.drift.clis, cli),
+        comparable: data.twoMachine && !data.drift.error && keys.every((key) => data[key].clis[cli]?.version),
         cells: keys.map((key) => cell(data, key, cli, admin)),
       })),
       history: data.history.map((item) => ({
@@ -88,5 +96,5 @@
       })),
     };
   }
-  window.HEALTH_CLIS = { valid, count, table };
+  window.HEALTH_CLIS = { valid, count, table, pathParts };
 })();

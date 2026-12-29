@@ -25,7 +25,14 @@ const ctx = {
 };
 vm.runInNewContext(read('parts/app-text.js'), ctx);
 vm.runInNewContext(read('panels/declined.js'), ctx);
-const { expired, nextLeave, indexOf, near, refSig, leadPlace } = parts['declined-rules']();
+const { shown, expired, nextLeave, indexOf, near, refSig, leadPlace } = parts['declined-rules']();
+
+test('Open drops non-findings only when priority, file and line are all absent', () => {
+  const why = 'This line is preamble prose, not a defect.';
+  const lines = ['I traced both fixes.', '**Confirmations**', '[P3] Claim.', 'See `src/a.js`.', 'Line 17 fails.', 'Claim.']
+    .map((finding, i) => ({ finding, why: i === 1 ? 'Not a finding.' : i === 5 ? 'Out of scope.' : why }));
+  assert.deepEqual(shown({ lines }, T), lines.slice(2));
+});
 test('an unapproved mark before the ID must not hide the declined finding location', () => {
   assert.equal(leadPlace('[P1] [visible-unapproved] [E3] a.txt:2 Table omits this.'), 'a.txt:2');
 });

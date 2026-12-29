@@ -13,7 +13,17 @@
   window.DASH_APP.healsMax = { harm: 10, drop: 400, fixed: 400, batch: 400 };
   let S, h;
   // The project the page shows, or null with none or more than one.
-  const repoOf = () => { const rs = S.m ? Array.from(new Set(S.m.lists.map((x) => x.repo))) : []; return rs.length === 1 ? rs[0] : null; };
+  const projects = () => Array.from(new Set(S.m?.lists.map((x) => x.repo)));
+  const repoOf = () => { const rs = projects(); return rs.length === 1 ? rs[0] : null; };
+  function choose(b) {
+    const names = new Intl.ListFormat('en', { type: 'disjunction' }).format(projects());
+    const label = `Choose ${names || 'a project'} first`;
+    if (b.textContent !== label) {
+      b.replaceChildren();
+      S.ctx.text.fill(b, label, null, new Set(), 'notes');
+    }
+    S.ctx.setAttr(b, 'title', label);
+  }
   const ONE = 'Show one project (Show, above the tabs) to audit its self-heals.';
   function button() {
     const b = S.ctx.text.fill(h('button', 'btn btn-primary sh-audit'), 'Audit patterns', null, new Set(), 'notes');
@@ -36,10 +46,17 @@
   }
   // At each draw: disabled, with why, unless the page shows one project.
   function draw(b) {
-    const one = repoOf() !== null;
-    b.disabled = !one;
-    S.ctx.setAttr(b, 'title', one ? 'Starts a pattern scan of the self-heals list on the Tests tab' : ONE);
+    const repo = repoOf();
+    if (b.dataset.repo !== (repo || '')) {
+      const next = button();
+      next.dataset.repo = repo || '';
+      b.replaceWith(next);
+      b = next;
+    }
+    b.disabled = !repo;
+    if (repo) S.ctx.setAttr(b, 'title', 'Starts a pattern scan of the self-heals list on the Tests tab');
+    else choose(b);
   }
-  // repoOf and ONE are also Check which are fixed's (parts/heals-check.js): it acts on the same one project.
-  window.DASH_APP.part('heals-audit', (shared) => { ({ S, h } = shared); return { button, draw, repoOf, ONE }; });
+  // The other tools also act on the one project shown.
+  window.DASH_APP.part('heals-audit', (shared) => { ({ S, h } = shared); return { button, draw, repoOf, choose, ONE }; });
 })();

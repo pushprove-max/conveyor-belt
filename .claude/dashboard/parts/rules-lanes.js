@@ -312,7 +312,7 @@
     const ctlBox = lanes.querySelector(':scope > .rules-ctl'), card = lanes.closest('.rules-group'), set = lanes.closest('.rules-set');
     ctlBox.querySelectorAll(':scope > .lanes-short').forEach((x) => { x.hidden = on; });
     ctlBox.querySelectorAll(':scope > .lanes, :scope > .lanes-one').forEach((x) => { x.hidden = !on; });
-    el.querySelectorAll(':scope > .rules-hint, :scope > .rules-indexed > .rules-pick').forEach((x) => { x.hidden = on; });
+    el.querySelectorAll(':scope > .rules-indexed > .rules-pick').forEach((x) => { x.hidden = on; });
     if (!on || !card || !set) return el;
     el.querySelectorAll('.rules-none').forEach((x) => { x.hidden = true; });
     el.querySelectorAll('.rules-set').forEach((x) => { x.hidden = x !== set; });

@@ -141,7 +141,7 @@
     const foreground = ctx.getCur().dest === 'terminal' && !document.hidden && document.hasFocus();
     window.CT_NOTIFY?.onTerminalSessions(cap.waitingSessions, foreground ? frame?.activeSessionId : null);
     if (wasOn !== on) {
-      for (const id of ['lanes', 'machine']) {
+      for (const id of ['lanes', 'machine', 'machine-all']) {
         if (ctx.app().panels?.has(id)) ctx.app().panels.get(id).ctx.redraw();
       }
     }

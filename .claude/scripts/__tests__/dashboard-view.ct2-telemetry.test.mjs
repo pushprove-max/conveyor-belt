@@ -102,13 +102,19 @@ test('Health keeps a quiet account reset visible and copies only the closed card
 
 test('Cost keeps unpriced steps beside landings and first-review GO beside spend', () => {
   const d = full(), w = telemetryPage('cost');
-  Object.assign(d.panels.cost.data.cards, { firstGoCount: 2, firstGoOf: 3, unpricedSteps: 1,
+  Object.assign(d.panels.cost.data.cards, { firstGoCount: 2, firstGoOf: 3, unpricedSteps: 1, perLandedLeftOut: 1,
     unpriced: [{ repo: 'sample', issue: 7, card: 'c5-7', step: 'build', time: iso(T0) }] });
   deliver(w, d);
   const p = panel(w, 'cost');
   assert.match(p.querySelector('.figures [data-figure="firstGo"]').textContent, /67%/);
   assert.match(p.querySelector('.cost-summary').textContent, /Landed in the last 7 days.*Unpriced steps.*build/);
-  assert.match(p.textContent, /Every session on this machine/);
+  assert.match(p.textContent, /Every session on board-01 today: \$12\.50/);
+  // The tile made an omitted step sound like an omitted card.
+  assert.match(p.querySelector('[data-figure="per"]').textContent, /4 landed · 1 unpriced step left out/);
+  // Losing the card reading also dropped the list-price note for the remaining session dollars.
+  Object.assign(d.panels.cost.data, { cards: null, cardsError: 'No card reading' });
+  next(w, d);
+  assert.match(p.textContent, /Limit week: \$80\.00.*Dollars at list prices/);
 });
 
 test('Performance swaps all six figures, chart titles, wall time and consumers without mixing hosts', async () => {

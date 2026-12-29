@@ -56,9 +56,11 @@
       sum: typeof x.summary === 'string' && one(x.summary) ? line(x.summary) : '', x };
   }
   // One warning as a line, or '' for an item of another shape: `<Kind> <id> (<severity>) at <file:line>: <summary>`.
-  function itemLine(x) {
+  function itemLine(x, compact = false) {
     const p = itemParts(x);
-    return p ? `${p.kind}${p.id ? ` \`${p.id}\`` : ''}${p.sev ? ` (${p.sev})` : ''} at \`${p.at}\`${p.sum ? `: ${p.sum}` : ''}.` : '';
+    if (!p) return '';
+    const where = `${p.kind}${p.id ? ` \`${p.id}\`` : ''}${p.sev ? ` (${p.sev})` : ''} at \`${p.at}\``;
+    return compact ? where : `${where}${p.sum ? `: ${p.sum}` : ''}.`;
   }
   const rangeOf = (pw) => `${typeof pw.baseTag === 'string' ? one(pw.baseTag) : 'the newest tag'}..${typeof pw.sha === 'string' ? pw.sha.slice(0, 12) : 'HEAD'}`;
   const warnings = (n) => `${n} ${n === 1 ? 'warning' : 'warnings'}`;
@@ -69,19 +71,16 @@
     if (!pw || typeof pw !== 'object' || !Number.isInteger(pw.count) || pw.count < 1) return null;
     const h = ctx.h, box = h('div', 'reason why-block release-scan');
     box.dataset.figure = 'scan';
-    const lines = (Array.isArray(pw.items) ? pw.items : []).map(itemLine).filter(Boolean);
-    const n = pw.count;
-    fill(ctx, box.appendChild(h('div', 'why-text')),
-      `The diff scan of \`${rangeOf(pw)}\` found ${warnings(n)}. A warning does not stop the release. Read each one before you release.`);
-    const ul = h('ul', 'release-scan-items');
-    const repoUrl = repoOf(ctx, rec);
-    ul.append(...lines.map((l) => fill(ctx, h('li'), l, repoUrl, pw)));
-    if (n > lines.length) ul.append(fill(ctx, h('li'), `${n - lines.length} more not shown here.`));
-    box.prepend(h('strong', 'why-label', 'Diff Scan Warnings'));
-    const id = `release-${VIEW}`, go = h('a', 'btn btn-quiet release-scan-open', 'Open the Diff Scan →');
+    const lines = (Array.isArray(pw.items) ? pw.items : []).map((x) => itemLine(x, true)).filter(Boolean);
+    const summary = h('div', 'release-scan-summary');
+    summary.append(h('strong', null, `Diff Scan Warnings (${pw.count} advisory): `));
+    if (pw.count > lines.length) lines.push(`${pw.count - lines.length} more`);
+    summary.append(fill(ctx, h('span'), lines.join(' · '), repoOf(ctx, rec), pw));
+    box.append(summary);
+    const id = `release-${VIEW}`, go = h('a', 'btn btn-sm btn-quiet release-scan-open', 'Open the Diff Scan →');
     go.href = ctx.panelHref(id); go.dataset.act = 'release-scan-open';
     go.addEventListener('click', (e) => { if (plain(e)) return; e.preventDefault(); ctx.goTo(id); });
-    box.append(ul, go);
+    box.append(go);
     return box;
   }
 

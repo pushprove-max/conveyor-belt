@@ -230,7 +230,11 @@ const PANELS = [
     rows: (body) => new Map([...byKey(body.querySelectorAll('.board-col .bcard'), (n) => `${n.dataset.col}:${n.dataset.issue}`),
       ...byKey(body.querySelectorAll('.board-parent'), (n) => `parent:${n.dataset.issue}`),
       ...byKey(body.querySelectorAll('.board-part'), (n) => `part:${n.dataset.part}`)]),
-    title: (row) => row.querySelector(':scope > .bcard-top .board-title, :scope > .board-title, :scope > summary > .board-parent-title, :scope > .board-part-title'),
+    title: (row) => {
+      if (row.matches('.bcard')) return row.querySelector('.bcard-top > .queue-body > .board-title');
+      if (row.matches('.board-parent')) return row.querySelector('summary > .board-parent-title');
+      return row.querySelector(':scope > .board-part-title');
+    },
     // Kept too, with no row of their own above: the filter row and each group of Held (F2 of #1936's review: a
     // replaceChildren on either passed the check).
     kept: (body) => [body.querySelector('.board-viewbar'), body.querySelector('.board-chipbar'), ...body.querySelectorAll('.board-col[data-col="held"] .board-group')],
@@ -278,9 +282,9 @@ const PANELS = [
   { id: 'rules-prices', opts: { tab: 'rules' },
     base: (d) => { d.panels.rules.data.prices = clone(PRICES); },
     rows: (body) => new Map([...byKey(body.querySelectorAll('.rules-price-seat'), (n) => `seat:${n.dataset.seat}`),
-      ...byKey(body.querySelectorAll('.rules-prices > ul.rules-price-lines > li'), (n) => `model:${n.dataset.model}`)]),
+      ...byKey(body.querySelectorAll('.rules-recent .rules-price-lines > tbody'), (n) => `model:${n.dataset.model}`)]),
     title: (row) => row.querySelector(':scope > .rules-price-seatname'),
-    untitled: (row) => row.matches('li'),
+    untitled: (row) => row.matches('tbody'),
     // Bug it catches: a new price or name drew every tile and line anew.
     rename: (d) => { const n = d.panels.rules.data.prices.names; Object.keys(n).forEach((k) => { n[k] += RENAMED; }); },
     renamed: (body) => [[body.querySelector('[data-model="claude-sonnet-5-5"] .rules-price-linename'), `Sonnet 5.5${RENAMED}`]],
@@ -365,10 +369,13 @@ const PANELS = [
     gone: ['sample:Research lane'], came: ['widgetshop:Fast lane'] },
   // Cost: a row a card of the last 7 days, by project and card (its Show more box kept with it).
   { id: 'cost', opts: {},
-    rows: (body) => byKey(body.querySelectorAll(':scope > table.per-card > tbody > tr'), (n) => n.dataset.key),
+    rows: (body) => byKey(body.querySelectorAll('.card-costs > table.per-card > tbody > tr'), (n) => n.dataset.key),
     title: (row) => row.querySelector(':scope > td > .row-main > .title'),
     rename: (d) => { const c = d.panels.cost.data; c.cards.perCard.forEach((x) => { x.title += RENAMED; }); c.sessions.todayComplete = false; },
-    renamed: (body) => [[Array.from(body.querySelectorAll(':scope > p.foot')).pop(), /today \(the Board did not read every request\)/]],
+    renamed: (body) => [
+      [body.querySelector('[data-figure="today"] .session-spend'), /today: \$12\.50 \(the Board did not read every request\)/],
+      [body.querySelector('[data-figure="week"] .help-line'), /Dollars at list prices/],
+    ],
     parts: (row) => [row.querySelector(':scope > td > .row-main'), row.querySelector(':scope > td > .row-main > .issue')],
     churn: (d) => { const cs = d.panels.cost.data.cards.perCard; cs.push(newCard(cs[0], 'c8-80', 80)); cs.shift(); },
     gone: ['sample/c3-63'], came: ['sample/c8-80'] },
@@ -386,14 +393,14 @@ const PANELS = [
     title: () => null,
     untitled: () => true,
     rename: (d) => { d.panels.release.data.records[0].release.count = 5; },
-    renamed: (body) => [[body.querySelector('[data-figure="count"]'), '5 changes since'], [body.querySelector('details.release-changes > summary'), 'Show 5 changes']],
-    parts: (row) => [row.querySelector(':scope > .row-main > .title'), row.querySelector(':scope > details.release-changes'), row.querySelector(':scope > .release-change-title')].filter(Boolean),
+    renamed: (body) => [[body.querySelector('[data-figure="count"]'), '5 commits since v1.2.0'], [body.querySelector('details.release-changes > summary'), 'Show 5 changes']],
+    parts: (row) => [row.querySelector('.release-info > strong'), row.querySelector('details.release-changes'), row.querySelector(':scope > .release-change-title')].filter(Boolean),
     churn: (d) => { const m = d.panels.release.data.records[0].release; m.commits = [m.commits[0], { sha: 'c'.repeat(40), subject: 'feat: New thing (#14)' }]; },
     gone: ['change:|A fix'], came: ['change:14|New thing'] },
   // Declined findings: a row a line, by project and id; its title is the finding.
   { id: 'declined', opts: {},
     base: (d) => { const ls = d.panels.declined.data.lines; ls.push(Object.assign(clone(ls[0]), { id: 'd2', finding: '[P2] c.txt:3 a second one' })); },
-    rows: (body) => byKey(body.querySelectorAll(':scope > ul.rows > li'), (n) => n.dataset.key),
+    rows: (body) => byKey(body.querySelectorAll(':scope > .declined-picks > li > ul.rows > li'), (n) => n.dataset.key),
     title: (row) => row.querySelector(':scope > .row-main > .declined-finding'),
     rename: (d) => d.panels.declined.data.lines.forEach((x) => { x.finding += RENAMED; }),
     parts: (row) => [row.querySelector(':scope > .row-main'), row.querySelector(':scope > .row-main > .issue')],

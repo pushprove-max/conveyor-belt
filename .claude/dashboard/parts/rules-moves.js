@@ -467,13 +467,27 @@
     'heals-fix-second': 'claude codex opencode antigravity self-heals',
     cap: 'parallel concurrency', quiet: 'schedule hours utc window pause overnight', flakyheld: 'flaky', testissues: 'github', foremanissues: 'github', followupissues: 'github', releaseissues: 'github', splitissues: 'github',
   };
+  // Shared by project rules, the preset editor and the machine settings.
+  window.DASH_APP.ruleKey = function (ctx, key, label, what) {
+    const h = ctx.h, head = h('div', 'rules-key'), brief = ctx.text.firstRaw(what);
+    head.append(label, h('span', 'rules-what', brief));
+    if (brief.length < what.length) {
+      const help = h('details', 'rule-help'), ask = h('summary');
+      ask.append(h('span', null, '?'));
+      ask.setAttribute('aria-label', `More about ${label.textContent}`);
+      help.dataset.group = `help:${key}`;
+      help.append(ask, ctx.text.fill(h('div', 'rule-explanation'), what.slice(brief.length), null, new Set(), 'notes'));
+      head.append(help);
+    }
+    return head;
+  };
   // One rule: its name and what it does, then its control.
   function row(key, name, what, ...kids) {
-    const h = S.ctx.h, el = h('div', 'rules-row'), head = h('div', 'rules-key'), ctlBox = h('div', 'rules-ctl');
+    const h = S.ctx.h, el = h('div', 'rules-row'), ctlBox = h('div', 'rules-ctl');
     el.dataset.rule = key;
     if (ROWKEYS[key] && ROWKEYS[key].length) el.dataset.keys = ROWKEYS[key].join(' ');
     if (ROWFIND[key]) el.dataset.find = ROWFIND[key];
-    head.append(h('span', 'board-label', name), h('span', 'rules-what', what));
+    const head = window.DASH_APP.ruleKey(S.ctx, `${S.d.repo}:${key}`, h('span', 'board-label', name), what);
     ctlBox.append(...kids.filter(Boolean));
     if (S.refused && S.refused.row === key) {
       const no = h('p', 'rules-refused', `Not saved: ${S.refused.text}`);

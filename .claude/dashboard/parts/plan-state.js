@@ -87,20 +87,28 @@
       file: plan.filing?.state === 'done' || Boolean(saved.filed),
     };
   }
-  function workflowSteps(dr, plan) {
+  function workflowSteps(dr, plan, plans) {
     const D = window.PLAN_DEC, list = plan ? D.decisionsOf(plan).list : [];
     const done = plan ? D.decidedOf(list, D.revisitOf(plan), dr?.dec?.[plan.id]) : 0;
     const hasDraft = Boolean(plan && (plan.batch != null || plan.filing));
     const sec = dr.sections[dr.open];
     const cur = dr.screen !== 'work' ? 'list' : sec === 'file' && !hasDraft ? 'document' : sec || 2;
-    const steps = [
-      { id: 'plan-back', label: '1. Brief & Plans', stage: 'list', off: false },
-      { id: 'plan-stage-2', label: `2. Decisions (${done}/${list.length})`, stage: 2, off: !plan },
-      { id: 'plan-document', label: '3. Draft & Review', stage: 'document', off: !plan },
-      { id: 'plan-file-step', label: '4. Preflight & File', stage: 'file', off: !hasDraft,
+    const review = window.PLAN_REVIEW, { round, bad, left } = review.roundOf(plan);
+    const batch = window.PLAN_FILE.batchOf(plan);
+    const steps = {
+      brief: { id: 'plan-back', stage: 'list', count: plans?.filter((p) => !p.deletedAt).length },
+      decisions: { id: 'plan-stage-2', stage: 2, off: !plan, count: `${done}/${list.length}` },
+      draft: { id: 'plan-document', stage: 'document', off: !plan,
+        count: bad || left ? '—' : review.selectionOf(null, plan?.id, round).openIds.length },
+      file: { id: 'plan-file-step', stage: 'file', off: !hasDraft, count: batch.error || batch.refused ? '—' : batch.list.length,
         title: plan && !hasDraft ? 'Draft the plan first to run preflight and file issues.' : '' },
-    ];
-    return { cur, doneStep: stepDone(plan, list, done), steps };
+    };
+    const complete = stepDone(plan, list, done);
+    for (const s of Object.values(steps)) {
+      s.done = complete[s.stage] && cur !== s.stage;
+      if (!plans) s.count = '—';
+    }
+    return { steps, ready: Boolean(plans), active: Object.keys(steps).find((k) => steps[k].stage === cur) };
   }
   function subbarCrumb(h, ctx, plan) {
     const full = window.PLAN_ACTIONS.titleOf(plan);
@@ -113,27 +121,21 @@
     crumb.append(target);
     return crumb;
   }
-  function subbar(h, ctx, dr, plan, planner, button, screen, tools) {
-    const bar = h('header', 'subbar'), inner = h('div', 'subbar-inner'), nav = h('div', 'subbar-nav'), tabs = h('nav', 'subtabs ct-seg');
-    tabs.setAttribute('aria-label', 'Plan workflow');
-    const { cur, doneStep, steps } = workflowSteps(dr, plan);
-    steps.forEach((s) => {
-      const active = cur === s.stage;
-      const cls = 'subtab' + (active ? ' active' : doneStep[s.stage] ? ' done' : '');
-      const b = button(h, s.label, cls, s.id, s.off, () => {
-        if (s.stage === 'list') return screen('list');
-        screen('work', plan.id, s.stage);
-        if (s.stage === 'file') {
-          const preview = document.getElementById('plan-file-preview');
-          ctx.focusQuiet(preview?.querySelector('h2'));
-          preview?.scrollIntoView?.({ block: 'start' });
-        }
-      });
-      if (s.title) b.title = s.title;
-      if (active) b.setAttribute('aria-current', 'step');
-      tabs.append(b);
+  function publishTabs(ctx, dr, plan, plans, screen) {
+    const flow = workflowSteps(dr, plan, plans);
+    window.DASH_APP.planTabs?.(flow, (key) => {
+      const s = flow.steps[key];
+      if (s.stage === 'list') return screen('list');
+      screen('work', plan.id, s.stage);
+      if (s.stage === 'file') {
+        const preview = document.getElementById('plan-file-preview');
+        ctx.focusQuiet(preview?.querySelector('h2'));
+        preview?.scrollIntoView?.({ block: 'start' });
+      }
     });
-    nav.append(tabs);
+  }
+  function subbar(h, ctx, plan, planner, tools) {
+    const bar = h('header', 'subbar'), inner = h('div', 'subbar-inner'), nav = h('div', 'subbar-nav');
     if (!tools && plan) nav.append(subbarCrumb(h, ctx, plan));
     inner.append(nav, planner);
     if (tools) inner.append(tools);
@@ -148,5 +150,5 @@
     el.append(h('kbd', null, '⌘Enter'), ' / ', h('kbd', null, 'Ctrl+Enter'), ' ', label);
     return el;
   }
-  window.PLAN_STATE = { selected, subbar, draftOf, readOf, readNow, get, retryMs, discardDraft, targetRepoOf, syncTarget, isSubmitKey, submitHint };
+  window.PLAN_STATE = { selected, subbar, publishTabs, draftOf, readOf, readNow, get, retryMs, discardDraft, targetRepoOf, syncTarget, isSubmitKey, submitHint };
 })();

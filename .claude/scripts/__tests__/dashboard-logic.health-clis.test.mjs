@@ -10,6 +10,13 @@ for (const name of ['update-rules', 'health-clis-rules']) {
 const { count, table } = win.HEALTH_CLIS;
 const row = (state) => ({ state, busyCards: [], busyProcesses: [] });
 
+test('a long CLI path loses its middle, never its executable or a partial Unicode character', () => {
+  const show = (path) => win.HEALTH_CLIS.pathParts(path).join('');
+  const limit = '/opt/' + 'a'.repeat(21) + '/codex';
+  assert.equal(show(limit), limit);
+  assert.equal(show('/opt/' + 'a'.repeat(11) + '🧰/versions/current/bin/codex'), '/opt/' + 'a'.repeat(11) + '🧰…rent/bin/codex');
+});
+
 test('the roster counts a CLI once across two machines and never reports unknown workers as idle', () => {
   const cli = row('up-to-date');
   const data = { twoMachine: true, host: { clis: { claude: cli } }, history: [], drift: { clis: { claude: {} } },
