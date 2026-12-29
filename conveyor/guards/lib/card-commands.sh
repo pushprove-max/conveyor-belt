@@ -327,7 +327,7 @@ Instead: run it once, and after it name the cases or test files you changed sinc
     WR_RUN+="else __cv_out; fi"
   fi
   if [ "$WR_TESTS" = 1 ]; then
-    WR_BUDGET=$(jq -r '.test.sessionBudget // 3600 | numbers' <<<"$WR_PACK" 2>/dev/null); WR_BUDGET=${WR_BUDGET:-3600} # the schema's default
+    WR_BUDGET=$(jq -r '.test.sessionBudget // 1200 | numbers' <<<"$WR_PACK" 2>/dev/null); WR_BUDGET=${WR_BUDGET:-1200} # the schema's default
     WR_LDIR=$(p_testbudget) || guard_refuse budget-path
     WR_LOG=$WR_LDIR/${CONVEYOR_CARD//\//_}-$WR_SID.testsec
     WR_USED=$(cat "$WR_LOG" 2>/dev/null | awk '$1 ~ /^[0-9]+(\.[0-9]+)?$/ { s += $1 } END { print s + 0 }')

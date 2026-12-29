@@ -219,7 +219,7 @@
             "path": { "type": "string", "minLength": 1 }
           } },
         "changed": { "description": "The script that runs the tests a change touches, as a path from the repository root: the command guard refuses it a second time in one card session.", "type": "string", "minLength": 1 },
-        "sessionBudget": { "description": "The CPU seconds of test commands (node --test, a *.test.sh, pytest, vitest or jest) one card build or fix session may use: once the session's test commands have used more, the command guard refuses its next test command (conveyor/README.md, The session test budget). The card's test step still runs the tests. 3600 CPU s is an estimate, not a measurement: the 95th percentile (3596.5 CPU s), rounded up, of 175 logged sessions' test commands, each given its test files' CPU seconds from other runs' test steps, or its clock seconds where none was recorded.", "type": "number", "minimum": 1, "default": 3600 }
+        "sessionBudget": { "description": "The CPU seconds of test commands (node --test, a *.test.sh, pytest, vitest or jest) one card build or fix session may use: once the session's test commands have used more, the command guard refuses its next test command (conveyor/README.md, The session test budget). The card's test step still runs the tests. 1200 CPU s (20 CPU minutes) stops a session that runs whole test files again and again.", "type": "number", "minimum": 1, "default": 1200 }
       }
     },
     "tests": {
