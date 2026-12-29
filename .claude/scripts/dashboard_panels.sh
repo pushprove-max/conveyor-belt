@@ -235,7 +235,7 @@ mtime_ns_max() {
 }
 
 # Samples every source into a private folder, then builds and publishes data.js with one rename. A failure keeps the
-# last good data.js and exits nonzero. The two slow reads (ssh, the usage read) run beside the rest. Conveyor's part
+# last good data.js and exits nonzero. The usage read needs the snapshot before it can ask Anthropic. Conveyor's part
 # is the live feed's, refreshed outside .publish.lock before panels() runs; only with no feed running is Conveyor read
 # here, by the one ssh command, and marked as no live one (stream.live false, heardAt the time of the read).
 render() {
@@ -243,7 +243,7 @@ render() {
   mkdir -p "$CACHE" || return 1
   RUN=$(mktemp -d "$OUT/.run.$$.XXXXXX") || return 1
   cd "$PP_MAIN" || return 1
-  local rc=0 a='' b k why c_ns c_ns2 conv_ns parts_ns conv_mode=stream live_ns=0 l_ns2
+  local rc=0 b k why c_ns c_ns2 conv_ns parts_ns conv_mode=stream live_ns=0 l_ns2
   c_ns=$(mtime_ns_max "$OUT/stream.json")
   live_ns=$(mtime_ns_max "$OUT/stream.json" "$OUT/stream-alive.json")
   if stream_conv > "$RUN/conveyor.json"; then
@@ -252,16 +252,15 @@ render() {
     conv_mode=cycle
     conv_ns=$(date +%s%N)
     live_ns=$conv_ns
-    conveyor > "$RUN/conveyor.json" & a=$!
+    (conveyor) > "$RUN/conveyor.json" || return 1
   fi
   limit > "$RUN/limit.json" & b=$!
   decisions > "$RUN/decisions.json" || rc=1
   lanes > "$RUN/lanes.json" || rc=1
   # The Foremen after Conveyor: they take the notes Conveyor's part gives.
-  if [ -n "$a" ]; then wait "$a" || rc=1; fi
   foremen "$RUN/conveyor.json" > "$RUN/foremen.json" || rc=1
   wait "$b" || rc=1
-  if [ -n "$a" ]; then
+  if [ "$conv_mode" = cycle ]; then
     why='the live feed is not running'; [ ! -e "$OUT/stream.json" ] || why='the live feed has stopped'
     jq -c --arg at "$(iso "$NOW")" --arg e "$why; Conveyor was read by the 60 s cycle" \
       '. + {stream: {live: false, heardAt: (if .records == null then null else $at end), since: null, error: $e}}' \

@@ -39,6 +39,9 @@ watchers, test map and weekly limit. Choose a **Needs you** row to open the card
 The weekly limit meter on **Board** and the **Used** percentage in **Rules** show the age of a
 reading after 15 minutes, even if the page receives no new data. If Conveyor pauses at the limit
 on an old reading, the age appears at once.
+For Claude and Codex, the Board compares the readings on both machines and shows the newer one.
+If the build machine read the same Claude account less than five minutes ago, the Board skips its
+request. If Anthropic refuses a request, the Board keeps the last reading. The log gives the retry time.
 Choose a **Build matrix** row for the live command or test count. When tests run one file at a time,
 the bar counts finished files and the label shows the current file number. The six bars show Build, Review, Fix,
 Test, Land and Push. **Belt** shows each open card and marks steps that have run for ten minutes or more.
@@ -2277,7 +2280,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   **Usage limit**), or is a change in a file (a record set aside).
   **Dependency cycles** has no button. A cycle lists issues that wait on each other, also through follow-ups. It does
   not show which Depends on: line names which issue. Change one of those lines on GitHub.
-- **Codex limit** shows the use on the machine that runs the Board. If the reading is more than 15 minutes old,
+- **Codex limit** shows the newer reading from the Board machine or the build machine. If it is more than 15 minutes old,
   the row also shows when Codex read it and how long ago that was.
 - A Health row whose error is one line says what failed in a short sentence, for example "The Board could not get
   main from GitHub." Click **Raw error** to read the error one row for each line, with **Copy the raw text** to copy

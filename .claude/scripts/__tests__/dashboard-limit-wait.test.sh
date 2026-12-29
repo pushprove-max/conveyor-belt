@@ -123,4 +123,32 @@ for ahead, named in ((3.4, 3), (0.4, 1)):
     if ahead > 1:  # NOW (1000) + the wait named is 1003: the second the deadline (1003.7) is in, not 1004
         assert int(t0) + named == int(t0 + ahead), (ahead, named)
 EOF
+# A collect must use the snapshot before fetch, even when this login's last request was refused.
+# Only the published page and the endpoint log together show both the error and the duplicate request are gone.
+touch -d '12 minutes ago' "$OUT/cache/claude-usage"
+echo '429 600' > "$T/answer"
+collect 2>"$T/refusal"
+grep -q '429.*retry after' "$T/refusal" || fail "the refusal was not logged"
+jq -e 'all(.. | strings; test("429|retry after") | not)' "$OUT/cache/part-limit.json" >/dev/null || fail "a refusal leaked into the usage payload"
+jq -e '.limit.usedPct == 45 and .error == null' "$OUT/cache/part-limit.json" >/dev/null || fail "a refusal hid the last reading"
+pass 601
+before=$(asks)
+at=$(date -u -d '3 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+jq -cn --arg at "$at" --arg reset "$reset" '{stream:{live:true},reachable:true,records:[{repo:"sample",steered:true,
+  snap:{time:$at, day:$at[:10], needsYou:{waiting:[],blocked:[],before:[]}, belt:[], queue:{next:[]}, landed:[], landedCount:0,
+    health:{time:$at,loop:true,newest:$at,blocked:[],waiting:[],stuck:[],unpushed:[]}, cost:{today:0,week:0,cards:[],landedAfter:{}},
+    limits:[{email:"noreply-d@example.com",pct:61,readAt:$at,resetsAt:$reset,uses:["build"]}]}}]}' > "$OUT/stream.json"
+collect
+[ "$(asks)" = "$before" ] || fail "the Board asked Anthropic despite a three-minute-old snapshot"
+jq -e --arg at "$at" '.limit.usedPct == 61 and .limit.readAt == $at and .error == null' "$OUT/cache/part-limit.json" >/dev/null \
+  || fail "the Board kept its refused read instead of the build machine reading"
+# Only a collect combines the failed local fetch status with the selected snapshot in Health and Pulse.
+rm "$H/.claude/.credentials.json" "$OUT/cache/claude-usage"
+at=$(date -u -d '6 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+jq --arg at "$at" '.records[0].snap.limits[0].readAt = $at' "$OUT/stream.json" > "$T/older"
+mv "$T/older" "$OUT/stream.json"
+collect 2>"$T/missing-token"
+grep -q 'no login token' "$T/missing-token" || fail "the failed local fetch was not logged"
+jq -e --arg at "$at" '.limit.usedPct == 61 and .limit.readAt == $at and .limit.reading == "fresh" and .error == null' \
+  "$OUT/cache/part-limit.json" >/dev/null || fail "a missing token marked a six-minute-old build reading as not read"
 echo "PASS: dashboard-limit-wait"

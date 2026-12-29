@@ -293,6 +293,38 @@ def foreman_sessions(host, checkout, *, history=False):
     return sids
 
 
+def snapshot_usage(snapshot, now):
+    """Keep the newest live window per login across the projects in one Board collect."""
+    account = active_folder()
+    claude, codex = {}, {}
+    for record in snapshot.get("records") or []:
+        snap = record.get("snap") or {}
+        cx = snap.get("codexLimit") or {}
+        if (epoch(cx.get("resetsAt")) or 0) > now and (epoch(cx.get("readAt")) or 0) > (epoch(codex.get("readAt")) or 0):
+            codex = cx
+        for row in snap.get("limits") or []:
+            email, pct = row.get("email"), row.get("pct")
+            at = epoch(row.get("readAt"))
+            if not email or type(pct) not in (int, float) or not at or at <= claude.get(email, {}).get("bodyAt", 0):
+                continue
+            if row.get("resetsAt") and (epoch(row["resetsAt"]) or 0) <= now:
+                continue
+            body = {"seven_day": {"utilization": pct, "resets_at": row.get("resetsAt")},
+                    "five_hour": {"utilization": row.get("fiveHourPct"), "resets_at": row.get("fiveHourResetsAt")}}
+            claude[email] = {"body": body, "bodyAt": at}
+    active = claude.get(account["email"])
+    return {"account": account, "claude": claude, "codex": codex,
+            "skip": bool(active and now - active["bodyAt"] < ACCOUNT_TTL)}
+
+
+def collected_usage():
+    path = os.environ.get("PP_LIMIT_READINGS")
+    if not path:
+        return {}
+    with open(path) as f:
+        return json.load(f)
+
+
 def accounts(cache_dir, now, usage_file=None):
     """Every Claude account this machine can read, each with its own usage: config_folders() (the folder in use,
     ~/.claude, the extra profile folders) and the accounts of this machine's Conveyor host file, each folder once.
@@ -338,9 +370,19 @@ def accounts(cache_dir, now, usage_file=None):
     sids = foreman_sessions(host, os.path.dirname(common) if common else os.path.dirname(os.path.dirname(here)))
     # The folder fetch() reads (active_folder() over config_folders(), as `dashboard_limit.py account` names it).
     shared = active_folder()["folder"] if usage_file else None
+    readings = collected_usage().get("claude", {})
     out = []
     for folder, _ in found:
-        kept = shared_reading(usage_file, folder) if folder == shared else account_reading(cache_dir, folder, now)
+        email = account_email(metadata(folder))
+        host = readings.get(email)
+        if folder == shared:
+            kept = shared_reading(usage_file, folder)
+        elif host and now - host["bodyAt"] < ACCOUNT_TTL:
+            _, kept = account_cache(cache_dir, folder)
+        else:
+            kept = account_reading(cache_dir, folder, now)
+        if host and host["bodyAt"] > (kept.get("bodyAt") or 0):
+            kept = host
         body = kept.get("body") if isinstance(kept.get("body"), dict) else {}
         seven, five = body.get("seven_day") or {}, body.get("five_hour") or {}
         num = lambda v: v if isinstance(v, (int, float)) else None
@@ -349,7 +391,7 @@ def accounts(cache_dir, now, usage_file=None):
         own = os.path.basename(os.path.dirname(folder.rstrip("/"))) if own == "home" else own
         out.append({"name": names.get(folder) or ("default" if folder == default else own or folder),
                     "listedAs": [n for n, d in first.items() if d == folder],
-                    "folder": folder, "email": account_email(metadata(folder)), "inUse": folder == in_use, "default": folder == default,
+                    "folder": folder, "email": email, "inUse": folder == in_use, "default": folder == default,
                     "foreman": any(glob.glob(os.path.join(glob.escape(folder), "projects", "*", sid + ".jsonl")) for sid in sids),
                     "usedPct": num(seven.get("utilization")), "resetsAt": seven.get("resets_at") if isinstance(seven.get("resets_at"), str) else None,
                     "fiveHourPct": num(five.get("utilization")),

@@ -118,7 +118,7 @@ class ClisCollector(unittest.TestCase):
 
     _DASH_SCRIPTS = (
         'dashboard.sh', 'dashboard_clis.py', 'dashboard_panels.sh',
-        'dashboard_service.sh', 'dashboard_ssh.sh', 'hostfile.sh',
+        'dashboard_service.sh', 'dashboard_ssh.sh', 'dashboard_limit.sh', 'hostfile.sh',
     )
     _COPIED_LIBS = ('ghremote.sh', 'heals.sh', 'hostlocal.sh', 'portable.sh')
     _NOW = 1798050000  # 2026-12-23T18:20:00Z

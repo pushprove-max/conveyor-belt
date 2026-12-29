@@ -270,7 +270,7 @@ def _codex_last(f, now):
     return None
 
 
-def codex(sessions_dir, now):
+def codex(sessions_dir, now, *, home=None):
     """Codex's last 7-day primary reading and its optional 5-hour secondary window.
 
     Newest session files first, each read backward from its end until a reading
@@ -283,7 +283,7 @@ def codex(sessions_dir, now):
         return out
     # As in requests(): a deleted path is gone, one that cannot be read may hold the newest reading.
     files, unread = [], []
-    for folder in codex_sources(sessions_dir):
+    for folder in codex_sources(sessions_dir, home):
         for root, _, names in os.walk(folder, onerror=lambda e: isinstance(e, FileNotFoundError) or unread.append(e)):
             for n in names:
                 if n.endswith(".jsonl"):
@@ -722,11 +722,15 @@ def cache_writes(rows, now, places=None):
             "cards": sorted(cards.values(), key=lambda c: (-(c["write"] + c["write1h"]), c["card"], c["first"]))}
 
 
-def codex_sources(sessions):
+def codex_sources(sessions, home=None):
     """The Codex session folders that build reads.
 
     Review panes run with CODEX_HOME=~/.codex-review; a test points CONVEYOR_CODEX_REVIEW_HOME at a temp folder so it
     never reads real spend. With no Codex folder at all, Codex spend stays not measured."""
-    review = os.environ.get("CONVEYOR_CODEX_REVIEW_HOME") or os.path.expanduser("~/.codex-review")
-    data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    # A snapshot for another home must not mix in this process's session folders.
+    here = os.path.expanduser("~")
+    home = home or here
+    env = os.environ if home == here else {}
+    review = env.get("CONVEYOR_CODEX_REVIEW_HOME") or os.path.join(home, ".codex-review")
+    data = env.get("XDG_DATA_HOME") or os.path.join(home, ".local/share")
     return [sessions, os.path.join(review, "sessions"), os.path.join(data, "conveyor", "codex", "sessions")] if sessions else []

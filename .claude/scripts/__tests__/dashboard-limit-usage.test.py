@@ -181,6 +181,32 @@ class RequestCacheAndRows(unittest.TestCase):
                 f.write(json.dumps(event) + "\n")
             self.assertIsNone(limit.codex(tmp, now).get("fiveHour"))
 
+    def test_yesterdays_codex_and_another_claude_login_cannot_displace_the_card_readings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            now = MIDWEEK_NOW
+            reset = now + limit.DAY
+            sessions = root / "sessions"
+            sessions.mkdir()
+            (sessions / "old.jsonl").write_text(_codex_limit_line(now - limit.DAY, 18, reset))
+            account = {"email": "a@example.com", "folder": tmp}
+            row = {"email": account["email"], "readAt": limit.iso(now - 180), "pct": 61, "resetsAt": limit.iso(reset)}
+            cx = {"readAt": limit.iso(now), "usedPct": 10, "resetsAt": limit.iso(reset), "windowStart": limit.iso(reset - limit.WEEK)}
+            snap = {"codexLimit": cx, "limits": [row, dict(row, pct=80, readAt=limit.iso(now - 400))]}
+            other = {"limits": [dict(row, email="b@example.com", pct=99, readAt=limit.iso(now))]}
+            with mock.patch.object(limit, "active_folder", return_value=account):
+                readings = limit._usage.snapshot_usage({"records": [{"snap": snap}, {"snap": other}]}, now)
+                self.assertFalse(limit._usage.snapshot_usage({"records": [{"snap": other}]}, now)["skip"])
+                self.assertFalse(limit._usage.snapshot_usage({"records": [{"snap": snap}]}, now + 120)["skip"])
+            path = root / "readings"
+            path.write_text(json.dumps(readings))
+            env = {"PP_LIMIT_READINGS": str(path), "PP_SCRATCH": tmp, "HOME": tmp,
+                   "CONVEYOR_CODEX_REVIEW_HOME": tmp, "XDG_DATA_HOME": tmp}
+            rc, out = _run_build("not-measured", root / "missing", now, root, root / "projects", sessions, env=env)
+            self.assertEqual(rc, 0)
+            self.assertEqual((out["codex"]["usedPct"], out["codex"]["readAt"]), (10, cx["readAt"]))
+            self.assertEqual((out["usedPct"], out["readAt"]), (61, row["readAt"]))
+
     def test_foreman_streams_survive_scratch_cleanup_without_recounting_agy_resumes(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sys, "path", sys.path.copy()):
             holders = limit._usage.project_states({}, tmp)

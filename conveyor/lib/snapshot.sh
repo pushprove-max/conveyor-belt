@@ -201,7 +201,9 @@
 #   line names them (null: the default login; for a review, its account).
 # limits: the weekly limit reading of each Claude account a card started on the control record runs on, the guard's
 #   (guardaccts, lib/paths.sh): [{account (null: the default login), uses (build, fix: repairs alone, review), pct, readAt, email (its
-#   login on this machine)}]; null when it could not be read.
+#   login on this machine), resetsAt?, fiveHourPct?, fiveHourResetsAt?}]; null when it could not be read.
+# codexLimit: the build machine's latest Codex weekly reading, when available: {usedPct, readAt, windowStart,
+#   resetsAt, goalPct, underPts, paceSec, timeLeftSec}.
 # areaPrefix: the pack's labels.areaPrefix, what an area label and an area rule start with.
 # packPick: the models the rule Pick settings may give each seat, shown and set in the Rules tab's Pick settings row
 #   (`conveyor.sh pick models`): {lists: the pack's pick ({<seat>: {<model>: {min, max}}}; {} when it sets none),

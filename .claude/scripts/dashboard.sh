@@ -330,64 +330,8 @@ decisions() {
     '{decisions: (if $none then null else add // [] end), error: (if $e == "" then null else $e end)}' "$open"
 }
 
-# The usage limit and list-price cost. The usage read is Claude's own quota reading, the statusline's source, never a
-# model call; dashboard_limit.py owns the math and keeps the only percent history there is, in cache/. The reading is
-# one account's: after a switch the cached one and its retry deadline are dropped, so neither the other
-# account's figure nor its 429 holds off this collect's read; each account's own 429 deadline, kept by
-# dashboard_limit.py per account, still does. Prints {limit, error}.
-# The Claude accounts of the Conveyor host (its host file's accounts and its own default login), each with its own
-# usage, as the host's dashboard_limit.py reads them; over ssh to host.json's target, as conveyor() checks the host file.
-# Prints the list.
-hostaccounts() {
-  local host main engine target recs why remote
-  hostof && [ -n "$target" ] || { echo "no Conveyor host is named" >&2; return 1; }
-  onhost "python3 $(jq -rn --arg p "$main" '$p | @sh')/.claude/scripts/dashboard_limit.py accounts \"\${XDG_CACHE_HOME:-\$HOME/.cache}/conveyor/accounts\"" | jq -ce 'arrays'
-}
-# Every Claude account the Board can read, each with its own usage: this machine's (dashboard_limit.py accounts, the
-# account in use from claude-usage, which limit() has just read) and the
-# Conveyor host's (hostaccounts, asked at most once a TTL: cached). Prints {here, host: {name, accounts, error}}. The
-# emails are for the page alone.
-accounts() {
-  local here acc st host main engine target recs why remote
-  # The account in use is shown from limit()'s reading, never read a second time (a second read kept it refused, 429).
-  here=$(python3 "$HERE/dashboard_limit.py" accounts "$ACCTS" "$CACHE/claude-usage" 2>/dev/null | jq -ce 'arrays') || here=null
-  # On one machine (the host file names no build machine: hostof) the Conveyor host is this machine: its accounts are
-  # the ones just read, listed once, as the host's (no name: the page says "this machine"), so each shows what the
-  # cards use it for.
-  hostof
-  if [ -z "$remote" ]; then
-    jq -cn --argjson h "$here" '{here: [], host: {name: null, accounts: $h,
-      error: (if $h == null then "the accounts on this machine were not read" else null end)}}'
-    return 0
-  fi
-  acc=$(cached host-accounts hostaccounts) || acc=''
-  st=$(cat "$RUN/st-host-accounts")
-  jq -cn --argjson h "$here" --argjson a "${acc:-null}" --arg st "$st" --rawfile why "$RUN/why-host-accounts" --arg n "$host" \
-    '{here: $h, host: {name: (if $n == "" then null else $n end), accounts: $a,
-      error: (if $st == "fresh" then null elif $st == "stale" then "the accounts on the host were not read again (\($why)); showing the last read" else "the accounts on the host were not read: \($why)" end)}}'
-}
-limit() {
-  ensure_workspaces
-  ensure_scratch
-  local st have now_in_use out acc cx=${CODEX_HOME:-$HOME/.codex}/sessions
-  have=$(jq -r '.account.folder // empty' "$CACHE/claude-usage" 2>/dev/null)
-  now_in_use=$(python3 "$HERE/dashboard_limit.py" account | jq -r .folder)
-  # A reading of another account goes, with the retry deadline. A deadline beside no reading of an account goes too:
-  # it cannot be told whose it is (a 429 of the account switched from would hold the read of the one in use back).
-  if [ -z "$have" ]; then rm -f "$CACHE/claude-usage.retry"
-  elif [ "$have" != "$now_in_use" ]; then rm -f "$CACHE/claude-usage" "$CACHE/claude-usage.retry"; fi
-  # With the cache folder, fetch honours and keeps the account's own 429 deadline, which outlives the switch above.
-  cached claude-usage python3 "$HERE/dashboard_limit.py" fetch "$now_in_use" "$ACCTS" > /dev/null
-  st=$(cat "$RUN/st-claude-usage")
-  acc=$(accounts) || acc=null
-  # The pack's model prices, added models and aliases win over the built-in table here too (use_prices); a pack that
-  # does not read has none.
-  if out=$(PP_HOST="$HOST_FILE" PP_SCRATCH=$PP_SCRATCH PP_PRICES=$(jq -c '.prices // {}' "$PP_MAIN/.conveyor/project.json" 2>/dev/null) python3 "$HERE/dashboard_limit.py" build "$st" "$CACHE/claude-usage" "$NOW" "$CACHE" "$HOME/.claude/projects" "$cx" "$PP_MAIN" ${PP_WORKSPACES:+"$PP_WORKSPACES"} 2>"$RUN/err-limit") \
-      && jq -e 'objects' >/dev/null 2>&1 <<<"$out"; then
-    jq -c --arg st "$st" --rawfile why "$RUN/why-claude-usage" --argjson acc "$acc" '(.codex | objects) |= del(.history)
-      | {limit: (. + {reading: $st}), error: (if $st == "fresh" then null elif $st == "stale" then "the usage read failed (\($why)); showing the last reading" else "the usage limit was not read: \($why)" end), accounts: $acc}' <<<"$out"
-  else jq -cn --arg e "$(tail -n 1 "$RUN/err-limit" | cut -c1-200)" --argjson acc "$acc" '{limit: null, error: ("the usage limit could not be built" + (if $e == "" then "" else ": " + $e end)), accounts: $acc}'; fi
-}
+# shellcheck source=.claude/scripts/dashboard_limit.sh
+. "$HERE/dashboard_limit.sh" || exit 1
 
 # latest_cwd <record> -- the folder a Claude session's record says it works in now: the cwd of the last of its lines
 # that carry one, reading backward in growing tail chunks before falling back to a full-file scan so distant or
