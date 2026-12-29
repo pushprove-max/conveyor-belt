@@ -788,7 +788,7 @@ casenames() { # <worktree> <test file>
     | sed 's/\\\(.\)/\1/g'
 }
 hollowproof() { # <card> <worktree> <issue json> <test file>
-  local wt=$2 f=$4 c x cs starts='' gone=() uncov=() cov s j why='' found='' old='' sc d
+  local wt=$2 f=$4 c x cs starts='' gone=() uncov=() cov s j='' why='' found='' old='' sc d
   rm -f "$wt.unfixed"
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
   cardchange "$wt" HEAD || return 0
@@ -850,6 +850,7 @@ hollowproof() { # <card> <worktree> <issue json> <test file>
       fi
     fi
   fi
+  [ -z "$j" ] || reviewjudge "$1" "$(jq -r .number <<<"$3")" "{\"judge\":$j}" hollow
   { if [ -n "$why" ]; then printf '%s\n' "$why"
     else printf 'This issue makes the hollow cases of the test file %s prove something. ' "$f"
       if [ -e "$wt/$f" ]; then printf 'The judge'"'"'s hollow check (%s) read the file with the change and found no hollow case' "$(jq -r '"\(.agent) \(.model)"' <<<"$s")"

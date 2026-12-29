@@ -3588,7 +3588,8 @@ the Judge's seat, the box names the seat that the Judge chose.
   model of another CLI, then **Other…**. **Save changes** (**Save** on cards in On the belt and Needs you) sends each changed seat
   (`conveyor.sh control card`).
 - **Pick for me** asks the project's judge to choose the three seats for the issue. The card shows the judge's model,
-  effort and reason for each seat. Nothing changes until you press **Apply**. **Discard** drops the choice.
+  effort and reason for each seat. Each call counts toward the day's spend, even if Conveyor refuses the answer.
+  The settings change when you press **Apply**. **Discard** drops the choice.
 
 A step that already runs keeps its settings. The next step uses the new ones. [Configuration](configuration.md#settings-for-one-card)
 tells more.
@@ -4457,7 +4458,10 @@ case with its kind and reason. The issue asks a card to make each case assert th
 another test already proves that behaviour, the card can delete the case. It then names that test on a line
 `COVERED-BY: <test file>: <its case> | <the deleted case>`. Before the card goes to review, Conveyor runs the hollow
 check of Judge on the changed file. When a model of another family than the builder's is set up, the check runs on
-that model. When the check still finds a hollow case that the issue names or that the card adds or changes, or a
+that model. Each check counts toward the card's cost and USD limit, even if the call fails. If the judge stalls
+and tries again, the cost is an estimate because the first try's usage is missing.
+
+When the check still finds a hollow case that the issue names or that the card adds or changes, or a
 deleted case has no COVERED-BY line, the card is blocked, and the reason names the cases. A hollow case in another
 part of the file does not block the card. It goes to the Declined list of the card. The file stops showing Hollow when a later run of Judge names no hollow case.
 

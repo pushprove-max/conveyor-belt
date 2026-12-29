@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import pickhist, progress, schema, tables, views
+from . import pickhist, progress, rowsview, schema, tables, views
 from .snapshot.upnext import END, priorities, redfix, urgent
 
 SOURCES = {"cards": tables.TABLES["cards"], **pickhist.SOURCES}
@@ -69,6 +69,8 @@ def processes(cards, question):
     for card in sorted(cards):
         progress()
         rows = cards[card]
+        if rowsview.issuepick(card, rows[0].get("issue")):
+            continue
         filing = question == "revivefiling"
         if filing:
             if not filingopen(rows):
@@ -97,6 +99,8 @@ def ovlended(cards, retried, entries, issues):
     for c in sorted(groups):
         first = groups[c][0]
         n = first.get("issue")
+        if rowsview.issuepick(c, n):
+            continue
         if n not in latest or (first.get("time") or "") >= (groups[latest[n]][0].get("time") or ""):
             latest[n] = c
     opened = {x["number"] for x in issues} if issues is not None else None
@@ -174,7 +178,10 @@ def nextcards(folder, cache, cards, lines, request):
     from .snapshot.upnext import check_inputs, pickanswer, upnext
     archive, old = pickhistory(folder, cache)
     ended = {r["card"] for r in archive}
-    history = landedtsv(SimpleNamespace(st=folder)) + archive + lines
+    # Picking seats spends money but does not claim the issue.
+    history = landedtsv(SimpleNamespace(st=folder)) + archive + [
+        r for r in lines if not rowsview.issuepick(r["card"], r.get("issue"))]
+    old = [r for r in old if not rowsview.issuepick(r.get("card"), r.get("issue"))]
     progress()
     if "branch" in request:
         f = SimpleNamespace(main=request["main"], o=request)

@@ -522,18 +522,36 @@ JUDGEREFUSED='if .refused and .failed then .failed += ", the guard refused the t
 judgecall() { local jrc; : > "$1.live.judge" 2>/dev/null; judgecall1 "$@"; jrc=$?; rm -f "$1.live.judge"; return $jrc; } # <worktree> <instructions> <the brief and the findings>
 judgecall1() { # <worktree> <instructions> <the brief and the findings>: judgecall()'s call
   # shellcheck disable=SC2034 # PROXY_ROLE is read by proxyroute() in lib/control.sh
-  local s=${CALLSEAT:-} model effort agent d p rc sec s0 f='' roll run='' t='' js=() n=0 mid='' PROXY_ROLE=reviewer # the review's route (proxyroute())
+  local s=${CALLSEAT:-} model effort agent d p rc sec s0 f='' roll run='' t='' js=() retry mid='' PROXY_ROLE=reviewer # the review's route (proxyroute())
   [ -n "$s" ] || s=$(judgeseat) || { jq -cn '{failed: "the control record names no judge, and no installed CLI offers a model of another family than the reviewer runs on"}'; return 1; }
   jqget "$s" model model effort effort agent agent || model='' effort='' agent=''
   d=$(seatwait judge "$s" "$1" "${CALLSTEP:-review}") || { jq -cn --arg m "$model" --arg r "$d" '{model: $m, failed: $r}'; return 1; } # the CLI the seat names, never another; one gone for a moment is waited for
+  local stallmark=''
   rm -f "$1.stalled"; sec=$SECONDS s0=$SECONDS
   # A try that made no progress for STUCK seconds (watch()) runs once more after REVIEW_PAUSE, as a review's does (reviewed()).
-  while judgetry "$@" || return 1; [ -e "$1.stalled" ] && [ $n = 0 ]; do
-    n=1; echo "conveyor: card ${1##*/}: its judge made no progress for ${STUCK}s: ended, and run once more after ${REVIEW_PAUSE}s" >&2; sleep "$REVIEW_PAUSE"
-  done
+  judgetry "$@" || return 1
+  if [ ! -e "$1.stalled" ]; then
+    judgefinish "$@"
+    return
+  fi
+  echo "conveyor: card ${1##*/}: its judge made no progress for ${STUCK}s: ended, and run once more after ${REVIEW_PAUSE}s" >&2
+  sleep "$REVIEW_PAUSE"
+  # Mark even a retry that could not start or had to sign in through the proxy.
+  stallmark='.unread = (["The usage of the first judge try is missing because it stalled.", (.unread | strings)] | join(" "))'
+  retry=$(judgetry "$@" && judgefinish "$@"); rc=$?
+  jq -c --arg m "$model" --argjson s "$((SECONDS - s0))" '
+    .model //= $m | .sec //= $s | '"$stallmark" <<<"$retry" || return 1
+  return "$rc"
+}
+judgefinish() { # judgecall1's result after the last try
   [ -z "$mid" ] || model=$mid
   f=$(jq -c --arg m "$model" --arg e "$effort" --argjson s "$sec" --arg a "$agent" '(. // {model: $m, effort: $e, sec: $s}) | if (.usage | type) == "object" or (.unread | type) == "string" then . else . + {unread: "the judge output holds no token usage"} end | if $a == "" then . else . + {cli: $a} end' <<<"${f:-null}" 2>/dev/null || printf '%s\n' "$f") # f, else {model, effort, sec}, with unread when no usage was read, as a review's: spent() (lib/records.sh) and jq/rows.jq count a fit line with neither as no call (fitrec(), lib/claim.sh); cli: the CLI its seat ran it on (the Card Inspector's model pill)
-  [ "${CALLSTEP:-}" != sort ] || healsspend "$f" || return 1
+  if [ "${CALLSTEP:-}" = sort ]; then
+    # Self-heals saves this try before judgecall1 marks the returned answer.
+    local spend=$f
+    [ -z "$stallmark" ] || spend=$(jq -c "$stallmark" <<<"$f") || return 1
+    healsspend "$spend" || return 1
+  fi
   # A second stall fails it, with when its progress stopped (stalled), which card() blocks the card on.
   [ ! -e "$1.stalled" ] || { d=$(<"$1.stalled"); rm -f "$1.stalled"; jq -c --arg t "$d" --arg s "${CALLSTEP:-review}" '. + {failed: "the judge stalled twice at \($s): no progress since \($t)", stalled: $t}' <<<"$f"; return 1; }
   [ $rc = 0 ] && [ -s "$1.judge" ] && { printf '%s\n' "$f"; return 0; }

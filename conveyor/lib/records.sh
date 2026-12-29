@@ -650,12 +650,13 @@ recwhy() { local w; w=$(awk -v p="${2:-.}" 'NF { l = $0; if ($0 ~ p) m = $0 } EN
 # line counts once.
 # shellcheck disable=SC2034 # read by usdcheck() in commands/retry.sh and repeatcount() in lib/repeats.sh
 ARCHLESS='def archless($a): ($a | map("\(.card)\t\(.step)\t\(.time)") | INDEX(.)) as $k | map(select($k["\(.card)\t\(.step)\t\(.time)"] == null));'
-# Records a review's judge line (step judge, of review: model, effort, sec, tokens, usage, cacheFirst, stats, unread,
+# Records a review or hollow check's judge line (model, effort, sec, tokens, usage, cacheFirst, stats, unread,
 # judgedAt and cli; unread when sec is set with no usage object; result failed when failed is set) when .judge holds a
 # non-empty model. With soft, uses line()+locked append so block() and stopuse() never recurse into block().
-reviewjudge() { # <card> <issue> <fields json> [soft]
-  local j r l
-  j=$(jq -c '.judge | objects | select(.model | strings | . != "") | {of: "review"} + with_entries(select(.key | IN("model", "effort", "sec", "tokens", "usage", "cacheFirst", "stats", "unread", "judgedAt", "cli"))) + (if has("sec") and (.usage | type) != "object" then {unread: "the judge'"'"'s answer holds no token usage"} else {} end) + (if .failed then {reason: (.failed | tostring)} else {} end)' <<<"$3" 2>/dev/null)
+reviewjudge() { # <card> <issue> <fields json> [soft|hollow]
+  local j r l of=review
+  [ "${4:-}" != hollow ] || of=hollow
+  j=$(jq -c --arg of "$of" '.judge | objects | select(.model | strings | . != "") | {of: $of} + with_entries(select(.key | IN("model", "effort", "sec", "tokens", "usage", "cacheFirst", "stats", "unread", "judgedAt", "cli"))) + (if has("sec") and (.unread | type) != "string" and (.usage | type) != "object" then {unread: "the judge'"'"'s answer holds no token usage"} else {} end) + (if .failed then {reason: (.failed | tostring)} else {} end)' <<<"$3" 2>/dev/null)
   [ -n "$j" ] || return 0
   r=$(jq -r 'if .reason then "failed" else "ok" end' <<<"$j")
   if [ "${4:-}" = soft ]; then
@@ -668,13 +669,14 @@ reviewjudge() { # <card> <issue> <fields json> [soft]
 SPENTSTEPS='def judge($t; $paired):
   $paired.stats.approvals as $a
   | (if $a.parts then $a else .stats.approvals // $a end) as $checks
-  | {step: "judge", model, usage, tokens, time: $t} + (if $checks then {stats: {approvals: $checks}} else {} end);
+  | {step: "judge", model, usage, tokens, time: $t} + (if (.unread | type) == "string" then {unread} else {} end)
+    + (if $checks then {stats: {approvals: $checks}} else {} end);
   reduce (.[] | objects) as $x ({j: {}, out: []}; ($x.card | tostring) as $c | .j[$c] as $p
   | ($x.step == "review" and ($x.judge | type) == "object" and ($x.judge | has("sec"))) as $pair
   | (if $p != null and ($pair | not) and ($p | has("sec")) then .out += [$p | judge(.time; null)] else . end)
   | .j |= (del(.[$c]) | if $x.step == "judge" and $x.of == "review" then .[$c] = $x else . end)
   | ([$x | .time as $t
-    | (if (.step == "split" and has("sec")) or (.step | IN("seats", "build", "review", "fix", "rebase", "whole", "ask")) or ((.step | IN("warm", "grown", "fit", "hiddenauthor", "relnotes")) and (.usage | type) == "object") or ((.step | IN("grown", "fit", "hiddenauthor", "relnotes")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
+    | (if ((.step == "split" or (.step == "judge" and .of == "hollow")) and has("sec")) or (.step | IN("seats", "build", "review", "fix", "rebase", "whole", "ask")) or ((.step | IN("warm", "grown", "fit", "hiddenauthor", "relnotes")) and (.usage | type) == "object") or ((.step | IN("grown", "fit", "hiddenauthor", "relnotes")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
     | ., (.judge | objects | select(has("sec")) | if $pair and $p != null then judge($p.time; $p) else judge($t; null) end)]) as $em
   | .out += $em) | .out + [.j[] | select(has("sec")) | judge(.time; null)]'
 # The views of the card records (pylib/views.py, the module pylib.views: its usage names each view and its args): the

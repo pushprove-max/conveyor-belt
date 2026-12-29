@@ -1699,7 +1699,8 @@ seatok() { # <builder|reviewer|judge> <model> [effort] [cli]
 # issue from the models listed for each seat, given the issue's title and body, its size and areas (SPLITSIZE,
 # lib/slices.sh), the project's seats in force and each listed model's price (the price table the Board shows,
 # dashboard_limit.py, with the pack's prices over it, a model named by an alias priced as its model). Prints one JSON line, {issue, builder, reviewer, judge, model:
-# the judge's}, each seat {model, effort (null: none, as an OpenCode builder takes), why}; changes nothing: the owner applies it (`control card`). An answer
+# the judge's} with the call's usage, each seat {model, effort (null: none, as an OpenCode builder takes), why}.
+# Only the spend is recorded until the owner applies it (`control card`). An answer
 # with a seat missing, a model or effort the seat does not take (seatok), or no reason, is refused with why: exit 1.
 PICK_TIMEOUT=300
 PICKASK='Choose the settings for the one issue below: the model and effort of its builder (the coding session that
@@ -1710,13 +1711,24 @@ Fit the choice to the issue: a small, clear change needs no large model or high 
 Weigh the price of each model. Answer with one JSON object and nothing else:
 {"builder": {"model": "...", "effort": "...", "why": "one line"}, "reviewer": {...}, "judge": {...}}'
 cardpick() { # <issue>
-  local n=$1 c s x issue out PICKANS='' PICKMODEL='' PICKUSE='' PICKWHY='' PICKPRICES=''
+  local n=$1 c issue result=ok PICKANS='' PICKMODEL='' PICKUSE='' PICKWHY='' PICKPRICES=''
   c=$(ctl) || return 1
   names || return 1
   issue=$(gh_run issue view "$n" --json number,title,body,labels 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 \
     || { echo "conveyor: issue #$n cannot be read" >&2; return 1; }
-  pickcall "$issue" "$c" || { echo "conveyor: $PICKWHY" >&2; return 1; }
-  out=$PICKANS
+  if ! pickcall "$issue" "$c"; then
+    echo "conveyor: $PICKWHY" >&2
+    result=failed
+  elif ! pickanswer "$PICKANS"; then
+    result=failed
+  fi
+  # Group the presses by issue, apart from any card's own seats line.
+  [ -z "$PICKUSE" ] || record "seats-$n" "$n" seats "$result" "$PICKUSE"
+  [ "$result" = ok ] || return 1
+  jq -c --argjson n "$n" --argjson u "$PICKUSE" --arg m "$PICKMODEL" '{issue: $n} + . + $u + {model: $m}' <<<"$PICKANS"
+}
+pickanswer() { # <the three seats from pickcall>
+  local out=$1 s x
   for x in builder reviewer judge; do
     jqget "$out" "$x" s || return 1
     jq -e '(.model | type == "string") and (.effort == null or (.effort | type == "string")) and (.why | type == "string" and test("\\S")) and (.why | test("\n") | not)' <<<"$s" >/dev/null 2>&1 \
@@ -1724,7 +1736,6 @@ cardpick() { # <issue>
     s=$(seatok "$x" "$(jq -r .model <<<"$s")" "$(jq -r '.effort // ""' <<<"$s")") || return 1
     [ -z "$s" ] || { echo "conveyor: the judge's choice for the $x is refused: $s" >&2; return 1; }
   done
-  jq -c --argjson n "$n" --arg m "$PICKMODEL" '{issue: $n} + . + {model: $m}' <<<"$out"
 }
 # The usage of one askmodel() call (lib/askmodel.sh) on <agent>, read from its <folder> before the caller removes it, as the
 # fields of the call's own card line: {model, effort, sec} and {tokens, usage} as a session's line on its program has

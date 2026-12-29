@@ -690,9 +690,11 @@ class Heals(unittest.TestCase):
             line = lambda c, n, s, **k: json.dumps({"card": c, "issue": n, "step": s, **k})
             recs = [line("whole-11", 11, "whole", result="kept"), line("whole-12", 12, "whole", result="none"),
                     line("whole-13", 13, "whole", result="failed"), line("whole-14", 14, "whole", result="unfiled")]
-            es = [{"dropped": {"time": "a", "why": "harm", "filed": i}} for i in (11, 12, 13, 14)]
+            # A Pick for me press neither keeps a finished issue busy nor closes one with no cards.
+            recs.extend(line(f"seats-{i}", i, "seats", result="ok") for i in (11, 15))
+            es = [{"dropped": {"time": "a", "why": "harm", "filed": i}} for i in (11, 12, 13, 14, 15)]
             got = heals.healsended(F(st), es, recs, "")
-        self.assertEqual(got, {"11": "closed", "12": "closed", "13": "closed", "14": "no record"})
+        self.assertEqual(got, {"11": "closed", "12": "closed", "13": "closed", "14": "no record", "15": "no record"})
 
     def test_map_read(self):
         """Bug caught: the test map a batch reads is taken otherwise than mapread(): lines of areas give each source

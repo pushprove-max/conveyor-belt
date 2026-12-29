@@ -42,6 +42,11 @@ def filingfail(x):
                                                                       and r.startswith(FILINGWHY) and FILINGKEPT in r))
 
 
+def issuepick(card, issue):
+    """Manual seat choices share an issue's spend record and have no running card."""
+    return card == f"seats-{issue}"
+
+
 def wholeend(x):
     """rows.jq wholeend: the whole line of a whole-feature review that ended, the closing line of a card it is the
     first line of (whole-<parent>); health's ending() (pylib/snapshot/health.py) reads it too. Issue 3246."""
@@ -523,13 +528,13 @@ def _nomark(s, x, gt):
     first = s.get("n") == 0 and isnum(s.get("n"))
     if first:
         s["first"] = {k: x.get(k) for k in FIRST}
-    # A whole line can be a card's first line (whole-<parent>, a parent with no card: wrrun(), lib/whole.sh): it is
-    # still a priced step, timed from its own time, as no line is before it.
-    if first and step not in ("whole", "ask"):
+    # A whole review, ask call, or manual seat choice can be the first line. Time each press on its own.
+    manual = step == "seats" and issuepick(x.get("card"), x.get("issue"))
+    if first and step not in ("whole", "ask") and not manual:
         pass
     elif _is(*SESSIONS)(x) or (step in ("judge", "split", "grown") and "sec" in x) or (step in ("warm", "fit", "relnotes", *PAST_CALLS) and isinstance(x.get("usage"), dict)) \
             or (step in ("fit", "relnotes", *PAST_CALLS) and isinstance(x.get("unread"), str)):
-        s["s1"] = jadd(s.get("s1"), [stepline(x, x.get("time") if first else gt)])
+        s["s1"] = jadd(s.get("s1"), [stepline(x, x.get("time") if first or manual else gt)])
         # A whole review keeps its judge inline, without a separate judge record.
         if step == "whole" and isinstance(x.get("judge"), dict) and "sec" in x["judge"]:
             judge = {**x["judge"], "step": "judge", "time": x["time"]}

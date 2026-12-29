@@ -317,9 +317,10 @@ t_setuptrackerlinear() {
     && jq -e '.startHeld == [{"from":500,"to":null}] and .held == []' "$S/conveyor/state/control.json" >/dev/null \
     || fail "switch did not refuse while card ran: rc=$rc out=$out"
   printf '{"card":"ask-filing","issue":0,"step":"ask","time":"2026-12-22T00:00:00Z","result":"ok","sha":"","reason":"","repo":"sample"}\n' > "$S/conveyor/state/cards.jsonl"
+  printf '{"card":"seats-99","issue":99,"step":"seats","time":"2026-12-22T00:00:01Z","result":"ok","sha":"","reason":"","repo":"sample"}\n' >> "$S/conveyor/state/cards.jsonl"
   out=$(cd "$S" && bash "$X" setup --owner Dana --product src/ --test t --tracker-file "$tf" --fast-lane no --research-lane no --spine no --survey no --pin 2>&1); rc=$?
   lin_mock_stop
-  [ "$rc" = 0 ] || fail "standalone filing usage blocked the tracker switch: rc=$rc out=$out"
+  [ "$rc" = 0 ] || fail "filing or Pick for me usage blocked the tracker switch: rc=$rc out=$out"
   jq -e --argjson w "$want" '.tracker == $w' "$S/.conveyor/project.json" >/dev/null \
     || fail "linear switch pack mismatch: $(cat "$S/.conveyor/project.json")"
   jq -e '.start == "held" and .held == [6] and .startHeld == [{"from":12,"to":null}]' "$S/conveyor/state/control.json" >/dev/null \

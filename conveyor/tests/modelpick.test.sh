@@ -7,6 +7,33 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# Pick for me lost both the usage in the reply and the spend of accepted and refused answers.
+t_pickpressspend() {
+  local out
+  setup "[$(issue 7 2026-01-01 P2)]"
+  loop control judge codex gpt-a medium >/dev/null || fail "could not set the judge"
+  jq -cn '{builder, reviewer, judge} | map_values({model:"claude-opus-5-6", effort:"high", why:"fits"})' > "$STUB/codex-answer"
+  out=$(loop control card 7 pick) && jq -e '.issue == 7 and .builder.why == "fits" and .usage.output == 7' <<<"$out" >/dev/null \
+    || fail "Pick for me gave no choice with usage: $out"
+  echo '{"builder":{"model":"bad model","why":"fits"}}' > "$STUB/codex-answer"
+  out=$(loop control card 7 pick 2>&1) && fail "accepted a bad model: $out"
+  [[ $out == *refused* ]] || fail "expected a refused seat: $out"
+  recok "$ST/cards.jsonl" "Pick for me"
+  fx_in 'pyview issue "$REPO" < "$ST/cards.jsonl"'
+  [ "$RC" = 0 ] && jq -e 'map(.result) == ["ok","failed"] and all(.[]; .card == "seats-7" and .issue == 7 and .step == "seats" and .usage.output == 7)' "$T/$CASE/run.out" >/dev/null \
+    || fail "missing seat spend: $(cat "$T/$CASE/run.out")"
+  # A seat charge used to claim the issue forever and look like an open card on retry.
+  out=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST")
+  [ "$out" = 7 ] || fail "Pick for me took issue 7 out of the queue: $out"
+  # A newer seat charge hid the sign-in block from Resume.
+  fx_in 'record c7 7 picked ok "{\"time\":\"2025-01-01T00:00:00Z\"}" &&
+    record c7 7 blocked blocked "{\"spent\":{\"step\":\"build\",\"start\":{\"signin\":true}}}"'
+  [ "$RC" = 0 ] || fail "could not record the blocked card: $(cat "$T/$CASE/run.out")"
+  out=$(loop control resume 2>&1) || fail "resume failed: $out"
+  jq -se 'any(.card == "c7" and .step == "blocked")' "$ST/retried.jsonl" >/dev/null \
+    || fail "resume did not retry the blocked card after Pick for me: $out"
+}
+
 # A retired Shadow pick used to pay for a judge call even though the card kept its seats.
 t_pickshadow() {
   setup '[]'

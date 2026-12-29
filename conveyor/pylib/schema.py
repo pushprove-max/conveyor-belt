@@ -764,7 +764,7 @@ def card_rules(r):
         or (g("speed") is not None and (result == g("speed")["outcome"] if "outcome" in g("speed") else result in ("ok", "fail"))),
         g("speed") is None or step == "bugproof",
         step != "start" or of in ("build", "review", "fix", "test", "file", "land", "rebase", "split", "fit", "lint"),
-        step != "judge" or (of in ("review", "split") and result in ("ok", "failed")),  # split: depsback() (lib/pick.sh)
+        step != "judge" or (of in ("review", "split", "hollow") and result in ("ok", "failed")),  # split: depsback() (lib/pick.sh)
         step != "warm" or result in ("ok", "failed"),
         "notesMissing" not in r or (step == "landed" and bool(g("notesMissing").strip())),
         "releaseNotes" not in r or (step == "relnotes" and result == "ok" and g("releaseNotes") is not None),

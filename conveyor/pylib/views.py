@@ -7,7 +7,7 @@ Usage: python3 -S -m pylib.views <view> [<arg>...]    (the card lines on stdin; 
        lib/records.sh, and the daemon serves it as its module views: pylib/daemon.py)
   steps                 the steps spent() prices (SPENTSTEPS, lib/records.sh): each ask, seats, build, review, fix, rebase or whole
                         line whole, each warm line with usage (a ping without it reached no model and costs nothing),
-                        and each split with sec and each grown, fit, relnotes or past call (schema.PAST_CALLS) with usage or unread
+                        and each split or hollow judge with sec and each grown, fit, relnotes or past call (schema.PAST_CALLS) with usage or unread
                         (unread means the call has no price); of a blocked line, its spent object, with the line's time first ({time} + spent);
                         and after each of those that holds a judge with sec, the judge call {step: "judge", model,
                         usage, tokens, time: the line's time, or of a review line the time of the card's judge line
@@ -223,6 +223,8 @@ def records(data, first=1, required=()):
 
 def _judgestep(obj, t, paired=None):
     step = {"step": SPEND_JUDGE, "model": obj.get("model"), "usage": obj.get("usage"), "tokens": obj.get("tokens"), "time": t}
+    if isinstance(obj.get("unread"), str):
+        step["unread"] = obj["unread"]
     approvals = (obj.get("stats") or {}).get("approvals")
     paired_checks = ((paired or {}).get("stats") or {}).get("approvals")
     if paired_checks and (paired_checks.get("parts") or not approvals):
@@ -234,6 +236,8 @@ def _judgestep(obj, t, paired=None):
 
 def _spendstep(line, t):
     rec = line.rec
+    if rec.step == SPEND_JUDGE and got(rec.of) == "hollow" and "sec" in line:
+        return line, None
     if rec.step in SPEND and (rec.step != "split" or "sec" in line):
         return line, got(rec.judge)
     if (rec.step in SPEND_USAGE and isinstance(got(rec.usage), dict)) or (rec.step in SPEND_UNREAD and isinstance(got(rec.unread), str)):
@@ -324,6 +328,8 @@ def healthmore(rec):
     step, g = got(rec.step), rowsview.g
     if step == "ask":
         return None  # Standalone model calls have no card health.
+    if step == "seats" and rowsview.issuepick(rec.card, rec.issue):
+        return None
     if isinstance(step, str) and step in HEALTHBY:
         more = {k: read(rec, k) for k in HEALTHBY[step]}
         return {**more, "times": {} if isinstance(got(rec.times), dict) else None} if step == "test" else more

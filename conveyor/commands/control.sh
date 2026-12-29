@@ -4,7 +4,7 @@
 # log's lock when an added dependency is the first one the issue waits on (movedlocked moveddep, depends(), lib/control.sh).
 # `control` with no action reads the record and changes nothing: no lock either (below).
 # A seat set to a CLI has that CLI's models read first (hostclis()), outside the lock: a CLI may take seconds to list them.
-# `card <issue> pick` (Pick for me) asks the judge and changes nothing: no lock either (cardpick(), lib/control.sh).
+# `card <issue> pick` (Pick for me) locks only to record the judge's usage (cardpick(), lib/control.sh).
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/issues.sh" || exit 1

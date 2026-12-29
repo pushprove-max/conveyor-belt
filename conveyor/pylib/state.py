@@ -48,7 +48,7 @@ Questions (cards is the card records, retried the lines `retry` took out of them
                             mark (lines were only added since), else 0 (the file was rewritten, or <size> is 0: every
                             line); <end> and the new <mark> are the part the table holds now, to ask with next time;
                             <bytes> is how many bytes the lines after the first line take
-  issue <table> <issue>     the table's lines of that issue
+  issue <table> <issue>     the table's lines of that issue, excluding manual seat charges from card histories
   issuecards <issue> <nums> live lines of that issue, rechecking the comma-separated unknown line numbers
   declined <card> <issue> <repo>
                             the declined list's lines of that card, and of that issue (not 0) in that repo, in order:
@@ -364,6 +364,11 @@ def answer(db, q, a):
     if q == "issue":
         if a[0] not in TABLES or not a[1].isdigit():
             fail(f"not a table and an issue number: {' '.join(a)}")
+        if a[0] in ("cards", "retried"):
+            from .rowsview import issuepick
+            issue = int(a[1])
+            rows = db.execute(f'SELECT card, line FROM "{a[0]}" WHERE issue = ? ORDER BY n', (issue,))
+            return [line for card, line in rows if not issuepick(card, issue)]
         return one(f'SELECT line FROM "{a[0]}" WHERE issue = ? ORDER BY n', int(a[1]))
     if q == "issuecards":
         nums = set(a[1].split(","))

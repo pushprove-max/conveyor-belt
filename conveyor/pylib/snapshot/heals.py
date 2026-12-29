@@ -18,7 +18,7 @@ import re
 import subprocess
 import sys
 
-from ..rowsview import wholeend
+from ..rowsview import issuepick, wholeend
 from . import procs
 from .acts import Bad, actrecords, markdead, values
 from .declined import one as _one
@@ -237,7 +237,7 @@ def _harms(x):
 def cardsended(ls):
     """healscardsended (HEALSENDEDJQ, lib/healsharmbatch.sh): of the lines of one issue's cards, whether it has a card and each
     of its cards a landed, closed or completed whole-feature review line."""
-    gs = group_by(ls, lambda x: x.get("card"))
+    gs = group_by([x for x in ls if not issuepick(x.get("card"), x.get("issue"))], lambda x: x.get("card"))
     return len(gs) > 0 and all(any(jin(x.get("step"), ("landed", "closed")) or wholeend(x) for x in grp) for grp in gs)
 
 

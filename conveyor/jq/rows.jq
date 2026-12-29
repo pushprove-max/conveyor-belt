@@ -31,6 +31,7 @@ def notstage: .step | IN("landed", "closed", "blocked", "judge", "warm", "land",
 # it. One after a card's other lines (the parent's own newest card) closes nothing. Bug (issue 3246): health and the
 # belt held such a card open for good, stuck at "brief". health() in lib/views.sh reads this def from here too.
 def wholeend: .step == "whole" and (.result | IN("kept", "none", "failed"));
+def issuepick: .step == "seats" and .card == "seats-\(.issue)";
 # Why the fix loop ended on a review or filed line: its stop, with this card's own reviews (the record's pass, given as
 # own) and rounds then (card.sh loopstop()), else null. One line: history reviews (revdetail(), lib/donewhen.sh) reads it.
 def loopend: if (.stop | type) == "string" then {stop, own: .pass, rounds} else null end;
@@ -278,10 +279,10 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
       | if $x.step == "filed" and .lc.step == "landed" and .lc.asked == null then .lc.asked = $x.asked else . end
       | if $x.step == "blocked" then .lb = $x.time else . end
       | if $mark then . else
-          # A whole line can be a card's first line (whole-<parent>, a parent with no card: wrrun(), lib/whole.sh): it is
-          # still a priced step, timed from its own time, as no line is before it.
-          (if .n == 0 then .first = ($x | {card, issue, mainRed, testFile, noIssue, title, time, branch, base, beyond, lane, cardKind, origin, entry}) else . end
-           | if .n == 0 and ($x.step | IN("whole", "ask") | not) then .
+          # A whole review, ask call, or manual seat choice can be the first line. Time each press on its own.
+          (($x | issuepick) as $manual
+           | if .n == 0 then .first = ($x | {card, issue, mainRed, testFile, noIssue, title, time, branch, base, beyond, lane, cardKind, origin, entry}) else . end
+           | if .n == 0 and ($x.step | IN("whole", "ask") | not) and ($manual | not) then .
            # A judge line is a step of its own: its tokens and usage are the judge's, which the review line's do not hold. It is
            # priced at its model as the engine's spent() prices it (SPENTSTEPS, lib/records.sh). One with no sec ran no call
            # and costs nothing (spent(), lib/records.sh), so it is no step. So is a split line with no sec: its judge was
@@ -292,7 +293,7 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
            # unread a call whose usage could not be read, a step with no price.
            elif ($x.step | IN("seats", "build", "review", "test", "fix", "rebase", "whole", "ask")) or (($x.step | IN("judge", "split", "grown")) and ($x | has("sec")))
              or (($x.step | IN("warm", "fit", "hiddenauthor", "relnotes")) and ($x.usage | type) == "object") or (($x.step | IN("fit", "hiddenauthor", "relnotes")) and ($x.unread | type) == "string")
-             then .s1 += [(if .n == 0 then $x.time else $gt end) as $p | $x | stepline($p)]
+             then .s1 += [(if .n == 0 or $manual then $x.time else $gt end) as $p | $x | stepline($p)]
                | if $x.step == "whole" and ($x.judge | type == "object" and has("sec")) then
                    .s1 += [$x.judge + {step: "judge", time: $x.time} | stepline($x.time)]
                    | .tc += $x.judge.tokens.claude | .tx += $x.judge.tokens.codex
