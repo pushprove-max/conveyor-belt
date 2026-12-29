@@ -27,6 +27,8 @@ ends). Every line has `type` and `at` (when it was printed):
             keeps the last snapshot it got, with loopNow's counts over its own. With no kept snapshot it is an error line. Either way the killed build's
             files are removed and the timeout is recorded for the next read (snapshot_timed_out), with its line in snapshot.json.times; the lag line then has
             it too, as snapshotFailed {since, error}, and the next snapshot goes as a whole snapshot line, never a same line.
+  belt      {cards}: running cards from new records, at most once a second until a snapshot replaces them.
+            A snapshot carries running when records changed the belt during its read.
   same      {why, took, snapshotAt, every}: a snapshot read whose content is the last snapshot line's: no snap: the new
             snapshotAt, with why, took and every, as a snapshot line has them. Its reader keeps the last snapshot and its live fields,
             dated by this snapshotAt, so a current one does not show as old, nor as behind after a lag line.
@@ -50,7 +52,7 @@ ends). Every line has `type` and `at` (when it was printed):
             follows: after a retry rewrote the card records, that snapshot reads them whole and can take long, and until it comes the Board shows a card
             retry gave back as retried, not as blocked, and one held as blocked, with no Foreman's note.
   beat     nothing more, every BEAT seconds: the stream is alive though nothing changed.
-  error     {error}: a snapshot failed (the end of what it said), or timed out with no kept snapshot; the stream goes
+  error     {error}: a card record read failed, a snapshot failed (the end of what it said), or timed out with no kept snapshot; the stream goes
             on, and the next change tries again.
 
 What it watches, by looking every POLL seconds (one way on every system; each look is a stat of a few files): the state folder (cards.jsonl, retried.jsonl, control.json, pushed, maintest.json,
@@ -84,6 +86,7 @@ import time
 from typing import ClassVar
 
 from .snapshot.cleanup import cleanup
+from .watchbelt import Belt
 from .watchissues import IssuesNow
 from .watchloop import UNREAD, LoopLines, read_loop
 from .watchpoll import Poll
@@ -444,6 +447,7 @@ class Stream:
         self.owed = None
         self.refreshing = False
         self.belt = {}        # the last snapshot's belt, by card: what a live line is laid over
+        self.running = Belt(state)
         self.models = None  # None until the first snapshot
         self.prices = {}  # the project's own prices (the snapshot's prices.overrides): a running step is priced with them too
         self.sent_live = None
@@ -567,6 +571,7 @@ class Stream:
                     elif RANK.get(self.owed, 3) < RANK.get(why, 3):
                         self.owed = why
                         self.cond.notify_all()
+            self.running.begin()
             try:
                 run, _ = run_snapshot(dict(self.env, CONVEYOR_SNAPWHY='kept'), self.state)
                 snap = json.loads(run.stdout) if run.returncode == 0 else None
@@ -615,12 +620,14 @@ class Stream:
                 took = age
             digest = self.content(snap, extra)
             if digest == self.sent_hash:
+                self.running.during = None
                 # The reader keeps the last one, and its live fields; only its date is new. A same line gives that
                 # date, or the reader shows a current snapshot as Old, and as rebuilding after a lag line.
                 self.sent_at = time.time() - took
                 Out.send('same', why=why, took=round(took, 3), snapshotAt=snap.get('snapshotAt'), every=self.refresh_every())
                 return
             self.sent_hash = digest
+            running = self.running.reset(snap)
             with self.cond:
                 self.belt = {b.get('card'): b for b in snap.get('belt') or [] if isinstance(b, dict)}
                 self.models = (snap.get('health') or {}).get('models') or {}
@@ -628,7 +635,7 @@ class Stream:
                 self.sent_live = None
             self.sent_at = time.time() - took
             self.issues_now.note_snapshot(snap)
-            Out.send('snapshot', why=why, took=round(took, 3), snap=snap, every=self.refresh_every(), **extra)
+            Out.send('snapshot', why=why, took=round(took, 3), snap=snap, every=self.refresh_every(), **extra, **running)
             self.send_live()
             self.send_issues_now()
 
@@ -887,6 +894,7 @@ class Stream:
         files.add(os.path.join(self.cards, 'release'), 'release', ('run.json',))
         files.add(self.own_map_path, 'ownmap', None)
         files.read()  # what is there now is no change
+        self.running.baseline(files.seen.get(('state', 'cards.jsonl')))
         proofs = {n for k, n in files.seen if k == 'proof'}  # the proof runs' live records there now
         threading.Thread(target=self.snapshots, daemon=True).start()
         threading.Thread(target=self.githubs, daemon=True).start()
@@ -909,7 +917,10 @@ class Stream:
                 wait = min(wait, 0.05)
             time.sleep(max(0.0, wait))
             loop_checked = False
-            for kind, name in files.read():
+            changes = files.read()
+            with self.emit:
+                self.running.poll(changes, Out.send, LIVE_EVERY)
+            for kind, name in changes:
                 if kind == 'state':
                     if name == 'loop.wake':
                         self.github_wake.set()

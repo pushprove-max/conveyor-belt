@@ -217,7 +217,7 @@ restart() {
 # engine JSON files the page server reads once. Every other file is read afresh by each cycle or request, so a change
 # to it needs no restart.
 RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh .claude/scripts/dashboard_service.sh .claude/scripts/dashboard_ssh.sh .claude/scripts/dashboard_limit.sh
-  .claude/scripts/dashboard_hostcache.py .claude/scripts/dashboard_clis.py
+  .claude/scripts/dashboard_hostcache.py .claude/scripts/dashboard_clis.py .claude/scripts/dashboard_stream_belt.py
   .claude/scripts/dashboard_server_term_state.py
   .claude/scripts/dashboard_server.py .claude/scripts/dashboard_server_base.py .claude/scripts/dashboard_server_feed.py .claude/scripts/dashboard_server_control.py
   .claude/scripts/dashboard_server_close.py .claude/scripts/dashboard_server_suite.py

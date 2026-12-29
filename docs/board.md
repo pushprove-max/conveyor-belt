@@ -45,6 +45,7 @@ request. If Anthropic refuses a request, the Board keeps the last reading. The l
 Choose a **Build matrix** row for the live command or test count. When tests run one file at a time,
 the bar counts finished files and the label shows the current file number. The six bars show Build, Review, Fix,
 Test, Land and Push. **Belt** shows each open card and marks steps that have run for ten minutes or more.
+When a step ends, its name stays on the card until the next step starts.
 **Board** shows the last five landings. **Landed** shows all of today's landings in the feed.
 Each row shows the cost and a tag for its push. A landed fix card reads **Fixed main** with the commit.
 Choose **Push** in the top strip to see each project's push above Pick order. Open **In this push** or
@@ -532,8 +533,8 @@ swipe it sideways to reach the other tabs.
 At 1620 pixels wide or less, the destinations have a row of their own below the name and buttons.
 On a tablet or phone, **Menu** holds the other buttons ([Control Tower v2](#control-tower-v2)).
 On a phone, the panels are in one column. Each button, tab, field and fold is large enough to tap with a finger. A wide table scrolls sideways in its panel. A long
-file path or command breaks onto the next line in its panel, for example in a Self-heals row, a Health row or a cell of
-the Cost panel's **Cost by card group and builder model** table.
+file path or command breaks onto the next line in a Self-heals or Health row.
+In the Cost panel's **Cost by card group and builder model** table, long headings and group names wrap within their cells.
 
 **User Guide**, in the top strip, opens the Conveyor user guide in a new browser tab. On a tablet or a phone, it is in **Menu**.
 
@@ -545,7 +546,8 @@ thing that you set once.
 
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
 to build**, **Landed today** and **Needs you**. On a phone, swipe sideways to see all the tiles.
-On wider screens, some tiles drop out when space runs short. **Cost today** and **Needs you** always show
+On wider screens, the Board hides tiles as needed to leave room for the update time, even on the first page
+you open from Terminal. **Cost today** and **Needs you** always show
 (on a tablet or a phone, [Control Tower v2](#control-tower-v2) says
 where they are). The machine head in Machine Pulse shows the machine's name under **Build machine** or **This
 machine**, the machine's state as a chip, then two measures. **Slots** shows "N of M" with a bar under it: the slots
@@ -1018,6 +1020,9 @@ once, without "just added". A snapshot whose build began after that update repla
 in place. When the feed is down or stale, the Board shows the snapshot alone, with its age. A card that the loop picks
 shows on the belt at once, with its title, issue and step, and its issue leaves Queue. Until the next snapshot is made,
 it shows "new card: details come with the next snapshot" in place of its model, and it has no cost or track.
+The Board and Pulse show step changes while the snapshot builds. A card leaves the running list when it
+lands, blocks or closes. A landed card can still show on the belt while Conveyor pushes it or closes its
+issue. The next snapshot replaces the list and keeps changes that came in while it read the cards.
 
 While a loop runs, the Board reads the project's live data, history, host activity, CLI status and
 benchmark results with the same copy of Conveyor as the loop.
