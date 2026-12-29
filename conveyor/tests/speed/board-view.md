@@ -71,7 +71,7 @@ What was tried and did not help, measured in the same way:
 
 - Six or eight workers instead of four: four rounds of each at load 27 to 49, no count faster than four.
 - A larger young generation (`--max-semi-space-size` 32, 64, 128): the same CPU time for 40 page boots.
-- Removing cases: by their names, each of the 54 cases checks a behaviour no other case of the three files
+- Removing cases: by their names, each of the 54 cases checks a behavior no other case of the three files
   checks, so none is removed.
 - Each page script compiled once (`vm.Script`) and run in each page's context instead of `window.eval`: a boot and
   first draw of Overview took the same 60 to 66 ms; V8 already keeps the compiled scripts.

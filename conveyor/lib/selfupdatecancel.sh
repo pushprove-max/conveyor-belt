@@ -4,7 +4,7 @@
 _su_cancel_precheck() {
   local cur_st='' locked=0
   if restartgoing; then
-    echo "conveyor: the machine's Conveyor restarts already: the switch cannot be cancelled" >&2
+    echo "conveyor: the machine's Conveyor restarts already: the switch cannot be canceled" >&2
     return 1
   fi
   if [ -f "$SU_LOCK" ] && ! ( flock -n 9 ) 9<"$SU_LOCK" 2>/dev/null; then
@@ -13,7 +13,7 @@ _su_cancel_precheck() {
   if [ -f "$SU_STATE" ]; then
     cur_st=$(jq -r '.state // ""' "$SU_STATE" 2>/dev/null || :)
     if [ "$locked" = 1 ] && { [ "$cur_st" = applying ] || [ "$cur_st" = verifying ]; }; then
-      echo "conveyor: self-update is already in $cur_st: it cannot be cancelled" >&2
+      echo "conveyor: self-update is already in $cur_st: it cannot be canceled" >&2
       return 1
     fi
     if [ "$locked" = 1 ] && { [ "$cur_st" = staging ] || [ "$cur_st" = precheck ]; }; then

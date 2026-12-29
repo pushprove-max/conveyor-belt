@@ -227,7 +227,32 @@
     else grid.before(next);
     return next;
   }
-  function renderList(h, ctx, r, api, draft) {
+  function renderList(h, ctx, currentView, workspace, load, redraw, filterSnap) {
+    const box = h('section', 'plan-resume');
+    box.setAttribute('aria-label', 'Saved plans');
+    const { repo, r } = currentView().target;
+    // An open plan can return to another project's list. Keep each project's notice visible once.
+    for (const source of new Set([workspace.repo, repo].filter(Boolean))) {
+      const { listNotice } = window.PLAN_STATE.draftOf(source);
+      if (!listNotice) continue;
+      const status = h('div', 'plan-bar plan-trash-status');
+      status.setAttribute('role', 'status');
+      if (source !== repo) status.append(ctx.chip(source, 'quiet'));
+      status.append(ctx.text.fill(h('span'), listNotice, '', new Set(), 'reason'));
+      box.append(status);
+    }
+    if (!repo) {
+      const status = h('div', 'plan-list-status');
+      status.append(h('h2', null, 'Choose a project to see its plans.'));
+      box.append(status);
+      return box;
+    }
+    const draft = window.PLAN_STATE.draftOf(repo);
+    const api = { button: workspace.button, reread: workspace.reread, repo,
+      selected: window.PLAN_STATE.selected(draft, r.list)?.id,
+      refresh: () => redraw(repo),
+      screen: (name, id, stage) => workspace.screen(name, id, stage, repo),
+      retry: () => { r.at = 0; load(repo, false); } };
     const state = draft.list ??= { q: '', filter: 'Active', edits: new Map() };
     const compute = () => window.CT_SHELL.planList(r.list || [], state, {
       file: draft.file,
@@ -235,14 +260,7 @@
       modelName: (m) => ctx.modelName(m, api.repo),
     });
     const initial = compute();
-    const box = h('section', 'plan-resume');
-    box.setAttribute('aria-label', 'Saved plans');
     const blocked = Boolean(!r.list || r.failed || r.readOnly);
-    if (draft.listNotice) {
-      const status = h('div', 'plan-bar plan-trash-status', draft.listNotice);
-      status.setAttribute('role', 'status');
-      box.append(status);
-    }
     let trashBar = null, emptyEl = null;
     const change = (p, act, fields) => changePlan(h, ctx, api, r, draft, p, act, fields);
     const grid = h('div', 'plans-grid');
@@ -258,7 +276,9 @@
     };
     function patch() {
       apply();
-      api.syncListFilter();
+      const view = currentView(), parts = view.renderParts;
+      (parts.saved || parts.body).listFilter = filterSnap(state);
+      view.renderSig = JSON.stringify(parts);
     }
     box.append(search);
     if (draft.missing) box.append(h('p', 'plan-list-status', `Plan ${draft.missing} is no longer available. Your draft stays with that plan.`));

@@ -61,7 +61,7 @@ test('Scoreboard keeps agreement counts with the shared tasks and opens the plan
 // ---- Compare ----
 // Bug it guards: Compare read only the runs ticked and showed a table of totals with no answer. It takes any two arms or
 // versions, says which is better against the noise of the tasks both graded, puts every task in one of four boxes,
-// lists the flipped tasks with the first step apart (and, once asked, the model's reading, labelled as such) and sets
+// lists the flipped tasks with the first step apart (and, once asked, the model's reading, labeled as such) and sets
 // cost and time side by side; a flipped task opens the Task page.
 test('Compare, Conveyor against Claude alone on 50 tasks: the verdict, the four boxes, the flipped tasks and cost and time', async () => {
   const set = BH.study();
@@ -94,7 +94,7 @@ test('Compare, Conveyor against Claude alone on 50 tasks: the verdict, the four 
   await settle(); await settle();
   assert.deepEqual(rows(q(w, '.bench-flips')).slice(0, 3).map((r) => [r[0], r[3]]), [[TASKS[25], 'The review caught a missed case, and the fix round handled it.'],
     [TASKS[26], 'not kept'], [TASKS[27], 'not kept']]);
-  assert.match(text(box(w, 'The flipped tasks').querySelector('.bench-note')), /is one model call's reading of the facts of both runs, and is labelled as such on the Board\.$/);
+  assert.match(text(box(w, 'The flipped tasks').querySelector('.bench-note')), /is one model call's reading of the facts of both runs, and is labeled as such on the Board\.$/);
   // A retry for a missing reading hid the good ones, and a lost connection printed the browser's error.
   const why = (i) => text(q(w, `.bench-flips tr[data-task="${TASKS[i]}"]`).lastElementChild);
   const kept = why(25);
@@ -249,7 +249,7 @@ test('Compare: an older version of a Conveyor arm other than conveyor can be pic
   await pick(w, 'cmp-a', `ver:${arm}:v1.7.0`);
   assert.equal(act(bp(w), 'cmp-a').value, `ver:${arm}:v1.7.0`);
   assert.match(fours(w)[1][0], /^Only Conveyor, Codex builds v1\.7\.0$/);
-  // Bug it guards: an older version of another Conveyor arm took the conveyor arm's colour (bench-s1), not its own (bench-s6).
+  // Bug it guards: an older version of another Conveyor arm took the conveyor arm's color (bench-s1), not its own (bench-s6).
   await pick(w, 'cmp-b', 'arm:solo');
   const dots = Array.from(page(w).querySelectorAll('.bench-flips .bench-arm'), (d) => [d.textContent, d.firstChild.className]);
   const mine = dots.filter(([t]) => t.startsWith('Conveyor, Codex builds'));
@@ -438,7 +438,7 @@ test('Live run: a run whose process is gone has no end to say (not kept) in the 
 });
 
 // Bug it guards (review E10): a run the build machine refused (no Docker: swe_run records state refused and why) read
-// "It ran 1 task", with its cell that never started labelled unresolved. The mockup has no sentence for a run that did
+// "It ran 1 task", with its cell that never started labeled unresolved. The mockup has no sentence for a run that did
 // not start (#1224): the end and the second line say not kept.
 test('Live run: a refused run says not kept for its end, and its cell says not kept, never unresolved', async () => {
   const set = BH.few(), id = 'r20261109T010000-77', why = 'docker is not running on the build machine';
@@ -540,7 +540,7 @@ test('Task map with no pinned order: the heading names the tasks of the runs, no
 
 // ---- Task map ----
 // Bug it guards: nothing showed which of the set's 500 tasks ran or which no arm resolves. The Task map has one square a
-// task, by repository, coloured by how many arms resolve it or by one arm's result, or not run yet; a click opens it.
+// task, by repository, colored by how many arms resolve it or by one arm's result, or not run yet; a click opens it.
 test('Task map, 50 of 500 tasks run: the coverage verdict, one square a task by repository, coloured by arms or by one arm', async () => {
   const w = await opened(BH.study(), 'map');
   assert.deepEqual(heads(w), ['Coverage', 'All 500 tasks of SWE-bench Verified, by repository']);
@@ -555,6 +555,10 @@ test('Task map, 50 of 500 tasks run: the coverage verdict, one square a task by 
   assert.equal(sq(TASKS[30]).title, `${TASKS[30]}: Task 31 of the study. 3 of 7 arms resolve it. Click to open.`);
   assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-legend span'), text), ['Every arm', 'Some arms', 'No arm', 'Not run yet'],
     'the agreement legend must distinguish partial agreement before switching to one arm');
+  // The visible and accessible Task map labels both used British spelling.
+  const by = q(w, '[data-act="map-by"]');
+  assert.equal(by.getAttribute('aria-label'), 'Color by');
+  assert.equal(text(by.previousElementSibling), 'Color by');
   await pick(w, 'map-by', 'solo');
   assert.deepEqual([sq(TASKS[0]).className, sq(TASKS[30]).className], ['bench-sq bench-sq-all', 'bench-sq bench-sq-none'], 'by Claude alone, which resolves the first 25');
   assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-legend span'), text), ['Resolved', 'Unresolved', 'Not run yet']);

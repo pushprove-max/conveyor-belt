@@ -108,7 +108,7 @@ class Terminal(Base):
         self.question()
         self.assertEqual(self.launch("ask\n1\x1b"), 0, self.output.getvalue())
         self.assertEqual([r["source"] for r in self.rows("rulings")], ["prompt"])
-        self.assertEqual(json.loads(picker._call(picker.DECIDE, "list"))[0]["answer"], "declined: cancelled")
+        self.assertEqual(json.loads(picker._call(picker.DECIDE, "list"))[0]["answer"], "declined: canceled")
         paid.assert_called_once()
         self.reader.assert_not_called()
 
@@ -277,8 +277,10 @@ class Terminal(Base):
                 mock.patch.object(context, "ask", standing), mock.patch.object(step, "_run") as paid:
             self.assertEqual(self.launch("\nwork\n"), 0, self.output.getvalue())
         first, second = [call.args[2] for call in paid.call_args_list]
-        for prompt in (first, second):
-            self.assertLess(prompt.index("Working with the owner"), prompt.index("Project rule"))
+        self.assertLess(first.index("Working with the owner"), first.index("Project rule"))
+        self.assertIn("bytes of open lines", second)
+        self.assertNotIn("Working with the owner", second)
+        self.assertNotIn("Project rule", second)
         for text in ("standing for alpha", "standing for beta", "still open", "older than 7 days",
                      "Read the rest from state.md", "picker (ask)", "read for procedures", "with edit",
                      "append its number to await-<project>.txt", "Your saved state is state.md"):
@@ -331,7 +333,7 @@ class Terminal(Base):
                          [False, False, True, False, False])
 
     def test_turn_refresh(self):
-        """A later message and its repairs need current standing rules, even after the start overflowed."""
+        """After a start overflow, refresh rules on the next turn without repeating them on repair."""
         self.reader.side_effect = [None, "repair", None]
         self.driver.events.return_value = [{"id": "one", "finished": True, "error": False, "text": '{"reply":"ok"}'}]
         prompts = []
@@ -347,8 +349,8 @@ class Terminal(Base):
         self.assertIn("start-rest.md", first)
         self.assertNotIn("Claude Code cuts", first)
         self.assertIn("Long rule", common._read(common.FD + "/start-rest.md"))
-        for prompt in (next_turn, repair):
-            self.assertIn("Current standing rule", prompt)
+        self.assertIn("Current standing rule", next_turn)
+        self.assertEqual(repair, "repair")
 
     def test_live_claude(self):
         """A transcript must not let the launcher reopen a live Claude session before asking."""

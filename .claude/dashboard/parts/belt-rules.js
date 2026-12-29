@@ -316,8 +316,26 @@
     return xs.find((x) => x.repo === s.repo && x.card === s.card)
       || xs.find((x) => x.repo === s.repo && list(x.earlier).some((e) => e && e.card === s.card)) || null;
   }
-  function ageLines(data, now) {
-    const old = list(data.snapshots).filter((s) => now - Date.parse(s.at) > 60000);
+  // A beat for a later snapshot cannot date the cards still on the page.
+  function confirmedRead(s, stream, alive) {
+    if (!s || s.down || s.failed || s.building) return s;
+    let at = s.at;
+    for (const beat of [stream?.beats?.[s.repo], alive?.beats?.[s.repo]]) {
+      if (beat && beat.readAt === s.at && Date.parse(beat.at) > Date.parse(at)) at = beat.at;
+    }
+    return at === s.at ? s : { ...s, at };
+  }
+  function oldestRead(snapshots, stream, alive) {
+    let oldest = null;
+    for (const s of list(snapshots)) {
+      const at = Date.parse(confirmedRead(s, stream, alive)?.at);
+      if (!Number.isFinite(at)) return { at: null, repo: s?.repo };
+      if (!oldest || at < oldest.at) oldest = { at, repo: snapshots.length > 1 ? s.repo : null };
+    }
+    return oldest;
+  }
+  function ageLines(data, now, { stream, alive } = {}) {
+    const old = list(data.snapshots).map((s) => confirmedRead(s, stream, alive)).filter((s) => now - Date.parse(s?.at) > 60000);
     return list(data.behind).filter((b) => !old.some((s) => s.repo === b.repo)).concat(old.map((s) => {
       const age = Math.floor((now - Date.parse(s.at)) / 60000);
       const why = s.down ? 'The live feed is down.' : s.building ? 'Conveyor is building the card summaries again.'
@@ -326,5 +344,5 @@
       return { repo: s.repo, at: s.at, notice: `${age} minute${age === 1 ? '' : 's'} old. ${why}` };
     }));
   }
-  window.BELT_RULES = { cliNames, usageRows, usageSummary, ageLines, STAGES, FIXES, DIFF_SOURCES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, diffBytes, diffMeta, passedChip, backChips, waitWords, testSkippedNow, idleWords, sameCard };
+  window.BELT_RULES = { cliNames, usageRows, usageSummary, oldestRead, ageLines, STAGES, FIXES, DIFF_SOURCES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, diffBytes, diffMeta, passedChip, backChips, waitWords, testSkippedNow, idleWords, sameCard };
 })();

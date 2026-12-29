@@ -18,7 +18,7 @@ modelpick() { # <card> <issue>: sets card()'s PICK, PICKCARD and PICKSEAT
   rule=$(jq -r '.rules.pick // "off"' <<<"$c" 2>/dev/null)
   [ "$rule" = on ] || return 0
   b=$(seat builder "$c" | jq -c '{model, effort}') && [ -n "$b" ] || { echo "conveyor: card $1: no builder to record in its pick" >&2; return 0; }
-  # The owner's builder for the issue counts whenever it names a model (with its cli, or resolved via catalogue/prefix).
+  # The owner's builder for the issue counts whenever it names a model (with its cli, or resolved via catalog/prefix).
   modelcatalog a 2>/dev/null || a='{}'
   ! jq -e --arg n "$2" --argjson c "$c" "$MODELCAT"'$c.cards[$n].builder | objects | select((.model | type) == "string" and .model != "") | .model as $m | (.cli // ($a | cliof($m))) != null' \
     --argjson a "$a" -n >/dev/null 2>&1 || by=owner
@@ -59,9 +59,9 @@ planneed() {
   g=$(cardgroup "$1") || return 1
   case $g in *\ code | medium\ * | large\ * | *\ pipeline) echo 1 ;; *) echo 0 ;; esac
 }
-# The judge's fit of its answer to the model catalogue and any pick.<seat> effort ranges ($r: {<seat>: {<model>:
+# The judge's fit of its answer to the model catalog and any pick.<seat> effort ranges ($r: {<seat>: {<model>:
 # {min, max}}}; {} when unset): effs($r; $e; $s; $g; $m) gives the efforts seat $s may take on model $m of program $g
-# inside its range; chosen($r; $e; $s) lists the catalogue's models (filtered by $r[$s] if set, resolving any listed
+# inside its range; chosen($r; $e; $s) lists the catalog's models (filtered by $r[$s] if set, resolving any listed
 # model via cliof()) with their allowed efforts; fit(...; $m; $f) clamps an effort into range.
 # clamp($ans; $r; $e; $now; $pr) fits the judge's answer to chosen().
 PICKCLAMP="$MODELCAT"'def noeff($s; $g): $s == "builder" and $g == "opencode";
@@ -91,7 +91,7 @@ PICKCLAMP="$MODELCAT"'def noeff($s; $g): $s == "builder" and $g == "opencode";
           + (if $m.model == $q.model and $f == $q.effort then {}
              else {clamp: ([if $m.model == $q.model then empty elif ($q.model | type) != "string" then "the answer named no model for the \($s)"
                    elif listed($r; $s) then "\($q.model) is not one of the models pick.\($s) lets the pick give the \($s)"
-                   else "\($q.model) is not in the model catalogue" end,
+                   else "\($q.model) is not in the model catalog" end,
                  if $f == $q.effort then empty
                  elif ($q.effort | type) != "string" then (if $m.model == $q.model then "the answer named no effort for the \($s)" else empty end)
                  elif noeff($s; $m.g) then "\($m.model) takes no effort"

@@ -131,8 +131,8 @@
   const partOf = (k) => { const p = SETS.flatMap((s) => s[3]).find((x) => x.slice(2).includes(k)); return p ? p[1] : null; };
   const ARM_MS = 5000;    // a Queue that removes a label, or a Build choice that skips queued issues, waits this long for its second click
   // The finding kinds offered to pick from: those the review prompt names (its P0 level: security, data; its three
-  // angles: bypass, behaviour, tests). Any other word KIND takes can still be typed.
-  const KNOWN_KINDS = ['security', 'data', 'bypass', 'behaviour', 'tests'];
+  // angles: bypass, behavior, tests). Any other word KIND takes can still be typed.
+  const KNOWN_KINDS = ['security', 'data', 'bypass', 'behavior', 'tests'];
   const GUARDS = [90, 95, 98];
   const BUILDS = [['P0', 'P0'], ['P1', 'P1'], ['P2', 'P2'], ['P3', 'P3'], ['followups', 'Follow-ups']];  // the Build choices: key, name
   const LAST_KEY = 'conveyor-board-rules-last';  // the last change made here, in this browser
@@ -689,7 +689,7 @@
     [`${PART}-issues`, 'All open issues', 'full', () => [issuesSection()], undefined, { tab: 'overview', order: 7, closed: true }],
   ];
   // An Undo on a note line armed by undoAsk whose arming ended (timed out, or another armed): the page's reload waits
-  // on each [data-armed] outside a collapsed panel (busy() in app-feed.js).
+  // on each [data-armed] outside a collapsed panel (busy() in app-view.js).
   function disarmOld() {
     [...Array.from(S.at.values(), (p) => p.el), OB.box, document.getElementById('rules-undo-bar')].forEach((el) => {
       if (el) el.querySelectorAll('.rules-note [data-act="undo"][data-armed]').forEach((b) => {
@@ -702,7 +702,7 @@
   // takes it off when its arming ends, and no click can confirm it there. Its draw on open arms it again if S.armed still names it.
   // The Undo on its note line is the one kept: the note is not drawn again on open, and disarmOld, which reads every
   // panel, collapsed or not, puts back its label and takes its mark off once its arming ends. Its mark holds no reload
-  // while the panel is collapsed (busy() in app-feed.js skips [data-collapsed="true"]).
+  // while the panel is collapsed (busy() in app-view.js skips [data-collapsed="true"]).
   function draw(only, views = true) {
     // Saves and their replies draw outside the feed's scroll hold.
     const scroll = window.DASH_APP.holdScroll();

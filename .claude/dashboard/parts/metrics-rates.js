@@ -4,7 +4,7 @@
 // rework, the 7 days by hour with today's slots, the projection and the most costly cards. They draw a record's
 // metrics.rates ({h24, d7, heat}: conveyor/jq/metrics.jq rates()), metrics.projection and toReset, and the machine's
 // limitProjection and limitHistory (.claude/scripts/dashboard_panels.sh). A running hour is a clock hour in which a
-// step ran (priced or not) or a card landed; every other hour is idle, grey in the charts and in the grid. The panel computes no sum:
+// step ran (priced or not) or a card landed; every other hour is idle, gray in the charts and in the grid. The panel computes no sum:
 // a share is a part's dollars over the window's, and a change a figure less its figure of the period before, with the
 // percent as a whole number. Part of panels/metrics.js, which asks for it by name (DASH_APP.use) and gives it its kit
 // (K); boot.js loads it before the panels.
@@ -108,7 +108,7 @@
   const legend = (items) => window.DASH_APP.use('metrics-spark').legend(C, items);
   const segbar = (segs, label) => window.DASH_APP.use('metrics-spark').segbar(C, segs, label);
   // The change on the period before: an arrow, its size and the percent of the figure before. better: 'up' or 'down'
-  // (green when better, red when worse), or null for no colour (cost per running hour).
+  // (green when better, red when worse), or null for no color (cost per running hour).
   function change(now, before, better, fmt, P) {
     if (!num(now) || !num(before)) return h('p', 'delta unknown', `${K.NONE} vs ${P.prev}`);
     const diff = now - before;
@@ -184,7 +184,7 @@
   // ---- 2. The two trend charts ----
   const nice = (max) => { const p = 10 ** Math.floor(Math.log10(max)), m = max / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 4 ? 4 : m <= 5 ? 5 : 10) * p; };
   // A rate per running hour, bucket by bucket: bars (cards) or an area (cost) for this period, a dashed step line for
-  // the one before, a dotted rule at the period's rate. A bucket with no running hour is a grey band: no step, no card.
+  // the one before, a dotted rule at the period's rate. A bucket with no running hour is a gray band: no step, no card.
   function trend(key, W, P, pkey, field, kind, fmt, title) {
     const bk = objs(W.buckets), pb = objs(obj(W.prev) && W.prev.buckets), n = bk.length;
     if (!n) return figure(key, title, none(IDLE));
@@ -226,7 +226,7 @@
     const every = n <= 7 ? 1 : 3;
     names.forEach((l, i) => { if (i % every === 0 || (n > 7 && i === n - 1)) svg.append(K.s('text', { class: 'tick', x: cx(i), y: H - 7, 'text-anchor': 'middle' }, l)); });
     return figure(key, title, [svg, legend([[kind === 'bars' ? 'fill-s1' : 'fill-s2', 'This period'], ['dash', `The ${P.prev}`], [null, 'Dotted rule: the average'],
-      ['fill-paused', 'Grey: idle hour, no step ran and no card landed']])]);
+      ['fill-paused', 'Gray: idle hour, no step ran and no card landed']])]);
   }
 
   // ---- 3. Cost by step ----
@@ -363,7 +363,7 @@
   function heat(rates) {
     const cells = objs(rates.heat).filter((c) => typeof c.day === 'string' && num(c.hour));
     const days = [...new Set(cells.map((c) => c.day))];
-    const title = 'When cards land, last 7 days by hour (idle hours grey)';
+    const title = 'When cards land, last 7 days by hour (idle hours gray)';
     if (!days.length) return [h('figcaption', 'group-title', title), none(IDLE)];
     const cw = 20, ch = 16, L = 34, T = 16, most = Math.max(1, ...cells.map((c) => (num(c.landed) ? c.landed : 0)));
     const svg = K.chart('Cards landed by day and hour, last 7 days', L + 24 * cw, T + days.length * ch + 2);

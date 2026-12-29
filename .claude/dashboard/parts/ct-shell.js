@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's shell (index.html): the Top Telemetry Strip (the 9
+// Control Tower v2's shell (index.html): the Top Telemetry Strip (the 10
 // destinations, Scope, Machine Pulse, Needs you and the utilities), the alert strip, the sub-view ribbon, the
 // page heading, the Needs you Action Dock and the fixed layout of the panels. It draws round app.js and does not change it: the panels, the live
 // feed, the head's 7 tiles (head.js, in the KPI ribbon), the machine head (in Machine Pulse) and Preferences are
@@ -10,11 +10,11 @@
 // popovers, Preferences and Keys take the one overlay slot of parts/ct-overlays.js (window.CT_OVERLAYS).
 (() => {
   'use strict';
-  const CT = window.CT_SHELL, DA = window.DASH_APP, OV = window.CT_OVERLAYS, TOP = window.CT_TOP, CT_TERM = window.CT_SHELL_TERM, CT_UPD = window.CT_SHELL_UPDATE, CT_ALERTS = window.CT_SHELL_ALERTS, UPD_R = window.UPDATE_RULES;  // TOP: parts/ct-top.js, the top row's figures
+  const CT = window.CT_SHELL, DA = window.DASH_APP, OV = window.CT_OVERLAYS, TOP = window.CT_TOP, CT_TERM = window.CT_SHELL_TERM, CT_UPD = window.CT_SHELL_UPDATE, CT_ALERTS = window.CT_SHELL_ALERTS, UPD_R = window.UPDATE_RULES;  // TOP: parts/ct-top.js, header and tabs
   if (!CT || !OV || !TOP || !CT_TERM || !CT_UPD || !CT_ALERTS || !UPD_R || !DA || typeof DA.start !== 'function' || typeof DA.core !== 'function') return;
   const { DESTS, route, addressOf, shownPanels, landing, subsOf, subOf, destOf, firstSub } = CT;
   // app: app.js's names (DASH_APP.core); base: app.js's own setTab, goTo, drawTabs and tick, which the shell's wrap.
-  let app = null, base = null, started = false, jumping = false, cur = { dest: 'live', sub: 'active' }, navAt = null, navSet = null,
+  let app = null, base = null, started = false, jumping = false, cur = { dest: 'live', sub: 'active' },
     autoOpenTerm = false, userMoved = false;
   const last = {};  // the view last shown of each destination: its button opens it again
   const byId = (id) => document.getElementById(id);
@@ -234,11 +234,11 @@
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); draw(); } },
       // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth). A
       // page in a background tab draws nothing, as app.js's tick: the next tick once it is shown draws them.
-      tick() { base.tick(); if (started && !document.hidden) { tickHealth(); term.refreshIfDue(); drawNav(); drawSub(); drawAlerts(); if (TOP.place(app)) tileLinks(); } },
+      tick() { base.tick(); if (started && !document.hidden) { tickHealth(); term.refreshIfDue(); drawNav(); drawSub(); drawAlerts(); } },
     };
   }
   // A tile of the KPI ribbon (its own click, in app-feed.js, opens its panel): the address of the panel's view is
-  // written before that click (capture, on #stats and #top-figs), as a jump does; the shell draws after it (on #kpi-strip, #top-figs). A first
+  // written before that click (capture, on #stats), as a jump does; the shell draws after it (on #kpi-strip). A first
   // tap on a tile with words to say (a figure that leaves something out, or a dash: app-feed.js tileWords()) only says
   // them, and a click with a key held opens the tile's link (tileLinks()): neither moves the destination.
   let tiling = false;  // a tile's click jumps
@@ -265,10 +265,10 @@
     jumping = false;
     draw();
   }
-  // Each tile's link is v2's address of the view that shows its panel (app-feed.js gives index.html's), in either row (parts/ct-top.js).
+  // Each tile's link is v2's address of the view that shows its panel (app-feed.js gives index.html's).
   function tileLinks() {
     (app.headMod ? app.headMod.tiles : []).forEach((t) => {
-      const a = document.querySelector(`#stats a.stat[data-stat="${t.key}"], #top-figs a.stat[data-stat="${t.key}"]`);
+      const a = document.querySelector(`#stats a.stat[data-stat="${t.key}"]`);
       if (!a || !app.modules.has(t.panel)) return;
       const tab = app.tabOf(t.panel);
       try { app.setAttr(a, 'href', CT.tileHref(window.location.href, t.panel, tab, landing(t.panel, tab, idsOn(tab)))); } catch { /* a page opened from a file */ }
@@ -292,25 +292,6 @@
   };
   // The spoken words of a badge that does not count what needs you (the others: app-tabs.js countSaid()).
   const SAID = { terminal: (n) => `${n} running`, live: (n) => `${n} paused`, tests: (n) => `${n} test ${n === 1 ? 'file' : 'files'} flaky or slower than usual`, telemetry: (n) => `${n} Health ${n === 1 ? 'fault' : 'faults'}` };
-  function navFade() {
-    const nav = byId('top-nav');
-    if (!nav) return;
-    const { left, right } = CT.navOverflow(nav.scrollLeft, nav.clientWidth, nav.scrollWidth);
-    app.setAttr(nav, 'data-fade', left && right ? 'both' : left ? 'left' : right ? 'right' : null);
-  }
-  // When the strip overflows (on a tablet, phone or compact desktop), center the active button: at the first draw, a
-  // new destination, and a draw or #top-nav resize while the strip is where the Board put it (navSet); the user's own scroll stays.
-  function navFit(isNarrow = narrow(1100)) {
-    const nav = byId('top-nav');
-    if (!nav) return;
-    const on = byId(`nav-${cur.dest}`);
-    if (on && (isNarrow || nav.scrollWidth > nav.clientWidth + 1) && (navAt !== cur.dest || nav.scrollLeft === navSet)) {
-      navAt = cur.dest;
-      nav.scrollLeft = CT.navLeft(nav.getBoundingClientRect(), on.getBoundingClientRect(), nav.scrollLeft);
-      navSet = nav.scrollLeft;
-    }
-    navFade();
-  }
   function drawNav() {
     const nav = byId('top-nav'), m = app.machinePart(), t = read('tests');
     const got = CT.badges({ terms: term.count(), waitingCount: term.waitingCount(), projects: m && m.projects, paused: (m !== null && app.machineState() === 'paused') || limited(),
@@ -328,7 +309,7 @@
       app.setHidden(badge, !n);
       app.setAttr(b, 'aria-label', waiting ? `Terminal: ${n} waiting for input` : n && SAID[k] ? `${name}: ${SAID[k](n)}` : app.countSaid(name, tab, n));
     });
-    navFit(isNarrow);
+    TOP.navFit(cur.dest, isNarrow);
   }
   // A tile of the KPI ribbon read as head.js reads it ({value, fmt, left, ...}), or null.
   function tileRead(key) {
@@ -342,13 +323,13 @@
     el.dataset.key = key;
     return true;
   }
-  const scopeName = (repos, one) => one || `All projects (${repos.length})`;  // what Scope's pill shows
-  // At 700px and less the pill (row 1, or the KPI row under 560px: parts/ct-top.js) shows the name and an arrow, no Show:, which stays in its accessible name.
+  // On phones keep Show and the count in the accessible name so the label fits.
   function drawScope() {
-    const b = byId('pill-scope'), repos = app.repoNames(), one = app.projectOnly(), sorted = app.projectSort(), phone = narrow(700), name = scopeName(repos, one);
+    const b = byId('pill-scope'), repos = app.repoNames(), one = app.projectOnly(), sorted = app.projectSort(), phone = narrow(700);
+    const label = one || 'All projects', name = one || `${label} (${repos.length})`;
     app.setHidden(b, repos.length <= 1);
     if (!keyed(b, [repos, one, sorted, phone])) return;
-    b.replaceChildren(...(phone ? [h('span', 'scope-name', name), h('span', 'scope-arrow', '▾')] : [h('span', 'ct-muted', 'Show:'), h('span', null, name)]));
+    b.replaceChildren(...(phone ? [h('span', 'scope-name', label), h('span', 'scope-arrow', '▾')] : [h('span', 'ct-muted', 'Show:'), h('span', null, name)]));
     if (phone) b.setAttribute('aria-label', `Show: ${name}${sorted ? ', sorted' : ''}`); else b.removeAttribute('aria-label');
     if (sorted) b.append(h('span', 'nav-badge info', 'Sorted'));
   }
@@ -397,7 +378,7 @@
     b.setAttribute('aria-label', n === null ? 'Needs you: not read' : `Needs you: ${n}`);
   }
   // ---- the alert strip, the view ribbon and the page heading ----
-  const alerts = CT_ALERTS.create({ app: () => app, byId, headEl, limited, toggle, keyed, TOP, tileLinks, upd: () => upd, isStarted: () => started });
+  const alerts = CT_ALERTS.create({ app: () => app, byId, headEl, limited, toggle, keyed, upd: () => upd });
   const restartFeed = () => alerts.restartFeed();
   const drawAlerts = () => alerts.drawAlerts();
   // The count a panel's head shows (app-feed.js putCount()), or null.
@@ -459,7 +440,9 @@
     fleet.append(h('span', null, one ? `Filtered to ${one}` : `Fleet: ${repos.length ? repos.join(' · ') : '—'}`), h('span', 'ct-dim', '|'), h('span', 'ct-mono', m && m.host ? m.host : '—'));
     // A live count that changed draws the tabs again: the focus goes to the new copy of the view tab it was on.
     const was = el.contains(document.activeElement) ? document.activeElement.dataset.sub : null;
+    const left = el.querySelector('.sub-tabs')?.scrollLeft;
     el.replaceChildren(tabs, fleet);
+    TOP.fitTabs(left);
     const again = was ? tabs.querySelector(`[data-sub="${was}"]`) : null;
     if (again) DASH_FOCUS.focusQuiet(again);
   }
@@ -512,7 +495,7 @@
     pop.replaceChildren(body);
   }
   function draw() {
-    drawNav(); drawScope(); drawPulse(); drawNeeds(); drawDock(); drawSub(); drawPage(); drawAlerts(); TOP.place(app); tileLinks();
+    drawNav(); drawScope(); drawPulse(); drawNeeds(); drawDock(); drawSub(); drawPage(); drawAlerts(); TOP.place(narrow); tileLinks();
     if (OV.shows(byId('pulse-pop')) && !byId('pulse-more').contains(document.activeElement)) drawPulseMore();
     if (OV.shows(byId('scope-pop'))) drawScopePop();
     upd.renderIfOpen();
@@ -681,7 +664,7 @@
     const body = h('div', 'sheet-body'), item = (label, fn) => { const b = h('button', 'btn btn-quiet pop-row', label); b.type = 'button'; b.addEventListener('click', fn); return b; };
     const link = (label, href, blank) => { const a = h('a', 'btn btn-quiet pop-row', label); a.href = href; if (blank) { a.target = '_blank'; a.rel = 'noopener'; } return a; };
     const cmdk = item('Command Palette', () => OV.palette()), menu = byId('btn-mobile-menu'); cmdk.append(h('kbd', null, '⌘K'));
-    // No project picker here: it is in view in a row at every width (#pill-scope, parts/ct-top.js).
+    // The project picker stays in the header or follows the figures in the scrolling strip (parts/ct-top.js).
     body.append(cmdk, item('Account and security', () => window.CT_ACCOUNT.open(menu)));
     body.append(link('Open Pulse', '/pulse', true));
     const termItem = item('Terminal', () => { OV.close(false); go('terminal', last.terminal || null); }); termItem.dataset.act = 'menu-terminal';
@@ -913,13 +896,17 @@
     if (bench) new window.MutationObserver(drawTitle).observe(bench.body, { childList: true, subtree: true, attributeFilter: ['data-page'] });
     const nav = byId('top-nav');
     nav.addEventListener('click', onNav);
-    nav.addEventListener('scroll', navFade, { passive: true });
-    if (typeof window.ResizeObserver === 'function') new window.ResizeObserver(() => navFit()).observe(nav);
+    if (typeof window.ResizeObserver === 'function') new window.ResizeObserver(() => TOP.navFit(cur.dest, narrow(1100))).observe(nav);
     byId('stats').addEventListener('click', onTileBefore, true);
     byId('kpi-strip').addEventListener('click', onTileAfter);
     const heightOnly = DA.heightOnlyWatch();
-    window.addEventListener('resize', () => { if (!heightOnly()) { drawScope(); drawNav(); } });  // Scope's words for the width, before TOP.start's resize places it
-    TOP.start(app, { before: onTileBefore, after: onTileAfter, placed: tileLinks, narrow });
+    window.addEventListener('resize', () => {
+      if (heightOnly()) return;
+      drawScope();
+      TOP.place(narrow);
+      drawNav();
+      TOP.fitTabs();
+    });
     document.querySelector('.ct-brand').addEventListener('click', onNav);
     byId('subribbon').addEventListener('click', (e) => { const b = e.target.closest('[data-sub]'); if (b) pickSub(b.dataset.sub); });
     byId('subribbon').addEventListener('keydown', onSubKey);
@@ -982,6 +969,7 @@
     fixLayout();
     mountDock();
     buildNav();
+    TOP.start(app.setAttr);
     cur = fromAddress();
     write(false);
     apply();

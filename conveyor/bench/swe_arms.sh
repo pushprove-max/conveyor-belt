@@ -47,7 +47,7 @@ swe_arm() { # <name | saved revision ID>: the arm's JSON, its keys sorted (a pre
   [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] && jq -cSe --arg n "$1" 'objects | .name = $n' "$SWE_ARMS/$1.json" 2>/dev/null
 }
 SWE_ARMID='^arm-[0-9a-f]{12}$'
-# The choices a saved arm may make, as the Board's form offers them: the model catalogue by CLI for every seat pool
+# The choices a saved arm may make, as the Board's form offers them: the model catalog by CLI for every seat pool
 # and for agent arms on each CLI a container can sign in to, and each CLI's efforts.
 swe_choices() {
   local a
@@ -83,7 +83,7 @@ swe_armsave() { # <name> <spec json>
 # Why a saved arm's name and spec are refused; nothing when they are taken.
 swe_armwhy() { # <name> <spec json, an object>
   local c s=$2 w r f
-  c=$(swe_choices) || { echo "the model catalogue cannot be read"; return; }
+  c=$(swe_choices) || { echo "the model catalog cannot be read"; return; }
   w=$(jq -rn --arg n "$1" --argjson s "$s" --argjson c "$c" '
     def badmodel($m): ($m | type) != "string" or ($m | test("^[A-Za-z0-9][\\]A-Za-z0-9._:/@\\[-]{0,191}$") | not);
     def seaterr($k; $v): (if $k == "model" then "builder" else $k end) as $w | (if $k | IN("model", "fix", "testFix") then $c.builder else $c.reviewer end) as $p
@@ -714,7 +714,7 @@ swe_arms() { # [check [--settings <json>] <arm>... | save <name> <spec json> | s
     # Each arm's check is admitted at once, its record written (checking) before any setup, and its ID printed: an arm
     # whose check runs now (another request's) waits for it. A conveyor arm checks on main's engine (its key names it;
     # "main" when main cannot be read, which its check then fails on), its sandbox on the copy of the project's files
-    # taken at its admission (zs, swe_freeze), whose seats give its request's logins. A request cancelled (Ctrl+C, a
+    # taken at its admission (zs, swe_freeze), whose seats give its request's logins. A request canceled (Ctrl+C, a
     # TERM) removes those copies before it ends, as its end does.
     local ot; ot=$(trap -p TERM INT); trap 'rm -rf "$z"; exit 130' INT; trap 'rm -rf "$z"; exit 143' TERM
     since=$(date +%s)

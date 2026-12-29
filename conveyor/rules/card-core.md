@@ -9,13 +9,13 @@ Always:
 - Change unreleased internal formats directly. Omit compatibility shims unless the issue names a live consumer or stored data you must still support.
 - Before finishing, review `git diff HEAD` and new files (`git status -suall`). Fix any gaps.
   1. Check reads, cuts and conversions with empty, missing, stale and multi-item inputs. Test one such case only where it can give a wrong result in use.
-  2. Test each changed behaviour. The test must fail without the fix. Name the bug each new test catches. Search source alone only when no behaviour can run and say why in a one-line comment. Repeating a constant or default tests nothing.
+  2. Test each changed behavior. The test must fail without the fix. Name the bug each new test catches. Search source alone only when no behavior can run and say why in a one-line comment. Repeating a constant or default tests nothing.
   3. Check correctness and coverage of all callers and siblings of changed shared functions.
   4. Check related docs, comments and rules for accuracy.
   5. Changed gate readers accept only shapes they fully understand. Reject all others with an error that names the line.
   6. Reuse existing helpers, formats, styles and facts.
-- A test the card adds or changes checks the behaviour it protects directly. A test that runs other test files or the suite runner, runs the real loop, or polls a real process until a condition holds says why in a comment beside it: what a direct check cannot show. A reviewer flags one with no such comment as P3, or as P2 when it breaks a Keep tests fast rule below. The test lint fails a full-loop run the change adds or changes with no `# loop: <why>` comment, and a hand-written `claude`, `codex`, `opencode` or `gh` stub the change writes (with `>`, `>>`, `tee`, `cp`, `mv` or `install`) with no `# stub: <why>` comment, each on its line or the line above.
-- Never delete, skip or weaken a test so that a bug passes. When the change removes or redesigns a behaviour, delete or update the tests of the old behaviour in the same diff. Change an existing test for no other cause, unless the issue asks.
+- A test the card adds or changes checks the behavior it protects directly. A test that runs other test files or the suite runner, runs the real loop, or polls a real process until a condition holds says why in a comment beside it: what a direct check cannot show. A reviewer flags one with no such comment as P3, or as P2 when it breaks a Keep tests fast rule below. The test lint fails a full-loop run the change adds or changes with no `# loop: <why>` comment, and a hand-written `claude`, `codex`, `opencode` or `gh` stub the change writes (with `>`, `>>`, `tee`, `cp`, `mv` or `install`) with no `# stub: <why>` comment, each on its line or the line above.
+- Never delete, skip or weaken a test so that a bug passes. When the change removes or redesigns a behavior, delete or update the tests of the old behavior in the same diff. Change an existing test for no other cause, unless the issue asks.
 - Change `CLAUDE.md` or `AGENTS.md`, or a file they link, only to correct text that your change made wrong, or where the issue asks. Never add to them otherwise: each later session reads them again.
 - A guard hook test's failure message names the command or payload it gave the hook.
 - Before changing a file, know what imports it, what an interface change breaks and which tests cover it. Fix every in-scope copy of the same bug.
@@ -42,7 +42,7 @@ Always:
 - If only the build sandbox blocks a test runner (e.g. `systemd-run --user`) and Conveyor's Test step will run it outside, inspect the code and assertions. If they support the item, report `D<n> met: [likely] <test file:case> (sandbox blocked runner, pending Conveyor Test)`. Report real failures and unmet items as `not met`.
 
 Keep tests fast:
-- No wrapper that only runs other tests again, and no second case of one behaviour: the copy doubles their time and proves nothing.
+- No wrapper that only runs other tests again, and no second case of one behavior: the copy doubles their time and proves nothing.
 - One fixture, render or build per file where the cases allow it, as each is paid for every run; a case of several fixtures in turn is split into one case each: a file takes at least as long as its slowest case.
 - Use the project's shared fast test helpers rather than the slow real thing, unless the test is about that thing; call the function, not the whole program, when only the function is under test: the slow path proves nothing more.
 - Test a Python, JS/TS, Go or Rust module in-process with its own test runner, never through a shell loop; at most one or two thin CLI smoke cases: a process start costs more than the check.

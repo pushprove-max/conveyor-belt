@@ -432,7 +432,7 @@ PY
   OUT=''; RC=0
   OUT=$(pty_run "$S" pty '[["Owner name","Dana"],["Product path prefixes","src/"],["Test command","t"],["Make a fast lane","no"],["Make a research lane","no"],["Custom note for setup","hi"],["Optional note for setup",null]]' \
     env PATH="$b:$PATH" bash "$cx" setup 2>&1) || RC=$?
-  [ "$RC" = 1 ] && grep -qF 'Custom note for setup:' <<<"$OUT" && grep -qF 'Optional note for setup:' <<<"$OUT" && grep -qF 'setup cancelled' <<<"$OUT" \
+  [ "$RC" = 1 ] && grep -qF 'Custom note for setup:' <<<"$OUT" && grep -qF 'Optional note for setup:' <<<"$OUT" && grep -qF 'setup canceled' <<<"$OUT" \
     || fail "custom rows were not prompted on TTY (rc=$RC): $OUT"
 
   # 4. Malformed row in SETUP_QUESTIONS fails loudly naming the row number.

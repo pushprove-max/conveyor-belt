@@ -237,7 +237,7 @@ right-aligned and the title is what gives way.
   more lines at its spaces, so no part of it is lost. A word wider than the line breaks between whole characters.
   With the rule "Push on landing" Off, `landed, not pushed:` follows, with each open issue whose card landed and
   that waits for the push, from today or an earlier day.
-- **BUILT, WAITING FOR YOUR PROD DEPLOY**: the open issues labelled `awaiting-deploy`, which the loop never picks,
+- **BUILT, WAITING FOR YOUR PROD DEPLOY**: the open issues labeled `awaiting-deploy`, which the loop never picks,
   with how long each has carried the label. Shown only when there is one.
 - **LANDED TODAY**: the count of every card landed today and the day's cost in the heading; under it, the most
   recent cards, and `+N more` for the rest. Per card the time it landed, `✓`, the issue and short
@@ -376,7 +376,7 @@ A word wider than the pane breaks between whole characters.
   that waits for your decision or for another card, or whose Push failed, shows the same text with no spinner.
   **Test: getting ready** has no spinner. **Land: getting ready** keeps its spinner. In a
   narrow pane the text is cut with `…` first, and the bar shows only when it fits whole beside the step's name.
-  When the step has run 10 minutes or more, the line shows in the warning colour, so a card that is slow or stuck
+  When the step has run 10 minutes or more, the line shows in the warning color, so a card that is slow or stuck
   stands out. In the Code tab of Claude Desktop, the step line is one native bar of the steps done, with the step's
   name, `step 2 of 6` and no spinner. With no card on the belt, the line under the head is `the belt is empty`.
 - **BUILD MATRIX**: on the right, the project and its slots in use against the builder cap (`bookstore · 3/4
@@ -421,7 +421,7 @@ A word wider than the pane breaks between whole characters.
   Under it, the next five issues in pick order, numbered: first the ones the loop can pick, then the ones that wait for
   a release,
   each with its issue (and project when the pane shows more than one), its title cut to fit and its priority
-  right-aligned (`P0` and `P1` in the needs-you colour), then `follow-up` or `retried` when it is one. An issue the
+  right-aligned (`P0` and `P1` in the needs-you color), then `follow-up` or `retried` when it is one. An issue the
   machine holds back says why on a line under it (`waiting for a machine slot: …`). An issue that waits for a
   release ([Releases](releases.md)) says `waits for release <version>` on a line under it. Then, under `Parent` and
   `Parts`, one row for each open parent issue: its number, its parts done of all (`8 of 9 done`), the parts in flight
@@ -446,7 +446,7 @@ A word wider than the pane breaks between whole characters.
 - **LANDED TODAY · 20**: the count of every card landed today; on the right, `5 most recent of 20`. One row for each of the five most recent cards: the time
   it landed, `✓`, the issue and its title, and on the right the last verdict and its round, then its cost (or
   `pushing`, `issue open` or `not pushed`): `2:41 PM ✓ #2863 Snapshot rebuild records why it was killed  GO r2  $4.20`.
-  The verdict is green for `GO` and in the warning colour for any other verdict (`NO-GO r1`). It is the same text
+  The verdict is green for `GO` and in the warning color for any other verdict (`NO-GO r1`). It is the same text
   as in `/pulse`. A card with no review shows no verdict. A title too long for the row is cut first. When the
   verdict and the cost do not both fit, the row shows the cost and leaves out the verdict. A card that still waits shows `waiting` there, and what it waits for (such as
   `Landed, waiting for Push landed`) on the line under its row. A card closed as already fixed shows `already fixed`
@@ -701,9 +701,9 @@ In Claude Desktop's Chat tab, ask Claude for Conveyor's board. The `/pulse` card
 - In the large view, each card on the belt has a thin bar of its steps done, with the text `Review · step 2 of 6`, and
   ` · round 1` when the card has a review round. The steps are counted as in the pane's ON THE BELT
   ([The pane](#the-pane)). When the step has run 10 minutes or more at the time of the read, the bar and its text show
-  in the warning colour. A card whose step is not known has no bar.
-- In its head, **⤢ Expand** and **Colours**. ⤢ Expand moves the card to full screen, and from full screen back to
-  where it was. Colours changes between the light and the dark theme. The card keeps your choice for the next time
+  in the warning color. A card whose step is not known has no bar.
+- In its head, **⤢ Expand** and **Colors**. ⤢ Expand moves the card to full screen, and from full screen back to
+  where it was. Colors changes between the light and the dark theme. The card keeps your choice for the next time
   it opens. Until you choose, it uses the theme of your system.
 - Out of the chat (in full screen), a **Metrics** section with the **24 hours** and **7 days** tabs (7 days shows
   first): **Cost by step**, **Time in each step, per landed card** (median and 90th percentile), **Per landed card, by
@@ -857,8 +857,9 @@ job here, or no state folder), each poll asks again, the board is read from the 
 The Board refreshes the file's date even when its contents stay the same. Pulse shows a new action
 at once. Changes to figures alone wait for the next feed update, every 10 s.
 While that file is fresh (updated in the last 30 s) and the stream is live, the mod reads the board from it. Once a second the mod looks at it, and
-a file that changed is drawn at once (a rewrite that only moved its heartbeat, `stream.heardAt`, is not built into a
-board again), so a card's step or a control change is in the views within about 2 seconds; the minute's fetch then
+a change to a card or control reaches the views within about 2 seconds. A heartbeat alone leaves the board in
+place. When Pulse shows the age of a project's cards, it counts from the last read or heartbeat that confirmed
+those cards. The minute's fetch then
 asks no host for the snapshots, nor for the test map when the feed has it (below); it still reads the lanes. A stream that is down keeps its last board, with a note under it:
 `units: the live stream is down (<why>); the board is as <host> was at <time>`. While the stream is down, the mod
 checks the host every 5 seconds for changes. It reads snapshots from the host when a checksum changes and at
@@ -872,7 +873,7 @@ when the feed of another project is down. In the pane, these notes show right ab
 project whose snapshot is behind. While the snapshot says that project's loop builds a card (its
 building count, the live one while the snapshot is behind, is more than its waiting count), the note shows as a spinner with the note's
 text: Claude Desktop's Code tab shows its running mark. While no card builds, the note is still text in the warning
-colour, with no spinner. A loop that has just started has no counts yet, and its note is also still, even when a card
+color, with no spinner. A loop that has just started has no counts yet, and its note is also still, even when a card
 from before the restart still builds. The note goes away when the next snapshot comes. After a snapshot is stopped
 at its time limit, the Board's Health panel says `the snapshot could not be made since <time>: timed out after <n> s`
 until a new snapshot is made. With no

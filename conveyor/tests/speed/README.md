@@ -27,8 +27,8 @@ two cards edit one report.
 ## Rules (every card of this work)
 
 - Each case file is measured on main first. Then it is either sped up by at least 50% while it still proves the same
-  thing, or removed when another case already proves the same behaviour (the row names it), it tests code that no
-  longer exists, or it asserts nothing that could fail when the behaviour breaks.
+  thing, or removed when another case already proves the same behavior (the row names it), it tests code that no
+  longer exists, or it asserts nothing that could fail when the behavior breaks.
 - No test limit or timeout is raised and no case is skipped.
 - `.conveyor/engine-areas.json` stays true: every remaining case file is named by an area; a removed file leaves it.
 - A case renamed or split leaves `conveyor/conveyor.slowest` naming only cases that exist.

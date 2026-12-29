@@ -12,6 +12,22 @@
   };
   const readOf = (repo) => { if (!reads.has(repo)) reads.set(repo, { list: null, failed: null, busy: false, again: false, at: 0, seq: 0, failures: 0 }); return reads.get(repo); };
   const retryMs = (failures) => [2000, 4000, 8000, 30000][Math.min(failures, 4) - 1];
+  // A brief can show another project's saved plans alongside the workspace.
+  function shownRepos(view) {
+    const repo = view.target?.repo;
+    return repo && repo !== view.repo ? [view.repo, repo] : [view.repo];
+  }
+  const running = (repo) => draftOf(repo).filingPending || window.CT_SHELL.planBusy(readOf(repo).list);
+  function nextPoll(view) {
+    let next = null;
+    for (const repo of shownRepos(view)) {
+      const r = readOf(repo);
+      if (r.busy) continue;
+      const due = r.at + (r.failures ? retryMs(r.failures) : running(repo) ? 2000 : 30000);
+      if (!next || due < next.due) next = { repo, due };
+    }
+    return next;
+  }
   const json = (res) => {
     if (!res.ok) throw new Error(`the server answered ${res.status}`);
     return res.json();
@@ -150,5 +166,6 @@
     el.append(h('kbd', null, '⌘Enter'), ' / ', h('kbd', null, 'Ctrl+Enter'), ' ', label);
     return el;
   }
-  window.PLAN_STATE = { selected, subbar, publishTabs, draftOf, readOf, readNow, get, retryMs, discardDraft, targetRepoOf, syncTarget, isSubmitKey, submitHint };
+  window.PLAN_STATE = { selected, subbar, publishTabs, draftOf, readOf, readNow, get, retryMs, discardDraft, targetRepoOf, syncTarget, isSubmitKey, submitHint,
+    shownRepos, running, nextPoll };
 })();

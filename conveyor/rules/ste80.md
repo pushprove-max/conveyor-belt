@@ -1,5 +1,5 @@
 <!-- A pinned copy of SKILL.md from https://github.com/Dodaios/ste80-humanizer at commit
-0d6f7994a581205aba615e0663a4c509d8a35c7d, unchanged below this note. MIT licence: ste80-LICENSE beside this file.
+0d6f7994a581205aba615e0663a4c509d8a35c7d, unchanged below this note. MIT license: ste80-LICENSE beside this file.
 The references/ and scripts/ files it names are not copied. -->
 ---
 name: ste80-humanizer

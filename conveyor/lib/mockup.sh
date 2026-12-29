@@ -75,7 +75,7 @@ cardattachments() { # <worktree> <issue> <bundle>
 }
 MOCKUPFRAMESMAX=200000
 # The sentence of the frames line that gives the marks of the frames (issue 2917) their meaning.
-MOCKUPMARKS="The marks in braces are the look: give each run of the view the same emphasis as its mark's line under ## Styles (colour role, bold, filled, underlined), with the view's own style names, and add a test that reads the view's styles for each marked run. A mark whose rule only highlights what is new in the mockup is no style of the view: name it and leave it out."
+MOCKUPMARKS="The marks in braces are the look: give each run of the view the same emphasis as its mark's line under ## Styles (color role, bold, filled, underlined), with the view's own style names, and add a test that reads the view's styles for each marked run. A mark whose rule only highlights what is new in the mockup is no style of the view: name it and leave it out."
 # The text of each <pre> element of an HTML file (tags removed, entities decoded, the newline after <pre> and the
 # newlines at its end left out), each led by `## <the text of the nearest heading before it>` and `width <the
 # longest line's characters>` (of the text with no marks), a blank line between two; nothing for a file with no <pre>,
@@ -132,7 +132,7 @@ mockupframes() { # <html file>
     | join("\n") | if length > $max then "" else . end'
 }
 # Build and fix prompts use the project's command when set. Only the standalone fallback needs an HTML page.
-MOCKUPSHOTS='If your change touches an HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For the Board'"'"'s page (a page that loads app.js) with no data.js beside it, run conveyor.sh shots <mockup> <page> --data <snapshot.json>: shots refuses that page without it. The snapshot is a JSON file of the Board'"'"'s data with a panels object; the output of conveyor.sh snapshot has none. For a change with no page (a terminal view, an engine change), skip it. The page'"'"'s pictures are taken with the Needs you list closed; add `?dock=open` to the page to picture the list.'
+MOCKUPSHOTS='If your change touches an HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in spacing, color and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For the Board'"'"'s page (a page that loads app.js) with no data.js beside it, run conveyor.sh shots <mockup> <page> --data <snapshot.json>: shots refuses that page without it. The snapshot is a JSON file of the Board'"'"'s data with a panels object; the output of conveyor.sh snapshot has none. For a change with no page (a terminal view, an engine change), skip it. The page'"'"'s pictures are taken with the Needs you list closed; add `?dock=open` to the page to picture the list.'
 mockupshots() { # <worktree>
   [ -f "$1.mockup.html" ] || return 0
   mkdir -p "$1.shots.d" && touch "$1.shots.d/start" || return 1

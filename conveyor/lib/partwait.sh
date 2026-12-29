@@ -169,7 +169,7 @@ PARENTDEPS='def parentdeps($s; f): map(del(.pdeps, .punread) | (.parent | tostri
 # #N" and that has no landed, pushed, closed (a shut too) or blocked line: a blocked or shut part can wait on the owner
 # for any time, so it holds nothing. splitwait($sf; $ok): of an entry of the record, the card ids it waits on so: for a
 # review follow-up (a number parent N, a label "Review follow-up of ..."), the cards of #N in $sf and the ids of the
-# entries $ok (to_entries of those testpick() can pick now: not held, their own waits met) labelled "Split part of #N";
+# entries $ok (to_entries of those testpick() can pick now: not held, their own waits met) labeled "Split part of #N";
 # [] for any other entry. No model call: testpick() (lib/testaction.sh) reads both at each pick, as the snapshot's
 # queue does (tcqueue(), pylib/snapshot/cards.py). A follow-up never waits on another follow-up, nor on another issue's cards.
 # shellcheck disable=SC2034 # used in lib/testaction.sh (testpick())
@@ -433,7 +433,7 @@ partrestore() { # <card>
 # holds done "main" and no commit (sha ""), so TADONE reads it as landed: each part whose `Depends on:` names it is
 # picked, and one blocked on it (partshut()) is given back at the next check (partfree()). A plain `shut` writes no
 # landed line, so those parts stay blocked. The part is its entry in the record of the cards with no GitHub issue
-# (TACARDS), the one whose id, card or one of whose was is <card>, labelled "Split part of #<n>": the pick reads a part
+# (TACARDS), the one whose id, card or one of whose was is <card>, labeled "Split part of #<n>": the pick reads a part
 # done by the entry's card alone (partshut(), partfree()), so <card> must be that card. A card that land-branch made
 # the part's card (slicetake(), lib/lane.sh) is one; the card it took over is not. The record's lock (TACARDS.lock,
 # taken after the lock, as pickbranch() does) is held from the read of the entry to the landed line, so the pick
@@ -456,7 +456,7 @@ partdone() { # <card id> [moved]
   # The flag given is the one the refusal names: --moved never sends the owner to --done, which writes a landed line.
   if [ -e "$TACARDS" ] && ! why=$(jq -er --arg c "$1" --arg flag "--${2:-done}" '.cards | arrays | first(.[] | select(. as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))) // null
       | if . == null then "is in no entry of the record of the cards with no GitHub issue"
-        elif (.label | strings | test("^Split part of #[1-9][0-9]*$")) | not then "is no split part: its entry is not labelled \"Split part of #<issue>\""
+        elif (.label | strings | test("^Split part of #[1-9][0-9]*$")) | not then "is no split part: its entry is not labeled \"Split part of #<issue>\""
         elif (.card | type) == "string" and .card != $c then "is no longer the part'"'"'s card: its card is \(.card); shut that card with `\($flag)`"
         elif .card == null then "has no card lines (a part not picked yet is taken off the record with `conveyor.sh shut \($c)`)"
         else "" end' "$TACARDS" 2>/dev/null); then
@@ -481,7 +481,7 @@ partdone() { # <card id> [moved]
   else echo "conveyor: card $1 was shut as done on main: it is landed with no commit, and each part that depends on it can be picked"; fi
 }
 # `conveyor.sh part <card id> amend --done-when <file>` (#1960), under the lock: the Done-when items of split part
-# <card> (its entry in TACARDS, by its id or its card, labelled "Split part of #<n>", that a split line names) become
+# <card> (its entry in TACARDS, by its id or its card, labeled "Split part of #<n>", that a split line names) become
 # those of <file>, so its next card (`retry <card id> [--fresh]`, or its first pick) is built and reviewed against
 # them: the card's stand-in issue is the entry (testcardissue(), lib/testaction.sh). The items under the body's one
 # `## Done when` heading are replaced, and the PARTNOTE line before the heading names the amend's time (an earlier
@@ -540,7 +540,7 @@ partamendon() { # <card id> <items json>, under the record's lock (partamend())
     || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }; fi
   ent=$(tcentry "$1" "$rec") || return 1
   why=$(jq -r --arg c "$1" 'if . == null then "is in no entry of the record of the cards with no GitHub issue"
-    elif (.label | strings | test("^Split part of #[1-9][0-9]*$")) | not then "is no split part: its entry is not labelled \"Split part of #<issue>\""
+    elif (.label | strings | test("^Split part of #[1-9][0-9]*$")) | not then "is no split part: its entry is not labeled \"Split part of #<issue>\""
     elif $c != .id and $c != .card then "is no longer the part'"'"'s card: its card is \(.card); amend that card"
     elif (.id | type) != "string" or (.body | type) != "string" then "has an entry with no id or no body"
     else "" end' <<<"$ent") || return 1

@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* ---- Control Tower v2's shell ---- */
-/* The 56px Top Telemetry Strip, the alert strip, the KPI ribbon, the view ribbon, the page heading, the popovers, the
+/* The Top Telemetry Strip, the alert strip, the KPI ribbon, the view ribbon, the page heading, the popovers, the
    modals, the toasts and the fixed layout of the panels, in the approved mockup's design. Its rules come after the
    Board's look (ct-base.css through ct-floor.css) and use its colours, so the light, dark and system themes and their
    contrast hold. The 3D View's .b3-* and --b3-* rules are in ct-floor.css and ct-base.css. */
-.ct { --ct-top-h: 56px; --ct-gap: 14px; }
+.ct { --ct-single-h: 56px; --ct-top-h: var(--ct-single-h); --head-h: var(--ct-top-h); --ct-gap: 14px; }
 .ct body { background: var(--bg); }
 
-/* ---- the Top Telemetry Strip (56px; a tablet and a phone: the @media rules at the end) ---- */
-.topbar { position: sticky; top: 0; z-index: 40; height: var(--ct-top-h); display: flex; align-items: center; gap: 10px; padding: 0 calc(14px + env(safe-area-inset-right)) 0 calc(14px + env(safe-area-inset-left));
+/* ---- the Top Telemetry Strip (two rows through 1620px: the @media rules at the end) ---- */
+.topbar { position: sticky; top: 0; z-index: 40; height: var(--ct-single-h); display: flex; align-items: center; gap: 10px; padding: 0 calc(14px + env(safe-area-inset-right)) 0 calc(14px + env(safe-area-inset-left));
   background: var(--surface); border-bottom: 1px solid var(--border); }
 .ct-brand { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 0 8px 0 6px; position: relative; z-index: 1;
   color: var(--text); text-decoration: none; }
@@ -28,22 +28,11 @@
 .nav-badge.warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
 .nav-badge.info { background: var(--info-bg); color: var(--info); border-color: var(--info); }
 .top-right { margin-left: auto; display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
-/* The top row's figures (parts/ct-top.js puts them here from 560 to 700px): Cost today, its label over its value, and
-   the feed's state, two lines with no chip shape: its word and mark in the state's colour over the clock time of the
-   last update (#updated-at, in place of the clock that runs).
-   They are never cut: the script moves them back to the KPI row when the row has no room. */
 .meta-at { display: none; }
-.top-figs .meta-at { display: inline; font: 500 var(--fs-xs) var(--mono); color: var(--muted); white-space: nowrap; }
-.top-figs #clock { display: none; }
-.top-figs { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-.top-figs:empty { display: none; }
-.top-figs .stat { flex-direction: column; padding: 0 4px; line-height: 1.15; }
-.top-figs .stat-label { order: -1; font-size: var(--fs-xs); font-weight: 500; text-transform: none; letter-spacing: 0; }
-.top-figs .stat-fig { font-family: var(--mono); font-size: var(--fs-md); }
-.top-figs .stat-sub { font-family: var(--mono); font-size: var(--fs-xs); }
-.top-figs .kpi-strip-meta { margin-left: 0; flex-direction: column; align-items: flex-start; gap: 0; padding: 0 2px; line-height: 1.15; }
-.top-figs .meta-updated { display: none; }
-.top-figs #status .chip { padding: 0; background: none; font-family: var(--font); font-size: var(--fs-sm); font-weight: 700; }
+@media (min-width: 560px) and (max-width: 700px) {
+  .meta-at { display: inline; }
+  .kpi-strip #clock { display: none; }
+}
 .inst-pill, .needs-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 10px; border-radius: 8px;
   font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; cursor: pointer; }
 .inst-pill { border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
@@ -119,6 +108,7 @@ html[data-motion="off"] .spinner { animation: none; }
 .sub-tab.active { color: var(--text); background: var(--surface); border-color: var(--border); box-shadow: var(--shadow); }
 .sub-count { font-family: var(--mono); font-size: var(--fs-xs); font-weight: 700; padding: 0 5px; border-radius: 999px; background: var(--surface-2);
   border: 1px solid var(--border); color: var(--muted); }
+.sub-tab.active .sub-count { background: var(--info-bg); border-color: var(--accent); color: var(--accent); }
 /* app-feed.js holds the first visible rule through a refresh. */
 .ct[data-ct-dest="rules"] { overflow-anchor: none; }
 /* Rules' views are the ribbon's tabs here: parts/rules-studio.js's own buttons are hidden (its search and tiles stay). */
@@ -556,13 +546,11 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
 
 /* Compact desktop widths (<=1400px): tighten nav and pill spacing before collapsing utilities. */
 @media (max-width: 1400px) {
-  .topbar { gap: 8px; padding: 0 calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left)); }
   .nav-btn { padding: 4px 8px; font-size: var(--fs-xs); gap: 4px; }
-  .top-right { gap: 5px; }
   .inst-pill, .needs-pill { padding: 4px 8px; }
 }
 
-/* Intermediate desktop topbar (<=1380px): move utilities into Menu and compact #pill-scope and #pill-pulse so .top-nav stays visible on 1280px screens. */
+/* Intermediate desktop topbar (<=1380px): move utilities into Menu and compact #pill-scope and #pill-pulse. */
 @media (max-width: 1380px) {
   .top-right .util-collapse { display: none; }
   #btn-mobile-menu { display: inline-flex; }
@@ -573,38 +561,44 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
   #btn-mobile-menu { height: 32px; min-height: 32px; padding: 4px 8px; font-size: var(--fs-xs); }
 }
 
-/* ---- a tablet and a phone: the destinations fill and scroll in their own box, never under the
-   name (its belt's rollers stay in its padding), and fade on each edge that has hidden items; each control of the row is 36px high.
-   --ct-top-h is the row's real height, with the status bar's inset over it. ---- */
+@media (min-width: 1381px) and (max-width: 1620px) {
+  .top-right :is(.inst-pill, .needs-pill, .icon-btn, .cmdk-trigger) { height: 34px; }
+  .top-right .icon-btn { width: 34px; }
+}
+/* ct-top.js measures the wrapped header for sticky panels and jumps. */
+@media (max-width: 1620px) {
+  .topbar { height: auto; flex-wrap: wrap; align-content: center; gap: 8px 10px;
+    padding: calc(8px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 8px calc(14px + env(safe-area-inset-left)); }
+  .top-right { flex: 1 1 0; min-width: 0; justify-content: flex-end; gap: 7px; }
+  .top-nav { order: 3; flex: 1 0 100%; width: 100%; }
+  .nav-btn { min-height: 32px; }
+}
 @media (max-width: 1100px) {
-  /* --head-h: where a jump to a panel stops (scroll-padding-top in ct-base.css): the head row's height, as no script measures it. */
-  .ct { --ct-top-h: calc(56px + env(safe-area-inset-top)); --head-h: var(--ct-top-h); }
-  .topbar { padding-top: env(safe-area-inset-top); }
   .ct-brand { padding: 0 6px; }
-  .top-nav { flex: 1 1 auto; }
   .inst-pill, .needs-pill, #btn-mobile-menu { height: 36px; min-height: 36px; padding-top: 0; padding-bottom: 0; }
   #btn-mobile-menu .ico { width: 18px; height: 18px; }
 }
-.top-nav[data-fade="right"] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
+:is(.top-nav, .sub-tabs)[data-fade="right"] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
   mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent); }
-.top-nav[data-fade="left"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 22px);
+:is(.top-nav, .sub-tabs)[data-fade="left"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 22px);
   mask-image: linear-gradient(90deg, transparent, #000 22px); }
-.top-nav[data-fade="both"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 22px, #000 calc(100% - 22px), transparent);
+:is(.top-nav, .sub-tabs)[data-fade="both"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 22px, #000 calc(100% - 22px), transparent);
   mask-image: linear-gradient(90deg, transparent, #000 22px, #000 calc(100% - 22px), transparent); }
 /* ---- a phone: two rows, the name and the pills, then the destinations; Needs you stays at 0 ---- */
 @media (max-width: 700px) {
-  /* 8 + 36 (the pills) + 8 + 40 (the destinations' box) + 8 + 1 (the border) */
+  /* Initial height before the first measurement. */
   .ct { --ct-top-h: calc(101px + env(safe-area-inset-top)); }
-  .topbar { flex-wrap: wrap; align-content: center; gap: 8px 6px; padding: calc(8px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) 8px calc(10px + env(safe-area-inset-left)); }
+  .topbar { gap: 8px 6px; padding: calc(8px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) 8px calc(10px + env(safe-area-inset-left)); }
   /* Row 1 never wraps: the pills' box counts 0px wide when the rows are made (only the destinations, at 100%, go to
      row 2), then takes the room the name leaves; on a narrow phone the machine state's word is cut, then its dot stays. */
-  .top-right { flex: 1 1 0; min-width: 0; justify-content: flex-end; }
   #pill-pulse { min-width: 0; overflow: hidden; }
   #pill-pulse .pulse-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .alert-actions { margin-left: 0; }
-  .top-nav { order: 3; flex: 1 0 100%; padding-right: 8px; scroll-padding-inline: 8px; }
+  .top-nav { padding-right: 8px; scroll-padding-inline: 8px; }
   .top-nav::after { content: ''; flex: 0 0 6px; }
-  .nav-btn { min-height: 32px; }
+  .subribbon .sub-tabs { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+  .subribbon .sub-tab { flex: none; white-space: nowrap; }
+  .kpi-strip .stats, .kpi-strip-meta { flex: none; }
   #btn-mobile-menu { width: 36px; padding: 0; justify-content: center; }
   #btn-mobile-menu .lbl { display: none; }
   /* The project picker (parts/ct-shell.js draws its name and arrow): in row 1 its name is cut first, down to 90px. */
@@ -613,17 +607,28 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
   .scope-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .scope-arrow { color: var(--muted); font-size: var(--fs-xs); }
 }
-/* Row 1 from 560 to 700px: the machine state is not cut, so a row with no room once the picker is at 90px overflows,
-   and parts/ct-top.js sends the feed's state, then the cost, back to the KPI row. */
-@media (min-width: 560px) and (max-width: 700px) { #pill-pulse { flex-shrink: 0; } }
-/* Under 560px the picker is at the KPI row's end (parts/ct-top.js), 30px high, in view with no press: the row wraps
-   in place of a sideways scroll, and the picker's name is cut to the row's width. The picker is at the right end of its
-   line, also when it wraps onto a line of its own; while the picker is shown (with one project it is there, hidden),
-   the feed's state gives up its own push to the right, so the two do not split the line's free room. */
-@media (max-width: 559px) {
-  .kpi-strip { flex-wrap: wrap; row-gap: 6px; }
-  .kpi-strip .kpi-strip-meta { max-width: 100%; flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }
-  .kpi-strip #pill-scope { flex: 0 1 auto; max-width: 100%; height: 30px; min-height: 30px; margin-left: auto; }
+@media (max-width: 480px) {
+  .ct { --ct-top-h: calc(94px + env(safe-area-inset-top)); }
+  .topbar { gap: 7px 5px; padding-inline: calc(8px + env(safe-area-inset-left)) calc(8px + env(safe-area-inset-right)); }
+  .ct-brand { gap: 6px; padding: 0 2px 0 0; }
+  .ct-brand .brand-mark { display: block; width: 22px; height: 22px; }
+  .ct-brand .word { font-size: 0.85rem; }
+  .top-right { gap: 4px; }
+  .inst-pill, .needs-pill, #btn-mobile-menu { height: 30px; min-height: 30px; }
+  .inst-pill, .needs-pill { padding: 0 7px; font-size: 11px; gap: 4px; }
+  #btn-mobile-menu { width: 30px; }
+  .top-right #pill-scope { min-width: 72px; max-width: 96px; }
+  .top-right #pill-scope .nav-badge { display: none; }
+  #pill-pulse { flex-shrink: 0; }
+  #pill-pulse .pulse-word, #pill-pulse .update-pip { display: none; }
+}
+/* On tablets the first row already shows the Needs you count. */
+@media (min-width: 701px) and (max-width: 1100px) {
+  .kpi-strip .stat[data-stat="needs"] { display: none; }
+}
+/* When the first row has no room for the picker, it scrolls with the figures. */
+@media (max-width: 380px) {
+  .kpi-strip #pill-scope { flex: none; max-width: 100%; height: 30px; min-height: 30px; margin-left: auto; }
   .kpi-strip:has(> #pill-scope:not([hidden])) > .kpi-strip-meta { margin-left: 10px; }
 }
 /* A tablet or a phone (<=1100px): the dock is a fixed overlay over the page, compact or expanded; its Expand stays. */
@@ -633,7 +638,7 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
 @media (max-width: 720px) {
   .action-dock, .action-dock.expanded { inset: 0; width: 100vw; max-height: none; z-index: 55; }
 }
-/* Coarse-pointer and phone controls outside the fixed-height top bar (--ct-top-h) keep 44px touch targets. */
+/* Coarse-pointer and phone controls outside the top bar (--ct-top-h) keep 44px touch targets. */
 @media (pointer: coarse), (max-width: 700px) {
   .sub-tab, .dock-fbtn, .ct-seg button, .seg button { min-height: 44px; }
 }

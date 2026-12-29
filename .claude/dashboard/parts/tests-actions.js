@@ -19,7 +19,7 @@
     const set = { cli: inForce ? inForce.cli : '', model: inForce ? inForce.model : '', effort: inForce && inForce.effort ? inForce.effort : '' };
     const v = S.tmodel.get(repo) || Object.assign({ other: false }, set);
     const of = v.cli ? obj(clis[v.cli]) : null;
-    // An installed CLI offers its own models with the catalogue's models for it (testActions.models) after them, each
+    // An installed CLI offers its own models with the catalog's models for it (testActions.models) after them, each
     // once, as the Rules tab's roles do; then Other… for a name typed in.
     const listed = window.CT_SHELL.roleModels(ta(), v.cli, of);
     const typed = !!v.cli && (v.other || (v.model !== '' && !listed.includes(v.model)) || !listed.length);
@@ -616,7 +616,7 @@
       c.dataset.armed = '';
       c.append(h('p', 'board-head', 'Check the preview below. With the switch on, the rules file such issues after each card test step.'),
         button('Turn on: confirm', 'btn-primary', 'auto-on-confirm', 'Turn auto-file on', () => { S.ask = null; sendRule('rules-on', ['on'], 'true', 'Auto-file is now On.'); }),
-        button('Cancel', 'btn-quiet', 'auto-on-cancel', 'Cancel: keep auto-file off', () => { S.ask = null; draw(); say('Cancelled. Auto-file stays Off.'); }));
+        button('Cancel', 'btn-quiet', 'auto-on-cancel', 'Cancel: keep auto-file off', () => { S.ask = null; draw(); say('Canceled. Auto-file stays Off.'); }));
       el.append(c);
     }
     el.append(previewTable(r));

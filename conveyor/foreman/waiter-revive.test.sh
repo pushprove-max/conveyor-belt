@@ -445,32 +445,33 @@ PS
 # Bug caught: handoff() and reviver() left inherited non-CONVEYOR_* *_SPAWN_TOKEN, *_SESSION_ID and *_CONVERSATION_ID
 # env vars on detached --held and --revive processes, letting host session runners kill them on turn cancellation.
 t_scrubenv() {
-  CASE=scrubenv T=$B/scrubenv
-  export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data HOME=$T/home CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_LOOK=1 CONVEYOR_FOREMAN_PAUSE=0.2 CONVEYOR_FOREMAN_REVIVE=0.3
-  FD=$CONVEYOR_FOREMAN_DIR V=$XDG_DATA_HOME/conveyor/versions
-  mkdir -p "$HOME" "$FD" "$V/$OLD" "$V/$NEW" && ln -s "$ROOT/conveyor" "$V/$OLD/conveyor" && ln -s "$ROOT/conveyor" "$V/$NEW/conveyor" || exit 1
-  touch -d '1 hour ago' "$V/$OLD" || exit 1
-  sleep 600 & SP=$! # sleep: stand-in session process, ended with the case
-  export CONVEYOR_FOREMAN_SESSION_PID=$SP
+  fixture scrubenv bare
   local dump="printf '%s|%s|%s|%s|%s|%s|%s|%s\n' \"\${HOST_SPAWN_TOKEN+set}\" \"\${HOST_SESSION_ID+set}\" \"\${HOST_CONVERSATION_ID+set}\" \"\${CONVEYOR_SESSION_ID:-}\" \"\${CONVEYOR_SPAWN_TOKEN:-}\" \"\${CONVEYOR_CONVERSATION_ID:-}\" \"\${KEEP_AUTH_TOKEN:-}\" \"\${HOME:-}\""
-  local W="if [ ! -e $T/held.env ]; then $dump > $T/held.env.tmp && mv $T/held.env.tmp $T/held.env; fi; while :; do echo \$\$ >> $T/polls.log; sleep 0.2; done" # sleep: stand-in watcher's wait between polls
+  export HOST_SPAWN_TOKEN=tok1 HOST_SESSION_ID=sess1 HOST_CONVERSATION_ID=conv1
+  export CONVEYOR_SESSION_ID=keep1 CONVEYOR_SPAWN_TOKEN=keep2 CONVEYOR_CONVERSATION_ID=keep3 KEEP_AUTH_TOKEN=keep4
   local want="|||keep1|keep2|keep3|keep4|$HOME"
   # 1. handoff() via --check must strip launcher tokens before p_execsid of --held.
-  echo '{"session_id":"s1"}' | HOST_SPAWN_TOKEN=tok1 HOST_SESSION_ID=sess1 HOST_CONVERSATION_ID=conv1 \
-    CONVEYOR_SESSION_ID=keep1 CONVEYOR_SPAWN_TOKEN=keep2 CONVEYOR_CONVERSATION_ID=keep3 KEEP_AUTH_TOKEN=keep4 \
-    CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" --check > /dev/null 2>&1
+  CONVEYOR_FOREMAN_WATCHERS="if [ ! -e $T/held.env ]; then $dump > $T/held.env.tmp && mv $T/held.env.tmp $T/held.env; fi; $W" bash "$V/$OLD/conveyor/foreman/waiter.sh" --check <<<'{"session_id":"s1"}' > /dev/null 2>&1
   wait_until "[ -s $T/held.env ]" || fail "handoff held waiter never wrote held.env: $(cat "$FD/waiter.log")"
   [ "$(<"$T/held.env")" = "$want" ] || fail "handoff leaked launcher env: got '$(<"$T/held.env")', want '$want'"
   # 2. reviver() via TERM on a Stop waiter (not spawned via handoff) must strip tokens before --revive.
   rm "$V/$NEW/conveyor" && mkdir -p "$V/$NEW/conveyor/foreman" || fail "no stand-in version folder"
-  printf '#!/usr/bin/env bash\n[ -e %q ] || { %s > %q && mv %q %q; }\n' "$T/revive.env" "$dump" "$T/revive.env.tmp" "$T/revive.env.tmp" "$T/revive.env" > "$V/$NEW/conveyor/foreman/waiter.sh"
-  echo '{"session_id":"s1","stop_hook_active":false}' | HOST_SPAWN_TOKEN=tok1 HOST_SESSION_ID=sess1 HOST_CONVERSATION_ID=conv1 \
-    CONVEYOR_SESSION_ID=keep1 CONVEYOR_SPAWN_TOKEN=keep2 CONVEYOR_CONVERSATION_ID=keep3 KEEP_AUTH_TOKEN=keep4 \
-    CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2>&1 &
+  # The displaced held waiter's reviver can also reach this copy after Stop releases the lock.
+  printf '#!/usr/bin/env bash\n[ "${STOP_PROBE:-}" = 1 ] || exit 0\n[ -e %q ] || { %s > %q && mv %q %q; }\n' "$T/revive.env" "$dump" "$T/revive.env.tmp" "$T/revive.env.tmp" "$T/revive.env" > "$V/$NEW/conveyor/foreman/waiter.sh"
+  # Force the test to see waiter.pid before Stop traps TERM. A busy host can pause it here.
+  mkfifo "$T/go" && exec 8<>"$T/go" || fail "no Stop barrier"
+  echo 'rm() {
+    [[ ${2:-} != "$CONVEYOR_FOREMAN_DIR/waiter.ending" ]] || read -r -t 45 _ <&8 || exit 1
+    command rm "$@"
+  }' > "$T/pause"
+  BASH_ENV=$T/pause STOP_PROBE=1 CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false}' > /dev/null 2>&1 &
   local S=$!
   wait_until "[ \"\$(wpid)\" = $S ]" || fail "stop waiter $S did not take over: $(cat "$FD/waiter.log")"
-  kill -TERM "$S"
-  wait "$S" 2>/dev/null
+  echo go >&8
+  exec 8>&-
+  # Stop logs its own PID after it traps TERM and starts its watchers.
+  wait_until "grep -qF ' $S started from ' '$FD/waiter.log'" || fail "Stop watcher never started: $(cat "$FD/waiter.log")"
+  kill -TERM "$S" && wait "$S" || fail "Stop waiter $S did not handle TERM (status $?)"
   wait_until "[ -s $T/revive.env ]" || fail "reviver never invoked newest waiter: $(cat "$FD/waiter.log")"
   [ "$(<"$T/revive.env")" = "$want" ] || fail "reviver leaked launcher env: got '$(<"$T/revive.env")', want '$want'"
   endsession; gone || fail "a waiter or reviver still runs after the session ended"

@@ -85,7 +85,7 @@ areadoctor() { # <pack>
 # writes it. Then each label of the map that the repository lacks is made on GitHub, as setup makes the pack's labels
 # (lib/setup.sh), and each open issue with no area label gets the area of the file its body names, else the map's
 # other. Prints what it changed; fails when a list could not be written, the labels could not be read or one could not
-# be made (then no issue is labelled), or an issue could not be read or labelled. With no map it changes nothing (exit 2).
+# be made (then no issue is labeled), or an issue could not be read or labeled. With no map it changes nothing (exit 2).
 healsareas() {
   local m f k n iss l have rc=0 done=0
   m=$(areamap) && [ "$m" != null ] || { echo "conveyor: the pack sets no labels.areaPaths, so nothing gets an area; add the map first" >&2; return 2; }
@@ -98,11 +98,11 @@ healsareas() {
       printf '%s\n' "$n" ) 9>> "$f.lock") || { echo "conveyor: $f could not be given its areas" >&2; return 1; }
     echo "conveyor: $k entries of $f given the area of their finding's file"
   done
-  have=$(gh_run --timeout 60 label list --limit 10000 --json name --jq '.[].name') || { echo "conveyor: the repo's labels could not be read; no issue labelled" >&2; return 1; }
+  have=$(gh_run --timeout 60 label list --limit 10000 --json name --jq '.[].name') || { echo "conveyor: the repo's labels could not be read; no issue labeled" >&2; return 1; }
   while IFS= read -r l; do
-    grep -qixF -- "$l" <<<"$have" || gh_write label create -- "$l" > /dev/null || { echo "conveyor: the label $l could not be made; no issue labelled" >&2; return 1; }
+    grep -qixF -- "$l" <<<"$have" || gh_write label create -- "$l" > /dev/null || { echo "conveyor: the label $l could not be made; no issue labeled" >&2; return 1; }
   done < <(jq -r '[(.paths // {})[], .other] | unique[]' <<<"$m")
-  iss=$(openissues number,labels,body) || { echo "conveyor: the open issues could not be read; none labelled" >&2; return 1; }
+  iss=$(openissues number,labels,body) || { echo "conveyor: the open issues could not be read; none labeled" >&2; return 1; }
   while IFS=$'\t' read -r n l; do
     if gh_write issue edit "$n" --add-label "$l" > /dev/null 2>&1; then done=$((done + 1)); else echo "conveyor: #$n could not be given the label $l" >&2; rc=1; fi
   done < <(jq -r --arg p "$AREA" --argjson m "$m" --arg c "${CARDS:-}" "$AREAJQ"'.[] | select(any(.labels[]?; .name | startswith($p)) | not)

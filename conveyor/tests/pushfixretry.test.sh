@@ -17,6 +17,29 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltestcases.sh"
 
+# Reopening a landed fix left the file without a buildable issue. Only open issues get comments.
+t_pushflakyagain() {
+  pfix
+  printf '%s\n' '#!/usr/bin/env bash' '[ ! -s "$STUB/ran" ] || exit 0' \
+    'cat "$STUB/hook-says" >&2' 'exit 1' > "$R/.git/hooks/pre-push"
+  local f
+  for f in lib/b.test.sh lib/c.test.sh; do
+    echo : > "$R/$f"
+    echo "-- FAIL $f" >> "$STUB/hook-says"
+  done
+  git -C "$R" add lib && git -C "$R" commit -qm tests || fail "could not add the tests"
+  echo OPEN > "$STUB/state.43"
+  jq -n '{entries: [{case:"lib/a.test.sh", source:"suite", time:(now - 60 | todate)}],
+    filed: [{case:"lib/a.test.sh", issue:41}, {case:"lib/b.test.sh", issue:42}, {case:"lib/c.test.sh", issue:43}]}' > "$ST/flaky.json"
+  pnow
+  [ ! -s "$STUB/reopened" ] &&
+    jq -es 'length == 1 and (.[0].body | contains("`lib/a.test.sh` Flaky again since its fix #41.")
+      and contains("`lib/b.test.sh` Flaky again since its fix #42.") and (contains("`lib/c.test.sh`") | not))' "$STUB/filed" >/dev/null &&
+    jq -e '(.filed | sort_by(.case) | map(.issue)) == [100101,100101,43]' "$ST/flaky.json" >/dev/null &&
+    grep -q '^43 .*lib/c.test.sh' "$STUB/comments" ||
+    fail "wrong flaky issue or comment: $(cat "$T/$CASE/push.out" "$STUB/reopened" "$STUB/filed" "$STUB/comments" "$ST/flaky.json" 2>&1)"
+}
+
 # The wider PR base repeated the push file instead of running only the earlier landing's file.
 t_pushprpasses() {
   local tip

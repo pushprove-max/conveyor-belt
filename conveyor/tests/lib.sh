@@ -45,8 +45,9 @@ export GIT_CONFIG_GLOBAL=/dev/null; . "$SRC/lib/testgit.sh"; testgit "$T/gitconf
 # checkout the run was started in. Each case starts in its own folder, $T/$CASE (case_keep). With no fence (gitfence()
 # failed), no case runs.
 . "$SRC/lib/gitfence.sh" && gitfence "$T" || exit 1
-# The private /tmp would hide the fixture's CLIs and HOME. Expose just this run before the builder protects main and cards.
-if [[ $T == /tmp/* ]] && realbox=$(command -v bwrap); then
+# The private /tmp would hide the fixture's CLIs and HOME. In a read-only review only the
+# CLI stubs need to write their call counts and arguments, even when T is outside /tmp.
+if realbox=$(command -v bwrap); then
   mkdir "$T/bin" || exit 1
   {
     printf '#!/usr/bin/env bash\nbox=%q\nroot=%q\n' "$realbox" "$T"
@@ -54,7 +55,13 @@ if [[ $T == /tmp/* ]] && realbox=$(command -v bwrap); then
 args=()
 while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
   if [ "$1" = --bind ] && [ "$3" = /tmp ]; then
-    args+=("$1" "$2" "$3" --bind "$root" "$root")
+    args+=("$1" "$2" "$3")
+    if [ "${args[0]}" = --ro-bind ]; then
+      [[ $root != /tmp/* ]] || args+=(--ro-bind "$root" "$root")
+      args+=(--bind "$STUB" "$STUB")
+    elif [[ $root == /tmp/* ]]; then
+      args+=(--bind "$root" "$root")
+    fi
     shift 3
     break
   fi

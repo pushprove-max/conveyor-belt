@@ -4,10 +4,10 @@ import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
 import { actionsEl, fetchCaps, menuEl, namedChords, namedErrors, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
 import type { Load, Tab } from './units-actions'
-import { boardOf, boardOfFeed, foremanOf, noteLines, OLD_MAP_FETCH, paneParts, parseFetch, parseLimit, parseStream, rowAt, seatFromGit, seenOf, tableText, toasts, undatedMap } from './sources'
+import { boardOf, boardOfFeed, confirmedAt, foremanOf, noteLines, OLD_MAP_FETCH, paneParts, parseFetch, parseLimit, parseStream, rowAt, seatFromGit, seenOf, tableText, toasts, undatedMap } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
 import type { Line } from './elements'
-import type { Feed, Fetched, OwnAt, Research, Seen, State } from './sources'
+import type { Beats, Feed, Fetched, OwnAt, Research, Seen, State } from './sources'
 
 // Conveyor's board: what needs you, the cards on the belt, the queue, what landed today and the two lanes, as
 // `/pulse` and a side pane; with the pane on, a toast for a card that newly needs you or lands. One fetch a minute
@@ -27,6 +27,11 @@ const clockNow = atom({ plugin: 'conveyor-belt', key: 'now' } as const, 0)
 const drawnAt = async ($: EngineInterface, s: State): Promise<State> => {
   // The engine's clock at the draw: a snapshot's age note counts to it, not to the time of the last fetch.
   const n = Math.max(await read($, clockNow), await $.clock.now().catch(() => 0))
+  const beats = lastFeed?.host === s.host ? lastFeed.beats : undefined
+  if (beats && s.snap?.kept) {
+    const kept = s.snap.kept.map(k => ({ ...k, at: confirmedAt(k.at, k.why, beats[k.repo]) }))
+    return { ...s, now: Math.max(n, s.now), snap: { ...s.snap, kept } }
+  }
   return n > s.now ? { ...s, now: n } : s
 }
 
@@ -210,15 +215,16 @@ let feedAt = -1
 // The feed text that board came from, its heartbeat left out (feedText): set with feedAt, so a rewrite that only beat
 // is not drawn again.
 let feedKey: string | null = null
-// The Board refreshes units-feed.json even when only stream.heardAt moved: the text with that left
-// out says whether the board changed. A stream that is down keeps it, as its note gives that time.
+// Project beats date the rows at draw time. Only a down stream needs heardAt in its key for its note.
 const feedText = (text: string) => {
   try {
     const j = JSON.parse(text)
+    const beats: Beats | undefined = j?.stream?.beats
+    if (beats) delete j.stream.beats
     if (j?.stream?.live === true) j.stream.heardAt = null
-    return JSON.stringify(j)
+    return { key: JSON.stringify(j), beats }
   } catch {
-    return text
+    return { key: text, beats: undefined }
   }
 }
 // The session's own project, as the last fetch named it (the host file's record whose main is this checkout, else, with
@@ -254,7 +260,7 @@ const feedBoardOf = (key: string): Board | null => {
   return feedBuilt.board
 }
 // Checks can reuse the last read even if the stream was down and we kept the host's rows.
-let lastFeed: { at: number; key: string; live: boolean } | null = null
+let lastFeed: { at: number; key: string; live: boolean; host: string; beats?: Beats } | null = null
 let readingHost = false
 const readFeed = async ($: EngineInterface, check = false) => {
   if (!feedDir) return null
@@ -262,10 +268,10 @@ const readFeed = async ($: EngineInterface, check = false) => {
   const st = await $.fs.stat(file).catch(() => undefined)
   if (!st || (await $.clock.now()) - st.mtimeMs > STREAM_FRESH) return null
   if (st.size > MAX_DATA) return { over: overCap("the Board's live feed (units-feed.json)", st.size, 'it is not read, reading the host') }
-  const key = check && lastFeed?.at === st.mtimeMs ? lastFeed.key : feedText((await $.fs.read(file)) as string)
+  const { key, beats } = check && lastFeed?.at === st.mtimeMs ? lastFeed : feedText((await $.fs.read(file)) as string)
   const board = feedBoardOf(key)
   if (!board || !feedBuilt) return null
-  lastFeed = { at: st.mtimeMs, key, live: feedBuilt.feed.live }
+  lastFeed = { at: st.mtimeMs, key, live: feedBuilt.feed.live, host: feedBuilt.feed.host, beats }
   return { ...lastFeed, board, feed: feedBuilt.feed }
 }
 

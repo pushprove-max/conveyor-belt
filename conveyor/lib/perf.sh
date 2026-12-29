@@ -181,8 +181,8 @@ perf_trend() { # <file> <since> <now> <step>
 # One session's readings, as one JSON line, from its output: a Claude stream-json (its first line Claude's init), or a
 # Codex `exec --json` stream (its first line thread.started), read with the session file Codex keeps of it (<x>.session
 # beside a kept <x>.events, reviewkeep() of lib/reviewkeep.sh, else rollout() of lib/claudelast.sh) and with what it wrote to
-# stderr (<x>.err beside <x>.out or <x>.events, <x>.err.first beside <x>.events.first). <since> and <mtime> are seconds
-# since 1970: the range's start and when the output was last written. Of the events from <since> on only: an event with
+# stderr (<x>.err beside <x>.out or <x>.events, <x>.err.first beside <x>.events.first). Keep event times in seconds
+# since 1970 so a later range can cut the same reading at a different start. An event with
 # no time of its own (Claude's timestamp, or written_at) has that of the last one before it that has one, and a Codex
 # stream's events have none, and its session file does not hold a retry. A Codex retry counts only when the time it
 # cannot be before is <since> or later: the session file's n-th earliest time that one of the model's items completed,
@@ -207,10 +207,15 @@ perf_trend() { # <file> <since> <now> <step>
 # - compactions: the context compactions that the CLI made on its own: Claude's compact_boundary events with trigger
 #   auto, and Codex's compacted lines (null when its session file is not found): cpclaude and cpcodex (CPDEFS,
 #   lib/claudelast.sh).
-PERF_STREAM='def n: numbers // 0;
+PERF_CUT='def within: .[] | select(.[0] >= $since);
   def ttfts: reduce .[] as $e ({q: null, out: []}; if $e.k == "q" then .q = $e.t
     elif .q != null and $e.t >= .q then .out += [$e.t - .q] | .q = null else . end) | .out;
   def codes: map(tostring) | {"429": map(select(. == "429")) | length, "529": map(select(. == "529")) | length};
+  .ttft |= ([within | {k: .[1], t: .[2]}] | ttfts)
+  | .retries |= ([within | .[1]] | codes)
+  | .peak |= ([within | .[1]] | max)
+  | if .compactions == null then . else .compactions |= (map(select(. >= $since)) | length) end'
+PERF_STREAM='def n: numbers // 0;
   def carry: (reduce .[] as $e ({t: null, out: []}; ((($e.timestamp // $e.written_at) | ts) // .t) as $t
       | .t = $t | .out += [$e + {_at: $t}]) | .out) as $o
     | ([$o[]._at | numbers][0] // $mt) as $f | $o | map(._at //= $f);
@@ -219,30 +224,29 @@ PERF_STREAM='def n: numbers // 0;
   ([range(0; $all | length) as $i | select($all[$i].type | IN("error", "turn.failed")) | $i] | last) as $le
   | {cli: $cli, card: $card, kind: $kind, at: $mt,
      refused: (if ($end | IN("429", "529")) and ($cli == "claude" or $le == null or (tried($le) | not)) then $end else null end)} + if $cli == "claude"
-    then [$all | carry[] | select(._at >= $since)] as $in | [$in[] | select(.parent_tool_use_id == null)] as $main
+    then ($all | carry) as $in | [$in[] | select(.parent_tool_use_id == null)] as $main
     | {ttft: [$main[] | (if .type == "user" or (.type == "system" and .subtype == "init") then "q" elif .type == "assistant" then "a" else empty end) as $k
-         | (.timestamp // .written_at | ts) as $t | {k: $k, t: $t}] | ttfts,
-       retries: [$in[] | select(.type == "system" and .subtype == "api_retry") | .error_status] | codes,
-       peak: [$main[] | select(.type == "assistant") | .message.usage? | objects
-         | (.input_tokens | n) + (.cache_read_input_tokens | n) + (.cache_creation_input_tokens | n)] | max,
-       compactions: [$in[] | select(cpclaude and .compact_metadata.trigger? == "auto")] | length}
-    else [$roll | split("\n")[] | fromjson? | objects | ((.timestamp | ts) // null) as $t | select($t != null) | . + {_at: $t}] as $rall
-    | [$rall[] | select(._at >= $since)] as $r
+         | (.timestamp // .written_at | ts) as $t | [._at, $k, $t]],
+       retries: [$in[] | select(.type == "system" and .subtype == "api_retry") | [._at, .error_status]],
+       peak: [$main[] | select(.type == "assistant") | ._at as $t | .message.usage? | objects
+         | [$t, ((.input_tokens | n) + (.cache_read_input_tokens | n) + (.cache_creation_input_tokens | n))]],
+       compactions: [$in[] | select(cpclaude and .compact_metadata.trigger? == "auto") | ._at]}
+    else [$roll | split("\n")[] | fromjson? | objects | ((.timestamp | ts) // null) as $t | select($t != null) | . + {_at: $t}] as $r
     | def said: (.type == "message" and .role == "assistant") or .type == "reasoning" or (.type | tostring | endswith("_call"));
-    [$rall[] | select(.type == "response_item" and (.payload | type) == "object") | {t: ._at, p: .payload}] as $items
+    [$r[] | select(.type == "response_item" and (.payload | type) == "object") | {t: ._at, p: .payload}] as $items
     | ([$items[] | select(.p.type | tostring | endswith("_call_output")) | select(.p.call_id? | strings)
         | {key: .p.call_id, value: .t}] | from_entries) as $out
     | [$items[] | select(.p | said) | (.p.call_id? | strings | $out[.]) // .t] | sort as $said
     | {ttft: [$r[] | (if .type == "event_msg" and .payload.type? == "task_started" then "q"
            elif .type == "response_item" and (.payload | type) == "object" then (if .payload | said then "a" else "q" end)
-           else empty end) as $k | {k: $k, t: ._at}] | ttfts,
-       retries: [if ($rall[0]._at // null) == null then empty else range(0; $all | length) as $i | $all[$i]
+           else empty end) as $k | [._at, $k, ._at]],
+       retries: [if ($r[0]._at // null) == null then empty else range(0; $all | length) as $i | $all[$i]
          | select((.type == "error" or .type == "turn.failed") and tried($i))
          | ([$all[:$i][] | select(.type == "item.completed" and .item.type? != "error")] | length) as $c
-         | select((if $c == 0 then null else $said[$c - 1] end // $rall[0]._at) >= $since)
-         | (.message // .error.message?) | strings | apistatus(true) end] | codes,
-       peak: [$r[] | select(.type == "event_msg" and .payload.type? == "token_count") | .payload.info?.last_token_usage?.input_tokens? | numbers] | max,
-       compactions: (if $found then [$r[] | select(cpcodex)] | length else null end)}
+         | (if $c == 0 then null else $said[$c - 1] end // $r[0]._at) as $t
+         | (.message // .error.message?) | strings | apistatus(true) | [$t, .] end],
+       peak: [$r[] | select(.type == "event_msg" and .payload.type? == "token_count") | ._at as $t | .payload.info?.last_token_usage?.input_tokens? | numbers | [$t, .]],
+       compactions: (if $found then [$r[] | select(cpcodex) | ._at] else null end)}
     end'
 # The stderr file of a session output <file>, or /dev/null with none: <x>.err beside <x>.out or <x>.events, <x>.err.first
 # beside <x>.events.first, and the copy that outfirst() (lib/records.sh) makes of a Codex try's stderr, <x>.outerr.first
@@ -253,7 +257,7 @@ perf_streamerr() { # <file>
     *.out.first*) e=${1%.out.first*}.outerr.first${1##*.out.first} ;; *.out) e=${1%.out}.outerr; [ -f "$e" ] || e=${1%.out}.err ;; *) e='' ;; esac
   [ -f "$e" ] && printf '%s\n' "$e" || echo /dev/null
 }
-perf_streamread() { # <file> <since> <mtime>
+perf_streamread() { # <file> <mtime>
   local cli r='' found=false e b=${1##*/} kind=out cx=false end
   e=$(perf_streamerr "$1"); case $b in *.events.first* | *.events) kind=review ;; esac
   # An empty output is a Codex try that the API refused before its stream began, which said so on stderr alone: read
@@ -272,25 +276,32 @@ perf_streamread() { # <file> <since> <mtime>
   [ -n "$end" ] || [ $cx = false ] || end=$(jq -rRn --argjson codex true --rawfile e "$e" "$APIERROR" "$e" 2>/dev/null)
   [ $cx = false ] || ! grep -q '"turn.completed"' "$1" || end=''
   jq -cRn --arg cli "$cli" --arg card "${b%%.*}" --arg kind "$kind" --arg end "${end%%$'\n'*}" --rawfile roll "${r:-/dev/null}" \
-    --argjson found "$found" --argjson since "$2" --argjson mt "$3" "$APISTATUS$CPDEFS$ISOTS$PERF_STREAM" < "$1" 2>/dev/null || :
+    --argjson found "$found" --argjson mt "$2" "$APISTATUS$CPDEFS$ISOTS$PERF_STREAM" < "$1"
 }
 # perf_streamread's line of each session output last written at <since> (seconds since 1970) or later, oldest first:
 # in the cards folder (<card>.out and <card>.events, and the tries before them that a step run again keeps beside them,
 # <card>.out.first* and <card>.events.first*) and in the kept folder of each card ($ST/kept/<card>: the outputs that
 # block() and outkeep() keep, lib/records.sh, with the earlier tries block() moves there, <card>.out.first*, the reviews
 # that reviewkeep() keeps and the first tries that leftkeep() moves there). An output that is a copy of another (outkeep()
-# copies <card>.out, reviewkeep() a failed review's events) is read once, as the kept copy, which has the session file
+# copies <card>.out, reviewkeep() a failed review's events) counts once, as the kept copy, which has the session file
 # and the stderr kept with it, whichever of the two was written last. Empty outputs are never taken for copies: two refused tries can be alike.
-perf_streams() { # <since>
-  local m f k seen=' '
-  # The kept folder is listed first, so its copy is the one read; a pattern that names no file is given to stat as it
-  # is, and stat fails on it: the files there are still listed.
-  { p_mtimes "$ST"/kept/c*/c*.out "$ST"/kept/c*/c*.out.first* "$ST"/kept/c*/c*.events "$ST"/kept/c*/c*.events.first* \
-    "$CARDS"/c*.out "$CARDS"/c*.out.first* "$CARDS"/c*.events "$CARDS"/c*.events.first* || :; } | while read -r m f; do
-    [ "$m" -ge "$1" ] || continue
-    if [ -s "$f" ]; then k=$(cksum < "$f") && k=${k// /:} && [[ $seen != *" $k "* ]] || continue; seen+="$k "; fi
-    printf '%s %s\n' "$m" "$f"
-  done | sort -n -s -k 1,1 | while read -r m f; do perf_streamread "$f" "$1" "$m"; done
+perf_streams() { # <since> <scratch folder> <now>
+  local m f k meta line running keep
+  local -a cache=(python3 -S -c "$PYMOD" pylib.perfstreams "$ST/perf-streams")
+  local -x PYTHONPATH=$HERE
+  keep=$(perf_range 7d) && running=$(busy_pids "$2/recs") || return 1
+  # Preserve the kept-first glob order across hits and misses. Only misses reach cksum and the session reader.
+  printf '%s\0' "$ST"/kept/c*/c*.out "$ST"/kept/c*/c*.out.first* "$ST"/kept/c*/c*.events "$ST"/kept/c*/c*.events.first* \
+    "$CARDS"/c*.out "$CARDS"/c*.out.first* "$CARDS"/c*.events "$CARDS"/c*.events.first* \
+    | "${cache[@]}" "$2/hits" "$1" "$(( $3 - ${keep% *} ))" "$CARDS" "$running" \
+    | while IFS= read -r -d '' meta && IFS= read -r -d '' m && IFS= read -r -d '' f; do
+        k=''
+        if [ -s "$f" ]; then k=$(cksum < "$f") || return 1; fi
+        line=$(perf_streamread "$f" "$m") || return 1
+        printf '%s\t%s\t%s\n' "$meta" "$k" "${line:-null}"
+      done | "${cache[@]}" > "$2/new" || return 1
+  jq -cs --argjson since "$1" 'sort_by(.[0]) | unique_by(if .[1] == "" then .[0] else .[1] end)
+    | sort_by(.[2].at, .[0]) | .[][2] | objects | '"$PERF_CUT" "$2/hits" "$2/new"
 }
 
 # A session line names its CLI. Only older lines need the token count to tell Claude from Codex.
@@ -513,11 +524,18 @@ perf_rangejson() { # <range> <ring>
   local rs now since iso h d smp slots hook ai pipe tr ser fx bp
   rs=$(perf_range "$1") || return 2
   now=$EPOCHSECONDS; since=$((now - ${rs% *})); iso=$(jq -rn --argjson s "$since" '$s | todate') || return 1
-  h=$(perf_json) && d=$(mktemp -d) || return 1
-  recs > "$d/recs" || { rm -rf "$d"; echo "conveyor: perf: the card records could not be read" >&2; return 1; }
-  olds > "$d/olds" || { rm -rf "$d"; echo "conveyor: perf: the retried lines could not be read" >&2; return 1; }
-  perf_streams "$since" > "$d/streams"
-  smp=$(stdb ask samples 2>/dev/null | tail -n 1 | jq -c --arg s "$iso" 'select((.time | type) == "string" and .time >= $s)' 2>/dev/null)
+  d=$(mktemp -d) || return 1
+  # Ask once and write straight to files. Keep recs' unknown-line filter and respect a supplied records copy.
+  if pickhist_live; then
+    stdb ask -o "$d/cards" lines cards -- -o "$d/olds" lines retried -- -o "$d/samples" samples \
+      && skipunknown < "$d/cards" > "$d/recs"
+  else
+    recs > "$d/recs" && olds > "$d/olds" && stdb ask -o "$d/samples" samples
+  fi || { rm -rf "$d"; echo "conveyor: perf: could not read the card records, retried lines or samples" >&2; return 1; }
+  h=$(READ="$d/recs" perf_json) && perf_streams "$since" "$d" "$now" > "$d/streams" \
+    || { rm -rf "$d"; echo "conveyor: perf: could not read the host or sessions for $1" >&2; return 1; }
+  smp=$(tail -n 1 "$d/samples" | jq -c --arg s "$iso" 'select((.time | type) == "string" and .time >= $s)') \
+    || { rm -rf "$d"; echo "conveyor: perf: could not read the last sample" >&2; return 1; }
   slots=$(slot_pool > /dev/null 2>&1 && printf '{"active":%d,"max":%d}' "$(slot_used)" "$SLOT_N") || slots=null
   hook=$(perf_hookms "$since" "$now") && ai=$(perf_ai "$iso" "$d/streams" < "$d/recs") \
     && pipe=$(perf_pipe "$iso" "${smp:-null}" "$slots" "${hook:-null}" < "$d/recs") && tr=$(perf_trend "$2" "$since" "$now" "${rs#* }") \

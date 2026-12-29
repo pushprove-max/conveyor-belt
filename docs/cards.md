@@ -206,7 +206,7 @@ needs.
 
 Before a build or fix session ends, the card rules tell it to read its staged change as the reviewer will and to check
 six points: odd data (empty, missing, stale and two or more items), a test that fails without the fix for each
-changed behaviour, the callers and siblings of each shared function it changed, each doc, comment and rule text that
+changed behavior, the callers and siblings of each shared function it changed, each doc, comment and rule text that
 names what it changed, each gate reader it changed, and reuse. The reuse rule tells each session to find the helper,
 parser, formatter, style or data source the project already has and use it, and to read each fact from the file
 that owns it, never copy it. The review gives a P1 `harm` finding for a copy of an existing helper, parser, formatter
@@ -216,7 +216,7 @@ when the issue asks for one and the user sees that it is one. A card adds
 a test for odd data, a timing or a limit only where that case can give a wrong result in use, not one for each kind of
 input. The review does not give a finding for a missing case of that kind unless it shows an input the change gets
 wrong. A card never deletes, skips or weakens a test so that a bug passes. When a card removes or redesigns a
-behaviour, it deletes or updates the tests of the old behaviour in the same change. A fix to a reader that guards a gate or a check
+behavior, it deletes or updates the tests of the old behavior in the same change. A fix to a reader that guards a gate or a check
 accepts only the shapes it fully understands, and refuses every other one with an error that names the line. A card
 changes `CLAUDE.md`, `AGENTS.md`, or a file they link only to correct text that its change made wrong, or where the
 issue asks for that change. It never adds to them otherwise, because each later session reads them again. These
@@ -304,9 +304,9 @@ The **What the review will check** rule is on by default. Turn it off under **Te
 to skip the scan of past findings and omit the section from build and review fix briefs.
 
 When the rule is on, the build brief can include `# What the review will check`. For each kind of Done-when item (test,
-docs or behaviour), it gives the rule that the review applies, in the words of the review's own instructions, and
+docs or behavior), it gives the rule that the review applies, in the words of the review's own instructions, and
 names the items of that kind by number: `D1` is the first item of the issue's Done when. When at least one item is of
-kind behaviour, it also appends the reuse rule from those instructions. It then lists up to 5 review
+kind behavior, it also appends the reuse rule from those instructions. It then lists up to 5 review
 findings from the last 30 days on files that the issue names in its title or body. These are findings that the judge
 accepted, or that the judge made no ruling on. A path such as `lib/a.sh` names that file, and also the one file
 on main whose path ends in `/lib/a.sh` when main has no `lib/a.sh`. Each one shows as `file:line`, its first sentence,
@@ -391,8 +391,8 @@ the frame's order, its labels and its marks. Name each line that differs and why
 marked run of the view the same emphasis as its mark's line under `## Styles`, and to add a test that reads the
 view's styles for each marked run. The review reports a line of a changed terminal view that differs from its frame
 as a P2 finding, unless the issue gives a reason for it. It also reports a marked run with another emphasis than its
-mark as a P2 finding, unless the issue gives a reason for it. Spacing between lines, fonts and exact colour values
-are not compared, because a terminal uses the colours of its theme. A mockup with no `<pre>`, or with a frames file
+mark as a P2 finding, unless the issue gives a reason for it. Spacing between lines, fonts and exact color values
+are not compared, because a terminal uses the colors of its theme. A mockup with no `<pre>`, or with a frames file
 over 200,000 characters with its marks, gives no frames file and no frames line. The frames file goes when the card
 ends.
 
@@ -407,7 +407,7 @@ When a card has a mockup, its build and fix briefs ask for pictures from
 [`review.screenshots.command`](configuration.md) and a list of differences under `Look:`.
 Without that command, the briefs give these instructions after the mockup line: `If your change touches an
 HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in
-spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For the
+spacing, color and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For the
 Board's page (a page that loads app.js) with no data.js beside it, run conveyor.sh shots <mockup> <page> --data
 <snapshot.json>: shots refuses that page without it. The snapshot is a JSON file of the Board's data with a panels
 object; the output of conveyor.sh snapshot has none. For a change with no page (a terminal view, an engine change),
@@ -1172,7 +1172,7 @@ Each open guess appears on a separate `Assumed: <reading>: <why>` line.
 
 To rule out a change, list it as a bullet under `## Out of scope` in the issue. Omit the section if none apply.
 If the card makes that change, the reviewer reports a P1 and quotes the bullet and the line that made the change.
-The reviewer also flags unrequested behaviour and changes to an external contract when the diff contradicts the issue.
+The reviewer also flags unrequested behavior and changes to an external contract when the diff contradicts the issue.
 The judge treats an accepted exclusion violation or change to a promised contract as harm.
 
 A second model reviews each card. The rule `reviewsmax` sets when Conveyor stops fixing minor findings.
@@ -1181,7 +1181,7 @@ The rules `reviewsmin` and `minorstop` set when those findings can end the revie
 `review.minorStop` holds ([Commands](commands.md#issues)). Each finding has a level:
 
 - P0: it breaks main, loses data or opens a security hole.
-- P1: the change does not do what the issue asks, breaks behaviour the project uses today, or copies an existing helper,
+- P1: the change does not do what the issue asks, breaks behavior the project uses today, or copies an existing helper,
   parser, formatter or fact in place of using it.
 - P2: a real defect with a limited effect.
 - P3: a real but minor defect with no wrong result that users or the next card meet. By default the card lists
@@ -1221,7 +1221,7 @@ card adds only new test files, or when the edited test files are of a kind Conve
 Conveyor logs a note and omits the summary without blocking the card. The summary is part of what review reuse compares,
 and Conveyor refreshes it before a fresh review if pre-review tests move the base commit or change the staged tree. The
 summary is a clue for the reviewer and judge, never a hard landing block. Legitimate edits such as removing obsolete
-tests for a removed or redesigned behaviour, consolidating assertions, or renaming test files can raise these counts
+tests for a removed or redesigned behavior, consolidating assertions, or renaming test files can raise these counts
 without losing coverage.
 
 A Claude review or judge can read and search the files, but it cannot edit them. When ast-grep is installed
@@ -1728,7 +1728,7 @@ the order it was written. When the repository is public on GitHub, each part of 
 flags goes in as a mark of what it is, such as `<home path>`. If the host file names a terms file that cannot be read,
 the check cannot be made. That blocks the card, not the action.
 
-A test that a card adds or changes must check its behaviour directly. Some tests run other test files or the suite
+A test that a card adds or changes must check its behavior directly. Some tests run other test files or the suite
 runner, run the real loop, or poll a real process until a condition holds. Such a test needs a comment beside it that
 says what a direct check cannot show. The reviewer raises a test with no such comment as a P3 finding, or as a P2
 finding when the test also breaks one of the fast test rules (see Build).
@@ -1838,7 +1838,7 @@ kept, and the issue is not picked again. The follow-ups that the card filed befo
 the filing fails. A card blocked because its filing failed stays on the list of blocked cards, also after its push
 and when it is old, until the card lands again or is closed.
 
-A finding whose fix changes no behaviour, such as a comment, dead code or a redundant check, has the mark `[cleanup]`
+A finding whose fix changes no behavior, such as a comment, dead code or a redundant check, has the mark `[cleanup]`
 after its level, as `[P3][cleanup] file:line what`. A copy of an existing helper, parser, formatter, style or fact never
 gets `[cleanup]`. A follow-up of `[cleanup]` findings alone is a cleanup, not a
 bug: it does not get the pack's type label (`labels.type`), and its body has a `Cleanup:` line. Its review checks that the change keeps what the
@@ -1883,7 +1883,7 @@ flags in a line the card itself adds gets one more fix round instead of a follow
 ## Tests
 
 An empty project starts with `test.command` set to `""`. A card that changes only documents, settings in
-`.conveyor/` or files such as `.gitignore` and a licence can land without tests. Its Test step says that no test
+`.conveyor/` or files such as `.gitignore` and a license can land without tests. Its Test step says that no test
 ran because the project has no tests yet.
 
 The first card that adds product code also adds a test. It sets `test.command`, `test.fileCommand` and
@@ -2194,7 +2194,7 @@ A card that built and has no such line now, such as an older card, shows "Betwee
 When the change does not apply to `main` at the landing, the card builds it again on `main` (or ports it), from a
 `start` line with `of: "rebase"` until its `rebase` line. That `start` line's `reason` names the files that conflict
 and the issue or card that changed them on `main`, such as "Conflict in a.txt with #5". On the Board, the card
-is back in Build: the Build step shows "Build: rebuilding after a conflict" in the warning colour, and the row and the
+is back in Build: the Build step shows "Build: rebuilding after a conflict" in the warning color, and the row and the
 timeline show "Back to Build" with that reason ("The change conflicts with main" when the line names no file).
 
 `conveyor.sh history records <card id>`, or `conveyor.sh history <card id>`, prints the card's record lines, its `land` and `fit` lines among them.
@@ -2338,17 +2338,18 @@ commit it must hold. Conveyor makes no pull request call, and the push is still 
 When the pre-push hook fails and its output names test files as failed, Conveyor first runs each of those files
 alone, once, on the same commit, with `test.fileCommand`, as a card's Test step runs a file. When each file passes
 alone, Conveyor pushes the same commit again, once, through the hook. The hook then also runs the checks that its
-first run did not reach. When that push passes, the files go on the flaky-test record, and one
-`flaky-test` issue for all of them is filed. The rule `rules.flakyheld` in the control record decides if Conveyor holds
-that issue. The rule is off at first, so the loop can pick the issue. When it is on, the issue is held
+first run did not reach. When that push passes, Conveyor records the files as flaky. It adds a comment to each
+open flaky issue for those files. It files one new `flaky-test` issue for the remaining files. The rule
+`rules.flakyheld` in the control record is off at first, so the loop can pick the new issue. Turn it on to hold the issue
 (`conveyor.sh control flakyheld on|off`). The Foreman's wake and the card's Push step on the Board say
 "flaky: passed alone". The Foreman's wake also names the issue. It says "held for the owner" only for an issue that
 the control record holds when the Foreman reads it. After `conveyor.sh control release`, the issue is not held.
 `conveyor.sh foreman status` reads the hold the same way. When a file fails alone too, the push stays blocked as a `check` failure. The push also stays
 blocked when the hook prints `FAILED <name>` for a check that is not one of those files, or names no test file.
 
-A file whose flaky issue is still open gets a comment on that issue, not a new issue. A file recorded flaky from two
-different sources within seven days, after an issue was filed for it, is flaky again. A card, a push and a full test run
-of one commit are each one source, however many cases of the file failed in it. When that issue is closed, Conveyor opens it
-again and adds the comment "Flaky again since its fix #N". It holds the issue only when `rules.flakyheld` is on. It does not file a new issue. The Tests page
-shows "Flaky again since its fix #N" on the file's row.
+When a file's last issue is closed, Conveyor leaves it closed. The new issue lists the file with the line
+"Flaky again since its fix #N." Use that link to read the previous fix.
+
+The Tests page shows "Flaky again since its fix #N" when two different sources report the file as flaky within
+seven days and the latest report comes after issue #N was filed. A card, a push and a full test run of one commit
+each count as one source, however many cases of the file failed in it.

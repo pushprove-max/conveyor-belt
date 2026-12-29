@@ -517,7 +517,7 @@ Cards:
   judge to choose them ([Configuration](configuration.md#settings-for-one-card)).
   `control heals check.first|check.second [<cli>] <model> [<effort>]` sets the model of the first or second reader of
   `heals check`. Every installed CLI and model can be used; if you leave out `<cli>`, Conveyor resolves it from the
-  catalogue or by prefix (`claude-`, `gpt-`, `opencode:`, `gemini-`). A model that has no resolvable CLI, an
+  catalog or by prefix (`claude-`, `gpt-`, `opencode:`, `gemini-`). A model that has no resolvable CLI, an
   uninstalled CLI, or an effort that its CLI does not take is refused with the reason, and nothing changes.
   When `opencode` is on PATH, an OpenCode model set with an effort, or with no effort when the host's OpenCode list
   does not include it, runs one OpenCode check first, as an OpenCode builder seat does. An effort or model that
@@ -861,7 +861,7 @@ Tests:
   A card of the issue gets a copy beside its worktree ([How a card goes](cards.md#build)).
 - `hidden put <issue> <path> <file> --says "<sentence>"` stores a hidden test file for one issue: a test file that you
   write apart from the card's builder. `<path>` is where the file goes in the repository for a run. `--says` is one
-  sentence about the behaviour that the file checks. The file goes to `hidden/<issue>/files/<path>` in the state
+  sentence about the behavior that the file checks. The file goes to `hidden/<issue>/files/<path>` in the state
   folder (`conveyor.sh state-dir`), and `hidden/<issue>/hidden.json` gets its path, its sentence and its sha256. `put`
   first runs the file one time on the head of `main`, in a worktree of its own, with the pack's `test.fileCommand`.
   It stores the file only when the file fails there, because a file that passes on `main` checks nothing that the
@@ -880,7 +880,7 @@ Tests:
 - `hidden list <issue>` prints each stored file of the issue as `<path>: <says>`.
 - `hidden drop <issue>` deletes the issue's hidden test files.
 - `shots <mockup.html> <page.html> [--data <snapshot.json>]` takes pictures of a mockup and of a page in a browser,
-  to show spacing, colour and wrapping. Run it in a card's worktree. It writes PNG files to `<worktree>.shots.d/shots/`,
+  to show spacing, color and wrapping. Run it in a card's worktree. It writes PNG files to `<worktree>.shots.d/shots/`,
   beside the worktree: the mockup and the page, each 1280, 660 and 390 CSS pixels wide and the full page up to 6,000 pixels
   high. Then it prints their paths. The mockup also gets pictures of each view that a click on one of its tabs or
   `data-stage` buttons opens, as `mockup-<n>-<width>.png` for the nth view. When a view control is disabled until another

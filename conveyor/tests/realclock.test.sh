@@ -12,6 +12,44 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/researchask.sh"
 
+# A second sandbox made reads ask for approval. Dropping it alone left both checkouts writable.
+t_codexreviewmount() {
+  [[ $OSTYPE == linux* ]] || return 0
+  cxsetup
+  fx_wt 'echo staged > a.txt' a.txt base
+  # Still check the launch on hosts that cannot create a namespace.
+  local box
+  local -x CHECK_WRITES=''
+  if (command -p bwrap --ro-bind / / -- true) 2>/dev/null; then
+    box=$(command -v bwrap)
+    CHECK_WRITES=1
+  else
+    G=$T/$CASE sandboxstubs
+    box=$T/$CASE/bwrap
+  fi
+  printf '%s\n' "$box" > "$STUB/box"
+  cat > "$STUB/bwrap" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" > "$STUB/mounts"
+exec "$(cat "$STUB/box")" "$@"
+EOF
+  chmod +x "$STUB/bwrap"
+  cat > "$STUB/review-cmd" <<'EOF'
+grep -qx staged a.txt && grep -qx base "$R/a.txt" && grep -qx first "$CODEX_HOME/auth.json" || exit 11
+echo test > "$TMPDIR/test" && echo test > "$CODEX_HOME/test" || exit 12
+if [ -n "${CHECK_WRITES:-}" ]; then
+  if touch wrote || touch "$R/wrote"; then exit 13; fi
+fi
+EOF
+  fx_in 'PATH=$STUB:$PATH REVIEW_TIMEOUT=60 apitries "$FXWT" review "$FXWT.events" codexreview "$FXWT" brief instructions cx-1 low'
+  [ "$RC" = 0 ] && grep -qF -- '--ro-bind / /' "$STUB/mounts" &&
+    grep -qF -- '--dangerously-bypass-approvals-and-sandbox' "$STUB/mounts" &&
+    ! grep -Eq 'approvals_reviewer|read-only' "$STUB/mounts" &&
+    [ ! -e "$CXTESTHOME/test" ] &&
+    grep -q 'VERDICT' "$FXWT.review" ||
+    fail "Codex review confinement: $(cat "$STUB/mounts" "$T/$CASE/run.out" "$FXWT.err")"
+}
+
 # A writable home let builds leave AGENTS.md for reviewers. A read-only home lost the rollout.
 t_codexmount() {
   cxroundsetup
@@ -136,7 +174,7 @@ t_pushrednochangelimit() {
 # (its was): the 20 entries of the two wait (the entries' one pass looks both up). The other 80 pack into 9 cards: the
 # number the count printed before the change, with no lock held (10 with c0-2's entries, 12 with c0-1's too).
 t_healsbatchcount() {
-  local out rc s e fd i ms ids=()
+  local out fd i ms elapsed ids=()
   setup '[]'
   for ((i = 0; i < 100; i++)); do
     ids+=("h-$i")
@@ -146,13 +184,19 @@ t_healsbatchcount() {
   { for ((i = 2; i <= 10; i++)); do landed "$i"; done; landed 1 | jq -c '.step = "picked"'; landed 2 | jq -c '.card = "c9-2" | .step = "picked"'; } >> "$ST/cards.jsonl"
   mkdir -p "$ST/testactions" && jq -cn '{cards: [{id: "abcabcabcabc", card: "c9-2", was: ["c0-2"], title: "t", body: "b", time: "2026-11-30T00:00:00Z"}]}' > "$ST/testactions/cards.json"
   exec {fd}>>"$ST/selfheals.jsonl.lock" && flock "$fd" || fail "the list's lock could not be taken"
-  s=$EPOCHREALTIME
-  out=$(timeout "$(loadlimit 10)" bash -c 'CONVEYOR_MAIN=$1 CONVEYOR_CARDS=$2 bash "$3/conveyor.sh" heals batch area:engine --count "${@:4}"' _ "$R" "$T/$CASE/cards" "$SRC" "${ids[@]}" 2>&1 {fd}>&-); rc=$?
-  e=$EPOCHREALTIME
+  # Time the count after engine startup. Bound the real lock wait if the count takes the filing lock again.
+  fx_in 'lockwait=$(loadlimit 10)
+    flock() { command flock -w "$lockwait" "$@"; }
+    s=$EPOCHREALTIME
+    healsbatch area:engine "" --count "${ids[@]}" || exit $?
+    e=$EPOCHREALTIME
+    echo "$(( (${e/./} - ${s/./}) / 1000 ))" > "$STUB/count-ms"' {fd}>&-
   exec {fd}>&-
-  [ "$rc" = 0 ] && [ "$out" = 9 ] || fail "the count did not print 9 while a filing held the list's lock (rc $rc): $out"
+  out=$(<"$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$out" = 9 ] || fail "the count did not print 9 while a filing held the list's lock (rc $RC): $out"
+  elapsed=$(<"$STUB/count-ms") || fail "the count time could not be read"
   ms=$(loadlimit 2000 10000)
-  (( (${e/./} - ${s/./}) / 1000 < ms )) || fail "the count of 100 entries took $(( (${e/./} - ${s/./}) / 1000 )) ms (limit $ms: 2000 times the load factor $CASE_LOAD)"
+  (( elapsed < ms )) || fail "the count of 100 entries took $elapsed ms (limit $ms: 2000 times the load factor $CASE_LOAD)"
 }
 
 # Bug it catches: dayspent() chose the day's lines and wrote its reading to the turn's file (DAYSPENT) after it priced

@@ -37,7 +37,6 @@
         if (!ctx.byId('status') || ctx.byId('status').dataset.word !== 'Polling') return;
         state.pollShown = true;
         drawAlerts();
-        if (ctx.isStarted() && ctx.TOP.place(ctx.app())) ctx.tileLinks();
       }, POLL_SHOW_MS);
     }
     return false;
@@ -68,12 +67,10 @@
   function create(ctx) {
     const state = { pollTimer: null, pollShown: false };
     const drawAlerts = () => renderAlerts(ctx, state, drawAlerts, restartFeed);
-    // The feed restarted (the strip, Machine Pulse or Menu): what the host answers goes in the strip's note, which shows it
-    // and places the top row right away (and again when the reply arrives), so a phone dock moves below the KPI row at once.
+    // Show the restart note immediately and update it when the host replies.
     function restartFeed() {
-      const sync = () => { drawAlerts(); if (ctx.TOP.place(ctx.app())) ctx.tileLinks(); };
-      ctx.app().restart().then(sync);
-      sync();
+      ctx.app().restart().then(drawAlerts);
+      drawAlerts();
     }
     return { restartFeed, drawAlerts };
   }

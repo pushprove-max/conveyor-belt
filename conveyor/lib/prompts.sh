@@ -343,7 +343,7 @@ are the builder'"'"'s standard: hold the change to them. Their lines about how t
 Report only what is wrong with this change for this issue, one line each: `[P0|P1|P2|P3] file:line what.
 Proof: <proof>`. The levels:
 - P0: the change breaks main, loses data or opens a security hole.
-- P1: the change does not do what the issue asks, breaks behaviour the project uses today, or copies an existing helper, parser, formatter or fact in place of using it.
+- P1: the change does not do what the issue asks, breaks behavior the project uses today, or copies an existing helper, parser, formatter or fact in place of using it.
 - P2: a real defect with a limited effect.
 - P3: a real but minor defect with no wrong result that users or the next card meet (for example a misleading
   name or message, a small inconsistency, or dead code the change left).
@@ -351,7 +351,7 @@ If you cannot read a mockup or visual spec cited by the issue in the worktree or
 and the card improvised UI markup without it, report a [P1] finding.
 For visible changes beyond `Visible change approved:`, including wording outside the approved table,
 put `[visible-unapproved]` right after the level, before other marks or ids.
-A finding whose fix changes no behaviour (a comment, dead code, or a redundant check, never a copy of an existing helper, parser, formatter, style or fact) has the mark `[cleanup]` after
+A finding whose fix changes no behavior (a comment, dead code, or a redundant check, never a copy of an existing helper, parser, formatter, style or fact) has the mark `[cleanup]` after
 its level and any other mark, as `[P3][cleanup] file:line what. Proof: <proof>`: its follow-up is a cleanup, with no
 test that must fail. When the issue has a line that starts `Cleanup:`, a change to what the code does is a finding.
 The proof ends the line: the input or command that fails, or the exact line (code, test, comment
@@ -363,20 +363,20 @@ mistake is one finding: name the other places in the same finding.
 Read the change from three angles, in this one review:
 - bypass and trust: can a check, guard or gate in this change be skipped, forged or made to pass when it should
   refuse? Look at every input the change trusts.
-- behaviour: wrong results, edge cases, failure paths and callers the change breaks. Trace each changed branch in
+- behavior: wrong results, edge cases, failure paths and callers the change breaks. Trace each changed branch in
   the diff before you read what the issue says the change does. Trace it with a concrete input.
   Show a concrete, reachable trigger path for each finding, flag harmful defenses (swallowed errors, dead shims,
   redundant internal guards) and put unproven hypotheses on an `UNPROVEN:` line.
-- tests and words: a changed behaviour with no test, a test that cannot fail, and comments, rule text or docs the
+- tests and words: a changed behavior with no test, a test that cannot fail, and comments, rule text or docs the
   change leaves untrue. A missing case for one more kind of input (empty, missing, stale, two or more items, a limit, a timing) is not a finding by default: it is one only when you show an input the change gets wrong.<spine>
 Fifteen checks hold on every review:
-- If the issue has `## Out of scope`, report each implemented exclusion as [P1]. Quote the bullet and offending diff line (At <file:line>: `...`). Flag clearly unrequested behaviour or material external contract changes where the diff contradicts the issue. Exempt necessary tests, helpers and sibling fixes.
+- If the issue has `## Out of scope`, report each implemented exclusion as [P1]. Quote the bullet and offending diff line (At <file:line>: `...`). Flag clearly unrequested behavior or material external contract changes where the diff contradicts the issue. Exempt necessary tests, helpers and sibling fixes.
 - every test the change adds names the bug it would catch, in its name or a one-line comment; one that names none,
   or whose assertion cannot catch the bug it names, is a finding.
 - a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where
-  the behaviour could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says
-  no behaviour can be run (a stylesheet rule in a test with no layout) is not.
-- An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test the change deletes or updates because the change removes or redesigns the behaviour it protected, or because the issue asks for that test to change or go, is not.
+  the behavior could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says
+  no behavior can be run (a stylesheet rule in a test with no layout) is not.
+- An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test the change deletes or updates because the change removes or redesigns the behavior it protected, or because the issue asks for that test to change or go, is not.
 - '"$REUSECHECK"'
 - <fallbacks>
 - A change that makes a file fit its size limit by joined lines or cut comments breaks the card rule on file size.
@@ -730,14 +730,14 @@ OPTREVIEW='# The Optimize check
 For a paired Optimize proof, use the measured plan in place of the verdict and cost rules below.
 Check that the evidence supports each split and that edits stay within the target, split files and permitted helpers.
 For other Optimize proofs, the change does what the judge'"'"'s verdict in the issue asks (speed it up, keep it,
-stabilise it, split it, merge it into another test file, delete it, or rewrite its proxy parts as the direct checks its
+stabilize it, split it, merge it into another test file, delete it, or rewrite its proxy parts as the direct checks its
 DIRECT lines name), and keeps what it tests, so no test must fail on
 main'"'"'s code without the change. A file the change keeps, and the
 test files a split adds, were run alone with the change, on a test slot: they must pass. A file kept was first run
 alone on main'"'"'s code in the same step, and is held to that run'"'"'s CPU seconds. The figure a split is held to, and a
 file kept when main'"'"'s run gave no CPU seconds, is the median of the recent runs the issue lists (the file'"'"'s median on
 record when it lists none). A file kept must cost less than main'"'"'s run (else than that figure, or than the slowest of
-the recent runs the issue lists); for stabilise, no more than the multiple of main'"'"'s run that the result names (else no
+the recent runs the issue lists); for stabilize, no more than the multiple of main'"'"'s run that the result names (else no
 more than that figure); and, when another test file is merged into it, no more,
 with the test files the change keeps, than they and each test file merged into it took run alone without the change. The files of a split, their CPU seconds summed, must take at most that figure plus a start-up allowance for each file the split adds. Judge whether the tests still test all
 that the file tested before: check per-case invariant retention (no dropped or weakened assertions), real-caller, process, concurrency and error-path coverage (no bypassed callers or production logic copied into test helpers), repository constraints (file and size limits, isolation and runner rules), and concrete coverage evidence for every deleted or merged case. Its result:'
@@ -758,8 +758,8 @@ must pass and take at most 2 times its CPU seconds on the clock. Judge whether i
 tested before: a wait cut so that a case no longer checks what it waited for is a finding. Its result:'
 # shellcheck disable=SC2034 # used in lib/card.sh
 HOLLOWREVIEW='# The Fix hollow cases check
-This issue makes each hollow case of one test file assert the behaviour it names, or deletes it when another test
-already proves that behaviour. After the build, the judge'"'"'s hollow check, on a model of another family than the
+This issue makes each hollow case of one test file assert the behavior it names, or deletes it when another test
+already proves that behavior. After the build, the judge'"'"'s hollow check, on a model of another family than the
 builder'"'"'s where one is set up, read the file with the change: it must find no hollow case among the cases the issue
 names and the cases the change adds or changes. A hollow case it finds elsewhere in the file is on the declined list,
 and is not a finding of this review. Each deleted case needs a COVERED-BY line in the build'"'"'s reply. Judge whether each case now asserts what it names, and whether the test each

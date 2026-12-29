@@ -566,7 +566,7 @@ class Updates:
             return self.reply(*e)
         if run.returncode != 0:
             return self.reply(409, _last_err_line(run.stderr, f'{host} refused cancel (exit {run.returncode})'))
-        said = _last_err_line(run.stdout, 'cancelled')
+        said = _last_err_line(run.stdout, 'canceled')
         return self._finish_sync_json('cancel', {'status': 'cancelled', 'message': said}, said, user, 'cancel')
 
     def _post_sync_action(self, action, data, info, user):

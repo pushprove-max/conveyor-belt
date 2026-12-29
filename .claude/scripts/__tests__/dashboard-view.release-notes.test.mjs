@@ -4,8 +4,8 @@
 // Each case opens its own page, as the part keeps its edits and saves for the page's life.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, full, cases, act, settle, newCopy, tick } from './dashboard-view.helpers.mjs';
-import { telemetryPage } from './dashboard-view.ct2-helpers.mjs';
+import { deliver, full, cases, act, settle, newCopy, next, tick } from './dashboard-view.helpers.mjs';
+import { coreOf, telemetryPage } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // The line conveyor/tools/notes-check.sh prints for the Save of "### Fixed" (the server names the file release/<v>.md).
@@ -23,11 +23,41 @@ async function notesPage(text) {
   deliver(w, d);
   await settle(); await settle();
   const part = () => w.document.querySelector('#panel-release [data-figure="release-notes"]');
-  return { w, part };
+  return { w, part, d };
 }
 const click = async (part, a) => { act(part(), a).click(); await settle(); await settle(); };
 const typeIn = (w, box, text) => { box.value = text; box.dispatchEvent(new w.Event('input', { bubbles: true })); };
 const findings = (part) => Array.from(part().querySelectorAll('.release-notes-findings li'), (li) => li.textContent);
+
+async function resizedEdit() {
+  const { w, part, d } = await notesPage('Fixed.');
+  await click(part, 'notes-edit');
+  const box = part().querySelector('textarea');
+  box.style.height = '240px';
+  box.focus();
+  typeIn(w, box, 'Fixed.x');
+  const snapshot = structuredClone(d);
+  snapshot.panels.release.data.revision = 2;
+  next(w, snapshot);
+  await settle();
+  assert.equal(part().querySelector('textarea'), box);
+  return { w, part, box };
+}
+
+test('release notes: Cancel closes a resized editor kept through a snapshot', async () => {
+  const { part } = await resizedEdit();
+  await click(part, 'notes-cancel');
+  assert.equal(part().querySelector('textarea'), null);
+});
+
+test('release notes: Save sends the latest text and closes a resized editor kept through a snapshot', async () => {
+  const { w, part, box } = await resizedEdit();
+  typeIn(w, box, 'Fixed.xy');
+  await click(part, 'notes-save');
+  assert.deepEqual(w.posts.filter((p) => p.url === 'release-notes').map((p) => p.body.text), ['Fixed.xy']);
+  assert.equal(part().querySelector('textarea'), null);
+  assert.deepEqual(findings(part), [FINDING]);
+});
 
 // Bug it catches: the findings of the last Save stayed under any text: under the text Edit read from another tab's
 // Save, and under the text the owner typed to correct them, until the next Save; and after Preview, then Edit, the
@@ -49,6 +79,37 @@ test('release notes: the findings of a Save show only while the box holds the te
   typeIn(w, part().querySelector('textarea'), 'Fixed');
   assert.deepEqual(findings(part), [], 'the owner corrected the heading: the old finding goes as they type');
 });
+
+// Bug it catches: after a failed draw the old data-edit field blocked Cancel's redraw and every reload.
+async function closeAfterFailure(action, recovers) {
+  const { w, part } = await notesPage('Fixed.');
+  await click(part, 'notes-edit');
+  const text = recovers ? '' : 'Fixed.x';
+  typeIn(w, part().querySelector('textarea'), text);
+  newCopy(w);
+  const panel = coreOf(w).panels.get('release');
+  const patch = panel.ctx.patch;
+  panel.ctx.patch = () => { throw new Error('release draw failed'); };
+  try {
+    panel.ctx.redraw();
+    panel.ctx.redraw();
+    assert.equal(panel.body.querySelectorAll('[data-draw-error]').length, 1);
+    assert.equal(part().querySelector('textarea').value, text);
+    assert.equal(w.navigations, 0);
+    if (recovers) panel.ctx.patch = patch;
+    await click(part, action);
+    assert.equal(panel.body.querySelector('textarea.release-notes-edit'), null);
+    assert.equal(panel.body.querySelectorAll('[data-draw-error]').length, recovers ? 0 : 1);
+    tick(w, 1000);
+    assert.equal(w.navigations, 1);
+  } finally {
+    panel.ctx.patch = patch;
+  }
+}
+
+test('release notes: Cancel after failed draws closes the edit and releases the reload', () => closeAfterFailure('notes-cancel', true));
+test('release notes: another failed draw cannot restore a cancelled edit and block reload', () => closeAfterFailure('notes-cancel', false));
+test('release notes: another failed draw cannot restore a saved edit and block reload', () => closeAfterFailure('notes-save', false));
 
 // Bug it catches: Preview of a cleared box drew an empty area, with no word that the notes are empty.
 test('release notes: Preview of a cleared box says the notes are empty', async () => {

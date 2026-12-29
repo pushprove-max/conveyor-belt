@@ -113,6 +113,23 @@ test('A five-hour hold at 80 cannot turn a weekly reading of 84 red below its ow
 test('a fit check without a track belongs in Test instead of Build', () => {
   assert.equal(R.stageOf({ step: 'fit' }), 'Test');
 });
+test('a beat for a newer read must not refresh older cards still on screen', () => {
+  const at = '2026-12-28T11:44:00Z', now = '2026-12-28T11:49:00Z';
+  const reads = [{ repo: 'quiet', at }, { repo: 'behind', at }];
+  const beats = { quiet: { readAt: at, at: now }, behind: { readAt: now, at: now } };
+  const oldest = R.oldestRead(reads, null, { beats });
+  assert.equal(oldest.repo, 'behind');
+  assert.equal(oldest.at, Date.parse(at));
+});
+test('Live Floor kept calling a quiet project old after its beat confirmed the cards', () => {
+  const at = '2026-12-28T11:44:00Z', beat = '2026-12-28T11:47:55Z';
+  const data = { snapshots: [{ repo: 'quiet', at, every: 300 }] };
+  const feed = { alive: { beats: { quiet: { readAt: at, at: beat } } } };
+  assert.equal(R.ageLines(data, Date.parse(beat) + 5000, feed).length, 0);
+  const [line] = R.ageLines(data, Date.parse(beat) + 120000, feed);
+  assert.equal(line.at, beat);
+  assert.match(line.notice, /2 minutes old.*not due yet/);
+});
 test('Live Floor hid the age and cause of a stalled snapshot on a live stream', () => {
   const at = '2026-12-28T11:44:00Z';
   const data = { snapshots: [{ repo: 'sample', at, building: true }], behind: [{ repo: 'sample', at }] };

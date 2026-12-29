@@ -36,7 +36,7 @@ passed, every case of each file.
 | `giveway.test.sh` | 16.0 s (`givewayback` 15.6 s) | 14.7 s (`givewaykeep` 14.3 s) | 8% (#359); at its floor (#389) | 21 to 35 | At its floor (#389, numbers below the table): four cases cost 20 to 25 G instructions alone each (`givewaykeep` 25.0 to 25.4, `givewayback` 21.7 to 21.9, `giveway` 20.4 to 21.3, `givewayfix` 20.3 to 20.9), and half of the slowest is 12.5 G, under one and a half one-card runs; each lands two cards, one of them through a rebase session, a second review and a second test step. On main (b73ca2f), alone: 13.6 s (`givewaykeep` 12.8 s), load 26 to 45. #359: sped up, not enough. The rebase session took a snapshot of the Board in every `gwsetup` case; only `giveway` and `givewaykeep` read it, so only they take one (`$STUB/snapit`). Each case is one run of two cards that both land (the landing order is the point), one through a rebase, and its time is the engine's work for them; none is proved by another case. |
 
 Not met: five of the ten files are not 50% faster (`batch`, `batchreuse`, `flaky`, `followmain`, `giveway`). Their
-slowest cases are runs of two to four cards that must each be reviewed, tested and land, as the behaviour they
+slowest cases are runs of two to four cards that must each be reviewed, tested and land, as the behavior they
 prove is a landing (a batch, the landing order, a pass reused); on its one core a card costs about 3 s of the engine's work
 (a one-card run started 286 `jq`, 81 `git` and 92 `flock`), so such a case cannot be halved while it proves the same
 thing. `followmain`'s is serve installing and taking two commits of main and restarting on the second, the engine's

@@ -433,17 +433,30 @@ t_dispatchblock() {
     IDLE=1 POLL=1
     turnupkeep() { :; }
     card() {
-      if [ "$2" = 7 ]; then ev_wait die 30; return 1; fi
+      if [ "$2" = 7 ]; then
+        ev_wait die 30 && : > "$STUB/released"
+        return 1
+      fi
       : > "$STUB/extra"
       record "$1" "$2" closed ok
     }
     eval "orig_$(declare -f turnwait)"
     turnwait() {
-      [ "$started" != 1 ] || ev_signal die
+      [ "$started" != 1 ] || dispatch=1
       orig_turnwait "$@"
     }
+    eval "orig_$(declare -f turnended)"
+    turnended() {
+      orig_turnended || return 1
+      # End #7 after the loop saw it alive but before cardsbusy counts slots.
+      # cardrun can interrupt wait with a wake just before the child exits.
+      if [ "$started" = 1 ] && [ -n "${!mine[*]}" ]; then
+        ev_signal die || exit 1
+        while kill -0 "${!mine[@]}" 2>/dev/null; do wait "${!mine[@]}"; done
+      fi
+    }
     run 2' > "$STUB/run.out" 2>&1
-  grep -q "picks paused:" "$STUB/run.out" && [ ! -e "$STUB/extra" ] \
+  [ -e "$STUB/released" ] && grep -q "picks paused:" "$STUB/run.out" && [ ! -e "$STUB/extra" ] \
     || fail "a dead card did not pause picks before #8: $(tail "$STUB/run.out")"
 }
 

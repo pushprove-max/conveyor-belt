@@ -14,7 +14,7 @@
   const saves = new Map();  // `<repo> <version>` -> the last Save: {state: saving | saved | refused, said, findings, checked, text}
   const modes = new Map();  // `<repo> <version>` -> 'preview' while the open box shows as a preview (else Edit)
   // `<repo> <version>` -> the id of the box's open (Edit), its data-edit: a box opened again after Cancel is a new field
-  // to the reload guard (parts/app-feed.js), not the one the owner typed in before.
+  // to the reload guard (parts/app-view.js), not the one the owner typed in before.
   const opens = new Map();
   let opened = 0;
   // The text as the server saves it: line ends made \n, with one at its end.
@@ -36,15 +36,25 @@
       .then(() => ctx.redraw());
   }
 
-  function send(ctx, repo, v, text) {
+  // A failed redraw keeps the old controls. Remove the closed editor first, looking up the current
+  // box because a redraw during Save can replace it.
+  function closeEdit(at, panel) {
+    panel.querySelector(`textarea[data-edit="${opens.get(at)}"]`)?.closest('[data-figure="release-notes"]').remove();
+    edits.delete(at);
+    modes.delete(at);
+    opens.delete(at);
+  }
+
+  function send(ctx, repo, v, panel) {
     const at = `${repo} ${v}`;
+    const text = edits.get(at);
     saves.set(at, { state: 'saving' }); ctx.redraw();
     ctx.post('release-notes', { repo, version: v, text })
       .then((r) => (r.ok ? r.json().then((j) => {
         // The text saved is the version's draft now, whichever file the panel showed before.
         const kept = { key: read.get(at).key, state: 'read', text: asSaved(text) };
         read.set(at, kept);
-        edits.delete(at); modes.delete(at);
+        closeEdit(at, panel);
         saves.set(at, { state: 'saved', findings: (Array.isArray(j.findings) ? j.findings : []).map(String), checked: j.checked !== false, text: kept.text });
       }) : r.text().then((t) => saves.set(at, { state: 'refused', said: String(t).trim() ? ctx.refusal(String(t).trim()) : `the build machine answered ${r.status}` }))),
       () => saves.set(at, { state: 'refused', said: window.DASH_APP.NO_ANSWER }))
@@ -139,10 +149,10 @@
   function editEls(ctx, repo, v, sv) {
     const h = ctx.h, at = `${repo} ${v}`, acts = h('div', 'release-notes-acts');
     const box = h('textarea', 'field release-notes-edit');
-    // The label names the project: a new copy of the page knows a typed box by its label (parts/app-feed.js), and
+    // The label names the project: a new copy of the page knows a typed box by its label (parts/app-view.js), and
     // two projects can be at one version.
     box.value = edits.get(at); box.setAttribute('aria-label', `Release notes of ${repo} ${v}`);
-    // Cleared, it is still an edit: a new copy of the page waits for it (parts/app-feed.js). Its value is the open's id.
+    // Cleared, it is still an edit: a new copy of the page waits for it (parts/app-view.js). Its value is the open's id.
     box.dataset.edit = opens.get(at) || '0';
     // As the owner types, the line of the last Save says whether its findings are of the text in the box. The line is
     // found on the page at each input: a redraw in place keeps the page's nodes, not the ones this draw made
@@ -154,16 +164,19 @@
       if (now && now.textContent !== was.textContent) was.replaceWith(now);
     });
     // Preview shows the text in the box as the panel shows notes. The box stays in the page, hidden, so a new copy of
-    // the page still waits for the edit (parts/app-feed.js, busy()), and Save sends its text.
+    // the page still waits for the edit (parts/app-view.js, busy()), and Save sends its text.
     const preview = modes.get(at) === 'preview';
     box.hidden = preview;
     const saving = !!sv && sv.state === 'saving';
     const save = button(h, 'Save and check', 'notes-save', `Save the notes as ${v}.md in the state folder, and run the style check on them. The release writes them into its release commit.`);
     const cancel = button(h, 'Cancel', 'notes-cancel', 'Close the box. The edit is not saved.');
     save.disabled = saving; cancel.disabled = saving; box.readOnly = saving;
-    save.addEventListener('click', () => { if (!(saves.get(at) && saves.get(at).state === 'saving')) send(ctx, repo, v, box.value); });
-    cancel.addEventListener('click', () => {
-      edits.delete(at); modes.delete(at);
+    // A redraw can keep the focused textarea but give the buttons handlers from a detached copy.
+    save.addEventListener('click', (event) => {
+      if (saves.get(at)?.state !== 'saving') send(ctx, repo, v, event.currentTarget.closest('[data-panel]'));
+    });
+    cancel.addEventListener('click', (event) => {
+      closeEdit(at, event.currentTarget.closest('[data-panel]'));
       if (saves.get(at) && saves.get(at).state === 'refused') saves.delete(at);
       ctx.redraw();
     });

@@ -7,8 +7,8 @@
 // and the Board panel, whose length is all its rows, is never cut.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { cssAt, deliver, next, settle, full, iso, clone, tick, advance, seen, cases, pending, STUB_RO, T0 } from './dashboard-view.helpers.mjs';
-import { v2, $, shown, live, aliveBeat, coreOf } from './dashboard-view.ct2-helpers.mjs';
+import { cssAt, deliver, next, settle, full, iso, clone, tick, advance, seen, cases, pending, refresh, STUB_RO, T0 } from './dashboard-view.helpers.mjs';
+import { v2, $, shown, live, aliveBeat, coreOf, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -223,6 +223,30 @@ test('a feed that closes and opens again draws Health again; every other panel k
     const now = Array.from(el(id).querySelectorAll('.panel-body *'));
     assert.ok(now.length === nodes[id].length && now.every((n, i) => n === nodes[id][i]), `${id} keeps the same nodes`);
   }
+});
+
+test('a fresh file and a failed refresh hid five-minute-old cards until a confirming beat', () => {
+  const data = full(), at = iso(T0 - 300000);
+  data.panels.belt.data.snapshots = [{ repo: 'current', at: iso(T0) }, { repo: 'quiet', at }];
+  const w = live({}, data);
+  const word = () => $(w, '#status').dataset.word;
+  // The snapshot arrives before alive.js. A quiet project can still be confirmed by that first read.
+  assert.equal(word(), 'Loading');
+  assert.equal($(w, '#restart').hidden, true);
+  aliveBeat(w, null);
+  assert.equal(word(), 'Stale');
+  assert.equal($(w, '#updated').textContent, '5 min ago');
+  assert.match($(w, '#banner').textContent, /quiet.*5 min/);
+  w.sources[0].emit('panel', { id: 'belt', updatedAt: iso(T0), part: { error: 'ssh timed out', data: null } });
+  assert.equal(word(), 'Stale');
+  assert.equal($(w, '#updated').textContent, '5 min ago');
+  w.sources[0].emit('snapshot', data);
+  refresh(w);
+  w.DASH_ALIVE = { at: iso(T0), stream: { beats: { quiet: { readAt: at, at: iso(T0) } } } };
+  pending(w, 'alive.js').dispatchEvent(new w.Event('load'));
+  tick(w, 1000);
+  assert.equal(word(), 'Live');
+  assert.equal($(w, '#updated').textContent, 'under a minute ago');
 });
 
 // Bug it catches: on opening, the feed's snapshot came before the page's first alive.js, so the mark judged data older
@@ -759,6 +783,62 @@ test('place() calls heldFocus() once per focused replacement and preserves focus
   assert.equal(d.activeElement, inp2, 'focus moves to replacement input');
   assert.deepEqual([inp2.selectionStart, inp2.selectionEnd], [2, 4], 'caret range is preserved on replacement input');
   assert.equal(wrapQsaStar, 1, 'heldFocus/focusAt runs once on replaced focused wrapper');
+});
+
+test('a new landing does not pull the phone tabs back from Lanes to Landed Today', () => {
+  const w = v2({ width: 390, query: '?tab=live&view=landed', feed: true });
+  const es = w.sources[0];
+  es.readyState = 1;
+  es.emit('open');
+  es.emit('snapshot', full());
+  frame(w);
+  const row = () => $(w, '#subribbon .sub-tabs');
+  assert.equal($(w, '#sub-landed .sub-count').textContent, '2');
+  row().scrollLeft = 410;
+  const part = full(w.clock + 1000).panels.landed, landed = part.data;
+  landed.cards.push({ ...landed.cards[0], card: 'c9-99', issue: 99 });
+  landed.count = landed.cards.length;
+  es.emit('panel', { id: 'landed', part, updatedAt: iso(w.clock + 1000) });
+  frame(w);
+  assert.equal($(w, '#sub-landed .sub-count').textContent, '3');
+  assert.equal(row().scrollLeft, 410, 'the replacement row keeps the swipe');
+  $(w, '#sub-active').click();
+  assert.equal(row().scrollLeft, 0, 'a page change releases the old scroll position');
+});
+
+// A wrapped header left sticky panels at the old height. On a phone the active page stayed
+// outside the ribbon and the tile fitter dropped figures even though the row can scroll.
+test('the measured header follows its rows and a phone reveals the active page and keeps every figure', () => {
+  const w = v2({ width: 1440, query: '?tab=telemetry&view=tuning', extra: STUB_RO });
+  deliver(w, full());
+  const bar = $(w, '.topbar'), style = w.document.createElement('style');
+  w.document.head.append(style);
+  style.textContent = cssAt(1440);
+  assert.equal(w.getComputedStyle(bar).flexWrap, 'wrap');
+  assert.equal(w.getComputedStyle($(w, '#top-nav')).flexBasis, '100%');
+  bar.getBoundingClientRect = () => ({ height: 98.5 });
+  w.observers.find((o) => o.on.includes(bar)).fn([]);
+  assert.equal(w.document.documentElement.style.getPropertyValue('--ct-top-h'), '98.5px');
+
+  const tabs = $(w, '#subribbon .sub-tabs'), active = $(w, '#sub-tuning');
+  Object.defineProperties(tabs, { clientWidth: { value: 340 }, scrollWidth: { value: 920 } });
+  tabs.getBoundingClientRect = () => ({ left: 10, width: 340 });
+  active.getBoundingClientRect = () => ({ left: 510 - tabs.scrollLeft, width: 100 });
+  const stats = $(w, '#stats'), tiles = coreOf(w).headView.tiles;
+  Object.defineProperty(stats, 'clientWidth', { value: 340 });
+  for (const { a } of tiles) a.getBoundingClientRect = () => ({ width: 120 });
+  style.textContent = cssAt(390);
+  resizeTo(w, 390, 844);
+  assert.equal(tabs.scrollLeft, 380, 'Machine Tuning is centered');
+  assert.equal(tabs.dataset.fade, 'both');
+  tabs.scrollLeft = 0;
+  tabs.dispatchEvent(new w.Event('scroll'));
+  assert.equal(tabs.dataset.fade, 'right');
+  assert.equal(w.getComputedStyle(tabs).flexWrap, 'nowrap');
+  assert.ok(tiles.every(({ a }) => stats.contains(a) && !a.hidden), 'all figures stay in the strip');
+  resizeTo(w, 660, 844);
+  assert.ok($(w, '#kpi-strip').contains($(w, '#status')), 'feed status stays with the figures');
+  assert.ok(stats.contains($(w, '[data-stat="today"]')), 'Cost today stays in the strip');
 });
 
 // Bug it catches (#3633 D1): idle 1 s ticks on desktop serialized #alert-strip.innerHTML in dockStateKey() and read

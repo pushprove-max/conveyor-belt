@@ -460,7 +460,7 @@
     // Each second, whether or not a new snapshot came: the time since a running step's last output counts on, and
     // the step in progress beats now and then (a short motion replayed by the clock, none under reduced motion).
     tick(el, ctx) {
-      if (el.snapshotTimes) ctx.behind(el, window.BELT_RULES.ageLines(el.snapshotTimes, Date.now()));
+      if (el.snapshotTimes) ctx.behind(el, window.BELT_RULES.ageLines(el.snapshotTimes, Date.now(), ctx.feed()));
       // Both the List and the open Inspector show time since the worker's last output.
       const insp = el.ownerDocument.getElementById('card-inspect');
       [el, insp].flatMap((root) => root ? Array.from(root.querySelectorAll('time[data-output-at]')) : []).forEach((n) => {
@@ -655,7 +655,7 @@
       if (ct) INSPECT.refresh(ctx, d.cards);
       // Under the cards, each project whose snapshot is behind its card records (ctx.behind).
       el.snapshotTimes = { snapshots: d.snapshots, behind: d.behind };
-      ctx.behind(el, window.BELT_RULES.ageLines(d, Date.now()));
+      ctx.behind(el, window.BELT_RULES.ageLines(d, Date.now(), ctx.feed()));
     },
   });
 }());

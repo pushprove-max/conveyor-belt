@@ -548,9 +548,24 @@ apihold() { # <worktree> <step> <output file> [<mark>: 0, the queue's, or 1]
   done
 }
 tmpbinds=() # Only a session under apitries has private mounts.
-reviewwords() {
+reviewwords() { # [Codex answer file]
+  local tmp
   slot_keepwords
-  if [ "${#tmpbinds[@]}" -gt 0 ]; then
+  if [ "$#" -gt 0 ]; then
+    # Codex needs the real path for -o even when the cards folder is reached through a symlink.
+    rm -f -- "$1" && o=$(p_realpath "$1") || return 1
+    if [ "${#tmpbinds[@]}" -eq 0 ]; then
+      codexsb read-only
+      return
+    fi
+    # The outer sandbox alone confines Codex. Hide the parent's mounts in /proc. The shell
+    # opens stdout and stderr outside the box. Only -o and the session folder need write mounts.
+    tmp=$(p_realpath "$TMPDIR") && : > "$o" || return 1
+    CXHOME=$(cxreviewhome "${o%.review.new}")
+    KEEP+=(bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc
+      --bind "$tmp" /tmp --bind "$tmp" "$tmp" --bind "$o" "$o" --die-with-parent --)
+    CODEX_SB=(--dangerously-bypass-approvals-and-sandbox)
+  elif [ "${#tmpbinds[@]}" -gt 0 ]; then
     KEEP+=(bwrap --bind / / --dev /dev "${tmpbinds[@]}" --die-with-parent --)
   fi
 }

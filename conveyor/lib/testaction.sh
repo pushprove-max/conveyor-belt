@@ -36,7 +36,7 @@ TAHOLLOWASK="name each hollow case of the file, a case that passes without provi
 # What it is asked of the waits (#189): the Tests page marks a file Waits when its last run took more than 2 times its
 # CPU time on the clock (WAITRATIO, lib/testrun.sh).
 TAWAITASK="When its recent runs took more than 2 times their CPU seconds on the clock (clocks against times, or sec against cpu, above), the file waits more than it works: name each wait in it on a line of its own: WAIT: <case> | <kind> | <file:line> | <one-line reason>. The kind is one of: sleep, polling, timeout, lock, network, other. Give no WAIT line when it does not wait."
-TAJUDGE="You judge one test file of this project: assess test health. Choose keep, delete or stabilise. Give the evidence for your choice: its recorded times below, what it tests, whether another test already proves the same behaviour, and why it failed in its recent failures below. A failure with the verdict card is the test doing its job: the change of that card broke what the test checks. Choose stabilise when its failures with the verdict flaky, slow or main have a cause in the test itself: shared state, timing, order, environment or a fixture. For stabilise, name the cause of each failing case on a line of its own: CAUSE: <case> | <kind> | <one-line reason>. The kind is one of: shared state, timing, order, environment, fixture. Say what the file protects and diagnose flaky cases. Read the repository as you need. Change nothing: do not write or edit a file, do not file an issue, do not change any state. Beside your verdict, $TAHOLLOWASK $TAWAITASK End your answer with one line: VERDICT: <keep | delete | stabilise>"
+TAJUDGE="You judge one test file of this project: assess test health. Choose keep, delete or stabilise. Give the evidence for your choice: its recorded times below, what it tests, whether another test already proves the same behavior, and why it failed in its recent failures below. A failure with the verdict card is the test doing its job: the change of that card broke what the test checks. Choose stabilise when its failures with the verdict flaky, slow or main have a cause in the test itself: shared state, timing, order, environment or a fixture. For stabilise, name the cause of each failing case on a line of its own: CAUSE: <case> | <kind> | <one-line reason>. The kind is one of: shared state, timing, order, environment, fixture. Say what the file protects and diagnose flaky cases. Read the repository as you need. Change nothing: do not write or edit a file, do not file an issue, do not change any state. Beside your verdict, $TAHOLLOWASK $TAWAITASK End your answer with one line: VERDICT: <keep | delete | stabilise>"
 # A judge's lines `<tag>: <case> | <kind> | <reason>`, from its text: each {case, kind, reason}, or false for a line
 # that starts with the tag and does not read as a case, one of the kinds and a reason. A line may start with the marks
 # of a list, quote or emphasis, as the VERDICT line may.
@@ -432,7 +432,7 @@ cardissue() { # <card id>
   exec {fl}>&-
   echo "$u"
 }
-# What stands in for the issue of a Tests page card (card()): the title and body its action made, labelled as
+# What stands in for the issue of a Tests page card (card()): the title and body its action made, labeled as
 # testissue() files the issue (the pack's type and its last priority), so it is held to its action's check
 # (lib/speedproof.sh) as that issue's card is. Fails for any other card.
 testcardissue() { # <card>

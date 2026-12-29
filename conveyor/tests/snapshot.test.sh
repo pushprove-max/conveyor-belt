@@ -108,7 +108,7 @@ t_snapproof() {
 # Bug (#320): the Board showed a card as testing for 46 minutes while a fix session ran. A card's step and its time came
 # from its last step line (start lines left out): a test run after a GO was timed from the review's end, a fix after a
 # failed test run from that run's end, and a session that fits a card onto main after its GO (claim.sh settle(), no
-# test line) was shown as its tests. While its step runs, the live record names that step and when it began.
+# test line) was shown as its tests. The start line sets the clock even when the live record arrives later.
 t_snapfixlive() {
   local s a=c20261117T100000-r-8 b=c20261117T100000-r-9
   setup "[]"
@@ -124,7 +124,7 @@ t_snapfixlive() {
   mkdir -p "$T/$CASE/cards"
   echo '{"step": "test", "at": "2026-11-17T10:30:07Z", "last": null, "turns": 0, "files": {"run": 4, "of": 6}, "tests": null}' > "$T/$CASE/cards/$a.live"
   s=$(loop snapshot --fresh | jq -c --arg a "$a" '.belt[] | select(.card == $a) | [.step, .stepAt, .track.since, .track.files]')
-  [ "$s" = '["tests","2026-11-17T10:30:07Z","2026-11-17T10:30:07Z",{"run":4,"of":6}]' ] || fail "a test run after a GO: $s"
+  [ "$s" = '["tests","2026-11-17T10:30:00Z","2026-11-17T10:30:00Z",{"run":4,"of":6}]' ] || fail "a test run after a GO: $s"
   # Its test run failed and its fix runs; card b's session fits it onto main after its GO, with no test run.
   { snapfixlive_line "$a" test fail 11:13; snapfixlive_line "$a" start ok 11:14 '{"of": "fix"}'
     snapfixlive_go "$b"; snapfixlive_line "$b" start ok 10:41 '{"of": "fix"}'; } >> "$ST/cards.jsonl"
@@ -133,7 +133,7 @@ t_snapfixlive() {
   echo '{"step": "fix", "at": "2026-11-17T11:14:11Z", "last": null, "turns": 2, "model": "claude-x", "effort": "high"}' > "$T/$CASE/cards/$a.live"
   echo '{"step": "fix", "at": "2026-11-17T10:41:05Z", "last": null, "turns": 1, "model": "claude-x"}' > "$T/$CASE/cards/$b.live"
   s=$(loop snapshot --fresh | jq -c '[.belt[] | [.card[-1:], .step, .stepAt, .track.since, .review, .model, .effort]]')
-  [ "$s" = '[["8","fix","2026-11-17T11:14:11Z","2026-11-17T11:14:11Z",null,"claude-x","high"],["9","fix","2026-11-17T10:41:05Z","2026-11-17T10:41:05Z",null,"claude-x",null]]' ] \
+  [ "$s" = '[["8","fix","2026-11-17T11:14:00Z","2026-11-17T11:14:00Z",null,"claude-x","high"],["9","fix","2026-11-17T10:41:00Z","2026-11-17T10:41:00Z",null,"claude-x",null]]' ] \
     || fail "a fix after failed tests, and one that fits a card onto main after its GO (with its model's effort when its live record names one): $s"
 }
 

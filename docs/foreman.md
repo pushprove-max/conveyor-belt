@@ -797,7 +797,7 @@ placeholder lines (`TODO`, `TBD`, `FIXME`, `XXX`, `N/A`, `...`, `<...>` or `[...
 (`Benefit:`, `Guards:`, `Depends on:`, `Labels:`, `Mockup lines:`, `Plan:` or `Release fix:`) do not count. A fix issue
 is one with a `## What happens now` section or the `bug` label. If the section is missing or holds fewer than 20 real
 characters, the filing command does not run, and the Foreman is told what the
-section must hold: where the bad data or behaviour comes from and why it is there at all, a place in the code that
+section must hold: where the bad data or behavior comes from and why it is there at all, a place in the code that
 already solves the same problem (or that none was found), and what the reader sees when the data is stale or missing.
 When the check cannot read the body file, the filing command does not run, and the Foreman is told the path of that
 file and why: write the file there, or name a file that exists, and run the command again.
@@ -819,7 +819,7 @@ A `## Done when` line that asks a doc, a guide, a README or the brief to state a
 `all`, `nothing`, `none` or `always`) needs a line `Exceptions:` in the `## Design` section. That line names each case
 the rule does not cover, or says `none, checked in <file:function>`. If the line is missing, `check-issue` and the
 filing hook name the `## Done when` line that needs it. The filing command does not run. A line with such a word and no doc, such as "no
-card starts while paused", is a test of behaviour and needs no `Exceptions:` line.
+card starts while paused", is a test of behavior and needs no `Exceptions:` line.
 
 Each issue that the Foreman files needs a line `Benefit: <the live case it fixes, or the gain as measured>` or
 `Guards: <the risk>` in its body. The benefit hold reads that line to know why the issue is worth building. If the
@@ -1244,11 +1244,11 @@ it lists the cards of the issue and shows the newest. It changes nothing. The ou
 
 `/pulse` and its pane show one Foreman line:
 
-- **Foreman listening**, in the colour for success: this session is the Foreman, its waiter runs from the Conveyor
+- **Foreman listening**, in the color for success: this session is the Foreman, its waiter runs from the Conveyor
   version that the project uses now, and its four watchers run. A watcher that the waiter has not started yet, or
   starts again after a short pause, shows as `starting`, and the line still says the Foreman is listening. While a
   stop replaces the waiter, each watcher shows as `starting`.
-- **Foreman not listening**, in the colour for a warning, with the reason:
+- **Foreman not listening**, in the color for a warning, with the reason:
   - `not the Foreman session`: another session has the Foreman role, or no session has it. In the Foreman's own
     session, run `/conveyor-belt:foreman` to take the role again.
   - `waiter starting again`: the waiter stopped less than a minute ago. The next one starts on its own (see below).
@@ -1333,7 +1333,7 @@ asks the host about the record over ssh. Open decisions for that record come fro
   answer can be changed (and what stops the work after that), in `<state folder>/auto/<date>-<time>.md`. `on` decides every open decision that has a recommended option.
   `narrow` decides only formalities: an answer the owner already gave to the same question. It never decides what the
   pack's `auto.reserved` holds (the pack is the project's settings, `.conveyor/project.json`; by default production deploys, deletes, new feature flags, security and password
-  settings, configured product values, and licence or consent questions). Those are listed under "Waiting for the
+  settings, configured product values, and license or consent questions). Those are listed under "Waiting for the
   owner". It also never decides a question that starts with `ONE-WAY: ` (in capitals), including a build's question
   `Card <card> (#<issue>) asks: ONE-WAY: ...`. A session uses that mark when a wrong answer cannot be put right by a
   later change, for example a saved file format, a public name, data that is removed or a message that is sent.
@@ -1429,7 +1429,7 @@ The pack keeps the list as `auto.standing`. A kind works whether `/conveyor-belt
 - `first-test-retry`: the first time tests block a card, the Foreman retries it once and records the failure in the
   ruling log. If the card has an issue, the Foreman also comments on it before the retry.
 
-Some steps always go to you, whatever kinds are on: new engine behaviour that you did not ask for, a design choice, a
+Some steps always go to you, whatever kinds are on: new engine behavior that you did not ask for, a design choice, a
 release that you did not ask for, and anything that `auto.reserved` holds.
 
 The Foreman's start text lists each kind that is on, with these limits. It reads the kinds from each project's pack

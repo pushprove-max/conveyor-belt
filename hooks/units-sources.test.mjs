@@ -150,6 +150,16 @@ test("an older engine's fetch that names own with no ownat line tells a project 
   assert.match(note, /with plugin\.commit in \.conveyor\/project\.json, move it to/, `the note: ${note}`)
 })
 
+test('Pulse called quiet cards old and failed to mark a failed project Stale at five minutes', () => {
+  const feed = parseStream(JSON.stringify({
+    host: 'box', stream: { live: false, heardAt: ago(0), beats: { quiet: { readAt: ago(5), at: ago(0) } } },
+    records: ['quiet', 'behind'].map(repo => ({ repo, snap: SNAP, live: repo === 'quiet', readAt: ago(5) })),
+  }))
+  const notes = ageNotes({ ...boardOfFeed(feed, '', '', ''), now: NOW })
+  assert.equal(notes.length, 1)
+  assert.match(notes[0], /Stale.*behind.*5m.*old.*feed is down/)
+})
+
 test('units called an idle snapshot late before its next refresh', () => {
   const records = [{ repo: 'bookstore', readAt: NOW, json: { ...SNAP, snapshotEvery: 300 } }]
   const b = boardOfFeed({ host: 'buildbox', local: true, live: true, records }, '', '', '')

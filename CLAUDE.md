@@ -73,7 +73,7 @@ These rules hold for each session that files an issue here: a lane, the Foreman 
   pack's `pipelineFiles`, or a path `.conveyor/rules/records-state.md` covers) needs a check through its real caller,
   unless it has no code a caller can run (test files alone, test files and pages that no test reads, or comments
   alone in product files); a bug fix outside the core adds one focused case to the Release-Tier file that owns the
-  behaviour.
+  behavior.
 - `node --test` needs `--max-old-space-size=4096`, or use `npm run test:files`.
 - A new engine case goes in its area's file under `conveyor/tests/` (600 lines at most per file), never in
   `conveyor/conveyor.test.sh`.

@@ -16,7 +16,7 @@ so and stop. The arguments given were: `$ARGUMENTS`.
   on, from the log its line names.
 
 What is never decided for the owner is the pack's `auto.reserved` (by default: production deploys, deletes, new
-feature flags, security and password settings, configured product values, licence or consent questions) and any question
+feature flags, security and password settings, configured product values, license or consent questions) and any question
 that starts with `ONE-WAY: `. The band above the prompt shows whether it is on.
 
 ## Terminal

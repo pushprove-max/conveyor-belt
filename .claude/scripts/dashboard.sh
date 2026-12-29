@@ -806,7 +806,9 @@ copy_view() {
 # alive -- the --loop heartbeat, $OUT/alive.js: the time now and the cycle stamps the loop left in $OUT/.cycle. The
 # page tells a slow cycle (fresh heartbeat, old data.js) from a stopped collector (no heartbeat) by it. `view` is a
 # checksum of the installed page files, as copy_view last worked it out ($OUT/.view; null before it has, which the
-# page does not compare): a page left open reloads when it changes. No page file is read here. `stream` is the live feed's stream-alive.json ({heardAt, host}) while under STREAM_FRESH s old, else null: the page counts the stream's age from it. `idleSec` is IDLE_CYCLE while idle (dashboard_service.sh), else null: the page's Stale waits that much longer.
+# page does not compare): a page left open reloads when it changes. No page file is read here. `stream` holds heardAt,
+# host and any project beats from stream-alive.json while under STREAM_FRESH s old, else null. `idleSec` is IDLE_CYCLE
+# while idle (dashboard_service.sh), else null. It extends the wait for a new file when no project dates are available.
 alive() {
   local now=$EPOCHSECONDS now_iso age=null view=null stream=null idle_sec=null
   local cycle='"cycleStartedAt":null,"lastCycleSec":null'
@@ -828,7 +830,10 @@ alive() {
     if [[ $view =~ ^[0-9]+$ ]]; then view="\"$view\""; else view=null; fi
   fi
   if [[ $stream_at =~ ^[0-9]+$ ]] && [ $((now - stream_at)) -le "$STREAM_FRESH" ]; then
-    stream=$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and keys == ["heardAt", "host"] and all(.[]; type == "string" or . == null))' "$OUT/stream-alive.json" 2>/dev/null) || stream=null
+    stream=$(jq -ces 'select(length == 1) | .[0] | select(type == "object"
+      and (del(.beats) | keys == ["heardAt", "host"] and all(.[]; type == "string" or . == null))
+      and ((has("beats") | not) or (.beats | type == "object" and all(.[];
+        type == "object" and keys == ["at", "readAt"] and all(.[]; type == "string")))))' "$OUT/stream-alive.json" 2>/dev/null) || stream=null
   fi
   if idle; then idle_sec=$IDLE_CYCLE; fi
   if [ -f "$OUT/.cycle" ] && [ -r "$OUT/.cycle" ]; then

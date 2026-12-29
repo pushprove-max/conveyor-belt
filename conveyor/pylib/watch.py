@@ -591,6 +591,8 @@ class Stream:
                 if run is not None:
                     err = (run.stderr.strip().splitlines() or ['exit %d' % run.returncode])[-1]
                 Out.send('error', error=('the snapshot failed: %s' % err)[:300])
+                if not os.path.exists(SH):  # this engine's folder is gone, so no read can work: the reader starts the feed again
+                    Out.end()
                 continue
             self.send_snapshot('control' if why == 'kept' else why, began, snap)
 
@@ -962,9 +964,9 @@ class Stream:
 
 
 def main(argv):
-    if len(argv) != 5:
-        sys.exit('usage: watch.py <state folder> <cards folder> <main checkout> <host file>')
-    state, cards, main, host = argv[1:]
+    if len(argv) not in (5, 6):
+        sys.exit('usage: watch.py <state folder> <cards folder> <main checkout> <host file> [<engine folder>]')
+    state, cards, main, host = argv[1:5]
     if not os.path.isdir(state):
         sys.exit('conveyor: no state folder at %s' % state)
     cleanup(state)

@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { VIEW, read, css, STORE, LIST, TAB, family, titleOf, state, deliver, full, frames, cases, caseNames, moreText, act, key, next, recordFocus } from './dashboard-view.helpers.mjs';
+import { VIEW, read, css, STORE, LIST, TAB, family, titleOf, state, deliver, full, frames, cases, caseNames, moreText, act, key, next, recordFocus, newCopy, seen, settle, tick } from './dashboard-view.helpers.mjs';
 import { v2, shown, $, panelState, PANEL_STATES, PANEL_DRAWN } from './dashboard-view.ct2-helpers.mjs';
 
 const { JSDOM } = createRequire(import.meta.url)('jsdom');
@@ -114,13 +114,25 @@ test('v2 page: a list entry whose file did not load is drawn after the others an
   assert.equal(shown(w, 'health').dataset.state, 'ready');
 });
 
+function failingPage(session) {
+  const extra = `window.DASH_APP.panel({ id: 'boom', title: 'Boom', isEmpty: () => false, empty() {}, error() {},
+    render(body, data) {
+      if (data.edit) body.append(document.createElement('textarea'));
+      else throw new Error('kaput');
+    } });`;
+  return v2({ tab: 'overview', list: ['belt', 'boom'], extra, session });
+}
+function boomData(edit = false) {
+  const data = full();
+  data.panels.boom = { error: null, data: { edit } };
+  return data;
+}
+
 // Bug it catches: a panel whose render throws blanks the page, or another panel.
 test('v2 page: a panel that throws shows its own error and takes no other panel with it', () => {
-  const extra = `window.DASH_APP.panel({ id: 'boom', title: 'Boom', isEmpty: () => false, empty() {}, error() {}, render() { throw new Error('kaput'); } });`;
-  const w = page(['belt', 'boom'], extra);
-  const data = full();
-  data.panels.boom = { error: null, data: {} };
-  deliver(w, data);
+  const w = failingPage();
+  deliver(w, boomData());
+  assert.equal(w.navigations, 0, 'no version change');
   const boom = shown(w, 'boom');
   assert.equal(boom.dataset.state, 'error');
   assert.equal(boom.querySelector('[data-draw-error]')?.dataset.drawError, 'boom', 'shots must distinguish a render failure from missing rows');
@@ -128,6 +140,72 @@ test('v2 page: a panel that throws shows its own error and takes no other panel 
   assert.match(boom.textContent, /The Board could not draw BoomReload the page to draw it again\./);
   assert.equal(boom.querySelector('.state-detail').dataset.tip, 'Details: kaput');
   assert.equal(state(w, 'belt'), 'ready');
+});
+
+async function afterDrawReload() {
+  const w = failingPage();
+  await settle();
+  w.scrollY = 120;
+  newCopy(w);
+  assert.equal(w.navigations, 0);
+  deliver(w, boomData());
+  assert.equal(w.navigations, 1);
+
+  // Only the next page in this tab can show whether the retry survives navigation.
+  return failingPage(w.sessionStorage);
+}
+
+// Bug it catches: a failed draw waits for scroll to return to the top, then reloads on every new page.
+test('a failed draw after a version change reloads once across page loads', async () => {
+  const again = await afterDrawReload();
+  deliver(again, boomData());
+  await settle();
+  newCopy(again);
+  tick(again, 1000);
+  assert.equal(again.navigations, 0);
+  assert.match(shown(again, 'boom').textContent, /The Board could not draw Boom/);
+});
+
+// Bug it catches: the first retry blocked all future retries, even after the panel recovered.
+test('a successful draw after reload allows a failed draw on a later version to reload', async () => {
+  const again = await afterDrawReload();
+  deliver(again, boomData(true));
+  await settle();
+  assert.equal(state(again, 'boom'), 'ready');
+  again.scrollY = 120;
+  newCopy(again);
+  assert.equal(again.navigations, 0);
+  next(again, boomData());
+  assert.equal(again.navigations, 1);
+});
+
+// Bug it catches: the next changed snapshot clears the error body and reloads over its draft.
+test('a failed draw keeps unsaved text and blocks automatic reload even when hidden', async () => {
+  const w = failingPage();
+  deliver(w, boomData(true));
+  await settle();
+  const field = shown(w, 'boom').querySelector('textarea');
+  field.value = 'unfinished';
+  field.dispatchEvent(new w.Event('input', { bubbles: true }));
+  newCopy(w);
+  next(w, boomData());
+  assert.match(shown(w, 'boom').textContent, /The Board could not draw Boom/);
+  const changed = boomData();
+  changed.panels.boom.data.revision = 2;
+  next(w, changed);
+  assert.match(shown(w, 'boom').textContent, /The Board could not draw Boom/);
+  const unread = boomData();
+  unread.panels.boom = { error: 'read failed', data: null };
+  next(w, unread);
+  assert.ok(shown(w, 'boom').querySelector('.panel-note'));
+  assert.equal(shown(w, 'boom').querySelector('textarea')?.value, 'unfinished');
+  seen(w, false);
+  assert.equal(w.navigations, 0);
+  // A retained draft must not freeze the panel when a good snapshot arrives.
+  seen(w, true);
+  next(w, boomData(true));
+  assert.equal(state(w, 'boom'), 'ready');
+  assert.equal(shown(w, 'boom').querySelector('[data-draw-error]'), null);
 });
 
 // A panel of 20 items whose list uses ctx.more, at a length of 3.

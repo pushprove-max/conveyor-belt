@@ -268,7 +268,7 @@
         (t) => `Stop sent: ${actSaid(a)}. ${t}`, () => S.stopping.add(a.id)));
     return audit || action !== 'testaction' ? window.DASH_APP.update.adminOnly(b) : b;
   }
-  const verdictChip = (v) => S.ctx.chip(v, v === 'keep' ? 'ok' : v === 'no verdict' ? 'quiet' : 'warn');
+  const verdictChip = (v) => S.ctx.chip(v === 'stabilise' ? 'stabilize' : v, v === 'keep' ? 'ok' : v === 'no verdict' ? 'quiet' : 'warn');
   // How an action ended: its state and time, when, its CLI, model and effort (a run has none), and its verdict (unless
   // its box shows it on the verdict line: chip false) or result.
   function result(a, chip = true, cells) {
@@ -309,7 +309,7 @@
     const lim = limitOf(a), u = used(a);
     return [progress(`Time used: ${name}`, u, lim), h('span', 'board-from', lim ? `Running: ${mmss(u)} of the ${mmss(lim)} time limit` : `Running: ${mmss(u)} used`)];
   }
-  // The verdicts that Optimize acts on: each is one of the fixes an Optimize card picks; stabilise (#188) is Fix
+  // The verdicts that Optimize acts on: each is one of the fixes an Optimize card picks; stabilize (#188) is Fix
   // failures' (draftFix()).
   const ACTIONABLE = ['speed up', 'split', 'merge', 'delete', 'stabilise'];
   // A judge's text without its last line when that is its VERDICT line (as lib/testaction.sh reads it): the verdict
@@ -419,8 +419,8 @@
     '',
     'How to work:',
     '- Diagnose the real bottleneck before editing (repeated setup, spawns, heavy fixtures, waits, or serialization).',
-    '- Map every case to its protected behaviour, failure mode, and real caller before changing code so no invariant is dropped.',
-    '- Delete or merge a case only when another test already proves that behaviour. Otherwise rebuild around the bottleneck with shared fixtures, less setup, deterministic sync, and the narrowest real caller within the repository\'s isolation, runner, and size limits.',
+    '- Map every case to its protected behavior, failure mode, and real caller before changing code so no invariant is dropped.',
+    '- Delete or merge a case only when another test already proves that behavior. Otherwise rebuild around the bottleneck with shared fixtures, less setup, deterministic sync, and the narrowest real caller within the repository\'s isolation, runner, and size limits.',
     '- Do not weaken assertions, skip required process, concurrency, or error paths, bypass the real caller, or copy production logic into test helpers.',
   ];
   // The '## Done when' section the engine's GitHub write asks of every issue it files (issueform.sh), last, with room
@@ -429,7 +429,7 @@
     '',
     '## Done when',
     '- The real bottleneck is addressed: the test file is sped up, split, merged into another file, or deleted.',
-    '- Every protected behaviour, real caller, and required error or concurrency path stays covered, with no weakened assertions or copied production logic.',
+    '- Every protected behavior, real caller, and required error or concurrency path stays covered, with no weakened assertions or copied production logic.',
     '- Any deleted or merged case names the kept test that proves it, and the result follows the repository\'s isolation, runner, and size limits.',
   ];
   // Fit as many newest-first run summaries as stay within maxLen, falling back to 'none'.
@@ -577,8 +577,8 @@
   const neverWhy = (f) => (obj(f.neverRun) && typeof f.neverRun.reason === 'string' && f.neverRun.reason ? f.neverRun.reason : null);
   // Fix hollow cases: each hollow case (hollowOf()) as a HOLLOW line the card's check reads (speedproof.sh hollowproof()).
   const draftHollow = (f) => drafted('Fix hollow cases', `Fix the hollow cases of the test file ${f.file}`, f.file,
-    ['Make each hollow case of this test file prove something: a hollow case succeeds without proving anything. Make each case below assert the behaviour it names.',
-      'Or delete a case when another test already proves that behaviour, and name that test in your reply, on a line of its own: COVERED-BY: <test file>: <its case> | <the deleted case>.'],
+    ['Make each hollow case of this test file prove something: a hollow case succeeds without proving anything. Make each case below assert the behavior it names.',
+      'Or delete a case when another test already proves that behavior, and name that test in your reply, on a line of its own: COVERED-BY: <test file>: <its case> | <the deleted case>.'],
     [['Its hollow cases (case | kind | reason):', hollowOf(f), (x) => `- HOLLOW: ${x.case} | ${x.kind} | ${typeof x.reason === 'string' && x.reason.trim() ? x.reason : 'no reason given'}`]],
     ['- The judge\'s hollow check of the changed file, run by the card\'s check on a model of another family than the builder\'s where one is set up, names no hollow case among the cases above and the cases the change adds or changes.',
       '- Each deleted case has its COVERED-BY line, naming a test file that is kept.']);
@@ -638,7 +638,7 @@
   }
   const SPLIT_RUNNER_WHY = 'It runs other test files: split one of those, not the runner.';
   const draftDelete = (f) => drafted('Delete it', `Delete the test file ${f.file}`, f.file,
-    [neverSaid(f), 'Delete it. For each of its cases that matters, name the test that already proves its behaviour, on a line of its own: COVERED-BY: <test file>: <its case>. When no other test proves a case that matters, make the file run instead.'], [],
+    [neverSaid(f), 'Delete it. For each of its cases that matters, name the test that already proves its behavior, on a line of its own: COVERED-BY: <test file>: <its case>. When no other test proves a case that matters, make the file run instead.'], [],
     ['- The file is deleted, and each of its cases that matters has a COVERED-BY line naming a test that proves it.']);
   window.DASH_APP.part('tests-mutation', function (shared) {
     ({ S, num, list, obj, one, pct, dk, say, button, ACTS, FILES_MAX, RUNNER_WHY, ENDED, ID, BODY_MAX, NO_SEAT,

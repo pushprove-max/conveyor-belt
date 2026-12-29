@@ -670,7 +670,12 @@ export const boardOf = (f: Fetched | null, cut: string | null = null, kept: Feed
 // when the feed does not say. clocked: the Board says a build machine's clock line moved that readAt (false from an
 // older Board, whose readAt over ssh is the host's date). live: whether this record's own stream is live (defaults to
 // stream.live when an older Board omits it).
-export type Feed = { host: string; local: boolean; ssh: string; records: { repo: string; main: string; json: unknown; retried?: string[]; readAt?: number | null; clocked?: boolean; live?: boolean }[]; live: boolean; heardAt: number | null; error: string
+export type Beats = Record<string, { readAt: string; at: string }>
+type ProjectRead = { repo: string; json: unknown; retried?: string[]; readAt?: number | null; beat?: Beats[string]; live?: boolean }
+// A beat dates only the successful read it names, even if a newer feed arrived before the next draw.
+export const confirmedAt = (at: number, why: string, beat?: Beats[string]) =>
+  !why && beat && time(beat.readAt) === at ? Math.max(at, time(beat.at) ?? at) : at
+export type Feed = { host: string; local: boolean; ssh: string; records: (ProjectRead & { main: string; clocked?: boolean })[]; live: boolean; heardAt: number | null; error: string
   rebuilding?: { repo: string; lag: number }[] }
 export const parseStream = (text: string): Feed | null => {
   let j: any
@@ -679,6 +684,7 @@ export const parseStream = (text: string): Feed | null => {
   if (!j.records.every((r: any) => r && typeof r === 'object' && typeof r.repo === 'string')) return null
   return { host: one(j.host), local: j.local === true, ssh: one(j.ssh), records: j.records.map((r: any) => ({ repo: r.repo, main: typeof r.main === 'string' ? r.main : '', json: r.snap, readAt: time(r.readAt), clocked: r.clocked === true,
     live: Object.hasOwn(r, 'live') ? r.live === true : j.stream.live === true,
+    beat: j.stream.beats?.[r.repo],
     retried: Array.isArray(r.retried) ? r.retried.flatMap((x: any) => (x && typeof x === 'object' && one(x.card) ? [one(x.card)] : [])) : [] })), live: j.stream.live === true, heardAt: time(j.stream.heardAt), error: one(j.stream.error),
     rebuilding: Array.isArray(j.stream.rebuilding) ? j.stream.rebuilding.flatMap((x: any) => (x && typeof x === 'object' && one(x.repo) && (num(x.lag) ?? -1) >= 0 ? [{ repo: one(x.repo), lag: x.lag as number }] : [])) : [] }
 }
@@ -761,7 +767,7 @@ export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: strin
 
 // The cards of own, the session's own project, carry no project name (laneCard finds the Fast lane's card among them);
 // every other record's carry its repo. With no own (this checkout is no record's), every card carries its name.
-const boardFrom = (name: string, records: { repo: string; json: unknown; retried?: string[]; readAt?: number | null; live?: boolean }[], own: string, kept: Feed | null = null, ownAt: OwnAt | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> => {
+const boardFrom = (name: string, records: ProjectRead[], own: string, kept: Feed | null = null, ownAt: OwnAt | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> => {
   const none = (why: string) => ({ snap: null, note: `${CANNOT} (${why})`, notes: [] as string[], host: name })
   const read = records.map(r => ({ ...r, rec: parseRecord(own && r.repo === own ? '' : r.repo, r.json, r.retried) }))
   const failed = read.filter(r => !r.rec)
@@ -791,10 +797,11 @@ const boardFrom = (name: string, records: { repo: string; json: unknown; retried
       own: own && read.some(r => r.rec && r.repo === own) ? own : '',
       // The feed can be live while the snapshot stays old. Its readAt is on the Board's clock.
       kept: read.flatMap(r => {
-        const at = r.readAt ?? r.rec?.snapshotAt
+        const read = r.readAt ?? r.rec?.snapshotAt
         const json = r.json as any
         const why = r.live === false ? 'The live feed is down.' : json?.summaryBuilding === true ? 'Conveyor is building the card summaries again.'
           : json?.snapshotFailed ? 'The last refresh failed.' : ''
+        const at = read == null ? null : confirmedAt(read, why, r.beat)
         return r.rec && at != null ? [{ repo: r.repo, at, why, every: num(json?.snapshotEvery) }] : []
       }),
       loops: read.flatMap(r => (r.rec ? [{ ...r.rec.loop, repo: r.repo }] : [])),
@@ -2050,7 +2057,8 @@ export const ageNotes = (s: State): string[] =>
   (s.snap?.kept ?? []).filter(k => s.now - k.at > 60_000).map(k => {
     const why = k.why || (k.every != null && s.now - k.at < k.every * 1000
       ? 'The next refresh is not due yet.' : 'The next snapshot has not arrived.')
-    return `units: the ${k.repo} snapshot is ${since(k.at, s.now)} old (made at ${clockOf(k.at)}). ${why}`
+    const stale = s.now - k.at >= 300_000 ? 'Stale: ' : ''
+    return `units: ${stale}the ${k.repo} snapshot is ${since(k.at, s.now)} old (read at ${clockOf(k.at)}). ${why}`
   })
 const notesOf = (s: State): string[] => [...s.notes, ...ageNotes(s)]
 export const tableText = (s: State, w: number): string => (s.snap ? board(s, s.snap, w, false, 0) : [noteLine(s), ...foremanModel(s, w), ...engineModel(s, w), ...testMapModel(s, w)]).map(plain).join('\n')

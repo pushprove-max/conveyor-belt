@@ -138,7 +138,7 @@ Its prompt gives the full path to the lane. The Board lists the cost of these ca
 in the **Cost** panel.
 
 The Research lane keeps your MCP servers and the project's MCP servers enabled. An MCP server runs outside
-the sandbox and can write outside the lane's folders. The guard lets tools it does not recognise run.
+the sandbox and can write outside the lane's folders. The guard lets tools it does not recognize run.
 
 - `claude` is the default if you omit `cli`. It runs shell commands
   directly through `research-bash`. The printed command updates the shell path before Claude starts. If you start

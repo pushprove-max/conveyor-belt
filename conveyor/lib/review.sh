@@ -132,14 +132,14 @@ retryreview() { # <review function> <kept note> <seconds> <review arguments ...>
   bothsaid "$s" "$f"; return $rc
 }
 codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex review, ending as review() says
-  local model=$4 effort=$5 rc roll s sec f run='' no='' kn='' t='' o
-  o=$(p_realpath "$1.review.new"); rm -f "$1.review.new"; sec=$SECONDS; codexsb read-only # o: the answer file (-o) by its real path, as Codex refuses one with a symlink in it ("Not a directory"): a main checkout named through a symlink (`lane fast land`) puts one in the cards folder's path
-  [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { echo "the staged change could not be read before the review"; return 1; }
-  (cd "$1" && cxcardargs && serenaargs "$1" review codex && reviewbin && reviewpath && reviewwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
+  local model=$4 effort=$5 rc roll s sec f run='' no='' kn='' t='' o CXHOME=$CXHOME KEEP=() CODEX_SB=()
+  sec=$SECONDS; reviewwords "$1.review.new" || { echo "cannot prepare the Codex review sandbox for $1"; return 1; }
+  [ "${#tmpbinds[@]}" -gt 0 ] || [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { echo "the staged change could not be read before the review"; return 1; }
+  (cd "$1" && cxcardargs && serenaargs "$1" review codex && reviewbin && reviewpath && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
     -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$o" - <<<"$(rulesfirst "$1" "$3$SERENA_SAY" "$2")" > "$1.events" 2> "$1.err" 8>&-) & # Serena by the rule Serena (lib/serena.sh)
   watch $! "$1.events" "$1.live" review "$model" "" "$effort" codex; rc=$?; sec=$((SECONDS - sec))
-  # With no Codex sandbox (codexsb()), a write the review made is undone: the worktree is put back to the change it was given.
-  [ "${CODEX_SB[0]}" = -s ] || cxputback "$1" "$t" || { echo "the worktree could not be put back after the review"; return 1; }
+  # Only a benchmark with neither sandbox needs to put the worktree back.
+  [ -z "$t" ] || cxputback "$1" "$t" || { echo "the worktree could not be put back after the review"; return 1; }
   # The running total its session file holds: the tokens of a review that ended before its turn did. With none there,
   # the last total its live record was given from that file while it ran (WATCHED, liveusage()), as stopped() reads it.
   roll=$(rollout "$1.events"); [ -z "$roll" ] || { run=$(cxtotal "$roll"); }
@@ -407,7 +407,7 @@ HEALWAYS='`wait` (a card waits longer), `again` (a step runs again), `text` (wro
   contract is always harm, never cleanup or self-heals.
 - self-heals: the failure heals itself (a card waits longer, a step runs again, a slot is briefly over its cap);
   wrong or missing text that the next poll or turn corrects; extra work or cost, with no wrong result.
-- cleanup: its fix changes no behaviour: an unused variable, a redundant check, a misleading name, a stale comment
+- cleanup: its fix changes no behavior: an unused variable, a redundant check, a misleading name, a stale comment
   (never a second copy of an existing helper, parser, formatter, style or fact).
 - already guarded: the finding is real, but another check in the code already stops the bad outcome; it names a
   missing second guard, not an open hole. The reason names that check as file:line; with none, it is harm.
@@ -436,7 +436,7 @@ Accept a finding only when all of these hold. One rule holds at every level, P0 
   needs a stub built to misbehave, or a setup the project does not have.
 <rare>
 A finding that a test does not check what its name, its comment or the issue'"'"'s Done-when says it checks (it passes
-with the behaviour broken) is a real defect at its level: "only a test gap" and "hypothetical" are no reason to
+with the behavior broken) is a real defect at its level: "only a test gap" and "hypothetical" are no reason to
 decline it. <reuse> "It works" and "only a copy" are no reason to decline it.
 A decline reason starts with its kind, then a colon and why: `claim wrong` (its claim is wrong about the code),
 `cannot happen` (its proof cannot happen with what the project really runs), `fixed` (the defect is already fixed on

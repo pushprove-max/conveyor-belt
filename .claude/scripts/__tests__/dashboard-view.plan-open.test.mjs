@@ -3,7 +3,7 @@
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, cases, advance, seen, cssAt, cssRule, read, $, frames, panel } from './dashboard-view.helpers.mjs';
-import { v2, key, resizeTo, snap as liveSnap, coreOf } from './dashboard-view.ct2-helpers.mjs';
+import { v2, key, resizeTo, snap as liveSnap, coreOf, choose } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const SAVED = { decision: false, filed: false, mockup: false, review: false };
@@ -2239,6 +2239,7 @@ test('steering away stops the previous project log even when both projects have 
   w.plansReply = reply([RUNNING]);
   deliver(w, hostSnap(['Workshop', 'Studio']));
   await settle();
+  choose(w, '#plan-start-project', 'Workshop');
   $(w, `#plan-resume-${RUNNING.id}`).click();
   await settle();
   $(w, '#page-scope').click();
@@ -2246,6 +2247,7 @@ test('steering away stops the previous project log even when both projects have 
   await settle();
   advance(w, 4000); await settle();
   assert.deepEqual(w.logAsks, [`api/plans/${RUNNING.id}/log?repo=Workshop&cursor=0`]);
+  assert.equal($(w, '#plan-start-project').value, 'Studio', 'steering in the heading must select the saved list too');
   $(w, `#plan-resume-${RUNNING.id}`).click();
   await settle();
   assert.match(w.logAsks[1], /repo=Studio&cursor=0$/);

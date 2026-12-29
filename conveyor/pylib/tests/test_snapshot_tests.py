@@ -221,6 +221,15 @@ class Same(unittest.TestCase):
                 for outcome, pairs in (("ok", [win] * 3), ("inconclusive", [win, loss, win, loss, win]))]
         rows.append(line("c1", 1, "bugproof", "08T02:00:00", result="fail",
                          speed={"file": "a", "before": None, "after": None, "outcome": "fail"}))
+        # Flat or rising CPU in one pair must not erase a wall win or reject the small gain label.
+        wall = {"base": base, "change": dict(base, wallSec=7.5)}
+        wall_pairs = [dict(wall, delta=0), dict(wall, change=dict(wall["change"], cpu=4), delta=1),
+                      dict(wall, change=dict(wall["change"], cpu=5.01), delta=-0.01)]
+        # Recounting wall wins would quarantine this version 11 proof on the next record check.
+        old = dict(speed, outcome="fail", after=5, medians=wall, pairs=wall_pairs, wins=1)
+        rows.append(line("c1", 1, "bugproof", "08T02:00:00", result="fail", speed=old))
+        rows.append(line("c1", 1, "bugproof", "08T02:00:00", result="ok",
+                         speed=dict(old, outcome="small gain", winRule="cpu-or-wall", wins=3)))
         for row in rows:
             self.assertIsNone(schema.refused(row))
             self.assertEqual(schema.check([enc(row)]), [])
@@ -228,6 +237,9 @@ class Same(unittest.TestCase):
             filing = history.optimize({"issue": 1}, [], [history.testline(enc(row))], [])
             self.assertEqual(filing["speed"], row["speed"], "Tests lost the outcome and pairs before landing")
         self.assertEqual(schema.check([enc(dict(rows[1], result="ok"))])[0][0], 1)
+        self.assertEqual(schema.check([enc(dict(rows[-1], result="fail"))])[0][0], 1)
+        for wrong in (dict(old, wins=3), dict(old, winRule="cpu-or-wall")):
+            self.assertEqual(schema.check([enc(rows[-1]), enc(dict(rows[-2], speed=wrong))])[0][0], 2)
 
     def test_slow_not_caught_or_unknown(self):
         owners = tests.Owners({}, {})

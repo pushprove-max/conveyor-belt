@@ -19,7 +19,7 @@ spineprompts() { # <name>
   [ "$RC" = 0 ] || fail "the card rules, the review prompt or the briefs could not be made ($1): $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches: with test.cardSpine set, the reviewer still flagged every changed behaviour with no new test (so
+# Bug it catches: with test.cardSpine set, the reviewer still flagged every changed behavior with no new test (so
 # feature cards grew tests the Spine already covers); or the builder's rules, the review prompt and the build brief's
 # `# What the review will check` said different things; or the text dropped the real-caller bar on core paths, made a
 # core path depend on the issue naming it, listed a test-hygiene area glob as core, dropped the bug card's failing case
@@ -27,7 +27,7 @@ spineprompts() { # <name>
 # files with pages no test reads, comments alone on a core path), tied that exception to what the bug-card check finds
 # (it finds only JavaScript comments, so a shell comment cleanup lost it), or copied the whole text into the brief,
 # where it pushed out the review's findings. With the Spine unset or [], the
-# prompts changed at all, so projects without a Spine lost their behaviour-test review.
+# prompts changed at all, so projects without a Spine lost their behavior-test review.
 t_spinereview() {
   local d f m s SPINEISSUE
   setup "[]"
@@ -50,7 +50,7 @@ t_spinereview() {
     ! grep -qF 'test.cardSpine' "$d/off.$f" || fail "with no Spine the $f names test.cardSpine: $(grep -nF 'test.cardSpine' "$d/off.$f")"
   done
   ! grep -qF '<spine>' "$d/off.review" || fail "with no Spine the review prompt keeps its <spine> place"
-  grep -qF 'a changed behaviour with no test' "$d/off.review" || fail "with no Spine a changed behaviour with no test is no longer a finding"
+  grep -qF 'a changed behavior with no test' "$d/off.review" || fail "with no Spine a changed behavior with no test is no longer a finding"
   # Both cases compared: the Spine adds its one text and changes nothing else of the rules, the review or the brief.
   s=$(tail -c +"$(($(wc -c < "$d/off.rules") + 3))" "$d/on.rules")
   [ "$(head -c "$(wc -c < "$d/off.rules")" "$d/on.rules")" = "$(cat "$d/off.rules")" ] && [ -n "$s" ] \
@@ -161,8 +161,8 @@ t_willcheckrule() {
   [ "$RC" = 0 ] || fail "willcheck changed the default prompt or scanned while off (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches (#3662): willcheck() omitted REUSECHECK for behaviour Done-when items, appended it when no behaviour
-# item existed, duplicated it for multiple behaviour items, or bypassed REVIEWT/reviewrule() by copying REUSECHECK text.
+# Bug it catches (#3662): willcheck() omitted REUSECHECK for behavior Done-when items, appended it when no behavior
+# item existed, duplicated it for multiple behavior items, or bypassed REVIEWT/reviewrule() by copying REUSECHECK text.
 t_willcheckreuse() {
   local d rc
   setup '[]'
@@ -322,7 +322,7 @@ t_willcheckequiv() {
   cat > "$d/exp.wc" <<'EOF'
 # What the review will check
 Done when (D1 first):
-- D1 (behaviour): wrong results, edge cases, failure paths and callers the change breaks. Trace each changed branch in the diff before you read what the issue says the change does. Trace it with a concrete input. Show a concrete, reachable trigger path for each finding, flag harmful defenses (swallowed errors, dead shims, redundant internal guards) and put unproven hypotheses on an `UNPROVEN:` line.
+- D1 (behavior): wrong results, edge cases, failure paths and callers the change breaks. Trace each changed branch in the diff before you read what the issue says the change does. Trace it with a concrete input. Show a concrete, reachable trigger path for each finding, flag harmful defenses (swallowed errors, dead shims, redundant internal guards) and put unproven hypotheses on an `UNPROVEN:` line.
 - reuse: Search the repo for existing equivalents before approving new helpers. A change that writes its own copy of a helper, parser, formatter or fact the project already has, in place of using it, is a P1 harm finding (a style-only copy is a P2 harm finding) that names the canonical file and line and proves it serves the same contract (a thin wrapper that delegates to the canonical implementation is valid).
 Accepted findings (30d; unfold: conveyor.sh history reviews|excerpts <card>):
 - lib/a.sh:21 fallback from reason. (c7 r1)

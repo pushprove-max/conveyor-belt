@@ -195,7 +195,7 @@
     now.classList.add(NOW, 'btn-primary');
     now.disabled = off;
     // Close issue, a button that cannot be undone ('final'). Armed, guarded() gives it the ask as its words and label,
-    // aria-pressed and data-armed (the page then does not reload for a new version: app-feed.js busy()).
+    // aria-pressed and data-armed (the page then does not reload for a new version: app-view.js busy()).
     const issuesIn = issueKeys(), close = later.guarded(CLOSE, 'final', 'Close issue', `Click again to close ${plural(issuesIn)}`,
       CLOSE, `Close issue for the ${plural(n)} selected`, () => run('close-issue'), ARM_MS);
     close.classList.add(CLOSE);

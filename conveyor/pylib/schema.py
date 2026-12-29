@@ -106,19 +106,26 @@ class Speed(Shape):
     after: float | None
     fix: Literal["sped up", "split", "merged", "deleted"] = ABSENT
     into: Strs = ABSENT
-    outcome: Literal["ok", "fail", "inconclusive"] = ABSENT
+    outcome: Literal["ok", "small gain", "fail", "inconclusive"] = ABSENT
     medians: SpeedSides = ABSENT
     pairs: list[SpeedPair] = ABSENT
     wins: float = ABSENT
+    winRule: Literal["cpu-or-wall"] = ABSENT
 
     @staticmethod
     def rule(d):
         if ("fix" in d) != ("into" in d):
             return False
-        if not {"medians", "pairs", "wins"}.intersection(d):
+        if not {"medians", "pairs", "wins", "winRule"}.intersection(d):
             return "outcome" not in d or (d["outcome"] == "fail" and d["before"] is None and d["after"] is None)
-        return ({"medians", "pairs", "wins", "outcome"} <= d.keys() and len(d["pairs"]) in (3, 5)
-                and d["wins"] == sum(p["delta"] > 0 for p in d["pairs"]) and d["before"] == d["medians"]["base"]["cpu"]
+        # The first pair always counts. Later pairs can reuse a saved result.
+        # Versions 11 and 12 stored CPU wins only and had no small gain outcome.
+        count_wall = "winRule" in d
+        return ({"medians", "pairs", "wins", "outcome"} <= d.keys() and 1 <= len(d["pairs"]) <= 5
+                and (count_wall or d["outcome"] != "small gain")
+                and d["wins"] == sum(p["delta"] > 0 or (count_wall and p["change"]["wallSec"] < p["base"]["wallSec"])
+                                     for p in d["pairs"])
+                and d["before"] == d["medians"]["base"]["cpu"]
                 and d["after"] == d["medians"]["change"]["cpu"])
 
 class Counts(Shape):
@@ -757,11 +764,14 @@ def card_rules(r):
     """The record check's rules that join a line's fields, on a line whose fields are each of their type."""
     g = r.get
     step, result, of = g("step"), g("result"), g("of")
+    proof = (g("speed") or {}).get("outcome")
+    if proof == "small gain":
+        proof = "ok"
     start_file = step == "start" and of == "file"
     return all((step == k) == (g(k) is not None) for k in ("split", "amend", "decision", "lint", "grown")) and all((
         g("wide") is None or (step == "bugproof" and result == "wide"),
         step != "bugproof" or (result == "skipped" and g("speed") is None) or (result == "wide" and g("speed") is None and g("wide") is not None)
-        or (g("speed") is not None and (result == g("speed")["outcome"] if "outcome" in g("speed") else result in ("ok", "fail"))),
+        or (g("speed") is not None and (result == proof if proof else result in ("ok", "fail"))),
         g("speed") is None or step == "bugproof",
         step != "start" or of in ("build", "review", "fix", "test", "file", "land", "rebase", "split", "fit", "lint"),
         step != "judge" or (of in ("review", "split", "hollow") and result in ("ok", "failed")),  # split: depsback() (lib/pick.sh)

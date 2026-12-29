@@ -23,6 +23,37 @@ from pylib import watch
 from pylib.tests.watchhelpers import ENV, Base, load, snap
 
 
+class EngineFolder(Base):
+    # Bug they catch: prune() (lib/install.sh) keeps a version that a running process names, and the feed named none. Its
+    # folder went, each read failed, and the Board showed the same cards for 33 minutes.
+    def test_the_command_line_of_the_feed_names_its_engine_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            seen = os.path.join(d, 'python3')
+            with open(seen, 'w') as f:
+                f.write('#!/bin/bash\nprintf "%s\\n" "$@"\n')
+            os.chmod(seen, 0o755)
+            here = os.path.realpath(watch.HERE)
+            out = subprocess.run(['bash', '-c', '. "$HERE/commands/watch.sh"'], capture_output=True, text=True, check=True, env={
+                **os.environ, 'PATH': d + ':' + os.environ['PATH'], 'HERE': here, 'STATE': d + '/s/loop.json', 'CARDS': d, 'MAIN': d,
+                'HOST': d, 'PYMOD': 'pass'}).stdout
+        self.assertIn(here + '/', out.splitlines(), 'no argument of the feed is its engine folder')
+
+    def test_the_feed_ends_when_its_engine_folder_is_gone_and_not_on_another_failure(self):
+        class Ended(Exception):
+            pass
+        s = self.stream()
+        run = subprocess.CompletedProcess([], 127, '', 'No such file or directory')
+        for there, ends in ((False, True), (True, False)):
+            s.pending = 'refresh'
+            with mock.patch.object(watch, 'run_snapshot', return_value=(run, None)), \
+                    mock.patch.object(watch, 'kept_key', return_value=None), \
+                    mock.patch.object(watch.os.path, 'exists', return_value=there), \
+                    mock.patch.object(watch.Out, 'end', side_effect=Ended), \
+                    mock.patch.object(s.cond, 'wait_for', side_effect=[None]), \
+                    self.assertRaises(Ended if ends else StopIteration):
+                s.snapshots()
+
+
 class ChangeOnly(Base):
     def test_timed_out_issue_read_reports_failure_and_discards_stale_list(self):
         s = self.stream()
