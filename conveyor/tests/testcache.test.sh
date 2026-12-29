@@ -100,7 +100,13 @@ def added(): pass" miss
     : > "$m.calls"
     tc_store "$FXWT" calls.test.sh "$m" 0 && tc_check "$FXWT" calls.test.sh || exit 15
     edit loaded.sh spare other miss
-    edit module.py 456 789 miss'
+    edit module.py 456 789 miss
+    # Bug it catches: unnamed `declare -f` (inspect(NULL)) must still unwrap and mark loaded functions as inspected.
+    m2=$STUB/reads2
+    out=$(CONVEYOR_DEPS_ROOT=$FXWT CONVEYOR_DEPS_OUT=$m2 LD_PRELOAD=$so bash -c ". ./printed.sh; declare -f") || exit 16
+    grep -qF "echo printed" <<<"$out" && ! grep -qF "__conveyor_call__" <<<"$out" \
+      && grep -qxF "$(printf "I printed.sh\tshown")" "$m2.calls" \
+      && grep -qxF "$(printf "I printed.sh\thidden")" "$m2.calls" || exit 17'
   [ "$RC" = 0 ] || fail "incorrect kept pass for a loaded function ($RC): $(tail -20 "$T/$CASE/run.out")"
 }
 

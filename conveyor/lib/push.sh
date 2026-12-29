@@ -187,8 +187,11 @@ push() { # <card> <issue> [<commit>]
           touch -c "$PUSHING"
         done
       ) & beat=$!
-      pushone "$@" {lk}>&- {hk}>&-; rc=$?
-      [ -z "$prlock" ] || exec {prlock}>&-
+      # The PR lock can reuse either descriptor. Close it before Bash restores the push and release locks.
+      {
+        pushone "$@"; rc=$?
+        [ -z "$prlock" ] || exec {prlock}>&-
+      } {lk}>&- {hk}>&-
       kill "$beat" 2>/dev/null
       wait "$beat" 2>/dev/null || :
     fi

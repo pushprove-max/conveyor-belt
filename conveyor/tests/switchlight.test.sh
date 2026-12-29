@@ -52,7 +52,7 @@ t_switchlight() {
 # microseconds; reloadSec is rounded to the millisecond, so the bounds are the codediff() time's floor and began()'s ceiling.
 t_reloadsec() {
   local out k d b r
-  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; switchrepo
   out=$(serveeng "$D/conveyor" 'RAN=$A CODESEEN=$A self=x issue=5 vrule=""; sayself "$B" "$D/conveyor" || exit 9
     eval "$(declare -f codediff | sed "1s/^codediff /realdiff /")"
     codediff() { local t=${EPOCHREALTIME//[.,]/} r=0; realdiff "$@" || r=$?; echo "$K ${EPOCHREALTIME//[.,]/} $t" >> "$STUB/diff"; [ "$K" = c-5 ] || r=1; return "$r"; }
@@ -79,7 +79,8 @@ t_reloadsec() {
 # the next make, and a name that is no commit id makes no folder.
 t_codecache() {
   local out c k
-  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; fx_in 'codecachedir'; [ "$RC" = 0 ] && c=$(cat "$T/$CASE/run.out") || fail "codecachedir failed"
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; switchrepo
+  fx_in 'codecachedir'; [ "$RC" = 0 ] && c=$(cat "$T/$CASE/run.out") || fail "codecachedir failed"
   mkdir -p "$D/conveyor/tests" && echo : > "$D/conveyor/tests/x.test.sh" && git -C "$D" add conveyor/tests && git -C "$D" commit -qm B2 \
     && B=$(git -C "$D" rev-parse HEAD) && mkdir -p "$D/conveyor/state/codecache/.part.left" "${c%/*}" && ln -s "$D/conveyor/state/codecache" "$c" \
     || fail "commit B2 with a test file, or the cache in the checkout, was not made"
@@ -180,6 +181,15 @@ swland() {
   ( R=$D; serveeng "$D/conveyor" "locked land c-land 0 '$1' '$2' '{}'" )
 }
 
+switchrepo() {
+  coderepo
+  # The card archive needs tracked pricing modules for build summaries. Git does not follow coderepo's symlink.
+  rm "$D/.claude" && mkdir -p "$D/.claude/scripts" &&
+    cp "$SRC"/../.claude/scripts/dashboard_limit*.py "$D/.claude/scripts/" &&
+    git -C "$D" add .claude && git -C "$D" commit -qm "Include pricing" && B=$(git -C "$D" rev-parse HEAD) ||
+    fail "the code repo could not include the pricing modules"
+}
+
 # Bug it catches: switchcode() read the new code's form of step files (STEPFILES) from the checkout, not from the
 # shared copy of the commit it loads (codecache()). Here commit C, which raises STEPFILES to 2, lands in the checkout
 # through Conveyor's landing path after switchcode() has seen it on $B (paused after noengine()): a card on $A must
@@ -189,7 +199,8 @@ swland() {
 # while a card reads them, and remove them at the next sweep.
 t_switchsteps() {
   local out c i wt=$T/$CASE/wtc lp
-  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; fx_in 'codecachedir'; [ "$RC" = 0 ] && c=$(cat "$T/$CASE/run.out") || fail "codecachedir failed"
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; switchrepo
+  fx_in 'codecachedir'; [ "$RC" = 0 ] && c=$(cat "$T/$CASE/run.out") || fail "codecachedir failed"
   for i in $(seq 1 20); do mkdir -p "$c/new$i" && touch -t 203001010000 "$c/new$i" || fail "newer cache folder $i was not made"; done
   git -C "$D" worktree add -q --detach "$wt" "$B" && sed 's/^STEPFILES=1$/STEPFILES=2/' "$wt/conveyor/lib/card.sh" > "$T/$CASE/card.sh" \
     && mv "$T/$CASE/card.sh" "$wt/conveyor/lib/card.sh" && git -C "$wt" add conveyor/lib/card.sh || fail "commit C's worktree was not made"
@@ -217,37 +228,39 @@ t_switchsteps() {
 # after the switch, changed the judge schema its reviews read (schema/judge.schema.json, lib/judgerun.sh).
 # $B2 has a rule and a setting of its own, so the card must show $B2's, not C's, D's or $A's.
 t_switchmoved() {
-  local out B2 wtc=$T/$CASE/wtc wtr=$T/$CASE/wtr wtd=$T/$CASE/wtd lp
-  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo
+  local out B2 wtc=$T/$CASE/wtc wtr=$T/$CASE/wtr wtd=$T/$CASE/wtd
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; switchrepo
   swmark() { # <worktree> <commit name>: stages a core rule and a card setting of its own in <worktree>
     echo "- The rule of commit $2." >> "$1/conveyor/rules/card-core.md" && jq ".env.MARK = \"$2\"" "$1/conveyor/card-settings.json" > "$T/$CASE/cs.json" \
       && mv "$T/$CASE/cs.json" "$1/conveyor/card-settings.json" && git -C "$1" add conveyor/rules/card-core.md conveyor/card-settings.json
   }
   swmark "$D" B2 && git -C "$D" commit -qm B2 && B2=$(git -C "$D" rev-parse HEAD) || fail "commit B2 was not made"
   git -C "$D" worktree add -q --detach "$wtc" "$B2" && swmark "$wtc" C || fail "commit C's worktree was not made"
-  ( rc=1
-    if ev_wait swc && swland "$wtc" C > "$T/$CASE/land.out" 2>&1; then
-      echo 0 > "$T/$CASE/land1.rc"; ev_signal swcdone
-      if ev_wait swrev && git -C "$D" worktree add -q --detach "$wtr" main \
-        && git -C "$wtr" checkout "$B2" -- conveyor/rules/card-core.md conveyor/card-settings.json \
-        && swland "$wtr" "Revert C" >> "$T/$CASE/land.out" 2>&1; then
-        rc=0
-      fi
-      echo "$rc" > "$T/$CASE/land.rc"; ev_signal swrevdone
-    else
-      echo 1 > "$T/$CASE/land1.rc"; echo 1 > "$T/$CASE/land.rc"; ev_signal swcdone
-    fi ) & lp=$!
+  # Land at each pause so no worker has to wait through the archive and code comparison.
   out=$(serveeng "$D/conveyor" 'RAN=$A CODESEEN=$A self=x issue=5 vrule="" rules="the rules of A"; sayself "$B2" "$D/conveyor" || exit 9
     eval "$(declare -f noengine | sed "1s/^noengine /realnoengine /")"; eval "$(declare -f cardsettings | sed "1s/^cardsettings /realsettings /")"
-    noengine() { local r=0; realnoengine "$@" || r=$?; ev_signal swc && ev_wait swcdone && [ "$(cat "$T/$CASE/land1.rc" 2>/dev/null)" = 0 ] || exit 9; return "$r"; }
-    cardsettings() { realsettings "$@" && ev_signal swrev && ev_wait swrevdone || exit 9; }
+    noengine() {
+      local r=0
+      realnoengine "$@" || r=$?
+      swland "$wtc" C > "$T/$CASE/land.out" 2>&1 || exit 9
+      return "$r"
+    }
+    cardsettings() {
+      realsettings "$@" || exit 9
+      {
+        jq -e ".env.MARK == \"C\"" "$D/conveyor/card-settings.json" &&
+          git -C "$D" worktree add -q --detach "$wtr" main &&
+          git -C "$wtr" checkout "$B2" -- conveyor/rules/card-core.md conveyor/card-settings.json &&
+          swland "$wtr" "Revert C" &&
+          jq -e ".env.MARK == \"B2\"" "$D/conveyor/card-settings.json" && touch "$T/$CASE/reverted"
+      } >> "$T/$CASE/land.out" 2>&1 || exit 9
+    }
     began c-5 5 build && echo "on $RAN"; case $rules in *"rule of commit C"*) echo "rules of C" ;; *"rule of commit B2"*) echo "rules of B2" ;; *) printf "rules: %s\n" "$rules" ;; esac
     jq -r ".env.MARK // \"none\" | \"settings of \(.)\"" "$CARDS/c-5.settings"
     git -C "$D" worktree add -q --detach "'"$wtd"'" main && jq ".[\"x-mark\"] = \"D\"" "'"$wtd"'/conveyor/schema/judge.schema.json" > "$T/$CASE/js.json" \
       && mv "$T/$CASE/js.json" "'"$wtd"'/conveyor/schema/judge.schema.json" && git -C "'"$wtd"'" add conveyor/schema/judge.schema.json && swland "'"$wtd"'" D >/dev/null || exit 9
     jq -r "\"judge schema of \(.[\"x-mark\"] // \"B2\")\"" "$CODE/schema/judge.schema.json"' 2>&1)
-  [ -e "$T/$CASE/land.rc" ] || kill "$lp" 2>/dev/null; wait "$lp" 2>/dev/null
-  [ "$(cat "$T/$CASE/land.rc" 2>/dev/null)" = 0 ] || fail "commit C or its revert did not land onto $D: $(cat "$T/$CASE/land.out" 2>&1) $out"
+  [ -e "$T/$CASE/reverted" ] || fail "commit C or its revert did not land onto $D: $(cat "$T/$CASE/land.out" 2>&1) $out"
   grep -qxF "conveyor: card c-5: Conveyor took commit $B2; the card goes on with the new code from its build step, and no passed step runs again" <<<"$out" \
     && grep -qxF "on $B2" <<<"$out" || fail "c-5 on $A did not take $B2 once commit C landed in the checkout and was reverted during the switch: $out"
   grep -qxF "rules of B2" <<<"$out" || fail "c-5 did not get $B2's core rule once commit C landed in the checkout and was reverted while its rules were made: $out"
@@ -310,12 +323,7 @@ t_oldcardsweep() {
 # (OWN), or with no RAN.
 t_cardcurrent() {
   local out
-  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo
-  # The card archive needs tracked pricing modules for build summaries. Git does not follow coderepo's symlink.
-  rm "$D/.claude" && mkdir -p "$D/.claude/scripts" &&
-    cp "$SRC"/../.claude/scripts/dashboard_limit*.py "$D/.claude/scripts/" &&
-    git -C "$D" add .claude && git -C "$D" commit -qm "Include pricing" && B=$(git -C "$D" rev-parse HEAD) ||
-    fail "the code repo could not include the pricing modules"
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; switchrepo
   # loop: run() itself must set the copy up before its first pick (a caller that sets RANCOPY for it hides a run() that does not)
   out=$(serveeng "$D/conveyor" 'RAN=$B FOLLOW="" issue=5 vrule=""; unset RANCOPY; nojobs
     # The independent push worker checks schema.py even while the landing has it moved.

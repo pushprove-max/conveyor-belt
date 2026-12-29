@@ -42,7 +42,11 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    the rule `rules.docsweeps` is on ([Harm or self-heals](cards.md#harm-or-self-heals)). A model then writes a draft of
    the release notes in
    the [release notes style](#release-notes). It reads the issues that landed since the last tag, their
-   titles and text, and the commit subjects. When the project has no release tag yet, the draft lists no changes:
+   titles and text, and the commit subjects. Conveyor shortens the issue text to fit the prompt.
+   If the prompt still exceeds the byte limit without that text, Conveyor stops before it asks the model.
+   Save the notes in `release/<version>.md` in the state folder, or commit `docs/releases/<version>.md` and push it
+   to the remote release head (the branch `release-prep` prints) before you run `release-prep` again.
+   When the project has no release tag yet, the draft lists no changes:
    it is an overview of what the project does, in sections by area, from the README and the pages in `docs/`, and
    it reads no commit or issue. Each line of a draft after the first release must name the issues or commits it
    comes from. When more than half of the non-heading lines in the first answer name no source, Conveyor asks the model

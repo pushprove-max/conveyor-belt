@@ -12,14 +12,29 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltestcases.sh"
 
 # Only the real push-now command exposes a missing closetrailer in its load list.
+# Pausing pushlast() before it clears pushing catches a PR lock that releases release.landing or pushed.lock early.
 t_pushnowpr() {
-  local body why
+  local body why real_mv
   setup "[$(issue 1 2026-01-01),$(issue 2 2026-01-02)]"
   la_prstub
   tune '.push.landAs = "pr"'
   la_land 1
+  real_mv=$(command -v mv) || fail "mv not found"
+  ev_open pushlast && ev_open pushgo || fail "the barriers could not be made"
+  printf '#!/usr/bin/env bash\n%q "$@" || exit\nif [ -e %q ] && [ "${*: -1}" = %q ] && [ -e %q ]; then\n  rm -f %q\n  echo pushlast > %q\n  exec {g}<> %q\n  read -r -t %q -u "$g" _\n  exec {g}<&-\nfi\n' \
+    "$real_mv" "$STUB/pushlast-hold" "$ST/pushlast" "$ST/pushing" "$STUB/pushlast-hold" \
+    "$T/$CASE/ev/pushlast" "$T/$CASE/ev/pushgo" "${WAIT_CEILING:-120}" > "$STUB/mv" \
+    && chmod +x "$STUB/mv" && : > "$STUB/pushlast-hold" || fail "could not install mv barrier"
   ZYG_LOOP='' loop push-now || fail "push-now did not start"
+  ev_wait pushlast || fail "pushlast did not pause before clearing pushing"
+  local held=''
+  [ -e "$ST/pushing" ] || held+="pushing was cleared before pushlast paused; "
+  ! flock -n -x "$ST/release.landing" true || held+="release.landing was unlocked before pushlast cleared pushing; "
+  ! flock -n -x "$ST/pushed.lock" true || held+="pushed.lock was unlocked before pushlast cleared pushing; "
+  ev_signal pushgo || fail "could not release pushlast barrier"
   ftpushdone
+  rm -f "$STUB/mv"
+  [ -z "$held" ] || fail "${held%; }"
   jq -e '.ok and .by == "now"' "$ST/pushlast" >/dev/null &&
     [ "$(st 'select(.card == "c1" and .step == "pushed" and .result == "ok") | .pr')" = 7 ] ||
     fail "push-now did not record the push to PR 7: $(tail -1 "$ST/cards.jsonl")"

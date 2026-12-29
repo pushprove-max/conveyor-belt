@@ -286,6 +286,16 @@ t_relnotesbound() {
     && grep -qF 'fix: beta change' "$T/$CASE/prompt-zero" && grep -qF 'feat: gamma change' "$T/$CASE/prompt-zero" \
     && ! grep -qF 'BODY-START' "$T/$CASE/prompt-zero" \
     || fail "zero-body relnotes prompt lost issues/subjects or kept body text"
+  # Even with no bodies, required sources can overflow the prompt. Never send it in that case.
+  fx_in '. "$HERE/lib/relstyle.sh"
+    eval "$(sed -n "/^RELHELP=/,/^relask() {/{/^relask() {/d;p}" "$HERE/commands/release-prep.sh")"
+    relask() { echo "oversized draft sent"; return 1; }
+    cd "'"$R"'" && RELNOTES_MAX=1000 relnotes 1.1.0 v1.0.0 HEAD "'"$out"'"'
+  [ "$RC" = 1 ] && grep -qF 'RELNOTES_MAX is 1000' "$T/$CASE/run.out" \
+    && grep -qF "Save the notes in $out" "$T/$CASE/run.out" \
+    && grep -qF 'docs/releases/1.1.0.md and push it to the remote release head' "$T/$CASE/run.out" \
+    && ! grep -qF 'oversized draft sent' "$T/$CASE/run.out" ||
+    fail "relnotes did not stop before sending an oversized draft: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug (#3784): reltested() looped `while relnotesck ...; do relrewrite ...; done` without release.notesStyle in the

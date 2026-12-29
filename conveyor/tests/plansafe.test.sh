@@ -153,7 +153,7 @@ t_mockupdiffclick() {
       ' if (t === "Open example") open = true; if (t === "+ New plan") stage = 4; draw(); }); draw();</script>' > "$d/mock.html" \
     || fail "the case's files"
   rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --mockup-click 'Open example' \
-    --mockup-click '+ New plan' --page-click 'Open →' --page-click '1. Brief & Plans' 2>&1) || rc=$?
+    --mockup-click '+ New plan' --page-click 'Open →' --page-click '1. Brief & Plans 1' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs with clicks of the Board's Plan page did not exit 1 for its extra controls (rc $rc): $out"
   mine=$(sed -n '1,/^page /p' <<<"$out") page=$(sed -n '/^page /,$p' <<<"$out")
   for f in 'panel Start a Plan' 'button + Attach image' 'button Discard draft' 'button Start planning → Paid run'; do
