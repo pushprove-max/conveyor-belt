@@ -708,10 +708,24 @@ test('at 390px Queue is one list and its cards show their move buttons, which ar
   assert.equal(w.getComputedStyle(moves).display, 'none', 'the move buttons are off at 1440px');
 });
 
-// Bug it catches: the open issues' rows wider than a phone pushed the page sideways; the panel's body scrolls instead.
-test('at 390px All Open Issues scrolls in its panel, not the page', () => {
-  const w = page(390, 'rules-issues');
-  assert.equal(w.getComputedStyle(w.document.querySelector('#panel-rules-issues .panel-body')).overflowX, 'auto');
+test('All Open Issues keeps wide rows from scrolling the page or trapping the sticky action bar', () => {
+  const w = page(390, 'rules-issues', (d) => {
+    const r = d.panels.rules.data;
+    r.open.issues = [...r.queue, ...r.open.held];
+  });
+  const body = w.document.querySelector('#panel-rules-issues .panel-body');
+  const bar = body.querySelector('.queue-actions');
+  for (const width of [390, 1440]) {
+    if (width === 1440) w.document.head.lastElementChild.textContent = cssAt(width);
+    assert.equal(w.getComputedStyle(body.querySelector('.rules-issue-list')).overflowX, 'auto');
+    assert.equal(w.getComputedStyle(bar).position, 'sticky', `action bar at ${width}px`);
+    for (let el = bar.parentElement; el && body.contains(el); el = el.parentElement) {
+      const style = w.getComputedStyle(el);
+      for (const value of [style.overflow, style.overflowX, style.overflowY]) {
+        assert.doesNotMatch(value, /auto|scroll|hidden/, `${el.className} traps the bar at ${width}px`);
+      }
+    }
+  }
 });
 
 // Bug it catches (#3606 D4): at ~1280px desktop width, .ct-brand lacked right padding for its belt roller so .top-nav

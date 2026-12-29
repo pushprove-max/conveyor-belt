@@ -313,7 +313,7 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
 /* A wide table scrolls in its panel, not the page. On a wide screen the Presets panel body does not scroll: overflow-x
    auto would make its overflow-y auto too, and the sticky preset side (.pre-detail) would stick to the panel body, not
    the window. Its tables scroll in their own boxes (.pre-tscroll, .pre-scroll). */
-:is(#panel-rules-prices, #panel-rules-issues) .panel-body { overflow-x: auto; }
+#panel-rules-prices .panel-body { overflow-x: auto; }
 @media (max-width: 1100px) { #panel-rules-presets .panel-body { overflow-x: auto; } }
 /* A small phone: the mark beside the name gives its room to the tiles, the bar's padding, gaps and the tiles' padding
    are tighter, and the name is smaller. Today and Needs you always show: at 320px with Today at $1,234.50

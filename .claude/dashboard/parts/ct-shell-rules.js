@@ -83,9 +83,13 @@
   }
   // An address that names a destination by its key in ?tab= where its app.js tab has another name (a link at
   // ?tab=benchmarks&view=compare): the destination's own address (addressOf), at the address's view when the
-  // destination has that view, else at its first. null for every other address (an app.js tab, or no destination).
+  // destination has that view, else at its first. Queue links also name the view in #queue/<view>.
   function destAddress(href) {
     const u = new URL(href), d = destOf(u.searchParams.get('tab'));
+    if (u.hash.startsWith('#queue/')) {
+      const sub = u.hash.slice('#queue/'.length);
+      if (subOf('queue', sub)) return addressOf(href, 'queue', sub);
+    }
     if (!d || d[0] === d[2]) return null;
     const view = u.searchParams.get('view');
     return addressOf(href, d[0], subOf(d[0], view) ? view : firstSub(d[0]));

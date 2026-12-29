@@ -82,7 +82,7 @@
     const sortGroup = h('div', 'board-sort-group');
     sortGroup.dataset.filter = 'sort-group';
     const dirLabel = v.dir === 'desc' ? 'Sort direction: descending (click for ascending)' : 'Sort direction: ascending (click for descending)';
-    const dirBtn = h('button', 'btn btn-quiet board-sort-dir', v.dir === 'desc' ? '↓' : '↑');
+    const dirBtn = h('button', 'btn btn-quiet board-sort-dir', v.dir === 'desc' ? '↓ Desc' : '↑ Asc');
     dirBtn.type = 'button'; dirBtn.dataset.act = 'bdir';
     dirBtn.setAttribute('aria-label', dirLabel); dirBtn.title = dirLabel;
     dirBtn.addEventListener('click', () => { S.ctx.params({ bdir: choice().dir === 'desc' ? 'asc' : 'desc' }); draw(); });
@@ -133,10 +133,10 @@
     const areas = p === null ? [] : labels.filter((l) => l.startsWith(p));
     const areaName = (a) => (p !== null && a.startsWith(p) ? a.slice(p.length).replace(/^[:/]/, '') : a);
     return [
+      later.statusChip(),
       chipSelect('bprio', 'Priority', [['', 'All']].concat(PRIS.map((x) => [x, x])), v.pri, v.pri ? `Priority: ${v.pri}` : 'Priority: All'),
       chipSelect('barea', 'Area', [['', 'All']].concat(areas.map((a) => [a, areaName(a)])), v.area, v.area ? `Area: ${areaName(v.area)}` : 'Area'),
       chipSelect('blabel', 'Label', [['', 'All']].concat(labels.map((l) => [l, l])), v.label, v.label ? `Label: ${v.label}` : 'Label'),
-      later.statusChip(),
       whyHeldControl(),
     ];
   }

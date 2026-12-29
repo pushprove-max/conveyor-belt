@@ -895,8 +895,8 @@
         return;
       }
     }
-    if (e.key === '/' && cur.dest === 'tests') {
-      const search = [...app.grid.querySelectorAll('.tests-search, .vfy-search')].find((el) => !el.closest('[hidden], [data-ct-off]'));
+    if (e.key === '/' && (cur.dest === 'tests' || (cur.dest === 'queue' && ['issues', 'umbrellas'].includes(cur.sub)))) {
+      const search = [...app.grid.querySelectorAll(cur.dest === 'tests' ? '.tests-search, .vfy-search' : '.rules-search')].find((el) => !el.closest('[hidden], [data-ct-off]'));
       if (search) { e.preventDefault(); DASH_FOCUS.focusInto(search); }
       return;
     }

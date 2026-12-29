@@ -5,14 +5,14 @@
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let RELEASE_MAX, DEPENDS_MAX, PART, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
-    moveOf, moveNote, keptPhrase, say, run, send, guarded, button, HELD, IFILTERS, draw, relength;
+    moveOf, moveNote, keptPhrase, say, run, send, guarded, button, IFILTERS, draw, relength;
   const ORDER_MAX = 500;  // the issues one order takes (dashboard_server.py)
 
   // ---- right: what the rules produce, as the snapshot says ----
-  function stat(key, value, label) {
+  function stat(key, value, label, sub) {
     const h = S.ctx.h, el = h('div', 'rules-stat');
     el.dataset.figure = key;
-    el.append(h('span', 'rules-big', value), h('span', 'board-from', label));
+    el.append(h('span', 'board-from', label), h('span', 'rules-big', value), h('span', 'board-from', sub));
     return el;
   }
   // A released issue takes the place pick gives it (as the Board's): follow-ups first, then priority, then the older.
@@ -119,14 +119,12 @@
     return guarded(`force:${x.issue}`, 'spend','Queue anyway', `Click again: build #${x.issue} before ${joined(deps)} ${deps.length === 1 ? 'lands' : 'land'}`,
       'force', `Queue #${x.issue} before the issues it waits on land`, () => send('force', [String(x.issue)]));
   }
-  // The dependencies its Depends on: lines name, each with a remove (×) and its title, and "Add dependency", which opens a field for open issues of the
-  // project, each number typed shown with its title (a cycle the host refuses is said as what already waits on what): the host writes the issue's `Depends on: #N` line (POST control depends); the list shows it with the next snapshot.
-  function depControls(li, x) {
+  // Keep a separate inline draft on each waiting issue until the host writes its Depends on line.
+  function depControls(li, x, opened, titles) {
     const h = S.ctx.h, t = `#${x.issue}`, box = h('span', 'rules-deps');
     // The numbers its own Depends on: lines name (open.issues dependsOn), not waitsFor: that adds the open follow-ups
     // of a dependency and leaves out a closed one, and the host removes only a number the lines name.
-    const opened = list(S.d.open && S.d.open.issues), own = opened.find((y) => y && y.issue === x.issue);
-    const titles = new Map(opened.filter((y) => y && y.title).map((y) => [y.issue, y.title]));
+    const own = opened.find((y) => y && y.issue === x.issue);
     list(own && own.dependsOn).filter((n) => num(n) !== null).forEach((n) => {
       const one = h('span', 'board-dep');
       one.append(button(`× #${n}`, 'btn-quiet', 'dep-remove', `Remove #${n} from the issues ${t} depends on`, () => send('depends', [String(x.issue), 'remove', String(n)])),
@@ -139,35 +137,25 @@
       one.append(h('span', 'board-dep-ref', n), h('span', 'board-dep-title', 'in another repository'));
       box.append(one);
     });
-    const open = S.dep === x.issue;
-    const more = button('Add dependency', 'btn-quiet', 'depends', `Add an issue ${t} depends on`, () => { S.dep = open ? null : x.issue; S.depText = ''; draw(); });
-    more.setAttribute('aria-expanded', String(open));
-    box.append(more);
-    if (open) {
-      const f = h('input', 'field');
-      f.type = 'text'; f.dataset.act = 'dep-input'; f.placeholder = 'Issue numbers: 7, 9';
-      f.setAttribute('aria-label', `Open issues ${t} depends on`);
-      f.value = S.depText;
-      f.addEventListener('input', () => { S.depText = f.value; });
-      const add = () => {
-        const ns = Array.from(new Set((S.depText.match(/\d+/g) || []).map(Number))).filter((n) => n > 0);
-        if (!ns.length) { say(`Type the number of an open issue ${t} depends on.`); return; }
-        if (ns.includes(x.issue)) { say(`${t} cannot depend on itself.`); return; }
-        if (ns.length > DEPENDS_MAX) { say(`At most ${DEPENDS_MAX} issues at once.`); return; }
-        send('depends', [String(x.issue), 'add'].concat(ns.map(String)), () => { S.dep = null; S.depText = ''; });
-      };
-      f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
-      // The project's other open issues, to pick from.
-      const others = list(S.d.open && S.d.open.issues).filter((y) => num(y.issue) !== null && y.issue !== x.issue);
-      if (others.length) {
-        const dl = h('datalist');
-        dl.id = `rules-deps-${x.issue}`;
-        others.forEach((y) => { const o = h('option'); o.value = String(y.issue); o.label = `#${y.issue} ${y.title || ''}`.trim(); dl.append(o); });
-        f.setAttribute('list', dl.id);
-        box.append(dl);
-      }
-      box.append(f, button('Add', 'btn-quiet', 'dep-add', `Add these issues to the ones ${t} depends on`, add), S.ctx.depPicked(f, opened, x.issue));
-    }
+    const f = h('input', 'field'), drafts = S.depDrafts;
+    f.type = 'text';
+    f.dataset.act = 'dep-input';
+    f.placeholder = '+ Add dep #';
+    f.setAttribute('aria-label', `Open issues ${t} depends on`);
+    f.setAttribute('list', 'forecast-dependencies');
+    f.value = drafts.get(x.issue) || '';
+    f.addEventListener('input', () => { drafts.set(x.issue, f.value); });
+    const add = () => {
+      const typed = f.value, ns = window.DASH_APP.depNumbers(typed);
+      if (!ns.length) { say(`Type the number of an open issue ${t} depends on.`); return; }
+      if (ns.includes(x.issue)) { say(`${t} cannot depend on itself.`); return; }
+      if (ns.length > DEPENDS_MAX) { say(`At most ${DEPENDS_MAX} issues at once.`); return; }
+      send('depends', [String(x.issue), 'add'].concat(ns.map(String)), () => {
+        if (drafts.get(x.issue) === typed) drafts.delete(x.issue);
+      });
+    };
+    f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+    box.append(f, button('Add', 'btn-quiet', 'dep-add', `Add these issues to the ones ${t} depends on`, add), S.ctx.depPicked(f, opened, x.issue));
     li.append(box);
   }
   // The waiting list: each waiting card with the issues it waits on and where each is, and what else holds or skips
@@ -179,14 +167,24 @@
     // What a card or an issue waits on: an issue of this project and where it is, an issue of another repository
     // (owner/repo#N, repo #N), or a card, by its id (an issue's `Depends on: <card id>` line names one too).
     const dep = (n) => (typeof n !== 'number' ? (n.includes('#') ? `${n} (another repository)` : `card ${n}`) : `#${n} (${where(n)})`);
-    w.forEach(({ x, also }) => {
+    const opened = list(S.d.open?.issues), titles = new Map(opened.filter((y) => y && num(y.issue) !== null).map((y) => [y.issue, y.title]));
+    const options = h('datalist');
+    options.id = 'forecast-dependencies';
+    titles.forEach((title, issue) => {
+      const option = h('option');
+      option.value = String(issue);
+      option.label = `#${issue} ${title || ''}`.trim();
+      options.append(option);
+    });
+    w.forEach(({ x, also }, i) => {
       const li = h('li', 'rules-wait');
       li.dataset.issue = String(x.issue);
       li.append(S.ctx.issueLink(x), h('span', 'board-title', x.title || 'untitled'),
         h('span', 'board-from', `waits on ${list(x.waitsFor).map(dep).join(', ')}`));
       if (also) li.append(fromText(also));
       else if (anyway) li.append(force(x));
-      depControls(li, x);
+      if (!i) li.append(options);
+      depControls(li, x, opened, titles);
       ul.append(li);
     });
     // A card with no GitHub issue waits on issues, or on a card that has none, which it names by its id. A review
@@ -209,19 +207,27 @@
       if (cards().length) cardsAlone(el);
       return el;
     }
-    const q = list(d.queue), sk = skippedIssues(), w = waiters(), wa = waitingAll();
+    const open = openIssues(), q = list(d.queue), sk = skippedIssues(open), w = waiters(), wa = waitingAll();
+    const waiting = new Set(wa.map(({ x }) => x.issue));
+    for (const id of S.depDrafts.keys()) if (!waiting.has(id)) S.depDrafts.delete(id);
     el.append(produceStats(all, q, sk, wa), ...unread);
-    if (S.waitsOpen && (wa.length || waitingCards().length)) el.append(waitList(wa));
-    nextUp(el, q, w);
     forecastLines(el, f, q);
-    skippedList(el, sk);
+    const split = h('div', 'queue-forecast'), plan = h('section'), limits = h('section');
+    nextUp(plan, q, w, open);
+    if (S.waitsOpen && (wa.length || waitingCards().length)) {
+      limits.append(h('h4', 'board-label', `Waiting on another card (${wa.length + waitingCards().length})`), waitList(wa));
+    }
+    skippedList(limits, sk);
+    split.append(plan);
+    if (limits.childElementCount) split.append(limits);
+    el.append(split);
     return el;
   }
   // The issues skipped by a rule as All open issues shows them (openIssues(), state rule: a rule or standing rule that
   // names a rule), each with its rule; the snapshot's skipped list (only the issues pick would take but for the record)
   // when the open issues are not listed.
-  function skippedIssues() {
-    const all = openIssues(), sk = list(S.d.skipped);
+  function skippedIssues(all) {
+    const sk = list(S.d.skipped);
     if (!all) return sk;
     const ruleName = S.ctx.text.ruleName;
     const rule = new Map(sk.map((x) => [x.issue, x.rule]));
@@ -249,12 +255,14 @@
     ws.setAttribute('aria-expanded', String(S.waitsOpen));
     // Only while the list is drawn (produce(), cardsAlone()): else the id names nothing in the page.
     if (S.waitsOpen && waiting) ws.setAttribute('aria-controls', 'rules-waits');
-    ws.append(h('span', 'rules-big', String(waiting)), h('span', 'board-from', 'waiting on another card'));
+    const counts = (n, total) => plural(n, 'GitHub issue', 'GitHub issues') + (total > n ? ` · ${plural(total - n, 'card', 'cards')} with no GitHub issue` : '');
+    ws.append(h('span', 'board-from', 'Waiting on another card'), h('span', 'rules-big', String(waiting)), h('span', 'board-from', counts(wa.length, waiting)));
     ws.disabled = !waiting;
     ws.addEventListener('click', () => { S.waitsOpen = !S.waitsOpen; draw(); });
-    stats.append(stat('ready', String(ready), 'ready to build'), ws,
-      stat('held', String(all.length + heldCards().length), HELD.toLowerCase()),
-      stat('skipped', String(sk.length + skippedCards().length), 'skipped by a rule'));
+    const held = all.length + heldCards().length, skipped = sk.length + skippedCards().length;
+    stats.append(stat('ready', String(ready), 'Ready to build', counts(q.length, ready)),
+      stat('held', String(held), 'Held', counts(all.length, held)), ws,
+      stat('skipped', String(skipped), 'Skipped by rules', counts(sk.length, skipped)));
     return stats;
   }
   // An issue's place in the pins (order), Infinity when it has none.
@@ -278,7 +286,7 @@
   // Builds next: the queue (q) in its order, with each issue that waits on another card (w) and the ready cards with no
   // GitHub issue, where pick would take them. A card that cannot start has no row: pick passes it over, and its row
   // would push the issue picked next out of the list (the waiting list shows what it waits on).
-  function nextUp(el, q, w) {
+  function nextUp(el, q, w, open) {
     const h = S.ctx.h;
     const order = list((ctl() || {}).order);
     const next = q.slice(), pin = pinOf(order);
@@ -286,12 +294,18 @@
     // among the unpinned by pick's rank.
     const before = (x, y) => { const a = pin(x.issue), b = pin(y.issue); return a !== b ? a < b : a === Infinity && ahead(x, y); };
     w.forEach((x) => { const at = next.findIndex((y) => before(x, y)); next.splice(at < 0 ? next.length : at, 0, x); });
-    const rows = [];
+    const byId = new Map(list(open).map((x) => [x.issue, x])), rows = [], shown = [];
     for (const p of nextPlan(next, readyCards(), order)) {
       if (rows.length >= NEXT_ROWS) break;
-      rows.push(...(p.cards ? folded(p.where, p.cards, (x) => cardRow('rules-next', x, waitMarks(x))) : [nextRow(p.issue)]));
+      if (p.cards) rows.push(...folded(p.where, p.cards, (x) => cardRow('rules-next', x, waitMarks(x))));
+      else {
+        const match = byId.get(p.issue.issue);
+        if (match) shown.push(match);
+        rows.push(nextRow(p.issue, match));
+      }
     }
     el.append(h('h4', 'board-label', 'Builds next, in this order'));
+    if (shown.length) el.append(issueActs(shown, shown, true));
     if (rows.length) {
       const flow = h('ol', 'rules-flow');
       flow.setAttribute('aria-label', 'What Conveyor picks next, in order');
@@ -307,10 +321,12 @@
     else marks.append(S.ctx.chip('ready', 'ok'));
     return marks;
   }
-  function nextRow(x) {
+  function nextRow(x, selectable) {
     const h = S.ctx.h, li = h('li', 'rules-next');
     li.dataset.issue = String(x.issue);
+    if (selectable) li.append(pickBox(x, S.runway));
     li.append(S.ctx.issueLink(x), h('span', 'board-title', x.title || 'untitled'), waitMarks(x));
+    if (S.d.forecast?.pausesAt === x.issue) li.prepend(S.ctx.chip('Pause before this issue', 'warn'));
     return li;
   }
   // The queue's forecast (f) in dollars, and the guard's warning (q: the queue).
@@ -330,7 +346,7 @@
       const x = q.find((y) => y.issue === at);
       const warn = h('p', 'warn-note rules-warn');
       warn.setAttribute('role', 'status');
-      warn.textContent = `Conveyor will pause when the weekly limit reaches ${num(f.guard) ?? '?'}%, before it picks #${at}${x && x.title ? ` ${x.title}` : ''}.`;
+      window.DASH_APP.text.fill(warn, `Conveyor will pause when the weekly limit reaches ${num(f.guard) ?? '?'}%, before it picks #${at}${x && x.title ? ` ${x.title}` : ''}.`, null, new Set(), 'notes');
       el.append(warn);
     }
   }
@@ -338,16 +354,20 @@
   function skippedList(el, sk) {
     const h = S.ctx.h, skc = skippedCards();
     if (sk.length || skc.length) {
+      const edit = () => S.ctx.setTab('rules', true, { view: 'rules' });
+      const head = h('h4', 'board-head', `Skipped by project rules (${sk.length + skc.length})`);
+      head.append(button('Edit in Rules →', 'btn-quiet', 'skip-edit', 'Edit in Rules', edit));
       const ul = h('ul', 'rules-skipped');
       ul.setAttribute('aria-label', 'Skipped by a rule');
       sk.forEach((x) => {
         const li = h('li', 'rules-skip');
         li.dataset.issue = String(x.issue);
         li.append(S.ctx.issueLink(x), h('span', 'board-title', x.title || 'untitled'), fromText(why(x.rule)));
+        li.append(button('Rule →', 'btn-quiet', 'skip-rule', 'Edit in Rules', edit));
         ul.append(li);
       });
       ul.append(...folded('skipped', skc, (x) => cardRow('rules-skip', x, fromText(why(x.rule)))));
-      el.append(h('h4', 'board-label', 'Skipped'), ul);
+      el.append(head, ul);
     }
   }
 
@@ -539,7 +559,7 @@
   // ['hold-back', ...], its time from the host's line (plainFrees).
   const orderUndoOld = (what, undo) => (String(what).startsWith(`${ORDER_WHAT} `) || undo.some((s) => s[0] === 'order-back'))
     && undo.some((s) => s[0] === 'hold');
-  function bulk(action, xs) {
+  function bulk(action, xs, selection = S.picked) {
     const ns = xs.map((x) => String(x.issue)), steps = [], orderUndo = [];
     const was = list((ctl() || {}).order).map(String), to = action === 'order' ? pinnedFirst(ns) : [];
     if (action === 'hold' || action === 'release') steps.push(...batches(action, ns));
@@ -576,7 +596,7 @@
     if (moved.length) orderUndo.push(['order-back', [JSON.stringify(was), JSON.stringify(moved)]]);
     const back = action === 'hold' || action === 'release' ? steps.map(([a, args]) => [a === 'hold' ? 'release' : 'hold', args])
       : action === 'order' ? orderUndo : null;
-    run(steps, `${said} ${plural(ns.length, 'issue', 'issues')}`, () => { S.picked.clear(); }, back, undefined, undefined, told);
+    run(steps, `${said} ${plural(ns.length, 'issue', 'issues')}`, () => { selection.clear(); }, back, undefined, undefined, told);
   }
   // The Undo of Order first, ['order-back', [<the pins before it>, <the issues it moved>]], each a JSON list of
   // issue numbers or card ids, kept as the last change here: run() turns it into the steps to send from the newest pins
@@ -627,21 +647,27 @@
     }
     return out;
   }
+  function pickBox(x, selection) {
+    const box = S.ctx.h('input');
+    box.type = 'checkbox'; box.dataset.act = 'pick'; box.checked = selection.has(x.issue);
+    box.setAttribute('aria-label', `Select #${x.issue}`);
+    box.addEventListener('change', () => { if (box.checked) selection.add(x.issue); else selection.delete(x.issue); draw(); });
+    return box;
+  }
   function issueRow(x) {
-    const h = S.ctx.h, li = h('li', 'rules-issue'), t = `#${x.issue}`;
+    const h = S.ctx.h, li = h('li', 'rules-issue');
     li.dataset.issue = String(x.issue); li.dataset.state = x.state;
-    const box = h('input');
-    box.type = 'checkbox'; box.dataset.act = 'pick'; box.checked = S.picked.has(x.issue);
-    box.setAttribute('aria-label', `Select ${t}`);
-    box.addEventListener('change', () => { if (box.checked) S.picked.add(x.issue); else S.picked.delete(x.issue); draw(); });
+    const box = pickBox(x, S.picked);
     const t0 = Date.parse(x.created || '');
-    li.append(box, S.ctx.issueLink(x), h('span', 'board-title', x.title || 'untitled'), h('span', 'rules-prio', prio(x)),
-      h('span', 'board-from', x.areas.length ? x.areas.map(areaName).join(', ') : 'no area'));
+    const title = h('span', 'board-title'), labels = h('span', 'queue-labels'), reason = h('span', 'queue-labels');
+    title.append(S.ctx.issueLink(x), ' ', h('span', null, x.title || 'untitled'));
+    labels.append(h('span', 'board-from', x.areas.length ? x.areas.map(areaName).join(', ') : 'no area'));
+    li.append(box, title, h('span', 'rules-prio', prio(x)), labels, reason);
     // Opened by: the submitter chip, else a word that the snapshot does not say who opened it.
     const who = h('span', 'board-from rules-by-col');
     who.append(S.ctx.submitter(x.by) || 'opened by: not known');
     li.append(who);
-    list(x.labels).filter((l) => !isArea(l)).forEach((l) => li.append(S.ctx.chip(l, 'quiet')));
+    list(x.labels).filter((l) => !isArea(l)).forEach((l) => labels.append(S.ctx.chip(l, 'quiet')));
     // The age moves with the Board's clock (since), as a refresh that changes only readAt draws no row again.
     const age = h('span', 'board-from rules-age', Number.isNaN(t0) ? 'age not known' : '');
     if (!Number.isNaN(t0)) age.append(S.ctx.since(x.created, ' old'));
@@ -649,13 +675,14 @@
       : { blocked: 'bad', label: 'warn', next: 'ok', building: 'info' }[x.state] || 'quiet';
     const stateChip = S.ctx.chip(x.state === 'rule' ? 'Skipped by a rule: ' : stateWord(x), tone);
     if (x.state === 'rule') stateChip.lastChild.append(S.ctx.text.named('rule', x.rule));
-    li.append(age, stateChip);
-    if (x.state === 'split' && x.waiting) li.append(S.ctx.chip(`waits for ${plural(x.waiting, 'part', 'parts')}`, 'quiet'));
+    li.append(age);
+    reason.append(stateChip);
+    if (x.state === 'split' && x.waiting) reason.append(S.ctx.chip(`waits for ${plural(x.waiting, 'part', 'parts')}`, 'quiet'));
     // Pinned in the order and still in the record's held list: the engine skips it until it is queued.
     const c = ctl() || {}, is = (n) => String(n) === String(x.issue);
-    if (list(c.order).some(is) && list(c.held).some(is)) li.append(S.ctx.chip('Pinned, still held', 'warn'));
+    if (list(c.order).some(is) && list(c.held).some(is)) reason.append(S.ctx.chip('Pinned, still held', 'warn'));
     const m = moveOf(x.issue);
-    if (m) { if (!m.error) li.classList.add('is-pending'); li.append(moveNote(m)); }
+    if (m) { if (!m.error) li.classList.add('is-pending'); reason.append(moveNote(m)); }
     return li;
   }
   function issueTools(all, v) {
@@ -692,16 +719,27 @@
     return tools;
   }
   // The picked rows (those still open) and what each action would take: its count is on its button.
-  function issueActs(all, shown) {
-    const h = S.ctx.h, picked = all.filter((x) => S.picked.has(x.issue));
+  function issueActs(all, shown, forecast = false) {
+    const selection = forecast ? S.runway : S.picked;
+    const h = S.ctx.h, picked = all.filter((x) => selection.has(x.issue));
+    if (picked.length !== selection.size) {
+      selection.clear();
+      picked.forEach((x) => selection.add(x.issue));
+    }
+    const ids = shown.map((x) => x.issue);
+    const toolbar = window.DASH_APP.use('verify-ui', S.ctx).selToolbarEl(ids, selection, (next) => {
+      selection.clear();
+      next.forEach((id) => selection.add(id));
+      draw();
+    });
     const acts = h('div', 'rules-ask-acts rules-issue-acts');
     const allBox = h('input'), allLab = h('label', 'rules-check');
     allBox.type = 'checkbox'; allBox.dataset.act = 'pick-all';
-    allBox.checked = shown.length > 0 && shown.every((x) => S.picked.has(x.issue));
+    allBox.checked = shown.length > 0 && shown.every((x) => selection.has(x.issue));
     allBox.setAttribute('aria-label', `Select the ${plural(shown.length, 'issue', 'issues')} shown`);
-    allBox.addEventListener('change', () => { shown.forEach((x) => { if (allBox.checked) S.picked.add(x.issue); else S.picked.delete(x.issue); }); draw(); });
-    allLab.append(allBox, h('span', null, `Select all shown (${shown.length})`));
-    acts.append(allLab, h('span', 'board-from', `${picked.length} selected`), ...(all.length ? [h('p', 'board-from help-line', 'Select issues. Hold stops them. Queue lets Conveyor pick them. Order first builds them first.')] : []));  // help: open issues only
+    allBox.addEventListener('change', () => { shown.forEach((x) => { if (allBox.checked) selection.add(x.issue); else selection.delete(x.issue); }); draw(); });
+    allLab.append(allBox, h('span', null, `${picked.length} selected`));
+    acts.append(allLab);
     // mine covers every hold in the record, whatever state shows first (a blocked or building issue may be held too). A
     // split umbrella is never queued (openIssues, split), and `control release` keeps its hold (splitholds(), lib/control.sh).
     const group = {
@@ -712,15 +750,19 @@
       const n = group[a].length, label = `${say2} ${plural(n, 'issue', 'issues')}`;
       // A retry costs a new build of each: a second click. The guard is keyed on the cards it retries, so a click armed
       // for one selection does not confirm another.
-      const b = a === 'retry' ? guarded(`bulk-retry:${group.retry.map((x) => x.issue).join(',')}`, 'spend', `${word} ${n}`, `Click again to retry ${n}`, `bulk-${a}`, label, () => bulk(a, group[a]))
-        : button(`${word} ${n}`, 'btn-quiet', `bulk-${a}`, label, () => bulk(a, group[a]));
+      if (forecast && a !== 'hold' && a !== 'order') return;
+      const act = () => bulk(a, group[a], selection);
+      const b = a === 'retry' ? guarded(`bulk-retry:${group.retry.map((x) => x.issue).join(',')}`, 'spend', `${word} ${n}`, `Click again to retry ${n}`, `bulk-${a}`, label, act)
+        : button(`${word} ${n}`, a === 'release' ? 'btn-primary' : 'btn-quiet', `bulk-${a}`, label, act);
       // One order takes ORDER_MAX issues, the pins already there among them: a longer one is not offered.
       const over = a === 'order' && pinnedFirst(group.order.map((x) => String(x.issue))).length > ORDER_MAX;
       b.disabled = n === 0 || over;
       if (over) b.title = `One order takes ${ORDER_MAX} issues, the pins already there among them`;
       acts.append(b);
     });
-    return acts;
+    const block = h('div', 'queue-actions');
+    block.append(toolbar, acts);
+    return block;
   }
   function issuesSection() {
     const h = S.ctx.h, el = h('section', 'rules-issues'), all = openIssues();
@@ -730,7 +772,21 @@
       return el;
     }
     const shown = shownIssues(all);
-    el.append(h('h3', 'board-head', `Open issues · ${all.length}`), issueTools(all, issueChoice()), issueActs(all, shown));
+    el.append(h('h3', 'board-head', `Open issues · ${shown.length}`));
+    if (all.length) el.append(h('p', 'board-from help-line', 'Select issues. Hold stops them. Queue lets Conveyor pick them. Order first builds them first.'));
+    const v = issueChoice(), head = h('div', 'queue-columns');
+    el.append(issueTools(all, v), issueActs(all, shown));
+    head.append(h('span'));
+    for (const [key, label] of [['number', 'Issue'], ['priority', 'Prio'], ['area', 'Area & labels'], ['state', 'State & reason'], ['opened', 'Opened by'], ['age', 'Age']]) {
+      const arrow = v.sort === key ? (v.dir === 'asc' ? ' ↑' : ' ↓') : '';
+      const sort = button(label + arrow, 'btn-quiet', `sort-${key}`, `Sort by ${label}`, () => {
+        S.ctx.params({ isort: key, idir: v.sort === key && v.dir === 'asc' ? 'desc' : 'asc' });
+        draw();
+      });
+      sort.dataset.local = '';
+      head.append(sort);
+    }
+    el.append(head);
     const ul = h('ul', 'rules-issue-list');
     ul.setAttribute('aria-label', 'Open issues');
     shown.forEach((x) => ul.append(issueRow(x)));
@@ -740,7 +796,7 @@
   }
   window.DASH_APP.part('rules-produce', function (shared) {
     ({ RELEASE_MAX, DEPENDS_MAX, PART, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
-      moveOf, moveNote, keptPhrase, say, run, send, guarded, button, HELD, IFILTERS, draw, relength } = shared);
+      moveOf, moveNote, keptPhrase, say, run, send, guarded, button, IFILTERS, draw, relength } = shared);
     return { produce, waitingAll, where, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues, pinnedFirst,
       bulk, orderBack, orderUndoOld, issueRow, issuesSection };
   });

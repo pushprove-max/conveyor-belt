@@ -918,14 +918,14 @@
     a.dataset.col = col;  // a part whose card moved to the other column has a new link (rows() keeps one drawn the same)
     a.addEventListener('click', (e) => {
       e.preventDefault();
+      if (document.documentElement.dataset.ctSub === 'umbrellas') S.ctx.setTab('overview', true, { view: 'board' });
       revealCard(n, col);
     });
     return a;
   }
   function parents() {
     const h = S.ctx.h, list = issues(S.d.open && S.d.open.umbrellas).filter((u) => u && num(u.issue) !== null);
-    const box = h('div', 'board-parents'), raw = unshaped();
-    box.hidden = !list.length;
+    const box = h('div', 'board-parents'), raw = unshaped(), groups = [];
     list.forEach((u) => {
       const refs = issues(u.parts).filter((r) => typeof r === 'string'), closed = issues(u.closed);
       const { done, all, text } = partsDone(u, refs, closed);
@@ -935,31 +935,37 @@
       det.open = S.partsOpen.has(u.issue);
       det.addEventListener('toggle', () => { if (det.open) S.partsOpen.add(u.issue); else S.partsOpen.delete(u.issue); });
       const sum = h('summary', 'board-parent-head');
-      const bar = h('span', 'board-parent-bar');
-      bar.setAttribute('role', 'img');
-      bar.setAttribute('aria-label', `${done} of ${all} parts done`);
-      const fill = h('span', 'board-parent-fill');
-      fill.style.width = `${all > 0 ? Math.round((100 * Math.min(done, all)) / all) : 0}%`;
-      bar.append(fill);
-      sum.append(S.ctx.issueLink(u), h('span', 'board-parent-title', u.title || 'untitled'), h('span', 'board-parent-done', text), bar);
       const now = parts.filter((p) => p.state === 'building');
-      sum.append(h('span', 'board-parent-now', now.length ? now.map((p) => `${p.ref} ${p.step}`).join(', ') : 'no part being built'));
+      const blocked = parts.filter((p) => p.state === 'blocked').length;
+      const bar = window.DASH_APP.use('metrics-spark').segbar(S.ctx, [
+        ['fill-landed', done, `${done} done`],
+        ['parent-building', now.length, `${now.length} building`],
+        ['parent-blocked', blocked, `${blocked} blocked`],
+        ['parent-other', all - done - now.length - blocked, 'Other parts'],
+      ], `${done} of ${all} parts done, ${now.length} building, ${blocked} blocked`);
+      bar.classList.add('board-parent-bar');
+      sum.append(S.ctx.issueLink(u), h('span', 'board-parent-title', u.title || 'untitled'));
+      if (now.length) sum.append(S.ctx.chip(now.map((p) => `${p.ref} ${p.step}`).join(', '), 'info'));
+      sum.append(h('span', 'board-parent-done', text), bar);
       const ul = h('ul', 'board-parent-parts');
       ul.append(...parts.map((p) => {
         const li = h('li', 'board-part');
         li.dataset.part = p.ref; li.dataset.state = p.state;
         const title = p.card ? p.card.title : p.title;
-        li.append(h('span', 'issue', p.ref));
+        li.append(SHARED.partPick(p.ref), h('span', 'issue', p.ref));
         if (title) li.append(h('span', 'board-part-title', title));
         li.append(partChip(p));
+        if (p.state === 'landed' && !closed.includes(p.ref)) li.append(S.ctx.chip('Not closed yet', 'warn'));
         if (p.card && num(p.card.issue) !== null && (p.col === 'held' || p.col === 'queue')) li.append(cardLink(p.card.issue, p.col));
         // A part being built, blocked or landed opens its card in a drawer (parts/board-drawers.js), on a page with drawers.
         else { const b = drawerButton(p); if (b) li.append(b); }
         return li;
       }));
       det.append(sum, ul);
+      groups.push({ det, u, children: parts });
       box.append(det);
     });
+    SHARED.partTools(box, groups);
     return box;
   }
   window.DASH_APP.part('board-push', function (shared) {

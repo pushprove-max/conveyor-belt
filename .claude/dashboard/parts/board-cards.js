@@ -261,8 +261,9 @@
     box.append(f, button('Add', 'btn-quiet', 'dep-add', `Add these issues to the ones ${t} depends on`, add), S.ctx.depPicked(f, open, item.issue));
     return box;
   }
-  // The issue numbers typed in a Depends on… field, each once (this form's and the Select bar's, parts/board-select.js).
+  // The issue numbers typed in a Depends on… field, each once (Inspector, Select bar and Queue Forecast).
   const depNumbers = (text) => Array.from(new Set((String(text).match(/\d+/g) || []).map(Number))).filter((n) => n > 0);
+  window.DASH_APP.depNumbers = depNumbers;
   // repo: the project it is sent to, else the one on screen (send).
   function depend(item, how, ns, repo) {
     const t = ns.map((n) => `#${n}`).join(', ');

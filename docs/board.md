@@ -3307,12 +3307,12 @@ Some cards wait to be picked and have no GitHub issue, for example review follow
 - The dollar forecast prices only the queued issues. When a dollar forecast is known and cards with no GitHub issue are
   ready, the line says how many issues it prices and how many cards it does not price. When no dollar forecast is known,
   the line shows only "Forecast for the queue: not known." with no counts.
-- "skipped by a rule" counts the same issues that **All open issues** shows as Skipped by a rule, and the cards that
+- **Skipped by rules** counts the same issues that **All open issues** shows as Skipped by a rule, and the cards that
   a rule skips.
 - **Builds next, in this order** shows the cards that are ready, at their place in the pick order.
   A repair of main can go first. An urgent retry can go before **Start now** when another card waits for it.
-- "waiting on another card" opens the list of the cards that wait. Each one says what it waits on.
-- **Skipped** shows each card that a rule skips, with the rule.
+- **Waiting on another card** hides or shows the list of cards that wait. Each one says what it waits on.
+- **Skipped by project rules** shows each card that a rule skips, with the rule.
 - The Held column of **Held and queued issues** shows the held cards in the group **Held cards with no GitHub
   issue**. Each has a **Waiting for release** chip. Open **Held Intake** in **Needs you** to release or shut it.
 - Under its issues, Queue shows **Cards with no GitHub issue to build next (N)**. This group lists review
@@ -3403,6 +3403,13 @@ If an issue will stay in **Held Back** after you release your hold, the **Issue 
 **Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the
 issues of its group. It is kept in the address, so it stays after a reload, as the other filters do.
 
+Press `/` to search **All Open Issues**. Filter by state, priority, label, area or who opened the issue.
+**Select all visible** checks the matches. **Invert** switches their checks. Issues you checked before you
+filtered stay checked. **Clear** clears all checks. The action bar stays in view as you scroll through
+the issues. It counts the issues each action can take.
+**Hold** counts issues you do not hold. **Queue** counts your holds except split umbrellas.
+**Order first** leaves out issues under construction. **Retry** counts blocked cards and takes two clicks.
+
 The sort of **All open issues** opens on **Age**, newest first. Its choices are **Age**, **Issue #**, **Priority**,
 **Area**, **State** and **Opened by**. **Ascending** lists the whole view: **Age** newest first, **Issue #** lowest
 number first, **Priority** P0 to P3 and **Area** A to Z. It lists **State** and **Opened by** in the order of their
@@ -3411,6 +3418,13 @@ filters. **Descending** reverses the whole list, including the groups. A new sor
 Rows with the same key sort by age in the same direction: newest first in **Ascending**, oldest first in **Descending**.
 Rows with the same time sort by issue number: highest first in **Ascending**, lowest first in **Descending**. A row with
 no opening time stays last in **Age** in both directions. A row with no area stays last in **Area** in both directions.
+
+In **Umbrellas**, press `/` to find a parent by number or title. **Has blocked** shows parents with a
+blocked part. **Not closed** shows parents with parts that landed but are still open. The progress bar
+counts these parts as done. Green shows parts that are done, blue shows parts under construction and
+red shows blocked parts. Open a parent to see each part and its state. **Select all visible** checks
+the parts of matching parents, including folded lists. Use **Queue held parts** to release your holds.
+Press **Retry blocked** twice to retry the blocked cards.
 
 An issue that [Split large issues](configuration.md#split-large-issues) split is the umbrella of its slices. It stays
 in Held until each slice lands, and then Conveyor closes it. Its card says "Split into #a, #b; closes when they land"
@@ -3432,7 +3446,13 @@ when you shut one. If a slice's landed commit is not on the default branch (`def
 the Board can still show that line, while the loop keeps the umbrella open and names the umbrella and that slice in its
 log as not landed.
 
-In **Queue forecast** on **Queue** (**Queue Forecast**), "waiting on another card" opens the waiting list. It shows each waiting card with the cards it waits
+In **Queue Forecast**, **Ready to build** and **Held** show how many GitHub issues and other cards each
+count includes. Below the cost estimate, a warning names the issue where Conveyor expects to pause at
+the weekly limit. Under **Builds next**, select issues to **Hold** or **Order first**.
+
+The waiting list opens with the forecast. Type an issue number in **+ Add dep #** and click **Add**.
+Use **×** to remove a dependency. On a skipped issue, **Rule →** opens Rules.
+The list shows each waiting card with the cards it waits
 on, as "waits on #12 (testing), #13 (landed)". A review follow-up waits on its parent's `Depends on:` lines when
 Conveyor cannot read them, as "waits on the Depends on: lines of #7, which Conveyor cannot read".
 Conveyor keeps a closed parent's lines for five minutes. If you edit them, a pick in that time can still use the old lines.
@@ -3467,6 +3487,11 @@ beyond **Cards at once**, its Card Inspector shows "beyond the cap: control now"
 
 ### Select several issues
 
+In **Held & Queued**, press `/` to search. Filter by status, priority, area or label. Pick a sort and
+use **↑ Asc** or **↓ Desc** to reverse it. **? Why held** explains eight reasons an issue can wait.
+**Select all visible** checks the rows loaded in the matching groups, including folded groups.
+**Invert** switches those checks. **Clear** clears all checks, including rows hidden by a filter.
+
 Every actionable row in **Up Next (build order)** and **Held Back** has a checkbox on the left, with no Select mode
 to turn on first. Rows of cards with no GitHub issue and pinned card rows have checkboxes too.
 
@@ -3477,11 +3502,11 @@ to turn on first. Rows of cards with no GitHub issue and pinned card rows have c
   shown in that group. When all of them are checked, the button reads **Clear these <n>** and clears them.
 
 When one or more rows are checked, a sticky bar stays at the bottom of the screen. It shows "<n> selected", then
-**Start now**, **Release hold**, **Hold**, **Depends on…**, **Close issue** and **Clear**. On a narrow screen, the
+**Start now**, **Queue**, **Hold**, **Depends on…**, **Close issue** and **Clear**. On a narrow screen, the
 buttons wrap onto a second line. A selection holds at most 50 rows. At 50, checking another row does nothing, and the
 bar says "50 is the most in one selection".
 
-**Start now**, **Release hold**, **Hold** and **Depends on…** run the same action as the **Issue Inspector** for each
+**Start now**, **Queue** (Release hold), **Hold** and **Depends on…** run the same action as the **Issue Inspector** for each
 checked row. **Close issue** is on the bulk bar only. Each action runs on the checked rows one after the other, in
 the project shown when you pressed it.
 
@@ -3496,12 +3521,12 @@ expires after 6 seconds or when you press
 anything else. **Clear** unchecks all rows and hides the bar. An action that does not apply to a row skips it:
 
 - **Start now** skips the umbrella of a split and an issue that waits on another issue.
-- **Release hold** skips an issue that you do not hold.
+- **Queue** skips an issue that you do not hold.
 - **Hold** skips an issue that is held already.
 - **Depends on…** skips a card with no GitHub issue, and an issue that is in the list you typed.
 - **Close issue** skips a card with no GitHub issue.
 
-**Start now**, **Hold** and **Release hold** act on a card with no GitHub issue by its card id. After the action, the
+**Start now**, **Hold** and **Queue** act on a card with no GitHub issue by its card id. After the action, the
 line above the columns says which issues it did, which it skipped and why, and each issue that failed with the
 reason from the build machine. When you picked another project before the action ended, the line starts with the tag of
 the project the action acted in. The issues that it did leave the selection. The others stay selected. The selection

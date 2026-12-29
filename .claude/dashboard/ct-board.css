@@ -194,8 +194,9 @@
 .board-parent-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); cursor: pointer; }
 .board-parent-title { font-weight: 650; overflow-wrap: anywhere; }
 .board-parent-done, .board-parent-now { color: var(--muted); }
-.board-parent-bar { display: inline-block; width: 6rem; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
-.board-parent-fill { display: block; height: 100%; background: var(--ok); }
+.board-parent-bar { height: 7px; gap: 1px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); }
+.board-parent-bar .parent-building { background: var(--accent); }
+.board-parent-bar .parent-blocked { background: var(--bad); }
 .board-parent-parts { display: grid; gap: var(--sp-1); margin: var(--sp-2) 0 0; padding: 0; list-style: none; }
 .board-part { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .board-part-title { overflow-wrap: anywhere; }

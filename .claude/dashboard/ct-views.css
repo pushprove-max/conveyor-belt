@@ -382,8 +382,70 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 /* An issue's area, labels, age and state go to the next line when the row has no room (a phone), never past the panel. */
 .rules-issue { flex-wrap: wrap; }
 .rules-issue .board-title { flex-basis: 12ch; }
-.rules-issue-list { list-style: none; margin: 0; padding: 0; }
+/* Only the rows scroll sideways. A scrolling panel body traps the sticky action bar. */
+.rules-issue-list { list-style: none; margin: 0; padding: 0; overflow-x: auto; }
 .rules-issue-acts { margin-bottom: var(--sp-2); }
+/* Queue and Umbrellas share a live panel. Keep the inspector and folds mounted across switches. */
+:root[data-ct-sub="umbrellas"] #panel-board :is(.board-view, .board-counts, .queue-tools, .board-studio, .board-selbox, .foot),
+:root:not([data-ct-sub="umbrellas"]) #panel-board .board-parents { display: none; }
+.queue-tools, .umbrella-tools, .rules-issues .board-head { margin-block: 10px; }
+.board-studio-list .board-col, .board-parents .board-parent, .queue-forecast > section {
+  min-width: 0; padding: 13px 15px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+}
+.board-parents .board-parent { margin-bottom: 6px; }
+.board-parent-head::before, .board-group-head::before { content: "▸"; color: var(--muted); }
+details[open] > :is(.board-parent-head, .board-group-head)::before { content: "▾"; }
+.board-parent-head .board-parent-title, .board-part .board-part-title { flex: 1 1 16ch; }
+.board-parent-head .board-parent-bar { flex-basis: 100%; }
+.board-studio-list .board-head, .board-group-head { flex-wrap: wrap; gap: 6px; }
+.board-studio-list .bcard-top { flex-wrap: wrap; }
+.board-studio-list .bcard-top .board-title { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
+.board-studio-list .board-cards, .queue-forecast :is(.rules-flow, .rules-waits, .rules-skipped) {
+  display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr);
+}
+.board-studio-list .bcard, .board-parents .board-part, .queue-forecast :is(.rules-wait, .rules-next, .rules-skip) {
+  padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2);
+  min-width: 0; overflow-wrap: anywhere; flex-wrap: wrap;
+}
+.board-studio-list .bcard:is(.sel-on, [aria-current="true"]), .board-part:has(input:checked),
+.rules-issue:has(input:checked), .rules-next:has(input:checked) { background: var(--info-bg); border-color: var(--accent); }
+.board-selbox:has(.board-selbar), .umbrella-dock {
+  position: sticky; bottom: 16px; z-index: 3; margin-inline: auto; max-width: 980px;
+}
+.board-selbox .board-selbar, .board-parents .umbrella-dock { padding: 11px 16px; border-radius: 12px; box-shadow: var(--shadow-lg); }
+.queue-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; margin-block: 10px;
+}
+.queue-actions .vfy-selbar, .queue-actions .rules-issue-acts { padding: 0; border: 0; margin: 0; gap: 6px; }
+.rules-issues .queue-actions { position: sticky; top: var(--head-h, 64px); z-index: 2; }
+.rules-issues .rules-held-tools .field, .umbrella-tools .field { min-width: 0; max-width: 100%; font-size: var(--fs-sm); }
+.queue-columns, .rules-issue-list .rules-issue {
+  display: grid; grid-template-columns: 18px minmax(0, 2fr) 5ch repeat(2, minmax(0, 1.15fr)) minmax(0, 1fr) minmax(0, .6fr);
+  align-items: center; gap: 8px; padding: 9px 10px; font-size: var(--fs-sm); overflow-wrap: anywhere;
+}
+.queue-columns .btn { text-align: left; justify-content: start; padding: 0; white-space: normal; color: var(--muted); }
+.queue-labels { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.rules-issue-list .rules-issue .board-title, .queue-forecast .rules-next .board-title {
+  white-space: normal; overflow-wrap: anywhere; font-weight: 600; overflow: visible;
+}
+.rules .rules-produce { max-height: none; overflow: visible; }
+.rules-produce .rules-stat { gap: 4px; align-content: start; text-align: left; padding: 12px 14px; border-radius: 10px; background: var(--surface); }
+.rules-produce .rules-stat > :first-child { font-weight: 650; color: var(--text); }
+.rules-produce .rules-forecast, .rules-produce .rules-warn {
+  margin-block: 8px; padding: 10px 12px; border-radius: 8px; background: var(--info-bg); border-inline-start: 3px solid var(--accent);
+}
+.rules-produce .rules-warn { background: var(--warn-bg); border-color: var(--warn); }
+.queue-forecast { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; }
+.queue-forecast .rules-deps { flex-basis: 100%; min-width: 0; }
+.queue-forecast .rules-deps .field { min-width: 0; width: 13ch; max-width: 100%; }
+.queue-forecast .rules-next .board-title { flex: 1 1 12ch; }
+@media (max-width: 900px) {
+  .queue-columns { display: none; }
+  .rules-issue-list .rules-issue { display: flex; flex-wrap: wrap; }
+  .rules-issue-list .rules-issue .board-title { flex: 1 1 calc(100% - 36px); }
+  .board-studio-list .board-col, .board-parents .board-parent, .queue-forecast > section { padding: 9px; }
+}
 /* Queue Studio unified search/sort bar, smart filter chips, and anchored popovers. */
 .board-view { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-2); }
 .board-viewbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: 4px var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }

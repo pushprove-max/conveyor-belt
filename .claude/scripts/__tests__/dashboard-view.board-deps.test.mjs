@@ -217,7 +217,6 @@ test('Rules waiting list names lint instead of losing the step of the card it wa
   d.panels.rules.data.beltSteps = [{ issue: 20, step: 'lint', landed: false }];
   deliver(w, d);
   shown(w, 'rules-produce');
-  produced(w).querySelector('[data-act="waits-open"]').click();
   assert.match(produced(w).querySelector('#rules-waits [data-issue="24"]').textContent, /waits on #20 \(lint\)/);
 });
 
@@ -267,8 +266,6 @@ test('Rules issue row accepts 20 depends issues and refuses 21', async () => {
   d.panels.rules.data.waits = [{ repo: 'sample', issue: 20, title: 'Next up', waitsFor: [99] }];
   deliver(w, d);
   shown(w, 'rules-produce');
-  produced(w).querySelector('[data-act="waits-open"]').click();
-  produced(w).querySelector('#rules-waits [data-issue="20"] [data-act="depends"]').click();
   await check(
     w,
     produced(w).querySelector('#rules-waits [data-issue="20"] [data-act="dep-input"]'),

@@ -379,6 +379,14 @@ test('SUBS.selfheals: eight views, ?list=docs -> ?view=docs routing, and scoped 
   assert.equal(CT.subFigures('selfheals', { count: () => null, read: () => withSsot, one: 'other' }).ssot, 'LIVE');
 });
 
+test('Queue links must open the named subview instead of landing on the live floor', () => {
+  for (const sub of ['board', 'issues', 'umbrellas', 'forecast']) {
+    const url = new URL(CT.destAddress(`https://example.com/?repo=sample#queue/${sub}`));
+    assert.equal(url.searchParams.get('repo'), 'sample');
+    assert.deepEqual(plain(CT.route(url.searchParams.get('tab'), url.searchParams.get('view'))), { dest: 'queue', sub });
+  }
+});
+
 // Bug it catches (#3766): bare ?rule=, ?group=, and ?list= URLs auto-opened Terminal instead of staying on their view,
 // drawTerminal(null) left stale capability/badge state, and the 30 s periodic refresh helper was missing.
 test('Terminal shell rules: shouldAutoOpenTerm, termCapability, and termRefreshDue', () => {
