@@ -151,6 +151,10 @@ def part_of(panels, repo, tab):
     return out
 
 
+def heal_key(source):
+    return source['repo'], source['rev'], source.get('repoUrl')
+
+
 def scope_texts(key, part):
     """Per-scope JSON texts for trimmed feed parts: {'heals': ...} for declined, {repo: ...} for PROJECT_PARTS."""
     d = part_data(part)
@@ -158,7 +162,7 @@ def scope_texts(key, part):
         return {}
     if key == 'declined':
         if 'healParts' in d:
-            scope = [(x['repo'], x['rev'], x.get('repoUrl')) for x in d['healParts']]
+            scope = [heal_key(x) for x in d['healParts']]
             return {'heals': json.dumps([scope, d.get('healsBuild')])}
         return {'heals': json.dumps(d['heals'], sort_keys=True)} if isinstance(d.get('heals'), list) else {}
     if key in PROJECT_PARTS and 'others' in d:
@@ -183,10 +187,11 @@ def fetch_part(directory, repo, tab, arg):
 class PartAnswer:
     """One project's last complete Tests reply or Self-heals row."""
 
-    def __init__(self, directory, repo, tab):
+    def __init__(self, directory, repo, tab, cache):
         self.path = os.path.join(directory, 'cache', f'{tab}-{repo}.json')
         self.repo, self.tab = repo, tab
         self.body = self.rev = self.error = None
+        self.row_key = None
         self.finished = 0
         self.busy = False
         try:
@@ -200,12 +205,19 @@ class PartAnswer:
             row = reply['row']
             if row['repo'] != repo or not isinstance(row['entries'], list):
                 raise ValueError(f'invalid Self-heals cache for {repo}')
-            self.rev, self.body = reply['rev'], row
+            self.keep_row(cache, heal_key(dict(row, rev=reply['rev'])), row)
             return
         data = reply['panels']['tests']['data']
         if data['repo'] != repo or not isinstance(data['tests'], dict):
             raise ValueError(f'invalid Tests cache for {repo}')
         self.rev, self.body, self.finished = data['testsSource'], body, finished
+
+    def keep_row(self, cache, key, row):
+        # Keep the previous row available until its replacement has reached disk.
+        if self.row_key is not None:
+            del cache[self.row_key]
+        self.row_key = key
+        cache[key] = row
 
     def build(self, feed, directory, source, parts, updated):
         error = None
@@ -237,8 +249,10 @@ class PartAnswer:
             error = f'could not read {self.repo} {self.tab}: {exc}'
         with feed.panel_locks[self.repo, self.tab]:
             if not error:
-                self.rev = source['rev']
-                self.body = row if self.tab == 'heals' else body
+                if self.tab == 'heals':
+                    self.keep_row(feed.panel_cache, heal_key(source), row)
+                else:
+                    self.rev, self.body = source['rev'], body
             self.error, self.busy, self.finished = error, False, time.time()
         feed.part_ready(self.repo, self.tab)
 
@@ -250,12 +264,16 @@ def answer(feed, tab, source, parts=None, updated=None):
     key = (repo, tab)
     directory = os.path.dirname(feed.path)
     with feed.panel_locks.setdefault(key, threading.Lock()):
-        if key not in feed.panel_cache:
-            feed.panel_cache[key] = PartAnswer(directory, repo, tab)
-        kept = feed.panel_cache[key]
-        stale = kept.rev != source['rev']
-        if tab == 'heals' and kept.body is not None:
-            stale |= kept.body.get('repoUrl') != source.get('repoUrl')
+        if key not in feed.panel_answers:
+            feed.panel_answers[key] = PartAnswer(directory, repo, tab, feed.panel_cache)
+        kept = feed.panel_answers[key]
+        if tab == 'heals':
+            body = feed.panel_cache.get(heal_key(source))
+            stale = body is None
+            if stale:
+                body = feed.panel_cache.get(kept.row_key)
+        else:
+            body, stale = kept.body, kept.rev != source['rev']
         delay = kept.finished + 60 - time.time() if tab == 'tests' or kept.error else 0
         if stale and not kept.busy and delay <= 0:
             worker = threading.Thread(target=kept.build, daemon=True,
@@ -264,7 +282,7 @@ def answer(feed, tab, source, parts=None, updated=None):
             kept.busy = True
             kept.error = None
         retry = 60 if kept.busy else max(1, int(delay) + 1)
-        return kept.body, kept.error if stale else None, retry if stale else 0, kept.path
+        return body, kept.error if stale else None, retry if stale else 0, kept.path
 
 
 def serve_rows(handler, feed, events, repo, tab, parts, sources):
@@ -469,7 +487,8 @@ class Feed:
 
     def __init__(self, directory):
         self.path = os.path.join(directory, 'data.js')
-        self.panel_cache, self.panel_locks, self.tests_builds = {}, {}, {}
+        self.panel_cache = {}
+        self.panel_answers, self.panel_locks, self.tests_builds = {}, {}, {}
         self.heals_build = 0
         self.heal_sources = None
         self.cond = threading.Condition()
