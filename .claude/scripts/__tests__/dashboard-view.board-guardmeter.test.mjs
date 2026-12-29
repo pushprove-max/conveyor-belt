@@ -65,3 +65,39 @@ test('Board: the pause line and the weekly meter name the same guard after a gua
   assert.equal(lim.querySelector('.board-guard').style.left, '50%', 'the meter marks the same guard');
   assert.doesNotMatch(lim.textContent, /no automatic pause set/);
 });
+
+// Bug it catches (F3): Pause and stop announced "no automatic pause set" and hid the guard marker when Claude had no weekly reading.
+test('Board: a configured Claude guard stays announced and marked when the weekly reading is unavailable', () => {
+  const d = full(), b = d.panels.board.data;
+  Object.assign(b, { state: 'running', control: { ...b.control, guard: 90 }, guard: { ...b.guard, at: 90, reading: null }, limit: { pct: null, from: 'loop' } });
+  d.panels.machine.data.projects[0].guard = 90;
+  d.panels.health.data.limits = [];
+  d.panels.health.data.accounts = { list: [] };
+  d.panels.health.data.limit = { usedPct: null, resetsAt: null, readAt: null };
+  const w = v2({ query: '?tab=overview&view=board' }); next(w, d);
+  const meter = shown(w, 'board-loop').querySelector('[data-figure="limit"] .board-meter');
+  assert.match(meter.getAttribute('aria-label'), /weekly limit not read, Conveyor pauses when the weekly limit reaches 90 percent/);
+  assert.doesNotMatch(meter.getAttribute('aria-label'), /no automatic pause set/);
+  assert.equal(meter.querySelector('.board-guard').style.left, '90%');
+});
+
+// Bug it catches (E3): Pause and stop drew the weekly guard marker on the five-hour usage scale when weekly usage was unavailable.
+test('Board: weekly guard marker is hidden on the five-hour scale but still announced', () => {
+  const d = full(), b = d.panels.board.data;
+  Object.assign(b, {
+    state: 'running',
+    control: { ...b.control, guard: 90 },
+    guard: { ...b.guard, at: 90, reading: null, window: 'five_hour', fiveHourReading: 95, fiveHourResetsAt: '2026-12-29T23:00:00Z' },
+    limit: { pct: null, from: 'loop' },
+  });
+  d.panels.machine.data.projects[0].guard = 90;
+  d.panels.health.data.limits = [];
+  d.panels.health.data.accounts = { list: [] };
+  d.panels.health.data.limit = { usedPct: null, resetsAt: null, readAt: null };
+  const w = v2({ query: '?tab=overview&view=board' }); next(w, d);
+  const meter = shown(w, 'board-loop').querySelector('[data-figure="limit"] .board-meter');
+  assert.match(meter.getAttribute('aria-label'), /95 percent of the Claude five-hour limit used, Conveyor pauses when the weekly limit reaches 90 percent/);
+  assert.doesNotMatch(meter.getAttribute('aria-label'), /no automatic pause set/);
+  assert.equal(meter.querySelector('.board-guard'), null, 'weekly guard marker must not sit on the five-hour scale');
+  assert.ok(!meter.classList.contains('over'), 'five-hour usage must not trigger the weekly guard over state');
+});

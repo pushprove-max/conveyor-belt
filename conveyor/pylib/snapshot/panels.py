@@ -37,6 +37,7 @@ from .jqv import (
     truth,
 )
 from .panels_hist import (
+    _health_limit,
     _issue_key,
     _landed_cards,
     _link,
@@ -425,9 +426,8 @@ def _health_record(r):
     }
 
 
-def _panel_health(conv, records, cerr, lim, fm, upd, conv_upd, cli_versions):
-    lim_obj = g(lim, "limit")
-    lim_no_hist = {k: v for k, v in lim_obj.items() if k != "history"} if isinstance(lim_obj, dict) else lim_obj
+def _panel_health(conv, records, cerr, lim, fm, upd, conv_upd, cli_versions, at_ts=None):
+    lim_no_hist = _health_limit(g(lim, "limit"), at_ts)
     plugin_bugs = [
         {"repo": p, "projects": g(f, "projects"), "count": pb,
          "file": g(f, "pluginBugsFile"), "url": g(f, "pluginBugsUrl"),
@@ -631,7 +631,7 @@ def _build_full_panels(conv, lim, dec, lanes, fm, kinds, sd0, upd, conv_upd, cli
         },
         "declined": _panel_declined(records, cerr),
         "belt3d": _panel_belt3d(records, cerr, host_name, belt, waiting, blocked, landed),
-        "health": _panel_health(conv, records, cerr, lim, fm, upd, conv_upd, cli_versions),
+        "health": _panel_health(conv, records, cerr, lim, fm, upd, conv_upd, cli_versions, at_ts),
         "lanes": _panel_lanes(lanes, cerr, records, belt, waiting, blocked, landed),
         "cost": _panel_cost(records, cerr, lim),
         "board": _repo_panel(records, cerr, lambda r: _board_of(r, host_name), extra=runs, others_extra=runs),
@@ -821,8 +821,13 @@ def _claude_limit_rows(doc):
     def add(item, is_limit=False):
         email = item.get("email") if isinstance(item.get("email"), str) and item.get("email") else None
         machine = None if item.get("machine") is None else str(item.get("machine"))
-        name = item.get("name") if isinstance(item.get("name"), str) and item.get("name") else "default"
-        aliases = [name, *(a for a in each(item.get("listedAs"), True) if isinstance(a, str) and a)]
+        raw_name = item.get("name") if isinstance(item.get("name"), str) and item.get("name") else None
+        name = raw_name or "default"
+        listed = [a for a in each(item.get("listedAs"), True) if isinstance(a, str) and a]
+        if item.get("default") is True:
+            aliases = [None, *listed, *([raw_name] if raw_name and raw_name != "default" else [])]
+        else:
+            aliases = [raw_name, *listed]
         login_set = {(machine, a) for a in aliases}
         by_email = next((r for r in rows if email and r["email"] == email), None)
         by_login = next((r for r in rows if (login_set & r["logins"]) and (not email or not r["email"] or r["email"] == email)), None)
@@ -866,14 +871,15 @@ def _claude_limit_rows(doc):
     for x in logins:
         add(x, is_limit=False)
     for x in limits:
-        add({"machine": host_name, "name": x.get("account") or "default", "email": x.get("email"),
+        acct = x.get("account") if isinstance(x.get("account"), str) and x.get("account") else None
+        add({"machine": host_name, "name": acct, "default": acct is None, "email": x.get("email"),
              "pct": x.get("pct"), "readAt": x.get("readAt")}, is_limit=True)
     if isinstance(hl, dict) and isnum(hl.get("usedPct")):
         hl_email = g(hl, "account", "email")
         hl_email = hl_email if isinstance(hl_email, str) and hl_email else None
         covered = any(r["email"] == hl_email for r in rows) if hl_email else has_local_login
         if not covered and (hl_email or limits or rows):
-            add({"machine": None, "name": "default", "email": hl_email, "usedPct": hl["usedPct"],
+            add({"machine": None, "name": None, "default": True, "email": hl_email, "usedPct": hl["usedPct"],
                  "resetsAt": hl.get("resetsAt"), "readAt": hl.get("readAt")}, is_limit=False)
     name_counts = {}
     for r in rows:

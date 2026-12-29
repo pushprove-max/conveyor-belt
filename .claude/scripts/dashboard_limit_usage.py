@@ -293,6 +293,15 @@ def foreman_sessions(host, checkout, *, history=False):
     return sids
 
 
+def live_ag_groups(groups, now):
+    """Drop Antigravity weekly or five-hour buckets whose reset time has passed (or cannot be parsed)."""
+    engine = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
+    if engine not in sys.path:
+        sys.path.insert(0, engine)
+    from pylib.snapshot.panels_hist import live_ag_groups as _live
+    return _live(groups, now)
+
+
 def snapshot_usage(snapshot, now):
     """Keep the newest live window per login across the projects in one Board collect."""
     account = active_folder()
@@ -318,6 +327,8 @@ def snapshot_usage(snapshot, now):
             body = {"seven_day": {"utilization": pct, "resets_at": row.get("resetsAt")},
                     "five_hour": {"utilization": row.get("fiveHourPct"), "resets_at": row.get("fiveHourResetsAt")}}
             claude[email] = {"body": body, "bodyAt": at}
+    if isinstance(antigravity, dict) and "groups" in antigravity:
+        antigravity = {**antigravity, "groups": live_ag_groups(antigravity.get("groups"), now)}
     active = claude.get(account["email"])
     return {"account": account, "claude": claude, "codex": codex, "antigravity": antigravity,
             "skip": bool(active and now - active["bodyAt"] < ACCOUNT_TTL)}

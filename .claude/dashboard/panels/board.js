@@ -477,12 +477,12 @@
       lim.dataset.figure = r.cli === 'claude' ? 'limit' : `limit-${r.cli}`;
       const meter = h('span', 'board-meter');
       meter.setAttribute('role', 'img');
-      meter.setAttribute('aria-label', `${pct === null ? `${r.shortLabel} weekly limit not read` : `${Math.round(pct)} percent of the ${r.shortLabel} ${hasFive ? 'five-hour' : 'weekly'} limit used`}${hasWeek && rGuard !== null ? `, Conveyor pauses when the weekly limit reaches ${rGuard} percent` : ', no automatic pause set'}`);
+      meter.setAttribute('aria-label', `${pct === null ? `${r.shortLabel} weekly limit not read` : `${Math.round(pct)} percent of the ${r.shortLabel} ${hasFive ? 'five-hour' : 'weekly'} limit used`}${rGuard !== null ? `, Conveyor pauses when the weekly limit reaches ${rGuard} percent` : ', no automatic pause set'}`);
       const track = h('span', 'meter'), fill = h('span', 'meter-fill');
       fill.style.transform = `scaleX(${pct === null ? 0 : Math.max(0, Math.min(100, pct)) / 100})`;
       track.append(fill); meter.append(track);
       if (hasWeek && rawPct !== null && rGuard !== null && rawPct >= rGuard) meter.classList.add('over');
-      if (hasWeek && rGuard !== null) { const mark = h('span', 'board-guard'); mark.style.left = `${rGuard}%`; meter.append(mark); }
+      if (!hasFive && rGuard !== null) { const mark = h('span', 'board-guard'); mark.style.left = `${rGuard}%`; meter.append(mark); }
       lim.append(h('span', 'board-label', r.label), meter, h('span', 'board-value', hasWeek ? `${Math.round(pct)}%` : hasFive ? `${Math.round(pct)}% (5h)` : 'not read'));
       const useLimitState = r.cli === 'claude' && d.limit && (claudeCount === 1 || !r.readAt || r.readAt === d.limit.readAt);
       const baseState = useLimitState ? d.limit.state : null;

@@ -197,6 +197,38 @@ test('usageRows includes uncovered Board Claude logins and disambiguates duplica
   };
   const oneAlias = R.usageRows(machine, null, aliased, [], null, { SEATS: [] }).filter((r) => r.cli === 'claude');
   assert.deepEqual(Array.from(oneAlias, (r) => [r.week.pct, r.error]), [[68, 'HTTP 401']]);
+
+  // Bug it catches (F2, E2): a signed-out named account pointing at ~/.claude (default: true, listedAs: ['work'])
+  // stayed on a second row beside the implicit default build account once it lost its email.
+  const defaultNamed = {
+    host: { name: 'buildbox', local: false },
+    limits: [
+      { repo: 'p0', account: null, email: 'build@example.com', pct: 68, readAt: '2026-12-29T18:00:00Z', uses: ['build'] },
+      { repo: 'p0', account: 'work', email: null, pct: null, readAt: null, uses: ['review'] },
+    ],
+    accounts: { list: [{ machine: 'buildbox', name: 'work', listedAs: ['work'], default: true, email: null, usedPct: null, error: 'HTTP 401' }] },
+  };
+  const oneDefault = R.usageRows(machine, null, defaultNamed, [], null, { SEATS: [] }).filter((r) => r.cli === 'claude');
+  assert.deepEqual(Array.from(oneDefault, (r) => [r.week.pct, r.error]), [[68, 'HTTP 401']]);
+
+  // Bug it catches (E1): a named account pointing at ~/.claude (default: true) collided with a separate account
+  // literally named "default" at ~/.claude-other, merging the rows and copying the signed-out error.
+  const defaultCollision = {
+    host: { name: 'buildbox', local: false },
+    limits: [
+      { repo: 'p0', account: 'default', email: 'other@example.com', pct: 20, readAt: '2026-12-29T18:00:00Z', uses: ['build'] },
+      { repo: 'p0', account: 'work', email: 'work@example.com', pct: 68, readAt: '2026-12-29T18:00:00Z', uses: ['review'] },
+    ],
+    accounts: { list: [
+      { machine: 'buildbox', name: 'default', listedAs: ['default'], default: false, email: 'other@example.com', usedPct: 20, readAt: '2026-12-29T18:00:00Z' },
+      { machine: 'buildbox', name: 'work', listedAs: ['work'], default: true, email: null, usedPct: null, error: 'HTTP 401' },
+    ] },
+  };
+  const twoDistinct = R.usageRows(machine, null, defaultCollision, [], null, { SEATS: [] }).filter((r) => r.cli === 'claude');
+  assert.deepEqual(Array.from(twoDistinct, (r) => [r.email, r.week.pct, r.error ?? null]), [
+    ['other@example.com', 20, null],
+    ['work@example.com', 68, 'HTTP 401'],
+  ]);
 });
 
 // Bug it catches (#4510 E17): Antigravity Claude and GPT visibility depended on project order and omitted the group

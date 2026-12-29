@@ -447,33 +447,8 @@ def _ag_fresh(kept, now):
     return isinstance(at, (int, float)) and -ANTIGRAVITY_TIMEOUT <= now - at < _usage.ACCOUNT_TTL
 
 
-def _live_ag_groups(groups, now):
-    if not isinstance(groups, list):
-        return groups
-    out = []
-    for grp in groups:
-        if not isinstance(grp, dict):
-            continue
-        item = dict(grp)
-        reset = item.get("resetsAt")
-        if isinstance(reset, str) and reset:
-            ep = _usage.epoch(reset)
-            if ep is None or ep <= now:
-                item["usedPct"] = None
-                item["resetsAt"] = None
-        five = item.get("fiveHour")
-        if isinstance(five, dict):
-            end = five.get("end")
-            if isinstance(end, str) and end:
-                ep = _usage.epoch(end)
-                if ep is None or ep <= now:
-                    item["fiveHour"] = None
-        out.append(item)
-    return out
-
-
 def _ag_response(kept, now):
-    return {"readAt": kept.get("readAt"), "groups": _live_ag_groups(kept.get("groups"), now),
+    return {"readAt": kept.get("readAt"), "groups": _usage.live_ag_groups(kept.get("groups"), now),
             "installed": True, "error": kept.get("error")}
 
 

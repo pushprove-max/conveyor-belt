@@ -53,9 +53,11 @@ export const fitWidth = (line: Line, w: number): Line => {
 }
 
 // Text on the left, a value pushed to the right edge of `w` columns; the left is cut first, the right kept whole.
+// When the left is empty, the right needs no spare columns and is cut only if wider than `w`.
 export const spread = (left: Line, right: Seg | Line | null, w: number): Line => {
   const r = right ? (Array.isArray(right) ? right : [right]) : []
   const rw = cols(plain(r))
+  if (!left.length) return !r.length ? [] : rw > w ? fitWidth(r, w) : rw === w ? r : [{ t: ' '.repeat(w - rw) }, ...r]
   if (!r.length || rw + 3 > w) return fitWidth(left, w)
   const l = fitWidth(left, w - rw - 2)
   return [...l, { t: ' '.repeat(w - cols(plain(l)) - rw) }, ...r]

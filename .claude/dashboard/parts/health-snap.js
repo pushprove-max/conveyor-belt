@@ -44,7 +44,15 @@
   function accounts(d, projects, oldReading) {
     const groups = [], uses = { build: 'build and fix', review: 'reviews' };
     const host = d.host.local ? null : d.host.name;
-    const aliasesOf = (item) => [...new Set([item.name, ...(Array.isArray(item.listedAs) ? item.listedAs : [])].filter((n) => typeof n === 'string' && n))];
+    // The implicit default folder (~/.claude, alias null) is kept distinct from a literal account named "default".
+    const aliasesOf = (item) => {
+      const listed = Array.isArray(item.listedAs) ? item.listedAs.filter((n) => typeof n === 'string' && n) : [];
+      const name = typeof item.name === 'string' && item.name ? item.name : null;
+      const base = item.default === true
+        ? [null, ...listed, ...(name && name !== 'default' ? [name] : [])]
+        : [name, ...listed];
+      return [...new Set(base)];
+    };
     const hasLogin = (g, item) => {
       const names = aliasesOf(item);
       return g.logins.some((l) => l.machine === item.machine && (l.aliases || [l.name]).some((n) => names.includes(n)));
@@ -114,7 +122,7 @@
     const limitsIn = Array.isArray(d.limits) ? d.limits : [];
     for (const l of limitsIn) {
       if (!l || typeof l !== 'object') continue;
-      const a = add({ machine: host, name: l.account || 'default', email: l.email, usedPct: l.pct, readAt: l.readAt }, true);
+      const a = add({ machine: host, name: l.account || 'default', default: !l.account, email: l.email, usedPct: l.pct, readAt: l.readAt }, true);
       for (const seat of Array.isArray(l.uses) ? l.uses : []) a.seats.add(`cards of ${l.repo}: ${uses[seat] || seat}`);
       const guard = window.CT_SHELL.weeklyGuard(l.repo, projects);
       if (guard !== null) a.guards.add(guard);
@@ -124,7 +132,7 @@
       const hlEmail = typeof hl.account?.email === 'string' && hl.account.email ? hl.account.email : null;
       const covered = hlEmail ? groups.some((g) => g.email === hlEmail) : hasLocalLogin;
       if (!covered && (hlEmail || limitsIn.length || groups.length)) {
-        add({ machine: null, name: 'default', email: hlEmail, usedPct: hl.usedPct, resetsAt: hl.resetsAt, readAt: hl.readAt, fiveHourPct: hl.fiveHour?.usedPct });
+        add({ machine: null, name: 'default', default: true, email: hlEmail, usedPct: hl.usedPct, resetsAt: hl.resetsAt, readAt: hl.readAt, fiveHourPct: hl.fiveHour?.usedPct });
       }
     }
     return groups;

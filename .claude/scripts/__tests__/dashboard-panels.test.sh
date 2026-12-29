@@ -78,6 +78,15 @@ q '.panels.metrics.data.limitHistory' '[]' "a limit part from before the reset s
 parts "{\"limit\": {\"usedPct\": 80, \"resetsAt\": \"$(iso $((NOW + 600)))\", \"history\": $ROWS}}" "$(snap)"
 q '.panels.metrics.data.limitHistory' "$(jq -c . <<<"$ROWS")" "a limit part of this week keeps its readings"
 
+# Bug it catches (E4): a --publish after an Antigravity bucket's reset reused the kept limit part, so On the Belt
+# and /pulse's limit.json still showed "Limit reached" until the next full collect.
+parts "{\"limit\": {\"usedPct\": 20, \"antigravity\": {\"readAt\": \"$AT\", \"installed\": true, \"error\": null, \"groups\": [{\"name\": \"Gemini Models\", \"usedPct\": 100, \"resetsAt\": \"$(iso $((NOW - 60)))\", \"fiveHour\": {\"usedPct\": 40, \"end\": \"$(iso $((NOW + 600)))\"}}]}}} " "$(snap)"
+q '.panels.health.data.limit.antigravity.groups[0] | [.usedPct, .resetsAt, .fiveHour.usedPct]' '[null,null,40]' "expired Antigravity weekly bucket cleared on republish"
+ag_lim=$(panels limit | sed -n '1p' | jq -c '.antigravity.groups[0] | [.usedPct, .resetsAt, .fiveHour.usedPct]')
+[ "$ag_lim" = '[null,null,40]' ] || fail "panels limit kept expired Antigravity bucket: $ag_lim"
+parts "{\"limit\": {\"usedPct\": 20, \"antigravity\": {\"readAt\": \"$AT\", \"installed\": true, \"error\": null, \"groups\": [{\"name\": \"Gemini Models\", \"usedPct\": 100, \"resetsAt\": \"$(iso $((NOW + 600)))\", \"fiveHour\": {\"usedPct\": 40, \"end\": \"$(iso $((NOW - 60)))\"}}]}}}" "$(snap)"
+q '.panels.health.data.limit.antigravity.groups[0] | [.usedPct, .fiveHour]' '[100,null]' "live weekly bucket kept and expired five-hour bucket cleared on republish"
+
 # Bug it catches: the machine head showed yesterday's all-projects pause after picking resumed: one project's snapshot
 # of today runs with the $800 limit while another's, still from before midnight, holds its pause under the same limit.
 # The build machine is in New York and the Board in UTC: 11:58 p.m. and 12:01 a.m. there (its day) are one UTC date.

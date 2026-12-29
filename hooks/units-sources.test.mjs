@@ -582,4 +582,21 @@ test('Machine details draws one Weekly meter per CLI without clipping at 40 colu
   const unreadFlat = unread24.join('\n').replace(/ *\n */g, ' ')
   assert.match(unreadFlat, /Antigravity \(Gemini Models\) not read/)
   assert.match(unreadFlat, /Antigravity \(Claude and GPT models\) not read/)
+
+  // Bug it catches (F5, E5): at 22 columns spread() dropped a 20-column five-hour gauge + "100% (5h)" value
+  // because it required spare columns even with an empty left side.
+  const fiveFull = parseLimit(JSON.stringify({
+    antigravity: { readAt: ago(1), error: null, groups: [
+      { name: 'Gemini Models', usedPct: null, resetsAt: null, fiveHour: { usedPct: 100, end: ago(-60) } },
+    ] },
+  }))
+  const dock22 = paneParts({ ...s, limit: fiveFull }, 22, 0, true).rest.map(plain)
+  assert.ok(dock22.every(l => cols(l) <= 22), dock22.join('\n'))
+  assert.match(dock22.join('\n'), /Antigravity\n  ▰{10} 100% \(5h\)/)
+  const dock20 = paneParts({ ...s, limit: fiveFull }, 20, 0, true).rest.map(plain)
+  assert.ok(dock20.slice(1, 5).every(l => cols(l) <= 20), dock20.slice(1, 5).join('\n'))
+  assert.match(dock20.join('\n'), /Antigravity\n▰{10} 100% \(5h\)/)
+  const dock18 = paneParts({ ...s, limit: fiveFull }, 18, 0, true).rest.map(plain)
+  assert.ok(dock18.slice(1, 5).every(l => cols(l) <= 18), dock18.slice(1, 5).join('\n'))
+  assert.match(dock18.join('\n'), /Antigravity\n▰{10} 100% \(…/)
 })

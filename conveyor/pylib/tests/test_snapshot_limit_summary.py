@@ -146,14 +146,72 @@ class LimitSummaryTest(unittest.TestCase):
         self.assertEqual((summary["claude"][0]["usedPct"], summary["claude"][0]["error"]), (68, "HTTP 401"))
         self.assertIn("antigravity", summary)
 
+    def test_default_flag_merges_named_account_pointing_at_default_folder(self):
+        # Bug it catches (F2, E2): panels_views dropped default and limit_summary ignored it, so a signed-out
+        # named account pointing at ~/.claude appeared twice beside the implicit default build account once it lost its email.
+        from pylib.snapshot import panels_views
+        lim = {"accounts": {"here": [], "host": {"name": "buildbox", "error": None, "accounts": [
+            {"name": "work", "listedAs": ["work"], "email": None, "usedPct": None, "error": "HTTP 401", "default": True},
+        ]}}}
+        accts = panels_views._accounts_of([], lim)["list"]
+        self.assertTrue(accts[0]["default"])
+        doc = {"panels": {
+            "health": {"data": {
+                "host": {"name": "buildbox", "local": False},
+                "accounts": {"list": accts},
+                "limits": [
+                    {"repo": "p0", "account": None, "email": "shared@example.com", "pct": 68, "readAt": AT},
+                    {"repo": "p0", "account": "work", "email": None, "pct": None, "readAt": None},
+                ],
+                "limit": {"usedPct": 68, "resetsAt": AT, "readAt": AT, "reading": "fresh", "account": {"email": "shared@example.com"}},
+            }},
+            "metrics": {"data": {"limitProjection": {"ptsPerHour": 1, "projectedPct": 70, "hoursToReset": 2}}},
+            "machine": {"data": {"projects": [{"repo": "p0", "models": {"builder": {"cli": "claude"}}}]}},
+            "board": {"data": {"repo": "p0", "modelSettings": {}}},
+        }}
+        summary = snapshot_panels.limit_summary(doc)
+        self.assertEqual(len(summary["claude"]), 1)
+        self.assertEqual((summary["claude"][0]["usedPct"], summary["claude"][0]["error"]), (68, "HTTP 401"))
+
+    def test_implicit_default_does_not_collide_with_account_named_default(self):
+        # Bug it catches (E1): a named account pointing at ~/.claude (default: True) collided with a separate account
+        # literally named "default" at ~/.claude-other, merging them and copying the signed-out error.
+        from pylib.snapshot import panels_views
+        lim = {"accounts": {"here": [], "host": {"name": "buildbox", "error": None, "accounts": [
+            {"name": "default", "listedAs": ["default"], "email": "other@example.com", "usedPct": 20, "readAt": AT, "default": False},
+            {"name": "work", "listedAs": ["work"], "email": None, "usedPct": None, "error": "HTTP 401", "default": True},
+        ]}}}
+        accts = panels_views._accounts_of([], lim)["list"]
+        doc = {"panels": {
+            "health": {"data": {
+                "host": {"name": "buildbox", "local": False},
+                "accounts": {"list": accts},
+                "limits": [
+                    {"repo": "p0", "account": "default", "email": "other@example.com", "pct": 20, "readAt": AT},
+                    {"repo": "p0", "account": "work", "email": "work@example.com", "pct": 68, "readAt": AT},
+                ],
+                "limit": {"usedPct": 20, "resetsAt": AT, "readAt": AT, "reading": "fresh", "account": {"email": "other@example.com"}},
+            }},
+            "metrics": {"data": {"limitProjection": {"ptsPerHour": 1, "projectedPct": 70, "hoursToReset": 2}}},
+            "machine": {"data": {"projects": [{"repo": "p0", "models": {"builder": {"cli": "claude"}}}]}},
+            "board": {"data": {"repo": "p0", "modelSettings": {}}},
+        }}
+        summary = snapshot_panels.limit_summary(doc)
+        self.assertEqual(len(summary["claude"]), 2)
+        by_acct = {c["account"]: c for c in summary["claude"]}
+        self.assertEqual((by_acct["default"]["usedPct"], by_acct["default"]["error"]), (20, None))
+        self.assertEqual((by_acct["work"]["usedPct"], by_acct["work"]["error"]), (68, "HTTP 401"))
+
     def test_snapshot_cache_fact_overrides_daemon_xdg_cache_home(self):
-        # Bug it catches (#4510 E1): snapshot assemble.py and hostcli.backoff ignored the caller's cache fact.
+        # Bug it catches (#4510 E1, F1): snapshot assemble.py and hostcli.backoff ignored the caller's cache fact.
+        import io
         import json
         import tempfile
+        import time
         from unittest import mock
 
+        from pylib.snapshot import assemble, healthin, hostcli
         from pylib.snapshot import facts as snap_facts
-        from pylib.snapshot import healthin, hostcli
         with tempfile.TemporaryDirectory() as tmp:
             daemon_cache = os.path.join(tmp, "daemon")
             caller_cache = os.path.join(tmp, "caller")
@@ -166,7 +224,17 @@ class LimitSummaryTest(unittest.TestCase):
                 json.dump({"accounts": [{"name": "work", "configDir": acct_dir}]}, fh)
             f = snap_facts.Facts.for_project(tmp, tmp, "p0", host_file)
             f.home = home
+            f.clibin = {"antigravity": "/bin/agy"}
+            f.o["panel"] = "live"
             usage = healthin.dashboard(f)
+            now = int(time.time())
+            for root, pct in ((daemon_cache, 99.0), (caller_cache, 42.0)):
+                ag_dir = os.path.join(root, "conveyor", "accounts")
+                os.makedirs(ag_dir, exist_ok=True)
+                with open(os.path.join(ag_dir, "antigravity-limit.json"), "w") as fh:
+                    json.dump({"at": now, "readAt": usage.iso(now), "error": None, "groups": [
+                        {"name": "Gemini Models", "usedPct": pct, "resetsAt": usage.iso(now + 600), "fiveHour": None}
+                    ]}, fh)
             with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": daemon_cache}):
                 f.o["cache"] = ""
                 self.assertEqual(usage.accounts_cache(f.home, f.o.get("cache")), os.path.join(home, ".cache", "conveyor", "accounts"))
@@ -176,6 +244,17 @@ class LimitSummaryTest(unittest.TestCase):
                 with open(path, "w") as fh:
                     json.dump({"error": "rate limited (429)", "next": 9999999999}, fh)
                 self.assertTrue(hostcli.backoff(f, ["work"]))
+                with mock.patch.object(f, "which", return_value="/bin/agy"), \
+                        mock.patch.object(assemble, "build_live", return_value={"cost": {}}), \
+                        mock.patch.object(assemble, "readcontrol", return_value={}), \
+                        mock.patch.object(assemble.records, "ctlfacts", return_value={}), \
+                        mock.patch.object(healthin, "refreshmode", side_effect=lambda _f, out, _live: out), \
+                        mock.patch.object(usage, "codex", return_value={"readAt": None}), \
+                        mock.patch.object(usage, "build_host_cost", return_value={}), \
+                        mock.patch.object(usage._requests.shutil, "which", return_value="/bin/agy"), \
+                        mock.patch.object(usage._requests.subprocess, "run", side_effect=AssertionError("fresh cache must not rerun agy")):
+                    built = assemble.build(f, io.StringIO())
+                self.assertEqual(built["antigravityLimit"]["groups"][0]["usedPct"], 42.0)
                 f.o["cache"] = os.path.join(tmp, "other")
                 self.assertFalse(hostcli.backoff(f, ["work"]))
 

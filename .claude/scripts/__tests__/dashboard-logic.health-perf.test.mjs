@@ -236,3 +236,44 @@ test('Health merges a signed-out login matched through listedAs', () => {
   assert.equal(groups[0].errors[0].error, 'HTTP 401');
 });
 
+// Bug it catches (F2, E2): a signed-out named account pointing at ~/.claude (default: true, listedAs: ['work'])
+// stayed on a second row beside the implicit default build account in Health Status once it lost its email.
+test('Health merges a signed-out named account marked default', () => {
+  const groups = accounts({
+    host: { name: 'buildbox', local: false },
+    accounts: { list: [
+      { machine: 'buildbox', name: 'work', listedAs: ['work'], default: true, email: null, error: 'HTTP 401' },
+    ] },
+    limits: [
+      { repo: 'p0', account: null, email: 'shared@example.com', pct: 68, readAt: '2026-12-29T18:05:00Z' },
+      { repo: 'p0', account: 'work', email: null, pct: null, readAt: null },
+    ],
+  }, [{ repo: 'p0', guard: 90 }], () => false);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].email, 'shared@example.com');
+  assert.equal(groups[0].usedPct, 68);
+  assert.equal(groups[0].errors[0].error, 'HTTP 401');
+});
+
+// Bug it catches (E1): a named account pointing at ~/.claude (default: true) collided with a separate account
+// literally named "default" at ~/.claude-other in Health Status.
+test('Health keeps implicit default separate from an account literally named default', () => {
+  const groups = accounts({
+    host: { name: 'buildbox', local: false },
+    accounts: { list: [
+      { machine: 'buildbox', name: 'default', listedAs: ['default'], default: false, email: 'other@example.com', usedPct: 20, readAt: '2026-12-29T18:00:00Z' },
+      { machine: 'buildbox', name: 'work', listedAs: ['work'], default: true, email: null, error: 'HTTP 401' },
+    ] },
+    limits: [
+      { repo: 'p0', account: 'default', email: 'other@example.com', pct: 20, readAt: '2026-12-29T18:00:00Z' },
+      { repo: 'p0', account: 'work', email: 'work@example.com', pct: 68, readAt: '2026-12-29T18:05:00Z' },
+    ],
+  }, [{ repo: 'p0', guard: 90 }], () => false);
+  assert.equal(groups.length, 2);
+  const byEmail = new Map(groups.map((g) => [g.email, g]));
+  assert.equal(byEmail.get('other@example.com').usedPct, 20);
+  assert.equal(byEmail.get('other@example.com').errors.length, 0);
+  assert.equal(byEmail.get('work@example.com').usedPct, 68);
+  assert.equal(byEmail.get('work@example.com').errors[0].error, 'HTTP 401');
+});
+

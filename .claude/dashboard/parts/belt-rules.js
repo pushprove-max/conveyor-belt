@@ -19,12 +19,21 @@
     const logins = list(health?.accounts?.list).filter((x) => x && typeof x === 'object');
     const hasLocalLogin = logins.some((x) => x.machine == null);
     // A login without an email joins the row that holds its machine and login name (or host alias), as on Health Status.
+    // The implicit default folder (~/.claude, alias null) is kept distinct from a literal account named "default".
     const byLogin = new Map();
-    const aliasesOf = (name, listed) => [...new Set([name || 'default', ...list(listed).filter((n) => typeof n === 'string' && n)])];
-    const loginMatches = (x, machineName, name) => (x.machine ?? null) === machineName
-      && aliasesOf(x.name, x.listedAs).includes(name || 'default');
-    const claudeKey = (email, machineName, name, listed) => {
-      const loginKeys = aliasesOf(name, listed).map((a) => `claude:${machineName ?? ''}:${a}`);
+    const aliasesOf = (name, listed, isDefault) => {
+      const listedNames = list(listed).filter((n) => typeof n === 'string' && n);
+      const rawName = typeof name === 'string' && name ? name : null;
+      const base = isDefault === true
+        ? [null, ...listedNames, ...(rawName && rawName !== 'default' ? [rawName] : [])]
+        : [rawName, ...listedNames];
+      return [...new Set(base)];
+    };
+    const loginKey = (machineName, alias) => (alias === null ? `claude-default:${machineName ?? ''}` : `claude:${machineName ?? ''}:${alias}`);
+    const loginMatches = (x, machineName, name, isDefault = false) => (x.machine ?? null) === machineName
+      && aliasesOf(x.name, x.listedAs, x.default).includes(isDefault ? null : (typeof name === 'string' && name ? name : null));
+    const claudeKey = (email, machineName, name, listed, isDefault) => {
+      const loginKeys = aliasesOf(name, listed, isDefault).map((a) => loginKey(machineName, a));
       const key = email ? `email:${email}` : loginKeys.map((k) => byLogin.get(k)).find(Boolean) || loginKeys[0];
       for (const k of loginKeys) if (!byLogin.has(k)) byLogin.set(k, key);
       return key;
@@ -139,13 +148,14 @@
             // With several accounts the two guard leaders can be different logins.
             const five = accounts.length <= 1 || !weekly ? g : null;
             const account = a ? a.account : g?.account;
-            const loginName = account || 'default';
-            const matched = logins.filter((x) => (a?.email && x.email ? x.email === a.email : loginMatches(x, hostName, loginName)));
+            const loginName = typeof account === 'string' && account ? account : null;
+            const matched = logins.filter((x) => (a?.email && x.email ? x.email === a.email : loginMatches(x, hostName, loginName, loginName === null)));
             const login = matched.find((x) => x.cards) || matched[0];
             const roles = accounts.length <= 1 ? base.names : list(a.uses).map((use) => ({ build: 'Builder', review: 'Reviewer', fix: 'Fix' })[use] || use);
             const key = a?.email || login?.email;
-            const slotAliases = [...new Set([loginName, ...matched.flatMap((x) => aliasesOf(x.name, x.listedAs))])];
-            const slotKey = claudeKey(key, hostName, loginName, slotAliases);
+            const slotDefault = loginName === null || matched.some((x) => x.default === true);
+            const slotAliases = [...new Set(matched.flatMap((x) => aliasesOf(x.name, x.listedAs, x.default)).filter((n) => typeof n === 'string'))];
+            const slotKey = claudeKey(key, hostName, loginName, slotAliases, slotDefault);
             const rowBase = { ...base, names: roles, machine: hostName, email: key || null, account: account || (accounts.length > 1 ? 'Default account' : null) };
             addReading(slotKey, { ...rowBase, readAt: a?.readAt || g?.readAt, error: login?.error || g?.said,
               week: { pct: a ? a.pct : weekly ? g?.reading : null, mark: project.guard, reset: (weekly && g?.resetsAt) || login?.resetsAt },
@@ -171,7 +181,7 @@
     for (const x of logins) {
       if (!num(x.usedPct) && !x.error) continue;
       const loginName = x.name || 'default';
-      addReading(claudeKey(x.email, x.machine ?? null, loginName, x.listedAs), {
+      addReading(claudeKey(x.email, x.machine ?? null, x.name, x.listedAs, x.default), {
         projects: [], cli: 'claude', title: cliNames.claude, names: [],
         account: loginName, machine: x.machine ?? null, email: x.email || null,
         readAt: x.readAt || null, error: x.error || null,
@@ -183,7 +193,7 @@
       const hlEmail = typeof lim?.account?.email === 'string' && lim.account.email ? lim.account.email : null;
       const covered = hlEmail ? shared.has(`email:${hlEmail}`) : hasLocalLogin;
       if (!covered) {
-        addReading(claudeKey(hlEmail, null, 'default'), {
+        addReading(claudeKey(hlEmail, null, null, [], true), {
           projects: [], cli: 'claude', title: cliNames.claude, names: [],
           account: 'default', machine: null, email: hlEmail,
           readAt: lim?.readAt || null, error: null,
