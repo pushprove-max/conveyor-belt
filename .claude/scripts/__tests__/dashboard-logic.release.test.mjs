@@ -13,6 +13,13 @@ g.window = g;
 vm.createContext(g);
 for (const f of ['parts/release-skip.js', 'panels/release.js']) vm.runInContext(readFileSync(new URL(`../../dashboard/${f}`, import.meta.url), 'utf8'), g);
 const { stateOf, waitsOf, stepMore, machineSaid } = g.mod.rules;
+
+test('fileResult: a suite chip must count a file with two failed cases once and never invent a total', () => {
+  const run = { files: { done: 3, of: 4 }, cases: ['a.js: one', 'a.js: two', 'b.js: three'] };
+  assert.equal(g.mod.rules.fileResult(run).label, '3/4 · 2 failed');
+  delete run.files.of;
+  assert.equal(g.mod.rules.fileResult(run).label, '');
+});
 const HEAD = 'b'.repeat(40), T = '2026-12-01T10:00:00Z';
 const M = { tag: 'v1.2.0', next: '1.3.0', head: HEAD, written: ['1.3.0'], drafts: [] };
 const GREEN = { kind: 'full test', ended: T, state: 'passed', sha: HEAD };

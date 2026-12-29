@@ -386,8 +386,8 @@ const PANELS = [
     title: () => null,
     untitled: () => true,
     rename: (d) => { d.panels.release.data.records[0].release.count = 5; },
-    renamed: (body) => [[body.querySelector('[data-figure="count"]'), '5 changes since'], [body.querySelector('details.release-changes > summary'), 'Show 5 changes']],
-    parts: (row) => [row.querySelector(':scope > .row-main > .title'), row.querySelector(':scope > details.release-changes'), row.querySelector(':scope > .release-change-title')].filter(Boolean),
+    renamed: (body) => [[body.querySelector('[data-figure="count"]'), '5 commits since v1.2.0'], [body.querySelector('details.release-changes > summary'), 'Show 5 changes']],
+    parts: (row) => [row.querySelector('.release-info > strong'), row.querySelector('details.release-changes'), row.querySelector(':scope > .release-change-title')].filter(Boolean),
     churn: (d) => { const m = d.panels.release.data.records[0].release; m.commits = [m.commits[0], { sha: 'c'.repeat(40), subject: 'feat: New thing (#14)' }]; },
     gone: ['change:|A fix'], came: ['change:14|New thing'] },
   // Declined findings: a row a line, by project and id; its title is the finding.

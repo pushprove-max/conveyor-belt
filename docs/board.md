@@ -3813,11 +3813,11 @@ it resets at HH:MM", in your Board time zone. Click **Merge the pull request** a
 
 ## Release
 
-The Release view on Live Floor uses fixed panel widths. It shows one card for each project that releases with
-Conveyor: a project whose `main` has a `docs/releases/` folder. Other projects do not show. When no project releases
+On Live Floor, **Release** shows one card for each project whose `main` has a `docs/releases/` folder.
+Each button acts on its own project. When no project releases
 with Conveyor, the panel says "No project releases with Conveyor."
 
-The answer under the version buttons clears when a run starts or ends.
+The answer in the version box clears when a run starts or ends.
 
 An address that ends with `#release-notes` opens the Release panel. The release
 notes link in `/pulse` has this address. With `?notes=<version>` in the address, the version field of the project that
@@ -3826,16 +3826,17 @@ with that draft shows it. The other projects show their next version. The page t
 that `?notesOf=` names (for that version, or for its next version when that draft is gone). With no `?notesOf=`, it goes
 to the first project that shows that version, or, when none shows it, to the first project in the list that shows notes.
 
-The top row of a card shows the project, its newest release tag (or "No release yet"), the number of changes since that
-tag, and one status. The status is the first of these that applies: Suite failed or Suite passed while the run makes
+The version box shows the project, **Current tag** (or "No release yet"), **Next version**, the number of commits
+since the tag and the release buttons. The status chip shows the first of these that applies: Suite failed or Suite passed while the run makes
 the coverage map or `release-prep` ends after its suite, Suite running (only while its tests run), Drafting notes (or Checking main when the version has
 notes, Setting up the suite while `release-prep` sets up the machine of its suite or uses a pass with no test run, or
 Release under way while `release` runs no tests), Suite failed, Main moved since the suite, Waits on its
 notes card, Released, Notes missing, Suite not run, Ready to release.
 
-Under the top row are three numbered steps. Each step has a mark: done, failed, in progress or to do.
+Below the version box and any Diff Scan warnings, three numbered steps each have a status chip.
 
-1. **Release Notes**: the notes draft `<version>.md` in the state folder, "drafted", or
+1. **Release Notes** has **Preview & Edit Notes** when notes exist and **Show N changes** when there are changes.
+   The step shows the notes draft `<version>.md` in the state folder, "drafted", or
    `docs/releases/<version>.md` on `main`, "written". With neither, the step says "missing: Draft notes writes it".
    The release writes the draft into its release commit as `docs/releases/<version>.md`. A run that an older version
    of Conveyor started can still wait for a card that adds the notes to `main`. Then the step is in progress, names
@@ -3851,8 +3852,8 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    refused, the failure reason shows under Full Release Suite, and **Release** does not count that run as a passed suite. While the suite runs, the measure **Test files** shows the test files done of all the test files, with a bar. A **Release** that uses
    a suite that passed or failed before runs no test file. It shows this bar from that suite's log when the release log
    has file totals. When `release-prep` reused an earlier green run and wrote no release log, the Board has no file
-   total and shows no bar. A red
-   count tile shows the number of files that failed, and their names are under it. **Fixes of this run** is a measure
+   total and shows no bar. When the suite ends with file totals, its chip shows files done out of all files and
+   how many failed. The bar shows passed, failed and remaining files. The step lists the failed files. **Fixes of this run** is a measure
    of the fix cards that landed of all the fix cards. A test case that ran out of time shows as "<case>: timed out". When release-prep runs the failed
    cases again, the step says how many of the failed cases are done, and what runs now, with when it last moved.
    Each failed case runs again one time. The bar then shows the test files of the run now. Under it, a "First run:" heading shows. Below the heading are the number of test
@@ -3868,7 +3869,8 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    suite runs again when their commits are on the branch it tests and no other card is open; "The suite runs again
    now" when Conveyor has started it; or, when a fix card was closed with no landed card, that the release waits for
    the Foreman.
-3. **Release**: the tag and the GitHub release.
+3. **Release** shows the tag and the GitHub release. The **Release** button here and the one in the version box
+   do the same thing. When the button is disabled, the step says why.
 
 When a run stops, each reason that it gave shows under its step: a notes reason under step 1, a suite reason under
 step 2, other reasons under step 3. The reasons show only while the version field has the version of that run.
@@ -3878,9 +3880,9 @@ than the newest tag. If there is none, it is the next minor version after the ne
 version, the card shows the steps and the buttons for that version. When the version has no notes draft in the state
 folder and no notes on `main`, a line under the field says so.
 
-The card has two buttons, in this order. The first writes the notes draft and runs the suite, or runs the suite. Its label follows the state: **Draft notes**,
-**Run the full test suite**, **Run suite again** or **Run again on the new main**. The second is **Release** with the version (for
-example **Release 1.0.0**). Click a button, then click again.
+The first button in the version box writes the notes draft and runs the suite, or runs the suite. Its label follows the state:
+**Draft notes**, **Run the full test suite**, **Run suite again** or **Run again on the new main**.
+**Release** shows the version (for example **Release 1.0.0**). Click the same button twice.
 
 When the button runs the suite, the second click asks "Run the test files one by one or in parallel?". This applies to
 **Draft notes**, **Run the full test suite**, **Run suite again**, **Run again on the new main**, and **Release** when it runs the suite first. Click
@@ -3905,9 +3907,10 @@ rule on this machine, the question has no machine part.
 
 While a run goes on a devbox or a box over ssh, step 2 shows a line with the machine, the box (the lease of a devbox,
 the address of an ssh box), the commit and when the run started. Under it are the steps of that machine, each a chip:
-**Start** (with its time), **Set up** (with its time), **Check out**, **Run**, **Make the
-coverage map** (only when the run makes one), **Bring back results** and **Give back the box**. A finished step is green, the step now is blue. A run on this machine shows no
-such line and no chips.
+**Start**, **Set up**, **Check out**, **Run suite**, **Coverage map** (only when the run makes one), **Bring back**
+and **Give back box**. The chips show the time for each step that has one. A finished step is green, the current
+step is blue and a failed step is red. After the suite ends, step 2 keeps the machine name and chips.
+A run on this machine shows no machine chips.
 
 When the machine fails to start, set up or check out, no test runs. The status is Suite not started. The chip of the
 failed step says why, for example "Start · not logged in to Namespace". One line says what to do. For a login, it says
@@ -3921,7 +3924,7 @@ To release from the panel:
 1. Make sure that the field has the version to release.
 2. If **Release** says "needs the release notes draft <version>.md in the state folder", click **Draft notes**.
    Conveyor writes the draft to `release/<version>.md` in the state folder, then runs the suite on the head of `main`.
-   No card starts, and nothing waits. The notes show under step 1. In `/pulse`, the line `Release notes <version>`
+   No card starts, and nothing waits. In step 1, click **Preview & Edit Notes** to read the notes. In `/pulse`, the line `Release notes <version>`
    on the actions tab ends with a Board address that names the project and the version and ends in
    `#release-notes`. That address opens this panel at those notes, under step 1 of that project
    ([/pulse](units.md#the-actions-tab)). For a version whose notes are already on `main`,
@@ -3942,30 +3945,25 @@ To release from the panel:
    click again. A **Run full test suite** that passed on the head of `main` also counts: step 2 says "The full test
    suite passed on <commit>", and the release uses that pass.
 
-**Release** is disabled until it can run. Its text says what it waits for. For a version that is released already, it
+**Release** is disabled until it can run. The button in the version box says what it waits for. For a version that is released already, it
 says "v<version> is already released". After a run ends, it can still give back its box and remove its work folder.
 Until then, the run button and **Release** stay disabled, and **Release** says "the run of <version> still ends".
 **Release anyway** does not show, and **Release without tests** is off.
 
 `release-prep` scans the changes since the newest tag for known bug patterns ([Releases](releases.md#making-a-release)).
-When the scan found 1 or more warnings, the **Diff Scan Warnings** box appears below the release controls. It says
-the tag and the commit of the scan and how many warnings it found. Under that, it lists the warnings in `items` of
-`release/run.json` (at most 20). The record keeps any further warnings in `more`. For each listed warning, the box
-shows its kind (trap, pattern or cascade), its pattern, its severity when it has one, its file and line, and what it
-found. When the project is on GitHub, the file and line is a link to that line in the commit of the
-scan, so the link still finds the line after it moves on the main branch. When the scan found more warnings than the box lists, the last line says how many it does not
-list. **Open the Diff Scan** under the list opens the [Diff Scan](#diff-scan) panel on the Tests tab, with the focus on
-it.
-Read the warnings before you release. They do not stop the release, and **Release** stays as the notes and the suite
-make it. The box does not show when the scan found no warnings, when the scan failed or when the project has no
-release tag.
+A yellow **Diff Scan Warnings** line below the version box shows the count and a summary of the warnings.
+It gives the kind, pattern, severity when known, file and line. On GitHub, each file link goes to the line in
+the commit that the scan read. Click **Open the Diff Scan** to read the full list in [Diff Scan](#diff-scan) on the Tests tab.
+
+Read the warnings before you release. They do not stop the release. The line does not show when the scan
+found no warnings, when the scan failed or when the project has no release tag.
 
 - **Draft notes**, **Run the full test suite**, **Run suite again** and **Run again on the new main** run `conveyor.sh release-run prep <version>`. Conveyor
   runs `conveyor.sh release-prep <version>` and nothing more. If the version has no notes in the state folder and none
   on `main`, it writes a draft of them to the state folder. Then it runs the suite on the head of `main`: the whole suite, or only some of its files
   ([Releases](releases.md)). An earlier suite run is a release's, a Run full test
   suite's or a Push landed's. When one of them passed on that same commit, no test runs. Step 2 says which: "Reused
-  the green run of <time> on <commit>", "Reran 1 file, reused 2 passed files from <commit>" or "Ran the whole suite".
+  the green run of <time> on <commit>", "Reran 1 file, reused 2 from <commit>" or "Ran the whole suite".
   These buttons do not release.
 - **Release** with the version runs `conveyor.sh release-run <version>`. The second click is your yes to the release.
   When the suite of that version passed on the head of `main`, and `main` did not move after it, Conveyor uses that
@@ -3981,15 +3979,15 @@ release tag.
   tests: click again`. A second click within 5 seconds runs `conveyor.sh release-run skip <version>`, with you as
   `<who>`. After 5 seconds the button forgets the first click. The head of the panel then says "released without the
   test suite". See [A release without the test suite](releases.md#a-release-without-the-test-suite).
-- **Release anyway** shows beside a failed suite on the head of `main`. A release that was refused after that failed
+- **Release anyway** shows in the version box and step 3 for a failed suite on the head of `main`. A release that was refused after that failed
   suite keeps it: step 2 still shows the suite as failed, with its mode. The first click shows the failed files and
   cases. The second click is your yes to release over them: Conveyor runs `conveyor.sh release-run anyway <version>`,
   and the release names you and the failures. The status of the suite stays failed
   ([A release over a failed suite](releases.md#a-release-over-a-failed-suite)).
 
-**Stop** shows while a run is in progress, and while a run waits for other open cards. During a
-run, a second click stops the processes of that run. Conveyor itself continues. During a run on a devbox, the line
-beside it says that Stop stops the run on the devbox and gives the box back.
+**Stop** shows in the version box while a run is in progress. A second click stops the processes of that run.
+Conveyor itself continues. For a devbox, step 2 says that Stop stops the run and gives the box back.
+**Stop** also shows while a run waits for other open cards.
 
 While a run that an older version of Conveyor started waits for its notes card, **Stop** shows in the notes step.
 After a second click, the wait ends. If the run started again before the click arrived, Conveyor stops nothing and the
@@ -4973,7 +4971,7 @@ If no scan found a warning, the heading shows no number. Read each row to see if
 When the scan found no warnings, the row says "no scan warnings". The row also says when no scan ran yet, when the
 last run was a `release`, which runs no scan, when the last run is a `release-prep` that has not written its scan yet,
 when the project has no release tag and when the scan failed, with the reason. The **Open the Diff Scan** link in the
-Release panel's **Diff Scan Warnings** box opens this panel.
+Release panel's **Diff Scan Warnings** line opens this panel.
 
 When the scan has a warning, the row says "These warnings do not stop a release. File a fix card for the real ones and
 dismiss the false ones." Under that line, a legend explains each kind that the table holds: a **Trap** is a pattern

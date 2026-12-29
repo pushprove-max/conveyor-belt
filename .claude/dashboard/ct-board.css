@@ -12,8 +12,6 @@
 .board-push-bad { color: var(--bad); }
 .board-push-line { font-family: var(--mono); color: var(--muted); }
 /* Release: one card per project, with the version and actions above the three steps. */
-.release-steps, .release-go, .release-changes { margin-top: var(--sp-2); }
-.release-steps .step6 { flex: 0 0 auto; }
 .release-line { min-width: 0; overflow-wrap: anywhere; }
 .release-go { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .release-version {
@@ -34,13 +32,8 @@
 .release-change { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; }
 /* A change's title wraps and is never cut. */
 .release-change-title { flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-@media (max-width: 740px) {
-  .release-go { flex-direction: column; align-items: stretch; }
-  .release-version { width: 100%; }
-}
 /* The diff scan's warnings below the controls (parts/release-scan.js). */
-.why-block.release-scan { --why: var(--warn); margin: var(--sp-2) 0; }
-.release-scan-items { margin: var(--sp-1) 0 0 var(--sp-4); padding: 0; overflow-wrap: anywhere; }
+.why-block.release-scan { --why: var(--warn); }
 /* Diff Scan (parts/release-scan.js): each warning card has an Id chip and an inline Dismiss form.
    Dismissed Warnings shows each reason and Keep. The Id's
    rule outranks .row .chip, which lets a chip in a row wrap anywhere. */

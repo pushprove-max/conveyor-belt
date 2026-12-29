@@ -173,18 +173,47 @@
   .board-push-run > :nth-child(3) { order: 1; flex-basis: 100%; }
   .board-push-run > :is(:nth-child(4), :nth-child(5)) { order: 2; }
 }
-.rows.release-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.release-steps > .row { overflow-wrap: anywhere; }
-.release-go { padding: 10px 0; }
-.release-steps .row-main { flex-direction: column; align-items: flex-start; gap: 10px; }
-.release-steps .release-line { max-width: 100%; font-size: var(--fs-sm); }
-.release-steps .step-name { font-size: 13.5px; font-weight: 700; }
-.release-steps .step6, .release-steps .step-chip { max-width: 100%; white-space: normal; }
-.release-scan.why-block { padding: 13px 15px; background: var(--warn-bg); border-left: 4px solid var(--warn); border-radius: 10px; }
-.release-scan .why-label { color: var(--warn); }
-@media (min-width: 741px) {
-  .release-scan.why-block { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
-  .release-scan-open { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
+.row.release-record { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 0; border: 0; background: transparent; }
+.release-record .section-box {
+  display: flex; flex-direction: column; gap: 10px; padding: 13px 15px; border: 1px solid var(--border);
+  border-radius: 10px; background: var(--surface); overflow-wrap: anywhere;
+}
+.release-record .release-head { flex-flow: row wrap; justify-content: space-between; align-items: center; gap: 12px; }
+.release-info, .release-tools, .release-machine-steps, .release-steps .section-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+.release-info .muted-xs, .release-steps .release-line { color: var(--muted); font-size: var(--fs-xs); }
+.release-record .btn { min-height: 26px; padding: 3px 8px; font-size: var(--fs-xs); white-space: normal; }
+.release-info .release-version { padding: 3px; height: 28px; }
+.release-record :is(.release-info, .section-head, .release-machine-steps) .chip > .ico { display: none; }
+.release-info, .release-go, .release-tools > details { min-width: 0; max-width: 100%; }
+.release-tools > details { margin-top: 8px; }
+.release-tools, .release-record .release-go { margin: 0; gap: 6px; }
+.release-tools details[open] { width: 100%; }
+.release-tools summary { list-style: none; max-width: 100%; }
+.release-tools summary::-webkit-details-marker { display: none; }
+.rows.release-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.release-steps .section-head { order: -2; justify-content: space-between; font-weight: 700; font-size: 13.5px; }
+.release-steps .row-meta { margin: 0; }
+.release-steps .segbar { height: 6px; gap: 0; border-radius: 99px; }
+.release-steps > .row > .segbar { order: -1; }
+.release-steps .release-cases { margin-block: 0; font-size: var(--fs-xs); }
+.release-steps [data-figure="suite-mode"] { font-weight: 700; }
+.release-left { background: var(--surface-2); }
+.release-machine-steps { margin: 0; padding: 0; list-style: none; gap: 4px; }
+.release-machine-steps .chip { border-radius: 4px; padding: 2px 6px; font-size: 10px; font-weight: 700; }
+.release-steps [data-step="release"] .release-line { color: var(--text); font-size: var(--fs-sm); }
+.release-steps [data-step="release"] .release-tools { margin-top: auto; }
+.release-scan.why-block {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 13px; margin: 0;
+  background: var(--warn-bg); border: 1px solid var(--warn); border-radius: 8px; color: var(--warn); font-size: var(--fs-sm);
+}
+.release-scan-summary { white-space: nowrap; overflow-x: auto; }
+.release-scan-summary .why-line { display: inline; margin: 0; }
+.release-scan-open { flex: none; }
+@media (max-width: 740px) {
+  .release-scan.why-block { flex-wrap: wrap; }
+  .release-scan-summary { max-width: 100%; }
 }
 @media (max-width: 900px) { .rows.release-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 740px) { .rows.release-steps { grid-template-columns: minmax(0, 1fr); } }
