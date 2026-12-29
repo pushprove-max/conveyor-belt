@@ -55,7 +55,7 @@ window.DASH_APP.part('heals-head', ({ S, h, swap, daysSaid, NOT_READ }) => {
     else swap(head.firstChild, heading);
     ctx.setText(head.querySelector('.sh-pill'), days ? `Expires after ${days} days` : `Days an entry stays: ${NOT_READ}`);
     ctx.setText(head.querySelector('[data-about="drop"]'), dropSaid(days));
-    const at = S.at === null ? null : new Date(S.at).toISOString().replace(/\.\d{3}Z$/, 'Z'), read = side.querySelector('.sh-read');
+    const at = m.readAt, read = side.querySelector('.sh-read');
     read.hidden = at === null;
     if (at !== null && read.dataset.at !== at) { read.dataset.at = at; if (read.lastChild) read.lastChild.replaceWith(ctx.since(at, ' ago')); else read.append('List read ', ctx.since(at, ' ago')); }
   }

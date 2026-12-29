@@ -103,9 +103,8 @@ def shown_part(key, part, repo=None):
     if d is None:
         return part
     if key == 'declined':
-        cut = {x: v for x, v in d.items() if x not in ('heals', 'healParts')}
-        if 'healParts' in d:
-            cut['healsRev'] = [x['rev'] for x in d['healParts']]
+        # Keep the compact healParts so an unchanged list gets its project's latest readAt.
+        cut = {x: v for x, v in d.items() if x != 'heals'}
         if isinstance(d.get('heals'), list):
             cut['healsSummary'] = heals_summary(d['heals'])
         return dict(part, data=cut)

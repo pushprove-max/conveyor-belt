@@ -560,7 +560,15 @@
     const unchanged = sameScopeRev('declined', 'heals', wasRev, wasPartRevs, sameRun);
     const fresh = !partStale.has('declined') && unchanged;
     if (old && Array.isArray(old.heals)) {
-      if (fresh) { keepOne('declined', old, '', true); return; }
+      if (fresh) {
+        // Like serve_rows, only advance the read time of confirmed entries, never a stale /part reply.
+        if (d.healParts && !old.healsStale) {
+          const times = new Map(d.healParts.map((x) => [x.repo, x.readAt]));
+          const heals = old.heals.map((x) => ({ ...x, readAt: times.get(x.repo) }));
+          keepOne('declined', { ...old, heals }, '', true);
+        } else keepOne('declined', old, '', true);
+        return;
+      }
       if (activeTabs().includes('selfheals')) { keepOne('declined', old, '', true); partStale.add('declined'); }
       else partStale.delete('declined');
       if (!unchanged) invalidatePart('declined', null);

@@ -214,20 +214,22 @@ test('data.js polls keep both open lists and do not restart pending reads at the
     declined: { data: { heals: [{ repo, entries: ['entry'] }] } },
   } }) });
   core.alsoAsks = ['selfheals'];
-  function poll(rev) {
+  function poll(rev, readAt) {
     const was = core.last;
     core.last = { cut: false, revs: new Map(), panels: {
       board: { data: { repo, repos } },
       tests: { data: { repo, repos, testsRev: rev, tests: null } },
-      declined: { data: { healParts: [{ repo, rev }] } },
+      declined: { data: { healParts: [{ repo, rev, readAt }] } },
     } };
     core.keepAsked(was);
     core.askParts();
   }
   poll('r1');
   await tick();
+  const confirmed = '2026-12-17T00:00:02Z';
   for (const rev of ['r1', 'r2', 'r2']) {
-    poll(rev);
+    poll(rev, rev === 'r1' ? confirmed : '2026-12-17T00:00:03Z');
+    assert.equal(core.last.panels.declined.data.heals[0].readAt, confirmed, 'a pending revision must not freshen the old list');
     assert.equal(core.last.panels.tests.data.tests.files[0], 'file');
     assert.equal(core.last.panels.declined.data.heals[0].entries[0], 'entry');
     assert.equal(core.waiting({ id: 'tests' }), null);

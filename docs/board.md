@@ -561,7 +561,8 @@ data of each project.
 
 The Board reads the counts from `snapshot --live`. The server reads the Self-heals list when it starts and
 reads each project's entries again when they change. While you wait, the tab shows the last list and when
-the server read it. If a project has no list yet, the tab says **Reading the self-heals list** for that
+the server read it. When you show several projects, **List read** gives the age of the oldest list on the tab.
+If a project has no list yet, the tab says **Reading the self-heals list** for that
 project. You can still see the entries that the Board has for other projects.
 The Self-heals tab shows when a filed issue enters the queue. The Tests tab shows when an Optimize issue
 closes before a card takes it. Both lists update while you keep the tab open.
