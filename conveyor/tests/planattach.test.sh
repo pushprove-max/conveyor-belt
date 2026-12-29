@@ -179,7 +179,8 @@ EOF
   [ "$(cat "$STUB/planlog")" = $'1 1 0\n2 1 1\n3 0 1\n4 0 0' ] \
     || fail "unexpected (call, CONVEYOR_PLAN_REQUIRED, had_plan) sequence: $(cat "$STUB/planlog")"
   grep -qF '# Write your plan before you edit' "$STUB/brief-1" && grep -qF '## Reuse' "$STUB/brief-1" \
-    || fail "small code first build brief missed planbrief or ## Reuse"
+    && grep -qF 'edits of other project files' "$STUB/brief-1" \
+    || fail "small code first build brief missed the project scope of the plan guard or ## Reuse"
   ! grep -qF '# Write your plan before you edit' "$STUB/brief-4" \
     || fail "first-try small docs build brief unexpectedly included planbrief"
 }

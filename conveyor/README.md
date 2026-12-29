@@ -2166,7 +2166,7 @@ Conveyor gives a card's build session `CONVEYOR_PLAN_REQUIRED=1` when `cardgroup
 size and kind are the groups of the rule Pick settings, from the pack's `split` limits, also when that rule is off. The
 rebuild of a push or post-landing repair whose new tests do not fail without the fix gets the same value. With 1, the build brief tells the
 session to write its plan to the file `plan` in the card's briefs folder, and the guard `plan-before-edit.sh` refuses
-other edits until a complete plan (`## Cause` or `## Design`, `## Invariants`, `## Reuse`, and `## Tests`, each with at
+edits to project files until a complete plan (`## Cause` or `## Design`, `## Invariants`, `## Reuse`, and `## Tests`, each with at
 least 20 non-space characters) is in that file. Writes to the plan file itself and to `.conveyor/decision.json` are always
 allowed ([Card sessions](../docs/cards.md)). Every other session gets `CONVEYOR_PLAN_REQUIRED=0`: the first build of a
 `small docs` card and each fix, test fix, rebase and check fix session.
