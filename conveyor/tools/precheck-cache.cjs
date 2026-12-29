@@ -19,8 +19,8 @@ function cache(file) {
     mkdirSync(path.dirname(target), { recursive: true });
     try {
       copyFileSync(full, target, constants.COPYFILE_EXCL);
-      // tsc -b skips sources older than the build info.
-      fs.utimesSync(target, source.atime, source.mtime);
+      // Another card can write newer build info. Make tsc -b compare this card's root hashes.
+      fs.utimesSync(target, source.atime, 0);
       // The dependency copy can be read-only. The compiler must update its private copy.
       fs.chmodSync(target, 0o600);
     } catch (error) {
