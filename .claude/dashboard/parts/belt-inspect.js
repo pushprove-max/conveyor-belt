@@ -328,7 +328,7 @@
   // draws again only when its own signature changed.
   function draw() {
     const c = S.card, ctx = S.ctx, el = S.el, want = R().tabs(c);
-    const sumSig = summarySig(c), tabsSig = JSON.stringify([want, S.tab]), tSig = tabSig(c);
+    const sumSig = summarySig(c), tabsSig = JSON.stringify([want, S.tab]), tSig = tabSig(c) + window.DASH_APP.form();
     if (sumSig === S.sumSig && tabsSig === S.tabsSig && tSig === S.tabSig) return;
     const card = el.querySelector('.insp-card'), tabs = el.querySelector('.insp-tabs');
     let hadTop = false;

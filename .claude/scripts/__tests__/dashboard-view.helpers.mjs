@@ -843,7 +843,7 @@ export const fail = (n, h, verdict, cases = ['mergeclean'], tail = null) => ({ c
 const file = (o) => ({ runs: [], timedRuns: 6, failedSteps: 0, flaky: 0, issue: null, slowOnPurpose: null, slower: false, ...o });
 export const TESTS = {
   settings: { slowIssues: false, slower: { share: 0.25, runs: 3, minRuns: 5 }, files: { 'conveyor/tests/e2e.test.sh': { slowOnPurpose: 'runs the whole loop' } },
-    survey: { on: 'off', hour: 3, last: null, next: null } },
+    survey: { on: 'off', hour: 3, last: null, next: null, hostOffset: 0 } },
   files: [
     file({ file: 'conveyor/tests/e2e.test.sh', cpu: 40, median: 39, change: 0.026, runs: [run(40, 30, 509, 1)], lastRun: { sec: 30, cpu: 40, clockPerCpu: 0.75 },
       slowOnPurpose: 'runs the whole loop', usual: 39 }),

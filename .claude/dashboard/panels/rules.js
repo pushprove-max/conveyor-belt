@@ -223,6 +223,13 @@
     // An Undo of Order first an older page saved, with a hold step (orderUndoOld): kept with no Undo. One of a lower
     // cap an older page saved as two steps goes as one (capOne, parts/rules-lanes.js).
     const undo = isUndo(v.undo) && !orderUndoOld(v.what, v.undo) && Array.isArray(v.of) && v.of.every(isStep) ? capOne(v.undo) : null;
+    // A saved schedule can outlive the clock format and zone used when it was saved.
+    if (undo && v.of.length === 1 && v.of[0][0] === 'rules' && v.of[0][1].length === 1) {
+      const [key, value] = v.of[0][1][0].split('=');
+      if ((key === 'quiet' && quietOk(value)) || (key === 'pushbatchwhen' && WORD_BACK.pushbatchwhen(value))) {
+        v.what = words(...v.of[0]);
+      }
+    }
     return Object.assign({}, v, { undo, of: undo ? v.of : null });
   }
   const lastPut = (all) => { try { window.localStorage.setItem(LAST_KEY, JSON.stringify(all)); } catch { /* it then shows for no later visit */ } };

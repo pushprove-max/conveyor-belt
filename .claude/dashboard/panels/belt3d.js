@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The live Factory Floor and its List share one snapshot, selection and inspector.
+// Times use the selected zone.
 // Its part: {repos, belt, queue: {next, held, waiting} | null, needs, landed, byRepo, deck: {host, state, used, cap}}
 // (dashboard.sh), the snapshot's cards and nothing else. Nothing is simulated or estimated.
 // Every word is this file's own HTML, made once and written in place, each at a fixed size, so a refresh moves nothing;
@@ -174,7 +175,9 @@
   // A running card that went back: the way it went (from, to), else null; its status's amber second line; its round,
   // past the first, else null.
   const backWay = (c) => (c.kind === 'run' && c.back ? c.back : null);
-  const backLine = (b) => (b ? `↩ ${NAMES[b.from]} → ${NAMES[b.to]}${Number.isNaN(b.time) ? '' : ` at ${view.ctx.stamp(b.time)}`}` : '');
+  // The deck clock and the step use the same zone.
+  const deckTime = (ms, seconds) => `${view.ctx.stamp(ms, { seconds })} ${window.DASH_APP.timezone().abbr}`;
+  const backLine = (b) => (b ? `↩ ${NAMES[b.from]} → ${NAMES[b.to]}${Number.isNaN(b.time) ? '' : ` at ${deckTime(b.time)}`}` : '');
   const roundShown = (c) => (c.kind === 'run' && num(c.round) && c.round > 1 ? c.round : null);
   // A card's number, or a main-red fix card's name (it has no issue): "Main is red (<commit>)".
   const no = (c) => c.name || `#${c.issue}`;
@@ -442,7 +445,7 @@
     // the head). The "On the belt" tile counts the cards against the card cap instead, so its figure can differ.
     // The header strip's counts are not repeated here (issue 413).
     txt(r.slots, !num(d.used) ? 'SLOTS — IN USE' : `SLOTS ${d.used}${num(d.cap) ? ` OF ${d.cap}` : ''} IN USE`);
-    txt(r.clock, view.ctx.stamp(Date.now(), { seconds: true }));
+    txt(r.clock, deckTime(Date.now(), true));
     cls(r.dot, state === 'running' ? 'on' : 'off');
     txt(r.word, state === 'running' ? 'LIVE' : (state || '—').toUpperCase());
   }
@@ -645,7 +648,7 @@
       if (!row) return;
       txt(row.step, status(c));
     });
-    if (view.ro) txt(view.ro.clock, view.ctx.stamp(Date.now(), { seconds: true }));
+    if (view.ro) txt(view.ro.clock, deckTime(Date.now(), true));
     if (view.pin) details();
     if (view.hover && !view.tip.hidden) {
       const c = view.byKey.get(view.hover);

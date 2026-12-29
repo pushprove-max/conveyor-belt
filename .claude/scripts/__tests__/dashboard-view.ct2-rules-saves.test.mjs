@@ -92,6 +92,22 @@ test('Rules: a Pick settings save answered after a project switch shows on its o
   assert.equal(act(row(), 'pick-save').disabled, true, 'the saved list shows as a draft not saved yet');
 });
 
+test('Rules: batch push must convert a local midnight to UTC and Undo must restore the original UTC time', async () => {
+  const d = full(), c = d.panels.rules.data.control;
+  c.rules = { ...c.rules, pushbatch: true, pushbatchwhen: '17:00', pushbatchtests: 'all' };
+  const w = v2({ query: '?tab=rules&group=landing' });
+  deliver(w, d);
+  const field = act(rulesP(w), 'pushbatchwhen-at');
+  assert.equal(field.value, '12:00 PM');
+  field.value = '12:15 AM';
+  field.dispatchEvent(new w.Event('change'));
+  await settle();
+  await settle();
+  undo(w).click();
+  await settle();
+  assert.deepEqual(w.posts.map((p) => p.body.args), [['pushbatchwhen=05:15'], ['pushbatchwhen=17:00']]);
+});
+
 // Bug it catches: the Undo on the line "Done." sent the old value with no Undo of its own, so the value it undid
 // could not be put back from that line (the Undo of Last change here could).
 test('Rules: the Undo on the Done line leaves an Undo that puts the chosen value back', async () => {

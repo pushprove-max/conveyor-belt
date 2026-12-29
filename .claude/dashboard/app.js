@@ -151,14 +151,66 @@
     if (hr < 24) return `${hr} h ${String(m % 60).padStart(2, '0')} min`;
     return `${d} d ${hr % 24} h`;
   }
-  // The one formatter of every time and date the Board writes, in the Time and Date set in Customize: "3:04 PM" or
-  // "15:04", "11/18/2026" or "18/11/2026". ms: a time in ms. date: the date first ("11/18/2026, 3:04 PM"); time: false
-  // for the date alone; seconds: with the seconds; zone: a time zone, else the browser's own.
+  const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zoneId = () => prefs?.timezone || detected;
+  let cachedZone;
+  function timezone() {
+    const id = zoneId(), minute = Math.floor(Date.now() / 60000);
+    if (cachedZone?.id === id && cachedZone.minute === minute) return cachedZone;
+    const name = (timeZoneName) => new Intl.DateTimeFormat('en-US', { timeZone: id, timeZoneName })
+      .formatToParts(Date.now()).find((p) => p.type === 'timeZoneName').value;
+    const offset = name('longOffset'), abbr = name('short');
+    const minutes = offset === 'GMT' ? 0 : (offset[3] === '-' ? -1 : 1) * (Number(offset.slice(4, 6)) * 60 + Number(offset.slice(7)));
+    cachedZone = { id, detected, minute, abbr, minutes, offset: offset.replace('GMT', 'UTC') };
+    return cachedZone;
+  }
+  // Daily schedules have no date. Apply the same current offset in both directions, even across midnight.
+  function schedule() {
+    const { minutes: shift, abbr, id } = timezone();
+    const parseTime = (text) => {
+      const m = /^(\d{1,2}):([0-5]\d)(?:\s*(AM|PM))?$/i.exec(text.trim());
+      if (!m || (m[3] ? +m[1] < 1 || +m[1] > 12 : +m[1] > 23)) return NaN;
+      return (m[3] ? +m[1] % 12 + (m[3].toUpperCase() === 'PM' ? 12 : 0) : +m[1]) * 60 + +m[2];
+    };
+    const local = (value) => value.split('-').map((t) => stamp((parseTime(t) + shift) * 60000, { zone: 'UTC' })).join('-');
+    const host = (value) => {
+      const n = parseTime(value);
+      return Number.isFinite(n) ? new Date((n - shift) * 60000).toISOString().slice(11, 16) : '';
+    };
+    const range = (value) => value.split('-').map(host).join('-');
+    return { local, host, range, abbr, id, label: (value) => `${local(value)} ${abbr}` };
+  }
+  function batchTime(value, act, name, save) {
+    const z = schedule(), box = h('span', 'rules-suite-field'), input = h('input', 'field');
+    input.dataset.act = act;
+    input.setAttribute('aria-label', `${name}: at a time in ${z.id}`);
+    input.value = typeof value === 'string' ? z.local(value) : '';
+    input.addEventListener('input', () => input.setCustomValidity(''));
+    input.addEventListener('change', () => {
+      const utc = z.host(input.value);
+      if (utc) save(utc);
+      else {
+        input.setCustomValidity('Enter a time such as 15:30 or 3:30 PM.');
+        input.reportValidity();
+      }
+    });
+    box.append('At (', zoneLink(), ') ', input);
+    return box;
+  }
+  function zoneLink(label = timezone().abbr) {
+    const b = h('button', 'zone-link', label);
+    b.type = 'button';
+    b.title = timezone().id + ' · Change timezone in Account & Security';
+    b.addEventListener('click', () => window.CT_ACCOUNT.open(b, 'me'));
+    return b;
+  }
+  // The Board's clock and date in Preferences. Calendar-only values can specify UTC.
   const stampFormats = new Map();
   function stamp(ms, { date = false, time = true, seconds = false, zone } = {}) {
     // A page that has not read the layout yet reads the kept Time and Date.
     const p = prefs || prefsOf(stored()), h24 = p.time === '24-hour';
-    const key = `${zone || ''} ${h24}`;
+    zone ??= zoneId();
+    const key = `${zone} ${h24}`;
     if (!stampFormats.has(key)) {
       stampFormats.set(key, new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: h24 ? 'h23' : 'h12',
         year: 'numeric', month: '2-digit', day: '2-digit', hour: 'numeric', minute: '2-digit', second: '2-digit' }));
@@ -174,7 +226,7 @@
     return `${est ? '~' : ''}$${v.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
   }
   // The Time and Date set in Customize, as one text.
-  function form() { const p = prefs || prefsOf(stored()); return `${p.time} ${p.date}`; }
+  function form() { const p = prefs || prefsOf(stored()); return `${p.time} ${p.date} ${zoneId()}`; }
   // A number counts from the value this panel showed last to the new one.
   // done(), when given, runs once the figure shows its new value.
   function tween(el, from, to, fmt, done) {
@@ -259,6 +311,10 @@
   }
 
   // ---- what stops the loop, and dependencies: words the machine head, Projects and the Board share ----
+  function stateLabel(state) {
+    return state.replace(/^paused by quiet hours \(until ((?:[01]\d|2[0-3]):[0-5]\d) UTC\)$/,
+      (_, end) => `paused by quiet hours (until ${schedule().label(end)})`);
+  }
   // One line for a loop that picks nothing: who paused it and how to start it again. name: the project, or null for the whole machine; guard: the weekly-limit guard's percent, or null; reason: why the
   // loop paused itself (a sign-in failure: health's reason, shown beside it), or null; day: {spent: the snapshot's cost.today, estimate: how many of today's steps it prices as an estimate, limit: the rule dayusd, reading: the weekly percent the guard holds against}, a figure not a number left out. Nothing for a loop that runs. The daily-limit guard (daywhy(), conveyor/lib/records.sh) counts no estimated step, while cost.today does: spent is named only when estimate is a known 0, so the line never shows a spend that is not the guard's.
   function pausedSaid(state, name, guard, reason, day = {}) {
@@ -268,7 +324,7 @@
     if (state === 'paused') return name ? `Paused by you (Pause ${name}). ${resume} to pick again.` : `Every project paused by you (Pause all projects). ${resume} to pick again.`;
     if (state === 'paused by guard') return `Paused by the weekly-limit guard${num(guard) ? ` at ${guard}%` : ''}${num(day.reading) ? `: the weekly reading is ${Math.round(day.reading * 10) / 10}%` : ''}. ${num(guard) ? `Picks resume when the weekly reading falls under ${guard}%, or when you set "Pause at the weekly Claude limit" in Rules above ${num(day.reading) ? `${Math.round(day.reading * 10) / 10}%` : 'the weekly reading'}, or turn it off.` : 'Raise or turn off "Pause at the weekly Claude limit" in Rules to pick again.'}`;
     if (state === 'stopped' && name) return `Stopped by Stop now: the cards in progress went back to the queue. ${resume} to pick again.`;
-    if (typeof state === 'string' && state.startsWith('paused')) return `Paused${state.slice(6)}.`;
+    if (typeof state === 'string' && state.startsWith('paused')) return `Paused${stateLabel(state).slice(6)}.`;
     return null;
   }
 
@@ -388,6 +444,7 @@
       time: CLOCKS.includes(s.time) ? s.time : PREFS0.time, date: DATES.includes(s.date) ? s.date : PREFS0.date };
     // pulse.html loads app.js without parts/ct-notify-rules.js and calls prefsOf() via stamp().
     if (window.CT_NOTIFY_RULES) out.notify = window.CT_NOTIFY_RULES.normalizePrefs(s.notify);
+    out.timezone = s.timezone ?? '';
     return out;
   };
   // By keyboard: up a row shorter, down a row longer (to all at the last), Page Up and Down five, Home one, End all.
@@ -895,5 +952,6 @@
   }
 
   window.DASH_APP = { openFeed, post, panel, head, start, core, part, use, control, goLogin, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, DEPENDS_MAX, partData: (id) => app.partData(id), get overlay() { return overlay; },
+    timezone, schedule, zoneLink, batchTime, stateLabel,
     oldReading, textOrStatus, get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

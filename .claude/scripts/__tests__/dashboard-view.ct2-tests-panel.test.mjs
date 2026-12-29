@@ -83,6 +83,16 @@ test('Issue filing keeps the 200 when the reply body is lost and closes the fili
   assert.equal(tp(w).querySelector('[data-act="issue-file"]'), null);
 });
 
+test('Survey hours must keep the host hour and show the previous local date across a half-hour offset', () => {
+  const d = snap(), w = v2({ query: '?tab=tests&view=settings' });
+  d.panels.tests.data.tests.settings.survey = { on: 'weekly', hour: 3, hostOffset: 330, next: '2026-11-16', last: null };
+  deliver(w, d);
+  const field = sp(w).querySelector('[data-act="survey-hour-field"]');
+  assert.equal(field.value, '3');
+  assert.equal(field.selectedOptions[0].textContent, '4:30 PM');
+  assert.match(sp(w).querySelector('#tests-survey').textContent, /11\/15\/2026, 4:30 PM/);
+});
+
 test('Survey save timeout leaves the result unknown in both settings notes', async () => {
   const w = v2({ query: '?tab=tests&view=settings' });
   deliver(w, snap());

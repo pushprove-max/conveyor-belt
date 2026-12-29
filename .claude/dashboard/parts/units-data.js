@@ -227,12 +227,12 @@
     if (c.inPush || state === 'failed' || state === 'now') return { push: 'in this push', pushTone: state === 'now' ? 'info' : 'subdued' };
     return { push: c.pushed === false ? 'waits for push' : unknown, pushTone: 'subdued' };
   }
-  function starts(rules) {
+  function starts(rules, timeLabel) {
     if (rules?.push === false) return 'Use Push now';
     if (rules?.pushbatch === false) return rules.push ? 'After each landing' : unknown;
     const when = rules?.pushbatchwhen;
     if (!rules?.pushbatch || !when) return unknown;
-    const at = typeof when === 'number' ? when + (when === 1 ? ' landing' : ' landings') : when + ' UTC';
+    const at = typeof when === 'number' ? when + (when === 1 ? ' landing' : ' landings') : timeLabel(when);
     return 'At ' + at + ', or when the belt is empty';
   }
   function pushProgress({ stage, files }) {
@@ -257,7 +257,7 @@
     return { tag, text, facts, file: files.now, fileStarted: files.started,
       bar: done < chosen ? { done, chosen, progress: text } : null };
   }
-  function pushInfo(b, error, landed, unpushed) {
+  function pushInfo(b, error, landed, unpushed, timeLabel) {
     if (b.pushing?.unknown) return { current: [], waiting: [], facts: [], head: unknown,
       tag: unknown, tone: 'warn', text: b.pushing.unknown, unknown: true };
     const run = b.pushing;
@@ -321,14 +321,14 @@
         ['Fix card', step ? join('in ' + step, fix.since && formatAge(fix.since)) :
           fix ? join(state === 'landed' ? fixedName(name) : name, state || unknown) : unknown],
         ['Next', !step && fix?.needsYou ? 'Check Needs you' :
-          manual ? starts(b.control.rules) + (needsFix ? ' when the fix lands' : '') :
+          manual ? starts(b.control.rules, timeLabel) + (needsFix ? ' when the fix lands' : '') :
           needsFix ? 'The push runs again when the fix lands' : state === 'landed' ? 'The push runs again' : 'Conveyor tries again']);
       return { ...info, head: size + ' in this push', tag: 'Push failed', tone: 'bad', at: error.time, started: error.started,
         commit, testing: error.kind === 'check',
         text: failed ? failed.length + ' ' + unit + (failed.length === 1 ? '' : 's') + ' failed' : unknown };
     }
     if (waiting.length) {
-      facts.push(['Starts', starts(b.control?.rules)]);
+      facts.push(['Starts', starts(b.control?.rules, timeLabel)]);
       return { ...info, head: 'no push is running', tag: 'Waiting', tone: 'warn',
         text: waiting.length + (waiting.length === 1 ? ' landing waits' : ' landings wait') + ' for the next push' };
     }
@@ -404,7 +404,7 @@
     const day = today(b, p, data('landed'));
     const health = rows(data('health')?.records).find(here);
     const unpushed = b.unpushed ?? health?.unpushed;
-    const push = pushInfo(b, health?.pushError, day.landed, unpushed);
+    const push = pushInfo(b, health?.pushError, day.landed, unpushed, time => time + ' UTC');
     return { repo, belt, paused, mode, requeue: belt.filter(c => !c.stays).length,
       debug: projectTests?.testSummary?.debug ?? rows(projectTests?.testActions?.actions).filter(a => a.action === 'debug' && a.round),
       ...stoppedCards(b, p, data('needs')), ...day,
@@ -451,7 +451,7 @@
         const c = details.get(item.card);
         return { ...item, ...c, name: fixedName(c.name || item.name), ...pushState(c) };
       });
-      const push = pushInfo(b, b.pushError, landed, b.unpushed);
+      const push = pushInfo(b, b.pushError, landed, b.unpushed, time => window.DASH_APP.schedule().label(time));
       if (!push.pr && !push.unknown && !push.running && !push.gone && !push.current.length && !push.waiting.length) continue;
       for (const item of rows(b.unpushed)) grouped.add(b.repo + ':' + item.card);
       const waiting = !push.pr && !push.unknown && !push.running && !push.gone && !b.pushError;

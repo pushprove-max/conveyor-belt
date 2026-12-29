@@ -564,6 +564,7 @@
     else { word = 'Polling'; tone = 'ok'; }
     return [word, tone];
   }
+  let metaWidthKey = '';
   function status() {
     const el = byId('status'), up = byId('updated'), at = byId('updated-at');  // at: the update's clock time, for the top row (index.html)
     const age = app.updatedAt === null ? null : now() - app.updatedAt;
@@ -580,7 +581,13 @@
       const tests = app.tab === 'tests' && project(app.last?.panels?.tests?.data);
       const read = tests?.testsStale ? parse(tests.testsReadAt) : null;
       const rows = read !== null && read < app.updatedAt ? ` · Tests read ${ago(now() - read)} ago` : '';
-      setText(at, app.updatedAt === null ? '' : stamp(app.updatedAt) + rows);
+      setText(at, app.updatedAt === null ? '' : `${stamp(app.updatedAt)} ${window.DASH_APP.timezone().abbr}${rows}`);
+    }
+    // The clock and age use a monospace font. Refit when a longer zone or age takes room from the tiles.
+    const key = [word, up.textContent.length, byId('clock').textContent.length, at?.textContent.length].join(' ');
+    if (key !== metaWidthKey) {
+      metaWidthKey = key;
+      if (!headQueued) refit(true);
     }
     const banner = byId('banner');
     const text = faultSaid(word, age);
@@ -594,7 +601,10 @@
     if (doc.hidden) return;
     if (app.tipAt && !app.tipAt.isConnected) closeTip();
     const t = now();
-    setText(byId('clock'), stamp(t, { seconds: true }));
+    const zone = window.DASH_APP.timezone();
+    setText(byId('clock'), `${stamp(t, { seconds: true })} ${zone.abbr}`);
+    const local = byId('acct-local');
+    if (local) setText(local, `${stamp(t, { seconds: true })} ${zone.abbr}`);
     app.retryParts(t);
     doc.querySelectorAll('time[data-since]').forEach((el) => {
       if (el.dataset.showParentAfter) setHidden(el.parentElement, t <= Number(el.dataset.showParentAfter));

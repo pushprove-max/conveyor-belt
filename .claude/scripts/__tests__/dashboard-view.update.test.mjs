@@ -63,9 +63,9 @@ function mountPage(query, cu, role = 'admin', versions = versionsFixture()) {
     before: `window.meReply = { ok: true, status: 200, json: () => Promise.resolve({ user: "tester", role: "${role}" }) };`,
   });
   const origFetch = w.fetch;
-  w.fetch = (url, init = {}) => {
+  w.fetch = (url, init) => {
     const u = String(url);
-    const method = (init.method || 'GET').toUpperCase();
+    const method = (init?.method || 'GET').toUpperCase();
     fetches.push({ method, url: u });
     if (u === 'api/update/versions') {
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(versions) });
@@ -292,6 +292,7 @@ test('Rules -> All projects saves policy and pin for admins, keeps window draft/
 
   // Type quiet window start and trigger a live redraw with updated conveyorUpdate; draft and focus stay intact.
   const startIn = root().querySelector('#upd-win-start');
+  assert.equal(startIn.value, '10:00 PM', '03:00 UTC starts on the previous evening in the detected zone');
   startIn.focus();
   startIn.value = '04:00';
   startIn.dispatchEvent(new w.Event('input', { bubbles: true }));
@@ -304,7 +305,7 @@ test('Rules -> All projects saves policy and pin for admins, keeps window draft/
   assert.equal(w.document.activeElement, startAfter, 'focus preserved on quiet window input across live redraw');
   root().querySelector('button[data-act="upd-win-save"]').click();
   await settle();
-  assert.deepEqual(posts.at(-1), { url: 'api/update/policy', body: { windowUtc: '04:00-05:00' } });
+  assert.deepEqual(posts.at(-1), { url: 'api/update/policy', body: { windowUtc: '09:00-05:00' } });
 
   // Pin at current and Unpin & resume.
   root().querySelector('button[data-act="upd-pin-current"]').click();
@@ -320,7 +321,7 @@ test('Rules -> All projects saves policy and pin for admins, keeps window draft/
   assert.deepEqual(posts.at(-1), { url: 'api/update/unpin', body: {} });
 
   // Non-admin member sees disabled controls and read-only note, with no mutating buttons.
-  const mem = mountPage('?tab=rules&view=projects', baseCu(), 'member');
+  const mem = mountPage('?tab=rules&view=projects', baseCu({ policy: { ...baseCu().policy, when: 'window' } }), 'member');
   await settle();
   const memRoot = panel(mem.w, 'machine-all');
   assert.match(memRoot.textContent, /Read-only: signed in as a member/);
@@ -328,6 +329,11 @@ test('Rules -> All projects saves policy and pin for admins, keeps window draft/
   assert.ok(modeBtns.length === 3 && modeBtns.every((b) => b.disabled), 'policy controls disabled for non-admin');
   assert.equal(memRoot.querySelector('button[data-act="upd-check"]'), null, 'Check now hidden for non-admin');
   assert.equal(memRoot.querySelector('button[data-act="upd-pin-current"]'), null, 'Pin at current hidden for non-admin');
+  const changeZone = memRoot.querySelector('.upd-zone .zone-link');
+  assert.equal(changeZone.textContent, 'Change in Account & Security');
+  changeZone.click();
+  await settle();
+  assert.ok(mem.w.document.querySelector('#account #acct-tz-select'), 'members can change timezone even when policy is read-only');
   const noteCodes = Array.from(memRoot.querySelectorAll('.board-note code')).map((c) => c.textContent);
   ['conveyor-machine', 'conveyor-term', '~/.local/bin/conveyor'].forEach((tok) => {
     assert.ok(noteCodes.includes(tok), `Conveyor updates note renders ${tok} as a code span`);

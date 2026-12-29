@@ -73,7 +73,7 @@
   // The words of each action's change (words), from its args a.
   const seatWords = (a, action) => `${action === 'model' ? 'builder' : action === 'relnotes' ? 'Release notes' : action} ${a[0] === 'default' ? 'back to the default' : a.join(' ')}`;
   const accountWords = (a, action) => `${action === 'account' ? 'card account' : 'review account'} ${a.length ? a[0] : 'back to the default'}`;
-  const RULE_WORDS = { relnotes: 'Release notes', followups: 'Follow-ups', push: 'Auto-push landed cards', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Run tests in the Test step only', testskip: 'Run the Test step', teststep: 'Skip Test step at 1 card at once', pushbatch: 'Batch pushes after combined tests', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Auto-pick models by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', docsweeps: 'Auto-file docs sweeps', nightly: 'Nightly whole-suite test', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit', dayusd: 'Project daily dollar limit', reviewsmax: 'Most reviews per card', reviewsmin: 'Least reviews per card', minorstop: 'Minor findings end the reviews', quiet: 'Quiet hours (UTC)' };
+  const RULE_WORDS = { relnotes: 'Release notes', followups: 'Follow-ups', push: 'Auto-push landed cards', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Run tests in the Test step only', testskip: 'Run the Test step', teststep: 'Skip Test step at 1 card at once', pushbatch: 'Batch pushes after combined tests', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Auto-pick models by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', docsweeps: 'Auto-file docs sweeps', nightly: 'Nightly whole-suite test', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit', dayusd: 'Project daily dollar limit', reviewsmax: 'Most reviews per card', reviewsmin: 'Least reviews per card', minorstop: 'Minor findings end the reviews', quiet: 'Quiet hours' };
   // The five switches of Skip GitHub issues for (the record's rules.testissues, foremanissues, followupissues, releaseissues and
   // splitissues): each kind is On while its rule is off.
   const NOISSUE_WORDS = { testissues: 'Tests page actions', foremanissues: 'Foreman orders', followupissues: 'Review follow-ups', releaseissues: 'Release fix cards', splitissues: 'Split parts' };
@@ -82,7 +82,7 @@
   const FLIP = { testskip: { on: 'off', off: 'on' }, teststep: { solo: 'on', on: 'off' } };
   // When the run of Batch pushes after combined tests starts (rules.pushbatchwhen), and which tests it runs (rules.pushbatchtests).
   const BATCH_WORDS = {
-    pushbatchwhen: (o) => `combined test run ${/^\d+$/.test(o) ? `after ${o} landings` : `at ${o} UTC`}`,
+    pushbatchwhen: (o) => `combined test run ${/^\d+$/.test(o) ? `after ${o} landings` : `at ${window.DASH_APP.schedule().label(o)}`}`,
     pushbatchtests: (o) => `combined test run on ${o === 'all' ? 'every test file' : 'changed and failed test files'}`,
   };
   // The rule Serena (rules.serena): the roles whose card sessions start with Serena, or off.
@@ -95,6 +95,7 @@
   };
   const WORDS = {
     rules: (a) => a.map((x) => { const [k, o] = x.split('='); return isArea(k) ? `${o === 'off' ? 'never build' : 'build'} ${k}`
+      : k === 'quiet' && o !== 'off' ? `${RULE_WORDS.quiet} ${window.DASH_APP.schedule().label(o)}`
       : k === 'serena' ? serenaWords(o) : own(BATCH_WORDS, k) ? BATCH_WORDS[k](o) : own(NOISSUE_WORDS, k) ? `${NOISSUE_WORDS[k]} with no GitHub issue ${o === 'off' ? 'on' : 'off'}` : `${own(RULE_WORDS, k) ? RULE_WORDS[k] : k} ${own(FLIP, k) && own(FLIP[k], o) ? FLIP[k][o] : o}`; }).join(', '),
     cap: (a) => (a[0] === 'off' ? 'at once: the default' : `at once ${a[0]}`),
     lanes: (a) => (a[0] === 'lend' ? `a lane with nothing of its kinds queued ${a[1] === 'on' ? 'lends itself to any card' : 'stays free for them'}` : 'lanes changed'),

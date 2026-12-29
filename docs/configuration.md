@@ -1384,8 +1384,9 @@ A project timed pause does not clear a sign-in pause (`signin` is not `null`). P
 clear `pauseUntil` ([Commands](commands.md)).
 
 `rules.quiet` in the control record sets recurring UTC quiet hours as `HH:MM-HH:MM`, or `null` when off
-(`conveyor.sh control rules quiet=<HH:MM-HH:MM|off>`, or **Quiet hours (UTC)** under **Rules › Belt & lanes** on the
-Board). Start and end must differ, and overnight windows such as `22:00-06:00` work. From the start time up to the end
+with `conveyor.sh control rules quiet=<HH:MM-HH:MM|off>`. On the Board, go to **Rules › Belt & lanes**.
+Enter the times in the time zone shown beside **Quiet hours**. The Board converts them to UTC when you save.
+Start and end must differ, and overnight windows such as `22:00-06:00` work. From the start time up to the end
 time in UTC, Conveyor starts no new cards and reports `paused by quiet hours (until <HH:MM> UTC)`. Running cards
 finish, and picks resume when the window ends.
 

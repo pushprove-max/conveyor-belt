@@ -369,19 +369,24 @@
     rulesLanes(el, c, capNow); // the lanes (parts/rules-lanes.js)
   }
   function rulesQuiet(el, r) {
-    const h = S.ctx.h, name = 'Quiet hours (UTC)', what = 'Conveyor starts no new card during this UTC window (such as 22:00-06:00). Cards in progress finish.';
+    const h = S.ctx.h, z = window.DASH_APP.schedule(), name = `Quiet hours (${z.abbr})`;
+    const what = `Conveyor starts no new card during this window in ${z.id}. Cards in progress finish.`;
     if (!ownKey(r, 'quiet')) { el.append(row('quiet', name, what, newer(false))); return; }
     const repo = S.d.repo, cur = typeof r.quiet === 'string' && r.quiet ? r.quiet : '';
-    const chip = cur ? S.ctx.chip(`${cur} UTC`, 'warn') : S.ctx.chip('Off', 'quiet');
+    const chip = cur ? S.ctx.chip(z.label(cur), 'warn') : S.ctx.chip('Off', 'quiet');
     const field = h('input', 'field rules-field');
     field.type = 'text'; field.placeholder = '22:00-06:00'; field.dataset.act = 'quiet-window';
-    field.setAttribute('aria-label', 'Quiet hours window in UTC (HH:MM-HH:MM)');
-    field.value = S.quietDraft.has(repo) ? S.quietDraft.get(repo) : cur;
-    field.addEventListener('input', () => { S.quietDraft.set(repo, field.value); });
+    field.setAttribute('aria-label', name);
+    const draft = S.quietDraft.get(repo);
+    field.value = draft && draft.form === window.DASH_APP.form() ? draft.text
+      : draft ? (quietOk(draft.utc) ? z.local(draft.utc) : draft.text) : cur && z.local(cur);
+    field.addEventListener('input', () => {
+      S.quietDraft.set(repo, { form: window.DASH_APP.form(), text: field.value, utc: z.range(field.value) });
+    });
     const save = () => {
-      const raw = field.value.trim(), val = raw === '' ? 'off' : raw;
+      const raw = field.value.trim(), val = raw === '' || raw === 'off' ? 'off' : z.range(raw);
       if (val !== 'off' && !quietOk(val)) {
-        say('Quiet hours take HH:MM-HH:MM in UTC with different start and end times (such as 22:00-06:00), or off.');
+        say(`Enter different start and end times in ${z.abbr}, such as 22:00-06:00, or off.`);
         return;
       }
       send('rules', [`quiet=${val}`]).then((ok) => { if (ok) { S.quietDraft.delete(repo); draw(); } });
@@ -391,7 +396,7 @@
       send('rules', ['quiet=off']).then((ok) => { if (ok) { S.quietDraft.delete(repo); draw(); } });
     }) : null;
     const form = h('span', 'rules-add');
-    form.append(field, button('Save', 'btn-quiet', 'quiet-save', 'Save quiet hours window in UTC', save));
+    form.append(field, button('Save', 'btn-quiet', 'quiet-save', `Save ${name}`, save), window.DASH_APP.zoneLink('Change timezone'));
     if (off) form.append(off);
     el.append(row('quiet', name, what, chip, form));
   }

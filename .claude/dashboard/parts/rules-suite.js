@@ -347,12 +347,8 @@
       b.disabled = !whenKnown;
       return b;
     });
-    const at = h('input');
-    at.type = 'time'; at.dataset.act = 'pushbatchwhen-at'; at.setAttribute('aria-label', `${name}: at a UTC time of day`); at.disabled = !whenKnown;
-    at.value = typeof when === 'string' ? when : '';
-    at.addEventListener('change', () => { if (BATCH_AT.test(at.value)) setWhen(at.value); });
-    const atBox = h('label', 'rules-suite-field');
-    atBox.append(h('span', 'board-from', 'At (UTC)'), ' ', at);
+    const atBox = window.DASH_APP.batchTime(whenKnown ? when : null, 'pushbatchwhen-at', name, setWhen);
+    atBox.querySelector('input').disabled = !whenKnown;
     const testsBtn = (v, t) => {
       const b = choice(t, `pushbatchtests-${v}`, `${name} runs: ${t}`, tests === v, () => {
         if (testsKnown && tests !== v) send('rules', [`pushbatchtests=${v}`], null, ['rules', [`pushbatchtests=${tests}`]]);

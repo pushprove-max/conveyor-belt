@@ -136,7 +136,7 @@
   const label = (b, key) => {
     const t = Date.parse(b.start);
     if (Number.isNaN(t)) return String(b.start);
-    return key === 'h24' ? C.stamp(t) : new Date(t + 43200000).toLocaleDateString('en-US', { weekday: 'short' });
+    return key === 'h24' ? C.stamp(t) : new Date(t + 43200000).toLocaleDateString('en-US', { weekday: 'short', timeZone: window.DASH_APP.timezone().id });
   };
 
   // ---- 1. Six tiles ----
@@ -362,11 +362,11 @@
     if (!days.length) return [h('figcaption', 'group-title', title), none(IDLE)];
     const cw = 20, ch = 16, L = 34, T = 16, most = Math.max(1, ...cells.map((c) => (num(c.landed) ? c.landed : 0)));
     const svg = K.chart('Cards landed by day and hour, last 7 days', L + 24 * cw, T + days.length * ch + 2);
-    [0, 6, 12, 18].forEach((x) => svg.append(K.s('text', { class: 'tick', x: L + x * cw + 2, y: 11 }, `${x}:00`)));
+    [0, 6, 12, 18].forEach((x) => svg.append(K.s('text', { class: 'tick', x: L + x * cw + 2, y: 11 }, K.hourLabel(C, rates, x))));
     days.forEach((day, j) => {
       svg.append(K.s('text', { class: 'tick', x: 0, y: T + j * ch + 12 }, K.DAY(day)));
       cells.filter((c) => c.day === day).forEach((c) => {
-        const at = { x: L + c.hour * cw, y: T + j * ch, width: cw - 2, height: ch - 2, rx: 2 }, when = `${K.DAY(day)} ${c.hour}:00`;
+        const at = { x: L + c.hour * cw, y: T + j * ch, width: cw - 2, height: ch - 2, rx: 2 }, when = K.hourLabel(C, rates, c.hour, j);
         let r;
         if (c.landed === null || c.landed === undefined) r = K.s('rect', { ...at, class: 'heat-later' }, K.tip(`${when}: not yet`));
         else if (c.running === false) r = K.s('rect', { ...at, class: 'paused' }, K.tip(`${when}: ${IDLE_HOUR}`));
@@ -383,15 +383,15 @@
     if (!v.length) return [title, none('not enough samples yet')];
     const cap = Math.max(1, ...v.map((x) => (num(x.cap) ? x.cap : 0)), ...v.map((x) => x.slots));
     const SW = 514, H = 70, base = 54, L = 34, cw = (SW - L) / 24, room = 44;
-    const svg = K.chart(`Mean slots in use by hour today, cap ${cap}: ${v.map((x) => `${x.hour}:00 ${x.slots}`).join(', ')}`, SW, H);
+    const svg = K.chart(`Mean slots in use by hour today, cap ${cap}: ${v.map((x) => `${K.hourLabel(C, rec.rates, x.hour)} ${x.slots}`).join(', ')}`, SW, H);
     svg.append(K.s('line', { class: 'axis', x1: L, x2: SW, y1: base, y2: base }), K.s('line', { class: 'prev', x1: L, x2: SW, y1: base - room, y2: base - room }),
       K.s('text', { class: 'tick', x: 0, y: base - room + 4 }, `cap ${cap}`));
     v.forEach((x) => {
       const hh = (x.slots / cap) * room;
-      svg.append(K.s('g', { class: 'bar' }, K.tip(`${x.hour}:00: ${x.slots} of ${num(x.cap) ? x.cap : cap} slots`), K.s('rect', { class: 'hit', x: L + x.hour * cw, y: 4, width: cw, height: base - 4 }),
+      svg.append(K.s('g', { class: 'bar' }, K.tip(`${K.hourLabel(C, rec.rates, x.hour)}: ${x.slots} of ${num(x.cap) ? x.cap : cap} slots`), K.s('rect', { class: 'hit', x: L + x.hour * cw, y: 4, width: cw, height: base - 4 }),
         K.s('rect', { class: 'fill-s3', x: L + x.hour * cw + 2, y: base - hh, width: cw - 4, height: hh, rx: 2 })));
     });
-    [0, 6, 12, 18].forEach((x) => svg.append(K.s('text', { class: 'tick', x: L + x * cw + cw / 2, y: H - 3, 'text-anchor': 'middle' }, `${x}:00`)));
+    [0, 6, 12, 18].forEach((x) => svg.append(K.s('text', { class: 'tick', x: L + x * cw + cw / 2, y: H - 3, 'text-anchor': 'middle' }, K.hourLabel(C, rec.rates, x))));
     return [title, svg];
   }
 
@@ -402,7 +402,8 @@
   const when = (iso) => {
     const t = Date.parse(iso);
     if (Number.isNaN(t)) return K.NONE;
-    return new Date(t).toDateString() === new Date(C.now()).toDateString() ? `around ${C.stamp(t)} today` : `around ${C.stamp(t, { date: true })}`;
+    const day = (ms) => C.stamp(ms, { date: true, time: false });
+    return day(t) === day(C.now()) ? `around ${C.stamp(t)} today` : `around ${C.stamp(t, { date: true })}`;
   };
   // The four figures: queue empty in, day spend at midnight, weekly limit at the reset, cards before the reset.
   function forecast(rec, d) {

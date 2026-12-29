@@ -393,9 +393,13 @@
     };
   }
 
+  function windowText(pol) {
+    const z = window.DASH_APP.schedule();
+    return `${z.local(pol.windowUtc)} ${z.abbr}`;
+  }
   function scheduledTiming(pol, activeN) {
     if (pol.when === 'window' && pol.windowUtc) {
-      return ` Auto-update is scheduled for quiet window \`${pol.windowUtc} UTC\`.`;
+      return ` Auto-update is scheduled for quiet window \`${windowText(pol)}\`.`;
     }
     if (activeN > 0) {
       return ` Auto-update will drain ${activeN} running ${activeN === 1 ? 'card' : 'cards'} and update when idle.`;
@@ -508,7 +512,7 @@
 
   function pulsePolicyLabel(pin, pol) {
     if (pin) return `Pinned · ${pin.version}`;
-    if (pol.mode === 'auto') return `Auto · ${pol.when === 'window' && pol.windowUtc ? `${pol.windowUtc} UTC` : 'when idle'}`;
+    if (pol.mode === 'auto') return `Auto · ${pol.when === 'window' && pol.windowUtc ? windowText(pol) : 'when idle'}`;
     return pol.mode === 'notify' ? 'Notify only' : 'Off';
   }
 
@@ -600,7 +604,7 @@
   function healthAutoNext(pol, checkedPart, skipReason) {
     if (pol.mode === 'auto' && AUTO_SKIP_TEXT[skipReason]) return `${AUTO_SKIP_TEXT[skipReason]} ${checkedPart}.`;
     if (pol.mode !== 'auto') return `Auto-update is ${pol.mode}. ${checkedPart}.`;
-    const whenText = pol.when === 'window' && pol.windowUtc ? `${pol.windowUtc} UTC` : 'when idle';
+    const whenText = pol.when === 'window' && pol.windowUtc ? windowText(pol) : 'when idle';
     return `Auto-update is auto (${whenText}). ${checkedPart}.`;
   }
 
@@ -887,7 +891,7 @@
     const s = nonEmpty(start);
     const e = nonEmpty(end);
     if (!HHMM_RE.test(s) || !HHMM_RE.test(e)) {
-      return { ok: false, windowUtc: '', error: 'Window times must use HH:MM (UTC), e.g. 03:00 and 05:00.' };
+      return { ok: false, windowUtc: '', error: 'Enter a time such as 15:30 or 3:30 PM.' };
     }
     return { ok: true, windowUtc: `${s}-${e}`, error: '' };
   }

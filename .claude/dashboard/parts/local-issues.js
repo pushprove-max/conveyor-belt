@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Inline Local Markdown Issue Composer & Viewer Drawer for projects with tracker.type === "local".
-// Exposes window.DASH_LOCAL_ISSUES (isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput).
+// Exposes window.DASH_LOCAL_ISSUES (isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput, refreshTimes).
 // Talks to:
 //   GET   /api/tracker/local/issues/<n>?repo=<repo>
 //   POST  /api/tracker/local/issues/check
@@ -77,9 +77,24 @@
     return data;
   }
 
-  function formatWhen(iso) {
-    if (!iso || typeof iso !== 'string') return '';
-    return iso.replace('T', ' ').replace(/\.\d+Z$/, 'Z');
+  let app;
+  window.DASH_APP.core(given => { app = given; return {}; });
+
+  function writeTime(el) {
+    const ms = app.parse(el.dateTime);
+    el.textContent = ms === null ? 'time not read' : app.stamp(ms, { date: true });
+  }
+
+  function issueTime(iso, prefix = '') {
+    const hint = h('span', 'tracker-hint', prefix), time = h('time');
+    if (typeof iso === 'string') time.dateTime = iso;
+    writeTime(time);
+    hint.append(time);
+    return hint;
+  }
+
+  function refreshTimes() {
+    document.querySelectorAll('.local-issue-drawer time').forEach(writeTime);
   }
 
   function banner(text, tone) {
@@ -267,8 +282,8 @@
     if (issue.stateReason) row.append(chip(String(issue.stateReason), 'info'));
     const author = issue.author && issue.author.login ? issue.author.login : 'owner';
     row.append(h('span', 'tracker-hint', `by ${author}`));
-    if (issue.createdAt) row.append(h('span', 'tracker-hint', `created ${formatWhen(issue.createdAt)}`));
-    if (issue.closedAt) row.append(h('span', 'tracker-hint', `closed ${formatWhen(issue.closedAt)}`));
+    if (issue.createdAt) row.append(issueTime(issue.createdAt, 'created '));
+    if (issue.closedAt) row.append(issueTime(issue.closedAt, 'closed '));
     return row;
   }
 
@@ -294,7 +309,7 @@
       const li = h('li', 'local-issue-comment');
       const head = h('div', 'local-issue-comment-head');
       const author = c.author && c.author.login ? c.author.login : 'owner';
-      head.append(h('strong', null, author), h('span', 'tracker-hint', formatWhen(c.createdAt)));
+      head.append(h('strong', null, author), issueTime(c.createdAt));
       li.append(head, fillText(h('div', 'local-issue-comment-body'), c.body || ''));
       ul.append(li);
     });
@@ -445,5 +460,5 @@
     loadIssue(st);
   }
 
-  window.DASH_LOCAL_ISSUES = { isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput };
+  window.DASH_LOCAL_ISSUES = { isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput, refreshTimes };
 })();

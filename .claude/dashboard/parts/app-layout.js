@@ -74,6 +74,15 @@
     app.layouts = Object.fromEntries(TABS.map(([t]) => [t, tidy(t, kept[t])]));
     app.prefs = prefsOf(s);
     ownPrefs = clonePrefs(app.prefs);
+    if (app.prefs.timezone !== '') {
+      try {
+        if (typeof app.prefs.timezone !== 'string') throw new TypeError('Expected an IANA name');
+        Intl.DateTimeFormat('en-US', { timeZone: app.prefs.timezone });
+      } catch (error) {
+        app.zoneError = `Cannot use the saved timezone: ${error.message}. Auto is on. Choose a timezone in Account & Security.`;
+        app.prefs.timezone = '';
+      }
+    }
   }
   window.addEventListener('storage', ev => {
     if (!app?.prefs || !window.CT_NOTIFY || (ev.key !== STORE_KEY && ev.key !== null)) return;
@@ -200,13 +209,17 @@
     }, FOLD_MS);
   }
   function change(fn, message) {
-    const was = `${app.prefs.time} ${app.prefs.date}`;
+    const was = app.form();
     flip(() => { fn(); applyLayout(); });
     refit();  // a new Density changes the tiles' padding and figures: the head is fitted again
     save();
     // A new Time or Date shows at once: each panel's times are written when it is drawn, so every panel is drawn again
     // (the other tabs' when they are opened), with the head and its clock.
-    if (`${app.prefs.time} ${app.prefs.date}` !== was) { redrawAll(); tick(); }
+    if (app.form() !== was) {
+      redrawAll();
+      window.DASH_LOCAL_ISSUES?.refreshTimes();
+      tick();
+    }
     // The project choice is in the first panel shown (pickBlock): a panel hidden, shown or moved changes which one.
     else if (idsOf(app.tab).some((id) => app.needsPick(modules.get(id)))) redrawAll();
     // A new Time also goes to the server.

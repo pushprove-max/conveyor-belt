@@ -370,7 +370,7 @@
         st.error = r.data.error || `Connection test failed (HTTP ${r.status}).`;
       } else {
         st.testResult = r.data;
-        st.testTime = new Date().toLocaleTimeString();
+        st.testTime = Date.now();
       }
       redrawTracker();
     }).catch(() => {
@@ -735,7 +735,7 @@
     const box = h('div', 'tracker-test-box');
     const head = h('div', 'tracker-test-head');
     const title = h('div');
-    title.append(h('strong', null, 'Connection verification'), h('span', 'tracker-hint tracker-ts', st.testing ? 'Running tracker test…' : st.testTime ? `Last checked ${st.testTime}` : 'Not checked yet'));
+    title.append(h('strong', null, 'Connection verification'), h('span', 'tracker-hint tracker-ts', st.testing ? 'Running tracker test…' : st.testTime ? `Last checked ${window.DASH_APP.stamp(st.testTime, { seconds: true })}` : 'Not checked yet'));
     head.append(title);
     if (st.isAdmin) {
       const onTest = typeof st.onTest === 'function' ? st.onTest : () => runTest(repo);

@@ -1052,6 +1052,15 @@ Preferences, in the top strip, sets how the Board writes times and dates, in thi
 - **Time**: 12-hour ("3:04 PM", the default) or 24-hour ("15:04").
 - **Date**: mm/dd/yyyy (the default) or dd/mm/yyyy.
 
+To change the time zone, open **Account & Security**, then **Your account** and **Timezone**.
+**Auto** uses the time zone your browser reports. To use another zone, choose **Manual** and pick an
+IANA name such as `Asia/Tokyo` under **Your timezone**. Check the local clock and the offset from UTC.
+The browser keeps your choice for your next visit. **Use detected** turns **Auto** back on.
+
+The zone beside a schedule opens **Your account**. Enter times such as `9:30 PM` or `21:30`.
+The Board converts update windows, quiet hours and batch push times to UTC when you save them.
+These schedules keep the same UTC times when daylight saving time starts or ends. Their local times can change.
+
 All the Board's times and dates use these settings, **Account & Security** and the Belt 3D clock too. A change shows at
 once. The `/pulse` pane on the Board's machine also uses the last **Time** you set. When the Board cannot send a
 **Time** change to its machine, it sends it again the next time you open the Board in this browser. With two Board tabs
@@ -1827,6 +1836,7 @@ In both **List** and **Stages**, the chips for each recorded model step show its
   **Waiting for the next push** to see each landing's time, name, title and cost. Both lists start open.
   A fix for a red main shows as **Fixed main** with the commit after it lands.
 - **Next push** shows how many landings wait, when the oldest landed and when the project's rule starts the push.
+  A scheduled start uses your Board time zone and the **Time** setting in Preferences.
   Press **Push now** twice to start it. During a push, the row shows the commit, start time, test progress and
   failed file count. If the push fails, the row shows the first failure, the fix card and what happens next.
   **Open Push & Checks** opens that project's checks.
@@ -2470,7 +2480,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
    Judge, Findings the Judge always accepts, Fix P3 review findings, Auto-pick models by card group, Card account, Review account and Serena.
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
    Step 0 picks a preset or project that sets it.
-3. **Belt & lanes**: Cards at once, Lanes and Quiet hours (UTC).
+3. **Belt & lanes**: Cards at once, Lanes and Quiet hours.
 4. **Testing & checks**: Lint check, What the review will check, Run the Test step,
    Skip Test step at 1 card at once,
    Card Spine, Run tests in the Test step only, Stop a card's tests at the first failure,
@@ -2632,8 +2642,8 @@ that view. It has five rows:
   ([Machine-wide updates](configuration.md#machine-wide-updates)). It applies to `conveyor-machine`, the Board,
   `conveyor-term`, `~/.local/bin/conveyor`, and non-pinned projects. Choose **Auto-update**, **Notify only**, or **Off**,
   plus **Machine channel** (**Stable releases** or **Main**) and **Check interval** (**15 min**, **30 min**,
-  **1 hour**, or **6 hours**). Under **Auto-update**, choose **When idle** or **Quiet window** (with UTC start and end
-  fields in `HH:MM` and **Save window**). Admins also get **Check now** and **Versions, Pin & Rollback…**. Members see
+  **1 hour**, or **6 hours**). Under **Auto-update**, choose **When idle** or **Quiet window** (with local start and end
+  fields and **Save window**). Admins also get **Check now** and **Versions, Pin & Rollback…**. Members see
   the controls disabled with a read-only note. If someone changes a setting elsewhere, **All projects** shows
   the new value when the Board reads it.
 - **Machine version pin**: shows whether this machine follows its channel or is pinned to one release or commit SHA.
@@ -2723,6 +2733,7 @@ for the capability comparison table.
   section as you type, and lets admins pick **Create in Held** or **Create & Queue**. Clicking any `#N` issue opens
   the inline Local Issue Drawer to view the issue, click **Edit** (then **Save changes** or **Cancel**), **Post
   comment**, **Close issue**, or **Reopen issue**. Local issue reads and edits require admin access.
+  The drawer shows when the issue opened and closed and when each comment was posted in your Board time zone.
   If a save or comment fails, the drawer shows the error and keeps your text so you can try again.
 
 1. **Queue & intake**
@@ -2851,7 +2862,7 @@ for the capability comparison table.
      card that is waiting on main or another card still counts. When you lower Cards at once below the
      cards on the belt, a free lane that would start a queued card says that the belt is full.
 
-     **Quiet hours (UTC)** sets a recurring daily UTC window (`HH:MM-HH:MM`, including overnight windows such as
+     **Quiet hours** sets a daily window in your time zone (including overnight windows such as
      `22:00-06:00`) when Conveyor starts no new cards while running cards finish. Leave the field empty or press **Off**
      to clear it.
    - **Host resources**: **Reserved cores** shows the cores that card work does not use. You set them in the host file
@@ -3129,7 +3140,7 @@ lands. On, the cards that land wait until the combined run is due. Then Conveyor
 and the push line names the landing that broke it. If the file failed before those landings too, the push line says
 that and names no landing. While the switch is on, the tab says "on: the tests run even when
 Test before a push is Off, and a file that fails holds every card". Below the switch, **After N landings** makes the
-run due when that many landings are not pushed, and **At (UTC)** makes it due at a time of day. **Changed files** runs
+run due when that many landings are not pushed, and **At** makes it due at a time in your time zone. **Changed files** runs
 the test files changed by the landings and those that failed in the last push, and **All files** runs every test file of main
 ([Which tests a card runs](configuration.md#which-tests-a-card-runs)).
 
@@ -3732,7 +3743,7 @@ it but Conveyor cannot then bring main up to date or close an issue, the pull re
 shows what failed. When GitHub refuses the merge (a failed check, a conflict), the
 pull request stays open, and GitHub's reason shows beside **Merge the pull request** ([Merge PR](configuration.md#merge-pr)).
 When the GitHub limit of the account is used up, the reason starts with "GitHub's limit for this account is used up;
-it resets at HH:MM", in your browser's time zone. Click **Merge the pull request** again after that time.
+it resets at HH:MM", in your Board time zone. Click **Merge the pull request** again after that time.
 
 ## Release
 
@@ -4648,7 +4659,7 @@ files. The commit of the card of the first slower run comes first. The other com
 commit was made in the window, the facts say so. The model must weigh every commit in the window. It must not blame
 a card only because that card's run was the first slower one. The model cannot run git. When the diffs are too long,
 the model gets their start and a note that says which lines and files are left out. All times are in the time zone
-of your browser, on the clock that is set in **Time** in Preferences when you click Explain the slowdown.
+you chose in **Account & Security**, on the clock that is set in **Time** in Preferences when you click Explain the slowdown.
 
 Mutation check queues the files you choose (`conveyor.sh mutate ask`). Each file waits until no card is building
 or testing and no test run needs a slot. The loop checks the queue once a minute so queued files still run
@@ -4800,7 +4811,8 @@ Each box shows where its settings are saved. To change the seat, pick the CLI, m
 - In **Test Limits & Survey**, pick **Add a file** under **Slow on purpose**, type the reason and click **Save**.
   To remove a mark, click **×** on the file and then **Save**. The pack file holds these marks.
 - **Test history**: "Test history starts at", saved in the control record (see [Tests page](#tests-page)).
-- **Test-speed survey**: Off, Weekly or Monthly, and the survey hour, 00 to 23 on the build machine's clock, saved in
+- **Test-speed survey**: Off, Weekly or Monthly, and the survey hour, shown in your time zone.
+  Each choice starts on the hour on the build machine. Conveyor saves the schedule in
   the pack file as `test.survey` and `test.surveyHour`. The survey is off by default: pick Weekly or Monthly and
   Save to turn it on. A line shows the last survey issue filed and the day the next one is due, or "Off: no survey is
   filed" (`conveyor/README.md`, The test-speed survey).

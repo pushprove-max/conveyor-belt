@@ -4,7 +4,7 @@
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { cases, deliver, next, full, iso, settle, expand, P, T0, frames, trackOf, record } from './dashboard-view.helpers.mjs';
-import { v2, live, two, shown, inspectSteps, key, $ } from './dashboard-view.ct2-helpers.mjs';
+import { v2, live, two, shown, inspectSteps, key, $, coreOf } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -42,6 +42,19 @@ test('On the Belt keeps seat limits visible in Stages and shows the two separate
   belt.querySelector('[data-belt-view="stages"]').click();
   assert.match(strip().textContent, /OpenCodeJudge/);
   assert.equal(belt.querySelector('.belt-stages .tl-model').textContent, 'test-model');
+});
+
+test('Scoped Live Floor Loop status kept the UTC quiet-hours end after timezone and clock changes', () => {
+  const w = v2({ query: '?tab=live&view=active&project=sample' }), d = two();
+  d.panels.machine.data.projects[0].state = 'paused by quiet hours (until 11:00 UTC)';
+  deliver(w, d);
+  const status = () => shown(w, 'belt').querySelector('.belt-overview').textContent;
+  assert.match(status(), /Paused by quiet hours \(until 6:00 AM EST\)/);
+  const app = coreOf(w);
+  app.change(() => { app.prefs.timezone = 'Asia/Tokyo'; });
+  assert.match(status(), /until 8:00 PM GMT\+9/);
+  app.change(() => { app.prefs.time = '24-hour'; });
+  assert.match(status(), /until 20:00 GMT\+9/);
 });
 
 test('A loop state refresh keeps keyboard focus on Guard limits and translates unreadable settings', () => {
@@ -148,6 +161,22 @@ test('Live Floor updates the open push as test files finish and leaves Tests at 
   w.sources[0].emit('panel', { id: 'belt', rev: 5, part, updatedAt: d.updatedAt });
   assert.equal(row.querySelector('a'), null);
   assert.match(row.textContent, /Merged/);
+});
+
+test('Live Floor Next push must follow timezone and clock changes instead of keeping Pulse UTC', () => {
+  const d = full(), w = v2({ query: '?tab=live&view=active' });
+  d.panels.belt.data.pushes = [{
+    repo: 'sample', unpushed: [{ card: 'pending', since: iso(T0) }],
+    control: { rules: { push: true, pushbatch: true, pushbatchwhen: '17:00' } },
+  }];
+  deliver(w, d);
+  const starts = () => shown(w, 'belt').querySelector('.pb-card').textContent;
+  assert.match(starts(), /StartsAt 12:00 PM EST/);
+  const app = coreOf(w);
+  app.change(() => { app.prefs.timezone = 'Asia/Tokyo'; });
+  assert.match(starts(), /StartsAt 2:00 AM GMT\+9/);
+  app.change(() => { app.prefs.time = '24-hour'; });
+  assert.match(starts(), /StartsAt 02:00 GMT\+9/);
 });
 
 // A refresh used to leave one card for a landing and lose the rest of the push.

@@ -403,7 +403,7 @@
   function projectState(d, h) {
     // What the next pick does, and who stopped the picks (why: in one line, with how to start them again), as Start now says it too.
     const { st, why } = pickState();
-    const [said, tone] = STATES[st] || [String(st || 'not read'), 'quiet'];
+    const [said, tone] = STATES[st] || [window.DASH_APP.stateLabel(String(st || 'not read')), 'quiet'];
     // A loop paused while a check run goes is paused for it.
     const word = st === 'paused' && running() ? `Paused for ${running().name}` : said;
     const state = h('div', 'board-state');

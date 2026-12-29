@@ -653,9 +653,9 @@
     const merge = guarded(`merge-pr:${pr.number}`, 'final', 'Merge the pull request',`Click again to merge pull request #${pr.number} into the default branch`, 'merge-pr',
       'Merge the open pull request now, with a merge commit', (b) => {
         const repo = toOf(b) || S.d.repo, number = Number(b.dataset.pr);
-        // With the browser's time zone: a merge GitHub's limit refused says when the limit resets in it. send calls its
+        // With the Board's time zone: a merge GitHub's limit refused says when the limit resets in it. send calls its
         // done only for the project shown: an ok Merge of another project's pull request takes it off too.
-        send('merge-pr', [String(number), '--time', new Intl.DateTimeFormat().resolvedOptions().timeZone], (at) => { mergeHold(S.merged, repo, number, at); }, repo)
+        send('merge-pr', [String(number), '--time', window.DASH_APP.timezone().id], (at) => { mergeHold(S.merged, repo, number, at); }, repo)
           .then((ok) => { if (ok && repo !== S.d.repo) { mergeHold(S.merged, repo, number, null); draw(); } });
       });
     merge.dataset.pr = String(pr.number);

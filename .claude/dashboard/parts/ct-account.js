@@ -199,12 +199,47 @@
     if (me.local === true) {
       const head = h('div', 'ct-row-wrap');
       head.append(h('strong', 'ct-mono', me.user), app.chip('Admin', 'info'));
-      return card(null, head, h('p', 'ct-muted', 'Opened on the machine the Board runs on: no login is needed here.'));
+      const pane = h('div', 'acc-pane');
+      pane.append(card(null, head, h('p', 'ct-muted', 'Opened on the machine the Board runs on: no login is needed here.')), timezoneCard());
+      return pane;
     }
     const pane = h('div', 'acc-pane'), two = h('div', 'acc-grid2'), devs = listOf(me.devices);
     two.append(details(me), card(`Trusted devices (${devs.length})`, ownDevices(devs)));
-    pane.append(two, mfaCard(me), passwordCard());
+    pane.append(two, timezoneCard(), mfaCard(me), passwordCard());
     return pane;
+  }
+  function timezoneCard() {
+    const z = DA.timezone(), auto = !app.prefs.timezone;
+    const title = h('div', 'ct-between'), read = h('div', 'ct-between'), controls = h('div', 'ct-between');
+    title.append(h('h3', 'acc-card-title', 'Timezone'), app.chip(`${auto ? 'Auto-detected' : 'Custom'} · ${z.abbr}`, auto ? 'ok' : 'info'));
+    const info = h('div'), line = h('div', 'ct-muted'), time = h('strong', 'ct-mono', `${app.stamp(app.now(), { seconds: true })} ${z.abbr}`);
+    time.id = 'acct-local';
+    line.append('Browser reported ', h('code', 'rt-code', z.detected), ' · current time ', time, ` (${z.offset})`);
+    info.append(h('strong', null, 'Detect timezone automatically'), line);
+    const choose = (id) => {
+      app.change(() => { app.prefs.timezone = id; });
+      draw();
+      if (app.stored().timezone !== id) byId('account-body').append(h('p', 'warn-note', 'Browser storage did not save the timezone. It applies to this visit only.'));
+    };
+    const seg = h('div', 'seg');
+    for (const label of ['Auto', 'Manual']) {
+      const b = btn(label, '', () => choose(label === 'Auto' ? '' : z.id));
+      b.id = 'acct-tz-' + label;
+      b.setAttribute('aria-pressed', String(auto === (label === 'Auto')));
+      seg.append(b);
+    }
+    read.append(info, seg);
+    const select = h('select', 'field ct-mono');
+    select.id = 'acct-tz-select';
+    for (const id of new Set([z.detected, 'UTC', z.id, ...Intl.supportedValuesOf('timeZone')])) {
+      const o = h('option', null, id);
+      o.selected = id === z.id;
+      select.append(o);
+    }
+    select.addEventListener('change', () => choose(select.value));
+    controls.append(labelled('Your timezone', select));
+    if (!auto) controls.append(btn(`Use detected (${z.detected})`, 'btn-sm btn-quiet', () => choose('')));
+    return card(null, title, h('p', 'ct-muted', 'Detected automatically from your browser. Used for quiet hours, update windows, batch push times, and surveys.'), read, controls);
   }
   function details(me) {
     const dl = h('dl', 'acc-facts');
@@ -213,6 +248,9 @@
     row('Role', roleChip(me.role));
     row('Created', at(me.created));
     row('Last login', at(me.lastLogin));
+    const z = DA.timezone(), zone = h('span', 'ct-mono', z.id + ' ');
+    zone.append(app.chip(`${z.abbr} · ${z.offset}`, 'quiet'));
+    row('Timezone', zone);
     row('MFA', me.mfa ? app.chip('Authenticator on', 'ok') : app.chip('Off', 'warn'));
     const foot = h('div', 'acc-foot');
     foot.append(btn('Log out', 'btn-sm btn-final', logout));
@@ -495,8 +533,8 @@
   // ---- open ----
   // The dialog, read again each time it opens; from: the control pressed (where Esc gives the focus back). Nothing of the
   // last read shows until /me says who is logged in now: it can be another user, not to be shown the last one's codes.
-  function open(from = null) {
-    st.tab = null; st.armed = false; st.read = false; st.opened += 1;
+  function open(from = null, tab = null) {
+    st.tab = tab; st.armed = false; st.read = false; st.opened += 1;
     draw();
     OV.dialog(byId('account'), 'modal', null, from);
     return load();
@@ -504,6 +542,7 @@
   // a: app.js's names (parts/ct-shell.js start); overlays: window.CT_OVERLAYS.
   function start(a, overlays) {
     app = a; OV = overlays;
+    if (app.zoneError) OV.toast(app.zoneError, 'bad');
     const b = byId('btn-account');
     if (b) b.addEventListener('click', (e) => { e.preventDefault(); open(b); });
   }

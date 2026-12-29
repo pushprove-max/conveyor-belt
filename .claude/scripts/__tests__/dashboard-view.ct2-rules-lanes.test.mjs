@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, ruled, rulesP, issuesP, key } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { coreOf, v2 } from './dashboard-view.ct2-helpers.mjs';
 
 // The Rules part at <cap> cards at once (the record's), with its lanes (undefined: no key) and laneLend, and its queue:
 // #21 pinned, a review follow-up #20, #22, and a ready Tests page card; more(part), when given, changes it further.
@@ -535,7 +535,26 @@ test('Rules lanes: live snapshot refresh at cap 1 keeps queue and link nodes in 
   assert.equal(q1.querySelector('li.lanes-q[data-issue="22"] a[href]'), a1, 'cap-1 queued link keeps its node');
 });
 
-// Bug it catches: Quiet hours (UTC) missing from Rules > Belt & lanes, sent invalid or equal-bound windows, or failed
+test('Changing timezone from Quiet hours must convert the visible draft and retain its UTC endpoints', async () => {
+  const w = shownWith(2, [[], []], false, (r) => { r.control.rules.quiet = '02:00-06:00'; });
+  const qrow = () => rulesP(w).querySelector('[data-rule="quiet"]');
+  const input = () => act(qrow(), 'quiet-window');
+  assert.equal(input().value, '9:00 PM-1:00 AM');
+  input().value = '11:30 PM-1:30 AM';
+  input().dispatchEvent(new w.Event('input', { bubbles: true }));
+  w.meReply = { ok: true, json: async () => ({ user: 'member', role: 'member' }) };
+  qrow().querySelector('.zone-link').click();
+  await settle();
+  await settle();
+  const select = w.document.getElementById('acct-tz-select');
+  select.value = 'Asia/Tokyo';
+  select.dispatchEvent(new w.Event('change'));
+  assert.equal(input().value, '1:30 PM-3:30 PM');
+  assert.deepEqual(await sent(w, () => act(qrow(), 'quiet-save').click()),
+    [{ action: 'rules', args: ['quiet=04:30-06:30'], repo: 'sample' }]);
+});
+
+// Bug it catches: Local quiet hours missing from Rules > Belt & lanes, sent invalid or equal-bound windows, or failed
 // to send quiet=HH:MM-HH:MM and quiet=off.
 test('Rules quiet hours: renders under Belt & lanes, validates, saves, and turns off', async () => {
   const w = shownWith(2, [[], []], false, (r) => { r.control.rules.quiet = null; });
@@ -549,12 +568,19 @@ test('Rules quiet hours: renders under Belt & lanes, validates, saves, and turns
   input.dispatchEvent(new w.Event('input', { bubbles: true }));
   assert.deepEqual(await sent(w, () => act(qrow(), 'quiet-save').click()), [], 'equal start/end is refused client-side');
 
-  input.value = '22:00-06:00';
+  input.value = '10:00 PM-6:00 AM';
   input.dispatchEvent(new w.Event('input', { bubbles: true }));
-  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ mode: 'run', rules: { quiet: '22:00-06:00' } })) };
-  assert.deepEqual(await sent(w, () => act(qrow(), 'quiet-save').click()), [{ action: 'rules', args: ['quiet=22:00-06:00'], repo: 'sample' }]);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ mode: 'run', rules: { quiet: '03:00-11:00' } })) };
+  assert.deepEqual(await sent(w, () => act(qrow(), 'quiet-save').click()), [{ action: 'rules', args: ['quiet=03:00-11:00'], repo: 'sample' }]);
   assert.ok(act(qrow(), 'quiet-off'), 'Off button appears when quiet hours are active');
+  // Last change here used to show the host window, or keep the clock format in use at save time.
+  const last = () => rulesP(w).querySelector('.rules-last-what').textContent;
+  assert.match(last(), /Quiet hours 10:00 PM-6:00 AM EST/);
+  const app = coreOf(w);
+  assert.deepEqual(await sent(w, () => app.change(() => { app.prefs.time = '24-hour'; })), [{ time: '24-hour' }]);
+  assert.match(last(), /Quiet hours 22:00-06:00 EST/);
 
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ mode: 'run', rules: { quiet: null } })) };
   assert.deepEqual(await sent(w, () => act(qrow(), 'quiet-off').click()), [{ action: 'rules', args: ['quiet=off'], repo: 'sample' }]);
+  assert.match(last(), /Quiet hours off/);
 });

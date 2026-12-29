@@ -3,7 +3,7 @@
 // Board + New issue button (parts/board-filters.js), and clickable local #N links (parts/app-text.js).
 import assert from 'node:assert/strict';
 import { cases, full, deliver, settle, act, bcard } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { coreOf, v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -153,6 +153,33 @@ test('local project opens composer, validates via server check, and creates issu
   assert.equal(post.body.destination, 'queue');
   assert.deepEqual(post.body.labels, ['bug', 'P1']);
   assert.equal(w.document.querySelector('.local-issue-drawer').dataset.mode, 'viewer');
+});
+
+test('Open local issue and comment times must follow preferences across midnight without losing a draft', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const issue = {
+    number: 20, title: 'Local bug', state: 'CLOSED', createdAt: '2026-12-20T00:00:00Z',
+    closedAt: '2026-12-20T02:00:00Z', comments: [{ body: 'Done', createdAt: '2026-12-20T01:00:00.123Z' }],
+  };
+  mockLocalFetch(w, { 'GET /api/tracker/local/issues/20': () => jsonRes(200, { issue }) });
+  deliver(w, localData());
+  bcard(w, 20).querySelector('button.local-issue-link').click();
+  await settle();
+  const drawer = w.document.querySelector('.local-issue-drawer');
+  assert.match(drawer.textContent, /created 12\/19\/2026, 7:00 PM/);
+  const draft = act(drawer, 'local-comment-body'), app = coreOf(w);
+  draft.value = 'Unsent';
+  draft.focus();
+  app.change(() => {
+    app.prefs.timezone = 'Asia/Tokyo';
+    app.prefs.date = 'dd/mm/yyyy';
+    app.prefs.time = '24-hour';
+  });
+  assert.match(drawer.textContent, /created 20\/12\/2026, 09:00/);
+  assert.match(drawer.textContent, /closed 20\/12\/2026, 11:00/);
+  assert.match(drawer.querySelector('.local-issue-comment-head').textContent, /20\/12\/2026, 10:00/);
+  assert.equal(w.document.activeElement, draft);
+  assert.equal(draft.value, 'Unsent');
 });
 
 // Bug caught: clicking #N on a local project failing to open the drawer or failing edit/comment/close/reopen calls.
