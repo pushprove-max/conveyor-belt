@@ -13,6 +13,11 @@ SPLITGROWN='def splitgrown($ids; $grown; f): ([$ids[] | f] | unique) as $k
 # split's slice whose listed card ended so no longer holds its umbrella open (#2040).
 # shellcheck disable=SC2034 # used in lib/slices.sh (umbrellas()) and lib/snapshot.sh (sliceCards)
 PLAINSHUT='def plainshut($shut; $own): .step == "closed" and ((.reason // "") | IN($shut, $own));'
+# Map each picked entry id to the list of card ids picked for it (from a list of card records): umbrellas() (lib/slices.sh)
+# and splitlanded() (lib/fulltest.sh) both resolve slice entries that land-branch picked under a new card id.
+# shellcheck disable=SC2034 # used in lib/slices.sh (umbrellas()) and lib/fulltest.sh (splitlanded())
+PICKEDBYENTRY='def pickedbyentry: [.[] | select(.step == "picked" and (.entry | type) == "string" and (.card | type) == "string") | {e: .entry, c: .card}]
+  | group_by(.e) | map({key: .[0].e, value: map(.c)}) | from_entries;'
 # The lines of an issue (its input, as ownbodied() below gave it) that are its own text, each with its \r and trailing
 # blanks cut: those of its ownbody not quoted (>). ownbody has no indented code: the fence reader leaves it out, as it
 # knows list items and headings (a note indented after a blank line in a list item is the item's text; one indented

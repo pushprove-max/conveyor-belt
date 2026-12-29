@@ -104,7 +104,8 @@ reltitle() { # <issue>
 # release keeps the body now, so it would be an open fix no card can close. One whose body now still has the line is
 # left to relfixtexts(), as found. Each is asked of GitHub (relissue()), as gh issue list gives it, with who opened
 # it; relfixtexts() then reads it by the text of the yes. Such an issue deleted on GitHub (GitHub answers NOT_FOUND)
-# is emitted as a closed fix with its kept text and release time when the last read of the fixes (the run record's
+# is emitted as a closed fix with its kept text and release time, marked deleted: true so split checks do not treat its
+# saved body as live, when the last read of the fixes (the run record's
 # fixes) found it, so relfixlist() keeps it via that list even when released before the run's start; one that read
 # did not find is left out. Fails when the control record, the card records, the last read's fixes or such an issue
 # cannot be read (another gh failure), or the issues given are not an array.
@@ -139,7 +140,7 @@ relkept() { # <version> <the run's start> <issues json> [the last read's fixes j
         || { echo "conveyor: the last read of release $1's fixes (the run record's fixes) is not a list of fixes: ${4:0:200}" >&2; return 1; }
       at=$(jq -r --arg k "$n" '.released[$k] | select(.sum | strings) | .at' <<<"$c") || return 1
       [ "$f" = true ] && [ -n "$at" ] || { echo "conveyor: #$n, released with the line Release fix: $1, was deleted on GitHub before a read found it a fix: it is no fix" >&2; continue; }
-      i=$(jq -cn --argjson n "$n" --arg at "$at" --rawfile b "$RELBODIES/$n.md" '{number: $n, body: $b, createdAt: $at, state: "CLOSED"}') || return 1
+      i=$(jq -cn --argjson n "$n" --arg at "$at" --rawfile b "$RELBODIES/$n.md" '{number: $n, body: $b, createdAt: $at, state: "CLOSED", deleted: true}') || return 1
     fi
     [ -n "$i" ] || { echo "conveyor: #$n, released with the line Release fix: $1, cannot be read (gh api graphql)${e:+: $e}" >&2; return 1; }
     add+=$i$'\n'
@@ -405,4 +406,42 @@ pausefixes() { # <the release record file> <the open issues, by the text of the 
     .version as $v | (.since // .ended) as $s
     | ($ys[0] | map(select(fix and (.number | IN($held[]) | not)) | .state = "OPEN") | relfixlist($v; $s; ""; $lines; [$ta[0][] | select(fix)]; []))
     | map(select(.state == "open")) | {issues: ([.[].issue | numbers] | unique), cards: ([.[] | (.ids // [])[] | strings] | unique)}' "$1"
+}
+# Issue numbers of landed split fixes whose commit is missing from .held (all when .held.head is null).
+relheldsplits() { # <run json> <card records>
+  jq -sc --argjson r "$1" '($r.held | if type == "object" and .reason == "commit" then . else null end) as $h
+    | ($r.fixes // [] | map(select(.issue != null and has("ids") and .state == "landed"))) as $sf
+    | if $h == null or $sf == [] then [] elif $h.head == null then $sf | map(.issue) else ($h.missing // []) as $m
+      | (map(select(.step == "landed" and ((.sha // "") == "" or ((.sha // "") | IN($m[])))) | .card) | unique) as $mc
+      | $sf | map(select(any(.ids[]; IN($mc[]))) | .issue) end' <<<"$2"
+}
+# Drop split promotion for candidates whose GitHub-issue or slice-card parts were retried (neither in retried.jsonl nor
+# in archive/retried-*.jsonl.gz), keeping rejected entries closed only when .split.keep says they pass the date filter.
+relfixsplit() { # <fixes with split metadata> <errfile>
+  local fx=$1 ef=$2 rows n st fns cns rl='' m ar hit bad rt=()
+  rows=$(jq -r '.[] | select(.split != null) | "\(.issue)\t\(.split.time | if . == "" then "-" else . end)\t\(.split.filed | map(tostring) | join(",") | if . == "" then "-" else . end)\t\(.split.cards | join(",") | if . == "" then "-" else . end)"' <<<"$fx" 2>"$ef") || return 1
+  [ -n "$rows" ] || { printf '%s\n' "$fx"; return 0; }
+  rl=$(stdb ask lines retried 2>"$ef") || return 1
+  while IFS=$'\t' read -r n st fns cns; do
+    [ "$fns" != - ] || fns=''
+    [ "$cns" != - ] || cns=''
+    [ -n "$fns$cns" ] || continue
+    [[ $st =~ ^[0-9]{4}-[0-9]{2} ]] && m=${BASH_REMATCH[0]} || m=0000-00
+    if [ -n "$rl" ]; then
+      hit=$(jq -Rn --arg f "$fns" --arg c "$cns" '($f | split(",") | map(select(. != "") | tonumber)) as $fs | ($c | split(",") | map(select(. != ""))) as $cs
+        | any(inputs | fromjson? | objects; (.issue | IN($fs[])) or (.card | IN($cs[])) or (.entry | IN($cs[])))' <<<"$rl" 2>"$ef") || return 1
+      [ "$hit" != true ] || { rt+=("$n"); continue; }
+    fi
+    ar=$(archsince retried "$m" 2>"$ef") || return 1
+    if [ -n "$ar" ]; then
+      hit=$(jq -Rn --arg f "$fns" --arg c "$cns" '($f | split(",") | map(select(. != "") | tonumber)) as $fs | ($c | split(",") | map(select(. != ""))) as $cs
+        | any(inputs | fromjson? | objects; (.issue | IN($fs[])) or (.card | IN($cs[])) or (.entry | IN($cs[])))' <<<"$ar" 2>"$ef") || return 1
+      [ "$hit" != true ] || { rt+=("$n"); continue; }
+    fi
+  done <<<"$rows"
+  bad=$(printf '%s\n' "${rt[@]+"${rt[@]}"}" | jq -Rsc 'split("\n") | map(select(. != "") | tonumber)' 2>"$ef") || return 1
+  jq -c --argjson bad "$bad" 'map(if .split == null then .
+    elif (.issue | IN($bad[]) | not) then {issue, ids: .split.ids, state: "landed"}
+    elif .split.keep then {issue, state: "closed"}
+    else empty end)' <<<"$fx" 2>"$ef"
 }
