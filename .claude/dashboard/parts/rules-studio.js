@@ -227,6 +227,7 @@
     if (N.shown !== v && at) at.ctx.relength();  // another view: the tab is laid out with its panels only
     // Projects opens Projects and Foremen when it starts collapsed, once each time the view is picked.
     if (v === 'projects' && N.shown !== 'projects') ctx.expand('machine');
+    if (v === 'presets' && N.shown !== 'presets') sh.retryPreset();
     N.shown = v;
   }
   window.DASH_APP.part('rules-studio', function (shared) {

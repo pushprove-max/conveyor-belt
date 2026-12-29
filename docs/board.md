@@ -3275,8 +3275,9 @@ The first click asks again and says how many projects use the preset. The second
 The preset that you picked is on the right. In a wide window, it stays in view while you scroll the cards. A table
 shows each rule that the preset changes, under the same 7 groups as the Rules tab, with the value
 now and the value with the preset. When **Apply** cannot change a rule, its row shows the value of the preset and the
-reason. For **Release suite runs on**, the Board asks the host if **Apply** changes it. Until the host answers, the row
-says so, and **Apply** does not count it or change it in this project. **Also apply to** lets each other project's
+reason. For **Release suite runs on**, the Board asks the host if **Apply** changes it. **Apply** is off while the
+Board waits. If the Board cannot read the answer, it keeps the current machine. Pick the preset again or reopen
+the panel to retry. **Also apply to** lets each other project's
 host decide for its own machine. When the preset has fewer lanes than this project, the **Lanes** row names each
 lane with kinds that **Apply** removes, as "removes Card 3: Test fixes". Clear the box of a row to keep that rule as it is.
 **Apply** writes the changes to this project. Nothing

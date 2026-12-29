@@ -87,7 +87,17 @@
   }
   // The rules the record c does not say were confirmed. An engine whose record has no onboarded key cannot save the
   // setup: it is never asked there.
-  const onbTodo = (c) => (own(c, 'onboarded') ? onbAsked(c).filter((k) => !list(c.onboarded && c.onboarded.rules).includes(k)) : []);
+  // The setup, the initial view and its count share one row probe during a synchronous paint.
+  let probe;
+  function onbTodo(c) {
+    if (!own(c, 'onboarded')) return [];
+    if (!probe || probe.record !== c || probe.view !== S.d) {
+      probe = { record: c, view: S.d, asked: onbAsked(c) };
+      window.queueMicrotask(() => { probe = null; });
+    }
+    const confirmed = list(c.onboarded && c.onboarded.rules);
+    return probe.asked.filter((k) => !confirmed.includes(k));
+  }
   // The steps of the rules asked (OB.keys): each of onbGroups with a rule asked, then Other rules with the rest.
   function onbSteps() {
     const groups = onbGroups(), named = groups.flatMap(([, ks]) => ks), rest = OB.keys.filter((k) => !named.includes(k));

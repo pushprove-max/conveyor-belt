@@ -911,6 +911,7 @@
     empty(el, ctx) { el.append(ctx.state('empty', 'No rules to show', 'Conveyor did not run on this project on the build machine yet, so it has no rules. Start Conveyor there, and they show here.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the rules', message)); },
     render: render(id),
+    expanded: id === `${PART}-presets` ? shared.retryPreset : undefined,
     // The Rules tab's mark: 1 while the project in view is not set up (its record has onboarded null, or one that
     // confirms no rule); a record with no onboarded key (an older engine) is never asked.
     attention: id === PART ? (d) => {

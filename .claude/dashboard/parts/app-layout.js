@@ -161,6 +161,8 @@
         // unless a shell view still hides it (data-ct-off).
         if (p.dirty && !p.el.hasAttribute('data-ct-off')) app.draw(p, p.later, true);
         p.body.hidden = false;
+        // Expanding a clean panel does not run its render.
+        if (was === 'true') p.mod.expanded?.();
       }
       else if (was === 'false' && !p.el.hidden && !p.body.hidden && motion()) fold(id, p);
       else if (!p.body.classList.contains('folding')) p.body.hidden = true;

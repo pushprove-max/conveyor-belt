@@ -261,19 +261,32 @@
   }
   // Why Apply keeps the suite machine change of preset p in the record rec of the project shown, as the host's
   // `preset diff` answers (presetdiff(), lib/preset.sh), asked once for each project, preset version and suite machine
-  // now: its kept text, null when Apply writes it, or, until the answer, a text that holds Apply's count. An answer
-  // without the change (the host has it so already) or one that does not read keeps it too.
+  // now. Apply waits for the answer. Keep failures through redraws until the panel opens or the preset is picked.
+  const ASKING = 'asking the host whether Apply writes it';
+  const UNREAD = 'kept: the host did not say what Apply does';
   const HOSTDIFF = { key: null, kept: null };
+  function retryPreset() {
+    if (HOSTDIFF.kept !== UNREAD || !P.id || P.edit) return;
+    HOSTDIFF.key = null;
+    draw(ID, false);
+  }
   function hostKept(rec, p) {
     const key = JSON.stringify([S.d.repo, p.id, p.version, at(rec, 'suiteMachine')]);
     if (HOSTDIFF.key === key) return HOSTDIFF.kept;
-    Object.assign(HOSTDIFF, { key, kept: 'asking the host whether Apply writes it' });
-    const answer = (kept) => { if (HOSTDIFF.key === key) { HOSTDIFF.kept = kept; draw(); } };
-    const said = (t) => { try { const ch = JSON.parse(t).changes; return Array.isArray(ch) ? ch : null; } catch { return null; } };
-    S.ctx.post('control', { action: 'preset', args: ['diff', p.id], repo: S.d.repo }).then((r) => r.text().then((t) => {
-      const ch = r.ok ? said(t) : null, x = ch && ch.find((y) => y && y.key === 'suiteMachine');
-      answer(!ch ? 'kept: the host did not say what Apply does' : !x ? 'kept: the host has it so already' : typeof x.kept === 'string' ? x.kept : null);
-    })).catch(() => answer('kept: the host did not say what Apply does'));
+    Object.assign(HOSTDIFF, { key, kept: ASKING });
+    const answer = (kept) => {
+      if (HOSTDIFF.key !== key) return;
+      HOSTDIFF.kept = kept;
+      draw();
+    };
+    S.ctx.post('control', { action: 'preset', args: ['diff', p.id], repo: S.d.repo }).then(async (r) => {
+      if (!r.ok) return UNREAD;
+      const { changes } = JSON.parse(await r.text());
+      if (!Array.isArray(changes) || !changes.every((x) => x && typeof x.key === 'string')) return UNREAD;
+      const x = changes.find((y) => y.key === 'suiteMachine');
+      if (!x) return 'kept: the host has it so already';
+      return x.kept === null || typeof x.kept === 'string' ? x.kept : UNREAD;
+    }).then(answer, () => answer(UNREAD));
     return HOSTDIFF.kept;
   }
   // A project's preset in force: {p (null: none of that id now), field, set: the values it applied (the field's set,
@@ -502,7 +515,11 @@
   // kind, Active when in use here, what it does in full, summary chips, changes against now, and who uses it.
   function presetCard(rec, p, active) {
     const h = S.ctx.h, card = h('div', 'pre-card'), on = P.id === p.id, u = usedBy(p.id), head = h('div', 'pre-chead'), hl = h('div', 'pre-hl'), foot = h('div', 'pre-cfoot');
-    const pick = () => { if (P.id !== p.id || P.edit) { P.id = p.id; P.skip.clear(); P.also = null; P.edit = null; P.skipped = null; draw(); } };
+    const pick = () => {
+      if (P.id === p.id && !P.edit) return retryPreset();
+      if (HOSTDIFF.kept === UNREAD) HOSTDIFF.key = null;
+      P.id = p.id; P.skip.clear(); P.also = null; P.edit = null; P.skipped = null; draw();
+    };
     const b = button(p.name, 'pre-pick', `preset-pick-${p.id}`, `Pick ${p.name}`, (e) => { e.stopPropagation(); pick(); });
     b.setAttribute('aria-pressed', String(on)); card.dataset.preset = p.id; card.dataset.on = String(on); card.addEventListener('click', pick);
     head.append(b, S.ctx.chip(kindOf(p), 'quiet'), ...(active ? [S.ctx.chip('Active', 'ok')] : []));
@@ -575,7 +592,9 @@
   function applyActs(p, n, d) {
     const h = S.ctx.h, acts = h('div', 'pre-acts'), repo = S.d.repo, others = projects().slice(1).filter(([, rec]) => rec).map(([r]) => r), keys = flat(p.set).map(([k]) => k);
     const all = keys.filter((k) => P.skip.has(k)), skips = keys.filter((k) => all.includes(k) || (k === 'suiteMachine' && d.changes.some((x) => x.key === k && x.kept))), cmd = `conveyor.sh preset apply ${applyArgs(p, skips).slice(1).join(' ')}`;
-    acts.append(button(n ? `Apply ${plural(n, 'change', 'changes')} to ${repo}` : `Set ${p.name} as the preset in use`, 'btn-primary', 'preset-apply', `Apply ${p.name} to ${repo}`, () => applyAll(p, skips, all)));
+    const apply = button(n ? `Apply ${plural(n, 'change', 'changes')} to ${repo}` : `Set ${p.name} as the preset in use`, 'btn-primary', 'preset-apply', `Apply ${p.name} to ${repo}`, () => applyAll(p, skips, all, n));
+    apply.disabled = d.changes.some((x) => x.key === 'suiteMachine' && x.kept === ASKING);
+    acts.append(apply);
     // A box checked while other projects were named is dropped once they change: Apply writes only those it named.
     if (P.also && !same(P.also.to, others)) P.also = null;
     if (others.length) {
@@ -602,12 +621,11 @@
   }
   // The other projects first (Also apply to, with all), each its own write and Undo, then this one (skips), whose Undo the
   // line shows: the project on screen at the press, so one picked while the others' writes are out is not written to.
-  function applyAll(p, skips, all) {
+  function applyAll(p, skips, all, n) {
     // Only the projects named when the box was checked, and only on the project on screen then: a box checked on
     // another project's view writes nothing.
     const here = S.d.repo, to = P.also && P.also.on === here ? P.also.to : [];
     const repos = projects().slice(1).filter(([r, rec]) => rec && r !== here && to.includes(r)).map(([r]) => r);
-    const n = diff(ctlNow(), p, new Set(skips), true).changes.filter((x) => !x.kept && !skips.includes(x.key)).length;
     let chain = Promise.resolve(true);
     repos.forEach((r) => { chain = chain.then((ok) => (ok ? applyTo(p, all, r, `applied ${p.name} to ${r}`) : false)); });
     return chain.then((ok) => {
@@ -840,6 +858,6 @@
     window.DASH_APP.control.hear(heard);
     RULE.get('batchsize')[4] = shared.BATCH_SIZES.map((n) => [n, shared.batchEntries(n)]);
     ['cardusd', 'issueusd'].forEach((k) => { RULE.get(k)[4] = [0, ...shared.USD_STEPS].map((n) => [n, usd(n)]); });
-    return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights, countOf, seatOffer, presetHeard, goneSaid };  // the setup's Step 0 cards show the chips too; its rail, countOf
+    return { presetMarks, presetsPanel, retryPreset, presetNow, presetHighlights: highlights, countOf, seatOffer, presetHeard, goneSaid };  // the setup's Step 0 cards show the chips too; its rail, countOf
   });
 })();
