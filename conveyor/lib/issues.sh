@@ -439,7 +439,7 @@ healsbrief() { # <issue>
 withdrawn() { # <issue>
   local out cards
   out=$(gh_run --timeout 60 issue list --state closed --limit 1000 --json number,title,body --label "$FOLLOWUP" --search "\"Follow-up to #$1\" in:body" 2>/dev/null) || return 1
-  cards=$(stdb ask lines cards 2>/dev/null) || return 1
+  cards=$(endedrecs && stdb ask lines cards 2>/dev/null) || return 1
   jq -r --argjson n "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --slurpfile cards <(printf '%s\n' "$cards") '($cards | map(select((.step == "landed" or .step == "closed" and (.reason | IN($shut, $own, $eng) | not))) | .issue)) as $done
     | sort_by(.number)[] | select((.body // "" | startswith("Follow-up to #\($n) (")) and (.number | IN($done[]) | not))
     | . as $i | [.body // "" | scan("(?:^|\n)Finding: ([^\n]*[^[:space:]])")[0]] | (if . == [] then [$i.title] else . end)[] | "#\($i.number) \(.)"' <<<"$out" 2>/dev/null

@@ -54,6 +54,59 @@ nhline() { # <card> <step> [<extra>]
     result: \"ok\", sha: \"\", reason: \"\", repo: \"main\"} + ${3:-{\}}"
 }
 
+# A failed pass must run again, but the next idle job must not read both histories.
+t_needsidle() {
+  setup '[]'
+  nhline c1 landed > "$STUB/line"
+  fx_in 'export CONVEYOR_LEDGER=$STUB/ledger.jsonl
+    eval "real$(declare -f recsboth)"
+    recsboth() {
+      echo read >> "$STUB/reads"
+      realrecsboth "$@"
+    }
+    ( askcards() { return 1; }; needsask )
+    for f in "$STATE" "$RETRIED" "$CONVEYOR_LEDGER" "$STUB/ledger.answeredby.jsonl"; do
+      ( needsask ) && ( needsask ) || exit 2
+      case $f in
+        "$STATE"|"$RETRIED") cat "$STUB/line" >> "$f" ;;
+        *) touch "$f" ;;
+      esac
+    done
+    needsask'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/reads")" -eq 6 ] || fail "wrong number of needs reads after failure, idle passes or input changes: $(cat "$STUB/reads" "$T/$CASE/run.out")"
+}
+
+# The issue check used to load every card on each pick, even with no record change.
+t_issueidle() {
+  setup '[]'
+  nhline c1 blocked > "$ST/cards.jsonl"
+  nhline c1 pushed > "$STUB/push"
+  fx_in 'declare -A shuts=()
+    asking=0 issues=""
+    redstale() { :; }
+    eval "real$(declare -f turncards)"
+    turncards() { echo read >> "$STUB/reads"; realturncards "$@"; }
+    closedissues() { echo "ask $1" >> "$STUB/checks"; }
+    ( issuework ) && ( issuework ) || exit 2
+    cat "$STUB/push" >> "$STATE"
+    issuework'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/reads")" -eq 2 ] && [ "$(xargs < "$STUB/checks")" = "ask 7 ask 7 ask" ] \
+    || fail "idle issue check rescanned history, skipped the tracker or kept a pushed card: $(cat "$STUB"/{reads,checks} "$T/$CASE/run.out")"
+}
+
+# A retried parent was told to redo a landed follow-up after archival.
+t_carriedarchive() {
+  setup '[]'
+  nhline c1 blocked > "$ST/retried.jsonl"
+  mkdir -p "$ST/archive"
+  nhline c2 landed '{issue: 8}' > "$ST/archive/ended.jsonl"
+  nhline c3 landed '{issue: 9}' > "$ST/cards.jsonl"
+  jq -cn '[range(8;11) | {number: ., title: "finding", body: "Follow-up to #7 (review)"}]' > "$STUB/closed-issues.json"
+  fx_in 'carried 7 "$STUB/parent"'
+  [ "$RC" = 0 ] && [ "$(grep finding$ "$T/$CASE/run.out")" = "#10 finding" ] \
+    || fail "retried parent should carry only the unlanded finding: $(cat "$T/$CASE/run.out")"
+}
+
 # Self-heals entry h485df14821b2. Bug it catches: needsask() read the card records and the retried file in two reads
 # with no lock, so a review-retry that moved the blocked card's lines between them (moveout(), lib/issues.sh) left the
 # card blocked in the one and retried in the other, and the card was asked as blocked by its review again, with its

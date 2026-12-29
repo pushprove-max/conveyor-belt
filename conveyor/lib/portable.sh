@@ -374,6 +374,17 @@ p_mtimes() { stat -c '%Y %n' "$@" 2>/dev/null; } # <file>...
 # "<size> <mtime> <ctime> <inode> <path>" of a file, the times to the nanosecond: a file written since, even to the same
 # size within the same second, gives another line. Fails, with no line, when the file is not there.
 p_filekey() { stat -c '%s %.9Y %.9Z %i %n' -- "$1" 2>/dev/null; } # <file>
+# One key for a job's inputs, including optional files that may appear between passes.
+p_filekeys() {
+  local f
+  for f in "$@"; do
+    if [ -e "$f" ]; then
+      p_filekey "$f" || { echo "conveyor: could not read the file key of $f" >&2; return 1; }
+    else
+      printf 'none %s\n' "$f"
+    fi
+  done
+}
 # "<device> <inode>" of a file; `-` is the file open on stdin, read from it, not from a /dev/fd/N path (whose device on
 # macOS is not the file's). Fails, with no line, when the file is not there.
 p_devino() { stat -c '%d %i' -- "$1" 2>/dev/null; } # <file>

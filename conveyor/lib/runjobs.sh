@@ -1,4 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
+# Only the blocked numbers depend on history. issuework asks for fresh tracker answers each time.
+blockedissues() {
+  local f=$ST/blocked-issues.cache key last nums
+  key=$(p_filekeys "$STATE" "$STATE.checked" | p_sha256) || return 1
+  if [ -f "$f" ] && { IFS= read -r last && [ "$key" = "$last" ] && cat; } < "$f"; then
+    return 0
+  fi
+  nums=$(turncards history | jq -rs 'map(select(.step != "push")) | group_by(.card)[]
+    | select((map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | . as $e
+        | [range(length) as $i | $e[$i] | select(.step != "pushed" and (.step != "blocked" or ($e[$i + 1:] | all(.step == "blocked"))))] | last | .step) == "blocked")
+    | .[0].issue' | sort -un) || return 1
+  printf '%s\n' "$key" "$nums" > "$f.$BASHPID" && mv -f "$f.$BASHPID" "$f" \
+    || echo "conveyor: could not save the blocked issues in $f" >&2
+  printf '%s\n' "$nums"
+}
 # The Conveyor commit a card of the loop runs now: the one its last switch to new code named on its start line
 # (began(), lib/card.sh), else the one it started on (took, or ranon: run()).
 cardcode() { # <card> <the commit it started on>

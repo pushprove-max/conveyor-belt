@@ -128,6 +128,7 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   again when it reopens. A card that
   stopped for your yes to a visible change is the exception: if the issue's `## What customers or staff will see`
   section changed after the card stopped, the issue asks for a different change, and the next card builds from nothing.
+  When Conveyor checks closed follow-ups for the new card's brief, it leaves out those that landed, even after it archives their cards.
   If a card landed once and then blocked on any filing failure, `retry <issue>` runs the filing step again, even
   after a push. For a card with no GitHub issue, use `retry <card id>`. Conveyor reads the list of held issues
   that your FILE answers filed and ends the card as landed without a new build. If the card still had review findings to file
