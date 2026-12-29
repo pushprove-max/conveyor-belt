@@ -235,7 +235,9 @@
     const segs = WALL.map(([k, said], i) => [`fill-s${i + 1}`, num(w[k]) && w[k] > 0 ? w[k] : 0, said]);
     const total = segs.reduce((a, [, n]) => a + n, 0), box = ctx.h('div', 'perf-wall');
     box.dataset.key = 'wall';
-    box.append(ctx.h('h3', 'group-title', 'Card wall-clock time'));
+    const heading = ctx.h('h3', 'group-title', `Card wall-clock time (${name})`);
+    if (total) heading.append(ctx.h('span', 'ct-mono', `Total: ${ctx.took(total)}`));
+    box.append(heading);
     if (!total) { box.append(ctx.h('p', 'unknown', `No card step ran in this time range (${name}).`)); return box; }
     const said = segs.map(([cls, n, label]) => [cls, n, `${label} ${ctx.took(n)} (${Math.round((n / total) * 100)}%)`]);
     box.append(segbar(ctx, said, `Card wall-clock time: ${said.map(([, , t]) => t).join(', ')}`), legend(ctx, said.map(([cls, , t]) => [cls, t])));
@@ -292,7 +294,7 @@
     box.dataset.key = 'charts';
     const lens = bar(ctx, 'Lens', LENSES, S.lens, (id) => { S.lens = id; ctx.redraw(); });
     grid.append(...CHARTS.filter((c) => S.lens === 'all' || c[1] === S.lens).map((c) => chart(ctx, c, d)));
-    box.append(lens, grid);
+    box.append(ctx.h('h3', 'group-title', `Telemetry charts (${grid.childElementCount} of ${CHARTS.length})`), lens, grid);
     if (grid.querySelector('.perf-tuning')) box.append(window.DASH_APP.use('metrics-spark').legend(ctx, [['dash dash-tuning', 'Tuning applied']]));
     return box;
   }

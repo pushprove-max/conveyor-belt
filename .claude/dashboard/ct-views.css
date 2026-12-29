@@ -550,6 +550,191 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "�
 /* What stops the loop, in one line: who paused it and how to resume. */
 .board-paused, .machine-paused, .project-paused { font-size: var(--fs-sm); color: var(--warn); overflow-wrap: anywhere; }
 .project-paused { margin-bottom: var(--sp-1); }
+
+/* Telemetry uses the shell's host and project scope. Keep wide tables inside their own section. */
+.ct[data-ct-dest="telemetry"] .main-col {
+  & .panel-body, & :is(.health-clis, .perf, .tuning) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    overflow-wrap: anywhere;
+  }
+  & .panel-body > *, & .metric-charts > * { min-width: 0; margin-block: 0; }
+  & .group-title, & .landed-after > .stat-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    font-size: var(--fs-md);
+    font-weight: 700;
+    text-transform: none;
+    letter-spacing: normal;
+    color: var(--text);
+  }
+  & caption.group-title { display: table-caption; margin-bottom: 8px; }
+  & :is(.chart, .perf-wall, .perf-top, .metrics-all, .metrics-scroll, .replay, .cost-summary > *,
+         .plugin-problems, .work-now, .checks-fine, .tuning-preview, .cli-history, .foremen > li, .project) {
+    min-width: 0;
+    padding: 13px 15px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  & :is(.chart, .perf-wall, .perf-top, .replay, .cost-unpriced, .perf-lens) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 10px;
+  }
+  & :is(.chart, .metrics-all, .perf-top, .metrics-scroll, .tests-scroll) { overflow-x: auto; }
+  & :is(.metrics-table, .metrics-tabs, .metric-charts) { margin: 0; }
+  & .metrics-table :is(th, td) { padding: 7px 9px; overflow-wrap: normal; }
+  & .metrics-table tbody th { width: auto; }
+  & .panel-body > table { display: block; max-width: 100%; overflow-x: auto; }
+  & .per-card :is(th, td):not(:first-child) { white-space: nowrap; }
+  & .per-card .chip { white-space: nowrap; }
+  & .per-card :is(th, td):nth-child(n+3) { text-align: right; }
+  @container panel-col (min-width: 720px) {
+    & .panel-body > table.per-card { display: table; }
+  }
+  & .metrics-table tbody tr:hover { background: var(--surface-2); }
+  & .metrics-tabs { gap: 3px; padding: 3px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; width: fit-content; max-width: 100%; }
+  & .metrics-tab { min-height: 28px; border: 0; border-radius: 6px; }
+  & .metrics-tab[aria-selected="true"] { background: var(--surface); box-shadow: var(--shadow); color: var(--accent); }
+  & .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 10px; }
+  & .figure {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 4px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-2);
+  }
+  & .figure-label { order: -1; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  & .figure .num { font-size: var(--fs-xl); font-variant-numeric: tabular-nums; }
+  & .figure .spark { margin-top: auto; }
+  & .figure.lead { outline: none; border-top: 2px solid var(--accent); }
+  & .metric-tiles:not(.perf-tiles) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  & .metric-charts, & .perf-callouts { gap: 10px; }
+  & .metric-charts.two, & .cost-summary, & .foremen, & .cli-versions tbody {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  & .metric-charts > :only-child, & .cost-summary > :only-child { grid-column: 1 / -1; }
+  & .metric-charts.three, & .projects, & .perf-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  & .perf-callouts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); }
+  & .perf-pause, & .tuning-prompt { margin-left: auto; }
+  & .perf-wall .ct-mono { color: var(--muted); font-size: var(--fs-xs); }
+  & .checks { margin: 0; column-gap: 0; align-items: stretch; }
+  & .checks > :is(dt, dd) { padding: 10px 12px; border-block: 1px solid var(--border); }
+  & .checks > dt { max-width: 28ch; border-left: 4px solid var(--border); border-radius: 10px 0 0 10px; color: var(--text); }
+  & .checks > dt .chip { display: flex; width: fit-content; margin-bottom: 4px; }
+  & .checks > dt[data-level="bad"] { border-left-color: var(--bad); }
+  & .checks > dt[data-level="warn"] { border-left-color: var(--warn); }
+  & .checks > dd { border-right: 1px solid var(--border); border-radius: 0 10px 10px 0; }
+  & .check-next { padding: 7px 10px; border-radius: 6px; background: var(--surface-2); }
+  & .checks-fine[open] > summary, & .work-now[open] > summary { margin-bottom: 10px; }
+  & .work-stop .btn { margin-left: 8px; }
+  & .billing-pace { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 10px; }
+  & .billing-pace .checks { grid-template-columns: minmax(0, 1fr); align-content: start; padding: 12px 14px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; }
+  & .billing-pace .checks > :is(dt, dd) { max-width: none; padding: 0; border: 0; }
+  & .billing-pace .meter { background: var(--border); }
+  & .cli-versions { display: block; }
+  & .cli-versions thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  & .cli-versions tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+    gap: 8px;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-top: 3px solid var(--accent);
+    border-radius: 12px;
+  }
+  & .cli-versions tr.cli-drift { border-color: var(--warn); }
+  & .cli-versions tbody th { grid-column: 1 / -1; padding: 0; border: 0; font-size: var(--fs-md); text-align: left; }
+  & .cli-versions th .chip { display: inline-flex; margin-left: 8px; }
+  & .cli-versions td:only-of-type { grid-column: 1 / -1; }
+  & .cli-history summary { cursor: pointer; font-weight: 700; }
+  & .cli-versions td {
+    display: grid;
+    align-content: start;
+    justify-items: start;
+    gap: 6px;
+    min-width: 0;
+    padding: 10px 11px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--surface-2);
+    white-space: normal;
+    text-align: left;
+  }
+  & .cli-versions td > * { min-width: 0; max-width: 100%; }
+  & .cli-versions td:has(.chip-bad, .chip-info) { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+  & .health-clis .btn { padding: 5px 9px; border-radius: 7px; }
+  & .tuning-head { position: sticky; top: var(--ct-top-h); z-index: 2; padding: 10px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  & .tuning-item { padding: 12px 14px; border-radius: 10px; border-left: 4px solid var(--accent); }
+  & .tuning-item:has(.tuning-risk-high) { border-left-color: var(--warn); }
+  & .tuning-said { gap: 6px 12px; margin-top: 8px; }
+  & .tuning-fine { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; }
+  & .tuning-fine li { padding: 4px 8px; border-radius: 8px; background: var(--ok-bg); color: var(--ok); }
+  & .tuning-preview .text-rows { font-family: var(--mono); padding: 10px; background: var(--surface-2); }
+  & .landed-after { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+  & .landed-after > .stat-label { grid-column: 1 / -1; }
+  & .landed-after .fact-count { flex-direction: column-reverse; gap: 2px; padding: 7px 10px; }
+  & .landed-after .fact-n { font-size: var(--fs-lg); }
+  & .cost-unpriced { border-left: 4px solid var(--warn); }
+  & .project { display: flex; flex-direction: column; gap: 10px; }
+  & .project-head { margin: 0; }
+  & .project-name { flex: 1; }
+  & .project-slots { flex-basis: 100%; }
+  & .project .fact-measure { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 4px; }
+  & .project .fact-value { font-size: var(--fs-sm); }
+  & .project-models { display: grid; justify-items: start; gap: 5px; }
+  & .project-models .fact-label { min-width: 9ch; }
+  & .project-models .fact-value { padding: 2px 6px; border-radius: 6px; background: var(--surface-2); }
+  & .project-acts { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border); }
+  & .project:has(.project-head .chip-ok) { border-left: 4px solid var(--ok); }
+  & .project:has(.project-name + .chip-warn) { border-left: 4px solid var(--warn); }
+  & .foremen > li { margin: 0; }
+  & [data-act="add-project"] { justify-self: start; }
+  & [data-act="add-project"]::before { content: "+"; }
+  & :is([data-act="add-project"], .tuning-prompt .output-copy, .cli-versions .cli-update) { color: var(--on-accent); background: var(--accent); }
+}
+@media (max-width: 1240px) {
+  .ct[data-ct-dest="telemetry"] .main-col .metric-tiles:not(.perf-tiles) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 1024px) {
+  .ct[data-ct-dest="telemetry"] .main-col {
+    & .cli-versions tbody { grid-template-columns: minmax(0, 1fr); }
+    & .perf-tiles, & .projects { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+}
+@media (max-width: 720px) {
+  .ct[data-ct-dest="telemetry"] .sub-tabs { flex-wrap: nowrap; overflow-x: auto; }
+  .ct[data-ct-dest="telemetry"] .sub-tab { flex: none; }
+  .ct[data-ct-dest="telemetry"] .main-col {
+    & .panel-body { padding: 10px; }
+    & .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    & .figure { padding: 10px; }
+    & .perf-tiles, & .metric-charts:is(.two, .three, .perf-charts), & .projects, & .foremen,
+    & .cli-versions tbody tr, & .cost-summary, & .landed-after, & .checks { grid-template-columns: minmax(0, 1fr); }
+    & .checks { gap: 0; }
+    & .checks > dt { max-width: none; border-radius: 10px 10px 0 0; border-right: 1px solid var(--border); border-bottom: 0; }
+    & .checks > dd { border-radius: 0 0 10px 10px; border-left: 1px solid var(--border); margin-bottom: 8px; }
+    & .tuning-prompt { margin: 0; }
+    & .metrics-table:not(.cli-versions) :is(th, td) { padding: 6px 5px; }
+    & .metrics-reviewers tbody { display: block; }
+  }
+}
+@media (max-width: 680px) {
+  .ct[data-ct-dest="telemetry"] .main-col .metric-tiles:not(.perf-tiles) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 /* "Depends on…": a dependency's title beside its ×, and each number typed with its title. */
 .board-dep { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1); min-width: 0; }
 .board-dep-title { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }

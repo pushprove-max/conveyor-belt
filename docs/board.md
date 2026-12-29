@@ -660,6 +660,7 @@ the note under **Pause all projects** say what the button does, at each width.
     same figure for the period before it; dollars that leave out a step not priced say so), the two trend charts, **Cost by step**, **Time in each step, per
     landed card** (with no card landed in the period, `Median: none · 90th percentile: none`), **Per landed card, by model**, **By project**, **Reviews to land**, **Quality and rework**, the grid
     with **Slots in use today, by hour**, **Projection** and **Most costly cards in the period**.
+    The hour labels and the times you see when you point at the charts follow **Time** in **Customize**.
     When a cost per landed card leaves out steps with no price, the tile and **By project** show how many.
     **All numbers**, the
     side-by-side table and **Recent cards** come under them. The side-by-side table has a row for each project and
@@ -901,7 +902,8 @@ the note under **Pause all projects** say what the button does, at each width.
   step**.
 - **Rules**: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model prices**, one
   at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects), [Rules presets](#rules-presets)).
-  **Projects and Foremen** is on **Telemetry** (in its **Projects & Foremen** view). It shows each
+  **Telemetry › Projects & Foremen** shows the rules and the builder, reviewer and judge for each project.
+  Select **All-projects limits** to open **Rules › All projects**. Each project card shows the
   project's state line, with **Open its Board**, **Open its rules** and **Open Foreman**, and no pause button or card list for a project
   (pause a project in Pause and stop). When terminals are enabled, **Open Foreman** switches to the in-Board
   **Terminal** tab with that project picked in the **New terminal** dialog without starting a session (Shift-click or
@@ -2149,7 +2151,8 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
 - Before the Board files the issue, `conveyor/privacy/check.sh` reads the title and the body. If it finds a private
   term, an email, a home path, or a token, the Board files nothing. The preview lists one row for each hit, with its
   kind, its field and line, and the matched text marked in the words around it. Click **Change it** to focus the field
-  and select the match. Edit the text and click **File the issue** again to check again and clear the row. For a hit
+  and select the match. When you remove the match, its row goes away. **File the issue** stays off until you
+  change each token and change or accept each other hit. For a hit
   that is not a token, you can also click **Accept** to keep the text for this filing only. The row then shows
   **Accepted** and **Undo**. Click **Undo** to require a change or another accept. When you click **File the issue**,
   the Board checks the submitted text again. If you added a new hit or moved a hit to another field, the Board files
@@ -2265,14 +2268,18 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   knows the GitHub address of that card's project, also on a Board of one project. With **Show** at one project,
   the issue of another project's card links to its own project, not to the project you show. Then come the busy
   processes that no card owns, such as another program or a stray test process. A closed card that still runs
-  processes shows a yellow **closed: left over** chip, with the command that stops them. **Read again** reads the machine again.
+  processes shows a yellow **closed: left over** chip. **Copy command** copies the command that stops those processes.
+  **Read again** reads the machine again.
   It is the same list as `conveyor.sh work`.
-- Health has four tabs. **Status** shows the checks above and **Work now**.
+- **Telemetry › Health Status** shows faults first, then warnings. Open **N checks fine** to see the other checks.
+  **Accounts & API billing pace** shows the readings that need no action. A reading that needs attention appears
+  with the faults or warnings above. Reset times use your clock.
 - Open **Telemetry › AI CLIs** to see which versions and binary paths the Conveyor service uses for `claude`, `codex`, `opencode`
-  and `antigravity`. On an SSH setup, compare **Host** and **Local** side by side. **Drift** marks versions that
+  and `antigravity`. On an SSH setup, each CLI card shows **Host** and **Local**. **Drift** marks versions that
   differ. The badge counts updates and versions below the minimum on each machine. **Latest version unknown**
   adds nothing to the count. The live feed refreshes the cached versions. Open the view for a fresh status
-  reading, including busy cards, other processes and update history. Members have read-only access.
+  reading, including busy cards and other processes. Open **Update history** below the cards to see earlier updates.
+  Members have read-only access.
   Admins can select **Check now** to refresh the versions, badge and **Checked** time. The badge
   updates even if you open **Health Status** before the check ends. Only admins
   can open **Show output** in the history. For a manual update, **Copy command** copies the command
@@ -2326,7 +2333,8 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   again only when you click **Check again**. Each item shows **Found**, **Benefit** and **Risk**, and badges for sudo, a reboot,
   security and battery. The items under **Ready to fix** are checked at the start. The items under **Opt-in** have a
   trade-off and are not checked. If a new reading changes the steps or the risk of an item, the Board drops your
-  choice for it and shows its default again. **Copy agent prompt** copies a prompt for your coding agent with only the items you
+  choice for it and shows its default again. **Copy agent prompt** stays with the machine controls and shows how many
+  items you selected. It copies a prompt for your coding agent with only the items you
   checked, the safety rules, and each item you did not check under "Do not apply". The safety rules tell the agent to
   keep the active card worktrees and the running test slots, and to undo at once a change that makes a measured value
   worse. The agent applies the items one at a time and takes a new reading after each one, so it undoes a bad item
@@ -3204,11 +3212,11 @@ If you stop a Self-heals check, Conveyor counts the calls that reported usage. I
 you stop a fix during a session, the run shows no price.
 Calls with no record stay out of these rows.
 
-Under its figures, the **Cost** panel shows how
-many cards landed in the last 7 days after 1, 2, 3 or more reviews: green count tiles after the label **Landed in the
-last 7 days**. Then it shows "First review GO: 50% of 4 reviewed cards that
-landed in the last 7 days": the share of those cards with a review whose first review was `GO`. With no such card, that line does not
-show. When steps have no price, a warning says that the figures do not include them. Under it, count tiles show how
+In **Telemetry › Cost & Judge Replay**, **First review GO** appears beside the spend figures.
+It shows the share of reviewed cards that passed on the first review and landed in the last 7 days.
+The tile appears only if a reviewed card landed in that period.
+Under **Landed in the last 7 days**, the green tiles count cards that landed after 1, 2, 3 or more reviews.
+**Unpriced steps** lists the steps that the figures leave out. Count tiles show how
 many steps each figure leaves out, such as **1** today. **Per card, last 7 days** is a table with a row for each card: **Card**, **Status**, **Runs**, **Today** and
 **7 days**. The **Cost** panel then shows **Cost by card group and builder model**: one row for each group and
 builder, with its cards, the spend per landed card, the share of cards that landed with no retry, the review rounds

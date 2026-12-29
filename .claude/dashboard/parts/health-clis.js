@@ -154,16 +154,31 @@
     const reading = !live && history && readingKey(history) === readingKey(data.history) ? { ...data, history } : data;
     const model = rules.table(reading, window.DASH_APP.update?.me());
     if (model.polling) poll(ctx, current);
+    const stats = h('div', 'figures cli-stats');
+    for (const [label, value] of [['CLIs tracked', model.tracked], ['Host / local drift', reading.twoMachine ? model.drift : 'One machine'],
+      ['Busy cards & processes', model.busy ?? 'Unknown'], ['AI CLIs probe', live ? 'Live' : 'Cached']]) {
+      const tile = h('div', 'figure');
+      tile.append(h('span', 'figure-label', label), h('strong', 'num', String(value)));
+      stats.append(tile);
+    }
+    box.append(stats);
     const table = h('table', 'metrics-table cli-versions'), tr = table.createTHead().insertRow();
     tr.append(h('th', null, 'CLI'), ...model.columns.map((name) => h('th', null, name)));
     const body = table.createTBody();
     for (const row of model.rows) {
       const line = body.insertRow(), name = h('th', null, row.cli);
       if (row.drift) { line.className = 'cli-drift'; name.append(ctx.chip('Drift', 'warn')); }
-      line.append(name, ...row.cells.map((item) => cell(ctx, item)));
+      line.append(name, ...row.cells.map((item, i) => {
+        const td = cell(ctx, item);
+        td.prepend(h('strong', 'figure-label', model.columns[i]));
+        return td;
+      }));
     }
-    box.append(table, h('strong', null, 'Update history'));
-    if (!model.history.length) box.append(h('div', 'ct-dim', 'No updates recorded.'));
+    const log = h('details', 'cli-history');
+    log.dataset.key = 'cli-history';
+    log.append(h('summary', null, `Update history (${model.history.length})`));
+    box.append(table, log);
+    if (!model.history.length) log.append(h('div', 'ct-dim', 'No updates recorded.'));
     for (const item of model.history) {
       const entry = h('div', 'cli-entry', item.title);
       entry.append(h('div', 'ct-dim', `${ctx.when(item.ts)} · ${item.verdict}`));
@@ -172,7 +187,7 @@
         details.append(h('summary', null, 'Show output'), h('pre', null, item.output));
         entry.append(details);
       }
-      box.append(entry);
+      log.append(entry);
     }
     return box;
   }

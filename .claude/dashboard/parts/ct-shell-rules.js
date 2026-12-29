@@ -33,7 +33,7 @@
       ['guards', 'Guard Conflicts', ['selfheals']],
       ['tools', 'Checks & Auto-Fix', ['selfheals']], ['dropped', 'Dropped & Harm', ['selfheals']]],
     benchmarks: window.DASH_BENCH_PAGES.map(([k, label]) => [k, label, null]),  // panels/index.js: the panel's own pages
-    telemetry: [['health', 'Health Status', ['health']], ['clis', 'AI CLIs', ['health']], ['perf', 'Performance (8 charts)', ['health']], ['tuning', 'Machine Tuning', ['health']],
+    telemetry: [['health', 'Health Status', ['health']], ['clis', 'AI CLIs', ['health']], ['perf', 'Performance', ['health']], ['tuning', 'Machine Tuning', ['health']],
       ['metrics', 'Metrics & Projections', ['metrics']], ['cost', 'Cost & Judge Replay', ['cost']], ['projects', 'Projects & Foremen', ['machine']]],
     rules: [['projects', 'All projects', ['machine-all']], ['rules', 'Rules (7 groups)', ['rules']], ['lanes', 'Lanes', ['rules']],
       ['presets', 'Presets', ['rules-presets']], ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']], ['add-project', 'Add project', []]],

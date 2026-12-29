@@ -190,34 +190,41 @@ window.DASH_APP.panel({
       f.append(ctx.number(key, value, (v) => ctx.money(v, est > 0)), h('span', 'figure-label', label));
       return f;
     };
+    const sessions = h('p', 'foot session-spend');
     if (d.cards) {
       const c = d.cards, figures = h('div', 'figures');
       figures.append(figure('today', 'Cost of cards today', c.todayUsd, c.todayEstimate), figure('week', 'Cost of cards, last 7 days', c.weekUsd, c.weekEstimate),
         figure('per', 'Cost per landed card (7 days)', c.perLandedUsd, c.perLandedEstimate));
       out.push(figures);
+      if (d.sessions) out.push(sessions);
+      const summary = h('div', 'cost-summary');
+      out.push(summary);
       // The landings of the 7 days: the line's leading words as its label, a green count tile for each count of reviews.
       const after = Object.entries(c.landedAfter || {}).filter(([, n]) => n > 0)
         .map(([k, n]) => ctx.text.count(n, `after ${k === 'more' ? 'more than 3' : k} ${k === '1' ? 'review' : 'reviews'}`, 'ok'));
       const landed = h('p', after.length ? 'foot fact-row landed-after' : 'foot', after.length ? null : 'No card landed in the last 7 days.');
       if (after.length) landed.append(h('span', 'stat-label', 'Landed in the last 7 days'), ...after);
-      out.push(landed);
+      summary.append(landed);
       // firstGoCount: how many of the reviewed landings (firstGoOf of them) had a first review of GO; not shown with none.
       // The percent is from the whole count, never from the share firstGo, which is to 3 places (125 of 1004 is 0.125,
       // which is 13%, not the 12% of the count), and in whole numbers: 0.145 * 100 is below 14.5 in floating point,
       // where 29 * 100 / 200 is 14.5.
       if (Number.isInteger(c.firstGoCount) && c.firstGoOf > 0) {
-        const p = h('p', 'foot');
+        const p = h('div', 'figure');
         p.dataset.figure = 'firstGo';
-        ctx.text.fill(p, `First review GO: ${Math.round((c.firstGoCount * 100) / c.firstGoOf)}% of ${c.firstGoOf} reviewed ${c.firstGoOf === 1 ? 'card' : 'cards'} that landed in the last 7 days.`, null, new Set(), 'foot');
-        out.push(p);
+        p.append(h('span', 'figure-label', 'First review GO'),
+          h('span', 'num', `${Math.round((c.firstGoCount * 100) / c.firstGoOf)}%`),
+          h('span', 'tile-sub', `of ${c.firstGoOf} reviewed ${c.firstGoOf === 1 ? 'card' : 'cards'} that landed in the last 7 days.`));
+        figures.append(p);
       }
       if (c.unpricedSteps && Array.isArray(c.unpriced)) {
         // The figures are the priced steps' dollars; the steps left out are named, each with why.
         // The sentence says why; the steps left out of each figure follow it as warning count tiles.
         const left = [['today', c.todayLeftOut], ['in 7 days', c.weekLeftOut], ['per landed card', c.perLandedLeftOut]]
           .filter(([, n]) => n > 0).map(([k, n]) => ctx.text.count(n, k, 'warn'));
-        out.push(h('p', 'warn-note', `${c.unpricedSteps} ${c.unpricedSteps === 1 ? 'step has' : 'steps have'} no price, and the figures above do not include ${c.unpricedSteps === 1 ? 'it' : 'them'}:`));
-        if (left.length) { const row = h('p', 'fact-row unpriced-left'); row.append(...left); out.push(row); }
+        const unpriced = h('section', 'cost-unpriced');
+        unpriced.append(h('h3', 'group-title', 'Unpriced steps'), ctx.chip(`${c.unpricedSteps} left out of totals`, 'warn'));
+        if (left.length) { const row = h('p', 'fact-row unpriced-left'); row.append(...left); unpriced.append(row); }
         const ul = h('ul', 'rows compact');
         ul.dataset.key = 'unpriced';
         c.unpriced.forEach((x) => {
@@ -227,7 +234,8 @@ window.DASH_APP.panel({
           li.append(head);
           ul.append(li);
         });
-        out.push(ul);
+        unpriced.append(ul);
+        summary.append(unpriced);
       } else if (c.unpricedSteps) out.push(h('p', 'warn-note', `${c.unpricedSteps} ${c.unpricedSteps === 1 ? 'step has' : 'steps have'} no price, so the Board does not show a total that includes one.`));
       if (!c.perCard) out.push(h('p', 'warn-note', `${ctx.machine === 'the build machine' ? 'The build machine' : 'Conveyor'} did not give costs per card.`));
       else if (c.perCard.length) {
@@ -291,7 +299,7 @@ window.DASH_APP.panel({
       if (Array.isArray(c.replays)) c.replays.forEach((r) => { if (r && typeof r.repo === 'string') out.push(replayBox(r, ctx)); });
     } else out.push(ctx.unread(`The Board could not read the card costs, so it shows none. ${ctx.retry}`, d.cardsError), ctx.restartButton());
     if (d.sessions) {
-      const s = d.sessions, p = h('p', 'foot');
+      const s = d.sessions, p = sessions;
       if (s.outside) {
         const table = h('table', 'tests-table'), head = h('tr');
         for (const name of ['Today', 'Tokens', 'Cost']) head.append(h('th', null, name));
@@ -310,7 +318,7 @@ window.DASH_APP.panel({
       p.append(h('span', null, 'Every session on this machine: '), ctx.number('s-today', s.todayUsd, ctx.money),
         h('span', null, s.todayComplete ? ' today, ' : ' today (the Board did not read every request), '), ctx.number('s-week', s.weekUsd, ctx.money),
         h('span', null, s.unpricedRequests > 0 ? ' this limit week (partial, some requests have no price).' : ' this limit week.'));
-      out.push(p);
+      if (!d.cards) out.push(p);
     } else out.push(ctx.unread('The Board could not read the cost of every session on this machine. It reads it again in about a minute.', d.sessionsError));
     // The per-card table and its Show more box stay in the panel, and what is around them is drawn in place (#1940,
     // ctx.patch): a row keeps its node and its focus, a figure its node unless it counts to a new value.

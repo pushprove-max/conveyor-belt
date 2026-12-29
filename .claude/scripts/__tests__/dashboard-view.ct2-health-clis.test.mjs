@@ -45,6 +45,20 @@ async function updates(busy = false) {
   return { w, data, cell, requests, poll };
 }
 
+test('an open Update history stays open when the live roster refreshes', async () => {
+  const { w, data, cell, poll } = await updates();
+  const log = $(w, '.cli-history');
+  assert.equal(log.open, false);
+  log.open = true;
+  cell('local').querySelector('.cli-update').click();
+  await settle();
+  data.local.worker.state = 'done';
+  data.history.push({ machine: 'local', cli: 'claude', status: 'done', ts: data.checkedAt });
+  await poll();
+  assert.equal($(w, '.cli-history').open, true);
+  assert.match($(w, '.cli-history .cli-entry').textContent, /claude.*done/);
+});
+
 test('idle Local update waits three seconds per read, stops at done and keeps admin output literal', async () => {
   const { w, data, cell, requests, poll } = await updates();
   const update = cell('local').querySelector('button');

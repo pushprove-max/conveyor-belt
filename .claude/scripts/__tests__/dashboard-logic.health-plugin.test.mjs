@@ -13,8 +13,19 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/health-plugin.js'
 });
 const {
   isPrivacyHit, isAcceptablePrivacyHit, privacyAcceptKey, buildAcceptedPayload, pruneAcceptedKeys,
-  parsePluginFileReply, privacyHitSlice,
+  parsePluginFileReply, privacyHitSlice, privacyReview,
 } = parts['health-plugin']();
+
+test('a moved token still blocks filing even if its key is present beside an accepted warning', () => {
+  const hits = [{ field: 'title', kind: 'private term', text: 'Private' }, { field: 'body', kind: 'token', text: 'Secret' }];
+  const accepted = new Set(hits.map(privacyAcceptKey));
+  const fields = { title: 'Private', body: 'Edited\nSecret' };
+  assert.equal(privacyReview(hits, accepted, fields).blocked, true);
+  fields.body = '';
+  assert.equal(privacyReview(hits, accepted, fields).blocked, false);
+  accepted.clear();
+  assert.equal(privacyReview(hits, accepted, fields).blocked, true);
+});
 const AT = '@';
 const H = '/home';
 

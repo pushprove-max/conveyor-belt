@@ -184,7 +184,15 @@
     const projects = h('ul', 'projects');
     (d.projects || []).forEach((p) => projects.append(project(p, ctx)));
     // The Foremen heading is marked (data-shown) only while it has Foremen under it: its help line goes under it then.
-    const fhead = h('h3', 'group-title', 'Foremen'), addBtn = addProjectBtn(ctx), out = [...(addBtn ? [addBtn] : []), projects, fhead];
+    const header = h('div', 'ct-between'), actions = h('div', 'ct-row-wrap'), addBtn = addProjectBtn(ctx);
+    if (addBtn) actions.append(addBtn);
+    const limits = h('button', 'btn btn-quiet', 'All-projects limits →');
+    limits.type = 'button';
+    limits.dataset.act = 'open-limits';
+    limits.addEventListener('click', () => ctx.setTab('rules', true, { view: 'projects' }));
+    actions.append(limits);
+    header.append(h('h3', 'group-title', `Projects on this machine (${projects.childElementCount})`), actions);
+    const fhead = h('h3', 'group-title', 'Foremen'), out = [header, projects, fhead];
     if (!Array.isArray(d.foremen)) out.push(ctx.unread('The Board could not read the Foremen, so it shows none. It reads them again in about a minute.', d.foremenError));
     else {
       // Filtered to one project, its Foreman only (its own, or its group's).

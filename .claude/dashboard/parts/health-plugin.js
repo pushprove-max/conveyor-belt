@@ -6,6 +6,12 @@
   const PRIVACY_KINDS = new Set(['email', 'home path', 'token', 'private term']);
   const isAcceptablePrivacyHit = (hit) => Boolean(hit && PRIVACY_KINDS.has(hit.kind) && hit.kind !== 'token');
   const privacyAcceptKey = (hit) => JSON.stringify([hit.field, hit.kind, hit.text]);
+  // Only the server scans for new hits. Keep a known hit blocked if the editor moved it within the same field.
+  function privacyReview(hits, accepted, fields) {
+    const remaining = hits.filter((hit) => fields[hit.field].includes(hit.text));
+    const blocked = remaining.some((hit) => !isAcceptablePrivacyHit(hit) || !accepted.has(privacyAcceptKey(hit)));
+    return { remaining, blocked };
+  }
   function buildAcceptedPayload(hits, acceptedKeys) {
     if (!Array.isArray(hits) || !acceptedKeys || !acceptedKeys.size) return [];
     const seen = new Set(), out = [];
@@ -131,6 +137,6 @@
     return moved || { before: '', match: hit.text, after: '', selStart: null, selEnd: null };
   }
   window.DASH_APP.part('health-plugin', () => ({
-    isPrivacyHit, isAcceptablePrivacyHit, privacyAcceptKey, buildAcceptedPayload, pruneAcceptedKeys, parsePluginFileReply, privacyHitSlice,
+    isPrivacyHit, isAcceptablePrivacyHit, privacyAcceptKey, privacyReview, buildAcceptedPayload, pruneAcceptedKeys, parsePluginFileReply, privacyHitSlice,
   }));
 })();

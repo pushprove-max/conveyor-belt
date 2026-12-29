@@ -1050,7 +1050,7 @@ export const EMPTY = {
 // What each panel must say in each of its three states. Cost's per-card table reads as its cells run together: a
 // card's Today then its 7 days ('$0.00$6.25').
 export const SAYS = {
-  machine: { title: 'Projects and Foremen', count: '1', data: ['sample', 'Running', 'Cards at once2 of 3', 'Landed today2', 'Cost today$4.25',
+  machine: { title: 'Projects & Foremen', count: '1', data: ['sample', 'Running', 'Cards at once2 of 3', 'Landed today2', 'Cost today$4.25',
     'Rules: buildsP0, P1, P2, P3Follow-upsNeverarea:infra', 'Builderclaude-opus-5-5 · highReviewergpt-6.1-sol · medium', 'Open its Board', 'Open its rules',
     'Foremen', 'Foreman of sample', 'A session holds the role', 'claimed 2 h 00 min ago', 'last woken 10 min ago', '1 waiting on it', 'Conveyor: sample: blocked: #13'],
   empty: 'No project on the build machine', failed: 'The Board could not read the projects' },
@@ -1083,10 +1083,10 @@ export const SAYS = {
     'Draft notes', 'Show 2 changes'], empty: 'No project releases with Conveyor.', failed: 'The Board could not read the release state' },
   declined: { title: 'Declined findings', count: '1', data: ['#63', '[P1] b.txt:2 no mark here', 'declined by the judge', '30 min ago', 'Why the judge declined it', 'its proof needs a stub built to misbehave', 'Build this finding (costs a build)',
     'Dismiss (do not build)', 'Dismiss all shown (1)', 'Show every line'], empty: 'No declined finding', failed: 'The Board could not read the declined findings' },
-  health: { title: 'Health', count: '', data: ['buildhost', 'Reachable', 'Conveyor', 'Running', 'Last push', 'All pushed', 'Usage limit', '44% of the 7-day limit used', 'account default, noreply-a@example.com: build and fix and reviews', 'checks fine'], empty: 'No health reading yet', failed: 'The Board could not read Health' },
+  health: { title: 'Health Status', count: '', data: ['buildhost', 'Reachable', 'Conveyor', 'Running', 'Last push', 'All pushed', 'Usage limit', '44% of the 7-day limit used', 'account default, noreply-a@example.com: build and fix and reviews', 'checks fine'], empty: 'No health reading yet', failed: 'The Board could not read Health' },
   lanes: { title: 'Lanes', count: '', data: ['Fast lane', 'Not committed', '1 file changed, not committed', 'Branch:fix-123-fast', 'Landing: on the belt', 'Review1 of 3', 'Research lane', 'Working: Compare OCR vendors, last activity 1 min ago', 'Branch:research-notes'], empty: 'No lanes set up', failed: 'The Board could not read the lanes' },
-  cost: { title: 'Cost', count: '', data: ['$4.25', 'Cost of cards today', '$14.00', 'Cost of cards, last 7 days', '$1.00', 'Landed in the last 7 days3after 1 review1after 2 reviews', 'Per card, last 7 days', 'Landed days ago', '$0.00$6.25', 'Broken build', 'Blocked', '$0.75$3.50','Every session on this machine: $12.50 today, $80.00 this limit week.'], empty: 'No spend in the last 7 days', failed: 'The Board could not read Cost' },
-  metrics: { title: 'Metrics', count: '', data: ['Lead time (opened to landed)', 'Median1 h 58 min90th2 h 21 min', 'Passed first review', '66.7%', 'Findings per card', 'Block rate', 'Block rate50% 1timeout1visible change',
+  cost: { title: 'Cost & Judge Replay', count: '', data: ['$4.25', 'Cost of cards today', '$14.00', 'Cost of cards, last 7 days', '$1.00', 'Landed in the last 7 days3after 1 review1after 2 reviews', 'Per card, last 7 days', 'Landed days ago', '$0.00$6.25', 'Broken build', 'Blocked', '$0.75$3.50','Every session on this machine: $12.50 today, $80.00 this limit week.'], empty: 'No spend in the last 7 days', failed: 'The Board could not read Cost' },
+  metrics: { title: 'Metrics & Projections', count: '', data: ['Lead time (opened to landed)', 'Median1 h 58 min90th2 h 21 min', 'Passed first review', '66.7%', 'Findings per card', 'Block rate', 'Block rate50% 1timeout1visible change',
     'Per landed card', 'Cost$4.50Tokens2.3M', 'claude-sonnet-5-5Cost$3.00Tokens1.5M', 'Waiting on the owner', 'Of the most, on average43.8% At most4','Load at most4.5Disk free at least0 GBMemory used at most12 GB', '1pushed', '1failed', '9cards ended7landed2blocked',
     'Landed one', 'Lead1 h 36 min', 'Waiting for room1 min', 'waited oncap2 minDepends on1 min', 'main broken by c4-6', 'Diff2filesAdded+30Removed−4','Weekly limit2 pts', 'Findings2P11P2', 'Old record', 'Lead—', 'Diff—', 'blocked: timeout',
     'Landed, today / 7 days', 'Card picked to landed (median)','Passed first review', 'Cost per landed card', 'All numbers', 'Recent cards',
