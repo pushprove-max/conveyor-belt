@@ -709,11 +709,16 @@ cardreview() {
     # below. Bug: it was held here, and a pass that prereview() or pretest() ended with no review kept its tree through git gc.
     cpid=$(cardpatch "$wt"); ctree=$(git -C "$wt" write-tree 2>/dev/null); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null)
     if [ -z "$fin" ] && [ "${vfix:-}" != 1 ] && t=$(reusable "$c" "$cpid" "$chead" "$cseen" "$ctree"); then
-      heldtree "$wt" >/dev/null; warmoff; began "$c" "$n" review; echo "conveyor: card $c: its staged change, main, trailers, D<n> lines and Assumed: lines are those of its last review: that review stands, with no review session"; fixtree=$rtree rr=reused tb=false
+      warmoff
+      heldtree "$wt" "$c" "$n" "$ctree" || return 1
+      echo "conveyor: card $c: its staged change, main, trailers, D<n> lines and Assumed: lines are those of its last review: that review stands, with no review session"; fixtree=$rtree rr=reused tb=false
     else
       reviewroom || { block "$c" "$n" "$wt" "review $pass: could not keep the previous findings"; return; }
       local ptree=$ctree phead=$chead
-      prereview; sx=$?; [ -z "$go" ] || return $sx; pretest; sx=$?; [ -z "$go" ] || return $sx; go=end; began "$c" "$n" review; cpid=$(cardpatch "$wt"); ctree=$(heldtree "$wt"); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null) # first the checks with no model call on the tree this review reads (prereview(), lib/cardland.sh: go next, a fix round with no review), then the card's changed tests, once before its first review session (pretest(), lib/cardland.sh): a fail goes to a test-fix round, and this pass ends with no review; a fail fitted onto a main that moved (cardfailed()) and passed there leaves the review another patch and main commit, read again; a pass leaves go '', set back to end, so a block below still ends the card
+      prereview; sx=$?; [ -z "$go" ] || return $sx; pretest; sx=$?; [ -z "$go" ] || return $sx; go=end
+      ctree=$(git -C "$wt" write-tree)
+      heldtree "$wt" "$c" "$n" "$ctree" || return 1
+      cpid=$(cardpatch "$wt"); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null) # first the checks with no model call on the tree this review reads (prereview(), lib/cardland.sh: go next, a fix round with no review), then the card's changed tests, once before its first review session (pretest(), lib/cardland.sh): a fail goes to a test-fix round, and this pass ends with no review; a fail fitted onto a main that moved (cardfailed()) and passed there leaves the review another patch and main commit, read again; a pass leaves go '', set back to end, so a block below still ends the card
       if [ "$chead" != "$phead" ] || [ "$ctree" != "$ptree" ]; then
         loadseen || return
       fi

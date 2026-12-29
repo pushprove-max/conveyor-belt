@@ -191,14 +191,15 @@ archiverun() {
     && left=$(jq -r '.left' "$d/pick") || { echo "conveyor: the archive run could not read the card records; nothing moved" >&2; rm -rf "$d"; return 0; }
   if jq -e '.cards == {}' "$d/pick" > /dev/null; then
     if [ "$(cat "$ARCHLAST" 2>/dev/null)" = 0 ]; then touch "$ARCHLAST"; else echo 0 > "$ARCHLAST"; fi
-    rm -rf "$d"; return 0
+  else
+    archprep "$d" && lockedfor "the archive run" archwrite "$d" "$ino" "$off" "$sum"
+    case $? in
+      0) echo "$left" > "$ARCHLAST" ;;
+      3) echo "conveyor: the card records were rewritten while the archive run read them; nothing moved. The loop tries again in an hour." >&2; echo 1 > "$ARCHLAST" ;;
+      *) echo "conveyor: the archive run failed. The loop tries again in an hour." >&2; echo 1 > "$ARCHLAST" ;;
+    esac
   fi
-  archprep "$d" && lockedfor "the archive run" archwrite "$d" "$ino" "$off" "$sum"
-  case $? in
-    0) echo "$left" > "$ARCHLAST" ;;
-    3) echo "conveyor: the card records were rewritten while the archive run read them; nothing moved. The loop tries again in an hour." >&2; echo 1 > "$ARCHLAST" ;;
-    *) echo "conveyor: the archive run failed. The loop tries again in an hour." >&2; echo 1 > "$ARCHLAST" ;;
-  esac
+  locked sweepreviewed "$d" || echo "conveyor: the archive run could not remove old reviewed tree refs" >&2
   rm -rf "$d"; return 0
 }
 # Under the records' lock. 3 when the records were rewritten since the read: another inode, shorter than the part

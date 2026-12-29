@@ -643,8 +643,29 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
 cardpatch() { local p r; p=$(git -C "$1" diff --cached --binary --no-renames -U0 HEAD -- "${@:2}" 2>/dev/null | diffid 2>/dev/null); r=$?; [ -z "$p" ] || printf '%s\n' "$p"; return $r; } # <worktree> [pathspec...]
 # The staged tree of a card's worktree (a review line's tree, cardreview()), held by the ref refs/conveyor/reviewed/<tree>
 # so that git maintenance (gc) keeps it after a fix round replaced the change: a judge replay rebuilds from it the change
-# that review read (lib/replay.sh). Empty when git cannot write the tree; a ref git cannot write leaves the tree unheld.
-heldtree() { local t; t=$(git -C "$1" write-tree 2>/dev/null) && [ -n "$t" ] || return 0; git -C "$1" update-ref "refs/conveyor/reviewed/$t" "$t" 2>/dev/null; printf '%s\n' "$t"; } # <worktree>
+# that review read (lib/replay.sh). Publish the id under the records lock before
+# pinning it. A sweep that missed the start finishes before we set the ref.
+heldtree() { # <worktree> <card> <issue> <tree>
+  began "$2" "$3" review "{\"tree\":\"$4\"}" || return 1
+  [ -z "$4" ] || git -C "$1" update-ref "refs/conveyor/reviewed/$4" "$4" ||
+    echo "conveyor: could not keep tree $4 for judge replay" >&2
+}
+# Under the records lock after archiving. Replay can ask for any number of reviews
+# in cards and retried (replaycases). A review in progress has only its start.
+sweepreviewed() { # <archive scratch folder>
+  local d=$1
+  git -C "$MAIN" for-each-ref --format='%(refname) %(objectname) %(symref)' refs/conveyor/reviewed/ > "$d/refs" || return 1
+  [ -s "$d/refs" ] || return 0
+  stdb ask lines cards > "$d/live" && stdb ask lines retried > "$d/retries" || return 1
+  jq -nr --slurpfile live "$d/live" --slurpfile retries "$d/retries" '
+    reduce ($live[], $retries[] | select(.step == "review" or (.step == "start" and .of == "review"))
+      | .tree | strings) as $tree ({}; .[$tree] = true)
+    | . as $keep
+    | inputs | split(" ") as [$ref, $id, $sym]
+    | select($sym == "" and $ref == "refs/conveyor/reviewed/\($id)" and ($keep[$id] | not))
+    | "delete \($ref) \($id)"' -R "$d/refs" > "$d/delete" || return 1
+  [ ! -s "$d/delete" ] || git -C "$MAIN" update-ref --no-deref --stdin < "$d/delete"
+}
 # A documentation fit updates head and tree together for testedhere(), but keeps the original test commit.
 passedcommit() { # <worktree> [:batch to keep the scope of a saved pass]
   jq -er --arg suffix "${2:-}" '

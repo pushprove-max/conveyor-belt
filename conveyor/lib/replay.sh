@@ -12,7 +12,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # or as ruled OUTSIDE when it is an OUTSIDE one (outside). A finding of a kind the project always accepts counts as the judge's own answer, which its reason
 # keeps. The diff of a case is the change its review read, on the commit its review sat on (main): the staged tree
 # the review line keeps (tree, cardreview(), lib/card.sh), which still holds the change a later fix round replaced,
-# while git keeps that tree (a ref holds it from gc, heldtree(), lib/claim.sh; one deleted by hand is gone); else the card's change as the records
+# while git keeps that tree (heldtree() pins it until sweepreviewed() releases it, lib/claim.sh); else the card's change as the records
 # keep it (the commit of its landed line, else the kept patch of its blocked line), the change as it ended. Either is
 # the one the judge read only when its patch-id (cardpatch(), lib/claim.sh) is the one the review line keeps (patch). A
 # case with none, or whose change is not the one its review read (a fix round came after it), is skipped. Each

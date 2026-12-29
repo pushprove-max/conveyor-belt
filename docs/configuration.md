@@ -1633,7 +1633,8 @@ and its replay gets no such findings. These are the lines that the review record
 The change is the one that the review read, on the commit that the review ran on. Each review line keeps the staged
 tree that its review read, so a review that a fix round came after, such as a first NO-GO review, is replayed on its
 change from before that fix. A git ref under `refs/conveyor/reviewed/` holds each such tree, so `git gc` keeps it.
-If you delete that ref, git can remove the tree. A review line without
+The archive run removes the ref when no review in the card records or the retried lines uses the tree.
+It keeps the trees of reviews still in progress. Git can remove a tree after it loses its ref. A review line without
 the tree in git uses the commit that landed, or the kept patch of a blocked card. A review is skipped when it has
 none of these. It is also skipped when the change does not apply on that commit, or is not the change that the judge
 read: the patch-id must be the one that the review line keeps. For a finding of a kind that the project always

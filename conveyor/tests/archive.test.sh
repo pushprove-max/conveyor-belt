@@ -70,6 +70,36 @@ archcards() {
       ($b + {card: "c3-3", issue: 3, time: $now, step: "picked"})' >> "$ST/cards.jsonl" && echo "${t:0:7}"
 }
 
+# Bug it catches: one open worktree stopped cleanup of all packed refs. During
+# compression a review finishes and another starts. Both trees must survive.
+t_archreviewed() {
+  setup '[]'
+  archcards >/dev/null || fail "the records were not written"
+  fx_in 'stage() {
+      echo "$1" > "$MAIN/change" && git -C "$MAIN" add change && git -C "$MAIN" write-tree
+    }
+    pin() {
+      local tree
+      tree=$(stage "$1") && git -C "$MAIN" update-ref "refs/conveyor/reviewed/$tree" "$tree" && echo "$tree"
+    }
+    old=$(pin old) && retry=$(pin retry) && recent=$(pin recent) &&
+      git -C "$MAIN" pack-refs --all &&
+      echo "{\"card\":\"c2-2\",\"issue\":2,\"step\":\"review\",\"time\":\"2000-01-01T00:00:00Z\",\"tree\":\"$old\"}" >> "$STATE" &&
+      echo "{\"card\":\"c1-1\",\"issue\":1,\"step\":\"review\",\"tree\":\"$retry\"}" >> "$RETRIED" || exit 1
+    mkdir -p "$CARDS" || exit 1
+    eval "real_$(declare -f archprep)"
+    archprep() {
+      real_archprep "$@" &&
+        record c3-3 3 worktree ok &&
+        record c3-3 3 review ok "{\"tree\":\"$recent\"}" &&
+        pending=$(stage pending) && heldtree "$MAIN" c3-3 3 "$pending"
+    }
+    archiverun
+    git -C "$MAIN" for-each-ref --format="%(objectname)" refs/conveyor/reviewed/ > "$ST/held" &&
+      [ "$(sort "$ST/held")" = "$(printf "%s\n" "$recent" "$retry" "$pending" | sort)" ]'
+  [ "$RC" = 0 ] || fail "archive did not release only the old tree: $(cat "$T/$CASE/run.out" "$ST/held")"
+}
+
 # Bug it catches: the archive run split the records it read, picked their ended lines and gzipped each month's moved
 # lines while it held the records' lock, so every writer of the records waited on that work. No gzip runs under the
 # lock (LOCKHELD, lockedfor()). The moved lines are a second gzip member of the month's archive file, after the one
