@@ -2892,14 +2892,15 @@ for the capability comparison table.
      **Use** lists the devboxes of your account, which the check reads, and **A new box for Conveyor**. Pick a box you
      already have when your account is at its devbox limit, and the suite runs on that box. Pick **A new box for
      Conveyor** to run on a box that Conveyor leases by its tag, as before. The Board reads the login with a check
-     when it shows the devbox. When you are not logged in, the row shows the command `devbox login` to run in a
+     when it shows the devbox. This check never leases or creates a box. When you are not logged in, the row shows
+     the command `devbox login` to run in a
      terminal on the build machine, and **Check the box** stays off. The Board reads the login again with each
      refresh, so the button comes on after you log in. For a Linux box, type the **ssh target** and the **Folder
      there**, then press **Use this box**. **Check the box** stays off while you edit the target and has not saved it. When you type the saved target and folder again, it comes on.
      **Check the box** shows each line of `suite-machine check` with "ok" or "missing". When the host does not run the
      check, the row shows its reply one line a row, with **Copy the reply**. For a devbox with a box named, the check
-     reads the account's list and does not ask for a box. With no box named, an admin's check also asks the account
-     for a box under the tag, which can create one; a member's check does not. A missing tool shows **Set up now**,
+     reads the account's list and does not ask for a box. With no box named, only an admin who presses **Check the box**
+     can lease a box under the tag. This can create a box. A missing tool shows **Set up now**,
      which is off until Conveyor can run `.conveyor/test-machine.sh` from the Board ([Where the suite
      runs](releases.md#where-the-suite-runs)). **Nightly whole-suite test** is **Off** by default. When it is
      **On**, the loop runs the pack's `test.main` on main beside the cards, on the pack's schedule. When it is **Off**,

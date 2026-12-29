@@ -60,12 +60,12 @@
   // quiet: the retry of a refresh that drew nothing. It draws neither when it starts nor when its answer is what the
   // last check said, so an open select (Group by) stays open; a changed answer (the login made) is drawn, and so is
   // the end of a retry that a draw happened in (BUSY: that draw showed Check the box off while the retry was out).
-  function check(c, quiet) {
+  function check(c, args, quiet) {
     if (OUT) return;
     const repo = S.d.repo, key = JSON.stringify(rec(c)), was = last(c), before = was ? JSON.stringify([was.rec, was.error]) : null;
     OUT = true; BUSY = false;
     if (!quiet) draw();
-    post('suite-machine-check', [], repo).then((r) => {
+    post('suite-machine-check', args, repo).then((r) => {
       const out = (() => { try { return JSON.parse(r.said); } catch { return null; } })();
       const good = r.ok && out && Array.isArray(out.needs);
       LAST = { repo, key, at: Date.now(), rec: good ? out : null, error: good ? '' : r.said };
@@ -402,10 +402,12 @@
   }
   // A devbox saved is checked when it is shown (its login is what the row needs), and again while the login is missing.
   // Also asked by the Rules panel for a refresh that draws nothing, so the login retry does not wait on a redraw. Not for
-  // the setup's probe draw (S.probe, rules-setup.js): that draw shows nothing, and a check can lease a devbox.
+  // the setup's probe draw (S.probe, rules-setup.js): that draw shows nothing.
   function again(c, quiet) {
     const l = last(c);
-    if (kindOf(c) === 'devbox' && !S.probe && !drafting() && !OUT && (!l || (loggedIn(c) === false && Date.now() - l.at > AGAIN))) Promise.resolve().then(() => check(c, quiet));
+    if (kindOf(c) === 'devbox' && !S.probe && !drafting() && !OUT && (!l || (loggedIn(c) === false && Date.now() - l.at > AGAIN))) {
+      Promise.resolve().then(() => check(c, ['--no-create'], quiet));
+    }
   }
   // What the chosen machine shows under the choices: its texts or fields, the buttons and the last check's lines.
   function fields(c, shown, now, slots) {
@@ -414,7 +416,7 @@
     if (shown === 'local') box.append(h('p', 'board-from', `The suite runs here, as now. Its test files share the ${slots === null ? '' : `${slots} `}test slots with the cards.`));
     if (shown === 'devbox') off = devbox(box, c);
     if (shown === 'ssh') ssh(box, c);
-    const go = button('Check the box', 'btn-quiet', 'suite-check', 'Check the release suite machine', () => check(c));
+    const go = button('Check the box', 'btn-quiet', 'suite-check', 'Check the release suite machine', () => check(c, []));
     // Off in the setup's preview of a machine not saved (S.probe, rules-setup.js): the check reads the saved machine.
     go.disabled = OUT || off || shown !== now || shown === 'local' || drafting() || !!S.probe;
     const back = shown === 'devbox' ? button('Use this machine', 'btn-quiet', 'suite-use-local', 'Run the release suite on this machine', () => send('suite-machine', ['local'])) : null;

@@ -661,7 +661,7 @@
     // Lanes, though, is drawn from the record in force (with its copied lanes, for the copied Cards at once): a change
     // there sends the lanes it changes (`lanes edit`, rules-lanes.js) and the host keeps the others, but lanes drawn for
     // the default's cap would hide those past it. Both draws draw every row, the step's rows shown: a row's own check (the Release suite's devbox
-    // check, which can lease a devbox) starts only when the step shown has its row at the machine in force (not one
+    // login check) starts only when the step shown has its row at the machine in force (not one
     // copied, not confirmed yet); else the draws are a probe (S.probe), whose Check the box is off (rules-suite.js).
     const lanes = keys.includes('lanes') && !set('lanes') ? onbCopy('lanes', c) : null, suite = set('suite') ? null : onbCopy('suite', c);
     // A copied Cards at once with no copied lanes (a preset's: its lanes are not copied) is not drawn in: a click there keeps Cards at once at

@@ -221,8 +221,8 @@ def _suite_ok(a, v):
             return len(set(o)) == len(o) and all(k in ok and ok[k](x) for k, x in zip(o, v[2::2])) and ('--setup-at' not in o or '--size' in o)
         # An ssh target is user@host or a host, never one ssh reads as an option: it does not start with a dash.
         return v[:1] == ['ssh'] and n in (2, 4) and suite_word(v[1], '._', '._@-', 128) and (n == 2 or (v[2] == '--dir' and suite_dir_ok(v[3])))
-    if a == 'suite-machine-check':  # Check the box: what the suite machine has
-        return n == 0
+    if a == 'suite-machine-check':
+        return v in ([], ['--no-create'])
 
 
 def _seat_ok(a, v):
@@ -734,8 +734,8 @@ def _run_script(action, args, conv, user):
     if action == 'suite-machine-check':
         # The check's JSON line is the answer. It exits 1 when a need is missing, which is the answer too; with no
         # output (the rule cannot be read) the command's own error is the answer.
-        # A devbox's check asks the account for a box, which can create one: only an admin's check does; a member's reads.
-        return (f'o=$({conv} suite-machine check --json{"" if user and _auth.is_admin(user) else " --no-create"})'
+        # Only an admin pressing Check the box can lease a devbox.
+        return (f'o=$({conv} suite-machine check --json{"" if not args and user and _auth.is_admin(user) else " --no-create"})'
                 ' || [ $? = 1 ]; [ -n "$o" ] || exit 1; printf "%s\\n" "$o"')
     if action in ('build', 'dismiss', 'whole-dismiss', 'push-now'):
         return (f'{conv} declined build {q(args[0])}' if action == 'build'
