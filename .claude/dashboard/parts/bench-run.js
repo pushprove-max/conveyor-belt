@@ -278,12 +278,21 @@
   // task (one refused before it graded any) can add no dot, so it is not read.
   const OVER_TIME = 12;
   function overTime(id) {
-    const row = h('div', 'bench-row bench-dots'), seen = new Set();
-    const graded = K.runsOf().map((r) => ({ r, col: K.colsOf(r).find((c) => c.arm === 'conveyor') })).filter((x) => x.col && (K.num(x.col.done) || 0) > 0).map(({ r, col }) => {
+    const row = h('div', 'bench-row bench-dots'), seen = new Set(), dots = [];
+    let pending = 0;
+    for (const r of K.runsOf()) {
+      const col = K.colsOf(r).find((c) => c.arm === 'conveyor');
+      if (!col || !(K.num(col.done) > 0)) continue;
+      const version = K.verOf(col);
+      if (dots.length + pending >= OVER_TIME && seen.has(version)) continue;
       const o = K.readRun(r.id), c = o && o.data ? taskCell(o.data, col.arm, id) : null;
-      return { r, col, c };
-    }).filter((x) => K.graded(x.c));
-    graded.filter((x, i) => { const v = K.verOf(x.col), keep = i < OVER_TIME || !seen.has(v); seen.add(v); return keep; }).reverse().forEach(({ r, col, c }) => {
+      // Reserve a dot while the read is in flight. Its redraw fills the gap if this task was absent.
+      if (K.graded(c)) dots.push({ r, col, c });
+      else if (o && o.busy) pending += 1;
+      else continue;
+      seen.add(version);
+    }
+    dots.reverse().forEach(({ r, col, c }) => {
       const d = h('span', 'bench-vd'), yes = K.said(c) === 'yes';
       d.title = `${K.verOf(col)}: ${yes ? 'resolved' : 'unresolved'} (${r.id})`;
       d.append(h('span', `bench-dot bench-big ${yes ? 'bench-fill-ok' : 'bench-fill-bad'}`), h('span', 'bench-small bench-muted', K.verOf(col).replace(/^v/, '')));

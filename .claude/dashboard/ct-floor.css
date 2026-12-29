@@ -50,8 +50,6 @@
 .b3-ro .free, .b3-ro .on { color: var(--b3-ro-free); } .b3-ro .off { color: var(--b3-warn); }
 /* The slots figure is never cut short: on a phone's narrow corner it wraps ("SLOTS 13 OF 13" over "IN USE"). */
 .b3-ro .free { white-space: normal; }
-.b3-ro .bar { width: 140px; max-width: 100%; height: 4px; margin-top: 4px; background: var(--b3-ro-track); opacity: .7; }
-.b3-ro .bar i { display: block; height: 100%; background: var(--b3-holo); transform-origin: left; transform: scaleX(.7); }
 
 .b3-sum { position: absolute; inset: 0 0 auto 0; z-index: 4; height: 48px; box-sizing: border-box; padding: 0 18px; display: flex; align-items: center; gap: 16px; overflow: hidden; white-space: nowrap;
   color: var(--b3-muted); border-width: 0 0 1px; box-shadow: 0 8px 30px rgba(0, 0, 0, .35); }
@@ -238,16 +236,14 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
 
 /* ---- the deck's motion ---- */
 /* The deck's loops behind the floor, as the owner approved them (issue 393): the grid rolls one square toward the
-   viewer every 3 s, the rings turn opposite ways (40 s and 26 s a turn) and the
-   readout's bar ticks. Each moves a transform only, so the compositor draws it and the floor's frames do
+   viewer every 3 s and the rings turn opposite ways (40 s and 26 s a turn).
+   Each moves a transform only, so the compositor draws it and the floor's frames do
    no more work. Reduced motion stops all of it, as everywhere. */
 .b3-grid i { animation: b3-roll 3s linear infinite; }
 @keyframes b3-roll { to { transform: translateY(70px); } }
 .b3-ring.r1 { animation: b3-spin 40s linear infinite; }
 .b3-ring.r2 { animation: b3-spin 26s linear infinite reverse; }
 @keyframes b3-spin { to { transform: rotate(360deg); } }
-.b3-ro .bar i { animation: b3-bar 8s linear infinite; }
-@keyframes b3-bar { 0%, 100% { transform: scaleX(.286); } 25% { transform: scaleX(.857); } 50% { transform: scaleX(.7); } 75% { transform: scaleX(1); } }
 /* ---- end of the deck's motion ---- */
 
 /* Reduced motion: nothing moves. The page sets data-motion from the same setting, for the motion it drives itself. */

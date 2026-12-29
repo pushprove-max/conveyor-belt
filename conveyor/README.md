@@ -4375,7 +4375,8 @@ and each step. Its **Just landed** count is of the newest landed cards that the 
 **Landed today** tile gives the count of the day. A card that split its issue landed nothing, so it is not in the
 **Just landed** bay or its count. Hover a card for its full title; click it for its six steps and their times, its review rounds, why it
 is stuck or what it waits on, and its cost. It reads the snapshot's cards and nothing else, and draws only while it is
-in view; with motion off nothing glides and the belts stand still.
+in view; with motion off nothing glides and the belts stand still. The upper left corner names the host.
+The upper right corner shows how many slots are in use.
 
 It draws with three.js 0.170.0 (MIT), vendored in `.claude/dashboard/vendor/three/` with its licence and each
 file's sha256 in the README there, and fetched only when the panel is first shown: the page loads nothing from another

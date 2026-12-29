@@ -417,11 +417,9 @@
     deck.append(grid, pic);
     const hud = h('div', 'b3-hud'), ro = { host: h('div'), slots: h('div', 'free'), clock: h('div'), loop: h('div'), dot: h('span', 'on', '●'), word: h('span') };
     const corner = (k, ...lines) => { const el = h('div', `b3-ro ${k}`); el.append(...lines); return el; };
-    const bar = h('div', 'bar');
-    bar.append(h('i'));
     ro.loop.append('LOOP ', ro.dot, ' ', ro.word);
     ['tl', 'tr', 'bl', 'br'].forEach((k) => hud.append(h('i', `b3-cn ${k}`)));
-    hud.append(corner('tl', ro.host, bar), corner('tr', ro.slots), corner('bl', ro.clock), corner('br', ro.loop));
+    hud.append(corner('tl', ro.host), corner('tr', ro.slots), corner('bl', ro.clock), corner('br', ro.loop));
     view.ro = ro;
     return [deck, hud];
   }

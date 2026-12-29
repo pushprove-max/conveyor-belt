@@ -9,7 +9,7 @@
 // app.css .b3-deck) shows behind the floor; the deck is HTML, SVG and CSS, nothing drawn here.
 // createScene throws when WebGL cannot be had. A frame says whether the floor has settled (every spring at rest and
 // nothing pulsing), so the panel asks for no more frames until something moves it; `wake` asks for them again after
-// the host's size changed, as a new size clears the canvas (issue 569).
+// a resize clears the canvas (issue 569) or WebGL restores the context.
 import * as THREE from './vendor/three/three.module.min.js';
 import { RoundedBoxGeometry } from './vendor/three/addons/geometries/RoundedBoxGeometry.js';
 import { CSS2DRenderer, CSS2DObject } from './vendor/three/addons/renderers/CSS2DRenderer.js';
@@ -45,7 +45,13 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
+  renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    // Three.js restores the update flag, but the new context has no cached shadows.
+    renderer.shadowMap.needsUpdate = true;
+    wake();
+  });
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.domElement.className = 'b3-canvas';
   host.prepend(renderer.domElement);
@@ -216,6 +222,7 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
   function layout(state) {
     const now = state.rows.map((r) => (r.stuck ? 's' : 'r')).join('');
     if (now !== shape) {
+      renderer.shadowMap.needsUpdate = true;
       shape = now;
       rows.forEach(dropRow);
       rows = state.rows.map((r, i) => makeRow(i, r.stuck));
@@ -256,6 +263,7 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
   function crate(c) {
     const k = { obj: new THREE.Group(), mat: mat(CRATE[c.kind] || CRATE.queued, { roughness: 0.52, transparent: true }), lamp: mat('#10131a', { roughness: 0.4, emissive: 0x000000, transparent: true }),
       target: new THREE.Vector3(), alpha: 0, px: null, show: false, inBay: false, kind: c.kind };
+    k.obj.visible = false;
     solid(G.crate, k.mat, 0, 0.43, 0, 3, k.obj);
     solid(G.lid, k.mat, 0, 0.9, 0, 3, k.obj);
     solid(G.lamp, k.lamp, 0, 0.5, 0.76, 0, k.obj);
@@ -458,18 +466,25 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
             // A crate lifts off its pad while it has ground to cover, and sets down as it arrives.
             const lift = Math.min(1.5, 0.3 * Math.hypot(c.target.x - c.px.x, c.target.z - c.pz.x));
             spring(c.lift, lift, 6, dt);
-            busy ||= !rests(c.px, c.target.x) || !rests(c.py, c.target.y) || !rests(c.pz, c.target.z) || !rests(c.lift, lift);
           }
-          c.obj.position.set(c.px.x, c.py.x + c.lift.x, c.pz.x);
+          // Keep the rendered position fixed once the springs settle, even while a lamp pulses.
+          const moving = !rests(c.px, c.target.x) || !rests(c.py, c.target.y) || !rests(c.pz, c.target.z) || !rests(c.lift, 0);
+          busy ||= motion && moving;
+          const pos = c.obj.position, { x, y, z } = pos;
+          if (moving) pos.set(c.px.x, c.py.x + c.lift.x, c.pz.x);
+          else pos.copy(c.target);
+          if (c.obj.visible && (pos.x !== x || pos.y !== y || pos.z !== z)) renderer.shadowMap.needsUpdate = true;
         }
         c.alpha += ((c.show ? 1 : 0) - c.alpha) * k;
+        const visible = c.alpha > 0.01;
+        if (visible !== c.obj.visible) renderer.shadowMap.needsUpdate = true;
+        c.obj.visible = visible;
         if (!c.show && c.alpha < 0.01 && !state.cards.some((x) => x.key === key)) {
           if (c.tag) unlabel(c.tag);
           if (c.badge) unlabel(c.badge);
           c.obj.removeFromParent(); c.mat.dispose(); c.lamp.dispose(); crates.delete(key);
           continue;
         }
-        c.obj.visible = c.alpha > 0.01;
         c.mat.opacity = c.lamp.opacity = c.alpha;
         c.mat.color.lerp(C_CRATE[c.kind] || C_CRATE.queued, k);
         const lamp = c.kind === 'run' ? C_ACCENT : c.kind === 'blocked' ? C_BAD : BLACK;
@@ -511,7 +526,9 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
           m.color.lerp(C_PAD[p.state] || C_PAD.todo, k);
           m.emissive.lerp(C_GLOW[p.state] || BLACK, k);
           m.emissiveIntensity = p.state === 'now' ? 0.7 + 0.35 * pulse : 0.6;
-          p.mesh.scale.y += (s - p.mesh.scale.y) * k;
+          const height = p.mesh.scale.y, next = height + (s - height) * k;
+          p.mesh.scale.y = off(next, s) ? next : s;
+          if (height !== p.mesh.scale.y) renderer.shadowMap.needsUpdate = true;
           p.mesh.position.y = BELT_Y + (PAD_H / 2) * p.mesh.scale.y;
           busy ||= offC(m.color, C_PAD[p.state] || C_PAD.todo) || offC(m.emissive, C_GLOW[p.state] || BLACK) || off(p.mesh.scale.y, s)
             || (motion && p.state === 'now');

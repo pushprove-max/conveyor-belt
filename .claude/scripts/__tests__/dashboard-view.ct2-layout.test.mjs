@@ -85,13 +85,13 @@ test('the stylesheet animates transform and opacity only; outside the name\'s be
   assert.ok(floor.split('\n').filter((l) => /\b(transition|animation):/.test(l)).every((l) => /^\.b3-/.test(l)), 'it moves only the floor\'s own elements');
   assert.deepEqual(Array.from(floor.matchAll(/animation: (\S+)[^;]*infinite/g), (m) => m[1]), ['b3-live'], 'its one loop is the live status dot\'s');
   // The deck behind the floor keeps its mockup's loops, which the owner approved (issue 393): the grid's roll (3 s),
-  // the rings' turns (40 s, and 26 s the other way) and the readout's bar (8 s); its scan line is gone (issue 404).
+  // and the rings' turns (40 s, and 26 s the other way). The host readout has no animated meter.
   // One marked section too, moving only the deck's own elements.
   const d0 = css.indexOf('/* ---- the deck\'s motion ---- */'), d1 = css.indexOf('/* ---- end of the deck\'s motion ---- */');
   assert.ok(d0 > f1 && d1 > d0, 'the deck\'s motion is one marked section');
   const deck = css.slice(d0, d1);
-  assert.ok(deck.split('\n').filter((l) => /\b(transition|animation):/.test(l)).every((l) => /^\.b3-(grid|ring|ro)\b/.test(l)), 'it moves only the deck\'s own elements');
-  assert.deepEqual(Array.from(deck.matchAll(/animation: (\S+) (\S+) [^;]*infinite/g), (m) => `${m[1]} ${m[2]}`), ['b3-roll 3s', 'b3-spin 40s', 'b3-spin 26s', 'b3-bar 8s'],
+  assert.ok(deck.split('\n').filter((l) => /\b(transition|animation):/.test(l)).every((l) => /^\.b3-(grid|ring)\b/.test(l)), 'only the grid and rings move');
+  assert.deepEqual(Array.from(deck.matchAll(/animation: (\S+) (\S+) [^;]*infinite/g), (m) => `${m[1]} ${m[2]}`), ['b3-roll 3s', 'b3-spin 40s', 'b3-spin 26s'],
     'its loops are the approved ones, at their pace');
   const rest = css.slice(0, start) + css.slice(end, f0) + css.slice(f1, d0) + css.slice(d1);
   const times = Array.from(rest.matchAll(/\b(\d+)ms\b/g), (m) => Number(m[1]));
