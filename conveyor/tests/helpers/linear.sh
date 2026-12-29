@@ -31,6 +31,21 @@ ISSUES = json.loads(os.environ["LIN_ISSUES_JSON"]) if os.environ.get("LIN_ISSUES
 def conn(nodes):
     return {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": None}}
 
+ISSUE_42_ROWS = {
+    "history": [{"id": "h1", "createdAt": "2026-12-20T01:00:00Z", "actor": {"displayName": "owner"},
+                 "fromState": STATES[1], "toState": STATES[0],
+                 "addedLabels": [{"id": "lb-b", "name": "benefit-approved"}], "removedLabels": []}],
+    "children": [],
+    "relations": [],
+    "inverseRelations": [{"id": "r1", "type": "blocks", "issue": {
+        "id": "iss-10", "number": 10, "identifier": "ENG-10", "state": STATES[0],
+        "team": {"id": "team-1", "key": "ENG"}}}],
+}
+
+def issue_connections(query, issue_id):
+    return {name: conn(rows if issue_id == ISSUE_42["id"] else [])
+            for name, rows in ISSUE_42_ROWS.items() if name + "(" in query}
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
@@ -78,20 +93,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             flt = (v.get("filter") or {}).get("state") or {}
             types = ((flt.get("type") or {}).get("in")) or []
             rows = [i for i in ISSUES if i["state"]["type"] in types] if types else ISSUES
+            rows = [{**i, **issue_connections(q, i["id"])} for i in rows]
             return self._reply(200, {"data": {"team": {"issues": conn(rows)}}})
         if "issueLabelCreate" in q:
             inp = v.get("input") or {}
             lbl = {"id": f"lb-{len(LABELS) + 1}", "name": inp.get("name", ""), "color": inp.get("color"), "description": inp.get("description") or ""}
             LABELS.append(lbl)
             return self._reply(200, {"data": {"issueLabelCreate": {"success": True, "issueLabel": lbl}}})
-        if "history(" in q:
-            return self._reply(200, {"data": {"issue": {"history": conn([{"id": "h1", "createdAt": "2026-12-20T01:00:00Z", "actor": {"displayName": "owner"}, "fromState": STATES[1], "toState": STATES[0], "addedLabels": [{"id": "lb-b", "name": "benefit-approved"}], "removedLabels": []}])}}})
-        if "children(" in q:
-            return self._reply(200, {"data": {"issue": {"children": conn([])}}})
-        if "relations(" in q:
-            return self._reply(200, {"data": {"issue": {"relations": conn([])}}})
-        if "inverseRelations(" in q:
-            return self._reply(200, {"data": {"issue": {"inverseRelations": conn([{"id": "r1", "type": "blocks", "issue": {"id": "iss-10", "number": 10, "identifier": "ENG-10", "state": STATES[0], "team": {"id": "team-1", "key": "ENG"}}}])}}})
+        if "issue(" in q:
+            fields = issue_connections(q, v["id"])
+            if fields:
+                return self._reply(200, {"data": {"issue": fields}})
         if "labels(" in q:
             return self._reply(200, {"data": {"team": {"labels": conn(LABELS)}}})
         return self._reply(404, {"errors": [{"message": f"unmocked query: {q[:60]}"}]})
