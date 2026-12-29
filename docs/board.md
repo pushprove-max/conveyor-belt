@@ -1035,7 +1035,8 @@ In **Declined Findings**, each list entry shows its issue. In the last two days 
 finding expires, the entry shows the time left. Select a finding to see its proof, the reason and the available actions.
 The details appear beside the list on a wide screen and below it on a phone. The choice does not
 change which lines the bulk buttons count. When a new finding arrives, keyboard focus stays on
-the issue link or finding you were on if it is still in the list.
+the issue link or finding you were on if it is still in the list. If you open a local issue
+from the list or the details, press **Escape** to close the drawer and return focus to the issue button.
 
 The Declined panel's heading has two buttons that dismiss lines for good. **Dismiss all shown (n)** dismisses the
 lines that the panel shows now. **Dismiss all (n)** dismisses every line that the panel counts, also the lines it does

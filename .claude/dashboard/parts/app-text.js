@@ -813,7 +813,7 @@
       b.dataset.act = 'local-issue-open';
       b.dataset.repo = itemRepo;
       b.dataset.issue = String(num);
-      b.addEventListener('click', () => window.DASH_LOCAL_ISSUES.openIssue(itemRepo, num, b));
+      b.addEventListener('click', (e) => window.DASH_LOCAL_ISSUES.openIssue(itemRepo, num, e.currentTarget));
       return b;
     }
     const href = issueHref(item, repo);

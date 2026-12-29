@@ -4,14 +4,14 @@
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { settle, cases, full, deliver, next, clone, tick, iso, T0, TAB, act, P } from './dashboard-view.helpers.mjs';
-import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+import { v2, shown, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const DAY = 86400000, KEEP = 7 * DAY;
 // An open line of the sample project, its time given.
 const line = (id, time) => ({ repo: 'sample', id, time: iso(time), card: `c-${id}`, issue: 63, url: `${P}/63`, finding: `[P1] b.txt:2 finding ${id}`, by: 'judge', why: 'not now', built: null, dismissed: null });
-async function opened(lines, rest = []) {
-  const w = v2({ tab: TAB('declined') }), d = full();
+async function opened(lines, rest = [], d = full()) {
+  const w = v2({ tab: TAB('declined') });
   d.panels.declined.data = { lines, rest };
   deliver(w, d);
   await settle();
@@ -64,6 +64,26 @@ test('A new finding above a focused issue link must not send keyboard focus back
   await settle();
   assert.equal(p.querySelector('.declined-picks > li:nth-child(3) a.issue'), link);
   assert.equal(w.document.activeElement, link);
+});
+
+test('Escape returns focus to the local issue button in the list and detail after a redraw', async () => {
+  const data = full();
+  data.panels.health.data.records[0].trackerType = 'local';
+  const [w, p] = await opened([line('a', T0)], [], data);
+  const updated = clone(data);
+  updated.panels.declined.data.lines[0].why = 'updated reason';
+  next(w, updated);
+  await settle();
+  for (const area of ['.declined-picks', 'ul.rows']) {
+    const button = p.querySelector(`${area} button.local-issue-link`);
+    button.focus();
+    // jsdom does not generate the native button click on Enter.
+    if (key(w, 'Enter', button)) button.click();
+    await settle();
+    assert.ok(w.document.querySelector('.local-issue-drawer').contains(w.document.activeElement));
+    key(w, 'Escape', w.document.activeElement);
+    assert.ok(w.document.activeElement === button, `focus lost in ${area}`);
+  }
 });
 
 test('Selecting a finding keeps both open lines in the bulk action and hides the previous detail', async () => {
