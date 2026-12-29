@@ -4179,6 +4179,7 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 
 `conveyor.sh status [--json]` reads local state and prints a standalone summary with no Foreman session, no model calls, no `gh` calls, and no background snapshot build. It reads the newer of `snapshot.live.json` and `snapshot.json` in the state folder. If neither exists, it builds the snapshot locally with cached GitHub data only. It then overlays the live control record, cached weekly and five-hour usage readings, loop state, guard hold message, engine version and commit, and machine pause state from `host.json`.
 
+- While card summaries rebuild, `status` reads the original records without printing a progress message.
 - Text mode prints the repo, loop state (with `pauseUntil` and guard hold text when set), engine version and commit, cap usage (`N/M`), cached usage guard percentages, queue counts (`ready`, `waiting`, `held`), unpushed landed commits, active belt cards, and Needs you items with one-line reasons.
 - `--json` prints one JSON object with `repo`, `time`, `snapshotAt`, `snapshotAge`, `recordsNewer`, `controlNewer`, `loop`, `engine`, `cap`, `belt`, `queue`, `unpushedCount`, `needsYou`, and `guard`.
 

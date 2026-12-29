@@ -10,7 +10,7 @@ SRC=$(cd "$(dirname "$0")" && pwd -P)
 B=$(mktemp -d) || exit 1
 trap 'rm -rf "$B"' EXIT
 cd "$B" || exit 1
-unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR CONVEYOR_MAIN CONVEYOR_MACHINE_ID CLAUDE_PROJECT_DIR
+unset CONVEYOR_LANE CONVEYOR_FOREMAN_DIR CONVEYOR_MAIN CONVEYOR_MACHINE_ID CLAUDE_PROJECT_DIR
 # askstub: each record's control state, kept in $ST/<repo>.json ({start, filing}), as `conveyor.sh control` keeps it;
 # every command is noted in $ST/calls, and one listed in $ST/fail ends with the status in $ST/rc (default 1) and
 # prints nothing, as a host that does not answer does (124: stopped at the ask limit).
@@ -31,10 +31,10 @@ askstub() {
 export -f askstub
 fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
 # case_ <name>: a group of two projects, alpha and beta, each a main checkout whose origin is example/<name>, both
-# starting new issues in the queue with no filing mark. The research lane runs both hooks from alpha's main.
+# starting new issues in the queue with no filing mark. The Foreman runs both hooks from alpha's main.
 case_() {
   T=$B/$1 ST=$B/$1/st; export ST XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_ASK=askstub
-  export CONVEYOR_LANE=research
+  export CONVEYOR_FOREMAN=1
   local p
   mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" "$ST" || fail "the fixture was not made"
   for p in alpha beta; do
@@ -52,14 +52,20 @@ hook() {
       tool_input: {command: $c}, tool_response: {stdout: "\($l)\n", stderr: ""}}' | hook_stdout "$T/alpha" bash "$SRC/foreman.sh" "$1"
 }
 
+# A research lane refuses direct gh filings. Check the hold before simulating a successful command.
+hold_alpha() {
+  local out
+  out=$(hook filing "$1") && [ -z "$out" ] || fail "filing in alpha was refused (command: $1): $out"
+  [ "$(jq -r '.start + " " + .filing' "$ST/alpha.json")" = 'held on' ] || fail "alpha was not held and marked before the command ran (command: $1): $(cat "$ST/calls")"
+}
+
 # D1: an issue filed in alpha, from alpha's checkout with no -R, leaves beta's control record (start, filing) as it was,
 # and beta gets no command at all; alpha is held while the command runs and set back after.
 t_other() {
 CASE=other; case_ other
 local c='gh issue create --title example --body-file body.md' out before
 before=$(cat "$ST/beta.json")
-out=$(hook filing "$c"); [ -z "$out" ] || fail "filing in alpha was refused (command: $c): $out"
-[ "$(jq -r '.start + " " + .filing' "$ST/alpha.json")" = 'held on' ] || fail "alpha was not held and marked before the command ran (command: $c): $(cat "$ST/calls")"
+hold_alpha "$c"
 out=$(hook filed "$c" https://github.com/example/alpha/issues/7)
 [ "$(cat "$ST/beta.json")" = "$before" ] || fail "a filing in alpha changed beta's control record (command: $c): $(cat "$ST/beta.json"), was $before"
 ! grep -q '^beta ' "$ST/calls" || fail "a filing in alpha sent beta a command (command: $c): $(grep '^beta ' "$ST/calls")"
@@ -84,7 +90,7 @@ out=$(hook filing "$c"); [ -z "$out" ] || fail "a filing in a repository with no
 # refused, and no record gets a command. Bug: a cd that was not read marked alpha's record for an issue filed in beta.
 t_cdfirst() {
 CASE=cdfirst; case_ cdfirst
-unset CONVEYOR_LANE  # An ordinary session resolves the target before body checks.
+unset CONVEYOR_FOREMAN  # An ordinary session resolves the target before body checks.
 local c='cd ../beta && gh issue create --title example --body-file body.md' out
 out=$(hook filing "$c")
 jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("could not be read (a command list (&&)"))' <<<"$out" >/dev/null \
@@ -96,7 +102,7 @@ jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput
 # api filing that was not read marked every record.
 t_api() {
 CASE=api; case_ api
-unset CONVEYOR_LANE
+unset CONVEYOR_FOREMAN
 local c='gh api repos/example/beta/issues -f title=example -f body=example' out
 out=$(hook filing "$c")
 jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("not gh issue create (gh api"))' <<<"$out" >/dev/null \
@@ -135,7 +141,7 @@ grep -qx 'beta control start held' "$ST/calls" && ! grep -q '^alpha ' "$ST/calls
 # this group of two it is refused, saying what was not read, and no record gets a command. Bug: it marked every record.
 t_unread() {
 CASE=unread; case_ unread
-unset CONVEYOR_LANE
+unset CONVEYOR_FOREMAN
 local c='gh issue create -R "$repo" --title example --body-file body.md' out r
 out=$(hook filing "$c"); r=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out")
 [[ $r == *'could not be read (an expansion ($), in: gh issue create -R "$repo"'* ]] \
@@ -165,7 +171,7 @@ out=$(PATH=$T/bin:$PATH hook filing "$c"); r=$(jq -r '.hookSpecificOutput.permis
 # marked and held beta (a one-record fallback after filing_targets).
 t_onerecord() {
 CASE=onerecord; case_ onerecord
-unset CONVEYOR_LANE
+unset CONVEYOR_FOREMAN
 local c='sub=create; gh issue --repo example/alpha "$sub" --title example' out
 jq --arg b "$T/beta" '.records = [{repo: "beta", main: $b}] | .foreman.groups = [["beta"]]' "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" \
   && mv "$T/h" "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
@@ -199,7 +205,7 @@ CASE=leftother; case_ leftother
 local c='gh issue create --title example --body-file body.md' out
 mkdir -p "$XDG_CONFIG_HOME/conveyor/filing" && echo beta > "$XDG_CONFIG_HOME/conveyor/filing/held" && echo '{"start":"held","filing":"on"}' > "$ST/beta.json" \
   && echo 'beta control start queue filed' > "$ST/fail" || fail "the fixture was not made"
-hook filing "$c" > /dev/null
+hold_alpha "$c"
 out=$(hook filed "$c" https://github.com/example/alpha/issues/9)
 [[ $out != *'The filing left'* && $out != *'conveyor.sh control start queue'* && $out == *'beta, which another filing set held'*'change nothing there'* ]] \
   || fail "filed in alpha asked the Foreman to change beta's start mode, or did not say to leave it (command: $c, beta's set-back failing): $out"
@@ -213,7 +219,7 @@ t_leftown() {
 CASE=leftown; case_ leftown
 local c='gh issue create --title example --body-file body.md' out
 echo 'alpha control start queue filed' > "$ST/fail" || fail "the fixture was not made"
-hook filing "$c" > /dev/null
+hold_alpha "$c"
 out=$(hook filed "$c" https://github.com/example/alpha/issues/9)
 [[ $out == *'The filing left alpha as it set them'* && $out != *'which another filing set held'* ]] \
   || fail "filed in alpha, alpha's set-back failing, did not ask to set back alpha alone (command: $c): $out"

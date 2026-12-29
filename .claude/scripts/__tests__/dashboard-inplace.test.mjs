@@ -293,7 +293,7 @@ const PANELS = [
     title: () => null,
     untitled: () => true,
     rename: (d) => d.panels.tests.data.tests.files.forEach((f) => { f.cpu += 1; }),
-    renamed: (body) => [[body.querySelector('tr.tests-row[data-file="conveyor/tests/merge.test.sh"] > td.tests-num'), '13.0']],
+    renamed: (body) => [[body.querySelector('tr.tests-row[data-file="conveyor/tests/merge.test.sh"] > td.tests-num'), '13.0s']],
     parts: (row) => [row.querySelector('.tests-name'), row.querySelector(':scope > td.tests-num')],
     churn: (d) => { const fs = d.panels.tests.data.tests.files; fs.push(Object.assign(clone(fs.pop()), { file: 'conveyor/tests/new.test.sh' })); },
     gone: ['file:.claude/scripts/__tests__/x.test.mjs'], came: ['file:conveyor/tests/new.test.sh'] },
@@ -334,7 +334,7 @@ const PANELS = [
       // h10 comes to the kept area board: its card counts 3 (bug: an area card set its count at its first draw alone).
       x.entries = [x.entries[0], x.entries[1], HEAL('h9', 'area:engine/review', 'a poll lags'), HEAL('h10', 'area:board', 'a pill lags')];
     },
-    churned: (body) => [[body.querySelector('.sh-area[data-area="area:board"] .sh-area-n'), '3']],
+    churned: (body) => [[body.querySelector('.sh-area[data-area="area:board"] .sh-area-n'), '3 entries']],
     gone: ['area:area:engine/merge'], came: ['area:area:engine/review'] },
   // #1940, part 6: Health, Lanes, Cost, Landed today, Release, Declined findings, Metrics, and Projects and Foremen,
   // each drawn in place by ctx.patch (parts/app-parts.js); the Benchmarks tab in dashboard-view.ct2-bench.test.mjs.

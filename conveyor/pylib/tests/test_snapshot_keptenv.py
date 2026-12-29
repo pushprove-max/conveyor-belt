@@ -48,8 +48,11 @@ class KeptEnv(unittest.TestCase):
 
     def test_comment_cannot_rebuild_or_reprice_cards_but_rule_change_must(self):
         asm.putback(self)
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(asm.assemble.procs, "alive", return_value=True):
             st, args = asm.fixture(d)
+            # Without a live loop the first builder keeps ownership across rule versions.
+            loop = {"pid": os.getpid(), "started": "now", "commit": "b" * 40, "checkout": CONVEYOR}
+            Path(st, "loop.json").write_text(json.dumps(loop))
             views = asm.assemble.views
             edited = Path(d, "views.py")
             edited.write_bytes(Path(views.__file__).read_bytes() + b"\n# comment\n")
