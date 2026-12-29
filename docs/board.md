@@ -1874,8 +1874,9 @@ and cost of each recorded step. **Stages** shows these chips on each card.
 
 - **List** shows the project, issue, lane and step above the title. Below it are the model and effort, time in
   the current step, overall time, cost and step chips. Point to the time chip for the start time. Click **now:**
-  for live activity. On the right, **Inspect** opens the Card Inspector. **Stop & keep** stops the card on the
-  second press and keeps its work. To discard that work, open **Inspect**, select the last tab and press
+  for live activity. In windows 700 pixels wide or narrower, the buttons sit below the step chips.
+  In wider windows, they sit on the right. **Inspect** opens the Card Inspector. **Stop & keep** stops the card
+  on the second press and keeps its work. To discard that work, open **Inspect**, select the last tab and press
   **Start over** twice under the seats. With no card, the list says "The belt is empty".
 - A card's steps in **List** end at **Land**. One push takes all the landings that wait for that project.
   The push has its own row and does not add to the count of cards building. Open **In this push** or
