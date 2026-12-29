@@ -10,6 +10,7 @@ the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_control_
 # unit: conveyor/pylib/control/checks.py
 # unit: conveyor/pylib/control/rules.py
 # unit: conveyor/lib/control.sh
+# unit: conveyor/pylib/releasecost.py
 import hashlib
 import importlib
 import io
@@ -29,6 +30,7 @@ control = importlib.import_module("pylib.control")
 core = importlib.import_module("pylib.control.core")
 checks = importlib.import_module("pylib.control.checks")
 daemon = importlib.import_module("pylib.daemon")
+releasecost = importlib.import_module("pylib.releasecost")
 
 DEFAULTS = os.path.join(CONVEYOR, "lib", "control-defaults.json")
 SUM = "a" * 64
@@ -42,6 +44,29 @@ RECORD = {"held": [3, 5, 8], "order": [5, "c20260101T000000-p-9"], "released": {
           "rules": {"never": ["area:old"], "P2": False}, "pickBack": {"at": "2026-01-01T00:00:00Z", "reason": "r"},
           "noMockup": [3, 5],
           "signin": "a failed sign-in", "newer": {"text": "caf\u00e9 \u007f \u0001", "n": [1, -2]}}
+
+
+class ReleaseApproval(unittest.TestCase):
+    def test_numbered_refusals_are_not_approval(self):
+        issue = {"number": 6, "title": "fix the reviewer", "body": "Codex\nOwner: pick\nCost: none, repair\nSimpler: none known"}
+        question = "Which of these may I build?"
+        for q, answer in ((question, "#6 not now"), (question, "#6 do not build"),
+                          (question, "#6 fix the reviewer, hold for now"),
+                          ("Which issues must stay out of the next release?", "#6 fix the reviewer")):
+            row = {"source": "ask", "id": "pick", "pick": "option", "question": q, "answer": answer}
+            with self.subTest(answer=answer), mock.patch.object(releasecost, "rulings", return_value=[row]), \
+                    self.assertRaisesRegex(ValueError, "no owner approval"):
+                releasecost.check(issue, [], [], False)
+
+    def test_cli_assignments_cannot_use_standing_approval(self):
+        row = {"source": "standing", "id": "rule", "answer": "yes"}
+        for key in ("skills.bundled.enabled", "mcp_servers.serena.enabled", "notify", "service_tier",
+                    "tools.web_search", "OPENCODE_DISABLE_PROJECT_CONFIG", "hooks.Stop"):
+            issue = {"number": 6, "title": f"Run with `{key}=0`",
+                     "body": "Owner: rule\nCost: none, repair\nSimpler: none known"}
+            with self.subTest(key=key), mock.patch.object(releasecost, "rulings", return_value=[row]), \
+                    self.assertRaisesRegex(ValueError, "no owner approval"):
+                releasecost.check(issue, [], [], False)
 
 
 class Base(unittest.TestCase):

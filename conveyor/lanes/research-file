@@ -141,6 +141,8 @@ print(f"{host}\t{rec[0]}\t{rec[1]}")
 ' "${HERE%/lanes}" "$1" "$2"
 }
 release_remote() { # <main> <host> <repo> <remote_main> <limit> <num>...
+  # As in log_ruling, use the project's ruling log, not the research filer's folder.
+  unset CONVEYOR_FOREMAN_DIR
   python3 -IS -c '
 import sys
 sys.path.insert(0, sys.argv[1])

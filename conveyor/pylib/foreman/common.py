@@ -587,6 +587,12 @@ def ask(repo, main, *args, limit=45, merge=False, err=None, envs=None, infile=No
     if e.get("CONVEYOR_FOREMAN_ASK"):
         env = dict(e, CONVEYOR_REPO=repo, CONVEYOR_MAIN=main, CONVEYOR_CMD=" ".join(args))
         return _limited(["bash", "-c", e["CONVEYOR_FOREMAN_ASK"]], None, merge, env, err, infile, inherit)
+    host = host_ssh() if host is None else host
+    if host and args[:2] in (("control", "release"), ("control", "now")):
+        env = dict(e, CONVEYOR_MAIN=CONVEYOR_MAIN, CONVEYOR_RULINGS_NOW="1")
+        rc, out = _limited(["bash", os.path.join(CODE, "conveyor.sh"), "auto", "send"], limit, merge, env, err)
+        if rc:
+            return rc, out
     return askrun(ask_line(repo, main, args, e), limit, merge, err, infile, inherit, host=host)
 
 

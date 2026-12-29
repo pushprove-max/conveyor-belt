@@ -170,11 +170,17 @@ Some pack settings that this site names:
   a CLI setting or a model, the issue needs these lines.
   - `Owner:` gives the ruling ID for your yes. Put the setting or method in backticks in both the issue and
     the question. A release fix for a release you ordered needs no ruling ID.
+    For several issues, ask “Which issues may I build?” Give each option the issue number, such as `#5`,
+    alone or with the exact issue title after a space. Use the number alone if the title has a comma.
+    Select the options you approve.
   - `Cost:` gives the extra model calls, tokens and time per card. Copy the whole line into the question.
     For no added cost, write `Cost: none` and give the reason.
   - `Simpler:` lists each cheaper way and why you left it out, or says `none known`.
 
   A repair that adds no call, wait or setting can use your words or your standing approval.
+  A word before an equals sign counts as a CLI setting only when it is a setting of an AI CLI, such as
+  `approval_policy` or `skills.bundled.enabled`. The Foreman and the research lane send your answers
+  before they run `control release` or `control now` on another machine.
   **Needs you** and **Cost** show [new kinds of model calls and rises in step cost](cards.md#how-a-card-goes).
   Only you can clear those notices.
 - `labels.areaPaths`: the path-to-area map. `paths` gives the area label of each path from the top of your checkout. A
