@@ -187,15 +187,33 @@ t_pairtimes() {
     echo "{\"file\":\"b\",\"case\":\"two\",\"sec\":1}" > "$w.testlog/results/b"
     if pairtime "$w" a c; then exit 1; fi
     base=$(pairtime "$w" a b) || exit 1
-    # A 25% saving below one CPU second cannot pass on percentage alone.
-    printf "%s\n" "{\"cpu\":2}" "{\"cpu\":1.5}" "{\"cpu\":2}" "{\"cpu\":1.5}" "{\"cpu\":2}" "{\"cpu\":1.5}" |
-      pairscore | jq -e ".outcome == \"fail\"" >/dev/null || exit 1
+    # A 25% saving below one CPU second is still a small gain.
+    change=$(jq -c ".cpu = 1.5" <<<"$base")
+    two=$(jq -c ".cpu = 2" <<<"$base")
+    printf "%s\n" "$two" "$change" "$two" "$change" "$two" "$change" |
+      pairscore | jq -e ".outcome == \"small gain\"" >/dev/null || exit 1
     change=$(jq -c ".cpu = 8.5" <<<"$base")
     printf "%s\n" "$base" "$change" "$base" "$change" "$base" "$change" | pairscore'
   [ "$RC" = 0 ] && tail -1 "$T/$CASE/run.out" | jq -e '
-    .outcome == "fail" and .wins == 3 and .medians.base == {cpu:10,wallSec:12,caseSec:6}
+    .outcome == "small gain" and .wins == 3 and .medians.base == {cpu:10,wallSec:12,caseSec:6}
       and .after == 8.5 and [.pairs[].delta] == [1.5,1.5,1.5]' >/dev/null ||
-    fail "stale CPU, mixed timings or a 15% saving passed: $(cat "$T/$CASE/run.out")"
+    fail "stale CPU, mixed timings or misclassified small saving: $(cat "$T/$CASE/run.out")"
+}
+
+# A waiting file can save many wall seconds without saving a whole CPU second.
+t_pairwall() {
+  setup '[]'
+  fx_in '
+    score() {
+      local b="{\"cpu\":1.46,\"wallSec\":36.974}" a="{\"cpu\":$1,\"wallSec\":6.449}"
+      printf "%s\n" "$b" "$a" "$b" "$a" "$b" "$a" | pairscore
+    }
+    score 0.846 && score 1.46 && score 1.461 || exit 1
+    # Two CPU increases must not mask three wall wins when median CPU falls.
+    jq -nc "[[1.46,1.47],[1.50,1.40],[1.42,1.43]][] |
+      {cpu:.[0],wallSec:36.974},{cpu:.[1],wallSec:6.449}" | pairscore'
+  [ "$RC" = 0 ] && jq -se 'map(.outcome) == ["ok","ok","fail","ok"] and .[3].wins == 3' "$T/$CASE/run.out" >/dev/null ||
+    fail "wall gain rejected below the CPU bar or accepted with rising CPU: $(cat "$T/$CASE/run.out")"
 }
 
 # Neither a measured profile nor an unreadable one should start a test run for the brief.
@@ -217,8 +235,9 @@ t_pairbrief() {
     brief "{\"file\":\"tests/slow.test.sh\",\"sha\":\"abc\",\"caseCount\":1,\"cases\":[{\"case\":\"hot\",\"sec\":7}]}" > "$STUB/measured" &&
       [ ! -e "$STUB/runs" ] && brief "\"bad\""'
   [ "$RC" = 0 ] && grep -q '"case":"hot".*"a:1".*"reuse".*"a".*"keep".*"wait"' "$STUB/measured" &&
+    grep -q 'median wall time' "$STUB/measured" && grep -q 'small gain' "$STUB/measured" &&
     [ ! -e "$STUB/runs" ] && grep -q '2 case starts' "$T/$CASE/run.out" ||
-    fail "brief lost the profile, ran HEAD or missed case starts: $(cat "$STUB/measured" "$T/$CASE/run.out")"
+    fail "brief lost the profile or proof rule, ran HEAD or missed case starts: $(cat "$STUB/measured" "$T/$CASE/run.out")"
 }
 
 sp_plan() {
@@ -316,7 +335,7 @@ t_pairlive() {
     fail "watchdog missed live proof: $(cat "$wt.unfixed" "$T/$CASE/run.out")"
 }
 
-# Retry a block from the proof that counted saved passes.
+# Retry a block from the proof that counted saved passes and ignored wall savings and small gains.
 t_pairretry() {
   setup '[]'
   fx_in '
@@ -347,8 +366,9 @@ t_pairreplace() {
 # A planned split must count the helper's other reader on both sides. Use fixed CPU
 # samples so the decision and the order of the two worktrees do not depend on load.
 sp_pairs() {
-  local wt=$T/$CASE/cards/c7 expected=$1 order=$2 samples=$3 rec
+  local wt=$T/$CASE/cards/c7 expected=$1 order=$2 samples=$3 basewall=${4:-5} rec
   local count=$((${#order} / 2))
+  [ "$basewall" != cached ] || basewall=5
   sp_plan "$wt"
   echo fast > "$wt/tests/slow.test.sh"
   echo split > "$wt/tests/new.test.sh"
@@ -363,9 +383,10 @@ sp_pairs() {
     wt="'"$wt"'"
     issue=$(<"$STUB/issue")
     tests() {
-      local side=B cpu=4 f
+      local side=B cpu=4 wall='"$((basewall - 3))"' f
       if [ -f "$1/tests/new.test.sh" ]; then
         side=C
+        wall=2
         cpu=$(cut -d" " -f"$((1 + $(tr -cd C < "$STUB/order" | wc -c)))" "$STUB/samples")
       fi
       printf %s "$side" >> "$STUB/order"
@@ -380,7 +401,7 @@ sp_pairs() {
         case $f in
           tests/other.test.sh) printf "TESTRUN sec\t%s\t3\t1\n" "$f" ;;
           tests/new.test.sh) printf "TESTRUN sec\t%s\t1\t1\n" "$f" ;;
-          tests/slow.test.sh) printf "TESTRUN sec\t%s\t2\t%s\n" "$f" "$cpu" ;;
+          tests/slow.test.sh) printf "TESTRUN sec\t%s\t%s\t%s\n" "$f" "$wall" "$cpu" ;;
           *) return 1 ;;
         esac
       done < "$1.rerun" > "$1.reported"
@@ -391,12 +412,13 @@ sp_pairs() {
   rec=$(st 'select(.step == "bugproof") | tojson' | tail -n 1)
   grep -q '"case":"hot".*"mod.sh:1".*"share setup".*"tests/helpers/mod.sh".*"real caller".*"check isolation"' "$STUB/brief" &&
     [ "$(cat "$STUB/order")" = "$order" ] &&
-    jq -e --arg want "$expected" --argjson n "$count" '
-      .result == $want and (.speed | .outcome == $want and .before == 5 and .into == ["tests/new.test.sh"]
+    jq -e --arg want "$expected" --arg label "${5:-$expected}" --argjson wall "$basewall" --argjson n "$count" '
+      .result == $want and (.speed | .winRule == "cpu-or-wall" and .outcome == $label and .before == 5 and .into == ["tests/new.test.sh"]
       and (.pairs|length) == $n and .pairs[0].delta == (5 - .pairs[0].change.cpu)
-      and .medians.change.wallSec == 6 and .medians.base.wallSec == 5)' <<<"$rec" >/dev/null &&
+      and .medians.change.wallSec == 6 and .medians.base.wallSec == $wall)' <<<"$rec" >/dev/null &&
     git -C "$wt" diff --cached --name-only | grep -xF tests/new.test.sh >/dev/null &&
-    { if [ "$expected" = ok ]; then [ "$RC" = 0 ]; else [ "$RC" != 0 ] && grep -q "$expected" "$wt.unfixed"; fi; } ||
+    grep -qF "proof: ${5:-$expected}." "$wt.unfixed" &&
+    { if [ "$expected" = ok ]; then [ "$RC" = 0 ]; else [ "$RC" != 0 ]; fi; } ||
     fail "expected $expected in $order, got $RC $(cat "$STUB/order" "$wt.unfixed" "$T/$CASE/run.out") $rec"
 }
 
@@ -447,9 +469,12 @@ t_paircached() {
     fail "missing saved runs in the proof line"
 }
 
-# Exact 20% and 1 s must pass. A consistent half-second saving must fail.
+# Exact 20% and 1 s must pass even with a wall time increase.
 t_pairboundary() { sp_pairs ok BCCBBC '2 2 2'; }
-t_pairsmall() { sp_pairs fail BCCBBC '2.5 2.5 2.5'; }
+# A half-second CPU saving with a small wall gain must continue without a block.
+t_pairsmall() { sp_pairs ok BCCBBC '2.5 2.5 2.5' 7 'small gain'; }
+# A small CPU saving cannot excuse a wall regression.
+t_pairwallrise() { sp_pairs fail BCCBBC '2.5 2.5 2.5'; }
 # A majority of slower runs is a regression, not a noisy tie.
 t_pairslower() { sp_pairs fail BCCBBC '4 2 4'; }
 # One loss needs two more wins. A second loss leaves the patch inconclusive.

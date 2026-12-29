@@ -123,7 +123,7 @@ speedbrief() { # <card> <worktree> <test file> <issue json>
       git -C "$2" cat-file blob "HEAD:$f" 2>/dev/null | caserows "$f" |
         awk 'NR > 1 { n++ } END { if (n) print n }') || k=unreadable
   fi
-  jq -rn --arg f "$f" --argjson a "$sa" --arg c "$before" --arg bw "$bw" --arg k "$k" --arg v "$v" --arg sl "$STABLINE" --arg ms "$MAINSLACK" --rawfile plan <(printf %s "$plan") '
+  jq -rn --arg rule "$PAIRRULE" --arg f "$f" --argjson a "$sa" --arg c "$before" --arg bw "$bw" --arg k "$k" --arg v "$v" --arg sl "$STABLINE" --arg ms "$MAINSLACK" --rawfile plan <(printf %s "$plan") '
     def r: . * 100 | round / 100; "it costs on main'"'"'s code, run alone in the same step of the check (the CPU seconds above only when that run fails or gives no CPU seconds)" as $m |
     (if $k == "unreadable" then "The case count is unknown because the committed file could not be read or parsed."
      else "No case starts could be counted in the file." end) as $unknown |
@@ -134,7 +134,7 @@ speedbrief() { # <card> <worktree> <test file> <issue json>
         (if ($plan | fromjson | has("profile")) then empty
          else "The saved profile is missing or unreadable. " +
            (if $k == null then $unknown else "The file has \($k) case starts." end) end),
-        "Cut median CPU time across all affected files by at least 20% and 1 CPU s. Win all three pairs or four of five after a tiebreak."
+        $rule
       else
       "The test file \($f) " + (if $c == null then "has no CPU seconds on record."
         elif $bw == "its median on record" then "used \($c) CPU s on record (the median of its runs)."
@@ -160,11 +160,19 @@ speedbrief() { # <card> <worktree> <test file> <issue json>
       "3. Decide redundancy versus structural rebuild: delete or merge a case only when another test already proves the same behavior; otherwise rebuild around the bottleneck using shared fixture reuse, eliminated redundant setup, deterministic sync in place of waits, the narrowest real caller that exercises the boundary, full test isolation and the repository'"'"'s file, runner and size limits.",
       "4. Never weaken assertions, skip required process, concurrency or error paths, bypass the real caller or copy production logic into test helpers."'
 }
+PAIRRULE='Across all affected files, aim to cut median CPU time by at least 20% and 1 second.
+The same cut in median wall time counts if median CPU time does not rise.
+A small gain also passes if neither median rises. A change wins a pair if CPU time or wall time falls.
+Win all three pairs or four of five after a tiebreak.'
+
 # Use milliseconds for both thresholds so an exact one-second saving survives subtraction.
 pairscore() { # one baseline and change sample per pair on stdin, in that order
   jq -cs '
     def median: sort | (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2;
     def ms: . * 1000 | round;
+    def saving($before; $after): ($before | ms) - ($after | ms) >= 1000 and ($after | ms) * 5 <= ($before | ms) * 4;
+    def win: .delta > 0 or .change.wallSec < .base.wallSec;
+    def loss: (win | not) and (.delta < 0 or .change.wallSec > .base.wallSec);
     def med($key): map(.[$key]) | if any(.[]; . == null) then null else median end;
     def side: {cpu:med("cpu"), wallSec:med("wallSec"), caseSec:med("caseSec")};
     # Keep the two medians paired even when only one tree reused a saved pass.
@@ -175,15 +183,17 @@ pairscore() { # one baseline and change sample per pair on stdin, in that order
            | "\($side) \($i + 1)" ]] as $reused
     | [range(0; $all | length) | select($reused[.] == []) | $all[.]
       | .delta = (((.base.cpu | ms) - (.change.cpu | ms)) / 1000)] as $pairs
-    | ($pairs | length) as $n | ($pairs | map(select(.delta > 0)) | length) as $wins
+    | ($pairs | length) as $n | ($pairs | map(select(win)) | length) as $wins
     | ($pairs | map(.base) | side) as $b | ($pairs | map(.change) | side) as $a
-    | {before:$b.cpu, after:$a.cpu, medians:{base:$b,change:$a}, pairs:$pairs, wins:$wins,
+    | {before:$b.cpu, after:$a.cpu, medians:{base:$b,change:$a}, pairs:$pairs, wins:$wins, winRule:"cpu-or-wall",
        reused:[$reused[][]],
        outcome:(if ($all | length) == 3 and $n == 3 and $wins == 2 then "tiebreak"
          elif $wins < ([$n,4] | min) then
-           if $wins == 0 or ([$pairs[] | select(.delta < 0)] | length) > $n / 2 then "fail" else "inconclusive" end
-         elif ($b.cpu | ms) - ($a.cpu | ms) >= 1000 and ($a.cpu | ms) * 5 <= ($b.cpu | ms) * 4 then "ok"
-         else "fail" end)}'
+           if $wins == 0 or ([$pairs[] | select(loss)] | length) > $n / 2 then "fail" else "inconclusive" end
+         elif saving($b.cpu; $a.cpu) then "ok"
+         elif ($a.cpu | ms) > ($b.cpu | ms) or ($a.wallSec | ms) > ($b.wallSec | ms) then "fail"
+         elif saving($b.wallSec; $a.wallSec) then "ok"
+         else "small gain" end)}'
 }
 
 # Take timing data only from the run just made. Old times belong to a different pair.
@@ -196,7 +206,7 @@ pairtime() { # <worktree> <file>...
     [$ARGS.positional[] as $f | $t[$f] |
       if (.cpu | type) != "number" then error("Missing CPU time for \($f)")
       else . + {cases:[$rows[] | select(.file == $f and .case != null) | .sec]} end] as $files
-    | {cpu:($files | map(.cpu) | add * 1000 | round / 1000), wallSec:($files | map(.sec) | add),
+    | {cpu:($files | map(.cpu) | add * 1000 | round / 1000), wallSec:($files | map(.sec) | add * 1000 | round / 1000),
        caseSec:(if all($files[]; .cases != [] and all(.cases[]; type == "number")) then [$files[].cases[]] | add else null end)}' --args "$@"
 }
 
@@ -313,7 +323,8 @@ splitstart() { # <worktree> <file> <the pack's test.command> <the pack's test.sp
 # recent runs (recentcpu()), not its old median. Version 6 lets a file that must be faster pass below the slowest of its recent runs (slowestrun()),
 # inside their spread (#1140). Version 7 times a merge into the file: the test files it keeps, changes or removes run without the change (#1573).
 # Version 8 holds a file kept whole to its run on main's code in the same step (#1864); version 9 so holds a merge that removes it. Version 10 keeps CPU seconds a later clock-only line erased (#2187).
-# Version 11 uses paired benchmarks for planned Optimize cards. Version 12 excludes saved passes.
+# Version 11 uses paired benchmarks for planned Optimize cards.
+# Version 12 excludes saved passes, counts CPU or wall time wins and accepts wall time savings and small gains.
 # shellcheck disable=SC2034 # read by lib/card.sh and lib/speedretry.sh
 SPEEDCHECK=12
 # The failures of speedproof()'s run (exit <exit>, read by testfails() from <worktree>.test) of test files other than
@@ -393,10 +404,12 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
         "Paired Optimize proof: \(.outcome). Faster in \(.wins) of \(.pairs | length) pairs. " +
         "Median totals before: \(.medians.base | times). After: \(.medians.change | times). " +
         (if .outcome == "inconclusive" then "The runs disagree. Keep the patch for another check."
-         else "The change must cut median CPU time by at least 20% and 1 CPU s." end) +
+         elif .outcome == "fail" then "The change lost too many pairs or raised a median without meeting the CPU target."
+         else "The change passes the proof." end) +
         (if .reused == [] then "" else
           " Reused runs: \(.reused | join(", ")). The project\u0027s test command seems to reuse a saved result."
          end)' <<<"$score") || return 1
+      [ "$outcome" != "small gain" ] || outcome=ok
     else
       outcome=fail
       score='{"outcome":"fail","before":null,"after":null}'

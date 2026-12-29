@@ -3090,11 +3090,14 @@ If a later run takes less than a tenth of the first run's wall time on the same 
 names the run and says the test command seems to reuse a saved result. Conveyor leaves that pair
 out of the count and the medians. It can judge the change on the first pair alone.
 
-The change must cut median total CPU time by at least 20% and at least 1 CPU second.
+A change wins a pair if CPU time or wall time falls.
 It must win all the pairs that count. If it wins two of three, Conveyor runs two more pairs in alternating order.
-With five measured pairs, it needs four wins and the same savings across all five pairs.
-A regression, a smaller saving or no wins at all fails the check. If the runs still disagree without a majority
-of losses, Conveyor reports `inconclusive` and keeps the patch.
+With five measured pairs, it needs four wins. No wins or a majority of losses fails the check.
+If the other results fall short, Conveyor reports `inconclusive` and keeps the patch.
+
+Across those pairs, the target is a cut of at least 20% and 1 second in median total CPU time.
+The same cut in median total wall time counts if median CPU time does not rise.
+If neither median rises, a smaller saving also passes. The proof shows `small gain` and the card goes on to tests and review.
 The `bugproof` record gives each pair's CPU saving in `speed.pairs` and the result in `speed.outcome`.
 The medians in `speed.medians` separate CPU time, the sum of case times when available and the sum of file wall times.
 

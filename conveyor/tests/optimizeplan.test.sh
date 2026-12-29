@@ -51,10 +51,11 @@ t_opchallenge() {
      $prompt == *"Missing case times alone do not justify INCONCLUSIVE"* ]] ||
     fail "planner lacks file-only evidence or verdict rules: $prompt"
   [ "$(cat "$STUB/calls")" = $'claude m\ncodex x' ] && grep -q '"fileCpu":3.2' "$STUB/prompts" &&
+    grep -q 'median wall time' "$STUB/prompts" && grep -q 'small gain' "$STUB/prompts" &&
     jq -e --arg sha "$(git -C "$R" rev-parse HEAD)" '.state == "done" and .sha == $sha and .profile.sha == $sha
       and .profile.fileSec == 9.5 and .profile.confidence == "file-only" and .verdict == "OPTIMIZE"
       and .challengerNotes.disposition == "REVISE"' "$ta/$id.json" >/dev/null ||
-    fail "wrong seats, plan or revision: $id $(cat "$ta/$id.json" "$ta/$id.err")"
+    fail "wrong seats, proof rule, plan or revision: $id $(cat "$ta/$id.json" "$ta/$id.err")"
   [ ! -e "$(nicards)" ] && [ ! -e "$STUB/filed" ] || fail "planning filed a card"
   opfixture_run 'testaction optimize f.test.sh || exit 1; wait'
   [ "$(cat "$T/$CASE/run.out")" = "$id" ] && [ "$(wc -l < "$STUB/calls")" -eq 2 ] ||
