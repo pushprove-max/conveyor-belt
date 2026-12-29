@@ -69,7 +69,7 @@ export const v2Open = (tab) => v2({ tab, open: LIST.flatMap(family).filter((x) =
 // never reads. o: more of boot()'s options.
 export const telemetryPage = (id, o = {}) => v2({ list: [id], query: `?tab=overview&view=${id}`, ...o });
 // Health Status (panels/health.js): the labels of its failing rows, in order, and the line (dd) of the row labelled label.
-export const failingRows = (w) => Array.from(panel(w, 'health').querySelectorAll('.panel-body > dl.checks > dt'), (dt) => dt.dataset.check);
+export const failingRows = (w) => Array.from(panel(w, 'health').querySelectorAll('[data-key="checks"] > dl.checks > dt'), (dt) => dt.dataset.check);
 export const dd = (w, label) => panel(w, 'health').querySelector(`dt[data-check="${label}"]`).nextElementSibling;
 // Health Status (panels/health.js) with d's data drawn; o: more of boot()'s options.
 export function healthPage(d, o = {}) {

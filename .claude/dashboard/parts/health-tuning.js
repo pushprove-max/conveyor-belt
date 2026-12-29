@@ -131,13 +131,13 @@
   }
   function open(ctx, id, target = S.target) { show(ctx, id, target); ctx.redraw(); }
   // one: Health's reading says the Board runs on the one machine (host.local), so there is no build machine to pick.
-  function tabbed(ctx, status, el, one = false, cache) {
+  function tabbed(ctx, status, el, one = false, cache, records) {
     S.el = el; S.one = one;
     const fixed = viewTab();
     if (fixed && fixed !== S.tab) show(ctx, fixed);
     const tabs = fixed ? [] : [keyed(bar(ctx, 'Health', TABS, S.tab, (id) => open(ctx, id)), 'tabs')];
     const shown = { clis: () => [keyed(window.DASH_APP.use('health-clis', {}).view(ctx, cache, button), 'clis')],
-      tuning: () => [keyed(view(ctx), 'tuning')], perf: () => [keyed(perf().view(ctx, el), 'perf')] }[S.tab];
+      tuning: () => [keyed(view(ctx), 'tuning')], perf: () => [keyed(perf().view(ctx, el, records), 'perf')] }[S.tab];
     return [...tabs, ...(shown ? shown() : status)];
   }
   const button = (ctx, said, fn, off = false) => {

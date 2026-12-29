@@ -11,6 +11,17 @@ const test = cases(import.meta.url);
 const health = (d) => d.panels.health.data;
 const dataRow = (w) => dd(w, 'Age of the data on this page');
 
+test('tapping warnings reveals disk and stale feed advice without pointing below the restart row', () => {
+  const d = full();
+  health(d).records[0].diskFreeKb = 1000;
+  health(d).stream = { live: false, heardAt: iso(T0 - 600000) };
+  const w = page(d);
+  dd(w, 'Disk').previousElementSibling.click();
+  assert.match(w.document.querySelector('#tip').textContent, /Free space on the disk/);
+  dataRow(w).querySelector('.chip').click();
+  assert.match(w.document.querySelector('#tip').textContent, /Restart the Board's feed\.$/);
+});
+
 // Bug it catches: the Done mark was keyed on the plan and the count of untimed runs, so one more untimed run of the
 // same plan made the button work again while its held card waited, and a press put the refusal in place of Done.
 test('Record test times stays greyed after Done when only the untimed count changes', async () => {
@@ -88,10 +99,10 @@ test('Machine tuning: Check again asks the server for a fresh scan', async () =>
 
 // Bug it catches: the Records set aside next step was one sentence given as a plain string, so the shared text part
 // (sentenceList) kept it as drawn and the owner read literal backticks around quarantined.jsonl and schema.py.
-test('Records set aside: its next step shows the file names as code spans, with no backticks', () => {
+test('Records set aside: its advice shows the file names as code spans, with no backticks', () => {
   const d = full();
   health(d).records[0].quarantined = [{ line: 4, field: 'step', time: iso(T0) }];
-  const next = dd(page(d), 'Records set aside').querySelector('.check-next');
+  const next = dd(page(d), 'Records set aside').querySelector('.check-advice');
   assert.deepEqual(Array.from(next.querySelectorAll('code'), (c) => c.textContent), ['quarantined.jsonl', 'conveyor/pylib/schema.py']);
   assert.doesNotMatch(next.textContent, /`/);
 });

@@ -290,8 +290,7 @@
   const cpuTimed = (f) => list(f.runs).some((r) => obj(r) && num(r.cpu) !== null);
   const timed = (f) => cpuTimed(f) || list(f.runs).some((r) => obj(r) && num(r.sec) !== null);
   const wallOnly = (f) => !cpuTimed(f) && timed(f);
-  // The clock time of a run: "48 s", "8 min 7 s".
-  const clockTook = (s) => { if (num(s) === null) return '—'; const r = Math.round(s); return r < 60 ? `${r} s` : `${Math.floor(r / 60)} min ${r % 60} s`; };
+  const clockTook = (s) => window.DASH_APP.text.clockTook(s);
   // The table's columns: key, heading, the value a sort by it reads (null sorts last both ways; a file not timed is
   // null in every column but File and Mutants caught), and the hint its heading shows on hover and on focus. A first click sorts the file
   // names A to Z and every other column highest first.

@@ -1,10 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { cases, deliver, full, iso, panel, settle, STORE, T0 } from './dashboard-view.helpers.mjs';
+import { cases, deliver, full, iso, next, panel, settle, STORE, T0 } from './dashboard-view.helpers.mjs';
 import { telemetryPage, v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const reply = (data) => ({ ok: true, json: async () => data });
+
+test('switching from Health to Performance moves dispatch figures without leaving a badge or duplicating the account', () => {
+  const w = telemetryPage('health'), d = full(), h = d.panels.health.data;
+  d.panels.machine.data.projects[0].guard = 95;
+  h.records[0].dispatch = { start: 65, startP95: 847, push: 77, pushP95: 130 };
+  h.limits.push({ ...h.limits[0], repo: 'second', uses: ['review'] });
+  deliver(w, d);
+  const p = panel(w, 'health').querySelector('.panel-body');
+  assert.equal(p.dataset.faults, '0');
+  assert.doesNotMatch(w.document.querySelector('#sub-health').textContent, /\d/);
+  assert.doesNotMatch(p.textContent, /start wait|push wait/);
+  const meters = p.querySelectorAll('.billing-pace .checks:has(.guard-tick)');
+  assert.equal(meters.length, 1);
+  assert.match(meters[0].textContent, /sample: build and fix.*second: reviews/);
+  w.document.querySelector('#sub-perf').click();
+  assert.match(p.querySelector('.perf-waits').textContent, /1 min 5 s.*14 min 7 s.*1 min 17 s.*2 min 10 s/);
+  assert.equal(p.querySelector('.perf-waits .chip-warn'), null);
+  w.document.querySelector('#sub-health').click();
+  assert.equal(p.dataset.faults, '0');
+});
+
+test('a failed refresh of a fresh login cannot add a Health warning or hide a stale sibling login', () => {
+  const w = telemetryPage('health'), d = full(), h = d.panels.health.data;
+  const login = { machine: h.host.name, name: 'main', email: h.limits[0].email, usedPct: 40, error: 'rate limited (429)' };
+  h.accounts = { list: [{ ...login, readAt: iso(T0 - 6 * 60000) }] };
+  deliver(w, d);
+  const p = panel(w, 'health');
+  assert.doesNotMatch(w.document.querySelector('#sub-health').textContent, /\d/);
+  assert.doesNotMatch(p.textContent, /Login error|main: Not read|rate limited/);
+  const updated = structuredClone(d);
+  updated.panels.health.data.accounts.list.push({ ...login, name: 'other', readAt: iso(T0 - 16 * 60000) });
+  next(w, updated);
+  assert.match(p.textContent, /other: Not read/);
+  assert.doesNotMatch(p.textContent, /main: Not read/);
+});
 
 test('the shared Health panel does not keep the previous Telemetry heading when switching views', () => {
   const w = v2({ query: '?tab=overview&view=health' });
@@ -55,7 +90,8 @@ test('Health keeps a quiet account reset visible and copies only the closed card
   const p = panel(w, 'health');
   assert.match(p.querySelector('[data-key="pace"]').textContent, /Resets at .*\d+:\d\d/);
   const work = p.querySelector('.work-now');
-  work.open = true;
+  p.querySelector('.health-actions button:last-child').click();
+  assert.ok(work.open);
   work.dispatchEvent(new w.Event('toggle'));
   await settle();
   assert.match(p.querySelector('.work-other').textContent, /No card owns.*43/);
@@ -94,6 +130,8 @@ test('Performance swaps all six figures, chart titles, wall time and consumers w
     const tiles = p.querySelectorAll('.perf-tile .num'), titles = p.querySelectorAll('.perf-chart circle title');
     assert.equal(tiles.length, 6);
     assert.equal(titles.length, 8);
+    // The header can retain the other host's high even when the main figure changes.
+    assert.equal(p.querySelector('[data-tile="cpu"] .ct-mono').textContent, `hi ${n}%`);
     for (const node of [...tiles, ...titles]) assert.ok(node.textContent.includes(String(n)), node.textContent);
     assert.ok(p.querySelector('.perf-wall .group-title').textContent.includes(`Total: ${n}`));
     assert.ok(p.querySelector('.perf-top').textContent.includes(`#${n}, closed: left over`));

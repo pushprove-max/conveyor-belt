@@ -285,13 +285,17 @@
     });
     return out;
   }
+  // Health and Machine Pulse show the configured weekly guard even during a five-hour hold.
+  function weeklyGuard(repo, projects) {
+    const p = Array.isArray(projects) ? projects.find((x) => obj(x) && typeof x.repo === 'string' && x.repo === repo) : null;
+    return p && num(p.guard) ? p.guard : null;
+  }
   // The weekly meter of Machine Pulse: the first weekly-limit reading of the Health part (limits) and the weekly-limit
   // guard of that reading's own project (the machine part's projects), never another project's. null: none read.
   function weekly(limits, projects) {
     const lim = Array.isArray(limits) ? limits.find((l) => obj(l) && num(l.pct)) : null;
     if (!lim) return null;
-    const p = Array.isArray(projects) ? projects.find((x) => obj(x) && typeof x.repo === 'string' && x.repo === lim.repo) : null;
-    return { pct: Math.round(lim.pct), guard: p && num(p.guard) ? p.guard : null,
+    return { pct: Math.round(lim.pct), guard: weeklyGuard(lim.repo, projects),
       repo: typeof lim.repo === 'string' ? lim.repo : null, readAt: lim.readAt };
   }
   // Machine Pulse's quick action of one project (the machine part's project): 'pause' or 'resume', as its own record
@@ -980,7 +984,7 @@
     }
     return { left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 };
   }
-  window.CT_SHELL = { singlePanels, pageTitle, DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, droppedCount: heals?.droppedCount, weekly, projectAct, steered,
+  window.CT_SHELL = { singlePanels, pageTitle, DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, droppedCount: heals?.droppedCount, weekly, weeklyGuard, projectAct, steered,
     needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotOf, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planRunResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
     planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planReviewState, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planSpendAmount, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };

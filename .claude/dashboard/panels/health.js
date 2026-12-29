@@ -9,8 +9,7 @@
 // restart, restartFailed?} | null, install?} | null (the main checkout brought forward to origin/main; install: the
 // plugin's install an installed Board runs from, which does not move the checkout), pluginBugs: [{repo, projects, count, file, url}] (the plugin
 // problems each Foreman noted, their file, and the Board's copy of it)}.
-// A row whose chip is a fault or a warning is failing: the failing rows come first, faults before warnings, each with
-// one line of what to do next ("Next: …"); the rows that are fine fold into one "N checks fine" that opens to them,
+// Faults come first, with a Next line, then warnings. Fine checks fold into "N checks fine",
 // except accounts and billing, and rows marked alwaysShow (such as Conveyor update status rows).
 // A row is one plain line: a long or many-line text (a push's output) shows its first line, cut, and the whole under
 // "Show output"; a one-line error shows a plain sentence of what failed, the raw line under "Raw error"; a wait given in
@@ -30,6 +29,7 @@ window.DASH_APP.panel({
   empty(el, ctx) { window.DASH_APP.use('health-tuning', {}).bare(ctx, el, ctx.state('empty', 'No health reading yet', 'This checkout names no Conveyor host, and the Board read no usage limit.')); },
   error(el, message, ctx) { window.DASH_APP.use('health-tuning', {}).bare(ctx, el, ctx.state('error', 'The Board could not read Health', message)); },
   render(el, d, ctx) {
+    const flaky = [];
     const h = ctx.h, rows = [], steps = window.DASH_APP.use('health-steps', {});  // a Next step's buttons (parts/health-steps.js)
     // A project's Last push row: Push landed and Push now as the Dashboard code row has them (below), armed apart from that row's and another project's.
     const lastPair = (r) => window.DASH_APP.pushPair?.(r, ctx, ctx.redraw, `last:${r.repo}`) || null;
@@ -103,11 +103,10 @@ window.DASH_APP.panel({
       ? 'Conveyor on this machine did not answer in time. The Board asks again in about a minute.'
       : 'Check the build machine is on and this computer reaches it over SSH.';
     else check(name, ctx.chip('Not checked', 'warn'), error(d.host.error)).next = 'The Board checks it again in about a minute. Before that check, correct the host file as the error says.';
-    // How old what the page shows is: dataRow below (it draws its own next step). The Board's feed is restarted from
-    // this row, after its next step (ctx.restartButton, with what the host answered beside it); the head shows a
+    // The age of the page and the button to restart its feed (ctx.restartButton). The head shows a
     // restart too only while its mark says the feed is at fault (app.js). With no stream to tell the data's age, the
     // row is the restart alone, named for it.
-    const s = d.stream, data = check(s && typeof s === 'object' ? 'Age of the data on this page' : 'Board\'s feed', h('span'));
+    const s = d.stream, data = check(s && typeof s === 'object' ? 'Age of the data on this page' : 'Board\'s feed', ctx.chip('OK', 'ok'));
     data.dd.restart = ctx.restartButton();
     if (s && typeof s === 'object') dataRow(data.dd, s, ctx);
     else data.dd.append(data.dd.restart);
@@ -130,15 +129,6 @@ window.DASH_APP.panel({
     };
     (d.records || []).forEach((r) => {
       const of = d.records.length > 1 ? ` (${r.repo})` : '';
-      for (const action of ['start', 'push']) {
-        const wait = r.dispatch?.[action];
-        if (!Number.isFinite(wait)) continue;
-        const p95 = r.dispatch[action + 'P95'];
-        const count = r.dispatch[action + 'Count'];
-        check(`Last ${action} wait${of}`, ctx.chip(`${wait} s`, 'quiet'));
-        if (Number.isFinite(p95)) check(`95th percentile of ${action} waits${of}`, ctx.chip(`${p95} s`, p95 < 1 ? 'ok' : 'warn'),
-          `Target under 1 s. Sample size ${count}.`);
-      }
       if (r.recordError) {
         check(`Record server${of}`, ctx.chip('Stopped', 'bad'),
           ctx.text.fill(h('span', 'detail'), r.recordError, r.repoUrl || null, new Set(), 'why')).next =
@@ -230,7 +220,7 @@ window.DASH_APP.panel({
           // A case is "<file>: <case>", or the file alone when the run named no case (conveyor/lib/testrun.sh notpassed).
           // It goes under each test file it counts for (files, lib/snapshot.sh: a runner's case under the runner and
           // the case file that defines it), or under its own file in a snapshot from before files.
-          const live = Array.from(el.querySelectorAll('dd')).find((x) => x.dataset.key === `dd:Flaky tests${of}`)?.querySelector(':scope > details.output');
+          const live = Array.from(el.querySelectorAll('details.flaky-files')).find((x) => x.dataset.key === r.repo);
           const own = (f) => /^(.+?): /.exec(f.case)?.[1] ?? f.case;
           cases.forEach((f) => {
             const files = Array.isArray(f.files) && f.files.length && f.files.every((x) => typeof x === 'string' && x) ? f.files : [own(f)];
@@ -255,10 +245,16 @@ window.DASH_APP.panel({
             li.append(sub);
             return li;
           }));
-          det.append(h('summary', null, 'Show output'), list); det.addEventListener('toggle', () => { if (det.open && !det.querySelector(':scope > ul > li')) ctx.redraw(); });
-          check(`Flaky tests${of}`, ctx.chip(`${cases.length} case${cases.length === 1 ? '' : 's'}`, 'warn'),
-            `${cases.length === 1 ? '1 case' : `${cases.length} cases`} failed and then passed in the last 7 days`, det).next =
-            ['Fix each case, or the fixture under it. If a case has an issue, fix the case through that issue.', ' ', flakyTests(r.repo, null, ctx)];
+          const box = h('section', 'health-section'), head = h('h3', 'group-title',
+            `Flaky Tests${of} (${byFile.size} file${byFile.size === 1 ? '' : 's'} · ${cases.length} case${cases.length === 1 ? '' : 's'})`);
+          head.append(flakyTests(r.repo, null, ctx));
+          det.classList.add('flaky-files');
+          det.dataset.key = r.repo;
+          det.append(h('summary', null, 'Show output'), list);
+          det.addEventListener('toggle', ({ currentTarget }) => { if (currentTarget.open && !currentTarget.querySelector('li')) ctx.redraw(); });
+          box.dataset.key = `flaky:${r.repo}`;
+          box.append(head, det);
+          flaky.push(box);
         } else check(`Flaky tests${of}`, ctx.chip('None', 'ok'), 'no case failed and then passed in the last 7 days');
       }
       // The project's last card test runs recorded no test times (untimed: how many; conveyor/lib/views.sh): its test
@@ -298,7 +294,7 @@ window.DASH_APP.panel({
       // check()): the loop reads on without them, and the owner decides what each was. A line the check accepts again
       // goes back by itself (putback()), so the next step keeps a right record in place for that. The next step is drawn
       // by ctx.text.fill, its file names as code spans: one sentence as a plain string kept its backticks (sentenceList).
-      // Its line is a text-sentence-line, inline beside the Next label: a why-line is a block (ct-panels.css).
+      // Details keeps these paths as inline code.
       const quarantined = Array.isArray(r.quarantined) ? r.quarantined.filter((q) => q && typeof q === 'object') : [];
       if (quarantined.length) check(`Records set aside${of}`, ctx.chip(`${quarantined.length} line${quarantined.length === 1 ? '' : 's'}`, 'warn'),
         plain(quarantined.map((q) => `line ${q.line}: ${q.field} refused, ${q.time}`).join('; '))).next = ctx.text.fill(h('span'),
@@ -382,6 +378,7 @@ window.DASH_APP.panel({
       fill.style.transform = `scaleX(${Math.max(0, Math.min(100, pct)) / 100})`;
       meter.append(fill);
       meter.setAttribute('role', 'img');
+      meter.classList.add('guard-meter');
       meter.setAttribute('aria-label', says);
       return meter;
     };
@@ -420,27 +417,10 @@ window.DASH_APP.panel({
       return s;
     };
     const OLD_NEXT = 'The Board keeps the last reading and tries again automatically.';
-    // The 7-day limit of each account the cards run on, as the build machine's guard reads it (limits), never this
-    // machine's own login: the cards can run on another account. One row for one account; with more (a project's
-    // builder and reviewer accounts, or more projects), each row names its project and account.
-    const limits = Array.isArray(d.limits) ? d.limits.filter((l) => l && typeof l === 'object') : [];
-    const USES = { build: 'build and fix', review: 'reviews' };
+    const snap = window.DASH_APP.use('health-snap', {});
+    const accounts = snap.accounts(d, window.DASH_APP.partData('machine')?.projects, ctx.text.oldReading);
+    const hasLimits = accounts.some((a) => a.hasLimit);
     const AGAIN = 'Conveyor reads it again before its next pick.';
-    limits.forEach((l) => {
-      const who = l.account || 'default';
-      const label = limits.length > 1 ? `Usage limit of ${l.repo}: ${who}` : 'Usage limit';
-      const of = `account ${who}, ${l.email || 'no email recorded'}: ${(Array.isArray(l.uses) ? l.uses : []).map((s) => USES[s] || s).join(' and ')}`;
-      // Beside a weekly spend (api), an account with no subscription reading shows no row, as with no accounts.
-      if (typeof l.pct !== 'number') { if (!api) check(label, ctx.chip('Not read', 'warn'), 'no reading yet', of).next = AGAIN; return; }
-      const meter = bar(l.pct, `${Math.round(l.pct)} percent of the 7-day limit used`);
-      const pct = h('span', 'detail');
-      pct.append(ctx.number(`used:${l.repo}:${who}`, l.pct, (v) => `${Math.round(v)}%`), h('span', null, ' of the 7-day limit used'));
-      const age = old(l.readAt);
-      let chip = ctx.chip('Fine', 'ok'), next = null;
-      if (l.pct >= 90) { chip = ctx.chip('Nearly used up', 'bad'); next = `Wait for the reset, or ${SLOW}`; }
-      else if (age) { chip = ctx.chip('Old reading', 'warn'); next = AGAIN; }
-      check(label, chip, meter, pct, of, age).next = next;
-    });
     // A record whose every role runs on an API route (its routes' subscription roles are none; routesnow() in
     // conveyor/lib/control.sh) has no usage limit: it is billed per token. Its row is a fine check, with the cost the
     // session logs give for today (limit.today) in place of a reading. limit.today counts only the sessions of the
@@ -451,37 +431,61 @@ window.DASH_APP.panel({
       && Array.isArray(r.routes.subscription.roles) && !r.routes.subscription.roles.length);
     const today = lim && lim.today && typeof lim.today.spentUsd === 'number' ? lim.today.spentUsd : null;
     viaApi.forEach((r) => {
-      check(limits.length || viaApi.length > 1 ? `Usage limit of ${r.repo}` : 'Usage limit', ctx.chip('Fine', 'ok'), 'API route: no usage limit (billed per token)',
+      check(hasLimits || viaApi.length > 1 ? `Usage limit of ${r.repo}` : 'Usage limit', ctx.chip('Fine', 'ok'), 'API route: no usage limit (billed per token)',
         !lim || d.host.local !== true || r.steered !== true ? null : today === null ? `the session logs give no cost today for ${r.repo}`
           : `${ctx.money(today)} spent today on ${r.repo} on this machine, from the session logs`);
     });
     if (d.limitError && !api && (!lim || !viaApi.length || viaApi.length < d.records.length))
       check('Usage limit', ctx.chip('Not read', 'warn'), error(d.limitError)).next = 'The Board tries again when it refreshes usage.';
-    else if (!limits.length && !api && !viaApi.length) check('Usage limit', ctx.chip('Not read', 'warn'), 'no reading').next = AGAIN;
+    else if (!hasLimits && !api && !viaApi.length) check('Usage limit', ctx.chip('Not read', 'warn'), 'no reading').next = AGAIN;
     // Codex's quota is its own reading: it shows whether or not Claude's was read.
-    if (lim && lim.codex && typeof lim.codex.usedPct === 'number') check('Codex limit', ctx.chip(`${Math.round(lim.codex.usedPct)}% used`, lim.codex.usedPct >= 90 ? 'warn' : 'quiet'), old(lim.codex.readAt)).next =
-      "Pick another reviewer on the Rules tab, or wait for Codex's reset.";
+    if (Number.isFinite(lim?.codex?.usedPct)) {
+      const pct = lim.codex.usedPct;
+      check('Codex limit', ctx.chip(`${Math.round(pct)}% used`, pct >= 90 ? 'warn' : 'quiet'),
+        bar(pct, `${Math.round(pct)} percent of the Codex limit used`), old(lim.codex.readAt)).next =
+        "Pick another reviewer on the Rules tab, or wait for Codex's reset.";
+    }
     // Every Claude account read, on this machine and on the Conveyor host, each with its own figures and what it is
     // used for. The email is shown here only.
     const acc = d.accounts && typeof d.accounts === 'object' ? d.accounts : null;
     // An account no card runs on (cards false) is one dim row with its reading and no next step: it has no work to
     // move. One the cards run on is told to move its work on the Rules tab only when the Rules tab has another account
     // to move it to (others); else to wait for its reset and where an account is added.
-    (acc && Array.isArray(acc.list) ? acc.list : []).forEach((a) => {
-      const used = typeof a.usedPct === 'number', age = used ? old(a.readAt) : null, idle = a.cards === false;
+    accounts.forEach((a) => {
+      const used = Number.isFinite(a.usedPct), age = used ? old(a.readAt) : null;
+      const idle = a.cards === false && !a.hasLimit;
+      if (api && !used && !a.errors.length && !a.usedFor && a.hasLimit) return;
       const where = a.machine || 'this machine';
       // An expired login is the Board's own sentence, the host's error under "Raw error"; any other error is the host's (error()).
-      const why = typeof a.error === 'string' && /^HTTP 401\b/.test(a.error)
-        ? [`this login has expired: sign in again on ${where}`, { tail: a.error.trim(), label: 'Raw error' }] : error(a.error);
-      const row = check(`Account ${a.name}${a.machine ? ` on ${a.machine}` : ' on this machine'}`,
-        used ? ctx.chip(`${Math.round(a.usedPct)}% used`, idle ? 'quiet' : a.usedPct >= 90 ? 'bad' : age ? 'warn' : 'quiet') : ctx.chip('Not read', idle ? 'quiet' : 'warn'),
-        a.email || 'no email recorded', age, typeof a.fiveHourPct === 'number' ? `5-hour window ${Math.round(a.fiveHourPct)}%` : null,
-        Array.isArray(a.usedFor) ? a.usedFor.join('; ') : 'the Board does not know its use: it did not read the records', used && !age ? null : why);
-      if (a.resetsAt) row.dd.append(h('span', 'detail', `Resets at ${ctx.when(a.resetsAt)}`));
+      const why = a.errors.flatMap(({ name, error: message }) => [
+        name !== a.name || used ? `${name}: Not read` : null,
+        ...(/^HTTP 401\b/.test(message)
+          ? [`this login has expired: sign in again on ${where}`, { tail: message.trim(), label: 'Raw error' }] : error(message)),
+      ]);
+      const unread = !used || (why.length && a.usedPct < 90);
+      const chip = unread ? ctx.chip(used ? 'Login error' : 'Not read', idle ? 'quiet' : 'warn')
+        : idle ? ctx.chip('Idle', 'quiet') : a.usedPct >= 90 ? ctx.chip('Nearly used up', 'bad')
+          : age ? ctx.chip('Old reading', 'warn') : ctx.chip('Active', 'ok');
+      const seats = [...a.seats].join(' · ') || (a.usedFor == null ? 'the Board does not know its use: it did not read the records' : '');
+      const row = check(a.name + (a.machine || here ? '' : ' on this machine'), chip,
+        [a.email || 'no email recorded', seats].filter(Boolean).join(' · '), age, why);
+      if (used) {
+        const pct = Math.round(a.usedPct), meter = bar(a.usedPct, `${pct} percent of the 7-day limit used`);
+        for (const at of a.guards) {
+          const tick = h('span', 'guard-tick');
+          tick.style.left = `${at}%`;
+          tick.dataset.lbl = `${at}%`;
+          meter.append(tick);
+        }
+        const stats = [`7d: ${pct}%`];
+        if (Number.isFinite(a.fiveHourPct)) stats.push(`5h: ${Math.round(a.fiveHourPct)}%`);
+        if (a.resetsAt) stats.push(`Resets at ${ctx.when(a.resetsAt)}`);
+        row.dd.append(meter, h('span', 'detail', stats.join(' · ')));
+      }
       if (idle) return;
       const doc = h('a', null, 'Accounts');
       doc.href = ACCOUNTS_DOC; doc.target = '_blank'; doc.rel = 'noopener';
-      row.next = !used ? 'The Board reads it again in about a minute. If an account has no login, sign in to it again on its machine.'
+      row.next = unread ? 'The Board reads it again in about a minute. If an account has no login, sign in to it again on its machine.'
         : a.usedPct < 90 && age ? OLD_NEXT
         : a.others === true ? "Move this account's work to another on the Rules tab, or wait for its reset."
         : ['Wait for its reset. To move its work to another account, add one to ', h('code', null, 'accounts'), ` in ${ctx.machine === 'the build machine' ? "the build machine's" : 'the'} host file (`, doc, ').'];
@@ -510,6 +514,7 @@ window.DASH_APP.panel({
       })
       : null;
     const u = d.update, inst = window.DASH_APP.use('health-snap', {}).installedCode(u);
+    let checkNow;
     if (Array.isArray(updRows) && updRows.length) {
       updRows.forEach((ur) => {
         const chipNode = updApi && typeof updApi.chipEl === 'function'
@@ -523,7 +528,8 @@ window.DASH_APP.panel({
           if (a.disabled) btn.disabled = true;
           if (a.title) btn.title = a.title;
           btn.addEventListener('click', () => { if (updApi && typeof updApi.act === 'function') updApi.act(a.id, cu, null); });
-          detail.push(btn);
+          if (a.id === 'check') checkNow = btn;
+          else detail.push(btn);
         });
         if (ur.readonlyNote) detail.push(ctx.chip(ur.readonlyNote, 'quiet'));
         if (ur.output) detail.push(ur.output);
@@ -556,7 +562,7 @@ window.DASH_APP.panel({
         'Read each note under Plugin problems. Then fix it, or file it as an issue in the conveyor-belt repo. Then click Dismiss, unless you filed it with File on GitHub, which removes the note. When the Board says it filed the issue but could not remove the note, click Dismiss.';
     });
     const pane = pluginPane(bugs, ctx);
-    // Failing first (faults, then warnings, each in the order drawn), each with its next step before its output; the
+    // Faults and warnings stay visible in severity order. The
     // rest (except billing and alwaysShow) fold into "N checks fine". While a check here is a fault or another panel could
     // not read its data (ctx.faults()), the Data row and its restart stay out of the fold, where the texts that name
     // the restart send the owner (#115).
@@ -565,43 +571,61 @@ window.DASH_APP.panel({
     const failing = rows.filter(shown).sort((a, b) => rank(a) - rank(b));
     const fine = rows.filter((row) => !shown(row) && !billing.has(row));
     const pace = rows.filter((row) => billing.has(row) && !shown(row));
-    const list = (rs) => {
-      const dl = h('dl', 'checks');
-      rs.forEach((row) => {
-        const level = rank(row);
-        if (level < 2) {
-          row.dt.prepend(level === 0 ? ctx.chip('Fault', 'bad') : ctx.chip('Warning', 'warn'));
-          row.dt.dataset.level = level === 0 ? 'bad' : 'warn';
+    const card = (row) => {
+      const level = rank(row), dl = h('dl', 'checks');
+      dl.dataset.key = row.dt.dataset.key;
+      dl.dataset.level = ['bad', 'warn', 'ok'][level];
+      if (row.next && (level < 2 || row.alwaysShow)) {
+        const tip = h('p', level === 0 ? 'check-next' : 'check-advice', level === 0 ? 'Next: ' : '');
+        tip.append(...[].concat(row.next));
+        if (level === 0) row.dd.insertBefore(tip, row.dd.querySelector(':scope > details.output'));
+        else {
+          row.dd.append(...tip.querySelectorAll('button, a'));
+          if (row.alwaysShow || tip.childElementCount || row.dt.dataset.check === 'Dashboard code') {
+            const more = h('details', 'check-help');
+            more.append(h('summary', null, 'Details'), tip);
+            row.dd.append(more);
+          } else ctx.tip(row.dt, tip.textContent);
         }
-        if (row.next && (level < 2 || row.alwaysShow)) {
-          const p = h('p', 'check-next', 'Next: ');
-          p.append(...[].concat(row.next)); // a next step is its text, or its text and nodes (a link)
-          row.dd.insertBefore(p, row.dd.querySelector(':scope > details.output'));
-        }
-        dl.append(row.dt, row.dd);
-      });
+      }
+      dl.append(row.dt, row.dd);
       return dl;
     };
     // Drawn in place (#1940, ctx.patch): each row (its label and its line) stays the node it is, with its new text, and
     // what the owner opened stays open through a refresh: "checks fine", each row's "Show output" and Work now. A row
     // that turns failing or fine moves between the list and the fold.
     const keyed = (n, key) => { n.dataset.key = key; return n; };
-    const out = [keyed(h('h3', 'group-title', 'Health checks'), 'checks-title')];
-    if (failing.length) out.push(keyed(list(failing), 'failing'));
+    const totals = snap.counts([...failing, ...fine].map(rank));
+    const section = keyed(h('section', 'health-section'), 'checks');
+    const head = h('h3', 'group-title', totals.heading), actions = h('span', 'health-actions');
+    const work = keyed(window.DASH_APP.use('health-work', {}).view(ctx, d), 'work');
+    const toggle = h('button', 'btn btn-sm btn-quiet', work.open ? 'Hide' : 'Work now');
+    toggle.type = 'button';
+    toggle.setAttribute('aria-expanded', String(work.open));
+    toggle.addEventListener('click', () => el.querySelector('.work-now > summary').click());
+    if (checkNow) actions.append(checkNow);
+    actions.append(toggle);
+    head.append(actions);
+    section.append(head, ...failing.map(card));
+    const out = [section];
     if (fine.length) {
       const det = h('details', 'checks-fine');
-      det.append(h('summary', null, `${fine.length} ${fine.length === 1 ? 'check' : 'checks'} fine`), list(fine));
-      out.push(keyed(det, 'fine'));
+      det.append(h('summary', null, `${fine.length} ${fine.length === 1 ? 'check' : 'checks'} fine`), ...fine.map(card));
+      section.append(keyed(det, 'fine'));
     }
     if (pace.length) {
+      const box = h('section', 'health-section'), title = h('h3', 'group-title', 'Accounts & API Billing Pace');
+      title.append(h('span', 'detail', name));
       const cards = h('div', 'billing-pace');
-      cards.append(...pace.map((row) => keyed(list([row]), row.dt.dataset.key)));
-      out.push(keyed(h('h3', 'group-title', 'Accounts & API billing pace'), 'pace-title'), keyed(cards, 'pace'));
+      cards.append(...pace.map(card));
+      box.append(title, cards);
+      out.push(keyed(box, 'pace'));
     }
+    out.push(...flaky);
     if (pane) out.push(keyed(pane, 'pane'));
-    out.push(keyed(window.DASH_APP.use('health-work', {}).view(ctx, d), 'work'));
-    // Under the Status, Performance and Machine tuning tabs (parts/health-tuning.js): out is the Status tab's. The checks failing (faults and warnings) are v2's Telemetry badge (parts/ct-shell.js healthFaults).
-    ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el, d.host.local === true, d.cliVersions)); el.dataset.faults = String(rows.filter((r) => rank(r) < 2).length);
+    out.push(work);
+    ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el, here, d.cliVersions, d.records));
+    el.dataset.faults = String(totals.badge);
     // The Data row kept reads the stream of this draw when tick draws its age (dataRow).
     const live = Array.from(el.querySelectorAll('dd')).find((x) => x.dataset.key === data.dd.dataset.key);
     if (live && live !== data.dd) live.stream = data.dd.stream;
@@ -620,7 +644,7 @@ window.DASH_APP.panel({
     el.querySelectorAll('dd[data-heard-at]').forEach((dd) => {
       if (dd.dataset.heardAt === heardAt && !(Date.now() > Number(dd.dataset.liveUntil))) return;  // no liveUntil: NaN
       const was = healthRank(dd); dataRow(dd, dd.stream, ctx);
-      ctx.textParts(dd);  // its Next step as the panel's draw gives it (a label, or a list of its sentences)
+      ctx.textParts(dd);
       if (healthRank(dd) !== was) moved = true;
     });
     // A kept snapshot shown as new that is now old (snapOldAt: its oldMs, parts/health-snap.js): the panel is drawn
@@ -852,7 +876,7 @@ function pluginPane(bugs, ctx) {
     if (PLUGIN_PREVIEW.has(k)) li.append(pluginPreview(n, k, ctx));
     ul.append(li);
   });
-  pane.append(h('h3', 'group-title', 'Plugin problems'),
+  pane.append(h('h3', 'group-title', `Plugin Problems (${notes.length} note${notes.length === 1 ? '' : 's'})`),
     h('p', 'row-meta', 'The Foreman noted these problems in Conveyor. File on GitHub shows the issue first, and files it only when you click File the issue. Dismiss removes a note from its file. It does not file an issue.'));
   if (notes.length) pane.append(ul);
   if (PLUGIN_FILED.length) {
@@ -960,9 +984,10 @@ function dataRow(dd, s, ctx) {
   const why = live ? `this page asks ${remote ? 'the build machine' : 'the Board'} for news every 15 s`
     : s.live ? 'the live feed stopped' : e ? e.line : 'the live stream is down';
   const next = live ? 'Reload the page to open its live feed again.'
-    : `Reload the page. If the data stays old, ${remote ? 'make sure that the build machine is on. Then press' : 'press'} Restart the Board's feed, below.`;
+    : `Reload the page. If the data stays old, ${remote ? 'make sure that the build machine is on. Then press' : 'press'} Restart the Board's feed.`;
+  ctx.tip(c, next);
   const raw = e ? ctx.output(e.raw, null, 'Raw error', dd.querySelector(':scope > details.output')) : null;
-  dd.replaceChildren(c, h('span', 'detail', healthWaits(why, ctx)), ...behind, h('p', 'check-next', `Next: ${next}`), ...(dd.restart ? [dd.restart] : []), ...(raw ? [raw] : []));
+  dd.replaceChildren(c, h('span', 'detail', healthWaits(why, ctx)), ...behind, ...(dd.restart ? [dd.restart] : []), ...(raw ? [raw] : []));
 }
 // "N s old" (minutes and hours past two minutes); "Age unknown" with no time to count from.
 function healthAge(iso, ctx) {

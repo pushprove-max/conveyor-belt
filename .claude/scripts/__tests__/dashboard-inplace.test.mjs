@@ -346,7 +346,7 @@ const PANELS = [
     rows: (body) => byKey(body.querySelectorAll('dl.checks > dt, dl.checks > dd'), (n) => n.dataset.key),
     title: () => null,
     untitled: () => true,
-    kept: (body) => [body.querySelector(':scope > details.checks-fine'), body.querySelector(':scope > details.work-now')],
+    kept: (body) => [body.querySelector('[data-key="checks"] > details.checks-fine'), body.querySelector(':scope > details.work-now')],
     rename: (d) => { const x = d.panels.health.data; x.limit.codex.usedPct = 30; x.host.error = 'slow answer'; },
     renamed: (body) => [[body.querySelector('dd[data-key="dd:Codex limit"] > .chip'), '30% used'], [body.querySelector('dd[data-key="dd:buildhost"] > .detail'), 'slow answer']],
     parts: (row) => [row.querySelector(':scope > .chip')].filter(Boolean),

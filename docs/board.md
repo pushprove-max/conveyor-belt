@@ -2120,7 +2120,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   names the job or review that holds the restart. The loop lets cards run. A push waits up to five minutes for
   the restart. After that, the running loop can push with its current code.
 
-- A row's next step of 150 characters or more, with two sentences or more, shows the label **Next:** and then a list,
+- A fault's next step of 150 characters or more, with two sentences or more, shows the label **Next:** and then a list,
   one item for each sentence. A shorter next step shows on one line. The same is true for a rule's text on the Rules
   tab and in the setup, for the text under an empty or failed panel, and for a foot line or a hint. In these lists,
   code of more than 56 characters shows in its own box.
@@ -2131,9 +2131,9 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   the nightly run or by a Board user's mark has no failure to fix there. A failure from before **Test history starts
   at**, or one that failed in a card and passed on main, does not show the button either. With **Skip GitHub issues for: Tests page
   actions** On, the click only opens the file's row: click **Fix failures** there to start the card. Both the button
-  and the link below pick the project of the line. Each case shows its name, a count ("3 times") and the issue filed
+  and the link in the **Flaky Tests** heading pick the same project. Each case shows its name, a count ("3 times") and the issue filed
   for it, as a link, when there is one. Click **Keep this case off** on a case to keep it off card test steps, as **Keep a case off** on
-  the Tests page does. The row ends with the link **Show the flaky files on the Tests page**: it opens the Tests tab
+  the Tests page does. Click **Show the flaky files on the Tests page** in the heading to open the Tests tab
   with only the Flaky files shown. An address with `?tab=tests&filter=flaky` opens the same view.
 - **Plugin problems** in Health shows when a Foreman noted a problem in Conveyor itself, in `plugin-bugs.md` in its
   folder. Each note is one row: the time, the card and what the Foreman saw. A note about a model with no built-in
@@ -2187,14 +2187,14 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   **Not reached**, and **Rate limited**. Click **Configure** to open **Rules → Issue tracker** for that project.
 - **Lint check** in Health counts the cards that landed with a lint command skipped because its tool is missing, as
   "2 unchecked". That command did not check their change. With no such card, the row does not show.
-- **Test times** in Health warns when the last card test runs recorded no test times. Its next step says what
-  **Record test times** does for your test command, and the button does it. Only an admin can use it. When the test
+- **Test times** in Health warns when the last card test runs recorded no test times. Point to the check name to see what
+  **Record test times** does for your test command. Only an admin can use it. When the test
   command is one that setup knows a report for, it sets `test.report` in the pack to that report. When the test
   command runs only one test file, it wraps that command in `conveyor/tools/testtime.sh`. When the pack sets
   `test.fileCommand`, it wraps that command too. When the test command runs
   a script of your project, it files a held card with no GitHub issue. The card asks to wrap each test file's run
   in that script, because the script is yours. Release the card when you agree. When no other plan fits the test
-  command, such as a command with a pipe, the row says "No plan fits your test command: Record test times files a card
+  command, such as a command with a pipe, the hint says "No plan fits your test command: Record test times files a card
   that changes it." The button then files a held card that names the test command. The button shows whenever the row
   shows. After it says Done, the button stays unavailable until the row's plan changes.
 - **Records set aside** in Health names each line of the card records that the record check set aside as broken,
@@ -2214,8 +2214,8 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   for example "main has 3 commits that origin/main does not. The Board updates itself after they are pushed." When
   Conveyor runs on this machine and a card that landed in this checkout waits for a push, the row has **Push landed**
   and **Push now**, the same buttons as in Push & Checks. They push the project of this checkout, whichever project
-  the Board shows. They are greyed while a push of that project is under way. When they are on, click one, then click again. The
-  Next step names only the buttons that can work now. The answer shows under the buttons. When no card that landed
+  the Board shows. They are greyed while a push of that project is under way. When they are on, click one, then click again.
+  Open **Details** for the push instructions. The answer shows under the buttons. When no card that landed
   waits for a push, push main to origin/main by hand. A Board that the plugin installed for a project runs from the
   plugin's install and does not update the project's checkout. Its row shows **Installed** and the install it runs
   from, for example "The Board runs from the plugin's install 0123456789ab.", with no Next step. The project's
@@ -2243,7 +2243,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
     machine's policy and last check. A new check updates the Board even when no card runs.
     If the policy is missing, you see **Update policy not known**.
     Everyone gets **Versions / Rollback** (or **View details**
-    when blocked). Admins also get **Unpin** (when pinned) and **Check now**. Members see **Admin only**.
+    when blocked). Admins also get **Unpin** (when pinned) and **Check now** in the Health Checks heading. Members see **Admin only**.
   - **Host / Board drift**: appears only when the Board and build host differ in version or commit. Admins get
     **Sync Board** to match the build host. Members see **Admin only**.
   - **CLI launcher**: shows whether `~/.local/bin/conveyor` is **Synced** (a regular file refreshed on each update),
@@ -2257,7 +2257,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   **Push now** for the project of the row, the same buttons as in Push & Checks. They are greyed while a push of that
   project is under way, as in Push & Checks. When they are on, click one, then click again. A click
   in one row does not prepare the buttons of another row or of another project. The answer shows under the buttons.
-  The Next step names only the buttons that can work now. When a push fails, the row has the same buttons while
+  When a push fails, the row has the same buttons while
   cards that landed wait for a push, also when the fix card is on main. When the fix card is on main and Conveyor
   does not run, the Next step says that Conveyor does not push it, and names the buttons to push it.
 - **Usage guard** in Health shows whether the project's weekly reading includes five-hour usage.
@@ -2269,10 +2269,9 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
 - **Weekly spend** in Health shows for a machine that pays by API. With a weekly spending cap, it shows a pace chip,
   for example **Under pace**, and the measure **Weekly cap spent**, for example "$412.50 of $1,000.00", with a bar of
   the share spent. With no cap, it shows **No cap set** and the measure **Spent this week**.
-- Flaky tests and Test times have their own buttons (above). Each other Health row keeps its next step as text. The
-  step is on the machine (sign in, start Conveyor, free disk space, send SIGCONT), is a choice of a value on the Rules
-  tab (a reviewer and its model, the account that takes the work, a lower **Cards at once** for **Weekly spend** and
-  **Usage limit**), or is a change in a file (a record set aside).
+- A fault has a **Next** line below the check. For a warning, tap or point to the name for advice, or open **Details**
+  if the row has it. For the age of the data, tap or point to the age. **Records set aside** gives the steps to check the record and its writer under
+  **Details**.
   **Dependency cycles** has no button. A cycle lists issues that wait on each other, also through follow-ups. It does
   not show which Depends on: line names which issue. Change one of those lines on GitHub.
 - **Codex limit** shows the newer reading from the Board machine or the build machine. If it is more than 15 minutes old,
@@ -2280,7 +2279,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
 - A Health row whose error is one line says what failed in a short sentence, for example "The Board could not get
   main from GitHub." Click **Raw error** to read the error one row for each line, with **Copy the raw text** to copy
   it as it came.
-- **Work now**, at the foot of Health, shows what keeps the Conveyor machine busy now. Open it to read the machine.
+- Click **Work now** in the Health Checks heading to see what keeps the Conveyor machine busy. Click **Hide** to close the list.
   Each card's busy processes come first, grouped by card and step, the heaviest CPU first. The head of each group
   shows the card's issue (or the card id when it has no issue), its project, its step as a chip, for example **test
   step**, and the measure **CPU**, for example "90% of a core". The issue is a link to it on GitHub when Health
@@ -2290,9 +2289,14 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   processes shows a yellow **closed: left over** chip. **Copy command** copies the command that stops those processes.
   **Read again** reads the machine again.
   It is the same list as `conveyor.sh work`.
-- **Telemetry › Health Status** shows faults first, then warnings. Open **N checks fine** to see the other checks.
-  **Accounts & API billing pace** shows the readings that need no action. A reading that needs attention appears
-  with the faults or warnings above. Reset times use your clock.
+- **Telemetry › Health Status** shows faults first, then warnings. Each row has a status chip, the check name,
+  a short description and any buttons on the right. **Health Checks** counts faults, warnings and fine checks.
+  The tab counts only faults and warnings. With none, the tab has no count. Open **N checks fine** to see the folded checks.
+  **Accounts & API Billing Pace** shows one box for each account on a machine. It names the projects and seats that use
+  the account. If a refresh fails, the Board keeps the login's last reading. The box names the login and shows the
+  error if that reading is missing or old. The bar shows weekly usage. Its mark shows the weekly guard you set in
+  Rules, even when the five-hour guard pauses picks. Reset times use your clock. A reading that needs attention
+  appears with the faults or warnings above.
 - Open **Telemetry › AI CLIs** to see which versions and binary paths the Conveyor service uses for `claude`, `codex`, `opencode`
   and `antigravity`. On an SSH setup, each CLI card shows **Host** and **Local**. **Drift** marks versions that
   differ. The badge counts updates and versions below the minimum on each machine. **Latest version unknown**
@@ -2312,7 +2316,9 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   checks progress every three seconds. **Update history** shows the version change, smoke test result and number
   of models refreshed. If the update fails before the smoke test, the history shows why it failed.
   Admins can still open **Show output** when a refresh changes only the busy list or the time of the next check.
-- **Performance** shows six tiles of the
+- **Performance** shows the last start and push waits and the 95th percentile of each for each project.
+  **Dispatch waits** gives these times in minutes and seconds. Long waits raise no warning.
+  The six tiles show readings from the
   Conveyor machine, each with a small line chart: **CPU & forks/s**, **Memory & /tmp** (or **Memory & Swap**),
   **Disk I/O**, **AI Provider Speed**, **Cache & Context**, and **Hooks & Test Slots**. Pick **Live (5m)**, **1 hour**,
   **24 hours** or **7 days**. **Live (5m)** reads the machine again every few seconds, but only while the tab is open

@@ -28,5 +28,52 @@
     if (typeof chip !== 'string') return null;
     return { chip, text: g.fiveHourAvailable ? 'Five-hour usage available' : 'Five-hour usage unavailable' };
   };
-  window.DASH_APP.part('health-snap', () => ({ oldMs, installedCode, guardRow }));
+  function counts(levels) {
+    const faults = levels.filter((n) => n === 0).length;
+    const warnings = levels.filter((n) => n === 1).length;
+    const fine = levels.length - faults - warnings;
+    return { badge: faults + warnings,
+      heading: `Health Checks (${faults} fault${faults === 1 ? '' : 's'} · ${warnings} warning${warnings === 1 ? '' : 's'} · ${fine} fine)` };
+  }
+
+  // limits has one reading per project. Match the host inventory by login, keeping local logins separate.
+  function accounts(d, projects, oldReading) {
+    const groups = [], uses = { build: 'build and fix', review: 'reviews' };
+    const host = d.host.local ? null : d.host.name;
+    const same = (a, b) => a.email && b.email ? a.email === b.email : a.name === b.name;
+    const add = ({ error, ...item }, project = false) => {
+      let group = groups.find((g) => g.machine === item.machine && same(g, item));
+      if (!group) {
+        group = { ...item, errors: [], hasLimit: false, seats: new Set(), guards: new Set() };
+        groups.push(group);
+      }
+      if (!group.email && item.email) group.email = item.email;
+      if (project) group.hasLimit = true;
+      // A failed refresh leaves this login usable while its own reading is fresh.
+      if (error && (!Number.isFinite(item.usedPct) || oldReading(item.readAt))) group.errors.push({ name: item.name, error });
+      if (item.cards) group.cards = true;
+      if (Number.isFinite(item.usedPct) && (!Number.isFinite(group.usedPct)
+          || (item.readAt && (!group.readAt || Date.parse(item.readAt) > Date.parse(group.readAt))))) {
+        group.readAt = item.readAt;
+        group.usedPct = item.usedPct;
+        // Project readings supply only weekly usage. Keep the latest login's other figures.
+        if (!project) {
+          group.fiveHourPct = item.fiveHourPct;
+          group.resetsAt = item.resetsAt;
+        }
+      }
+      if (Array.isArray(item.usedFor)) item.usedFor.forEach((seat) => group.seats.add(seat));
+      return group;
+    };
+    for (const a of Array.isArray(d.accounts?.list) ? d.accounts.list : []) add(a);
+    for (const l of Array.isArray(d.limits) ? d.limits : []) {
+      if (!l || typeof l !== 'object') continue;
+      const a = add({ machine: host, name: l.account || 'default', email: l.email, usedPct: l.pct, readAt: l.readAt }, true);
+      for (const seat of Array.isArray(l.uses) ? l.uses : []) a.seats.add(`cards of ${l.repo}: ${uses[seat] || seat}`);
+      const guard = window.CT_SHELL.weeklyGuard(l.repo, projects);
+      if (guard !== null) a.guards.add(guard);
+    }
+    return groups;
+  }
+  window.DASH_APP.part('health-snap', () => ({ oldMs, installedCode, guardRow, counts, accounts }));
 })();
