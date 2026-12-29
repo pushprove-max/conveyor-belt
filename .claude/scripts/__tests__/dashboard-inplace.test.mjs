@@ -230,7 +230,7 @@ const PANELS = [
     rows: (body) => new Map([...byKey(body.querySelectorAll('.board-col .bcard'), (n) => `${n.dataset.col}:${n.dataset.issue}`),
       ...byKey(body.querySelectorAll('.board-parent'), (n) => `parent:${n.dataset.issue}`),
       ...byKey(body.querySelectorAll('.board-part'), (n) => `part:${n.dataset.part}`)]),
-    title: (row) => row.querySelector(':scope > .bcard-top > .board-title, :scope > .board-title, :scope > summary > .board-parent-title, :scope > .board-part-title'),
+    title: (row) => row.querySelector(':scope > .bcard-top .board-title, :scope > .board-title, :scope > summary > .board-parent-title, :scope > .board-part-title'),
     // Kept too, with no row of their own above: the filter row and each group of Held (F2 of #1936's review: a
     // replaceChildren on either passed the check).
     kept: (body) => [body.querySelector('.board-viewbar'), body.querySelector('.board-chipbar'), ...body.querySelectorAll('.board-col[data-col="held"] .board-group')],
@@ -241,7 +241,7 @@ const PANELS = [
       b.open.count = 9;
     },
     renamed: (body) => [[body.querySelector('[data-filter="status-chip"] .board-chip-text'), 'Status: All (9)']],
-    parts: (row) => [row.querySelector(':scope > .row-main > .issue'), row.querySelector(':scope > .board-moves'), row.querySelector(':scope > summary')].filter(Boolean),
+    parts: (row) => [row.querySelector(':scope > .row-main .issue'), row.querySelector(':scope > .board-moves'), row.querySelector(':scope > summary')].filter(Boolean),
     churn: (d) => {
       const b = d.panels.board.data;
       b.queue.push(Object.assign(clone(b.queue[2]), { issue: 30, title: 'New one', url: `${P}/30` }));
