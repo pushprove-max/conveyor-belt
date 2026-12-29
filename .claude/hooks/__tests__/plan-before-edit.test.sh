@@ -47,15 +47,15 @@ export CONVEYOR_PLAN_REQUIRED=1
 check "no plan: Write of tracked file is refused" 2 "$(call Write "$T/proj/src/tracked.sh")" "no plan yet" "## Reuse"
 check "no plan: Edit of untracked file is refused" 2 "$(call Edit "$T/proj/src/new.sh")"
 check "no plan: MultiEdit is refused" 2 "$(call MultiEdit "$T/proj/src/tracked.sh")"
-check "no plan: Write outside project is refused" 2 "$(call Write "$T/out/notes.md")"
+check "no plan: scratch Write outside project passes" 0 "$(call Write "$T/out/notes.md")"
 check "no plan: Write of the plan itself passes" 0 "$(call Write "$T/briefs/plan")"
 check "no plan: Write of the plan via .. inside briefs passes" 0 "$(call Write "$T/briefs/../briefs/plan")"
-mkdir -p "$T/elsewhere" && ln -s "$T/elsewhere" "$T/briefs/out"
-check "no plan: Write through a symlink out of briefs is refused" 2 "$(call Write "$T/briefs/out/plan")"
+mkdir -p "$T/elsewhere" && ln -s "$T/proj/src" "$T/briefs/out"
+check "no plan: Write through an outside symlink into the project is refused" 2 "$(call Write "$T/briefs/out/plan")"
 check "no plan: Write of decision.json passes" 0 "$(call Write "$T/proj/.conveyor/decision.json")"
 check "no plan: Write of relative decision.json passes" 0 "$(call Write .conveyor/decision.json)"
 check "no plan: decision.json path with trailing newline is refused" 2 "$(call Write "$T/proj/.conveyor/decision.json"$'\n')" "no plan yet"
-check "no plan: plan path with trailing newline is refused" 2 "$(call Write "$T/briefs/plan"$'\n')" "no plan yet"
+check "no plan: outside path with trailing newline passes" 0 "$(call Write "$T/briefs/plan"$'\n')"
 check "no plan: decision.json in another folder is refused" 2 "$(call Write "$T/proj/src/.conveyor/decision.json")"
 check "no plan: MultiEdit of plan whose edits[] targets another file is refused" 2 "$(jq -cn --arg p "$T/briefs/plan" --arg o "$T/proj/src/tracked.sh" \
   '{tool_name: "MultiEdit", tool_input: {file_path: $p, edits: [{file_path: $o, old_string: "a", new_string: "b"}]}}')" "$T/proj/src/tracked.sh may not be written"
@@ -113,7 +113,7 @@ check "full 4-section plan with Design, numbers, and colons passes" 0 "$(call Ed
 # Bug: symlink to a valid plan outside briefs, or a symlink swapped after open, bypassed the folder check.
 printf '%s\n' "${FULL[@]}" > "$T/elsewhere/plan" && rm "$T/briefs/plan" && ln -s "$T/elsewhere/plan" "$T/briefs/plan"
 check "plan symlink outside briefs is refused" 2 "$(call Edit "$T/proj/src/tracked.sh")" "is a link"
-check "Write of plan path while it is a symlink is refused" 2 "$(call Write "$T/briefs/plan")"
+check "Write through a plan symlink to an outside file passes" 0 "$(call Write "$T/briefs/plan")"
 printf '%s\n' "[() { if { true <&3; } 2>/dev/null && builtin [ -L $(printf %q "$T/briefs/plan") ]; then" \
   "rm $(printf %q "$T/briefs/plan") && printf '## Cause\nTODO\n' > $(printf %q "$T/briefs/plan"); fi; builtin [ \"\$@\"; }" > "$T/swap.bash"
 BASH_ENV=$T/swap.bash check "plan symlink swapped for a file after open is refused" 2 "$(call Edit "$T/proj/src/tracked.sh")" "changed after it was opened"

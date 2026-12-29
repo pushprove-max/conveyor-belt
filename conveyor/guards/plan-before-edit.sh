@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # PreToolUse hook on Edit|Write|MultiEdit of a card session: plan before edit. With CONVEYOR_PLAN_REQUIRED=1 it refuses
-# each file write until the session has written its design plan to $CONVEYOR_BRIEFS/plan, a Markdown file with a
+# each project file write until the session has written its design plan to $CONVEYOR_BRIEFS/plan, a Markdown file with a
 # `## Cause` (or `## Design`), a `## Invariants`, a `## Reuse` and a `## Tests` section, each of them holding at least 20 characters
 # that are not white space or a placeholder line (one that starts with TODO, TBD, FIXME or XXX, with or without
 # emphasis or code marks, or is only `...`, `<...>`, `[...]` or a fence). Unset, empty or 0, it lets every call
 # through; any other value is refused. It changes no tool list (--tools, --disallowedTools), so the session's prompt
 # cache stays whole.
-# Always let through a call whose every path (hook_edit_paths, lib/edit-payload.sh) is the plan itself (the path as it
+# Always let through a call whose every path (hook_edit_paths, lib/edit-payload.sh) resolves outside the project or
+# is the plan itself (the path as it
 # resolves now, p_realpath, is $CONVEYOR_BRIEFS/plan resolved, so a link that leads out of the briefs folder is not it)
 # or the card's decision file (ASKFILE in conveyor/lib/paths.sh, .conveyor/decision.json in the project), so an owner's
 # question mid-build never deadlocks.
@@ -42,15 +43,20 @@ ASK='' PLAN='' BR='' RP=''
 # rp <path>: p_realpath's path in RP, with the path's own trailing newlines (the `x` keeps them from $(); only
 # p_realpath's one newline goes), so a path with a newline at its end never compares equal to the path without it.
 rp() { RP=$(p_realpath "$1" && printf x) && RP=${RP%x} && RP=${RP%$'\n'}; }
-[ -z "$ROOT" ] || { rp "$ROOT" && ASK=$RP/.conveyor/decision.json; }
+if [ -n "$ROOT" ]; then
+  rp "$ROOT" || block "could not resolve project folder $ROOT."
+  ROOT=$RP
+  ASK=${ROOT%/}/.conveyor/decision.json
+fi
 [ -z "${CONVEYOR_BRIEFS:-}" ] || { rp "$CONVEYOR_BRIEFS" && BR=$RP && PLAN=$BR/plan; }
-# first: the first path of the call that is neither the plan nor the decision file; with none, the call passes.
+# first: the first path that needs a plan. Check every target of a MultiEdit.
 first=''
 while IFS= read -r p; do
   # The `x` keeps a path's own trailing newlines, which $() would strip.
   p=$(printf '%s' "$p" | base64 -d 2>/dev/null && printf x) || block "could not decode a path of this call."
   p=${p%x}
-  case $p in /*) rp "$p" ;; *) [ -n "$ROOT" ] || block "$p is relative and no project folder is known."; rp "$ROOT/$p" ;; esac
+  case $p in /*) rp "$p" ;; *) [ -n "$ROOT" ] || block "$p is relative and no project folder is known."; rp "$ROOT/$p" ;; esac || block "could not resolve $p."
+  [[ -n $ROOT && $RP != "$ROOT" && $RP != "${ROOT%/}/"* ]] && continue
   [ -n "$ASK" ] && [ "$RP" = "$ASK" ] && continue
   [ -n "$PLAN" ] && [ "$RP" = "$PLAN" ] && [ ! -L "$PLAN" ] && continue
   first=$p; break

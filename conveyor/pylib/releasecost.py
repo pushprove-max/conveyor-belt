@@ -33,12 +33,35 @@ def release_fix(issue, run):
             and any(x.get("issue") == issue["number"] for x in release.get("fixes", [])))
 
 
+# A setting: an option with two dashes, or a real key of an AI CLI (not each word before an equals sign: `x = 1`).
+KEY = (r"(?:model|effort|sandbox|approval|approvals|web_search|skills|mcp_servers|tools|hooks|notify|service_tier"
+       r"|CLAUDE|CODEX|ANTHROPIC|OPENAI|GEMINI|OPENCODE|ANTIGRAVITY)(?:[_.][\w.-]+)?(?=\s*=)")
+SETTING = rf"(?:^|[\s`])((?:--[\w.-]+)|{KEY}|approval_policy|approvals_reviewer)\b"
+
+
+def chosen(row, issue):
+    """Accept a numbered picker option, with the issue's exact title or no title."""
+    q, a = row.get("question"), row.get("answer")
+    if row.get("source") != "ask" or row.get("pick") not in ("option", "recommended"):
+        return False
+    if not isinstance(q, str) or not isinstance(a, str):
+        return False
+    if not re.fullmatch(r"Which (?:of these(?: issues)?|issues) (?:may|should|can) (?:I|we) "
+                        r"(?:build|release|approve)(?: as described)?\?", q, re.IGNORECASE):
+        return False
+    number = f"#{issue['number']}"
+    labels = a.split(", ")
+    if not all(re.fullmatch(r"#[1-9][0-9]*(?: [^,\n]+)?", label) for label in labels):
+        return False
+    matches = [label.removesuffix(" (Recommended)") for label in labels if label.partition(" ")[0] == number]
+    return matches == [number] or matches == [f"{number} {issue['title']}"]
+
+
 def check(issue, paths, logs, fix):
     body = issue["body"]
     text = issue["title"] + "\n" + body
     sensitive = re.search(r"\b(?:models?|cli settings?|claude|codex|opencode|antigravity|opus|sonnet|haiku|gpt|gemini)\b", text, re.IGNORECASE)
-    setting = r"(?:^|[\s`])((?:--[\w.-]+)|(?:[\w.-]+(?=\s*=))|approval_policy|approvals_reviewer)\b"
-    if not (sensitive or any(p in text for p in paths) or re.search(setting, text)):
+    if not (sensitive or any(p in text for p in paths) or re.search(SETTING, text)):
         return
     fields = {}
     for number, line in enumerate(body.splitlines(), 1):
@@ -62,10 +85,10 @@ def check(issue, paths, logs, fix):
     if fix:
         return
     change = re.sub(r"(?m)^(?:Owner|Cost|Simpler): .*", "", text)
-    settings = set(re.findall(setting, change))
+    settings = set(re.findall(SETTING, change))
     names = {s.removeprefix("-c ") for s in re.findall(r"`([^`\n]+)`", change) if not any(s.startswith(p) for p in paths)}
     plain = re.sub(r"`[^`\n]+`", "", change)
-    names.update(m[0].strip() for m in re.finditer(setting + r"(?:[ \t]*=[ \t]*[^\s`]+)?", plain))
+    names.update(m[0].strip() for m in re.finditer(SETTING + r"(?:[ \t]*=[ \t]*[^\s`]+)?", plain))
     if free and not settings and re.search(r"(?im)^the owner's words\b.+", body):
         return
     ask = f"Ask the picker: Approve {issue['title']} " + " ".join(f"`{n}`" for n in sorted(names)) + "?\n" + cost
@@ -76,6 +99,8 @@ def check(issue, paths, logs, fix):
         if row.get("id") != owner or row.get("void"):
             continue
         if free and not settings and row.get("source") in ("standing", "prompt") and row.get("answer"):
+            return
+        if chosen(row, issue):
             return
         q = row.get("question")
         if (row.get("source") != "ask" or not isinstance(q, str)

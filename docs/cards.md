@@ -492,8 +492,9 @@ any card whose issue names a path in `pipelineFiles`, and any retried card. The 
 `CONVEYOR_PLAN_REQUIRED=0`, so the guard is off: the build of a `small docs` card on its first try, every fix, test fix
 and rebase session. The guard changes no tool of the session. Each new
 build session starts with no plan, and so does a try that starts again from nothing after an API refusal or a stall:
-Conveyor removes the plan of an earlier session or try. A session that Conveyor resumes keeps its plan. When it is on, it refuses other Edit,
-Write and MultiEdit calls until a complete plan is in the file `plan` in the card's briefs folder. The plan
+Conveyor removes the plan of an earlier session or try. A session that Conveyor resumes keeps its plan.
+The guard allows writes outside the project. It checks each path in an Edit, Write or MultiEdit call.
+For project files it requires a complete plan in the file `plan` in the card's briefs folder. The plan
 must have a `## Cause` or `## Design` section, a `## Invariants` section, a `## Reuse` section (the existing files and
 symbols to reuse, or the searches run and why none fit) and a `## Tests` section. A heading can
 also have a number before its name or a colon after it, such as `## 1. Design` or `## Cause:`. Each section must

@@ -45,7 +45,8 @@
 # - send: the owner's rulings and profile items sent again to each host whose last send (hostrulings) carried other
 #   profile items, so an item the owner adds to the profile holds there before the Foreman's next `auto decide`, and
 #   an item they take out stops holding there, whether auto is on or off: the watcher's review-retry asks the host's
-#   `auto reserved` in both. The Foreman's Stop hook runs it (foreman/stop.sh state) at the end of each turn.
+#   `auto reserved` in both. With CONVEYOR_RULINGS_NOW set (remote control release or now), to each host, as
+#   the release there checks the owner's answer. The Foreman's Stop hook runs it (foreman/stop.sh state) at the end of each turn.
 #   Fails, each host not reached named on stderr (hostrulings), when the items were not sent to a host or the profile
 #   cannot be read; a host not reached is sent them again at the next run, as its last send still carries the old items.
 # The owner's way of deciding is read from the project's ruling log (conveyor/guards/lib/rulings.sh rulings_log: every
@@ -245,7 +246,7 @@ EOF
     rc=0
     while IFS= read -r rep; do
       s=$(cat "$AD/sent/${rep//\//_}.json" 2>/dev/null) || s='[]'
-      [ "$s" = "$h" ] || hostrulings "$rep" || rc=1
+      [ -z "${CONVEYOR_RULINGS_NOW:-}" ] && [ "$s" = "$h" ] || hostrulings "$rep" || rc=1
     done < <(remote)
     exit "$rc" ;;
   decide)

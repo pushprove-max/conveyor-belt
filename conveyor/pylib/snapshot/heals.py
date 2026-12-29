@@ -331,7 +331,7 @@ HARM_DAYS = 30
 
 
 def _id_ok(v):
-    """True when v is a non-empty string or a finite JSON number (matching dashboard_panels.sh and heals-sheet.js)."""
+    """True when v is a non-empty string or a finite JSON number (matching heals-sheet.js)."""
     return (isinstance(v, str) and v != "") or (isnum(v) and math.isfinite(v))
 
 

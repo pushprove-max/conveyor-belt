@@ -504,6 +504,8 @@ card's test runs. The same run moves each line of `dispatch.jsonl` and `overlap.
 `conveyor.sh retry` can still give back a shut card that was moved. The cost, token and history totals read the
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.
+When the job moves cards, it compacts `state.db` only if more than a quarter of its pages are free.
+It then writes pending changes to the database and clears `state.db-wal`, even if it skipped compaction.
 The snapshot reads archived cards from `state.db`. If a whole review arrives after a card went to
 the archive, Conveyor adds the review to that card's summary in the database.
 
@@ -2164,7 +2166,7 @@ Conveyor gives a card's build session `CONVEYOR_PLAN_REQUIRED=1` when `cardgroup
 size and kind are the groups of the rule Pick settings, from the pack's `split` limits, also when that rule is off. The
 rebuild of a push or post-landing repair whose new tests do not fail without the fix gets the same value. With 1, the build brief tells the
 session to write its plan to the file `plan` in the card's briefs folder, and the guard `plan-before-edit.sh` refuses
-other edits until a complete plan (`## Cause` or `## Design`, `## Invariants`, `## Reuse`, and `## Tests`, each with at
+edits to project files until a complete plan (`## Cause` or `## Design`, `## Invariants`, `## Reuse`, and `## Tests`, each with at
 least 20 non-space characters) is in that file. Writes to the plan file itself and to `.conveyor/decision.json` are always
 allowed ([Card sessions](../docs/cards.md)). Every other session gets `CONVEYOR_PLAN_REQUIRED=0`: the first build of a
 `small docs` card and each fix, test fix, rebase and check fix session.

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Assemble all 15 Board panel payloads in one stdlib-only Python call.
 
-Mirrors the standalone jq fallback _PANELS_JQ in .claude/scripts/dashboard_panels.sh:
+Usage:
   python3 -S -m pylib.snapshot.panels --mode full --conv <p> --lim <p> --dec <p> --lanes <p> --fm <p>
       --kinds <p> --ctl0 <p> --at <iso> [--upd-file <p>] [--conveyor-upd-file <p>] [--dismissed-file <p>]
       [--cli-versions-file <p>] [--board-root <p>] [--fnt <json>] [--inst <s>] [--idle <n|null>]

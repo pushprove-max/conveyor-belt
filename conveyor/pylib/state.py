@@ -26,7 +26,7 @@ Usage: state.py <state folder> <command> ...
   keep <table> <over> <n>   when the table holds more than <over> lines, the file and the table keep the last <n>
   last                      each card's latest line in the card records (the cardlast table), one a line, in the
                             records' order
-  vacuum                    the database file made anew at its size now (after the archive run's rewrite)
+  vacuum                    clean up snapshots, compact if over a quarter free and truncate the WAL
   findings <first> <last> <paths json> <unknown lines>
                             matching review findings with their rounds, under the caller's shared checked lock
   sync <file>               the file, a regular file, and its folder are on disk (ondisk()); exit 3 when that sync
@@ -572,7 +572,16 @@ def main(argv):
     if cmd == "vacuum" and not args:
         from .snapshot.cleanup import cleanup
         cleanup(folder)
-        connect(folder).execute("VACUUM")
+        with contextlib.closing(connect(folder)) as db:
+            free, pages = db.execute(
+                "SELECT freelist_count, page_count FROM pragma_freelist_count, pragma_page_count"
+            ).fetchone()
+            if free * 4 > pages:
+                db.execute("VACUUM")
+            # An open daemon connection can keep an earlier rewrite's WAL on disk.
+            busy, _, _ = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if busy:
+                fail("cannot truncate state.db-wal because the database is busy")
         return 0
     if cmd == "ask":
         return ask(folder, args)

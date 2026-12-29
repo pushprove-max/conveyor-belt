@@ -42,6 +42,27 @@ t_releasecost() {
   CONVEYOR_FOREMAN=0 loop control release 5 || fail "the Board could not release"
 }
 
+# Two approved issues stayed held: code such as `x = 1` counted as a CLI setting, and a yes for an issue chosen in a
+# question on several issues was no yes.
+t_releasechosen() {
+  local out
+  local -x CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  setup "$(jq -cs 'map(.title = "skip the second review" | .body = (if .number == 7 then "In the loop `x = 1` and videoWidth=3 differ."
+    else "Codex runs with `--flag`\nOwner: pick\nCost: 1 call, 9 tokens and 2 seconds per card\nSimpler: none known" end))' \
+    <(issue 5 2026-01-01) <(issue 6 2026-01-02) <(issue 7 2026-01-03))"
+  loop control hold 5 6 7 || fail "could not hold the issues"
+  local -x CONVEYOR_FOREMAN=1
+  loop control release 7 || fail "code with an equals sign counted as a setting"
+  jq -cn '{id:"pick",source:"ask",pick:"recommended",question:"Which of these may I build as described?",answer:"#5 skip the second review (Recommended), #66 other"}' > "$CONVEYOR_RULING_LOG"
+  out=$(loop control release 6 2>&1) && fail "released an issue the owner did not choose"
+  [[ $out == *'different setting'* || $out == *'no owner approval'* ]] || fail "not chosen: $out"
+  loop control release 5 || fail "the owner chose the issue"
+  jq -e '.held == [6]' "$ST/control.json" || fail "wrong issues released"
+  jq -cn '{id:"pick",source:"ask",pick:"option",question:"Which of these may I build?",answer:"#6 hold"}' > "$CONVEYOR_RULING_LOG"
+  loop control release 6 > /dev/null 2>&1 && fail "released an issue the owner put off"
+  return 0
+}
+
 # A Foreman released work across a running card's staged change, unseen in its issue.
 t_releaseoverlap() {
   local out answer issues

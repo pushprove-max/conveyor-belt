@@ -237,48 +237,6 @@ mapadd() { # <worktree> <main worktree>
       | join("\n") end') || return 1
   mkdir -p "$(dirname "$2/$mp")" && printf '%s\n' "$out" > "$2/$mp" && git -C "$2" add -- ":(literal)$mp"
 }
-# The bug-card check (card(): a card whose issue has the pack's type label, labels.type, after its build and before its
-# review). The test files its staged change adds or changes (paths testpaths() takes for test files: the pack's
-# tests.patterns) run on main's code without the
-# fix: in a worktree of the commit the card was built on (its HEAD), $CARDS/mainrun/<card>.unfixed, holding those
-# files alone, staged (with main's test map given their entries in the change's, mapadd()), on a test slot, each of
-# them alone with test.fileCommand (tests()); with none set, the check
-# does not run and fails with exit 2, its result's first line naming test.fileCommand (NARROW). At least one must
-# fail there: a test that passes without the fix does not prove it; and one of the cases that failed (bugcase.sh
-# bugcases()) must pass when its file runs there again with the whole change (bugwith(); UNPASSED when none does),
-# before the proved files are locked. A test file that runs past its own time limit
-# there (its `# timeout:` line, else testTimeout: testlist.sh bugrun()) is stopped, and the result says it timed out: a run its
-# limit ends shows no failing test (#3150), as a file that waits for ever (a pool worker run as a test) proves nothing. A product file whose change adds or changes tests
-# written inside it (the pack's tests.inline: inlinekinds(), inlinesplit()) is one of those files, staged with its
-# test lines changed and the rest of its change (the fix) taken out; when such a test shares a changed line with the
-# fix and the change has no other test, the check fails with that reason (SHARED), unrun. Writes the result in
-# <worktree>.unfixed, which the review is shown, and fails when the check does not hold: the change adds or changes no
-# test file, or no test failed in their run on main (it passed, or only its runner failed it). BUGWHY is the reason,
-# which card() gives the build session and the block: "the new tests pass without the fix" (UNFIXED) only when its
-# test files ran without the fix; "the new tests fail without the fix, but not with the bug's own error" (NOTBUG) when the
-# run failed but proves nothing (testfailed()); with none found it says so (NOTEST), or names the patterns that miss a file in a test folder (NOTESTMISS). A run that reports more test files than it was given
-# (tests()) is stopped as it runs (watch()): the check fails with exit 2, the result's first line the reason (NARROW),
-# as a build session cannot change the pack. A failed run on main
-# that gave no result for one of those files (noresult(): no pass and no fail of it) proves nothing either way: it runs
-# once more, and when that run gives none either, the result's first line is "the proof run on main gave no result for
-# <file>: <the run's last lines>" and the check fails with exit 2 (the card is blocked, as a build session cannot
-# repair the runner). A run that cannot be made (no worktree in BUGPREPS tries, bugprep(), or the files do not apply)
-# blocks the card (exit 2), as a build session cannot repair it and a check that did not run proves nothing (a change
-# with no test file too, as its issue's Done-when tests run there): the result's first line says so. A change to test files alone, with or without
-# test helpers beside them and the pack (productchange(); a test fix for a red main), or to test files and pages that no changed test names (pagesonly()), is not run and
-# fails nothing: with no fix to take out, its tests run on the
-# same code and pass. The result says it has no product code, or is test-only but for those pages, and the review
-# judges its tests. So is a change to product files whose part in them is comments
-# only (commentsonly()), with or without test files: no test of a comment can fail without it. The result says it is
-# comments only, and the review judges it.
-# A change whose own test files prove nothing is proved by the test files the issue names as failing that it leaves as
-# they are (bugfails()). A change with no test file of its own is proved by the test
-# files the issue's `## Done when` section names, or names as failing, that are test files of that commit (testpaths()), whatever the test
-# map and the links select for it: each named in the
-# run's list (CONVEYOR_TEST_RERUN) as `fail<TAB><file>`, so test.fileCommand runs them
-# alone, with the fix and then without it. At least one must fail without it, and they must pass with it. When the
-# issue names none, a change to product code still needs a test, even when no test is linked to it.
-# A main-red fix card is not checked so: its proof is main's own failing cases (redproof(), its exits too).
 # The paths of <worktree>'s staged change that are product code for bugproof(), one a line: each changed path, deleted
 # ones too, but its test files (testpaths()), a test helper beside one (testside()) and the pack. With no changed test
 # file, the pack and each other path are product code: a change to the pack alone is a fix the check proves. Fails when

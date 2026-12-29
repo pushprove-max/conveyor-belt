@@ -5,7 +5,7 @@
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredproof.sh"
 
-# Ordinary bug reviews lost the test instruction when the proof step was removed.
+# Ordinary bug reviews must keep the test instruction without describing the removed proof step.
 t_bugreviewnotest() {
   setup '[]'
   issue 7 2026-01-01 bug P1 > "$T/$CASE/issue.json"
@@ -14,6 +14,7 @@ t_bugreviewnotest() {
     bugfirst "$issue" && loadseen && echo "$more"'
   [ "$RC" = 0 ] && grep -qF "write or find a failing case" "$T/$CASE/run.out" \
     && grep -qF "Judge whether each new test would fail without the fix." "$T/$CASE/run.out" \
+    && ! grep -Eq 'The bug-card check|The check did not run' "$T/$CASE/run.out" \
     || fail "ordinary bug without a test (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 

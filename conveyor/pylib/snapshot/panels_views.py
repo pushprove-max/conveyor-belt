@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 """Per-record Board view builders shared by pylib.snapshot.panels.
-
-Implements the helper functions and per-project projections (_board_of, _rules_of, _tests_of,
-_accounts_of, _limits_of, _limit_of, _open_of, _landing, _queue3, _stays, etc.) from
-_PANELS_JQ in .claude/scripts/dashboard_panels.sh.
 """
 from __future__ import annotations
 

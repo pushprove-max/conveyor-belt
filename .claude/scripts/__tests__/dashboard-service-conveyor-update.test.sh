@@ -31,7 +31,7 @@ git clone -q --bare "$CU/plugin-src" "$CU/home/.local/share/conveyor/versions/mi
 CU_INST=$CU/versions/$CU_SHA_OLD
 mkdir -p "$CU_INST/.claude/scripts" "$CU_INST/conveyor" "$CU/proj" "$CU/other" "$CU/out" "$CU/home" "$CU/xdg/conveyor/machine" "$CU/bin"
 cu_scripts() {
-  cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$HERE/hostfile.sh" "$1/.claude/scripts/"
+  cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$HERE/hostfile.sh" "$1/.claude/scripts/"
 }
 cu_scripts "$CU_INST"
 echo '{}' > "$CU/xdg/conveyor/host.json"
