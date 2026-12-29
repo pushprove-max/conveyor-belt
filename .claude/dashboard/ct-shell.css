@@ -90,7 +90,7 @@ html[data-motion="off"] .spinner { animation: none; }
   background: var(--surface); border-bottom: 1px solid var(--border); }
 .kpi-strip::-webkit-scrollbar { display: none; }
 .kpi-strip .stats { justify-content: flex-start; overflow: visible; }
-.kpi-strip .stat { flex-direction: row-reverse; justify-content: flex-end; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: 6px; }
+.kpi-strip .stat { position: relative; flex-direction: row-reverse; justify-content: flex-end; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: 6px; }
 .kpi-strip .stat + .stat { border-left: 0; box-shadow: -1px 0 0 var(--border); }
 .kpi-strip .stat-label { font-size: var(--fs-xs); font-weight: 500; text-transform: none; letter-spacing: 0; }
 .kpi-strip .stat-fig { font-family: var(--mono); font-size: var(--fs-sm); }

@@ -198,6 +198,13 @@ test('a kept layout the page cannot use is ignored piece by piece, never a broke
   }
 });
 
+// Bug it catches: Live Floor was an empty page on a phone whose earlier layout kept its two panels folded, as the page
+// heading replaced their titles.
+test('panels that an earlier layout kept folded are drawn open', () => {
+  const w = v2({ store: { [STORE]: JSON.stringify({ tabs: { overview: { collapsed: ['belt', 'board-loop'] } } }) }, query: '?tab=overview&view=active' });
+  for (const id of ['belt', 'board-loop']) assert.equal(panel(w, id).querySelector('.panel-body').hidden, false, `${id} shows its body`);
+});
+
 // v2 then puts its fixed order, hidden and lengths over what the reader gave (ct-shell.js fixLayout), so the page above
 // cannot show whether the reader dropped them: the reader (app-layout.js readLayout) is run again on the page and its
 // layout read before that. Bug it catches: a reader that keeps a length of -1 or 'many', an unknown or repeated panel in

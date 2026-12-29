@@ -881,9 +881,11 @@
   // them too). Only panels sharing a view can fold. This is for this page alone: app.fixedLayout keeps index.html's layout
   // (Customize's hide, order and length) as it was saved (app-layout.js save()).
   function fixLayout() {
+    // Open Live Floor even when an earlier layout kept both panels folded.
+    const floor = subOf('live', 'active')[2];
     app.TABS.forEach(([t]) => {
       const l = app.layouts[t];
-      if (l) Object.assign(l, { order: idsOn(t), hidden: [], lengths: {} });
+      if (l) Object.assign(l, { order: idsOn(t), hidden: [], collapsed: l.collapsed.filter((id) => !floor.includes(id)), lengths: {} });
     });
     app.panels.forEach((p) => {
       [p.el.querySelector('.panel-head .drag'), p.tools.size, p.tools.up, p.tools.down, p.el.querySelector('.panel-length')].forEach((el) => { if (el) el.hidden = true; });
