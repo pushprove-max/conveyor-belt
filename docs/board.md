@@ -65,7 +65,7 @@ with the time since the last sign. If the process is gone, the Board says so at 
 If the Board cannot reach the build machine, it reports the connection problem instead.
 If Conveyor cannot read the push records, Health, Push & Checks and Pulse show the error.
 The Foreman waits for the push records before it confirms a push or tells you a landing is ready.
-When it can read the records again, it skips alerts it already sent for the same push failure or owed check.
+When it can read the records again, it skips alerts it already sent for the same push failure, refused merge or owed check.
 If the push fails, check the first failure, the fix card and the next step. If landings wait, **Starts** gives
 the project's rule. If automatic pushes are off, use **Push now** to try again after a failure.
 When nothing waits and the last push succeeded, **Pushed** shows the commit and how long ago the push ended.

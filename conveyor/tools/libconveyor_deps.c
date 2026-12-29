@@ -41,7 +41,7 @@
 #include <execinfo.h>
 #endif
 
-static char root[PATH_MAX], tmp[PATH_MAX], out[PATH_MAX];
+static char root[PATH_MAX], tmp[PATH_MAX], out[PATH_MAX], out_real[PATH_MAX];
 static char *links, *links_end, *binds, *binds_end;
 static void sandbox(int argc, char **argv);
 static int ready;
@@ -114,6 +114,7 @@ __attribute__((constructor)) static void deps_init(int argc, char **argv) {
   char cwd[PATH_MAX];
   if (!o || !*o) return;
   snprintf(out, sizeof out, "%s", o);
+  real_path(out, out_real);
   trace_status();
   if (r && *r) real_path(r, root);
   else if (getcwd(cwd, sizeof cwd)) real_path(cwd, root);
@@ -489,6 +490,16 @@ static void functions_init(void) {
   }
 }
 
+static int trace_out_match(const char *p, const char *base) {
+  size_t n = strlen(base);
+  return n && !strncmp(p, base, n) &&
+         (!p[n] || !strcmp(p + n, ".status") || !strcmp(p + n, ".calls") || !strcmp(p + n, ".failed"));
+}
+
+static int is_trace_out(const char *p) {
+  return trace_out_match(p, out) || trace_out_match(p, out_real);
+}
+
 // Records the absolute path <a> after a call that succeeded (<ok>) or failed with errno <err>; busy is set. <listed>:
 // the call opens a folder to list it, so a folder there is a D line; else a folder is none. A link is looked at itself
 // (no follow): a link to a folder is a file, F.
@@ -516,6 +527,8 @@ static void record_abs(const char *inside, int ok, int err, int listed, int foll
   static const char objects[] = "/.git/objects";
   size_t alen = strlen(a), olen = sizeof objects - 1;
   if (strstr(a, "/.git/objects/") || (alen >= olen && strcmp(a + alen - olen, objects) == 0)) return;
+  // The tracer's own live manifest files change during the run (e.g. a bwrap wrapper checks -e on them).
+  if (is_trace_out(a)) return;
   size_t r = under(a, root), t = tmp[0] ? under(a, tmp) : 0;
   if (!ok && err != ENOENT && err != ENOTDIR) return;
   if (links) {

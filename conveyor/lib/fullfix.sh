@@ -19,13 +19,13 @@ fullopen() {
       | $f != null
         and (.title | strings | startswith("Fix "))
         and (.body | strings | test("^A debug run of the case \"[^\n]+\" of " + ($f | esc) + " \\("));
+    def helddebug($c; $ta): isdebugfix($ta) and (.number | IN(($c.handHeld // [])[]) | not);
     [.[] | ($c[0].released[.number | tostring] // null) as $r
       | select((($r | type) != "object" or $r.changed == null)
         and (($r != null)
-          or (((.number | IN(($c[0].held // [])[]) | not)
-              or (isdebugfix($ta) and (.number | IN(($c[0].handHeld // [])[]) | not)))
+          or (((.number | IN(($c[0].held // [])[]) | not) or helddebug($c[0]; $ta))
             and openedby($ow).role != "outside"
-            and ((.number | IN(($c[0].startSeen // [])[])) or (heldnew($ow; $c[0]) | not)))))]' <<<"$is") \
+            and ((.number | IN(($c[0].startSeen // [])[])) or helddebug($c[0]; $ta) or (heldnew($ow; $c[0]) | not)))))]' <<<"$is") \
     && is=$(relfixtexts "$is" "$c") || return 1
   ns=$(jq -r --slurpfile c <(printf '%s' "$c") '.[] | ($c[0].released[.number | tostring] // null) as $r
     | select(($r | type) == "object" and ($r.sum | type) == "string" and $r.sum != "") | .number' <<<"$is") || return 1

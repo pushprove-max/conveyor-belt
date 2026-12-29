@@ -50,7 +50,7 @@ export GIT_CONFIG_GLOBAL=/dev/null; . "$SRC/lib/testgit.sh"; testgit "$T/gitconf
 if realbox=$(command -v bwrap); then
   mkdir "$T/bin" || exit 1
   {
-    printf '#!/usr/bin/env bash\nbox=%q\nroot=%q\n' "$realbox" "$T"
+    printf '#!/usr/bin/env bash\nbox=%q\nroot=%q\nportable=%q\n' "$realbox" "$T" "$SRC/lib/portable.sh"
     cat <<'EOF'
 args=()
 while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
@@ -59,8 +59,23 @@ while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
     if [ "${args[0]}" = --ro-bind ]; then
       [[ $root != /tmp/* ]] || args+=(--ro-bind "$root" "$root")
       args+=(--bind "$STUB" "$STUB")
+      if [ -n "${CONVEYOR_DEPS_OUT:-}" ]; then
+        . "$portable"
+        for tf in "$CONVEYOR_DEPS_OUT" "$CONVEYOR_DEPS_OUT.status" "$CONVEYOR_DEPS_OUT.calls"; do
+          [ -e "$tf" ] && rtf=$(p_realpath "$tf") && args+=(--bind "$rtf" "$rtf")
+        done
+      fi
     elif [[ $root == /tmp/* ]]; then
       args+=(--bind "$root" "$root")
+    fi
+    # A traced fileeach() run puts HOME (and so XDG_CACHE_HOME/LD_PRELOAD) under /tmp/conveyor-path.* outside $root.
+    if [ -n "${LD_PRELOAD:-}" ]; then
+      declare -F p_realpath >/dev/null || . "$portable"
+      IFS=': ' read -r -a lps <<<"$LD_PRELOAD"
+      for lp in "${lps[@]}"; do
+        [[ $lp == /* && -e $lp ]] || continue
+        rlp=$(p_realpath "$lp") && [[ $rlp == /tmp/* && $rlp != "$root"/* ]] && args+=(--ro-bind "$rlp" "$rlp")
+      done
     fi
     shift 3
     break

@@ -204,6 +204,21 @@ t_fullfixdebugheld() {
   fx_in 'jq -cn '\''{case: "a.test: one", line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix" && fullfix HEAD "$STUB/fix"'
   [ "$(wc -l < "$STUB/filed")" -eq 4 ] && jq -e 'length == 1 and .[0].issue == 100104 and .[0].reused == false' "$T/$CASE/run.out" >/dev/null \
     || fail "an explicitly handHeld testissue() fix still suppressed a new issue: $(cat "$T/$CASE/run.out" "$STUB/filed" 2>&1)"
+  # Bug caught (P1): a held debug fix filed by a COLLABORATOR (not in startSeen, default startCollaborator) was
+  # dropped by heldnew() in fullopen() and duplicated by fullfix().
+  touch "$R/c.test" && git -C "$R" add c.test && git -C "$R" commit -qm 'add c.test' || fail "could not commit c.test"
+  fx_in 'testissue c.test "Fix three in c.test" $'\''A debug run of the case "three" of c.test (claude · opus · high) found this.\n\n## Done when\n- The case three fails no more.'\'' >/dev/null 2>"$STUB/ta.err" || exit 1'
+  local collab_n
+  collab_n=$(tail -n 1 "$STUB/filed" | jq -r .number)
+  jq -c --argjson n "$collab_n" 'if .number == $n then .authorAssociation = "COLLABORATOR" else . end' "$STUB/filed" > "$STUB/filed.new" \
+    && mv "$STUB/filed.new" "$STUB/filed" || fail "could not mark #$collab_n as collaborator"
+  fx_in 'jq -cn '\''{case: "c.test: three", line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix" && fullfix HEAD "$STUB/fix"'
+  jq -e --argjson n "$collab_n" 'length == 1 and .[0].issue == $n and .[0].covered == true' "$T/$CASE/run.out" >/dev/null \
+    || fail "a held collaborator debug fix was duplicated by fullfix(): $(cat "$T/$CASE/run.out" "$STUB/filed" 2>&1)"
+  loop control hold "$collab_n" >/dev/null || fail "could not manually hold #$collab_n"
+  fx_in 'jq -cn '\''{case: "c.test: three", line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix" && fullfix HEAD "$STUB/fix"'
+  jq -e --argjson n "$collab_n" 'length == 1 and .[0].issue != $n and .[0].reused == false' "$T/$CASE/run.out" >/dev/null \
+    || fail "an explicitly handHeld collaborator debug fix still suppressed a new issue: $(cat "$T/$CASE/run.out" "$STUB/filed" 2>&1)"
 }
 
 # Bug (F3): hascase() used hasname(), treating a space as a name boundary, so an open fix for a longer case name

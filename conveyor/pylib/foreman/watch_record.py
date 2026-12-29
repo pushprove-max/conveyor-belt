@@ -226,7 +226,7 @@ def keepkeys(rec, hist=True):
     if not hist or unknown:
         keep.append("owed:")
     if unknown:
-        keep.append("push(:|$)")
+        keep.extend(["push(:|$)", "pushtimeout:", "pushbusy:", "prmerge:"])
     if v is None:
         return "|".join(keep)
     q = v.get("queue")

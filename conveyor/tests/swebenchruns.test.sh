@@ -52,6 +52,13 @@ t_swehistoryagent() {
   o=$(loop bench swe history) || fail "history lost the builder account"
   jq -e '.guard.agent and .weekLeft.agent == 5 and .weekLeft.shared == false' <<<"$o" >/dev/null \
     || fail "history ignored the separate agent guard: $(jq -c '{guard,weekLeft}' <<<"$o")"
+  # Bug caught (E1): a stale reading (> limitOld) made lastpct print nothing, dropping guard.agent and weekLeft.agent
+  # instead of refreshing via reading() like swe_guarded 1 / swe_weeks 1 1 do.
+  jq -cn '{time:((now - 3600)|todate), account:"bench", pct:95}' > "$ST/limit.jsonl"
+  rm -f "$ST/limit.jsonl.asked.bench"
+  o=$(CONVEYOR_LIMIT_CMD='echo '\''{"seven_day":{"utilization":95}}'\''' loop bench swe history) || fail "history lost stale builder reading"
+  jq -e '.guard.agent and .weekLeft.agent == 5 and .weekLeft.shared == false' <<<"$o" >/dev/null \
+    || fail "history dropped a stale separate agent reading: $(jq -c '{guard,weekLeft}' <<<"$o")"
 }
 
 # A rejected control record hid every kept run, even with a finished snapshot.
