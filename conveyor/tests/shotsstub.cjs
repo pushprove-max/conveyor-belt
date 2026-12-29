@@ -61,7 +61,8 @@ srv.on('upgrade', (req, sock) => {
       send({ method: 'Network.responseReceived', params: { type: script ? 'Script' : 'Fetch', response: { url, status: res.status } }, sessionId: s });
     }
     if (u.startsWith('http:')) {
-      if (refused === 'published' && new URL(u).pathname === '/index.html') {
+      if ((refused === 'published' && new URL(u).pathname === '/index.html')
+        || (refused === 'data' && !fetchOn.has(s) && /\.html$/.test(new URL(u).pathname))) {
         log({ data: await (await fetch(new URL('/data.js', u))).text() });
       }
       const r = await fetch(u); log({ fetched: u, status: r.status, csp: r.headers.get('content-security-policy'), body: await r.text() });

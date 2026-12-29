@@ -501,36 +501,87 @@ t_shotscmdsandbox() {
   [ "$RC" = 0 ] || fail "buildersandbox shot mount/symlink checks failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches (F2, E3): shots.sh accepted only one <page> argument and cleared .shots.d/shots on every call, writing
-# every view to the same page-<wd>.png path; mockup-run.mjs also ignored aria-pressed view pickers, leaving only
-# Release mockup images and Landed Today page images. Running shots with all three Board views (Release, Push & Checks,
-# Landed Today) plus an untrusted extra page saves mockup, mockup-1, mockup-2, page, page-1, page-2 and page-3 without
-# overwriting, and enforces trust per page (the untrusted extra page runs inert).
+# Bug it catches (F2, E3, #4496 F1, E1): shots.sh wrote every view to page-<wd>.png, mockup-run.mjs ignored aria-pressed
+# pickers, and this test used an empty or synthetic snapshot instead of the approved failure-state snapshot so it passed
+# even when Release omitted "Release anyway", Push & Checks showed fix card #42 or wrong grouping, and both omitted
+# "Show output". Build the snapshot via helpers/shots-failure-snap.mjs (the same file used for captures), run shots at
+# all 3 default widths, assert data.js serves that exact snapshot (keeping the extra page inert), and check it in jsdom.
 t_shotscmdmultipage() {
   command -v node >/dev/null || fail "node is needed for the browser step"
   local d=$T/$CASE b=$T/$CASE/dashboard out rc=0 tabs f
   setup '[]'
-  mkdir -p "$b" && printf '<script src="data.js"></script><script src="app.js"></script>\n' > "$b/index.html" \
-    && git -C "$R" add . 2>/dev/null || true
-  mkdir -p "$R/docs" && cp "$b/index.html" "$R/docs/board.html" && printf '{"panels":{}}\n' > "$d/snap.json" \
-    && printf '<html><body><div class="pick"><button data-v="a" aria-pressed="true">One</button><button data-v="b" aria-pressed="false">Two</button><button data-v="c" aria-pressed="false">Three</button></div><section id="v-a">A</section><section id="v-b" hidden>B</section><section id="v-c" hidden>C</section><script>document.querySelector(".pick").addEventListener("click",(e)=>{const v=e.target.dataset.v;if(!v)return;for(const x of document.querySelectorAll(".pick button"))x.setAttribute("aria-pressed",x.dataset.v===v);for(const k of["a","b","c"])document.getElementById("v-"+k).hidden=k!==v;});</script></body></html>' > "$d/picker.html" \
+  if shotsnojsdom; then return 0; fi
+  mkdir -p "$b" "$R/docs" && printf '<script src="data.js"></script><script src="app.js"></script>\n' > "$b/index.html" \
+    && cp "$b/index.html" "$R/docs/board.html" && git -C "$R" add docs/board.html 2>/dev/null || true
+  node --max-old-space-size=4096 "$SRC/tests/helpers/shots-failure-snap.mjs" \
+    "$SRC/../.claude/scripts/__tests__/dashboard-view.helpers.mjs" "$d/snap.json" || fail "snapshot fixture"
+  printf '<html><body><div class="pick"><button data-v="a" aria-pressed="true">One</button><button data-v="b" aria-pressed="false">Two</button><button data-v="c" aria-pressed="false">Three</button></div><section id="v-a">A</section><section id="v-b" hidden>B</section><section id="v-c" hidden>C</section><script>document.querySelector(".pick").addEventListener("click",(e)=>{const v=e.target.dataset.v;if(!v)return;for(const x of document.querySelectorAll(".pick button"))x.setAttribute("aria-pressed",x.dataset.v===v);for(const k of["a","b","c"])document.getElementById("v-"+k).hidden=k!==v;});</script></body></html>' > "$d/picker.html" \
     && printf '<p>untrusted</p>\n' > "$d/untrusted.html" \
     && shotsstub "$d" "$d/browsers/chromium-1/chrome-linux/chrome" && : > "$d/browsers/chromium-1/INSTALLATION_COMPLETE" || fail "fixtures"
-  if shotsnojsdom; then return 0; fi
-  out=$(cd "$R" && SHOTS_WIDTHS='1440 390' SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log \
+  out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log STUB_FAIL=data \
     loop shots "$d/picker.html" "$R/docs/board.html?tab=overview&view=release" "$R/docs/board.html?tab=overview&view=push" "$R/docs/board.html?tab=overview&view=landed" "$d/untrusted.html" --data "$d/snap.json" 2>&1) || rc=$?
   [ "$rc" = 0 ] || fail "multi-page shots failed (exit $rc): $out"
-  for f in mockup mockup-1 mockup-2 page page-1 page-2 page-3; do
-    [ -s "$R.shots.d/shots/$f-1440.png" ] && [ -s "$R.shots.d/shots/$f-390.png" ] \
-      && grep -qxF "$R.shots.d/shots/$f-1440.png" <<<"$out" && grep -qxF "$R.shots.d/shots/$f-390.png" <<<"$out" \
-      || fail "missing $f pair in shots output: $out"
-  done
-  [ "$(grep -c '\.png$' <<<"$out")" = 14 ] || fail "expected 14 images (3 mockup views + 4 pages at 2 widths): $out"
+  for f in mockup mockup-1 mockup-2 page page-1 page-2 page-3; do for w in 1280 660 390; do
+    [ -s "$R.shots.d/shots/$f-$w.png" ] && grep -qxF "$R.shots.d/shots/$f-$w.png" <<<"$out" || fail "missing $f-$w.png: $out"
+  done; done
+  [ "$(grep -c '\.png$' <<<"$out")" = 21 ] || fail "expected 21 images (3 mockup views + 4 pages at 3 widths): $out"
   tabs=$(shotstabs "$d/cdp.log") || fail "cdp.log unreadable"
-  jq -e 'length == 14
-    and (.[6:8] | all(.url | test("view=release&dock=closed$")) and all(.off == null and .fetch == null and .evals == 1))
-    and (.[8:10] | all(.url | test("view=push&dock=closed$")) and all(.off == null and .fetch == null and .evals == 1))
-    and (.[10:12] | all(.url | test("view=landed&dock=closed$")) and all(.off == null and .fetch == null and .evals == 1))
-    and (.[12:14] | all(.url | test("/page\\.html$")) and all(.off != null and .fetch != null and .evals == 0))' <<<"$tabs" >/dev/null \
+  jq -e 'length == 21
+    and (.[9:12] | all(.url | test("view=release&dock=closed$")) and all(.off == null and .fetch == null and .evals == 1))
+    and (.[12:15] | all(.url | test("view=push&dock=closed$")) and all(.off == null and .fetch == null and .evals == 1))
+    and (.[15:18] | all(.url | test("view=landed&dock=closed$")) and all(.off == null and .fetch == null and .evals == 1))
+    and (.[18:21] | all(.url | test("/page\\.html$")) and all(.off != null and .fetch != null and .evals == 0))' <<<"$tabs" >/dev/null \
     || fail "multi-page trust or URLs wrong: $tabs"
+  node --max-old-space-size=4096 --input-type=module - "$d/cdp.log" "$d/snap.json" "$SRC/../.claude/scripts/__tests__" "$SRC/tests/helpers/shots-failure-snap.mjs" <<'EOF' || fail "served data.js did not render approved failure states"
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { pathToFileURL } from 'node:url';
+const [logPath, snapPath, testDir, helperPath] = process.argv.slice(2);
+const { deliver } = await import(pathToFileURL(`${testDir}/dashboard-view.helpers.mjs`).href);
+const { v2, shown } = await import(pathToFileURL(`${testDir}/dashboard-view.ct2-helpers.mjs`).href);
+const { REL_FAILED, REL_FLAKY, PUSH_FAILED, PUSH_FLAKY } = await import(pathToFileURL(helperPath).href);
+const served = fs.readFileSync(logPath, 'utf8').trim().split('\n').map(JSON.parse).filter((e) => typeof e.data === 'string');
+assert.equal(served.length, 9, `expected 9 served data.js reads (3 views x 3 widths), got ${served.length}`);
+for (const e of served) assert.equal(e.data, served[0].data, 'all Board views must serve the same snapshot');
+const sandbox = { window: {} };
+vm.runInNewContext(served[0].data, sandbox);
+const snap = JSON.parse(JSON.stringify(sandbox.window.DASH));
+assert.deepEqual(snap, JSON.parse(fs.readFileSync(snapPath, 'utf8')), 'served data.js must match snap.json');
+assert.ok(Math.abs(Date.now() - Date.parse(snap.updatedAt)) < 5 * 60000, 'snapshot must use the current clock');
+const rowsOf = (el) => [...el.querySelectorAll('.failed-file > summary')].map((s) => s.textContent);
+for (const [q, id, check] of [
+  ['?tab=overview&view=release', 'release', (el, w) => {
+    assert.doesNotMatch(w.document.body.textContent, /Stale:/);
+    assert.match(el.textContent, /Ended 5 min ago/);
+    assert.match(el.textContent, /Release anyway/);
+    assert.match(el.textContent, /Waits for 2 fixes/);
+    assert.equal(el.querySelectorAll('.failed-fix').length, 2);
+    assert.equal(el.querySelectorAll('.failed-actions .output').length, REL_FAILED.length + REL_FLAKY.length);
+    const rows = rowsOf(el);
+    assert.equal(rows.length, REL_FAILED.length + REL_FLAKY.length);
+    for (const [file, , cases] of REL_FAILED) assert.ok(rows.some((t) => t.includes(file) && t.includes(`${cases.length} ${cases.length === 1 ? 'test fails' : 'tests fail'}`)), file);
+    for (const [file, , cases] of REL_FLAKY) assert.ok(rows.some((t) => t.includes(file) && t.includes(`${cases.length} ${cases.length === 1 ? 'test' : 'tests'} flaky`)), file);
+  }],
+  ['?tab=overview&view=push', 'board-push', (el) => {
+    assert.match(el.textContent, /6 tests failed in the last full run, and no card fixes them\./);
+    assert.match(el.textContent, /Every commit in that run was already on GitHub, so Conveyor could not tell which card broke them\./);
+    assert.match(el.textContent, /Main is 59 commits ahead of this run\./);
+    assert.match(el.textContent, /Oldest landed 7 min ago/);
+    assert.match(el.textContent, /1 d 17 h ago, 59 commits behind main/);
+    assert.doesNotMatch(el.textContent, /No open fix card covers them|Fix card #/);
+    assert.match(el.textContent, /Run full test suite/);
+    assert.equal(el.querySelectorAll('.failed-actions .output').length, PUSH_FAILED.length + PUSH_FLAKY.length);
+    const rows = rowsOf(el);
+    assert.equal(rows.length, PUSH_FAILED.length + PUSH_FLAKY.length);
+    for (const [file] of PUSH_FAILED) assert.ok(rows.some((t) => t.includes(file) && t.includes('1 test fails')), file);
+    for (const [file, names] of PUSH_FLAKY) assert.ok(rows.some((t) => t.includes(file) && t.includes(`${names.length} ${names.length === 1 ? 'test' : 'tests'} flaky`)), file);
+  }],
+  ['?tab=overview&view=landed', 'landed', (el) => {
+    assert.match(el.textContent, /Make the webhook test faster/);
+    assert.match(el.querySelector('.landed-built')?.textContent || '', /What it built[\s\S]*The webhook test now reads only the files it checks\./);
+    assert.match(el.textContent, /Save a record on GitHub/);
+  }],
+]) { const w = v2({ query: q }); w.clock = Date.parse(snap.updatedAt) + 20000; deliver(w, snap); check(shown(w, id), w); }
+EOF
 }
