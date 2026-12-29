@@ -32,7 +32,7 @@ export function mark(dir, file, name, ok, ms) {
 // The test file as a path from the run's folder; '' for a test that is not in a file.
 const fileOf = (d) => (d && d.file ? relative(process.cwd(), d.file) : '');
 // The wrapper test that node --test makes for each file it runs: named as the file, not one of its cases.
-const wrapper = (d) => Boolean(d.file) && resolve(String(d.name)) === d.file;
+export const wrapper = (d) => Boolean(d.file) && resolve(String(d.name)) === d.file;
 
 export default async function* conveyorReporter(source) {
   const names = new Map(); // test file -> the names of the tests open at each nesting

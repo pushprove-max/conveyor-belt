@@ -5,7 +5,7 @@
 packcopy() { # <path>...
   local p
   for p in "$@"; do
-    [ "$p" != .conveyor/test-full.sh ] || set -- "$@" conveyor/lib/testgit.sh
+    [ "$p" != .conveyor/test-full.sh ] || set -- "$@" conveyor/lib/testgit.sh conveyor/tools/reporters/node-test.mjs
   done
   for p in "$@"; do mkdir -p "$R/${p%/*}" && cp "$SRC/../$p" "$R/$p" && git -C "$R" add -f "$p" || fail "$p could not be copied into main"; done
 

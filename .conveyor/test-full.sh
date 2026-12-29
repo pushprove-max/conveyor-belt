@@ -231,27 +231,43 @@ nostart() { share_noroom "$tmp" 0 && [ "$(share_others "$tmp")" = 0 ]; }
 # it is no red file of main and gets no fix card; the run still exits 1, so it does not pass. Bug: it was printed
 # failed, and a whole-suite run counted it as a red file.
 notstarted() { [ "$2" = "$SHARE_NOSTART" ] || [ -s "$1.noroom" ]; }
-# nodesig <tap file> <test file>: prints the signal name when node --test reports that <test file>'s child process was
-# killed by a signal (exitCode: ~, code: 'ERR_TEST_FAILURE', signal: '<SIG>'), since node --test exits 1 instead of
-# > 128 in that case.
-nodesig() { # <tap file> <test file>
-  [ -s "$1" ] || return 1
-  awk -v f="$2" -v p="$PWD/$2" '
-    /^not ok [0-9]+ - / {
-      n = $0; sub(/^not ok [0-9]+ - /, "", n)
-      blk = (n == f || n == p); iny = 0; en = 0; cf = 0; sig = ""; next
+# SIGREP: node:test reporter written once per rerun so parallel workers share it without racing. It records the signal
+# name from a file wrapper's test:complete event, which Node still emits when a subtest failed first (unlike the
+# file-level test:fail event and TAP record, which FileTest suppresses while still exiting 1 instead of > 128).
+# SIGREP_URL is a file:// URL so Node does not treat '#' in TMPDIR or the checkout path as a URL fragment.
+SIGREP='' SIGREP_URL=''
+if [ -n "$RERUN" ]; then
+  for t in "${files[@]}"; do [[ $t == *.mjs ]] || continue; SIGREP=$tmp/nodesig.mjs; break; done
+  if [ -n "$SIGREP" ]; then
+    noderep=$PWD/conveyor/tools/reporters/node-test.mjs
+    [ -f "$noderep" ] || { echo "test-full: $noderep not found; nothing run" >&2; exit 2; }
+    sigraw=$(node --input-type=module -e 'import { pathToFileURL } from "node:url"; console.log(pathToFileURL(process.argv[1]).href); console.log(JSON.stringify(pathToFileURL(process.argv[2]).href));' "$SIGREP" "$noderep") \
+      && mapfile -t sigurls <<< "$sigraw" && [ "${#sigurls[@]}" = 2 ] && [ -n "${sigurls[0]}" ] && [ -n "${sigurls[1]}" ] \
+      || { echo "test-full: could not encode reporter URLs; nothing run" >&2; exit 2; }
+    SIGREP_URL=${sigurls[0]}
+    {
+      printf 'import { wrapper } from %s;\n' "${sigurls[1]}"
+      cat <<'EOF'
+export default async function* (src) {
+  for await (const e of src) {
+    if (e.type !== 'test:complete') continue;
+    const d = e.data || {};
+    const err = d.details && d.details.error;
+    if (d.nesting === 0 && wrapper(d)
+      && d.details.passed === false && err && err.code === 'ERR_TEST_FAILURE'
+      && err.exitCode === null && typeof err.signal === 'string' && /^[A-Z0-9]+$/.test(err.signal)) {
+      yield `${err.signal}\n`;
     }
-    blk && /^  ---$/ { iny = 1; next }
-    iny && /^  \.\.\.$/ { if (en && cf && sig != "") { print sig; found = 1; exit }; blk = 0; iny = 0; next }
-    iny && /^  exitCode: ~$/ { en = 1 }
-    iny && /^  code: '\''ERR_TEST_FAILURE'\''$/ { cf = 1 }
-    iny && /^  signal: '\''[A-Z0-9]+'\''$/ { sig = $0; sub(/^  signal: '\''/, "", sig); sub(/'\''$/, "", sig) }
-    END { if (!found) exit 1 }' "$1"
+  }
 }
+EOF
+    } > "$SIGREP" || { echo "test-full: could not write $SIGREP; nothing run" >&2; exit 2; }
+  fi
+fi
 # runone exits 0 when the file passed, 2 when it did not start (`-- notrun <file>`), else 1 (or the exit over 128 of a
 # killed file when RERUN is set).
 runone() { # <test file> <n>
-  local t=$1 stamp=$tmp/$2.stamp tt=$tmp/$2.times c n st s e r why a ef ct='' x ns='' tap='' sig='' sig_n=''
+  local t=$1 stamp=$tmp/$2.stamp tt=$tmp/$2.times c n st s e r why a ef ct='' x ns='' sigf='' sig='' sig_n=''
   case $t in
     *.mjs)
       # The suite counts one mark per Node file. Keep the reporter's per-case marks off.
@@ -260,10 +276,10 @@ runone() { # <test file> <n>
       mapfile -t c < <(nodecases "$t")
       [ ${#c[@]} = 0 ] || share_partial
       if [ -n "$RERUN" ]; then
-        tap=$tmp/$2.tap
+        sigf=$tmp/$2.sig
         [[ $NODE_OPTIONS == *--test-reporter=* ]] || NODE_OPTIONS+=" --test-reporter=spec --test-reporter-destination=stdout"
         export NODE_OPTIONS
-        c=(node --max-old-space-size=4096 --test "${c[@]}" --test-reporter=tap --test-reporter-destination="$tap" "$t")
+        c=(node --max-old-space-size=4096 --test "${c[@]}" --test-reporter="$SIGREP_URL" --test-reporter-destination="$sigf" "$t")
       else
         c=(node --max-old-space-size=4096 --test "${c[@]}" "$t")
       fi ;;
@@ -307,8 +323,9 @@ runone() { # <test file> <n>
     ! notstarted "$tmp/$2.tmp" "$st" || ns=1
     [ -z "$OUTKB" ] || [ "$a" = 0 ] \
       || { echo "test-full: $t printed $OUTKB KB or more, or its output could not be written, and its output's share of the space under $SPACE is $OUTKB KB (the host file's testTmpMB, $SHARE MB): its output is cut there, and it fails"; st=1; }
-    if [ -n "$tap" ] && [ -z "$ns" ] && [ "$st" = 1 ] && { [ -z "$OUTKB" ] || [ "$a" = 0 ]; } \
-      && sig=$(nodesig "$tap" "$t") && sig_n=$(kill -l "$sig" 2>/dev/null) && [[ $sig_n =~ ^[1-9][0-9]*$ ]]; then
+    if [ -n "$sigf" ] && [ -z "$ns" ] && [ "$st" = 1 ] && { [ -z "$OUTKB" ] || [ "$a" = 0 ]; } \
+      && [ -s "$sigf" ] && sig=$(head -n 1 "$sigf") && [[ $sig =~ ^[A-Z0-9]+$ ]] \
+      && sig_n=$(kill -l "$sig" 2>/dev/null) && [[ $sig_n =~ ^[1-9][0-9]*$ ]]; then
       st=$((128 + sig_n))
     fi
     # The runner's line of the file, only in the form case_times() writes; else (no line: a case not timed) the shell's.
