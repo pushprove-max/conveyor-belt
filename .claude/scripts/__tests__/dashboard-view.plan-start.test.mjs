@@ -5,6 +5,7 @@ import { deliver, next, settle, full, cases, advance, $, LIST, read, cssRule, cs
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+const composerClick = (w) => (label) => [...w.document.querySelectorAll('.new-plan button')].find((b) => b.textContent === label).click();
 
 // jsdom does not paint keyboard outlines or measure the prose column.
 test('invalid brief borders leave the keyboard ring visible and embedded prose stays readable', () => {
@@ -573,7 +574,7 @@ test('Back keeps the source and brief while Discard clears them without sending 
 
 test('Refine posts the reselected issue number after refresh, switching issues and Clear', async () => {
   const w = await started();
-  const click = (text) => [...w.document.querySelectorAll('.composer-card button')].find((b) => b.textContent === text).click();
+  const click = composerClick(w);
   w.issues = [];
   click('Load GitHub issue');
   await settle();
@@ -744,7 +745,7 @@ test('document paste attaches image items once on All Plans and leaves text and 
 test('Start Planning sends pasted and dropped images in order and leaves out the removed file', async () => {
   const w = await started();
   $(w, '#plan-back').click();
-  const click = (label) => [...w.document.querySelectorAll('.composer-card button')].find((b) => b.textContent === label).click();
+  const click = composerClick(w);
   click('New idea');
   click('Load GitHub issue');
   assert.ok($(w, '#composer-issue-pane'));
@@ -1362,7 +1363,7 @@ test('Saved Plan card shows live planner spend and patches .saved-card-spend in 
   await settle(); await settle();
   const card = (id) => $(w, `#plan-title-${id}`)?.closest('.saved-card');
   const studio = $(w, '.plan-studio');
-  assert.equal(card(running.id).querySelector('.saved-card-spend')?.textContent, '· $1.38', 'running card shows settled + live spend');
+  assert.equal(card(running.id).querySelector('.chip.saved-card-spend')?.textContent, '$1.38 / $5.00', 'running card shows settled + live spend');
   assert.equal(card(unpriced.id).querySelector('.saved-card-spend'), null, 'unpriced card omits spend');
 
   // Live poll changes only live.usd / spent: patchLive updates .saved-card-spend in place without rebuilding .plan-studio.
@@ -1373,14 +1374,14 @@ test('Saved Plan card shows live planner spend and patches .saved-card-spend in 
   advance(w, 2000);
   await settle(); await settle();
   assert.equal($(w, '.plan-studio'), studio, 'live spend poll patches Saved plans in place');
-  assert.equal(card(running.id).querySelector('.saved-card-spend')?.textContent, '· $2.00', 'running card updates live spend in place');
-  assert.equal(card(unpriced.id).querySelector('.saved-card-spend')?.textContent, '· $0.25', 'newly priced card inserts spend in place');
+  assert.equal(card(running.id).querySelector('.chip.saved-card-spend')?.textContent, '$2.00 / $5.00', 'running card updates live spend in place');
+  assert.equal(card(unpriced.id).querySelector('.chip.saved-card-spend')?.textContent, '$0.25 / $5.00', 'newly priced card inserts spend in place');
 
   // Settling the run keeps settled spend without double-counting a lingering live.usd.
   listNow = [{ ...running, state: 'done', spent: 2.0, live: { ...running.live, alive: false } }, { ...unpriced, spent: 0.25 }];
   advance(w, 2000);
   await settle(); await settle();
-  assert.equal(card(running.id).querySelector('.saved-card-spend')?.textContent, '· $2.00', 'settled card does not double-count');
+  assert.equal(card(running.id).querySelector('.chip.saved-card-spend')?.textContent, '$2.00 / $5.00', 'settled card does not double-count');
 });
 
 function twoProjects() {
@@ -1517,7 +1518,7 @@ test('loaded GitHub issue body renders formatted Markdown safely in #gh-sel-body
       '<b>literal</b>',
     ].join('\n'),
   }];
-  const click = (text) => [...w.document.querySelectorAll('.composer-card button')].find((b) => b.textContent === text).click();
+  const click = composerClick(w);
   click('Load GitHub issue');
   await settle();
   click('#4100 area:board Render issue Markdown');

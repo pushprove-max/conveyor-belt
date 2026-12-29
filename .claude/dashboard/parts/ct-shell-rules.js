@@ -21,6 +21,8 @@
   // views are parts/rules-studio.js's own: it shows their panels, and picks the view when the address names none.
   // Needs you is in the Action Dock on every view (DOCKED, below), in no view.
   const SUBS = {
+    plan: [['brief', '1. Brief & Plans', ['plan']], ['decisions', '2. Decisions', ['plan']],
+      ['draft', '3. Draft & Review', ['plan']], ['file', '4. Preflight & File', ['plan']]],
     live: [['active', 'On the Belt', ['board-loop', 'belt']], ['push', 'Push & Checks', ['board-push']], ['release', 'Release', ['release']],
       ['landed', 'Landed Today', ['landed']], ['declined', 'Declined Findings', ['declined']], ['lanes', 'Lanes', ['lanes']]],
     queue: [['board', 'Held & Queued', ['board']], ['issues', 'All Open Issues', ['rules-issues']], ['umbrellas', 'Umbrellas', ['board']],
@@ -48,12 +50,8 @@
     const shared = new Set(Object.values(SUBS).flat().flatMap(([, , group]) => group?.length > 1 ? group : []));
     return Array.from(ids).filter((id) => !shared.has(id));
   }
-  function pageTitle(dest, sub, step) {
+  function pageTitle(dest, sub) {
     if (dest === 'belt3d') return 'Interactive 3D Factory Floor';
-    if (dest === 'plan') {
-      return ({ 'plan-back': '1. Brief & Plans', 'plan-stage-2': '2. Decisions', 'plan-document': '3. Draft & Review',
-        'plan-file-step': '4. Preflight & File' })[step] || 'Plan';
-    }
     return subOf(dest, sub)?.[1] || destOf(dest)[1];
   }
   const firstSub = (dest) => (OWN.has(dest) || !subsOf(dest).length ? null : subsOf(dest)[0][0]);
@@ -95,13 +93,11 @@
   }
   // An address that names a destination by its key in ?tab= where its app.js tab has another name (a link at
   // ?tab=benchmarks&view=compare): the destination's own address (addressOf), at the address's view when the
-  // destination has that view, else at its first. Queue links also name the view in #queue/<view>.
+  // destination has that view, else at its first. Queue and Plan also accept #destination/view.
   function destAddress(href) {
     const u = new URL(href), d = destOf(u.searchParams.get('tab'));
-    if (u.hash.startsWith('#queue/')) {
-      const sub = u.hash.slice('#queue/'.length);
-      if (subOf('queue', sub)) return addressOf(href, 'queue', sub);
-    }
+    const [, dest, sub] = /^#(queue|plan)\/([^/]+)$/.exec(u.hash) || [];
+    if (dest && subOf(dest, sub)) return addressOf(href, dest, sub);
     if (!d || d[0] === d[2]) return null;
     const view = u.searchParams.get('view');
     return addressOf(href, d[0], subOf(d[0], view) ? view : firstSub(d[0]));
@@ -534,7 +530,8 @@
     const rec = obj(p) || {}, o = obj(opts) || {};
     const modelName = typeof o.modelName === 'function' ? o.modelName : (m) => m;
     const amount = planSpendAmount(rec);
-    const spend = amount !== null && typeof o.money === 'function' ? o.money(amount) : null;
+    const spend = amount !== null && typeof o.money === 'function'
+      ? o.money(amount) + (num(rec.planusd) && rec.planusd > 0 ? ' / ' + o.money(rec.planusd) : '') : null;
     const cli = typeof rec.cli === 'string' && rec.cli.trim() ? rec.cli.trim() : '';
     const rawModel = typeof rec.model === 'string' && rec.model.trim() ? bareModel(cli, rec.model.trim()) : '';
     const model = rawModel ? modelName(rawModel) : '';

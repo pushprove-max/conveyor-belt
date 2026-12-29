@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Plan 4-step workflow subbar, composer expectations, Saved Plan card metadata and Empty Trash.
+// Plan page tabs, composer expectations, Saved Plan card metadata and Empty Trash.
 import assert from 'node:assert/strict';
 import { deliver, settle, full, cases, advance, cssAt, cssBlock, cssRule, cssVars, contrast, $ } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
@@ -34,7 +34,7 @@ const ISSUES = [
 const reply = (list) => () => ({ ok: true, status: 200, json: () => Promise.resolve(list) });
 const type = (w, sel, v) => { const f = $(w, sel); f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true })); };
 
-// Bug it catches (#3609 D1): Plan subbar showed only 3 unnumbered tabs without a 4-step workflow progression,
+// Bug it catches: the Plan steps lived inside the panel without shell navigation or counts,
 // mislabeled archived plans, or implied that starting a plan changes GitHub.
 test('Plan shows four steps, names saved cards and explains GitHub confirmation for both sources', async () => {
   const drafted = {
@@ -42,6 +42,8 @@ test('Plan shows four steps, names saved cards and explains GitHub confirmation 
     id: 'fedcba987654',
     title: 'Workflow stepper rollout',
     decisions: [{ id: 'D-01', title: 'Store', chosen: 'A', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] }],
+    round: { round: 1, state: 'done', key: { planRev: 1 }, seats: [],
+      findings: [{ id: 'F1', severity: 'P1', seat: 1, title: 'Check the title' }] },
     batchFresh: true,
     batch: [{ at: 1, title: 'Add stepper', body: '## Done when\n- Shown.', ui: false, mockupLines: null, mockupRanges: null,
       batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }],
@@ -64,14 +66,18 @@ test('Plan shows four steps, names saved cards and explains GitHub confirmation 
   assert.equal(expectNote().textContent, notice);
   $(w, '#gh-3341').click();
   assert.equal(expectNote().textContent, notice);
-  const stepLabels = () => [...w.document.querySelectorAll('.subtabs button')].map((b) => b.textContent);
-  assert.deepEqual(stepLabels(), ['1. Brief & Plans', '2. Decisions (0/0)', '3. Draft & Review', '4. Preflight & File']);
+  const tabs = () => Array.from(w.document.querySelectorAll('#subribbon [role=tab]'));
+  const counts = () => tabs().map((tab) => tab.querySelector('.sub-count').textContent);
+  assert.deepEqual(tabs().map((b) => b.firstChild.textContent), ['1. Brief & Plans', '2. Decisions', '3. Draft & Review', '4. Preflight & File']);
+  assert.deepEqual(counts(), ['3', '0/0', '0', '0']);
+  assert.equal($(w, '.plan-studio .subtabs'), null);
   assert.equal($(w, '#plan-back').getAttribute('aria-current'), 'step');
   assert.equal($(w, '#plan-file-step').disabled, true, 'Step 4 stays disabled for a plan with no draft');
   assert.equal($(w, '.subbar-crumb-label').textContent, 'Plan:');
   // Opening the drafted plan shows Open breadcrumb and enables Step 4.
   $(w, `#plan-resume-${drafted.id}`).click();
-  assert.deepEqual(stepLabels(), ['1. Brief & Plans', '2. Decisions (1/1)', '3. Draft & Review', '4. Preflight & File']);
+  assert.deepEqual(counts(), ['3', '1/1', '1', '1']);
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'decisions');
   assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'step');
   assert.equal($(w, '#plan-file-step').disabled, false, 'Step 4 enables once a draft exists');
   assert.equal($(w, '.subbar-crumb-label').textContent, 'Open:');
@@ -79,7 +85,8 @@ test('Plan shows four steps, names saved cards and explains GitHub confirmation 
   $(w, '#plan-file-step').click();
   assert.equal($(w, '#plan-file-step').getAttribute('aria-current'), 'step');
   assert.ok($(w, '#plan-file-preview'), 'clicking Step 4 opens the preflight and filing section');
-  assert.ok($(w, '.subbar #plan-back.done'));
+  assert.ok($(w, '#subribbon #plan-back.done'));
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'file');
   $(w, '#plan-switch').click();
   assert.equal($(w, '#plan-switch').getAttribute('aria-expanded'), 'true');
   $(w, `#plan-switch-${PLAN.id}`).click();
@@ -93,6 +100,27 @@ test('Plan shows four steps, names saved cards and explains GitHub confirmation 
   assert.equal($(w, '#plan-subbar-target').textContent, 'Old archived plan');
   $(w, '#plan-back').click();
   assert.ok($(w, `.saved-card.is-selected #plan-title-${archived.id}`), 'the archived selection must survive Back');
+});
+
+test('Plan step links wait for the list and disabled File cannot leave Draft by click or arrow', async () => {
+  const w = v2({ query: '#plan/draft' });
+  w.plansReply = reply([PLAN]);
+  deliver(w, full());
+  await settle(); await settle();
+  assert.ok($(w, '#plan-document-view'));
+  const active = () => $(w, '#subribbon [aria-selected=true]').dataset.sub;
+  assert.equal(active(), 'draft');
+  $(w, '#plan-file-step').click();
+  assert.equal(active(), 'draft');
+  $(w, '#plan-document').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  assert.equal(active(), 'brief');
+  assert.ok($(w, '#plan-brief'));
+  w.history.pushState(null, '', '#plan/decisions');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  assert.ok($(w, '.plan-decisions'));
+  w.history.pushState(null, '', '#plan/brief');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  assert.ok($(w, '#plan-brief'));
 });
 
 // Bug it catches (#3609 D2): Saved Plan cards showed bare `0 / 3` pills without spend or CLI/model, wrapped Open -> onto
@@ -114,22 +142,26 @@ test('Saved Plan cards show stage badges, spend, model, non-wrapping footer rule
   w.document.head.append(style);
   const card = $(w, `.saved-card:has(#plan-title-${active.id})`);
   assert.equal(card.getAttribute('aria-labelledby'), card.querySelector('.plan-title').id);
-  const status = card.querySelector('.saved-card-head > .chip-info:not(.cat-pill)');
+  // The project belongs beside the title. Stage and costs used to compete with it or run together as text.
+  assert.equal(card.querySelector('.saved-card-head > .chip-quiet').textContent, 'sample');
+  const status = card.querySelector('.saved-card-meta > .chip-info');
   assert.equal(status.textContent, 'Decisions 0/3');
   assert.equal(w.getComputedStyle(status).whiteSpace, 'normal');
   assert.equal(w.getComputedStyle(status).flexShrink, '0', 'long titles must not squeeze Decisions mid-word');
   assert.equal(w.getComputedStyle($(w, '#btn-shot-attach')).minHeight, '26px', 'composer defaults must respect btn-xs');
-  assert.equal(card.querySelector('.saved-card-spend').textContent, '· $2.73');
-  assert.equal(card.querySelector('.saved-card-seat').textContent, '· claude · claude-opus-5-5');
+  assert.equal(card.querySelector('.chip.saved-card-spend').textContent, '$2.73 / $5.00');
+  // The quiet icon looks like a minus sign before the amount.
+  assert.equal(w.getComputedStyle(card.querySelector('.saved-card-spend > .ico')).display, 'none');
+  assert.equal(card.querySelector('.chip.saved-card-seat').textContent, 'claude · claude-opus-5-5');
   assert.equal(w.getComputedStyle(card.querySelector('.saved-card-foot')).flexWrap, 'nowrap');
   assert.equal(w.getComputedStyle(card.querySelector('.saved-card-open')).whiteSpace, 'nowrap');
   assert.equal(w.getComputedStyle(card.querySelector('.saved-card-open')).flexShrink, '0');
   // Archived card keeps Unarchive + non-wrapping Open -> and labeled Archived badge.
   $(w, '#plan-filter-Archived').click();
   const archCard = $(w, `.saved-card:has(#plan-title-${archived.id})`);
-  assert.equal(archCard.querySelector('.saved-card-head > .chip-quiet:not(.cat-pill)').textContent, 'Archived');
-  assert.equal(archCard.querySelector('.saved-card-spend').textContent, '· $1.50');
-  assert.equal(archCard.querySelector('.saved-card-seat').textContent, '· codex · gpt-6.2-sol');
+  assert.equal(archCard.querySelector('.saved-card-meta > .chip-quiet:not(.saved-card-seat, .saved-card-spend)').textContent, 'Archived');
+  assert.equal(archCard.querySelector('.saved-card-spend').textContent, '$1.50 / $5.00');
+  assert.equal(archCard.querySelector('.saved-card-seat').textContent, 'codex · gpt-6.2-sol');
   assert.equal(w.getComputedStyle(archCard.querySelector('.saved-card-foot')).flexWrap, 'nowrap');
   assert.equal(w.getComputedStyle(archCard.querySelector('.saved-card-open')).whiteSpace, 'nowrap');
   // Load GitHub Issue displays open issue count and updates it as the user filters.

@@ -1468,16 +1468,20 @@ On wider screens it returns to the state it had before you opened **Plan**.
 ## Plan page
 
 **Plan** opens on **1. Brief & Plans**, which holds the new-plan composer and the saved plans list. With several projects and **Show** at all projects, click the project name in the heading to switch projects. When **Show** filters the Board to one project, a project menu appears above the draft and changes only Plan.
-Write your brief in **Start a Plan**. If you have saved plans, click that heading to fold or reopen the form.
+To the right of **Start a Plan**, choose **New idea** or **Load GitHub issue**.
+When you see all projects, use the project menu beside these buttons to choose where to start the plan.
+If you have saved plans, click **Start a Plan** to fold or reopen the form.
 The highlighted card shows which plan the steps open.
 
-Choose **Active**, **Archived** or **Trash**. The counts cover the whole project. Search by name, id,
+To the right of **Saved Plans**, choose **Active**, **Archived** or **Trash**.
+The counts cover the whole project. Search by name, id,
 description or issue number. The most recently changed plan comes first. When a search matches no plans,
 **Clear search** clears the search box. When **Active** is empty while **Archived** or **Trash** holds plans,
 the list shows **No active plans yet** and offers **View Archived** when archived plans exist. Empty **Archived**
 and **Trash** lists show **No archived plans** and **Trash is empty**.
 
-Each card shows the name, description, a labeled stage badge (**Decisions 0/3**, **Decisions 3/3**, **Draft ready**, **Preflight passed**, **Filed**, **Running**, **Archived** or **Trash**), total spend, CLI and model, and time of the last change. It also shows the issue number
+Each card shows the project beside the plan name. Below the name and description, you can see the CLI and model,
+total spend and budget cap, stage (**Decisions 0/3**, **Decisions 3/3**, **Draft ready**, **Preflight passed**, **Filed**, **Running**, **Archived** or **Trash**) and time of the last change. The card also shows the issue number
 and screenshot count when present. A plan with no name shows the drafted plan heading, the first line of the brief, or **Plan** and the id.
 Click **Open →** to read **2. Decisions** for free. **1. Brief & Plans** keeps your search and filter. On a phone or touch screen, a card's buttons are larger, and on a narrow screen they wrap onto more lines.
 If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
@@ -1514,7 +1518,16 @@ If one automatic check times out or the host is busy, the Board marks the last l
 You can still change plans. If the next check also fails, you can only read plans or click **Stop** until a check succeeds.
 If the Board cannot refresh the list after a change, it blocks further changes at once. Only admins can change plans.
 
-The top bar shows four plan steps: **1. Brief & Plans**, **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**. **1. Brief & Plans** returns to the composer and saved plans list. **2. Decisions** shows how many choices you made and how many there are.
+The four tabs at the top of **Plan** show the steps. Each tab has a count.
+
+- **1. Brief & Plans** shows how many plans you have outside Trash.
+- **2. Decisions** shows how many choices you made and how many there are.
+- **3. Draft & Review** counts open findings in the latest review.
+- **4. Preflight & File** counts the issues in the draft.
+
+Open a step with its tab or add `#plan/brief`, `#plan/decisions`, `#plan/draft` or `#plan/file` to the Board address.
+You need a selected plan for the last three tabs. The fourth tab stays off until you have a draft or filing record.
+
 Click **3. Draft & Review** to read the saved draft, revise it or run an optional review. Click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Revise**.
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft
 when the planner finishes. To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
@@ -1544,7 +1557,7 @@ You can still copy an earlier answer while you wait to retry.
 **Save draft** and **Cancel** stay at the bottom as you scroll. If you changed the plan or an issue, Escape, **Cancel** and **Close** ask before discarding your edits.
 Escape has no effect while the Board saves. If a save fails, your edits stay in the dialog and focus moves to **Copy my edits**.
 Click **Copy my edits** to copy the plan and issues as JSON. Click **Load latest** and confirm to replace your edits with the saved draft.
-On **1. Brief & Plans**, the short title beside the steps identifies the selected plan. In an open plan, click **Saved plans** to switch plans. A check mark shows each completed step.
+On **1. Brief & Plans**, the short title below the tabs identifies the selected plan. In an open plan, click **Saved plans** to switch plans. A check mark shows each completed step.
 Before you open a plan, the later steps target only an active plan: a running active plan first, else the first active plan.
 After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **1. Brief & Plans** also clears the target.
 Use the **Planner** menus to pick a CLI, then a model and an effort. The choices depend on the previous menu.

@@ -169,8 +169,9 @@ test('All Plans keeps the decision count, Planner menus follow the roster and St
   const decisions = Array.from({ length: 5 }, (_, i) => ({ ...RUNNING.decisions[0], id: 'D-' + (i + 1), chosen: i < 4 ? 'A' : '' }));
   const p = { ...RUNNING, decisions, cli: 'codex', model: 'gpt-6.1-sol', effort: 'low' };
   const w = await onPlan([p]);
-  const tabs = () => Array.from(w.document.querySelectorAll('.subtabs button'));
-  assert.deepEqual(tabs().map((b) => b.textContent), ['1. Brief & Plans', '2. Decisions (4/5)', '3. Draft & Review', '4. Preflight & File']);
+  const tabs = () => Array.from(w.document.querySelectorAll('#subribbon [role=tab]'));
+  assert.deepEqual(tabs().map((b) => b.firstChild.textContent), ['1. Brief & Plans', '2. Decisions', '3. Draft & Review', '4. Preflight & File']);
+  assert.equal(tabs()[1].querySelector('.sub-count').textContent, '4/5');
   assert.equal(tabs()[3].disabled, true);
   tabs()[0].click();
   assert.ok($(w, '.plan-resume'));
@@ -261,7 +262,7 @@ test('the brief stays left aligned and only a drag shows a dashed outline, with 
   const card = cssRule('.composer-card');
   assert.doesNotMatch([card.border, card.outline].join(' '), /dashed/);
   assert.match(cssRule('.composer-card.drag-over').outline, /dashed/);
-  assert.match(cssRule('.subtab.done::before').content, /✓/);
+  assert.match(cssRule('.sub-tab.done::before').content, /✓/);
 });
 
 test('Saved plans isolates projects and opens each saved plan and the inline draft without a write', async () => {
@@ -502,7 +503,9 @@ test('All Plans keeps phone padding and Decisions highlights the saved column an
   w.document.head.append(style);
   const css = (sel) => w.getComputedStyle($(w, sel));
   $(w, '#plan-back').click();
-  const padding = ['.plan-resume-row', '.plan-filters'].map((s) => css(s).padding);
+  // Padding the header like a card indents Saved Plans past the search box on phones.
+  assert.equal(css('.plan-resume-row').padding, '10px');
+  assert.equal(css('.plan-filters').paddingLeft, '0px');
   // Custom filters lost the shared phone touch target.
   for (const id of ['filter-Active', 'filter-Archived', 'filter-Trash', 'query']) {
     assert.ok(parseFloat(css(`#plan-${id}`).minHeight) >= 44, id);
@@ -511,7 +514,6 @@ test('All Plans keeps phone padding and Decisions highlights the saved column an
   assert.ok($(w, '.compare-wrap'));
   const row = w.getComputedStyle($(w, '#plan-clear').parentElement);
   const chosen = css('.cmp-table td');
-  assert.deepEqual(padding, ['10px', '10px']);
   assert.equal(chosen.backgroundColor, 'rgb(224, 243, 232)');
   assert.equal(css('.cmp-table td:last-child').backgroundColor, 'rgba(0, 0, 0, 0)');
   assert.equal(css('.badge-rec').backgroundColor, 'rgb(229, 235, 253)');
@@ -536,7 +538,8 @@ test('long names and four choices keep the active decision, comparison scroll, n
   w.document.head.append(style);
   const click = (sel, label) => {
     const b = $(w, sel);
-    assert.equal((b.closest('.opt-card') || b).textContent.trim(), label);
+    const target = b.closest('.opt-card') || b;
+    assert.equal(target.matches('[role=tab]') ? target.firstChild.textContent : target.textContent.trim(), label);
     b.focus(); b.click();
   };
   const labels = options.map((o) => `Option ${o.id} ${o.name} ${o.summary} Watch out for ${o.cons}`);
@@ -560,7 +563,15 @@ test('long names and four choices keep the active decision, comparison scroll, n
     const css = (sel) => w.getComputedStyle($(w, sel));
     // An unclosed Plan rule nested the rest of the sheet and stripped the Board header of its layout.
     assert.equal(css('.topbar').display, 'flex');
+    // Only the selected shell tab is in the tab order. Left must still reach Brief.
+    const current = $(w, '#plan-stage-2');
+    assert.equal(current.tabIndex, 0);
+    assert.equal($(w, '#plan-back').tabIndex, -1);
+    current.focus();
+    current.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    assert.equal(w.document.activeElement, $(w, '#plan-back'));
     assert.equal($(w, '#plan-back').tabIndex, 0);
+    $(w, '#plan-stage-2').click();
     click('#plan-back', '1. Brief & Plans');
     assert.equal(w.document.activeElement.id, 'plan-brief', 'focus returns to the open composer');
     assert.equal($(w, '.plan-title').textContent, p.name);

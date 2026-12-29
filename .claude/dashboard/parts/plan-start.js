@@ -195,7 +195,7 @@
       ' to paste from clipboard, drag & drop images here, or attach files.');
     hint.append(h('strong', null, 'Screenshots:'), keys);
     const picker = shotPicker(h, card, api);
-    top.append(hint, picker, button(h, '+ Attach image', 'btn btn-xs', 'btn-shot-attach', dr.busy, () => picker.click()));
+    top.append(picker, button(h, '+ Attach image', 'btn btn-xs', 'btn-shot-attach', dr.busy, () => picker.click()), hint);
     const thumbs = thumbnails(h, api, shots, (shot, i) => {
       const remove = button(h, '×', 'shot-remove', 'plan-remove-' + i, dr.busy, () => {
         shots.splice(i, 1);
@@ -212,7 +212,7 @@
   }
   function composerHead(h, api) {
     const { dr, src } = api;
-    const tabs = h('div', 'mode-seg');
+    const tabs = h('div', 'ct-seg');
     tabs.setAttribute('role', 'group');
     tabs.setAttribute('aria-label', 'New plan source');
     for (const [key, label] of [['prompt', 'New idea'], ['issue', 'Load GitHub issue']]) {
@@ -250,7 +250,7 @@
     return wrap;
   }
   function briefLabel(h, brief, text) {
-    const label = h('label', null, text);
+    const label = h('label', brief.id === 'plan-brief' ? 'sr-only' : null, text);
     label.htmlFor = brief.id;
     return label;
   }
@@ -307,8 +307,9 @@
       });
     }
   }
-  function composerFoot(h, api, seat, dr, startErr, startBtn) {
-    const foot = h('div', 'composer-foot');
+  function composerFoot(h, api, card, count, startErr, startBtn) {
+    const { seat, dr } = api;
+    const foot = h('div', 'composer-foot'), strip = screenshots(h, card, api);
     const summary = h('div', 'shot-hint');
     const actions = h('div', 'plan-bar-row');
     if (seat) summary.append(h('span', null, `Uses ${seat.cli} · ${seat.model} (${seat.effort})`));
@@ -318,7 +319,8 @@
     if (summary.childNodes.length) summary.append('·');
     summary.append(keyHint);
     actions.append(api.discard, startErr, startBtn);
-    foot.append(summary, actions);
+    if (count) foot.append(count);
+    foot.append(summary, strip, actions);
     return foot;
   }
   const selectedIssue = (dr, repo) => dr.issues?.repo === repo && dr.issues?.rows?.find((x) => `#${x.number}` === dr.record);
@@ -326,7 +328,6 @@
     const { dr, src, seat } = api;
     const card = h('section', 'plan-stage plan-start composer-card');
     card.dataset.stage = '1';
-    card.append(composerHead(h, api));
     const issue = src[0] === 'issue';
     const selected = issue && selectedIssue(dr, dr.targetRepo);
     const action = selected ? `Refine ${dr.record}` : issue ? 'Load & refine issue' : 'Start planning';
@@ -353,12 +354,10 @@
       applyBriefValidation(ctx, brief, startErr, issue, briefValidation(dr, gateOpts, gate));
       api.discard.disabled = Boolean(dr.busy || !CT().planDraftState(dr).hasDraft);
     };
-    const projectEl = projectField(h, dr, api);
-    if (projectEl) card.append(projectEl);
     if (api.problem) card.append(h('p', 'why-block', api.problem));
     if (issue) card.append(issuePane(h, ctx, api, selected, brief, count));
-    else card.append(briefLabel(h, brief, 'Brief'), brief, count);
-    card.append(screenshots(h, card, api));
+    else card.append(briefLabel(h, brief, 'Brief'), brief);
+    card.append(composerFoot(h, api, card, issue ? null : count, startErr, startBtn));
     update();
     bindBrief(brief, dr, issue, update, api.edited);
     brief.addEventListener('keydown', (e) => {
@@ -366,10 +365,10 @@
       e.preventDefault();
       if (!dr.busy && !startBtn.disabled) startBtn.click();
     });
-    card.append(composerFoot(h, api, seat, dr, startErr, startBtn));
     return composerBox(h, api, card);
   }
-  function composerBox(h, { saved, dr }, card) {
+  function composerBox(h, api, card) {
+    const { saved, dr } = api;
     const box = h(saved ? 'details' : 'section', 'new-plan');
     const heading = h(saved ? 'summary' : 'h2', null, 'Start a Plan');
     heading.id = 'plan-new';
@@ -377,7 +376,11 @@
       box.open = dr.composing !== false || CT().planDraftState(dr).hasDraft;
       heading.addEventListener('click', () => { dr.composing = !box.open; });
     }
-    box.append(heading, card);
+    const tools = h('div', 'composer-tools');
+    const project = projectField(h, dr, api);
+    if (project) tools.append(project);
+    tools.append(composerHead(h, api));
+    box.append(heading, tools, card);
     return box;
   }
   // The price per 1M tokens of a seat's model, as its tile on Model prices gives it (parts/rules-prices.js seatPrice,

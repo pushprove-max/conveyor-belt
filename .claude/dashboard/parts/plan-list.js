@@ -58,7 +58,7 @@
       pills.set(name, { btn: b, countEl });
       group.append(b);
     }
-    controls.append(group, search);
+    controls.append(h('h2', null, 'Saved Plans'), group);
     const sync = (nextCounts) => {
       if (search.value !== state.q) search.value = state.q;
       for (const [name, { btn, countEl }] of pills) {
@@ -68,7 +68,7 @@
         if (countEl) countEl.textContent = String(nextCounts[name]);
       }
     };
-    return { controls, sync };
+    return { controls, search, sync };
   }
   function moveButton(h, ctx, api, p, dr) {
     const ms = window.PLAN_ACTIONS.moveState(p, api.repo, api.hostRepos, { locked: api.locked, inFlight: api.inFlight(p) });
@@ -133,13 +133,13 @@
     if (edit.rev !== p.planRev) form.append(h('p', 'board-danger', 'This plan changed. Cancel and edit the latest version.'));
     return form;
   }
-  function planHead(h, ctx, { p, title, badge, tone }) {
+  function planHead(h, ctx, { p, title }, repo) {
     const head = h('div', 'saved-card-head'), info = h('div', 'plan-list-info');
     const name = h('strong', 'plan-title');
     name.id = `plan-title-${p.id}`;
     info.append(ctx.text.fill(name, title, '', new Set(), 'title'));
     if (p.issueNum) info.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
-    head.append(info, ctx.chip(badge, tone));
+    head.append(info, ctx.chip(repo, 'quiet'));
     return head;
   }
   function planRow(h, ctx, api, item, state, change, blocked) {
@@ -157,13 +157,19 @@
       }, () => change(p, 'rename', { name: edit.name, description: edit.description })));
       return row;
     }
-    row.append(planHead(h, ctx, item));
+    row.append(planHead(h, ctx, item, api.repo));
     if (typeof p.description === 'string' && p.description) row.append(ctx.text.fill(h('p'), p.description, '', new Set(), 'reason'));
     const meta = h('div', 'saved-card-meta'), foot = h('div', 'saved-card-foot'), acts = h('div', 'card-icon-acts');
+    if (seat) {
+      const model = ctx.chip('', 'quiet');
+      model.classList.add('saved-card-seat');
+      ctx.text.fill(model.lastElementChild, seat, '', new Set(), 'title');
+      meta.append(model);
+    }
+    if (spend) meta.append(spendChip(ctx, spend));
+    meta.append(ctx.chip(item.badge, item.tone));
+    if (shots) meta.append(ctx.chip(`🖼 ${shots} screenshot${shots === 1 ? '' : 's'}`, 'quiet'));
     meta.append(label, ctx.since(when, ' ago'));
-    if (spend) meta.append(h('span', 'saved-card-spend', `· ${spend}`));
-    if (seat) meta.append(ctx.text.fill(h('span', 'saved-card-seat'), `· ${seat}`, '', new Set(), 'title'));
-    if (shots) meta.append(h('span', null, `· 🖼 ${shots} screenshot${shots === 1 ? '' : 's'}`));
     foot.append(acts);
     const action = (act, label, fn = () => change(p, act)) => {
       const danger = act === 'delete' || act === 'purge';
@@ -183,10 +189,15 @@
       if (p.archivedAt) action('unarchive', 'Unarchive');
       else action('archive', 'Archive');
       action('delete', 'Delete');
-      foot.append(api.button(h, 'Open →', 'btn btn-primary btn-xs saved-card-open', `plan-resume-${p.id}`, false, () => openPlan(api, p)));
+      foot.prepend(api.button(h, 'Open →', 'btn btn-primary btn-xs saved-card-open', `plan-resume-${p.id}`, false, () => openPlan(api, p)));
     }
     row.append(meta, foot);
     return row;
+  }
+  function spendChip(ctx, spend) {
+    const chip = ctx.chip(spend, 'quiet');
+    chip.classList.add('saved-card-spend');
+    return chip;
   }
   function trashBarEl(h, ctx, api, r, draft, blocked) {
     const trashBar = h('div', 'plan-trash-bar');
@@ -226,7 +237,6 @@
     const initial = compute();
     const box = h('section', 'plan-resume');
     box.setAttribute('aria-label', 'Saved plans');
-    box.append(h('h2', 'board-head', 'Saved Plans'));
     const blocked = Boolean(!r.list || r.failed || r.readOnly);
     if (draft.listNotice) {
       const status = h('div', 'plan-bar plan-trash-status', draft.listNotice);
@@ -236,12 +246,13 @@
     let trashBar = null, emptyEl = null;
     const change = (p, act, fields) => changePlan(h, ctx, api, r, draft, p, act, fields);
     const grid = h('div', 'plans-grid');
-    const { controls, sync } = filters(h, api, state, initial.counts, Boolean(r.list), () => patch());
+    const { controls, search, sync } = filters(h, api, state, initial.counts, Boolean(r.list), () => patch());
+    box.prepend(controls);
     const apply = (data) => {
       const { counts, rows } = data || compute();
       const nowBlocked = Boolean(!r.list || r.failed || r.readOnly);
       sync(counts);
-      trashBar = syncTrashBar(h, ctx, api, r, draft, nowBlocked, controls, trashBar, state.filter === 'Trash' && counts.Trash > 0);
+      trashBar = syncTrashBar(h, ctx, api, r, draft, nowBlocked, search, trashBar, state.filter === 'Trash' && counts.Trash > 0);
       emptyEl = syncEmpty(h, ctx, api, state, counts, grid, emptyEl, Boolean(!r.failed && r.list && !rows.length), patch);
       grid.replaceChildren(...rows.map((row) => planRow(h, ctx, api, row, state, change, draft.busy || nowBlocked)));
     };
@@ -249,7 +260,7 @@
       apply();
       api.syncListFilter();
     }
-    box.append(controls);
+    box.append(search);
     if (draft.missing) box.append(h('p', 'plan-list-status', `Plan ${draft.missing} is no longer available. Your draft stays with that plan.`));
     if (blocked || r.stale) {
       const status = h('div', 'plan-list-status');
@@ -538,5 +549,5 @@
     else dialog.open = true;
     ctx.focusQuiet(field);
   }
-  window.PLAN_LIST = { actions, changePlan, confirm, moveDialog, emptyTrash, renderList, lock, lockRun, picker, isLostReply };
+  window.PLAN_LIST = { actions, changePlan, confirm, moveDialog, emptyTrash, renderList, spendChip, lock, lockRun, picker, isLostReply };
 })();
