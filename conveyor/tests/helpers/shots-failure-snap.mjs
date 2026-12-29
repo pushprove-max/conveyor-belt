@@ -107,9 +107,9 @@ export function buildFailureSnapshot({ full, iso, now = Date.now() }) {
   const pushS = iso(now - 148800000), pushE = iso(now - 147600000);
   const noFixWhy = 'Every commit in that run was already on GitHub, so Conveyor could not tell which card broke them.';
   const pushCases = [
-    ...PUSH_FAILED.map(([file, name]) => ({
-      file, case: `${file}: ${name}`, verdict: 'fix', issue: null, why: noFixWhy, line: '', output: `exit 1 ${file}: ${name}`,
-    })),
+    ...PUSH_FAILED.map(([file, name]) => (file === 'coverage-gate'
+      ? { case: 'full-checks: chain lanes coverage-gate', verdict: 'fix', issue: null, why: noFixWhy, line: 'full-checks', output: `exit 1 ${file}: ${name}` }
+      : { file, case: `${file}: ${name}`, verdict: 'fix', issue: null, why: noFixWhy, line: '', output: `exit 1 ${file}: ${name}` })),
     ...PUSH_FLAKY.flatMap(([file, names]) => names.map((name) => ({ file, case: `${file}: ${name}`, verdict: 'flaky', output: `passed alone ${file}: ${name}` }))),
   ];
   d.panels.board.data = {
