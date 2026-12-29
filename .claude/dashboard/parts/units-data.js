@@ -165,8 +165,8 @@
       return { name, state };
     });
     const step = track?.steps?.[at];
-    const name = c.step === 'lint' ? 'Lint' : step?.ready ? `${names[at]}: getting ready` : names[at];
     const activityStep = window.DASH_WORKER.step(c, names[at]);
+    const name = c.step === 'lint' || c.step === 'fit' ? activityStep : step?.ready ? `${names[at]}: getting ready` : names[at];
     const preparingTest = at === 3 && step?.ready;
     const since = preparingTest ? null : track?.since || c.stepAt;
     const elapsed = seconds(since);
@@ -314,7 +314,8 @@
       const needsFix = error.kind === 'check' && fix?.state !== 'landed';
       const commit = error.sha?.slice(0, 7);
       const name = fix?.name || byCard.get(fix?.card)?.name || (commit ? 'Main is red (' + commit + ')' : fix?.card || unknown);
-      const state = fix?.state, step = names[window.DASH_APP.stepAt(fix?.step || state)];
+      const state = fix?.state, stage = fix?.step || state;
+      const step = stage === 'lint' || stage === 'fit' ? window.DASH_WORKER.step({ step: stage }) : names[window.DASH_APP.stepAt(stage)];
       facts.push(['First failure', failed?.[0] || error.check || unknown],
         ...rows(failed).slice(1).map(file => ['Also failed', file]),
         ['Fix card', step ? join('in ' + step, fix.since && formatAge(fix.since)) :

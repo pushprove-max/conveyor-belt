@@ -3,6 +3,7 @@
 LANEUNSERVED in lib/cardlanes.sh)."""
 import re
 
+from ..rowsview import START_STEP, latest_start
 from . import cards, upnext
 from .jqv import (
     alt,
@@ -22,7 +23,7 @@ from .snapdefs import gap, seatsof, sofar
 from .snapopen import pending
 from .track import reviews
 
-STEPOF = {"build": "build", "lint": "lint", "review": "review", "fix": "fix", "test": "tests", "rebase": "landing", "land": "landing"}
+STEPOF = {**START_STEP, "rebase": "landing"}
 
 
 def waitson(s, w):
@@ -70,9 +71,9 @@ def stepof(c, ld, w):
         return "waiting"
     if truth(c.get("proof")):
         return "proof"
-    log = g(c, "x", "log")
-    if log and log[-1].get("step") == "start" and log[-1].get("of") == "lint":
-        return "lint"
+    begun, _ = latest_start(each(g(c, "x", "log"), True))
+    if begun:
+        return STEPOF[begun["of"]]
     return alt(STEPOF.get(alt(g(c, "live", "step"), "")), g(c, "x", "at"))
 
 
@@ -160,10 +161,10 @@ def beltrow(s, c):
     gp = gap(c)
     rv = reviews(c)
     track = s.track(c, s.perr, rv, w)
-    start = g(track, "since") if st == "lint" else g(c, "live", "at")
+    start = g(track, "since") if st not in ("waiting", "push", "issue") else g(c, "live", "at")
     return {"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "step": st, "waitsOn": None if w is None else waitson(s, w),
             "gaveWay": None if ld else c.get("gaveWay"), "gaveWayFixing": truth(c.get("gaveWayFixing")) and not ld,
-            "review": alt(x.get("review"), jadd(c.get("reviews"), 1)) if st == "review" else None, "of": i["max"],
+            "review": x.get("review") if st == "review" else None, "of": i["max"],
             "stepAt": start if isinstance(start, str) else c.get("stepAt"), "landed": ld,
             "offCap": c.get("offCap") is True and not ld,
             "model": alt(alt(lm, {"build": g(i["m"], "claude"), "fix": g(i["m"], "claude"), "review": g(i["m"], "codex")}.get(st)), None),

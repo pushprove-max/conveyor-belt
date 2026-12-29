@@ -152,6 +152,16 @@ class Track(unittest.TestCase):
         rows = json.loads(jq(source("jq/rows.jq"), review, *self.rows_args))
         self.assertEqual([x.get("tail") for x in rows[0]["x"]["log"]], [tail], "rows.jq's log entry of the review")
 
+    def test_retry_clock_does_not_count_first_run_twice(self):
+        start = ln("start", "01:00:00", of="test")
+        live = {"step": "test", "before": 600, "at": "2026-11-10T01:10:00Z"}
+        card = {"card": "c-test", "issue": 7, "result": "", "step": "tests", "stepAt": start["time"],
+                "live": live, "x": {"at": "tests", "log": [start]}}
+        got = track.track(card, 3, None)
+        self.assertEqual(enc(got), jq(source("jq/track.jq") + " track(3; null)", card))
+        step = got["steps"][3]
+        self.assertEqual((step["n"], step["sec"], got["since"]), (2, 600, live["at"]))
+
     def test_steps_after_a_passed_review(self):
         """Bug caught (#2958): after a GO review the fit check and the lint after it have no step the track knows, so
         the card was drawn on Build, running, "writing the brief", as if it went back to its build. Each card: Build
@@ -256,6 +266,14 @@ class Track(unittest.TestCase):
         marks = {"done": "+", "now": ">", "skipped": "-", "failed": "!", "todo": "."}
         seen = {c["card"]: [t["label"], t["at"], "".join(marks[s["state"]] for s in t["steps"]), t["detailAt"]] for c, t in zip(cards, got)}
         self.assertEqual(seen, {"c-built": ["lint", 0, ">.....", 5], "c-linted": ["lint", 0, ">.....", 5], "c-fixed": ["lint", 0, ">.....", 7]})
+
+    def test_first_lint_fix_cannot_follow_review_zero(self):
+        log = [ln("picked", "01:00:00"), ln("build", "01:10:00"), ln("start", "01:10:01", of="lint", before="review"),
+               ln("lint", "01:10:02", result="findings", gate="review"), ln("start", "01:10:03", of="fix")]
+        card = {"card": "c-fix", "issue": 7, "step": "fix", "result": "", "x": {"at": "fix", "log": log}}
+        got = track.track(card, 3, None)
+        self.assertEqual((got["label"], got["steps"][1]["n"]), ("fix", 0))
+        self.assertEqual(enc(got), jq(source("jq/track.jq") + " track(3; null)", card))
 
     def test_lint_after_pretest_fix_does_not_count_extra_fix_round(self):
         """Self-heals entry h041438dfc35b. Bug caught: after a fix for a failed pre-review test, lintgate() writes a

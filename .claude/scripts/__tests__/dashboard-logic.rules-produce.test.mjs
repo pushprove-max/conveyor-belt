@@ -27,6 +27,12 @@ test('openIssues: a release that cleared the last reason queues the issue before
   assert.equal(openIssues()[0].state, 'queued');
 });
 
+test('a dependency in Fit must say what it checks instead of just on the belt', () => {
+  const S = { d: { beltSteps: [{ issue: 20, step: 'fit' }] } };
+  const { where } = produce({ S, list: (xs) => xs || [] });
+  assert.equal(where(20), 'checking that the change still fits main');
+});
+
 test('waitingAll: the start rule must not look like a manual hold', () => {
   const held = [1, 2].map((issue) => ({ issue, reasons: [{ kind: 'you', new: true }] }));
   const S = { d: { open: { held }, waits: held.map(({ issue }) => ({ issue, waitsFor: [3] })) } };

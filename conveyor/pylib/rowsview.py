@@ -48,7 +48,8 @@ def wholeend(x):
     return g(x, "step") == "whole" and g(x, "result") in ("kept", "none", "failed")
 
 
-STAGES = {"picked": 0, "build": 1, "decision": 1, "fix": 3, "landing": 5}
+STAGES = {"picked": 0, "build": 1, "decision": 1, "fix": 3, "fit": 5, "land": 5, "landing": 5}
+START_STEP = {"build": "build", "lint": "lint", "review": "review", "fix": "fix", "test": "tests", "fit": "fit", "land": "landing"}
 KINDS = ("harm", "self-heals", "cleanup", "already guarded", "docs drift")
 # A judged line of a GO review's tail (rows.jq tail): a finding outside the change, sorted to its list or declined.
 OUTSIDE = re.compile(r"(^|\n)(OUTSIDE|SELFHEALS|DECLINED): ", re.MULTILINE)
@@ -582,6 +583,25 @@ def fold(s, x, consts):
     return s
 
 
+def latest_start(log):
+    """Keep a step through its result until the next start. A different result without a start is an older record."""
+    finished = None
+    for line in reversed(log):
+        step = line.get("step")
+        if step == "start":
+            name = line.get("of")
+            if isinstance(name, str) and name in START_STEP and finished in (None, name):
+                return line, finished is not None
+            break
+        if step in ("decision", "brief", "rebase", "picked", "blocked"):
+            break
+        if step in START_STEP:
+            if finished:
+                break
+            finished = step
+    return None, False
+
+
 def _at(s, consts):
     f, l = s.get("first"), s.get("l")
     ls = g(l, "step")
@@ -621,12 +641,12 @@ def _from(wt):
     return m["c"] if m else None
 
 
-def _x(s, at, end, consts):
-    f, wt, sp, r = s.get("first"), s.get("wt"), s.get("sp"), s.get("r")
+def _x(s, at, end, consts, review):
+    f, wt, sp = s.get("first"), s.get("wt"), s.get("sp")
     ls = g(s.get("l"), "step")
     closed = g(end, "step") == "closed" and g(end, "reason") in consts["shut"] and isinstance(g(end, "reason"), str)
-    return {"at": "brief" if at == "picked" else "tests" if at == "landing" and ls != "test" else at,
-            "review": jadd(r, 1) if at == "review" else None,
+    return {"at": "brief" if at == "picked" else "tests" if at == "landing" and ls != "test" else START_STEP.get(at, at),
+            "review": review,
             "decision": alt(g(s.get("l"), "decision"), None) if at == "decision" else None,
             "releaseNotes": s.get("releaseNotes"),
             "tokens": {"claude": s.get("tc"), "codex": s.get("tx")},
@@ -656,12 +676,14 @@ def row(s, consts):
     """The card's row of its state s (rows.jq row)."""
     f, r = s.get("first"), s.get("r")
     end = s.get("le") if g(s.get("le"), "step") == "blocked" else s.get("lc")
-    at = _at(s, consts)
+    begun, finished = latest_start(s["log"]) if end is None else (None, False)
+    at = begun["of"] if begun else _at(s, consts)
+    review = jadd(r, 0 if finished else 1) if begun and at == "review" else None
     stage = STAGES[at] if at in STAGES else 4 if jcmp(jadd(r, 0 if g(s.get("l"), "step") == "review" else 1), 1) > 0 else 2
     return {"card": g(f, "card"), "issue": g(f, "issue"), "name": _name(f), "title": alt(g(f, "title"), ""), "step": alt(g(end, "step"), at),
-            "stage": stage, "reviews": r, "startedAt": g(f, "time"), "stepAt": s.get("gt"), "steps": jadd(s.get("s1"), s.get("s2")),
+            "stage": stage, "reviews": r, "startedAt": g(f, "time"), "stepAt": begun["time"] if begun else s.get("gt"), "steps": jadd(s.get("s1"), s.get("s2")),
             "result": alt(g(end, "result"), ""), "sha": alt(g(end, "sha"), ""), "reason": _reason(end),
-            "tail": alt(g(end, "tail"), ""), "kept": alt(g(end, "kept"), ""), "x": _x(s, at, end, consts)}
+            "tail": alt(g(end, "tail"), ""), "kept": alt(g(end, "kept"), ""), "x": _x(s, at, end, consts, review)}
 
 
 def rows(lines, consts, kept=None):

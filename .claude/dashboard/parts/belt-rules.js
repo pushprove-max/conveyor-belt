@@ -14,7 +14,7 @@
   // there for its push or for its issue to close.
   const STAGES = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'];
   // A card's step (the snapshot's step) when its track names no step in work: the column it is in.
-  const BY_STEP = { brief: 'Build', build: 'Build', review: 'Review', fix: 'Fix', tests: 'Test', proof: 'Test', waiting: 'Land', landing: 'Land', push: 'Push', issue: 'Push' };
+  const BY_STEP = { brief: 'Build', build: 'Build', lint: 'Build', review: 'Review', fix: 'Fix', fit: 'Test', tests: 'Test', proof: 'Test', waiting: 'Land', landing: 'Land', push: 'Push', issue: 'Push' };
   // The column of card c: its track's step in work, else its failed step, else its step's; a landed card is in Push.
   function stageOf(c) {
     if (!c || typeof c !== 'object') return 'Build';

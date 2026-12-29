@@ -139,6 +139,24 @@ class Steps(unittest.TestCase):
 
 
 class Rows(unittest.TestCase):
+    def test_lint_and_pretests_do_not_announce_review_before_it_starts(self):
+        lines = [line("picked"), line("brief")]
+        for name, result, before, slot in [
+            ("build", "ok", False, 0), ("lint", "pass", True, 0), ("test", "pass", True, 3),
+            ("review", "GO", False, 1), ("fit", "ok", False, 3), ("test", "pass", False, 3), ("land", None, False, 4),
+        ]:
+            mark = {"before": "review"} if before else {}
+            for event in [line("start", of=name, **mark)] + ([line(name, result=result, **mark)] if result else []):
+                lines.append(event)
+                row = views.rows(views.records("\n".join(lines).encode()), *ROWARGS)[0]
+                six = track.track(row, 3, None)
+                self.assertEqual((row["step"], row["x"]["review"], six["at"]),
+                                 (name, 1 if name == "review" else None, slot), event)
+                self.assertEqual(six["steps"][1]["n"], int(name in ("review", "fit", "land") or (name == "test" and not before)), event)
+        # No start records on an older card. Keep the inferred step without inventing a round.
+        old = views.rows(views.records("\n".join([line("picked"), line("build")]).encode()), *ROWARGS)[0]
+        self.assertEqual((old["step"], old["x"]["review"], track.track(old, 3, None)["label"]), ("review", None, "review"))
+
     def test_past_call_still_counts_in_hourly_cost(self):
         """The hourly jq report dropped the retired call's dollars even when the card row kept them."""
         timerates = importlib.import_module("pylib.snapshot.timerates")

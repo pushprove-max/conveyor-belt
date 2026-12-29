@@ -204,10 +204,8 @@ whole() {
 # is that of a card whose issue was closed while it was blocked, x.blockedAt, and of a split umbrella, each counted
 # with neither: landed, jq/metrics.jq),
 # and one row for each open card and each card closed in the last day.
-# A row's step is the one in progress, not the last one recorded. It is named from the lines written when a step
-# ends, the marks apart (start, filed, pushed, issue: README.md): card() starts the next step straight
-# after each such line, so the step in progress is the one that follows the card's last one and it began at that
-# line's time (stepAt). stage is its place in the band: 0 picked, 1 build, 2 review 1, 3 fix,
+# A running row takes its step and stepAt from the latest start through its result. With no matching start,
+# it infers the next step from the last finished one. stage is its place in the band: 0 picked, 1 build, 2 review 1, 3 fix,
 # 4 a later review, 5 landing (after a GO, or after the last review's NO-GO while its follow-ups are filed); a
 # closed card keeps the stage it ended in. A card rebuilt after a landing conflict has a `rebase` line, written
 # when that session ends: the session itself runs under "landing", the review after it is a later review, and that

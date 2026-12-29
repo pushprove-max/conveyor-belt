@@ -807,9 +807,19 @@ recordsnow() { # <snapshotAt> [<counts>]
       i = index($0, "\"time\":\""); p = (c != "" && f != "" && s[c] > k[c]) || (i && substr($0, i, length(t)) >= t)
       if (p && e == "pushed" && lb[c] != "") { print lb[c]; lb[c] = "" }
       if (e == "blocked") lb[c] = p ? "" : $0; else if (e == "landed" || e == "closed") lb[c] = ""
+      # A result can cross the snapshot boundary. Keep its start and count reviews in record order.
+      if (e == "review") reviews[c]++
+      if (e == "start") {
+        sub(/^{/, "{\"roundNow\":" (reviews[c]+1) ",")
+        prior[c] = p ? "" : $0
+      } else if (e ~ /^(build|fix|review|lint|fit|test|land|decision|rebase|blocked)$/) {
+        if (p && prior[c] != "") print prior[c]
+        delete prior[c]
+      }
       if (p) print }' "$STATE" \
     | jq -cnR --slurpfile k "$KEPT" --argjson loop "$b" --argjson here "$here" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --rawfile ids <(LC_ALL=C grep -o '^{"card":"[^"]*"' "$STATE") \
-      --slurpfile tc "$tc" --slurpfile mr "$mr" --rawfile ctl "$c" --slurpfile d "$HERE/lib/control-defaults.json" "$(sed -n '/^def replaced:/,/;$/p; /^def filingfail:/,/;$/p' "$HERE/jq/rows.jq")"'
+      --slurpfile tc "$tc" --slurpfile mr "$mr" --rawfile ctl "$c" --slurpfile d "$HERE/lib/control-defaults.json" "$(sed -n '/^def replaced:/,/;$/p; /^def filingfail:/,/;$/p; /^def stepname:/p; /^def lateststart:/,/;$/p' "$HERE/jq/rows.jq")"'
+      '"$(sed -n '/^ *def sixsteps(/,/end);$/p' "$HERE/jq/track.jq")"'
       ($tc[0] + $mr[0] | replaced) as $replaced |
       ($ids | split("\n") | map(select(. != "") | .[9:-1]) | INDEX(.)) as $have
       | [inputs | fromjson? | objects | select((.card | type) == "string" and (.time | type) == "string")] as $new
@@ -832,17 +842,26 @@ recordsnow() { # <snapshotAt> [<counts>]
             | select($have[.card] != null and $ended[.card] == null) | ({card, issue, name: (.name // $names[.card]), title: $titles[.card], reason, since, waitsOn: $won[.card]} + recpart)]
           + [$ends[] | select(.step == "blocked") | ({card, issue, name: $names[.card], title: $titles[.card], reason, since: .time, waitsOn: ((.waitsOn | strings) // null)} + recpart)]
           | map(select($replaced[.card] == null))) as $all
-      | ([$s.belt | arrays | .[] | objects | .card | strings] | INDEX(.)) as $onbelt
+      | ([$s.belt | arrays | .[] | objects | select(.card | type == "string")] | INDEX(.card)) as $onbelt
       # Of the lines since of one card, its last step line (stepline, null with none) and the step that line $l puts it in,
       # as rows.jq names it, roughly (stepof; null with none).
       # A decision line: the card waits for the answer of the owner (lib/decision.sh); the build start line after the answer puts it in its build again.
       # A pass before the first review (before: "review", pretest(), lib/cardland.sh) goes on to that review, not to the landing.
       # A run held for a machine fault (test held, cardfailed(), lib/cardland.sh) waits in its Test step for the repair
       # or another run, as a build reads its live step (bug: the kept row went from tests to landing).
-      | def stepline: map(select((.step | IN("brief", "build", "decision", "fix", "rebase", "review", "test")) or (.step == "start" and .of == "build"))) | last;
-        def stepof($l): if $l == null then null elif $l.step | IN("brief", "start") then "build" elif $l.step == "decision" then "decision" elif $l.step | IN("build", "fix", "rebase") then "review"
+      | def stepline: lateststart // (map(select(.step | IN("brief", "build", "decision", "fix", "rebase", "review", "test"))) | last);
+        def stepof($l): if $l == null then null elif $l.step == "start" then $l.of | stepname elif $l.step == "brief" then "build" elif $l.step == "decision" then "decision" elif $l.step | IN("build", "fix", "rebase") then "review"
             elif $l.step == "test" then (if $l.result == "fail" then "fix" elif $l.result == "held" then "tests" elif $l.before == "review" then "review" else "landing" end)
             elif $l.result == "GO" then "tests" elif $l.result == "NO-GO" then "fix" else "review" end;
+        def roundof($l): if $l.step == "start" and $l.of == "review" then $l.roundNow else null end;
+        # Continue the track from the session that the gate checks. A lint fix can straddle the snapshot.
+        def sessionAt($l; $row):
+          if ($l.of == "lint" and $l.before == "review") or $l.of == "fix" then
+            $row.track as $t
+            | (if $t.at == 2 or $t.steps[2].state == "done" then 2 else 0 end) as $base
+            | (if $row.step == "fix" and $t.at == 0 then "review" else null end) as $gate
+            | sixsteps(map(if .step == "lint" then .gate = .lint.gate else . end); $base; $gate).cur
+          else null end;
         def yes: (.reason | type) == "string" and (.reason | startswith($yes) or startswith($lintyes));
         # Not blocked: a card blocked to be shut at once for a privacy hit (PRIVSHUT, privshut(), lib/cardland.sh), as
         # health() leaves it out (lib/views.sh): the Foreman reads this list in place of health.blocked (pylib/foreman/common_wake.py).
@@ -853,11 +872,12 @@ recordsnow() { # <snapshotAt> [<counts>]
            | map(select(IN($loop.cards // [] | .[]) | not)) | unique | length),
          ended: ([$ends[] | {key: .card, value: {step, at: .time}}] | from_entries),
          started: [$new | group_by(.card)[] | select(any(.step == "picked") and $have[.[0].card] != null and $onbelt[.[0].card] == null)
-             | (map(select(.step == "picked")) | last) as $p
+             | (map(select(.step == "picked")) | last) as $p | stepline as $l
              | {card: .[0].card, issue: $p.issue, name: $names[.[0].card], title: $titles[.[0].card], lane: ($p.lane // null), cardKind: ($p.cardKind // null),
-                mainRed: ($p.mainRed // null), entry: ($p.entry // null), step: (stepof(stepline) // "brief"), stepAt: last.time, landed: false, fromRecords: true}],
+                mainRed: ($p.mainRed // null), entry: ($p.entry // null), step: (stepof($l) // "brief"), review: roundof($l), stepAt: ($l.time // last.time), landed: false, fromRecords: true}],
          steps: ([$new | group_by(.card)[] | select($onbelt[.[0].card] != null and $ended[.[0].card] == null) | stepline as $l | select($l != null)
-           | {key: .[0].card, value: {step: stepof($l), at: $l.time}}] | from_entries),
+           | {key: .[0].card, value: {step: stepof($l), at: $l.time, review: roundof($l), before: $l.before,
+               sessionAt: sessionAt($l; $onbelt[.[0].card])}}] | from_entries),
          lines: ([$new[].card] | unique),
          asked: ([$new | group_by(.card)[] | last | select(.step == "decision") | {key: .card, value: .time}] | from_entries),
          gone: ([$s.health | objects | (.blocked, .waiting) | arrays | .[] | objects | .card | strings]

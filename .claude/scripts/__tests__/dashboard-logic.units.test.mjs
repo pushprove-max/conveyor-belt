@@ -142,6 +142,21 @@ test('Pulse shows lint and its slot wait instead of just Test getting ready', ()
   assert.equal(card.command, action);
 });
 
+test('new cards without tracks must not show undefined step numbers during lint or fit', () => {
+  const building = [{ step: 'lint' }, { step: 'fit' }];
+  const { belt } = window.UNITS.read({ board: { data: { repo: 'one', building } } });
+  assert.deepEqual(Array.from(belt, c => c.stepPrefix), ['Lint · step 1 of 6', 'Fit · step 4 of 6']);
+});
+
+test('Pulse names the fit check while the Test step is getting ready', () => {
+  const track = { at: 3, steps: [] };
+  track.steps[3] = { name: 'Test', state: 'now', ready: true };
+  const building = [{ step: 'fit', track }];
+  const { belt: [card] } = window.UNITS.read({ board: { data: { repo: 'one', building } } });
+  assert.equal(card.stepText, 'Fit · step 4 of 6');
+  assert.equal(card.activityStep, 'Fit');
+});
+
 test('Pulse must not start the Test clock or show counts while getting ready', () => {
   const track = { at: 3, steps: [], since: '2026-12-01T10:00:00Z' };
   track.steps[3] = { name: 'Test', state: 'now', ready: true };
@@ -308,6 +323,16 @@ test('Pulse dates a failed push from failure even when the start was earlier or 
   assert.equal(push().at, pushError.time);
   pushError.started = '2026-01-01T00:00:00Z';
   assert.equal(push().at, pushError.time);
+});
+
+test('a push fix in lint or fit must not be called Build or Test', () => {
+  const repo = 'one', fix = { step: 'lint' };
+  const health = { data: { records: [{ repo, pushError: { kind: 'check', fix } }] } };
+  const board = { data: { repo, unpushed: [{ card: 'c1' }] } };
+  const label = () => window.UNITS.read({ board, health }).groups[0].push.facts[1][1];
+  assert.equal(label(), 'in Lint');
+  fix.step = 'fit';
+  assert.equal(label(), 'in Fit');
 });
 
 test('Pulse keeps later landings out of a failed push and clears its failure on retry', () => {

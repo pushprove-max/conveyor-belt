@@ -96,7 +96,7 @@
   }
   // Where an issue a card waits on is: its step on the belt (landed, while its push or close is still to come), blocked,
   // queued, waiting itself, held, else open.
-  const STEPS = { brief: 'getting ready', build: 'building', review: 'in review', fix: 'fixing', lint: 'lint', tests: 'testing', landing: 'landing',
+  const STEPS = { brief: 'getting ready', build: 'building', review: 'in review', fix: 'fixing', lint: 'lint', fit: 'checking that the change still fits main', tests: 'testing', landing: 'landing',
     waiting: 'waiting on a card', push: 'pushing', issue: 'closing the issue' };
   function where(n) {
     const d = S.d, has = (l) => list(l).some((x) => x && x.issue === n);
@@ -741,7 +741,7 @@
   window.DASH_APP.part('rules-produce', function (shared) {
     ({ RELEASE_MAX, DEPENDS_MAX, PART, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
       moveOf, moveNote, keptPhrase, say, run, send, guarded, button, HELD, IFILTERS, draw, relength } = shared);
-    return { produce, waitingAll, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues, pinnedFirst,
+    return { produce, waitingAll, where, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues, pinnedFirst,
       bulk, orderBack, orderUndoOld, issueRow, issuesSection };
   });
 })();

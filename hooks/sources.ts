@@ -1475,7 +1475,7 @@ const stepBars = (b: Belt, snap: Snap, now: number, w: number): Line[] => {
   const valueText = `step ${Math.min(done + 1, max)} of ${max}${b.review ? ` · round ${b.review}` : ''}`
   const c = b.stepAt !== null && now - b.stepAt >= SLOW_STEP_MS ? C.you : undefined
   const step = b.track?.steps[at]
-  const label = b.step === 'lint' ? 'Lint' : STEP_NAMES[at] + (step?.ready && b.track ? stepNote(step, b.track) : '')
+  const label = b.step === 'lint' || b.step === 'fit' ? worker.step(b, STEP_NAMES[at]) : STEP_NAMES[at] + (step?.ready && b.track ? stepNote(step, b.track) : '')
   const runs = states[at] === 'now' && !(at === 3 && step?.ready) && !b.waitsOn
   const text = ` ${label} · ${valueText}`, room = w - (runs ? SPIN_COLS : 0)
   const bar: Seg[] = [{ t: '  ' }, ...gauge(max ? (100 * done) / max : 0)].map(x => ({ ...x, ...(c ? { c } : {}), desk: null }))
@@ -2076,7 +2076,7 @@ const pickCounts = (snap: Snap): { ready: number; waiting: number } => {
 const WAIT_MARK: Seg = { t: '‖', c: C.work }
 const MARK: Record<Exclude<Step['state'], 'now'>, Seg> = { done: { t: '✓', c: C.ok }, failed: { t: '✗', c: C.you, b: true }, skipped: { t: '·', d: true }, todo: { t: '·', d: true } }
 // A card with no track (an older engine) has only its step: the steps before it done, the ones after not reached.
-const STEP_AT: Record<string, number> = { build: 0, review: 1, fix: 2, tests: 3, landing: 4, push: 5, issue: 5 }
+const STEP_AT: Record<string, number> = { build: 0, lint: 0, review: 1, fix: 2, fit: 3, tests: 3, landing: 4, push: 5, issue: 5 }
 const markOf = (b: Belt, frame: number) => (st: Step['state']): Seg => (st !== 'now' ? MARK[st] : b.waitsOn ? WAIT_MARK : { t: `${workMark(frame)}`, c: C.work, b: true })
 const statesOf = (b: Belt): Step['state'][] => (b.track ? b.track.steps.map(st => st.state)
   : STEP_NAMES.map((_, i) => { const at = STEP_AT[b.step]; return at === undefined || i > at ? 'todo' : i < at ? 'done' : 'now' }))

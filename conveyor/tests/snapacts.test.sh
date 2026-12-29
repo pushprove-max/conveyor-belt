@@ -40,6 +40,32 @@ t_snapactscache() {
     fail "live correction missed reuse or invalidation ($RC): $(head -c 500 "$T/$CASE/run.out")"
 }
 
+# A kept snapshot predicted review from a build and ignored the lint that started next.
+t_snapkeptlint() {
+  local c=c20261101T000000-r-7 fixed=c20261101T000001-r-8 reviewed=c20261101T000002-r-9 now
+  setup '[]'
+  keptline "$c" 7 picked 2026-11-01T00:00:00Z
+  keptline "$fixed" 8 picked 2026-11-01T00:00:01Z
+  keptline "$reviewed" 9 picked 2026-11-01T00:00:02Z
+  keptsnap "$(jq -cn --arg c "$c" --arg f "$fixed" --arg r "$reviewed" '
+    {belt: [{card:$c, issue:7, step:"build"}, {card:$f, issue:8, step:"fix"}, {card:$r, issue:9, step:"review", review:1}]
+      | map(.track = {at: (if .step == "review" then 1 else 0 end), steps: [{},{},{},{},{},{}]}
+            | .track.steps[.track.at].state = "now")}')"
+  now=$(utcat "$EPOCHSECONDS")
+  keptline "$c" 7 build "$now"
+  keptline "$c" 7 start "$now" '{"of":"lint","before":"review"}'
+  # A lint fix stays on Build. A review's fix since the snapshot moves the next lint to Fix.
+  keptline "$fixed" 8 fix "$now"
+  keptline "$fixed" 8 start "$now" '{"of":"lint","before":"review"}'
+  keptline "$reviewed" 9 review "$now" '{"result":"NO-GO"}'
+  keptline "$reviewed" 9 start "$now" '{"of":"fix"}'
+  keptline "$reviewed" 9 fix "$now"
+  keptline "$reviewed" 9 start "$now" '{"of":"lint","before":"review"}'
+  keptread | jq -e '.belt | sort_by(.issue) | map([.step,.review,.track.label,.track.at,.track.steps[.track.at].state])
+    == [["lint",null,"lint",0,"now"],["lint",null,"lint",0,"now"],["lint",null,"lint",2,"now"]]' >/dev/null ||
+    fail "the kept snapshot misplaced lint after a build, a lint fix or a review fix"
+}
+
 # A live read waited on the full refresh instead of showing the new step during a summary build.
 t_snapbusybuild() {
   local c=c20261101T000000-belt-7 now lk start s

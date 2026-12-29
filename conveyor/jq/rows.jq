@@ -35,9 +35,17 @@ def wholeend: .step == "whole" and (.result | IN("kept", "none", "failed"));
 # own) and rounds then (card.sh loopstop()), else null. One line: history reviews (revdetail(), lib/donewhen.sh) reads it.
 def loopend: if (.stop | type) == "string" then {stop, own: .pass, rounds} else null end;
 def endline: {step, result, sha, reason, retriedWhy, tail, kept, time, retriedAt, followups, rollout, diff, paths, batch, limit, waitsOn, filing, open};
+def stepname: if type == "string" then {build:"build", lint:"lint", review:"review", fix:"fix", test:"tests", fit:"fit", land:"landing"}[.] else null end;
+# Keep a start through its own result, including calls beside the step. Also read by recordsnow.
+def lateststart:
+  map(select(.step == "start" or (.step | IN("decision","brief","rebase","picked","blocked")) or (.step | stepname)))
+  | last as $l | (if $l.step == "start" then $l else .[-2] end) as $b
+  | if $b.step == "start" and ($b.of | stepname) and ($l.step == "start" or $l.step == $b.of)
+    then $b + {finished: ($l.step != "start")} else null end;
 def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
       | (if $s.le.step == "blocked" then $s.le else $s.lc end) as $end
-      | (if $l.step == "brief" then (if $f.branch then "review" elif $s.wl then "landing"
+      | (if $end == null then $s.log | lateststart else null end) as $b
+      | (if $b then $b.of elif $l.step == "brief" then (if $f.branch then "review" elif $s.wl then "landing"
           elif $s.wr then "review" else "build" end) elif $l.step | IN("build", "fix", "rebase") then "review"
          # A pass before the first review (before: "review", pretest(), lib/cardland.sh) goes on to that review, not to the landing.
          elif $l.step == "test" then (if $l.result == "fail" then "fix" elif $l.before == "review" then "review" else "landing" end)
@@ -52,16 +60,16 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
       # branch that names no issue (issue 0, its picked line naming the branch: pickbranch(), lib/lane.sh), "Branch: <branch>"; null for any other card, which is shown by its issue.
       | {card: $f.card, issue: $f.issue, name: (($f.mainRed | strings | "Main is red (\(.[0:12]))") // ($f.testFile | strings | "Tests page: \(.)") // $f.noIssue
           // (if $f.issue == 0 then $f.branch | strings | "Branch: \(.)" else null end) // null), title: ($f.title // ""), step: ($end.step // $at),
-         stage: ({picked: 0, build: 1, decision: 1, fix: 3, landing: 5}[$at] // (if $r + (if $l.step == "review" then 0 else 1 end) > 1 then 4 else 2 end)),
-         reviews: $r, startedAt: $f.time, stepAt: $s.gt,
+         stage: ({picked: 0, build: 1, decision: 1, fix: 3, fit: 5, land: 5, landing: 5}[$at] // (if $r + (if $l.step == "review" then 0 else 1 end) > 1 then 4 else 2 end)),
+         reviews: $r, startedAt: $f.time, stepAt: ($b.time // $s.gt),
          # seats: the judge's call of the rule Pick settings before the card (pickjudge(), lib/modelpick.sh), priced as a step of its own.
          # The sessions, reviews and judge calls (stepline), then the ones a blocked line says failed (spentline).
          steps: ($s.s1 + $s.s2),
          # A card the loop retried itself (retriedWhy, retry()) says why after its reason; x.retriedWhy holds that note
          # alone, so the snapshot's earlier attempt can keep it out of the reason it parses (lib/snapshot.sh reasonOf).
          result: ($end.result // ""), sha: ($end.sha // ""), reason: (($end.reason // "") + ($end.retriedWhy // "" | if . == "" then "" else "; " + . end)), tail: ($end.tail // ""), kept: ($end.kept // ""),
-         x: {at: (if $at == "picked" then "brief" elif $at == "landing" and $l.step != "test" then "tests" else $at end),
-             review: (if $at == "review" then $r + 1 else null end),
+         x: {at: (if $b then $at | stepname elif $at == "picked" then "brief" elif $at == "landing" and $l.step != "test" then "tests" else $at end),
+             review: (if $b.of == "review" then $r + (if $b.finished then 0 else 1 end) else null end),
              # The question and options of the decision the card waits on (askowner(), lib/decision.sh), else null.
              decision: (if $at == "decision" then $l.decision // null else null end),
              tokens: {claude: $s.tc, codex: $s.tx},

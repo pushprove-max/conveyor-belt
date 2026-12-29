@@ -79,6 +79,21 @@ class LandWait(unittest.TestCase):
         got = {c["card"]: (c["step"], (c["waitsOn"] or {}).get("card")) for c in json.loads(out)["belt"] if c["card"] in live}
         self.assertEqual(got, {LANDS: ("landing", None), SEAT: ("waiting", LANDS)}, out[:800])
 
+    def test_lint_and_tests_after_fix_do_not_show_a_second_review(self):
+        lines = []
+        for card, issue in [(LANDS, 11), (SEAT, 12)]:
+            lines.extend([line(card, issue, "picked", "03:00:00"), line(card, issue, "review", "03:01:00", result="NO-GO"),
+                          line(card, issue, "start", "03:02:00", of="fix"), line(card, issue, "fix", "03:03:00"),
+                          line(card, issue, "start", "03:04:00", of="lint", before="review")])
+        lines.extend([line(SEAT, 12, "lint", "03:05:00", result="pass"),
+                      line(SEAT, 12, "start", "03:06:00", of="test", before="review")])
+        asm.write(os.path.join(self.st, "cards.jsonl"), "\n".join(asm.CARDS + lines) + "\n")
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        got = {c["card"]: (c["step"], c["review"], c["track"]["label"], c["track"]["steps"][1]["n"])
+               for c in json.loads(out)["belt"] if c["card"] in (LANDS, SEAT)}
+        self.assertEqual(got, {LANDS: ("lint", None, "lint", 1), SEAT: ("tests", None, "tests", 1)})
+
     def test_lint_start_without_live_output_is_not_build_and_landing_lint_shows_its_wait(self):
         lines = [line(LANDS, 11, "picked", "03:00:00", title="eleven"),
                  line(LANDS, 11, "start", "03:30:00", of="lint", before="review"),

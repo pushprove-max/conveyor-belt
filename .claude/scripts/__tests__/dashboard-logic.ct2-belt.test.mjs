@@ -10,6 +10,9 @@ import vm from 'node:vm';
 const win = {};
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/belt-rules.js', import.meta.url), 'utf8'), { window: win });
 const R = win.BELT_RULES;
+test('a fit check without a track belongs in Test instead of Build', () => {
+  assert.equal(R.stageOf({ step: 'fit' }), 'Test');
+});
 test('Live Floor hid the age and cause of a stalled snapshot on a live stream', () => {
   const at = '2026-12-28T11:44:00Z';
   const data = { snapshots: [{ repo: 'sample', at, building: true }], behind: [{ repo: 'sample', at }] };

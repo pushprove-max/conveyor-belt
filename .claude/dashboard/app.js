@@ -276,7 +276,7 @@
   // dash) or failed (a cross, and why); never colour alone. The join before a step fills once the card has reached
   // it, so the track reads as one bar of progress from left to right, by steps, never by time.
   const STEP_NAMES = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'];
-  const AT = { brief: 0, build: 0, review: 1, fix: 2, tests: 3, waiting: 4, landing: 4, push: 5, issue: 5 };
+  const AT = { brief: 0, build: 0, lint: 0, review: 1, fix: 2, fit: 3, tests: 3, waiting: 4, landing: 4, push: 5, issue: 5 };
   const stepAt = step => Object.hasOwn(AT, step) ? AT[step] : undefined;
   function currentFile(f) {
     const file = f?.now?.file;

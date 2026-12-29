@@ -53,6 +53,19 @@ test('landing lint shows its wait without saying the card is landing', () => {
   assert.match(out, /waiting for a test slot/)
   assert.doesNotMatch(out, /landing 2m/)
 })
+test('new cards without tracks must not lose their lint and fit step bars', () => {
+  const belt = ['lint', 'fit'].map((step, i) => ({ card: 'c' + i, issue: i + 1, title: 'Change', step }))
+  const out = tableText(state({ belt }), 160)
+  assert.match(out, /Lint · step 1 of 6/)
+  assert.match(out, /Fit · step 4 of 6/)
+})
+test('a fit check must not appear as landing when Test is skipped', () => {
+  const steps = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) =>
+    ({ name, state: i < 4 ? 'done' : i === 4 ? 'now' : 'todo', ready: i === 4 }))
+  const track = { steps, at: 4, label: 'checking that the change still fits main', since: ago(2) }
+  const s = state({ belt: [{ card: 'c1', issue: 9, title: 'Change', step: 'fit', track }] })
+  assert.match(tableText(s, 160), /Fit · step/)
+})
 test('the command, pane and narrow file hint never send readers to the removed /units command', () => {
   const s = { ...state({}), pluginBugs: { n: 1, path: '/r/bookstore/plugin-problems.md' } }
   const command = tableText(s, 40)

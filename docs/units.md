@@ -188,6 +188,7 @@ right-aligned and the title is what gives way.
      the line has no room for that, the cost shows as `$4.10+`, and the dollars and the gap go on a line under it.
   2. The step line: the step that runs and where the card is in its steps, with its review round when it has one
      (`Review · step 2 of 6 · round 1`), then a bar of 10 cells for the steps done: `▰` for done, `▱` for to come.
+     The Board and Pulse show Lint, Fit or Test while that check runs. The first review round appears when the review starts.
      A project with the rule "Skip the Test step" on counts 5 steps. In the terminal, the pane shows a spinner before
      this line while the step runs. In the Code tab of Claude Desktop, it shows one native bar and no spinner (see
      [The pane](#the-pane)).
