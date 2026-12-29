@@ -438,6 +438,7 @@ class AzdoTracker(TrackerBase):
         state: str | None = "open",
         labels: Sequence[str] | None = None,
         search: str | None = None,
+        previously_closed: bool = False,
     ) -> str:
         _org, project = self._require_coords()
         clauses = [
@@ -450,6 +451,10 @@ class AzdoTracker(TrackerBase):
         elif state == "closed":
             states_sql = ", ".join(f"'{_wiql_escape(s)}'" for s in self.state_map.closed_states())
             clauses.append(f"[System.State] IN ({states_sql})")
+        if previously_closed:
+            clauses.append("(" + " OR ".join(
+                f"EVER [System.State] = '{_wiql_escape(s)}'" for s in self.state_map.closed_states()
+            ) + ")")
         if self.area_path:
             clauses.append(f"[System.AreaPath] UNDER '{_wiql_escape(self.area_path)}'")
         for label in labels or ():
@@ -524,7 +529,6 @@ class AzdoTracker(TrackerBase):
         item: Mapping[str, Any],
         *,
         team_members: frozenset[str],
-        open_by_id: Mapping[int, bool] | None = None,
     ) -> dict[str, Any]:
         wid = item.get("id")
         if not isinstance(wid, int) or isinstance(wid, bool) or wid <= 0:
@@ -564,10 +568,6 @@ class AzdoTracker(TrackerBase):
             out["umbrella"] = parent_id
         if child_ids:
             out["subIssues"] = child_ids
-            out["parts"] = [
-                {"ref": f"#{cid}", "number": cid, "open": bool(open_by_id[cid]) if open_by_id and cid in open_by_id else True}
-                for cid in child_ids
-            ]
         return out
 
     def _normalize_batch(
@@ -578,24 +578,39 @@ class AzdoTracker(TrackerBase):
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
         team_members = self._fetch_team_members()
-        open_by_id: dict[int, bool] = {}
-        for item in items:
-            wid = item.get("id")
-            raw_fields = item.get("fields")
-            fields: Mapping[str, Any] = raw_fields if isinstance(raw_fields, Mapping) else {}
-            if isinstance(wid, int) and not isinstance(wid, bool) and wid > 0:
-                raw_state = fields.get("System.State") if isinstance(fields.get("System.State"), str) else None
-                open_by_id[wid] = self.state_map.is_open(raw_state)
-
         want_labels = {lbl.strip().lower() for lbl in (labels_filter or ()) if lbl.strip()}
         normalized: list[dict[str, Any]] = []
         for item in items:
-            norm = self._normalize_work_item(item, team_members=team_members, open_by_id=open_by_id)
+            norm = self._normalize_work_item(item, team_members=team_members)
             if want_labels and not want_labels.issubset({entry["name"].lower() for entry in norm["labels"]}):
                 continue
             normalized.append(norm)
             if limit is not None and len(normalized) >= limit:
                 break
+
+        children = {cid for issue in normalized for cid in issue.get("subIssues", ())}
+        missing = children.difference(item.get("id") for item in items)
+        open_by_id = {}
+        for item in (*items, *self._hydrate_batches(sorted(missing))):
+            wid = item.get("id")
+            if wid not in children:
+                continue
+            fields = item.get("fields")
+            state = fields.get("System.State") if isinstance(fields, Mapping) else None
+            if not isinstance(state, str) or not state.strip():
+                raise TrackerError(f"Azure DevOps child #{wid} has no valid System.State")
+            # A child of another work item type can have its own open states.
+            open_by_id[wid] = not self.state_map.is_closed(state)
+        omitted = children.difference(open_by_id)
+        if omitted:
+            raise TrackerError(f"Azure DevOps batch omitted children {sorted(omitted)}")
+
+        for issue in normalized:
+            if "subIssues" in issue:
+                issue["parts"] = [
+                    {"ref": f"#{cid}", "number": cid, "open": open_by_id[cid]}
+                    for cid in issue["subIssues"]
+                ]
         return normalized
 
     def _fetch_updates(self, number: int | str) -> list[Mapping[str, Any]]:
@@ -702,7 +717,16 @@ class AzdoTracker(TrackerBase):
         if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0):
             raise ValueError(f"invalid limit {limit!r}: expected a positive integer")
         ids = self._query_wiql_ids(self._build_wiql(state=eff_state, labels=labels))
-        return self._normalize_batch(self._hydrate_batches(ids), labels_filter=labels, limit=limit) if ids else []
+        issues = self._normalize_batch(self._hydrate_batches(ids), labels_filter=labels, limit=limit) if ids else []
+        # WIQL sees closed revisions even when a close and reopen fall between two reads.
+        opened = [issue for issue in issues if issue["state"] == "OPEN"]
+        if opened:
+            seen_closed = set(self._query_wiql_ids(self._build_wiql(
+                state="open", labels=labels, previously_closed=True)))
+            for issue in opened:
+                if issue["number"] in seen_closed and self.reopen_events(issue["number"]):
+                    issue["stateReason"] = "REOPENED"
+        return issues
 
     def get_issue(self, number: int | str) -> dict[str, Any]:
         """Fetch one normalized work item by positive integer id or `#<id>`."""
@@ -711,7 +735,7 @@ class AzdoTracker(TrackerBase):
         item = self._request_json("GET", url)
         if not isinstance(item, Mapping):
             raise TrackerError(f"Azure DevOps work item #{num} response was not a JSON object")
-        return self._normalize_work_item(item, team_members=self._fetch_team_members())
+        return self._normalize_batch([item])[0]
 
     def _patch_ops_markdown(self) -> list[dict[str, Any]]:
         if "System.Description" in self.markdown_fields:
@@ -745,7 +769,7 @@ class AzdoTracker(TrackerBase):
         created = self._request_json("POST", url, body=ops, content_type="application/json-patch+json")
         if not isinstance(created, Mapping):
             raise TrackerError("Azure DevOps work item create response was not a JSON object")
-        return self._normalize_work_item(created, team_members=self._fetch_team_members())
+        return self._normalize_batch([created])[0]
 
     def edit_issue(
         self,
@@ -787,7 +811,7 @@ class AzdoTracker(TrackerBase):
         updated = self._request_json("PATCH", url, body=ops, content_type="application/json-patch+json")
         if not isinstance(updated, Mapping):
             raise TrackerError(f"Azure DevOps work item #{num} edit response was not a JSON object")
-        return self._normalize_work_item(updated, team_members=self._fetch_team_members())
+        return self._normalize_batch([updated])[0]
 
     def comment_issue(self, number: int | str, body: str) -> dict[str, Any]:
         """Add a comment to a work item with `format=markdown` when markdownFields is enabled."""

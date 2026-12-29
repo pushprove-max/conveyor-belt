@@ -211,10 +211,10 @@ class SnapshotTimeout(subprocess.TimeoutExpired):
 SNAP_TEMP = re.compile(r'snapshot(?:\.live)?\.json\.(?:records\.|map\.|runs\.)?([0-9]+)')
 
 
-def kept_key(state):
-    """What says the kept snapshot of <state> was replaced or dated again: its (inode, mtime, size), None with none."""
+def kept_key(state, name='snapshot.live.json'):
+    """What says a kept file was replaced or dated again: its (inode, mtime, size), None with none."""
     try:
-        st = os.stat(os.path.join(state, 'snapshot.live.json'))
+        st = os.stat(os.path.join(state, name))
     except OSError:
         return None
     return st.st_ino, st.st_mtime_ns, st.st_size
@@ -660,11 +660,19 @@ class Stream:
     # ---- GitHub, on its own timer ----
     def read_github(self):
         before = self.github_files()
+        previous = kept_key(self.github, 'issues')
         try:
             subprocess.run(['bash', SH, 'github', self.github], capture_output=True, env=dict(self.env, CONVEYOR_GITHUB=''),
                            timeout=max(60, GITHUB_EVERY), stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        except (OSError, subprocess.TimeoutExpired) as err:
+            # github() publishes issues before it checks login, pull requests and host CLIs.
+            current = kept_key(self.github, 'issues')
+            if current is not None and current != previous:
+                Out.send('error', error=f'The tracker update failed after the issue list was saved. {err}')
+            else:
+                if current is not None:
+                    os.unlink(os.path.join(self.github, 'issues'))
+                Out.send('error', error=f'The tracker issue read failed. {err}')
         return self.github_files() != before
 
     def github_files(self):

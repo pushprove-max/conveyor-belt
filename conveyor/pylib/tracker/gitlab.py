@@ -6,9 +6,11 @@ helpers from `pylib.forge.gitlab`. Advertises `edit_history: False` (Free/CE) an
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
+import sqlite3
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -24,6 +26,7 @@ from ..forge.gitlab import (
     resolve_host,
     validate_repo,
 )
+from ..local_checkout import cache_dir
 from .base import TrackerBase, TrackerError, capabilities_for, positive_int
 from .github import _parse_int_header
 
@@ -243,6 +246,7 @@ class GitLabTracker(TrackerBase):
             env=env,
             timeout=timeout,
         )
+        self._auth_headers: dict[str, str] | None = None
         self._members_cache: dict[str, int] | None = None
         self._work_items_supported: bool | None = None
         self._hierarchy_cache: dict[int, tuple[int | None, list[dict[str, Any]]]] | None = None
@@ -486,7 +490,8 @@ class GitLabTracker(TrackerBase):
     def auth_status(self) -> dict[str, Any]:
         """Verify resolved GitLab credentials against `GET /user` without exposing the raw token."""
         try:
-            _headers, data = self._api("GET", "/user")
+            self._auth_headers = None
+            headers, data = self._api("GET", "/user")
         except ForgeError as err:
             return {"ok": False, "method": self.forge.auth_method, "host": self.host, "detail": str(err)}
         if not isinstance(data, dict):
@@ -504,6 +509,7 @@ class GitLabTracker(TrackerBase):
                 "host": self.host,
                 "detail": "GitLab /user API did not return a username",
             }
+        self._auth_headers = headers
         return {
             "ok": True,
             "method": self.forge.auth_method,
@@ -589,6 +595,51 @@ class GitLabTracker(TrackerBase):
         num = parse_number(number, "issue number")
         return f"https://{self.host}/{self._repo_slug()}/-/issues/{num}"
 
+    def _reopened(self, rows: list[dict[str, Any]]) -> set[int]:
+        # The feed starts a fresh process each time. Share only the reopen bit for
+        # the exact project, issue and update timestamp, never notes or credentials.
+        versions = {}
+        reopened = set()
+        for row in rows:
+            iid = positive_int(row.get("iid"))
+            if iid is None or row.get("state") != "opened":
+                continue
+            updated = row.get("updated_at")
+            if isinstance(updated, str) and updated:
+                versions[iid] = updated
+            elif _is_reopened_by_notes(self._fetch_notes(iid)):
+                reopened.add(iid)
+        if not versions:
+            return reopened
+
+        folder = cache_dir()
+        if not folder:
+            raise TrackerError("GitLab issue cache needs XDG_DATA_HOME or HOME")
+        project = (self.host, self._repo_slug())
+        try:
+            os.makedirs(folder, exist_ok=True)
+            with contextlib.closing(sqlite3.connect(os.path.join(folder, "gitlab-issues.db"))) as db:
+                db.execute("CREATE TABLE IF NOT EXISTS issues (host TEXT, repo TEXT, iid INTEGER, updated TEXT, "
+                           "reopened INTEGER, PRIMARY KEY(host, repo, iid))")
+                for iid, updated in versions.items():
+                    key = (*project, iid, updated)
+                    hit = db.execute("SELECT reopened FROM issues WHERE host=? AND repo=? AND iid=? AND updated=?",
+                                     key).fetchone()
+                    if hit is None:
+                        flag = _is_reopened_by_notes(self._fetch_notes(iid))
+                        # Keep completed lookups even if the feed times out on a later issue.
+                        with db:
+                            db.execute("INSERT INTO issues VALUES (?, ?, ?, ?, ?) ON CONFLICT(host, repo, iid) "
+                                       "DO UPDATE SET updated=excluded.updated, reopened=excluded.reopened "
+                                       "WHERE excluded.updated > issues.updated", (*key, flag))
+                    else:
+                        flag = hit[0]
+                    if flag:
+                        reopened.add(iid)
+        except (OSError, sqlite3.Error) as err:
+            raise TrackerError(f"GitLab issue cache failed: {err}") from err
+        return reopened
+
     def list_issues(
         self,
         *,
@@ -608,12 +659,13 @@ class GitLabTracker(TrackerBase):
         rows = self._paginate(f"{self._project_path()}/issues", params=params, limit=limit)
         if rows:
             self._load_members()
+        self._hierarchy_cache = None
         hierarchy = self._fetch_work_item_hierarchy() if rows else None
-        out: list[dict[str, Any]] = []
-        for row in rows:
-            iid = positive_int(row.get("iid"))
-            notes = self._fetch_notes(iid) if (iid is not None and row.get("state") == "opened") else None
-            out.append(self._normalize_issue(row, notes=notes, hierarchy=hierarchy))
+        reopened = self._reopened(rows)
+        out = [self._normalize_issue(row, hierarchy=hierarchy) for row in rows]
+        for issue in out:
+            if issue["number"] in reopened:
+                issue["stateReason"] = "REOPENED"
         return out
 
     def get_issue(self, number: int | str) -> dict[str, Any]:
@@ -897,10 +949,13 @@ class GitLabTracker(TrackerBase):
 
     def rate_limit(self) -> dict[str, Any]:
         """Read GitLab rate-limit headers from `GET /user`."""
-        try:
-            headers, _data = self._api("GET", "/user")
-        except ForgeError as err:
-            raise TrackerError(str(err)) from None
+        headers = self._auth_headers
+        self._auth_headers = None
+        if headers is None:
+            try:
+                headers, _data = self._api("GET", "/user")
+            except ForgeError as err:
+                raise TrackerError(str(err)) from None
         remaining = _parse_int_header(headers, "ratelimit-remaining")
         limit = _parse_int_header(headers, "ratelimit-limit")
         reset_epoch = _parse_int_header(headers, "ratelimit-reset")

@@ -85,7 +85,7 @@ class GitLabTrackerContractTests(unittest.TestCase):
         def ok_handler(method, url, _headers, _body, _timeout):
             path, _qs = _parse_url(url)
             if path == "/api/v4/user":
-                return FakeResponse({"username": "alice"})
+                return FakeResponse({"username": "alice"}, headers={"RateLimit-Remaining": "42"})
             if path == f"/api/v4/projects/{self.encoded}":
                 return FakeResponse({"path_with_namespace": self.repo, "visibility": "internal"})
             if path == f"/api/v4/projects/{self.encoded}/labels":
@@ -94,7 +94,17 @@ class GitLabTrackerContractTests(unittest.TestCase):
 
         rec = OpenerRecorder(ok_handler)
         with mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec.build):
-            res = self._tracker().reach_check()
+            from pylib.snapshot import healthin
+
+            tracker = self._tracker()
+            f = mock.Mock(main="/repo", github="")
+            f.get.return_value = "gitlab"
+            with mock.patch.object(healthin, "get_tracker", return_value=tracker):
+                _, health = healthin.trackerhealth(f)
+            self.assertEqual(health["rateLimit"]["remaining"], 42)
+            self.assertEqual(sum(url.endswith("/user") for _, url, _, _ in rec.requests), 1,
+                             "Board login, reach and rate checks repeated GET /user")
+            res = tracker.reach_check()
         self.assertTrue(res["ok"])
         self.assertEqual(res["visibility"], "private")
         self.assertEqual(res["repo"], self.repo)
@@ -130,6 +140,33 @@ class GitLabTrackerContractTests(unittest.TestCase):
             res3 = self._tracker().reach_check()
         self.assertFalse(res3["ok"])
         self.assertNotIn(self.token, json.dumps(res3))
+
+    def test_list_reuses_only_unchanged_reopen_results_across_feed_reads(self):
+        rows = [{"iid": i, "state": "opened", "updated_at": "2026-12-20T01:00:00Z"} for i in (1, 2)]
+        notes = []
+
+        def handler(_method, url, *_args):
+            path, _ = _parse_url(url)
+            if path.endswith("/issues"):
+                return FakeResponse(rows)
+            if path.endswith("/members/all"):
+                return FakeResponse([])
+            if path.endswith("/notes"):
+                iid = int(path.split("/")[-2])
+                notes.append(iid)
+                return FakeResponse([{"system": True, "body": "reopened"}] if iid == 1 or len(notes) > 2 else [])
+            raise AssertionError(path)
+
+        rec = OpenerRecorder(handler)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, XDG_DATA_HOME=folder), \
+                mock.patch("pylib.forge.gitlab.urllib.request.build_opener", side_effect=rec.build):
+            def read():
+                return [i["stateReason"] for i in self._tracker(use_work_items=False).list_issues()]
+
+            self.assertEqual(read(), ["REOPENED", None])
+            rows[1]["updated_at"] = "2026-12-20T02:00:00Z"
+            self.assertEqual(read(), ["REOPENED", "REOPENED"])
+            self.assertEqual(notes, [1, 2, 2])
 
     def test_list_get_reopened_detection_comments_and_author_association(self):
         # Bug caught: missed pagination, uncached members/all, system notes leaked into comments,

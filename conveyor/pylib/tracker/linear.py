@@ -39,6 +39,7 @@ from .linear_config import (
     ISSUE_HISTORY_QUERY,
     ISSUE_INVERSE_RELATIONS_QUERY,
     ISSUE_RELATIONS_QUERY,
+    LIST_ISSUES_QUERY,
     OPEN_STATE_PREFERENCE,
     OPEN_STATE_TYPES,
     PAGE_SIZE,
@@ -295,15 +296,18 @@ class LinearTracker(TrackerBase):
         extract: Callable[[Mapping[str, Any]], Mapping[str, Any]],
         *,
         limit: int | None = None,
+        first_page: Mapping[str, Any] | None = None,
+        page_size: int = PAGE_SIZE,
     ) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         after: str | None = None
         while True:
             page_vars = dict(variables)
-            page_vars["first"] = PAGE_SIZE if limit is None else min(PAGE_SIZE, max(1, limit - len(items)))
+            page_vars["first"] = page_size if limit is None else min(page_size, max(1, limit - len(items)))
             if after is not None:
                 page_vars["after"] = after
-            conn = extract(self._graphql(query, page_vars))
+            conn = first_page if first_page is not None else extract(self._graphql(query, page_vars))
+            first_page = None
             nodes = conn.get("nodes")
             if not isinstance(nodes, list):
                 raise TrackerError("Linear GraphQL connection missing nodes list")
@@ -315,7 +319,7 @@ class LinearTracker(TrackerBase):
                 return items
             end_cursor = page_info.get("endCursor")
             if not isinstance(end_cursor, str) or not end_cursor or end_cursor == after:
-                return items
+                raise TrackerError("Linear GraphQL next page missing a new cursor")
             after = end_cursor
 
     def _require_team(self) -> dict[str, Any]:
@@ -497,25 +501,13 @@ class LinearTracker(TrackerBase):
             lambda d: _extract_conn(d, "issue", "history"),
         )
 
-    def _fetch_children(self, issue_id: str) -> list[dict[str, Any]]:
+    def _issue_rows(self, raw: Mapping[str, Any], name: str, query: str, listed: bool) -> list[dict[str, Any]]:
         return self._graphql_paginate(
-            ISSUE_CHILDREN_QUERY,
-            {"id": issue_id},
-            lambda d: _extract_conn(d, "issue", "children"),
+            query,
+            {"id": raw["id"]},
+            lambda d: _extract_conn(d, "issue", name),
+            first_page=_extract_conn(raw, name) if listed else None,
         )
-
-    def _fetch_relations(self, issue_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        rels = self._graphql_paginate(
-            ISSUE_RELATIONS_QUERY,
-            {"id": issue_id},
-            lambda d: _extract_conn(d, "issue", "relations"),
-        )
-        inv = self._graphql_paginate(
-            ISSUE_INVERSE_RELATIONS_QUERY,
-            {"id": issue_id},
-            lambda d: _extract_conn(d, "issue", "inverseRelations"),
-        )
-        return rels, inv
 
     def _author_association(self, creator: object) -> str:
         if self._owners and actor_identifiers(creator) & {o.lower() for o in self._owners}:
@@ -529,6 +521,7 @@ class LinearTracker(TrackerBase):
         include_comments: bool = False,
         include_relations: bool = True,
         include_children: bool = True,
+        listed: bool = False,
         history: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         num = positive_int(raw.get("number"))
@@ -543,7 +536,11 @@ class LinearTracker(TrackerBase):
         labels, prio = normalize_issue_labels(raw, sync_priority=self.sync_priority)
         raw_body = raw.get("description")
         base_body = raw_body if isinstance(raw_body, str) else ""
-        blocked_by, blocks = extract_relations(*self._fetch_relations(issue_id), team_key) if (include_relations and issue_id) else ([], [])
+        blocked_by, blocks = extract_relations(
+            self._issue_rows(raw, "relations", ISSUE_RELATIONS_QUERY, listed),
+            self._issue_rows(raw, "inverseRelations", ISSUE_INVERSE_RELATIONS_QUERY, listed),
+            team_key,
+        ) if (include_relations and issue_id) else ([], [])
         body = merge_depends_on_body(base_body, blocked_by)
         milestone, cycle, umbrella = normalize_issue_meta(raw, team_key)
         creator = raw.get("creator")
@@ -573,7 +570,7 @@ class LinearTracker(TrackerBase):
         if umbrella is not None:
             out["umbrella"] = umbrella
         if include_children and issue_id:
-            parts = normalize_children(self._fetch_children(issue_id))
+            parts = normalize_children(self._issue_rows(raw, "children", ISSUE_CHILDREN_QUERY, listed))
             if parts:
                 out["parts"] = parts
         if include_comments and issue_id:
@@ -593,6 +590,8 @@ class LinearTracker(TrackerBase):
         if not local_status["ok"]:
             return local_status
         try:
+            # An authenticated viewer with no quota headers needs no second probe.
+            self._last_rate_limit = {}
             data = self._graphql(VIEWER_QUERY)
         except TrackerError as err:
             return {**local_status, "ok": False, "detail": str(err)}
@@ -693,17 +692,20 @@ class LinearTracker(TrackerBase):
             raise ValueError(f"invalid limit {limit!r}: expected a positive integer")
         team = self._require_team()
         rows = self._graphql_paginate(
-            TEAM_ISSUES_QUERY,
+            LIST_ISSUES_QUERY,
             {"teamId": team["id"], "filter": self._issue_filter(state=eff_state, labels=labels)},
             lambda d: _extract_conn(d, "team", "issues"),
             limit=limit,
+            page_size=20,
         )
         out: list[dict[str, Any]] = []
         for row in rows:
             st = row.get("state")
             is_open = isinstance(st, Mapping) and st.get("type") in OPEN_STATE_TYPES
-            history = self._fetch_history(row["id"]) if (is_open and isinstance(row.get("id"), str) and row["id"]) else None
-            out.append(self._normalize_issue(row, history=history))
+            if not isinstance(row.get("id"), str) or not row["id"]:
+                raise TrackerError("Linear issue list missing issue id")
+            history = self._issue_rows(row, "history", ISSUE_HISTORY_QUERY, True) if is_open else None
+            out.append(self._normalize_issue(row, history=history, listed=True))
         return out
 
     def get_issue(self, number: int | str) -> dict[str, Any]:

@@ -69,6 +69,15 @@ class Base(unittest.TestCase):
 
 
 class ChangeOnly(Base):
+    def test_timed_out_issue_read_reports_failure_and_discards_stale_list(self):
+        s = self.stream()
+        with open(os.path.join(s.github, 'issues'), 'w') as f:
+            f.write('[{"number":9}]')
+        with mock.patch.object(subprocess, 'run', side_effect=subprocess.TimeoutExpired('github', 60)):
+            self.assertTrue(s.read_github())
+        self.assertIsNone(s.github_files()['issues'])
+        self.assertIn('timed out', self.send.call_args.kwargs['error'])
+
     def test_shared_folder_listed_once_and_fixed_names_need_no_scan(self):
         poll = watch.Poll()
         poll.add(self.cards, 'cards', lambda n: n.endswith('.live'))

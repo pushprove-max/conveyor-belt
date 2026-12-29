@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +17,35 @@ from pylib import locks, state, watch
 
 
 class PushFeed(unittest.TestCase):
+    def test_late_timeout_keeps_the_issue_list_published_during_the_read(self):
+        with tempfile.TemporaryDirectory() as root:
+            stream = watch.Stream(root, str(Path(root) / "cards"), root)
+            self.addCleanup(shutil.rmtree, stream.github)
+            issues = Path(stream.github) / "issues"
+            issues.write_text("[]\n")
+            os.utime(issues, (100, 100))
+            writer = Path(__file__).resolve().parents[2] / "lib" / "github.sh"
+            run = subprocess.run
+
+            def slow_update(command, **kwargs):
+                # Only the real writer can show that an unchanged answer is published before prsync.
+                result = run(["bash", "-c", """
+                    . "$1"
+                    openissues() { echo '[]'; }
+                    flakyreopened() { :; }
+                    _tracker_type() { echo linear; }
+                    prsync() { exit 124; }
+                    github "$2"
+                """, "bash", writer, command[-1]])
+                self.assertEqual(result.returncode, 124)
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+            with mock.patch.object(subprocess, "run", side_effect=slow_update), mock.patch.object(watch.Out, "send") as send:
+                self.assertFalse(stream.read_github())
+            self.assertEqual(issues.read_text(), "[]\n")
+            self.assertEqual(issues.stat().st_mtime, 100)
+            self.assertIn("after the issue list was saved", send.call_args.kwargs["error"])
+
     def test_push_changes_reach_the_feed_within_five_seconds_without_a_build(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

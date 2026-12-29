@@ -7,7 +7,11 @@ github() {
   local d=$1 i o=
   # Keep the time of an unchanged answer. snapissues() compares it with the time of the loop's issue list.
   { o=$(<"$d/issues"); } 2>/dev/null
-  if i=$(openissues "$FIELDS" 2>/dev/null); then { [ -f "$d/issues" ] && [ "$o" = "$i" ]; } || { printf '%s\n' "$i" > "$d/issues.new" && mv -f "$d/issues.new" "$d/issues"; }
+  # Publish a new inode even for an unchanged list so watch can tell this read finished before a later timeout.
+  if i=$(openissues "$FIELDS" 2>/dev/null) &&
+    printf '%s\n' "$i" > "$d/issues.new" &&
+    { [ ! -f "$d/issues" ] || [ "$o" != "$i" ] || touch -r "$d/issues" "$d/issues.new"; } &&
+    mv -f "$d/issues.new" "$d/issues"; then
     flakyreopened "$d/issues" || : # a flaky issue open again: its kept closing time goes (lib/flaky.sh)
   else rm -f "$d/issues"; fi
   if [ "$(_tracker_type)" = github ]; then

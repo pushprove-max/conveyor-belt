@@ -93,8 +93,10 @@ Some pack settings that this site names:
   It is empty by default.
 - `tracker`: optional issue tracker configuration in `.conveyor/project.json`. Legacy packs that omit `tracker` or
   `tracker.type` keep defaulting to `github` with no migration step. For a full capability comparison across all five
-  providers, see [Choosing an issue tracker](setup.md#choosing-an-issue-tracker). Keep only non-secret provider fields
-  in this block:
+  providers, see [Choosing an issue tracker](setup.md#choosing-an-issue-tracker). If a login or connection fails,
+  **Health** shows the reason from the first check that failed. If a tracker update times out, the Board reports
+  the error. It keeps the issue list only if the update saved it before the timeout. Keep only non-secret
+  provider fields in this block:
   - `type`: `github` (default), `gitlab`, `azure-devops`, `linear` or `local`.
   - `host`, `repo`, `project`, `org` and `team`: provider coordinates. `host` is the tracker host name, such as
     `github.com`, `gitlab.example.com` or `dev.azure.com`. `repo` is the repository path or slug, including nested
@@ -122,7 +124,8 @@ Some pack settings that this site names:
     token) apply only to `https://dev.azure.com`. For an on-prem Azure DevOps Server URL or any other non-default
     host, create an `authRef` with `conveyor.sh tracker auth set <ref> --type azure-devops --method <cli|env|token>
     --host <base_url>` and set `tracker.authRef`. Azure DevOps reports `create_label` and `close_on_push` as `no`
-    in `conveyor.sh tracker capabilities` (or `false` with `--json`).
+    in `conveyor.sh tracker capabilities` (or `false` with `--json`). A child you close by hand counts as closed
+    for its umbrella. Conveyor holds a reopened work item for the owner.
   - Linear credentials: `LINEAR_API_KEY` (raw API key, or `lin_oauth_...` OAuth bearer token) applies only to
     `https://api.linear.app`. An `authRef` saved without `--host` also applies only to `https://api.linear.app`. For
     another host, create an `authRef` with `conveyor.sh tracker auth set <ref> --type linear --method <env|token>
