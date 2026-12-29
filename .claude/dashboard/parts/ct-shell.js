@@ -21,7 +21,8 @@
   const h = (...a) => app.h(...a);
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const fig = (v) => (num(v) ? String(v) : '—');
-  const narrow = (px) => typeof window.matchMedia === 'function' && window.matchMedia(`(max-width: ${px}px)`).matches;  // a tablet (1100) or a phone (700): ct-shell.css
+  const narrow = (px) => typeof window.matchMedia === 'function' && window.matchMedia(`(max-width: ${px}px)`).matches;
+  const fullScreenDock = () => narrow(720);  // .action-dock in ct-shell.css
   // The panels of tab in the grid: Needs you is in the Action Dock (CT.DOCKED), in no view and out of the layout.
   const idsOn = (tab) => app.idsOf(tab).filter((id) => id !== CT.DOCKED);
   // Part id's data for the project in view (the one steered, or the one the page is filtered to), or null; null too
@@ -67,6 +68,7 @@
     const requestedOpen = dock.at === null && app.param('dock') === 'open';
     Object.assign(dock, CT.dockMove(dock, cur.dest));
     if (requestedOpen) dock.open = true;
+    else if (dock.open && fullScreenDock()) showDock(false);
     // Panels hidden behind data-ct-off leave view too (as app-layout.js does for hidden, collapsed or other-tab panels).
     if (tab === app.tab) {
       ids.forEach((id) => {
@@ -668,7 +670,7 @@
   }
   // ---- the Needs you Action Dock (the mockup's: M7350-7425) ----
   // The dock holds the Needs you panel (CT.DOCKED) on every view, beside the panels of the view, under its own head:
-  // its count, Expand (1080px at most: ct-shell.css) and Close. It opens at the start (not at ?dock=closed); Close, the Needs you
+  // its count, Expand (1080px at most: ct-shell.css) and Close. It starts closed on phones unless ?dock=open. Close, the Needs you
   // pill, the Needs you tile and n hide and show it, and a jump to the panel (app.goTo) shows it; Plan folds it away and
   // a move out of Plan puts it back as it was (CT.dockMove, apply()). Its filters show the panel's groups of one kind
   // (CT.dockShows), under the mockup's sections (CT.dockSections); the panel draws its groups, rows and answers as on index.html.
@@ -677,7 +679,8 @@
   const docked = () => app.panels.get(CT.DOCKED) || null;
   function mountDock() {
     const p = docked(), el = byId('action-dock');
-    if (!p || !el) return; dock.open = app.param('dock') !== 'closed';  // ?dock=closed: read once, never written back
+    if (!p || !el) return;
+    dock.open = !fullScreenDock() && app.param('dock') !== 'closed';  // apply() honors ?dock=open on first entry
     const btn = (id, fn) => { const b = h('button', 'btn btn-sm btn-quiet'); b.type = 'button'; b.id = id; b.addEventListener('click', fn); return b; };
     const head = h('div', 'dock-head needs-hero'), title = h('div', 'dock-title'), acts = h('div', 'dock-acts'), body = h('div', 'dock-body');
     const close = btn('dock-close-btn', () => showDock(false));

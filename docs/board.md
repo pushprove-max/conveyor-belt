@@ -1361,9 +1361,13 @@ Menu stays open after the first click on **Restart feed**, so you can give the s
 
 **Needs You Command Deck**
 
-The **Needs you** dock is on the right of each view, and it is open when the page opens. With `dock=closed` in the
-page's address (`index.html?dock=closed`), the page opens with the dock closed; `dock=open` opens it as usual. The
-page reads this part only when it opens, and does not change it in the address. The dock holds the Needs you
+At 720 pixels or less, the **Needs you** dock starts closed. It fills the screen when you open it.
+When you open another Board view, the dock closes so you can see it. This also works when you
+select **Open** in a notification or use a keyboard shortcut.
+On wider screens, the dock starts open on the right.
+
+Use `dock=closed` or `dock=open` in the page's address (`index.html?dock=closed`) to set how the dock starts.
+The page reads this part only when it opens, and does not change it in the address. The dock holds the Needs you
 panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
 **Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you**, **Held cards**, **Covered findings** and
 **Pipeline & System Alerts**, each with its count. When the Board cannot read Needs you, it keeps the last rows and each
@@ -1454,7 +1458,8 @@ Choose **Close**, press **Escape** or click outside the drawer to close it.
 At 720 pixels wide or less, the dock fills the screen. Close it to change the project.
 From 721 to 1100 pixels, the dock covers up to 440 pixels of the page, or 680 pixels for failed pushes and shut dependencies.
 In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes unless you load the page with `?tab=plan&dock=open`. `n` still shows and
-hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
+hides it there. When you leave **Plan**, the dock stays closed at 720 pixels or less.
+On wider screens it returns to the state it had before you opened **Plan**.
 
 ## Plan page
 

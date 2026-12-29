@@ -291,6 +291,22 @@ test('a return to File Explorer through Diff Scan after a failed read keeps its 
   assert.ok(p.querySelector('.panel-note'), 'File Explorer\'s table is kept under its note');
 });
 
+test('the phone dock does not hide Tests on load or Model prices after a dock link', () => {
+  const d = full();
+  d.panels.needs.data.prices = [{ repo: 'sample', models: ['example-model'] }];
+  const w = live({ width: 390, query: '?tab=tests' }, d);
+  const dock = $(w, '#action-dock');
+  assert.equal(dock.hidden, true);
+  $(w, '#pill-needs').click();
+  assert.equal(dock.hidden, false);
+  const link = dock.querySelector('a[data-act="prices-see"]');
+  assert.equal(link.textContent, 'View in Model prices');
+  link.click();
+  const params = new URL(w.location.href).searchParams;
+  assert.deepEqual([params.get('tab'), params.get('view')], ['rules', 'prices']);
+  assert.equal(dock.hidden, true);
+});
+
 // Bug it catches: drawDock wrote the closed dock's hidden, and drawFilters the empty filter bar's, at every draw, a
 // style change for nothing at each snapshot.
 test('a draw with the dock closed and nothing to answer writes no hidden attribute again', () => {

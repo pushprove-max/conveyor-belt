@@ -158,7 +158,7 @@ test('at phone width an event for another tab reads no KPI box', () => {
 });
 
 test('at phone width Restart feed shows the alert immediately without measuring behind the full-screen dock', async () => {
-  const w = v2({ feed: true, reducedMotion: true, width: 390 });
+  const w = v2({ feed: true, reducedMotion: true, width: 390, query: '?dock=open' });
   const es = w.sources[0];
   es.readyState = 1; es.emit('open');
   es.emit('snapshot', full());
@@ -396,13 +396,14 @@ test('each refresh runs drawHead once, with machine head and overlays updated be
 });
 
 test('the phone dock covers the header and left gutter without measuring the KPI row on reopen', () => {
-  const w = v2({ feed: true, reducedMotion: true, width: 390 });
+  const w = v2({ feed: true, reducedMotion: true, width: 390, query: '?dock=open' });
   const style = w.document.createElement('style');
   style.textContent = cssAt(390);
   w.document.head.append(style);
   w.sources[0].emit('snapshot', full());
   frame(w);
   const dock = w.document.getElementById('action-dock');
+  assert.equal(dock.hidden, false);
   const asked = counted(w);
   $(w, '#dock-close-btn').click();
   assert.ok(dock.hidden);
@@ -420,6 +421,8 @@ test('the phone dock covers the header and left gutter without measuring the KPI
   $(w, '#nav-plan').click();
   assert.ok(dock.hidden);
   $(w, '#nav-live').click();
+  assert.ok(dock.hidden, 'leaving Plan must not cover Live Floor with the full-screen dock');
+  $(w, '#pill-needs').click();
   assert.equal(dock.hidden, false);
   assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 0);
 });

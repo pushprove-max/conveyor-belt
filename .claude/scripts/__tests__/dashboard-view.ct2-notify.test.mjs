@@ -286,6 +286,26 @@ test('denied or unavailable Notification shows inline hint and falls back silent
   assert.match($(wNone, '#toast-stack').textContent, /Conveyor test alert/);
 });
 
+test('Open on a suite toast reveals Push & Checks instead of leaving it behind the phone dock', () => {
+  const d = full();
+  d.panels.belt.data.pushes = [{ repo: 'sample', suite: 'running', lastPushAt: d.updatedAt }];
+  const store = { [layoutKey]: JSON.stringify({ notify: { enabled: true, events: { suite: true } } }) };
+  const w = live({ width: 390, query: '?tab=tests', store }, d);
+  installNotifyStub(w, 'granted');
+  $(w, '#pill-needs').click();
+  const dock = $(w, '#action-dock');
+  assert.equal(dock.hidden, false);
+  const done = clone(d);
+  done.panels.belt.data.pushes[0].suite = 'passed';
+  snap(w, done);
+  assert.match($(w, '#toast-stack').textContent, /Full test suite passed/);
+  const open = $(w, '#toast-stack button');
+  assert.equal(open.textContent, 'Open');
+  open.click();
+  assert.equal(w.document.documentElement.dataset.ctSub, 'push');
+  assert.equal(dock.hidden, true);
+});
+
 // Bug it catches: background tabs (document.hidden === true) skipping notification checks, sound failing loudly when AudioContext throws, or notification clicks failing to focus and navigate.
 test('background snapshot/panel updates fire toast, browser notification, and chime, and clicks focus + navigate', async () => {
   const d0 = full();
