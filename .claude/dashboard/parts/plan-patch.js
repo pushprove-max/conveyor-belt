@@ -118,7 +118,7 @@
       const nextSpend = window.PLAN_ACTIONS.spendOf(ctx, plan);
       if (spend.textContent !== nextSpend) spend.textContent = nextSpend;
     }
-    patchListSpend(el, ctx, r?.list);
+    patchListSpend(el, ctx, view.target.r?.list);
     const nextLive = liveSigOf(selected, dr);
     if (nextLive !== view.liveSig) {
       patchBanners(el, ctx, selected, dr, r, bannerApi);

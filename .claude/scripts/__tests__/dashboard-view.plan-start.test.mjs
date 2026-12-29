@@ -2,7 +2,7 @@
 // Plan navigation, new drafts and revision checks.
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, cases, advance, $, LIST, read, cssRule, cssAt } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { v2, choose } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const composerClick = (w) => (label) => [...w.document.querySelectorAll('.new-plan button')].find((b) => b.textContent === label).click();
@@ -47,6 +47,7 @@ async function page(query, plans = {}, d = full(), talk) {
   deliver(w, d);
   await settle(); await settle();
   if (query === '?tab=plan' && plans.sample?.length) {
+    if ($(w, '#plan-start-project')) choose(w, '#plan-start-project', 'sample');
     $(w, '.saved-card .btn-primary').click();
   }
   return w;
@@ -156,6 +157,7 @@ test('on the live feed Plan waits for the steered project\'s Rules part, then sh
   const es = w.sources[0];
   es.readyState = 1; es.emit('open'); es.emit('snapshot', d);
   await settle(); await settle();
+  choose(w, '#plan-start-project', 'sample');
   $(w, '.saved-card .btn-primary').click();
   assert.equal(at(w), '2');
   $(w, '#page-scope').click();
@@ -187,6 +189,8 @@ test('on the live feed Plan asks only for Rules and loads issues for the steered
   const fetch = w.fetch;
   w.fetch = (url, opt) => url === 'api/plans/issues?repo=b'
     ? Promise.resolve(reply({ issues: [{ number: 7, title: 'Only in b' }] })()) : fetch(url, opt);
+  assert.equal($(w, '#plan-start-project').value, 'b');
+  choose(w, '#plan-start-project', '');
   $(w, '#plan-src-issue').click();
   assert.match($(w, '#composer-issue-pane').textContent, /Select a project to load its GitHub issues/);
   choose(w, '#plan-start-project', 'b');
@@ -210,7 +214,6 @@ test('the same Rules part again reads the plan list once it is 30 s old', async 
 
 // ---- Stage 1, Start plan ----
 const type = (w, sel, v) => { const f = $(w, sel); f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true })); };
-const choose = (w, sel, v) => { const f = $(w, sel); f.value = v; f.dispatchEvent(new w.Event('change', { bubbles: true })); };
 const barText = (w) => $(w, '#plan-bar').textContent;
 
 // Bug it catches: a brief of spaces left Start Planning enabled or sent a paid run on no task.
@@ -1444,6 +1447,65 @@ test('a writable workspace cannot enable Start for a read-only target project', 
   await settle();
   assert.equal($(w, '#plan-start').disabled, true);
   assert.match($(w, '.composer-card').textContent, /Read only.*widgetshop/);
+});
+
+test('All projects leaked the default list after loading and opened plans under the wrong project', async () => {
+  const other = { ...PLAN, id: 'ba9876543210' };
+  const w = await page('?tab=plan&view=brief', { sample: [PLAN], widgetshop: [other] }, twoProjects());
+  const status = () => $(w, '.plan-resume .plan-list-status').textContent;
+  assert.equal(status(), 'Choose a project to see its plans.');
+  assert.equal($(w, '.saved-card'), null);
+  choose(w, '#plan-start-project', 'widgetshop');
+  assert.match(status(), /Reading plans…/);
+  await settle();
+  assert.equal($(w, '#plan-resume-' + PLAN.id), null);
+  assert.ok($(w, '#plan-resume-' + other.id));
+  choose(w, '#plan-start-project', '');
+  assert.equal(status(), 'Choose a project to see its plans.');
+  choose(w, '#plan-start-project', 'widgetshop');
+  $(w, '#plan-resume-' + other.id).click();
+  await settle();
+  assert.equal($(w, '.plan-studio').dataset.repo, 'widgetshop');
+  assert.ok($(w, '.plan-head').textContent.includes(other.id));
+  $(w, '#plan-back').click();
+  assert.equal($(w, '#plan-start-project').value, 'widgetshop', 'Back lost the project of the open plan');
+  assert.ok($(w, '#plan-resume-' + other.id));
+});
+
+test('Undo after opening another saved plan left the new workspace locked', async () => {
+  const other = { ...PLAN, id: 'ba9876543210' };
+  const plans = { sample: [], widgetshop: [PLAN, other] };
+  const w = await page('?tab=plan&view=brief', plans, twoProjects());
+  choose(w, '#plan-start-project', 'widgetshop');
+  await settle();
+  $(w, '#plan-archive-' + PLAN.id).click();
+  plans.widgetshop[0] = { ...PLAN, planRev: 2, archivedAt: PLAN.updated };
+  await settle();
+  $(w, '#plan-resume-' + other.id).click();
+  await settle();
+  $(w, '.toast-stack button').click();
+  plans.widgetshop[0] = { ...PLAN, planRev: 3 };
+  await settle();
+  assert.equal(w.planPosts.at(-1).url, 'api/plans/' + PLAN.id + '/unarchive');
+  assert.equal(w.planPosts.at(-1).body.repo, 'widgetshop');
+  assert.equal($(w, '#plan-rename-' + other.id).disabled, false);
+});
+
+test('an idle default project delayed updates to the running saved plan in the chosen project', async () => {
+  const plans = { sample: [], widgetshop: [{ ...PLAN, state: 'running' }] };
+  const w = await page('?tab=plan&view=brief', plans, twoProjects());
+  choose(w, '#plan-start-project', 'widgetshop');
+  await settle();
+  assert.match($(w, '.saved-card').textContent, /Running/);
+  plans.widgetshop = [{ ...PLAN, spent: 1.23 }];
+  advance(w, 2000);
+  await settle();
+  assert.doesNotMatch($(w, '.saved-card').textContent, /Running/);
+  assert.match($(w, '.saved-card-spend').textContent, /1\.23/);
+  $(w, '.toast-stack button').click();
+  await settle();
+  assert.equal($(w, '.plan-studio').dataset.repo, 'widgetshop', 'Open on the completion toast used the idle project');
+  assert.ok($(w, '.plan-head').textContent.includes(PLAN.id));
 });
 
 // Bug it catches (#3891 D1): with All projects active, Start plan silently sent the new plan to the default project

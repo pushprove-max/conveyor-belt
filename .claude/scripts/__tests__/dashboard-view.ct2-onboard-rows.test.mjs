@@ -4,7 +4,7 @@
 // or named as not asked (#1789). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { clone, deliver, next, full, settle, act, cases, startFrom } from './dashboard-view.helpers.mjs';
+import { clone, deliver, next, full, settle, act, cases, startFrom, cssRule } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -51,6 +51,8 @@ test('Rule help stays open through refresh and completed setup still lists the g
   const done = w.document.querySelector('.rules-complete');
   assert.match(done.textContent, /Setup complete/);
   assert.match(done.querySelector('.onboard-steps').textContent, /Belt & lanes/);
+  // jsdom cannot measure the button stretched by the taller step list.
+  assert.equal(cssRule('.onboard-complete')['align-content'], 'start', 'extra grid height stretched the completion rows');
   assert.equal(w.posts.length, 0);
 });
 

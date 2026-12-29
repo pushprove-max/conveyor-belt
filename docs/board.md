@@ -1583,7 +1583,8 @@ Use the **Planner** menus to pick a CLI, then a model and an effort. The choices
 The open plan header stays left-aligned across **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**. It shows the plan title, a project chip before the plan id, actions, **Plan spend** and **Edit limit**. When an open plan's project is removed from the host file, the plan stays open read-only and the project chip shows its folder's project name followed by `(not on this Board)`. It adds a planner chip only when the plan's recorded CLI, model or effort differs from the **Planner** menus. The spend shows the cost so far (including the running planner turn's cost when known) and the cap. Point to **Plan spend** to see when the cap stops new paid runs and how to raise it. Click **Edit limit** on an idle plan to change its cost limit. Use the dollar field or the **+$5**, **+$10** and **+$25** buttons, then click **Save limit**. Both **Edit limit** and **Raise limit & continue** stay disabled while a run, review or filing is active or when the Board is read-only.
 
 Choose **New idea** and write your **Brief**. When **Show** is set to **All projects** across multiple projects, choose a **Project** in the composer before you start a plan. The **Project** menu starts on **Choose a project**, and **Start planning →** stays off until you pick a project and write a brief (or pick a GitHub issue). When **Show** filters to one project, the composer has no **Project** menu and starts the plan in that project; **Start planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub issue**.
-Under **All projects**, choose a **Project** to load its GitHub issues. Changing the project clears the selected issue and its notes.
+Under **All projects**, choose a **Project** to see its saved plans and load its GitHub issues. Changing the project clears the selected issue and its notes.
+When you switch projects in the heading or open a saved plan, **Project** shows that project. **1. Brief & Plans** keeps its saved list.
 The list shows the open issue count and each open issue's number, labels and title. Search by number, title or label.
 **Refresh issues** reads the open issues from GitHub again.
 Pick an issue to read its formatted Markdown body in a scrollable box. **Load & refine issue →** changes to **Refine** with the issue number. Click **Clear** to remove the selection.
@@ -2629,6 +2630,7 @@ first. When you type the saved SSH target and folder again, there is no change t
 Each choice is saved when you click it. A model is saved when you pick it, with no **Save**. If you leave before the
 end, the rules you set stay set.
 With **Show** at all projects, click the project name in the **Setup Wizard** heading to choose which project to set up.
+When the wizard shows **Setup complete**, click **Back to Rules** to see the project rules.
 **Set up later** hides the setup until the next time the Board opens and moves the focus to the page title.
 While the repository is not set up, a line on the Rules tab, above the setup, says **Conveyor is not set up for
 this repository yet**. Its **Set up** button shows the setup again and moves the focus to its title.
@@ -3294,7 +3296,7 @@ per landed card and the cards still open. The spend is all the steps of those ca
 blocked, stopped and retried cards of the same issue. A card is still open when it is on the belt or blocked; a card
 that you retried or stopped is not. When one of the steps has no price, the spend is "unknown" ([Pick settings](configuration.md#pick-settings)).
 
-Below that table, **Judge replay** shows the model, effort, time and review count of each project's last replay.
+Below that table, the project name follows **Judge replay**. The heading also shows the model, effort, time and review count of the last replay.
 The ring shows how often the two judges agreed. The bars compare the cost of the replay with the cost
 of the recorded judge on the same reviews. The panel counts findings with no answer and reviews left out.
 When reviews were left out, a reason block **Left out** says why. Each finding where the

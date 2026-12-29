@@ -23,6 +23,25 @@ const prefs = (w) => {
 // The ids of the panels v2's grid shows (not hidden by the reader; a panel of another view is still in the list).
 const listed = (w) => Array.from(w.document.getElementById('grid').children).filter((p) => !p.hidden).map((p) => p.dataset.panel);
 
+test('Cost keeps the replay project beside the title and styles both native selects like Rules', () => {
+  const w = v2({ query: '?tab=telemetry&view=cost' }), d = full();
+  d.panels.cost.data.cards.replays = [{ repo: 'sample', judge: { choices: ['model'], models: { claude: ['model'] }, clis: { claude: { efforts: ['low'] } } } }];
+  deliver(w, d);
+  const box = shown(w, 'cost').querySelector('.replay');
+  assert.equal(box.querySelector('.group-title > :first-child').textContent, 'Judge replay sample');
+  for (const name of ['replay-model', 'replay-effort']) {
+    assert.ok(act(box, name).matches('select.field.board-select'), name);
+  }
+  // The wider gap between controls also pushed the next row down on phones.
+  const style = w.document.createElement('style');
+  w.document.head.append(style);
+  for (const width of [1440, 390]) {
+    style.textContent = cssAt(width);
+    const row = w.getComputedStyle(box.querySelector('.replay-controls .board-acts'));
+    assert.deepEqual([row.gap, row.flexWrap], ['8px', 'wrap'], `replay controls at ${width}px`);
+  }
+});
+
 test('Cost: a member can estimate a replay but only an admin can run it', async () => {
   const w = v2({ query: '?tab=telemetry&view=cost' }), d = full();
   d.panels.cost.data.cards.replays = [{ repo: 'sample', judge: { choices: ['model'] } }];

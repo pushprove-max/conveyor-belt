@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const READ_MS = 30000;  // a project's plan list is read again on a draw at most this often
-  const FAST_MS = 2000, SLOW_MS = 30000;  // the page's own timer reads it this often while something runs (CT_SHELL.planBusy), else
+  const { shownRepos, running } = window.PLAN_STATE;
   const { draftOf, readOf, discardDraft, targetRepoOf, syncTarget } = window.PLAN_STATE;
   let view = null;
   const CT = () => window.CT_SHELL;
@@ -17,8 +17,8 @@
   };
   // Whether el shows the workspace of project repo now (not a wait, an error or another project's).
   const shows = (el, repo) => Boolean(el.firstChild && el.firstChild.dataset && el.firstChild.dataset.repo === repo);
-  // The page drawn again, if it still shows project repo's workspace.
-  const redraw = (repo) => { if (view && view.repo === repo && shows(view.el, repo)) paint(); };
+  // A list action can finish after its project has become the workspace.
+  const redraw = (repo) => { if (view && shownRepos(view).includes(repo) && shows(view.el, view.repo)) paint(); };
   // The project's plan list, read when it has none or is READ_MS old; the page is drawn again once it comes, if it
   // still shows that project's workspace, a run live in it is followed (followLive()), and the page's timer is set again
   // from the list read (tick()). A read asked for again while one runs (after a start) runs once it ends.
@@ -39,7 +39,7 @@
         (r.waits || []).splice(0).forEach((fn) => fn());
       }
       followLive(repo);
-      redraw(view?.target?.repo === repo ? view.repo : repo);
+      redraw(repo);
       if (!r.busy) tick();
     });
   }
@@ -55,7 +55,7 @@
     const dest = document.documentElement.dataset.ctDest;
     return Boolean(view && (view.el.isConnected || (dest && dest !== 'plan'))
       && (!document.hidden || draftOf(view.repo).notifyWhenDone)
-      && (draftOf(view.repo).filingPending || CT().planBusy(readOf(view.repo).list)));
+      && shownRepos(view).some(running));
   };
   let paste;
   function bindPaste(handler) {
@@ -63,42 +63,22 @@
     paste = handler;
     if (paste && inView()) document.addEventListener('paste', paste);
   }
-  let gen = 0, timer = null, ticking = false;  // gen: each set or stop of the timer; a timer of an older one does nothing
-  function halt() {
-    gen += 1; ticking = false;
-    if (timer !== null) window.clearTimeout(timer);
-    timer = null;
-  }
-  // The timer set again: the list of the project in view read FAST_MS after the last read ended while something of it
-  // runs, else SLOW_MS after. A
-  // read in flight is not started again: its end sets the timer (load()). Out of view, the timer stops unless a run is live on another visible tab.
-  function tick() {
-    halt();
-    if ((!inView() && !watchAway()) || view?.missingHost || typeof window.fetch !== 'function') return;
-    const g = gen, { repo } = view, r = readOf(repo);
-    const every = r.failures ? window.PLAN_STATE.retryMs(r.failures) : draftOf(repo).filingPending || CT().planBusy(r.list) ? FAST_MS : SLOW_MS;
-    ticking = true;
-    timer = window.setTimeout(() => {
-      if (g !== gen) return;
-      timer = null;
-      if ((!inView() && !watchAway()) || view.repo !== repo || Date.now() - r.at < every) return tick();
-      if (!r.busy) { r.at = 0; load(repo); }
-    }, Math.max(0, every - (Date.now() - r.at)));
-  }
+  const halt = () => window.PLAN_POLL.halt();
+  const tick = () => window.PLAN_POLL.tick(() => view, () => inView() || watchAway(), load);
   // Plan left, or the document hidden: stop unless watchAway() keeps polling. Back in view or watching away again: read now so the timer restarts.
   function seenAgain() {
     bindPaste(paste);
     if (view) followLive(view.repo);
     if (!inView() && !watchAway()) return halt();
-    if (ticking) return;
-    const r = readOf(view.repo);
-    if (!r.busy) { r.at = 0; load(view.repo); }
+    if (window.PLAN_POLL.active()) return;
+    for (const repo of shownRepos(view)) {
+      if (!readOf(repo).busy) { readOf(repo).at = 0; load(repo); }
+    }
   }
   function openCompleted(repo, item) {
     if (!view) return;
-    if (view.repo !== repo && typeof view.choose === 'function') view.choose(repo);
     if (document.documentElement.dataset.ctDest && document.documentElement.dataset.ctDest !== 'plan') view.ctx.setTab('plan', true);
-    if (view.repo === repo) screen('work', item.id, item.stage);
+    if (view.repo === repo || view.repos.includes(repo)) screen('work', item.id, item.stage, repo);
   }
   function toggleNotify(on) {
     const dr = draftOf(view.repo);
@@ -575,12 +555,13 @@
     const dr = draftOf(view.repo), { repo, d, r, problem } = view.target;
     window.PLAN_START.armStart({ targetRepo: repo, dr, role: roleOf('builder', d), r, problem, paint, confirm });
   }
-  function screen(name, id = null, stage) {
+  function screen(name, id = null, stage, repo = view.repo) {
     if (name === 'list' && view?.missingHost && view.global && view.hostRepos.includes(view.global)) return view.choose(view.global);
-    const dr = draftOf(view.repo);
+    const dr = draftOf(repo);
     Object.assign(dr, { screen: name, open: id, composing: true, wait: null, waitBrief: '', budgetDialog: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
     window.PLAN_ACTIONS.dropArm(dr);
     if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
+    if (repo !== view.repo) return view.steering ? view.ctx.steer(repo) : view.choose(repo);
     followLive(view.repo);
     paint();
     const tab = dr.sections[id] === 'document' ? 'plan-document' : dr.sections[id] === 'file' ? 'plan-file-step' : `plan-stage-${dr.sections[id]}`;
@@ -730,7 +711,7 @@
     const studio = h('div', 'plan-studio'), canvas = h('div', 'plan-canvas');
     studio.dataset.repo = repo;
     const locked = Boolean(dr.busy || r.failed || r.readOnly || view.missingHost);
-    const api = { button, seatWords, select, screen, inFlight, locked, repo, hostRepos: view?.hostRepos ?? null, reread, refresh: () => redraw(repo), syncListFilter: () => syncListFilter(repo), retry: () => { r.at = 0; load(repo, false); }, openBudget: (p, mode, from) => window.PLAN_ACTIONS.openBudget(budgetHost(), p, mode, from), closeBudget: () => window.PLAN_ACTIONS.closeBudget(budgetHost()), submitBudget: (p, raw) => window.PLAN_ACTIONS.submitBudget(budgetHost(), p, raw) };
+    const api = { button, seatWords, select, screen, inFlight, locked, repo, hostRepos: view?.hostRepos ?? null, reread, refresh: () => redraw(repo), retry: () => { r.at = 0; load(repo, false); }, openBudget: (p, mode, from) => window.PLAN_ACTIONS.openBudget(budgetHost(), p, mode, from), closeBudget: () => window.PLAN_ACTIONS.closeBudget(budgetHost()), submitBudget: (p, raw) => window.PLAN_ACTIONS.submitBudget(budgetHost(), p, raw) };
     const openPlan = (id) => view?.repo === repo && screen('work', id);
     api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
       Boolean(locked || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
@@ -751,7 +732,8 @@
     const stop = stopFor(dr, r);
     canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop, toggleNotify }));
     if (dr.screen !== 'work') {
-      canvas.append(listFormEl(h, ctx, repo, dr, seat, r.list?.some((p) => !p.deletedAt)), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
+      canvas.append(listFormEl(h, ctx, repo, dr, seat, view.target.r?.list?.some((p) => !p.deletedAt)),
+        window.PLAN_LIST.renderList(h, ctx, () => view, api, load, redraw, listFilterSnap));
     } else {
       canvas.append(work(h, ctx, plan, r, stop, seat));
       if (dr.budgetDialog && plan && dr.budgetDialog.id === plan.id) canvas.append(window.PLAN_ACTIONS.budgetDialog(h, ctx, repo, plan, dr, api));
@@ -813,11 +795,6 @@
       record: dr.record || '', startRepo: dr.startRepo || '', discardConfirm: Boolean(dr.discardConfirm), issues: issuesSnap(dr), shots, shotError: dr.shotError || '',
       listFilter: listFilterSnap(dr.list || {}), selected: selected?.id || null, list };
   }
-  function syncListFilter(repo) {
-    if (!view || view.repo !== repo || !shows(view.el, repo) || view.renderParts?.scr !== 'list') return;
-    view.renderParts.body.listFilter = listFilterSnap(draftOf(repo).list);
-    view.renderSig = JSON.stringify(view.renderParts);
-  }
   const rulesSnap = (d, reviewOpen) => (d ? [d.modelSettings?.builder || null, reviewOpen ? (d.modelSettings?.reviewer || null) : null, d.prices || null,
     window.PLAN_FILE?.visibleRuleOf ? window.PLAN_FILE.visibleRuleOf(d) : null] : null);
   const readSnap = (r) => [Array.isArray(r.list), r.failed || r.stale || null, Boolean(r.stale), Boolean(r.readOnly), Boolean(r.noRelease), Boolean(r.failed && r.busy)];
@@ -846,6 +823,11 @@
       ? (window.PLAN_FILE?.docState?.(repo, plan) ?? null) : null;
     const parts = renderParts({ repo, repos: view.repos, hostRepos: view.hostRepos, localPicker: view.localPicker, d: view.target.d, dr, r, plan, selected, mockup, now, theme: window.PLAN_DEC?.previewTheme?.() || '' });
     if (dr.screen !== 'work') parts.target = [dr.targetRepo, view.target.problem, view.target.running];
+    if (dr.screen !== 'work' && dr.targetRepo && dr.targetRepo !== repo) {
+      const target = draftOf(dr.targetRepo);
+      parts.saved = listSnap(target, view.target.r, window.PLAN_STATE.selected(target, view.target.r.list));
+      parts.target.push(readSnap(view.target.r), target.busy);
+    }
     return parts;
   }
   function composerTarget(dr) {
@@ -876,7 +858,9 @@
       dr.open = null;
       dr.armed = null; dr.budgetDialog = null;
     }
+    const previousTarget = view.target?.repo;
     view.target = dr.screen === 'work' ? { repo, d: view.d } : composerTarget(dr);
+    if (previousTarget !== view.target.repo) tick();
     view.drawnRepos = JSON.stringify([view.repos, view.hostRepos]);
     view.drawnLocalPicker = view.localPicker;
     const selected = selectedOf(dr, r, plan), now = Date.now();
@@ -934,7 +918,9 @@
     }
     const { drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote } = same
       ? view : { drawnRepos: null, drawnLocalPicker: null, renderSig: null, renderParts: null, liveSig: null, seenNote: null };
-    view = { el, ctx, ...next, data, global, steering, machine, drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };
+    const heading = steering && ctx.param('repo');
+    if (heading === next.repo && heading !== view?.heading) draftOf(heading).startRepo = heading;
+    view = { el, ctx, ...next, data, global, steering, heading, machine, drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };
     if (prevRepo && prevRepo !== next.repo) window.DASH_APP.pruneStale?.();
     return true;
   }
@@ -967,8 +953,7 @@
   window.PLAN_PAGE = { renderKey };
   window.DASH_APP.watchParts?.(() => {
     if (window.DASH_APP.tab !== 'plan' || !view?.repo || view.missingHost || !view.el.isConnected) return [];
-    const repo = view.target?.repo;
-    return repo && repo !== view.repo ? [['rules', view.repo], ['rules', repo]] : [['rules', view.repo]];
+    return shownRepos(view).map((repo) => ['rules', repo]);
   });
   window.DASH_APP.panel({
     id: 'plan',

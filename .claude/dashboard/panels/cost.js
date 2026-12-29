@@ -46,7 +46,9 @@ function replayBox(r, ctx) {
   REPLAY.set(r.repo, s);
   box.dataset.repo = r.repo; box.dataset.key = `replay:${r.repo}`;
   const head = h('h3', 'group-title');
-  head.append(h('span', null, 'Judge replay '), ctx.tag(r.repo));
+  const title = h('span', null, 'Judge replay ');
+  title.append(ctx.tag(r.repo));
+  head.append(title);
   const controls = h('div', 'replay-controls');
   box.append(head, controls);
   if (x && typeof x === 'object') {
@@ -105,7 +107,7 @@ function replayBox(r, ctx) {
   const efforts = replayEfforts(j, s.model);
   if (!efforts.includes(s.effort)) s.effort = efforts.includes('medium') ? 'medium' : efforts[0] || '';
   const opt = (v, text) => { const o = h('option', null, text); o.value = v; return o; };
-  const m = h('select', null), e = h('select', null);
+  const m = h('select', 'field board-select'), e = h('select', 'field board-select');
   m.dataset.act = 'replay-model'; e.dataset.act = 'replay-effort';
   m.setAttribute('aria-label', `The model of the replay judge of ${r.repo}`); e.setAttribute('aria-label', `The effort of the replay judge of ${r.repo}`);
   m.append(...choices.map((c) => opt(c, `Replay judge: ${ctx.modelName(c)}`)));

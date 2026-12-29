@@ -2,7 +2,7 @@
 // Decision cards, saved choices and planner runs.
 import assert from 'node:assert/strict';
 import { deliver, settle, later, advance, full, cases, $, cssRule } from './dashboard-view.helpers.mjs';
-import { v2, key } from './dashboard-view.ct2-helpers.mjs';
+import { v2, key, choose } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // Two decisions as a plan record holds them (parts/plan-decisions.js decisionsOf): D-01, of 4 options, with A chosen
@@ -48,6 +48,7 @@ async function page(plans = [PLAN], talk = undefined, d = full()) {
   deliver(w, d);
   await settle(); await settle();
   if (plans.length) {
+    if ($(w, '#plan-start-project')) choose(w, '#plan-start-project', 'sample');
     $(w, '.saved-card .btn-primary').click();
     await settle(); await settle();
   }

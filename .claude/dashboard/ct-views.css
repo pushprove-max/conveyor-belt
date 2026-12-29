@@ -1214,7 +1214,7 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
   & .card-costs td:last-child { font-weight: 700; }
   & .cost-section .picks :is(th, td) { overflow-wrap: normal; }
   & .cost-section .num { text-align: right; font-family: var(--mono); }
-  & .replay-controls .board-acts { display: flex; flex-wrap: wrap; gap: 10px; }
+  & .replay-controls .board-acts { display: flex; flex-wrap: wrap; gap: 8px; }
   & .replay-controls select { max-width: 100%; }
   & .replay-results > div { padding: 10px 12px; border: 1px solid var(--border); border-left: 4px solid var(--ok); border-radius: 10px; }
   & .replay-match { display: flex; align-items: center; gap: 14px; }
