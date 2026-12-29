@@ -134,3 +134,39 @@ t_h12widelong() {
   ! grep -q 'Argument list too long' "$T/$CASE/run.out" && grep -q '^{"run":2,' "$T/$CASE/run.out" \
     || fail "testprogress -w over a worktree of 5,000 test files did not count its 2 files (exit $RC): $(head -c 600 "$T/$CASE/run.out")"
 }
+
+# Bug it catches (#4520): testprogress() without -w still created tf=<(printf '%s\n' "$tl") even though awk never opens
+# tf when wt is empty. With SIGPIPE ignored (as under systemd or pre-push runs), if awk exits before that printf runs,
+# bash writes "printf: write error: Broken pipe" to stderr and contaminates the caller's output (e.g. fullfixlockfail).
+t_h12nopipetf() {
+  setup '[]'
+  : > "$T/$CASE/out"
+  ev_open awkdone && ev_open pfdone || fail "barrier setup failed"
+  # Force the race deterministically: delay tf's printf until awk has exited and its tf descriptor is closed.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'EV_FD=()
+    trap "" PIPE
+    awk() {
+      local a fd="" rc=0
+      for a in "$@"; do [[ $a != tf=/dev/fd/* ]] || fd=${a#tf=/dev/fd/}; done
+      command awk "$@" || rc=$?
+      if [ -n "$fd" ]; then
+        eval "exec ${fd}<&-"
+        ev_signal awkdone
+        ev_wait pfdone 5 >/dev/null || rc=1
+      fi
+      return "$rc"
+    }
+    printf() {
+      if [ "${1:-}" = "%s\n" ] && [ "${2:-}" = "" ]; then
+        ev_wait awkdone 5 >/dev/null || return 1
+        builtin printf "$@"; local rc=$?
+        ev_signal pfdone
+        return "$rc"
+      fi
+      builtin printf "$@"
+    }
+    testprogress "$T/$CASE/out"'
+  [ "$RC" = 0 ] && ! grep -q 'Broken pipe' "$T/$CASE/run.out" && jq -e '.run == 0 and .of == null' "$T/$CASE/run.out" >/dev/null \
+    || fail "testprogress without -w leaked a Broken pipe error or bad JSON (exit $RC): $(cat "$T/$CASE/run.out")"
+}

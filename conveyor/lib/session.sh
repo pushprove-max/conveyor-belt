@@ -90,12 +90,12 @@ endall() { # <pid>
 # elsewhere, or for names of no test file, ran no other test file (#3165). A worktree whose test files cannot be
 # listed counts each name, as with no -w.
 testprogress() { # [-w <worktree>] <output file> [log...]
-  local f x o i=1 w='' tl=''; [ "${1:-}" != -w ] || { w=$2; shift 2; }; f=$1; shift
+  local f x o i=1 w='' tl='' prog
+  [ "${1:-}" != -w ] || { w=$2; shift 2; }; f=$1; shift
   [ -z "$w" ] || tl=$(set -o pipefail; testtracked "$w" && git -C "$w" -c core.quotePath=false ls-files | testpaths) 2>/dev/null || w=''
   # Each file is read after a line of one \036, so the awk tells the output (n 1) and each log (n 2, ...) apart; then, after a line `\037 <n> <k>`, the output a run on slots still holds of log n's k-th begun file (<log>.out/<k>, fileeach()): its `TESTRUN cases=` lines count while the output, read first, has no `== ` line of that file, so a file's count shows while it runs, and once. The group ends with `:`: a log with no held output (test-changed.log has no .out) ends its loop on a false test, and with pipefail (conveyor.sh) that failed the call, so watch() kept no live record.
-  { for x in "$f" "$@"; do printf '\n\036\n'; sed 's/\x1b\[[0-9;]*m//g' "$x" 2>/dev/null; done
-    for x in "$@"; do i=$((i + 1)); for o in "$x".out/*; do [[ ${o##*/} =~ ^[0-9]+$ ]] && [ -f "$o" ] && printf '\n\037 %d %s\n' "$i" "${o##*/}" && sed 's/\x1b\[[0-9;]*m//g' "$o" 2>/dev/null; done; done; :; } | awk -v logs="$#" -v wt="${w%/}" -v tf=<(printf '%s\n' "$tl") '
-    # tf: the test files of the worktree, a name a line, as a file: in one environment string a list of thousands of files was over the 128 KB limit of one, and the awk did not start ("Argument list too long", #3244).
+  # tf: the test files of the worktree, a name a line, as a file: in one environment string a list of thousands of files was over the 128 KB limit of one, and the awk did not start ("Argument list too long", #3244). Pass tf only when w is set so awk always reads and closes it (otherwise ignored SIGPIPE prints Broken pipe).
+  prog='
     BEGIN { if (wt != "") { while ((getline t < tf) > 0) if (t != "") tk[t] = 1; close(tf) } }
     # inwt: the name is a test file of the worktree wt (tk, its list; a leading ./ or wt/ taken off); with no wt, each name is.
     function inwt(k) {
@@ -126,6 +126,9 @@ testprogress() { # [-w <worktree>] <output file> [log...]
       last = 0; for (k in open) if (open[k] > last) { last = open[k]; cur = k }
       if (last) { gsub(/\\/, "&&", cur); gsub(/"/, "\\\"", cur); cur = ",\"now\":\"" cur "\"" }
       printf "{\"run\":%d,\"of\":%s,\"cases\":%s%s%s}\n", (over ? of : run), (seen ? of + 0 : "null"), (cof > 0 ? cof + 0 : oc > 0 ? oc + 0 : "null"), (over ? ",\"over\":" over : ""), cur }'
+  { for x in "$f" "$@"; do printf '\n\036\n'; sed 's/\x1b\[[0-9;]*m//g' "$x" 2>/dev/null; done
+    for x in "$@"; do i=$((i + 1)); for o in "$x".out/*; do [[ ${o##*/} =~ ^[0-9]+$ ]] && [ -f "$o" ] && printf '\n\037 %d %s\n' "$i" "${o##*/}" && sed 's/\x1b\[[0-9;]*m//g' "$o" 2>/dev/null; done; done; :; } \
+    | if [ -n "$w" ]; then awk -v logs="$#" -v wt="${w%/}" -v tf=<(printf '%s\n' "$tl") "$prog"; else awk -v logs="$#" -v wt="" "$prog"; fi
 }
 
 # Waits for a running step and keeps its live record (README.md) while it runs; returns the step's exit. Only the whole lines the output file has gained since the last look are read,
