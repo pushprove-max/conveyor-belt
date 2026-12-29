@@ -270,8 +270,13 @@
         const cap = r.api?.limitUsd > 0 ? ctx.money(r.api.limitUsd) : 'No cap';
         bar('Weekly API cap', r.week, num(r.api?.spentUsd) ? `${ctx.money(r.api.spentUsd)} / ${cap}` : null);
       } else {
-        bar('Weekly limit', r.week);
-        bar('5-hour window', r.five);
+        if (r.week) bar('Weekly limit', r.week);
+        if (r.five) bar('5-hour window', r.five);
+      }
+      if (r.message) {
+        const message = h('div', 'belt-usage-line');
+        ctx.text.fill(message, r.message, null, new Set(), 'title');
+        tile.append(message);
       }
       const note = h('div', 'ct-muted');
       ctx.text.fill(note, [r.repo, r.account, ['codex', 'api'].includes(r.cli) && 'Board machine', r.error].filter(Boolean).join(' · '), null, new Set(), 'title');

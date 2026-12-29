@@ -164,6 +164,23 @@ def _count_cache_parses(*paths):
 
 
 class RequestCacheAndRows(unittest.TestCase):
+    def test_codex_does_not_drop_a_zero_secondary_window_or_reuse_it_after_removal(self):
+        now = 1800000000
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {
+            "XDG_DATA_HOME": tmp, "CONVEYOR_CODEX_REVIEW_HOME": tmp,
+        }):
+            log = Path(tmp) / "card.jsonl"
+            event = json.loads(_codex_limit_line(now, 18, now + limit.DAY))
+            event["payload"]["rate_limits"]["secondary"] = {
+                "window_minutes": 300, "used_percent": 0, "resets_at": now + 600,
+            }
+            log.write_text(json.dumps(event) + "\n")
+            self.assertEqual(limit.codex(tmp, now)["fiveHour"], {"usedPct": 0, "end": limit.iso(now + 600)})
+            event["payload"]["rate_limits"]["secondary"] = None
+            with log.open("a") as f:
+                f.write(json.dumps(event) + "\n")
+            self.assertIsNone(limit.codex(tmp, now).get("fiveHour"))
+
     def test_foreman_streams_survive_scratch_cleanup_without_recounting_agy_resumes(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sys, "path", sys.path.copy()):
             holders = limit._usage.project_states({}, tmp)

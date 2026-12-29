@@ -1820,9 +1820,13 @@ the review follow-ups of those projects that are queued or held.
 A follow-up on the belt is not counted. The view opens at **List**. The count and the toggle also show when no card is on the belt.
 
 The top row shows the loop status, slots in use, today's spend and how many weekly limits the Board read.
-**LLM & CLI Usage Limits** shows the seats of each project in view. Each bar shows the share used for the week or
-the 5-hour window. A mark shows where the guard pauses picks. Reset times and step times use your time zone and
-the clock you chose in **Preferences**. **Not reported** means the Board has no reading for that window.
+**LLM & CLI Usage Limits** shows one card for each account. When projects share a Claude account, the card names
+all the projects in view that use it. Each bar shows the share used for the week or the 5-hour window.
+Only windows with a reading have a bar. A reading of zero counts. Antigravity and OpenCode each have one card
+that names the projects using that CLI and shows **This CLI gives no limits** in place of the bars.
+**Not reported** means the Board has no reading from a CLI that reports limits.
+A mark shows where the guard pauses picks. If the projects have different guards, the mark shows the lowest one.
+Reset times and step times use your time zone and the clock you chose in **Preferences**.
 Claude readings are for the accounts the cards use. Codex and the weekly API cap show readings from the Board
 machine. Use **Guard limits** to open Rules or **Quota health** to check the readings.
 
