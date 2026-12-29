@@ -11,6 +11,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltestcases.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/loopstdb.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/packrunners.sh" # packcopy()
 
 # Bug: a failed rerun without readable output was treated as proof of a code failure.
 t_fullfixunknown() {
@@ -107,6 +108,98 @@ t_fullfixdebug() {
   jq -e 'map(select(.issue == 7 or .card != null) | .case) == ["a.test: one","b.test: two"]' "$T/$CASE/run.out" >/dev/null \
     && jq -se 'length == 1 and (.[0].body | [scan("(?m)^Case: (.*)$") | .[0]]) == ["a.test: ones"]' "$STUB/filed" >/dev/null \
     || fail "the judge duplicated a File this fix issue/card or matched a longer case name: $(cat "$T/$CASE/run.out")"
+}
+
+# Shared setup for isolated rerun cases that invoke the real .conveyor/test-full.sh and .conveyor/test-share.sh.
+fx_fullrun_setup() { # <test file> <body of test file>
+  setup '[]'
+  packcopy .conveyor/test-full.sh .conveyor/test-share.sh conveyor/lib/portable.sh
+  printf '%s\n' "$2" > "$R/$1" && git -C "$R" add -f "$1" && git -C "$R" commit -qm "add $1" || fail "could not commit $1"
+  tune '.test.full = "bash .conveyor/test-full.sh"'
+}
+
+# Bug (F1): if share_take() fails on a shares lock timeout, share_run() exited 1 with no notrun marker, so
+# fulljudge() treated the unstarted rerun as a code failure and filed an issue.
+t_fullfixlockfail() {
+  local d=$T/$CASE rf holdfd
+  rf=$(command -v flock) || fail "flock is not available"
+  fx_fullrun_setup a.test.sh 'exit 0'
+  mkdir -p "$d/slots/shares" "$d/bin" "$XDG_CONFIG_HOME/conveyor" \
+    && : > "$d/slots/shares/lock" \
+    && printf '{"testSlots":1,"testSlotsDir":"%s/slots","testTmpMB":1,"testTmpWaitSec":0}\n' "$d" > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    && printf '%s\n' "slot_pool() { SLOT_DIR='$d/slots' SLOT_N=1 SLOT_HOME='' SLOT_TAG=''; }" 'slot_held() { return 1; }' \
+      'slot_free() { :; }' 'slot_mine() { :; }' 'slot_take() { :; }' > "$d/slots.sh" \
+    && printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/flock.args"\nargs=()\nwhile [ $# -gt 0 ]; do\n  if [ "$1" = -w ] && [ "${2:-}" = 60 ]; then args+=(-w 1); shift 2; else args+=("$1"); shift; fi\ndone\nexec "%s" "${args[@]}"\n' "$d" "$rf" > "$d/bin/flock" \
+    && chmod +x "$d/bin/flock" \
+    || fail "could not prepare the held shares lock"
+  exec {holdfd}>> "$d/slots/shares/lock" && flock -xn "$holdfd" || { exec {holdfd}>&-; fail "could not hold shares lock"; }
+  fx_in 'PATH="$T/$CASE/bin:$PATH" CONVEYOR_TEST_SLOTS="$T/$CASE/slots.sh" CONVEYOR_SUITE_MODE=serial fulljudge "$R" HEAD suite '\''{"files":[{"file":"a.test.sh","cases":[]}]}'\'''
+  exec {holdfd}>&-
+  [ ! -e "$STUB/filed" ] && grep -q '^-w 60 ' "$d/flock.args" \
+    && grep -q 'the lock of the shares folder' "$R.test" \
+    && jq -e 'length == 1 and .[0].verdict == "unconfirmed" and (.[0].why | contains("did not start"))' "$T/$CASE/run.out" >/dev/null \
+    || fail "a rerun whose temp-share lock timed out was judged as a code failure: $(cat "$d/flock.args" "$T/$CASE/run.out" "$R.test" 2>&1)"
+}
+
+# Bug (F1): when the OS kills an isolated rerun process (exit > 128), test-full.sh turned that exit into 1, so
+# fulljudge() treated the killed rerun as a code failure and filed an issue.
+t_fullfixkilled() {
+  fx_fullrun_setup kill.test.sh 'kill -9 $$'
+  fx_in 'CONVEYOR_SUITE_MODE=serial fulljudge "$R" HEAD suite '\''{"files":[{"file":"kill.test.sh","cases":[]}]}'\'''
+  [ ! -e "$STUB/filed" ] && jq -e 'length == 1 and .[0].runs == ["killed"] and .[0].verdict == "declined"' "$T/$CASE/run.out" >/dev/null \
+    || fail "a killed isolated rerun was judged as a code failure: $(cat "$T/$CASE/run.out" "$R.test" 2>&1)"
+}
+
+# Bug (E1): node --test reports a SIGKILL'd test-file child in TAP YAML and exits 1 (not > 128), so fulljudge()
+# treated the killed Board test rerun as a code failure and filed an issue. A normal process.exit(1) still files a fix.
+t_fullfixkillednode() {
+  fx_fullrun_setup kill.test.mjs 'import test from "node:test"; test("k", () => { process.kill(process.pid, "SIGKILL"); });'
+  printf '%s\n' 'import test from "node:test"; test("f", () => { process.exit(1); });' > "$R/fail.test.mjs" \
+    && git -C "$R" add -f fail.test.mjs && git -C "$R" commit -qm 'add fail.test.mjs' || fail "could not commit fail.test.mjs"
+  fx_in 'CONVEYOR_SUITE_MODE=serial fulljudge "$R" HEAD suite '\''{"files":[{"file":"kill.test.mjs","cases":[]},{"file":"fail.test.mjs","cases":[]}]}'\'''
+  jq -e 'length == 2
+    and (map(select(.case == "kill.test.mjs"))[0] | .runs == ["killed"] and .verdict == "declined" and .issue == null)
+    and (map(select(.case == "fail.test.mjs"))[0] | .runs == ["failed"] and .verdict == "fix" and .issue == 100101)' "$T/$CASE/run.out" >/dev/null \
+    && jq -se 'length == 1 and (.[0].body | [scan("(?m)^Case: (.*)$") | .[0]]) == ["fail.test.mjs"]' "$STUB/filed" >/dev/null \
+    || fail "a killed Node rerun was judged as a code failure, or process.exit(1) was treated as killed: $(cat "$T/$CASE/run.out" "$STUB/filed" "$R.test" 2>&1)"
+}
+
+# Bug (F2): with control start held, an issue filed by File this fix (testissue()) is held in control.json (not handHeld)
+# and dropped by fullopen(), so fullfix() duplicated it. An explicit control hold (handHeld) or a held Optimize issue
+# filed by testissue() must still be dropped.
+t_fullfixdebugheld() {
+  setup '[]'
+  touch "$R/a.test" "$R/b.test" && git -C "$R" add a.test b.test && git -C "$R" commit -qm 'add a.test and b.test' || fail "could not commit a.test and b.test"
+  : > "$STUB/list-filed"
+  loop control start held >/dev/null || fail "could not set start held"
+  fx_in 'testissue a.test "Fix one in a.test" $'\''A debug run of the case "one" of a.test (claude · opus · high) found this.\n\n## Done when\n- The case one fails no more.'\'' >/dev/null 2>"$STUB/ta.err" || exit 1
+    testissue b.test "Optimize the test file b.test" $'\''Optimize this slow test file.\n\n## Done when\n- The file runs faster.'\'' >/dev/null 2>>"$STUB/ta.err" || exit 1
+    jq -cn '\''["a.test: one", "b.test"][] | {case: ., line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix" &&
+    fullfix HEAD "$STUB/fix"'
+  grep -q 'is held, as new issues start held' "$STUB/ta.err" && [ "$(wc -l < "$STUB/filed")" -eq 3 ] \
+    && jq -e '(map(select(.case == "a.test: one"))[0] | .issue == 100101 and .covered == true)
+      and (map(select(.case == "b.test"))[0] | .issue == 100103 and .reused == false)' "$T/$CASE/run.out" >/dev/null \
+    && jq -se '.[2].body | [scan("(?m)^Case: (.*)$") | .[0]] == ["b.test"]' "$STUB/filed" >/dev/null \
+    || fail "a held File this fix was duplicated or a held Optimize issue suppressed a failing file: $(cat "$STUB/ta.err" "$T/$CASE/run.out" "$STUB/filed" 2>&1)"
+  loop control hold 100101 >/dev/null || fail "could not manually hold #100101"
+  fx_in 'jq -cn '\''{case: "a.test: one", line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix" && fullfix HEAD "$STUB/fix"'
+  [ "$(wc -l < "$STUB/filed")" -eq 4 ] && jq -e 'length == 1 and .[0].issue == 100104 and .[0].reused == false' "$T/$CASE/run.out" >/dev/null \
+    || fail "an explicitly handHeld testissue() fix still suppressed a new issue: $(cat "$T/$CASE/run.out" "$STUB/filed" 2>&1)"
+}
+
+# Bug (F3): hascase() used hasname(), treating a space as a name boundary, so an open fix for a longer case name
+# ("... 50 tasks going") falsely matched the shorter prefix case ("... 50 tasks") and skipped filing it.
+t_fullfixprefix() {
+  local short='dashboard-view.ct2-bench-4.test.mjs: No extras on any page, 7 arms on 50 tasks'
+  local long='dashboard-view.ct2-bench-4.test.mjs: No extras on any page, 7 arms on 50 tasks going'
+  setup "[$(issue 7 2026-01-01 | jq -c --arg l "$long" '.title = "Full test suite fails: 1 cases in other at 0123456789ab" | .body = "Case: \($l)\nFailure: x"')]"
+  fx_in 'jq -cn --arg s "'"$short"'" --arg l "'"$long"'" '\''[$s, $l][] | {case: ., line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix" &&
+    fullfix HEAD "$STUB/fix"'
+  jq -e --arg s "$short" --arg l "$long" '
+      (map(select(.case == $l))[0] | .issue == 7 and .covered == true)
+      and (map(select(.case == $s))[0] | .issue == 100101 and .reused == false)' "$T/$CASE/run.out" >/dev/null \
+    && jq -se --arg s "$short" 'length == 1 and (.[0].body | [scan("(?m)^Case: (.*)$") | .[0]]) == [$s]' "$STUB/filed" >/dev/null \
+    || fail "a longer open fix case name falsely covered a shorter prefix case: $(cat "$T/$CASE/run.out" "$STUB/filed" 2>&1)"
 }
 
 # Bug: an outside contributor's issue (even in startSeen) or a held issue could suppress a fix and appear as its card.

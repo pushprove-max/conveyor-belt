@@ -3,14 +3,23 @@
 # lib/areabatch.sh (for NAMEMATCHJQ, fullarea() and areabatch()).
 FULL_FIX_LIMIT=5
 # Open issues and open Tests page cards, including cards with no GitHub number.
-# Drop held issues and unreleased outside-contributor or unqueued-collaborator issues (as relfixheld(), lib/relfixcards.sh),
-# and keep Tests page cards using the release reader's card state rules with the individual card id.
+# Drop held issues (except debug fixes filed by File this fix / testissue() in $TAFILED and not in handHeld, as
+# relfixheld() in lib/relfixcards.sh keeps its own held issues) and unreleased outside-contributor or
+# unqueued-collaborator issues, and keep Tests page cards using the release reader's card state rules with the
+# individual card id.
 fullopen() {
-  local cs ce c is ow=${PACKOWNERS:-[]}
+  local cs ce c is ow=${PACKOWNERS:-[]} ta='{}'
   is=$(NOFAR=1 openissues number,title,body,authorAssociation) && c=$(ctl) || return 1
-  jq -ce --argjson ow "$ow" --slurpfile c <(printf '%s' "$c") "$OPENEDBY"'
+  [ ! -e "$TAFILED" ] || ta=$(jq -cs '[.[] | objects | select(.event == "filed" and (.issue | type) == "number" and (.file | type) == "string") | {key: (.issue | tostring), value: .file}] | from_entries' "$TAFILED") || return 1
+  jq -ce --argjson ow "$ow" --argjson ta "$ta" --slurpfile c <(printf '%s' "$c") "$OPENEDBY$NAMEMATCHJQ"'
+    def isdebugfix($ta):
+      ($ta[.number | tostring]) as $f
+      | $f != null
+        and (.title | strings | startswith("Fix "))
+        and (.body | strings | test("^A debug run of the case \"[^\n]+\" of " + ($f | esc) + " \\("));
     [.[] | select(($c[0].released[.number | tostring] != null)
-      or ((.number | IN(($c[0].held // [])[]) | not)
+      or (((.number | IN(($c[0].held // [])[]) | not)
+          or (isdebugfix($ta) and (.number | IN(($c[0].handHeld // [])[]) | not)))
         and openedby($ow).role != "outside"
         and ((.number | IN(($c[0].startSeen // [])[])) or (heldnew($ow; $c[0]) | not))))]' <<<"$is" || return 1
   [ -e "$TESTACTS/cards.json" ] || return 0
@@ -64,9 +73,14 @@ fullfix() { # <commit> <file>
     esac
   done < "$2.history" > "$2.past"
   jq -c --slurpfile past "$2.past" --slurpfile o "$2.open" "$NAMEMATCHJQ"'
+    def hasexact($c):
+      ($c | esc) as $e
+      | test("(^|[^A-Za-z0-9._/-])" + $e + "\\r?(\\n|$)")
+        or test("`" + $e + "`")
+        or test("\"" + $e + "\"");
     def hascase($c):
       ($c | index(": ")) as $s
-      | any(.title, .body | strings; hasname($c))
+      | any(.title, .body | strings; hasexact($c))
         or ($s != null and (
           ($c[:$s]) as $f | ($c[$s + 2:]) as $k
           | any(.title | strings; hasname("Fix " + $k + " in " + $f))
