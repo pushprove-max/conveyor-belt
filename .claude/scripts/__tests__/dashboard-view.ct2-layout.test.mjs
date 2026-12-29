@@ -665,6 +665,13 @@ test('at 1440px the Cost picks table breaks its cells and scrolls inside its pan
   }
 });
 
+// On phones Needs You starts closed. Open it to include its summaries and filter buttons in the height checks.
+function phoneOverviewWithDock() {
+  const w = page(390, 'belt');
+  $(w, '#pill-needs').click();
+  return w;
+}
+
 // The controls the owner listed for a phone, and each summary in a panel; the mockup adds a Rules group's toggle and
 // each button in a panel. Each tab's list: the controls the snapshot draws there, so the check is never of an empty page.
 const CONTROLS = ['.btn', '.tool', '.field', '.rules-tog', '.metrics-tab', '.board-fold', '.rules-index-item',
@@ -680,7 +687,7 @@ const tall = (w, el) => { const s = w.getComputedStyle(el); return Math.max(pars
 const CARD_ROW = '.track-line .card-acts .btn';
 for (const tab of ['overview', 'rules']) {
   test(`at 390px each listed control on ${tab} is 44px high or more, but a card row's buttons at 30px`, () => {
-    const w = page(390, tab === 'rules' ? 'rules' : 'belt');
+    const w = tab === 'rules' ? page(390, 'rules') : phoneOverviewWithDock();
     const short = [], seen = new Set(), row = [];
     for (const sel of CONTROLS) for (const el of w.document.querySelectorAll(sel)) {
       if (el.closest('[hidden], [data-ct-off], .topbar')) continue;
@@ -967,7 +974,7 @@ test('.main-col is an inline-size container and panel grids plus Stages adapt to
 // Bug it catches (#3631): shell controls outside .topbar (.sub-tab, .dock-fbtn, .ct-seg button, .seg button) sat below
 // 44px on coarse-pointer/phone screens, while changing .topbar heights would overflow the fixed --ct-top-h phone header.
 test('at 390px and on coarse pointers uncovered shell controls reach 44px without overflowing --ct-top-h', () => {
-  const w = page(390, 'belt');
+  const w = phoneOverviewWithDock();
   for (const sel of ['.sub-tab', '.dock-fbtn', '.seg button']) {
     const els = Array.from(w.document.querySelectorAll(sel)).filter((el) => !el.closest('[hidden], [data-ct-off]'));
     assert.ok(els.length > 0, `overview at 390px draws ${sel}`);
