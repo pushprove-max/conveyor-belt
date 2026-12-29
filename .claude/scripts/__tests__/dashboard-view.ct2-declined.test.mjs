@@ -10,13 +10,73 @@ const test = cases(import.meta.url);
 const DAY = 86400000, KEEP = 7 * DAY;
 // An open line of the sample project, its time given.
 const line = (id, time) => ({ repo: 'sample', id, time: iso(time), card: `c-${id}`, issue: 63, url: `${P}/63`, finding: `[P1] b.txt:2 finding ${id}`, by: 'judge', why: 'not now', built: null, dismissed: null });
-async function opened(lines) {
+async function opened(lines, rest = []) {
   const w = v2({ tab: TAB('declined') }), d = full();
-  d.panels.declined.data = { lines, rest: [] };
+  d.panels.declined.data = { lines, rest };
   deliver(w, d);
   await settle();
-  return [w, shown(w, 'declined')];
+  return [w, shown(w, 'declined'), d];
 }
+
+test('Dismiss all shown cannot send hidden rows or reuse confirmation from Dismiss all, and history has no actions', async () => {
+  const lines = Array.from({ length: 6 }, (_, i) => line(`d${i}`, T0 - i * 60000));
+  const dismissed = { ...line('old', T0), dismissed: { by: 'you', time: iso(T0) } };
+  const [w, p] = await opened(lines, [dismissed, { ...line('built', T0), built: 99 }]);
+  const history = p.querySelector('details.declined-dismissed');
+  assert.equal(history.querySelector('summary').textContent, 'Dismissed (1)');
+  assert.equal(history.querySelector('.answer'), null);
+  const all = act(p, 'dismiss-every'), shownOnly = act(p, 'dismiss-all');
+  assert.equal(all.textContent, 'Dismiss all (6)');
+  assert.equal(shownOnly.textContent, 'Dismiss all shown (5)');
+  all.click();
+  shownOnly.click();
+  assert.equal(all.getAttribute('aria-pressed'), 'false');
+  assert.equal(w.posts.length, 0);
+  shownOnly.click();
+  await settle();
+  assert.deepEqual(w.posts.map((x) => x.body.args), [lines.slice(0, 5).map((x) => x.id)]);
+  act(p, 'declined-all').click();
+  await settle();
+  assert.equal(act(p, 'dismiss-every'), null);
+  assert.equal(p.querySelector('.is-done .answer'), null);
+});
+
+test('An unselected finding keeps its own issue link and live expiry warning while its detail is hidden', async () => {
+  const second = { ...line('b', T0 - KEEP + 15 * DAY / 24), issue: 64, url: `${P}/64` };
+  const [w, p] = await opened([line('a', T0), second]);
+  const item = p.querySelector('.declined-picks > li:nth-child(2)');
+  assert.equal(item.querySelector('.declined-pick').getAttribute('aria-pressed'), 'false');
+  assert.equal(item.querySelector('a.issue').href, second.url);
+  assert.equal(item.querySelector('a.issue').textContent, '#64');
+  assert.equal(item.querySelector('.expires').textContent, 'Expires in 15 h 00 min');
+  tick(w, 60000);
+  assert.equal(item.querySelector('.expires').textContent, 'Expires in 14 h 59 min');
+});
+
+test('A new finding above a focused issue link must not send keyboard focus back to the page', async () => {
+  const second = { ...line('b', T0 - 2000), issue: 64, url: `${P}/64` };
+  const [w, p, data] = await opened([line('a', T0 - 1000), second]);
+  const link = p.querySelector('.declined-picks > li:nth-child(2) a.issue');
+  link.focus();
+  const updated = clone(data);
+  updated.panels.declined.data.lines.unshift(line('new', T0));
+  next(w, updated);
+  await settle();
+  assert.equal(p.querySelector('.declined-picks > li:nth-child(3) a.issue'), link);
+  assert.equal(w.document.activeElement, link);
+});
+
+test('Selecting a finding keeps both open lines in the bulk action and hides the previous detail', async () => {
+  const [w, p] = await opened([line('a', T0), line('b', T0 - 1000)]);
+  const picks = p.querySelectorAll('.declined-pick');
+  const details = p.querySelectorAll('ul.rows > li.row');
+  assert.deepEqual([...details].map((row) => row.hidden), [false, true]);
+  picks[1].click();
+  assert.deepEqual([...details].map((row) => row.hidden), [true, false]);
+  assert.equal(picks[1].getAttribute('aria-pressed'), 'true');
+  assert.equal(act(p, 'dismiss-all').textContent, 'Dismiss all shown (2)');
+  assert.equal(w.posts.length, 0);
+});
 
 // Bug it guards: the clock checked only the rows drawn, so a line beyond the first page that left the panel stayed in
 // Open ≤7d (and the heading's and Dismiss all's counts) until the next snapshot.

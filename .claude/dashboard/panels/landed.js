@@ -64,7 +64,7 @@ const fileable = (c) => committed(c) && typeof c.body === 'string' && !window.DA
 window.DASH_LANDED_RULES = { committed, fileable, followNames, releaseNotesOf, buildSummary };
 window.DASH_APP.panel({
   id: 'landed',
-  title: 'Landed today',
+  title: 'Landed Today',
   size: 'wide',
   tab: 'overview',
   order: 11,
@@ -89,7 +89,7 @@ window.DASH_APP.panel({
     const spent = (s, key) => [h('span', null, `${s.n} ${s.n === 1 ? 'card' : 'cards'}, `), ctx.number(key, s.usd, (v) => (s.short ? 'cost not read for every card yet' : ctx.money(v, s.est))),
       h('span', null, s.short ? '' : ' at list prices')];
     const sum = h('p', 'foot');
-    sum.append(...spent(SPEND(d.cards, DAY_COUNT(d)), 'total'));
+    sum.append(h('strong', null, 'Today: '), ...spent(SPEND(d.cards, DAY_COUNT(d)), 'total'));
     // Count findings and fix rounds by project. Show them only when the project's landings are complete.
     const per = new Map();
     d.cards.forEach((c) => {
@@ -104,6 +104,7 @@ window.DASH_APP.panel({
       per.set(c.repo, t);
     });
     const totals = h('div', 'day-totals');
+    totals.append(sum);
     per.forEach((t, repo) => {
       const li = h('p', 'foot');
       // Its findings and fix rounds: three chips, the judge's two in the tones of its chips (BELT_RULES.JUDGE).
@@ -217,19 +218,25 @@ window.DASH_APP.panel({
         return failed;
       }
       const box = h('div', 'landed-notes');
-      const list = (cls, title) => {
+      const list = (cls, title, count) => {
         const block = h('div', cls), ul = h('ul');
-        block.append(label(title), ul);
+        const head = h('div', 'landed-note-head');
+        head.append(label(title), ctx.chip(String(count), 'quiet'));
+        block.append(head, ul);
         box.append(block);
         return ul;
       };
-      const built = list('landed-built', 'What it built');
-      for (const s of notes.built) built.append(ctx.text.fill(h('li'), s, null, new Set(), 'text-sentence'));
+      const built = list('landed-built', 'What it built', notes.built.length);
+      for (const s of notes.built) {
+        const item = h('li');
+        item.append(text(s));
+        built.append(item);
+      }
       if (notes.decisions.length) {
-        const decisions = list('landed-decisions', 'Decisions & other changes');
+        const decisions = list('landed-decisions', 'Decisions & other changes', notes.decisions.length);
         for (const d of notes.decisions) {
           const li = h('li');
-          li.append(h('strong', null, `${d.kind}:`), ' ', text(d.text));
+          li.append(h('strong', 'landed-dec-tag', d.kind), ' ', text(d.text));
           decisions.append(li);
         }
       }
@@ -267,7 +274,16 @@ window.DASH_APP.panel({
       if (notes) parts.push(notesBlock(notes));
       // Its rollout actions, beside its push state: what an operator must do, in order, to deploy it. No finding.
       (Array.isArray(c.rollout) ? c.rollout : []).forEach((r) => {
-        if (r && typeof r.action === 'string') parts.push(h('p', 'row-meta', `Before deploy: ${r.action}. Without it: ${r.fails}. At ${r.place}`));
+        if (!r || typeof r.action !== 'string') return;
+        const rollout = h('div', 'landed-rollout'), title = h('div', 'landed-rollout-head');
+        title.append(h('strong', null, '⚠ Before deploy · Rollout action'), h('code', 'rt-path', r.place));
+        rollout.append(title);
+        for (const [label, value] of [['Action', r.action], ['Without it', r.fails]]) {
+          const line = h('div', 'landed-rollout-row');
+          line.append(h('strong', null, label), ctx.text.fill(h('span'), value, null, new Set(), 'text-sentence'));
+          rollout.append(line);
+        }
+        parts.push(rollout);
       });
       const details = li.querySelector(':scope > .landed-build-details') || h('details', 'landed-build-details');
       const body = details.querySelector('.landed-build-body') || h('div', 'landed-build-body');
@@ -306,14 +322,14 @@ window.DASH_APP.panel({
     const landing = (cs) => {
       if (alone(cs)) return h('li', 'row');
       const li = h('li', 'row batch');
-      li.append(h('div', 'row-main', `One landing of ${cs[0].batch.length} cards`), h('ul', 'rows'));
+      li.append(ctx.chip(`One landing of ${cs[0].batch.length} cards`, 'quiet'), h('ul', 'rows'));
       return li;
     };
     const show = (ls) => ctx.list(ul, ls, landingKey, landing, (li, cs) => (alone(cs) ? fill(li, cs[0]) : rows(li.lastChild, cs)));
     // The list and its Show more box stay in the panel (kept: the box's buttons show this draw's landings), and what is
     // around them is drawn in place (ctx.patch), so a row keeps its focus.
     const box = ctx.more('cards', landings, show, undefined, el.querySelector(':scope > .show-more'));
-    ctx.patch(el, [sum, totals, ul, box]);
+    ctx.patch(el, [totals, ul, box]);
     if (INSPECT.v2()) INSPECT.refresh(ctx, d.cards.map(inspected), false);
   },
 });

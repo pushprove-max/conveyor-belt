@@ -468,7 +468,7 @@ lane() { # <worktree>
       (label $done | foreach ((inputs | fromjson? | objects), null) as $o ({s: null, t: null};
          if $o then .s //= ([$o.timestamp | strings][0]) | .t //= ([$o | prompt][0]) else . end;
          if $o == null or (.s and .t) then ., break $done else empty end)) as $r
-      | {startedAt: $r.s, lastAt: ($last | todate), active: ($now - $last < $active),
+      | {cli: "claude", startedAt: $r.s, lastAt: ($last | todate), active: ($now - $last < $active),
          topic: ($r.t | if . then gsub("\\s+"; " ") | .[0:160] else null end)}' "$f" 2>/dev/null) || run=null
   jq -cn --arg b "$br" --argjson a "$ahead" --arg s "$subj" --arg f "$first" --argjson d "$dirty" --argjson t "$tracked" --argjson rb "$rb" --argjson run "${run:-null}" \
     --arg path "$d" --argjson runs "$LANE_RUNS" '

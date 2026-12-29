@@ -690,7 +690,7 @@
   // a change is out the card controls off.
   const lock = (root) => { S.ctx.textParts(root); busyOff(root, '.bcard button, .board-pin button, .board-inspector button, .board-inspector select'); };
   // The Overview's panels drawn from the one Board part: [id, title, place in the Overview's default order].
-  const PANELS = [[LOOP, 'Pause and stop', 1], [PUSH, 'Push and tests', 8], [PART, 'Held and queued issues', 6]];
+  const PANELS = [[LOOP, 'Pause and stop', 1], [PUSH, 'Push & Checks', 8], [PART, 'Held and queued issues', 6]];
   // The help line under a panel's head (app.js, panel()). The lines in a body are drawn with their part (meanings(),
   // pushTest()), as this file draws its bodies by itself.
   const HELP = { [PUSH]: [['.panel-head', 'afterend', 'Push landed tests main, then pushes the landed cards. A green run of the same commit is not run again. A failed case that passed its one rerun does not stop the push.']] };

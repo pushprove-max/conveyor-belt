@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Release panel's diff scan warnings (above the version and Release <version> in panels/release.js, which asks
+// The Release panel's diff scan warnings (below the version and Release <version> in panels/release.js, which asks
 // for it by name: DASH_APP.use): the snapshot's release.patternWarnings, release-prep's diff scan from the newest tag
 // to the commit it tested (lib/relscan.sh): {sha, baseTag, count, items: [{kind, id, severity, file, line, summary}],
 // error}. A callout shows while count is 1 or more, with each warning kept (at most 20) and its file:line; none for
@@ -77,8 +77,8 @@
     const repoUrl = repoOf(ctx, rec);
     ul.append(...lines.map((l) => fill(ctx, h('li'), l, repoUrl, pw)));
     if (n > lines.length) ul.append(fill(ctx, h('li'), `${n - lines.length} more not shown here.`));
-    box.prepend(h('strong', 'why-label', 'Diff scan warnings'));
-    const id = `release-${VIEW}`, go = h('a', 'btn btn-quiet release-scan-open', 'Open the Diff Scan');
+    box.prepend(h('strong', 'why-label', 'Diff Scan Warnings'));
+    const id = `release-${VIEW}`, go = h('a', 'btn btn-quiet release-scan-open', 'Open the Diff Scan →');
     go.href = ctx.panelHref(id); go.dataset.act = 'release-scan-open';
     go.addEventListener('click', (e) => { if (plain(e)) return; e.preventDefault(); ctx.goTo(id); });
     box.append(ul, go);

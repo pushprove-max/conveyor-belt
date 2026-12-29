@@ -164,7 +164,8 @@ for worktree in "$FL" "$RSL"; do
   else touch -t 202601010000 "$project/run.jsonl"; fi
 done
 run
-q '.panels.lanes.data.records[0] | .fast.run.topic == "Claude work" and .research.run.topic == "Codex work"' "each lane must show its newest session"
+q '.panels.lanes.data.records[0] | .fast.run.topic == "Claude work" and .fast.run.cli == "claude"
+  and .research.run.topic == "Codex work" and .research.run.cli == "codex"' "each lane must show the CLI and topic of its newest session"
 grep -qF 'window.DASH = ' <<<"$(head -c 14 "$D")" || fail "data.js must assign window.DASH"
 q '(.updatedAt | fromdateiso8601) > 0' "the snapshot carries when it was collected"
 PAGE_PANELS=$(node -e 'const window = {}; eval(require("fs").readFileSync(process.argv[1], "utf8")); console.log(JSON.stringify(window.DASH_PANELS.slice().sort()))' "$VIEW/panels/index.js")

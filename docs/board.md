@@ -1,7 +1,7 @@
 # The Board
 
 The Board is a local web page that shows the belt: what needs you, the cards on the belt and their steps, the queue,
-what landed, the Declined findings and why, what each card cost, and the loop's health. With more than one project on
+what landed, the Declined Findings and why, what each card cost, and the loop's health. With more than one project on
 the machine, it shows the machine's one Conveyor on every tab, each project in its own section of the Rules tab, each
 Foreman, and a filter and a sort by project on every list.
 
@@ -561,7 +561,7 @@ $800.00" with a bar, and the **Cost today** tile shows "of $800.00" after its fi
 chip and the two measures are one line. On a phone the same parts wrap onto more lines.
 The **Landed today** tile counts each card that landed today in all projects. It shows a dash when a project does not
 give its count. The card that split an issue into slices landed nothing, so no landed count or rate counts it. The
-**Landed today** panel shows the row of that card, but its count and its sum do not count it, so the panel and the
+**Landed Today** panel shows the row of that card, but its count and its sum do not count it, so the panel and the
 tile show the same count. The panel shows the count of the day before its older cards show. Until then, its sum says
 "cost not read for every card yet". When **Show** names one project, the panel count is the count of that project.
 Under the sum, each project has a line with its landed cards and their cost. Once the Board has read all the
@@ -594,12 +594,12 @@ that is empty, or that cannot show its data, has no help line. The note under **
 the note under **Pause all projects** say what the button does, at each width.
 
 - **Live Floor, Queue and Telemetry**: these destinations hold the panels **Pause and stop**, **Needs you**, **Health**,
-  **On the belt**, **Lanes**, **Held and queued issues**, **All open issues**, **Push and tests**, **Metrics**, **Cost**,
-  **Landed today**, **Release**, **Declined findings** and **Queue forecast** (see [Control Tower v2](#control-tower-v2)
+  **On the belt**, **Lanes**, **Held and queued issues**, **All open issues**, **Push & Checks**, **Metrics**, **Cost**,
+  **Landed Today**, **Release**, **Declined Findings** and **Queue forecast** (see [Control Tower v2](#control-tower-v2)
   for which view holds each panel). The browser tab's title shows the count of items that need you, "(4) Conveyor Board",
   even in a background tab. A paused loop adds one to the count, including when a guard pauses it. When the count
   is zero, the title is "Conveyor Board".
-  The same actions as Pause and stop, Pause all projects, Push and tests and Needs you are on the actions tab of the
+  The same actions as Pause and stop, Pause all projects, Push & Checks and Needs you are on the actions tab of the
   `/pulse` pane in Claude Code ([The actions tab](units.md#the-actions-tab)).
   - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, a **For…** timed-pause
     menu (**1 hour**, **2 hours**, **4 hours**, and **Until next 5h reset** when a future reset time is known), **Stop now and requeue N cards** and
@@ -748,7 +748,7 @@ the note under **Pause all projects** say what the button does, at each width.
     of the ruling it had at that review, also when it is ruled again later. Only a review that the judge ruled on
     counts. On a phone, each reviewer is a block with a label over each figure.
   - **Held and queued issues** stacks **Up Next (build order)** above **Held Back**, beside the **Issue Inspector** (a drawer at the right on narrow screens). A card that Conveyor builds or reviews is in On
-    the belt. A card that stops for you is in Needs you. A card that landed today is in Landed today. In those three
+    the belt. A card that stops for you is in Needs you. A card that landed today is in Landed Today. In those three
     panels, a card of the project shown has its **Done when** line, its stalls, its split and its seats
     ([Settings for one card](#settings-for-one-card)) under its row. You can also read the items on an archived card.
     Open the **Done when** line to see each item in
@@ -782,16 +782,18 @@ the note under **Pause all projects** say what the button does, at each width.
     times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
     time, overall time, reviews and cost and **Open Landed Today**. A part that was split again shows **Split, not
     built**. Press Esc or **Close** to close the drawer.
-  - **Landed today** shows **In this push** for each landing in a running or failed push. Later landings show
+  - **Landed Today** shows **In this push** for each landing in a running or failed push. Later landings show
     **Waits for the next push**. After a push succeeds, its landings show **Landed and pushed**.
     If GitHub did not close the issue, the card shows **Issue still open**.
-  - In **Landed today**, **What it built** lists what the commit changed. **Decisions & other changes** lists
-    choices and changes outside the request, if any. If Conveyor could not write the notes, **Release notes not
+  - In **Landed Today**, **What it built** lists what the commit changed. **Decisions & other changes** lists
+    choices and changes outside the request, if any. A badge names the kind of each change. The two lists sit
+    side by side on a wide screen and one above the other on a phone. If Conveyor could not write the notes, **Release notes not
     written** tells you why. If a card stops after it lands, the row tells you that Conveyor has
-    not recorded the notes yet. **Before deploy** stays in view.
+    not recorded the notes yet. Each **Before deploy · Rollout action** stays in view. **Action** tells you what
+    to do and **Without it** tells you what fails if you skip the step. The file and line show where to check.
     Open **Build details** to see reviews, follow-ups, step times, Done when, stalls, splits and seats.
     This section starts closed.
-  - Review rows: in **Landed today**, each finished review of a card has one row. On the belt shows the reviews of a
+  - Review rows: in **Landed Today**, each finished review of a card has one row. On the belt shows the reviews of a
     card in its Card Inspector. The row shows the review and its
     result, for example **Review 1: changes asked**. Then it shows a mark for each severity count, for example **2
     P1**, and a red chip for the findings that came back after their fix rounds. At the right are the judge's chips:
@@ -800,7 +802,7 @@ the note under **Pause all projects** say what the button does, at each width.
     findings under the row, as in the Card Inspector. Press it again to close the list. A review shows one list at a
     time. If the Board does not keep the findings of a review, the list says so. A review that ended a fix loop
     shows **Fix loop ended** and the reason on a line under its row. On the belt, the card's cost in the line above its
-    steps has the cost colour. In **Landed today**, each row's meta line lists the follow-ups the card filed
+    steps has the cost colour. In **Landed Today**, each row's meta line lists the follow-ups the card filed
     (`follow-ups ...`), with any issues or no-issue follow-up card IDs filed by `FILE:` decision answers listed after
     the review follow-ups. When a card landed on a final NO-GO and its findings became follow-ups, a chip under the rows
     also shows the count, for example **1 became a follow-up**. With one follow-up, click the chip to open its issue.
@@ -977,7 +979,7 @@ The **Up Next (build order)** section of **Held and queued issues** lists the is
 the group **Built, waiting for your PROD deploy**, with its count: the open issues labelled `awaiting-deploy`, which
 Conveyor never picks, each with how long it has waited. The group is closed until you click its heading.
 
-A long list in Needs you, Landed today, Declined findings, Cost or Metrics shows as many rows as the panel's length. Under the
+A long list in Needs you, Landed Today, Declined Findings, Cost or Metrics shows as many rows as the panel's length. Under the
 list are **Show 5 more** (the panel's length) and **Show all (N)**, where N is the number of items in the list. This is
 the one **Show all** of the panel. It also shows all of a panel that you made shorter with its lower edge. The panel's
 foot shows how many items it shows of all its items, for example "10 of 58". When the list shows all its items, the
@@ -1029,12 +1031,19 @@ the screen. On an idle project, the next refresh may still be minutes away. The 
 not due yet. If Conveyor is building the card summaries again, the age applies to the last snapshot.
 The current step and its start time still come from the card records.
 
+In **Declined Findings**, each list entry shows its issue. In the last two days before an open
+finding expires, the entry shows the time left. Select a finding to see its proof, the reason and the available actions.
+The details appear beside the list on a wide screen and below it on a phone. The choice does not
+change which lines the bulk buttons count. When a new finding arrives, keyboard focus stays on
+the issue link or finding you were on if it is still in the list.
+
 The Declined panel's heading has two buttons that dismiss lines for good. **Dismiss all shown (n)** dismisses the
 lines that the panel shows now. **Dismiss all (n)** dismisses every line that the panel counts, also the lines it does
 not show. Click the button, then click it again. If the lines that the button counts change before the second click,
 the button shows the new count and you must click two times again. A new line changes the count of **Dismiss all**.
-It changes the count of **Dismiss all shown** only if the panel shows the new line. The lines leave the panel and its count. **Show every line** still shows
-them, marked Dismissed. **Dismiss all shown** does not count a line that is more than 7 days old.
+It changes the count of **Dismiss all shown** only if the panel shows the new line. The lines leave the open list and its count.
+Open **Dismissed** to read them again. **Show every line** includes them too. A dismissed or filed line has no
+Build or Dismiss button. **Dismiss all shown** does not count a line that is more than 7 days old.
 **Show every line (n)** and **Open ≤7d (n)** change the view, and each shows the count of lines in that view. When
 the panel shows the lines of one card, **Show all cards** shows the lines of every card again.
 
@@ -1154,7 +1163,7 @@ Without a live feed, the Board uses only the allowance and the one-minute minimu
 
 A refresh changes the data in place and never moves the page.
 While you scroll the page, new data waits until you stop, and then the Board shows it. A click, or a key press that does not scroll the page, shows it at once.
-When you come back to the Board's browser tab, the new data shows in the same way, and the scroll inside a panel stays where it was. On a phone, the address bar that shows and hides as you scroll does not move the page or redraw the 3D floor. In Needs you, On the belt, the 3D View, **Pause and stop**, **Push and tests** and **Held and queued issues**, a refresh changes the words and figures in the rows you see: each row stays, with the text you typed, the folds you opened and the link or button you are on, and only the rows of cards that came or left are added or removed. On Tests and Test settings, a refresh keeps you on the chip, button or field you are on, and does not move you to the first one of its kind. A new Foreman note, a new step or a new review shows in the row that is there. A card you retry is shown again as **Retried**. In **Held and queued issues** this is true for each card in Held and Queue, each group of Held, each parent issue and its parts, and the filter row. In **Push and tests** it is true for each push action, each check run, each lane of a check run and each failed case of the last full run: a lane or a case keeps its own row by its name. When two buttons do the same thing, such as **Show more** in Held and in Queue or **Move up** on two pins, the focus stays on the one you are on. On the Rules tab, **Presets**, **Rules** and **Model prices** keep their rows in the same way: each preset, each rule, each tile of a seat and each line of a model stays, and only the presets, rules and models that came or left are added or removed. A changed setting shows in its row. The buttons, lists and fields of a row use the data of the last refresh, and the one you are on keeps the focus and the text you typed. A list you opened stays open while its choices stay the same. The fold of the other models stays open with each of its lines, and each lane of **Lanes** stays, with its new forecast. On the Tests tab, **Tests** and **Test settings** keep their rows in the same way: each row of a test file and each setting stays, and only the files and settings that came or left are added or removed. New figures show in the cells of the row that is there. **Recent actions**, the list of test files not mapped, the details of a file you opened, and the Auto-file guards and rules stay open and keep their rows. Each action, test edit, failure, Timeline event, hollow case, file slow on purpose, Preview match and Auto-file log line keeps its own row, also when a new one comes above it. An Optimize keeps its row when its issue lands. The buttons, the tabs of a file you opened, the search box, the check boxes and the filter chips stay, and show their new counts. A tab keeps its scroll. The field of a setting with its **Save** and **Cancel**, the lists you pick from and the **Debug a case** box are drawn again at each refresh: the one you are on keeps the focus. On the Self-heals tab, each entry, area card, tile, kind chip and Docs entry keeps its row in the same way, and only the entries and areas that came or left are added or removed. New counts and days left show in the row that is there. The entry you picked stays in the detail panel, and its new facts show in place: the link or button you are on stays. The bar of the entries you checked, the rows in **Dropped & Harm** and a batch sheet you have open stay in the same way. In a batch sheet, the title you type keeps its text and the place of the cursor. In Health, Lanes, Cost, Landed today, Release, Declined findings, Metrics, Projects and Foremen and on the Benchmarks tab, a refresh changes the words and figures in the rows that are there in the same way: each check, lane, card, project, change, line, Foreman, run and arm keeps its row, and only the rows that came or left are added or removed. A Health check that starts or stops failing keeps its row when it moves into or out of **checks fine**. A field you are on shows the new value unless you typed in it, and it keeps the text you typed. A fold you opened stays open: **checks fine**, **Show output**, **Work now**, the time of every step of a card, **All numbers**, the steps of a recent card, the changes of a release and each fold of a Benchmarks page. The buttons and fields of a row use the data of the last refresh, and the one you are on keeps the focus and the text you typed.
+When you come back to the Board's browser tab, the new data shows in the same way, and the scroll inside a panel stays where it was. On a phone, the address bar that shows and hides as you scroll does not move the page or redraw the 3D floor. In Needs you, On the belt, the 3D View, **Pause and stop**, **Push & Checks** and **Held and queued issues**, a refresh changes the words and figures in the rows you see: each row stays, with the text you typed, the folds you opened and the link or button you are on, and only the rows of cards that came or left are added or removed. On Tests and Test settings, a refresh keeps you on the chip, button or field you are on, and does not move you to the first one of its kind. A new Foreman note, a new step or a new review shows in the row that is there. A card you retry is shown again as **Retried**. In **Held and queued issues** this is true for each card in Held and Queue, each group of Held, each parent issue and its parts, and the filter row. In **Push & Checks** it is true for each push action, each check run, each lane of a check run and each failed case of the last full run: a lane or a case keeps its own row by its name. When two buttons do the same thing, such as **Show more** in Held and in Queue or **Move up** on two pins, the focus stays on the one you are on. On the Rules tab, **Presets**, **Rules** and **Model prices** keep their rows in the same way: each preset, each rule, each tile of a seat and each line of a model stays, and only the presets, rules and models that came or left are added or removed. A changed setting shows in its row. The buttons, lists and fields of a row use the data of the last refresh, and the one you are on keeps the focus and the text you typed. A list you opened stays open while its choices stay the same. The fold of the other models stays open with each of its lines, and each lane of **Lanes** stays, with its new forecast. On the Tests tab, **Tests** and **Test settings** keep their rows in the same way: each row of a test file and each setting stays, and only the files and settings that came or left are added or removed. New figures show in the cells of the row that is there. **Recent actions**, the list of test files not mapped, the details of a file you opened, and the Auto-file guards and rules stay open and keep their rows. Each action, test edit, failure, Timeline event, hollow case, file slow on purpose, Preview match and Auto-file log line keeps its own row, also when a new one comes above it. An Optimize keeps its row when its issue lands. The buttons, the tabs of a file you opened, the search box, the check boxes and the filter chips stay, and show their new counts. A tab keeps its scroll. The field of a setting with its **Save** and **Cancel**, the lists you pick from and the **Debug a case** box are drawn again at each refresh: the one you are on keeps the focus. On the Self-heals tab, each entry, area card, tile, kind chip and Docs entry keeps its row in the same way, and only the entries and areas that came or left are added or removed. New counts and days left show in the row that is there. The entry you picked stays in the detail panel, and its new facts show in place: the link or button you are on stays. The bar of the entries you checked, the rows in **Dropped & Harm** and a batch sheet you have open stay in the same way. In a batch sheet, the title you type keeps its text and the place of the cursor. In Health, Lanes, Cost, Landed Today, Release, Declined Findings, Metrics, Projects and Foremen and on the Benchmarks tab, a refresh changes the words and figures in the rows that are there in the same way: each check, lane, card, project, change, line, Foreman, run and arm keeps its row, and only the rows that came or left are added or removed. A Health check that starts or stops failing keeps its row when it moves into or out of **checks fine**. A field you are on shows the new value unless you typed in it, and it keeps the text you typed. A fold you opened stays open: **checks fine**, **Show output**, **Work now**, the time of every step of a card, **All numbers**, the steps of a recent card, the changes of a release and each fold of a Benchmarks page. The buttons and fields of a row use the data of the last refresh, and the one you are on keeps the focus and the text you typed.
 
 **Restart the Board's feed** is in each place that tells you to press it:
 
@@ -1209,7 +1218,7 @@ stays on **Show 100 more**. When that press shows the last rows, the button goes
 
 **Show**, in the top strip, picks the project that every destination shows.
 
-**Pause and stop** and **Push and tests** on **Live Floor**, **Held and queued issues**, **All open issues** and
+**Pause and stop** and **Push & Checks** on **Live Floor**, **Held and queued issues**, **All open issues** and
 **Queue forecast** on **Queue**, and the **Rules**, **Tests** and **Benchmarks** destinations hold one project at a
 time. With **Show** at **All projects** and two or more projects on the machine, the steering bar above the view picks
 which project those single-project panels steer (on **Live Floor**, **Push & Checks** also shows controls for each
@@ -2195,7 +2204,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
 - **Dashboard code** in Health says when the main checkout of the Board has commits that origin/main does not have,
   for example "main has 3 commits that origin/main does not. The Board updates itself after they are pushed." When
   Conveyor runs on this machine and a card that landed in this checkout waits for a push, the row has **Push landed**
-  and **Push now**, the same buttons as in Push and tests. They push the project of this checkout, whichever project
+  and **Push now**, the same buttons as in Push & Checks. They push the project of this checkout, whichever project
   the Board shows. They are greyed while a push of that project is under way. When they are on, click one, then click again. The
   Next step names only the buttons that can work now. The answer shows under the buttons. When no card that landed
   waits for a push, push main to origin/main by hand. A Board that the plugin installed for a project runs from the
@@ -2235,8 +2244,8 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
 
   On a checkout Board without update status, **Dashboard code** stays unchanged.
 - **Last push** in Health shows "N not pushed" when cards landed and are not pushed. The row has **Push landed** and
-  **Push now** for the project of the row, the same buttons as in Push and tests. They are greyed while a push of that
-  project is under way, as in Push and tests. When they are on, click one, then click again. A click
+  **Push now** for the project of the row, the same buttons as in Push & Checks. They are greyed while a push of that
+  project is under way, as in Push & Checks. When they are on, click one, then click again. A click
   in one row does not prepare the buttons of another row or of another project. The answer shows under the buttons.
   The Next step names only the buttons that can work now. When a push fails, the row has the same buttons while
   cards that landed wait for a push, also when the fix card is on main. When the fix card is on main and Conveyor
@@ -2350,8 +2359,11 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   for, such as your own sessions.
   The alert shows what was written. It does not say that a write is waste.
 - In **Lanes**, each lane is a card. It shows the project's tag, the lane, its branch, and how many commits are ahead
-  of main and how many files are not committed, each as its own count. The last activity comes from the session
-  updated most recently in that worktree across Claude Code, Antigravity, Codex and OpenCode.
+  of main and how many files are not committed, each as its own count. The last activity and CLI come from the session
+  updated most recently in that worktree across Claude Code, Antigravity, Codex and OpenCode. Both the Fast lane
+  and the Research lane show the CLI when the session names it.
+  **Working** means the session is active. When it stops, the lane shows **Not committed** if files have
+  changes and **Idle** if the worktree is clean. An idle lane can have commits ready to land.
   Under the counts is the command for the lane now,
   with **Copy**: `conveyor.sh lane fast land`, `conveyor.sh lane fast reset` after its card landed, or the `create`
   command of a lane that has no worktree. While the Fast lane has a change to a file that git tracks, it shows no
@@ -3136,7 +3148,7 @@ from there collects them until you merge it. The tab then says "one pull request
 cards; merge it to close their issues" ([Land as](configuration.md#land-as)).
 
 **Merge pull request** is **Button**, **Release** or **Idle**. Until you set it, it shows the pack's `push.prMerge`. Button
-leaves the merge to you, with **Merge the pull request** in **Push and tests** on **Live Floor** (**Push & Checks**). Release merges the pull request when you make a release.
+leaves the merge to you, with **Merge the pull request** in **Push & Checks** on **Live Floor**. Release merges the pull request when you make a release.
 Idle merges it when no card is on the belt and no issue or card with no GitHub issue can be picked. When **Test before a push** or **Batch pushes
 after combined tests** is on, the test files
 changed by its cards must pass first, when the pack can run one test file at a time ([Merge PR](configuration.md#merge-pr)).
@@ -3266,7 +3278,7 @@ held (`conveyor.sh control start held`), it starts held as any new issue does. F
 `conveyor.sh control rules flakyheld=on` turns the switch On, and `flakyheld=off` turns it Off.
 
 A card with no GitHub issue builds, is reviewed, is tested and lands as other cards do
-([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). In **Landed today**, its row keeps its title, its
+([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). In **Landed Today**, its row keeps its title, its
 steps and its result, and **Card text** shows the text that it came from, formatted: headings, lists, bold, code and
 code blocks. A code block shows its language and its number of lines above the code, and a number on each line. Click
 **Wrap** to wrap the long lines, and **No wrap** to scroll them again. **Copy** copies the code without the line
@@ -3619,7 +3631,7 @@ issue are acted on as usual.
 Each issue that Conveyor can build in **Up Next (build order)** and **Held Back** shows a compact model summary (**Project models**, **Custom models** or **Judge's pick**). Select a row to see and edit its builder, reviewer and judge in the **Issue Inspector**. Each card of
 the project shown in On the belt and in Needs you shows its builder, reviewer and judge under its row. You can change a blocked card's settings before you
 retry it. Some cards that the rule Auto-pick models by card group picked show the same list, with no buttons: a card that landed (in
-Landed today, or on the belt for its push), a retried card, a push that fails in Needs you, and a card of another
+Landed Today, or on the belt for its push), a retried card, a push that fails in Needs you, and a card of another
 project. When you save from a card's row, the result shows under that card. The list has one row for each seat. A row shows the seat name, the model and effort (for example
 "claude-opus-5-6 · high"), and who chose the seat:
 
@@ -3653,11 +3665,11 @@ press **Push landed** or **Push now**. Turn the rule On, and Conveyor pushes eac
 With **Batch pushes after combined tests** On too, it pushes the cards together after their combined test run passes.
 
 With the rule Off, a card that landed leaves Belt 3D and `/pulse` ON THE BELT. In **Live Floor**, the project's
-push row lists the landings that wait with the rule On or Off. **Push and tests** counts them in "N landed, not
+push row lists the landings that wait with the rule On or Off. **Push & Checks** counts them in "N landed, not
 pushed", including cards that landed on an earlier day. When a GitHub issue is still open, the Held column of
 Held and queued issues shows it as **Landed, not pushed**.
 
-**Push landed** and **Run full test suite** are in **Push and tests** on **Live Floor** (**Push & Checks**), which shows "N landed, not pushed".
+**Push landed** and **Run full test suite** are in **Push & Checks** on **Live Floor**, which shows "N landed, not pushed".
 On the Control Tower v2 page, with every project shown, **Push & Checks** shows these controls for each
 project that has something to push or check: landed cards not pushed, a push under way, a full test run under way or
 red, a release's suite under way or red, an open Landing PR, or a check run. Each project's name is above its controls, and each button acts on that
@@ -3700,9 +3712,9 @@ engine from before this list of runs shows the newer of the action's last run an
 suite started: a release cut on an earlier **release-prep** pass is not newer than a run of the action after that
 pass.
 Under the line, a closed fold **Earlier runs (N) ›** lists the other whole-suite runs that Conveyor keeps, at most 9,
-newest first. Each is a row with the run's chip, its commit, what started it, its done and failed counts, how long it
-took and its age. Between the commit and the age it reads, for example, "by release 1.36.0 · 1041 done, 2 failed ·
-took 1 h 05 min". At 700 px wide and under, each row takes two lines: the chip, the commit and the age, then the rest. With one
+newest first. The table shows the commit, result, what started the run, file counts, duration and age.
+A run that passed after a rerun shows the flaky count beside the result when the run reports it.
+On a phone the source, counts and duration wrap below the commit, result and age. With one
 run or none, there is no fold. A fold you open stays open when the Board refreshes.
 A run of the action that
 ended with no result shows an `error` chip for 24 hours. After that, it shows as plain grey text with no chip: "The last
@@ -3739,7 +3751,7 @@ Under the buttons, the Board shows the push. While it runs: the commit, what run
 "Getting the push ready (worktree, dependencies, test slot)", "Pre-push hook running", "Push running with no pre-push
 hook", "git push ended, finishing the push", or "Pushed, waiting for GitHub") and since when, its process, the time it
 has run. Below that are the cards in the push and when the push
-started, with the time since then, also for a hook that writes nothing. Then the **Push log** box shows the last 20
+started, with the time since then, also for a hook that writes nothing. The **Push log** box shows the start time in your time zone and the last 20
 lines of the push's log that are not blank, so you can read each line the pre-push hook writes. When the newest
 "N/M passed" line of a test run is older than those lines, it shows above the box. If the push stops without
 a result, you see **No sign from the push** and the path of its log. After the push: passed, or failed with the failed test and the path of its log, or
@@ -3751,7 +3763,7 @@ the state folder ([Push](cards.md#push)).
 **Landing PR** names the pull request, for example "PR #12" as a link to it on GitHub, and how many landed cards it
 holds, for example "(3 landed cards)". Click it, then click again: Conveyor
 merges the pull request at once, with a merge commit. While the merge runs, the button is off. When GitHub merges
-it, or it was merged already, the pull request and its button go from Push and tests at once, and the line under them
+it, or it was merged already, the pull request and its button go from Push & Checks at once, and the line under them
 shows Conveyor's reply. They do not come back while the Board's data still names that pull request. When GitHub merges
 it but Conveyor cannot then bring main up to date or close an issue, the pull request goes too, and the line also
 shows what failed. When GitHub refuses the merge (a failed check, a conflict), the
@@ -3783,12 +3795,12 @@ notes card, Released, Notes missing, Suite not run, Ready to release.
 
 Under the top row are three numbered steps. Each step has a mark: done, failed, in progress or to do.
 
-1. **Release notes**: the notes draft `<version>.md` in the state folder, "drafted", or
+1. **Release Notes**: the notes draft `<version>.md` in the state folder, "drafted", or
    `docs/releases/<version>.md` on `main`, "written". With neither, the step says "missing: Draft notes writes it".
    The release writes the draft into its release commit as `docs/releases/<version>.md`. A run that an older version
    of Conveyor started can still wait for a card that adds the notes to `main`. Then the step is in progress, names
    the card and shows **Stop**.
-2. **Full suite**: the whole suite on the head of `main`. It shows passed or failed, with the commit and the time, or
+2. **Full Release Suite**: the whole suite on the head of `main`. It shows passed or failed, with the commit and the time, or
    "Not run". A release made with `release-run skip` ran no suite, so the step shows "Not run". When the suite ended and the run makes the coverage map, the step shows passed or failed with the
    commit, and its failed test files, and says that the run makes the coverage map. This is also true while the map runs
    after the suite's status could not be posted. When the suite passed on `main`'s head and the version has release notes,
@@ -3796,7 +3808,7 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    first" (with "(about N min)" when the suite took at least a minute) because **Release** cannot reuse that run.
    **Stop** still shows, and stops only the map. **Release** and **Release anyway** wait until the map is made. Once the
    map ends or stops, the suite's result stays, except when the suite's status could not be posted: then the run ends
-   refused, the failure reason shows under Full suite, and **Release** does not count that run as a passed suite. While the suite runs, the measure **Test files** shows the test files done of all the test files, with a bar. A **Release** that uses
+   refused, the failure reason shows under Full Release Suite, and **Release** does not count that run as a passed suite. While the suite runs, the measure **Test files** shows the test files done of all the test files, with a bar. A **Release** that uses
    a suite that passed or failed before runs no test file. It shows this bar from that suite's log when the release log
    has file totals. When `release-prep` reused an earlier green run and wrote no release log, the Board has no file
    total and shows no bar. A red
@@ -3896,7 +3908,7 @@ Until then, the run button and **Release** stay disabled, and **Release** says "
 **Release anyway** does not show, and **Release without tests** is off.
 
 `release-prep` scans the changes since the newest tag for known bug patterns ([Releases](releases.md#making-a-release)).
-When the scan found 1 or more warnings, a **Diff scan warnings** box shows above the version and **Release**. It says
+When the scan found 1 or more warnings, the **Diff Scan Warnings** box appears below the release controls. It says
 the tag and the commit of the scan and how many warnings it found. Under that, it lists the warnings in `items` of
 `release/run.json` (at most 20). The record keeps any further warnings in `more`. For each listed warning, the box
 shows its kind (trap, pattern or cascade), its pattern, its severity when it has one, its file and line, and what it
@@ -3953,7 +3965,7 @@ issue number, as a link, and the issue title.
 
 ## Card steps
 
-- In Landed today, open **Build details**, then **Show the time of every step** to see each step on one time axis. For a card in
+- In Landed Today, open **Build details**, then **Show the time of every step** to see each step on one time axis. For a card in
   On the belt, open its Card Inspector: **Steps & Timeline** shows the same steps. The judge of a review has a bar
   of its own, with its own time. Its **Judge** row is below the row of the review it judges. The review's time already includes the judge's time, so the time in steps under the axis counts the judge's time one time only.
 - An earlier attempt of the card is one closed line above its steps. An attempt that ended shows **Earlier attempt**,
@@ -4026,7 +4038,7 @@ issue number, as a link, and the issue title.
   non-zero exit status 128.`, shows its other words and then the part **Command**, with the command as code. A line
   such as `fatal: unable to access` shows its label (the words before the first colon, under 40 characters) and its
   value. Any other line shows as a list item. The last part of the output is **Copy the raw text**: it copies the
-  output as plain text and acts as **Copy the raw review text** does. This is the same in On the belt, Landed today,
+  output as plain text and acts as **Copy the raw review text** does. This is the same in On the belt, Landed Today,
   Needs you, the Fast lane and Health. In Needs you, the section of an issue that waits for your yes, and the `Depends on:` line of an issue
   that waits on another repository, also show one row for each line that has text, with **Copy the section** or
   **Copy the line**.
@@ -4914,7 +4926,7 @@ projects together. It shows no number when no scan found a warning: read each ro
 When the scan found no warnings, the row says "no scan warnings". The row also says when no scan ran yet, when the
 last run was a `release`, which runs no scan, when the last run is a `release-prep` that has not written its scan yet,
 when the project has no release tag and when the scan failed, with the reason. The **Open the Diff Scan** link in the
-Release panel's **Diff scan warnings** box opens this panel.
+Release panel's **Diff Scan Warnings** box opens this panel.
 
 When the scan has a warning, the row says "These warnings do not stop a release. File a fix card for the real ones and
 dismiss the false ones." Under that line, a legend explains each kind that the table holds: a **Trap** is a pattern

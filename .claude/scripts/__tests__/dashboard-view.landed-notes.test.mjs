@@ -64,12 +64,12 @@ test('Landed today keeps notes and rollout visible and preserves diagnostics, ca
   const rows = () => panel.querySelectorAll('ul.rows > li.row');
   const [row, , plain, failed, bad] = rows();
   const built = () => row.querySelector('.row-meta + .landed-notes > .landed-built');
-  assert.equal(built().firstChild.textContent, 'What it built');
+  assert.equal(built().querySelector('.landed-notes-label').textContent, 'What it built');
   assert.deepEqual(Array.from(built().querySelectorAll('li'), (li) => li.textContent), notes.built);
   const decisions = built().nextElementSibling;
-  assert.equal(decisions.firstChild.textContent, 'Decisions & other changes');
-  assert.equal(decisions.querySelector('strong').textContent, 'Default:');
-  assert.equal(decisions.querySelector('li').textContent, 'Default: Search all cards.');
+  assert.equal(decisions.querySelector('.landed-notes-label').textContent, 'Decisions & other changes');
+  assert.equal(decisions.querySelector('.landed-dec-tag').textContent, 'Default');
+  assert.equal(decisions.querySelector('li').textContent, 'Default Search all cards.');
   assert.ok(plain.querySelector('.landed-built'));
   assert.equal(plain.querySelector('.landed-decisions'), null);
   assert.match(failed.querySelector(':scope > .landed-notes-failed').textContent, /Release notes not written.*The model timed out/);
@@ -77,7 +77,12 @@ test('Landed today keeps notes and rollout visible and preserves diagnostics, ca
   const details = row.querySelector('details.landed-build-details'), record = row.querySelector('.row-record > details.row-body');
   assert.equal(details.open, false);
   assert.match(details.firstChild.textContent, /^Build details/);
-  assert.match(details.previousElementSibling.textContent, /Before deploy: Run migration/);
+  const rollout = details.previousElementSibling;
+  assert.ok(rollout.matches('.landed-rollout'));
+  assert.equal(rollout.querySelector('strong').textContent, '⚠ Before deploy · Rollout action');
+  assert.equal(rollout.querySelector('code').textContent, card.rollout[0].place);
+  assert.deepEqual([...rollout.querySelectorAll('.landed-rollout-row')].map((r) => [...r.children].map((x) => x.textContent)),
+    [['Action', card.rollout[0].action], ['Without it', card.rollout[0].fails]]);
   assert.match(row.querySelector('.row-main').textContent, /In this push/);
   details.firstChild.click();
   assert.ok(details.open);
@@ -101,7 +106,7 @@ test('Landed today keeps notes and rollout visible and preserves diagnostics, ca
   assert.equal(built().querySelector('li').textContent, 'Searches by title.');
   assert.equal(row.querySelector('.landed-decisions'), null);
   assert.match(row.querySelector('.row-main').textContent, /Landed and pushed/);
-  assert.match(details.previousElementSibling.textContent, /Before deploy: Run migration/);
+  assert.equal(details.previousElementSibling.querySelector('.landed-rollout-row span').textContent, card.rollout[0].action);
   for (const fold of [details, track, record]) assert.ok(fold.isConnected && fold.open);
   assert.equal(w.document.activeElement, focus);
 });

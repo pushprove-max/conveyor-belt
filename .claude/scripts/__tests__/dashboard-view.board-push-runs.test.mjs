@@ -110,15 +110,15 @@ test('Push & Checks: with 3 runs, a closed fold "Earlier runs (2) ›" lists the
   assert.equal(lastBox(ctl).nextElementSibling, det, 'the fold comes right after the result');
   assert.ok(det.classList.contains('board-push-earlier'), det.className);
   assert.match(cssAt(1440), /\.board-push-earlier \{[^}]*flex-basis: 100%;/, 'at 1440 px the fold fills a flex line of its own');
-  const rows = Array.from(det.querySelectorAll('ul.rows > li.row'));
+  const rows = Array.from(det.querySelectorAll('table tbody > tr'));
   assert.equal(rows.length, 2, 'two rows');
-  const want = [['failed', OLD, /^by Run full test suite · 1000 done, 2 failed · took 45 min/, /4 d/],
-    ['failed', RED, /^by release 1\.35\.0 · 1041 done, 7 failed · took 1 h 05 min/, /6 d/]];
+  const want = [['failed', OLD, 'by Run full test suite', '1000 done, 2 failed', '45 min', /4 d/],
+    ['failed', RED, 'by release 1.35.0', '1041 done, 7 failed', '1 h 05 min', /6 d/]];
   rows.forEach((r, i) => {
-    const [state, sha, rest, age] = want[i];
+    const [state, sha, source, counts, duration, age] = want[i];
     assert.equal(r.querySelector('.chip').textContent, state, `row ${i + 1}: its chip`);
     assert.equal(r.querySelector('code').textContent, sha, `row ${i + 1}: its commit in a code span`);
-    assert.match(flat(r.querySelector('.board-push-run-rest')), rest, `row ${i + 1}: ${flat(r)}`);
+    assert.deepEqual([...r.cells].slice(2, 5).map((cell) => flat(cell)), [source, counts, duration]);
     assert.match(flat(r.querySelector('.board-push-age')), age, `row ${i + 1}: its age`);
   });
 });
@@ -129,12 +129,13 @@ test('Push & Checks: with 1 run or none, no Earlier runs fold is drawn', () => {
   assert.equal(fold(show({ last: actionLast(), runs: [] })), null, 'no run');
 });
 
-// Bug it catches: on a phone a row of Earlier runs ran on one long line past the panel, as it had no wrapping class,
-// or the wrap moved its age off line one. jsdom lays nothing out, so the rule is read at each width (cssAt).
-test('Push & Checks: at 390 px the rows of Earlier runs wrap to two lines through board-push-run', () => {
-  const det = fold(show({ runs: three() }, undefined, 390));
-  det.querySelectorAll('li.row').forEach((r) => assert.ok(r.classList.contains('board-push-run'), r.className));
-  const second = (width) => /\.board-push-run > \.board-push-run-rest \{[^}]*order: 1;[^}]*flex-basis: 100%;/.test(cssAt(width));
+// A narrow table must wrap after SHA, result and age. jsdom has no layout, so check the rule at both widths.
+test('Push & Checks: at 390 px the trigger wraps below the result and age', () => {
+  const runs = [line(), line({ flaky: 2 })];
+  const det = fold(show({ runs }, undefined, 390));
+  const row = det.querySelector('tbody tr.board-push-run');
+  assert.deepEqual([...row.cells[1].querySelectorAll('.chip')].map((x) => x.textContent), ['passed', '2 flaky']);
+  const second = (width) => /\.board-push-run > :nth-child\(3\) \{[^}]*order: 1;[^}]*flex-basis: 100%;/.test(cssAt(width));
   assert.equal(second(390), true, 'at 390 px the rest goes to line two');
   assert.equal(second(1440), false, 'at 1440 px one line');
   assert.match(cssAt(390), /\.board-push-run \{[^}]*flex-wrap: wrap;/, 'the row wraps');

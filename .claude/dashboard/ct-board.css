@@ -11,13 +11,15 @@
 .board-push-state { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .board-push-bad { color: var(--bad); }
 .board-push-line { font-family: var(--mono); color: var(--muted); }
-/* Release: a card a project, its three steps as numbered rows (the step's chip and its one line), then the version and
-   its one button; each change since the tag is one line, its issue's title cut with an ellipsis. */
+/* Release: one card per project, with the version and actions above the three steps. */
 .release-steps, .release-go, .release-changes { margin-top: var(--sp-2); }
 .release-steps .step6 { flex: 0 0 auto; }
 .release-line { min-width: 0; overflow-wrap: anywhere; }
 .release-go { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
-.release-version { width: 10ch; }
+.release-version {
+  width: 108px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface-2); color: var(--text); font-family: var(--mono); font-weight: 700;
+}
 /* Release without tests sits in the row as the other buttons do: its box adds no box of its own. */
 .release-skip { display: contents; }
 /* The suite's mode question under the buttons: each choice its name over its one line. */
@@ -30,13 +32,13 @@
 .release-machine .release-mode-pick[aria-pressed="true"] { border: 2px solid var(--accent); }
 .release-cases, .release-reasons { margin: var(--sp-1) 0 0 var(--sp-4); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .release-change { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; }
-/* A change's title wraps and is never cut: the Release panel is Small by default, a narrow column. */
+/* A change's title wraps and is never cut. */
 .release-change-title { flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-/* At Small, a card is one narrow column: each step's chip above its line, the version field above its button. */
-.panel[data-panel="release"][data-size="small"] .release-steps .row-main,
-.panel[data-panel="release"][data-size="small"] .release-go { flex-direction: column; align-items: stretch; }
-.panel[data-panel="release"][data-size="small"] .release-version { width: 100%; }
-/* The diff scan's warnings above the version and Release (parts/release-scan.js): a reason block with the warn rule. */
+@media (max-width: 740px) {
+  .release-go { flex-direction: column; align-items: stretch; }
+  .release-version { width: 100%; }
+}
+/* The diff scan's warnings below the controls (parts/release-scan.js). */
 .why-block.release-scan { --why: var(--warn); margin: var(--sp-2) 0; }
 .release-scan-items { margin: var(--sp-1) 0 0 var(--sp-4); padding: 0; overflow-wrap: anywhere; }
 /* Diff Scan (parts/release-scan.js): each warning card has an Id chip and an inline Dismiss form.
