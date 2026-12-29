@@ -450,10 +450,12 @@ window.DASH_APP.panel({
     const today = lim && lim.today && typeof lim.today.spentUsd === 'number' ? lim.today.spentUsd : null;
     viaApi.forEach((r) => {
       check(limits.length || viaApi.length > 1 ? `Usage limit of ${r.repo}` : 'Usage limit', ctx.chip('Fine', 'ok'), 'API route: no usage limit (billed per token)',
-        d.host.local !== true || r.steered !== true ? null : today === null ? `the session logs give no cost today for ${r.repo}`
+        !lim || d.host.local !== true || r.steered !== true ? null : today === null ? `the session logs give no cost today for ${r.repo}`
           : `${ctx.money(today)} spent today on ${r.repo} on this machine, from the session logs`);
     });
-    if (!limits.length && !api && !viaApi.length) check('Usage limit', ctx.chip('Not read', 'warn'), 'no reading').next = AGAIN;
+    if (d.limitError && !api && (!lim || !viaApi.length || viaApi.length < d.records.length))
+      check('Usage limit', ctx.chip('Not read', 'warn'), error(d.limitError)).next = 'The Board tries again when it refreshes usage.';
+    else if (!limits.length && !api && !viaApi.length) check('Usage limit', ctx.chip('Not read', 'warn'), 'no reading').next = AGAIN;
     // Codex's quota is its own reading: it shows whether or not Claude's was read.
     if (lim && lim.codex && typeof lim.codex.usedPct === 'number') check('Codex limit', ctx.chip(`${Math.round(lim.codex.usedPct)}% used`, lim.codex.usedPct >= 90 ? 'warn' : 'quiet'), old(lim.codex.readAt)).next =
       "Pick another reviewer on the Rules tab, or wait for Codex's reset.";

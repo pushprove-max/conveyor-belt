@@ -217,7 +217,7 @@ function drawBatch(el, ctx, controls) {
 const deckKinds = (d) => [...kindsOf(d), { kind: 'pushes', title: 'Push failures' }];
 const itemsOf = (d) => Object.fromEntries([...deckKinds(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
   : (Array.isArray(d.entries?.[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', d.decisions || []]]);
-window.DASH_APP.panel({
+const needsPanel = {
   id: 'needs',
   title: 'Needs you',
   size: 'wide', help: [['.behind', 'afterend', 'This list can be older than the belt. The Health panel shows the age of the data.']],  // app.js, panel(): under ctx.behind's lines
@@ -226,8 +226,7 @@ window.DASH_APP.panel({
   // What stops the loop for the owner is never hidden: a browser that hid it would miss every block.
   alwaysShown: true,
   rows: 5, // the step of its blocked list (ctx.more)
-  // The Overview tab's count ("Overview · 4"): the cards stopped for the owner (held, waiting, blocked or asking a decision), as the head's Needs you tile counts
-  // them (head.js), so the two never disagree, with one for each project's item of issues from others (openedRepos).
+  // The Overview tab counts stopped cards and one item per project with issues from others.
   attention: (d) => {
     const stopped = window.DASH_APP.stoppedOf(d);
     return stopped ? stopped.length + openedRepos(d).length : 0;
@@ -986,4 +985,6 @@ window.DASH_APP.panel({
     window.DASH_APP.needsDrawn?.();
     if (window.CT_SHELL) window.DASH_APP.use('needs-autopilot', { ctx });
   },
-});
+};
+window.DASH_APP.needsCount = (d) => needsPanel.count(d);
+window.DASH_APP.panel(needsPanel);

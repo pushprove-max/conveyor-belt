@@ -539,6 +539,10 @@ that all projects use, of the machine's limit. With no limit for the machine, **
 bar, and its hover text says there is no limit for the machine. A card that lands uses a slot, but **Cards building** does not count it against the card cap, so the two
 figures can differ. **Cost today** shows today's cost of every project. A chip such as "2 steps have no price"
 follows when steps have no price. Point at a measure to read its full words.
+
+**Needs you** counts stopped cards and one item per project with issues that others opened. When
+neither group has entries, the tile and pill count the other open items in the Action Dock.
+
 When Codex resumes a session, the Board charges each round only for its own tokens. Conveyor subtracts the
 previous thread total when Codex gives a running total. It uses a count for one turn as it stands.
 In Metrics, expand a card to see **Safety checks** for the card and each step. Input includes cache
@@ -979,6 +983,16 @@ it shows "new card: details come with the next snapshot" in place of its model, 
 
 While a loop runs, the Board reads the project's live data, history, host activity, CLI status and
 benchmark results with the same copy of Conveyor as the loop.
+
+If the Board cannot read the history, **Cost**, **Metrics**, **Landed** and **Declined** warn that
+older entries can be missing or out of date. Point at the warning to read the reason.
+
+If the Board cannot read the usage report, **Health** shows the reason beside **Usage limit**.
+Projects that use only the API need no subscription reading. The report still supplies today's
+cost and the Codex limit when available.
+
+The belt list shows an idle message only when the snapshot has caught up
+with the card records and Conveyor reports no cards building.
 
 When a snapshot is more than 60 seconds old, Live Floor and Pulse show its age and why it is still on
 the screen. On an idle project, the next refresh may still be minutes away. The line says when it is

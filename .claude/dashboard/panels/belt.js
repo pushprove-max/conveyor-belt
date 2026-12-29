@@ -26,6 +26,7 @@
   // (parts/rules-lanes.js).
   const LANE_KINDS = { issue: 'GitHub issues', followup: 'Review follow-ups', test: 'Test fixes', red: 'Main-red fixes', release: 'Release fixes', hand: 'Hand branches', heal: 'Self-heals' };
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  const idleBelt = (d) => !(Array.isArray(d.behind) && d.behind.length) && !(num(d.building) && d.building > 0);
   const kindOf = (c) => (Object.prototype.hasOwnProperty.call(LANE_KINDS, c.cardKind) ? c.cardKind : 'issue');
   // The lane card c started on ("Card 3", its picked line's), in its kind's colour (ct-board.css .lk-*), the kind named on
   // hover and to a screen reader: never the colour alone. The list row and a Stages card draw it.
@@ -318,8 +319,8 @@
     },
     // A belt shown from a snapshot behind the card records is never "empty": cards may have begun since. On v2 it is
     // never empty either: its count of the cap, the List | Stages toggle and the Push column show with no card too, and
-    // the list says the belt is empty (render).
-    isEmpty: (d) => !v2() && d.cards.length === 0 && !(Array.isArray(d.behind) && d.behind.length),
+    // the list has its own empty state (render).
+    isEmpty: (d) => !v2() && d.cards.length === 0 && idleBelt(d),
     empty(el, ctx) { el.append(ctx.state('empty', 'The belt is empty', 'Conveyor builds no card now.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the belt', message)); },
     // Each second, whether or not a new snapshot came: the time since a running step's last output counts on, and
@@ -367,7 +368,7 @@
       el.firstChild.hidden = ct && view === 'stages';
       board.hidden = !(ct && view === 'stages');
       const rows = ct && view === 'list' ? window.UNITS.beltRows(d) : d.cards;
-      idle.hidden = !(ct && view === 'list' && rows.length === 0);
+      idle.hidden = !(ct && view === 'list' && rows.length === 0 && idleBelt(d));
       if (!board.hidden) INSPECT.stages(ctx, board, d.cards, d.pushes, stageUi(ctx));
       // A panel drawn whole (ctx.whole: a new time format, project or model name) keeps no row as it was.
       // Skip hidden list reconciliation while Stages view is active; toggling back to List triggers ctx.redraw() (ctx.whole).

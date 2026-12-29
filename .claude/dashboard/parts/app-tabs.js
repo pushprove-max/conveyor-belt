@@ -119,17 +119,17 @@
   // A panel with older(live, history) is drawn from its live part with the older entries laid in from the history:
   // the page server's GET /history, the same part built from every entry. It is asked for when such a panel is drawn
   // and shown (on the tab in view, not hidden, not collapsed), at most once every HISTORY_MS, with the ETag of the
-  // last one in If-None-Match: the server's 304, the history unchanged, changes nothing; when the server sent that copy
+  // last one in If-None-Match: the server's 304 confirms the copy on hand. When the server sent that copy
   // lately, it answers with only the patch from it ({base, patch}: dashboard_server_history.py), so a read after a card
   // lands does not fetch the whole archive again. The page keeps one parsed copy (hist), which a patch builds the next
-  // from. Each such panel is drawn again only when a history that differs from the last one has come (an equal one
-  // draws nothing). Until one has come, or when it does not read, the live part is drawn alone. The history changes
+  // from. A change to the history or its read error draws those panels again. A failed read leaves the live part
+  // and any history already read on screen with a notice. The history changes
   // where the live part does not (an older declined line filed), and the feed never draws again a part that does not
   // change: so each read, whether it came or failed, sets a timer that HISTORY_MS later reads it again while such a panel is shown and the page is shown; and
   // such a panel drawn when the last read is HISTORY_MS old (the tab or the page shown again after the timer found
   // those panels hidden, or one expanded again) reads it again too.
   const HISTORY_MS = 60000;
-  let hist = null, histTag = null, histAt = null, histVer = 0, histTimer = null;
+  let hist = null, histTag = null, histAt = null, histVer = 0, histTimer = null, histError = '';
   const histCan = () => /^https?:$/.test(window.location.protocol) && typeof window.fetch === 'function';
   const histDue = () => histCan() && (histAt === null || now() - histAt >= HISTORY_MS);
   const olderShown = () => Boolean(app.last) && Array.from(panels).some(([id, p]) => typeof p.mod.older === 'function' && tabOf(id) === app.tab
@@ -141,37 +141,44 @@
     arrangeSoon();
     app.putCutSoon();
   }
-  function readHistory() {
+  async function readHistory() {
     histAt = now();
     if (histTimer !== null) window.clearTimeout(histTimer);
     histTimer = window.setTimeout(() => { histTimer = null; if (!doc.hidden && olderShown()) readHistory(); }, HISTORY_MS);
-    let tag = null;
-    // X-History-Patch: 2 says this page reads a patch of the {r} form (patched()): a page of an older Board, which sends
-    // none or 1, gets the whole copy (dashboard_server_history.py history_since()).
-    window.fetch('history', histTag ? { headers: { 'If-None-Match': histTag, 'X-History-Patch': '2' } } : undefined).then((r) => {
-      if (!r.ok) return null;  // a 304 too: the history the page has is the server's
-      tag = r.headers.get('ETag');
-      return r.json();
-    }).then((x) => {
-      if (!x || typeof x !== 'object') return;
-      let next;
-      if (Object.prototype.hasOwnProperty.call(x, 'patch')) {
-        if (tag && tag === histTag) return;  // a second read in flight at once: the first one's patch already built it
-        // A patch of a copy this page no longer holds, or one it cannot read: dropped, and the next read asks for the
-        // whole history (no If-None-Match).
-        next = hist && x.base === histTag ? (x.patch === null ? hist : patched(hist, x.patch)) : undefined;
-        if (next === undefined) { histTag = null; return; }
-      } else if (x.panels && typeof x.panels === 'object' && !Array.isArray(x.panels)) {
-        next = hist && sameJson(hist, x.panels) ? hist : x.panels;
-      } else return;
-      histTag = tag;
-      if (next === hist) return;
-      hist = next;
-      histVer += 1;
-      // A page not shown draws it when shown again (shownAgain()), as the panels' history version changed. While the
-      // page scrolls, it is drawn when the scroll ends (parts/app-hold.js).
-      if (!doc.hidden) app.hold('history', drawOlder);
-    }, () => {});
+    let next, error = '';
+    try {
+      // X-History-Patch: 2 asks for a patch of the {r} form (dashboard_server_history.py).
+      const r = await window.fetch('history', histTag ? { headers: { 'If-None-Match': histTag, 'X-History-Patch': '2' } } : undefined);
+      if (!r.ok && r.status !== 304) {
+        const reason = (await window.DASH_APP.textOrStatus(r)).trim();
+        throw new Error(`HTTP ${r.status}${reason ? ': ' + reason : ''}`);
+      }
+      next = r.status === 304 ? hist : historyOf(await r.json(), r.headers.get('ETag'));
+    } catch (e) {
+      next = hist;
+      error = String(e);
+    }
+    if (next === hist && error === histError) return;
+    hist = next;
+    histError = error;
+    histVer += 1;
+    // A hidden page draws it when shown again (shownAgain()). A scrolling page waits for the scroll to end.
+    if (!doc.hidden) app.hold('history', drawOlder);
+  }
+  function historyOf(x, tag) {
+    let next;
+    if (x && Object.hasOwn(x, 'patch')) {
+      if (tag && tag === histTag) return hist;  // another read already applied this patch
+      next = hist && x.base === histTag ? (x.patch === null ? hist : patched(hist, x.patch)) : undefined;
+      if (!isObj(next)) {
+        histTag = null;  // ask for the whole history next time
+        throw new Error('The Board could not apply the history changes.');
+      }
+    } else if (isObj(x?.panels)) {
+      next = hist && sameJson(hist, x.panels) ? hist : x.panels;
+    } else throw new Error('The history reply has no panels.');
+    histTag = tag;
+    return next;
   }
   const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
   // patched(old, node): old with a patch node of GET /history laid in (its forms: dashboard_server_history.py), as new
@@ -928,6 +935,6 @@
         askOne('rules', repo);
         return '';
       },
-      get histVer() { return histVer; } };
+      get histVer() { return histVer; }, get histError() { return histError; } };
   });
 })();

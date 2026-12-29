@@ -21,9 +21,8 @@
   // True when panel p was drawn last from this same part: a panel with same() is then told it came again (draw).
   // stale: p was deferred while collapsed or hidden by data-ct-off (defer took its head's actions out), so even the same part draws it.
   function drawnFrom(p, part, stale) {
-    // A panel with older entries asks for the history when it is time to read it again, and is drawn again only when a
-    // newer history has come; not whole (ctx.whole), so a panel that draws its rows with ctx.list keeps the rows that
-    // did not change.
+    // A panel with older entries asks for the history when due. A change to the history or its error draws
+    // the panel again in place, so ctx.list keeps the rows that did not change.
     if (typeof p.mod.older === 'function' && histDue() && olderShown()) readHistory();
     const older = typeof p.mod.older === 'function' && p.hist !== app.histVer;
     p.hist = app.histVer;
@@ -108,7 +107,15 @@
     const fault = partFault(part);
     // A new Time or Date (redrawAll) reaches the kept rows' time tooltips too.
     if (keptThrough(p, fault.state, fault.raw)) { retitle(p.body); return; }
+    p.historyNote?.remove();
     const state = drawBody(p, part, fault);
+    if (typeof p.mod.older === 'function' && app.histError && (state === 'ready' || state === 'empty')) {
+      p.historyNote = unread('The Board could not read the history. Older entries may be missing or out of date.', app.histError);
+      p.historyNote.setAttribute('role', 'status');
+      // The panel can patch its entire body when the user changes views.
+      p.historyNote.classList.add('help-line');
+      p.body.before(p.historyNote);
+    }
     helpLines(p, state);
     retitle(p.body);
     textParts(p.body);  // the long runs of text drawn as parts (parts/app-parts.js)
