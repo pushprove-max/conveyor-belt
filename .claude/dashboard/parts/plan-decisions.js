@@ -433,8 +433,8 @@ ${bodyCss}
     pick.setAttribute('aria-pressed', String(o.id === chosen));
     return pick;
   }
-  function dockEl(h, ctx, d, st, prev, next, picks, chosen, api) {
-    const dock = h('div', 'float-dock');
+  function dockEl(h, ctx, d, st, prev, next, picks, chosen, list, bad, api) {
+    const dock = h('div', 'plan-dec-actions');
     const f = h('input', 'field plan-dec-custom');
     f.id = 'plan-dec-custom'; f.maxLength = 800; f.value = customOf(st, d);
     f.placeholder = 'For example, use option A with a shorter label.';
@@ -454,11 +454,11 @@ ${bodyCss}
     const more = api.button(h, 'Get 4 more options', 'btn btn-cost btn-sm', 'plan-more', api.busy || d.options.length === LETTERS.length, api.run);
     more.title = moreText(ctx, api.talk, api.plan, api.seat);
     more.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
-    const prevBtn = api.button(h, '← Previous', 'btn btn-sm', 'plan-dec-prev', !prev, () => prev && api.go(prev.id));
-    const act = nextAction(api.plan, next, api.busy);
-    const nextBtn = api.button(h, act.label, nextClass(chosen), 'plan-dec-next', false,
-      () => next ? api.go(next.id) : api.document(act.draft));
-    if (act.draft) nextBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat, 'draft'));
+    const prevBtn = api.button(h, '← Prev', 'btn btn-sm', 'plan-dec-prev', !prev, () => prev && api.go(prev.id));
+    const act = nextAction(api.plan, null, api.busy);
+    const draftBtn = api.button(h, act.label, next ? 'btn btn-sm btn-quiet' : nextClass(chosen),
+      next ? 'plan-dec-draft' : 'plan-dec-next', false, () => api.document(act.draft));
+    if (act.draft) draftBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat, 'draft'));
     const help = ctx.text.fill(h('p', 'plan-dec-dock-help'),
       'Send note asks the planner to change this decision with or without a pick. Get 4 more options asks for more choices. Both cost money.',
       '', new Set(), 'why');
@@ -466,7 +466,7 @@ ${bodyCss}
     panel.id = 'plan-custom-panel';
     const label = h('label', null, 'Change this decision');
     label.htmlFor = f.id;
-    panel.append(label, f, apply, more, help);
+    panel.append(label, f, apply, help);
     const toggle = api.button(h, 'Customize ▾', 'btn btn-sm', 'plan-customize', false, () => {
       st.customizing = panel.hidden ? d.id : null;
       panel.hidden = !panel.hidden;
@@ -475,25 +475,26 @@ ${bodyCss}
     panel.hidden = st.customizing !== d.id;
     toggle.setAttribute('aria-controls', panel.id);
     toggle.setAttribute('aria-expanded', String(!panel.hidden));
-    dock.append(picks, prevBtn, nextBtn, toggle, panel);
-    return dock;
-  }
-  function footerEl(h, ctx, d, st, list, bad, chosen, api) {
-    const footer = h('div', 'plan-dec-footer'), btns = h('div', 'plan-dec-btns'), sendBox = h('div', 'plan-dec-send');
+    picks.prepend(h('span', 'muted-xs', 'Quick pick:'));
+    picks.append(toggle, more);
+    const btns = h('div', 'plan-dec-btns'), footer = h('div', 'plan-dec-footer');
+    btns.append(prevBtn);
+    if (next) btns.append(api.button(h, nextAction(api.plan, next, api.busy).label, nextClass(chosen),
+      'plan-dec-next', false, () => api.go(next.id)));
     const ready = !bad && list.every((x) => x.chosen);
     const keyHint = window.PLAN_STATE.submitHint(h, 'send note');
     keyHint.prepend(
       h('kbd', null, 'Alt+1'), '–', h('kbd', null, 'Alt+8'), ' pick · ',
       h('kbd', null, '←'), ' / ', h('kbd', null, '→'), ' switch decision · ',
     );
-    btns.append(api.button(h, 'Clear pick', 'btn btn-quiet', 'plan-clear', api.busy || !chosen, () => api.pick(d.id, 'none')),
-      keyHint);
-    const sendBtn = api.button(h, 'Send choices', 'btn btn-cost', 'plan-send-choices', api.busy || !ready, () => sendChoices(api, st, list));
+    footer.append(keyHint);
+    const sendBtn = api.button(h, 'Send choices', 'btn btn-sm btn-cost', 'plan-send-choices', api.busy || !ready, () => sendChoices(api, st, list));
     sendBtn.title = 'Send all saved picks and notes to the planner for follow-up questions before drafting (paid run).';
     sendBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
-    sendBox.append(ctx.text.fill(h('span', 'plan-dec-send-note'), sendChoicesHelp(ready, bad), '', new Set(), 'why'), sendBtn);
-    footer.append(btns, sendBox);
-    return footer;
+    btns.append(sendBtn, draftBtn);
+    footer.append(ctx.text.fill(h('span', 'plan-dec-send-note'), sendChoicesHelp(ready, bad), '', new Set(), 'why'));
+    dock.append(picks, btns, panel, footer);
+    return dock;
   }
   function showTalk(ctx, box, talk) {
     const { h } = ctx, turns = window.PLAN_MD.proseTurns(talk?.messages);
@@ -557,13 +558,14 @@ ${bodyCss}
     const staleMsg = staleNotice(api.plan, st);
     if (staleMsg) line.append(ctx.chip(staleMsg, 'warn'));
     const recPicks = recommendedPicks(list, st);
+    const headActs = h('div', 'plan-dec-head-acts');
+    headActs.append(api.button(h, 'Clear pick', 'btn btn-sm btn-quiet', 'plan-clear', api.busy || !chosen, () => api.pick(d.id, 'none')));
     if (recPicks.length) {
-      const headActs = h('div', 'plan-dec-head-acts');
       const recBtn = api.button(h, 'Pick all recommended', 'btn btn-sm', 'plan-pick-recommended', api.busy, () => api.pickRecommended());
       recBtn.title = `Pick the recommended option on ${recPicks.length} undecided decision${recPicks.length === 1 ? '' : 's'}.`;
       headActs.append(recBtn);
-      line.append(headActs);
     }
+    line.append(headActs);
     grid.setAttribute('role', 'group'); grid.setAttribute('aria-label', `Options of ${d.id}`);
     grid.dataset.choice = JSON.stringify([api.plan.id, d.id]);
     const picks = h('div', 'quick-picks');
@@ -578,7 +580,7 @@ ${bodyCss}
       compare.append(table(h, ctx, d, chosen));
       main.append(h('h2', null, 'How they compare'), compare);
     }
-    main.append(dockEl(h, ctx, d, st, prev, next, picks, chosen, api), footerEl(h, ctx, d, st, list, bad, chosen, api));
+    main.append(dockEl(h, ctx, d, st, prev, next, picks, chosen, list, bad, api));
     sec.append(rail(h, ctx, list, d, api, revisitOf(api.plan), st), main);
     return sec;
   }

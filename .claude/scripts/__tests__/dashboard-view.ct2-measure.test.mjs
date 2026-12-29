@@ -7,7 +7,7 @@
 // and the Board panel, whose length is all its rows, is never cut.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, iso, clone, tick, advance, seen, cases, pending, STUB_RO, T0 } from './dashboard-view.helpers.mjs';
+import { cssAt, deliver, next, settle, full, iso, clone, tick, advance, seen, cases, pending, STUB_RO, T0 } from './dashboard-view.helpers.mjs';
 import { v2, $, shown, live, aliveBeat, coreOf } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -149,21 +149,15 @@ test('at phone width an event for another tab reads no KPI box', () => {
   const asked = counted(w);
   testsAt(w.clock + 1000);
   assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 0, 'the KPI row is not measured');
-  // A scroll still moves the dock's top with the row.
   w.dispatchEvent(new w.Event('scroll'));
-  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 1, 'a scroll measures it');
-  // Bug it catches: a restart's note shows the alert strip over the KPI row and pushes the row down, but the dock's
-  // key held only the row's own texts, so the dock kept the row's old bottom and covered it. The host's answer sets
-  // the note (app-feed.js restart()); the next second's tick shows the strip and places the top row.
+  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 0, 'the full-screen dock ignores scroll');
   w.document.getElementById('restart-note').textContent = 'Restarting. The page catches up in about a minute.';
   tick(w, 1000);
   assert.equal(w.document.getElementById('alert-strip').hidden, false, 'the note shows the strip');
-  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 2, 'a restart note over the row measures it again');
+  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 0, 'restart notes do not reposition the dock');
 });
 
-// Bug it catches (self-heals entry h00d506b5daf7): confirming Restart feed in Machine Pulse at phone width showed the
-// restart note above the KPI row without calling TOP.place(), leaving the Needs you dock over the KPI row until tick.
-test('at phone width confirming Restart feed measures the KPI row immediately without waiting for a tick', async () => {
+test('at phone width Restart feed shows the alert immediately without measuring behind the full-screen dock', async () => {
   const w = v2({ feed: true, reducedMotion: true, width: 390 });
   const es = w.sources[0];
   es.readyState = 1; es.emit('open');
@@ -179,10 +173,10 @@ test('at phone width confirming Restart feed measures the KPI row immediately wi
   const asked = counted(w);
   btn.click(); // confirm
   assert.equal(w.document.getElementById('alert-strip').hidden, false, 'confirming Restart feed shows the alert strip');
-  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 1, 'confirming Restart feed measures the KPI row immediately before any tick');
+  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 0, 'confirm skips KPI measurement');
   finish({ ok: true, status: 200, text: () => Promise.resolve('restarted') });
   await settle(); await settle();
-  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 2, 'the restart reply updates the note and measures the KPI row again');
+  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 0, 'reply skips KPI measurement');
 });
 
 // Bug it guards: every resize fitted the head again, so a change of the window's height alone (a phone's address bar
@@ -401,78 +395,33 @@ test('each refresh runs drawHead once, with machine head and overlays updated be
   assert.equal(headCalls.length, 1, 'redrawAll calls drawHead() once');
 });
 
-// Bug it catches: dockTop() measured #kpi-strip while #action-dock was hidden, wrote unchanged --ct-kpi-end custom
-// property values on scroll/refresh, or kept a stale --ct-kpi-end after reopening the dock.
-test('at phone width dockTop skips hidden-dock measurements and unchanged writes, and recomputes on reopen', () => {
+test('the phone dock covers the header and left gutter without measuring the KPI row on reopen', () => {
   const w = v2({ feed: true, reducedMotion: true, width: 390 });
-  const es = w.sources[0];
-  es.readyState = 1; es.emit('open');
-  let kpiBottom = 90;
-  const asked = [];
-  w.Element.prototype.getBoundingClientRect = function () {
-    asked.push(this);
-    const bottom = this.id === 'kpi-strip' ? kpiBottom : 90;
-    return { left: 0, top: 0, right: 300, bottom, width: 300, height: bottom };
-  };
-  const writes = [];
-  const style = w.document.documentElement.style;
-  const setProp = style.setProperty.bind(style);
-  style.setProperty = function (name, val, prio) {
-    if (name === '--ct-kpi-end') writes.push(val);
-    return setProp(name, val, prio);
-  };
-  const kpiReads = () => asked.filter((el) => el.id === 'kpi-strip').length;
-
-  es.emit('snapshot', full());
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(390);
+  w.document.head.append(style);
+  w.sources[0].emit('snapshot', full());
   frame(w);
-  assert.equal(style.getPropertyValue('--ct-kpi-end'), '90px', 'initial open dock sets --ct-kpi-end');
-
-  // Unchanged scroll skips custom-property write; changed bottom writes once; repeat scroll writes nothing.
-  asked.length = 0; writes.length = 0;
+  const dock = w.document.getElementById('action-dock');
+  const asked = counted(w);
+  $(w, '#dock-close-btn').click();
+  assert.ok(dock.hidden);
   w.dispatchEvent(new w.Event('scroll'));
-  assert.equal(kpiReads(), 1, 'open dock scroll measures kpi-strip');
-  assert.deepEqual(writes, [], 'unchanged --ct-kpi-end is not rewritten');
-  kpiBottom = 60;
-  w.dispatchEvent(new w.Event('scroll'));
-  assert.deepEqual(writes, ['60px'], 'changed kpi-strip bottom writes new --ct-kpi-end');
-  writes.length = 0;
-  w.dispatchEvent(new w.Event('scroll'));
-  assert.deepEqual(writes, [], 'repeat scroll at same bottom skips write');
-
-  // Closing the dock skips all kpi-strip measurements and writes on scroll, alert changes, ticks and snapshots.
   $(w, '#pill-needs').click();
-  assert.equal(w.document.getElementById('action-dock').hidden, true, 'dock is hidden');
-  asked.length = 0; writes.length = 0;
-  kpiBottom = 130;
-  w.dispatchEvent(new w.Event('scroll'));
-  w.document.getElementById('restart-note').textContent = 'Restarting.';
-  tick(w, 1000);
-  es.emit('snapshot', full(w.clock + 1000));
-  frame(w);
-  assert.equal(kpiReads(), 0, 'hidden dock skips kpi-strip measurements');
-  assert.deepEqual(writes, [], 'hidden dock skips --ct-kpi-end writes');
-
-  // Reopening the dock measures once and writes the updated --ct-kpi-end; a subsequent unchanged tick measures nothing.
-  $(w, '#pill-needs').click();
-  assert.equal(w.document.getElementById('action-dock').hidden, false, 'dock reopened');
-  assert.equal(kpiReads(), 1, 'reopening dock measures kpi-strip once');
-  assert.deepEqual(writes, ['130px'], 'reopening dock updates --ct-kpi-end');
-  asked.length = 0; writes.length = 0;
-  tick(w, 1000);
-  assert.equal(kpiReads(), 0, 'subsequent unchanged tick after reopen does not re-measure kpi-strip');
-  assert.deepEqual(writes, [], 'subsequent unchanged tick does not rewrite --ct-kpi-end');
-
-  // Folding the dock on Plan skips measurements; returning to Live Floor recomputes cleanly.
+  assert.equal(dock.hidden, false);
+  const css = w.getComputedStyle(dock);
+  // jsdom resolves viewport units against its own viewport even with phone media rules.
+  const viewport = w.document.createElement('div');
+  viewport.style.width = '100vw';
+  w.document.body.append(viewport);
+  assert.equal(css.width, w.getComputedStyle(viewport).width);
+  assert.equal(css.inset, '0px');
+  assert.equal(css.maxHeight, 'none');
   $(w, '#nav-plan').click();
-  assert.equal(w.document.getElementById('action-dock').hidden, true, 'Plan folds the dock');
-  asked.length = 0; writes.length = 0;
-  kpiBottom = 110;
-  w.dispatchEvent(new w.Event('scroll'));
-  assert.equal(kpiReads(), 0, 'Plan folded dock skips scroll measurements');
+  assert.ok(dock.hidden);
   $(w, '#nav-live').click();
-  assert.equal(w.document.getElementById('action-dock').hidden, false, 'leaving Plan restores the dock');
-  assert.equal(kpiReads(), 1, 'leaving Plan measures kpi-strip once');
-  assert.deepEqual(writes, ['110px'], 'leaving Plan updates --ct-kpi-end');
+  assert.equal(dock.hidden, false);
+  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 0);
 });
 
 // Bug it catches: reopening a hidden Board panel after a real update followed by a readAt-only update took
@@ -902,10 +851,7 @@ test('desktop idle 1 s ticks skip dock innerHTML serialization and redundant nav
   assert.equal(alertHtmlReads, 0, 'desktop updates never read #alert-strip.innerHTML');
 });
 
-// Bug it catches (#3633 D1): at phone width (<=559px), dockStateKey() serialized #alert-strip.innerHTML on every 1 s
-// tick instead of using a lightweight alert signature, or failed to invalidate and synchronously measure #kpi-strip
-// when alert text, inner visibility, or scroll changed.
-test('phone idle ticks and alert updates skip #alert-strip.innerHTML serialization while measuring #kpi-strip synchronously', () => {
+test('phone idle ticks and alert updates skip alert serialization and KPI measurements', () => {
   const w = v2({ feed: true, reducedMotion: true, width: 390 });
   const es = w.sources[0];
   es.readyState = 1; es.emit('open');
@@ -929,13 +875,13 @@ test('phone idle ticks and alert updates skip #alert-strip.innerHTML serializati
   w.document.getElementById('restart-note').textContent = 'Restarting.';
   tick(w, 1000);
   assert.equal(htmlReads, 0, 'phone restart note update never reads #alert-strip.innerHTML');
-  assert.equal(kpiReads(), 1, 'phone restart note synchronously measures #kpi-strip');
+  assert.equal(kpiReads(), 0, 'restart note skips measurement');
   w.document.getElementById('new-view').hidden = false;
   tick(w, 1000);
   assert.equal(htmlReads, 0, 'phone visibility change inside visible alert strip never reads innerHTML');
-  assert.equal(kpiReads(), 2, 'visibility change inside visible alert strip invalidates dock key and measures #kpi-strip');
+  assert.equal(kpiReads(), 0, 'alert visibility skips measurement');
   w.dispatchEvent(new w.Event('scroll'));
-  assert.equal(kpiReads(), 3, 'phone scroll still measures #kpi-strip synchronously');
+  assert.equal(kpiReads(), 0, 'scroll skips measurement');
 });
 
 // Bug it catches (#3633 D2): tick() called Date.parse(el.dataset.since) on every time[data-since] element every second

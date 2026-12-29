@@ -202,28 +202,28 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 <tr>
 <td width="50%" valign="middle">
 
-**Saved plans and issue refinement.** Open 1. Brief on the Plan tab to start a new idea or load an existing GitHub issue to refine. Paste or drop reference screenshots into the composer, choose the planner CLI and model, and manage Active, Archived and Trash plans.
+**Saved plans and issue refinement.** Open 1. Brief & Plans on the Plan tab to start a new idea or load an existing GitHub issue to refine. Paste or drop reference screenshots into the composer, choose the planner CLI and model, and manage Active, Archived and Trash plans.
 
 [Docs](docs/board.md#control-tower-v2)
 
 </td>
 <td width="50%">
 
-<img src="docs/features/plan-list.png" alt="1. Brief on the Plan tab with New idea and Load GitHub issue, planner and model controls, a screenshot drop area and saved plans filtered by Active, Archived or Trash." width="100%">
+<img src="docs/features/plan-list.png" alt="1. Brief & Plans on the Plan tab with New idea and Load GitHub issue, planner and model controls, a screenshot drop area and saved plans filtered by Active, Archived or Trash." width="100%">
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="middle">
 
-**Plan draft and review.** Open **3. Draft & review** to read the draft and see its screenshots. Enter changes in **Revise** or click **Review with another model** to see findings in the review drawer. Open **4. Preflight & file** to check the draft before you file 1 to 40 held issues.
+**Plan draft and review.** Open **3. Draft & Review** to read the draft and see its screenshots. Enter changes in **Revise** or click **Review with another model** to see findings in the review drawer. Open **4. Preflight & File** to check the draft before you file 1 to 40 held issues.
 
 [Docs](docs/board.md#control-tower-v2)
 
 </td>
 <td width="50%">
 
-<img src="docs/features/plan-doc.png" alt="3. Draft & review on the Plan tab with the saved draft, the Revise field, the review drawer and controls for filing held issues." width="100%">
+<img src="docs/features/plan-doc.png" alt="3. Draft & Review on the Plan tab with the saved draft, the Revise field, the review drawer and controls for filing held issues." width="100%">
 
 </td>
 </tr>

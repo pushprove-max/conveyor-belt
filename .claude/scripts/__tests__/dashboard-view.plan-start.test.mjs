@@ -88,6 +88,14 @@ test('entering Plan folds the Action Dock, n still toggles it, and leaving puts 
   assert.ok(!dockShown(w), 'leaving Plan keeps closed the dock that was closed before it');
 });
 
+test('Plan must not fold an explicitly requested dock on first load', async () => {
+  const w = await page('?tab=plan&dock=open');
+  assert.equal(dest(w), 'plan');
+  assert.ok(dockShown(w));
+  key(w, 'n');
+  assert.ok(!dockShown(w));
+});
+
 // Bug it catches: a stage opened by a click alone, with no saved plan record: Decisions is reachable from the rail
 // or Next before Start plan has saved the plan.
 test('with no saved plan the stages after Start plan cannot be opened', async () => {
@@ -520,6 +528,8 @@ test('Stage 1 draws no inline style, and a plan\'s text shows as text', async ()
 test('Back keeps the source and brief while Discard clears them without sending a plan', async () => {
   const w = await page('?tab=plan');
   assert.ok($(w, 'section.new-plan #plan-brief'), 'the first brief needs no disclosure');
+  const counter = $(w, '#plan-brief').nextElementSibling;
+  assert.ok(!counter.hidden && counter.textContent.startsWith('0 / '), 'the blank brief must show its character limit');
   w.issues = [{ number: 81, title: 'Keep the queue filter' }];
   $(w, '#plan-src-issue').click();
   await settle();
@@ -913,7 +923,9 @@ test('Start Planning disables on blank New Idea brief and Saved Plan cards match
   assert.equal($(w, '#plan-brief').labels[0].textContent, 'Brief');
   assert.match($(w, '#plan-brief').placeholder, /plan brief/i);
   const composer = () => $(w, '#plan-brief').closest('details');
-  assert.equal(composer().open, false, 'an empty composer must not push saved plans down');
+  assert.equal(composer().open, true, 'saved plans must not hide the composer');
+  $(w, '#plan-new').click();
+  assert.equal(composer().open, false);
   $(w, '#plan-new').click();
   assert.equal(composer().open, true);
   assert.equal($(w, '#plan-start').disabled, true, 'Start planning disabled while New idea brief is blank');
@@ -1276,7 +1288,7 @@ test('all paid Plan buttons render .cost-hint with runUsd or Paid run, drop stal
   for (const sel of ['#plan-rv-draft', '#plan-revise-send']) {
     assert.equal(hint(sel)?.textContent, 'Paid run', `${sel} has no draft price`);
   }
-  for (const sel of ['#btn-open-drawer', '#plan-md-copy', '#plan-md-download', '#plan-preflight']) {
+  for (const sel of ['#btn-open-drawer', '#plan-md-copy', '#plan-md-download']) {
     assert.equal(hint(sel), null, `free control ${sel} has no .cost-hint`);
   }
   // A new effort drops the estimate on Decisions and keeps the draft cue.
@@ -1284,6 +1296,8 @@ test('all paid Plan buttons render .cost-hint with runUsd or Paid run, drop stal
   for (const sel of ['#plan-rv-draft', '#plan-revise-send']) {
     assert.equal(hint(sel)?.textContent, 'Paid run', `${sel} keeps the draft cue after reseat`);
   }
+  $(w, '#plan-file-step').click();
+  assert.equal(hint('#plan-preflight'), null, 'preflight has no paid run hint');
   $(w, '#plan-stage-2').click();
   for (const sel of ['#plan-apply', '#plan-more', '#plan-send-choices']) {
     assert.equal(hint(sel)?.textContent, 'Paid run', `${sel} drops stale runUsd after reseat`);

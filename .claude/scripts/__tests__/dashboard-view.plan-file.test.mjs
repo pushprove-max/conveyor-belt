@@ -25,7 +25,7 @@ const PLAN = { id: ID, planRev: 3, cli: 'claude', model: 'claude-opus-5-5', effo
   created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12,
   saved: { decision: true, filed: false, mockup: true, review: true }, mockups: [], batch: batch(WORDS), filing: null };
 const issue = (at, title, more) => ({ at, title, state: 'unfiled', url: null, number: null, ready: false, attached: at === 1 ? null : false, ui: at === 2, mockup: false, ...more });
-async function page(plan, extra = '', draftReady) {
+async function page(plan, extra = '', draftReady, step = '#plan-document') {
   const w = v2({ query: '?tab=plan', extra }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
   w.planPosts = [];
@@ -47,10 +47,11 @@ async function page(plan, extra = '', draftReady) {
   deliver(w, full());
   await settle(); await settle();
   $(w, '.saved-card .btn-primary').click();
-  $(w, '#plan-document').click();
+  $(w, step).click();
   await settle();
   return w;
 }
+const filePage = (plan) => page(plan, '', undefined, '#plan-file-step');
 test('Fix with the planner skips manual item checks and posts only raw issues without filing text or the plan', async () => {
   const draftPoints = [{ kind: 'benefit', issue: 3, line: null, text: 'Missing benefit' }];
   const w = await page({ ...PLAN, batchFresh: true, draftPoints: [...draftPoints, { kind: 'planItems', issue: 2 }] });
@@ -142,7 +143,7 @@ test('a dead mockup run offers retry even with an earlier draft', async () => {
 test('an old recovery error does not hide preflight for the newer checked draft', async () => {
   const w = await page({ ...PLAN, state: 'failed', draftRun: 1, batchFresh: true, draftPoints: [], recoveryError: 'Newer batch' });
   assert.match($(w, '.plan-points').textContent, /Ready to file/);
-  assert.equal($(w, '#plan-ready-check').disabled, false);
+  assert.equal($(w, '#plan-go-file').disabled, false);
   assert.equal($(w, '#plan-recover'), null);
   assert.equal($(w, `#plan-rerun-${ID}`), null);
 });
@@ -184,11 +185,13 @@ test('a lost draft can be recovered without a paid run and then checked', async 
   await settle(); await settle();
   assert.equal(w.planPosts[0].url, `api/plans/${ID}/recover`);
   assert.match($(w, '.plan-points').textContent, /Ready to file/);
-  $(w, '#plan-ready-check').click();
+  assert.equal($(w, '#plan-ready-check'), null, 'Run preflight belongs on Step 4');
+  $(w, '#plan-go-file').click();
+  $(w, '#plan-preflight').click();
   assert.equal(w.planPosts[1].url, `api/plans/${ID}/preflight`);
 });
 test('a standalone draft opens filing confirmation without a parent chip or umbrella', async () => {
-  const w = await page({ ...PLAN, batchFresh: true, batch: [item(1, 'Plan batch store', B3)] });
+  const w = await filePage({ ...PLAN, batchFresh: true, batch: [item(1, 'Plan batch store', B3)] });
   const card = $(w, '.plan-file-issue');
   assert.match(card.textContent, /Issue 1/);
   assert.doesNotMatch(card.textContent, /@1/);
@@ -452,13 +455,15 @@ test('a frozen draft stays readable without reopening the editor or allowing rev
   assert.equal($(w, '#plan-document-view .plan-md').textContent, 'Saved');
   assert.equal($(w, '#plan-revise-input, #plan-revise-send'), null);
   assert.equal($(w, '#plan-edit'), null);
+  $(w, '#plan-file-step').click();
   assert.equal($(w, '.plan-file-issue [id^="plan-edit-issue-"]'), null, 'frozen cards cannot offer dead edits');
 });
 
 test('a refused draft shows the refusal without claiming there is no draft', async () => {
   const w = await page({ ...PLAN, batch: 'refused' });
-  assert.match($(w, '#plan-file-preview').textContent, /The stored batch is not one a filing takes/);
   assert.doesNotMatch($(w, '.plan-doc').textContent, /No draft yet/);
+  $(w, '#plan-file-step').click();
+  assert.match($(w, '#plan-file-preview').textContent, /The stored batch is not one a filing takes/);
 });
 
 test('an outdated draft at the cap explains the disabled header action, gates review until a round exists, and hides filing', async () => {
@@ -469,6 +474,7 @@ test('an outdated draft at the cap explains the disabled header action, gates re
   assert.equal(draft.textContent, 'Re-draft plan & issues Paid run');
   assert.ok(draft.disabled);
   assert.match($(w, '.plan-doc-head').textContent, /reached its cap/);
+  $(w, '#plan-file-step').click();
   assert.equal($(w, '#plan-file'), null);
   // An outdated draft has no File button, so the last approval must focus the bar.
   $(w, '#plan-file-yes-2').click();
@@ -478,6 +484,7 @@ test('an outdated draft at the cap explains the disabled header action, gates re
   await settle();
   assert.ok(!bar.isConnected, 'the saved draft must redraw the filing row');
   assert.equal(w.document.activeElement, $(w, '#plan-file-preview .plan-file-pre'), 'the redraw must keep focus on the bar');
+  $(w, '#plan-document').click();
   const review = $(w, '.plan-doc-head #btn-open-drawer');
   assert.ok(review.disabled);
   assert.match(review.title, /Save a current draft to enable review/);
@@ -532,7 +539,7 @@ test('Edit draft shows a loading indicator while fetching /draft, clears it on l
 });
 
 test('saving unchanged fields through Rename and inline Edit keeps a valid Preflight', async () => {
-  const w = await page({ ...PLAN, batchFresh: true, name: 'Saved', description: 'Details' });
+  const w = await filePage({ ...PLAN, batchFresh: true, name: 'Saved', description: 'Details' });
   $(w, '#plan-preflight').click();
   await settle(); await settle();
   $(w, `#plan-rename-${ID}`).click();
@@ -543,7 +550,7 @@ test('saving unchanged fields through Rename and inline Edit keeps a valid Prefl
   $(w, `#plan-save-${ID}`).click();
   await settle();
   $(w, `#plan-resume-${ID}`).click();
-  $(w, '#plan-document').click();
+  $(w, '#plan-file-step').click();
   await settle();
   assert.deepEqual(w.planPosts.map(({ url }) => url.split('/').pop()), ['preflight', 'rename', 'rename']);
   $(w, '#plan-file-yes-2').click();
@@ -584,10 +591,12 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
   assert.match($(w, '.plan-confirm').textContent, /Replace the body of GitHub issue sample#3334/);
   $(w, '#plan-confirm').click();
   await settle(); await settle();
-  $(w, '#plan-file').click();
+  $(w, '#plan-file-step').click();
+  assert.ok($(w, '#plan-file').disabled);
+  $(w, '#plan-preflight').click();
   await settle(); await settle();
   assert.equal($(w, '#plan-confirm'), null);
-  assert.match($(w, '.plan-file-pre').textContent, /Approve the visible change of Issue 2 first/);
+  assert.match($(w, '.plan-file-pre').textContent, /Approve the visible change of @2 first/);
   assert.ok($(w, '#plan-file').disabled);
   $(w, '#plan-file-yes-2').click();
   $(w, '#plan-file').click();
@@ -603,7 +612,7 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
 });
 
 test('a privacy refusal opens the named issue and lets the user retry before paying for another draft', async () => {
-  const w = await page({ ...PLAN, batchFresh: true });
+  const w = await filePage({ ...PLAN, batchFresh: true });
   w.editReply = { status: 409, text: 'conveyor: privacy: issue 2: the check flags a path in its title or body' };
   $(w, '#plan-preflight').click();
   await settle(); await settle();
@@ -629,8 +638,39 @@ test('a privacy refusal opens the named issue and lets the user retry before pay
   assert.equal(w.document.activeElement.id, 'plan-edit-body-2');
 });
 
+test('Leaving Step 4 during automatic preflight cannot open a filing confirmation over the draft', async () => {
+  const w = await filePage({ ...PLAN, batchFresh: true });
+  $(w, '#plan-file-yes-2').click();
+  $(w, '#plan-file').click();
+  $(w, '#plan-document').click();
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts.map(({ url }) => url.split('/').pop()), ['preflight']);
+  assert.ok($(w, '.plan-doc'));
+  assert.equal($(w, '#plan-confirm'), null);
+});
+
+test('One approval cannot unlock either filing action for two issues with the same wording', async () => {
+  const items = batch(WORDS);
+  items[2] = { ...items[1], at: 3, title: 'Another button' };
+  const w = await page({ ...PLAN, batchFresh: true, batch: items });
+  assert.ok($(w, '.plan-doc'));
+  assert.equal($(w, '#plan-file-preview'), null, 'Step 3 must not render filing controls');
+  $(w, '#plan-file-step').click();
+  assert.equal($(w, '.plan-doc'), null, 'Step 4 must not repeat the draft and its actions');
+  assert.equal($(w, '#plan-document-view').firstElementChild.id, 'plan-file-preview', 'Step 4 must not bury the approval gate under the draft');
+  const filing = () => ['#plan-file', '#plan-file-queue'].map((id) => $(w, id).disabled);
+  assert.deepEqual(filing(), [true, true]);
+  $(w, '#plan-file-yes-2').click();
+  assert.deepEqual(filing(), [true, true]);
+  $(w, '#plan-preflight').click();
+  await settle(); await settle();
+  assert.deepEqual(filing(), [true, true]);
+  $(w, '#plan-file-yes-3').click();
+  assert.deepEqual(filing(), [false, false]);
+});
+
 test('File shows a preflight refusal and retries before offering confirmation without a review', async () => {
-  const w = await page({ ...PLAN, batchFresh: true, saved: { ...PLAN.saved, review: false } });
+  const w = await filePage({ ...PLAN, batchFresh: true, saved: { ...PLAN.saved, review: false } });
   $(w, '#plan-file-yes-2').click();
   w.editReply = { status: 409, text: 'no test joins the plan batch from part 2 to part 3' };
   $(w, '#plan-file').click();
@@ -670,7 +710,7 @@ async function confirmPendingFiling(w) {
 
 test('Filing progress starts before the POST returns and keeps elapsed time across journal polls', async () => {
   const plan = { ...PLAN, batchFresh: true };
-  const w = await page(plan);
+  const w = await filePage(plan);
   $(w, '#plan-preflight').click();
   await settle(); await settle();
   $(w, '#plan-file-yes-2').click();
@@ -699,6 +739,7 @@ test('Plan continues a stopped filing without a new preflight or duplicate reque
   const w = await page({ ...PLAN, filing: { state: 'stopped', reason: 'timeout', running: false, issues } });
   assert.ok($(w, '.plan-doc-head #plan-rv-draft.btn-quiet').disabled);
   assert.ok($(w, '.plan-doc-head #btn-open-drawer'));
+  $(w, '#plan-file-step').click();
   assert.equal($(w, '#plan-file-preview #plan-file.btn-ok').textContent, 'Continue filing');
   $(w, '#plan-file').click();
   assert.match($(w, '.plan-confirm').textContent, /2 of 3 issues left/);
@@ -712,7 +753,7 @@ test('Plan continues a stopped filing without a new preflight or duplicate reque
 
 test('Preflight queues behind the poll and ignores its obsolete plan list', async () => {
   const plan = { ...PLAN, batchFresh: true };
-  const w = await page(plan), good = w.plansReply;
+  const w = await filePage(plan), good = w.plansReply;
   let finish;
   w.plansReply = () => new Promise((resolve) => { finish = resolve; });
   advance(w, 30000); await settle();
@@ -730,7 +771,7 @@ test('Preflight queues behind the poll and ignores its obsolete plan list', asyn
 
 test('Confirm refuses filing if another reviewer changes the result at the same revision', async () => {
   const plan = { ...PLAN, batchFresh: true };
-  const w = await page(plan);
+  const w = await filePage(plan);
   $(w, '#plan-preflight').click();
   await settle(); await settle();
   $(w, '#plan-file-yes-2').click();
@@ -776,7 +817,7 @@ test('Plan deduplicates matching issue disclosures, renders label pills, styles 
   deliver(w, full());
   await settle(); await settle();
   $(w, '.saved-card .btn-primary').click();
-  $(w, '#plan-document').click();
+  $(w, '#plan-file-step').click();
   await settle(); await settle();
 
   // 1. Issue disclosures: matching @1 shows one disclosure; differing @2 shows two with clear labels.
@@ -786,6 +827,7 @@ test('Plan deduplicates matching issue disclosures, renders label pills, styles 
   assert.deepEqual(Array.from(cards[1].querySelectorAll('details.plan-file-md > summary'), (s) => s.textContent),
     ['Issue body (as filed)', 'Draft source Markdown (differs from filed body)']);
 
+  $(w, '#plan-document').click();
   // 2. Plan Markdown inline code is non-italic monospace and __init__.py stays literal; .why-code outside .plan-md stays italic.
   const md = $(w, '#plan-document-view .plan-md');
   assert.equal(md.querySelectorAll('strong').length, 0);
@@ -804,11 +846,12 @@ test('Plan deduplicates matching issue disclosures, renders label pills, styles 
   assert.deepEqual(Array.from(w.document.querySelectorAll('#task-1 .gh-label'), (el) => el.textContent), ['area:board', 'bug']);
   assert.equal($(w, '#task-1 > div').textContent, 'Keeps task summaries readable.');
 
+  $(w, '#plan-file-step').click();
   // 4. Mockup controls with 0 matched controls shows the quiet empty note instead of a blank header.
   assert.match($(w, '.plan-file-controls').textContent, /No interactive controls detected in this mockup\./);
 
   // 5. A plan with no mockup and no UI issues omits the Mockup controls disclosure.
-  const noUi = await page({ ...PLAN, batchFresh: true, mockups: [], batch: [item(1, 'Backend only', '## Cause\nNo UI.', { batchMockup: null })] });
+  const noUi = await filePage({ ...PLAN, batchFresh: true, mockups: [], batch: [item(1, 'Backend only', '## Cause\nNo UI.', { batchMockup: null })] });
   assert.equal($(noUi, '[data-markdown="controls"]'), null);
 });
 
@@ -934,7 +977,7 @@ test('delayed mockup source read repaints the Mockup control map after draft rea
   deliver(w, full());
   await settle(); await settle();
   $(w, '.saved-card .btn-primary').click();
-  $(w, '#plan-document').click();
+  $(w, '#plan-file-step').click();
   await settle(); await settle();
   assert.match($(w, '.plan-file-controls').textContent, /Reading the mockup/, 'draft finished first while mockup read is still pending');
   resolveMockup();
@@ -1055,8 +1098,8 @@ test('Plan clarifies badges with tooltips, removes MOCKUPCTL, and unifies green 
 });
 
 // Bug it catches (E1-E7 of #3607): a stopped filing with a filed UI child showed "Mockup attached" / "once filed",
-// single-issue UI plans showed "@1" in the Mockup control map, and dependency-free Match dialogs showed "Match @k".
-test('Plan uses filed mockup/attach badges on stopped filings and avoids @k in control map and Match dialog without deps', async () => {
+// single-issue maps showed "@1", and the Match dialog did not use the batch card’s position.
+test('Plan uses filed mockup/attach badges on stopped filings and distinguishes standalone map labels from batch Match labels', async () => {
   const sha = 'c'.repeat(64);
   const oneUi = item(1, 'Single UI', B2(WORDS), { ui: true, mockupLines: 'Mockup lines: M1-1', mockupRanges: [[1, 1]], batchMockup: 'decisions', batchMockupSha: sha });
   const w1 = v2({ query: '?tab=plan' }), origFetch = w1.fetch;
@@ -1068,7 +1111,7 @@ test('Plan uses filed mockup/attach badges on stopped filings and avoids @k in c
   deliver(w1, full());
   await settle(); await settle();
   $(w1, '.saved-card .btn-primary').click();
-  $(w1, '#plan-document').click();
+  $(w1, '#plan-file-step').click();
   await settle(); await settle();
   assert.equal($(w1, '.plan-file-ctl .chip-info').textContent, 'Issue 1');
   assert.doesNotMatch($(w1, '.plan-file-controls').textContent, /@1/);
@@ -1077,15 +1120,15 @@ test('Plan uses filed mockup/attach badges on stopped filings and avoids @k in c
   Object.assign(issues[0], { state: 'filed', number: 201, url: 'https://github.com/o/r/issues/201', ready: true });
   Object.assign(issues[1], { state: 'filed', number: 202, url: 'https://github.com/o/r/issues/202', ready: false, attached: false, ui: true, mockup: false });
   Object.assign(issues[2], { state: 'ambiguous' });
-  const w2 = await page({ ...PLAN, filing: { state: 'stopped', reason: 'timeout', running: false, repo: 'https://github.com/o/r', digest: sha, issues } });
+  const w2 = await filePage({ ...PLAN, filing: { state: 'stopped', reason: 'timeout', running: false, repo: 'https://github.com/o/r', digest: sha, issues } });
   const cards = w2.document.querySelectorAll('.plan-file-issue');
   assert.equal(cards[1].querySelector('[data-state="mockup"]').textContent, 'Mockup not registered yet');
   assert.match(cards[1].querySelector('[data-state="mockup"]').title, /was filed.*not registered/i);
   assert.equal(cards[1].querySelector('[data-state="attached"]').textContent, 'Not attached yet');
   assert.match(cards[1].querySelector('[data-state="attached"]').title, /was filed.*not attached/i);
   $(w2, '#plan-found').click();
-  assert.equal($(w2, 'dialog.plan-confirm h2').textContent, 'Match Issue 3');
-  assert.equal($(w2, 'dialog.plan-confirm').getAttribute('aria-label'), 'Match Issue 3');
+  assert.equal($(w2, 'dialog.plan-confirm h2').textContent, 'Match @3');
+  assert.equal($(w2, 'dialog.plan-confirm').getAttribute('aria-label'), 'Match @3');
 });
 
 // Bug it catches (#3599, #3606): during an in-flight draft run, the running banner said "The planner answers the chat"
@@ -1228,10 +1271,7 @@ test('Copy Markdown and Download .md work in read-only mode across redraws and r
   assert.equal(w.document.querySelector('a[download]'), null, 'temporary download anchor is removed');
 });
 
-// Bug it catches (review F1 of #3611): setCopyState gated api.paint() on sections[id] === 'document', so clicking
-// Copy Markdown on step 4 (Preflight & File, stage 'file') never redrew to show '✓ Copied', 'Copy failed', or
-// 'Copy unavailable' or reset after 2 seconds.
-test('Copy Markdown repaints confirmation, error, and unavailable labels on step 4 (Preflight & File)', async () => {
+test('Copy Markdown repaints confirmation, error, and unavailable labels on step 3 (Draft & Review)', async () => {
   const plan = { ...PLAN, batchFresh: true };
   const w = v2({ query: '?tab=plan' });
   w.plansReply = () => ({ ok: true, status: 200, json: async () => [plan] });
@@ -1240,22 +1280,24 @@ test('Copy Markdown repaints confirmation, error, and unavailable labels on step
   deliver(w, full());
   await settle(); await settle();
   $(w, '.saved-card .btn-primary').click();
-  $(w, '#plan-file-step').click();
+  $(w, '#plan-document').click();
   await settle(); await settle();
-  assert.equal($(w, '#plan-file-step').getAttribute('aria-current'), 'step');
+  assert.equal($(w, '#plan-document').getAttribute('aria-current'), 'step');
   assert.equal($(w, '#plan-md-copy').disabled, false);
-  // The export disclosure must keep copy feedback visible across a redraw.
-  const menu = $(w, '.plan-doc-head details');
-  assert.equal(menu.open, false);
-  assert.ok(menu.querySelector('#plan-md-copy') && menu.querySelector('#plan-md-download'));
-  menu.querySelector('summary').click();
+  // A redraw must keep both exports and the copy feedback directly in the header.
+  const exportsInHeader = () => {
+    const row = $(w, '.plan-doc-head .plan-bar-row');
+    assert.ok(row.querySelector(':scope > #plan-md-copy'));
+    assert.ok(row.querySelector(':scope > #plan-md-download'));
+  };
+  exportsInHeader();
 
   const copied = [];
   Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: async (s) => copied.push(s) } });
   $(w, '#plan-md-copy').click();
   await settle();
   assert.deepEqual(copied, ['# Saved\n']);
-  assert.ok($(w, '.plan-doc-head details').open);
+  exportsInHeader();
   assert.equal($(w, '#plan-md-copy').textContent, '✓ Copied');
   advance(w, 2000);
   assert.equal($(w, '#plan-md-copy').textContent, 'Copy Markdown');
@@ -1277,7 +1319,7 @@ test('Copy Markdown repaints confirmation, error, and unavailable labels on step
 // Bug it catches (#3599): clicking Run preflight gave no inline "Running preflight…" feedback on #plan-preflight
 // while the request was in flight, and an off-screen preflight error was not scrolled into view.
 test('#plan-preflight shows Running preflight… inline while running and scrolls off-screen preflight errors into view', async () => {
-  const w = await page({ ...PLAN, batchFresh: true });
+  const w = await filePage({ ...PLAN, batchFresh: true });
   const fetch = w.fetch;
   let finishPreflight = null;
   let preflightMode = 'ok';
@@ -1344,6 +1386,12 @@ test('clicking a Settled Decisions row on the Plan tab opens that decision direc
   w.plansReply = () => ({ ok: true, status: 200, headers: new w.Headers({ 'X-Plan-Access': 'read' }), json: async () => [{ ...PLAN, batchFresh: true, decisions, decisionNames: ['d1', 'd2'] }] });
   advance(w, 30000); await settle(); await settle();
   assert.equal($(w, '#plan-dec-prev').disabled, false, 'Previous stays enabled in read-only mode on Decision 2');
+  $(w, '#plan-document').click();
+  // The task shortcut must remain usable without write access and focus Step 4 without filing.
+  $(w, '#plan-go-file').click();
+  assert.equal($(w, '#plan-file-step').getAttribute('aria-current'), 'step');
+  assert.equal(w.document.activeElement.id, 'plan-file-heading');
+  assert.deepEqual(w.planPosts, []);
   $(w, '#plan-document').click();
   assert.equal($(w, '#plan-settled-1').disabled, false, 'Settled decisions rows stay clickable in read-only mode');
   $(w, '#plan-settled-1').click();
@@ -1502,6 +1550,7 @@ test('issue disclosures, ambiguous receipts, and task summaries render formatted
   assert.equal(taskCode.textContent, 'code');
   assert.equal(w.getComputedStyle(taskCode).fontStyle, 'normal');
 
+  $(w, '#plan-file-step').click();
   // Both issue disclosures render formatted Markdown inside div.plan-file-body, not raw <pre>.
   const disclosures = w.document.querySelectorAll('.plan-file-issue details.plan-file-md');
   assert.equal(disclosures.length, 2);
@@ -1630,7 +1679,7 @@ test('running review round banner shows live activity, isolates planner liveEven
 // runs, or kept the queue button on already-filed plans.
 test('Plan shows File and queue button with counts, sends queue: true, disables without release right or while running, and hides once filed', async () => {
   const tip = 'Creates the GitHub issues and releases them, so Conveyor starts to build them when a slot is free.';
-  const w = await page({ ...PLAN, batchFresh: true });
+  const w = await filePage({ ...PLAN, batchFresh: true });
   const rowBtns = [...w.document.querySelectorAll('#plan-file-preview .plan-file-pre button')];
   const held = $(w, '#plan-file');
   const queue = $(w, '#plan-file-queue');
@@ -1640,7 +1689,8 @@ test('Plan shows File and queue button with counts, sends queue: true, disables 
   assert.equal(held.textContent, 'File 3 held issues');
   assert.equal(queue.textContent, 'File and queue 3 issues');
   assert.equal(queue.className, 'btn');
-  assert.equal(queue.title, tip);
+  assert.ok(queue.title.endsWith(tip));
+  assert.ok(held.disabled && queue.disabled, 'neither filing path can start preflight before approval');
 
   $(w, '#plan-preflight').click();
   await settle(); await settle();
@@ -1656,7 +1706,7 @@ test('Plan shows File and queue button with counts, sends queue: true, disables 
   ]);
 
   // Single-issue count wording.
-  const single = await page({ ...PLAN, batchFresh: true, batch: [item(1, 'Solo', B1)] });
+  const single = await filePage({ ...PLAN, batchFresh: true, batch: [item(1, 'Solo', B1)] });
   assert.equal($(single, '#plan-file').textContent, 'File 1 held issue');
   assert.equal($(single, '#plan-file-queue').textContent, 'File and queue 1 issue');
 
@@ -1670,8 +1720,9 @@ test('Plan shows File and queue button with counts, sends queue: true, disables 
   deliver(noRel, full());
   await settle(); await settle();
   $(noRel, '.saved-card .btn-primary').click();
-  $(noRel, '#plan-document').click();
+  $(noRel, '#plan-file-step').click();
   await settle();
+  $(noRel, '#plan-file-yes-2').click();
   assert.equal($(noRel, '#plan-file').disabled, false);
   assert.equal($(noRel, '#plan-file-queue').disabled, true);
   assert.match($(noRel, '#plan-file-queue').title, /permission to release/i);
@@ -1680,7 +1731,7 @@ test('Plan shows File and queue button with counts, sends queue: true, disables 
 
   // A live journal must show elapsed time even on a page opened after dispatch.
   const issues = PLAN.batch.map((x) => issue(x.at, x.title));
-  const running = await page({ ...PLAN, filing: { state: 'filing', reason: null, running: true, queue: true, queued: null, issues } });
+  const running = await filePage({ ...PLAN, filing: { state: 'filing', reason: null, running: true, queue: true, queued: null, issues } });
   assert.equal($(running, '#plan-file').disabled, true);
   assert.equal($(running, '#plan-file-queue').disabled, true);
   assert.equal($(running, '.plan-file-pre .chip').textContent, 'Filing 1 of 3');
@@ -1689,13 +1740,13 @@ test('Plan shows File and queue button with counts, sends queue: true, disables 
 
   // Finished batches must replace the disabled controls with links to every issue and Queue.
   const filed = issues.map((x, i) => ({ ...x, state: 'filed', number: 201 + i, url: `https://github.com/o/r/issues/${201 + i}`, ready: true, attached: i === 0 ? null : true, mockup: i === 1 }));
-  const done = await page({ ...PLAN, filing: { state: 'done', reason: null, running: false, queue: false, queued: null, issues: filed } });
+  const done = await filePage({ ...PLAN, filing: { state: 'done', reason: null, running: false, queue: false, queued: null, issues: filed } });
   assert.equal($(done, '#plan-file-queue'), null);
   assert.equal($(done, '.plan-file-pre .chip').textContent, 'Filed');
   assert.equal($(done, '.plan-file-pre button'), null);
   const links = [...done.document.querySelectorAll('.plan-file-pre a')];
   assert.deepEqual(links.slice(0, -1).map((a) => a.href), filed.map((j) => j.url));
-  assert.equal(links.at(-1).textContent, 'Open Queue');
+  assert.equal(links.at(-1).textContent, 'Open Queue →');
   const dest = new URL(links.at(-1).href).searchParams;
   assert.equal(dest.get('tab'), 'overview');
   assert.equal(dest.get('view'), 'board');
@@ -1708,7 +1759,7 @@ test('Plan queued filing shows Queued on released children, Held as the parent o
     state: 'filed', number: 201 + i, url: `https://github.com/o/r/issues/${201 + i}`,
     ready: true, attached: i === 0 ? null : true, mockup: i === 1,
   }));
-  const w = await page({ ...PLAN, filing: { state: 'done', reason: null, running: false, queue: true, queued: '2026-12-21T23:00:00Z', issues } });
+  const w = await filePage({ ...PLAN, filing: { state: 'done', reason: null, running: false, queue: true, queued: '2026-12-21T23:00:00Z', issues } });
   const badge = (at) => $(w, `.plan-file-issue[data-at="${at}"] [data-state="held"]`);
   assert.equal(badge(1).textContent, 'Held as the parent');
   assert.equal(badge(2).textContent, 'Queued');
@@ -1717,7 +1768,7 @@ test('Plan queued filing shows Queued on released children, Held as the parent o
   assert.ok(badge(3).classList.contains('chip-warn'), 'Benefit-held issue stays Held with warn tone');
 
   const receipt = $(w, '.plan-file-receipt').textContent;
-  assert.match(receipt, /1 queued; held for no live benefit: Issue 3 \(#203\)/);
+  assert.match(receipt, /1 queued; held for no live benefit: @3 \(#203\)/);
   assert.match($(w, '.plan-file-record[data-at="1"]').textContent, /held as the parent/);
   assert.match($(w, '.plan-file-record[data-at="2"]').textContent, /queued/);
   assert.match($(w, '.plan-file-record[data-at="3"]').textContent, /held for no live benefit/);
@@ -1745,7 +1796,7 @@ test('Plan recovery buttons keep queue: true on a stopped queued filing and disa
   Object.assign(issues[1], { state: 'ambiguous' });
   const stopped = { ...PLAN, filing: { state: 'stopped', reason: 'timeout', running: false,
     repo: 'https://github.com/o/r', digest: sha, queue: true, queued: null, issues } };
-  const w = await page(stopped);
+  const w = await filePage(stopped);
   $(w, '#plan-absent').click();
   assert.doesNotMatch($(w, '.plan-confirm').textContent, /All stay held/);
   assert.match($(w, '.plan-confirm').textContent, /parent stays held; eligible children are released/i);
@@ -1755,7 +1806,7 @@ test('Plan recovery buttons keep queue: true on a stopped queued filing and disa
     { url: `api/plans/${ID}/file`, body: { repo: 'sample', rev: 3, journalSha: sha, at: 2, resolution: 'absent', queue: true } },
   ]);
 
-  const w2 = await page(stopped);
+  const w2 = await filePage(stopped);
   $(w2, '#plan-found').click();
   const input = $(w2, 'dialog.plan-confirm input');
   input.value = 'https://github.com/o/r/issues/202';
@@ -1776,7 +1827,7 @@ test('Plan recovery buttons keep queue: true on a stopped queued filing and disa
   deliver(noRel, full());
   await settle(); await settle();
   $(noRel, '.saved-card .btn-primary').click();
-  $(noRel, '#plan-document').click();
+  $(noRel, '#plan-file-step').click();
   await settle();
   assert.equal($(noRel, '#plan-found').disabled, true);
   assert.equal($(noRel, '#plan-absent').disabled, true);
@@ -1785,7 +1836,7 @@ test('Plan recovery buttons keep queue: true on a stopped queued filing and disa
 
   // Bug it catches (#3926, E5): Continue filing tooltip said "held issues" on a stopped queued filing.
   const noAmbig = { ...stopped, filing: { ...stopped.filing, issues: [issues[0], issue(2, 'Second'), issue(3, 'Third')] } };
-  const wTip = await page(noAmbig);
+  const wTip = await filePage(noAmbig);
   assert.equal($(wTip, '#plan-file').textContent, 'Continue filing');
   assert.doesNotMatch($(wTip, '#plan-file').title, /held issues/i);
   assert.match($(wTip, '#plan-file').title, /eligible children are released/i);

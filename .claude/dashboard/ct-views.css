@@ -884,6 +884,70 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
 .mfa-qr { display: block; width: 216px; height: 216px; margin-top: var(--sp-2); border-radius: var(--radius-sm); }  /* the QR brings its own white ground */
 .mfa-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(24ch, 1fr)); gap: var(--sp-1) var(--sp-3); margin: var(--sp-2) 0 var(--sp-3); font-size: var(--fs-sm); white-space: nowrap; }
 
+/* Plan shares the segmented controls with the Action Dock. */
+.panel:has(.plan-studio) { width: 100%; max-width: 1328px; justify-self: center; }
+.plan-studio .subbar, .plan-studio :is(.new-plan, .plan-resume, .plan-reply, .plan-dec-main, .plan-doc, .plan-file-preview) {
+  min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 13px 15px;
+}
+.plan-studio .subbar { width: 100%; padding: 10px 14px; }
+.plan-studio .plan-canvas { gap: 10px; }
+.plan-studio .subbar-inner { gap: 10px; }
+.plan-studio .inline-seat-bar { max-width: 100%; }
+.plan-studio .inline-seat-bar select.field { min-width: 0; max-width: 100%; min-height: 28px; font-size: var(--fs-xs); }
+.plan-studio .plan-seat-price { font-family: var(--mono); }
+.plan-studio .plan-tools { width: auto; min-width: 0; gap: 6px; }
+.plan-studio .plan-head { gap: 6px; }
+.plan-studio .new-plan { margin: 0; }
+.plan-studio #plan-new, .plan-studio .composer-card { padding: 0; }
+.plan-studio .composer-card { margin-top: 10px; }
+.plan-studio .plan-filters { margin: 10px 0; gap: 8px; }
+.plan-studio .plans-search { width: 100%; }
+.plan-studio .plan-resume > .board-head { text-transform: none; letter-spacing: normal; }
+.plan-studio .plan-intro:empty { display: none; }
+.plan-studio .plan-tasks { display: grid; gap: 10px; margin-top: 12px; }
+.plan-studio .task-row { border: 1px solid var(--border); border-left-width: 4px; padding: 12px; border-radius: 10px; }
+.plan-studio .plans-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.plan-studio .saved-card { box-shadow: none; border-left-width: 4px; }
+.plan-studio .plan-decisions { gap: 10px; }
+.plan-studio .plan-reply { background: var(--surface-2); }
+.plan-studio .doc-header { text-align: left; }
+.plan-studio .doc-header h1 { font-size: 14.5px; letter-spacing: normal; }
+.plan-studio .doc-desc { margin: 0; }
+.plan-studio .plan-dec-head-acts { justify-content: flex-start; }
+.plan-studio .options-grid { gap: 10px; margin-bottom: 14px; }
+@media (min-width: 1000px) {
+  .plan-studio .options-grid:has(> :nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.plan-studio .plan-points[data-tone="warn"] { background: color-mix(in srgb, var(--warn-bg) 35%, var(--surface)); }
+.plan-studio .plan-file-issue { gap: 8px; padding: 12px; border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 10px; }
+.plan-studio .plan-file-issue:has(.plan-file-visible) { border-left-color: var(--warn); }
+.plan-studio .plan-file-issue:has(.plan-file-visible.approved) { border-left-color: var(--ok); }
+.plan-studio .plan-file-visible.approved { --why: var(--ok); background: var(--ok-bg); }
+.plan-studio .plan-file-visible {
+  --why: var(--warn); background: var(--warn-bg); margin: 0;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+}
+.plan-studio .plan-file-visible .why-line { flex: 1 1 24ch; min-width: 0; }
+.plan-studio .plan-file-preview { scroll-margin-top: var(--ct-top-h); }
+.action-dock .needs-hero { background: var(--surface); }
+.action-dock .dock-body { padding: 12px 14px 16px; }
+.action-dock .needs-deck-canvas .panel-body { padding: 0; }
+.action-dock .dock-acts { max-width: 100%; flex-wrap: wrap; }
+.action-dock #btn-autopilot-drawer { margin: 0; border-radius: var(--radius-sm); }
+.action-dock .needs-subbar { background: var(--surface-2); }
+.action-dock .dock-filters { min-width: 0; max-width: 100%; flex-wrap: wrap; gap: 2px; }
+.action-dock .dock-fbtn { flex: none; white-space: nowrap; padding-inline: 5px; gap: 2px; }
+.action-dock .dock-fbtn:focus-visible { outline-offset: -2px; }
+.action-dock .needs-deck-canvas .rows > .ops-item { border-radius: 10px; border-left: 4px solid var(--accent); }
+.action-dock [data-group="blocked"] .rows > .ops-item { border-left-color: var(--bad); }
+@media (max-width: 700px) {
+  .plan-studio .subbar-inner, .plan-studio .subbar-nav { justify-content: flex-start; }
+  .plan-studio .subtabs { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plan-studio .subbar-nav { width: 100%; }
+  .plan-studio .inline-seat-bar { display: grid; width: 100%; grid-template-columns: 1fr 2fr 1fr; }
+  .plan-studio .inline-seat-bar :is(.plan-seat-name, .plan-seat-price) { grid-column: 1 / -1; }
+}
+
 /* Verify workspaces. The tile count sets the number of columns (3, 4 or 6). */
 .panel:has(.vfy-panel) { position: relative; width: 100%; max-width: 1284px; justify-self: center; }
 .panel:has(.vfy-panel):not([data-collapsed="true"]) > .panel-head {

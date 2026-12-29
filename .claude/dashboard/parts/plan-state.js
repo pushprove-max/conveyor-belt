@@ -94,10 +94,10 @@
     const sec = dr.sections[dr.open];
     const cur = dr.screen !== 'work' ? 'list' : sec === 'file' && !hasDraft ? 'document' : sec || 2;
     const steps = [
-      { id: 'plan-back', label: '1. Brief', stage: 'list', off: false },
+      { id: 'plan-back', label: '1. Brief & Plans', stage: 'list', off: false },
       { id: 'plan-stage-2', label: `2. Decisions (${done}/${list.length})`, stage: 2, off: !plan },
-      { id: 'plan-document', label: '3. Draft & review', stage: 'document', off: !plan },
-      { id: 'plan-file-step', label: '4. Preflight & file', stage: 'file', off: !hasDraft,
+      { id: 'plan-document', label: '3. Draft & Review', stage: 'document', off: !plan },
+      { id: 'plan-file-step', label: '4. Preflight & File', stage: 'file', off: !hasDraft,
         title: plan && !hasDraft ? 'Draft the plan first to run preflight and file issues.' : '' },
     ];
     return { cur, doneStep: stepDone(plan, list, done), steps };
@@ -114,15 +114,10 @@
     return crumb;
   }
   function subbar(h, ctx, dr, plan, planner, button, screen, tools) {
-    const bar = h('header', 'subbar'), inner = h('div', 'subbar-inner'), nav = h('div', 'subbar-nav'), tabs = h('nav', 'subtabs');
+    const bar = h('header', 'subbar'), inner = h('div', 'subbar-inner'), nav = h('div', 'subbar-nav'), tabs = h('nav', 'subtabs ct-seg');
     tabs.setAttribute('aria-label', 'Plan workflow');
     const { cur, doneStep, steps } = workflowSteps(dr, plan);
-    steps.forEach((s, i) => {
-      if (i > 0) {
-        const sep = h('span', 'subtab-sep', '→');
-        sep.setAttribute('aria-hidden', 'true');
-        tabs.append(sep);
-      }
+    steps.forEach((s) => {
       const active = cur === s.stage;
       const cls = 'subtab' + (active ? ' active' : doneStep[s.stage] ? ' done' : '');
       const b = button(h, s.label, cls, s.id, s.off, () => {

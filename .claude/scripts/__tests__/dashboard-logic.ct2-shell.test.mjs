@@ -57,7 +57,7 @@ test('a saved keyword cannot show twice with different case or remove a longer p
 });
 test('missing Autopilot data cannot claim OFF or zero handled', () => {
   assert.equal(CT.autopilotLabel(null), 'Autopilot unavailable');
-  assert.equal(CT.autopilotLabel({ on: false }), 'Autopilot OFF · — auto-handled · Rules');
+  assert.equal(CT.autopilotLabel({ on: false }), 'Autopilot OFF · — · Rules');
 });
 // Bug it catches (#3790): reading needs.autopilot directly leaked the steered project's data into non-steered views;
 // autopilotOf selects byRepo[repo].autopilot, refuses unknown/prototype keys with null, and falls back only without byRepo.

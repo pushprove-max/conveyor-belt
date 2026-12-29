@@ -534,7 +534,7 @@
     if (!p) return;
     window.PLAN_FILE.stateOf(dr, p.id).yes[at] = text;
     paint();
-    const pending = view.el.querySelectorAll('#plan-file-preview .plan-file-visible button');
+    const pending = view.el.querySelectorAll('#plan-file-preview .plan-file-visible button:enabled');
     const next = Array.from(pending).find((btn) => Number(btn.closest('article').dataset.at) > at) || pending[0];
     view.ctx.focusInto(next || view.el.querySelector('#plan-file:enabled') || view.el.querySelector('#plan-file-preview .plan-file-pre'));
     view.ctx.say(pending.length === 1 ? '1 approval remains.' : `${pending.length} approvals remain.`);
@@ -578,15 +578,12 @@
   function screen(name, id = null, stage) {
     if (name === 'list' && view?.missingHost && view.global && view.hostRepos.includes(view.global)) return view.choose(view.global);
     const dr = draftOf(view.repo);
-    Object.assign(dr, { screen: name, open: id, composing: false, wait: null, waitBrief: '', budgetDialog: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
+    Object.assign(dr, { screen: name, open: id, composing: true, wait: null, waitBrief: '', budgetDialog: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
     window.PLAN_ACTIONS.dropArm(dr);
     if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
     followLive(view.repo);
     paint();
     const tab = dr.sections[id] === 'document' ? 'plan-document' : dr.sections[id] === 'file' ? 'plan-file-step' : `plan-stage-${dr.sections[id]}`;
-    const folded = view.el.querySelector('details:not([open]) > #plan-new');
-    if (folded && stage !== 'new') return view.ctx.focusInto(folded);
-    if (folded) folded.click();
     view.ctx.focusInto(document.getElementById(id ? tab : dr.source === 'issue' ? 'gh-search' : 'plan-brief'));
   }
   function reviewDrawer(h, ctx, api) {
@@ -634,7 +631,7 @@
       file: async (check, queue = false) => {
         if (check) {
           const latest = await preflight();
-          if (!latest || view?.repo !== repo || planOf(repo) !== latest || !isDocStage(dr.sections[plan.id])
+          if (!latest || view?.repo !== repo || planOf(repo) !== latest || dr.sections[plan.id] !== 'file'
             || latest.filing || inFlight(latest) || !window.PLAN_FILE.gate(latest, window.PLAN_FILE.stateOf(dr, plan.id)).ok) return;
         }
         const wantsQueue = queue || Boolean(plan.filing?.queue && !plan.filing?.queued);
@@ -703,7 +700,6 @@
   }
   function listFormEl(h, ctx, repo, dr, seat, saved) {
     const form = h('div', 'onboard-work'), header = h('header', 'plan-intro');
-    header.append(h('h1', null, 'Plans'));
     if (view.localPicker) header.append(window.PLAN_LIST.picker(h, view, select));
     form.append(bar(h, ctx, dr), header);
     const runDiscard = () => {

@@ -212,7 +212,7 @@ test('Autopilot drawer reads and mutates the viewed non-steered project and neve
   // Both ?project=beta&repo=beta and ?repo=beta (without ?project=) must read and mutate beta.
   for (const query of ['?project=beta&repo=beta', '?repo=beta']) {
     const { w, d, betaRuling } = mkMulti(query);
-    assert.equal($(w, '#btn-autopilot-drawer').textContent, 'Autopilot OFF · 4 auto-handled · Rules', query);
+    assert.equal($(w, '#btn-autopilot-drawer').textContent, 'Autopilot OFF · 4 · Rules', query);
     $(w, '#btn-autopilot-drawer').click();
     const drawer = $(w, '#needs-autopilot');
     assert.match(drawer.textContent, /Without Asking \(4\).*release #22/, query);
@@ -260,7 +260,7 @@ test('Autopilot drawer reads and mutates the viewed non-steered project and neve
     d.panels.needs.data.autopilot = alpha;
     d.panels.needs.data.byRepo = { alpha: { autopilot: alpha }, beta: { autopilot: beta } };
     const w = live({ open: ['needs'], query: '?project=beta&repo=beta' }, d);
-    assert.equal($(w, '#btn-autopilot-drawer').textContent, 'Autopilot OFF · 4 auto-handled · Rules');
+    assert.equal($(w, '#btn-autopilot-drawer').textContent, 'Autopilot OFF · 4 · Rules');
     $(w, '#btn-autopilot-drawer').click();
     const drawer = $(w, '#needs-autopilot');
     assert.doesNotMatch(drawer.textContent, /hold 11|alpha-only/);

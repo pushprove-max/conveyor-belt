@@ -1365,19 +1365,16 @@ The **Needs you** dock is on the right of each view, and it is open when the pag
 page's address (`index.html?dock=closed`), the page opens with the dock closed; `dock=open` opens it as usual. The
 page reads this part only when it opens, and does not change it in the address. The dock holds the Needs you
 panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
-**Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you** and
-**System & Queue Alerts**, each with its count. When the Board cannot read Needs you, it keeps the last rows and each
-count shows a dash. **System & Queue Alerts** holds the other kinds. When all alerts have their own card
-headings, the Board hides the section heading.
-The Board also hides **Blocked cards** when every blocked change is already on main.
-When every held pipeline change has the **NEW · AUTO-FILED** badge, the Board shows each card's heading
-and hides the **Pipeline changes held for you** heading and count.
+**Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you**, **Held cards**, **Covered findings** and
+**Pipeline & System Alerts**, each with its count. When the Board cannot read Needs you, it keeps the last rows and each
+count shows a dash. **Pipeline & System Alerts** holds the other kinds.
 The dock header shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
 wider, and **Compact** makes it narrow again. **Close**, the **Needs you** button of the strip, the
 **Needs you** tile and `n` hide the dock and show it again.
 The dock and its push and dependency cards use the Board's light or dark theme.
 
-The **Needs You** heading shows how many items are open. The tabs stay in view as you scroll.
+The **Needs You** heading shows how many items are open. The five tabs show their counts, even when all are zero.
+The tabs stay in view as you scroll.
 
 | Tab | What you see |
 | --- | --- |
@@ -1451,20 +1448,18 @@ The bar disappears when no safe actions remain.
   Choose the **Questions** tab to see open questions and decisions.
 - **Recent Rulings Memory** shows the last 20 rulings.
 
-When a card offers **Always do this**, choose it to save a standing rule for this project.
-The drawer opens. You still choose what to do on the current card.
+When a card offers **Always do this**, choose it to save a standing rule for this project and open **Autopilot**. The card stays open.
 Choose **Close**, press **Escape** or click outside the drawer to close it.
 
-On a tablet or a phone (1100 pixels wide or less), the dock is over the page. When it shows only failed pushes
-or shut dependencies, it is at most 680 pixels wide (full width on a phone). Otherwise it is at most 440 pixels wide.
-Under 560 pixels wide, it starts under the line of tiles while that line is in view, so **Show** stays
-in view. In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes. `n` still shows and
+At 720 pixels wide or less, the dock fills the screen. Close it to change the project.
+From 721 to 1100 pixels, the dock covers up to 440 pixels of the page, or 680 pixels for failed pushes and shut dependencies.
+In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes unless you load the page with `?tab=plan&dock=open`. `n` still shows and
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
 
 ## Plan page
 
-**Plan** opens on **1. Brief**, which holds the new-plan composer and the saved plans list. With several projects and **Show** at all projects, use the single-project steering bar above the panel to switch projects. When **Show** filters the Board to one project, a project menu appears above the draft and changes only Plan.
-With saved plans, click **New plan** above the search box to start a brief. The form opens automatically for your first plan or an unsent draft.
+**Plan** opens on **1. Brief & Plans**, which holds the new-plan composer and the saved plans list. With several projects and **Show** at all projects, use the single-project steering bar above the panel to switch projects. When **Show** filters the Board to one project, a project menu appears above the draft and changes only Plan.
+Write your brief in **Start a Plan**. If you have saved plans, click that heading to fold or reopen the form.
 The highlighted card shows which plan the steps open.
 
 Choose **Active**, **Archived** or **Trash**. The counts cover the whole project. Search by name, id,
@@ -1475,7 +1470,7 @@ and **Trash** lists show **No archived plans** and **Trash is empty**.
 
 Each card shows the name, description, a labeled stage badge (**Decisions 0/3**, **Decisions 3/3**, **Draft ready**, **Preflight passed**, **Filed**, **Running**, **Archived** or **Trash**), total spend, CLI and model, and time of the last change. It also shows the issue number
 and screenshot count when present. A plan with no name shows the drafted plan heading, the first line of the brief, or **Plan** and the id.
-Click **Open →** to read **2. Decisions** for free. **1. Brief** keeps your search and filter. On a phone or touch screen, a card's buttons are larger, and on a narrow screen they wrap onto more lines.
+Click **Open →** to read **2. Decisions** for free. **1. Brief & Plans** keeps your search and filter. On a phone or touch screen, a card's buttons are larger, and on a narrow screen they wrap onto more lines.
 If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
 
 On a plan card, click **Rename** to change the title or description. Enter 1 to 80 characters on one line for the title.
@@ -1510,13 +1505,13 @@ If one automatic check times out or the host is busy, the Board marks the last l
 You can still change plans. If the next check also fails, you can only read plans or click **Stop** until a check succeeds.
 If the Board cannot refresh the list after a change, it blocks further changes at once. Only admins can change plans.
 
-The top bar shows four plan steps: **1. Brief**, **2. Decisions**, **3. Draft & review** and **4. Preflight & file**. **1. Brief** returns to the composer and saved plans list. **2. Decisions** shows how many choices you made and how many there are.
-Click **3. Draft & review** to read the saved draft, revise it or run an optional review. Open **Export** and click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Revise**.
+The top bar shows four plan steps: **1. Brief & Plans**, **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**. **1. Brief & Plans** returns to the composer and saved plans list. **2. Decisions** shows how many choices you made and how many there are.
+Click **3. Draft & Review** to read the saved draft, revise it or run an optional review. Click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Revise**.
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft
 when the planner finishes. To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
 while the Board reads the saved draft. Switch between **Write** and **Split preview** to see rendered Markdown beside the editor as you type. Click **Save draft** or press Cmd+Enter or Ctrl+Enter to save. Saving marks any prior review stale, and review remains optional.
 Conveyor adds the plan items the planner assigns to each issue under **From the plan** if the body lacks them.
-Conveyor saves the draft even if a filing check fails. **Draft & review** lists the points to fix above the draft.
+Conveyor saves the draft even if a filing check fails. **Draft & Review** lists the points to fix above the draft.
 Click **Show more** to read a long point or open **Technical details** for the full check text.
 For a plan item in no issue, click the issue that should include it or **Leave it out**.
 For a bullet under **Not filed** that matches no item, click **Remove the bullet** or **Keep it as a note**.
@@ -1526,7 +1521,7 @@ For invalid item numbers, check the issue against the plan and click **Save draf
 For points the planner can fix, click **Fix with the planner** for a paid turn.
 The planner gets those points and only the issues they name.
 Conveyor saves the changed issues and checks the draft again. The plan text and all other issues stay the same.
-Each save updates the list. When it says **Ready to file**, click **Run preflight**. You can file only when all checks pass.
+Each save updates the list. When it says **Ready to file**, open **4. Preflight & File** and click **Run preflight**. You can file only when all checks pass.
 
 If Conveyor cannot read the answer as a plan, it shows the answer and keeps your last draft.
 Click **Copy** to keep the text or **Ask the planner to send it again** to correct the format in a short paid turn.
@@ -1540,12 +1535,12 @@ You can still copy an earlier answer while you wait to retry.
 **Save draft** and **Cancel** stay at the bottom as you scroll. If you changed the plan or an issue, Escape, **Cancel** and **Close** ask before discarding your edits.
 Escape has no effect while the Board saves. If a save fails, your edits stay in the dialog and focus moves to **Copy my edits**.
 Click **Copy my edits** to copy the plan and issues as JSON. Click **Load latest** and confirm to replace your edits with the saved draft.
-On **1. Brief**, the short title beside the steps identifies the selected plan. In an open plan, click **Saved plans** to switch plans. A check mark shows each completed step.
+On **1. Brief & Plans**, the short title beside the steps identifies the selected plan. In an open plan, click **Saved plans** to switch plans. A check mark shows each completed step.
 Before you open a plan, the later steps target only an active plan: a running active plan first, else the first active plan.
-After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **1. Brief** also clears the target.
+After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **1. Brief & Plans** also clears the target.
 Use the **Planner** menus to pick a CLI, then a model and an effort. The choices depend on the previous menu.
 
-The open plan header stays left-aligned across **2. Decisions**, **3. Draft & review** and **4. Preflight & file**. It shows the plan title, a project chip before the plan id, actions, **Plan spend** and **Edit limit**. When an open plan's project is removed from the host file, the plan stays open read-only and the project chip shows its folder's project name followed by `(not on this Board)`. It adds a planner chip only when the plan's recorded CLI, model or effort differs from the **Planner** menus. The spend shows the cost so far (including the running planner turn's cost when known) and the cap. Point to **Plan spend** to see when the cap stops new paid runs and how to raise it. Click **Edit limit** on an idle plan to change its cost limit. Use the dollar field or the **+$5**, **+$10** and **+$25** buttons, then click **Save limit**. Both **Edit limit** and **Raise limit & continue** stay disabled while a run, review or filing is active or when the Board is read-only.
+The open plan header stays left-aligned across **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**. It shows the plan title, a project chip before the plan id, actions, **Plan spend** and **Edit limit**. When an open plan's project is removed from the host file, the plan stays open read-only and the project chip shows its folder's project name followed by `(not on this Board)`. It adds a planner chip only when the plan's recorded CLI, model or effort differs from the **Planner** menus. The spend shows the cost so far (including the running planner turn's cost when known) and the cap. Point to **Plan spend** to see when the cap stops new paid runs and how to raise it. Click **Edit limit** on an idle plan to change its cost limit. Use the dollar field or the **+$5**, **+$10** and **+$25** buttons, then click **Save limit**. Both **Edit limit** and **Raise limit & continue** stay disabled while a run, review or filing is active or when the Board is read-only.
 
 Choose **New idea** and write your **Brief**. When **Show** is set to **All projects** across multiple projects, choose a **Project** in the composer before you start a plan. The **Project** menu starts on **Choose a project**, and **Start planning →** stays off until you pick a project and write a brief (or pick a GitHub issue). When **Show** filters to one project, the composer has no **Project** menu and starts the plan in that project; **Start planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub issue**.
 Under **All projects**, choose a **Project** to load its GitHub issues. Changing the project clears the selected issue and its notes.
@@ -1555,16 +1550,16 @@ Pick an issue to read its formatted Markdown body in a scrollable box. **Load & 
 Enter any changes in **Refinement notes**, then click **Refine #3341 →** (for issue 3341) to open **2. Decisions**.
 The plan brief or notes can have up to 20,000 characters including the source line.
 
-On **1. Brief**, click **+ Attach image** to add a screenshot to the plan brief.
-You can also drop screenshots on the form or paste them anywhere on **1. Brief** with **⌘V** or **Ctrl+V**.
+On **1. Brief & Plans**, click **+ Attach image** to add a screenshot to the plan brief.
+You can also drop screenshots on the form or paste them anywhere on **1. Brief & Plans** with **⌘V** or **Ctrl+V**.
 You can attach up to eight PNG, JPEG or WebP images of up to 5 MiB each. Click a thumbnail to enlarge it.
-Click **×** to remove it. **1. Brief** keeps the draft. **Discard draft** clears the plan brief and images after you confirm, and keeps your Planner choice and loaded issues.
+Click **×** to remove it. **1. Brief & Plans** keeps the draft. **Discard draft** clears the plan brief and images after you confirm, and keeps your Planner choice and loaded issues.
 
 The **Planner** menus use the builder's lists from the **Models** page.
 For Claude and Codex, you must pick a listed model. If the saved model leaves the list, the seat shows
 **Pick a model**. Choose a listed model before you start. The seat keeps its effort if the new model takes it.
 If an Antigravity model ID ends with an effort suffix, such as `gemini-4-neon-high`, the seat uses that effort and locks the Effort menu.
-The **Planner** seat runs the plan. On **1. Brief** and inside open plans, the seat shows the price of its model in dollars per 1M input and output
+The **Planner** seat runs the plan. On **1. Brief & Plans** and inside open plans, the seat shows the price of its model in dollars per 1M input and output
 tokens, as **Model prices** on the Rules tab gives it, for example `$5 / $25 per 1M`. A model with no price shows
 "No price (not listed)". A Claude planner uses the default login, or an account in the host file's `accounts`,
 that the cards do not use. If the cards use each of them, the planner uses the default login, and the plan shows "This plan spends the same
@@ -1579,7 +1574,7 @@ Each button that runs a model shows a cost cue: **Start planning →**, **Send n
 The Board keeps **Start planning →** off while the plan brief is blank, and refuses a plan brief over the limit. The refusal tells you how many
 characters to cut. When you clear the plan brief or leave it blank, the Board highlights the brief box and shows an error beside **Start planning →**. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
 Until the Board reads the new plan, the workspace shows **Starting plan…** with a ring and a preview of the brief.
-The Board opens **2. Decisions** when it reads the new plan. **1. Brief** returns to the list.
+The Board opens **2. Decisions** when it reads the new plan. **1. Brief & Plans** returns to the list.
 When spend reaches the cost limit, the bar shows **Cost limit reached** with spent versus limit. Click **Raise limit & continue** to open the cost limit dialog. It asks to raise the limit and continue, pre-fills a limit above current spend and offers **+$5**, **+$10** and **+$25** buttons. Enter a limit above current spend and confirm to save the new limit. If the refreshed plan still has an unanswered turn, the Board automatically resumes it on the selected **Planner** seat. **New plan** still opens the project's draft.
 Status notices above the workspace match their tone: green for success, amber for warnings and red for errors. Click **Close** to dismiss a notice when no action is running. When an error notice appears off-screen, the Board scrolls it into view.
 
@@ -1652,7 +1647,7 @@ Choose **Close**, press `Esc`, or click outside the modal to close it and return
 If the planner supplies comparisons, the **How they compare** table shows one column per option.
 The blue **Recommended** label marks the planner's suggestion. Only your pick has a green column.
 
-The bottom dock stays in view as you scroll. To pick an option, click its card or its letter in the dock.
+To pick an option, click its card or its letter under **Quick pick** below the decision.
 You can drag to highlight and copy text inside a card's description or tradeoffs without changing your pick.
 You can also press `Alt+1` to `Alt+8`.
 Press `ArrowLeft` or `ArrowRight` to step to the previous or next decision.
@@ -1661,7 +1656,7 @@ These shortcuts do nothing while you type in a field or while a modal, dialog or
 When you pick an option, the Board highlights the card and table column at once while it saves the pick, as
 `conveyor.sh plan pick <id> <decision> <option> --rev <planRev>` does, and then reads the plans again. The card
 shows **Chosen** and the table highlights the chosen column in bold. **Clear pick** removes the pick.
-On narrow screens the buttons wrap to the next line. Use **1. Brief** above the sections to return to the list.
+On narrow screens the buttons wrap to the next line. Use **1. Brief & Plans** above the sections to return to the list.
 If the host refuses the pick, the highlight reverts and the bar shows the reason.
 If a draft exists, changing a pick or typing a note marks the draft stale. If a review exists, it marks the review stale. A new plan with no draft or review shows no stale warning.
 
@@ -1669,7 +1664,7 @@ To change a decision, open **Customize** and type up to 800 characters in **Chan
 **Get 4 more options** asks the planner for four more visual options after you confirm, up to eight in all.
 Point to the button to see the paid-run notice and the mean cost of the plan's runs so far when a run has a price.
 Click **← Previous** to return to the previous question. It stays disabled on the first question.
-Click **Next decision →** to open the next question. It uses neutral styling until the current decision has a pick, then turns green. On the last question, **View plan →** opens **3. Draft & review** without starting a draft. When an idle plan has all picks saved, no draft and budget left, the button says **Draft plan →**. Click it to open **3. Draft & review** and confirm the first draft.
+Click **Next decision →** to open the next question. It uses neutral styling until the current decision has a pick, then turns green. **View plan →** opens **3. Draft & Review** without starting a draft. When an idle plan has all picks saved, no draft and budget left, the button says **Draft plan →**. Click it to open **3. Draft & Review** and confirm the first draft.
 
 Picks and unsent notes cost nothing. Below the options, **Send choices** explains that it sends all saved picks and notes to the planner for follow-up questions before drafting.
 When all decisions have a pick, **Send choices** asks you to confirm that paid message. If the Board cannot read the plans after a pick, wait for a
@@ -1683,7 +1678,7 @@ unclosed, too long, not of the correct form, or over the turn or plan limit. It 
 another saved decision's file name in any letter case.
 If the Board cannot read a decision, it tells you how many it left out. It also disables **Send choices** and notes the unreadable decisions beside the button.
 
-To start the first draft, click **Draft plan →** on the last decision. You can also open **3. Draft & review** and click **Draft plan & issues**.
+To start the first draft, click **Draft plan →** after you save all picks. You can also open **3. Draft & Review** and click **Draft plan & issues**.
 
 The planner opens the draft with 3 to 5 sentences in plain English. They explain the problem, who it affects
 and what changes. Look in `## Design` for file paths and code. Each open guess has its own line,
@@ -1718,7 +1713,7 @@ to replace the issue body with the decisions and draft.
 
 **Review with another model** stays disabled with a tooltip until a current draft exists and no run is active, unless
 the plan already has a review round. For a second opinion, click **Review with another model**. The review drawer
-slides over **3. Draft & review**.
+slides over **3. Draft & Review**.
 Before the first review, a dashed box shows where the findings will appear.
 Choose a CLI, model and effort. If an Antigravity model ID ends with an effort suffix, the drawer uses that effort and locks the Effort menu. The drawer shows the selected model's price in dollars per 1M input and output
 tokens, or "No price (not listed)". Click **Run optional review**.
@@ -1762,7 +1757,7 @@ filing, or reached its cap. The bar hides after the plan, a decision, or a mocku
 you decide on another finding.
 
 For one standalone issue, the Board shows **Issue 1**. Click **File 1 held issue**.
-For a parent with ordered parts, the Board shows **Parent** on the first issue and **Child** on each part, and shows `@k` labels and dependency tooltips only when the batch uses `@k` references in `Depends on:` lines.
+For a batch, the first card shows **@1 · Parent**. The children start at **@2 · Child**. Point to a label to see how a `Depends on:` line refers to it when the batch uses those references.
 Click **File N held issues** for that batch.
 Beside the held filing button, at the end of the action row, the unfilled button **File and queue 1 issue** (or **File and queue N issues**, counting the parent) creates the GitHub issues and releases them so Conveyor builds them when a slot is free.
 For a parent with children, the parent stays held as **Held as the parent** and each child with a live benefit is released as **Queued**.
@@ -1775,22 +1770,22 @@ A second **Draft source Markdown (differs from filed body)** disclosure appears 
 When a stopped filing journal shows an ambiguous issue body to check on GitHub, that body also renders as formatted Markdown.
 **Mockup controls** shows the **Mockup control map** when the plan has a mockup, UI issues or a mockup refusal. When a mockup has no interactive controls, it states that none were detected.
 
-Click **4. Preflight & file** to move focus to **Issues**. The bar stays in view as you scroll through the issues.
-It shows the preflight result, **Run preflight**, the filing buttons and why a button is disabled.
+Click **4. Preflight & File** or **Go to Preflight & File →** to move focus to **Issues**. Return to **3. Draft & Review** to read or revise the draft.
+The bar stays in view as you scroll through the issues. It shows the preflight result, **Run preflight**, the filing buttons and why a button is disabled.
 Conveyor runs preflight unless the current plan and review have already passed.
 While preflight runs, the button shows **Running preflight…**.
 When preflight passes, the button turns green as **✓ Preflight passed** and shows a short summary of the issue count, benefit check, visible-change approval state and held-on-create state.
 If you can edit the draft, click **Edit issue** on an issue card to open the draft at that issue.
 If preflight names an issue you can edit, click **Edit issue N** in the bar. Save your changes and click **Run preflight**.
 Neither step costs money. **Draft again** runs the planner and costs money.
-Click **Approve wording** for each visible change you agree with. Focus moves to the next issue that needs approval.
+Both filing buttons stay off until you click **Approve wording** for each visible change. If the wording changes, approve it again. Focus moves to the next issue that needs approval. Each approved issue keeps its wording in a green box marked **Approved ✓**.
 The Board announces how many approvals remain. After the last approval, focus moves to **File N held issues**.
 If you cannot file yet, focus moves to the filing bar.
 Check the project and the issue count before you confirm filing. To check the batch alone, click **Run preflight**.
 **File N held issues** keeps the issues on hold until you release them in Queue. **File and queue N issues** releases each eligible issue after filing.
 The bar shows the current issue and elapsed time, for example **Filing 2 of 3 · 0m 12s**.
 If you open the plan during filing, the timer starts when the Board first sees the run.
-When filing ends, links to the GitHub issues and **Open Queue** replace the buttons.
+When filing ends, check the **Filing receipt**. Links to the GitHub issues and **Open Queue →** replace the buttons.
 If filing stops, check the receipts and click **Continue filing**.
 If an issue has no link and the Board asks you to check GitHub, look for it there first.
 

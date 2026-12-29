@@ -37,30 +37,7 @@
     const pastLeft = Array.from(right.children).some((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.left < left - 0.5; });
     return !pastLeft && right.scrollWidth <= right.clientWidth && !(word && word.scrollWidth > word.clientWidth);
   }
-  let was = null, dockWas = null, dockEnd = null;
-  function alertSig(alerts) {
-    if (!alerts) return null;
-    if (alerts.hidden) return [true];
-    const box = byId('ct-alerts'), banner = byId('banner'), rs = byId('restart'), fresh = byId('new-view'), note = byId('restart-note');
-    return [false, alerts.childElementCount, box && [box.hidden, box.childElementCount], banner && banner.hidden, rs && rs.hidden, fresh && fresh.hidden, note && note.hidden, alerts.textContent];
-  }
-  function dockStateKey(key) {
-    return JSON.stringify([key, document.documentElement.dataset.density || '', alertSig(byId('alert-strip'))]);
-  }
-  // Under 560px the project picker is at the KPI row's end, and the Needs you dock is over the page (ct-shell.css):
-  // the dock starts under the KPI row while that row is in view (--ct-kpi-end, the row's bottom in the window), so the
-  // picker stays in view and can be pressed with the dock open. Over 559px or while the dock is hidden no rule reads
-  // it, so no box is read and unchanged values are not written.
-  function dockTop() {
-    if (!narrow || !narrow(559)) return;
-    const dock = byId('action-dock'), strip = byId('kpi-strip');
-    if (!dock || dock.hidden || !strip) return;
-    if (was !== null) dockWas = dockStateKey(was);
-    const next = `${Math.max(0, Math.round(strip.getBoundingClientRect().bottom))}px`;
-    if (next === dockEnd) return;
-    dockEnd = next;
-    document.documentElement.style.setProperty('--ct-kpi-end', next);
-  }
+  let was = null;
   // The cost and the feed's state (meta) in row 1 (host) when up, else in the KPI row (strip). Gives true when one moved.
   function costAndFeed(app, up, cost, meta, host, strip) {
     let moved = false;
@@ -93,17 +70,6 @@
     const status = byId('status'), at = byId('updated-at'), scope = byId('pill-scope');
     return JSON.stringify([up, window.innerWidth, cost && cost.textContent, status && status.textContent, at && at.textContent, byId('pill-pulse').textContent, byId('pill-needs').textContent, scope && [scope.hidden, scope.textContent]]);
   }
-  // The KPI row's bottom moves with what the row holds (moved, or a text or the width in key), the Density (the tiles'
-  // padding, app-layout.js), the alert strip over it (#alert-strip: its lines and which of them show, a restart's note
-  // too) and the scroll (start): a draw that changed none of them reads no box (a Tests event on Live Floor), and
-  // over 559px or with a hidden dock it skips dockStateKey and resets dockWas so entering phone width or reopening recomputes cleanly.
-  function dockAfter(key, moved) {
-    if (!narrow || !narrow(559)) { dockWas = null; return; }
-    const dock = byId('action-dock');
-    if (!dock || dock.hidden) { dockWas = null; return; }
-    const dockKey = dockStateKey(key);
-    if (moved || dockKey !== dockWas) { dockWas = dockKey; dockTop(); }
-  }
   function place(app) {
     const host = byId('top-figs'), strip = byId('kpi-strip'), meta = strip && document.querySelector('.kpi-strip-meta');
     if (!narrow || !host || !meta || !app.headView) return false;
@@ -119,7 +85,6 @@
     moved = placeScope(strip) || moved;
     // The KPI row's tiles fit again, to the room the moved tiles left or took.
     if (moved) app.fitHead();
-    dockAfter(key, moved);
     return moved;
   }
   // The top row's clicks go through the shell's tile handlers, as the KPI row's do (before: capture, after: bubble), so
@@ -135,8 +100,7 @@
     // watchResize leaves it: the figures' places hang on the width, and the KPI row's bottom does not move.
     const heightOnly = window.DASH_APP.heightOnlyWatch();
     window.addEventListener('resize', () => { if (!heightOnly()) { place(app); placed(); } });
-    window.addEventListener('scroll', dockTop, { passive: true });
     new window.MutationObserver(() => { if (place(app)) placed(); }).observe(host, { childList: true, subtree: true, characterData: true });
   }
-  window.CT_TOP = { place, start, dockTop };
+  window.CT_TOP = { place, start };
 })();

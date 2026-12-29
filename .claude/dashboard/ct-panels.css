@@ -3,7 +3,7 @@
 /* ---- the grid and a panel's frame (its one column is the .ct .main-col > .grid rule in ct-shell.css) ---- */
 .grid { display: grid; align-items: start; }
 /* Contained (issue 1976): a change inside one panel lays out and paints that panel alone, not the whole page. A
-   contained panel holds a position: fixed part of it in place of the screen: such a panel drops it (.tests-selbar and .float-dock). */
+   contained panel holds a position: fixed part of it in place of the screen: such a panel drops it (.tests-selbar). */
 .panel { grid-column: span 1; align-self: start; display: flex; flex-direction: column; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); contain: layout paint; }
 /* The entrance plays on a page just opened only: app.js drops `fresh` at the first move, so it never plays over one. */
 .grid.fresh .panel { animation: rise var(--motion) var(--ease); }

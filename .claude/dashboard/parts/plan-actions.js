@@ -233,7 +233,7 @@
     } else delete st.filingStarted;
     if (ps.state !== 'filed') return false;
     for (const j of filing.issues) appendIssueLink(h, row, j);
-    const queue = h('a', 'btn', 'Open Queue');
+    const queue = h('a', 'btn', 'Open Queue →');
     queue.href = CT().addressOf(window.location.href, 'queue', 'board');
     row.append(queue);
     return true;

@@ -299,7 +299,9 @@ test('a draw with the dock closed and nothing to answer writes no hidden attribu
   next(w, quiet(full()));
   const dock = $(w, '#action-dock'), bar = dock.querySelector('.dock-filters');
   assert.equal(dock.hidden, true, 'the dock starts closed');
-  assert.equal(bar.hidden, true, 'the filter bar starts hidden: nothing needs an answer');
+  assert.equal(bar.hidden, false, 'an empty snapshot must keep the five filter counts');
+  assert.deepEqual(Array.from(bar.children, (b) => b.textContent),
+    ['All (0)', 'Blocked (0)', 'Questions (0)', 'Ops & Deps (0)', 'Held Intake (0)']);
   const seen = new w.MutationObserver(() => {});
   seen.observe(dock, { attributes: true, attributeFilter: ['hidden'] });
   seen.observe(bar, { attributes: true, attributeFilter: ['hidden'] });

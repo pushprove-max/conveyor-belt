@@ -95,7 +95,7 @@ t_mockupdiffplanmockup() {
     echo "note [$CASE]: jsdom does not resolve from ${md%/*}, so the comparison is not run" >&2
     return 0
   fi
-  # Open lands on Decisions. Choose Plan to check that only the batch version has a control on M2 for the Issue 2 chip.
+  # Only the batch version has a control on M2. Its chip uses the batch position even without dependencies.
   jq -n --rawfile source "$mock" '
     ("a" * 64) as $a | ("b" * 64) as $b |
     {panels: {rules: {error: null, data: {repo: "sample", repos: ["sample"]}}},
@@ -118,19 +118,22 @@ t_mockupdiffplanmockup() {
     const { window } = await load(board, text, undefined, api);
     try {
       await click(window, ["Open →"], "--page-click", board);
-      window.document.getElementById("plan-document").click();
+      window.document.getElementById("plan-file-step").click();
       await frame(window);
       const page = items(window.document);
       assert.ok(expected.some(x => x.kind === "button" && x.text === "Save mockup"));
-      for (const list of [expected, page]) assert.ok(list.some(x => x.kind === "chip" && x.text === "Issue 2"));
+      const chips = expected.filter(x => x.kind === "chip");
+      assert.equal(chips.length, 1);
+      const [chip] = chips;
+      assert.ok(page.some(x => x.kind === chip.kind && x.text === chip.text), `missing chip ${chip.text}`);
       const diff = compare(expected, page);
-      assert.ok(diff.length && !diff.includes("only in mockup: chip Issue 2"));
+      assert.ok(diff.length && !diff.includes(`only in mockup: chip ${chip.text}`));
       // A saved version without a source map must give Stage 5 a 404, not throw on the missing map.
       delete api["plan/mockup"];
       const missing = await window.fetch("/plan/mockup?source=1&sha256=" + "a".repeat(64));
       assert.equal(missing.status, 404);
     } finally { window.close(); }
-  ' "$mock" "$md" "$b?tab=plan" "$d/snap.json" || fail "missing control map chip Issue 2 from the v1 plan/mockup source at M2"
+  ' "$mock" "$md" "$b?tab=plan" "$d/snap.json" || fail "missing control map chip from the v1 plan/mockup source at M2"
 }
 
 # Returning from a saved plan must show the inline composer without a third click.
@@ -144,16 +147,16 @@ t_mockupdiffclick() {
     '"api": {"api/plans": [{"id": "0123456789ab", "planRev": 3, "cli": "claude", "model": "claude-opus-5-5", "effort": "high",' \
     '"state": "done", "run": 2}]}}' > "$d/snap.json" \
     && printf '%s' '<body><script>let open = false, stage = 1; const draw = () => { document.body.innerHTML = stage === 4' \
-      ' ? `<h1>Plans</h1><button>+ Attach image</button><button>Discard draft</button><button>Start planning → Paid run</button>`' \
+      ' ? `<details open><summary>Start a Plan</summary></details><button>+ Attach image</button><button>Discard draft</button><button>Start planning → Paid run</button>`' \
       ' : `<h2>1. Start plan</h2><button>Open example</button><button ${open ? "" : "disabled"}>+ New plan</button>`; };' \
       ' document.addEventListener("click", (e) => { const t = e.target.textContent;' \
       ' if (t === "Open example") open = true; if (t === "+ New plan") stage = 4; draw(); }); draw();</script>' > "$d/mock.html" \
     || fail "the case's files"
   rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --mockup-click 'Open example' \
-    --mockup-click '+ New plan' --page-click 'Open →' --page-click '1. Brief' 2>&1) || rc=$?
+    --mockup-click '+ New plan' --page-click 'Open →' --page-click '1. Brief & Plans' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs with clicks of the Board's Plan page did not exit 1 for its extra controls (rc $rc): $out"
   mine=$(sed -n '1,/^page /p' <<<"$out") page=$(sed -n '/^page /,$p' <<<"$out")
-  for f in 'heading Plans' 'button + Attach image' 'button Discard draft' 'button Start planning → Paid run'; do
+  for f in 'panel Start a Plan' 'button + Attach image' 'button Discard draft' 'button Start planning → Paid run'; do
     grep -qx "  $f" <<<"$mine" && grep -qx "  $f" <<<"$page" || fail "the clicks did not open $f in both lists: $out"
   done
   ! grep -E '^(only in mockup|order):' <<<"$out" || fail "the clicked mockup's new plan controls were not matched in the page: $out"

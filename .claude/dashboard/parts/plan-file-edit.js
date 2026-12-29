@@ -222,13 +222,16 @@
   };
   function pointView(point, list) {
     const title = (x) => x.title.replace(/\x60(?:check|planissues|conveyor(?:\.sh)?(?: [^\x60]*)?)\x60|\*\*|\x60/g, '')
-      .split(/\s+/).filter((word) => !/(?:^|[(:=])(?:~|\.{1,2})?\/|\\|\/.*(?:\/|\.\w)/.test(word)).join(' ').trim() || `Issue ${x.at}`;
+      .split(/\s+/).filter((word) => !/(?:^|[(:=])(?:~|\.{1,2})?\/|\\|\/.*(?:\/|\.\w)/.test(word)).join(' ').trim();
     const issue = list[point.issue - 1];
-    const where = issue ? `${title(issue)} · ` : point.line ? `Line ${point.line} · ` : '';
+    const where = issue ? `${title(issue) || (list.length > 1 ? issue.pos : `Issue ${issue.at}`)} · ` : point.line ? `Line ${point.line} · ` : '';
     const text = where + (reasons[point.kind] || 'Check the draft. Open Technical details for the reason.');
     const choices = [];
     if (point.kind === 'planItem') {
-      for (const x of list) choices.push([x.at, `Add to ${x.at} · ${title(x)}`]);
+      for (const x of list) {
+        const label = [list.length > 1 ? x.pos : x.at, title(x)].filter(Boolean).join(' · ');
+        choices.push([x.at, `Add to ${label}`]);
+      }
       choices.push(['leave', 'Leave it out']);
     } else if (point.kind === 'notFiled') choices.push(['remove', 'Remove the bullet'], ['note', 'Keep it as a note']);
     return { text, choices };
@@ -241,11 +244,13 @@
     if (p.recoveryError && !list.length) box.append(h('strong', null, 'This earlier draft cannot be recovered.'));
     if (list.length) box.append(h('span', null, 'Re-draft replaces the present draft.'));
     if (points.length) {
+      box.dataset.tone = 'warn';
+      box.append(h('h3', 'board-head', `Draft Validation (${points.length})`));
       const lead = list.length ? 'Your draft is saved. ' : '';
       box.prepend(h('strong', null, `${lead}${points.length} ${points.length === 1 ? 'thing' : 'things'} to fix before you can file it.`));
     } else if (p.draftPoints && list.length && p.batchFresh && !p.recoverable) {
       box.dataset.tone = 'ok';
-      box.prepend(h('strong', null, 'Ready to file'), button(h, 'Run preflight', 'btn', 'plan-ready-check', busy, api.preflight));
+      box.prepend(h('strong', null, 'Ready to file'));
     }
     if (points.length) appendPoints(box, h, ctx, api, list, source, deps);
     if (points.length || p.recoveryError) {
