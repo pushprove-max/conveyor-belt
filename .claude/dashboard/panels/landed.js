@@ -236,7 +236,9 @@ window.DASH_APP.panel({
         const decisions = list('landed-decisions', 'Decisions & other changes', notes.decisions.length);
         for (const d of notes.decisions) {
           const li = h('li');
-          li.append(h('strong', 'landed-dec-tag', d.kind), ' ', text(d.text));
+          const tag = h('strong', 'landed-dec-tag', d.kind);
+          tag.title = d.kind;
+          li.append(tag, ' ', text(d.text));
           decisions.append(li);
         }
       }

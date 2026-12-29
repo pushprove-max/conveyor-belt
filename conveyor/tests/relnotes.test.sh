@@ -105,7 +105,7 @@ data.panels.landed = JSON.parse(readFileSync(0, "utf8"));
 const w = live({ query: "?tab=overview&view=landed", open: ["landed"] }, data);
 const row = shown(w, "landed").querySelector("[data-key=\"sample/c7\"]");
 assert.equal(row.querySelector(".landed-built li").textContent, "Adds a second line.");
-assert.equal(row.querySelector(".landed-decisions li").textContent, "Default: The first line stays.");
+assert.equal(row.querySelector(".landed-decisions li").textContent, "Default The first line stays.");
 w.close();
 ') || fail "Landed today lost the release notes from snapshot"
 }
@@ -206,15 +206,17 @@ t_relnotesskip() {
       extra="{}"
       cardnotesplan "$1" "$2" && [ "$extra" = "{}" ] && [ -z "$notesctl" ]
     }
-    for origin in split-slice review-followup; do
-      record "c$origin" 0 picked ok "{\"origin\":\"$origin\"}" &&
-        checkskip "c$origin" "{\"title\":\"Part\",\"body\":\"\"}" || exit 3
-    done
+    # Bug: a split issue lands only as its parts, so with no notes for a part its work had none at all.
+    extra="{}"
+    record cslice 0 picked ok "{\"origin\":\"split-slice\"}" &&
+      cardnotesplan cslice "{\"title\":\"Part\",\"body\":\"\"}" && [ -n "$notesctl" ] && [ "$extra" != "{}" ] || exit 4
+    record cfollowup 0 picked ok "{\"origin\":\"review-followup\"}" &&
+      checkskip cfollowup "{\"title\":\"Part\",\"body\":\"\"}" || exit 3
     record c7 7 landed ok "{\"sha\":\"$(git -C "$MAIN" rev-parse HEAD)\"}" &&
       checkskip c7 "{\"title\":\"Fix\",\"body\":\"\",\"labels\":[{\"name\":\"$FOLLOWUP\"}]}" &&
       checkskip c7 "{\"title\":\"Fix\",\"body\":\"Follow-up depth: 2\"}"'
   [ "$RC" = 0 ] && [ ! -e "$STUB/asked" ] && jq -es 'all(.step != "relnotes")' "$ST/cards.jsonl" >/dev/null ||
-    fail "slice or follow-up produced notes: $(cat "$T/$CASE/run.out")"
+    fail "a split part has no notes, or a follow-up has them (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # A failed sync normally exits record() and blocks the card. A notes error must let the caller finish landing.

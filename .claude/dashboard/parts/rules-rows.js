@@ -507,7 +507,7 @@
       b.disabled = !known;
       return b;
     });
-    el.append(row('relnotes', name, 'Write notes when a card lands. Skip split parts and review follow-ups.',
+    el.append(row('relnotes', name, 'Write notes when a card or a part of a split issue lands. Skip review follow-ups.',
       seg(name, ...buttons), !known ? newer(known) : m?.builder?.clis ? modelCtl(name, 'relnotes', m.builder)
         : S.ctx.h('span', 'board-from', 'The build machine names no models yet.')));
   }

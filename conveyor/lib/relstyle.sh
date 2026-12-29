@@ -4,7 +4,8 @@ RELRULES='- No file, script or function names, no paths, no issue or pull reques
   internal unit names. Names a person types or sees (a slash command, a setup question, a setting, a button) are
   allowed.'
 RELRULES+=$'\n''- No command file either, conveyor.sh included: name a command by what the user types in Claude Code or clicks on
-  the Board (for example "Conveyor'"'"'s doctor check"), not by the file that runs it.'
+  the Board (for example "Conveyor'"'"'s doctor check"), not by the file that runs it.
+- American English spelling: color, behavior, gray, canceled.'
 
 # The pack's release.notesStyle (issue 3170): the path, from the checkout's top, of a text file with the project's own
 # layout rules for its release notes. Sourced by commands/release-prep.sh, whose notes draft (relnotes(), relfirst(),

@@ -2990,7 +2990,7 @@ the same family. Left at default, the judge runs on another CLI than the reviewe
 On the Rules tab, open **Models & AI** and find **Release notes** under **Card seats**.
 Each project keeps two settings in `control.json`.
 
-- `rules.relnotes` starts at `true`. Conveyor writes notes when a card lands, except for split parts and review follow-ups.
+- `rules.relnotes` starts at `true`. Conveyor writes notes when a card lands, also for each part of a split issue. It skips review follow-ups.
   Use `conveyor.sh control rules relnotes=off` to stop these calls or `conveyor.sh control rules relnotes=on` to start them again.
 - `relnotes` sets the seat. Use `conveyor.sh control relnotes <cli> <model> [effort]` to choose the model.
   Use `conveyor.sh control relnotes default` to clear the seat (`null`). Conveyor then looks for a light model on the builder's CLI first.

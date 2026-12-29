@@ -76,7 +76,7 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
 `conveyor.sh control tests default` clears it.
 
 On the Board's Rules tab, open **Models & AI** and find **Release notes** under **Card seats**.
-The project's switch (`rules.relnotes`) starts on. Conveyor writes notes when a card lands. It skips split slices and review follow-ups.
+The project's switch (`rules.relnotes`) starts on. Conveyor writes notes when a card lands. It skips review follow-ups. Each split slice gets its own notes.
 To change the `relnotes` seat, pick a CLI, model and effort, then press **Save**.
 Use `conveyor.sh control rules relnotes=off` to stop these calls for the project and
 `conveyor.sh control rules relnotes=on` to start them again.
