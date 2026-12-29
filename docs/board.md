@@ -3851,7 +3851,8 @@ that `?notesOf=` names (for that version, or for its next version when that draf
 to the first project that shows that version, or, when none shows it, to the first project in the list that shows notes.
 
 The version box shows the project, **Current tag** (or "No release yet"), **Next version**, the number of commits
-since the tag and the release buttons. The status chip shows the first of these that applies: Suite failed or Suite passed while the run makes
+since the tag and the status chip. The box centres the version details above the release buttons.
+The status chip shows the first of these that applies: Suite failed or Suite passed while the run makes
 the coverage map or `release-prep` ends after its suite, Suite running (only while its tests run), Drafting notes (or Checking main when the version has
 notes, Setting up the suite while `release-prep` sets up the machine of its suite or uses a pass with no test run, or
 Release under way while `release` runs no tests), Suite failed, Main moved since the suite, Waits on its

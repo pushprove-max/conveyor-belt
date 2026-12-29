@@ -178,7 +178,7 @@
   display: flex; flex-direction: column; gap: 10px; padding: 13px 15px; border: 1px solid var(--border);
   border-radius: 10px; background: var(--surface); overflow-wrap: anywhere;
 }
-.release-record .release-head { flex-flow: row wrap; justify-content: space-between; align-items: center; gap: 12px; }
+.release-record .release-head { align-items: center; gap: 12px; }
 .release-info, .release-tools, .release-machine-steps, .release-steps .section-head {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
 }

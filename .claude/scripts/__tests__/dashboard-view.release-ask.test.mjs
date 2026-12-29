@@ -3,7 +3,7 @@
 // the next one. The panel's rules that use no page: dashboard-logic.release.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, full, cases, act, settle, next, clone } from './dashboard-view.helpers.mjs';
+import { deliver, full, cases, act, settle, next, clone, cssAt } from './dashboard-view.helpers.mjs';
 import { telemetryPage } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -41,6 +41,21 @@ test('Release: the notes link and guarded step buttons must stay with their own 
   const cards = () => w.document.querySelectorAll('#panel-release .release-record');
   assert.equal(cards().length, 2);
   const [a, b] = cards();
+  // A row puts short controls beside the version and wraps longer ones against the left edge.
+  const style = w.document.createElement('style');
+  w.document.head.append(style);
+  for (const width of [1440, 1280]) {
+    style.textContent = cssAt(width);
+    for (const card of [a, b]) {
+      const head = card.querySelector('.release-head');
+      assert.ok(head.querySelector(':scope > .release-info + .release-go'));
+      const box = w.getComputedStyle(head);
+      assert.equal(box.flexDirection, 'column');
+      assert.equal(box.alignItems, 'center');
+      assert.equal(box.gap, '12px');
+    }
+  }
+  style.remove();
   assert.ok(b.querySelector('[data-step="release-notes"] details[open] #release-notes'));
   assert.ok(!a.querySelector('.release-preview').open);
   assert.ok(b.querySelector('[data-step="release-notes"] .release-changes'));
