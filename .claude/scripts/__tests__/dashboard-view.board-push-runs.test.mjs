@@ -59,6 +59,24 @@ test('Push & Checks: a release failed with 7 red files names 5, "and 2 more", an
   assert.equal(box.querySelector('.failed-box'), null, 'no failed-tests rows of the action');
 });
 
+// Bug it catches (follow-up review E2): with F2's 13-path unflagged release history row (12 failures, 1 flaky file),
+// the tile noted "13 files listed, 1 flaky" while redFiles() still labeled all 13 paths as "Red files: ... and 8 more".
+test('Push & Checks: unflagged release row with flaky files labels listed count, and matching rel.alone filters flaky files', () => {
+  const files = [...Array.from({ length: 12 }, (_, i) => `tests/f${i + 1}.test.sh`), 'tests/flaky.test.sh'];
+  const row = line({ kind: 'release', version: '1.67.0', sha: RED, state: 'failed', done: 733, failed: 12, flaky: 1, red: files });
+  const cleared = show({ last: actionLast(), runs: [row] },
+    { kind: 'release', version: '1.67.0', sha: RED, step: 'release', state: 'released', alone: [], ended: iso(T0 - 600000) });
+  const unclear = lastBox(cleared).querySelector('[data-figure="release-red"]');
+  assert.match(flat(unclear), /^Listed files \(1 flaky\):.*and 8 more$/, flat(unclear));
+  const alone = [...Array.from({ length: 12 }, (_, i) => ({ case: `tests/f${i + 1}.test.sh: t`, verdict: 'failed' })),
+    { case: 'tests/flaky.test.sh: t', verdict: 'flaky' }];
+  const live = show({ last: actionLast(), runs: [row] },
+    { kind: 'release', version: '1.67.0', sha: RED, step: 'release-prep', state: 'failed', suiteResult: 'failed',
+      ended: iso(T0 - 3600000), files: { failed: files, done: 733, of: 746 }, alone });
+  const exact = lastBox(live).querySelector('[data-figure="release-red"]');
+  assert.match(flat(exact), /^Red files:.*and 7 more$/, flat(exact));
+});
+
 // Bug it catches: a snapshot of an engine from before fullTest.runs threw, or drew no line, where the line of
 // fullTest.last was drawn before.
 test('Push & Checks: a snapshot with no fullTest.runs draws the line from fullTest.last, with no error', () => {
@@ -138,4 +156,30 @@ test('Push & Checks: at 390 px the trigger wraps below the result and age', () =
   assert.equal(second(390), true, 'at 390 px the rest goes to line two');
   assert.equal(second(1440), false, 'at 1440 px one line');
   assert.match(cssAt(390), /\.board-push-run \{[^}]*flex-wrap: wrap;/, 'the row wraps');
+});
+
+// Bug it catches (#4508 follow-up F5, review E8): the mobile CSS for failed-file rows had no test, shrunk the
+// Run full test suite action box padding, and used max-width: calc(100% - 16px) which let long filenames wrap
+// below the 9px+8px chevron+gap at 390 px. jsdom has no layout, so verify the rendered targets and rules at both widths.
+test('Push & Checks: at 390 px failed-file rows keep the chevron beside long filenames and compact actions without shrinking the action box', () => {
+  const last = actionLast();
+  last.started = iso(T0 - 7200000);
+  last.time = iso(T0 - 3600000);
+  last.cases = [{ case: 'full-checks: src/c/untyped-double.guard.test.ts: No test file adds an untyped stand-in', line: 'full-checks', verdict: 'unconfirmed', runs: ['failed'] }];
+  const box = lastBox(show({ last, runs: [line({ kind: 'full test', version: null, sha: OLD, state: 'failed', done: 0, failed: 0 })] }, undefined, 390));
+  assert.ok(box.querySelector(':scope > .failed-box.failed-next'), 'action box is rendered');
+  assert.equal(box.querySelector(':scope > .failed-box:not(.failed-next) .failed-file > summary code')?.textContent, 'untyped-double.guard.test.ts');
+  assert.deepEqual([...box.querySelectorAll(':scope > .failed-box .failed-actions .btn')].map((el) => el.textContent), ['Show output', 'Open in Tests']);
+  const narrow = cssAt(390), wide = cssAt(1440);
+  const rules = [
+    ['list box padding excludes .failed-next', /\.board-push-last > \.failed-box:not\(\.failed-next\) \{[^}]*padding:\s*10px;/],
+    ['summary padding and gap', /\.board-push-last > \.failed-box \.failed-file > summary \{[^}]*padding:\s*10px;[^}]*gap:\s*6px 8px;/],
+    ['filename shares the chevron line with flex-basis 0', /\.board-push-last > \.failed-box \.failed-file > summary code \{[^}]*flex:\s*1 1 0%?;[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/],
+    ['action buttons stay compact', /:root \.board-push-last > \.failed-box \.failed-actions \.btn \{[^}]*padding:\s*6px 10px;[^}]*font-size:\s*12\.5px;/],
+  ];
+  for (const [name, re] of rules) {
+    assert.match(narrow, re, `at 390 px: ${name}`);
+    assert.doesNotMatch(wide, re, `at 1440 px: ${name}`);
+  }
+  assert.doesNotMatch(narrow, /\.board-push-last > \.failed-box \{[^}]*padding:\s*10px;/, 'action box padding is not shrunk');
 });

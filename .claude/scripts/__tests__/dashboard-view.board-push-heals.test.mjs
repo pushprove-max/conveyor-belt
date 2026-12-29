@@ -258,11 +258,23 @@ test('Push & Checks splits full-checks rows, hides 0 done/0 failed, notes reruns
   assert.equal(root.querySelector('.failed-file[data-file="chain lanes coverage-gate"] summary').title, 'chain lanes coverage-gate');
   assert.deepEqual(flakyRows, ['document-detection.test.ts', 'still-align.test.ts']);
   assert.doesNotMatch(root.textContent, /full-checks|0 done, 0 failed/);
-  // Bug caught (#4508 E1): rows with no kept output omitted Show output while promising output details.
+  // Bug caught (#4508 follow-up F1): rows with no kept output showed a disabled Show output button instead of an
+  // enabled control matching the approved mockup.
   const firstRow = root.querySelector('.failed-file[data-verdict="failed"]');
   assert.match(firstRow.textContent, /Failed with no message\. No output was kept\./);
-  const firstOut = [...firstRow.querySelectorAll('.failed-actions button')].find((b) => b.textContent === 'Show output');
-  assert.ok(firstOut?.disabled, 'first row keeps a disabled Show output button when no output was kept');
+  const firstOut = [...firstRow.querySelectorAll('.failed-actions details.output > summary.btn')].find((el) => el.textContent === 'Show output');
+  assert.ok(firstOut, 'first row keeps an enabled Show output disclosure when no output was kept');
+  assert.match(firstOut.parentElement.textContent, /No output was kept for this run\./);
+  // Bug caught (#4508 follow-up F3): Open in Tests passed non-file check names like "chain lanes coverage-gate" as
+  // testFile, so the Tests page showed "Not opened: the Tests page has no test file ...".
+  const openBtn = (file) => [...root.querySelector(`.failed-file[data-file="${file}"] .failed-actions`).querySelectorAll('button')]
+    .find((b) => b.textContent === 'Open in Tests');
+  openBtn('chain lanes coverage-gate').click();
+  assert.equal(new URLSearchParams(w.location.search).get('testFile'), null, 'non-file whole check omits testFile');
+  assert.doesNotMatch(w.document.body.textContent, /Not opened: the Tests page has no test file chain lanes coverage-gate/);
+  openBtn('pipeline-check.test.sh').click();
+  assert.match(w.document.body.textContent, /Not opened: the Tests page has no test file pipeline-check\.test\.sh\./,
+    'real file is still passed as testFile to tests-actions.js');
   assert.match(root.querySelector('.failed-heading').textContent, /Each failed, then failed again alone\./);
   const runBtns = [...root.querySelectorAll('[data-act="full-test"]')];
   assert.equal(runBtns.length, 1, 'Run full test suite must appear once per project');

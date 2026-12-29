@@ -513,17 +513,20 @@
     const all = tests ? [...tests.failed, ...tests.flaky] : null;
     const nFail = tests ? countTests(tests.failed, false) : null;
     const nFlaky = all ? countTests(all, true) : num(result.flaky);
-    const relSame = result.kind === 'release' && isObj(rel) && rel.sha === result.sha && (!result.version || rel.version === result.version) && Array.isArray(rel.alone) && rel.alone.length > 0;
-    const nRedFiles = relSame ? window.DASH_APP.use('failed-tests').groups(rel).failed.length : Array.isArray(result.red) ? result.red.length : 0;
+    const redInfo = releaseRedInfo(result, rel, nFlaky);
+    const redUnclear = redInfo.unclear;
+    const nRedFiles = redInfo.files.length;
     const nFailed = num(result.failed) > 0 ? num(result.failed) : 0;
     const label = red ? (nFail !== null && nFail > 0 ? `${nFail} ${nFail === 1 ? 'test fails' : 'tests fail'}`
-      : nRedFiles > 0 ? `${nRedFiles} ${nRedFiles === 1 ? 'file fails' : 'files fail'}`
-        : nFailed > 0 ? `${nFailed} failed` : 'Failed')
+      : redUnclear ? 'Failed'
+        : nRedFiles > 0 ? `${nRedFiles} ${nRedFiles === 1 ? 'file fails' : 'files fail'}`
+          : nFailed > 0 ? `${nFailed} failed` : 'Failed')
       : green ? 'Passed'
         : flaky ? (nFlaky !== null && nFlaky > 0 ? `${nFlaky} ${nFlaky === 1 ? 'test' : 'tests'} flaky` : 'Flaky')
           : cut ? 'Cut short' : state === 'error' ? 'Did not run' : state;
     const sub = [];
-    if (S.ctx.parse(result.time) !== null) sub.push(S.ctx.since(result.time, ' ago'));
+    if (red && !(nFail !== null && nFail > 0) && redUnclear) sub.push(`${result.red.length} ${result.red.length === 1 ? 'file' : 'files'} listed, ${nFlaky} flaky`);
+    if (S.ctx.parse(result.time) !== null) sub.push(...(sub.length ? [' · '] : []), S.ctx.since(result.time, ' ago'));
     const behind = num(result.behind);
     if (behind !== null && behind > 0) sub.push(...(sub.length ? [', '] : []), `${behind} ${behind === 1 ? 'commit' : 'commits'} behind main`);
     const reused = reuseOf(last);
@@ -588,7 +591,7 @@
   // Failed> on <commit>: <done> done, <failed> failed", what started it and its age. Under the action's run, the
   // action's parts of last (its record, newestRun()); under a release's red run, its red files (the line's red), at
   // most RED_SHOWN, and a link to the Release panel. byOf: what started a run r (wholeResult, earlierRuns).
-  const RED_SHOWN = 5, byOf = (r) => (r.kind === 'release' ? `by release ${r.version || ''}` : 'by Run full test suite');
+  const byOf = (r) => (r.kind === 'release' ? `by release ${r.version || ''}` : 'by Run full test suite');
   function wholeResult(r, last) {
     const h = S.ctx.h, box = h('div', 'board-push-last'), at = short(r.sha), state = String(r.state || '');
     box.dataset.state = state; box.dataset.kind = String(r.kind || '');
@@ -598,34 +601,19 @@
     if (S.ctx.parse(r.time) !== null) { const age = h('span', 'board-push-age', ' '); age.append(S.ctx.since(r.time, ' ago')); head.append(age); }
     box.append(S.ctx.chip(state, state === 'passed' ? 'ok' : 'warn'), head);
     if (r.kind === 'full test' && last) runParts(box, last, r);
-    else if (r.kind === 'release' && state === 'failed') box.append(...redFiles(r), releaseLink());
+    else if (r.kind === 'release' && state === 'failed') {
+      const view = window.DASH_APP.use('board-push-view', { S, num });
+      box.append(...view.redFiles(releaseRedInfo(r, releaseOf())), view.releaseLink(rec().repo));
+    }
     return box;
   }
-  // The red files of a release's red run r (wholeResult): its line's red, at most RED_SHOWN, then "and N more". [] when none.
-  function redFiles(r) {
-    const h = S.ctx.h, files = Array.isArray(r.red) ? r.red.map(String) : [];
-    if (!files.length) return [];
-    const p = h('p', 'board-from', 'Red files: '); p.dataset.figure = 'release-red';
-    files.slice(0, RED_SHOWN).forEach((x, i) => p.append(...(i ? [', '] : []), h('code', null, x)));
-    if (files.length > RED_SHOWN) p.append(`, and ${files.length - RED_SHOWN} more`);
-    return [p];
-  }
-  // A link to Live Floor's Release view of the project drawn (rec(): the shell's address of it, with the project it
-  // steers, ?repo=, set to it, opened in place as parts/belt-inspect.js's pushLink is), or to the Release panel on a
-  // page with no shell.
-  function releaseLink() {
-    const a = S.ctx.h('a', 'board-push-item', 'Open the Release panel'), CT = window.CT_SHELL;
-    a.dataset.figure = 'release-link'; if (!CT) { a.href = '#panel-release'; return a; }
-    const u = new URL(CT.addressOf(window.location.href, 'live', 'release'));
-    if (typeof rec().repo === 'string' && rec().repo) u.searchParams.set('repo', rec().repo);
-    a.href = u.toString();
-    a.addEventListener('click', (e) => {
-      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      e.preventDefault();
-      window.history.pushState(null, '', e.currentTarget.href);
-      window.dispatchEvent(new window.PopStateEvent('popstate'));
-    });
-    return a;
+  // Shared release red-file summary for the tile (suiteSummary) and run details (redFiles).
+  function releaseRedInfo(r, rel, nFlaky = num(r?.flaky)) {
+    const relSame = r?.kind === 'release' && isObj(rel) && rel.sha === r.sha && (!r.version || rel.version === r.version) && Array.isArray(rel.alone) && rel.alone.length > 0;
+    const files = relSame ? window.DASH_APP.use('failed-tests').groups(rel).failed.map((row) => row.file)
+      : Array.isArray(r?.red) ? r.red.map(String) : [];
+    const unclear = !relSame && r?.kind === 'release' && r.redFiltered !== true && files.length > 0 && nFlaky > 0;
+    return { files, unclear, flaky: nFlaky };
   }
   // The pull requests an ok Merge answered for (S.merged, held): repo -> {number, at: its answer's time, or null}, one
   // hold a project, so a Merge in one project never ends another project's hold. mergeHeld: whether pull request

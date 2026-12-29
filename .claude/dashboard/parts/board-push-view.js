@@ -97,5 +97,31 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
     );
     return strip;
   }
-  return { tiles, commit, progress, laneChip };
+  const RED_SHOWN = 5;
+  // The red files of a release's red run (wholeResult): at most RED_SHOWN, then "and N more". [] when none.
+  // Unflagged rows without alone label the list with the flaky count.
+  function redFiles({ files, unclear, flaky }) {
+    if (!files.length) return [];
+    const p = h('p', 'board-from', unclear ? `Listed files (${flaky} flaky): ` : 'Red files: ');
+    p.dataset.figure = 'release-red';
+    files.slice(0, RED_SHOWN).forEach((x, i) => p.append(...(i ? [', '] : []), h('code', null, x)));
+    if (files.length > RED_SHOWN) p.append(`, and ${files.length - RED_SHOWN} more`);
+    return [p];
+  }
+  // A link to Live Floor's Release view of the project drawn, or to the Release panel on a page with no shell.
+  function releaseLink(repo) {
+    const a = h('a', 'board-push-item', 'Open the Release panel'), CT = window.CT_SHELL;
+    a.dataset.figure = 'release-link'; if (!CT) { a.href = '#panel-release'; return a; }
+    const u = new URL(CT.addressOf(window.location.href, 'live', 'release'));
+    if (typeof repo === 'string' && repo) u.searchParams.set('repo', repo);
+    a.href = u.toString();
+    a.addEventListener('click', (e) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      window.history.pushState(null, '', e.currentTarget.href);
+      window.dispatchEvent(new window.PopStateEvent('popstate'));
+    });
+    return a;
+  }
+  return { tiles, commit, progress, laneChip, redFiles, releaseLink };
 });

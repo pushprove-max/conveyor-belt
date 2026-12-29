@@ -206,7 +206,7 @@ suiteadd() { # <line>
 # Each whole-suite run that ended, of either starter (#3062), one line a run, the newest last: {time (its end), started,
 # kind (release: relsuite(), commands/release-prep.sh; full test: fullrun()), version (a release's, else null), sha,
 # state (passed, failed or stopped), done, failed (suiteprog()), flaky (its failed cases judged flaky), red (its failed
-# files, suiteprog()'s files.failed: a later release record may drop them), sec, mode (serial or parallel), atOnce,
+# files, flaky-only files removed), redFiltered (true when red excludes flaky-only files), sec, mode (serial or parallel), atOnce,
 # machine (local, ssh or devbox)}. Only a run whose tests started writes one (its
 # suiteStarted, set as they start: a pass reused whole, suitereuse() 3, runs none and writes none); a run stopped, or
 # whose process is gone, gets a stopped one (wholegone()), as does a pass cut at its time limit. A run has one line: a line of its kind, start and commit is not added again,
@@ -224,7 +224,7 @@ wholerun() { # <kind> <version or ""> <commit> <state> <started> <suiteprog() of
        | ([$js[] | select((.file == $f) or (.case == $f) or ((.case | type) == "string" and (.case | startswith($f + ": "))))]) as $m
        | select($m == [] or any($m[]; .verdict != "flaky"))] as $red
     | {time: $t, started: $st, kind: $k, version: (if $v == "" then null else $v end), sha: $s, state: $r, done: ($p.done // 0),
-      failed: ($p.failed // 0), flaky: ([$js[] | select(.verdict == "flaky")] | length), red: $red,
+      failed: ($p.failed // 0), flaky: ([$js[] | select(.verdict == "flaky")] | length), red: $red, redFiltered: true,
       sec:([($t | fromdate) - ($st | fromdate), 0] | max), mode: $md, atOnce: ($at | tonumber? // null), machine: $m}') || return 1
   ( flock 9 && { [ -z "$(jq -cR --arg k "$1" --arg st "$5" --arg s "$3" 'fromjson? | objects | select(.kind == $k and .started == $st and .sha == $s)' "$WHOLERUNS" 2>/dev/null)" ] || exit 0
     { cat "$WHOLERUNS" 2>/dev/null; printf '%s\n' "$l"; } | tail -n "$WHOLERUNS_KEEP" > "$WHOLERUNS.new" && mv -f "$WHOLERUNS.new" "$WHOLERUNS"; } ) 9>>"$WHOLERUNS.lock"

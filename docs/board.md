@@ -3757,8 +3757,8 @@ or **Unknown** when the Board has no list. **Last push** shows the current push 
 when the snapshot knows it. **Landing pull request** links to the open pull request, or says **None** and "Nothing to
 merge". Any check run appears in its own card below the push controls.
 
-Each landing has a row with its short commit ID, issue number, title and age. Below the rows are **Push landed**,
-**Push now** and **Run full test suite**. When you can push over a failed run, **Push anyway** is on the same row.
+Each landing has a row with its short commit ID, issue number, title and age. Below the rows are **Push landed** and
+**Push now**, with **Run full test suite** there unless the failed-tests action box shows it. When you can push over a failed run, **Push anyway** is on the same row.
 Click an action twice to confirm it.
 
 With every project shown, **Push & Checks** shows these controls for each
@@ -3800,8 +3800,9 @@ belong to a run of the action: they show only under that very run, not under a l
 pass. A record from the engine before the run's start was kept in it shows under the run it ended within, on the same
 commit. After a release run, **Push anyway** still shows while the action's last run is red and a landed commit that landed before that run ended waits.
 When the newest run is a release's red run, the line names its red files, at most 5, then "and N more", with a
-link **Open the Release panel**, which opens that project's Release panel; a later release that skips the suite does
-not remove them. A suite running for a
+link **Open the Release panel**, which opens that project's Release panel. A later release that skips the suite does
+not remove them. For an older release row with no record of which file was flaky, the tile says **Failed** with
+"N files listed, M flaky" under it, and the list title says "Listed files (M flaky)" instead of "Red files". A suite running for a
 release shows "running on <commit> for release <version>", as a run of the action shows "running on <commit>". An
 engine from before this list of runs shows the newer of the action's last run and the release's suite, by when the
 suite started: a release cut on an earlier **release-prep** pass is not newer than a run of the action after that
@@ -3820,10 +3821,10 @@ the project. A run that its time limit stopped shows a `cut` chip and says how m
 When the newest action run has failed or flaky cases, Push & Checks draws the same **Failed tests** and **Flaky tests**
 file rows used on Release, counting tests in each heading. Above failed tests, an action box shows open fix cards when
 cases have them, or says how many tests failed with no open fix card, shows any recorded reason a fix issue was not
-filed, and offers **Run full test suite** when failures have no fix card. A run with only flaky cases shows **Flaky
+filed, and holds **Run full test suite** (even when every failure has a fix card). A run with only flaky cases shows **Flaky
 tests** with no action box. Each file row opens to show the test name, a single-line reason (or
-"Failed with no message. Its output has the details." for a failed test with no message), a **Fix card #N** link when a
-case has a fix card, **Show output** only when output is kept, and **Open in Tests**. The first failed file starts open
+"Failed with no message. Its output has the details.", or "Failed with no message. No output was kept." when none was kept), a **Fix card #N** link when a
+case has a fix card, **Show output** (which says when no output was kept), and **Open in Tests**. The first failed file starts open
 and all others closed, showing up to 20 files and **Show more**.
 
 Push landed, Run full test suite and Release share their results for each commit. When one of them passed on the
@@ -3933,8 +3934,9 @@ their commits are on the branch it tests and no other card is open. With no fix 
 to check the latest commit.
 
 **Failed tests** and **Flaky tests** group the results by file. The first failed file opens for you.
-Open a row to read each test name and its first failure line. **Show output** opens the output when Conveyor
-kept it. **Open in Tests** opens the file in File Explorer. After 20 files, click **Show more** for the rest.
+Open a row to read each test name and its first failure line. **Show output** opens the output (or notes when none
+was kept). **Open in Tests** opens the file in File Explorer, or opens File Explorer with no file selected for a whole
+check. After 20 files, click **Show more** for the rest.
 A flaky test passed when it ran again. It does not stop the release.
 
 Other reasons stay under the step that stopped. The reasons show only while the version field has the version of that run.

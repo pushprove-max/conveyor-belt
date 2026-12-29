@@ -65,9 +65,16 @@ test('Last full test run never attributes old failures or reused files to a newe
   const relRuns = [{ kind: 'release', version: '1.67.0', state: 'failed', red: relRun.files.failed, flaky: 1, sha: 'rel1234' }];
   const [relLabel] = suiteSummary({ runs: relRuns }, relRun, newestRun({ runs: relRuns }, relRun));
   assert.equal(relLabel, '12 files fail');
-  // Without matching rel.alone, a case-level flaky count must never be subtracted from red.length (file count).
+  // Bug it catches (#4508 follow-up F2): an existing unflagged suite-runs.jsonl row written before red filtering
+  // kept 13 red paths for 12 failures and 1 flaky file after release-run skip cleared rel.alone. Without redFiltered
+  // or rel.alone, suiteSummary must neither claim 13 files fail nor subtract case-level flaky from red.length.
+  const old13 = { kind: 'release', version: '1.67.0', state: 'failed', red: relRun.files.failed, failed: 12, flaky: 1, sha: 'oldskip1' };
+  assert.deepEqual(summary({ runs: [old13] }), ['Failed', 'bad', '13 files listed, 1 flaky']);
   assert.deepEqual(summary({ runs: [{ kind: 'release', state: 'failed', red: ['a.test.sh', 'b.test.sh'], flaky: 2, sha: 'noalone' }] }),
-    ['2 files fail', 'bad', 'noalone']);
+    ['Failed', 'bad', '2 files listed, 2 flaky']);
+  // New rows marked redFiltered: true already exclude flaky-only files, so red.length is exact even when flaky > 0.
+  assert.deepEqual(summary({ runs: [{ kind: 'release', state: 'failed', red: ['a.test.sh', 'b.test.sh'], flaky: 2, redFiltered: true, sha: 'newrow' }] }),
+    ['2 files fail', 'bad', 'newrow']);
   // Bug it catches (E2): suiteSummary must count flaky cases that share a file with a repeat failure.
   assert.deepEqual(summary({ last: { state: 'flaky', kind: 'run', sha: 'mix1234', cases: [
     { file: 'mix.test.ts', case: 'mix.test.ts: fail', verdict: 'fix' },
