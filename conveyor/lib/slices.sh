@@ -3,7 +3,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # The rule Split large issues (the control record's rules.split: off, shadow or on; on by default). card() asks
 # splitcheck() once, after the card takes up any kept patch (resumeplan(), lib/card.sh), and before the build, for an issue of its own (not a main-red fix
 # card, issue 0, nor a branch). Its issue is left out when it is a follow-up (the pack's follow-up label: the slices of
-# a split issue have it too), or when a split line of the card records or the retried lines already holds the same
+# a split issue have it too), or when a non-failed split line of the card records or the retried lines already holds the same
 # text of it (hash: the git hash of its title, a newline and its body): an issue is checked again only once it has
 # been edited, or when it has SPLIT_TRIES blocked cards or more, once for each text of the issue (a forced check, below).
 # Code first: the issue's size (SPLITSIZE: the items of its Done when section, the file paths and area labels it names,
@@ -20,7 +20,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # A slice over split.doneWhen also gets one retry. A valid second split stands with the excess in its reason.
 # A forced check (splitforce()): an issue with SPLIT_TRIES blocked cards or more, given back by `retry`, is given to the
 # judge whatever its hash line and its size say, with the block reason of its last two blocked cards in the prompt (and that
-# their work is gone, if `retry --fresh` dropped it after them), and its line holds forced: true. It is made once for each text of the issue, and not when the kept patch of the last
+# their work is gone, if `retry --fresh` dropped it after them), and its line holds forced: true. A failed check does not count toward the one check per text. No check runs when the kept patch of the last
 # blocked card waits only for the owner's yes (yeskept(), lib/issues.sh) or was given back by review-land. Any answer
 # but a valid split builds the issue whole, as the rest of this rule does. One whose card lands a yeskept() patch is not checked.
 # An applied patch skips the check (verdict kept, with no hash or size).
@@ -122,6 +122,7 @@ SPLITTYPES="$DWFULLSUITE"'def nums: type == "array" and all(.[]; type == "number
 SPLITREAD="$SPLITTYPES"'
   def active: map(gsub("\\s+"; " ") | select(fullsuiteitem($ARGS.named.fullcmds // []) | not));
   def ds($x): $x | map("D\(.)") | join(", ");
+  def in_folder($folder): ($folder | endswith("/")) and startswith($folder);
   ($ARGS.named.owned // []) as $owned
   | . as $raw | (index("{")) as $s | (rindex("}")) as $e | select($s != null and $e != null and $s < $e) | .[$s:$e + 1] | fromjson? | objects
   | (.why | if type == "string" then .[0:300] else "" end) as $why
@@ -140,11 +141,13 @@ SPLITREAD="$SPLITTYPES"'
        | ($c | group_by(.) | map(select(length > 1) | .[0])) as $twice
        | if $miss != [] then "no slice covers \(ds($miss))"
          elif $twice != [] then "more than one slice covers \(ds($twice))"
-         elif any(.slices[]; .files | (strs | not) or any(.[]; any(split("/")[]; IN("", ".", ".."))))
+         elif any(.slices[]; .files | (strs | not) or any(.[]; rtrimstr("/") | . == "" or any(split("/")[]; IN("", ".", ".."))))
          then "each slice must list the files it changes by path from the repository root"
          else .slices as $parts | first($parts | to_entries[] | select((.value.doneWhen | active | length) == 1)
            | .key as $i | .value as $part | $part.dependsOn[]? as $dep
-           | $parts[$dep - 1].files[] as $file | select($part.files | index($file))
+           | $parts[$dep - 1].files[] as $file
+           | $part.files[] as $path
+           | select($file == $path or ($path | in_folder($file)) or ($file | in_folder($path)))
            | "slice \($i + 1) has one Done-when item and changes \($file) with slice \($dep). Merge them or keep the issue whole.") // null end end) as $bad
   | if $bad != null then {verdict: "invalid", why: $bad, answer: $raw[0:2000]}
     elif .verdict == "keep" then {verdict: "keep", why: $why}
@@ -216,7 +219,7 @@ splitread() { # <issue>
     && h=$(jq -j '.title // "", "\n", .body // ""' <<<"$issue" | git hash-object --stdin) && [ -n "$h" ] || return 2
 }
 # Whether splitcheck() is made to ask the judge for <issue> (text hash <hash>): SPLIT_TRIES blocked cards or more (distinct cards of its blocked lines that
-# `retry` gave back), no forced check of this text on record, and the kept patch of its last blocked card not yeskept() nor given back by review-land. Prints
+# `retry` gave back), no completed forced check of this text on record, and the kept patch of its last blocked card not yeskept() nor given back by review-land. Prints
 # {reasons: the block reasons of the last two blocked cards (300 characters each), dropped: whether a folder kept-dropped/<time>-<issue> (`retry --fresh`,
 # retry(), lib/issues.sh; not a card id's, testcardact()) is later than the older of those two} and succeeds. Bug: without dropped, a slice kept their tests and blocked; fails when no check is forced or the blocked cards cannot be read;
 # fails with 2 when the card lands the yeskept() patch (keptway() land: <issue json> is its kept body with approval lines added): its approval line changed the hash, and a split would leave that patch.
@@ -227,7 +230,7 @@ splitforce() { # <issue> <hash> <issue json>
   [ "$(jq 'length' <<<"$b" 2>/dev/null)" -ge "$SPLIT_TRIES" ] 2>/dev/null || return 1
   [ -z "$prev" ] || ! { yeskept "$prev" || [[ $(jq -r '.by' <<<"$prev") =~ ^(owner|review)-land$ ]]; } || return 1
   [ "$({ recs; olds; } 2>/dev/null | grep -F "\"$2\"" | jq -Rn --argjson n "$1" --arg h "$2" \
-    'any(inputs | fromjson? | objects; .step == "split" and .issue == $n and .split.hash == $h and .split.forced == true)' 2>/dev/null)" != true ] || return 1
+    'any(inputs | fromjson? | objects; .step == "split" and .issue == $n and .split.hash == $h and .split.verdict != "failed" and .split.forced == true)' 2>/dev/null)" != true ] || return 1
   t=$(jq -r '.[-2:][0].time // "" | gsub("[-:]"; "")' <<<"$b") || return 1 # the folder name's form, 20261202T181200Z
   for d in "$ST"/kept-dropped/*-"$1"; do [[ -d "$d" && "${d##*/}" =~ ^([0-9]{8}T[0-9]{6}Z)-$1$ && -n "$t" && "${BASH_REMATCH[1]}" > "$t" ]] && { dr=true; break; }; done
   jq -c --argjson dr "$dr" '{reasons: (.[-2:] | map((.reason // "")[0:300])), dropped: $dr}' <<<"$b"
@@ -337,7 +340,7 @@ splitcheck() { # <card> <issue> [resume mode] [prior card]: 0 to build, 1 when s
   fi
   [ -n "$res$gone" ] || force=$(splitforce "$2" "$h" "$issue") || { [ $? = 2 ] && return 0; force=''; } # a forced check passes over the hash check and the limits; 2: no check
   [ -n "$res$gone$force" ] || [ "$({ recs; olds; } 2>/dev/null | grep -F "\"$h\"" | jq -Rn --argjson n "$2" --arg h "$h" \
-    'any(inputs | fromjson? | objects; .step == "split" and .issue == $n and .split.hash == $h)' 2>/dev/null)" != true ] || return 0
+    'any(inputs | fromjson? | objects; .step == "split" and .issue == $n and .split.hash == $h and .split.verdict != "failed")' 2>/dev/null)" != true ] || return 0
   [ -n "$res" ] || packget split.doneWhen t1 split.files t2 split.areas t3 split.chars t4 || return 0
   fc=$(fullsuitecmds) && ow=$(splitowned "$fc" "$size") || { [ -n "$res" ] || return 0; splitstop "$1" "$2" "the project pack could not be read for the planned split of #$2"; return 1; }
   if [ -n "$res" ]; then : # the plan's split

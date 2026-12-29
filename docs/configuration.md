@@ -1403,15 +1403,17 @@ The rule **Split large issues** on the Rules tab sets what Conveyor does with a 
 has three settings: Off, Shadow and On. On is the default for a new project. A project that set the rule keeps its
 own setting. `conveyor.sh control rules split=shadow` sets Shadow, `split=off` sets Off and `split=on` sets On.
 
-Conveyor checks an issue one time, when it picks the issue and before the card builds it. It checks the issue again
-only after you edit its title or body, and when two or more cards of the issue have blocked. It does not check follow-ups, the
+Conveyor checks an issue when it picks it, before the card builds it. If the check fails, Conveyor tries again
+the next time it picks the issue. After a completed check, Conveyor checks again only if you edit the title or
+body or if two or more cards of the issue have blocked. It does not check follow-ups, the
 slices of a split issue, or fix cards that have no issue. A retry that starts from a kept patch skips the check,
 also when Conveyor applies the patch with a three-way merge.
 
 The check for an issue with two or more blocked cards ignores the limits below and always asks the judge. The judge also gets
 why each of the last two blocked cards stopped, and is told that Conveyor built the issue twice and nothing landed.
 If `retry --fresh` dropped the work of those cards after they blocked, the judge is also told that this work is on no
-branch, and that each slice names only files as they are on main and what the slice builds itself. Conveyor makes this check one time for each text of the issue. It does not make it when the kept patch of the last
+branch, and that each slice names only files as they are on main and what the slice builds itself. Conveyor counts
+only completed checks toward the limit of one such check per issue text. It skips the check when the kept patch of the last
 blocked card waits only for your yes. In Shadow, the card's `split` line
 records the verdict and the card builds the issue. In On, a split is filed as below, and no slice takes the kept patch
 of a blocked card. For any other answer, Conveyor builds the issue as one card. The `split` line of this check holds
@@ -1457,13 +1459,14 @@ The judge answers keep, or split into 2 to 6 slices:
 - Each active Done-when item of the issue (other than Conveyor-owned full-suite commands) is in exactly one slice.
 - Each slice is a complete change that works alone, never half a feature.
 - A slice that changes the same code as an earlier slice gets a `Depends on:` line for that slice.
-- Each slice lists the files it will change. If only one Done-when item remains in a slice, Conveyor rejects
+- Each slice lists the files it will change. A folder path ending in `/` includes all files under it.
+  If only one Done-when item remains in a slice, Conveyor rejects
   the split if that slice shares a file with any slice it depends on.
 
 When the answer breaks one of these rules, or holds no JSON object, Conveyor asks the judge one more time. The second
 prompt keeps the first prompt and adds the reason and the first answer. Conveyor checks the second answer with the same
 rules and timeout. If the second answer breaks a rule too, or the call fails, Conveyor keeps the issue whole. Conveyor
-does not ask again when the first call fails or times out, or when the judge answers keep. The card's `split` line
+does not ask again on that card when the first call fails or times out, or when the judge answers keep. The card's `split` line
 records the final verdict, the slices and the reason, and always includes `tokens` (zero counts by default). When
 Conveyor asked the judge twice, the line also has `first` with the first reason and answer, and `sec`, `tokens` and
 `usage` hold the sums of both calls. When Conveyor asked the judge, the line also has the judge's model and the seconds
