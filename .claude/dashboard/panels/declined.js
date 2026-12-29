@@ -498,7 +498,10 @@
         }
         explanation.append(...why(x, h, ns));
         li.append(head, explanation);
-        if (reviewed) li.append(reviewed);
+        if (reviewed) {
+          reviewed.dataset.key = JSON.stringify([x.repo, x.card, x.review, x.finding]);
+          li.append(reviewed);
+        }
         if (x.dismissed) {
           const m = h('p', 'row-meta mark');
           m.append(h('span', null, `Dismissed by ${x.dismissed.by || 'no one named'}`), ctx.since(x.dismissed.time, ' ago'));
@@ -523,7 +526,7 @@
       const dock = el.querySelector('.declined-dock') || h('div', 'vfy-dock declined-dock');
       dock.setAttribute('role', 'region');
       dock.setAttribute('aria-label', 'Bulk selection actions');
-      const count = h('span', 'sel-count');
+      const count = dock.querySelector('.sel-count') || h('span', 'sel-count');
       const clear = h('button', 'btn btn-quiet sel-clear', 'Clear');
       clear.type = 'button';
       clear.addEventListener('click', () => {
@@ -609,7 +612,7 @@
       // The collector gives them newest first. A row is kept by its line (repo:id): "Show 5 more" adds the new rows
       // under the ones shown, which stay the same nodes and keep an open F-number explanation; the focus moves to the
       // first new row. A row kept whose line, the lines its reason may name, its answer or its "Expires in" note (tick)
-      // changed shows it as drawn now (ctx.patchRow); an unchanged one is left as it is, so the F-number explanation the
+      // changed shows it as drawn now. An unchanged one is left as it is, so the F-number explanation the
       // owner opened stays open.
       const sig = (x, ns) => { const k = key(x); return JSON.stringify([x, refSig(x, ns), busy.has(k), filed.has(k), said.get(k) || '', soon(Date.parse(x.time) + KEEP - ctx.now())]); };
       const rows = (list, ls) => ctx.list(list, ls, key, (x) => {
@@ -618,7 +621,14 @@
       }, (li, x) => {
         if (li.fresh) { li.fresh = false; return; }
         const ns = near(x, ix), s = sig(x, ns);
-        if (li.sig !== s) { li.sig = s; ctx.patchRow(li, row(x, ns)); }
+        if (li.sig === s) return;
+        li.sig = s;
+        const fresh = row(x, ns);
+        const kept = li.querySelector(':scope > .finding-lines');
+        // The toggle handler owns the fold's body, including a read still in flight.
+        li.className = fresh.className;
+        ctx.patch(li, Array.from(fresh.children, (child) =>
+          kept && child.dataset.key === kept.dataset.key ? kept : child));
       });
       const listKey = view ? `declined:${view}` : 'declined';
       const kept = el.querySelector(`:scope > .show-more[data-list="declined:${listKey}"]`);

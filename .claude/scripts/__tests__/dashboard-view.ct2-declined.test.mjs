@@ -70,6 +70,42 @@ test('Equal line ids across projects must not share a checkbox, detail or build 
   assert.deepEqual(w.posts.map((x) => x.body), [{ action: 'build', args: ['a'], repo: 'other' }]);
 });
 
+test('Show every line must not blank the selection count or detach later updates', async () => {
+  const [, p] = await opened([line('a', T0), line('b', T0)]);
+  const count = () => p.querySelector('.declined-dock .sel-count').textContent;
+  p.querySelector('.declined-summary input').click();
+  act(p, 'declined-all').click();
+  assert.equal(count(), '1 declined findings selected');
+  p.querySelector('.declined-summary input:not(:checked)').click();
+  assert.equal(count(), '2 declined findings selected');
+});
+
+test('A refused dismissal must not empty Reviewed lines or a redraw reopen a closed fold', async () => {
+  const review = iso(T0);
+  const [w, p, d] = await opened([line('a', T0), { ...line('b', T0), review }]);
+  const excerpts = [{ at: 'b.txt:2', review, from: 2, lines: ['return id;'] }];
+  w.excerptsReply = { ok: true, json: async () => ({ excerpts }) };
+  w.reply = { ok: false, status: 409, text: async () => 'refused' };
+  p.querySelectorAll('.declined-pick')[1].click();
+  await settle();
+  const fold = () => p.querySelector('.finding-lines');
+  assert.match(fold().textContent, /return id;/);
+  const dismiss = act(fold().closest('li'), 'dismiss');
+  dismiss.click();
+  dismiss.click();
+  await settle();
+  assert.match(p.textContent, /Not dismissed: refused/);
+  assert.equal(fold().open, true);
+  assert.match(fold().textContent, /return id;/);
+  fold().open = false;
+  const updated = clone(d);
+  updated.panels.declined.data.lines[1].why = 'changed reason';
+  next(w, updated);
+  await settle();
+  assert.match(p.textContent, /changed reason/);
+  assert.equal(fold().open, false);
+});
+
 test('Dismiss selected cannot reuse confirmation after swapping projects or send unchecked lines', async () => {
   const [w, p] = await opened([line('a', T0), { ...line('a', T0), repo: 'other' }, line('b', T0)]);
   const [a, other] = p.querySelectorAll('.declined-summary input');

@@ -1045,13 +1045,15 @@ Each row shows the priority, project, issue, who declined the finding, the time 
 the file and line when given. In the last two days, the time left changes from days to a countdown.
 Click a finding to open its details just below the row. Read **Reviewer proof** when the reviewer gave
 proof, **Why it was declined** and **Reviewed lines**. The first finding opens when you enter the list.
+When the Board refreshes the same finding, **Reviewed lines** stays open or closed as you left it.
 When a new finding arrives, keyboard focus stays on the issue link or finding you were on if it is
 still in the list. If you open a local issue from the list or the details, press **Escape** to close
 the drawer and return focus to the issue button.
 
 Use the boxes to select open lines. **Select all visible** checks every open line in view.
 **Invert** switches each of those boxes. **Clear** removes all selections. The bar at the bottom
-shows how many lines you selected. Click **Dismiss n** twice to dismiss just those lines.
+shows how many lines you selected, even when you switch to **Show every line**.
+Click **Dismiss n** twice to dismiss just those lines.
 
 **Dismiss all shown (n)** dismisses the open lines in view for good. **Dismiss all (n)** dismisses
 every line in **Open ≤7d**, including lines beyond the current page.
