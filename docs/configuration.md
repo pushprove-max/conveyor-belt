@@ -2399,10 +2399,10 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   This includes P3 findings even with `p3fix=off`.
   Select **Judge P0/P1** or run `conveyor.sh control judge skip-p01 off` to have the judge check these reviews too.
   `conveyor.sh control judge skip-p01 on` restores the default. P2, P3 and untagged findings alone do not skip the judge,
-- the levels at which the judge can decline a finding as a rare case (`conveyor.sh control judge rare <level>...`,
-  P2 or P3, or May decline as a rare case on the Rules tab). P0 and P1 stay off even if selected. A rare case is a finding whose proof needs an input, timing or setup that the project runs only
-  rarely. At each other level, "rare case" is no reason to decline. `conveyor.sh control judge rare none` clears the
-  levels. The default is none: the judge declines no finding as a rare case,
+- the levels at which the judge can decline a finding as a rare case. Select P2, P3 or both under **May decline as a
+  rare case** on the Rules tab or use `conveyor.sh control judge rare <level>...`. The command rejects P0 and P1.
+  A rare case is a finding whose proof needs an input, timing or setup that the project runs only rarely.
+  `conveyor.sh control judge rare none` clears the levels. By default, the judge declines no finding as a rare case,
 - the light judge (`conveyor.sh control judge light [<cli>] <model> [effort]`). **Skip P0/P1** applies to both judges.
   For reviews that need a judge, the light judge takes the place of the main judge (the project's judge, a picked judge
   or a judge set with `control card`) if there is no P0 finding and the change touches no file of the pack's `pipelineFiles`.

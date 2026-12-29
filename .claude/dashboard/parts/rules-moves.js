@@ -343,7 +343,7 @@
   }
   // The Judge row's "May decline as a rare case": the valid levels in order, those the record c holds, and the
   // `control judge` argument list (`rare <levels>` or `rare none`). Shared with panels/rules.js's Undo.
-  const RARE_LEVELS = ['P0', 'P1', 'P2', 'P3'];
+  const RARE_LEVELS = ['P2', 'P3'];
   const rareLevels = (c) => RARE_LEVELS.filter((p) => list(c.judgeRare).includes(p));
   const rareArgs = (levels) => ['rare'].concat(levels.length ? levels : ['none']);
   // One switch a level, pressed for each level of the record c's judgeRare, and "no level" said when it has none.

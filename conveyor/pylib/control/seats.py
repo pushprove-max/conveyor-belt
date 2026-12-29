@@ -22,7 +22,7 @@ from .jq import Fails, alt, dot, first, getpath, index, same, setpath
 # A model a seat is set to with its CLI: one word that starts with a letter or a digit, so no CLI reads it as an option.
 MODEL = re.compile(r"[A-Za-z0-9][\]A-Za-z0-9._:/@\[-]{0,191}")
 KIND = re.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
-LEVEL = re.compile("P[0-3]")
+LEVEL = re.compile("P[23]")
 SEATS = ("builder", "reviewer", "judge")
 CLIS = ("claude", "codex", "opencode", "antigravity")
 SEAT_ORDER = {
@@ -167,7 +167,7 @@ def judgelight(c, args, o):
 
 
 def judgeway(c, args, o):
-    """judge [skip-p01] on|off, judge always [<kind>...], judge rare <P0-P3>...|none and judge light (judgelight()); False for
+    """judge [skip-p01] on|off, judge always [<kind>...], judge rare <P2|P3>...|none and judge light (judgelight()); False for
     any other judge action."""
     if args[0] == "light":
         judgelight(c, args, o)
