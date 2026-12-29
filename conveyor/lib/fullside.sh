@@ -3,28 +3,36 @@
 # side by side in parallel mode (fullside()). Sourced by lib/fulltest.sh.
 # One run of <unit> alone in <worktree> (fullalone()), printed as `<result><TAB><what it says>`: empty when it passed,
 # code when it failed with no words outside the code (FULL_OUTSIDE) in its output, else why it failed or is unknown.
-fullonce() { # <worktree> <testfails() of the run> <unit>
-  local r v='' tf why
-  r=$(fullalone "$1" "$2" "$3") || { printf 'failed\tnot known: could not start the isolated rerun\n'; return; }
+# With [release] set (release-prep's rerun), keep pre-#4498 behavior: any failed rerun without FULL_OUTSIDE returns
+# failed\tcode without reclassifying own-limit timeouts or not-started reruns through testfails().
+fullonce() { # <worktree> <testfails() of the run> <unit> [release]
+  local r v='' tf why gr=0
+  r=$(fullalone "$1" "$2" "$3") || {
+    [ -n "${4:-}" ] || { printf 'failed\tnot known: could not start the isolated rerun\n'; return; }
+    r=failed
+  }
   case $r in
     timeout) v="it timed out alone, under load" ;;
     killed) v="it was killed" ;;
     failed)
       if v=$(grep -Eio -m 1 "$FULL_OUTSIDE" "$1.test" 2>/dev/null); then
         v="the machine, the network or a missing program: ${v%%$'\n'*}"
-      elif [ "$?" != 1 ]; then
-        v="not known: could not read the isolated rerun output"
-      elif ! tf=$(testfails "$1.test" 1 test.full 2>/dev/null) \
-        || ! why=$(jq -r 'if (.notRun // []) != [] or (.host // []) != [] then "notstart"
-          elif (.ownLimit // []) != [] or any(.files[]?.cases[]?; .timedOut == true) then "timeout"
-          else "code" end' <<<"$tf"); then
-        v="not known: could not read the isolated rerun result"
       else
-        case $why in
-          timeout) r=timeout; v="it timed out alone, under load" ;;
-          notstart) v="not known: the isolated rerun did not start" ;;
-          *) v=code ;;
-        esac
+        gr=$?
+        if [ -n "${4:-}" ]; then v=code
+        elif [ "$gr" != 1 ]; then v="not known: could not read the isolated rerun output"
+        elif ! tf=$(testfails "$1.test" 1 test.full 2>/dev/null) \
+          || ! why=$(jq -r 'if (.notRun // []) != [] or (.host // []) != [] then "notstart"
+            elif (.ownLimit // []) != [] or any(.files[]?.cases[]?; .timedOut == true) then "timeout"
+            else "code" end' <<<"$tf"); then
+          v="not known: could not read the isolated rerun result"
+        else
+          case $why in
+            timeout) r=timeout; v="it timed out alone, under load" ;;
+            notstart) v="not known: the isolated rerun did not start" ;;
+            *) v=code ;;
+          esac
+        fi
       fi ;;
   esac
   printf '%s\t%s\n' "$r" "$v"
@@ -62,7 +70,7 @@ fullside() { # <worktree> <commit> <testfails() of the run> <units, a line each>
     ( c=$d/$k
       out=$({ git worktree add -q --detach "$c" "$2" && deps "$c"; } 2>&1 < /dev/null) \
         || { printf 'failed\tits worktree copy could not be made: %s\n' "$(tr '\t\n' '  ' <<<"${out:0:300}")" > "$c.runs"; exit 0; }
-      fullonce "$c" "$3" "$u" > "$c.runs"
+      fullonce "$c" "$3" "$u" "${6:-}" > "$c.runs"
       git worktree remove --force "$c" ) > /dev/null 2>&1 < /dev/null &
     job[$!]=$k
   done <<<"$4"

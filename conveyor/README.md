@@ -3372,9 +3372,13 @@ Conveyor groups cases by test file area. It uses the first area for the file in 
 then the area from `labels.areaPaths` if the map gives none, then `other`. Each issue lists up to 10 cases
 in one area, with each failure line, rerun, cause and Done-when item. It gets the pack's second priority (P1).
 
-Conveyor skips cases that an open issue or fix card already names. It adds new cases as comments to the
-area's newest open full test issue. A run opens at most 5 issues. The run's line in `fulltest.jsonl` lists
-the cases left out with their batch numbers (`leftOutBatch`). The last log line gives the number of batches left out.
+Conveyor skips cases that an eligible open issue or fix card already names. It skips held unreleased issues,
+released issues flagged as edited after release, and unreleased outside-contributor or unqueued-collaborator issues. For a
+released issue with a saved body checksum, it checks the title and body kept at release, and skips the issue with
+a warning if the saved title is missing. For an owner-authored released issue with only a release time, it uses
+the live title and body. It adds new cases as comments to the area's newest open full test issue. A run opens at
+most 5 issues. The run's line in `fulltest.jsonl` lists the cases left out with their batch numbers
+(`leftOutBatch`). The last log line gives the number of batches left out.
 
 The run lists declined cases and other failures it could not confirm under `unconfirmed`, with the failure
 line and reason. The Board shows each failed case and its result. In a release, a case that fails its

@@ -213,6 +213,96 @@ t_fullfixoutsider() {
     || fail "a held or outsider issue suppressed a fix: $(cat "$T/$CASE/run.out" "$STUB/filed" 2>&1)"
 }
 
+# Bug: fullopen() trusted live edited titles/bodies, ignored changed flags, kept released issues with no saved title, or dropped released issues held by askhold() (F1, E1, E3, E10, E11).
+t_fullfixreleasededit() {
+  setup "$(jq -cn '[
+    {number: 8, title: "Support 8", body: "Fix a.test: one", createdAt: "2026-01-01T00:00:00Z", labels: [], authorAssociation: "NONE"},
+    {number: 9, title: "Support 9", body: "Fix b.test: two", createdAt: "2026-01-01T00:00:00Z", labels: [], authorAssociation: "NONE"},
+    {number: 10, title: "Support 10", body: "Fix c.test: three", createdAt: "2026-01-01T00:00:00Z", labels: [], authorAssociation: "NONE"},
+    {number: 11, title: "Support 11", body: "Fix d.test: four", createdAt: "2026-01-01T00:00:00Z", labels: [], authorAssociation: "NONE"},
+    {number: 12, title: "Support 12", body: "Fix e.test: five", createdAt: "2026-01-01T00:00:00Z", labels: [], authorAssociation: "NONE"},
+    {number: 13, title: "Fix f.test: six", body: "Original support body", createdAt: "2026-01-01T00:00:00Z", labels: [], authorAssociation: "NONE"},
+    {number: 14, title: "Support 14", body: "Fix g.test: seven", createdAt: "2026-01-01T00:00:00Z", labels: [], authorAssociation: "NONE"}]')"
+  fx_in 'mkdir -p "$RELBODIES"
+    printf "Original support body" > "$RELBODIES/8.md" && printf "Support 8" > "$RELBODIES/8.title"
+    printf "Fix b.test: two" > "$RELBODIES/9.md" && printf "Support 9" > "$RELBODIES/9.title"
+    printf "Fix c.test: three" > "$RELBODIES/10.md" && printf "Support 10" > "$RELBODIES/10.title"
+    printf "Fix e.test: five" > "$RELBODIES/12.md" && printf "Support 12" > "$RELBODIES/12.title"
+    printf "Original support body" > "$RELBODIES/13.md" && printf "Support 13" > "$RELBODIES/13.title"
+    printf "Fix g.test: seven" > "$RELBODIES/14.md"
+    s8=$(p_sha256 < "$RELBODIES/8.md"); s9=$(p_sha256 < "$RELBODIES/9.md")
+    s10=$(p_sha256 < "$RELBODIES/10.md"); s12=$(p_sha256 < "$RELBODIES/12.md")
+    s13=$(p_sha256 < "$RELBODIES/13.md"); s14=$(p_sha256 < "$RELBODIES/14.md")
+    jq -c --arg s8 "$s8" --arg s9 "$s9" --arg s10 "$s10" --arg s12 "$s12" --arg s13 "$s13" --arg s14 "$s14" \
+      '\''.released = {
+        "8": {at: "2026-01-02T00:00:00Z", sum: $s8},
+        "9": {at: "2026-01-02T00:00:00Z", sum: $s9, changed: "outsider"},
+        "10": {at: "2026-01-02T00:00:00Z", sum: $s10},
+        "11": "2026-01-02T00:00:00Z",
+        "12": {at: "2026-01-02T00:00:00Z", sum: $s12},
+        "13": {at: "2026-01-02T00:00:00Z", sum: $s13},
+        "14": {at: "2026-01-02T00:00:00Z", sum: $s14}}'\'' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+    locked askhold c-ask 10 >/dev/null || exit 1
+    jq -cn '\''["a.test: one","b.test: two","c.test: three","d.test: four","e.test: five","f.test: six","g.test: seven"][] | {case: ., line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix"
+    fullfix HEAD "$STUB/fix" 2>"$STUB/err"'
+  jq -se 'length == 1 and (.[0].body | [scan("(?m)^Case: (.*)$") | .[0]]) == ["a.test: one","b.test: two","d.test: four","f.test: six","g.test: seven"]' "$STUB/filed" >/dev/null \
+    && jq -e '(map(select(.issue == 10) | .case) == ["c.test: three"]) and (map(select(.issue == 12) | .case) == ["e.test: five"])' "$T/$CASE/run.out" >/dev/null \
+    && grep -q '#14' "$STUB/err" \
+    || fail "an edited, changed, unverified, or titleless released issue suppressed a fix, #14 had no warning, or an unedited or question-held released issue (#10, #12) did not: $(cat "$T/$CASE/run.out" "$STUB/err" "$STUB/filed" 2>&1)"
+}
+
+# Bug: fullopen() read control.json twice, so `control hold` between eligibility and relfixtexts() let an edited released issue suppress a fix (E2, E7).
+t_fullfixholdrace() {
+  local pid rc=0 evp
+  setup "$(jq -cn '[
+    {number: 15, title: "Support 15", body: "Fix h.test: eight", createdAt: "2026-01-01T00:00:00Z", labels: [], authorAssociation: "NONE"}]')"
+  fx_in 'mkdir -p "$RELBODIES"
+    printf "Original support body" > "$RELBODIES/15.md" && printf "Support 15" > "$RELBODIES/15.title"
+    s15=$(p_sha256 < "$RELBODIES/15.md")
+    jq -c --arg s15 "$s15" '\''.released = {"15": {at: "2026-01-02T00:00:00Z", sum: $s15}}'\'' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"'
+  [ "$RC" = 0 ] || fail "fixture setup failed: $(cat "$T/$CASE/run.out")"
+  ev_open at && ev_open go || fail "race barrier setup failed"
+  # Pause fullfix() after its first control read so the test runs the real `control hold 15` command from outside
+  # before resuming; a second control read inside relfixtexts() would then see #15 unreleased and trust its live body.
+  ( fx_in 'EV_FD=()
+      eval "$(declare -f ctl | sed '\''1s/^ctl/_orig_ctl/'\'')"
+      ctl() {
+        local out; out=$(_orig_ctl "$@") || return $?
+        if [ ! -e "$STUB/paused" ]; then
+          : > "$STUB/paused"
+          ev_signal at
+          ev_wait go || return 1
+        fi
+        printf "%s\n" "$out"
+      }
+      jq -cn '\''{case: "h.test: eight", line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix"
+      fullfix HEAD "$STUB/fix"'; exit "$RC" ) & pid=$!
+  ev_wait at "$(loadlimit 10)" \
+    || { kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fail "fullfix() did not pause after its control read: $(cat "$T/$CASE/run.out" 2>&1)"; }
+  loop control hold 15 >/dev/null || { ev_signal go || :; wait "$pid" || :; fail "control hold 15 failed"; }
+  ev_signal go || :
+  wait "$pid" || rc=$?
+  [ "$rc" = 0 ] && jq -e '.held | index(15) != null' "$ST/control.json" >/dev/null \
+    && jq -se 'length == 1 and (.[0].body | [scan("(?m)^Case: (.*)$") | .[0]]) == ["h.test: eight"]' "$STUB/filed" >/dev/null \
+    || fail "control hold after fullopen()'s control read let the edited body suppress a fix (rc=$rc): $(cat "$T/$CASE/run.out" "$STUB/filed" 2>&1)"
+}
+
+# Bug: release-prep reruns reclassified an engine case's own timeout (exit 1) as timeout with an outside-code reason (F2).
+t_fullreleasetimeout() {
+  setup '[]'
+  fx_in 'relrec() { :; }; deps() { :; }
+    fullalone() {
+      mkdir -p "$1.testlog"
+      printf "FAIL [slow]: timed out after 5 s (its file'\''s # timeout: line); the case and its process group were stopped\n" > "$1.test"
+      echo failed
+    }
+    s=$(CONVEYOR_SUITE_MODE=serial fulljudge "$STUB/isolated" HEAD suite '\''{"files":[{"file":"a.test","cases":[{"name":"slow","line":"x"}]}]}'\'' "release 1.0.0") || exit 1
+    p=$(SH_KIND=local CONVEYOR_SUITE_MODE=parallel CONVEYOR_SUITE_AT_ONCE=1 fulljudge "$STUB/isolated" HEAD suite '\''{"files":[{"file":"a.test","cases":[{"name":"slow","line":"x"}]}]}'\'' "release 1.0.0") || exit 1
+    jq -cn --argjson s "$s" --argjson p "$p" '\''{serial: $s, parallel: $p}'\'''
+  jq -e 'all(.serial, .parallel; length == 1 and .[0].verdict == "failed" and .[0].runs == ["failed"] and (.[0].why | contains("outside the code") | not) and (.[0].why | contains("timed out alone") | not))' "$T/$CASE/run.out" >/dev/null \
+    || fail "release-prep rerun altered own-limit timeout result: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug: an unpushed local commit with no landed card falsely claimed the failure happened on GitHub.
 t_fullcauseunpushed() {
   setup '[]'

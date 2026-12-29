@@ -3,25 +3,41 @@
 # lib/areabatch.sh (for NAMEMATCHJQ, fullarea() and areabatch()).
 FULL_FIX_LIMIT=5
 # Open issues and open Tests page cards, including cards with no GitHub number.
-# Drop held issues (except debug fixes filed by File this fix / testissue() in $TAFILED and not in handHeld, as
-# relfixheld() in lib/relfixcards.sh keeps its own held issues) and unreleased outside-contributor or
-# unqueued-collaborator issues, and keep Tests page cards using the release reader's card state rules with the
-# individual card id.
+# Drop released issues flagged as edited after release, held unreleased issues (except debug fixes filed by File this
+# fix / testissue() in $TAFILED and not in handHeld, as relfixheld() in lib/relfixcards.sh keeps its own held issues),
+# and unreleased outside-contributor or unqueued-collaborator issues. Released issues (including those held while a
+# card's question or split stays open, which keep their release entry) are read by the body and title kept at
+# release (relfixtexts() and reltitle(), lib/relfix.sh) using one control record snapshot for eligibility and text
+# checks. Keep Tests page cards using the release reader's card state rules with the individual card id.
 fullopen() {
-  local cs ce c is ow=${PACKOWNERS:-[]} ta='{}'
+  local cs ce c is ow=${PACKOWNERS:-[]} ta='{}' ns n t titles='{}'
   is=$(NOFAR=1 openissues number,title,body,authorAssociation) && c=$(ctl) || return 1
   [ ! -e "$TAFILED" ] || ta=$(jq -cs '[.[] | objects | select(.event == "filed" and (.issue | type) == "number" and (.file | type) == "string") | {key: (.issue | tostring), value: .file}] | from_entries' "$TAFILED") || return 1
-  jq -ce --argjson ow "$ow" --argjson ta "$ta" --slurpfile c <(printf '%s' "$c") "$OPENEDBY$NAMEMATCHJQ"'
+  is=$(jq -ce --argjson ow "$ow" --argjson ta "$ta" --slurpfile c <(printf '%s' "$c") "$OPENEDBY$NAMEMATCHJQ"'
     def isdebugfix($ta):
       ($ta[.number | tostring]) as $f
       | $f != null
         and (.title | strings | startswith("Fix "))
         and (.body | strings | test("^A debug run of the case \"[^\n]+\" of " + ($f | esc) + " \\("));
-    [.[] | select(($c[0].released[.number | tostring] != null)
-      or (((.number | IN(($c[0].held // [])[]) | not)
-          or (isdebugfix($ta) and (.number | IN(($c[0].handHeld // [])[]) | not)))
-        and openedby($ow).role != "outside"
-        and ((.number | IN(($c[0].startSeen // [])[])) or (heldnew($ow; $c[0]) | not))))]' <<<"$is" || return 1
+    [.[] | ($c[0].released[.number | tostring] // null) as $r
+      | select((($r | type) != "object" or $r.changed == null)
+        and (($r != null)
+          or (((.number | IN(($c[0].held // [])[]) | not)
+              or (isdebugfix($ta) and (.number | IN(($c[0].handHeld // [])[]) | not)))
+            and openedby($ow).role != "outside"
+            and ((.number | IN(($c[0].startSeen // [])[])) or (heldnew($ow; $c[0]) | not)))))]' <<<"$is") \
+    && is=$(relfixtexts "$is" "$c") || return 1
+  ns=$(jq -r --slurpfile c <(printf '%s' "$c") '.[] | ($c[0].released[.number | tostring] // null) as $r
+    | select(($r | type) == "object" and ($r.sum | type) == "string" and $r.sum != "") | .number' <<<"$is") || return 1
+  for n in $ns; do
+    if t=$(reltitle "$n"); then
+      titles=$(jq -c --arg k "$n" --arg t "$t" '.[$k] = $t' <<<"$titles") || return 1
+    else
+      titles=$(jq -c --arg k "$n" '.[$k] = null' <<<"$titles") || return 1
+    fi
+  done
+  is=$(jq -c --slurpfile t <(printf '%s' "$titles") '$t[0] as $t | map((.number | tostring) as $k | if $t | has($k) | not then . elif $t[$k] == null then empty else .title = $t[$k] end)' <<<"$is") || return 1
+  printf '%s\n' "$is"
   [ -e "$TESTACTS/cards.json" ] || return 0
   cs=$(stdb ask lines cards) && ce=$(endedrecs) || return 1
   jq -ce --slurpfile c <(printf '%s\n%s' "$ce" "$cs") "$RELFIXJQ"'

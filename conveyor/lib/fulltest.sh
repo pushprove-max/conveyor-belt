@@ -495,7 +495,7 @@ fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
       # The pass before's logs go before this pass is named, so no pass is named beside another's logs.
       [ -z "${5:-}" ] || { relrec '.rerun = null'; rm -rf "$wt.testlog" "$wt.test"
         relrec --argjson p "$k" --argjson j "$judged" --argjson n "$n" --arg c "$name" '.rerun = {round: $p, case: $c, since: (now | todate), judged: $j, total: $n}'; }
-      l=$(fullonce "$wt" "$4" "$u")
+      l=$(fullonce "$wt" "$4" "$u" "${5:-}")
     fi
     while IFS=$'\t' read -r r v; do
       [ -n "$r" ] || continue
