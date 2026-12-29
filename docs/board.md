@@ -1018,6 +1018,9 @@ once, without "just added". A snapshot whose build began after that update repla
 in place. When the feed is down or stale, the Board shows the snapshot alone, with its age. A card that the loop picks
 shows on the belt at once, with its title, issue and step, and its issue leaves Queue. Until the next snapshot is made,
 it shows "new card: details come with the next snapshot" in place of its model, and it has no cost or track.
+The Board and Pulse show step changes while the snapshot builds. A card leaves the running list when it
+lands, blocks or closes. A landed card can still show on the belt while Conveyor pushes it or closes its
+issue. The next snapshot replaces the list and keeps changes that came in while it read the cards.
 
 While a loop runs, the Board reads the project's live data, history, host activity, CLI status and
 benchmark results with the same copy of Conveyor as the loop.

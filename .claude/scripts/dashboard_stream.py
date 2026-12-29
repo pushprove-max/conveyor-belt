@@ -67,7 +67,8 @@ def _load_sibling(name, path):
     return mod
 
 
-# Plain quoted filenames keep conveyor/tools/closure.sh following both sibling modules into the release set.
+# Plain quoted filenames keep conveyor/tools/closure.sh following sibling modules into the release set.
+_BELT = _load_sibling('dashboard_stream_belt', os.path.join(HERE, 'dashboard_stream_belt.py'))
 HOSTCACHE = _load_sibling('dashboard_hostcache', os.path.join(HERE, 'dashboard_hostcache.py'))
 _UNITS = _load_sibling('dashboard_stream_units', os.path.join(HERE, 'dashboard_stream_units.py'))
 UNITS_PARTS = _UNITS.UNITS_PARTS
@@ -607,7 +608,7 @@ class Feed:
         read_at = began(at_of(ev['snap'].get('snapshotAt')), now, took_of(ev), rec['ahead'])
         rec.update(snap=ev['snap'] if every is None else dict(ev['snap'], snapshotEvery=every), overlay=None, repoUrl=ev.get('repoUrl'), lastPushAt=ev.get('lastPushAt'),
                    up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=read_at, clocked=rec['ahead'] is not None, failed=None, failedAt=None,
-                   keptAt=None, loopNow=None, issuesNow=_kept_issues_now(rec, read_at))
+                   keptAt=None, loopNow=None, running=None, issuesNow=_kept_issues_now(rec, read_at))
 
     def take_same(self, rec, ev, now):
         # The host read a snapshot that is the same as the last one it sent (watch.py): the board keeps that one and its
@@ -680,6 +681,14 @@ class Feed:
             elif kind == 'error':
                 self.take_error(rec, ev, now)
                 changed = True
+            if rec['snap'] is not None and (kind == 'belt' or (kind == 'snapshot' and 'running' in ev)):
+                cards = ev.get('cards' if kind == 'belt' else 'running')
+                if isinstance(cards, list) and all(isinstance(c, dict) and isinstance(c.get('card'), str)
+                                                   and isinstance(c.get('step'), str) for c in cards):
+                    rec['running'] = cards
+                else:
+                    self.take_error(rec, {'error': f'invalid belt in {kind} line: {str(ev)[:200]}'}, now)
+                changed = True
             # Confirm the resulting read. A valid same line can still carry the kept snapshot's old date.
             if kind == 'snapshot' or rec['failed'] is not None:
                 rec.pop('beatAt', None)
@@ -716,6 +725,10 @@ class Feed:
         # line ends that, and its snapshot's own counts stand again.
         if rec.get('keptAt') is not None and rec.get('loopNow') is not None:
             snap = with_loop_now(snap, rec['loopNow'])
+        running = rec.get('running')
+        moved = set()
+        if running is not None:
+            snap, moved = _BELT.merge(snap, running)
         overlay = rec['overlay']
         if overlay is None:
             return snap
@@ -729,6 +742,8 @@ class Feed:
                 continue
             changed = True
             o = overlay.get(b.get('card'))
+            if b.get('card') in moved and isinstance(o, dict) and isinstance(o.get('live'), dict) and o['live'].get('step') != b.get('step'):
+                o = None
             if not isinstance(o, dict):
                 out_belt.append(dict(b, live=None))  # its step ended after the snapshot; the next snapshot has the step's line
                 continue
