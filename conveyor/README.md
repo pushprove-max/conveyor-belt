@@ -226,7 +226,7 @@ If Conveyor cannot find a light model, set the seat with the command above.
   card's own builder when you set it (`control card`). The project's judge then chooses the builder, reviewer and
   judge of the card, from the seat's pick list in `pick.<seat>` when the pack sets one: the models that the judge can
   give the seat, each with its effort range (the Board's Pick settings row, or `conveyor.sh pick models <seat>
-  <model>[=<min>-<max>]...`). Conveyor fits each choice to that list, or to the model catalogue for a seat with no list,
+  <model>[=<min>-<max>]...`). Conveyor fits each choice to that list, or to the model catalog for a seat with no list,
   and records it in `pick` as `asked`. The judge's call has its own `seats` line, which counts in
   the cost of the card. On Claude, the judge's call, as each call with no tools (the split check, doctor's call
   checks, the seat check and the proxy check), starts as a build session does, with the same shared arguments
@@ -680,7 +680,7 @@ case. A word that is not a level is refused, and the setting does not change.
 For reviews that need a judge, the light judge takes the place of the main judge (the project's judge, a picked judge
 or a judge set with `control card`) if there is no P0 finding and the change touches no file of the pack's `pipelineFiles`.
 Every project can use any model of any installed CLI (name its CLI if it is not in the
-catalogue and does not start with `claude-`, `gpt-`, `opencode:` or `gemini-`), and the effort must be one that the model takes (an Antigravity model takes the efforts that `agy models` lists for it); else the
+catalog and does not start with `claude-`, `gpt-`, `opencode:` or `gemini-`), and the effort must be one that the model takes (an Antigravity model takes the efforts that `agy models` lists for it); else the
 command refuses it and the setting does not change. With no effort, it runs at
 medium (or Antigravity's own default for an Antigravity model). `conveyor.sh control judge light default` takes it off. By default there is no light judge.
 
@@ -772,7 +772,7 @@ entry move to `healsdropped.jsonl` with the reason `fixed` and that card's id. O
 `conveyor.sh control judge <cli> <model> [effort]` names the judge (a CLI installed on the host, the reviewer's too,
 and any model, listed by that CLI or not: docs/configuration.md, Models); a judge set to the reviewer's CLI is used, of the same
 family as the reviewer. `conveyor.sh control judge default` leaves it to the first model of another CLI than the
-reviewer's from the model catalogue (Claude Code or OpenCode for a Codex reviewer, and
+reviewer's from the model catalog (Claude Code or OpenCode for a Codex reviewer, and
 so on), at medium effort. The Board's Judge row offers every installed CLI, says "same family as the reviewer" when
 the judge runs on the reviewer's CLI, and shows the model the judge runs on when it is left at default. When the judge cannot run, fails
 or gives an answer that cannot be read, Conveyor accepts every finding. The judge cannot block a card.
@@ -929,7 +929,7 @@ prompt "Reply with the one word OK.", 60 seconds at most) and writes nothing whe
 "Invalid model reference" prints "OpenCode has no model <name>. A model is <provider>/<model>, as `opencode models`
 lists it." Any other end of the run (a timeout, no sign-in) saves the seat. A listed model with no effort runs nothing.
 `conveyor.sh preset apply <id>` and `preset putback` check each OpenCode builder, fix or test-fix seat that they change
-in the same way, all at once. A seat with no CLI and a model in the OpenCode catalogue or starting with `opencode:` is an OpenCode seat.
+in the same way, all at once. A seat with no CLI and a model in the OpenCode catalog or starting with `opencode:` is an OpenCode seat.
 When OpenCode refuses one, it prints the same text and changes no rule. An apply with no `--version` writes the version
 that it checked: when a new version is saved during the check, the apply is refused and you preview the preset again.
 When a rule or the preset in force changes during the check (a reset, an undo) so that the apply or the putback would
@@ -1759,7 +1759,7 @@ Each failure gets a verdict:
   good. Its brief names main's commit, each case and the last
   commit that changed the case's file (the test file at main's commit that defines the case, `t_<case>()`,
   `<case>()` or the name quoted, when the failure names a runner such as the engine's `conveyor/conveyor.test.sh`),
-  and asks for the cases to pass on main; it is labelled as a P0 bug and builds, is reviewed, tested, landed and
+  and asks for the cases to pass on main; it is labeled as a P0 bug and builds, is reviewed, tested, landed and
   pushed like any card. Each session gets the current list of cases. After the build, each case in the session's brief runs alone
   on a test slot, as the test step runs it, on main's code at the commit the card was built on: first without the
   change, then with it. Each case must fail without the change and pass with it. The card need not add a test, and
@@ -3005,7 +3005,7 @@ scripts, setup suggests `node`, `bash` or `python3` as `test.fileCommand`. A fai
 file that failed (a runner that stops the run with no test failing proves nothing). A run whose test command could not
 run (exit 126 or 127) proves nothing either. When the issue has a body line that starts with `Bug error:`, its text
 (8 characters or more; only the first such line counts) must be in the output of a case that failed, exact in case,
-with colour codes taken out. The output of a case is its failure line and the lines under it, up to the next test
+with color codes taken out. The output of a case is its failure line and the lines under it, up to the next test
 result. The output of a file that failed with no case named is all the lines of that file. Text that another case
 printed does not count. A run that fails without that text goes back to the build session with the reason "the new tests fail
 without the fix, but not with the bug's own error" (the same once-only route as above), and its result says whether the
@@ -3039,7 +3039,7 @@ change changes names. A test that the change does not change can still read it. 
 to that page is checked.
 The review judges whether each changed test still checks what it was
 written to check. A change that changes only comments in its product files, with or without test files, is
-not checked either, as a comment changes no behaviour and no test of it can fail without the fix. Only
+not checked either, as a comment changes no behavior and no test of it can fail without the fix. Only
 `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` and `.cts` product files can be so: the `//` and `/* */` comments are found
 in the whole file. Text in a string, code that a change puts between `/*` and `*/`, and a `/* */` comment that parts
 two words are not comment changes. Blank lines can change too. Its result says the product change is comments only.
@@ -3079,7 +3079,7 @@ Conveyor uses the saved profile without another run. If the profile is missing o
 runs the file on the card's starting commit to count the cases.
 
 The builder can edit the target and the listed helpers. The review checks the evidence for a split
-and checks that each case still proves the same behaviour. Conveyor runs three pairs on test slots.
+and checks that each case still proves the same behavior. Conveyor runs three pairs on test slots.
 It runs the baseline first in pairs one and three and the change first in pair two. Each run counts
 the target, any split files and the other tests that use the changed helpers. Conveyor also checks
 which tests read those helpers in their most recently used passes in `testcache/v1`.
@@ -3100,7 +3100,7 @@ what the verdict asks, else the card is blocked with a reason that names the ver
 
 - speed up: the change keeps the file and adds or removes no other test file, and the file must cost less than on main's code in the same step.
 - keep: the change keeps the file and adds or removes no other test file, and the file must cost less than on main's code in the same step.
-- stabilise: the change keeps the file and adds or removes no other test file. The build's reply ends with one line
+- stabilize: the change keeps the file and adds or removes no other test file. The build's reply ends with one line
   `STABILISED: <case> | <its cause> | <how the change removes it>` for each case that the issue names on a `CAUSE:`
   line, or at least one line when the issue names none. A case with no line blocks the card before the run. The file
   must cost at most 1.10 times its cost on main's code in the same step. The review gets the lines and checks each one against the code. When a fix's
@@ -3114,7 +3114,7 @@ what the verdict asks, else the card is blocked with a reason that names the ver
 Then the check depends on what the change does:
 
 - The change keeps the file and adds no test file: the check is the speed-up check above, with main's cost of the file
-  in the same step (for stabilise, and for a merge that removes no test file, the file may cost up to 1.10 times its
+  in the same step (for stabilize, and for a merge that removes no test file, the file may cost up to 1.10 times its
   cost on main's code, or as much as its recent runs when that run fails or gives no CPU seconds; for a merge that removes test
   files, the limit is the one given for merge above).
 - The change adds test files (a split): the new files run alone, with the change, on a test slot, and so does the rest
@@ -3146,7 +3146,7 @@ each file it adds, as above. A change that keeps the file and adds no test file 
 above give for its verdict. That limit comes from runs on main's code in the same step. The check uses the figure in
 the brief only when the run of the file on main's code fails or gives no CPU seconds, as above. The brief also says how the check above takes a split, and what the issue's verdict asks. It includes a rebuild
 protocol that stays in both full and lean build prompts. The protocol asks the build to find the real bottleneck
-before editing, and to map each case to its behaviour and real caller. It asks the build to decide between removing
+before editing, and to map each case to its behavior and real caller. It asks the build to decide between removing
 redundant tests and rebuilding around the bottleneck through shared fixtures, less setup, deterministic sync, the
 narrowest real caller, isolation and repository limits. It forbids weakened assertions, bypassed real callers and
 production logic copied into test helpers. For an Optimize card, the review gets the check's result and checks
@@ -3237,7 +3237,7 @@ another first-survey issue.
 ### The test-speed rules
 
 Every project's cards and reviews get the plugin's general test-speed rules, with no setup: the "Keep tests fast"
-section of the core card rules (`conveyor/rules/card-core.md`): no wrapper that only runs other tests again and no second case of one behaviour;
+section of the core card rules (`conveyor/rules/card-core.md`): no wrapper that only runs other tests again and no second case of one behavior;
 one fixture, render or build per file where the cases allow it, and a case that runs several fixtures one after another
 split into one case per fixture; the project's shared fast test helpers rather than the slow real thing, unless the
 test is about that thing, and the function called rather than the whole program run when only the function is under
@@ -3376,7 +3376,7 @@ and files no issue (or runs the file by hand, with no session: `testaction run`,
 
 - `conveyor.sh testaction judge <test file>` checks the health of the tests. The session explains failures and ends
   with `VERDICT: <keep | delete | stabilise>`. Conveyor can still read earlier verdicts, including indirect.
-  Stabilise is for a file whose failures with the
+  Stabilize is for a file whose failures with the
   verdict flaky, slow or main have a cause in the test: shared state, timing, order, environment or a fixture. The session
   names the cause of each failing case on a line `CAUSE: <case> | <kind> | <one-line reason>`. The kind is
   `shared state`, `timing`, `order`, `environment` or `fixture`. Before that line it names each hollow case of the file, a case
@@ -4104,13 +4104,13 @@ list, so the reviewer is still told not to raise it when its kind allows that (b
 Fifteen checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
 
 - If a card implements an item under `## Out of scope`, the reviewer reports a P1 and quotes the bullet and the diff line.
-  Reviewers also flag clearly unrequested behaviour or material changes to an external contract when the diff contradicts
+  Reviewers also flag clearly unrequested behavior or material changes to an external contract when the diff contradicts
   the issue. Necessary tests, helpers and sibling fixes are exempt.
 - Each test the change adds names the bug it would catch.
-- A test that only finds text in a source file, where the behaviour could be run, is a finding. One whose one-line
-  comment says no behaviour can be run, such as a stylesheet rule in a test with no layout, is not.
+- A test that only finds text in a source file, where the behavior could be run, is a finding. One whose one-line
+  comment says no behavior can be run, such as a stylesheet rule in a test with no layout, is not.
 - An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test that the change
-  deletes or updates because the change removes or redesigns the behaviour it protected, or because the issue asks for
+  deletes or updates because the change removes or redesigns the behavior it protected, or because the issue asks for
   that test to change or go, is not.
 - A change that writes its own copy of a helper, parser, formatter or fact the project already has is a P1 `harm`
   finding (a style-only copy is a P2 `harm` finding) that names the canonical file and line and proves it serves the
@@ -4354,7 +4354,7 @@ left out. `--full` prints all of it. A missing or wrong argument exits 2, and a 
 ## Belt 3D
 
 The Board's 3D View tab (`?tab=belt3d` opens it) shows a factory floor with one belt lane for each card
-on the belt, with six pads (Build, Review, Fix, Test, Land, Push), each coloured by what happened at that step, and the
+on the belt, with six pads (Build, Review, Fix, Test, Land, Push), each colored by what happened at that step, and the
 card's crate on the step it is in. Each lane has the card's number and title at its left (a long name or title ends in
 "…" before the Build step) and its live status at its right. **Test: getting ready** shows no count or time.
 While tests run, the lane shows how many have run, with a bar. Other steps show the time in the step. While a card is in Test and
@@ -4369,7 +4369,7 @@ in view. With motion off nothing glides and the belts stand still. The upper lef
 how many slots are in use. The upper right shows your local time and the loop state. **List** gives you the same
 card details and actions without WebGL.
 
-It draws with three.js 0.170.0 (MIT), vendored in `.claude/dashboard/vendor/three/` with its licence and each
+It draws with three.js 0.170.0 (MIT), vendored in `.claude/dashboard/vendor/three/` with its license and each
 file's sha256 in the README there, and fetched only when the panel is first shown: the page loads nothing from another
 site.
 
@@ -4468,7 +4468,7 @@ the wrong type stops the view, which names the line and the field), the typed sc
 link (`nofollow.py`) and the core actions of the control record (the package `control/`: `control pause`, `resume`,
 `stop`, `cap`, `guard`, `hold`, `release`, `now`, `order`, `unpin` and `rules`, the seat and account actions
 `model`, `reviewer`, `judge`, `tests`, `card`, `account` and `review-account`, the commands `conveyor.sh preset list`,
-`show`, `diff`, `apply`, `putback` and `undo`, and what a session runs on: the seats in force, the model catalogue, the
+`show`, `diff`, `apply`, `putback` and `undo`, and what a session runs on: the seats in force, the model catalog, the
 model settings of the Board, the route through a proxy, the route's key, Codex's provider and the folder of an
 account). They use the Python 3 standard library only, and need no build step. The engine runs each one by
 its module name, with the engine folder on the path:

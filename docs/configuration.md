@@ -882,7 +882,7 @@ When the setting lists a file, the card rules and the review also ask for fewer 
 the rule Skip the Test step is off and `pipelineFiles` names a core path. Even with Skip the Test step off, setting **Test step** to **Off with 1 card** (`teststep=solo`) can still skip
 the Test step. When an ordinary card runs alone while Cards at once is one (and **Only the Test step runs tests**
 was off when it started), Conveyor skips that card's own tests, including the Spine. When Skip the Test
-step is on, or `pipelineFiles` is empty, the card rules and the review ask for a test of each changed behaviour, as
+step is on, or `pipelineFiles` is empty, the card rules and the review ask for a test of each changed behavior, as
 with no Spine. A card that starts after you change the rule follows the new rule. A core path is a path in
 `pipelineFiles`, a file under one, or a path that a glob in `areas` maps to an area rule file with the line
 `Core: yes`. The line must be one of the first 10 lines of the file, with no other text on it. An area rule file
@@ -902,7 +902,7 @@ area core, put the line `Core: yes` in the first 10 lines of its rule file. To s
   files, to only test files and pages that no test reads, or to only comments in product files.
 
 When `test.cardSpine` is not set, or is an empty list, a card chooses its test files as the sections above say. The
-card rules and the review then ask for a test of each changed behaviour.
+card rules and the review then ask for a test of each changed behavior.
 
 #### The recommended two-tier setup
 
@@ -911,7 +911,7 @@ Use this setup for a new project, and for a project that moves from a large test
 1. Put a small, fast set of test files in the Spine with `conveyor.sh tests spine add`: the tests of your core state
    and of the faults you must never ship. The command also puts them in `pipelineFiles`, so a change to them gets the
    pipeline review.
-2. Put the test for each other bug in the Release-Tier test file of the behaviour that it is about, not in a Spine
+2. Put the test for each other bug in the Release-Tier test file of the behavior that it is about, not in a Spine
    file and not in a new file for each bug. A card that adds the test still runs it, as the card changes that file.
    Each release runs it with every other test file.
 3. Keep the control rule `rules.nightly` off ([The control record](#the-control-record)). It is off at first. Turn
@@ -1241,7 +1241,7 @@ For both check readers and each fix step the pack leaves unset, Conveyor reads `
 Each step runs on the CLI of its model, at the effort that its `control heals` setting gives. With no such effort, it
 runs at medium effort on Claude and Codex. OpenCode runs with no variant and Antigravity uses the model's own effort.
 The pack's `fixer`, `judge` and `second` can be any well-formed model of any installed CLI (resolved by the model
-catalogue or prefix: `claude-`, `gpt-`, `opencode:`, `gemini-`). When a model has no resolvable CLI, `heals fix` does
+catalog or prefix: `claude-`, `gpt-`, `opencode:`, `gemini-`). When a model has no resolvable CLI, `heals fix` does
 not start and names it.
 
 For each file, `heals fix` checks that only comment or doc text changed and that no other file changed.
@@ -1567,7 +1567,7 @@ Conveyor then fits each choice to the pack:
 - For a seat with a pick list, a model that the list does not name changes to the model of the list that is
   nearest in price. When the price of a model is not known, it changes to the project's model for the seat, if the
   list names it, else to the first model of the list.
-- For a seat with no pick list, the judge can give the seat any model of the catalogue for any installed CLI, at any
+- For a seat with no pick list, the judge can give the seat any model of the catalog for any installed CLI, at any
   effort that the model takes (see the list below).
 - An effort outside the range of the model changes to the nearest end of the range.
 
@@ -1575,7 +1575,7 @@ The pick list changes only the judge's choice. It does not restrict the settings
 or Pick for me.
 
 Set a pick list in `.conveyor/project.json` as `pick.<builder|reviewer|judge>`: an object with a key for each model,
-and `{"min": "<effort>", "max": "<effort>"}` as its value. Each model must resolve to a CLI (from the catalogue or by
+and `{"min": "<effort>", "max": "<effort>"}` as its value. Each model must resolve to a CLI (from the catalog or by
 prefix: `claude-`, `gpt-`, `opencode:`, `gemini-`). Each effort must be one that the model's CLI takes: Claude takes `low`, `medium`, `high`, `xhigh` and `max`, and
 Codex takes `minimal`, `low`, `medium`, `high` and `xhigh`. An Antigravity model takes the efforts that `agy models`
 lists for it: `agy models` lists `gemini-4-neon-low` to `gemini-4-neon-xhigh`, so `gemini-4-neon-high` takes no
@@ -1584,7 +1584,7 @@ limit on that side. For example, `"builder": {"claude-opus-5-6": {"min": "medium
 of Sonnet 5.6 at `low` to Opus 5.6 at `medium`.
 
 On the Board's Rules tab, the **Pick settings** row shows each seat on its own lines, with its pick list or **All
-models, any effort**. Each model of the catalogue has a checkbox. Select the models that the
+models, any effort**. Each model of the catalog has a checkbox. Select the models that the
 judge can give the seat. For each selected model, choose the lowest and the highest effort, or **Any** for no limit.
 Then click **Save** for the seat. When you clear all the checkboxes of a seat and click **Save**, Conveyor removes its
 list. `conveyor.sh pick models <builder|reviewer|judge> <model>[=<min>-<max>]...` and `conveyor.sh pick models
@@ -2414,7 +2414,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   For reviews that need a judge, the light judge takes the place of the main judge (the project's judge, a picked judge
   or a judge set with `control card`) if there is no P0 finding and the change touches no file of the pack's `pipelineFiles`.
   The model can be any model of any installed CLI (name its CLI if it is not in the
-  catalogue and does not start with `claude-`, `gpt-`, `opencode:` or `gemini-`).
+  catalog and does not start with `claude-`, `gpt-`, `opencode:` or `gemini-`).
   `conveyor.sh control judge light default` takes it off. By default there is no light judge,
 - where new issues start: yours (`start`) and a collaborator's (`startCollaborator`; [Who opened an
   issue](#who-opened-an-issue)),
@@ -2553,7 +2553,7 @@ after the Board last read the project. A starting shape is different: it sets ea
 past those. It is sent with `from` the lanes the Board read, so if the lanes changed after the Board last read the
 project, the shape changes nothing and the Rules tab shows why. `from '<was>'` after the lanes of an edit works as it does for `control lanes`: the Undo on the Rules tab
 is sent with it. The Rules tab shows the queue as it goes through the lanes, and each
-card on the belt shows its lane ("Card 2") in the colour of its kind.
+card on the belt shows its lane ("Card 2") in the color of its kind.
 
 Setup writes the control record of a new project. In it, new issues start held, and each issue that is open at setup
 is held. Thus Conveyor builds no issue until you release it. Without this, the first loop would queue and build the
@@ -2565,11 +2565,11 @@ Each other value of a new project starts on Conveyor's default values (`conveyor
 With the default push rule, Conveyor lands each card and pushes when you press "Push landed" on the Board, or on its
 own once you turn push on in the Rules tab.
 Only the keys it leaves out take those defaults. `default` sets a value back: for example `conveyor.sh control cap off`
-or `conveyor.sh control model default`. For a seat, the default is the first model of the catalogue in that seat's CLI
+or `conveyor.sh control model default`. For a seat, the default is the first model of the catalog in that seat's CLI
 order ([Models](#models)).
 
 Every project can use every installed CLI and model. A model set with its CLI runs as set. A model set without a CLI
-runs on the CLI whose catalogue lists it, else by prefix (`claude-` for Claude, `gpt-` for Codex, `opencode:` for
+runs on the CLI whose catalog lists it, else by prefix (`claude-` for Claude, `gpt-` for Codex, `opencode:` for
 OpenCode, `gemini-` for Antigravity). Any other name is refused and asks you to name its CLI. If a builder or reviewer
 in the control record already has such a name with no CLI, it runs on the default seat. The loop and
 `conveyor.sh doctor` print a warning that names the seat and model and asks you to name its CLI. The loop prints it
@@ -3026,14 +3026,14 @@ is a model and an effort. A seat you do not set uses the project's.
 
 - `conveyor.sh control card <issue> builder|reviewer|judge [<cli>] <model> [effort]` sets one seat. Every project can
   use every installed CLI and model. The record saves `cli` alongside `model` (older records without `cli` are resolved
-  from the catalogue or by prefix: `claude-`, `gpt-`, `opencode:`, `gemini-`). A model that no catalogue has and that
+  from the catalog or by prefix: `claude-`, `gpt-`, `opencode:`, `gemini-`). A model that no catalog has and that
   has no known prefix is refused until you name its CLI. The effort is one that the model's CLI takes. With no effort,
   an OpenCode builder runs with no variant. Any other seat uses the project's effort, or `medium` (no effort on
   Antigravity) when the model's CLI does not take that effort.
 - `conveyor.sh control card <issue> <seat> clear` clears one seat. `conveyor.sh control card <issue> clear` clears
   all three.
 - `conveyor.sh control card <issue> pick` asks the project's judge one time to choose the three seats for the issue.
-  The judge gets the issue's text, its size and areas, the catalogue models and their prices. It answers with a model,
+  The judge gets the issue's text, its size and areas, the catalog models and their prices. It answers with a model,
   an effort (none for a model whose CLI takes none) and one line of reason for each seat. This changes nothing. To use the choice, set the seats.
 
 The control record keeps these settings by issue number, so a retry of the card keeps them. The card's build, fix
@@ -3069,7 +3069,7 @@ never answered, it offers no models. Conveyor tries again at the next check.
 Conveyor ignores the legacy `allowed` key under `models` in older packs.
 
 On the first run, Conveyor reads the default models from `control-defaults.json` in the engine's `lib` folder.
-When you clear a seat, Conveyor picks the first model of the catalogue in that seat's CLI order, with the judge
+When you clear a seat, Conveyor picks the first model of the catalog in that seat's CLI order, with the judge
 skipping the reviewer's CLI:
 
 - for the builder: `claude`, `opencode` (as `opencode:<provider>/<model>`), `codex` and `antigravity`,
@@ -3078,7 +3078,7 @@ skipping the reviewer's CLI:
 An issue's own seats ([Settings for one card](#settings-for-one-card)) can use any installed CLI and model too.
 If `agy models` lists `gemini-4-neon-high`, you can set the seat to `gemini-4-neon` with effort `high`.
 
-A model that a seat runs, or that the catalogue offers, can have no price. The Rules tab shows such a
+A model that a seat runs, or that the catalog offers, can have no price. The Rules tab shows such a
 model under Model prices with the chip "No price": a seat's model in its seat's tile, another in the fold of the
 models not in use. A model that the card sessions of the last 30 days used, and that no price prices, shows under
 "Also ran in the last 30 days" with "No price". A model that only the research lane's sessions used is not listed,

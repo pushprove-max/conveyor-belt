@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases of one self-heals batch of area:engine, each by a direct call of the function that had the fault: the
-# build brief of a stabilise card (speedbrief()), the passing result of the speed-up check (speedproof()) and the
+# build brief of a stabilize card (speedbrief()), the passing result of the speed-up check (speedproof()) and the
 # archive run's hold of a card whose follow-up was closed on GitHub (archiverun()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -10,14 +10,16 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh"
 
-# Bug it catches: the brief of a stabilise card said the file must not cost more than 1.10 times what it costs on
+# Bug it catches: the brief of a stabilize card said the file must not cost more than 1.10 times what it costs on
 # main's code, "the CPU seconds above only when that run gives none", which reads as 1.10 times those CPU seconds;
 # speedproof() holds the file to the CPU seconds above themselves when main's run gives none. The brief must say so.
 t_h31stabbrief() {
   setup '[]'
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$CONVEYOR_MAIN" && speedbrief c7 "$CONVEYOR_MAIN" f.test.sh "{\"number\":7,\"body\":\"VERDICT: stabilise\"}"'
-  [ "$RC" = 0 ] && grep -qF "must not make it cost more than 1.10 times what it costs on main's code, run alone in the same step of the check, or, when that run gives none, more than the CPU seconds above." "$T/$CASE/run.out" \
+  # A saved stabilise verdict must be shown in American English in the build brief.
+  [ "$RC" = 0 ] && grep -qF "The verdict of this issue is stabilize." "$T/$CASE/run.out" \
+    && grep -qF "must not make it cost more than 1.10 times what it costs on main's code, run alone in the same step of the check, or, when that run gives none, more than the CPU seconds above." "$T/$CASE/run.out" \
     || fail "the stabilise brief does not say that with no CPU seconds from main's run the file may cost no more than the CPU seconds above (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 

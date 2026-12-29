@@ -405,7 +405,7 @@ carried() { # <issue> <worktree>
   w=$(jq -r --argjson n "$1" --arg st "$ST" 'select(.issue == $n and .step == "blocked" and (.kept // "") != "") | "\($st)/\(.kept)/\(.card).withdrawn"' <<<"$old" 2>/dev/null \
     | while IFS= read -r k; do cat "$k" 2>/dev/null; done)
   if jq -es --argjson n "$1" 'any(.issue == $n)' <<<"$old" >/dev/null 2>&1; then
-    g=$(withdrawn "$1") || { g=''; miss=$'\n## The withdrawn follow-ups of this issue could not be read from GitHub\nThe list here may be short. Look for them yourself before you change anything: the closed issues labelled '"$FOLLOWUP"$' whose body starts "Follow-up to #'"$1"$' (", each with a `Finding:` line.\n'; }
+    g=$(withdrawn "$1") || { g=''; miss=$'\n## The withdrawn follow-ups of this issue could not be read from GitHub\nThe list here may be short. Look for them yourself before you change anything: the closed issues labeled '"$FOLLOWUP"$' whose body starts "Follow-up to #'"$1"$' (", each with a `Finding:` line.\n'; }
     # A follow-up holds one or more findings: each line of the files is kept; GitHub's only for a follow-up the files do not name.
     w=$(printf '%s\n\001\n%s\n' "$w" "$g" | awk '$0 == "\001" { gh = 1; next } NF && !(gh && ($1 in file)) && !seen[$0]++ { if (!gh) file[$1] = 1; print }')
   fi
@@ -433,7 +433,7 @@ healsbrief() { # <issue>
 }
 
 # The follow-ups withdrawn for an issue, as GitHub holds them, one line a finding: `#<follow-up> <its finding>`. Such a
-# follow-up is closed, labelled conveyor-followup, its body starts "Follow-up to #<issue> (" (followups() wrote it)
+# follow-up is closed, labeled conveyor-followup, its body starts "Follow-up to #<issue> (" (followups() wrote it)
 # and no card of its own landed it or closed it as already fixed (a card shut() closed fixed nothing): nothing fixed its finding, however it was closed
 # (a withdrawn follow-up once closed as "completed"). Exit 1 when GitHub or the card records do not answer.
 withdrawn() { # <issue>

@@ -4,7 +4,7 @@
 // the score so far with its ranges, the event tail and Stop; with no run going, the last run. Task: one task across every
 // arm (its verdict, each arm's result, minutes, hidden tests and note), the Conveyor card's steps as a timeline (width is
 // time), its reviews folded, the task across the Conveyor arm's runs, its facts and its buttons. Task map: every task of the set
-// (history's order) by repository, one square each, coloured by how many arms resolve it or by one arm's result. Part of
+// (history's order) by repository, one square each, colored by how many arms resolve it or by one arm's result. Part of
 // panels/bench.js, which asks for it by name (DASH_APP.use) and gives it its kit (K).
 (() => {
   'use strict';
@@ -500,12 +500,12 @@
     const w = `${lean} The hard tasks are where a new version can gain the most.`.trim();
     if (!K.B.by || (K.B.by !== 'all' && !st.arms.some((a) => a.arm === K.B.by))) K.B.by = 'all';
     const sel = h('select', 'field');
-    sel.dataset.act = 'map-by'; sel.setAttribute('aria-label', 'Colour by');
+    sel.dataset.act = 'map-by'; sel.setAttribute('aria-label', 'Color by');
     [['all', 'How many arms resolve it'], ...st.arms.map((a) => [a.arm, a.label])].forEach(([v, l]) => { const o = h('option', null, l); o.value = v; sel.append(o); });
     sel.value = K.B.by; sel.addEventListener('change', () => { K.B.by = sel.value; K.draw(); });
     // With no pinned order (its task list is not on the build machine) the map has the tasks of the runs alone.
     const said = order.length ? `All ${size} tasks of SWE-bench Verified, by repository` : `The ${ids.length} tasks of the runs, by repository`;
-    const head = K.add(h('div', 'bench-row bench-space'), [h('h3', 'bench-h', said),K.add(h('span', 'bench-row bench-small'), [h('span', 'bench-muted', 'Colour by'), sel])]);
+    const head = K.add(h('div', 'bench-row bench-space'), [h('h3', 'bench-h', said),K.add(h('span', 'bench-row bench-small'), [h('span', 'bench-muted', 'Color by'), sel])]);
     const card = bindMap(keyed(K.add(h('div', 'bench-map'), [head, mapLegend(K.B.by), ...groups(ids, st, K.B.by)]), 'box:task-map'));
     return [top, K.verdict('warn', 'Coverage', `${ran.length} of ${size} tasks have results. ${none.length} of them no arm resolves.`, w), card];
   }

@@ -218,7 +218,7 @@ Every project can choose any installed CLI and well-formed model for each seat (
 Conveyor chooses logins from the [models in force](configuration.md#models) for the container. The container installs
 Codex, so a Codex reviewer needs a login even if the host has no Codex. The effort must be one that
 the CLI takes. Conveyor does not save an arm with an invalid CLI, model name or effort, and it tells you why.
-`bench swe history` shows the catalogue choices under `choices`, with `source` set to `engine`. It shows each saved
+`bench swe history` shows the catalog choices under `choices`, with `source` set to `engine`. It shows each saved
 arm under `arms`, with its `revision` and its `spec`. Under `defaults` it shows the seats that a task's card uses for a
 seat that an arm does not set.
 
@@ -324,7 +324,7 @@ To read older results, give their results key. It shows:
   their titles;
 - when both sides are versions of Conveyor, the steps whose engine files the commits between them changed, whether a
   task flipped or not (`steps` in `--json`);
-- a short explanation of each flipped task from one model call, given only the facts above, and labelled as the
+- a short explanation of each flipped task from one model call, given only the facts above, and labeled as the
   model's reading;
 - the totals of each version, and the run-to-run noise for that number of tasks.
 

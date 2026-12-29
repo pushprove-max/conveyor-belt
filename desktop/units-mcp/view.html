@@ -6,7 +6,7 @@
      yes to a visible change shows its Before and After pictures (server.py pictures). It only reads: it opens no
      file, and no button acts on a card. Out of inline it adds the Metrics section (the Board's Cost by step,
      Time in each step, By model and By project, for 24 hours or 7 days); ⤢ Expand moves it to full screen and back,
-     and Colours picks the light or dark theme, kept in the view's own storage. -->
+     and Colors picks the light or dark theme, kept in the view's own storage. -->
 
 <html lang="en">
 <head>
@@ -29,7 +29,7 @@
   --shadow: 0 1px 2px rgba(20, 23, 31, .06), 0 6px 20px rgba(20, 23, 31, .06);
   --p1: #c2410c; --series-2: #eb6834;
 }
-/* The dark theme: the Colours choice kept in the view's storage, else the system's (the script sets data-theme). */
+/* The dark theme: the Colors choice kept in the view's storage, else the system's (the script sets data-theme). */
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #0c0f15; --surface: #151922; --surface-2: #1e2430; --border: #343d4f;
@@ -85,7 +85,7 @@ button { font: inherit; color: inherit; }
 .why-code { padding: 0 3px; border-radius: 3px; background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-sm);
   font-style: italic; font-weight: 500; color: var(--accent); }
 .finding-at { margin: 2px 0 0; color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
-/* A belt card's step bar (server.py belt_bars): the warning colour when the step has run 10 minutes or more. */
+/* A belt card's step bar (server.py belt_bars): the warning color when the step has run 10 minutes or more. */
 .step { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2); align-items: center; margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
 .step-bar { position: relative; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
 .step-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--accent); }
@@ -126,7 +126,7 @@ button { font: inherit; color: inherit; }
   'use strict';
   // data: the last good read (the units tool's structured content); failed: why the latest read failed, '' when it did not.
   // timer: the 30 s refresh; closed: the host tore the view down. period: the Metrics period (h24 or d7, 7 days at
-  // first, as on the Board); back: the display mode Expand goes back to from full screen; theme: the Colours choice
+  // first, as on the Board); back: the display mode Expand goes back to from full screen; theme: the Colors choice
   // ('light' or 'dark'), null to follow the system. tab: the list shown, Needs you (needs) first, On the belt (belt) or
   // Landed (landed).
   const S = { data: null, failed: '', mode: 'inline', next: 1, pending: new Map(), timer: null, closed: false, period: 'd7', back: 'inline', theme: null, tab: 'needs' };
@@ -184,7 +184,7 @@ button { font: inherit; color: inherit; }
     showIn('fullscreen');
   }
 
-  // ---- Colours: the theme picked here, kept in the view's own storage and read at load; with none, the system's ----
+  // ---- Colors: the theme picked here, kept in the view's own storage and read at load; with none, the system's ----
   const THEME_KEY = 'conveyor-units-theme';
   const system = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   const themeOf = (v) => (v === 'light' || v === 'dark' ? v : null);
@@ -276,7 +276,7 @@ button { font: inherit; color: inherit; }
   }
   // A belt card's step bar, from its entry in the structured content's belt (server.py belt_bars), as /pulse draws it
   // (hooks/sources.ts stepBars): the steps done of the card's steps, and `<Step> · step <n> of <max>`, with the round
-  // when it has one. The warning colour when the step began 10 minutes or more before the read. None for a card with
+  // when it has one. The warning color when the step began 10 minutes or more before the read. None for a card with
   // no entry or no step.
   const SLOW_STEP_MS = 10 * 60000;
   function stepBar(x) {
@@ -407,7 +407,7 @@ button { font: inherit; color: inherit; }
     units.innerHTML = `<div class="ucard">
       <div class="ucard-head"><div class="brand"><span class="brand-label">/pulse</span><span>CONVEYOR</span>${host ? `<span class="brand-sub"><span class="dot"></span>${esc(host)}</span>` : ''}</div>
         <div class="chips">${S.data ? foremanChip(S.data.foreman) : ''}</div>
-        <div class="tools"><button class="btn btn-sm" type="button" id="expand" aria-pressed="${S.mode === 'fullscreen'}">⤢ Expand</button><button class="btn btn-sm" type="button" id="colours" role="switch" aria-checked="${dark}">Colours: ${dark ? 'dark' : 'light'}</button></div></div>
+        <div class="tools"><button class="btn btn-sm" type="button" id="expand" aria-pressed="${S.mode === 'fullscreen'}">⤢ Expand</button><button class="btn btn-sm" type="button" id="colours" role="switch" aria-checked="${dark}">Colors: ${dark ? 'dark' : 'light'}</button></div></div>
       ${b ? `<div class="stats" aria-label="The count band">${stat(b.onBelt, 'On belt')}${stat(b.ready.length, 'Ready')}${stat(b.waiting.length, 'Waiting')}${stat(b.needs.length, 'Needs you', 'is-you')}${stat(b.spend, 'Day spend', 'cost')}</div>
       ${tabRow(b)}
       ${shown.length ? `<ul class="rows" id="${tab.id}">${shown.map(tab.row).join('')}</ul>` : `<p class="foot">${tab.none}</p>`}

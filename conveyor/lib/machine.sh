@@ -371,7 +371,7 @@ machinerestart() { # [--now | --cancel]
     # No card at the look: the go, which counts the cards again under the lock (2: a card started since, so wait on),
     # then restarts the service.
     if [ -z "$busy" ]; then busy=$(mlocked restartgo "$mine" "$go"); rc=$?; [ "$rc" = 2 ] || break; fi
-    [ "$(cat "$RESTARTF" 2>/dev/null)" = "$mine" ] || { echo "conveyor: the restart was cancelled: the machine's Conveyor is not restarted" >&2; return 1; }
+    [ "$(cat "$RESTARTF" 2>/dev/null)" = "$mine" ] || { echo "conveyor: the restart was canceled: the machine's Conveyor is not restarted" >&2; return 1; }
     if [ "$SECONDS" -ge "$end" ]; then
       mlocked restartdrop "$mine"
       echo "conveyor: the machine's Conveyor is not restarted: cards or a release run still run after $lim minute$([ "$lim" = 1 ] || echo s) in $busy; each project starts new cards again" >&2; return 1
@@ -382,7 +382,7 @@ machinerestart() { # [--now | --cancel]
   case $rc in
     0) echo "conveyor: no card was running: the machine's Conveyor is restarted" ;;
     3) return 1 ;; # the service's own error is out already
-    *) echo "conveyor: the restart was cancelled: the machine's Conveyor is not restarted" >&2; return 1 ;;
+    *) echo "conveyor: the restart was canceled: the machine's Conveyor is not restarted" >&2; return 1 ;;
   esac
 }
 restartme() { jq -cn --argjson p "$1" --arg t "$(p_started "$1")" '{pid: $p, started: $t, since: (now | todate)}'; } # <pid>: its marker
@@ -400,7 +400,7 @@ restartdrop() { [ "$(cat "$RESTARTF" 2>/dev/null)" != "$1" ] || rm -f "$RESTARTF
 restartgoing() { restarting >/dev/null && [ "$(jq -r '.go // false' "$RESTARTF" 2>/dev/null)" = true ]; }
 # <marker, or "" for --now> <going marker>: under the machine's lock, the restart: the marker replaced by the going
 # one, so a cancel is refused, then the service restarted (machinekick()) and the marker removed, all before the lock
-# opens. It fails when the marker is no longer <marker> (cancelled), and for --now when another restart has begun
+# opens. It fails when the marker is no longer <marker> (canceled), and for --now when another restart has begun
 # already. With <marker>, it fails with 2 and names the projects when one has a card (restartbusy(), read again here)
 # or when they cannot be read: a loop on a pin older than the marker reads no marker in its roomed(), but takes its
 # slot under this lock, so a card it started after the last restartbusy() is seen here, and none starts until the old

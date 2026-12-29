@@ -205,4 +205,4 @@ def answer(history, call):
         if common.locked(_finish, history, call, None, "declined: the owner wrote a message instead") == 1:
             raise step.Pause("Could not confirm the holder.") from None
         raise
-    return common.locked(_finish, history, call, choice, "declined: cancelled")
+    return common.locked(_finish, history, call, choice, "declined: canceled")

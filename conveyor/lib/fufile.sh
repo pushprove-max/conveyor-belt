@@ -110,7 +110,7 @@ fufile() { # <card> <issue json> <review file> <group> <from> <index>...
   [ $# != 1 ] || w=finding them=it; title="Review follow-ups of $pn: $# findings"; [ $# != 1 ] || title=$(futitle "${ft[$1]}")
   kind=${bug:+$TYPE} fa=${fz[$1]} mark=$(jq -r --argjson i "$lv" 'if $i == 3 and length < 4 then "" else .[[$i, length - 1] | min] end' <<<"$PRIOS")
   local ng=" The last review of that card said NO-GO." cl=''; [ -z "$wy" ] || ng='' # a follow-up of outside findings alone may follow a GO
-  [ -n "$bug" ] || cl=$'\n\n'"Cleanup: the $w change$([ $# != 1 ] || echo s) no behaviour, so no test has to fail on main for $them. The change must keep what the code does: the review judges that it does."
+  [ -n "$bug" ] || cl=$'\n\n'"Cleanup: the $w change$([ $# != 1 ] || echo s) no behavior, so no test has to fail on main for $them. The change must keep what the code does: the review judges that it does."
   body="Follow-up to $pn (Conveyor card $c).$ng The card landed without a fix for the $w below. Fix $them in this issue.${wy:+" A finding with a Why line is one the judge of that card's review found real, but not caused by that card's change."}
 
 ## Findings$sec$cl${msk:+$'\n\n'"Conveyor masked the parts of the $w that the privacy check flags."}

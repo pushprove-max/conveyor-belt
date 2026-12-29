@@ -8,7 +8,7 @@
 #   WILLCHECK_RULES names, read from there and never copied). An item is named by its number, never by a part of its
 #   text: its whole text is in the issue part of the same prompt, and the rules alone keep the section short. An item
 #   that names a test is of the kind test; else one that names docs, a README or a comment is of the kind docs; else of
-#   the kind behaviour. When at least one behaviour item exists, the reuse rule (REUSECHECK, also read from REVIEWT via
+#   the kind behavior. When at least one behavior item exists, the reuse rule (REUSECHECK, also read from REVIEWT via
 #   reviewrule(), never copied) is appended as `- reuse: <rule>`.
 # - up to WILLCHECK_TOP review findings that were accepted (on the judge's accepted list; or a [P<n>] line of a review
 #   the judge made no ruling on (no judge record, or one with no accepted list: a failed judge) and did not decline; a
@@ -123,7 +123,7 @@ willcheck() { # <card> <issue json> [<numbered() lines of the review a fix sessi
   fi
   local x r k s own l now first last unknown names files t0 t1 t2 out pf pats
   # Each kind and the start of the REVIEWT bullet that is its rule (a leading `<label>:` of the bullet is not repeated).
-  local -A WILLCHECK_RULES=([test]="every test the change adds" [docs]="tests and words:" [behaviour]="behaviour:")
+  local -A WILLCHECK_RULES=([test]="every test the change adds" [docs]="tests and words:" [behaviour]="behavior:")
   local -a rules=()
   x=$(jq -c --arg area "${AREA:-}" "$SPLITSIZE"' | .doneWhen' <<<"$2") || return 1
   names=$(jq -c '[.title, .body | strings | scan("[A-Za-z0-9_./-]+") | sub("\\.+$"; "") | ltrimstr("./") | select(. != "")] | unique' <<<"$2") || return 1
@@ -188,7 +188,7 @@ willcheck() { # <card> <issue json> [<numbered() lines of the review a fix sessi
     | ([$head]
        + (if $dw == [] then [] else
            ["Done when (D1 first):"]
-           + [$kinds[] as $k | "- \([$dw[] | select(.k == $k) | "D\(.n)"] | join(", ")) (\($k)): \($rules[$k])"]
+           + [$kinds[] as $k | "- \([$dw[] | select(.k == $k) | "D\(.n)"] | join(", ")) (\(if $k == "behaviour" then "behavior" else $k end)): \($rules[$k])"]
            + (if any($kinds[]; . == "behaviour") then ["- reuse: \($rules.reuse)"] else [] end) end)) as $fixed
     | ($fixed | join("\n") | length) as $used
     | "unfold: conveyor.sh history reviews|excerpts <card>" as $uh

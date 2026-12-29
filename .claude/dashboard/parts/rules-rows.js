@@ -39,7 +39,7 @@
   // mark. This, cliModels and ownEfforts are the roster Start plan's seats share (parts/ct-shell-rules.js, index.html loads it first).
   const bare = (c, m) => window.CT_SHELL.bareModel(c, m);
   const opt = (sel, value, text, on) => { const o = S.ctx.h('option', null, text); o.value = value; o.selected = on; sel.append(o); };
-  // An installed CLI c (o: what it offers) offers its own models with the catalogue's models for it (s.models) after
+  // An installed CLI c (o: what it offers) offers its own models with the catalog's models for it (s.models) after
   // them, each once; then Other… for a name typed in. One with neither list takes a typed name.
   const cliModels = (s, c, o) => window.CT_SHELL.roleModels(s, c, o);
   const modelTarget = (key, opts) => ({ action: (opts && opts.action) || (key === 'builder' ? 'model' : key), step: (opts && opts.step) || null });
@@ -61,7 +61,7 @@
   // A kept draft's effort that its model no longer takes (own, an older model list) goes back to the default, as its menu shows, so Save never sends it.
   const keptDraft = (v, own) => (own && v.effort && !own.includes(v.effort) ? { ...v, effort: '' } : v);
   // Whether the model picked (v) is typed in: Other… picked, a model the CLI's list (listed) lacks, or a CLI (of) with
-  // no list of its own and none in the catalogue (fallback).
+  // no list of its own and none in the catalog (fallback).
   const typedModel = (v, of, listed, fallback) => !!of && (v.other || (v.model !== '' && !listed.includes(v.model)) || (!Array.isArray(of.models) && !fallback.length));
   // Effort and source for a Self-heals step (healsmodel(), conveyor/lib/healscheck.sh): opencode and antigravity run
   // with no default effort; claude and codex default to medium.
@@ -147,7 +147,7 @@
     if (of && findsModel(listed)) {
       model = modelFind({ cli, listed, value: v.model, act: `${key}-model`, label: `${name} model`, pick: (m) => modelEdit(M, chosen(m), true), type: (t) => { modelEdit(M, { model: t, other: false }, false); M.refill(t.trim()); }, leave: () => { if (S.from !== ONB || !draftOf(M.key)) return; const r = model.closest('.rules-row'); OB.rule = r ? r.dataset.rule : null; try { modelSaveNow(M); } finally { OB.rule = null; } } });
     } else if (of && !Array.isArray(of.models) && !fallback.length) {
-      model = h('input', 'field rules-field');  // This CLI lists no models and the catalogue none for it: its model is typed in.
+      model = h('input', 'field rules-field');  // This CLI lists no models and the catalog none for it: its model is typed in.
       model.type = 'text'; model.value = v.model; model.placeholder = `a ${cli} model`;
       model.addEventListener('input', () => { modelEdit(M, { model: model.value }, false); M.refill(model.value.trim()); });
       typedSave(M, model);
@@ -673,7 +673,7 @@
       lists === null || pickAt === 'off' || pickAt === null ? null : pickSeats(lists, ms, effs)));
   }
   const rangeText = (g) => (g.min && g.max ? `${g.min} to ${g.max}` : g.min ? `${g.min} or higher` : g.max ? `${g.max} or lower` : 'any effort');
-  // The models of the catalogue for seat k (ms: modelSettings), each once, {id, efforts}: the efforts of its own program
+  // The models of the catalog for seat k (ms: modelSettings), each once, {id, efforts}: the efforts of its own program
   // (effs; an OpenCode builder takes none), an Antigravity model's own when the seat names them (ownEfforts).
   function pickModels(k, ms, effs) {
     const modelsByCli = ms[k] && ms[k].models && typeof ms[k].models === 'object' ? ms[k].models : {}, models = [];
@@ -992,7 +992,7 @@
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
       relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf } = shared);
     // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies
-    // the models from the catalogue here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault,
+    // the models from the catalog here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault,
     // setCount and setCounts: data alone, for their unit tests (dashboard-logic.rules-rows.test.mjs).
     return { rules, index, pickModels, capOf, roleInForce, accountCtl, ACCOUNT_DFLT, neverCtl, effortDefault, setCount, setCounts, guard5hChoices };
   });

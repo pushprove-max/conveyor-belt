@@ -7,7 +7,7 @@
   project only as an example.
 - bash 5.1 + jq for the engine, Python 3 standard library for the Board unless a card names a pinned library; macOS and
   Linux both supported (lib/portable.sh).
-- A test encodes why the behaviour matters and fails if the behaviour breaks.
+- A test encodes why the behavior matters and fails if the behavior breaks.
 - Tests come in two tiers. The Card Spine (`test.cardSpine` in `.conveyor/project.json`) runs in each card's Test
   step, unless the rule Skip the Test step is on; every other test file is the Release Tier, which a release runs
   whole. A feature card that changes no core path adds no new test by default. A change to a core path (a
@@ -15,11 +15,11 @@
   `.conveyor/rules/records-state.md` does) needs a check that runs the changed code through its real caller. A change
   with no code a caller can run
   (test files alone, test files and pages that no test reads, or comments alone in product files) needs no such
-  check. A bug fix outside the core adds one focused case to the Release-Tier file that owns the behaviour, not a
+  check. A bug fix outside the core adds one focused case to the Release-Tier file that owns the behavior, not a
   Spine file and not a new file.
 - A new engine test case goes in the area file it belongs to under `conveyor/tests/`, or a new file there; never in
   the runner, `conveyor/conveyor.test.sh`. No case file over 600 lines.
-- A new engine test case of one stage's behaviour (a review, a landing, a block) prefers a stage checkpoint
+- A new engine test case of one stage's behavior (a review, a landing, a block) prefers a stage checkpoint
   (`ckpt after_build`, `after_nogo`, `ready_to_land` or `blocked_kept`, in `conveyor/tests/ckpt.sh`) and a direct call
   of that stage's engine function through `fx_in`, not a `loop run` from the pick to get there. A stage with no
   checkpoint before it (a pick) starts from `setup`. A full `loop run` stays for a case of many steps together: the
@@ -47,7 +47,7 @@
   (`conveyor/tests/shotscmd.test.sh`), whose cases stub the browser.
 - A Board change keeps the Board's rules in functions that take data and return data, with no page. These rules are
   counts, eligibility, order, prices, labels, guards and what a state means. Test these functions with plain unit
-  tests in `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behaviour of the page itself:
+  tests in `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behavior of the page itself:
   focus, keys, redrawing in place, scroll hold, the address bar and Back, overlays. This applies to the code a change
   adds or changes: do not move a rule that the change does not touch, and do not change an existing test for it.
 - A Board change shows every text the Board draws (a finding, a reason, code, a Done-when item, a builder's or

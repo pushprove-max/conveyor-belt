@@ -126,7 +126,7 @@ t_optpromptdelivery() {
       && grep -qF "A run on main's code that fails counts as one that gives none, even when it gives CPU seconds." "$p" \
       && grep -qF "## Rebuild protocol" "$p" \
       && grep -qF "Diagnose the real bottleneck before editing" "$p" \
-      && grep -qF "Map every case to its protected behaviour" "$p" \
+      && grep -qF "Map every case to its protected behavior" "$p" \
       && grep -qF "Decide redundancy versus structural rebuild" "$p" \
       && grep -qF "Never weaken assertions" "$p" \
       || fail "${p##*/} is missing stabilise wording or rebuild protocol: $(tail -n 20 "$p")"

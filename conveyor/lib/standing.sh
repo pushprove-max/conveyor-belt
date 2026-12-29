@@ -119,7 +119,7 @@ standingrules() { # <run> <reserved> [<start>]
   local s_
   packget auto.standing s_ || return 1
   if [ "$(jq 'length' <<<"$s_")" != 0 ]; then standingkinds "$1" "$s_"; elif [ -z "${3:-}" ]; then return 0; fi
-  echo "- Still ask the owner, whatever the kind: new engine behaviour (how the engine builds, reviews, fixes, tests, lands or pushes) or a release, each one the owner did not ask for; a design choice; anything about $2. When unsure, ask."
+  echo "- Still ask the owner, whatever the kind: new engine behavior (how the engine builds, reviews, fixes, tests, lands or pushes) or a release, each one the owner did not ask for; a design choice; anything about $2. When unsure, ask."
 }
 # The header and the rule of each kind on in <kinds> (a json list), for standingrules.
 standingkinds() { # <run> <kinds>

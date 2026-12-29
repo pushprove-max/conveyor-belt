@@ -349,7 +349,7 @@
       }
     },
     "pick": {
-      "description": "The models the rule Pick settings may give each seat (docs/configuration.md, Pick settings), by model ID, each with its effort range {min, max} in its own program's efforts (either left out: no bound on that side). The judge's pick of another model is moved to the one here nearest in price, and an effort outside the range to the nearest end of it. A seat with no list may be given any model of the catalogue, at any effort. Set on the Board (Rules, Pick settings) or with conveyor.sh pick models.",
+      "description": "The models the rule Pick settings may give each seat (docs/configuration.md, Pick settings), by model ID, each with its effort range {min, max} in its own program's efforts (either left out: no bound on that side). The judge's pick of another model is moved to the one here nearest in price, and an effort outside the range to the nearest end of it. A seat with no list may be given any model of the catalog, at any effort. Set on the Board (Rules, Pick settings) or with conveyor.sh pick models.",
       "type": "object",
       "additionalProperties": false,
       "properties": {

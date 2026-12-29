@@ -147,7 +147,7 @@
     retry: (ctx, cu) => postUpdate(ctx, 'api/update/apply', applyBody(cu, 'idle'), 'Update queued for when the belt is idle.', { closeModal: true }),
     'apply-now': (ctx, cu) => postUpdate(ctx, 'api/update/apply', applyBody(cu, 'now'), 'Restarting to apply update.', { closeModal: true }),
     'sync-board': runSyncBoard,
-    cancel: (ctx) => postUpdate(ctx, 'api/update/cancel', {}, 'Cancelled pending update.', { closeModal: true }),
+    cancel: (ctx) => postUpdate(ctx, 'api/update/cancel', {}, 'Canceled pending update.', { closeModal: true }),
     unpin: (ctx) => postUpdate(ctx, 'api/update/unpin', {}, 'Removed machine-wide pin.', { closeModal: true }),
   };
 

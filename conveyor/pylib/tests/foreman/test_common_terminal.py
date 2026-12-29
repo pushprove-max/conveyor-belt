@@ -108,7 +108,7 @@ class Terminal(Base):
         self.question()
         self.assertEqual(self.launch("ask\n1\x1b"), 0, self.output.getvalue())
         self.assertEqual([r["source"] for r in self.rows("rulings")], ["prompt"])
-        self.assertEqual(json.loads(picker._call(picker.DECIDE, "list"))[0]["answer"], "declined: cancelled")
+        self.assertEqual(json.loads(picker._call(picker.DECIDE, "list"))[0]["answer"], "declined: canceled")
         paid.assert_called_once()
         self.reader.assert_not_called()
 

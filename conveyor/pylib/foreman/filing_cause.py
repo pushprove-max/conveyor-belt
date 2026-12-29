@@ -41,7 +41,7 @@ from . import common, filing_actions, filing_donewhen, filing_exceptions, filing
 NO_CAUSE = ('Not run: a fix issue needs a "## Cause" section with at least 20 characters of real content (spaces, '
             'placeholders and metadata lines do not count), and this one is missing or too short. Name the source of the '
             'problem, not only what the reader sees. The section holds three things. First, where the bad data or '
-            'behaviour comes from and why it is there at all. Second, a place in the code that already solves the same '
+            'behavior comes from and why it is there at all. Second, a place in the code that already solves the same '
             'problem, or that none was found. Third, what the reader sees when the data is stale or missing. Add or fill '
             'in the section and file it again.')
 PLAN_LINE = ('Not run: this body has a "Plan:" line, and only ask <project> planissues writes that line, after it finds '

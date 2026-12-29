@@ -521,7 +521,7 @@ test('Commit patterns: a refresh hid the armed batch question and a family sampl
   deliver(w, d);
   workspace(w, 'Self-Heal Triage');
   const bars = () => tp(w).querySelectorAll('[data-item="radar:areas"] progress');
-  // The loose red lists lost the column boxes, total row counts and distinct colours.
+  // The loose red lists lost the column boxes, total row counts and distinct colors.
   const box = cssRule('.tests-patterns-radar-row');
   assert.equal(box.background, 'var(--surface-2)');
   assert.equal(box.padding, '12px');
@@ -1056,8 +1056,8 @@ function assertOptimizeDraft(title, body, file, { verdict = null, label = 'Optim
     assert.equal(/[\p{C}\p{Z}]/u.test(line.replace(/ /g, '')), false, `${label}: line ${i + 1} has non-printable char: ${JSON.stringify(line)}`);
   }
   assert.match(body, /find the real CPU or wall-time bottleneck first/i, `${label}: missing bottleneck-first opening`);
-  assert.match(body, /Map every case to its protected behaviour, failure mode, and real caller/, `${label}: missing invariant-mapping instruction`);
-  assert.match(body, /Delete or merge a case only when another test already proves that behaviour/, `${label}: missing redundancy-versus-rebuild instruction`);
+  assert.match(body, /Map every case to its protected behavior, failure mode, and real caller/, `${label}: missing invariant-mapping instruction`);
+  assert.match(body, /Delete or merge a case only when another test already proves that behavior/, `${label}: missing redundancy-versus-rebuild instruction`);
   assert.match(body, /Do not weaken assertions, skip required process, concurrency, or error paths, bypass the real caller, or copy production logic/, `${label}: missing constraint instruction`);
   assert.match(body, /^[\s*_>-]*Last runs, newest first:.*(?:\d+(?:\.\d+)? CPU s|none)/m, `${label}: missing engine-parsed recent-runs line`);
   if (verdict) {
@@ -1139,8 +1139,8 @@ test('Optimize drafts: Judge non-stabilise verdict retains guidance and engine-p
   detail.querySelector('[data-act="issue-cancel"]').click();
 });
 
-// Bug it catches: updating draftIssue affected the separate draftFix stabilise route (row Fix failures or Judge
-// "Optimize with this verdict" when verdict is stabilise), leaking Optimize guidance or title into Fix failures drafts.
+// Bug it catches: updating draftIssue affected the separate draftFix stabilize route (row Fix failures or Judge
+// "Optimize with this verdict" when verdict is stabilize), leaking Optimize guidance or title into Fix failures drafts.
 test('Optimize drafts: Fix failures and Judge stabilise verdict stay on the separate draftFix route', () => {
   const at = (h) => new Date(T0 - h * 3600000).toISOString();
   const d = snap({ acts: [
@@ -1169,8 +1169,10 @@ test('Optimize drafts: Fix failures and Judge stabilise verdict stay on the sepa
   checkFix('row Fix failures');
   detail.querySelector('[data-act="issue-cancel"]').click();
 
-  // Judge tab "Optimize with this verdict" when verdict is stabilise.
+  // Judge tab "Optimize with this verdict" when verdict is stabilize.
   detail.querySelector('[data-act="tab-judge"]').click();
+  // The saved verdict leaked its British spelling into the chip.
+  assert.match(detail.querySelector('.tests-verdict').textContent, /Verdict: stabilize/);
   detail.querySelector('[data-act="optimize-verdict"]').click();
   checkFix('Judge stabilise verdict');
 });

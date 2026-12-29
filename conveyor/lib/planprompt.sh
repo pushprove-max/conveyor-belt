@@ -13,7 +13,7 @@ Use 2 to 8 options with consecutive ids starting at A. Start with four options A
 PLANMOCKASK="Make the mockup from the plan's current decisions.
 1. Find the page or screen the plan changes in this checkout, including its markup, stylesheets and the code that draws it.
 2. Read those files.
-3. Show the page as it is today with only the plan's change. Keep its layout, class names, colours, fonts and texts. Copy the styles it needs from the project's stylesheets into the page.
+3. Show the page as it is today with only the plan's change. Keep its layout, class names, colors, fonts and texts. Copy the styles it needs from the project's stylesheets into the page.
 4. Start with one comment <!-- From: <file>, <file> --> naming each file you copied from, relative to the checkout.
 5. For a new screen, start from the nearest existing page of the same product. Add , nearest page at the end of that comment.
 6. Return one HTML page with nothing before or after it.

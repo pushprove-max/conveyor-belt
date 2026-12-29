@@ -18,7 +18,7 @@ t_declinedtail() {
     || fail "review did not use the last 2,000 declined rows: $(cat "$T/$CASE/run.out")"
 }
 
-# A page of the repository says <text> (lines joined, spaces folded). A case that has just run the behaviour a page describes
+# A page of the repository says <text> (lines joined, spaces folded). A case that has just run the behavior a page describes
 # calls this with what the run showed, so the page and the run cannot disagree. Each case file that calls it defines its own,
 # named after the file: the bug check puts only the card's test files on main's code, where a helper in lib.sh is missing,
 # and the runner sources the case files into one shell, where one name cannot be defined twice.
@@ -148,7 +148,7 @@ t_unproven() {
     [ "$(sed -n "4,/^---$/p" <<<"$out" | sed -n 1p)" = "UNPROVEN: b.txt may be read before it is written" ] || rev_die "the UNPROVEN line is not in the review'\''s record"
     grep -q "Proof: <proof>" <<<"$REVIEW" && grep -qF "A problem you cannot prove that way is one line \`UNPROVEN: what\`" <<<"$(tr "\n" " " <<<"$REVIEW")" \
       && grep -q "look for the same mistake elsewhere in the staged change" <<<"$REVIEW" && grep -q "^- bypass and trust:" <<<"$REVIEW" \
-      && grep -q "^- behaviour:" <<<"$REVIEW" && grep -q "^- tests and words:" <<<"$REVIEW" && grep -q "is a P1 finding" <<<"$REVIEW" \
+      && grep -q "^- behavior:" <<<"$REVIEW" && grep -q "^- tests and words:" <<<"$REVIEW" && grep -q "is a P1 finding" <<<"$REVIEW" \
       && grep -q "a smaller change that fully solves the issue is a finding" <<<"$REVIEW" || rev_die "the reviewer is not asked for proofs, the same mistake elsewhere, the angles or the checks"
     # 2. Last NO-GO with only UNPROVEN (lastnogounproven).
     printf "%s\n" "UNPROVEN: b.txt may be read before it is written" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$STUB/r.review"
@@ -187,7 +187,7 @@ t_unproven() {
 }
 
 # Bugs: a leftover finding is not filed, or filed with the wrong mark, depth, labels or milestone; a NEW CARD line is
-# filed as one; a depth-1 follow-up under MAX_DEPTH declines findings instead of filing at depth 2; a labelled follow-up
+# filed as one; a depth-1 follow-up under MAX_DEPTH declines findings instead of filing at depth 2; a labeled follow-up
 # with no depth line counts as depth 0 (fuknown); a body past a pipe's 64 KiB hides its depth line (fuknownlong); an
 # unwritable self-heals list fails silently in capheals() (declinefail).
 t_leftover() {
@@ -211,7 +211,7 @@ t_leftover() {
     [ "$(jq -rs --arg c c2-100101 ".[1:] | map(select((.body | contains(\"Follow-up to #100101 (Conveyor card \(\$c))\")) and (.body | test(\"(^|\n)Follow-up depth: 2(\n|$)\")) and (.body | [scan(\"(?:^|\n)Finding: \")] | length == 2))) | length" "$STUB/filed")" = 1 ] \
       || rev_die "a depth-1 follow-up'\''s follow-up does not name its parent, hold its two findings, or carry depth 2: $(tail -n 1 "$STUB/filed")"
     [ ! -e "$ST/declined.jsonl" ] || rev_die "a follow-up'\''s card declined a finding: $(cat "$ST/declined.jsonl")"
-    # 2. Labelled follow-up with no depth line counts as depth 1 and files depth 2 (fuknown).
+    # 2. Labeled follow-up with no depth line counts as depth 1 and files depth 2 (fuknown).
     rm -f "$STUB/filed" "$STUB/next"; echo "$NOGO" > "$STUB/r.review"
     out=$(fudepth "$FKNOWN"; followups c1-7 "$FKNOWN" "$STUB/r.review")
     [ "$(tr "\n" " " <<<"$out")" = "1 [100101] " ] || rev_die "a labelled issue with no depth line is not at depth 1: $out"

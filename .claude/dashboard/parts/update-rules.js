@@ -13,7 +13,7 @@
   const MUTATING_ACTS = new Set(['check', 'apply-idle', 'apply-now', 'cancel', 'retry', 'sync-board', 'unpin', 'hide']);
   const AUTO_SKIP_TEXT = Object.freeze({
     'failed-before': 'Auto-update skipped (`failed-before`): last automatic attempt failed. Apply manually or wait for a new target.',
-    'cancelled-before': 'Auto-update skipped (`cancelled-before`): last automatic attempt was cancelled. Apply manually or wait for a new target.',
+    'cancelled-before': 'Auto-update skipped (`cancelled-before`): last automatic attempt was canceled. Apply manually or wait for a new target.',
     'history-invalid': 'Auto-update skipped (`history-invalid`): `self-update-history.jsonl` could not be read.',
   });
 

@@ -15,7 +15,7 @@ Before you end, check each test you add or change:
 
 When optimizing or rebuilding a slow test file:
 
-1. Map every existing check, failure mode, and real caller before editing so no protected behaviour is dropped.
+1. Map every existing check, failure mode, and real caller before editing so no protected behavior is dropped.
    Diagnose the real CPU or wall-time bottleneck first instead of guessing.
 2. Reuse fast repository levers around the bottleneck:
    - Engine stages: start from stage checkpoints (`ckpt after_build`, `after_nogo`, `ready_to_land`, `blocked_kept` in
@@ -32,6 +32,6 @@ When optimizing or rebuilding a slow test file:
      socket when `CONVEYOR_STDB_DIRECT` is set. Never add blanket socket exports that bypass a case's hooks, host file,
      or direct on-disk checks.
 3. Anti-weakening rules:
-   - Delete or merge a case only when another kept test proves the same behaviour.
+   - Delete or merge a case only when another kept test proves the same behavior.
    - Never weaken assertions, skip required process, concurrency, or error paths, fabricate synthetic results, bypass the
      real caller, or copy production logic into test helpers.

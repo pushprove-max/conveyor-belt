@@ -199,7 +199,7 @@ t_reviewscope() {
   judge=$(tr '\n' ' ' < "$T/$CASE/judge" | tr -s ' ')
   [[ $review == *'If the issue has `## Out of scope`, report each implemented exclusion as [P1]. Quote the bullet and offending diff line (At <file:line>: `...`)'* ]] \
     || fail "review omitted the conditional P1 exclusion check or its proof"
-  [[ $review == *'Flag clearly unrequested behaviour or material external contract changes where the diff contradicts the issue. Exempt necessary tests, helpers and sibling fixes.'* ]] \
+  [[ $review == *'Flag clearly unrequested behavior or material external contract changes where the diff contradicts the issue. Exempt necessary tests, helpers and sibling fixes.'* ]] \
     || fail "review missed scope changes or flagged necessary support work"
   [[ $judge == *'An accepted violation of `## Out of scope` or change to a promised contract is always harm, never cleanup or self-heals.'* ]] \
     || fail "judge could downgrade an exclusion or contract violation"

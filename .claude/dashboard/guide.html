@@ -919,7 +919,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
     <p>To limit Auto mode to formalities you have already answered before, run:</p>
     <pre><code>/conveyor-belt:auto narrow</code></pre>
 
-    <p>Every decision Auto makes is logged under <code>auto/</code> in the state folder with the question, choice, reason and reversibility. Auto never decides anything matching <code>auto.reserved</code> in your pack or your profile's hard lines. By default, <code>auto.reserved</code> protects production deploys, deletes, new feature flags, security and password settings, configured product values, and licence or consent questions. Auto also never touches visible-change approvals or main-red fix cards.</p>
+    <p>Every decision Auto makes is logged under <code>auto/</code> in the state folder with the question, choice, reason and reversibility. Auto never decides anything matching <code>auto.reserved</code> in your pack or your profile's hard lines. By default, <code>auto.reserved</code> protects production deploys, deletes, new feature flags, security and password settings, configured product values, and license or consent questions. Auto also never touches visible-change approvals or main-red fix cards.</p>
 
     <p>For routine steps you always approve even with Auto off, turn on individual standing approval switches on the Board's <strong>Rules</strong> tab under <strong>Automation &amp; Foreman</strong>, <strong>Foreman acts without asking</strong>:</p>
 
@@ -996,7 +996,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
         <tbody>
           <tr>
             <td><strong>Live Floor</strong> (<span class="kbd">1</span>)</td>
-            <td><strong>On the Belt</strong> shows <strong>Pause and stop</strong> and <strong>On the belt</strong>. Pick <strong>List</strong> for a row for each card, or <strong>Stages</strong> for a column for each step. Each card shows its lane tag, steps, model and effort, and cost. <strong>Inspect</strong> opens the Card Inspector at the right of the page. In its <strong>Steps &amp; Timeline</strong>, each step that ran a model has up to three pills: the model, coloured by the CLI that ran it (orange for Claude Code, magenta for Codex, blue for Gemini, grey for another), the effort (grey for low, light blue for medium, amber for high, red for xhigh and max) and the step's cost (<code>$0.94 so far</code> for the running step). A step with no known cost has no cost pill. The line above the steps ends with the card's total cost, with "so far" while the card is in flight (a landed card waiting for Push too). <strong>Stop, keep work</strong> and <strong>Start over</strong> act on the second press. <strong>Push &amp; Checks</strong> shows <strong>Push and tests</strong> (<strong>Push landed</strong>, <strong>Push now</strong>, <strong>Run full test suite</strong>, <strong>Merge PR</strong> and the live push log). Its <strong>Full test suite</strong> line shows the newest whole-suite run of either starter, a release or <strong>Run full test suite</strong>, and under it the closed fold <strong>Earlier runs (N) ›</strong> lists up to 9 older runs, a row each with its chip, commit, starter, done and failed counts, time and age. The other views are <strong>Release</strong>, <strong>Landed Today</strong> (commits, rollout lines, <strong>File on GitHub</strong>), <strong>Declined Findings</strong> and <strong>Lanes</strong> (commits ahead, uncommitted files, copyable commands, and 4-CLI session activity across Claude Code, Codex, OpenCode and Antigravity).</td>
+            <td><strong>On the Belt</strong> shows <strong>Pause and stop</strong> and <strong>On the belt</strong>. Pick <strong>List</strong> for a row for each card, or <strong>Stages</strong> for a column for each step. Each card shows its lane tag, steps, model and effort, and cost. <strong>Inspect</strong> opens the Card Inspector at the right of the page. In its <strong>Steps &amp; Timeline</strong>, each step that ran a model has up to three pills: the model, colored by the CLI that ran it (orange for Claude Code, magenta for Codex, blue for Gemini, gray for another), the effort (gray for low, light blue for medium, amber for high, red for xhigh and max) and the step's cost (<code>$0.94 so far</code> for the running step). A step with no known cost has no cost pill. The line above the steps ends with the card's total cost, with "so far" while the card is in flight (a landed card waiting for Push too). <strong>Stop, keep work</strong> and <strong>Start over</strong> act on the second press. <strong>Push &amp; Checks</strong> shows <strong>Push and tests</strong> (<strong>Push landed</strong>, <strong>Push now</strong>, <strong>Run full test suite</strong>, <strong>Merge PR</strong> and the live push log). Its <strong>Full test suite</strong> line shows the newest whole-suite run of either starter, a release or <strong>Run full test suite</strong>, and under it the closed fold <strong>Earlier runs (N) ›</strong> lists up to 9 older runs, a row each with its chip, commit, starter, done and failed counts, time and age. The other views are <strong>Release</strong>, <strong>Landed Today</strong> (commits, rollout lines, <strong>File on GitHub</strong>), <strong>Declined Findings</strong> and <strong>Lanes</strong> (commits ahead, uncommitted files, copyable commands, and 4-CLI session activity across Claude Code, Codex, OpenCode and Antigravity).</td>
           </tr>
           <tr>
             <td><strong>Queue</strong> (<span class="kbd">2</span>)</td>
@@ -1073,7 +1073,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
     </ul>
 
     <h3>Metrics on Telemetry and Queue forecast on Queue</h3>
-    <p>The <strong>Metrics</strong> panel tracks pace, spend, cycle time and review quality across two tabs: <strong>7 days</strong> (shown first: today and the previous 6 days, by day) and <strong>24 hours</strong> (the current hour and the previous 23 hours, by hour). Every rate is per running hour, meaning a clock hour where a step ran or a card landed. Idle hours show grey in the trend charts and hourly grid.</p>
+    <p>The <strong>Metrics</strong> panel tracks pace, spend, cycle time and review quality across two tabs: <strong>7 days</strong> (shown first: today and the previous 6 days, by day) and <strong>24 hours</strong> (the current hour and the previous 23 hours, by hour). Every rate is per running hour, meaning a clock hour where a step ran or a card landed. Idle hours show gray in the trend charts and hourly grid.</p>
     <p>Metrics shows six rate tiles compared against the previous period, including <strong>Passed first review</strong> (which counts <code>GO</code>, plus <code>NO-GO</code> when the judge accepted no finding). Two trend charts plot cards landed and cost per running hour. Below them come <strong>Cost by step</strong>, <strong>Time in each step, per landed card</strong>, <strong>Per landed card, by model</strong>, <strong>By project</strong>, <strong>Reviews to land</strong>, <strong>Quality and rework</strong>, and the <strong>Slots in use today, by hour</strong> grid. <strong>Projection</strong> uses the last 24 hours' rates to estimate when the queue empties, the day's spend at midnight, the weekly Claude limit at reset, and cards before reset, with a chart of weekly limit use since the last reset. The Board keeps 30 days of weekly readings in <code>limit-history.jsonl</code> and five-hour readings in <code>limit-5h-history.jsonl</code>. Both tabs also show <strong>Five-hour guard windows</strong> (when window records exist), listing the last 20 five-hour windows with the account, reset time, highest five-hour and weekly readings, estimated <strong>Guard wait</strong> time on hold, <strong>Holds</strong> started in that window, and <strong>Cold cache</strong> keep-warm misses. <strong>Most costly cards in the period</strong>, <strong>All numbers</strong> and <strong>Recent cards</strong> follow. A <code>~</code> before dollars marks an estimate.</p>
 
     <p>The <strong>Queue forecast</strong> panel starts closed to its heading on Queue and shows one project at a time. Open it to see counts of work <strong>ready to build</strong>, <strong>waiting on another card</strong>, held and skipped, counting both GitHub issues and queued cards with no GitHub issue. <strong>Builds next, in this order</strong> lists ready cards in pick order with ready chips, plus the queue's dollar forecast and any weekly-limit warning. Click <strong>waiting on another card</strong> to inspect dependencies (such as <code>waits on #12 (testing), #13 (landed)</code>). Turn <strong>Wait for the issues it depends on</strong> Off there to reveal <strong>Queue anyway</strong> on waiting cards. <strong>Skipped</strong> lists each skipped card with the rule that skipped it.</p>
@@ -1126,7 +1126,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
     <h3>Visual Decisions</h3>
     <p>In <strong>2. Decisions</strong>, open any question to weigh options. Each question displays its category (technical, visual, information architecture or interaction), a check mark once settled, or a <strong>revisit</strong> badge if an accepted review finding affects that decision.</p>
     <ul>
-      <li>Each decision shows 2 to 8 option cards labelled <strong>A</strong> through <strong>H</strong> (four options form a 2 × 2 grid on desktop). Each card renders a sandboxed static HTML/CSS/SVG visual preview matching the Board's light or dark theme (with scripts disabled), along with <strong>works well when</strong> and <strong>watch out for</strong> notes. When the planner supplies comparisons, a <strong>How they compare</strong> table sits below the cards.</li>
+      <li>Each decision shows 2 to 8 option cards labeled <strong>A</strong> through <strong>H</strong> (four options form a 2 × 2 grid on desktop). Each card renders a sandboxed static HTML/CSS/SVG visual preview matching the Board's light or dark theme (with scripts disabled), along with <strong>works well when</strong> and <strong>watch out for</strong> notes. When the planner supplies comparisons, a <strong>How they compare</strong> table sits below the cards.</li>
       <li>Pick an option for free by clicking its card, clicking its letter under Quick pick, or pressing <span class="kbd">Alt+1</span> through <span class="kbd">Alt+8</span>. Click <strong>Clear pick</strong> to unset it.</li>
       <li>To adjust an option, open <strong>Customize</strong> and type up to 800 characters in Change this decision and click <strong>Send note</strong>. Click <strong>Get 4 more options</strong> to ask the planner for four more visual options (up to 8 total, A to H). Click <strong>Next decision →</strong> to move through questions, then <strong>Send choices</strong>, <strong>View plan →</strong> or <strong>Draft plan →</strong>.</li>
     </ul>
@@ -1310,7 +1310,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
           <tr>
             <td><code>P1</code></td>
-            <td>Fails to do what the issue asks, breaks behaviour the project uses today, or copies an existing helper, parser, formatter or fact in place of using it (<code>harm</code>).</td>
+            <td>Fails to do what the issue asks, breaks behavior the project uses today, or copies an existing helper, parser, formatter or fact in place of using it (<code>harm</code>).</td>
           </tr>
           <tr>
             <td><code>P2</code></td>
@@ -1388,7 +1388,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
           <tr>
             <td><code>cleanup</code></td>
-            <td>Changes nothing about runtime behaviour (unused code, redundant checks, misleading names, stale comments; never a second copy of an existing helper, parser, formatter, style or fact).</td>
+            <td>Changes nothing about runtime behavior (unused code, redundant checks, misleading names, stale comments; never a second copy of an existing helper, parser, formatter, style or fact).</td>
             <td>Self-heals list.</td>
           </tr>
           <tr>
@@ -1562,7 +1562,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
           <tr>
             <td><code>Hollow</code></td>
-            <td>Cases that pass without proving behaviour: <code>mock-echo</code>, <code>text-only</code>, <code>no-assert</code> or <code>defined-only</code> (detected without a model for clear JS/TS cases and replaced when Judge runs).</td>
+            <td>Cases that pass without proving behavior: <code>mock-echo</code>, <code>text-only</code>, <code>no-assert</code> or <code>defined-only</code> (detected without a model for clear JS/TS cases and replaced when Judge runs).</td>
           </tr>
           <tr>
             <td><code>Proxy checks</code></td>
@@ -1586,7 +1586,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
           </tr>
           <tr>
             <td><code>Never caught anything</code></td>
-            <td>Grey text (not a status chip) on files with 20 or more runs and zero real bugs caught.</td>
+            <td>Gray text (not a status chip) on files with 20 or more runs and zero real bugs caught.</td>
           </tr>
         </tbody>
       </table>
@@ -1594,9 +1594,9 @@ conveyor.sh foreman --cli antigravity</code></pre>
 
     <p>Click any file row to open its four tabs. <strong>Overview</strong> shows the state line, Judge verdict chip, primary suggested button and action buttons, six summary tiles, failures list and latest 3 events. <strong>Timeline</strong> lists every run, Optimize card, test edit and Judge run with filter chips. <strong>Judge</strong> shows the full Judge report and failure causes. <strong>Mutation</strong> shows queue position, progress and surviving mutants.</p>
 
-    <p>Click <strong>Judge</strong> to check a file in a read-only session. Judge flags hollow cases and waits, explains recent failures and gives a verdict of <code>keep</code>, <code>delete</code> or <code>stabilise</code>. For <code>delete</code>, <strong>Optimize with this verdict</strong> opens <strong>Optimize</strong>. For <code>stabilise</code>, it opens <strong>Fix failures</strong>.</p>
+    <p>Click <strong>Judge</strong> to check a file in a read-only session. Judge flags hollow cases and waits, explains recent failures and gives a verdict of <code>keep</code>, <code>delete</code> or <code>stabilize</code>. For <code>delete</code>, <strong>Optimize with this verdict</strong> opens <strong>Optimize</strong>. For <code>stabilize</code>, it opens <strong>Fix failures</strong>.</p>
 
-    <p>Click <strong>Optimize</strong> (or <strong>Optimize again</strong> after a landed Optimize) to open an editable issue preview with the file's numbers, hollow cases, surviving mutants, Judge verdict and a <code>## Done when</code> section. When <strong>Tests page actions</strong> (under <strong>Skip GitHub issues for</strong> in <strong>Automation &amp; Foreman</strong> on the Rules tab) is On, clicking starts a no-issue card immediately. An Optimize card speeds up, splits, merges or deletes the file while keeping its coverage. Before review, Conveyor verifies the change against main. Kept files must pass in fewer CPU seconds (<code>stabilise</code> allows up to 1.10x). Splits must stay within the old CPU time plus a start-up allowance per new file, and merges must stay within the combined baseline. Deletes and merges must prove kept coverage with <code>COVERED-BY:</code> lines.</p>
+    <p>Click <strong>Optimize</strong> (or <strong>Optimize again</strong> after a landed Optimize) to open an editable issue preview with the file's numbers, hollow cases, surviving mutants, Judge verdict and a <code>## Done when</code> section. When <strong>Tests page actions</strong> (under <strong>Skip GitHub issues for</strong> in <strong>Automation &amp; Foreman</strong> on the Rules tab) is On, clicking starts a no-issue card immediately. An Optimize card speeds up, splits, merges or deletes the file while keeping its coverage. Before review, Conveyor verifies the change against main. Kept files must pass in fewer CPU seconds (<code>stabilize</code> allows up to 1.10x). Splits must stay within the old CPU time plus a start-up allowance per new file, and merges must stay within the combined baseline. Deletes and merges must prove kept coverage with <code>COVERED-BY:</code> lines.</p>
 
     <p>Every fix button and file action below sits in the open row's Overview or its <strong>More</strong> menu. Select any number of files for <strong>Judge</strong>, <strong>Optimize</strong>, <strong>Run</strong> or <strong>Mutation check</strong>. The Board sends up to 20 files per wave. At most 3 test actions run concurrently.</p>
 

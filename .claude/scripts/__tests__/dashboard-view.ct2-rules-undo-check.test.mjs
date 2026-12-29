@@ -75,13 +75,13 @@ test('Rules: Last change here kept with no change steps offers no Undo', () => {
   assert.equal(lastUndo(w), null, 'an Undo with nothing to check it by is offered');
 });
 
-// The page at Rules › group with the part d, the host answering each change with the record: d's, with the rare
-// levels each `judge rare` sent saves (control()).
+// The page at Rules › group with the part d. The host returns the record with each Judge change applied.
 function answering(group, d) {
   const w = v2({ query: `?tab=rules&group=${group}` }), rec = JSON.parse(JSON.stringify(d.panels.rules.data.control));
   Object.defineProperty(w, 'reply', { configurable: true, get: () => {
     const b = w.posts.at(-1).body;
     if (b.action === 'judge' && b.args[0] === 'rare') rec.judgeRare = b.args[1] === 'none' ? [] : b.args.slice(1);
+    if (b.action === 'judge' && b.args[0] === 'always') rec.judgeAlways = b.args.slice(1);
     if (b.action === 'judge' && b.args[0] === 'skip-p01') rec.judgeSkipP01 = b.args[1] === 'on';
     const t = JSON.stringify(rec);
     return { ok: true, status: 200, text: () => Promise.resolve(t) };
@@ -116,6 +116,22 @@ test('Rules: the Undo of a Pick settings save goes with the change it undoes', a
   act(note(w), 'undo').click(); await settle(); await settle();
   assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.undoes]),
     [['pick-models', undefined], ['pick-models', [['pick-models', ['reviewer', 'gpt-6.1-sol']]]]]);
+});
+
+test('Rules: the Judge suggested and saved the British spelling of behavior', async () => {
+  const d = full();
+  d.panels.rules.data.control.judgeOn = true;
+  const w = answering('models', d);
+  const field = act(rulesP(w), 'judge-kind');
+  const options = Array.from(field.list.options, (o) => o.value);
+  assert.deepEqual(options.filter((k) => /^behaviou?r$/.test(k)), ['behavior']);
+  field.value = 'behavior';
+  field.dispatchEvent(new w.Event('input', { bubbles: true }));
+  act(rulesP(w), 'judge-kind-add').click();
+  await settle();
+  await settle();
+  assert.deepEqual(w.posts.at(-1).body.args, ['always', 'behavior']);
+  assert.match(rulesP(w).querySelector('[data-list="judge-kinds"]').textContent, /behavior/);
 });
 
 test('Rules: skip P0/P1 and Undo change the skip flag without replacing the judge model', async () => {

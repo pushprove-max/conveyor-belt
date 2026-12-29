@@ -4,7 +4,7 @@
 # the area labels never built, rules.healsdays the days an entry of the self-heals list may go unfixed and unseen before it leaves the list (healsexpire(), lib/heals.sh; a whole number from 1 to 3650, 30 at first), rules.batchsize the most entries one batch card of the self-heals list holds (healsbatchmax(), lib/heals.sh; a whole number from 1 to 20, 10 at first),rules.followupdepth the rule Follow-up depth, the follow-up depth cap (MAX_DEPTH: fudepthcap(), lib/paths.sh; a whole number from 1 to 5, 3 at first), rules.blockrun how many cards blocked in a row pause the loop's picks (blockhold(), lib/blockrun.sh; a whole number from 0, off, to 100, 3 at first), rules.cardusd and rules.issueusd the dollars a card, and all the cards of one issue, may spend before a session does not start and the card is blocked (usdstop(), lib/records.sh; a whole number from 1 to 100000, 0 for off, 10 and 25 at first; usdraise, absent at first, maps an issue to the whole dollars from 1 to 100000 that replace both for it: usdraise() in commands/retry.sh, `retry <issue> --usd`),rules.push whether a card that lands is pushed (off: land only, owed()), rules.visible whether a visible change
 # needs the owner's yes (yesrule()), rules.lint the rule Lint check (lintgate(), lib/lint.sh), rules.failfast the rule Stop a card's tests at the first failure (failfast(), lib/testrun.sh), rules.teststeponly the rule Only the Test step runs tests (teststeponly(), lib/prompts.sh), rules.testskip the rule Skip the Test step (testskip(), lib/testrun.sh), rules.pushbatch the rule Push after a combined test run (pushbatch(), lib/push.sh), rules.pushbatchwhen when its run starts (a number of landings or a UTC time of day, batchdue()), rules.pushbatchtests which tests it runs (linked or all, pushtests(), lib/pushrun.sh), rules.flakyheld whether a flaky-test issue the engine files or reopens is held (flakypush(), lib/flaky.sh; false at first: not held), rules.docsweeps whether the loop files a docs sweep card for each area of the docs list (healssweep(), lib/heals.sh; false at first: only `conveyor.sh heals docs <area>` files one), rules.harmbatch whether the loop files a harm batch card for each area of the self-heals list with parked harm entries (healsharmbatch(), lib/healsharmbatch.sh; false at first: only `conveyor.sh heals batch <area>` files one),rules.testissues, foremanissues, followupissues, releaseissues and splitissues the Rules tab's Cards with no GitHub issue: Tests page actions, the Foreman's orders, review follow-ups, release fix cards and split parts, each On while its rule is false (testissue(), cardnew(), lib/testaction.sh; followups(), lib/followups.sh; relfixes(), lib/fulltest.sh; splitcheck(), lib/slices.sh), rules.split the rule Split large issues, off, shadow or on (splitcheck(), lib/slices.sh), rules.pick the rule Pick settings, off or on (modelpick(), lib/modelpick.sh), rules.serena the rule Serena, the card sessions that start with Serena, a list of build, fix, testfix, review and judge, [] for off (serenaargs(), lib/serena.sh); nightlyAsked true once a loop's start wrote the nightly run's note, and nightlyNote null or {at, reason}, that note (nightlyask()); model, reviewer and judge (the review's judge, judgeseat()) are null or {cli: the
 # CLI that runs the seat (claude, codex, opencode or antigravity), model, effort (null: the seed's)}, cli left out of one that names
-# a model alone (resolved by catalogue or prefix: seatnow()); fix (the session that repairs review
+# a model alone (resolved by catalog or prefix: seatnow()); fix (the session that repairs review
 # findings) and testFix (the one that repairs failed changed tests) are null, the card's builder, or a builder seat of
 # their own, as model is (seat()); tests (the Tests seat, the test actions'
 # sessions: testaction(), lib/testaction.sh) is null or {cli, model, effort}, always with its CLI; cards holds the
@@ -56,10 +56,10 @@ CTL_K=()
 # every record that leaves it out. The defaults are the settings the plugin's own project runs on: nothing paused,
 # held, ordered or excluded; new issues start in the Queue; six cards at once; no new card starts at 98% of the
 # account's weekly usage (guard), with the five-hour guard off; the builder, judge and reviewer on the models in control-defaults.json, each at
-# medium effort and named by its model alone, so it runs on the CLI whose catalogue lists it or by prefix (one whose
+# medium effort and named by its model alone, so it runs on the CLI whose catalog lists it or by prefix (one whose
 # CLI is not installed does not start, and doctor names it); the
 # judge reads the reviews (judgeOn) and always accepts no kind. A cap, seat or effort the record sets null is the
-# seed's: six cards at once (CAP0), and for a seat the first model of the catalogue in its CLI order (seed()) at
+# seed's: six cards at once (CAP0), and for a seat the first model of the catalog in its CLI order (seed()) at
 # medium effort (an OpenCode builder at none: no variant, unless the record names its effort, seatnow). The dependency guard is on: no issue is
 # picked while an issue it depends on is open; nothing is forced past it. The pack's push.check says whether the run
 # before a push runs (pushCheck null). A card that lands is not pushed (rules.push
@@ -335,10 +335,10 @@ diskfree() {
   local d; d=$(p_dfk "$CARDS") && echo "${d##* }"
 }
 # The model and effort a seat runs on now, as {model, effort, agent}: the control record's over the seed's. agent is
-# the CLI that runs the model: the one the record names with it (cli), else the CLI whose catalogue lists it, else by
-# prefix (cliof() of MODELCAT). Nothing when neither the record nor the catalogue names a model for the seat.
+# the CLI that runs the model: the one the record names with it (cli), else the CLI whose catalog lists it, else by
+# prefix (cliof() of MODELCAT). Nothing when neither the record nor the catalog names a model for the seat.
 # Whether the seat's CLI and model are on this host is seatready()'s. An OpenCode model is named opencode:<provider>/<model>
-# (ocmark). seatnow($s; $c) is that answer in jq, from the catalogue (its input) and the control record $c.
+# (ocmark). seatnow($s; $c) is that answer in jq, from the catalog (its input) and the control record $c.
 SEATNOW="$MODELCAT"'def ocmark: if .agent == "opencode" and (.model | startswith("opencode:") | not) then .model = "opencode:" + .model else . end;
   def seatnow($s; $c): . as $a | seed($s) as $d
     | ($c // {} | .[{builder: "model", reviewer: "reviewer"}[$s]] // {}) as $o
@@ -369,7 +369,7 @@ healsdefault() { # <step>
 # shellcheck disable=SC2034 # read by lib/healsfix.sh and lib/snapshot.sh, which are sourced beside this file
 HEALSFIXRE='comment|header says|doc says|docs say|describes' HEALSFIXEST=0.10
 # The seats in force, worked out together in one call and kept, keyed on the exact text of the control record and of
-# the catalogue (SEAT_K).
+# the catalog (SEAT_K).
 # Within a card (SEATCARD: its issue, set by card()), the seats the record keeps for that issue (cards, `control card`)
 # stand in for the project's (percard() of pylib/control/seats.py), each read when its step starts.
 # A card with no judge of its own has the project's: the default judge follows the project's reviewer ($rj), not the
@@ -412,7 +412,7 @@ seat() { # <builder|reviewer|judge|judgeLight|fix|testFix|tests|relnotes> [the c
     [ -n "${SEAT_V[tests]:-}" ] && printf '%s\n' "${SEAT_V[tests]}"
     return
   fi
-  modelcatalog a || { echo "conveyor: seat(): modelcatalog() failed: the model catalogue could not be worked out" >&2; return 1; }
+  modelcatalog a || { echo "conveyor: seat(): modelcatalog() failed: the model catalog could not be worked out" >&2; return 1; }
   if [ "$1" = judgeLight ]; then
     k=$c$'\037'$a
     if [ "$SEAT_JL_K" != "$k" ]; then
@@ -446,11 +446,11 @@ seat() { # <builder|reviewer|judge|judgeLight|fix|testFix|tests|relnotes> [the c
 }
 # The seats of seat(): the builder's, reviewer's, judge's, fix's and testFix's, each as JSON ("": none) and ended by a
 # NUL; nothing when they cannot be worked out.
-seatpy() { # <catalogue> <control record> <issue or "">
+seatpy() { # <catalog> <control record> <issue or "">
   ctlask seats a="$1" c="$2" n="$3" e="$EFFORTS" pick="${PICKSEAT:-}" picks="${PICKSEATS:-}"
 }
 # The model and effort the review's judge (judged()) runs on now, as {model, effort, agent}. The control record's
-# judge is the one when it names a model, on its CLI (cli, else cliof()); else the first model of the catalogue on
+# judge is the one when it names a model, on its CLI (cli, else cliof()); else the first model of the catalog on
 # another CLI than the reviewer's, at medium effort (an Antigravity judge: "", agy's default).
 JUDGENOW='def judgeat($o): ($o.cli // cliof($o.model)) as $a | select($a != null)
     | {model: $o.model, effort: ($o.effort // (if $a == "antigravity" then "" else "medium" end)), agent: $a} | ocmark;
@@ -484,7 +484,7 @@ judgeon() { # [review file: skip only explicit P0/P1 marks, not the P1 default f
         capture("\\[(?<p>P[0-3])\\]").p | IN("P0","P1"))
       then false else .judgeAlways end' <<<"$c"
 }
-# The per-CLI model catalogue in force, in the variable named, from the host report for all logins.
+# The per-CLI model catalog in force, in the variable named, from the host report for all logins.
 # Worked out in one pylib.control call (catalog() of pylib/control/seats.py: catalogpy()) and kept, keyed on the
 # report's text (MODELS_K).
 MODELS_K=()
@@ -521,7 +521,7 @@ defaultmodel() { # <CLI list key> <default name>
 # Each such note's line, or the line another project of the group noted, is kept too ($NOPRICE's notes): the snapshot
 # reads the models they name, and gives the notes for them as the Foreman's plugin-bugs.md holds them now (priceNotes),
 # so a Board on another machine than the belt adds them to the Foreman's folder it reads.
-# The models: those of the model catalogue in force (modelcatalog(), the list the Board's Model prices marks
+# The models: those of the model catalog in force (modelcatalog(), the list the Board's Model prices marks
 # "No price" from), and those
 # run: the builder's, the reviewer's and the judge's seats, the Tests seat, the research lane's model, and each model
 # ID the card sessions of the last 30 days ran (a failed one's too). The research lane's session history does not
@@ -890,7 +890,7 @@ usedclis() { # [control record] [cards]
   seatseffective "${1:-}" "${2:-}" | cut -f3 | jq -r '.agent | strings' 2>/dev/null | sort -u
 }
 # Warnings for builder or reviewer seats in control record $1 (default: read via ctlread) whose model has no CLI
-# and cannot be resolved from the model catalogue or by prefix (cliof()). Prints one line per seat, naming the
+# and cannot be resolved from the model catalog or by prefix (cliof()). Prints one line per seat, naming the
 # seat and model and telling the owner to name its CLI; prints nothing when all resolve or have a CLI.
 seatwarns() { # [control record]
   local c=${1:-} a CTL_V
@@ -1653,12 +1653,12 @@ inforce() { # [the control record, when the caller has read it]
 }
 # The model settings of the two seats, as the Board sets them: {builder, reviewer}, each {model, effort: the
 # ones in force (seat()), modelFrom, effortFrom: "control" when the control record sets it, else "seed" (the seed's,
-# seed()), choices: the models of the catalogue in force in the seat's CLI order, models: the same by CLI (OpenCode's
+# seed()), choices: the models of the catalog in force in the seat's CLI order, models: the same by CLI (OpenCode's
 # without the opencode: mark), efforts: the efforts the program of the model in force takes, agent: that program (null
 # when no model is in force), modelEfforts: {<model>: the efforts it takes (modeleffs())}, clis: the installed CLIs
 # with their reported models and efforts, and missing: why the seat in force cannot start on this host (MISSING; null
 # when it can). judge carries default: the first model of another CLI than the reviewer's.
-# settings($c; $e; $h) is that answer in jq, from the catalogue (its input), the control record $c, EFFORTS ($e) and
+# settings($c; $e; $h) is that answer in jq, from the catalog (its input), the control record $c, EFFORTS ($e) and
 # the host's report $h (hostclis()). The snapshot's settings are pylib.control's (settings() of pylib/control/seats.py).
 # shellcheck disable=SC2034 # SETTINGS is read by homes() in lib/views.sh
 SETTINGS="$SEATNOW$JUDGENOW$MISSING"'def settings($c; $e; $h): . as $a | (first(seatnow("builder"; $c)) // null) as $b | (first(seatnow("reviewer"; $c)) // null) as $r
@@ -1679,12 +1679,12 @@ SETTINGS="$SEATNOW$JUDGENOW$MISSING"'def settings($c; $e; $h): . as $a | (first(
        | ($j // {model: null, effort: null, agent: null}) + {modelFrom: (if $set then "control" else "seed" end), effortFrom: (if $set and $o.effort != null then "control" else "seed" end),
            choices: ($a | catmodels("judge")), models: bycli($a), efforts: (if $j == null then [] else $e[$j.agent] end), default: $ok[0], modelEfforts: byagy($a), clis: offer("judge"; $h), missing: gone($j)} end)};'
 # Why a seat (card, judgeLight, heals, replay, pick models) is refused, on stdout, or nothing when it is taken.
-# Checks model shape, CLI resolution (explicit cli, catalogue, or prefix), installed CLI, and effort (modeleffs()).
+# Checks model shape, CLI resolution (explicit cli, catalog, or prefix), installed CLI, and effort (modeleffs()).
 # Never refuses a model because a list lacks it.
 seatok() { # <builder|reviewer|judge> <model> [effort] [cli]
   local a h s=$1 m=$2 f=${3:-} cli=${4:-}
   modelname "$m" || { printf '%s is not a well-formed model name\n' "$m"; return 0; }
-  modelcatalog a || { echo "conveyor: the model catalogue cannot be read; nothing changed" >&2; return 1; }
+  modelcatalog a || { echo "conveyor: the model catalog cannot be read; nothing changed" >&2; return 1; }
   h=$(hostclis 2>/dev/null) && [ -n "$h" ] || h=null
   jq -r --arg s "$s" --arg m "$m" --arg f "$f" --arg cli "$cli" --argjson e "$EFFORTS" --argjson h "$h" "$MODELCAT$MISSING"'
     (if $cli != "" then $cli else cliof($m) end) as $g
@@ -1780,13 +1780,13 @@ askuse() { # <agent> <folder> <model> <effort> <seconds>
 # PICKPRICES, the price table the prompt names ({<model>: {input,
 # output}}); and PICKWHY, why it failed: exit 1. With [<seats' models>] ({builder, reviewer, judge}, each [{model, g:
 # its program, efforts}], chosen() of lib/modelpick.sh: the pick lists), the prompt lists those models and efforts
-# for each seat; else each model in the catalogue for the seat's CLI order, at every effort it takes (modeleffs(): an Antigravity
+# for each seat; else each model in the catalog for the seat's CLI order, at every effort it takes (modeleffs(): an Antigravity
 # model's are those the host's report lists it with, else its program's).
 # shellcheck disable=SC2034 # PICKANS, PICKMODEL, PICKUSE, PICKPRICES and PICKWHY are the caller's, read by cardpick() and pickjudge()
 pickcall() { # <issue json> <control record> [<seats' models>]
   local c=$2 issue=$1 k=${3:-null} a s x h size prices pp p d rc ans out effort model agent t0
   PICKANS='' PICKMODEL='' PICKUSE='' PICKWHY='' PICKPRICES=''
-  modelcatalog a || { PICKWHY="the model catalogue cannot be read"; return 1; }
+  modelcatalog a || { PICKWHY="the model catalog cannot be read"; return 1; }
   size=$(jq -c --arg area "$AREA" "$SPLITSIZE"' | .doneWhen |= length | .files |= length' <<<"$issue") || { PICKWHY="the issue's size cannot be read"; return 1; }
   packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
   prices=$(jq -cn --argjson p "$pp" '{cards: [], prices: $p}' | python3 "$CODE/../.claude/scripts/dashboard_limit.py" cards 2>/dev/null \
@@ -2585,7 +2585,7 @@ ctlask() { ctlrun ask "$@"; } # <question> [<key>=<value>]...
 # <hold log> as <by>'s. Prints the record as it now stands. It reads control()'s locals: a, p (relsums()'s sums for a
 # release or now, the area prefix for rules), um (a release's umbrellas that stay held), o (now's open issues and the
 # card ids of now that count, nowrefuse()),
-# hc (the host's report, hostclis(), for a seat set to a CLI) and ma (the model catalogue in force, modelcatalog(), for
+# hc (the host's report, hostclis(), for a seat set to a CLI) and ma (the model catalog in force, modelcatalog(), for
 # a card's seat, the light judge or a Self-heals step set to a model).
 ctlpy() { # <file> <hold log> <by> [args]
   local k=() rv

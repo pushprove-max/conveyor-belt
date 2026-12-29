@@ -255,7 +255,7 @@
     });
     return out;
   }
-  // A version's side: its runs' cells (versionsOf), in the colour of the Conveyor arm it belongs to (o.s); null while they are read.
+  // A version's side: its runs' cells (versionsOf), in the color of the Conveyor arm it belongs to (o.s); null while they are read.
   const sideOf = (o) => o.side || (o.ver.arm ? { ...o.ver.arm, s: o.s, label: o.label } : null);
   function picker(which, opts) {
     const sel = h('select', 'field');
@@ -334,7 +334,7 @@
     flips.append(
       K.table(['Task', 'Resolved by', 'First step apart', 'Why, in short'], fl.map(([id, w, l]) => [{ v: id, c: 'mono' }, K.armSaid(w), whereApart(id, w, l), { v: readingOf(id, A, Bs, diff), c: 'bench-small bench-muted' }]), 'bench-flips',
         (tr, i) => { tr.dataset.task = fl[i][0]; tr.classList.add('bench-click'); tr.addEventListener('click', () => K.openTask(fl[i][0])); }),
-      K.note('"Why, in short" is one model call\'s reading of the facts of both runs, and is labelled as such on the Board.'));
+      K.note('"Why, in short" is one model call\'s reading of the facts of both runs, and is labeled as such on the Board.'));
     return [s, flips];
   }
   function fewCompare(A, Bs, ids, fa, fb) {

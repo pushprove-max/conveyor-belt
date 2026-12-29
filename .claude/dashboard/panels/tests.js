@@ -111,7 +111,7 @@
 // text the snapshot cut to its end loses nothing seen before), with Stop (testaction stop <id>, that action alone) and
 // Copy. Queued, a bar, "Queued, N ahead" and Stop. Ended, its
 // result with its time, CLI, model and effort; a judge's starts with "Verdict: <word>" and its chip, and, for speed
-// up, split, merge, delete or stabilise, "Optimize with this verdict", which opens the Optimize preview (for stabilise,
+// up, split, merge, delete or stabilize, "Optimize with this verdict", which opens the Optimize preview (for stabilize,
 // the Fix failures preview, #188) with that verdict and its
 // text, on Overview, scrolled to, with the cursor at the start of its body; the preview shows the verdict. The text of a judge or explain is formatted (md(): paragraphs, bold, lists, inline code and code blocks; any
 // other markup as typed), a run's output as typed; Copy copies the raw text. The Recent Actions tab
@@ -557,7 +557,7 @@
     if (!a || a.repo !== S.d.repo || a.file !== file || a.kind === 'on') return null;
     const el = h('div', 'tests-preview');
     el.dataset.armed = '';
-    const cancel = (act) => button('Cancel', 'btn-quiet', act, 'Cancel: send nothing', () => { S.ask = null; draw(); say('Cancelled. Nothing was sent.'); });
+    const cancel = (act) => button('Cancel', 'btn-quiet', act, 'Cancel: send nothing', () => { S.ask = null; draw(); say('Canceled. Nothing was sent.'); });
     if (a.kind === 'issue') {
       el.append(h('p', 'board-head', 'Preview of the issue. Edit it, then file it.'));
       if (a.verdict) { const v = h('p', 'tests-fact tests-preview-verdict', 'With the judge\'s verdict: '); v.append(verdictChip(a.verdict)); el.append(v); }
@@ -882,7 +882,7 @@
   };
   // Each Tests panel's tick (parts/app-feed.js, each second on the Tests tab): the Release Tier's chip turns to a warning
   // as its last whole run passes the limit with no new part (releaseChip() reads the clock at a draw), so notices that
-  // differ from those drawn last draw again. Bug: an open view kept the normal colour until the Tests part changed.
+  // differ from those drawn last draw again. Bug: an open view kept the normal color until the Tests part changed.
   const tick = () => { if (S.ctx && S.d && headSaid() !== S.headSaid) draw(); };
   document.addEventListener('pointerup', release, true);
   document.addEventListener('pointercancel', release, true);

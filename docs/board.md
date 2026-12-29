@@ -630,7 +630,7 @@ controls to read about the steps, the count and the pause buttons.
     [All projects](#all-projects), and the line "Paused: today's spend of every project, $720.40, reached 90% of the
     $800.00 all-projects daily limit. The 3 cards running finish. No project starts a new card until midnight, or
     until you raise or turn off the limit on the Rules tab." **Cost today** shows its "of $800.00" in the warning
-    colour. Each project and Foreman that this limit pauses shows the chip
+    color. Each project and Foreman that this limit pauses shows the chip
     **Paused by the all-projects daily limit** on its row of **Projects and Foremen**.
     When the weekly Claude reading reaches the percent of **Pause at the weekly Claude limit** (Rules tab), the state
     shows **Paused by guard**. A line under it shows the reading, the guard and when picks resume: "Picks held by the
@@ -661,7 +661,7 @@ controls to read about the steps, the count and the pause buttons.
   - **Metrics** has two tabs in its head, **24 hours** and **7 days**. 7 days shows first. Each rate is per running
     hour: a clock hour in which a step ran, priced or not, or a card landed. **Cost by step** includes whole-feature
     reviews under **Judge**. If the review ran but has no recorded duration, only its last hour counts. A failed
-    checkout adds no running hour. Idle hours show grey in the two
+    checkout adds no running hour. Idle hours show gray in the two
     trend charts and in the grid of the 7 days by hour. With no running hour, a tile shows a dash and "no running
     hour yet". The sections are, in this order: six tiles, **Previous period** (each figure of the period beside the
     same figure for the period before it; dollars that leave out a step not priced say so), the two trend charts, **Cost by step**, **Time in each step, per
@@ -677,7 +677,7 @@ controls to read about the steps, the count and the pause buttons.
     a table with a row for each card: **Card**, **Outcome**, **Builder**, **Spend**, **Lead / Run** and **Reviews /
     Fixes**. Click a card to see all its figures and its steps. Each figure is a measure with its label, such as
     **Lead** over 1 h 36 min, and each count is a count tile, such as **2** reviews. A figure with no value shows a dash
-    in a dim colour. **Diff** shows the changed files as a count tile, then the measures **Added** and **Removed**.
+    in a dim color. **Diff** shows the changed files as a count tile, then the measures **Added** and **Removed**.
     The findings of a card show a count tile for each level, such as **2** P1.
     Each step is one line: the step name, then a chip for its result (a review's verdict, such as "changes asked"; a
     failed or blocked result is red), then measures such as **Time**, **Tokens**, **Cost**, **Model** and **Effort**,
@@ -762,7 +762,7 @@ controls to read about the steps, the count and the pause buttons.
     its own block. The block shows the item, then the builder's evidence with a **Met** or **Not met** pill, then the
     reviewer's verdict (**Evidence holds** when the evidence is good). When the builder gave no line for the item, the
     block says so, and when the review gave no verdict, the block has no Reviewer row. The left rule of the block is
-    green for an item that is met, amber for an item that is not met or that the check failed, and grey when the
+    green for an item that is met, amber for an item that is not met or that the check failed, and gray when the
     builder gave no line. Code shows as code, and each sentence is on its own line. A **Likely** or **Uncertain** chip
     marks what the session did not verify. A finding's level (**P0** to **P3**) and ID (**E1**, **E2** and so on)
     show as chips too. With every project shown, these lines do not
@@ -809,7 +809,7 @@ controls to read about the steps, the count and the pause buttons.
     findings under the row, as in the Card Inspector. Press it again to close the list. A review shows one list at a
     time. If the Board does not keep the findings of a review, the list says so. A review that ended a fix loop
     shows **Fix loop ended** and the reason on a line under its row. On the belt, the card's cost in the line above its
-    steps has the cost colour. In **Landed Today**, each row's meta line lists the follow-ups the card filed
+    steps has the cost color. In **Landed Today**, each row's meta line lists the follow-ups the card filed
     (`follow-ups ...`), with any issues or no-issue follow-up card IDs filed by `FILE:` decision answers listed after
     the review follow-ups. When a card landed on a final NO-GO and its findings became follow-ups, a chip under the rows
     also shows the count, for example **1 became a follow-up**. With one follow-up, click the chip to open its issue.
@@ -830,13 +830,13 @@ controls to read about the steps, the count and the pause buttons.
       round came after this review: the fix loop ended at the review limit."
     - "Waiting for the next review.": the card still runs and has no later review.
     - "Review 2 did not say whether the fix holds.": the next review came, but it gave no answer for this finding.
-    - "None: the judge declined it.": the judge declined the finding. The block is grey, and all of it except the
+    - "None: the judge declined it.": the judge declined the finding. The block is gray, and all of it except the
       Judge row is dimmed.
     - A finding that the judge found outside the change says "To be filed as a follow-up." until the card files it.
       Then it names the follow-up.
     - A finding that the judge sent to a list names the list: self-heals or docs.
 
-    The left rule of the block is green when the fix holds, grey when the judge kept the finding off the card's fixes,
+    The left rule of the block is green when the fix holds, gray when the judge kept the finding off the card's fixes,
     and amber in all other cases. When the next review answered findings of this review, the line shows a chip such as
     "2 of 2 fixes hold". While the Board reads the findings, the line shows "Reading the findings…". When the read
     fails, it shows "The findings did not come:" and why. An open line stays open when the Board updates.
@@ -900,7 +900,7 @@ controls to read about the steps, the count and the pause buttons.
   2: changes asked**, and one mark for each severity count, for example **1 P1** and **2 P2**. The row has no judge
   chips, and nothing in it opens a list of findings. A card that waits on others has a chip with only its state,
   **Held** or **Waiting**. A card on the belt that waits for another card to land first also shows **Waiting**, in
-  the colour of the Waiting bay. Under **Waiting on** or **Held**, one line names each issue that the card waits on.
+  the color of the Waiting bay. Under **Waiting on** or **Held**, one line names each issue that the card waits on.
   Each issue is a link to it on GitHub, also an issue of another repository, when the card has a GitHub issue. When
   the Board has a card for that issue, in this project or in another, its title and its state as a chip follow, for
   example **Queued** or **Held**. The line shows 3 issues and a button such as **13 more** that shows the others. The
@@ -909,7 +909,7 @@ controls to read about the steps, the count and the pause buttons.
 - **Rules**: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model prices**, one
   at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects), [Rules presets](#rules-presets)).
   **Telemetry › Projects & Foremen** shows the rules and the builder, reviewer and judge for each project.
-  The model chip takes the colour of its CLI. The chip beside it shows the effort.
+  The model chip takes the color of its CLI. The chip beside it shows the effort.
   Select **All-projects limits** to open **Rules › All projects**. Each project card shows the
   project's state line, with **Open its Board**, **Open its rules** and **Open Foreman**, and no pause button or card list for a project
   (pause a project in Pause and stop). When terminals are enabled, **Open Foreman** switches to the in-Board
@@ -982,7 +982,7 @@ while a modal, dialog or drawer is open. `⌘K` (or `Ctrl+K`) opens the command 
 unless a native dialog is open or a modal is busy. `Esc` closes an open modal, drawer or popover.
 
 The **Up Next, Build Order** section of **Held and queued issues** lists the issues that Conveyor builds next, in order. Under them is
-the group **Built, waiting for your PROD deploy**, with its count: the open issues labelled `awaiting-deploy`, which
+the group **Built, waiting for your PROD deploy**, with its count: the open issues labeled `awaiting-deploy`, which
 Conveyor never picks, each with how long it has waited. The group is closed until you click its heading.
 
 A long list in Needs you, Landed Today, Declined Findings, Cost or Metrics shows as many rows as the panel's length. Under the
@@ -993,7 +993,7 @@ foot has **Show fewer**, which shows the first rows again. A batch of cards is o
 you and Declined, **Show 5 more** adds the new rows under the rows that you see, and those rows do not change: an
 F-number explanation that you opened in Declined stays open.
 
-The heading shows the view, its area in blue and the project scope. The page stays in the centre of the window
+The heading shows the view, its area in blue and the project scope. The page stays in the center of the window
 and is at most 1360 pixels wide. A view with one panel stays open, even if you closed it on an earlier visit.
 If the panel has a count, it appears beside the page title.
 In **On the Belt**, press **?** to show the arrows that fold the controls and the cards. The count stays up to date.
@@ -1673,7 +1673,7 @@ It does not count as decided.
 When undecided questions have a recommended option, **Pick all recommended** appears in the header.
 Click it to save each recommended option without changing decisions you already picked.
 
-Each question has 2 to 8 cards, labelled **A** through **H** in order. Four cards form a 2 × 2 grid.
+Each question has 2 to 8 cards, labeled **A** through **H** in order. Four cards form a 2 × 2 grid.
 In a narrow window, the cards and each card's tradeoffs form one column. A card can show a visual preview, when the option works well and what to watch for.
 The preview uses the Board’s light or dark theme and keeps the styles the planner supplied.
 Cards with a supplied visual preview show a **Full size** button in the corner of the preview.
@@ -1843,7 +1843,7 @@ from Machine Pulse. Members see no mutating buttons (including **Hide**) and see
 except applying, where everyone sees only **View progress**.
 
 Where a panel shows a count as a count tile, the number comes first, in bold, then its word, such as **12** open. A
-failed count has a red number, a warning an amber one, and a good one a green one. Only the number takes the colour.
+failed count has a red number, a warning an amber one, and a good one a green one. Only the number takes the color.
 A count of 0 is dim. A row of tiles goes on to the next line when the window is narrow, and each tile shows whole.
 Where a panel shows a measure, its label is over its value, such as Wall time over 4 min. A measure of a part of a
 whole, such as 7 of 12 test files, also shows a small bar of that share after its value. In these parts, an issue or
@@ -2019,7 +2019,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   `waiting for your decision`, and no step shows as running. A click on an option runs `conveyor.sh decide
   <card id> <option number> --asked <time>`, with the time of the question that the row shows: the build session goes
   on with that option. When the card's dollar limit is spent, the answer blocks the card instead. The row then goes
-  grey, and the Board shows which at its next read of Conveyor: the card leaves Needs you, or shows there as blocked. When
+  gray, and the Board shows which at its next read of Conveyor: the card leaves Needs you, or shows there as blocked. When
   the build machine refuses the answer, the buttons come back and the line under them says why. It refuses when the
   card has an answer already, or when the card does not wait on that question now: it asks another one, or it is shut
   or blocked.
@@ -2242,7 +2242,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   for example "main has 3 commits that origin/main does not. The Board updates itself after they are pushed." When
   Conveyor runs on this machine and a card that landed in this checkout waits for a push, the row has **Push landed**
   and **Push now**, the same buttons as in Push & Checks. They push the project of this checkout, whichever project
-  the Board shows. They are greyed while a push of that project is under way. When they are on, click one, then click again.
+  the Board shows. They are grayed while a push of that project is under way. When they are on, click one, then click again.
   Open **Details** for the push instructions. The answer shows under the buttons. When no card that landed
   waits for a push, push main to origin/main by hand. A Board that the plugin installed for a project runs from the
   plugin's install and does not update the project's checkout. Its row shows **Installed** and the install it runs
@@ -2282,7 +2282,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
 
   On a checkout Board without update status, **Dashboard code** stays unchanged.
 - **Last push** in Health shows "N not pushed" when cards landed and are not pushed. The row has **Push landed** and
-  **Push now** for the project of the row, the same buttons as in Push & Checks. They are greyed while a push of that
+  **Push now** for the project of the row, the same buttons as in Push & Checks. They are grayed while a push of that
   project is under way, as in Push & Checks. When they are on, click one, then click again. A click
   in one row does not prepare the buttons of another row or of another project. The answer shows under the buttons.
   When a push fails, the row has the same buttons while
@@ -2326,7 +2326,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   Rules, even when the five-hour guard pauses picks. Reset times use your clock. A reading that needs attention
   appears with the faults or warnings above.
 - Open **Telemetry › AI CLIs** to see which versions and binary paths the Conveyor service uses for `claude`, `codex`, `opencode`
-  and `antigravity`. Each card has a coloured CLI chip. A long path shows its start and end. Hold the pointer
+  and `antigravity`. Each card has a colored CLI chip. A long path shows its start and end. Hold the pointer
   over it to read the full path. On an SSH setup, each CLI card shows **Host** and **Local**. **Drift across hosts** marks versions that
   differ. The badge counts updates and versions below the minimum on each machine. **Latest version unknown**
   adds nothing to the count. The live feed refreshes the cached versions. Open the view for a fresh status
@@ -2591,7 +2591,7 @@ asks both, the setup copies neither rule, and each shows this project's value or
 or a choice. When you click one choice of a rule, the other values of that rule shown from the project are saved
 with it. A rule that the other project does not have shows its default, or the value that this project set. A rule that has the same value in both
 projects is set with no change. Never build labels are copied with the area prefix of this project. **Auto-pick models by card group**
-is copied with the model list of each seat, keeping only models in this host's catalogue. **Check the box** is
+is copied with the model list of each seat, keeping only models in this host's catalog. **Check the box** is
 off for a suite machine shown from the project until it is saved. Card account, Review
 account and Release suite runs on are copied only from a project on the same build machine. When the project is on
 another build machine, a line in the step says that these rules keep their defaults.
@@ -2699,7 +2699,7 @@ a whole number. In Rules, press Enter or leave the field to save. In All project
 
 ### All projects
 
-**All projects** shows the daily dollar limit and the update policy for this machine. Each colour on the spend bar
+**All projects** shows the daily dollar limit and the update policy for this machine. Each color on the spend bar
 shows one project's share. The table below shows each project's own limit and how much of it remains.
 The bar turns amber at 80% of the project's limit.
 The **Projects matrix** compares priorities, labels to skip, slots, cards landed today, spend, seats and state.
@@ -2728,7 +2728,7 @@ that view.
   Cards running finish. Picking starts again at midnight, or when you raise or turn off the limit. A bar shows today's
   spend, with a mark at the 90% point, and three measures under it: **Today** "$412.30 of $800.00", **Of the limit**
   "52%" and **The pause comes at** "$720.00". The bar has a warning border when the limit paused the picks. When you save a higher limit, the bar
-  leaves the warning colour at once if the spend of today's steps with an exact price is under its new mark. The pause
+  leaves the warning color at once if the spend of today's steps with an exact price is under its new mark. The pause
   counts only the steps
   with an exact price, so a day with estimated steps can pass the mark before it pauses. **Save** is off until you change
   the limit. **Save** runs `conveyor.sh machine daylimit` on the build machine. A line under the bar says what the
@@ -2979,7 +2979,7 @@ for the capability comparison table.
      median time in the suite runs. The time of another file is the median of its last runs. The boxes of the Spine
      files are checked. Type in **Find a test file** to show only the files whose path has that text. The list shows
      200 files at a time, and **Show more** shows 200 more. Under the list, "Picked" gives the number of files checked
-     and their total time. The total is in the warning colour when it is more than 120 s, because each card waits for
+     and their total time. The total is in the warning color when it is more than 120 s, because each card waits for
      these tests. The boxes you change stay as you set them until you click **Save** or **Cancel**. A box you did not
      change follows the Spine, also when the Spine changes in another tab. **Save** sends only the files you added and
      the files you removed. Conveyor runs them as one `conveyor.sh tests spine add <test file>... remove <test file>...`,
@@ -3385,7 +3385,7 @@ not shown. On a phone, the menu and **Overwrite** are on a line of their own.
 The list of presets is on the left. Type in **Find a preset** to show only the presets with those words in the name or
 the description. **All**, **Built-in** and **Saved** choose the kind, and each shows its count. Each preset is a card.
 A card shows the name and version, a **Built-in** or **Saved** chip, an **Active here** chip when this project uses the preset, all of
-the description, model chips in the colours of their programs, and up to 4 chips for rules such as "2 cards", "Start: Held", "Target:
+the description, model chips in the colors of their programs, and up to 4 chips for rules such as "2 cards", "Start: Held", "Target:
 PR" or "$20/card". It also shows the changes of the preset against the rules now (**Same as now** when it has none)
 and **Used by**: the projects on this machine that use it. Click a card to pick the preset. A long list scrolls in its
 place.
@@ -3699,11 +3699,11 @@ project. When you save from a card's row, the result shows under that card. The 
 - **project's**: the project's seat. When the Judge's pick failed, or the weekly limit guard stopped it, a box under
   the list says why the card runs on the project's seats.
 
-When the rule picked the card, a box under each row, labelled **Why the Judge chose it**, shows the Judge's reason
+When the rule picked the card, a box under each row, labeled **Why the Judge chose it**, shows the Judge's reason
 for the seat. When a limit of the pack changed the seat, the box says what changed. When the card does not run on
 the Judge's seat, the box names the seat that the Judge chose.
 
-- **Edit** (**Settings** on cards in On the belt and Needs you) opens a group for each seat: the seat name, its model list, and an effort list labelled **Effort**.
+- **Edit** (**Settings** on cards in On the belt and Needs you) opens a group for each seat: the seat name, its model list, and an effort list labeled **Effort**.
   Pick **Project's** to use the project's seat. The effort list shows only once you pick another model. Until then
   the line says "the project's effort".
   The CLI menu lists every installed CLI. When you pick a CLI, its model menu shows every model of that CLI and no
@@ -3761,7 +3761,7 @@ that waits landed after that run ended. With Batch pushes after combined tests O
 both require the batch checks to pass on the selected commit. **Run full
 test suite** runs the suite and pushes nothing. While a card's tests wait for a test slot, either run starts no new
 test file. The files that run go on. A run that waited shows "Waited <time> for card test runs to get a test slot" in
-its result. A release's suite does not wait for cards. A project with no `test.full` shows both buttons greyed
+its result. A release's suite does not wait for cards. A project with no `test.full` shows both buttons grayed
 (`conveyor/README.md`, The full test suite).
 
 The suite results have a separate box below the push controls and any landing PR and check run. The first result
@@ -3784,7 +3784,7 @@ A run that passed after a rerun shows the flaky count beside the result when the
 On a phone the source, counts and duration wrap below the commit, result and age. With one
 run or none, there is no fold. A fold you open stays open when the Board refreshes.
 A run of the action that
-ended with no result shows an `error` chip for 24 hours. After that, it shows as plain grey text with no chip: "The last
+ended with no result shows an `error` chip for 24 hours. After that, it shows as plain gray text with no chip: "The last
 full test, 18 days ago, ended without a result: <reason>". The Board counts the 24 hours to the time Conveyor read
 the project. A run that its time limit stopped shows a `cut` chip and says how many cases ran: "Cut short on <commit>:
 <reason>, and Conveyor pushed nothing". A failed run keeps its `failed` chip at any age.
@@ -3805,9 +3805,9 @@ after combined tests** is On, the test files changed by the landings and those t
 With batching on and `pushbatchtests` set to `all`,
 every test file of the commit runs except the runners of the whole suite. The batch checks follow the tests.
 Then the push goes through the project's pre-push hook. If a test file or the hook fails, nothing is pushed and the
-card shows in Needs you with the failed check. It is greyed while a full test run is under way, or when nothing waits
-for a push. Push landed and Push now are both greyed while a push is under way, as one push runs at a time. A stale
-push does not grey them. Under the reason a button is greyed, a line says how Conveyor pushes with **Auto-push landed
+card shows in Needs you with the failed check. It is grayed while a full test run is under way, or when nothing waits
+for a push. Push landed and Push now are both grayed while a push is under way, as one push runs at a time. A stale
+push does not gray them. Under the reason a button is grayed, a line says how Conveyor pushes with **Auto-push landed
 cards** On: each card by itself, or, with **Batch pushes after combined tests** On too, the cards together after their
 combined test run passes. Use Push now for a small change that the card's own tests and the pre-push hook cover. Use Push landed when you want the whole suite to run before the push: it pushes when
 the suite is green, or when each failed case passes its rerun.
@@ -3854,7 +3854,7 @@ that `?notesOf=` names (for that version, or for its next version when that draf
 to the first project that shows that version, or, when none shows it, to the first project in the list that shows notes.
 
 The version box shows the project, **Current tag** (or "No release yet"), **Next version**, the number of commits
-since the tag and the status chip. The box centres the version details above the release buttons.
+since the tag and the status chip. The box centers the version details above the release buttons.
 The status chip shows the first of these that applies: Suite failed or Suite passed while the run makes
 the coverage map or `release-prep` ends after its suite, Suite running (only while its tests run), Drafting notes (or Checking main when the version has
 notes, Setting up the suite while `release-prep` sets up the machine of its suite or uses a pass with no test run, or
@@ -4047,10 +4047,10 @@ issue number, as a link, and the issue title.
   bar and its time at the right. A step with no time shows no time and no bar. The time of a running step counts on.
   On a phone, the name, chip and time are on one line, the pills are on the next line, and the bar is under them.
 - A step that ran a model (Build, Judge, Review, Fix) has up to three pills, in this order:
-  - The model, without a leading `claude-` (for example `opus-5-6`). Its colour is the colour of the CLI that ran it:
-    orange for Claude Code, magenta for Codex, blue for Gemini, and grey for another CLI or a step recorded before the
+  - The model, without a leading `claude-` (for example `opus-5-6`). Its color is the color of the CLI that ran it:
+    orange for Claude Code, magenta for Codex, blue for Gemini, and gray for another CLI or a step recorded before the
     CLI was recorded.
-  - The effort: grey for low, light blue for medium, amber for high, and red for xhigh and max.
+  - The effort: gray for low, light blue for medium, amber for high, and red for xhigh and max.
   - The cost of the step, for example `$1.92`. The running step shows the card's cost less the cost of the finished
     steps that cost counts, for example `$0.94 so far`, and shows no cost when the card has no cost yet. A step with no known cost has no cost pill.
   Hover over a pill, or tap it on a phone, to see what it is. A model name too long for its pill is cut. Hover over
@@ -4079,7 +4079,7 @@ issue number, as a link, and the issue title.
   project whose rule skips lint has no **Lint** row.
 - The bar of a review step is named only "Review 2". Under the bar, a finished review has one line: its state chip,
   **Review 2: passed** or **Review 2: changes asked**, then one mark for each severity count, for example **1 P1** and
-  **2 P2**, each in the colour of its level. A review the judge read then says "judge: N accepted, M declined". This
+  **2 P2**, each in the color of its level. A review the judge read then says "judge: N accepted, M declined". This
   line has no judge chips. Each finding has an id, E1, E2 and so on, that it keeps from one review
   to the next. A finding that came back after its fix says so, for example "E2 came back after 2 fix rounds".
 - A review with findings is closed under its bar. Its line (verdict, counts and judge) is what you click to open it.
@@ -4131,7 +4131,7 @@ issue number, as a link, and the issue title.
   "Writing the brief".
 - When the change no longer fits `main` at the landing, the card builds its change again on the new `main` (or ports
   it). The card goes back to Build. While it builds again, the Build step shows "Build: rebuilding after a conflict"
-  in the warning colour, with the mark ↩. The Card Inspector shows the chip "Back to Build" and a chip with the reason:
+  in the warning color, with the mark ↩. The Card Inspector shows the chip "Back to Build" and a chip with the reason:
   the files that conflict and the issue or card that changed them on `main`, such as "Conflict in a.txt with #5". When the records do not name the files, the reason is "The change conflicts with main". The timeline has a
   **Back to Build** row with the same reason. Conveyor reviews the new build again. The previous review can
   stand only if the conflicts were all in Markdown files (`*.md`), those files match both main and the reviewed
@@ -4142,7 +4142,7 @@ issue number, as a link, and the issue title.
   lint run; for an inline command, its
   first program after a guard, such as `ruff`), a chip for its result (Pass, No files, "Findings: 2 of this change",
   Error, or "Skipped: missing <tool>" when its tool is missing) and its time. On a phone the name is on one line, and
-  the chip and the time are under it. "Findings: 0 of this change" is grey,
+  the chip and the time are under it. "Findings: 0 of this change" is gray,
   not red: this command found problems only on lines the change did not touch. The step can still fail when another
   command found problems of the change. Hover over the name, or focus it, to see
   the whole command; "Show command" shows it in a box. A command with a red chip (findings of this change, or an
@@ -4552,7 +4552,7 @@ Test step failed in the file, the card landed, and its landed change did not cha
 the code. When the landed change did change the file, the file was changed to pass. Point at the count to see how
 often that happened. A step of a card that did not land counts neither way. A step whose failed cases in the file
 all have the verdict Main, Slow or Flaky (see Fails often below) also counts neither way, as the card's change did not make
-them fail. A file with 20 runs on record or more and no catch shows "Never caught anything" in grey text, which is not a status chip. A file that never fails may
+them fail. A file with 20 runs on record or more and no catch shows "Never caught anything" in gray text, which is not a status chip. A file that never fails may
 check nothing.
 
 A file shows "Fails often" when 2 or more card Test steps failed in it for a reason outside the card's own change.
@@ -4584,7 +4584,7 @@ It asks a card to make the file pass every time and keep what it tests. Its Done
 pass in 10 runs in a row of the file alone on a test slot, and in a run with the other files of the suite. Before
 the card goes to review, Conveyor runs the file alone 10 times in a row with the change. When one run fails, the card
 is blocked, and the reason names that run. Judge can help first: it reads the recent failures of the file, and its
-verdict is stabilise when it finds the cause in the test (shared state, timing, order, environment or a fixture).
+verdict is stabilize when it finds the cause in the test (shared state, timing, order, environment or a fixture).
 
 A file with hollow cases shows "Hollow". A hollow case passes but proves nothing. The kinds are `mock-echo` (it only
 checks that a mock gives back what the mock was told to give), `text-only` (it only checks that a file contains some
@@ -4595,8 +4595,8 @@ replace these. Click the "Hollow N" filter chip to see only these files. The Jud
 hollow cases, each with its kind and the reason.
 
 To fix the hollow cases of a file, open its row and click **Fix hollow cases**. The issue preview lists each hollow
-case with its kind and reason. The issue asks a card to make each case assert the behaviour that it names. When
-another test already proves that behaviour, the card can delete the case. It then names that test on a line
+case with its kind and reason. The issue asks a card to make each case assert the behavior that it names. When
+another test already proves that behavior, the card can delete the case. It then names that test on a line
 `COVERED-BY: <test file>: <its case> | <the deleted case>`. Before the card goes to review, Conveyor runs the hollow
 check of Judge on the changed file. When a model of another family than the builder's is set up, the check runs on
 that model. Each check counts toward the card's cost and USD limit, even if the call fails. If the judge stalls
@@ -4781,9 +4781,9 @@ says "Set the Tests model first.". Mutation check shows its place in the queue, 
 as it runs, then its result. Optimize leaves out files that run other test files.
 The text of Judge and Explain the
 slowdown shows as formatted text: paragraphs, bold, lists and code. Copy copies the text as the model wrote it. A
-Judge result starts with "Verdict:" and gives keep, delete or stabilise. For delete, or for an earlier verdict of speed up, split or merge, click
+Judge result starts with "Verdict:" and gives keep, delete or stabilize. For delete, or for an earlier verdict of speed up, split or merge, click
 "Optimize with this verdict" to open the Optimize issue with that verdict and its text. When the verdict is
-stabilise, the same button opens the Fix failures issue, with the causes that Judge found. The page scrolls to the
+stabilize, the same button opens the Fix failures issue, with the causes that Judge found. The page scrolls to the
 issue, which shows the verdict, and the cursor is in its text.
 
 An open row shows each of its cases that is kept off as flaky, with a **Put back** button. Put back closes the
@@ -4879,16 +4879,16 @@ When no reply comes back for Judge or Run, the bar marks no file as refused. It 
 the build machine may have done some of them, and that you must check the row of each file before you click again. When no reply comes back for Mutation check, the bar shows each file as refused.
 
 **Optimize with this verdict** opens an issue draft for a verdict of delete or an earlier verdict
-of speed up, split or merge. Fix failures and a verdict of stabilise use the Fix failures draft.
+of speed up, split or merge. Fix failures and a verdict of stabilize use the Fix failures draft.
 An Optimize card without a plan does not need a test that fails on main. The card must do what the
-judge's verdict in the issue asks, address the real bottleneck, and keep every protected behaviour and real caller
+judge's verdict in the issue asks, address the real bottleneck, and keep every protected behavior and real caller
 covered without weakening assertions or copying production logic. A file it keeps runs
 alone on main's code and then with the change, in the same step. Other cards can start or end between the two runs, so
 the load on the machine can be different for each run. With the change, it
 must pass in fewer CPU seconds than on main's code, else the card is blocked with a reason that names the verdict and
 both numbers (`conveyor/README.md`, Bug cards: the new tests fail without the fix). When the run on main's code fails
 or gives no CPU seconds, the file must pass in fewer CPU seconds than the median of the last runs that the issue lists,
-and the reason says so. For the verdict stabilise, the file may cost up to 1.10 times its cost on main's code (else as
+and the reason says so. For the verdict stabilize, the file may cost up to 1.10 times its cost on main's code (else as
 much as those runs), and the build's reply must name the cause of each flaky case and how the change removes it. For the verdict merge, a file that takes in another test file runs with the
 change, together with each other test file that the change modifies. These files may cost as much as they cost without
 the change, run with the test files that the change removes. When the file goes into another test file, that file must pass with the change
@@ -5085,7 +5085,7 @@ opens on **Scoreboard**. On the Control Tower page, a link can also name the des
 A difference between two arms is real only when it is larger than the noise. With n shared tasks, a difference under
 about the square root of 2n tasks can come from chance (see [What the numbers mean](benchmarks.md#what-the-numbers-mean)).
 The pages round the noise up to whole tasks, as `bench swe diff` does. With 50 tasks, the noise is 10 tasks. Each arm
-has the same colour on every page. With fewer than 3 shared tasks, the pages say that nothing can be told yet, and
+has the same color on every page. With fewer than 3 shared tasks, the pages say that nothing can be told yet, and
 show what the runs have. A figure that a result did not keep shows "not kept", never 0. For example, a result kept
 before the harness report was kept has no hidden tests, lint or size. A cost that cannot be priced shows "not priced".
 Where a page has no data at all, it shows its section with "not kept" in place of the figure, and says nothing more.
@@ -5237,7 +5237,7 @@ the task from a link. After the browser's Back or Forward, it names the page of 
 
 **Task Map** shows all the tasks of SWE-bench Verified, grouped by repository, a square for each task. Each repository's name has count tiles for its tasks and for the tasks that ran. A square is
 green when every arm that graded the task resolved it, blue when some did and red when none did.
-Pick one arm in **Colour by** to see its results in green and red. A grey square
+Pick one arm in **Color by** to see its results in green and red. A gray square
 has not run yet. Point at a square to see the task. Click a square to open the task on **Task**. On a phone or touch screen, the task squares are larger. When the build
 machine has no task list for the default task set, the map shows only the tasks of the runs, and its heading says so.
 
@@ -5368,7 +5368,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   **To Harm (30d)** opens **Dropped & Harm**. It counts findings moved up in the last 30 days whose card has
   not landed or closed, including findings a review found again. The chip counts stuck cards.
   In **Dropped & Harm**, **Moved up to harm (30d)** lists blocked cards and cards with no record first.
-  After the card id, a badge shows the card's state: **in flight** or **queued** (grey), or **blocked** or **no
+  After the card id, a badge shows the card's state: **in flight** or **queued** (gray), or **blocked** or **no
   record** (red). A blocked card or one with no record gets **Queue again**: click it, then click it again. It runs
   `conveyor.sh heals harm --again <id>`, which puts a blocked card back in the queue or files a new card, and the
   note line under the header shows the answer. A snapshot of an older engine has no state: the row shows no badge and no button.

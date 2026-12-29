@@ -6,11 +6,11 @@ changes the record as control() does, or is Refused with 2 and changes nothing.
 
 What the record cannot tell is the caller's, given as keys (pylib/control/__init__.py): clinames (CLINAMES) and
 efforts (EFFORTS, lib/paths.sh), the engine's; clis, the host's report (hostclis(), lib/control.sh); catalog, the
-per-CLI model catalogue in force (modelcatalog()).
+per-CLI model catalog in force (modelcatalog()).
 
 The seats in force, as lib/control.sh works them out, each from the texts its caller gives (the questions seats,
 catalog and settings of pylib/control/__init__.py): seats() works out builder, reviewer, judge, fix and testFix,
-catalog() builds the model catalogue from the host's report, and settings() produces modelSettings.
+catalog() builds the model catalog from the host's report, and settings() produces modelSettings.
 Each gives what the engine prints, and Fails where its input is invalid.
 """
 import json
@@ -70,11 +70,11 @@ def _norm_models(cli, items):
 def _as_catalog(cat):
     """Validate that cat is a dict of {cli: [model, ...]}."""
     if cat is not None and not isinstance(cat, dict):
-        raise Refused("conveyor: the model catalogue in force is not a JSON object; nothing changed")
+        raise Refused("conveyor: the model catalog in force is not a JSON object; nothing changed")
     out = {}
     for k, v in (cat or {}).items():
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
-            raise Refused("conveyor: the model catalogue in force is not lists of models; nothing changed")
+            raise Refused("conveyor: the model catalog in force is not lists of models; nothing changed")
         out[k] = v
     return out
 
@@ -88,7 +88,7 @@ def catalog(report):
 
 
 def resolve_cli(cat, model, cli=None):
-    """One shared CLI resolver: explicit cli first, then the CLI whose catalogue lists model, then prefix fallback
+    """One shared CLI resolver: explicit cli first, then the CLI whose catalog lists model, then prefix fallback
     (claude- -> claude, gpt- -> codex, opencode: -> opencode, gemini- -> antigravity); None when unresolved."""
     if isinstance(cli, str) and cli:
         return cli
@@ -105,12 +105,12 @@ def resolve_cli(cat, model, cli=None):
 
 
 def catalogin(o, a):
-    """o's catalog (the model catalogue in force, as JSON text) read; Refused (2) when missing, (1) when not JSON."""
+    """o's catalog (the model catalog in force, as JSON text) read; Refused (2) when missing, (1) when not JSON."""
     text = need(o, a, "catalog")[0]
     try:
         return json.loads(text)
     except ValueError as e:
-        raise Refused(f"conveyor: the model catalogue in force (catalog=) is not JSON: {e}; nothing changed") from e
+        raise Refused(f"conveyor: the model catalog in force (catalog=) is not JSON: {e}; nothing changed") from e
 
 
 def seatok(cat, efforts, s, m, f, cli=None, clis=None):
@@ -287,7 +287,7 @@ def card(c, a, args, o):
 
 
 def flat(cat, s):
-    """Every model of the catalogue cat in seat s's CLI order."""
+    """Every model of the catalog cat in seat s's CLI order."""
     c = _as_catalog(cat)
     return [m for k in SEAT_ORDER.get(s, CLIS) for m in c.get(k, ())]
 
@@ -311,14 +311,14 @@ def ocmark(x):
 
 
 def seatnow(cat, s, c):
-    """The seat s of the record c from catalogue cat, {model, effort, agent}; None when it has none."""
+    """The seat s of the record c from catalog cat, {model, effort, agent}; None when it has none."""
     c_map = _as_catalog(cat)
     o = alt(dot(alt(c, {}), {"builder": "model", "reviewer": "reviewer"}[s]), {})
     om = dot(o, "model")
     oc = dot(o, "cli")
     g = resolve_cli(c_map, om, oc) if isinstance(om, str) and om else None
     # A seat with no explicit cli (e.g. control-defaults.json's reviewer gpt-6.1-sol) falls back to the
-    # catalogue order when its resolved CLI is absent from this host.
+    # catalog order when its resolved CLI is absent from this host.
     if g is not None and (oc is not None or g in c_map):
         m = om
     else:
@@ -416,7 +416,7 @@ def picked(cat, c, n, seats):
 
 
 def seats(cat, c, n, e, pick="", picks=""):
-    """seat()'s seats of the record c (text) for the issue n ("": the project's), given the texts of catalogue cat,
+    """seat()'s seats of the record c (text) for the issue n ("": the project's), given the texts of catalog cat,
     EFFORTS e, PICKSEAT pick and PICKSEATS picks: builder, reviewer, judge, fix and testFix."""
     text = c
     cat, c, e = load(cat), load(c), load(e)
@@ -487,7 +487,7 @@ def byagy(cat, e, h):
 
 
 def bycli(cat):
-    """The catalogue with each OpenCode model's opencode: mark left out."""
+    """The catalog with each OpenCode model's opencode: mark left out."""
     return {k: [re.sub("^opencode:", "", m, count=1) for m in v] for k, v in cat.items()}
 
 
@@ -524,7 +524,7 @@ def judging(cat, c, e, h, r):
 
 
 def settings(cat, c, e, h, faults=None, read=None):
-    """modelsettings()'s answer as JSON text, from catalogue cat, control record c, EFFORTS e and host report h."""
+    """modelsettings()'s answer as JSON text, from catalog cat, control record c, EFFORTS e and host report h."""
     c, e, h = load(c), load(e), load(h)
     if not cat.strip():
         return ""

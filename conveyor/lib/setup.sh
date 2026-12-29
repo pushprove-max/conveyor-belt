@@ -6,7 +6,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # When given, the command also sets test.full, the full test suite the Board's Push landed runs.
 # test.slowIssues is false (it files nothing: the test
 # rules, test.rules, replace it, and with no test.rules their switch is off and no rule is on); every project can use
-# every installed CLI and model from the catalogue (modelcatalog()); every other field is PACK0's, the default branch
+# every installed CLI and model from the catalog (modelcatalog()); every other field is PACK0's, the default branch
 # origin's (never the checked-out branch, which may be a feature branch: when origin's cannot be read, nothing is
 # written). A pack already there is never rewritten: one that fails the check stops setup.
 # The plugin, when the pack names none: the plugin's releases, followed (plugin.follow), or with --pin the commit of
@@ -126,7 +126,7 @@ setup_ask_text() { # <var> <prompt> [required]
   local _sa_var=$1 _sa_prompt=$2 _sa_req=${3:-} _sa_ans
   while :; do
     printf '%s: ' "$_sa_prompt"
-    IFS= read -r _sa_ans || { printf '\nconveyor: setup cancelled\n' >&2; return 1; }
+    IFS= read -r _sa_ans || { printf '\nconveyor: setup canceled\n' >&2; return 1; }
     _sa_ans=$(setup_trim "$_sa_ans")
     if [ -n "$_sa_ans" ] || [ "$_sa_req" != required ]; then
       printf -v "$_sa_var" '%s' "$_sa_ans"
@@ -140,7 +140,7 @@ setup_ask_choice() { # <var> <prompt> <default> <choice>...
   _sa_opts=$(IFS=/; printf '%s' "$*")
   while :; do
     printf '%s [%s] (default: %s): ' "$_sa_prompt" "$_sa_opts" "$_sa_def"
-    IFS= read -r _sa_ans || { printf '\nconveyor: setup cancelled\n' >&2; return 1; }
+    IFS= read -r _sa_ans || { printf '\nconveyor: setup canceled\n' >&2; return 1; }
     _sa_ans=$(setup_trim "$_sa_ans")
     [ -n "$_sa_ans" ] || _sa_ans=$_sa_def
     _sa_low=${_sa_ans,,}
@@ -159,7 +159,7 @@ setup_ask_list() { # <array var> <prompt> [required]
   local _sa_prompt=$2 _sa_req=${3:-} _sa_ans _sa_part _sa_raw=() _sa_items=()
   while :; do
     printf '%s: ' "$_sa_prompt"
-    IFS= read -r _sa_ans || { printf '\nconveyor: setup cancelled\n' >&2; return 1; }
+    IFS= read -r _sa_ans || { printf '\nconveyor: setup canceled\n' >&2; return 1; }
     _sa_ans=$(setup_trim "$_sa_ans")
     _sa_items=()
     if [ -n "$_sa_ans" ]; then

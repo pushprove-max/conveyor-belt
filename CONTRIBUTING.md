@@ -77,7 +77,7 @@ as the commit's author. To sign off commits you made already, run `git rebase --
 
 ## Tests
 
-A test says why the behaviour matters and fails when it breaks; an existing test is never weakened to pass.
+A test says why the behavior matters and fails when it breaks; an existing test is never weakened to pass.
 
 - Tests come in two tiers. The Card Spine, the files of `test.cardSpine` in `.conveyor/project.json`, runs in each
   card's Test step with the card's own test files, unless the rule Skip the Test step is on; every other test file is
@@ -87,7 +87,7 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   changed code through its real caller. A change with no code a caller can run (test files alone, test files and pages
   that no test reads, or
   comments alone in product files) needs no such check. A bug fix outside the core adds one focused case to the
-  Release-Tier file that owns the behaviour, not a Spine file and not a new file. Each Spine file and the shared
+  Release-Tier file that owns the behavior, not a Spine file and not a new file. Each Spine file and the shared
   helpers and fixtures the Spine loads are in `pipelineFiles`, so a change to them needs the owner's approval.
 
 - The test lint (`.conveyor/test-lint.sh`, part of every `bash .conveyor/checks.sh` run) fails a test that
@@ -115,7 +115,7 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   command is skipped as `missing ty`. A change to `ty.toml` is lint policy.
 - A Board change keeps the Board's rules in functions that take data and return data, with no page. These rules are
   counts, eligibility, order, prices, labels, guards and what a state means. Test these functions with plain unit
-  tests in `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behaviour of the page itself:
+  tests in `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behavior of the page itself:
   focus, keys, redrawing in place, scroll hold, the address bar and Back, overlays. This applies to new and changed
   Board code; a rule that a change does not touch stays where it is.
 - The Board puts the keyboard on an element only with its two focus helpers (`.claude/dashboard/focus.js`), never

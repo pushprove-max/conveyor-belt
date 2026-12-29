@@ -571,10 +571,10 @@ t_setuptty() {
   [ "$RC" = 2 ] && grep -qF "conveyor: $S has no pack; setup needs: $fl; $rl; $sp;" <<<"$OUT" \
     && [ ! -e "$S/.conveyor/project.json" ] && [ ! -s "$log" ] \
     || fail "bare setup with non-TTY stdin prompted or changed exit code (rc=$RC, log=$(cat "$log")): $OUT"
-  # 3. Bare setup on a PTY cancelled with EOF exits 1 cleanly and writes nothing.
+  # 3. Bare setup on a PTY canceled with EOF exits 1 cleanly and writes nothing.
   ob_run pty_run "$S" pty '[["Owner name", null]]' \
     env PATH="$b:$PATH" ANTHROPIC_API_KEY=sk-fake OPENAI_API_KEY=sk-fake bash "$X" setup
-  [ "$RC" = 1 ] && grep -qF 'setup cancelled' <<<"$OUT" \
+  [ "$RC" = 1 ] && grep -qF 'setup canceled' <<<"$OUT" \
     && [ ! -e "$S/.conveyor/project.json" ] && [ ! -e "$S/conveyor/state/control.json" ] \
     && [ "$(cat "$XDG_CONFIG_HOME/conveyor/host.json")" = "$h0" ] && [ ! -s "$log" ] \
     || fail "bare setup EOF cancel failed (rc=$RC, log=$(cat "$log")): $OUT"

@@ -131,8 +131,8 @@
   const partOf = (k) => { const p = SETS.flatMap((s) => s[3]).find((x) => x.slice(2).includes(k)); return p ? p[1] : null; };
   const ARM_MS = 5000;    // a Queue that removes a label, or a Build choice that skips queued issues, waits this long for its second click
   // The finding kinds offered to pick from: those the review prompt names (its P0 level: security, data; its three
-  // angles: bypass, behaviour, tests). Any other word KIND takes can still be typed.
-  const KNOWN_KINDS = ['security', 'data', 'bypass', 'behaviour', 'tests'];
+  // angles: bypass, behavior, tests). Any other word KIND takes can still be typed.
+  const KNOWN_KINDS = ['security', 'data', 'bypass', 'behavior', 'tests'];
   const GUARDS = [90, 95, 98];
   const BUILDS = [['P0', 'P0'], ['P1', 'P1'], ['P2', 'P2'], ['P3', 'P3'], ['followups', 'Follow-ups']];  // the Build choices: key, name
   const LAST_KEY = 'conveyor-board-rules-last';  // the last change made here, in this browser
