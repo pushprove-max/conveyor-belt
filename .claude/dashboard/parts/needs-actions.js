@@ -39,8 +39,8 @@ const FIXES = [
       sending.delete(key);
     }
     const sent = sending.get(key) || c.pushAskedAt;
+    if (note?.ask) return null;
     const answered = note && (!sent || Date.parse(note.since) >= Date.parse(sent));
-    if (answered && note.ask) return null;
     const since = answered ? note.since : sent;
     return since ? 'With the Foreman since ' + window.DASH_APP.text.clock(since) : null;
   }

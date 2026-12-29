@@ -408,7 +408,7 @@ const needsPanel = {
       return does;
     };
     const blockedRow = (c, li, head, meta, n, again) => {
-      const { lead, rest } = ctx.failureShort(c), acts = !c.push && !again;
+      const { lead, rest } = ctx.failureShort(c), acts = !c.push && !again && !isGiven(c);
       const does = retryHint(c, n, again);
       // The Foreman's note and its age, above why the card failed: "Foreman: <note>", or "Waits for your answer: <note>".
       const f = noteOf(c);
@@ -420,7 +420,7 @@ const needsPanel = {
         li.append(p);
       }
       li.append(lead);
-      const triage = !again && askPart.triageRow(c, 'blocked', ctx, sendChoice);
+      const triage = !again && !isGiven(c) && askPart.triageRow(c, 'blocked', ctx, sendChoice);
       if (triage) li.append(triage);
       const more = triage ? triage.querySelector('.block-more') : h('details', 'block-more');
       if (!triage) more.append(h('summary', null, 'The full reason and every step'));
@@ -452,10 +452,10 @@ const needsPanel = {
     // A part blocked on a sibling shut without landing (waitsOn) has no Retry fresh: `retry` of it retries the sibling,
     // so --fresh would drop the sibling's kept work, not the part's (lib/issues.sh retry(), partsib()). Only a row that
     // says it waits on none (waitsOn null) has it: a row with no waitsOn at all cannot tell, so it has no Retry fresh.
-    const blockedActs = (c, fix) => { const a = isPart(c) ? window.DASH_APP.use('needs-amend', {}) : null; return [blockedActions(c, fix), ...(a && a.amendable(c) ? [a.amendBox(c, named(c), ctx, hasFresh(c))] : [])]; };
-    const blockedActions = (c, fix) => issueActions(c, [['retry', 'Retry', 'spend', `Click again to retry ${named(c)}`, 'Retried'],
+    const blockedActs = (c, fix, fresh = hasFresh(c)) => { const a = isPart(c) ? window.DASH_APP.use('needs-amend', {}) : null; return [blockedActions(c, fix, fresh), ...(a && a.amendable(c) ? [a.amendBox(c, named(c), ctx, hasFresh(c))] : [])]; };
+    const blockedActions = (c, fix, fresh = hasFresh(c)) => issueActions(c, [['retry', 'Retry', 'spend', `Click again to retry ${named(c)}`, 'Retried'],
       ...(c.canLand === true ? [['land', 'Land it', 'spend', `Click again to land ${named(c)}. Open findings become released follow-ups.`, 'Queued to land', ['retry', '--land']]] : []),
-      ...(hasFresh(c) ? [['fresh', 'Retry fresh', 'spend', `Click again to retry ${named(c)} without its kept work`, 'Retried', ['retry', '--fresh']]] : []),
+      ...(fresh ? [['fresh', 'Retry fresh', 'spend', `Click again to retry ${named(c)} without its kept work`, 'Retried', ['retry', '--fresh']]] : []),
       ...(fix ? [['fix', 'Fix', 'spend', `Click again to fix ${named(c)}`, 'Fixed', ['retry', ...fix[1]]]] : []),
       ...(c.issue > 0 ? [['unblock', 'Hold', null, null, 'Held']] : [])]);
     // A pipeline change held for the owner is queued (control release), one click with Undo (control hold), or its
@@ -471,7 +471,7 @@ const needsPanel = {
       const t = named(c), buttons = [];
       const all = [...acts, ['close', 'Close', 'final', `Click again: close ${t} for good. Conveyor never builds it`, 'Closed']];
       const row = () => box.closest('li');
-      const busy = (on) => { buttons.forEach((b) => { b.disabled = on; b.hidden = on && row() && row().classList.contains('is-pending'); }); };
+      const busy = (on) => { buttons.forEach((b) => { b.disabled = on; b.hidden = on && row() && row().classList.contains('is-pending'); }); row()?.querySelectorAll(':scope > .triage').forEach((el) => el.querySelectorAll(askPart.actionControls).forEach((x) => { x.disabled = on; })); };
       const ask = (action, more = []) => {
         if (typeof c.repo !== 'string' || !c.repo) { note.textContent = `Not sent: the Board does not know which repository ${t} is in.`; return null; }
         busy(true);
@@ -863,7 +863,7 @@ const needsPanel = {
       li.append(head);
       if (f) { const p = fill(h('p', 'reason foreman-note'), `Foreman: ${f.note}`); p.append(' · ', ctx.since(f.since, ' ago')); li.append(p); }
       const more = h('details', 'block-more'), custom = askPart.customRow(c, ctx, sendChoice), meta = h('p', 'row-meta');
-      const actions = c.push || onMain(c) ? [custom] : [...blockedActs(c, fixOf(c)), ...(custom ? [custom] : [])];
+      const actions = c.push || onMain(c) ? [custom] : [...blockedActs(c, fixOf(c), hasFresh(c) || (c.issue > 0 && !!c.triage && askPart.choices(c, 'blocked').some((a) => a.action === 'retry' && String(a.args[0]) === String(c.issue) && a.args.includes('--fresh')))), ...(custom ? [custom] : [])];
       more.append(h('summary', null, 'Why it blocked'), ...(c.push ? askPart.pushFailureRows(c, ctx, fill) : []), lead, ...(rest ? [rest] : []), ...history(c));
       li.dataset.card = `${c.repo}\n${c.card}`; more.open = opened.has(li.dataset.card);
       meta.append(ctx.tag(c.repo), ctx.since(c.since, ' ago'));
@@ -956,11 +956,11 @@ const needsPanel = {
         }, (li, x) => {
           const before = li.querySelector(':scope > details.block-more > details.output');
           if (li.fresh) li.fresh = false;
-          else { const fresh = make[key](x); ctx.renew(li, fresh); askPart.syncRowAttrs(li, fresh); }
+          else { const fresh = make[key](x); askPart.renewRow(li, fresh, ctx, key === 'blocked' || key === 'foremanHas'); }
           li.card = x; ctx.toggle(li, 'is-new', isNew.has(keyOf[key](x)));
           const block = key === 'blocked' || key === 'pushes' || key === 'foremanHas';
           if (block) { ctx.toggle(li, 'is-foreman', hasNote(x)); outputOf(li, x, before); } else if (key === 'waiting') shotsIn(li, x);
-          if (block || key === 'waiting') window.DASH_APP.cardFoot?.(li, 'needs', x, ctx.redraw, key === 'waiting' || (key === 'blocked' && !x.push && !isRetried(x)));  // seats, Done when (panels/board.js): no buttons where blockedRow has none
+          if (block || key === 'waiting') window.DASH_APP.cardFoot?.(li, 'needs', x, ctx.redraw, key === 'waiting' || (key === 'blocked' && !x.push && !isGiven(x)));  // seats, Done when (panels/board.js): no buttons where blockedRow has none
           if (key === 'blocked' || (key === 'foremanHas' && !x.push) || key === 'waiting') window.DASH_APP.use('belt-inspect', {}).diffIn?.(li, x, ctx);
         });
         recs.forEach((was, k) => {

@@ -2028,8 +2028,9 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   **Retry the fix** (R) keeps the work. **Start the fix over** (F) drops it. **Ask the Foreman** (A)
   sends the request to the project's Foreman. **With the Foreman since** gives the time. The count leaves
   that row out on each device while the request waits or the Foreman works. A work note also takes
-  the row out of the count. A question from the Foreman puts it back. If you ask again, the time
-  changes to that of your new request. You can still retry or start over.
+  the row out of the count. A question from the Foreman puts it back until the Foreman replaces or
+  clears it, even if you ask again. With no question open, asking again updates the time to that of
+  your new request. You can still retry or start over.
   If the fix needs your approval, use **Approve** or **Decline** on its approval row.
   When a fix is queued or runs, follow it in **Push & Checks**.
 - **A push that fails while Conveyor tries again.** When nothing else needs you, a line under the check mark shows

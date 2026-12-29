@@ -26,11 +26,11 @@ test('Pulse counts a blocked push once, excludes it with the Foreman and restore
   assert.match(read().groups[0].has[0].note, /With the Foreman since/);
   row.foreman = { ask: true, since, note: 'Retry?' };
   assert.equal(read().counts[3], 1);
-  // A repeated click was lost on the stale question and on a cached null request.
+  // Bug it catches (F2 / E3): a repeated click over an unanswered --ask note keeps the row counted until cleared.
   row.foreman.since = '2020-01-01T00:00:00Z';
   row.pushAskedAt = null;
   window.DASH_APP.needActions.sentPush(repo, card);
-  assert.equal(read().counts[3], 0);
+  assert.equal(read().counts[3], 1);
   delete row.foreman;
   assert.equal(read().counts[3], 0);
   // A tab that missed the reply should not keep its local sending state.

@@ -203,6 +203,17 @@
     if (fresh.tabIndex === 0) li.tabIndex = 0;
     else if (li.getAttribute('tabindex') === '0') li.removeAttribute('tabindex');
   }
+  // Keep a pending row's Undo bar and disable any triage controls drawn during a redraw or group move.
+  function renewRow(li, fresh, ctx, keepPending) {
+    const answer = keepPending && li.classList.contains('is-pending') ? li.querySelector(':scope > .answer') : null;
+    ctx.renew(li, fresh);
+    syncRowAttrs(li, fresh);
+    if (!answer) return;
+    const now = li.querySelector(':scope > .answer');
+    if (now && now !== answer) now.replaceWith(answer);
+    else if (!now) li.insertBefore(answer, li.querySelector(':scope > .row-meta'));
+    li.querySelectorAll(':scope > .triage').forEach((el) => el.querySelectorAll(actionControls).forEach((x) => { x.disabled = true; }));
+  }
   function shutCardButton(x, button, cls) {
     return button('Shut card', 'shut', x.part ? [x.card, '--done'] : [x.card], cls);
   }
@@ -413,5 +424,5 @@
   function sentNote(i) {
     return `Sent option ${i + 1}. The card goes on with it, unless its dollar limit is spent: then it blocks. The Board shows which in about a minute.`;
   }
-  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote, choices, triageRow, customRow, opsRow, pushFailureRows, pushWaitChip, collectCardMoves, syncRowAttrs, actionControls }));
+  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote, choices, triageRow, customRow, opsRow, pushFailureRows, pushWaitChip, collectCardMoves, syncRowAttrs, renewRow, actionControls }));
 })();
