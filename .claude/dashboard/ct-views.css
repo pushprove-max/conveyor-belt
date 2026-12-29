@@ -54,7 +54,6 @@
 .belt-usage .ct-meter:has(.ct-meter-mark) { margin-bottom: 12px; }
 .belt-models { gap: 8px 14px; font-size: var(--fs-sm); min-width: 0; }
 .belt-models .tl-meta { gap: 4px; min-width: 0; max-width: 100%; }
-.rows.belt { gap: 0; }
 .rows.belt { gap: 10px; }
 .belt .belt-card:not(.pb-card) { display: grid; padding: 10px 12px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: start; border-left: 4px solid var(--accent); border-radius: 10px; }
 .belt-card > .card-acts { grid-area: 1 / 2; gap: 6px; margin: 0; max-width: min(26ch, 55vw); }
@@ -246,7 +245,7 @@
 .declined-dock[hidden] { display: none; }
 .declined-dock .sel-count { font-weight: 700; margin-right: auto; }
 [data-panel="declined"]:has(.declined-dock:not([hidden])) { padding-bottom: 6rem; }
-.declined-toolbar { margin-bottom: 14px; }
+.declined-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
 .declined-toolbar .btn, .declined-picks .btn { min-height: 26px; padding: 3px 8px; font-size: var(--fs-xs); }
 .declined-toolbar .btn-quiet { background: var(--surface-2); }
 .declined-actions [data-armed] { color: var(--warn); background: var(--warn-bg); }
@@ -254,10 +253,10 @@
 .declined-toolbar .seg button[aria-pressed="true"] { color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .declined-toolbar .answer-note:empty, .declined-actions:empty { display: none; }
 .declined-selection .vfy-selbar .btn { min-height: 26px; padding: 3px 8px; font-size: var(--fs-xs); }
-.declined-picks { display: grid; grid-template-columns: minmax(0, 1fr); margin: 14px 0 0; }
+.declined-picks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 14px 0 0; }
 .declined-summary {
   position: relative; display: flex; gap: 8px; align-items: flex-start;
-  padding: 0; text-align: left; font-size: 13px;
+  padding: 10px 12px; text-align: left; font-size: 13px;
   color: var(--text); background: var(--surface); border: 1px solid var(--border); border-left-width: 4px;
   border-radius: 10px; overflow-wrap: anywhere; cursor: pointer;
 }
@@ -272,6 +271,7 @@
 .declined-pick::after { content: ""; position: absolute; inset: 0; }
 .declined-summary :is(.issue, input) { position: relative; z-index: 1; }
 .declined-picks .rows { margin: 0; }
+.declined-picks .rows > .row { margin-top: 8px; }
 [data-panel="declined"] .declined-finding { display: contents; }
 [data-panel="declined"] .row-main > .chip > .ico { display: none; }
 [data-panel="declined"] .sha-chip .why-code { padding: 0; background: transparent; color: inherit; font: inherit; }
@@ -634,6 +634,7 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .tests-reset-tiles { margin-bottom: var(--sp-2); }
 .tests-reset-files, .tests-reset-head { border-radius: 10px; }
 .tests-reset-files { border: 1px solid var(--border); overflow: hidden; }
+.tests-reset > .vfy-selbar { margin-bottom: 10px; }
 .tests-reset-head { background: var(--surface-2); }
 .tests-reset-files > li {
   display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 1.4fr);
@@ -1088,6 +1089,7 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
   & .checks > dd > .output[open] { order: 3; }
   & .check-next { padding: 7px 10px; border-radius: 6px; background: var(--surface-2); border-left: 2px solid var(--bad); }
   & .checks-fine .checks { padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+  & .checks-fine > .checks + .checks { margin-top: 8px; }
   & .work-now:not([open]) { display: none; }
   & .work-now[open] > summary { margin-bottom: 10px; }
   & .work-group { padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--border); border-left-width: 4px; border-radius: 10px; }
@@ -1328,7 +1330,6 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
 }
 .plan-studio .composer-foot .plan-bar-row { order: 3; flex: 1 0 100%; justify-content: space-between; }
 .plan-studio .plan-resume { display: flex; flex-direction: column; gap: 10px; }
-.plan-studio .onboard-work + .plan-resume { margin-top: -10px; }
 .plan-studio .plans-search { width: 100%; padding: 5px 9px; font-size: 12px; }
 .plan-studio .plan-intro:empty { display: none; }
 .plan-studio .plan-tasks { display: grid; gap: 10px; margin-top: 12px; }

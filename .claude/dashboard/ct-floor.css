@@ -171,8 +171,11 @@
   border: 1px solid transparent; }
 .b3-bc.hot { background: rgba(30, 36, 48, .8); }
 .b3-t { display: flex; gap: calc(var(--ub) * .4); font-size: var(--fs-b3t); font-weight: 600; }
+/* A card with no issue has its long name in b: it is cut at the bay's edge, as a title is. */
 .b3-t b { color: var(--b3-muted); font-weight: 700; }
-.b3-t span, .b3-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.b3-t b, .b3-t span, .b3-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.b3-t span { flex: 1 1 0; }
+.b3-t .chip { min-height: 0; padding: 0 .5em; font-size: .8em; line-height: 1.35; }
 .b3-s { font-size: var(--fs-b3s); color: var(--b3-muted); }
 
 .b3-tip { position: absolute; left: 0; top: 0; z-index: 5; max-width: 300px; padding: 9px 12px; border-radius: 10px; pointer-events: none; font-size: var(--fs-sm); }
