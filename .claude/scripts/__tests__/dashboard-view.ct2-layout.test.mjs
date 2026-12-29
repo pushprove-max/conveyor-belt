@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { css, lookCss, cssAt, T0, STORE, iso, clone, panel, saved, settle, deliver, next, later, P, CARD_METRICS, full, act, moreText, cases,
   trackOf, openEvery, TA } from './dashboard-view.helpers.mjs';
-import { v2, $, shown, coreOf, two, live, snap } from './dashboard-view.ct2-helpers.mjs';
+import { v2, $, shown, coreOf, two, live, snap, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // Preferences (#customize, drawn by app.js's drawCustomize), opened from the top bar. Bug it catches: Preferences never
@@ -699,8 +699,7 @@ const DRAWN = { overview: ['.btn', '.tool', '.stat', '.panel summary', '.panel b
 const tall = (w, el) => { const s = w.getComputedStyle(el); return Math.max(parseFloat(s.minHeight) || 0, parseFloat(s.height) || 0); };
 // Bug it catches: at 390px a control under 44px, too small for a finger: a .btn at 36px, a .tool at 40px, or a part's
 // own smaller height (.machine .btn at 32px) over the phone's rule. A control v2 hides (ct-shell.js fixLayout) is not
-// one a finger can reach. The top row (.topbar) is left out: the owner approved 36px for each of its controls in the
-// mockup of #2949 (ct-shell.css, the tablet and phone block), so its Menu at 36px is by design, not a short control.
+// one a finger can reach. The top row (.topbar) has its own control sizes in the approved mockup.
 // Live Floor's small buttons are 36px on a phone. The Card Inspector keeps 44px.
 const LIVE_SMALL = '#panel-belt .panel-head .btn, #panel-belt .pause-timed, .belt-usage-head .btn, .belt-card .live-action';
 const CARD_ROW = '.belt-card > .card-acts .btn';
@@ -991,8 +990,21 @@ test('.main-col is an inline-size container and panel grids plus Stages adapt to
   assert.match(c900, /\.sh-detail\s*\{[^}]*position:\s*static;/, '.sh-detail unsticks when .sh-split stacks');
 });
 
+// The picker stayed beyond the last figure at 390px even when the compact header had room for it.
+test('the compact phone header restores the project picker beside Machine Pulse', () => {
+  const w = v2({ width: 360, query: '?tab=live&view=landed' });
+  deliver(w, two());
+  const picker = $(w, '#pill-scope');
+  assert.equal(picker.hidden, false);
+  assert.equal(picker.parentElement, $(w, '#kpi-strip'));
+  resizeTo(w, 390, 844);
+  assert.equal(picker.nextElementSibling, $(w, '#pill-pulse'));
+  assert.equal(picker.querySelector('.scope-name').textContent, 'All projects', 'the count no longer clips the phone label');
+  assert.match(picker.getAttribute('aria-label'), /All projects \(2\)/);
+});
+
 // Bug it catches (#3631): shell controls outside .topbar (.sub-tab, .dock-fbtn, .ct-seg button, .seg button) sat below
-// 44px on coarse-pointer/phone screens, while changing .topbar heights would overflow the fixed --ct-top-h phone header.
+// 44px on coarse-pointer/phone screens. At 390px the larger tablet controls pushed the page down by 7px.
 test('at 390px and on coarse pointers uncovered shell controls reach 44px without overflowing --ct-top-h', () => {
   const w = phoneOverviewWithDock();
   for (const sel of ['.sub-tab', '.dock-fbtn', '.seg button']) {
@@ -1002,10 +1014,14 @@ test('at 390px and on coarse pointers uncovered shell controls reach 44px withou
   }
   // jsdom does not match (pointer: coarse), so the coarse-pointer query covering .ct-seg button too is read from css.
   assert.match(css.replace(/\/\*[\s\S]*?\*\//g, ''), /@media \(pointer: coarse\),\s*\(max-width: 700px\)\s*\{\s*\.sub-tab,\s*\.dock-fbtn,\s*\.ct-seg button,\s*\.seg button\s*\{\s*min-height:\s*44px;\s*\}\s*\}/);
-  // Fixed-height phone header (--ct-top-h) and its approved control heights remain intact (jsdom drops env() custom properties).
-  assert.match(cssAt(390), /\.ct\s*\{\s*--ct-top-h:\s*calc\(101px \+ env\(safe-area-inset-top\)\);/);
+  // jsdom drops env() custom properties, so read the initial height before the shell measures the header.
+  assert.match(cssAt(390), /\.ct\s*\{\s*--ct-top-h:\s*calc\(94px \+ env\(safe-area-inset-top\)\);/);
   assert.equal(w.getComputedStyle(w.document.querySelector('.topbar .nav-btn')).minHeight, '32px');
-  assert.equal(w.getComputedStyle($(w, '#btn-mobile-menu')).height, '36px');
+  for (const id of ['#pill-needs', '#pill-pulse', '#btn-mobile-menu']) {
+    assert.equal(w.getComputedStyle($(w, id)).height, '30px', id);
+  }
+  assert.equal(w.getComputedStyle($(w, '.topbar')).gap, '7px 5px');
+  assert.equal(w.getComputedStyle($(w, '.brand-mark')).display, 'block');
 });
 
 // Stylesheet check: jsdom performs no horizontal flex overflow layout, so assert the mobile right-edge clearance rule directly.

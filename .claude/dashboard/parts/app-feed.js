@@ -502,7 +502,7 @@
         focusQuiet: DASH_FOCUS.focusQuiet, focusInto: DASH_FOCUS.focusInto, updatedAt: () => app.updatedAt, get answerer() { return answerer(); }, panelHref: (id) => app.panelHref(id), goTo: (id) => (modules.has(id) ? (goTo(id), true) : false) });
     } catch { setHidden(el, true); }
   }
-  // When the bar is too narrow for every tile, tiles go by their drop, lowest first; one with none always shows, and
+  // Above phone width, when the bar is too narrow for every tile, tiles go by their drop, lowest first; one with none always shows, and
   // the tiles never wrap: the ones that always show are the least room the tiles take. Their box (#stats in the KPI row, a
   // flex row that never wraps, ct-base.css) takes that least room as its minimum width, so it never moves a tile to a line of its own.
   // What a fit measures: each tile's text and which of its parts are hidden, the Restart button beside them, the density
@@ -517,12 +517,17 @@
   }
   function fitHead() {
     if (!app.headView) return;
-    const box = app.headView.box, tiles = app.headView.tiles.filter((t) => box.contains(t.a));  // a tile in the top row (parts/ct-top.js) takes no room here
+    const { box, tiles } = app.headView;
     app.headView.fitted = null;
     tiles.forEach((t) => { t.a.hidden = false; });
     box.style.minWidth = '';
     if (!box.clientWidth) return;  // not laid out (hidden, or no layout at all): fitted at the next drawHead()
     app.headView.fitted = fitKey();
+    // The phone strip scrolls all its figures together, including the feed state.
+    if (app.fixedLayout && window.innerWidth <= 700) {
+      app.headView.room = box.clientWidth;
+      return;
+    }
     const width = new Map(tiles.map((t) => [t, t.a.getBoundingClientRect().width || 0]));
     const sum = (list) => list.reduce((s, t) => s + width.get(t), 0);
     box.style.minWidth = `${Math.ceil(sum(tiles.filter((t) => !t.spec.drop)))}px`;
@@ -576,7 +581,7 @@
   }
   let metaWidthKey = '';
   function status() {
-    const el = byId('status'), up = byId('updated'), at = byId('updated-at');  // at: the update's clock time, for the top row (index.html)
+    const el = byId('status'), up = byId('updated'), at = byId('updated-at');  // at: the update's clock time, for the figures strip (index.html)
     const age = app.updatedAt === null ? null : now() - app.updatedAt;
     const [word, tone] = markOf(age);
     if (el.dataset.word !== word) { el.dataset.word = word; el.replaceChildren(chip(word, tone)); }

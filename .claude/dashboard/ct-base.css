@@ -98,7 +98,7 @@
 [hidden] { display: none !important; }
 html { font-family: var(--font); font-size: 16px; line-height: 1.45; color: var(--text); background: var(--bg); }
 /* The page's head (.topbar) stays at the top of the window: a part the page scrolls to (a field focused, a link to a
-   panel) stops below it (--head-h: 64px, and the head row's height on a narrow window in ct-shell.css), so the head never
+   panel) stops below it (--head-h follows the measured height in ct-top.js), so the head never
    covers it. */
 html { scroll-padding-top: calc(var(--head-h, 64px) + var(--sp-2)); }
 body { margin: 0; min-height: 100vh; font-size: var(--fs-md); }

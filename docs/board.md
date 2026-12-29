@@ -529,10 +529,9 @@ Security**, on its **No login on this device** tab.
 On a narrow screen, the row of destination tabs in the top strip is wider than the screen and shows no scroll bar:
 swipe it sideways to reach the other tabs.
 
-The page is never wider than the window. On a tablet, the top strip stays one row with the name, destinations and
-pills, and its other buttons are in **Menu** ([Control Tower v2](#control-tower-v2)). On a phone, the top strip has
-two rows, the panels are in one column, and those buttons stay in **Menu**. Each button, tab, field and fold is large
-enough to tap with a finger. A wide table scrolls sideways in its panel. A long
+At 1620 pixels wide or less, the destinations have a row of their own below the name and buttons.
+On a tablet or phone, **Menu** holds the other buttons ([Control Tower v2](#control-tower-v2)).
+On a phone, the panels are in one column. Each button, tab, field and fold is large enough to tap with a finger. A wide table scrolls sideways in its panel. A long
 file path or command breaks onto the next line in its panel, for example in a Self-heals row, a Health row or a cell of
 the Cost panel's **Cost by card group and builder model** table.
 
@@ -545,8 +544,9 @@ Live Floor, Queue and Telemetry. Live Floor is the live page: you see a thing an
 thing that you set once.
 
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
-to build**, **Landed today** and **Needs you**. When the head line is too narrow for all of them, tiles drop from the
-line. **Cost today** and **Needs you** always show (on a tablet or a phone, [Control Tower v2](#control-tower-v2) says
+to build**, **Landed today** and **Needs you**. On a phone, swipe sideways to see all the tiles.
+On wider screens, some tiles drop out when space runs short. **Cost today** and **Needs you** always show
+(on a tablet or a phone, [Control Tower v2](#control-tower-v2) says
 where they are). The machine head in Machine Pulse shows the machine's name under **Build machine** or **This
 machine**, the machine's state as a chip, then two measures. **Slots** shows "N of M" with a bar under it: the slots
 that all projects use, of the machine's limit. With no limit for the machine, **Slots** shows only the count with no
@@ -1342,27 +1342,23 @@ On the right of the strip:
 On a narrower desktop window, the top destinations use tighter spacing, scroll sideways when they overflow, and fade on each edge that has hidden items.
 At 1380 pixels wide or less, **Show** gives only the project's name, and **Machine Pulse** gives only the machine's state (click it for the rest).
 **⌘K**, **Account**, **Preferences**, **Open Pulse**, **Keys** and **User Guide** move into **Menu**, along with a **Terminal** button that switches to the in-Board **Terminal** tab when terminals are enabled.
-On a tablet (701 to 1100 pixels wide), the strip stays one row and the destinations scroll sideways in their own box between the name and the buttons on the right.
+At 1620 pixels wide or less, the destinations fill a second row below the name and the buttons.
 
 On a tablet or a phone, **Needs you** is always in the first row. At 0 it is green, with a check mark and "0". The
-line of tiles under the strip has no **Needs you** tile, so you see the count one time.
+line of tiles omits **Needs you** on a tablet (701 to 1100 pixels wide).
 
 On a phone (700 pixels wide or less), the strip has two rows. The first row holds the name, **Machine Pulse**,
 **Needs you** and **Menu** (the button with three lines). The second row holds the destinations, which scroll
-sideways. On a narrow phone, the word of **Machine Pulse** is cut so that the first row stays one row.
+sideways. At 480 pixels wide or less, **Machine Pulse** shows a colored dot. Tap it to read the state.
 
-From 560 to 700 pixels wide, the first row holds, in this order: the name, **Cost today** (its label over its
-figure), the feed's state, **Show**, **Machine Pulse**, **Needs you** and **Menu**. The feed's state is two lines: its
-word with its mark in the state's color (such as **Live** or **Polling**), and under it the time of the last update.
-**Cost today** and the feed's state are then not in the line of tiles. Click **Cost today** to go to the cost, as from
-its tile. **Show** gives the name of the project it shows, such as "All projects (2)", and a small arrow. Click it to
-pick a project. The first row stays one row. When it has no room, the name in **Show** is cut with "…" first. Then
-the feed's state goes back to the line of tiles, then **Cost today**.
+On a phone, swipe the page tabs sideways to see more tabs. A faded edge shows where more tabs lie.
+When you open a page, its tab scrolls into view. If you swipe to other tabs, the row stays where you left it
+when a count changes. Swipe the line of figures to see all the tiles, the feed's
+state and the time since the last update. Click **Cost today** to go to the cost.
 
-Under 560 pixels wide, **Cost today** and the feed's state stay in the line of tiles, and **Show** is at the right end
-of that line. The line wraps when it has no room, and **Show** stays at the right end, also on a line of its own. The name in
-**Show** is cut to fit. **Show** is never in
-**Menu**. With one project, there is no **Show**.
+**Show** is in the first row. On a phone, **All projects** omits the count from the button text.
+At 380 pixels wide or less, the button follows the figures.
+Click **Show** to pick a project. With one project, there is no **Show**.
 
 On a tablet or a phone, when the page opens, and when you go to another destination, the strip scrolls to put that
 destination's button in view. When you scroll the strip yourself, it stays where you put it until you go to another
