@@ -16,6 +16,9 @@ It looks like a window with a shaded pane on the right.
 At 1380 pixels wide or less, choose **Menu → Open Pulse**. Both open Pulse in a new tab.
 You can also open Pulse at `/pulse`, `/pulse/` or `/pulse.html`.
 The pane shows all projects. The controls act on the primary project unless you select a project.
+The header adds the hourly rates for the projects in view and shows today's spend for the same projects.
+A project with no running hours in the last 24 hours adds zero to the combined rates.
+If the Board could not read a project's rate, the header shows a dash for that rate.
 If Pulse cannot read another project's Board or Tests part, it shows a fault mark with the reason until that part updates.
 Open `/pulse?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
 
@@ -550,7 +553,8 @@ give its count. The card that split an issue into slices landed nothing, so no l
 **Landed today** panel shows the row of that card, but its count and its sum do not count it, so the panel and the
 tile show the same count. The panel shows the count of the day before its older cards show. Until then, its sum says
 "cost not read for every card yet". When **Show** names one project, the panel count is the count of that project.
-Under the sum, each project has a line with its landed cards and their cost. Then three chips show the findings that
+Under the sum, each project has a line with its landed cards and their cost. Once the Board has read all the
+project's landings for today, three chips show the findings that
 the judge accepted, the findings that it declined and the fix rounds, each with its count, for example **3 findings
 accepted**, **4 declined** and **4 fix rounds**. In the Control Tower, each row has **Inspect**, which opens the Card
 Inspector of that card with no buttons. With every project shown, a row still shows its Done-when check and seats.
@@ -641,7 +645,9 @@ the note under **Pause all projects** say what the button does, at each width.
     hour yet". The sections are, in this order: six tiles, **Previous period** (each figure of the period beside the
     same figure for the period before it; dollars that leave out a step not priced say so), the two trend charts, **Cost by step**, **Time in each step, per
     landed card** (with no card landed in the period, `Median: none · 90th percentile: none`), **Per landed card, by model**, **By project**, **Reviews to land**, **Quality and rework**, the grid
-    with **Slots in use today, by hour**, **Projection** and **Most costly cards in the period**. **All numbers**, the
+    with **Slots in use today, by hour**, **Projection** and **Most costly cards in the period**.
+    When a cost per landed card leaves out steps with no price, the tile and **By project** show how many.
+    **All numbers**, the
     side-by-side table and **Recent cards** come under them. The side-by-side table has a row for each project and
     one for the machine, with the 7 days' **Landed**, **Blocked**, **1st-GO %**, **Cost**, **Per landed**, **Run h**,
     **Cards / run h**, **Cost / run h** and the median time from an issue's opening to its landing. **Per landed** is
@@ -3087,6 +3093,7 @@ effort**, and **Save** removes its list
 card shows its seats in one list ([Settings for one card](#settings-for-one-card)). The **Cost** panel counts the split check in the cost of a card.
 For today it shows tokens and dollars for **Cards only** and for **Foreman**, **Lanes**, **Plans** and **Self-heals**.
 The last row adds those sessions to the cards in view. Only cards count toward the dollar limits.
+If some requests have no price, the Board marks the session cost for this limit week as partial.
 The Board reads Foreman and lane sessions on this machine. It gets plan and self-heal costs from each
 project's snapshot on the build machine. If a snapshot lacks these costs, the Board shows a warning.
 The token counts include cache writes and exclude cache reads. The Board reads the Claude and Codex logs for

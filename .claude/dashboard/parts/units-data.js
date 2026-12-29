@@ -71,7 +71,7 @@
       .map(f => ({ ...f, why: offline(f) }));
     const count = key => groups.every(g => Array.isArray(g[key])) ? groups.reduce((n, g) => n + g[key].length, 0) : undefined;
     return {
-      repo: board.repo, ...header(panels, board, !project && groups.length > 1),
+      repo: board.repo, ...header(panels, board, groups),
       ...dock(board.repo ? board : {}), groups, belt, needs, landed, total, foremen, faults, limit: data('health')?.limit,
       counts: [belt.length, count('queue'), count('waits'), needs.length, total],
       pushCount: count('unpushed') ?? unknown,
@@ -411,16 +411,18 @@
       slots: (p?.used ?? belt.length) + '/' + (p?.cap ?? b.cap ?? '—'),
       ...pick(b, p, belt), unpushed, push, map: mapText(map), testsFault, lanes: laneRows(lanes) };
   }
-  function header(panels, board, all) {
+  function header(panels, board, groups) {
     const machine = panels.machine?.data;
-    const record = rows(panels.metrics?.data?.records).find(p => p.repo === board.repo);
-    const rates = record?.rates?.h24;
-    const todayUsd = all ? machine?.todayUsd : board.todayUsd;
+    const records = rows(panels.metrics?.data?.records);
+    const rates = groups.map(g => records.find(p => p.repo === g.repo)?.rates?.h24)
+      .filter(r => groups.length === 1 || r?.runningHours !== 0);
+    const sum = key => rates.every(r => Number.isFinite(r?.[key])) ? rates.reduce((n, r) => n + r[key], 0) : null;
+    const todayUsd = groups.length > 1 ? machine?.todayUsd : board.todayUsd;
     const host = machine?.host ?? panels.health?.data?.host?.name ?? '—';
     return {
       host,
       details: join(host, machine?.state, machine?.used != null && machine.used + '/' + (machine.cap ?? '—') + ' slots'),
-      metric: `${figure(rates?.cardsPerHour)}/h · ${figure(rates?.usdPerHour, '$')}/h`,
+      metric: `${figure(sum('cardsPerHour'))}/h · ${figure(sum('usdPerHour'), '$')}/h`,
       spend: figure(todayUsd, '$'),
     };
   }

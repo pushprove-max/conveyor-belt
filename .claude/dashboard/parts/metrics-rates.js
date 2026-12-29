@@ -89,6 +89,8 @@
   const dur = (v) => (num(v) ? C.dur(v) : K.NONE);
   const pts = (v) => `${Math.round(v * 1000) / 10} pts`;
   const left = (n) => (num(n) && n > 0 ? ` (${n} ${n === 1 ? 'step' : 'steps'} not priced, left out)` : '');
+  // A period's dollars with steps left out are only part of its cost: said beside the figure, as the cost tile says it.
+  const periodUsd = (w) => (v) => (num(v) ? `${money(v, w.estimate > 0)}${left(w.leftOut)}` : K.NONE);
   // A dollar figure that leaves steps out or holds an estimate is no exact one: no change is drawn from it.
   const exact = (w) => obj(w) && !(w.leftOut > 0) && !(w.estimate > 0);
   // A record that has the sums by running hour (a snapshot from before them has none, and keeps the panel's older tiles).
@@ -151,7 +153,7 @@
         spark(col('cardsPerHour'), 's1', 'Cards per running hour', rate, P), change(W.cardsPerHour, pv.cardsPerHour, 'up', rate, P), true),
       tile('burn', 'Cost per running hour', or(W.usdPerHour, usd), `${usd(W.usd)} in ${rh} running hours${left(W.leftOut)}`, IDLE,
         spark(col('usdPerHour'), 's2', 'Cost per running hour', C.money, P), change(ex ? W.usdPerHour : null, pv.usdPerHour, null, C.money, P), true),
-      tile('cost', 'Cost per landed card', or(W.perLandedUsd, usd), `${usd(W.usd)} over ${W.landed} landed cards`, why,
+      tile('cost', 'Cost per landed card', or(W.perLandedUsd, usd), `${usd(W.usd)} over ${W.landed} landed cards${left(W.leftOut)}`, why,
         spark(col('perLandedUsd'), 's2', 'Cost per landed card', C.money, P), change(ex ? W.perLandedUsd : null, pv.perLandedUsd, 'down', C.money, P)),
       tile('cycle', 'Cycle time, median', or(cyc.p50, C.dur), `90th: ${dur(cyc.p90)}`, why,
         spark(col('cycleSec'), '', 'Cycle time', C.dur, P), change(cyc.p50, pcyc.p50, 'down', C.dur, P)),
@@ -169,11 +171,11 @@
     const pv = obj(W.prev) || {}, T = obj(W.totals) || {}, PT = obj(pv.totals) || {};
     const count = (v) => (num(v) ? String(v) : K.NONE), p50 = (t) => (obj(t.cycleSec) ? t.cycleSec.p50 : null);
     const p90 = (t) => (obj(t.cycleSec) ? t.cycleSec.p90 : null);
-    // A period's dollars with steps left out are only part of its cost: said beside the figure, as the cost tile says it.
-    const usd = (w) => (v) => (num(v) ? `${money(v, w.estimate > 0)}${left(w.leftOut)}` : K.NONE), cap = (s) => `${s[0].toUpperCase()}${s.slice(1)}`;
+    const cap = (s) => `${s[0].toUpperCase()}${s.slice(1)}`;
+    const usd = periodUsd(W), prevUsd = periodUsd(pv);
     const rows = [['Cards landed', W.landed, pv.landed, count, count], ['Running hours', W.runningHours, pv.runningHours, count, count],
-      ['Cards per running hour', W.cardsPerHour, pv.cardsPerHour, rate, rate], ['Dollars', W.usd, pv.usd, usd(W), usd(pv)],
-      ['Cost per running hour', W.usdPerHour, pv.usdPerHour, usd(W), usd(pv)], ['Cost per landed card', W.perLandedUsd, pv.perLandedUsd, usd(W), usd(pv)],
+      ['Cards per running hour', W.cardsPerHour, pv.cardsPerHour, rate, rate], ['Dollars', W.usd, pv.usd, usd, prevUsd],
+      ['Cost per running hour', W.usdPerHour, pv.usdPerHour, usd, prevUsd], ['Cost per landed card', W.perLandedUsd, pv.perLandedUsd, usd, prevUsd],
       ['Cycle time, median', p50(T), p50(PT), dur, dur], ['Cycle time, 90th percentile', p90(T), p90(PT), dur, dur],
       ['Passed first review', T.firstReviewPass, PT.firstReviewPass, K.pct, K.pct], ['Block rate', T.blockRate, PT.blockRate, K.pct, K.pct]];
     return figure('previous', 'Previous period', table(['Figure', cap(P.name), cap(P.prev)], rows.map(([name, now, was, f, pf]) => [name, f(now), pf(was)])));
@@ -302,7 +304,7 @@
   function projects(recs, pkey) {
     return figure('projects', 'By project', table(['Project', 'Cards / run h', 'Cost / run h', 'Per card'], recs.map((r) => {
       const w = has(r) ? r.rates[pkey] : {};
-      return [C.tag(r.repo), rate(w.cardsPerHour), money(w.usdPerHour, w.estimate > 0), money(w.perLandedUsd, w.estimate > 0)];
+      return [C.tag(r.repo), rate(w.cardsPerHour), money(w.usdPerHour, w.estimate > 0), periodUsd(w)(w.perLandedUsd)];
     })));
   }
   // ---- 7. Reviews to land ----

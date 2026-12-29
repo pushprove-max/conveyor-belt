@@ -539,6 +539,7 @@ def _panel_cost(records, cerr, lim):
             "outside": g(lim_obj, "outside"), "outsidePartial": g(lim_obj, "outsidePartial"),
             "buildCosts": [g(r, "snap", "cost", "outside") for r in records or []],
             "weekUsd": g(lim_obj, "cost", "week"),
+            "unpricedRequests": g(lim_obj, "cost", "unpricedRequests"),
         }
     return {
         "error": None,

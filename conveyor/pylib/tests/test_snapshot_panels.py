@@ -304,7 +304,7 @@ def _rich_fixture():
     lim = {
         "limit": {"usedPct": 40, "resetsAt": "2026-12-09T14:00:00Z",
                   "history": [{"at": "2026-12-09T11:30:00Z", "pct": 38}],
-                  "today": {"spentUsd": 12.5, "complete": True}, "cost": {"week": 55.25}},
+                  "today": {"spentUsd": 12.5, "complete": True}, "cost": {"week": 55.25, "unpricedRequests": 2}},
         "accounts": {
             "here": [{"name": "local", "email": "l@example.com", "usedPct": 10, "fiveHourPct": 5,
                       "resetsAt": AT, "readAt": AT, "error": None, "foreman": True}],
@@ -570,6 +570,8 @@ class SnapshotPanelsTest(unittest.TestCase):
                          {"repo": "p0", "at": AT, "every": 300, "building": True, "failed": False, "down": False})
         cost = panels["cost"]["data"]
         self.assertEqual(cost["sessions"]["outside"], lim["limit"]["outside"])
+        # Dropping the unpriced requests made a partial week look complete.
+        self.assertEqual(cost["sessions"]["unpricedRequests"], 2)
         host_cost, missing = cost["sessions"]["buildCosts"]
         self.assertIsNone(missing)
         self.assertEqual({k: (v["tokens"], v["usd"]) for k, v in host_cost.items()},
