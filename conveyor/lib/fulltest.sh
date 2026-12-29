@@ -235,9 +235,9 @@ wholerun() { # <kind> <version or ""> <commit> <state> <started> <suiteprog() of
 # line of a run whose tests had started (suiteStarted) and that ended with no end of its own: a stop by the owner or its
 # process gone. Every place that writes such an end calls it (fullgone(); releasestop(), relgone(): lib/pick.sh), so no
 # run that ran tests is left out. Its counts as the record kept them, else those of its worktree's logs. A record with
-# no suiteStarted, or whose end is written (ended), adds none. Its machine is the record's (a release's machine.kind;
-# a full test runs here), not the caller's. [end]: when a run found dead ended (its record's last write: fulldead(),
-# wholefound()), else now, a stop's.
+# no suiteStarted, whose end is written (ended), or whose suiteResult is passed or failed (an open release keeping a
+# finished suite), adds none. Its machine is the record's (a release's machine.kind; a full test runs here), not the
+# caller's. [end]: when a run found dead ended (its record's last write: fulldead(), wholefound()), else now, a stop's.
 wholegone() { # <kind> <record> [end]
   local r
   r=$(jq -ce 'objects | select((.suiteStarted | type) == "string" and .ended == null and .suiteResult != "passed" and .suiteResult != "failed")' <<<"$2" 2>/dev/null) || return 0
