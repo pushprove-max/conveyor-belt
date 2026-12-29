@@ -1212,7 +1212,6 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
   & :is(.machine-section, .cost-section) > * { margin: 0; min-width: 0; }
   & .card-costs .show-more { justify-content: flex-end; }
   & .card-costs td:last-child { font-weight: 700; }
-  & .cost-section .picks :is(th, td) { overflow-wrap: normal; }
   & .cost-section .num { text-align: right; font-family: var(--mono); }
   & .replay-controls .board-acts { display: flex; flex-wrap: wrap; gap: 8px; }
   & .replay-controls select { max-width: 100%; }
