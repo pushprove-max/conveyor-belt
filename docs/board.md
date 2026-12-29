@@ -4717,6 +4717,8 @@ Click **Optimize** to measure the file and ask for a read-only plan. Overview sh
 time used. **Optimize Plan** shows the top five cases by elapsed time and by CPU seconds. It gives the
 file and line of the cause, changes to try, helpers the card may edit, expected savings, checks to keep
 and the challenger's objections. Confidence tells you whether Conveyor measured each case or only the file.
+With a `file-only` profile, you can still build a plan if it points to the file and line where the
+test spends time, such as a fixed wait or setup that runs for each case.
 
 - **Build** queues a card for the proposed change. If main has changed, click **Optimize** again.
 - **Keep** closes the plan in this tab. **Show kept plan** opens it again. Neither files a card.
