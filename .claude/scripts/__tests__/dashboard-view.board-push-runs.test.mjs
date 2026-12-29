@@ -36,8 +36,7 @@ test('Push & Checks: a release passed today shows over the action failed 4 days 
   const box = lastBox(ctl);
   assert.ok(box, 'the line is drawn');
   assert.match(said(box), new RegExp(`^passed Passed on ${NEW}: 1043 done, 0 failed, by release 1\\.36\\.0 1 h`), said(box));
-  assert.equal(box.querySelector('.board-push-fold'), null, 'no failed-cases fold of the older run');
-  assert.equal(box.querySelector('[data-figure="unconfirmed"]'), null, 'no "not confirmed" note of the older run');
+  assert.equal(box.querySelector('.failed-box'), null, 'no failed-tests rows of the older run');
   assert.equal(box.querySelector('[data-figure="yield"]'), null, 'no test-slot wait of the older run');
   assert.doesNotMatch(flat(box), new RegExp(OLD), 'the line does not name the older commit');
 });
@@ -57,7 +56,7 @@ test('Push & Checks: a release failed with 7 red files names 5, "and 2 more", an
   assert.ok(a, 'the link to the Release panel is drawn');
   assert.equal(a.textContent, 'Open the Release panel');
   assert.equal(new URL(a.href).searchParams.get('view'), 'release', a.href);
-  assert.equal(box.querySelector('.board-push-fold'), null, 'no failed-cases fold of the action');
+  assert.equal(box.querySelector('.failed-box'), null, 'no failed-tests rows of the action');
 });
 
 // Bug it catches: a snapshot of an engine from before fullTest.runs threw, or drew no line, where the line of
@@ -67,8 +66,8 @@ test('Push & Checks: a snapshot with no fullTest.runs draws the line from fullTe
   const box = lastBox(ctl);
   assert.ok(box, 'the line is drawn');
   assert.match(said(box), new RegExp(`^failed Failed on ${OLD}: 2 cases failed, and Conveyor pushed nothing 4 d`), said(box));
-  assert.ok(box.querySelector('.board-push-fold'), 'the failed-cases fold of the action run');
-  assert.ok(box.querySelector('[data-figure="unconfirmed"]'), 'its "not confirmed" note');
+  assert.ok(box.querySelector('.failed-box'), 'the failed-tests rows of the action run');
+  assert.doesNotMatch(flat(box), /unconfirmed|No issue filed/);
 });
 
 // Bug it catches: a release's suite under way showed nothing on the line, which only drew the action's run in progress.
@@ -85,7 +84,7 @@ test('Push & Checks: with no fullTest.runs, a release suite newer than fullTest.
   const ctl = show({ last: actionLast() }, { kind: 'release', version: '1.36.0', sha: NEW, state: 'released', suiteResult: 'passed', ended: iso(T0 - 3600000), done: 1043, failed: 0 });
   const box = lastBox(ctl);
   assert.match(said(box), new RegExp(`^passed Passed on ${NEW}: 1043 done, 0 failed, by release 1\\.36\\.0`), said(box));
-  assert.equal(box.querySelector('.board-push-fold'), null, 'no failed-cases fold of the older action run');
+  assert.equal(box.querySelector('.failed-box'), null, 'no failed-tests rows of the older action run');
 });
 
 // The three runs of the Earlier runs cases: the newest (a release's green run an hour ago), then the action's red run

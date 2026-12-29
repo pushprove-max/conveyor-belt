@@ -19,14 +19,14 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
     const box = h('div', 'push-tile'), val = h('div', 'push-val');
     val.append(value);
     box.append(h('div', 'push-label', label), val);
-    if (sub) box.append(window.DASH_APP.text.fill(h('div', 'push-sub'), sub, null, new Set(), 'declined'));
+    if (Array.isArray(sub)) {
+      if (sub.length) {
+        const line = h('div', 'push-sub');
+        sub.forEach((part) => line.append(part));
+        box.append(line);
+      }
+    } else if (sub) box.append(window.DASH_APP.text.fill(h('div', 'push-sub'), sub, null, new Set(), 'declined'));
     return box;
-  }
-  function check(r) {
-    if (!r || r.error) return tile('Check Run', r ? 'Error' : 'None', r?.error);
-    const eta = r.ended == null && num(r.leftSec) !== null ? `~${S.ctx.took(r.leftSec)} ETA` : '';
-    const sha = r.sha ? `SHA ${short(r.sha).slice(0, 7)}` : '';
-    return tile(`Check Run ${r.name || ''}`, `${num(r.done) ?? '?'} / ${num(r.all) ?? '?'}`, [eta, sha].filter(Boolean).join(' · '));
   }
   const states = new Map([['passed', 'ok'], ['failed', 'bad'], ['running', 'info'], ['reused', 'purple'], ['queued', 'quiet']]);
   function laneChip(state, label = state) {
@@ -44,19 +44,57 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
     const { segbar } = window.DASH_APP.use('metrics-spark');
     return [segbar(S.ctx, segments, segments.map(([, , label]) => label).join(', ')), counts];
   }
-  function tiles(d, un, f, rel, newest, r, merge) {
+  function oldestSince(un) {
+    let best = null, bestMs = Infinity;
+    for (const x of un || []) {
+      const ms = x && parse(x.since);
+      if (ms !== null && ms < bestMs) { bestMs = ms; best = x.since; }
+    }
+    return best;
+  }
+  function pushTile(d) {
+    const p = d.pushing && typeof d.pushing === 'object' ? d.pushing : null;
+    const l = d.pushLast && typeof d.pushLast === 'object' ? d.pushLast : null;
+    if (p?.unknown) return tile('Last push', 'Unknown', p.unknown);
+    if (p) {
+      const sub = [];
+      const at = typeof p.started === 'string' ? p.started : p.since;
+      if (parse(at) !== null) sub.push(since(at, ' ago'));
+      const ahead = num(p.ahead);
+      if (ahead !== null && ahead > 0) sub.push(...(sub.length ? [', '] : []), `${ahead} ${ahead === 1 ? 'commit' : 'commits'} ahead`);
+      return tile('Last push', p.stale === true ? 'Stale' : 'Running', sub);
+    }
+    if (!l) return tile('Last push', 'None', 'No push yet');
+    if (l.started === false) return tile('Last push', 'None', typeof l.why === 'string' && l.why ? l.why : 'Started no push');
+    const sub = [];
+    if (parse(l.time) !== null) sub.push(since(l.time, ' ago'));
+    if (l.ok !== true && typeof l.check === 'string' && l.check) sub.push(...(sub.length ? [', '] : []), `${l.check} failed`);
+    return tile('Last push', l.ok === true ? 'Passed' : 'Failed', sub);
+  }
+  function tiles(d, un, f, rel, newest, _r, merge) {
     const strip = h('div', 'push-tiles'), pr = d.landingPr;
     const link = merge && merge.querySelector('a').cloneNode(true);
     if (link) {
       link.className = 'push-sha';
       if (link.href) link.append(' ↗');
     }
-    const [label, tone, sub] = suiteSummary(f, rel, newest);
+    const waitingSub = [];
+    const oldest = un && un.length ? oldestSince(un) : null;
+    if (oldest) waitingSub.push('Oldest landed ', since(oldest, ' ago'));
+    else if (un && !un.length) waitingSub.push('Nothing waiting');
     const ahead = num((d.pushing ?? d.pushLast)?.ahead);
-    strip.append(tile('Unpushed Commits', ahead === null ? 'Unknown' : String(ahead),
-      un ? `${d.repo} · ${un.length} landed ${un.length === 1 ? 'card' : 'cards'}` : d.repo),
-      tile('Suite Status', tone ? chip(label, tone) : label, sub), check(r),
-      tile('Landing PR', link || 'None', link && pr.merge?.result === 'refused' ? 'Merge refused' : ''));
+    if (un && ahead !== null && ahead > 0 && ahead !== un.length) {
+      waitingSub.push(...(waitingSub.length ? [', '] : []), `${ahead} ${ahead === 1 ? 'commit' : 'commits'} ahead`);
+    }
+    const [label, , sub] = suiteSummary(f, rel, newest);
+    const cards = num(pr?.cards);
+    const prSub = link ? (pr.merge?.result === 'refused' ? 'Merge refused' : cards !== null ? `${cards} landed ${cards === 1 ? 'card' : 'cards'}` : '') : 'Nothing to merge';
+    strip.append(
+      tile('Waiting for a push', un === null ? 'Unknown' : `${un.length} ${un.length === 1 ? 'card' : 'cards'}`, waitingSub),
+      pushTile(d),
+      tile('Last full test run', label, sub),
+      tile('Landing pull request', link || 'None', prSub),
+    );
     return strip;
   }
   return { tiles, commit, progress, laneChip };

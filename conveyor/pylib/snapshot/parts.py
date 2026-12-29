@@ -479,6 +479,17 @@ def notes(d, pnm):
     return {"notes": ns, "filed": sorted(set(fl + kk)), "repeats": rs}, os.path.join(d, "plugin-bugs.md")
 
 
+def commits_behind(f, sha):
+    """Commits on the project branch after sha, or None when unavailable."""
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{7,64}", sha):
+        return None
+    br = branch(f)
+    if not isinstance(br, str) or not br:
+        return None
+    n = (git(f, "rev-list", "--count", f"{sha}..refs/heads/{br}") or "").strip()
+    return int(n) if n.isdigit() else None
+
+
 def fulltest(f):
     ft = pk(f, "test.full", "")
     p = f.path("FULLTEST")
@@ -497,8 +508,25 @@ def fulltest(f):
         last = loads(t) if t else None
     except ValueError:
         last = None
+    last = last if isinstance(last, dict) else None
+    runs = wholeruns(f.cards)
+    seen = {}
+
+    def with_behind(run):
+        if not isinstance(run, dict):
+            return run
+        s = run.get("sha")
+        if s not in seen:
+            seen[s] = commits_behind(f, s)
+        n = seen[s]
+        return {**run, "behind": n} if n is not None else run
+
+    if runs:
+        runs[0] = with_behind(runs[0])
+    if last is not None:
+        last = with_behind(last)
     return {"command": ft != "", "why": None if ft else "the pack names no full test suite (test.full)", "running": fr,
-            "last": last if isinstance(last, dict) else None, "runs": wholeruns(f.cards)}
+            "last": last, "runs": runs}
 
 
 def wholeruns(cards, n=10):

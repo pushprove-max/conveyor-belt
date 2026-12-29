@@ -191,14 +191,14 @@ const PANELS = [
         lanes: [{ name: 'lint', state: 'failed', sec: 3 }, { name: 'unit', state: 'passed', sec: 9 }, { name: 'e2e', state: 'running', started: d.updatedAt }] },
       { repo: 'widgetshop', error: 'its record was not read' }];
       b.fullTest = { command: true, why: null, running: null, last: { time: d.updatedAt, id: '0123456789ab', kind: 'run', push: true, sha: 'abc1234def', state: 'failed', exit: 1, pushed: null,
-        cases: ['t_one', 't_two', 't_three'].map((c) => ({ case: c, verdict: 'flaky' })) } };
+        cases: ['t_one', 't_two', 't_three'].map((c) => ({ case: c, verdict: 'fix', issue: 10 })) } };
     },
     rows: (body) => new Map([...byKey(body.querySelectorAll('.board-push .board-ctl[data-push]'), (n) => `push:${n.dataset.push}`),
       ...byKey(body.querySelectorAll('.board-checkrun'), (n) => `run:${n.dataset.repo}`),
       ...byKey(body.querySelectorAll('.board-check-list > li'), (n) => `lane:${n.closest('.board-checkrun').dataset.repo}:${n.dataset.lane}`),
-      ...byKey(body.querySelectorAll('.board-push-case'), (n) => `case:${n.dataset.case}`)]),
+      ...byKey(body.querySelectorAll('.failed-file'), (n) => `case:${n.dataset.file}`)]),
     title: (row) => (row.matches('.board-checkrun') ? row.querySelector(':scope > .board-check-head > .board-value, :scope > .warn-note') : null),
-    untitled: (row) => row.matches('.board-ctl, .board-check-list > li, .board-push-case'),
+    untitled: (row) => row.matches('.board-ctl, .board-check-list > li, .failed-file'),
     // Bug it catches: a new landed card, a lane's new state or a case's new verdict drew the push actions and every
     // check run anew. A lane or a case is its name (one renamed is another row), so the run's name is what is renamed.
     rename: (d) => {
@@ -206,10 +206,10 @@ const PANELS = [
       b.unpushed.push({ card: 'c7-9', issue: 9 });
       b.checkRuns[0].name += RENAMED; b.checkRuns[1].error += RENAMED;
       b.checkRuns[0].lanes[2] = { name: 'e2e', state: 'passed', sec: 4 };
-      b.fullTest.last.cases[1] = { case: 't_two', verdict: 'declined', why: 'outside the code' };
+      b.fullTest.last.cases[1] = { case: 't_two', verdict: 'fix', issue: 12 };
     },
     renamed: (body) => [[body.querySelector('[data-push="landed"] > .board-value'), '3 landed, not pushed'], [body.querySelector('.board-check-list > li[data-lane="e2e"] .chip-ok'), 'passed'],
-      [body.querySelector('.board-push-case[data-case="t_two"] > .board-from'), 'declined: outside the code']],
+      [body.querySelector('.failed-file[data-file="t_two"] .failed-fix-link'), 'Fix card #12']],
     // Bug it catches too: a third landed card drew the landed cards anew (each was put in place as one part of its row).
     parts: (row) => [row.querySelector(':scope > [data-act="push-landed"]'), row.querySelector(':scope > [data-act="push-now"]'),
       ...row.querySelectorAll(':scope > .board-push-list > .board-push-item, :scope > .board-check-lanes')].filter(Boolean),

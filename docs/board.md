@@ -3361,17 +3361,18 @@ numbers. A **Likely** or **Uncertain** chip marks what the session did not verif
 the start of a line show as chips too. Other markup in the text shows as typed. When Conveyor has no text for the card, **Card text** shows
 "no text".
 
-Split parts have no **File on GitHub** button. Other cards show it if they landed a commit, Conveyor still has
-their record and they have no issue of their own. For a split part, click the issue number in its name to open the parent
+Split parts have no **Save a record on GitHub** button. Other cards show it if they landed a commit, Conveyor still has
+their record and they have no issue of their own. Beside the button, the row says: "Makes a closed issue with this
+card's text and commit, so you can find it on GitHub later. It does not start new work." For a split part, click the issue number in its name to open the parent
 issue. The name stays plain text if the Board has no repository address. A part filed earlier keeps its
-**Filed as** link. **File on GitHub** files an issue with the title and text of the
+**Filed as** link. **Save a record on GitHub** files an issue with the title and text of the
 card. When the text has no Done-when section, Conveyor appends one that names the card and its commit on main.
 Conveyor closes that issue at once with a comment that names the commit, because the work
 is already on main. The row then links the issue. A card that shows **Already fixed** landed no commit, so its row has
-no **File on GitHub**. The card of an issue that Split large issues split shows **Split, not built**, not **Already
+no **Save a record on GitHub**. The card of an issue that Split large issues split shows **Split, not built**, not **Already
 fixed**: its slices must land before Conveyor closes the issue. The line under it says "Split into" and names the
 slices: the issues filed, or the card ids when the slices are cards with no GitHub issue. A split part shut with `conveyor.sh shut <card id> --done` shows **Already on main**. It has no
-commit to push, so its row has no **File on GitHub** either.
+commit to push, so its row has no **Save a record on GitHub** either.
 
 ### Rules presets
 
@@ -3749,10 +3750,12 @@ push row lists the landings that wait with the rule On or Off. **Push & Checks**
 pushed", including cards that landed on an earlier day. When a GitHub issue is still open, the Held column of
 Held and queued issues shows it as **Landed, not pushed**.
 
-In **Push & Checks** on **Live Floor**, each project starts with four tiles. **Unpushed Commits** shows how many
-commits main is ahead of the remote, or **Unknown** if the push record has no count. The line below counts only
-landed cards that wait for a push. **Suite Status** shows the current run or the latest result. **Check Run** shows
-how many lanes finished. **Landing PR** links to the open pull request.
+In **Push & Checks** on **Live Floor**, each project starts with four tiles. **Waiting for a push** shows how many
+landed cards wait for a push (with the oldest card's age, and commits ahead when the push record holds a different count),
+or **Unknown** when the Board has no list. **Last push** shows the current push or the last push result and age.
+**Last full test run** shows the current run or latest result, with its age and how many commits behind main the run is
+when the snapshot knows it. **Landing pull request** links to the open pull request, or says **None** and "Nothing to
+merge". Any check run appears in its own card below the push controls.
 
 Each landing has a row with its short commit ID, issue number, title and age. Below the rows are **Push landed**,
 **Push now** and **Run full test suite**. When you can push over a failed run, **Push anyway** is on the same row.
@@ -3789,9 +3792,10 @@ its result. A release's suite does not wait for cards. A project with no `test.f
 (`conveyor/README.md`, The full test suite).
 
 The suite results have a separate box below the push controls and any landing PR and check run. The first result
-is the newest run from **Run full test suite**, **Push landed** or a release. It shows the run's chip, "Passed on <commit>: 1043 done, 0 failed",
+is the newest run from **Run full test suite**, **Push landed** or a release. It shows the run's chip, "Passed on <commit>: 1043 done, 0 failed"
+(leaving out any count the record does not hold instead of printing 0),
 what started it ("by release 1.36.0" or "by Run full test suite") and its age at the end, for example "2 h 00 min
-ago". The failed-cases fold and the notes on flaky, declined and not confirmed cases and on the wait for a test slot
+ago". The failed-test rows and the note on the wait for a test slot
 belong to a run of the action: they show only under that very run, not under a later **Push landed** that reused its
 pass. A record from the engine before the run's start was kept in it shows under the run it ended within, on the same
 commit. After a release run, **Push anyway** still shows while the action's last run is red and a landed commit that landed before that run ended waits.
@@ -3803,7 +3807,8 @@ engine from before this list of runs shows the newer of the action's last run an
 suite started: a release cut on an earlier **release-prep** pass is not newer than a run of the action after that
 pass.
 Under the line, a closed fold **Earlier runs (N) ›** lists the other whole-suite runs that Conveyor keeps, at most 9,
-newest first. The table shows the commit, result, what started the run, file counts, duration and age.
+newest first. The table shows the commit, result, what started the run, recorded file counts (or a dash when none are
+stored), duration and age.
 A run that passed after a rerun shows the flaky count beside the result when the run reports it.
 On a phone the source, counts and duration wrap below the commit, result and age. With one
 run or none, there is no fold. A fold you open stays open when the Board refreshes.
@@ -3812,9 +3817,14 @@ ended with no result shows an `error` chip for 24 hours. After that, it shows as
 full test, 18 days ago, ended without a result: <reason>". The Board counts the 24 hours to the time Conveyor read
 the project. A run that its time limit stopped shows a `cut` chip and says how many cases ran: "Cut short on <commit>:
 <reason>, and Conveyor pushed nothing". A failed run keeps its `failed` chip at any age.
-**Suite Verdict Breakdown** opens under the result. The heading counts the cases by verdict.
-Each row shows the verdict, the failed case, its reason and the fix card number. The row says when Conveyor
-reused a fix card or filed no issue. Click the heading to close the list. It stays closed when the Board refreshes.
+When the newest action run has failed or flaky cases, Push & Checks draws the same **Failed tests** and **Flaky tests**
+file rows used on Release, counting tests in each heading. Above failed tests, an action box shows open fix cards when
+cases have them, or says how many tests failed with no open fix card, shows any recorded reason a fix issue was not
+filed, and offers **Run full test suite** when failures have no fix card. A run with only flaky cases shows **Flaky
+tests** with no action box. Each file row opens to show the test name, a single-line reason (or
+"Failed with no message. Its output has the details." for a failed test with no message), a **Fix card #N** link when a
+case has a fix card, **Show output** only when output is kept, and **Open in Tests**. The first failed file starts open
+and all others closed, showing up to 20 files and **Show more**.
 
 Push landed, Run full test suite and Release share their results for each commit. When one of them passed on the
 commit, the next runs no test: Push landed pushes at once, and the result says "Reused the green run of <time> on

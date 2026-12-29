@@ -7,26 +7,53 @@ import vm from 'node:vm';
 
 const src = readFileSync(new URL('../../dashboard/parts/board-push.js', import.meta.url), 'utf8');
 const parts = {};
-const ctx = { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } };
+const dash = {
+  core: (init) => init({ bind: () => {} }),
+  part: (name, fn) => { parts[name] = fn; },
+  use: (name) => parts[name]?.(),
+};
+const ctx = { window: { DASH_APP: dash } };
 vm.runInNewContext(src, ctx);
 // The Board's shared text parts (parts/app-text.js, DASH_APP.text), whose rerunSaid lastHead reads, with a plain-data app.
 const app = { h: () => ({}), bind: (f) => f(), findingText: {}, num: (v) => typeof v === 'number', tagged: (s, lead, text) => text(s) };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-text.js', import.meta.url), 'utf8'),
   { window: { DASH_APP: { core: (fn) => { ctx.window.DASH_APP.text = fn(app).findingText; } }, sessionStorage: { getItem: () => null, setItem() {} } } });
+for (const file of ['parts/app-steps.js', 'parts/failed-tests.js']) {
+  vm.runInNewContext(readFileSync(new URL(`../../dashboard/${file}`, import.meta.url), 'utf8'), ctx);
+}
+const failedTests = parts['failed-tests']();
+dash.use = (name) => (name === 'failed-tests' ? failedTests : undefined);
 // num: panels/board.js's, which partsDone reads.
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 // parse: app.js's (ctx.parse: a time as ms, null for none), which newestRun orders by.
 const parse = (t) => { const v = typeof t === 'string' ? Date.parse(t) : NaN; return Number.isNaN(v) ? null : v; };
 const { lastHead, newestRun, partsDone, suiteSummary } = parts['board-push']({ S: { ctx: { parse, dur: (s) => `duration(${s})` } }, num });
 
-test('Suite Status never attributes old failures or reused files to a newer release', () => {
-  const last = { state: 'failed', kind: 'run', cases: [{ verdict: 'fix' }, { verdict: 'flaky' }, { verdict: 'fix' }],
+test('Last full test run never attributes old failures or reused files to a newer release', () => {
+  const last = { state: 'failed', kind: 'run', cases: [{ case: 'a', verdict: 'fix' }, { case: 'b', verdict: 'flaky' }, { case: 'c', verdict: 'fix' }],
     reused: { ran: ['unit'], kept: 12 }, yieldSec: 18 };
-  const summary = (f) => [...suiteSummary(f, null, newestRun(f, null))];
-  assert.deepEqual(summary({ last }), ['Red · 2 bugs, 1 flaky', 'bad', 'Reran 1 file, reused 12 · Waited duration(18)']);
+  const summary = (f) => {
+    const [label, tone, sub] = suiteSummary(f, null, newestRun(f, null));
+    return [label, tone, Array.isArray(sub) ? sub.join('') : sub];
+  };
+  assert.deepEqual(summary({ last }), ['2 tests fail', 'bad', 'Reran 1 file, reused 12 · Waited duration(18)']);
   const runs = [{ kind: 'release', state: 'passed', sha: 'abc1234' }];
-  assert.deepEqual(summary({ last, runs }), ['Green', 'ok', 'abc1234']);
+  assert.deepEqual(summary({ last, runs }), ['Passed', 'ok', 'abc1234']);
   assert.deepEqual(summary({ last, runs, running: { sha: '123abcd' } }), ['Running', 'info', '123abcd']);
+  // Bug it catches: a 10-case full run with no counts in its record printed 0 failed or dropped the flaky split.
+  const ten = { state: 'failed', kind: 'run', behind: 59, cases: [
+    ...Array.from({ length: 6 }, (_, i) => ({ case: `f${i}.test.ts: fail ${i}`, verdict: 'unconfirmed' })),
+    ...Array.from({ length: 4 }, (_, i) => ({ case: `w${i}.test.ts: flaky ${i}`, verdict: 'flaky' })),
+  ] };
+  assert.deepEqual(summary({ last: ten }), ['6 tests fail', 'bad', '59 commits behind main']);
+  // Bug it catches (E5): a release run with no action record holds failed file counts in suite-runs.jsonl, not test counts.
+  assert.deepEqual(summary({ runs: [{ kind: 'release', state: 'failed', failed: 12, sha: 'def5678' }] }),
+    ['12 files fail', 'bad', 'def5678']);
+  // Bug it catches (E2): suiteSummary must count flaky cases that share a file with a repeat failure.
+  assert.deepEqual(summary({ last: { state: 'flaky', kind: 'run', sha: 'mix1234', cases: [
+    { file: 'mix.test.ts', case: 'mix.test.ts: fail', verdict: 'fix' },
+    { file: 'mix.test.ts', case: 'mix.test.ts: flake', verdict: 'flaky' },
+  ] } }), ['1 test flaky', 'warn', 'mix1234']);
 });
 
 // Bug it catches (#3111): the Board's parent row said "3 of 9 done" for a parent of 9 parts, 3 closed, 5 landed and

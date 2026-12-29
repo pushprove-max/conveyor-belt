@@ -9,6 +9,7 @@ import calendar
 import importlib
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -124,6 +125,43 @@ class WholeRuns(unittest.TestCase):
             f = mock.Mock(cards=d, path=lambda k: os.path.join(d, "fulltest.jsonl"), get=lambda k: None)
             with mock.patch.object(parts, "pk", return_value=""):
                 self.assertEqual(parts.fulltest(f)["runs"], [])
+
+    def test_fulltest_counts_commits_behind_branch(self):
+        """Bug: Push & Checks had no commit distance between the last full test run and main, so it could not show
+        how many commits behind main an old run was. fulltest() sets behind on runs[0] and last only when git knows
+        the count, and leaves it off when the sha is missing or unknown."""
+        with tempfile.TemporaryDirectory() as d:
+            repo = os.path.join(d, "repo")
+            os.makedirs(repo)
+            env = {**os.environ, "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
+                   "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com"}
+
+            def git_cmd(*args):
+                subprocess.run(["git", "-C", repo, *args], check=True, env=env, capture_output=True)
+
+            git_cmd("init", "-b", "main")
+            git_cmd("commit", "--allow-empty", "-m", "base")
+            base = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+            git_cmd("commit", "--allow-empty", "-m", "c1")
+            git_cmd("commit", "--allow-empty", "-m", "c2")
+            with open(os.path.join(d, "suite-runs.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write(f'{{"kind":"full test","sha":"{base}","state":"failed","time":"2026-12-07T10:00:00Z"}}\n')
+            with open(os.path.join(d, "fulltest.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write(f'{{"kind":"run","sha":"{base}","state":"failed","time":"2026-12-07T10:00:00Z"}}\n')
+            f = mock.Mock(cards=d, main=repo, o={"branch": "main"},
+                          path=lambda k: os.path.join(d, "fulltest.jsonl"), get=lambda k: None)
+            with mock.patch.object(parts, "pk", return_value="true"):
+                got = parts.fulltest(f)
+            self.assertEqual(got["runs"][0]["behind"], 2)
+            self.assertEqual(got["last"]["behind"], 2)
+            with open(os.path.join(d, "fulltest.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write('{"kind":"run","sha":"deadbeefdeadbeef","state":"failed"}\n')
+            with open(os.path.join(d, "suite-runs.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write('{"kind":"full test","state":"failed"}\n')
+            with mock.patch.object(parts, "pk", return_value="true"):
+                missing = parts.fulltest(f)
+            self.assertNotIn("behind", missing["runs"][0])
+            self.assertNotIn("behind", missing["last"])
 
 
 class Notes(unittest.TestCase):

@@ -82,10 +82,12 @@ test('Push & Checks shows a read error instead of a running pre-push hook', () =
 });
 
 // Bug it catches: the running view showed the last push's ahead, counted from that push's main commit, so a first
-// push (no pushLast) and the landings since the last push showed no count. It shows the push's own count now.
-test('a push in progress counts all commits ahead in the tile and state, even on the first push', () => {
+// push (no pushLast) and the landings since the last push showed no count. The tile now counts the landed cards waiting
+// for a push and mentions commits ahead when it differs, and the running state still shows the push's own ahead count.
+test('a push in progress counts all commits ahead in the tile subline and state, even on the first push', () => {
   const w = page(running({ ahead: 2 }));
-  assert.equal(shown(w, 'board-push').querySelector('.push-val').textContent, '2');
+  assert.equal(shown(w, 'board-push').querySelector('.push-val').textContent, '1 card');
+  assert.match(shown(w, 'board-push').querySelector('.push-sub').textContent, /2 commits ahead/);
   const ahead = state(w).querySelector('.board-push-ahead');
   assert.ok(ahead, `no ahead line under the push in progress: ${state(w).textContent}`);
   assert.equal(ahead.textContent, 'Main is still 2 commits ahead of the remote.');
@@ -104,16 +106,16 @@ test('the Push log keeps its Wrap over a new line of the hook', () => {
   assert.ok(body.classList.contains('wrap'), 'Wrap stays on over the new line');
 });
 
-// A redraw before the queued toggle event used to undo the reader's click.
-test('a verdict breakdown starts open and stays closed when folded just before a redraw', () => {
+// A redraw used to reset the first failed file row the reader closed.
+test('the first failed file starts open and stays closed when folded just before a redraw', () => {
   const red = (more) => (b) => {
     b.unpushed = more ? [...LANDED, { issue: 8, card: 'c6-8', name: '#8', since: iso(T0 - 300000) }] : LANDED;
     b.releaseRun = null;
     b.fullTest = { command: true, why: null, running: null, last: { time: iso(T0 - 3600000), id: '0123456789ab', kind: 'run', push: false,
       sha: 'abc1234def01', state: 'failed', exit: 1, pushed: null, cases: [{ case: 't_one', verdict: 'fix', issue: 12 }] } };
   };
-  const w = page(red(false)), fold = () => shown(w, 'board-push').querySelector('details.board-push-fold');
-  assert.equal(fold().open, true, 'failures are visible on first draw');
+  const w = page(red(false)), fold = () => shown(w, 'board-push').querySelector('details.failed-file');
+  assert.equal(fold().open, true, 'first failed file is open on first draw');
   fold().open = false;
   next(w, snap(red(true)));
   assert.ok(shown(w, 'board-push').querySelector('.board-push-item[data-issue="8"]'), 'the next snapshot is drawn');
@@ -147,22 +149,22 @@ test('Push & Checks separates inline landings and failures and never arms the ot
   });
   const root = shown(w, 'board-push'), other = root.querySelector('.board-push[data-repo="other"]');
   assert.deepEqual([...other.firstElementChild.querySelectorAll('.push-label')].map((x) => x.textContent),
-    ['Unpushed Commits', 'Suite Status', 'Check Run CI', 'Landing PR']);
-  assert.deepEqual([...other.querySelectorAll('.push-val')].map((x) => x.textContent), ['3', 'Red · 1 bug, 1 flaky', '3 / 4', 'PR #36']);
-  assert.deepEqual([...other.querySelectorAll('.push-tiles .push-sub')].map(x => x.textContent),
-    ['other · 2 landed cards', 'Waited 25 min', '~1 h 30 min ETA']);
+    ['Waiting for a push', 'Last push', 'Last full test run', 'Landing pull request']);
+  assert.deepEqual([...other.querySelectorAll('.push-val')].map((x) => x.textContent), ['2 cards', 'Failed', '1 test fails', 'PR #36']);
+  assert.deepEqual([...other.querySelectorAll('.push-tiles .push-sub')].map((x) => x.textContent),
+    ['Oldest landed 10 min ago, 3 commits ahead', 'Waited 25 min']);
   const list = other.querySelector('.board-push-list');
   assert.equal(list.children.length, 2);
   assert.match(list.firstChild.textContent, /abcdef1#7Fix build.*ago/);
   assert.equal(list.firstChild.querySelector('code').textContent, 'build');
   assert.equal(list.lastChild.dataset.issue, '8');
   assert.equal(list.nextElementSibling.dataset.act, 'push-landed');
-  assert.match(other.querySelector('.board-push-sum').textContent, /Suite Verdict Breakdown/);
-  const rows = other.querySelectorAll('.board-push-case');
+  const groups = other.querySelectorAll('.failed-heading h3');
+  assert.deepEqual([...groups].map((x) => x.textContent), ['Failed tests', 'Flaky tests']);
+  const rows = other.querySelectorAll('.failed-file');
   assert.equal(rows.length, 2);
-  assert.match(rows[0].textContent, /bugfirstFix card #19 \(reused\)Wrong tag/);
-  assert.equal(rows[0].querySelector('.board-from code').textContent, 'tag');
-  assert.match(rows[1].textContent, /flakysecondNo issue filed/);
+  assert.match(rows[0].textContent, /first.*Fix card #19 \(reused\)/);
+  assert.doesNotMatch(other.textContent, /No issue filed|unconfirmed|origin lacks|full-checks:/);
   const run = (repo) => root.querySelector(`.board-push[data-repo="${repo}"] [data-act="full-test"]`);
   run('sample').click();
   run('other').click();
@@ -170,6 +172,82 @@ test('Push & Checks separates inline landings and failures and never arms the ot
   run('other').click();
   await settle();
   assert.deepEqual(w.posts.map(({ body }) => [body.action, body.repo]), [['full-test', 'other']]);
+});
+
+// Bug it catches (#4496): Push & Checks printed 0 unpushed commits beside 3 landed cards, showed "0 done, 0 failed"
+// for a 10-case full run with no counts, built relative fix-card links instead of GitHub URLs (E1), undercounted flaky
+// cases sharing a file with a repeat failure (E2), and ignored case-level fix issues (E3).
+test('Push & Checks shows 3 waiting cards and splits a 10-case run with no counts into 6 failed and 4 flaky', () => {
+  const cases10 = [
+    { file: 'pipeline-check.test.sh', case: 'pipeline-check.test.sh: Whole file', verdict: 'fix', issue: 42 },
+    ...Array.from({ length: 5 }, (_, i) => ({ file: `f${i}.test.ts`, case: `f${i}.test.ts: fails ${i}`, verdict: 'unconfirmed' })),
+    // Shares a file with f0.test.ts's repeat failure to prove Flaky tests still counts all 4 flaky cases (E2).
+    { file: 'f0.test.ts', case: 'f0.test.ts: flaky 1', verdict: 'flaky' },
+    { file: 'document-detection.test.ts', case: 'document-detection.test.ts: case 2', verdict: 'flaky' },
+    { file: 'document-detection.test.ts', case: 'document-detection.test.ts: case 3', verdict: 'flaky' },
+    { file: 'still-align.test.ts', case: 'still-align.test.ts: case 4', verdict: 'flaky' },
+  ];
+  const w = page((b) => {
+    b.repoUrl = 'https://github.com/example/sample';
+    b.pushing = null;
+    b.pushLast = { ok: true, time: iso(T0 - 35 * 60000), ahead: 0 };
+    b.unpushed = [
+      { issue: 1, card: 'c1', sha: 'aaa1111', since: iso(T0 - 7 * 60000) },
+      { issue: 2, card: 'c2', sha: 'bbb2222', since: iso(T0 - 5 * 60000) },
+      { issue: 3, card: 'c3', sha: 'ccc3333', since: iso(T0 - 2 * 60000) },
+    ];
+    b.releaseRun = null;
+    b.fullTest = {
+      command: true, why: null, running: null,
+      runs: [{ kind: 'full test', sha: 'abc1234def01', state: 'failed', started: iso(T0 - 42 * 3600000), time: iso(T0 - 41 * 3600000), behind: 59 }],
+      last: {
+        kind: 'run', sha: 'abc1234def01', state: 'failed', started: iso(T0 - 42 * 3600000), time: iso(T0 - 41 * 3600000), behind: 59,
+        cases: cases10, unconfirmed: cases10.filter((c) => c.verdict === 'unconfirmed'),
+      },
+    };
+  });
+  const root = shown(w, 'board-push');
+  assert.deepEqual([...root.querySelectorAll('.push-label')].map((x) => x.textContent),
+    ['Waiting for a push', 'Last push', 'Last full test run', 'Landing pull request']);
+  assert.deepEqual([...root.querySelectorAll('.push-val')].map((x) => x.textContent),
+    ['3 cards', 'Passed', '6 tests fail', 'None']);
+  const subs = [...root.querySelectorAll('.push-tiles .push-sub')].map((x) => x.textContent);
+  assert.match(subs[0], /Oldest landed 7 min ago/);
+  assert.match(subs[2], /1 d 17 h ago, 59 commits behind main/);
+  assert.equal(subs[3], 'Nothing to merge');
+  const nextBox = root.querySelector('.failed-next');
+  assert.ok(nextBox, 'action box is shown');
+  assert.match(nextBox.textContent, /1 test covered by open fix cards; 5 tests failed without one\./);
+  assert.equal(nextBox.querySelector('.failed-fix a').href, 'https://github.com/example/sample/issues/42');
+  const headings = [...root.querySelectorAll('.failed-heading')].map((x) => x.textContent);
+  assert.match(headings[0], /^Failed tests6 tests/);
+  assert.match(headings[1], /^Flaky tests4 tests/);
+  const fixLink = root.querySelector('.failed-fix-link');
+  assert.match(fixLink.textContent, /Fix card #42/);
+  assert.equal(fixLink.href, 'https://github.com/example/sample/issues/42');
+  assert.doesNotMatch(root.textContent, /0 done, 0 failed|unconfirmed|origin lacks|No issue filed|full-checks:/);
+});
+
+// Bug it catches (E3, E4): fullTest.last stores filed issue numbers and filing failure reasons on individual cases
+// without a top-level fixes list. Covered runs must say Conveyor is fixing them without a rerun button, and runs that
+// hit the fix-issue limit must show that recorded reason instead of a generic rerun prompt.
+test('Push & Checks action box reads case-level fix issues and filing failure reasons', () => {
+  const showLast = (cases) => shown(page((b) => {
+    b.repoUrl = 'https://github.com/example/sample';
+    b.fullTest = {
+      command: true, why: null, running: null,
+      runs: [{ kind: 'full test', sha: 'abc1234def01', state: 'failed', started: iso(T0 - 2 * 3600000), time: iso(T0 - 3600000) }],
+      last: { kind: 'run', sha: 'abc1234def01', state: 'failed', started: iso(T0 - 2 * 3600000), time: iso(T0 - 3600000), cases },
+    };
+  }), 'board-push').querySelector('.failed-next');
+  const covered = showLast([{ file: 'a.test.sh', case: 'a.test.sh: one', verdict: 'fix', issue: 77 }]);
+  assert.match(covered.textContent, /Conveyor is fixing this\. You do not have to do anything\./);
+  assert.equal(covered.querySelector('[data-act="full-test"]'), null, 'no rerun button when every failure has a fix card');
+  assert.equal(covered.querySelector('.failed-fix a').href, 'https://github.com/example/sample/issues/77');
+  const limited = showLast([{ file: 'b.test.sh', case: 'b.test.sh: two', verdict: 'fix', issue: null,
+    why: 'The run reached its limit of 5 new issues.' }]);
+  assert.match(limited.textContent, /The run reached its limit of 5 new issues\./);
+  assert.doesNotMatch(limited.textContent, /Run the suite again to see if they still fail/);
 });
 
 // Bug it catches: Health's redraw after its Push now click (armRedraw) took data-armed off every two-click button

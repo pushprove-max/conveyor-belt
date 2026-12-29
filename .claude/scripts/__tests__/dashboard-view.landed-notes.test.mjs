@@ -42,7 +42,11 @@ test('Landed links the split parent instead of offering to file a duplicate and 
   assert.equal(offline.querySelector('.row-main .issue').textContent, split.name);
   assert.equal(offline.querySelector('.row-main a.issue'), null);
   for (const row of [part, filed, offline]) assert.equal(row.querySelector('[data-act="card-issue"]'), null);
-  assert.ok(fix.querySelector('[data-act="card-issue"]'));
+  const save = fix.querySelector('[data-act="card-issue"]');
+  assert.ok(save);
+  assert.equal(save.textContent, 'Save a record on GitHub');
+  assert.equal(fix.querySelector('.row-record-help').textContent,
+    "Makes a closed issue with this card's text and commit, so you can find it on GitHub later. It does not start new work.");
 });
 
 test('Landed today keeps notes and rollout visible and preserves diagnostics, card text and focus when push finishes', () => {
