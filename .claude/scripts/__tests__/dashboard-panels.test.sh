@@ -151,14 +151,13 @@ echo '{"checkedAt": "2026-12-09T11:00:00Z", "head": null, "error": null, "ahead"
 q '.panels.health.data.update.install' '"bbbbbbbbbbbb"' "a record of this Board's install shows"
 unset PP_MAIN BOARD
 
-# Bug it catches: dashboard_panels.sh omitting or mis-wiring --cli-versions-file on the Python branch of panels(),
+# Bug it catches: dashboard_panels.sh omitting or mis-wiring --cli-versions-file in panels(),
 # leaving panels.health.data.cliVersions null on normal installs while direct snapshot_panels.main() tests pass.
-panels_use_py || fail "expected dashboard-panels.test.sh to exercise the Python branch of panels()"
 CLI_VER='{"checkedAt":"2026-12-09T11:00:00Z","host":{"clis":{"claude":{"version":"2.0.1","latest":"2.0.2","state":"update"}}}}'
 printf '%s\n' "$CLI_VER" > "$OUT/cli-versions.json"
-q '.panels.health.data.cliVersions' "$CLI_VER" "the Python branch of panels() passes cli-versions.json through to Health"
+q '.panels.health.data.cliVersions' "$CLI_VER" "panels() passes cli-versions.json through to Health"
 rm -f "$OUT/cli-versions.json"
-q '.panels.health.data.cliVersions' 'null' "the Python branch of panels() returns null when cli-versions.json is absent"
+q '.panels.health.data.cliVersions' 'null' "panels() returns null when cli-versions.json is absent"
 
 # Bug it catches (#3554): --history built all 15 panels and discarded 11, or drifted from full-build parity on Landed,
 # Metrics, Cost, or Declined across multiple projects, limit projections, and error states.
@@ -326,7 +325,7 @@ SLICED_HIST=$(panels history) || fail "panels history failed for sliced check"
   || fail "panels history missing sliced: $(jq -c '.panels.landed.data.cards' <<<"$SLICED_HIST")"
 
 # Bug it catches (haa1244d4784e): a kept pre-update snapshot without heal on selfheals entries left heal null instead
-# of applying healof from HEALOFJQ, so the Board showed "kind not read" for "the next turn picks it up".
+# of applying heals.healof(), so the Board showed "kind not read" for "the next turn picks it up".
 HEAL_SNAP=$(snap '{
   "selfheals": {
     "areas": [{"area": "area:engine", "count": 3}],
@@ -414,14 +413,11 @@ echo colliding > "$LDIR/fast/notes.md"
 [ "$(lane_of "$LDIR/fast" | jq -c '[.tracked, .resetBlocked]')" = '[0,true]' ] \
   || fail "untracked notes.md tracked on main must mark resetBlocked true: $(lane_of "$LDIR/fast")"
 
-# Bug it catches (#3649): sourcing dashboard_panels.sh eagerly ran awk on heals.sh and built PANELS_JQ on every
-# non-panel dashboard.sh invocation; lazy initialization must skip awk/HEALOFJQ for --work and --check while keeping
-# Health functions intact and still failing render, republish, and --history on malformed HEALOFJQ.
+# Bug it catches (#3649): sourcing the panel builder ran awk even for --work and --check.
 LZ=$T/lazy
 mkdir -p "$LZ/.claude/scripts" "$LZ/conveyor/lib" "$LZ/cfg/conveyor" "$LZ/main" "$LZ/out/cache" "$LZ/bin"
-cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$HERE/hostfile.sh" "$LZ/.claude/scripts/"
+cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$HERE/hostfile.sh" "$LZ/.claude/scripts/"
 cp "$SOURCE/conveyor/lib/ghremote.sh" "$SOURCE/conveyor/lib/hostlocal.sh" "$SOURCE/conveyor/lib/portable.sh" "$LZ/conveyor/lib/"
-printf '# malformed heals.sh with no HEALOFJQ\n' > "$LZ/conveyor/lib/heals.sh"
 printf '%s\n' '{"host":"devbox","main":"/srv/p0","ssh":"devbox","records":[{"repo":"p0","main":"/srv/p0"}]}' > "$LZ/cfg/conveyor/host.json"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/awk-calls"\nexit 99\n' "$LZ" > "$LZ/bin/awk"
 snap > "$LZ/snap.json"
@@ -432,24 +428,13 @@ if [[ "\$*" == *"work --json"* ]]; then echo '{"groups":[],"other":[]}'; else ca
 EOF
 chmod +x "$LZ/bin/awk" "$LZ/bin/ssh"
 lazy_run() { env -u CONVEYOR_HOOK_FIRE_LOG XDG_CONFIG_HOME="$LZ/cfg" CONVEYOR_MAIN="$LZ/main" CONVEYOR_DASHBOARD_DIR="$LZ/out" PATH="$LZ/bin:$PATH" bash "$LZ/.claude/scripts/dashboard.sh" "$@"; }
-lz_work=$(lazy_run --work) || fail "dashboard.sh --work ran awk or failed on malformed HEALOFJQ"
-[ "$(jq -c '[.host, .groups, .other]' <<<"$lz_work")" = '["devbox",[],[]]' ] || fail "Health work() broke under lazy panels init: $lz_work"
-lz_chk=$(lazy_run --check) || fail "dashboard.sh --check ran awk or failed on malformed HEALOFJQ"
-[[ $lz_chk == *"devbox"* ]] || fail "dashboard.sh --check output wrong under lazy panels init: $lz_chk"
+lz_work=$(lazy_run --work) || fail "dashboard.sh --work failed"
+[ "$(jq -c '[.host, .groups, .other]' <<<"$lz_work")" = '["devbox",[],[]]' ] || fail "Health work() broke: $lz_work"
+lz_chk=$(lazy_run --check) || fail "dashboard.sh --check failed"
+[[ $lz_chk == *"devbox"* ]] || fail "dashboard.sh --check output wrong: $lz_chk"
 [ ! -s "$LZ/awk-calls" ] || fail "non-panel dashboard.sh invoked awk eagerly: $(cat "$LZ/awk-calls")"
-# Direct source leaves HEALOFJQ/PANELS_* empty; history mode initializes only PANELS_HISTORY_JQ, leaving PANELS_JQ empty.
-lz_vars=$(HERE=$HERE bash -c 'set -euo pipefail; . "$HERE/dashboard_panels.sh"; printf "%d:%d:%d\n" "${#HEALOFJQ}" "${#PANELS_HISTORY_JQ}" "${#PANELS_JQ}"; panels_jq_init history; printf "%d:%d:%d\n" "$([ -n "$HEALOFJQ" ] && echo 1 || echo 0)" "$([ -n "$PANELS_HISTORY_JQ" ] && echo 1 || echo 0)" "${#PANELS_JQ}"') \
-  || fail "panels_jq_init history check failed"
-[ "$lz_vars" = $'0:0:0\n1:1:0' ] || fail "lazy panels_jq_init populated unexpected vars: $lz_vars"
-# With real awk restored, malformed HEALOFJQ still fails render, republish (--publish), and --history with the same error.
-rm -f "$LZ/bin/awk"
-for sub in "" "--publish" "--history"; do
-  rc=0; err=$(lazy_run ${sub:+"$sub"} 2>&1 >/dev/null) || rc=$?
-  [ "$rc" -ne 0 ] && [[ $err == *"dashboard: HEALOFJQ not found in $LZ/conveyor/lib/heals.sh"* ]] \
-    || fail "malformed HEALOFJQ did not fail dashboard.sh ${sub:-<render>} with expected error: rc=$rc err=$err"
-done
 
-# Bug it catches (#3819): publish() held .publish.lock during panels() jq execution, and an older build finishing
+# Bug it catches (#3819): publish() held .publish.lock during panel assembly, and an older build finishing
 # second overwrote a newer build's data.js, limit.json and .publish.stamp; concurrent foreman_notes() also lost writes.
 PUBDIR=$T/puborder
 mkdir -p "$PUBDIR/out/cache" "$PUBDIR/run-old" "$PUBDIR/run-new" "$PUBDIR/run-same"
@@ -466,7 +451,7 @@ pub_call() {
   CONVEYOR_MAIN="$T" CONVEYOR_DASHBOARD_DIR="$PUBDIR/out" bash -c '
     set -euo pipefail
     eval "$(sed "/^case \"\${1:-}\" in/,\$d" "$0")"
-    ensure_out; panels_jq_init; NOW=1796817600; RUN=$1
+    ensure_out; NOW=1796817600; RUN=$1
     publish "$2" "$3" "$4" "$5"
   ' "$HERE/dashboard.sh" "$run" "$c_ns" "$p_ns" "$mode" "$live_ns"
 }
@@ -506,8 +491,7 @@ touch -d '2026-12-09 12:00:00.223456789 UTC' "$PUBDIR/t2"
 ns_res=$(HERE=$HERE bash -c 'set -euo pipefail; . "$HERE/../../conveyor/lib/portable.sh"; . "$HERE/dashboard_panels.sh"; printf "%s %s %s\n" "$(mtime_ns_max "$1/missing")" "$(mtime_ns_max "$1/t1")" "$(mtime_ns_max "$1/t1" "$1/t2")"' _ "$PUBDIR")
 [ "$ns_res" = "0 1796817600123456789 1796817600223456789" ] || fail "mtime_ns_max wrong: $ns_res"
 
-# Bug it catches (#3816): panels() in a full checkout must run pylib.snapshot.panels directly without invoking awk
-# or jq, and must propagate failures instead of silently falling back to jq when panels.py is present.
+# Bug it catches (#3816): panels() must run pylib.snapshot.panels without awk or jq and propagate failures.
 PYBIN=$T/pybin
 mkdir -p "$PYBIN"
 printf '#!/usr/bin/env bash\necho "unexpected awk" >&2; exit 99\n' > "$PYBIN/awk"
@@ -515,7 +499,7 @@ printf '#!/usr/bin/env bash\necho "unexpected jq" >&2; exit 99\n' > "$PYBIN/jq"
 chmod +x "$PYBIN/awk" "$PYBIN/jq"
 parts '{"limit": null}' "$(snap)"
 for mode in "" "limit" "history"; do
-  py_out=$(PATH="$PYBIN:$PATH" panels ${mode:+"$mode"}) || fail "panels ${mode:-full} invoked awk or jq when pylib/snapshot/panels.py is present"
+  py_out=$(PATH="$PYBIN:$PATH" panels ${mode:+"$mode"}) || fail "panels ${mode:-full} invoked awk or jq"
   [ -n "$py_out" ] || fail "panels ${mode:-full} returned empty output"
 done
 printf '{not json' > "$RUN/conveyor.json"

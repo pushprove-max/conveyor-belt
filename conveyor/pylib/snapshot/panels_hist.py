@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 """Historical panel builders for the Board (landed, declined, cost, metrics) and shared helpers.
-
-Mirrors the standalone jq fallback _PANELS_HISTORY_DEFS_JQ / _PANELS_HISTORY_JQ in .claude/scripts/dashboard_panels_history.sh
-while reusing heals.healof(), jqv helpers, and views.enc() (via jqv.enc) so outputs match jq -c byte for byte.
 """
 from __future__ import annotations
 
@@ -727,7 +724,7 @@ def _truth_cmp(a, b):
 
 
 def build_history_panels(conv, lim, at_iso):
-    """Build only the four historical panels (landed, metrics, cost, declined), matching PANELS_HISTORY_JQ."""
+    """Build only the four historical panels (landed, metrics, cost, declined)."""
     records = g(conv, "records")
     cerr = g(conv, "error")
     landed = _landed_cards(records)

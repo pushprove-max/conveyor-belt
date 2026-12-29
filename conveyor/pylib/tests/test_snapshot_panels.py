@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Parity and contract tests for pylib.snapshot.panels vs the standalone jq fallback."""
+"""Contract tests for pylib.snapshot.panels."""
 import contextlib
 import io
 import json
@@ -339,19 +339,10 @@ def _rich_fixture():
     return conv, lim, dec, lanes, fm, upd, fnt
 
 
-class SnapshotPanelsParityTest(unittest.TestCase):
+class SnapshotPanelsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="snap-panels-test.")
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        # Standalone Board copy without conveyor/pylib so dashboard_panels.sh uses the jq fallback.
-        self.standalone = os.path.join(self.tmp, "standalone")
-        os.makedirs(os.path.join(self.standalone, ".claude", "scripts"))
-        os.makedirs(os.path.join(self.standalone, "conveyor", "lib"))
-        shutil.copy2(os.path.join(SCRIPTS, "dashboard_panels.sh"), os.path.join(self.standalone, ".claude", "scripts"))
-        shutil.copy2(os.path.join(SCRIPTS, "dashboard_panels_history.sh"), os.path.join(self.standalone, ".claude", "scripts"))
-        shutil.copy2(os.path.join(SCRIPTS, "dashboard_needs.json"), os.path.join(self.standalone, ".claude", "scripts"))
-        shutil.copy2(os.path.join(CONVEYOR, "lib", "heals.sh"), os.path.join(self.standalone, "conveyor", "lib"))
-        shutil.copy2(os.path.join(CONVEYOR, "lib", "control-defaults.json"), os.path.join(self.standalone, "conveyor", "lib"))
         self.run_dir = os.path.join(self.tmp, "run")
         os.makedirs(self.run_dir)
 
@@ -389,7 +380,7 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         if os.path.isdir(cv_path) and not os.path.islink(cv_path):
             shutil.rmtree(cv_path)
         self._write_json_or_rm(cv_path, cli_versions)
-        pdir = os.path.join(self.standalone, ".claude-plugin")
+        pdir = os.path.join(self.tmp, ".claude-plugin")
         pfile = os.path.join(pdir, "plugin.json")
         if plugin_ver is not None:
             os.makedirs(pdir, exist_ok=True)
@@ -400,33 +391,8 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         paths["cupd"] = cupd_path
         paths["dism"] = dism_path
         paths["cli_versions"] = cv_path
-        paths["board_root"] = self.standalone
+        paths["board_root"] = self.tmp
         return paths
-
-    def _run_jq_panels(self, mode, fnt="{}", inst="", idle="null", here=None):
-        here = here or os.path.join(self.standalone, ".claude", "scripts")
-        env = dict(os.environ)
-        env.update(
-            TZ="UTC",
-            HERE=here,
-            RUN=self.run_dir,
-            OUT=self.tmp,
-            NOW=str(NOW),
-            IDLE_CYCLE="" if idle == "null" else str(idle),
-        )
-        board_expr = f'board_install() {{ printf %s {json.dumps(inst)}; }}'
-        fnt_expr = f"foreman_notes() {{ printf %s '{fnt}'; }}"
-        script = (
-            f'set -euo pipefail; '
-            f'iso() {{ date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }}; '
-            f'{fnt_expr}; '
-            f'. "$HERE/dashboard_panels.sh"; '
-            f'{board_expr}; '
-            f'panels {mode}'
-        )
-        p = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
-        self.assertEqual(p.returncode, 0, f"jq panels {mode} failed: {p.stderr}")
-        return p.stdout
 
     def _call_py_panels(self, argv):
         old_tz = os.environ.get("TZ")
@@ -471,17 +437,6 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertEqual(rc, 0, f"py panels {mode} failed: {stderr}")
         return stdout
 
-    def _assert_parity(self, mode, paths, fnt="{}", inst="", idle="null", here=None):
-        jq_out = self._run_jq_panels(mode, fnt=fnt, inst=inst, idle=idle, here=here)
-        py_out = self._run_py_panels(mode, paths, fnt=fnt, inst=inst, idle=idle)
-        jq_lines = jq_out.splitlines()
-        py_lines = py_out.splitlines()
-        self.assertEqual(len(jq_lines), len(py_lines), f"line count mismatch for {mode}")
-        for i, (jl, pl) in enumerate(zip(jq_lines, py_lines)):
-            self.assertEqual(json.loads(pl), json.loads(jl), f"structural mismatch for {mode} line {i}")
-            self.assertEqual(pl, jl, f"byte mismatch for {mode} line {i}")
-        return py_out
-
     def test_new_cli_hid_child_cost_after_an_engine_update(self):
         """The new builder had no same-CLI history, so its guardian cost went unseen."""
         state = {}
@@ -520,7 +475,7 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
         conv["records"][0]["snap"]["cost"]["alerts"] = [stepcost.notice(a) for a in state["alerts"].values()]
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
-        panels = json.loads(self._assert_parity("full", paths, fnt=json.dumps(fnt)))["panels"]
+        panels = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt)))["panels"]
         needs = panels["needs"]["data"]["entries"]["costAlerts"]
         self.assertEqual([a["reason"] for a in needs], ["2 calls, 32,148 tokens, 9.665 seconds waiting",
                                                       "tokens from 10 to 13. Engine commits abc change"])
@@ -533,11 +488,11 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         for record in conv["records"]:
             record["snap"]["needsYou"]["blocked"] = [{"card": "fix", "issue": 0, "push": True}]
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
-        panels = json.loads(self._assert_parity("full", paths))["panels"]
+        panels = json.loads(self._run_py_panels("full", paths))["panels"]
         rows = panels["needs"]["data"]["cards"]["blocked"]
         self.assertEqual([(r["repo"], r.get("pushAskedAt")) for r in rows if r.get("push")], [("p0", AT), ("p1", None)])
         # An expired Foreman note must not bring a consumed request back.
-        answered = json.loads(self._assert_parity("full", paths, fnt=json.dumps({"push/p0": AT})))["panels"]
+        answered = json.loads(self._run_py_panels("full", paths, fnt=json.dumps({"push/p0": AT})))["panels"]
         self.assertFalse(any(r.get("pushAskedAt") for r in answered["needs"]["data"]["cards"]["blocked"]))
 
     def test_compact_board_does_not_drop_the_push_step_before_pulse_loads_landed(self):
@@ -568,8 +523,8 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertEqual([(c["title"], c["usd"]) for c in push["landed"]], [("First", 2)])
         self.assertEqual(push["pushing"]["files"]["done"], ["a"])
 
-    def test_rich_fixture_full_limit_and_history_parity(self):
-        """Bug caught: Python panel assembly drifting from jq fallback across any of the 15 panels or --limit header."""
+    def test_rich_fixture_full_limit_and_history(self):
+        """Bug caught: limit and history output losing fields from the full panel build."""
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
         # Both projections used to drop a split part's title when no landed row supplied it.
         snap = conv["records"][0]["snap"]
@@ -596,8 +551,9 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         snap["pushLandings"] = {part["card"]: {"title": "", "usd": 2}}
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
         fnt_s = json.dumps(fnt)
-        self._assert_parity("limit", paths, fnt=fnt_s, inst="bbbbbbbbbbbb", idle="600")
-        full = self._assert_parity("full", paths, fnt=fnt_s, inst="aaaaaaaaaaaa", idle="null")
+        header, limited = self._run_py_panels("limit", paths, fnt=fnt_s, inst="bbbbbbbbbbbb", idle="600").splitlines()
+        self.assertEqual(json.loads(header)["projection"], json.loads(limited)["panels"]["metrics"]["data"]["limitProjection"])
+        full = self._run_py_panels("full", paths, fnt=fnt_s, inst="aaaaaaaaaaaa", idle="null")
         panels = json.loads(full)["panels"]
         self.assertEqual(panels["belt"]["data"]["snapshots"][0],
                          {"repo": "p0", "at": AT, "every": 300, "building": True, "failed": False, "down": False})
@@ -613,10 +569,11 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertFalse(panels["belt"]["data"]["pushes"][0]["unreachable"])
         self.assertEqual(panels["board"]["data"]["unpushed"][0]["title"], "Update the Board")
         self.assertEqual(panels["belt"]["data"]["pushes"][0]["unpushed"][0]["title"], "Update the Board")
-        self._assert_parity("history", paths)
+        history = json.loads(self._run_py_panels("history", paths))
+        self.assertEqual(history["panels"], {k: panels[k] for k in ("landed", "metrics", "cost", "declined")})
 
-    def test_error_and_empty_records_parity(self):
-        """Bug caught: Python assembly crashing or diverging when records is null, empty, or limit is null."""
+    def test_error_and_empty_records(self):
+        """Bug caught: Python assembly crashing when records is null, empty, or limit is null."""
         dec = {"decisions": None, "error": "no ledger"}
         lanes = {"error": "lanes failed", "records": None}
         fm = {"error": "fm failed", "foremen": None}
@@ -627,8 +584,11 @@ class SnapshotPanelsParityTest(unittest.TestCase):
              {"limit": None, "error": None}),
         ]:
             paths = self._write_inputs(conv, lim, dec, lanes, fm)
-            self._assert_parity("limit", paths)
-            self._assert_parity("history", paths)
+            header, full = self._run_py_panels("limit", paths).splitlines()
+            self.assertIsNone(json.loads(header)["limit"])
+            history = json.loads(self._run_py_panels("history", paths))
+            panels = json.loads(full)["panels"]
+            self.assertEqual(history["panels"], {k: panels[k] for k in ("landed", "metrics", "cost", "declined")})
 
     def test_history_ignores_missing_and_malformed_non_history_fields(self):
         """Bug caught: history mode reading non-history files or failing on malformed non-history snapshot fields."""
@@ -638,8 +598,7 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         out = json.loads(self._run_py_panels("history", paths))
         self.assertEqual(sorted(out["panels"].keys()), ["cost", "declined", "landed", "metrics"])
         self.assertEqual(len(out["panels"]["landed"]["data"]["cards"]), 3)
-        # Catch either history builder losing audit findings or inventing them for older snapshots.
-        self.assertEqual(out, json.loads(self._run_jq_panels("history")))
+        # Catch history losing audit findings or inventing them for older snapshots.
         rows = out["panels"]["declined"]["data"]["heals"]
         for key in ("fallbacks", "guards"):
             self.assertEqual(rows[0][key], conv["records"][0]["snap"]["selfheals"][key])
@@ -660,24 +619,22 @@ class SnapshotPanelsParityTest(unittest.TestCase):
             self.assertNotEqual(rc, 0)
             self.assertIn("panel assembly failed", stderr)
 
-    def test_machine_pause_until_and_quiet_parity(self):
-        """Bug caught: machine.pauseUntil, machine.projects[].pauseUntil, or rules.quiet missing or diverging
-        between Python panels.py and jq fallback dashboard_panels.sh."""
+    def test_machine_pause_until_and_quiet(self):
+        """Bug caught: machine.pauseUntil, machine.projects[].pauseUntil, or rules.quiet missing."""
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
         conv["records"][0]["snap"]["health"]["machine"].update({"paused": True, "pauseUntil": "2026-12-09T14:00:00Z"})
         conv["records"][0]["snap"]["control"].update({"mode": "pause", "pauseUntil": "2026-12-09T13:30:00Z"})
         conv["records"][0]["snap"]["control"]["rules"]["quiet"] = "22:00-06:00"
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
-        self._assert_parity("limit", paths, fnt=json.dumps(fnt), inst="bbbbbbbbbbbb", idle="600")
         out = json.loads(self._run_py_panels("limit", paths, fnt=json.dumps(fnt), inst="bbbbbbbbbbbb", idle="600").splitlines()[1])
         machine = out["panels"]["machine"]["data"]
         self.assertEqual(machine["pauseUntil"], "2026-12-09T14:00:00Z")
         self.assertEqual(machine["projects"][0]["pauseUntil"], "2026-12-09T13:30:00Z")
         self.assertEqual(machine["projects"][0]["rules"]["quiet"], "22:00-06:00")
 
-    def test_conveyor_update_and_skipped_parity(self):
-        """Bug caught: health and machine panels omitting conveyorUpdate, reading mismatched installs, or diverging
-        between Python panels.py and jq fallback on skipped tags or 12-char board_install prefix matching."""
+    def test_conveyor_update_and_skipped(self):
+        """Bug caught: health and machine panels omitting conveyorUpdate, reading mismatched installs,
+        or losing skipped tags or 12-char board_install prefix matching."""
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
         host_sha = "b" * 12 + "1" * 28
         conv["records"][0]["snap"]["health"].update({"machineCommit": host_sha, "machineVersion": "1.61.0"})
@@ -697,7 +654,6 @@ class SnapshotPanelsParityTest(unittest.TestCase):
             "backoffUntil": None,
         }
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, cupd=cupd, dism={"skipped": "v1.62.0"}, plugin_ver="1.61.0")
-        self._assert_parity("limit", paths, fnt=json.dumps(fnt), inst="bbbbbbbbbbbb", idle="600")
         doc = json.loads(self._run_py_panels("limit", paths, fnt=json.dumps(fnt), inst="bbbbbbbbbbbb", idle="600").splitlines()[1])
         cu = doc["panels"]["health"]["data"]["conveyorUpdate"]
         self.assertEqual(cu, doc["panels"]["machine"]["data"]["conveyorUpdate"])
@@ -713,11 +669,11 @@ class SnapshotPanelsParityTest(unittest.TestCase):
                   "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 600)), "error": None}
         conv["records"][0]["snap"]["health"]["machineUpdate"] = update
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
-        for result in (self._run_py_panels("full", paths), self._run_jq_panels("full")):
-            cu = json.loads(result)["panels"]["health"]["data"]["conveyorUpdate"]
-            self.assertEqual({key: cu[key] for key in update}, update)
+        result = self._run_py_panels("full", paths)
+        cu = json.loads(result)["panels"]["health"]["data"]["conveyorUpdate"]
+        self.assertEqual({key: cu[key] for key in update}, update)
 
-    def test_conveyor_update_drift_and_odd_inputs_parity(self):
+    def test_conveyor_update_drift_and_odd_inputs(self):
         """Bug caught: SSH host-vs-Board version/commit drift misreported, checkout mode losing drift, or invalid/symlink
         update-dismissed.json and wrong-install conveyor-update.json leaking stale state."""
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
@@ -726,7 +682,6 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         fnt_s = json.dumps(fnt)
         # 1. Version + commit mismatch on installed Board.
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, cupd={"install": "aaaaaaaaaaaa", "latest": None}, dism={"skipped": None}, plugin_ver="1.61.0")
-        self._assert_parity("full", paths, fnt=fnt_s, inst="bbbbbbbbbbbb")
         doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst="bbbbbbbbbbbb"))
         cu = doc["panels"]["health"]["data"]["conveyorUpdate"]
         self.assertEqual(cu, doc["panels"]["machine"]["data"]["conveyorUpdate"])
@@ -738,22 +693,14 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         # 2. Matching version, differing commit -> drift True.
         conv["records"][0]["snap"]["health"]["machineVersion"] = "1.61.0"
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.61.0")
-        self._assert_parity("full", paths, fnt=fnt_s, inst="bbbbbbbbbbbb")
         doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst="bbbbbbbbbbbb"))
         self.assertTrue(doc["panels"]["health"]["data"]["conveyorUpdate"]["drift"])
         # 3. Full 40-char install folder matching host commit -> board.commit is full SHA and drift is False.
         inst_root = os.path.join(self.tmp, host_sha)
-        os.makedirs(os.path.join(inst_root, ".claude", "scripts"))
         os.makedirs(os.path.join(inst_root, ".claude-plugin"))
-        os.makedirs(os.path.join(inst_root, "conveyor", "lib"))
-        for name in ("dashboard_panels.sh", "dashboard_panels_history.sh", "dashboard_needs.json"):
-            shutil.copy2(os.path.join(SCRIPTS, name), os.path.join(inst_root, ".claude", "scripts"))
-        shutil.copy2(os.path.join(CONVEYOR, "lib", "heals.sh"), os.path.join(inst_root, "conveyor", "lib"))
-        shutil.copy2(os.path.join(CONVEYOR, "lib", "control-defaults.json"), os.path.join(inst_root, "conveyor", "lib"))
         with open(os.path.join(inst_root, ".claude-plugin", "plugin.json"), "w", encoding="utf-8") as f:
             json.dump({"version": "1.61.0"}, f)
         paths["board_root"] = inst_root
-        self._assert_parity("full", paths, fnt=fnt_s, inst=host_sha[:12], here=os.path.join(inst_root, ".claude", "scripts"))
         doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=host_sha[:12]))
         cu = doc["panels"]["machine"]["data"]["conveyorUpdate"]
         self.assertFalse(cu["drift"])
@@ -761,13 +708,12 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         # 4. Checkout mode (inst="") over SSH with differing host version -> drift True and board.commit None.
         conv["records"][0]["snap"]["health"]["machineVersion"] = "1.60.0"
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.61.0")
-        self._assert_parity("full", paths, fnt=fnt_s, inst="")
         doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
         cu = doc["panels"]["health"]["data"]["conveyorUpdate"]
         self.assertTrue(cu["drift"])
         self.assertIsNone(cu["board"]["commit"])
 
-    def test_conveyor_update_invalid_dismissed_and_unreachable_parity(self):
+    def test_conveyor_update_invalid_dismissed_and_unreachable(self):
         """Bug caught: extra-key or symlink update-dismissed.json leaking a skipped tag, or unreachable host
         (records: None) crashing or emitting bogus drift in health.conveyorUpdate."""
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
@@ -776,7 +722,6 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         fnt_s = json.dumps(fnt)
         # Extra key and symlink update-dismissed.json are ignored as skipped: None.
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, dism={"skipped": "v9.9.9", "extra": 1}, plugin_ver="1.60.0")
-        self._assert_parity("full", paths, fnt=fnt_s, inst="")
         doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
         self.assertIsNone(doc["panels"]["health"]["data"]["conveyorUpdate"]["skipped"])
         real_dism = os.path.join(self.tmp, "real-dism.json")
@@ -784,13 +729,11 @@ class SnapshotPanelsParityTest(unittest.TestCase):
             json.dump({"skipped": "v9.9.9"}, f)
         os.unlink(paths["dism"])
         os.symlink(real_dism, paths["dism"])
-        self._assert_parity("full", paths, fnt=fnt_s, inst="")
         doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
         self.assertIsNone(doc["panels"]["health"]["data"]["conveyorUpdate"]["skipped"])
         # Unreachable host (records: None) emits health.conveyorUpdate with drift False and machine.data None.
         conv_down = {"host": "devbox", "local": False, "reachable": False, "error": "host down", "records": None}
         paths = self._write_inputs(conv_down, lim, dec, lanes, fm, upd, plugin_ver="1.61.0")
-        self._assert_parity("full", paths, fnt=fnt_s, inst=board_sha[:12])
         doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=board_sha[:12]))
         cu = doc["panels"]["health"]["data"]["conveyorUpdate"]
         self.assertFalse(cu["drift"])
@@ -802,20 +745,20 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         unknown = {"unknown": "Cannot read push records"}
         conv["records"][0]["snap"]["health"].update(pushing=unknown, unpushed=None)
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
-        for data in (self._run_py_panels("full", paths), self._run_jq_panels("full")):
-            self.assertEqual(json.loads(data)["panels"]["health"]["data"]["records"][0]["pushing"], unknown)
+        data = self._run_py_panels("full", paths)
+        self.assertEqual(json.loads(data)["panels"]["health"]["data"]["records"][0]["pushing"], unknown)
 
-    def test_standalone_health_dropped_restart_reason(self):
+    def test_health_dropped_restart_reason(self):
         conv, lim, dec, lanes, fm, upd, _ = _rich_fixture()
         conv["records"][0]["snap"]["health"]["restartWait"] = "the issue check"
-        self._write_inputs(conv, lim, dec, lanes, fm, upd)
-        records = json.loads(self._run_jq_panels("full"))["panels"]["health"]["data"]["records"]
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        records = json.loads(self._run_py_panels("full", paths))["panels"]["health"]["data"]["records"]
         self.assertEqual(records[0]["restartWait"], "the issue check")
         self.assertNotIn("restartWait", records[1])
 
-    def test_issue_url_and_tracker_health_parity(self):
-        """Bug caught: link($r) / _link() ignored issueUrl (including explicit null for local trackers) or dropped
-        trackerType/trackerHealth from health.records between Python panels.py and jq dashboard_panels.sh."""
+    def test_issue_url_and_tracker_health(self):
+        """Bug caught: _link() ignored issueUrl (including explicit null for local trackers) or dropped
+        trackerType/trackerHealth from health.records."""
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
         conv["records"][0]["snap"]["health"].update({
             "dispatch": {"start": 0.125, "push": 0},
@@ -834,7 +777,6 @@ class SnapshotPanelsParityTest(unittest.TestCase):
             "issueUrl": None,
         }]
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.60.0")
-        self._assert_parity("full", paths, fnt=json.dumps(fnt), inst="")
         doc = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt), inst=""))
         cards = {c["card"]: c for c in doc["panels"]["landed"]["data"]["cards"]}
         self.assertEqual(cards["c-local"]["issueKey"], "LOC-9")
@@ -847,8 +789,8 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertEqual(rec0["trackerType"], "gitlab")
         self.assertEqual(rec0["trackerHealth"]["type"], "gitlab")
 
-    def test_retrying_and_followup_tracker_keys_and_urls_parity(self):
-        """Bug caught: panels.py / dashboard_panels.sh dropped fixKey/fixUrl on retrying items and
+    def test_retrying_and_followup_tracker_keys_and_urls(self):
+        """Bug caught: panels.py dropped fixKey/fixUrl on retrying items and
         followupKey/followupUrl on landed cards when deriving them from belt/queue metadata."""
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
         gl_fu = "https://gitlab.example.com/grp/proj/-/issues/105"
@@ -872,15 +814,14 @@ class SnapshotPanelsParityTest(unittest.TestCase):
             "followups": [105],
         })
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.60.0")
-        self._assert_parity("full", paths, fnt=json.dumps(fnt), inst="")
         doc = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt), inst=""))
         retrying = next(x for x in doc["panels"]["needs"]["data"]["retrying"] if x["card"] == "c-push-fail")
         self.assertEqual((retrying["fix"], retrying["fixKey"], retrying["fixUrl"]), (106, "ENG-106", gl_fix))
         landed = next(x for x in doc["panels"]["landed"]["data"]["cards"] if x.get("issueKey") == "ENG-42")
         self.assertEqual((landed["followupKey"], landed["followupUrl"]), ("ENG-105", gl_fu))
 
-    def test_board_issues_now_and_stream_live_parity(self):
-        """Bug caught: panels.py and dashboard_panels.sh diverging on board.streamLive / board.issuesNow or leaking
+    def test_board_issues_now_and_stream_live(self):
+        """Bug caught: missing board.streamLive / board.issuesNow or leaking
         issuesNow when a record is stale or the payload is malformed."""
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
         line = {
@@ -894,7 +835,6 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         conv["reachable"] = False
         conv["records"][1]["issuesNow"] = line
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.60.0")
-        self._assert_parity("full", paths, fnt=json.dumps(fnt), inst="")
         py_out = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt), inst=""))
         self.assertTrue(py_out["panels"]["board"]["data"]["streamLive"])
         # Live Floor must not blame a push for a different project's broken SSH stream.
@@ -909,13 +849,13 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         conv["reachable"] = True
         conv["records"][1]["unreachable"] = False
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.60.0")
-        panels = json.loads(self._assert_parity("full", paths, fnt=json.dumps(fnt), inst=""))["panels"]
+        panels = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt), inst=""))["panels"]
         self.assertIsNone(panels["board"]["data"]["issuesNow"])
         self.assertFalse(panels["board"]["data"]["others"]["p1"]["unreachable"])
         self.assertFalse(panels["belt"]["data"]["pushes"][1]["unreachable"])
 
-    def test_cli_versions_parity_and_odd_inputs(self):
-        """Bug caught: panels.py or dashboard_panels.sh omitting cliVersions, diverging in byte output,
+    def test_cli_versions_and_odd_inputs(self):
+        """Bug caught: panels.py omitting cliVersions,
         following symlinked cli-versions.json, blocking on a FIFO, or failing on absent/invalid/non-object JSON."""
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
         fnt_s = json.dumps(fnt)
@@ -935,16 +875,14 @@ class SnapshotPanelsParityTest(unittest.TestCase):
             "drift": {"hasDrift": False, "clis": {}},
             "history": [],
         }
-        # Valid object -> exposed verbatim in health.data.cliVersions (not machine.data) with byte parity.
+        # Valid object -> exposed verbatim in health.data.cliVersions (not machine.data).
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, cli_versions=sample)
-        self._assert_parity("limit", paths, fnt=fnt_s, inst="bbbbbbbbbbbb", idle="600")
         doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst="bbbbbbbbbbbb"))
         self.assertEqual(doc["panels"]["health"]["data"]["cliVersions"], sample)
         self.assertNotIn("cliVersions", doc["panels"]["machine"]["data"])
 
         # Absent -> null.
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, cli_versions=None)
-        self._assert_parity("full", paths, fnt=fnt_s, inst="")
         doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
         self.assertIsNone(doc["panels"]["health"]["data"]["cliVersions"])
 
@@ -956,7 +894,6 @@ class SnapshotPanelsParityTest(unittest.TestCase):
             if os.path.islink(paths["cli_versions"]) or os.path.exists(paths["cli_versions"]):
                 os.unlink(paths["cli_versions"])
             os.symlink(target, paths["cli_versions"])
-            self._assert_parity("full", paths, fnt=fnt_s, inst="")
             doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
             self.assertIsNone(doc["panels"]["health"]["data"]["cliVersions"])
         os.unlink(paths["cli_versions"])
@@ -965,12 +902,10 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         for bad_raw in ("{not json", "", "[]", "123", '"str"', "true", "null"):
             with open(paths["cli_versions"], "w", encoding="utf-8") as f:
                 f.write(bad_raw)
-            self._assert_parity("full", paths, fnt=fnt_s, inst="")
             doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
             self.assertIsNone(doc["panels"]["health"]["data"]["cliVersions"], f"expected null for {bad_raw!r}")
         os.unlink(paths["cli_versions"])
         os.mkdir(paths["cli_versions"])
-        self._assert_parity("full", paths, fnt=fnt_s, inst="")
         doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
         self.assertIsNone(doc["panels"]["health"]["data"]["cliVersions"])
         os.rmdir(paths["cli_versions"])

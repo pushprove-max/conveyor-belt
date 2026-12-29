@@ -117,7 +117,7 @@ class ClisCollector(unittest.TestCase):
     """Tests for dashboard_service.sh cli_versions_collect() invoked through dashboard.sh --update."""
 
     _DASH_SCRIPTS = (
-        'dashboard.sh', 'dashboard_clis.py', 'dashboard_panels.sh', 'dashboard_panels_history.sh',
+        'dashboard.sh', 'dashboard_clis.py', 'dashboard_panels.sh',
         'dashboard_service.sh', 'dashboard_ssh.sh', 'hostfile.sh',
     )
     _COPIED_LIBS = ('ghremote.sh', 'heals.sh', 'hostlocal.sh', 'portable.sh')

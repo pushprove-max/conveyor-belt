@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # A part of dashboard.sh, sourced by it, never run: the data contract of data.js, the panel builder call
-# (pylib.snapshot.panels, with standalone jq fallback PANELS_JQ and PANELS_HISTORY_JQ), the builds of data.js (render, publish, republish) and the Health panel's reads (work, tuning, perf).
+# (pylib.snapshot.panels), the builds of data.js (render, publish, republish) and the Health panel's reads (work, tuning, perf).
 #
 # The data contract: {updatedAt, panels}. panels holds one part per panel of the page, under the panel's id, and a
 # panel reads its own part and no other: {error, data}. error (a sentence) with data null means the part could not
@@ -218,467 +218,6 @@
 # The Foreman's watchers read panels.health.data.limit from the same file (each Foreman reads its own projects'
 # decisions from their ledgers, not panels.needs).
 
-# Shared jq helpers and the four historical panels (landed, metrics, cost, declined), used by both PANELS_HISTORY_JQ
-# (--history) and PANELS_JQ (full builds) so their shapes and figures never diverge.
-# healof: the one definition of a self-heals entry's way of healing (HEALOFJQ, conveyor/lib/heals.sh), read straight
-# from its source so a kept pre-update snapshot without heal gets the same kind the next snapshot gives.
-# panels_jq_init reads HEALOFJQ, sources dashboard_panels_history.sh and joins PANELS_HISTORY_JQ and PANELS_JQ lazily
-# for render, republish and history so non-panel subcommands skip the awk read, file load and program joins.
-HEALOFJQ='' PANELS_HISTORY_JQ='' PANELS_JQ=''
-
-# The page's parts from the five reads. One jq program, so every panel's part is cut from the same answers.
-_PANELS_JQ='
-  def few($r): map(tag($r) | {repo, card, issue, title, url} + .);
-  # A card the live feed says its host gave back (retried) has no Foreman note: the retry ended it before the next snapshot comes.
-  def given($r): .card | IN($r.retried | arrays | .[] | objects | .card);
-  # The state of the machine of the records (the record list): not read (its host file does not read), paused (the
-  # host file says so), running (a loop of one of them runs), else stopped.
-  def mstate: ([.[].snap.health.machine | objects][0] // null) as $m
-    | if $m.unread == true then "not read" elif $m.paused == true then "paused" elif any(.[]; .snap.health.loop == true) then "running" else "stopped" end;
-  # The slots in force of the records (the record list), the cap of the machine bar and of Belt 3D'"'"'s deck (issue 413:
-  # each part gave its own; the Belt part counts against cardcap): every project'"'"'s own cap together, and no more than the machine cap
-  # where the host file sets one; null when neither is known.
-  # cardcap is the sum of the own caps of the projects alone: the card cap, which the Belt part counts against.
-  def cardcap: [.[].snap.health.builderCap | numbers] | if length == 0 then null else add end;
-  def slots: cardcap as $sum
-    | ([.[].snap.health.machine | objects][0].cap | numbers) // null
-    | if . == null then $sum elif $sum == null then . else [., $sum] | min end;
-  # A card of a belt that counts against the card cap: every card but one that lands (offCap, from the loop'"'"'s own
-  # mark) or has landed (landed), in any step, waiting or not.
-  def counted: .landed != true and .offCap != true;
-  # The cards of the records (the record list) that hold no machine slot as they only wait: the count each running loop
-  # leaves out of the machine'"'"'s own (health.waitingCount), together; 0 when none says. The card cap leaves none out.
-  def idle: [.[].snap.health.waitingCount | numbers] | add // 0;
-  # The issues of a snapshot that wait on an open issue but that something else keeps from the pick as well (held,
-  # skipped by a rule, waiting for the owner'"'"'s yes), so its queue.waiting leaves them out: each open.held entry with a
-  # waits reason that queue.waiting does not list, as {issue, title, waitsFor}.
-  def keptWaits($s): [$s.queue.waiting | arrays | .[].issue] as $w
-    | [$s.open | objects | .held | arrays | .[] | select(.issue | IN($w[]) | not)
-       | (first(.reasons[]? | select(.kind == "waits")) // null) as $x | select($x != null) | {issue, title, waitsFor: ($x.waitsFor // [])}];
-  # Every Claude account the Board read (limit()'"'"'s accounts), this machine'"'"'s and then the host'"'"'s, each with its own
-  # figures and what it is used for: on the host, the cards of each record whose control record names it (a record
-  # naming none uses the default login), and its reviews when the reviewer is Claude and the record'"'"'s reviewAccount, else
-  # its account, names it, and the cards in flight that started on it before the record named another (the
-  # snapshot'"'"'s inFlight; a review account one names was a Claude reviewer'"'"'s as its card started, whatever the reviewer is
-  # now), so an account a running card still uses is never shown as unused; here, the folder holding the marked Foreman session'"'"'s transcript (foreman; never the
-  # metadata written last) is this machine'"'"'s Foreman, and on one machine a host account too. usedFor is null when the records were not read.
-  def accountsOf($R): ($lim.accounts // null) as $a | if $a == null then null else
-    def row($m): {machine: $m, name, email, usedPct, fiveHourPct, resetsAt, readAt, error};
-    def or_none: if length == 0 then ["not used by the Conveyor"] else . end;
-    # The host file'"'"'s account names, as the Rules tab offers them (each record'"'"'s snapshot accounts).
-    ([($R // [])[] | (.snap.accounts // [])[]? | strings] | unique) as $names |
-    {error: $a.host.error, list: ([($a.here // [])[] | row(null) + {usedFor: (if .foreman == true then ["this machine'"'"'s Foreman"] else [] end | or_none), cards: false, others: false}]
-      + [($a.host.accounts // [])[] | . as $x | row($a.host.name) + ((if $R == null then null else
-          [$R[] | (.snap.control // {}) as $c | .repo as $p | (.snap.inFlight // []) as $f
-            | (.snap.modelSettings.reviewer.agent == "claude") as $cl
-            # A role on an API route uses no account (billed per token): only the roles on the subscription login now
-            # (the record'"'"'s routes, routesnow() in conveyor/lib/control.sh) use one.
-            | (.snap.health.routes.subscription.roles // ["builder", "reviewer"]) as $on
-            | ($on | index("builder") != null) as $bs | ($on | index("reviewer") != null) as $rs
-            # A name is a host file account (the listedAs of a row), never a display name: an unlisted folder, the
-            # default login too, may be shown under the name of a listed account, and no record naming that runs on it.
-            | def mine($n): if $n == null then $x.default == true else any($x.listedAs[]?; . == $n) end;
-              ($bs and mine($c.account)) as $b | ($rs and $cl and mine($c.reviewAccount // $c.account)) as $r
-            | (if $b then "cards of \($p): build and fix" else empty end),
-              (if $r then "cards of \($p): reviews" else empty end),
-              (if $bs and ($b | not) and any($f[]; mine(.account)) then "cards in flight of \($p): build and fix" else empty end),
-              (if $rs and ($r | not) and any($f[]; if .reviewAccount != null then mine(.reviewAccount) else $cl and mine(.account) end) then "cards in flight of \($p): reviews" else empty end)] end) as $u
-        # cards: a card of a record runs on it (null: the records were not read); others: the Rules tab can move its
-        # work to another account (the default login, for one that is not it, or a host file name it is not listed as).
-        # On one machine (the host named by no name: accounts()) this machine'"'"'s accounts are the host'"'"'s, and its Foreman too.
-        | (if $a.host.name == null and $x.foreman == true then ["this machine'"'"'s Foreman"] else [] end) as $fm
-        | {usedFor: (if $u == null then null else $fm + $u | or_none end), cards: (if $u == null then null else $u != [] end),
-           others: ($x.default != true or any($names[]; . as $n | any($x.listedAs[]?; . == $n) | not))})])} end;
-  # The weekly limit of each account the cards of each record run on, as the record'"'"'s guard reads it on the build
-  # machine (its snapshot'"'"'s limits, with the email of that machine'"'"'s login): {repo, account (null: the default
-  # login), uses, pct, readAt, email}. Never this machine'"'"'s own login, which can be another account. null when
-  # the records were not read.
-  def limitsOf($R): if $R == null then null else [$R[] | .repo as $p | (.snap.limits // [])[] | objects | {repo: $p, account, uses, pct, readAt, email}] end;
-  # A record'"'"'s reading for its Board and Rules: the guard'"'"'s, else the highest of its accounts'"'"' (a record with no
-  # guard set), never this machine'"'"'s own login.
-  def limitOf($s): ([($s.limits // [])[] | objects | .pct | numbers] | max) as $m
-    | if $s.health.guard.reading != null then {pct: $s.health.guard.reading, from: "loop"} elif $m != null then {pct: $m, from: "loop"} else null end;
-  # Every open issue of a record (open.issues, null from a snapshot without it) beside its held ones, each linked.
-  def openOf($r): $r.snap.open | if type == "object" then {count, split, held: (.held | few($r)), issues: (.issues | if . == null then null else few($r) end),
-    umbrellas: (.umbrellas | if type == "array" then few($r) else null end)} else null end;
-  # The Board of one record: the loop as its control record steers it, its two columns (Held and Queue), and the
-  # cards building, in review, that need the owner and that landed today, whose own lines the rows of Overview show.
-  # stays: Stop now leaves the card running (halt() in conveyor/lib/runjobs.sh): it has landed, is filing its follow-ups
-  # or landing, or has filed them, or has filed the slices of a split (sliced, or track.grown). A card that waits at
-  # its land step (the landing turn, room under the cap, a release, its seat'"'"'s CLI) has no done.step (begun(),
-  # conveyor/pylib/snapshot/snapbelt.py): halt() stops it. One that has filed the slices of a split has done.step file,
-  # whatever it waits for: halt() leaves it running.
-  # A card in building or review carries followup (a review follow-up, with or without a GitHub issue: the belt of
-  # the snapshot), and one in building whether it landed: the Board counts the follow-up cards on the belt from them
-  # (parts/board-followups.js).
-  def stays: .landed == true or (.done.step | IN("file", "land"))
-    or any(.track.detail[]?; .name == "follow-ups filed" and .state == "done")
-    or sliced or .track.grown != null;
-  def boardOf($r): $r.snap as $s | ([$s.landed[].card]) as $today
-    | {repo: $r.repo, repoUrl: ($r.repoUrl // null), state: $s.health.state, reason: ($s.health.reason // null), runState: ($s.health.runState | strings // null), nowMax: ($s.health.nowMax | numbers // null), todayUsd: ($s.cost.today | numbers // null), todayEstimate: ($s.cost.todayEstimate | numbers // null), loop: $s.health.loop, commit: ($s.health.commit // null), control: $s.control, cap: $s.health.builderCap,
-       guard: $s.health.guard, modelSettings: ($s.modelSettings // null), areaPrefix: ($s.areaPrefix // null), limit: limitOf($s),
-       held: ($s.queue.holding | if . == null then null else few($r) end),
-       queue: ($s.queue.order | if . == null then null else few($r) end),
-       skipped: ($s.queue.skipped | if . == null then null else few($r) end),
-       waits: ($s.queue.order | if . == null then null else $s.queue.waiting // [] | few($r) end),
-       issuesError: (if $s.queue.order == null then "GitHub did not list the open issues on \($conv.host)." else null end),
-       # A card that landed on an earlier day and is still on the belt (its push or the close of its issue has not
-       # gone through) is in Building with its Push step: Landed today holds only the cards of this day.
-       building: [$s.belt[] | select((.landed != true and .step != "review") or (.landed == true and (.card as $c | $today | index($c) | not)))
-         | {card, issue, name: (.name // null), title, step, followup: (.followup == true), landed: (.landed == true), waitsOn: (.waitsOn // null), gaveWay: (.gaveWay // null), gaveWayFixing: (.gaveWayFixing == true), stepAt, pickedAt: (.pickedAt // null), files: (.track.files // null), tests: (.track.tests // null), usd, estimate: (.estimate == true), reading, atEnd: (.atEnd == true),reason: (.track.reason // null), stays: stays, doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0), beyond: (.beyond // null)}] | few($r),
-       review: [$s.belt[] | select(.landed != true and .step == "review") | {card, issue, name: (.name // null), title, review, of, followup: (.followup == true), gaveWay: (.gaveWay // null), gaveWayFixing: (.gaveWayFixing == true), stepAt, pickedAt: (.pickedAt // null), usd, estimate: (.estimate == true), reading, atEnd: (.atEnd == true),stays: stays, doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0), beyond: (.beyond // null)}] | few($r),
-       waiting: [$s.needsYou.waiting[] | {card, issue, name: (.name // null), title, sentence, since, doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
-       # Its track and reviews too: the card leads with why it failed (the tests that failed, the NO-GO reviews), as in Needs you, and the note of the Foreman on it (foreman: {note, ask, since}, conveyor.sh snapshot), none on a card given back (given).
-       blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, reason, tail, since,
-         foreman: (if given($r) then null else .foreman // null end), track: (.track // null), reviews: (.reviews // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
-       landed: [$s.landed[] | {card, issue, name: (.name // null), title, step, time, start: (.start // null), tookSec: took,
-         pushed, track: {steps: .track.steps}, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), sliced: sliced, seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
-       today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)}, cards: ($s.queue.cards // null), laneBusy: ($s.queue.laneBusy | arrays // []),
-       awaitingDeploy: ($s.awaitingDeploy | if . == null then null else few($r) end),
-       unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), title, sha: (.sha // null), since}) | few($r) end), fullTest: ($s.fullTest // null),
-       landingMerged: $s.health.landingMerged, packLandAs: $s.packLandAs, packPrMerge: $s.packPrMerge,
-       releaseRun: ([($s.suites // [])[]? | objects | select(.kind == "release")][0] // null), landingPr: ($s.health.landingPr // null), pushing: ($s.health.pushing // null), pushLast: ($s.health.pushLast // null),
-       open: openOf($r), readAt: ($r.readAt // null),
-       streamLive: ($r.live == true),
-       unreachable: ($r.unreachable == true),
-       issuesNow: (if $r.live == true and ($r.issuesNow | type) == "object" and ($r.issuesNow.at | type) == "string" and ($r.issuesNow.issues | type) == "array" then $r.issuesNow else null end)};
-  # The Rules of one record: its rules and what they produce: the queue, the held and the skipped, the cards on the
-  # belt (building, how many; onBelt, their issues) and the cards blocked, and the snapshot'"'"'s forecast. The page
-  # computes no queue of its own. host: the build machine the record is on (the setup copies an account or a suite
-  # machine only from a record on the same one). packReviews and reviewStops only when the snapshot has them (none: an older engine).
-  def rulesOf($r): $r.snap as $s
-    | {repo: $r.repo, repoUrl: ($r.repoUrl // null), host: ($conv.host // null), state: $s.health.state, control: $s.control, cap: $s.health.builderCap, guard: $s.health.guard,
-       modelSettings: ($s.modelSettings // null), researchReports: ($s.researchReports // null), accounts: ($s.accounts // null), areaPrefix: ($s.areaPrefix // null), packLandAs: ($s.packLandAs // null), packPrMerge: ($s.packPrMerge // null), packPick: ($s.packPick // null), packSplit: ($s.packSplit // null), healsModels: ($s.selfheals.stepModels // null), presets: ($s.presets // null), suiteDefaults: ((($sd0 | objects) // {}) + ((($s.suiteDefaults | objects) // {}) | with_entries(select(.value | type == "string" and . != ""))) | if . == {} then null else . end), limit: limitOf($s),
-       held: ($s.queue.holding | if . == null then null else few($r) end),
-       queue: ($s.queue.order | if . == null then null else few($r) end),
-       skipped: ($s.queue.skipped | if . == null then null else few($r) end),
-       waits: ($s.queue.order | if . == null then null else ($s.queue.waiting // []) + keptWaits($s) | few($r) end),
-       cards: ($s.queue.cards // null), red: ($s.queue.red // []),
-       lanesHeld: ([$s.belt[] | select(.landed != true) | .lane | numbers] | unique),
-       issuesError: (if $s.queue.order == null then "GitHub did not list the open issues on \($conv.host)." else null end),
-       building: [$s.belt[] | select(counted)] | length, onBelt: [$s.belt[] | select(.landed != true) | .issue],
-       beltSteps: [$s.belt[] | {issue, step, landed: (.landed == true)}],
-       splitting: [$s.belt[] | select(.landed != true and sliced) | .issue],
-       blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, since}] | few($r), forecast: ($s.forecast // null),
-       prices: ($s.prices | if type == "object" then . + {missing: [$s.needsYou.prices.models | arrays | .[] | strings]} else null end), standing: ($s.standing // null), pushCheck: ($s.pushCheck | if type == "boolean" then . else null end), lintCommands: ($s.lintCommands | if type == "array" then . else null end), serena: ($s.serena | if type == "object" then . else null end), open: openOf($r), readAt: ($r.readAt // null)} + ($s // {} | with_entries(select(.key | IN("packReviews", "reviewStops"))));
-  def ishex: type == "string" and test("^[0-9a-f]{7,64}$");
-  def conv_update($R; $cupd; $dism; $pver; $boardRoot; $inst):
-    (((try ($cupd | fromjson) catch null) | objects | select((.install // "") == $inst)) // null) as $cu
-    | (((try ($dism | fromjson) catch null) | objects | select(keys == ["skipped"]) | .skipped | strings | select(length > 0)) // null) as $sk
-    | (((try ($pver | fromjson) catch null) | objects | .version | strings | select(length > 0)) // null) as $bv
-    | (first($R // [] | .[] | .snap.health? | objects | .machineCommit | strings | select(length > 0)) // null) as $hc
-    | (first($R // [] | .[] | .snap.health? | objects | .machineVersion | strings | select(length > 0)) // null) as $hv
-    | (($cu.current? | objects | .commit) // null | if ishex then . else null end) as $cc
-    | ($boardRoot | sub("/+$"; "") | split("/") | last // "") as $base
-    | (if $inst == "" then null
-       elif ($inst | test("^[0-9a-f]{12}$")) then
-         if ($base | test("^[0-9a-f]{40}$")) and ($base | startswith($inst)) then $base
-         elif $cc != null and ($cc | startswith($inst)) then $cc
-         else $inst end
-       else $cc end) as $bc
-    | (($hv | type) == "string" and ($bv | type) == "string" and $hv != $bv) as $vd
-    | (($hc | ishex) and ($bc | ishex) and (($hc | startswith($bc)) or ($bc | startswith($hc)) | not)) as $cd
-    | ($cu // first($R // [] | .[] | .snap.health? | objects | .machineUpdate | objects
-        | {policy, channel, checkedAt, error}) // {}) + {skipped: $sk, drift: ($vd or $cd),
-        host: {name: ($conv.host // null), version: $hv, commit: $hc},
-        board: {version: $bv, commit: $bc}};
-  $conv.records as $R | $conv.error as $cerr
-  | conv_update($R; $cupd; $dism; $pver; $boardRoot; $inst) as $conveyorUpdate
-  | ($R // [] | map(. as $r | .snap.belt[] | tag($r) | skips($r))) as $belt
-  | landed_cards($R) as $landed
-  # A record whose snapshot is behind its card records (recordsNewer, with recordsNow: conveyor.sh snapshot) has its
-  # cards stopped for the owner from the records now, which stay current while a new snapshot takes minutes (#1101): its
-  # waiting, the cards they hold stopped for the owner'"'"'s yes, and its blocked, those they hold blocked otherwise. A card
-  # of the snapshot'"'"'s waiting or blocked that the records no longer hold so is left out (a failing push, push true, is no
-  # card'"'"'s block and stays), and a card stopped since is added, its title the one the records give it (recordsNow), else the snapshot'"'"'s belt, a
-  # blocked one with its waitsOn (the sibling a split part is blocked on, else null: panels/needs.js offers Retry fresh only
-  # then; a row with no waitsOn, as an older engine'"'"'s recordsNow gives, or one that is no string, gets none, so no Retry fresh),
-  # its part when recordsNow or the snapshot'"'"'s belt or queue cards give one (parts/needs-amend.js offers Change Done-when on an ordinary split part), and
-  # fromRecords true: it has no track, reviews or changed files, so the page draws it anew once a snapshot gives them.
-  # $behind: each such record, {repo, at (its snapshotAt), building (loop.json'"'"'s count now; 0 once no process of the
-  # loop lives, as then none builds)}.
-  | def nowOf($r): [$r.snap | select(.recordsNewer == true) | .recordsNow | objects | select([.blocked, .waiting] | all(type == "array"))
-      | def cards: map(objects | select(.card | type == "string")); {blocked: (.blocked | cards), waiting: (.waiting | cards)}][0];
-    def partOf($r): ((.part | objects) // (.card as $k | first(($r.snap.belt | arrays // [])[], ($r.snap.queue | objects | .cards | arrays // [])[] | select(.card == $k or ((.pins | arrays // []) | index($k) != null)) | .part | objects)) // null) as $p | if $p != null then {part: $p} else {} end;
-    def stopped($r): ({card, issue, name, title: ((.title | strings) // (.card as $k | first($r.snap.belt[] | select(.card == $k) | .title)) // null), since, fromRecords: true} + partOf($r)) | tag($r);
-    ($R // [] | map(. as $r | nowOf($r) as $now
-      | (.snap.needsYou.waiting[] | select($now == null or (.card | IN($now.waiting[].card))) | tag($r) | skips($r)),
-        ($now.waiting // [] | .[] | select(.card | IN($r.snap.needsYou.waiting[].card) | not) | stopped($r) + {sentence}))) as $waiting
-  | ($R // [] | map(. as $r | nowOf($r) as $now
-      | (.snap.needsYou.blocked[] | select($now == null or .push == true or (.card | IN($now.blocked[].card)))
-         | if .push == true and $r.snap.health.landingPr.number then .landingPr = $r.snap.health.landingPr else . end | tag($r) | skips($r)
-         | if .push == true then .card as $card
-             | ([$fm.foremen[]?.delivery.pushRequests[]? | select(.repo == $r.repo and .card == $card) | .since] | last) as $sent
-             | if $sent then .pushAskedAt = (if $sent > ($fnt["push/" + $r.repo] // "") then $sent else null end) else . end
-           else . end),
-        ($now.blocked // [] | .[] | select(.card | IN($r.snap.needsYou.blocked[].card) | not) | stopped($r) + {reason, tail: null}
-          + (if has("waitsOn") and (.waitsOn | type | IN("string", "null")) then {waitsOn} else {} end)))) as $blocked
-  | [$R // [] | .[] | select(nowOf(.) != null) | {repo, at: (.snap.snapshotAt // null), building: ((.snap.recordsNow.building | numbers) // 0)}] as $behind
-  # The issues waiting for the yes of the owner before their build; null when a record could not say (GitHub did not
-  # list its open issues, or its snapshot is from before it said).
-  | (if $R == null or any($R[]; .snap.needsYou.before | type != "array") then null
-     else $R | map(. as $r | .snap.needsYou.before[] | tag($r)) end) as $before
-  # The follow-ups filed held because their finding names a pipeline file, until the owner releases them.
-  | ($R // [] | map(. as $r | .snap.needsYou.pipeline | arrays | .[] | tag($r))) as $pipeline
-  # The dependencies in another repository that could not be read: the issue that names one waits until it reads.
-  | ($R // [] | map(. as $r | .snap.needsYou.farDeps | arrays | .[] | tag($r))) as $farDeps
-  # The cards whose build session asked the owner a decision, each with its question and options (needsYou.asks).
-  | ($R // [] | map(. as $r | .snap.needsYou.asks | arrays | .[] | tag($r))) as $asks
-  # The issues a collaborator or someone outside the project opened that the record holds (by.role, openedby in
-  # lib/paths.sh; not the hold of a split): each waits for the owner to read it and queue it (a release). holds: the
-  # labels that also hold it, which keep it out of the queue after the release.
-  | ($R // [] | map(. as $r | .snap.open | objects | .held | arrays | .[] | objects
-      | select(.issue | IN($r.snap.needsYou.covered[]?.issue) | not)
-      | select((.by.role? // null) | IN("collaborator", "outside")) | select(any(.reasons[]?; .kind? == "you" and .split? != true))
-      | tag($r) | {repo, url, issue, title, priority, by, from, holds: [.reasons[]? | select(.kind? == "label") | .label | strings]})) as $opened
-  # The whole test on main of each record, while its last run fails (the mainTest of the snapshot): the issue it filed.
-  | ($R // [] | map(. as $r | .snap.mainTest | objects | tag($r) | {repo, issue, url, cases, from, to, since})) as $tests
-  # The commit of the plugin main a record that follows it did not take (needsYou.engine): the commit and why.
-  | ($R // [] | map(. as $r | .snap.needsYou.engine | objects | tag($r) | {repo, triage, commit, reason, since} + (if .packNotice then {packNotice:true} else {} end))) as $engines
-  # The last run of the test rules of a record, when it matched more files than the cap of one day and so filed none (needsYou.testRules).
-  | ($R // [] | map(. as $r | .snap.needsYou.testRules | objects | tag($r) | {repo, triage, time, matched, cap})) as $testRules
-  # The models the loop of a record runs or offers with no price (needsYou.prices), which Model prices lists.
-  | ($R // [] | map(. as $r | .snap.needsYou.prices | objects | select(.models | arrays | length > 0) | tag($r) | {repo, triage, models})) as $prices
-  # Each kind of the queued cards of a record that no lane takes (queue.unserved, lib/snapshot.sh), with its count.
-  | ($R // [] | map(. as $r | .snap.queue.unserved | arrays | .[] | objects | select((.kind | strings) and (.count | numbers) > 0) | tag($r) | {repo, kind, count})) as $unserved
-  # The card that lands the Fast lane of a record (conveyor.sh land-branch), one of the cards of that record: a branch named as a card id of the record
-  # (c<time>-<project>-<issue>) is a card of that issue, and any other branch, a number in its name or not, is a card of issue 0 titled with the first commit of the branch. The landed list
-  # holds only the cards of today, so a card that landed on an earlier day is found in the branches of the snapshot (the
-  # newest land-branch cards that landed, on any day, and the newest that landed the change of each lane): the lane says it landed, with no time of day, for as long as it is
-  # left as it was. A snapshot from before it carried branches has the cost rows, which end after 7 days.
-  | def landing($l; $repo): if $R == null then null elif ($l.present | not) or ($l.ahead // 0) == 0 then {state: "none"} else
-        (($l.branch // "") | (capture("^c[0-9]{8}T[0-9]{6}-\($repo | gsub("[^A-Za-z0-9]"; "-"))-(?<n>[1-9][0-9]{0,8})$").n | tonumber) // 0) as $n
-        | def mine: select(.issue == $n and ($n != 0 or .title == $l.first));
-          def own: select(.repo == $repo);
-          ([$belt[] | own | mine | select(.landed != true) | {state: "belt", card, step, review, of, since: .stepAt}]
-           + [$waiting[] | own | mine | {state: "waiting", card, reason: .sentence, since}]
-           + [$blocked[] | own | mine | {state: "blocked", card, reason, tail, since, repoUrl}]
-           + [$landed[] | own | mine | {state: "landed", card, since: .time, reviews}]
-           + [$R[] | own | .snap.branches | arrays | .[] | mine | {state: "landed", card, since: null, reviews: null}]
-           + [$R[] | own | .snap.cost.cards | arrays | .[] | mine | select(.state | IN("landed", "closed")) | {state: "landed", card, since: null, reviews: null}])[0]
-          // {state: "none"} end;
-  # A landed card whose push failed and that the loop tries again (its Push step failed): Needs you says so under its
-  # tick, with the fix card building for it (a card on the belt whose parent it is), and the belt leaves out one that
-  # landed today, which Landed today shows: the card is in one panel, not two. A Push step failed because GitHub kept
-  # the issue open after main was pushed (the track reason "GitHub did not close the issue") is no failing push: it is not
-  # in retrying and stays on the belt.
-  def pushFailed: .landed == true and ((.track.steps // [])[5].state? == "failed")
-    and ((.track.reason // "") | startswith("GitHub did not close the issue") | not);
-  [$belt[] | select(pushFailed) | . as $c
-    | ([$belt[] | select(.repo == $c.repo and .landed != true and .parent == $c.issue and $c.issue > 0)][0] // null) as $fx
-    | {repo, card, issue, name: (.name // null), title, url, fix: ($fx.issue // null)}
-      + (if $fx != null then ($fx | issueKey | if . != null then {fixKey: .} else {} end)
-         + (if ($fx | has("issueUrl")) then {fixUrl: (if ($fx.issueUrl | type) == "string" and $fx.issueUrl != "" then $fx.issueUrl else null end)} else {} end)
-         else {} end)] as $retrying
-  | {needs: (if $R == null and $dec.decisions == null then {error: "Nothing could be read. Cards: \($cerr). Decisions: \($dec.error).", data: null}
-      else {error: null, data: {cards: (if $R == null then null else {waiting: $waiting, blocked: $blocked, before: $before, pipeline: $pipeline, farDeps: $farDeps, asks: $asks, opened: $opened} end), cardsError: $cerr, behind: [$behind[] | {repo, at}], tests: $tests, engines: $engines, testRules: $testRules, prices: $prices, unserved: $unserved,
-        autopilot: ([$R[]? | select(.steered)][0].snap.autopilot),
-        byRepo: ($R // [] | map({key: .repo, value: {autopilot: (.snap.autopilot // null)}}) | from_entries),
-        # The kinds of Needs you, in their order (dashboard_needs.json, which the Foreman watcher reads too), and
-        # the entries of each, read from the snapshot field the list names: a kind the page has no row of its own for
-        # shows these.
-        kinds: $kinds, entries: ($kinds | map(.from as $f | {key: .kind, value: ($R // [] | map(. as $r | .snap | (try getpath($f) catch null)
-          | (if type == "array" then .[] else . end) | objects | tag($r)
-          | {repo, triage, url, card, issue, name: (.name // null), title, reason, since}
-            + (if $f == ["needsYou","covered"] then {sha, repoUrl: $r.repoUrl, priority} else {} end)
-            + (if has("label") then {label} else {} end) + (if has("dependency") then {dependency, direct} else {} end)))}) | from_entries),
-        decisions: $dec.decisions, decisionsError: $dec.error, retrying: $retrying,
-        # The cards the host of each record gave back (the retried line of its stream): a blocked card among them waits for its turn,
-        # but one a Hold gave back (held true), which waits for its release.
-        retried: ($R // [] | map(. as $r | .retried | arrays | .[] | objects | select(.card | type == "string") | {repo: $r.repo, card, issue, held: (.held == true)}))}} end),
-   belt: (if $R == null then {error: $cerr, data: null} else {error: null, data: {cards: [$belt[] | select((pushFailed and (. as $c | any($landed[]; .repo == $c.repo and .card == $c.card))) | not)],
-        cap: ($R | cardcap),
-        # building: while a record is behind its card records, the cards building now: loop.json'"'"'s count for each
-        # such record (0 once its loop has exited: never the old belt'"'"'s), and for any other its cards on the belt not
-        # landed or landing (counted), as the page counts them; null when none is behind, and in byRepo for
-        # a record that is not. behind: those records.
-        building: (if $behind != [] then [$R[] | . as $r | first($behind[] | select(.repo == $r.repo) | .building | numbers)
-            // ([$belt[] | select(.repo == $r.repo and counted)] | length)] | add else null end),
-        snapshots: [$R[] | select(.snap.snapshotAt and .readAt) | {repo, at: .readAt, every: .snap.snapshotEvery, building: (.snap.summaryBuilding == true), failed: (.snap.snapshotFailed != null), down: (.live == false)}],
-        behind: [$behind[] | {repo, at}], pushes: [$R[] | . as $r | .snap as $s | (INDEX($landed[] | select(.repo == $r.repo); .card)) as $day
-          | {unreachable: ($r.unreachable == true),
-             landed: [($s.health.unpushed // [])[] | $day[.card] | objects | {card, name, title, time, usd, estimate, track: {steps: .track.steps}}],
-             pushing: $s.health.pushing, pushError: $s.health.pushError, fullTest: $s.fullTest,
-             control: ($s.control | {rules, landAs, prMerge}), packLandAs: $s.packLandAs, packPrMerge: $s.packPrMerge,
-             landingMerged: $s.health.landingMerged,
-             repo, lastPushAt: ($r.lastPushAt // null), unpushed: ($s.health.unpushed // null | if . == null then null else map(.title as $picked | {card, issue, name: (.name // null), sha: (.sha // null), since} + ($s.pushLandings[.card] // {}) | .title = (if (.title // "") == "" then $picked else .title end)) | few($r) end), suite: ($s.fullTest // null | if . == null then null elif .running != null then "running" else (.last.state // null) end), landingPr: ($s.health.landingPr // null | if (.number | type) == "number" then {number, cards, url: (.url // null)} else null end), checkRun: ($s.checkRun // null | if (.done | type) == "number" and (.all | type) == "number" then {name: (.name // null), done, all, failed: (.counts.failed // 0)} else null end)}], followups: [$R[] | .snap as $s | {repo, cards: [($s.queue.cards // []) | arrays | .[] | objects | select(.cardKind == "followup") | {card, cardKind, held: (.held == true), rule: (.rule // null), waitsFor: (.waitsFor // []), release: (.release // null)}], queue: [(($s.queue.order // []) + ($s.queue.holding // [])) | arrays | .[] | objects | select(.followup == true) | {issue, followup}]}],
-        byRepo: ($R | map(.repo as $p | {key: .repo, value: {cap: (.snap.health.builderCap | if type == "number" then . else null end),
-          building: (first($behind[] | select(.repo == $p) | .building | numbers) // null)}}) | from_entries)}} end),
-   landed: panel_landed($R; $cerr; $landed),
-   # Release: the main of each record as its Release panel shows it, and its whole-suite runs (release and suites of
-   # the snapshot; null from a snapshot from before them), with the address of its repository for the issue links.
-   release: (if $R == null then {error: $cerr, data: null} else {error: null, data: {records: ($R | map({repo, url: .repoUrl, release: (.snap.release // null), suites: (.snap.suites // null), suiteMachine: (.snap.control.suiteMachine // null), suiteMode: (.snap.control.suiteMode // null)}))}} end),
-   declined: panel_declined($R; $cerr),
-   # Belt 3D: the belt, Needs you, the queue (next, held, waiting) and the rows of Landed today, with step and split, so
-   # the page leaves out a split umbrella with the one rule of the Board (DASH_APP.splitUmbrella, as panels/landed.js LANDING),
-   # each card with what its lane, bay and details show.
-   belt3d: (if $R == null then {error: $cerr, data: null} else
-        def rounds: [arrays | .[] | objects | {round, verdict, counts: (.counts // null)}];
-        def track3: if type == "object" then {steps, at, since, tests: (.tests // null), files: (.files // null)} else null end;
-        def item($r): tag($r) | {repo, issue, title, url};
-        # The queue of a snapshot: an issue held (holding) is in held with what it waits on, and so is a waiting one a
-        # rule or the owner'"'"'s yes keeps from the pick (keptWaits); the snapshot'"'"'s queue.waiting lists neither.
-        def queue3($r): . as $s | ([.queue.holding | arrays | .[].issue]) as $h | .queue | {next: [.next[] | item($r)],
-          held: ([.holding | arrays | .[]] + [keptWaits($s)[] | select(.issue | IN($h[]) | not)] | map(item($r) + {waitsFor: (.waitsFor // [])})),
-          waiting: [.waiting | arrays | .[] | item($r) + {waitsFor: (.waitsFor // [])}]};
-        {error: null, data: {repos: [$R[].repo],
-        # The queue of each record apart while the queue of all is unknown (a record was not listed), as the Queue part has it.
-        byRepo: (if any($R[]; .snap.queue.next == null) then $R | map(. as $r | {key: .repo, value: {queue: (.snap | if .queue.next == null then null else queue3($r) end)}}) | from_entries else {} end),
-        # The track of a belt card has its records too, each step it took and when (name and at alone), so its lane
-        # shows when it went back a step; a fix the Done-when check on a reply started is marked (replyCheck), as it is
-        # part of the step of the session it checks, not a step back from Fix (track.jq).
-        belt: [$belt[] | {repo, card, issue, name: (.name // null), title, url, step, stepAt, landed: (.landed == true), waitsOn: (.waitsOn // null), usd, estimate: (.estimate == true),
-          turns: (.live.turns? // null), reviews: (.reviews | rounds), testSkip,
-          track: (.track | if type == "object" then track3 + {records: [.records | arrays | .[] | objects | {name, at: (.at // null)}
-            + (if (.reason | type) == "string" and (.reason | startswith("the Done-when check failed")) then {replyCheck: true} else {} end)]} else null end)}],
-        queue: (if any($R[]; .snap.queue.next == null) then null
-          else $R | map(. as $r | .snap | queue3($r)) | {next: map(.next[]), held: map(.held[]), waiting: map(.waiting[])} end),
-        needs: ([$waiting[] | . + {kind: "waiting", reason: "Visible change: \(.sentence // "no sentence")"}] + [$blocked[] | . + {kind: "blocked"}]
-          | map({repo, card, issue, name: (.name // null), title, url, kind, reason, since, reviews: (.reviews | rounds), usd: (.metrics.usd // null), estimate: (.metrics.estimate == true), track: (.track | track3), testSkip})),
-        landed: [$landed[] | {repo, card, issue, name: (.name // null), title, url, step, split: ((.split | objects | {result}) // null), time, usd, estimate: (.estimate == true), reviews: (.rounds | rounds), track: (.track | track3), testSkip}],
-        # What the deck behind the floor reads out: the host, its machine state (as the machine part has it) and the
-        # slots as the machine bar has them: the cards holding one of the machine'"'"'s (a landing card does; a card landed and
-        # waiting for its push holds none, nor does a card that only waits: idle) and the slots in force.
-        deck: {host: $conv.host, state: ($R | mstate), used: ([([$belt[] | select(.landed != true)] | length) - ($R | idle), 0] | max),
-          cap: ($R | slots)}}} end),
-   health: {error: null, data: {
-        host: {name: $conv.host, local: ($conv.local == true), reachable: $conv.reachable, error: $cerr}, stream: ($conv.stream // null),
-        records:(if $R == null then null else $R | map({repo, repoUrl: (.repoUrl // null), lastPushAt, steered, snapshotAt: (if (.snap.snapshotAt | type) == "string" then .readAt // null else null end), snapshotEvery: (.snap.snapshotEvery // null), snapshotFailed: (.snap.snapshotFailed // null), fullTest: (.snap.fullTest // null)} + (.snap.health | (if .dispatch then {dispatch} else {} end) + (if .recordError then {recordError} else {} end) + {loop, guard, state: (.state // null), newest, stuck, unpushed, pushing: (.pushing | if .unknown? then {unknown} elif type == "object" then {stale: (.stale == true)} else null end), pushError, pushFailingSince, gh, ghReached, diskFreeKb, builderCap, models, cycles: (.cycles // null), untimed: (.untimed // null), unchecked: (.unchecked // null), split: (.split // null), report: (.report // null), timesPlan: (.timesPlan // null), routes: (.routes // null), quarantined: (.quarantined // null), unknownRecords: (.unknownRecords // null), serviceOld: (.serviceOld // null), engineStopped: (.engineStopped // null), postCheckError, snapshotBuildP95: (.snapshotBuildP95 // null)} + (if .queueError then {queueError} else {} end) + (if .restartWait then {restartWait} else {} end) + (if has("trackerType") then {trackerType} else {} end) + (if has("trackerHealth") then {trackerHealth} else {} end)) + {flaky: (. as $r | .snap.flaky | arrays | map(. + {url: link($r)})) // null}) end),
-        # The limit'"'"'s readings since the reset are the Metrics part'"'"'s (limitHistory), not sent twice.
-        limit: ($lim.limit | if type == "object" then del(.history) else . end), limitError: $lim.error, limits: limitsOf($R), accounts: accountsOf($R), update: $upd, conveyorUpdate: $conveyorUpdate, cliVersions: (((try ($cliv | fromjson) catch null) | objects) // null),
-        # The plugin problems each Foreman noted, once under each of its projects (repo, as the project filter reads
-        # it), so a grouped Foreman'"'"'s show whichever of its projects is picked; the page shows each file once.
-        pluginBugs: [$fm.foremen | arrays | .[] | select((.pluginBugs | numbers) > 0) | . as $f | .projects[]
-          | {repo: ., projects: $f.projects, count: $f.pluginBugs, file: $f.pluginBugsFile, url: $f.pluginBugsUrl, notes: ($f.pluginNotes // [])}]}},
-   lanes: (if ($lanes.error // null) != null then {error: $lanes.error, data: null} else {error: null, data: {
-        records: ($lanes.records | map(.repo as $repo | .fast |= (if . != null and .present then . + {landing: landing(.; $repo)} else . end))),
-        cardsError: $cerr}} end),
-   cost: panel_cost($R; $cerr; $lim),
-   # The Board: the loop on the main of host.json, as the control record steers it (boardOf, above).
-   # Its checkRuns: the check run of each record whose pack names checks.progress, as its snapshot gives it, with its
-   # repo (a record that steers nothing runs checks too, so they come when no record is steered as well); no field
-   # when no pack names one.
-   # Each record has its Board and its Rules, so the page can steer every record on the host: the record on the main
-   # of host.json is the part itself, as before (repo null when none is), every record is named in repos (host.json
-   # order), and each other record is under others, by its repo, in the same shape.
-   board: (if $R == null then {error: $cerr, data: null} else
-      (if any($R[]; .snap | has("checkRun")) then {checkRuns: [$R[] | select(.snap.checkRun != null) | .snap.checkRun + {repo}]} else {} end) as $runs
-      | {error: null, data: (([$R[] | select(.steered)][0] | if . == null then {repo: null} else boardOf(.) end) + $runs
-          + {repos: [$R[].repo], others: ([$R[] | select(.steered | not) | {key: .repo, value: (boardOf(.) + $runs)}] | from_entries)})} end),
-   # cores: the cores kept for the user and the test slots left, the machine'"'"'s, the same in every record'"'"'s health
-   # (health'"'"'s cores, null from a snapshot from before it said).
-   rules: (if $R == null then {error: $cerr, data: null} else
-      {error: null, data: (([$R[] | select(.steered)][0] | if . == null then {repo: null} else rulesOf(.) end)
-          + {repos: [$R[].repo],
-             cores: ([$R[].snap.health.cores | objects][0] // null), others: ([$R[] | select(.steered | not) | {key: .repo, value: rulesOf(.)}] | from_entries)})} end),
-   # The Tests page, of the same records (repo null when none is steered; repos and others as the Board'"'"'s): each
-   # record'"'"'s tests (its snapshot'"'"'s, testspart() of conveyor/lib/testfiles.sh; null from a snapshot without it or
-   # whose pack does not read). Each run of a
-   # file is tagged with its card'"'"'s issue (the number that ends the card id) and that issue'"'"'s url, for its link (older runs: --older),
-   # and so is each of its Optimize issues (optimize: the Board'"'"'s filings, their state and proof numbers) and each of
-   # its failures (failures: its failed test steps, each with its issue) with its issue'"'"'s url.
-   tests: (if $R == null then {error: $cerr, data: null} else def runsOf($r): if type == "array" then map(. + {issue: ([.card | strings | capture("-(?<n>[1-9][0-9]{0,8})$").n | tonumber][0] // null)} | tag($r)) else . end;
-      # An Optimize issue no card took (open) that is not among the snapshot'"'"'s open issues was closed on GitHub (the
-      # Board'"'"'s Close its issue as done, or by hand): it is closed. With no list of open issues it stays as it is.
-      def shut($o): if $o != null and .state == "open" and (.issue | IN($o[]) | not) then .state = "closed" else . end;
-      def testsOf: . as $r | (.snap.open.issues | if type == "array" then [.[].issue] else null end) as $oi
-        | {repo, repoUrl: (.repoUrl // null), tests: (.snap.tests | if type != "object" then null
-        elif (.files | type) == "array" then .files |= map(if type == "object" then (.runs |= runsOf($r))
-          | if (.failures | type) == "array" then .failures |= map(if type == "object" then tag($r) else . end) else . end
-          | if (.optimize | type) == "array" then .optimize |= map(if type == "object" then tag($r) | shut($oi) else . end) else . end else . end) else . end),
-        testActions: ((.snap.testActions | objects | {limit, actions, models, debug}) // null), control: (.snap.control | objects // null), clis: ((.snap.modelSettings | objects | (.judge.clis // .reviewer.clis) | objects) // null),
-        flaky: (.snap.flaky | arrays // null), testMap: (.snap.testMap | objects // null),
-        healsOpen: ((.snap.selfheals | objects | ((.entries | arrays | map(objects | .id | strings)) // .openIds)) // null),
-        healsBatched: (.snap.selfheals | if type != "object" then null else
-          (((.batched | objects) // {}) + ((.docs | objects | .batched | objects) // {})
-          + ([((.dropped | arrays) // [])[] | objects | select((.id | type) == "string" and ((.dropped | objects | .why == "fixed"
-            and (((.batch | type) == "string" and .batch != "") or (.batch | type) == "number")
-            and (((.filed | type) == "string" and .filed != "") or (.filed | type) == "number")) // false))
-            | {key: .id, value: .dropped.filed}] | from_entries)) end)};
-      {error: null, data: (([$R[] | select(.steered)][0] | if . == null then {repo: null} else testsOf end)
-          + {repos: [$R[].repo], others: ([$R[] | select(.steered | not) | {key: .repo, value: testsOf}] | from_entries)})} end),
-   # The Benchmarks tab, of the same records (repo null when none is steered; repos and others as the Tests page'"'"'s):
-   # each record'"'"'s bench (its snapshot'"'"'s: the run in progress and the versions, conveyor/bench/swe.sh swe_board()) and
-   # drift (its snapshot'"'"'s latest drift watch, conveyor/bench/drift.sh). The runs and their results are read when the
-   # tab shows them (--bench).
-   bench: (if $R == null then {error: $cerr, data: null} else
-      def benchOf: {repo, bench: (.snap.bench | objects // null), drift: (.snap.drift | objects // null), guard: ((.snap.control | objects | .guard) // null)};
-      {error: null, data: (([$R[] | select(.steered)][0] | if . == null then {repo: null} else benchOf end)
-          + {repos: [$R[].repo], others: ([$R[] | select(.steered | not) | {key: .repo, value: benchOf}] | from_entries)})} end),
-   metrics: panel_metrics($R; $cerr; $lim; $at),
-   # The one Conveyor of the machine over every project, each project on its own, and each Foreman. The settings of
-   # the machine are those of the host file on the host, as the health of every record names them (health.machine;
-   # null from a host file that sets none, and from a snapshot from before it said). A card holds a slot from its
-   # pick to its landing, a landing card too (a landed card waiting for its push holds none), but while it only waits (idle):
-   # the machine'"'"'s count (room(), conveyor/lib/run.sh), not the card cap'"'"'s (counted). That count, with the machine cap, is
-   # the machine'"'"'s figure; each project'"'"'s own row gives the cards counted against its own cap (counted), or, while
-   # its snapshot is behind its card records, loop.json'"'"'s count ($behind), the same figure as the Belt panel'"'"'s.
-   machine: (if $R == null then {error: $cerr, data: null} else
-        def used: [([.snap.belt[] | select(.landed != true)] | length) - ([.] | idle), 0] | max;
-        def inforce: if type == "object" then {model: (.model // null), effort: (.effort // null)} else null end;
-        # dayUsd: the host file'"'"'s limit (whole dollars, 0 when off) the newest snapshot (health.time) read: another may be older than a change
-        # of it. The head'"'"'s state is mstate, but "paused by all-projects daily limit" while it would run and a project whose snapshot read that
-        # same limit, on, says it paused its picks today (machinedaywhy(), conveyor/lib/records.sh, counts today from local midnight): an old pause never
-        # pairs with a limit changed since, nor one read before today'"'"'s midnight with today'"'"'s spend. Today requires the newest snapshot'"'"'s day,
-        # and also before the snapshot'"'"'s health.dayEnds (the build host'"'"'s next local midnight, healthrun.py) when present, or this host'"'"'s local day when local.
-        def dayusd: (.snap.health.machine | objects | .dayUsd | numbers) // 0;
-        def today: .snap.day == ($R | max_by(.snap.health.time // "") | .snap.day)
-          and (((.snap.health.dayEnds | strings | fromdate?) // null) as $e
-               | if $e != null then ($at | fromdate) < $e
-                 elif $conv.local == true then .snap.day == $localDay
-                 else true end);
-        # A Foreman with its notes on its projects'"'"' blocked cards, read as Needs you reads them (given), at each publish: a note holds the role (the snapshot gives one only while the session
-        # that wrote it lives); lastNoteAt: its newest note'"'"'s time, kept after the note ends (foreman_notes, $fnt); a note that asks the owner nothing (Foreman has it) is waiting on it, its card named as Needs you names it (named(), panels/needs.js): a card of no issue (issue 0, a main-red fix) by its name, else its card id; any other by #<issue>.
-        def fmlive: . as $f | [$R[] | select(.repo | IN($f.projects | arrays | .[])) | . as $r | .snap.needsYou.blocked | arrays | .[] | objects | select(given($r) | not)
-          | select(.foreman | objects | .note | type == "string") | {repo: $r.repo, label: (if .issue == 0 then ((.name | strings | select(. != "")) // (.card | strings) // "#0") else "#\(.issue)" end), title, ask: (.foreman.ask == true)}] as $n | . + {held: (.held == true or ($n | length > 0)),
-          lastNoteAt: ([$f.projects | arrays | .[] | strings | $fnt[.] | strings] | max), waiting: (((.waiting | arrays) // []) + [$n[] | select(.ask | not) | "Foreman has it: \(.repo): \(.label) \(.title)"])};
-        ($R | if length == 0 then 0 else max_by(.snap.health.time // "") | dayusd end) as $dl |
-      {error: null, data: {host: $conv.host, dayUsd: $dl,
-        state: ($R | mstate | if . == "running" and $dl > 0 and any($R[]; dayusd == $dl and today and .snap.health.state == "paused by all-projects daily limit") then "paused by all-projects daily limit" else . end),
-        pauseUntil: (([$R[].snap.health.machine | objects][0] // null) | if .paused == true and (.pauseUntil | type) == "string" and .pauseUntil != "" then .pauseUntil else null end),
-        cap: ($R | slots), used: ([$R[] | used] | add), todayUsd: ([$R[].snap.cost.today] | total),
-        todayExact: ([$R[] | select(today) | .snap.cost.todayExact] | total), todayLeftOut: ([$R[].snap.cost.todayLeftOut | numbers] | add // 0), todayEstimate: ([$R[].snap.cost.todayEstimate | numbers] | add // 0), repos: [$R[].repo],
-        projects: [$R[] | . as $r | .snap as $s | {repo, state: ($s.health.state // null), reason: ($s.health.reason // null), loop: $s.health.loop,
-          mode: ($s.control.mode // null), pauseUntil: ($s.control.pauseUntil // null), cap: ($s.health.builderCap // null), guard: ($s.control.guard // null),
-          used: (first($behind[] | select(.repo == $r.repo) | .building | numbers) // ([$s.belt[] | select(counted)] | length)),
-          needs: (([$s.needsYou.waiting[], $s.needsYou.blocked[], ($s.needsYou.before | arrays | .[]), ($s.needsYou.pipeline | arrays | .[]), ($s.needsYou.farDeps | arrays | .[]), ($s.needsYou.shutDeps | arrays | .[]), ($s.needsYou.asks | arrays | .[]) | {card, issue, name: (.name // null), title}] | few($r))
-            + [$dec.decisions | arrays | .[] | select(.repo == $r.repo) | {repo, decision: .id, title: .question}]),
-          belt: ([$s.belt[] | select(.landed != true) | {card, issue, name: (.name // null), title, step}] | few($r)),
-          queue: ($s.queue.order | if . == null then null else map({issue, title}) | few($r) end),
-          held: ($s.queue.holding | if . == null then null else map({issue, title}) | few($r) end),
-          waiting: ($s.queue.waiting | if . == null then null else map({issue, title}) | few($r) end),
-          order: ($s.control.order // null), rules: ($s.control.rules // null),
-          models: ($s.modelSettings | if type == "object" then {builder: (.builder | inforce), reviewer: (.reviewer | inforce),
-            judge: ($s.control.judgeOn | if . == true then {on: true} + (($s.modelSettings.judge | inforce) // {model: null, effort: null})
-              elif . == false then {on: false} else null end)} else null end),
-          landedToday: $s.landedCount, todayUsd: $s.cost.today, todayLeftOut: ($s.cost.todayLeftOut | numbers // 0),
-          todayEstimate: ($s.cost.todayEstimate | numbers // 0)}],
-        foremen: ($fm.foremen | if type == "array" then map(objects | fmlive) else . end), foremenError: $fm.error, conveyorUpdate: $conveyorUpdate}} end)}'
-
-# panels_use_py -- true when the engine's pylib panel assembler is present beside this checkout/install.
-# In standalone Board mode without conveyor/pylib/snapshot/panels.py, panels() falls back to the local jq path.
-panels_use_py() {
-  [ -f "${HERE%/*/*}/conveyor/pylib/snapshot/panels.py" ]
-}
-
-# panels_jq_init [full|history] -- read HEALOFJQ and join PANELS_HISTORY_JQ and (unless history) PANELS_JQ on first use.
-panels_jq_init() {
-  local mode=${1:-full}
-  if [ -z "$HEALOFJQ" ]; then
-    HEALOFJQ=$(awk "/^HEALOFJQ='/ { on = 1 } on { print; if (/end;'\$/) exit }" "${HERE%/*/*}/conveyor/lib/heals.sh") || { HEALOFJQ=''; return 1; }
-    HEALOFJQ=${HEALOFJQ#HEALOFJQ=\'}; HEALOFJQ=${HEALOFJQ%\'}
-    [[ $HEALOFJQ == "def healof:"*"end;" ]] || { HEALOFJQ=''; echo "dashboard: HEALOFJQ not found in ${HERE%/*/*}/conveyor/lib/heals.sh" >&2; return 1; }
-  fi
-  if [ -z "$PANELS_HISTORY_JQ" ]; then
-    # shellcheck source=.claude/scripts/dashboard_panels_history.sh
-    . "$HERE/dashboard_panels_history.sh" || return 1
-    PANELS_HISTORY_JQ="$HEALOFJQ$_PANELS_HISTORY_DEFS_JQ$_PANELS_HISTORY_JQ"
-  fi
-  [ "$mode" != history ] || return 0
-  [ -z "$PANELS_JQ" ] || return 0
-  PANELS_JQ="$HEALOFJQ$_PANELS_HISTORY_DEFS_JQ$_PANELS_JQ"
-}
-
 # stream_conv -- the live feed's Conveyor part: stream.json, when dashboard_stream.py wrote it or stream-alive.json in the last STREAM_FRESH seconds (it
 # writes stream.json only on a change, the alive file after every line and every 10 s) and it holds a snapshot of every record. Nothing printed and 1 otherwise.
 STREAM_FRESH=60  # the newer of those files older than this: the live feed is not running
@@ -700,7 +239,6 @@ mtime_ns_max() {
 # is the live feed's, refreshed outside .publish.lock before panels() runs; only with no feed running is Conveyor read
 # here, by the one ssh command, and marked as no live one (stream.live false, heardAt the time of the read).
 render() {
-  panels_use_py || panels_jq_init || return 1
   NOW=$(date +%s)
   mkdir -p "$CACHE" || return 1
   RUN=$(mktemp -d "$OUT/.run.$$.XXXXXX") || return 1
@@ -758,52 +296,33 @@ render() {
 # panels [limit|history] -- {updatedAt, idleCycleSec, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json) and the kept note times (foreman_notes).
 # With `limit`, a line before it: limit.json's ({limit: the health part's usedPct and resetsAt, null with no limit; projection: the metrics part's limitProjection, each figure null when the cards were
 # not read}), from the same build call. With `history`, only the four historical panels (landed, metrics, cost, declined),
-# from conveyor.json and limit.json alone without building the other 11 panels or reading foreman_notes. It fails when the build fails or gives nothing (jq -e on the fallback). When conveyor/pylib/snapshot/panels.py is present (panels_use_py), python3 -S -m pylib.snapshot.panels builds the payload and reads update.json, conveyor-update.json, update-dismissed.json, cli-versions.json and plugin.json directly; otherwise panels() falls back to PANELS_JQ / PANELS_HISTORY_JQ. Once the kept parts exist, a --publish runs jq 2 times with Python (3 on the jq fallback), up to 4 (5 on the fallback) if stream.json changes mid-read and foreman_notes_merge() must re-merge.
+# from conveyor.json and limit.json alone without building the other 11 panels or reading foreman_notes.
+# pylib.snapshot.panels reads update.json, conveyor-update.json, update-dismissed.json, cli-versions.json and plugin.json directly.
+# Once the kept parts exist, a --publish runs jq 2 times, up to 4 if stream.json changes mid-read and foreman_notes_merge() must re-merge.
 # A record whose install (none: "") is not the one this Board runs from (board_install) is null: the service publishes
 # before its first --update, so a record kept from the last release, or from a checkout's Board, would name the wrong code.
 panels() {
   local mode=${1-} at fnt inst local_day board_root=${HERE%/*/*}
-  if panels_use_py; then
-    TZ=UTC printf -v at '%(%Y-%m-%dT%H:%M:%SZ)T' "$NOW"
-    if [ "$mode" = history ]; then
-      PYTHONPATH="$board_root/conveyor" python3 -S -m pylib.snapshot.panels \
-        --mode history --conv "$RUN/conveyor.json" --lim "$RUN/limit.json" --at "$at"
-      return
-    fi
-    fnt=$(foreman_notes) || fnt='{}'
-    inst=$(board_install)
-    printf -v local_day '%(%Y-%m-%d)T' "$NOW"
-    local lim_flag=()
-    [ "$mode" != limit ] || lim_flag=(--limit)
-    PYTHONPATH="$board_root/conveyor" python3 -S -m pylib.snapshot.panels \
-      --mode full --conv "$RUN/conveyor.json" --lim "$RUN/limit.json" \
-      --dec "$RUN/decisions.json" --lanes "$RUN/lanes.json" --fm "$RUN/foremen.json" \
-      --kinds "$HERE/dashboard_needs.json" --ctl0 "$board_root/conveyor/lib/control-defaults.json" \
-      --upd-file "$OUT/update.json" --conveyor-upd-file "$OUT/conveyor-update.json" \
-      --dismissed-file "$OUT/update-dismissed.json" --cli-versions-file "$OUT/cli-versions.json" \
-      --board-root "$board_root" \
-      --fnt "$fnt" --inst "$inst" --at "$at" \
-      --idle "${IDLE_CYCLE:-null}" --local-day "$local_day" "${lim_flag[@]}"
-    return
-  fi
+  TZ=UTC printf -v at '%(%Y-%m-%dT%H:%M:%SZ)T' "$NOW"
   if [ "$mode" = history ]; then
-    [ -n "${PANELS_HISTORY_JQ-}" ] || panels_jq_init history || return 1
-    jq -cne --slurpfile conv "$RUN/conveyor.json" --slurpfile lim "$RUN/limit.json" --arg at "$(iso "$NOW")" \
-      '$conv[0] as $conv | $lim[0] as $lim | {updatedAt: $at, panels: ('"$PANELS_HISTORY_JQ"')}'
+    PYTHONPATH="$board_root/conveyor" python3 -S -m pylib.snapshot.panels \
+      --mode history --conv "$RUN/conveyor.json" --lim "$RUN/limit.json" --at "$at"
     return
   fi
-  [ -n "${PANELS_JQ-}" ] || panels_jq_init || return 1
-  local upd cupd='' dism='' cliv='' pver='' two=''
-  [ "$mode" != limit ] || two=' | {limit: ((.panels.health.data.limit | objects | {usedPct, resetsAt}) // null),
-    projection: (.panels.metrics.data.limitProjection // {ptsPerHour: null, projectedPct: null, hoursToReset: null})}, .'
-  upd=$(cat -- "$OUT/update.json" 2>/dev/null) || upd=''; fnt=$(foreman_notes) || fnt='{}'
-  [ -f "$OUT/conveyor-update.json" ] && [ ! -L "$OUT/conveyor-update.json" ] && { cupd=$(cat -- "$OUT/conveyor-update.json" 2>/dev/null) || cupd=''; }
-  [ -f "$OUT/update-dismissed.json" ] && [ ! -L "$OUT/update-dismissed.json" ] && { dism=$(cat -- "$OUT/update-dismissed.json" 2>/dev/null) || dism=''; }
-  [ -f "$OUT/cli-versions.json" ] && [ ! -L "$OUT/cli-versions.json" ] && { cliv=$(cat -- "$OUT/cli-versions.json" 2>/dev/null) || cliv=''; }
-  [ -f "$board_root/.claude-plugin/plugin.json" ] && [ ! -L "$board_root/.claude-plugin/plugin.json" ] && { pver=$(cat -- "$board_root/.claude-plugin/plugin.json" 2>/dev/null) || pver=''; }
-  jq -cne --slurpfile conv "$RUN/conveyor.json" --slurpfile lim "$RUN/limit.json" --slurpfile dec "$RUN/decisions.json" --slurpfile lanes "$RUN/lanes.json" \
-    --slurpfile fm "$RUN/foremen.json" --arg upd "$upd" --arg cupd "$cupd" --arg dism "$dism" --arg cliv "$cliv" --arg pver "$pver" --arg boardRoot "$board_root" --argjson fnt "$fnt" --slurpfile kinds "$HERE/dashboard_needs.json" --slurpfile ctl0 "$board_root/conveyor/lib/control-defaults.json" --arg inst "$(board_install)" \
-    --arg at "$(iso "$NOW")" --argjson idle "${IDLE_CYCLE:-null}" --arg localDay "$(printf '%(%Y-%m-%d)T' "$NOW")" '$conv[0] as $conv | $lim[0] as $lim | $dec[0] as $dec | $lanes[0] as $lanes | $fm[0] as $fm | $kinds[0] as $kinds | (($ctl0[0].defaults.suiteMachine | objects) // null) as $sd0 | (((try ($upd | fromjson) catch null) | objects | select((.install // "") == $inst)) // null) as $upd | {updatedAt: $at, idleCycleSec: $idle, panels: ('"$PANELS_JQ"')}'"$two"
+  fnt=$(foreman_notes) || fnt='{}'
+  inst=$(board_install)
+  printf -v local_day '%(%Y-%m-%d)T' "$NOW"
+  local lim_flag=()
+  [ "$mode" != limit ] || lim_flag=(--limit)
+  PYTHONPATH="$board_root/conveyor" python3 -S -m pylib.snapshot.panels \
+    --mode full --conv "$RUN/conveyor.json" --lim "$RUN/limit.json" \
+    --dec "$RUN/decisions.json" --lanes "$RUN/lanes.json" --fm "$RUN/foremen.json" \
+    --kinds "$HERE/dashboard_needs.json" --ctl0 "$board_root/conveyor/lib/control-defaults.json" \
+    --upd-file "$OUT/update.json" --conveyor-upd-file "$OUT/conveyor-update.json" \
+    --dismissed-file "$OUT/update-dismissed.json" --cli-versions-file "$OUT/cli-versions.json" \
+    --board-root "$board_root" \
+    --fnt "$fnt" --inst "$inst" --at "$at" \
+    --idle "${IDLE_CYCLE:-null}" --local-day "$local_day" "${lim_flag[@]}"
 }
 # board_install -- the install this Board runs from, as update.json's install names it: nothing when its code is the
 # checkout it reads ($BOARD is $PP_MAIN/.claude, or not set); else the first 12 characters of the name of $BOARD's
@@ -862,7 +381,6 @@ publish() {
 # for those reads. stream_conv() and panels() run outside .publish.lock; publish() acquires the lock only to check
 # the (conv_ns, parts_ns, mode) stamp and atomically swap data.js and limit.json.
 republish() {
-  panels_use_py || panels_jq_init || return 1
   NOW=$(date +%s)
   RUN=$(mktemp -d "$OUT/.run.$$.XXXXXX") || return 1
   local p_ns c_ns c_ns2 l_ns
