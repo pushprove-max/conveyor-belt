@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>]
 #           | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>]
-#           | reopen <id> | list | rulings <term>... | growth <unit> <ruling-id> <subject> +<n>...
+#           | reopen <id> | list | rulings <term>...
 #           | digest [<YYYY-MM-DD>] [--no-picks | --picks <ledger>...]
 # digest: the owner's day's page; dashboard.sh writes it beside data.js.
 # answer records the answer in the ledger. --picker also writes the ruling log. No answer is delivered to any pane
@@ -14,11 +14,6 @@
 # and a row never credits someone with an answer they did not give. needsmain() (conveyor/lib/needsask.sh) dates a
 # release as the owner's only for a row marked `owner`.
 # add with no --unit records the live unit its id names (Decision 44).
-# growth <unit> <ruling-id> <subject> +<n>...: main records a test-count raise under the owner's grant (Decision 34). It
-# appends an answered row, `Unit <unit>: may it grow <subject> +<n>, ...?` answered `Yes (<ruling-id>)`, the row
-# new-test-count.sh's growth() ties a plan's `Subject growth:` line to. Refused, nothing written, from any checkout that
-# is not main's, so a Builder cannot grant itself a raise. An `answer` to a question that asks to grow a subject by +<n>
-# warns on stderr when the answer holds no ruling id; it never refuses.
 # rulings <term>...: the owner's earlier picker answers from the ruling log, for a plan author to read before it writes
 # a question. Void rows are left out; a term is plain text matched in any case on the question or the answer;
 # newest first, one line each, `<id> <et>: <question> -> <answer>`. Exit 0 with nothing printed when no row matches.
@@ -47,7 +42,7 @@
 # Test seams: CONVEYOR_MAIN; XDG_CONFIG_HOME (where the host file is); CONVEYOR_RULING_LOG.
 set -uo pipefail
 DIGEST_USAGE='digest [<YYYY-MM-DD>] [--no-picks | --picks <ledger>...]'
-USAGE="usage: decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>] | reopen <id> | list | rulings <term>... | growth <unit> <ruling-id> <subject> +<n>... | $DIGEST_USAGE
+USAGE="usage: decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>] | reopen <id> | list | rulings <term>... | $DIGEST_USAGE
 answer records the answer in the ledger without sending it to a pane or session. --question checks the question text.
 --picker requires --asked-at and --question. It reads the picker event from stdin and also writes the ruling log."
 case ${1:-} in
@@ -315,9 +310,6 @@ case "${1:-}" in
       printf '%s\n' "$ruling"
       exit 0
     fi
-    # A growth grant is read by its ruling id; an answer without one grants nothing, so say so now, never refuse.
-    ! jq -e --arg a "$3" '(.question | test("\\bgrow\\b.*[+][0-9]"; "i")) and ($a | test("r-[0-9]{8}-[0-9]{6}-[0-9a-z]+-[0-9a-z]+") | not)' <<<"$prev" >/dev/null \
-      || echo "decision: warning: $2 asks to grow a test count and the answer holds no ruling id (r-YYYYMMDD-HHMMSS-...), so new-test-count.sh will read it as no grant" >&2
     answered "$by" "$(jq -c --arg a "$3" --arg at "$(now)" '.answeredAt = $at | .answer = $a' <<<"$prev")" ;;
   reopen)
     # reopen <id>: a notification closed a chat ask without the owner's answer.
@@ -391,23 +383,6 @@ case "${1:-}" in
     [ $# -eq 1 ] || usage
     lock -s
     fold ;;
-  growth)
-    # growth <unit> <ruling-id> <subject> +<n>...: the write is main's alone (Decision 34).
-    [ $# -ge 5 ] && [ $(($# % 2)) = 1 ] || usage
-    unit=$2 rid=$3; shift 3
-    [[ $unit =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] && [[ $rid =~ ^r-[0-9]{8}-[0-9]{6}-[0-9a-z]+-[0-9a-z]+$ ]] || usage
-    list=""
-    while [ $# -gt 0 ]; do
-      [[ $1 =~ ^[A-Za-z0-9._-]+$ ]] && [[ $2 =~ ^\+[1-9][0-9]*$ ]] || usage
-      list="${list:+$list, }$1 $2"; shift 2
-    done
-    [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(cd -P "$PP_MAIN" 2>/dev/null && pwd -P)" ] || die "growth is written from main's checkout ($PP_MAIN) only, not from here; nothing written"
-    lock -x
-    cur=$(fold) || exit 1
-    id="growth-$unit-$(date -u +%Y%m%dT%H%M%SZ)"
-    ! jq -e --arg id "$id" 'any(.[]; .id == $id)' <<<"$cur" >/dev/null || die "decision $id already exists"
-    append "$(jq -cn --arg id "$id" --arg q "Unit $unit: may it grow $list?" --arg a "Yes ($rid)" --arg at "$(now)" --arg u "$unit" \
-      '{id: $id, askedAt: $at, question: $q, proposedDefault: "yes", source: "decision.sh growth", answeredAt: $at, answer: $a, unit: $u}')" ;;
   rulings)
     [ $# -ge 2 ] || usage
     shift
