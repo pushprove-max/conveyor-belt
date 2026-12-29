@@ -532,8 +532,8 @@ swipe it sideways to reach the other tabs.
 At 1620 pixels wide or less, the destinations have a row of their own below the name and buttons.
 On a tablet or phone, **Menu** holds the other buttons ([Control Tower v2](#control-tower-v2)).
 On a phone, the panels are in one column. Each button, tab, field and fold is large enough to tap with a finger. A wide table scrolls sideways in its panel. A long
-file path or command breaks onto the next line in its panel, for example in a Self-heals row, a Health row or a cell of
-the Cost panel's **Cost by card group and builder model** table.
+file path or command breaks onto the next line in a Self-heals or Health row.
+In the Cost panel's **Cost by card group and builder model** table, long headings and group names wrap within their cells.
 
 **User Guide**, in the top strip, opens the Conveyor user guide in a new browser tab. On a tablet or a phone, it is in **Menu**.
 
