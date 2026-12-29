@@ -117,7 +117,8 @@ class Speed(Shape):
             return False
         if not {"medians", "pairs", "wins"}.intersection(d):
             return "outcome" not in d or (d["outcome"] == "fail" and d["before"] is None and d["after"] is None)
-        return ({"medians", "pairs", "wins", "outcome"} <= d.keys() and len(d["pairs"]) in (3, 5)
+        # The first pair always counts. Later pairs can reuse a saved result.
+        return ({"medians", "pairs", "wins", "outcome"} <= d.keys() and 1 <= len(d["pairs"]) <= 5
                 and d["wins"] == sum(p["delta"] > 0 for p in d["pairs"]) and d["before"] == d["medians"]["base"]["cpu"]
                 and d["after"] == d["medians"]["change"]["cpu"])
 

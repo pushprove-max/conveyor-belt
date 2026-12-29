@@ -316,11 +316,11 @@ t_pairlive() {
     fail "watchdog missed live proof: $(cat "$wt.unfixed" "$T/$CASE/run.out")"
 }
 
-# Version 10 blocks must be retried once the paired check replaces the old proof.
+# Retry a block from the proof that counted saved passes.
 t_pairretry() {
   setup '[]'
   fx_in '
-    turncards() { echo "{\"card\":\"c7\",\"issue\":7,\"step\":\"blocked\",\"speedcheck\":10}"; }
+    turncards() { echo "{\"card\":\"c7\",\"issue\":7,\"step\":\"blocked\",\"speedcheck\":11}"; }
     locked() { echo "$*" >> "$STUB/retries"; }
     speedretry
     speedretry'
@@ -348,11 +348,16 @@ t_pairreplace() {
 # samples so the decision and the order of the two worktrees do not depend on load.
 sp_pairs() {
   local wt=$T/$CASE/cards/c7 expected=$1 order=$2 samples=$3 rec
+  local count=$((${#order} / 2))
   sp_plan "$wt"
   echo fast > "$wt/tests/slow.test.sh"
   echo split > "$wt/tests/new.test.sh"
   git -C "$wt" add -A || fail "stage planned split"
   echo "$samples" > "$STUB/samples"
+  if [ "${4-}" = cached ]; then
+    touch "$STUB/cache"
+    count=1
+  fi
   fx_in '
     cd "$CONVEYOR_MAIN" || exit 1
     wt="'"$wt"'"
@@ -364,6 +369,12 @@ sp_pairs() {
         cpu=$(cut -d" " -f"$((1 + $(tr -cd C < "$STUB/order" | wc -c)))" "$STUB/samples")
       fi
       printf %s "$side" >> "$STUB/order"
+      if [ -f "$STUB/cache" ] && [ -s "$1.reported" ]; then
+        while read -r _ f; do
+          printf "TESTRUN sec\t%s\t0.01\t0.01\n" "$f"
+        done < "$1.rerun" > "$1.reported"
+        return
+      fi
       : > "$1.reported"
       while read -r _ f; do
         case $f in
@@ -380,13 +391,60 @@ sp_pairs() {
   rec=$(st 'select(.step == "bugproof") | tojson' | tail -n 1)
   grep -q '"case":"hot".*"mod.sh:1".*"share setup".*"tests/helpers/mod.sh".*"real caller".*"check isolation"' "$STUB/brief" &&
     [ "$(cat "$STUB/order")" = "$order" ] &&
-    jq -e --arg want "$expected" --argjson n "$((${#order}/2))" '
+    jq -e --arg want "$expected" --argjson n "$count" '
       .result == $want and (.speed | .outcome == $want and .before == 5 and .into == ["tests/new.test.sh"]
       and (.pairs|length) == $n and .pairs[0].delta == (5 - .pairs[0].change.cpu)
       and .medians.change.wallSec == 6 and .medians.base.wallSec == 5)' <<<"$rec" >/dev/null &&
     git -C "$wt" diff --cached --name-only | grep -xF tests/new.test.sh >/dev/null &&
     { if [ "$expected" = ok ]; then [ "$RC" = 0 ]; else [ "$RC" != 0 ] && grep -q "$expected" "$wt.unfixed"; fi; } ||
     fail "expected $expected in $order, got $RC $(cat "$STUB/order" "$wt.unfixed" "$T/$CASE/run.out") $rec"
+}
+
+# With two real pairs, the higher middle value alone would reject a 25% saving.
+t_paireven() {
+  setup '[]'
+  fx_in '
+    pairscore <<EOF
+{"cpu":5,"wallSec":5}
+{"cpu":3,"wallSec":3}
+{"cpu":0,"wallSec":0}
+{"cpu":0,"wallSec":0}
+{"cpu":7,"wallSec":7}
+{"cpu":6,"wallSec":6}
+EOF'
+  [ "$RC" = 0 ] && tail -1 "$T/$CASE/run.out" | jq -e '
+    .outcome == "ok" and .before == 6 and .after == 4.5' >/dev/null ||
+    fail "expected the median of two real pairs: $(cat "$T/$CASE/run.out")"
+}
+
+# A saved pass on just one side drops its pair. Two lost deciders must not request another tiebreak.
+t_paircacheddeciders() {
+  setup '[]'
+  fx_in '
+    pairscore <<EOF
+{"cpu":5,"wallSec":10}
+{"cpu":3,"wallSec":20}
+{"cpu":5,"wallSec":1}
+{"cpu":6,"wallSec":2}
+{"cpu":5,"wallSec":10}
+{"cpu":3,"wallSec":20}
+{"cpu":5,"wallSec":10}
+{"cpu":0,"wallSec":1.9}
+{"cpu":0,"wallSec":0.9}
+{"cpu":3,"wallSec":20}
+EOF'
+  [ "$RC" = 0 ] && tail -1 "$T/$CASE/run.out" | jq -e '
+    .outcome == "inconclusive" and .reused == ["change 4","base 5"]
+    and [.pairs[].delta] == [2,-1,2]' >/dev/null ||
+    fail "expected three real pairs after the deciders: $(cat "$T/$CASE/run.out")"
+}
+
+# Saved passes after the first pair must not block a faster split.
+t_paircached() {
+  sp_pairs ok BCCBBC '2' cached
+  st 'select(.step == "bugproof") | .reason' |
+    grep -q 'base 2, change 2, base 3, change 3.*seems to reuse a saved result' ||
+    fail "missing saved runs in the proof line"
 }
 
 # Exact 20% and 1 s must pass. A consistent half-second saving must fail.

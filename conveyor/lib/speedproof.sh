@@ -163,17 +163,24 @@ speedbrief() { # <card> <worktree> <test file> <issue json>
 # Use milliseconds for both thresholds so an exact one-second saving survives subtraction.
 pairscore() { # one baseline and change sample per pair on stdin, in that order
   jq -cs '
-    def median: sort | .[length / 2 | floor];
+    def median: sort | (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2;
     def ms: . * 1000 | round;
     def med($key): map(.[$key]) | if any(.[]; . == null) then null else median end;
     def side: {cpu:med("cpu"), wallSec:med("wallSec"), caseSec:med("caseSec")};
-    . as $runs | [range(0; length; 2) | {base:$runs[.], change:$runs[.+1]}
+    # Keep the two medians paired even when only one tree reused a saved pass.
+    . as $runs | [range(0; length; 2) | {base:$runs[.], change:$runs[.+1]}] as $all
+    | [range(0; $all | length) as $i
+       | [ "base", "change" | . as $side | $all[$i][$side].wallSec
+           | select($i > 0 and . != null and . * 10 < $all[0][$side].wallSec)
+           | "\($side) \($i + 1)" ]] as $reused
+    | [range(0; $all | length) | select($reused[.] == []) | $all[.]
       | .delta = (((.base.cpu | ms) - (.change.cpu | ms)) / 1000)] as $pairs
     | ($pairs | length) as $n | ($pairs | map(select(.delta > 0)) | length) as $wins
     | ($pairs | map(.base) | side) as $b | ($pairs | map(.change) | side) as $a
     | {before:$b.cpu, after:$a.cpu, medians:{base:$b,change:$a}, pairs:$pairs, wins:$wins,
-       outcome:(if $n == 3 and $wins == 2 then "tiebreak"
-         elif $wins < (if $n == 3 then 3 else 4 end) then
+       reused:[$reused[][]],
+       outcome:(if ($all | length) == 3 and $n == 3 and $wins == 2 then "tiebreak"
+         elif $wins < ([$n,4] | min) then
            if $wins == 0 or ([$pairs[] | select(.delta < 0)] | length) > $n / 2 then "fail" else "inconclusive" end
          elif ($b.cpu | ms) - ($a.cpu | ms) >= 1000 and ($a.cpu | ms) * 5 <= ($b.cpu | ms) * 4 then "ok"
          else "fail" end)}'
@@ -306,9 +313,9 @@ splitstart() { # <worktree> <file> <the pack's test.command> <the pack's test.sp
 # recent runs (recentcpu()), not its old median. Version 6 lets a file that must be faster pass below the slowest of its recent runs (slowestrun()),
 # inside their spread (#1140). Version 7 times a merge into the file: the test files it keeps, changes or removes run without the change (#1573).
 # Version 8 holds a file kept whole to its run on main's code in the same step (#1864); version 9 so holds a merge that removes it. Version 10 keeps CPU seconds a later clock-only line erased (#2187).
-# Version 11 uses paired benchmarks for planned Optimize cards.
+# Version 11 uses paired benchmarks for planned Optimize cards. Version 12 excludes saved passes.
 # shellcheck disable=SC2034 # read by lib/card.sh and lib/speedretry.sh
-SPEEDCHECK=11
+SPEEDCHECK=12
 # The failures of speedproof()'s run (exit <exit>, read by testfails() from <worktree>.test) of test files other than
 # <file run>...: the run also runs the test files the change selects (a Board test file's links,
 # .conveyor/test-links.json), and a failure of one of them is not the run's own file's (#602). Prints them, each file
@@ -386,16 +393,19 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
         "Paired Optimize proof: \(.outcome). Faster in \(.wins) of \(.pairs | length) pairs. " +
         "Median totals before: \(.medians.base | times). After: \(.medians.change | times). " +
         (if .outcome == "inconclusive" then "The runs disagree. Keep the patch for another check."
-         else "The change must cut median CPU time by at least 20% and 1 CPU s." end)' <<<"$score") || return 1
+         else "The change must cut median CPU time by at least 20% and 1 CPU s." end) +
+        (if .reused == [] then "" else
+          " Reused runs: \(.reused | join(", ")). The project\u0027s test command seems to reuse a saved result."
+         end)' <<<"$score") || return 1
     else
       outcome=fail
       score='{"outcome":"fail","before":null,"after":null}'
       summary="Paired Optimize proof failed for $f. $(<"$2.unfixed")"
     fi
     printf '%s\n' "$summary" > "$2.unfixed" || return 1
-    [ "$outcome" = ok ] || why=$summary
     record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof "$outcome" \
-      "$(jq -c --arg r "$why" --arg f "$f" '{reason:$r,speed:(. + {file:$f,into:$ARGS.positional,
+      "$(jq -c --arg r "$summary" --arg f "$f" '
+        {reason:(if .outcome == "ok" and .reused == [] then "" else $r end),speed:(del(.reused) + {file:$f,into:$ARGS.positional,
         fix:(if $ARGS.positional == [] then "sped up" else "split" end)})}' --args "${@:5}" <<<"$score")" || return 1
     [ "$outcome" = ok ]
     return

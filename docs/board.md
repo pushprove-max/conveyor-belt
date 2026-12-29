@@ -4727,7 +4727,8 @@ The latest card's paired proof shows the median before and after, and CPU second
 A negative saving means the change cost more. CPU time, the sum of case times and wall clock time
 are separate. Cases can run together. A dash means the measurement is missing. See Timeline for
 earlier cards. Conveyor alternates the order of the runs. The median must fall by at least 20% and
-1 CPU second. All 3 pairs must improve. If 2 improve, Conveyor runs 2 more and requires 4 wins in 5.
+1 CPU second. Conveyor leaves out pairs where either run seems to reuse a saved result.
+All remaining pairs must improve. If 2 of 3 improve, Conveyor runs 2 more and requires 4 wins in 5.
 An **inconclusive** result keeps the change for review.
 
 More holds Explain the slowdown,

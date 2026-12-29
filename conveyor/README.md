@@ -1929,6 +1929,7 @@ re-run has the reason `passed on re-run: <file>: <case>, ...`. The Board draws s
 on re-run", and a later `reused` line keeps it so; a later non-reused Test step that passes on its first try clears the
 badge once it runs every file or case that had passed on re-run before review.
 
+When a `fail` line in `CONVEYOR_TEST_RERUN` names a file, `test.fileCommand` must run it even if it has a saved pass.
 What passed and what failed is told to the command in the file `CONVEYOR_TEST_RERUN` names (empty on a first run, but
 for the `ok` and `off` lines for each case kept off as flaky: Flaky tests, below):
 a line `change<TAB><id>` (the staged change it holds for), `base<TAB><commit>` and `tree<TAB><tree>` (what the next
@@ -3084,9 +3085,13 @@ It runs the baseline first in pairs one and three and the change first in pair t
 the target, any split files and the other tests that use the changed helpers. Conveyor also checks
 which tests read those helpers in their most recently used passes in `testcache/v1`.
 
+If a later run takes less than a tenth of the first run's wall time on the same tree, the proof line
+names the run and says the test command seems to reuse a saved result. Conveyor leaves that pair
+out of the count and the medians. It can judge the change on the first pair alone.
+
 The change must cut median total CPU time by at least 20% and at least 1 CPU second.
-It must win all three pairs. If it wins two, Conveyor runs two more pairs in alternating order.
-It then needs four wins out of five and the same savings across all five pairs.
+It must win all the pairs that count. If it wins two of three, Conveyor runs two more pairs in alternating order.
+With five measured pairs, it needs four wins and the same savings across all five pairs.
 A regression, a smaller saving or no wins at all fails the check. If the runs still disagree without a majority
 of losses, Conveyor reports `inconclusive` and keeps the patch.
 The `bugproof` record gives each pair's CPU saving in `speed.pairs` and the result in `speed.outcome`.

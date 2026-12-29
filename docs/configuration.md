@@ -466,6 +466,7 @@ lines of its own, then retry the card.
 
 A card never runs the whole suite. It runs each of its test files alone with the pack's `test.fileCommand`, or on the
 workers of `test.poolCommand`. With `test.fileCommand`, Conveyor adds the path of the file at the end of the command.
+When Conveyor asks `test.fileCommand` to run a failed file again, the command must run it even if it has a saved pass.
 With `test.poolCommand`, Conveyor sends each file path on the worker's stdin. The files run at the same time, each on a
 test slot of its own:
 a file uses the slot of the card's test run when no other file of the card uses it, else a free slot of the pool. A card never
