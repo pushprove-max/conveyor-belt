@@ -6,7 +6,9 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import stat
+import subprocess
 import sys
 from datetime import datetime, timedelta
 
@@ -378,6 +380,149 @@ def codex_history(cache_dir, cx, now):
         return None
     rows = _usage.record(path, int(at), cx["usedPct"], now) if at is not None else _usage.read_history(path)
     return [{"at": _usage.iso(a), "pct": p} for a, p in rows if start <= a <= now]
+
+
+ANTIGRAVITY_TIMEOUT = 20
+
+
+def parse_antigravity_usage(raw, now=None):
+    """Parse `agy -p /usage --output-format json` output into a list of group dicts, or raise ValueError."""
+    data = json.loads(raw) if isinstance(raw, str) else raw
+    cmd = data.get("command") if isinstance(data, dict) else None
+    cdata = cmd.get("data") if isinstance(cmd, dict) else None
+    groups_raw = cdata.get("groups") if isinstance(cdata, dict) else None
+    if not isinstance(groups_raw, list):
+        raise TypeError("missing command.data.groups")
+    groups = []
+    for grp in groups_raw:
+        if not isinstance(grp, dict) or not isinstance(grp.get("name"), str) or not grp["name"].strip():
+            raise ValueError("invalid usage group")
+        buckets = grp.get("buckets")
+        if not isinstance(buckets, list):
+            raise TypeError("missing group buckets")
+        week_pct = week_reset = five_pct = five_reset = None
+        for b in buckets:
+            if not isinstance(b, dict):
+                raise TypeError("invalid usage bucket")
+            win = b.get("window")
+            if win not in ("weekly", "5h"):
+                continue
+            frac = b.get("remaining_fraction")
+            if isinstance(frac, bool) or not isinstance(frac, (int, float)) or not (0.0 <= frac <= 1.0):
+                raise ValueError(f"invalid remaining_fraction for {win}")
+            reset = b.get("reset_time")
+            reset_s = reset if isinstance(reset, str) and reset else None
+            if reset_s is not None and now is not None:
+                ep = _usage.epoch(reset_s)
+                if ep is None:
+                    raise ValueError(f"invalid reset_time for {win}")
+                if ep <= now:
+                    continue
+            used = round((1.0 - float(frac)) * 100.0, 2)
+            if win == "weekly":
+                week_pct, week_reset = used, reset_s
+            else:
+                five_pct, five_reset = used, reset_s
+        groups.append({
+            "name": grp["name"].strip(),
+            "usedPct": week_pct,
+            "resetsAt": week_reset,
+            "fiveHour": {"usedPct": five_pct, "end": five_reset} if five_pct is not None else None,
+        })
+    return groups
+
+
+def _read_ag_cache(path):
+    try:
+        with open(path) as f:
+            kept = json.load(f)
+        return kept if isinstance(kept, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _ag_fresh(kept, now):
+    at = kept.get("at")
+    # Allow a small negative delta when another caller started slightly later and wrote the cache under the lock.
+    return isinstance(at, (int, float)) and -ANTIGRAVITY_TIMEOUT <= now - at < _usage.ACCOUNT_TTL
+
+
+def _live_ag_groups(groups, now):
+    if not isinstance(groups, list):
+        return groups
+    out = []
+    for grp in groups:
+        if not isinstance(grp, dict):
+            continue
+        item = dict(grp)
+        reset = item.get("resetsAt")
+        if isinstance(reset, str) and reset:
+            ep = _usage.epoch(reset)
+            if ep is None or ep <= now:
+                item["usedPct"] = None
+                item["resetsAt"] = None
+        five = item.get("fiveHour")
+        if isinstance(five, dict):
+            end = five.get("end")
+            if isinstance(end, str) and end:
+                ep = _usage.epoch(end)
+                if ep is None or ep <= now:
+                    item["fiveHour"] = None
+        out.append(item)
+    return out
+
+
+def _ag_response(kept, now):
+    return {"readAt": kept.get("readAt"), "groups": _live_ag_groups(kept.get("groups"), now),
+            "installed": True, "error": kept.get("error")}
+
+
+def antigravity(cache_dir, now, *, binary=None):
+    """Read Antigravity quota via `agy -p /usage --output-format json`, cached for ACCOUNT_TTL (5 min).
+
+    Serializes concurrent callers (e.g. live snapshots of two projects) under an exclusive file lock so `agy` runs
+    at most once per window. Returns None when `agy` is not installed. Keeps the previous valid groups/readAt beside
+    `error` on failure.
+    """
+    agy_bin = shutil.which(binary) if binary else shutil.which("agy")
+    if not agy_bin:
+        return None
+    path = os.path.join(cache_dir, "antigravity-limit.json")
+    kept = _read_ag_cache(path)
+    if _ag_fresh(kept, now):
+        return _ag_response(kept, now)
+    os.makedirs(cache_dir, exist_ok=True)
+    with open(path + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        kept = _read_ag_cache(path)
+        if _ag_fresh(kept, now):
+            return _ag_response(kept, now)
+        groups = reason = None
+        try:
+            r = subprocess.run([agy_bin, "-p", "/usage", "--output-format", "json"],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                               timeout=ANTIGRAVITY_TIMEOUT, check=False)
+            if r.returncode != 0:
+                reason = f"exit {r.returncode}"
+            else:
+                groups = parse_antigravity_usage(r.stdout, now)
+        except subprocess.TimeoutExpired:
+            reason = "timeout"
+        except OSError as e:
+            reason = f"exec failed: {e}"
+        except (ValueError, TypeError) as e:
+            reason = f"invalid output: {e}"
+        if groups is not None:
+            entry = {"at": now, "readAt": _usage.iso(now), "groups": groups, "error": None}
+        else:
+            prev_groups = kept.get("groups") if isinstance(kept.get("groups"), list) else None
+            prev_at = kept.get("readAt") if isinstance(kept.get("readAt"), str) else None
+            entry = {"at": now, "readAt": prev_at, "groups": prev_groups, "error": reason}
+        tmp = f"{path}.{os.getpid()}"
+        with _usage.private_open(tmp) as f:
+            json.dump(entry, f)
+        os.replace(tmp, path)
+    return _ag_response(entry, now)
 
 
 def billing(cache_dir):

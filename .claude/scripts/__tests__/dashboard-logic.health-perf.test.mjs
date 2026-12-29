@@ -30,7 +30,7 @@ const ctx = { window: { DASH_BENCH_PAGES: [], DASH_APP: { part: (name, fn) => { 
 for (const file of ['ct-shell-rules', 'health-snap']) {
   vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${file}.js`, import.meta.url), 'utf8'), ctx);
 }
-const { oldMs, installedCode, guardRow, counts, accounts } = parts['health-snap']();
+const { oldMs, installedCode, guardRow, counts, accounts, accountTitle, accountErrors } = parts['health-snap']();
 
 test('Performance rounds long waits into minutes and seconds without losing a zero or an isolated percentile', () => {
   const app = { bind: (fn) => fn() };
@@ -52,19 +52,91 @@ test('Health counts every fine check in the heading but only faults and warnings
   assert.equal(counts([2]).badge, 0);
 });
 
-test('Health combines two project seats with the host account without merging a local login or using stale usage', () => {
-  const a = { name: 'main', email: 'shared@example.com', usedPct: 40, readAt: '2026-12-20T00:00:00Z' };
+// Bug it catches (#4510): accounts() grouped by machine, so one email signed in on both machines produced two cards
+// instead of one shared limit with both machines' uses and the newest reading.
+test('Health merges one email across machines with both uses and matches a no-email limit on its own machine', () => {
+  const email = 'shared@example.com';
   const groups = accounts({ host: { name: 'build' }, accounts: { list: [
-    { ...a, machine: null }, { ...a, machine: 'build', fiveHourPct: 12, usedFor: ['cards of one: reviews'] },
+    { machine: null, name: 'main', email, usedPct: 35, fiveHourPct: 5, readAt: '2026-12-19T00:00:00Z', cards: false, others: false, usedFor: ["this machine's Foreman"] },
+    { machine: 'build', name: 'main', email, usedPct: 40, fiveHourPct: 12, readAt: '2026-12-20T00:00:00Z', cards: true, others: true, usedFor: ['cards of one: reviews'] },
   ] }, limits: [
     { repo: 'one', account: 'main', uses: ['review'], pct: 43, readAt: '2026-12-21T00:00:00Z' },
-    { repo: 'two', account: 'alias', email: a.email, uses: ['build'], pct: 30, readAt: '2026-12-19T00:00:00Z' },
+    { repo: 'two', account: 'alias', email, uses: ['build'], pct: 30, readAt: '2026-12-19T00:00:00Z' },
   ] }, [{ repo: 'one', guard: 95 }, { repo: 'two', guard: 95 }]);
-  assert.equal(groups.length, 2);
-  assert.deepEqual([...groups[1].seats], ['cards of one: reviews', 'cards of two: build and fix']);
-  assert.equal(groups[1].usedPct, 43);
-  assert.equal(groups[1].fiveHourPct, 12);
-  assert.deepEqual([...groups[1].guards], [95]);
+  assert.equal(groups.length, 1);
+  assert.deepEqual([...groups[0].seats], ["this machine's Foreman", 'cards of one: reviews', 'cards of two: build and fix']);
+  assert.equal(groups[0].usedPct, 43);
+  assert.equal(groups[0].fiveHourPct, 12);
+  assert.equal(groups[0].cards, true);
+  assert.equal(groups[0].others, true);
+  assert.deepEqual([...groups[0].guards], [95]);
+  assert.equal(accountTitle(groups[0], false, false), 'Claude limit');
+});
+
+// Bug it catches (#4510 E16): Health Status omitted an uncovered Board login in d.limit when accounts.list was empty
+// and d.limits held a separate build account email.
+test('Health includes an uncovered d.limit Board account and merges it when emails match', () => {
+  const separate = accounts({
+    host: { name: 'buildbox', local: false },
+    accounts: { list: [] },
+    limits: [{ repo: 'p0', account: 'work', email: 'build@example.com', pct: 68, readAt: '2026-12-29T18:00:00Z' }],
+    limit: { usedPct: 12, readAt: '2026-12-29T18:00:00Z', account: { email: 'board@example.com' } },
+  }, [{ repo: 'p0', guard: 90 }]);
+  assert.deepEqual(Array.from(separate, (a) => [a.email, a.usedPct]), [['build@example.com', 68], ['board@example.com', 12]]);
+
+  const same = accounts({
+    host: { name: 'buildbox', local: false },
+    accounts: { list: [] },
+    limits: [{ repo: 'p0', account: 'work', email: 'build@example.com', pct: 68, readAt: '2026-12-29T18:00:00Z' }],
+    limit: { usedPct: 12, readAt: '2026-12-29T18:00:00Z', account: { email: 'build@example.com' } },
+  }, [{ repo: 'p0', guard: 90 }]);
+  assert.deepEqual(Array.from(same, (a) => [a.email, a.usedPct]), [['build@example.com', 68]]);
+});
+
+// Bug it catches (#4510): readings without an email must stay separate across machines, and two emails must show each
+// email in the card title.
+test('Health keeps no-email logins separate across machines and puts each email in the title when there are two', () => {
+  const noEmail = accounts({ host: { name: 'build' }, accounts: { list: [
+    { machine: null, name: 'default', email: null, usedPct: 10 },
+    { machine: 'build', name: 'default', email: null, usedPct: 20 },
+  ] } });
+  assert.equal(noEmail.length, 2);
+  assert.equal(accountTitle(noEmail[0], true, false), 'Claude limit (default on this machine)');
+  assert.equal(accountTitle(noEmail[1], true, false), 'Claude limit (default on build)');
+
+  const twoEmails = accounts({ host: { name: 'build' }, accounts: { list: [
+    { machine: null, name: 'default', email: 'a@example.com', usedPct: 10 },
+    { machine: 'build', name: 'default', email: 'b@example.com', usedPct: 20 },
+  ] } });
+  assert.equal(twoEmails.length, 2);
+  assert.equal(accountTitle(twoEmails[0], true, false), 'Claude limit (a@example.com)');
+  assert.equal(accountTitle(twoEmails[1], true, false), 'Claude limit (b@example.com)');
+});
+
+// Bug it catches (#4510): a local cards:false reading hid an unknown host cards:null reading as Idle, and an expired
+// login on one machine lost its machine name when the other machine had the first or fresh reading.
+test('Health preserves unknown card use and names the failing machine on a cross-machine login error', () => {
+  const [account] = accounts({ host: { name: 'build' }, accounts: { list: [
+    { machine: null, name: 'default', email: 'shared@example.com', usedPct: 68, readAt: '2026-12-20T00:00:00Z', cards: false },
+    { machine: 'build', name: 'default', email: 'shared@example.com', usedPct: null, error: 'HTTP 401 Unauthorized', cards: null },
+  ] } });
+  assert.equal(account.cards, null);
+  assert.equal(account.errors[0].machine, 'build');
+  assert.deepEqual(Array.from(accountErrors(account, true), (e) => ({ ...e })), [{ label: 'default on build: Not read', where: 'build', error: 'HTTP 401 Unauthorized' }]);
+});
+
+// Bug it catches (#4510 E3): an HTTP 401 error on a login with a recent cached reading (under 15 min) was dropped,
+// hiding the expired login and machine name on a shared Claude card.
+test('Health keeps an expired login error even when its cached reading is fresh', () => {
+  const [account] = accounts({ host: { name: 'build' }, accounts: { list: [
+    { machine: null, name: 'default', email: 'shared@example.com', usedPct: 68, readAt: '2026-12-20T00:05:00Z', cards: false },
+    { machine: 'build', name: 'default', email: 'shared@example.com', usedPct: 68, readAt: '2026-12-20T00:00:00Z', error: 'HTTP 401 Unauthorized', cards: true },
+    { machine: 'build', name: 'other', email: 'shared@example.com', usedPct: 50, readAt: '2026-12-20T00:00:00Z', error: 'rate limited (429)', cards: false },
+  ] } }, [], () => false);
+  assert.equal(account.errors.length, 1);
+  assert.equal(account.errors[0].name, 'default');
+  assert.equal(account.errors[0].machine, 'build');
+  assert.equal(account.errors[0].error, 'HTTP 401 Unauthorized');
 });
 
 test('a second login cannot hide its error or leave older usage and reset figures on the shared account', () => {
@@ -125,3 +197,42 @@ test('oldMs: with no snapshotEvery the limit still counts the build time', () =>
   assert.equal(oldMs(null, null), 60000, 'with neither, one minute');
   assert.equal(oldMs(120, 168), 756000, 'with every');
 });
+
+// Bug it catches (#4510 E2): when a signed-out build login lost its email before the kept project snapshot did,
+// matching email first left the signed-out login on a second row.
+test('Health merges a signed-out login that lost its email into the matching email row', () => {
+  const groups = accounts({
+    host: { name: 'buildbox', local: false },
+    accounts: { list: [
+      { machine: null, name: 'default', email: 'shared@example.com', usedPct: 12, readAt: '2026-12-29T18:00:00Z' },
+      { machine: 'buildbox', name: 'work', email: null, error: 'HTTP 401' },
+    ] },
+    limits: [
+      { repo: 'p0', account: 'work', email: 'shared@example.com', pct: 68, readAt: '2026-12-29T18:05:00Z' },
+    ],
+  }, [{ repo: 'p0', guard: 90 }], () => false);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].email, 'shared@example.com');
+  assert.equal(groups[0].usedPct, 68);
+  assert.equal(groups[0].errors.length, 1);
+  assert.equal(groups[0].errors[0].error, 'HTTP 401');
+  assert.equal(groups[0].logins.length, 2);
+});
+
+// Bug it catches (#4510 E2): a signed-out login sharing a configDir under another alias in listedAs stayed on a second row.
+test('Health merges a signed-out login matched through listedAs', () => {
+  const groups = accounts({
+    host: { name: 'buildbox', local: false },
+    accounts: { list: [
+      { machine: 'buildbox', name: 'acct-b', listedAs: ['acct-a', 'acct-b'], email: null, error: 'HTTP 401' },
+    ] },
+    limits: [
+      { repo: 'p0', account: 'acct-a', email: 'shared@example.com', pct: 68, readAt: '2026-12-29T18:05:00Z' },
+    ],
+  }, [{ repo: 'p0', guard: 90 }], () => false);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].email, 'shared@example.com');
+  assert.equal(groups[0].usedPct, 68);
+  assert.equal(groups[0].errors[0].error, 'HTTP 401');
+});
+

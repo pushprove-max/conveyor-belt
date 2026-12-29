@@ -216,8 +216,8 @@ def dashboard():
 
 def cached_usage(host):
     folder = os.path.realpath(config_dir())
-    root = os.environ.get("XDG_CACHE_HOME") or common._home() + "/.cache"
-    _, kept = dashboard().account_cache(root + "/conveyor/accounts", folder)
+    usage = dashboard()
+    _, kept = usage.account_cache(usage.accounts_cache(common._home()), folder)
     body = kept.get("body")
     if any(isnum(common._field(common._field(body, key), "utilization")) for key in ("seven_day", "five_hour")):
         return body, kept.get("bodyAt", kept.get("at"))

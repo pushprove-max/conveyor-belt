@@ -182,6 +182,16 @@ def build(f, err):
                     out["codexLimit"] = usage
             except OSError as exc:
                 print(f"conveyor: cannot read Codex usage: {exc}", file=err)
+            agy_spec = f.clibin.get("antigravity") or ("agy" if "antigravity" in (f.clinames or "").split() else None)
+            agy_bin = f.which(agy_spec) if agy_spec else None
+            if agy_bin:
+                ag_cache = healthin.dashboard(f).accounts_cache(f.home, f.o.get("cache"))
+                try:
+                    ag = healthin.dashboard(f).antigravity(ag_cache, f.clock(), binary=agy_bin)
+                    if ag is not None:
+                        out["antigravityLimit"] = ag
+                except OSError as exc:
+                    print(f"conveyor: cannot read Antigravity usage: {exc}", file=err)
             # Only the build host has the plan and self-heal ledgers for this checkout.
             try:
                 out["cost"]["outside"] = healthin.dashboard(f).build_host_cost(f.st, f.clock())

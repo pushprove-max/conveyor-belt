@@ -20,9 +20,9 @@ window.DASH_APP.panel({
   id: 'health',
   title: 'Health',
   size: 'small',
-  reads: ['machine'],
   tab: 'overview',
   order: 3,
+  reads: ['machine', 'board', 'belt'],
   projects: true,  // filtered to one project, its record's checks and the limits of its accounts alone; the host, this machine's limit and the accounts stay the machine's
   rows: 'all',  // a figures panel: every check shows
   rowSelector: '.checks > dt',
@@ -411,8 +411,9 @@ window.DASH_APP.panel({
     }
     // An old reading says when it was read and how long ago ("from 9:00 AM, 6 h 00 min ago"):
     // its figures may no longer be true. Null for a newer one, or one with no time.
-    const old = (iso) => {
-      if (!ctx.text.oldReading(iso)) return null;
+    const old = (iso, force = false) => {
+      if (!force && !ctx.text.oldReading(iso)) return null;
+      if (!iso || Number.isNaN(Date.parse(iso))) return null;
       const s = h('span', 'detail');
       s.append(`from ${ctx.clock(iso)}, `, ctx.since(iso, ' ago'));
       return s;
@@ -439,36 +440,25 @@ window.DASH_APP.panel({
     if (d.limitError && !api && (!lim || !viaApi.length || viaApi.length < d.records.length))
       check('Usage limit', ctx.chip('Not read', 'warn'), error(d.limitError)).next = 'The Board tries again when it refreshes usage.';
     else if (!hasLimits && !api && !viaApi.length) check('Usage limit', ctx.chip('Not read', 'warn'), 'no reading').next = AGAIN;
-    // Codex's quota is its own reading: it shows whether or not Claude's was read.
-    if (Number.isFinite(lim?.codex?.usedPct)) {
-      const pct = lim.codex.usedPct;
-      check('Codex limit', ctx.chip(`${Math.round(pct)}% used`, pct >= 90 ? 'warn' : 'quiet'),
-        bar(pct, `${Math.round(pct)} percent of the Codex limit used`), old(lim.codex.readAt)).next =
-        "Pick another reviewer on the Rules tab, or wait for Codex's reset.";
-    }
     // Every Claude account read, on this machine and on the Conveyor host, each with its own figures and what it is
     // used for. The email is shown here only.
     const acc = d.accounts && typeof d.accounts === 'object' ? d.accounts : null;
     // An account no card runs on (cards false) is one dim row with its reading and no next step: it has no work to
     // move. One the cards run on is told to move its work on the Rules tab only when the Rules tab has another account
     // to move it to (others); else to wait for its reset and where an account is added.
-    accounts.forEach((a) => {
-      const used = Number.isFinite(a.usedPct), age = used ? old(a.readAt) : null;
-      const idle = a.cards === false && !a.hasLimit;
-      if (api && !used && !a.errors.length && !a.usedFor && a.hasLimit) return;
-      const where = a.machine || 'this machine';
+    const shownAccounts = accounts.filter((a) => !(api && !Number.isFinite(a.usedPct) && !a.errors.length && !a.usedFor && a.hasLimit));
+    shownAccounts.forEach((a) => {
+      const used = Number.isFinite(a.usedPct), age = used ? old(a.readAt) : null, idle = a.cards === false && !a.hasLimit;
       // An expired login is the Board's own sentence, the host's error under "Raw error"; any other error is the host's (error()).
-      const why = a.errors.flatMap(({ name, error: message }) => [
-        name !== a.name || used ? `${name}: Not read` : null,
-        ...(/^HTTP 401\b/.test(message)
-          ? [`this login has expired: sign in again on ${where}`, { tail: message.trim(), label: 'Raw error' }] : error(message)),
-      ]);
+      const why = snap.accountErrors(a, used).flatMap(({ label, where, error: message }) => [label,
+        ...(snap.isAuthError(message)
+          ? [`this login has expired: sign in again on ${where}`, { tail: message.trim(), label: 'Raw error' }] : error(message))]);
       const unread = !used || (why.length && a.usedPct < 90);
       const chip = unread ? ctx.chip(used ? 'Login error' : 'Not read', idle ? 'quiet' : 'warn')
         : idle ? ctx.chip('Idle', 'quiet') : a.usedPct >= 90 ? ctx.chip('Nearly used up', 'bad')
           : age ? ctx.chip('Old reading', 'warn') : ctx.chip('Active', 'ok');
       const seats = [...a.seats].join(' · ') || (a.usedFor == null ? 'the Board does not know its use: it did not read the records' : '');
-      const row = check(a.name + (a.machine || here ? '' : ' on this machine'), chip,
+      const row = check(snap.accountTitle(a, shownAccounts.length > 1, here), chip,
         [a.email || 'no email recorded', seats].filter(Boolean).join(' · '), age, why);
       if (used) {
         const pct = Math.round(a.usedPct), meter = bar(a.usedPct, `${pct} percent of the 7-day limit used`);
@@ -490,6 +480,15 @@ window.DASH_APP.panel({
         : a.usedPct < 90 && age ? OLD_NEXT
         : a.others === true ? "Move this account's work to another on the Rules tab, or wait for its reset."
         : ['Wait for its reset. To move its work to another account, add one to ', h('code', null, 'accounts'), ` in ${ctx.machine === 'the build machine' ? "the build machine's" : 'the'} host file (`, doc, ').'];
+    });
+    // Codex and Antigravity quotas follow Claude, from the shared usageRows() source (parts/belt-rules.js).
+    const cliRows = window.BELT_RULES.usageRows(window.DASH_APP.partData('machine'), window.DASH_APP.partData('board'), d, window.DASH_APP.partData('belt')?.cards, null, window.DASH_APP.use('seat-menus', {}));
+    snap.cliCards(cliRows).forEach((c) => {
+      const failed = Boolean(c.error), age = c.pct !== null || Number.isFinite(c.fiveHourPct) ? old(c.readAt, failed) : null;
+      const v = snap.cliCardView(c, Boolean(age), failed, ctx.when, OLD_NEXT);
+      const row = check(c.title, ctx.chip(...v.chip), c.detail || null, age, c.error ? error(c.error) : null);
+      if (v.hasAny) row.dd.append(bar(v.shownPct, v.barLabel), h('span', 'detail', v.stats.join(' · ')));
+      row.next = v.next;
     });
     if (acc && acc.error) check(d.host.local === true ? 'Accounts' : 'Host accounts', ctx.chip('Not read', 'warn'), error(acc.error)).next = 'The Board reads them again in about a minute.';
     const billing = new Set(rows.slice(billingStart));

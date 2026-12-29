@@ -88,8 +88,10 @@ from dashboard_limit_pricing import (  # noqa: F401
     write_rate,
 )
 from dashboard_limit_requests import (  # noqa: F401
+    ANTIGRAVITY_TIMEOUT,
     CARD_DIR,
     CODEX_TAIL,
+    antigravity,
     api_week,
     billing,
     cache_day,
@@ -105,6 +107,7 @@ from dashboard_limit_requests import (  # noqa: F401
     covered,
     gone,
     model_calls,
+    parse_antigravity_usage,
     request_cache_scope,
     requests,
     reuses,
@@ -123,6 +126,7 @@ from dashboard_limit_usage import (  # noqa: F401
     account_email,
     account_reading,
     accounts,
+    accounts_cache,
     active_folder,
     closing_root,
     config_folders,
@@ -284,6 +288,23 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
     else:
         out["codex"]["subscription"] = _requests.codex_subscription(sessions)
     out["codex"]["history"] = _requests.codex_history(cache_dir, out["codex"], now)
+    host = {}
+    if os.environ.get("PP_HOST"):
+        try:
+            with open(os.environ["PP_HOST"]) as f:
+                host = json.load(f)
+        except FileNotFoundError:
+            pass  # A checkout without a host file has no configured lanes.
+    ag = readings.get("antigravity")
+    if ag is None:
+        engine = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
+        if engine not in sys.path:
+            sys.path.insert(0, engine)
+        from pylib import local_checkout as lc
+        # Only run local agy on a single-machine setup; remote Board machines only report what the build host sends.
+        if not lc.is_remote_host(host):
+            ag = _requests.antigravity(_usage.accounts_cache(), now)
+    out["antigravity"] = ag
     # The subscription keys above are the same in both modes; API mode adds its own block beside them.
     mode, limit = _requests.billing(cache_dir)
     out["billing"] = mode
@@ -313,13 +334,6 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
         return None if source is None else [r for r, (cwd, _) in zip(source, locations) if _requests.under(cwd, roots)]
 
     today = _requests.api_week(None, local(rows, places), now, local(cx, cx_places), bool(lost), midnight)
-    host = {}
-    if os.environ.get("PP_HOST"):
-        try:
-            with open(os.environ["PP_HOST"]) as f:
-                host = json.load(f)
-        except FileNotFoundError:
-            pass  # A checkout without a host file has no configured lanes.
     checkout = roots[0] if roots else None
     holders = _usage.project_states(host, checkout)
     # Each terminal profile belongs exclusively to the Foreman, even before it saves a thread ID.

@@ -83,6 +83,33 @@
     }
     return meter(l.usedPct, 100, labelText);
   }
+  function weeklyMetersEl(v) {
+    const ms = Array.isArray(v.weeklyMeters) && v.weeklyMeters.length ? v.weeklyMeters : null;
+    if (!ms) return weeklyMeter(v.limit);
+    const box = line('weekly-meters');
+    for (const m of ms) {
+      const hasWeek = m.pct !== null, hasFive = !hasWeek && Number.isFinite(m.fiveHourPct);
+      if (!hasWeek && !hasFive) {
+        box.append(dim(join(`${m.shortLabel} · Not read`, m.error)));
+        continue;
+      }
+      const shownPct = hasWeek ? m.pct : m.fiveHourPct;
+      const pctText = hasWeek ? `${m.pct}%` : `${m.fiveHourPct}% (5h)`;
+      const resetAt = hasWeek ? m.resetsAt : m.fiveHourEnd;
+      const hasReset = resetAt && Number.isFinite(Date.parse(resetAt));
+      const isOld = Boolean(m.error || (m.readAt && text.oldReading(m.readAt)));
+      const hasReadAt = m.readAt && Number.isFinite(Date.parse(m.readAt));
+      const textEl = h('span', 'mono');
+      textEl.append(
+        `${m.shortLabel} ${pctText}`,
+        ...(isOld ? [' · Old reading', ...(hasReadAt ? [' ', ageSpan('', m.readAt, { suffix: ' ago' })] : [])]
+          : hasReset ? [' · ', ageSpan('', resetAt, { mode: 'left' })] : []),
+        ...(m.error ? [' · ', m.error] : []),
+      );
+      box.append(meter(shownPct, 100, textEl, `${m.shortLabel} ${pctText}`));
+    }
+    return box;
+  }
   function machineDetails(machine, v) {
     machine.replaceChildren();
     const field = (name, content) => machine.append(dim(name), content);
@@ -97,7 +124,7 @@
         ? part('bad', join(v.groups.length > 1 && g.repo, 'Fault: ' + g.testsFault))
         : part('', join(v.groups.length > 1 && g.repo, g.map || 'Not read')));
     }
-    field('Weekly', weeklyMeter(v.limit));
+    field('Weekly', weeklyMetersEl(v));
     machine.title = v.details;
   }
   function status(out, v) {

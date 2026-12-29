@@ -887,7 +887,7 @@ class Routes(unittest.TestCase):
     def test_guard_outage_does_not_hide_a_hold_or_pause_after_reset(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(hostcli.time, "time", return_value=NOW), \
                 mock.patch.dict(os.environ, XDG_CACHE_HOME=d), mock.patch.object(hostcli, "subaccts") as seats:
-            f = mock.Mock(st=d, home=d, code=CONVEYOR, github=d)
+            f = mock.Mock(st=d, home=d, code=CONVEYOR, github=d, o={})
             f.tun.return_value = 600
             c = {"guard": 80}
             h = hostcli.Host(f, c)

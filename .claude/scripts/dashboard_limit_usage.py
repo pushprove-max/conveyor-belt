@@ -296,12 +296,18 @@ def foreman_sessions(host, checkout, *, history=False):
 def snapshot_usage(snapshot, now):
     """Keep the newest live window per login across the projects in one Board collect."""
     account = active_folder()
-    claude, codex = {}, {}
+    claude, codex, antigravity = {}, {}, None
     for record in snapshot.get("records") or []:
         snap = record.get("snap") or {}
         cx = snap.get("codexLimit") or {}
         if (epoch(cx.get("resetsAt")) or 0) > now and (epoch(cx.get("readAt")) or 0) > (epoch(codex.get("readAt")) or 0):
             codex = cx
+        ag = snap.get("antigravityLimit")
+        if isinstance(ag, dict):
+            ag_at = epoch(ag.get("readAt")) or 0
+            cur_at = epoch(antigravity.get("readAt")) or 0 if antigravity else 0
+            if antigravity is None or ag_at > cur_at or (ag_at == cur_at and ag.get("error") and not antigravity.get("error")):
+                antigravity = ag
         for row in snap.get("limits") or []:
             email, pct = row.get("email"), row.get("pct")
             at = epoch(row.get("readAt"))
@@ -313,8 +319,13 @@ def snapshot_usage(snapshot, now):
                     "five_hour": {"utilization": row.get("fiveHourPct"), "resets_at": row.get("fiveHourResetsAt")}}
             claude[email] = {"body": body, "bodyAt": at}
     active = claude.get(account["email"])
-    return {"account": account, "claude": claude, "codex": codex,
+    return {"account": account, "claude": claude, "codex": codex, "antigravity": antigravity,
             "skip": bool(active and now - active["bodyAt"] < ACCOUNT_TTL)}
+
+
+def accounts_cache(home=None, cache=None):
+    base = cache if cache is not None else os.environ.get("XDG_CACHE_HOME")
+    return os.path.join(base or os.path.join(home or os.path.expanduser("~"), ".cache"), "conveyor", "accounts")
 
 
 def collected_usage():
@@ -382,7 +393,9 @@ def accounts(cache_dir, now, usage_file=None):
         else:
             kept = account_reading(cache_dir, folder, now)
         if host and host["bodyAt"] > (kept.get("bodyAt") or 0):
-            kept = host
+            # A newer reading from the build machine must not hide this machine's login/refresh error (e.g. HTTP 401).
+            local_err = kept.get("error")
+            kept = {**host, "error": local_err} if local_err and local_err != "not read yet" else host
         body = kept.get("body") if isinstance(kept.get("body"), dict) else {}
         seven, five = body.get("seven_day") or {}, body.get("five_hour") or {}
         num = lambda v: v if isinstance(v, (int, float)) else None

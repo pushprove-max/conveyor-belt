@@ -211,7 +211,8 @@ export type Fast = { state: 'none' | 'unread' | 'norecord' | 'config' } | { stat
 export type Research = { state: 'none' } | { state: 'ok'; lastAt: number | null }
 // projectedPct: the limit file's projection.projectedPct, the used percent the limit reaches at the reset at the rates of
 // the last 24 hours; absent when the file gives none.
-export type Limit = { pct: number; resetsAt: number; readAt: number | null; stale: boolean; projectedPct?: number }
+export type CliLimit = { cli: 'claude' | 'codex' | 'antigravity'; label: string; pct: number | null; resetsAt: number | null; fiveHourPct?: number | null; fiveHourResetsAt?: number | null; readAt: number | null; stale: boolean; error?: string | null }
+export type Limit = { pct: number | null; resetsAt: number | null; readAt: number | null; stale: boolean; projectedPct?: number; clis?: CliLimit[] }
 // One window of the snapshot's metrics.rates (h24 or d7), for the METRICS lines: its figures per running hour, those of
 // the period before (prev), and the Board's read (.claude/dashboard/parts/metrics-read.js) of the dollars, share and
 // dollars per landed card of each model step (build, review, judge, fix), the median and 90th percentile of each step's
@@ -854,9 +855,57 @@ export const parseLimit = (text: string): Limit | null => {
     const pct = num(l?.usedPct)
     const resetsAt = time(l?.resetsAt)
     const projectedPct = num(j?.projection?.projectedPct)
-    return pct === null || resetsAt === null ? null : {
-      pct, resetsAt, readAt: time(l.readAt), stale: l.reading === 'stale',
+    const clis: CliLimit[] = []
+    const claudeRows = Array.isArray(j?.claude) ? j.claude.filter((c: unknown): c is Record<string, unknown> => Boolean(c && typeof c === 'object')) : []
+    if (claudeRows.length) {
+      for (const c of claudeRows) {
+        const acct = typeof c.account === 'string' && c.account ? c.account : null
+        const label = claudeRows.length > 1 && acct ? `Claude (${acct})` : 'Claude'
+        clis.push({
+          cli: 'claude', label, pct: num(c.usedPct), resetsAt: time(c.resetsAt),
+          readAt: time(c.readAt), stale: c.reading === 'stale',
+          error: typeof c.error === 'string' ? c.error : null,
+        })
+      }
+    } else if (pct !== null) {
+      clis.push({ cli: 'claude', label: 'Claude', pct, resetsAt, readAt: time(l?.readAt), stale: l?.reading === 'stale' })
+    }
+    if (j?.codex && typeof j.codex === 'object') {
+      const cxFive = j.codex.fiveHour && typeof j.codex.fiveHour === 'object' ? j.codex.fiveHour : null
+      clis.push({
+        cli: 'codex', label: 'Codex', pct: num(j.codex.usedPct), resetsAt: time(j.codex.resetsAt),
+        fiveHourPct: num(cxFive?.usedPct), fiveHourResetsAt: time(cxFive?.end),
+        readAt: time(j.codex.readAt), stale: false,
+      })
+    }
+    if (j?.antigravity && typeof j.antigravity === 'object') {
+      type AgGroup = { name: string; usedPct?: unknown; resetsAt?: unknown; fiveHour?: { usedPct?: unknown; end?: unknown } | null }
+      const ag = j.antigravity, groups: unknown[] = Array.isArray(ag.groups) ? ag.groups : []
+      // limit_summary() (conveyor/pylib/snapshot/panels.py) filters Antigravity groups using configured seat models.
+      const shown = groups.filter((g): g is AgGroup =>
+        Boolean(g && typeof g === 'object' && typeof (g as { name?: unknown }).name === 'string'))
+      if (shown.length) {
+        for (const g of shown) {
+          clis.push({
+            cli: 'antigravity', label: shown.length > 1 ? `Antigravity (${g.name})` : 'Antigravity',
+            pct: num(g.usedPct), resetsAt: time(g.resetsAt),
+            fiveHourPct: num(g.fiveHour?.usedPct), fiveHourResetsAt: time(g.fiveHour?.end),
+            readAt: time(ag.readAt), stale: Boolean(ag.error), error: typeof ag.error === 'string' ? ag.error : null,
+          })
+        }
+      } else {
+        clis.push({
+          cli: 'antigravity', label: 'Antigravity',
+          pct: null, resetsAt: null,
+          readAt: time(ag.readAt), stale: Boolean(ag.error), error: typeof ag.error === 'string' ? ag.error : null,
+        })
+      }
+    }
+    if (!clis.length) return null
+    return {
+      pct, resetsAt, readAt: time(l?.readAt), stale: l?.reading === 'stale',
       ...(projectedPct === null ? {} : { projectedPct }),
+      clis,
     }
   } catch { return null }
 }
@@ -1325,16 +1374,69 @@ const loopSegs = (snap: Snap): Seg[] => (loopText(snap) ? [{ t: ' · ' }, { t: l
 // is short: headerModel); then the weekly limit with its reset, and the counts on the belt and queued, and the
 // follow-ups figures (followParts()).
 const queuedText = (snap: Snap) => (snap.queue === null ? 'queue not read' : `${snap.queue.length}${snap.queueMore ? '+' : ''} queued`)
+const isLimitOld = (c: CliLimit, now: number): boolean => {
+  const rAt = c.pct !== null ? c.resetsAt : (c.fiveHourResetsAt ?? c.resetsAt)
+  return c.stale || (rAt !== null && rAt <= now) || c.readAt === null || now - c.readAt > 15 * 60 * 1000
+}
+const limitClisOf = (s: State): CliLimit[] => (!s.limit ? [] : s.limit.clis?.length ? s.limit.clis
+  : [{ cli: 'claude', label: 'Claude', pct: s.limit.pct, resetsAt: s.limit.resetsAt, readAt: s.limit.readAt, stale: s.limit.stale }])
+const cliSegs = (c: CliLimit, now: number, withReset = false): Seg[] => {
+  const hasFive = c.pct === null && c.fiveHourPct !== null && c.fiveHourPct !== undefined
+  const value = c.pct !== null ? c.pct : hasFive ? c.fiveHourPct! : null
+  if (value === null) return [{ t: `${c.label} not read`, d: true }]
+  const rAt = c.pct !== null ? c.resetsAt : (c.fiveHourResetsAt ?? null)
+  const r = withReset && rAt !== null ? resetIn(rAt, now) : ''
+  return [
+    { t: `${c.label} ${Math.round(value)}%${hasFive ? ' (5h)' : ''}${isLimitOld(c, now) ? ' (old)' : ''}`, c: value >= 90 ? C.you : C.cost },
+    ...(r ? [{ t: ` · resets ${r}`, d: true }] : []),
+  ]
+}
 const limitLine = (s: State): Line => {
   if (!s.limit) return [{ t: 'weekly limit not read', d: true }]
-  const { pct, resetsAt, readAt, stale } = s.limit
-  const old = stale || resetsAt <= s.now || readAt === null || s.now - readAt > 15 * 60 * 1000
-  const r = resetIn(resetsAt, s.now)
-  return [{ t: 'weekly limit ', d: true }, { t: `${Math.round(pct)}%${old ? ' (old)' : ''}`, c: pct >= 90 ? C.you : C.cost },
-    ...(r ? [{ t: ` · resets ${r}`, d: true }] : [])]
+  const clis = limitClisOf(s)
+  return [
+    { t: 'weekly: ', d: true },
+    ...clis.flatMap((c, i) => (i ? [{ t: ', ', d: true }, ...cliSegs(c, s.now)] : cliSegs(c, s.now, clis.length === 1))),
+  ]
+}
+const limitLines = (s: State, w: number): Line[] => {
+  if (!s.limit) return wrapParts(['weekly limit not read'], w, '', ' ', { d: true })
+  const clis = limitClisOf(s)
+  if (clis.length <= 1) return wrapParts(plain(limitLine(s)).split(' · '), w, '', ' · ', { d: true })
+  const parts = clis.map((c, i) => `${i === 0 ? 'weekly: ' : ''}${plain(cliSegs(c, s.now))}`)
+  return wrapParts(parts, w, '', ', ', { d: true })
+}
+const limitMetersModel = (s: State, w: number): Line[] => {
+  if (!s.limit) return [fitWidth([{ t: 'Weekly: not read', d: true }], w)]
+  const rows: Line[] = [[{ t: 'Weekly', d: true }]]
+  for (const c of limitClisOf(s)) {
+    const hasWeek = c.pct !== null
+    const hasFive = !hasWeek && c.fiveHourPct !== null && c.fiveHourPct !== undefined
+    const right: Line = hasWeek
+      ? [...gauge(c.pct!), { t: ` ${Math.round(c.pct!)}%`, c: Math.round(c.pct!) >= 90 ? C.you : C.cost }]
+      : hasFive
+        ? [...gauge(c.fiveHourPct!), { t: ` ${Math.round(c.fiveHourPct!)}% (5h)`, c: Math.round(c.fiveHourPct!) >= 90 ? C.you : C.cost }]
+        : [{ t: 'not read', d: true }]
+    if (cols(c.label) + cols(plain(right)) + 4 <= w) rows.push(spread([{ t: `  ${c.label}` }], right, w))
+    else rows.push(...wrapParts([c.label], w, '  ', ' ', {}), spread([], right, w))
+    if (!hasWeek && !hasFive) {
+      if (c.error) rows.push(...wrapParts([c.error], w, '    '))
+      continue
+    }
+    const rAt = hasWeek ? c.resetsAt : (c.fiveHourResetsAt ?? null)
+    const r = rAt !== null ? resetIn(rAt, s.now) : ''
+    if (isLimitOld(c, s.now)) {
+      const age = c.readAt !== null ? `old reading ${since(c.readAt, s.now)} ago` : 'old reading'
+      rows.push(...wrapParts([age, c.error, r ? `resets ${r}` : ''].filter((x): x is string => Boolean(x)), w, '    '))
+    } else if (r) {
+      rows.push(...wrapParts([`resets ${r}`], w, '    '))
+    }
+  }
+  return rows
 }
 export const headerModel = (s: State, snap: Snap, w: number): Line[] => {
   const limit = limitLine(s), counts = `${snap.belt.length} on belt · ${queuedText(snap)}`, fu = followParts(snap)
+  const limitWrapped = (): Line[] => (cols(plain(limit)) <= w ? [limit] : limitLines(s, w))
   // A board is only drawn from a snapshot the host just gave: the host named here answered. The day's dollars stay where
   // the host and they do not both fit beside /pulse and a loop that is not picking (spread() drops a right part that
   // is too wide): alone, then in the short form (`$4.10+`) with the host and alone. When not even that fits beside them,
@@ -1353,9 +1455,13 @@ export const headerModel = (s: State, snap: Snap, w: number): Line[] => {
     ...dayGap,
     // The follow-ups figures after the counts where the limit stays whole beside them; else on lines of their own
     // under the head, wrapped between whole figures.
-    ...(fu.length && cols(plain(limit)) + cols(`${counts} · ${fu.join(' · ')}`) + 2 > w
-      ? [spread(limit, [{ t: counts, d: true }], w), ...wrapParts(fu, w, '')]
-      : [spread(limit, [{ t: [counts, ...fu].join(' · '), d: true }], w)]),
+    ...((fu.length && cols(plain(limit)) + cols(`${counts} · ${fu.join(' · ')}`) + 2 > w)
+      ? (cols(plain(limit)) + cols(counts) + 2 > w
+        ? [...limitWrapped(), ...wrapParts([counts, ...fu], w, '')]
+        : [spread(limit, [{ t: counts, d: true }], w), ...wrapParts(fu, w, '')])
+      : cols(plain(limit)) + cols([counts, ...fu].join(' · ')) + 2 > w
+        ? [...limitWrapped(), ...wrapParts([counts, ...fu], w, '')]
+        : [spread(limit, [{ t: [counts, ...fu].join(' · '), d: true }], w)]),
   ]
 }
 
@@ -2011,7 +2117,7 @@ const rateBlock = (s: State, r: Rates, all: { repo: string; r: Rates | null }[],
   const proj = [r.queueEmptyHours === null ? '' : r.queueEmptyHours === 0 ? 'queue empty now' : `queue empty in about ${fmtSec(r.queueEmptyHours * 3600)}`,
     r.dayUsdAtMidnight === null ? '' : `day spend about ${usd(r.dayUsdAtMidnight)}`,
     // A projection for a reset that has passed (a limit file the Board wrote before it) is no forecast: left out.
-    s.limit?.projectedPct === undefined || s.limit.resetsAt <= s.now ? '' : `weekly limit about ${Math.round(s.limit.projectedPct)}% at the reset`].filter(Boolean)
+    s.limit?.projectedPct === undefined || s.limit.resetsAt === null || s.limit.resetsAt <= s.now ? '' : `weekly limit about ${Math.round(s.limit.projectedPct)}% at the reset`].filter(Boolean)
   const parts = proj.length ? proj : x.runningHours === 0 ? ['no running hours'] : []
   if (!parts.length) return [...head, ...body]
   // The first figure goes beside `projection` only when it fits whole; else `projection` has a line of its own and
@@ -2393,12 +2499,12 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
   ]
   return { top, belt: paneBelt(s, snap, w), rest: [
     ...(status.length || bugs ? [spread(status, bugs, w)] : []),
-    // Machine details: the waiter, the watchers, the plugin problems' file, the test map and the weekly limit.
+    // Machine details: the waiter, the watchers, the plugin problems' file, the test map and the weekly meters.
     [{ t: '[ Machine details ]', k: 'details' }],
     ...(open ? [
       ...(s.foreman ? foremanDetail(s.foreman.detail, w) : []),
       ...(s.pluginBugs ? [bugsLink(s.pluginBugs, w, true)] : []),
-      ...testMapModel(s, w), fitWidth(limitLine(s), w),
+      ...testMapModel(s, w), ...limitMetersModel(s, w),
     ] : []),
     ...engineModel(s, w),
     ...suitesModel(s, snap, w).map(l => fitWidth(l, w)),

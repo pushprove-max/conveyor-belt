@@ -384,6 +384,7 @@ a:hover { text-decoration: underline; }
 .body progress { flex: 1; height: 5px; accent-color: var(--accent); }
 .body .warn progress { accent-color: var(--warn); }
 #machine progress { accent-color: var(--cost); }
+.weekly-meters { display: flex; flex-direction: column; gap: 3px; }
 #machine:not([hidden]) {
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);

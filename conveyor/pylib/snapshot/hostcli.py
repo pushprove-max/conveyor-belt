@@ -487,12 +487,11 @@ def _ask(f, acct, lim):
 
 
 def backoff(f, accounts):
-    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(f.home, ".cache")
-    folder = os.path.join(cache, "conveyor", "accounts")
     try:
         usage = healthin.dashboard(f)
     except (ImportError, OSError):
         return False
+    folder = usage.accounts_cache(f.home, f.o.get("cache"))
     for a in accounts:
         path = acctdir(f, a)
         if path and usage.in_backoff(usage.account_cache(folder, path)[1], time.time()):

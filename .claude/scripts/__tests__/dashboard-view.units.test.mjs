@@ -314,6 +314,8 @@ test('/pulse keeps open details live and long rows reachable across project pane
     const snapshot = full(Date.now()), p = snapshot.panels;
     const machine = p.machine.data, board = p.board.data;
     p.health.data.limit = { usedPct: 44, timeLeftSec: 183600 };
+    // /pulse now reads BELT_RULES.weeklyMeters (guard/limits resetsAt) rather than limit.timeLeftSec alone.
+    p.board.data.guard.resetsAt = new Date(Date.now() + 183660 * 1000).toISOString();
     const f = machine.foremen[0];
     Object.assign(f, { waiter: { state: 'listening', pid: 123, running: true }, watchers: [{ name: 'belt', state: 'up' }],
       pluginBugs: 2, pluginNotes: [{ text: 'Check `one.js`' }, { text: 'Second note' }] });
@@ -854,6 +856,8 @@ test('/pulse preserves <main> DOM on updated, non-Pulse, and off-tab panels whil
     assert.equal($('.top-metric').textContent, '3.50/h · $9.25/h');
 
     snap.panels.health.data.limit = { usedPct: 62, timeLeftSec: 7200 };
+    // /pulse now reads BELT_RULES.weeklyMeters, which prefers per-project health.limits over health.limit.
+    snap.panels.health.data.limits[0].pct = 62;
     emit('panel', { id: 'health', rev: 2, part: snap.panels.health });
     assert.equal($('label.mx-row'), anchor, 'health panel must not replace <main> DOM');
     assert.match($('#machine').textContent, /62%/);
@@ -1840,6 +1844,41 @@ test('/pulse Pick order omits project tags when one project is shown and live pu
     assert.equal(doc.querySelector('.pb-head a'), null);
     assert.match(doc.querySelector('.pb-head').textContent, /Merged/);
     assert.equal(doc.querySelector('#dock [data-act="merge-pr"]').hidden, true);
+  } finally {
+    w.close();
+  }
+});
+
+// Bug it catches (#4510 E1, E15): pulse.html did not load belt-rules.js or board-seats.js (Weekly drew only Claude),
+// and a failed Antigravity refresh showed percentage and error without Old reading or age.
+test('/pulse Weekly field renders Claude, Codex and Antigravity limits in order', () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    let feed;
+    mockFeed(w, (s) => { feed = s; });
+    for (const script of [...w.document.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    const data = full(Date.now()), h = data.panels.health.data;
+    h.limits = [{ repo: 'sample', account: null, uses: ['build'], pct: 68, readAt: new Date().toISOString(), email: 'noreply-a@example.com' }];
+    h.limit.codex = { usedPct: 34, readAt: new Date().toISOString(), resetsAt: new Date(Date.now() + 86400000).toISOString() };
+    h.limit.antigravity = { readAt: new Date().toISOString(), error: null, groups: [
+      { name: 'Gemini Models', usedPct: 4.55, resetsAt: new Date(Date.now() + 86400000).toISOString(), fiveHour: null },
+    ] };
+    feed.emit('snapshot', data);
+    w.document.querySelector('#dock-details').click();
+    const bars = Array.from(w.document.querySelectorAll('#machine progress'), (p) => p.getAttribute('aria-label'));
+    assert.deepEqual(bars, ['Claude 68%', 'Codex 34%', 'Antigravity 5%']);
+    h.limit.antigravity = { readAt: new Date(Date.now() - 5 * 60000).toISOString(), error: 'timeout', groups: [
+      { name: 'Gemini Models', usedPct: 4.55, resetsAt: new Date(Date.now() + 86400000).toISOString(), fiveHour: null },
+    ] };
+    feed.emit('panel', { id: 'health', rev: 2, part: data.panels.health });
+    assert.match(w.document.querySelector('#machine').textContent, /Antigravity 5% · Old reading 5 min ago · timeout/);
+    // Bug it catches (#4510 E4): web Pulse showed Not read when Antigravity's weekly bucket expired and only 5h was live.
+    h.limit.antigravity = { readAt: new Date().toISOString(), error: null, groups: [
+      { name: 'Gemini Models', usedPct: null, resetsAt: null, fiveHour: { usedPct: 80, end: new Date(Date.now() + 3600000).toISOString() } },
+    ] };
+    feed.emit('panel', { id: 'health', rev: 3, part: data.panels.health });
+    assert.match(w.document.querySelector('#machine').textContent, /Antigravity 80% \(5h\)/);
+    assert.doesNotMatch(w.document.querySelector('#machine').textContent, /Antigravity · Not read/);
   } finally {
     w.close();
   }

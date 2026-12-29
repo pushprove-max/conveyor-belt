@@ -74,18 +74,162 @@ test('Codex omits an absent secondary window but keeps a reported zero', () => {
   assert.equal(row.five.pct, 0);
   assert.equal(row.five.reset, 'reset');
 });
-test('Shared Antigravity and OpenCode seats give one explanation per CLI without duplicate cards or empty bars', () => {
+test('OpenCode keeps its no-limits text while Antigravity reports Not read without a reading', () => {
   const machine = { projects: [{ repo: 'app' }, { repo: 'lib' }] };
   const cards = machine.projects.flatMap(({ repo }) => [{ repo, cli: 'antigravity' }, { repo, cli: 'opencode' }]);
   const rows = R.usageRows(machine, null, {}, cards, null, { SEATS: [] });
-  assert.deepEqual(Array.from(rows, (row) => row.cli).sort(), ['antigravity', 'opencode']);
-  for (const row of rows) {
-    assert.equal(row.repo, 'app, lib');
-    assert.equal(row.message, 'This CLI gives no limits');
-    assert.equal(row.week, undefined);
-    assert.equal(row.five, undefined);
-  }
+  assert.deepEqual(Array.from(rows, (row) => row.cli), ['antigravity', 'opencode']);
+  const [ag, oc] = rows;
+  assert.equal(ag.repo, 'app, lib');
+  assert.equal(ag.message, 'Not read');
+  assert.deepEqual([...ag.status], ['Not read', 'warn']);
+  assert.equal(oc.repo, 'app, lib');
+  assert.equal(oc.message, 'This CLI gives no limits');
+  assert.equal(oc.week, undefined);
+  assert.equal(oc.five, undefined);
   assert.equal(R.usageSummary(machine, null, rows).quotas, 0);
+});
+// Bug it catches (#4510): Codex/Antigravity readings disappeared without seats, OpenCode leaked into weeklyMeters,
+// the secondary Antigravity group showed at 0% unused, and guard marks were not restricted to Claude.
+test('usageRows and weeklyMeters order Claude, Codex, Antigravity and hide unused secondary group', () => {
+  const machine = { projects: [{ repo: 'app', guard: 90 }] };
+  const health = {
+    limits: [{ repo: 'app', pct: 68, readAt: '2026-12-29T18:00:00Z' }],
+    limit: {
+      codex: { usedPct: 34, readAt: '2026-12-29T18:00:00Z', fiveHour: { usedPct: 12, end: '2026-12-29T22:00:00Z' } },
+      antigravity: { readAt: '2026-12-29T18:00:00Z', error: null, groups: [
+        { name: 'Gemini Models', usedPct: 4.55, resetsAt: '2026-12-31T00:00:00Z', fiveHour: { usedPct: 6.08, end: '2026-12-29T22:00:00Z' } },
+        { name: 'Claude and GPT models', usedPct: 0, resetsAt: null, fiveHour: null },
+      ] },
+    },
+  };
+  const rows = R.usageRows(machine, null, health, [{ repo: 'app', cli: 'opencode' }], null, { SEATS: [] });
+  assert.deepEqual(Array.from(rows, (r) => r.cli), ['claude', 'codex', 'antigravity', 'opencode']);
+  assert.equal(rows[2].title, 'Antigravity: Gemini Models');
+  const meters = R.weeklyMeters(machine, null, health, [{ repo: 'app', cli: 'opencode' }], null, { SEATS: [] });
+  assert.deepEqual(Array.from(meters, (m) => [m.label, m.pct, m.guard]), [
+    ['Claude weekly limit used', 68, 90],
+    ['Codex weekly limit used', 34, null],
+    ['Antigravity weekly limit used', 5, null],
+  ]);
+  health.limit.antigravity.groups[1].usedPct = 10;
+  const both = R.weeklyMeters(machine, null, health, [], null, { SEATS: [] }).filter((m) => m.cli === 'antigravity');
+  assert.deepEqual(Array.from(both, (m) => [m.label, m.pct]), [
+    ['Antigravity (Gemini Models) weekly limit used', 5],
+    ['Antigravity (Claude and GPT models) weekly limit used', 10],
+  ]);
+});
+
+// Bug it catches (#4510 E2): usageRows kept the project snapshot percentage even when health.accounts.list held a
+// newer reading for the same email on another machine, disagreeing with Health Status.
+test('usageRows and weeklyMeters pick the newest reading across limits and accounts.list for one email', () => {
+  const email = 'shared@example.com';
+  const machine = { projects: [{ repo: 'app', guard: 90 }] };
+  const health = {
+    limits: [{ repo: 'app', email, account: 'default', pct: 68, readAt: '2026-12-29T18:00:00Z' }],
+    accounts: { list: [
+      { machine: 'build', name: 'default', email, usedPct: 68, readAt: '2026-12-29T18:00:00Z', cards: true },
+      { machine: null, name: 'default', email, usedPct: 71, readAt: '2026-12-29T18:05:00Z', fiveHourPct: 14, resetsAt: '2026-12-31T00:00:00Z', cards: false },
+    ] },
+  };
+  const [row] = R.usageRows(machine, null, health, [], null, { SEATS: [] });
+  assert.equal(row.week.pct, 71);
+  assert.equal(row.readAt, '2026-12-29T18:05:00Z');
+  assert.equal(row.five.pct, 14);
+  const [meter] = R.weeklyMeters(machine, null, health, [], null, { SEATS: [] });
+  assert.equal(meter.pct, 71);
+  assert.equal(meter.guard, 90);
+});
+
+// Bug it catches (#4510 E16): usageRows omitted a separate Board Claude login once a project had a build login,
+// and collided two email-less logins sharing the same name on different machines.
+test('usageRows includes uncovered Board Claude logins and disambiguates duplicate email-less names', () => {
+  const machine = { projects: [{ repo: 'p0', guard: 90 }] };
+  const fromList = {
+    host: { name: 'buildbox', local: false },
+    limits: [{ repo: 'p0', account: 'work', email: 'build@example.com', pct: 68, readAt: '2026-12-29T18:00:00Z' }],
+    accounts: { list: [{ machine: null, name: 'default', email: 'board@example.com', usedPct: 12, readAt: '2026-12-29T18:00:00Z' }] },
+    limit: { usedPct: 12, readAt: '2026-12-29T18:00:00Z', account: { email: 'board@example.com' } },
+  };
+  const metersFromList = R.weeklyMeters(machine, null, fromList, [], 'p0', { SEATS: [] });
+  assert.deepEqual(Array.from(metersFromList, (m) => [m.label, m.pct, m.guard]), [
+    ['Claude (work) weekly limit used', 68, 90],
+    ['Claude (default) weekly limit used', 12, null],
+  ]);
+
+  const fromLimitOnly = {
+    host: { name: 'buildbox', local: false },
+    limits: [{ repo: 'p0', account: 'work', email: 'build@example.com', pct: 68, readAt: '2026-12-29T18:00:00Z' }],
+    accounts: { list: [] },
+    limit: { usedPct: 12, readAt: '2026-12-29T18:00:00Z', account: { email: 'board@example.com' } },
+  };
+  assert.deepEqual(Array.from(R.weeklyMeters(machine, null, fromLimitOnly, [], 'p0', { SEATS: [] }), (m) => [m.label, m.pct]), [
+    ['Claude (work) weekly limit used', 68],
+    ['Claude (default) weekly limit used', 12],
+  ]);
+
+  const noEmail = {
+    host: { name: 'buildbox', local: false },
+    accounts: { list: [
+      { machine: 'buildbox', name: 'default', email: null, usedPct: 68, readAt: '2026-12-29T18:00:00Z' },
+      { machine: null, name: 'default', email: null, usedPct: 12, readAt: '2026-12-29T18:00:00Z' },
+    ] },
+  };
+  assert.deepEqual(Array.from(R.weeklyMeters(null, null, noEmail, [], null, { SEATS: [] }), (m) => [m.label, m.pct]), [
+    ['Claude (default on buildbox) weekly limit used', 68],
+    ['Claude (default on this machine) weekly limit used', 12],
+  ]);
+
+  // Bug it catches (#4510 E16): a signed-out login lost its email in the account listing and showed as a second login.
+  const signedOut = {
+    host: { name: 'buildbox', local: false },
+    limits: [{ repo: 'p0', account: 'default', email: 'build@example.com', pct: 68, readAt: '2026-12-29T18:00:00Z' }],
+    accounts: { list: [{ machine: 'buildbox', name: 'default', email: null, usedPct: null, error: 'no login token' }] },
+  };
+  const one = R.usageRows(machine, null, signedOut, [], null, { SEATS: [] }).filter((r) => r.cli === 'claude');
+  assert.deepEqual(Array.from(one, (r) => [r.week.pct, r.error]), [[68, 'no login token']]);
+
+  // Bug it catches (#4510 E2): a signed-out login whose display name differs from limits[].account via listedAs showed twice.
+  const aliased = {
+    host: { name: 'buildbox', local: false },
+    limits: [{ repo: 'p0', account: 'acct-a', email: 'build@example.com', pct: 68, readAt: '2026-12-29T18:00:00Z' }],
+    accounts: { list: [{ machine: 'buildbox', name: 'acct-b', listedAs: ['acct-a', 'acct-b'], email: null, usedPct: null, error: 'HTTP 401' }] },
+  };
+  const oneAlias = R.usageRows(machine, null, aliased, [], null, { SEATS: [] }).filter((r) => r.cli === 'claude');
+  assert.deepEqual(Array.from(oneAlias, (r) => [r.week.pct, r.error]), [[68, 'HTTP 401']]);
+});
+
+// Bug it catches (#4510 E17): Antigravity Claude and GPT visibility depended on project order and omitted the group
+// when `only` selected a Gemini-only project before a project using gpt-oss-120b-medium.
+test('usageRows shows 0% Antigravity Claude and GPT regardless of project order or only filter', () => {
+  const gem = { repo: 'gem', models: { reviewer: { cli: 'antigravity', model: 'gemini-4-helium' } } };
+  const gpt = { repo: 'gpt', models: { reviewer: { cli: 'antigravity', model: 'gpt-oss-120b-medium' } } };
+  const health = {
+    limit: { antigravity: { readAt: '2026-12-29T18:00:00Z', error: null, groups: [
+      { name: 'Gemini Models', usedPct: 5, resetsAt: '2026-12-31T00:00:00Z', fiveHour: null },
+      { name: 'Claude and GPT models', usedPct: 0, resetsAt: null, fiveHour: { usedPct: 0, end: '2026-12-29T22:00:00Z' } },
+    ] } },
+  };
+  const opts = { SEATS: [['reviewer', 'Reviewer']] };
+  const gemFirst = R.usageRows({ projects: [gem, gpt] }, null, health, [], null, opts).map((r) => r.group);
+  const gptFirst = R.usageRows({ projects: [gpt, gem] }, null, health, [], null, opts).map((r) => r.group);
+  const scoped = R.usageRows({ projects: [gem, gpt] }, null, health, [], 'gem', opts).map((r) => r.group);
+  assert.deepEqual(Array.from(gemFirst), ['Gemini Models', 'Claude and GPT models']);
+  assert.deepEqual(Array.from(gptFirst), ['Gemini Models', 'Claude and GPT models']);
+  assert.deepEqual(Array.from(scoped), ['Gemini Models', 'Claude and GPT models']);
+});
+
+// Bug it catches (#4510 E12, E3): project.models uses cli (not agent), so a gpt- model on Antigravity became Codex,
+// and dropping card track.records lost CLIs such as an OpenCode build step once the card moved to Claude.
+test('usageRows keeps project.models cli field and card track records', () => {
+  const machine = { projects: [{ repo: 'other', models: { reviewer: { cli: 'antigravity', model: 'gpt-oss-120b-medium' } } }] };
+  const rows = R.usageRows(machine, { repo: 'main', others: {} }, {}, [], null, { cliOf: () => 'codex', SEATS: [['reviewer', 'Reviewer']] });
+  assert.deepEqual(Array.from(rows, (r) => r.cli), ['antigravity']);
+
+  const switched = { projects: [{ repo: 'main', models: { builder: { cli: 'claude', model: 'claude-sonnet-4' } } }] };
+  const cards = [{ repo: 'main', cli: 'claude', model: 'claude-sonnet-4', track: { records: [{ cli: 'opencode', model: 'example-model' }] } }];
+  const after = R.usageRows(switched, { repo: 'main', modelSettings: {} }, {}, cards, null, { cliOf: () => null, SEATS: [['builder', 'Builder']] });
+  assert.deepEqual(Array.from(after, (r) => r.cli), ['claude', 'opencode']);
 });
 test('Shared Claude logins keep both projects, the newest reading and the first guard to pause picks', () => {
   const machine = { projects: [{ repo: 'app', guard: 75 }, { repo: 'lib', guard: 90 }] };
@@ -205,3 +349,4 @@ test('tabs and diffMeta: includes Diff tab, maps source badges, sums line counts
   assert.equal(R.diffBytes(512), '512 B');
   assert.equal(R.diffBytes(262144), '256 KiB');
 });
+

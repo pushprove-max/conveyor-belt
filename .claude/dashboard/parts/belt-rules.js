@@ -11,9 +11,61 @@
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const list = (v) => (Array.isArray(v) ? v : []);
   const cliNames = { claude: 'Claude Code', codex: 'Codex CLI', opencode: 'OpenCode', antigravity: 'Antigravity', unknown: 'Unknown CLI' };
+  const CLI_ORDER = { claude: 0, codex: 1, antigravity: 2, opencode: 3, unknown: 4, api: 5 };
   // The weekly guard can report a five-hour hold. Never use that reading as a week's percentage.
   function usageRows(machine, board, health, cards, only, { cliOf, SEATS }) {
-    const rows = [], shared = new Map(), lim = health?.limit;
+    const rows = [], shared = new Map(), lim = health?.limit, seenClis = new Set();
+    const hostName = health?.host?.local === true ? null : (health?.host?.name ?? null);
+    const logins = list(health?.accounts?.list).filter((x) => x && typeof x === 'object');
+    const hasLocalLogin = logins.some((x) => x.machine == null);
+    // A login without an email joins the row that holds its machine and login name (or host alias), as on Health Status.
+    const byLogin = new Map();
+    const aliasesOf = (name, listed) => [...new Set([name || 'default', ...list(listed).filter((n) => typeof n === 'string' && n)])];
+    const loginMatches = (x, machineName, name) => (x.machine ?? null) === machineName
+      && aliasesOf(x.name, x.listedAs).includes(name || 'default');
+    const claudeKey = (email, machineName, name, listed) => {
+      const loginKeys = aliasesOf(name, listed).map((a) => `claude:${machineName ?? ''}:${a}`);
+      const key = email ? `email:${email}` : loginKeys.map((k) => byLogin.get(k)).find(Boolean) || loginKeys[0];
+      for (const k of loginKeys) if (!byLogin.has(k)) byLogin.set(k, key);
+      return key;
+    };
+    const boardParts = board && typeof board === 'object' ? [board, ...Object.values(board.others || {})].filter((p) => p && typeof p === 'object') : [];
+    const partOf = (repo) => boardParts.find((p) => p.repo === repo);
+    const projectSeats = (project, part, repo) => {
+      const out = [];
+      const push = (cli, name, model) => { if (cli) out.push({ cli, name, model }); };
+      for (const [key, name] of SEATS) {
+        if (key === 'judge' && (part?.control?.judgeOn === false || project?.models?.judge?.on === false)) continue;
+        const s = part?.modelSettings?.[key] || project?.models?.[key];
+        if (s?.agent || s?.cli || s?.model) push(s.agent || s.cli || cliOf(s, s.model) || 'unknown', name, s.model);
+      }
+      for (const [key, seat] of Object.entries(part?.modelSettings || {})) {
+        if (!SEATS.some(([k]) => k === key) && (seat?.agent || seat?.cli)) push(seat.agent || seat.cli, key, seat.model);
+      }
+      for (const c of list(cards)) {
+        if (c?.repo !== repo) continue;
+        for (const s of [c, ...list(c.track?.records)]) {
+          if (s?.cli || s?.model) push(s.cli || cliOf(null, s.model), null, s.model);
+        }
+      }
+      return out;
+    };
+    // Check Antigravity non-Gemini models across all projects before the loop so visibility never depends on order or `only`.
+    let agNonGemini = false;
+    const seenRepos = new Set();
+    const checkNonGemini = (s) => {
+      if (s.cli === 'antigravity' && typeof s.model === 'string' && s.model && !/^gemini/i.test(s.model)) agNonGemini = true;
+    };
+    for (const project of list(machine?.projects)) {
+      const repo = project?.repo;
+      if (!repo) continue;
+      seenRepos.add(repo);
+      projectSeats(project, partOf(repo), repo).forEach(checkNonGemini);
+    }
+    for (const part of boardParts) {
+      if (!part.repo || seenRepos.has(part.repo)) continue;
+      projectSeats(null, part, part.repo).forEach(checkNonGemini);
+    }
     function addReading(key, row) {
       const prev = shared.get(key);
       if (!prev) {
@@ -25,66 +77,139 @@
       prev.names = [...new Set([...prev.names, ...row.names])];
       if (row.message) return;
       // A newer reading can remove a window. Only fill gaps from the same sample.
-      const newer = num(row.week.pct) && (!num(prev.week.pct) || (Date.parse(row.readAt) || 0) > (Date.parse(prev.readAt) || 0));
+      const newer = num(row.week?.pct) && (!num(prev.week?.pct) || (Date.parse(row.readAt) || 0) > (Date.parse(prev.readAt) || 0));
       if (newer) prev.readAt = row.readAt;
       prev.error ||= row.error;
       for (const k of ['week', 'five']) {
+        if (!row[k]) continue;
+        if (!prev[k]) prev[k] = { ...row[k] };
         const marks = [prev[k].mark, row[k].mark].filter(num);
-        if (newer || (row.readAt === prev.readAt && !num(prev[k].pct) && num(row[k].pct))) prev[k] = row[k];
+        if (newer || (row.readAt === prev.readAt && !num(prev[k].pct) && num(row[k].pct))) prev[k] = { ...row[k] };
         if (marks.length) prev[k].mark = Math.min(...marks);
       }
     }
+    const addCodex = (base) => {
+      seenClis.add('codex');
+      const cx = lim?.codex;
+      addReading('codex', { ...base, readAt: cx?.readAt,
+        week: { pct: cx?.usedPct, reset: cx?.resetsAt }, five: { pct: cx?.fiveHour?.usedPct, reset: cx?.fiveHour?.end } });
+    };
+    const addAntigravity = (base) => {
+      seenClis.add('antigravity');
+      const ag = lim?.antigravity;
+      const groups = list(ag?.groups).filter((g) => g && typeof g === 'object' && typeof g.name === 'string');
+      const shown = groups.filter((g) => !/claude\s+and\s+gpt/i.test(g.name)
+        || agNonGemini || (num(g.usedPct) && g.usedPct > 0) || (num(g.fiveHour?.usedPct) && g.fiveHour.usedPct > 0));
+      if (shown.length) {
+        for (const g of shown) {
+          addReading(`antigravity:${g.name}`, {
+            ...base, group: g.name, title: `Antigravity: ${g.name}`, readAt: ag?.readAt || null, error: ag?.error || null,
+            week: { pct: num(g.usedPct) ? g.usedPct : null, reset: g.resetsAt || null },
+            five: { pct: num(g.fiveHour?.usedPct) ? g.fiveHour.usedPct : null, reset: g.fiveHour?.end || null },
+          });
+        }
+      } else {
+        addReading('antigravity', {
+          ...base, title: 'Antigravity', readAt: ag?.readAt || null, error: ag?.error || null,
+          week: { pct: null }, message: ag?.error ? undefined : 'Not read',
+        });
+      }
+    };
     for (const project of list(machine?.projects)) {
       const repo = project?.repo;
       if (!repo || (only && only !== repo)) continue;
-      const part = board?.repo === repo ? board : board?.others?.[repo];
+      const part = partOf(repo);
       const guard = part?.guard || list(health?.records).find((r) => r?.repo === repo)?.guard;
       const seats = new Map();
-      function add(cli, name) {
+      const add = (cli, name) => {
         if (!cli) return;
         if (!seats.has(cli)) seats.set(cli, new Set());
         if (name) seats.get(cli).add(name);
-      }
-      for (const [key, name] of SEATS) {
-        if (key === 'judge' && (part?.control?.judgeOn === false || project.models?.judge?.on === false)) continue;
-        const s = part?.modelSettings?.[key] || project.models?.[key];
-        if (s?.agent || s?.model) add(s.agent || cliOf(s, s.model) || 'unknown', name);
-      }
-      for (const [key, seat] of Object.entries(part?.modelSettings || {})) {
-        if (!SEATS.some(([k]) => k === key) && seat?.agent) add(seat.agent, key);
-      }
-      for (const c of list(cards)) {
-        if (c?.repo !== repo) continue;
-        for (const s of [c, ...list(c.track?.records)]) {
-          if (s?.cli || s?.model) add(s.cli || cliOf(null, s.model), null);
-        }
-      }
+      };
+      for (const s of projectSeats(project, part, repo)) add(s.cli, s.name);
       const accounts = list(health?.limits).filter((a) => a?.repo === repo);
       if (accounts.length) add('claude');
       for (const [cli, names] of seats) {
         const base = { projects: [repo], cli, title: Object.hasOwn(cliNames, cli) ? cliNames[cli] : cli, names: [...names] };
         if (cli === 'claude') {
+          seenClis.add('claude');
           for (const a of accounts.length ? accounts : [null]) {
             const g = !a || (a.account || null) === (guard?.account || null) ? guard : null;
             const weekly = g?.window !== 'five_hour';
             // With several accounts the two guard leaders can be different logins.
             const five = accounts.length <= 1 || !weekly ? g : null;
-            const login = list(health?.accounts?.list).find((x) => x?.cards && (a?.email ? x.email === a.email : a?.account && x.name === a.account));
-            const roles = accounts.length <= 1 ? base.names : list(a.uses).map((use) => ({ build: 'Builder', review: 'Reviewer', fix: 'Fix' })[use] || use);
             const account = a ? a.account : g?.account;
+            const loginName = account || 'default';
+            const matched = logins.filter((x) => (a?.email && x.email ? x.email === a.email : loginMatches(x, hostName, loginName)));
+            const login = matched.find((x) => x.cards) || matched[0];
+            const roles = accounts.length <= 1 ? base.names : list(a.uses).map((use) => ({ build: 'Builder', review: 'Reviewer', fix: 'Fix' })[use] || use);
             const key = a?.email || login?.email;
-            addReading(key ? `email:${key}` : `claude:${account || ''}`, { ...base, names: roles, account: account || (accounts.length > 1 ? 'Default account' : null), readAt: a?.readAt || g?.readAt, error: login?.error || g?.said,
+            const slotAliases = [...new Set([loginName, ...matched.flatMap((x) => aliasesOf(x.name, x.listedAs))])];
+            const slotKey = claudeKey(key, hostName, loginName, slotAliases);
+            const rowBase = { ...base, names: roles, machine: hostName, email: key || null, account: account || (accounts.length > 1 ? 'Default account' : null) };
+            addReading(slotKey, { ...rowBase, readAt: a?.readAt || g?.readAt, error: login?.error || g?.said,
               week: { pct: a ? a.pct : weekly ? g?.reading : null, mark: project.guard, reset: (weekly && g?.resetsAt) || login?.resetsAt },
               five: { pct: five?.fiveHourReading ?? login?.fiveHourPct, mark: five || num(login?.fiveHourPct) ? guard?.fiveHourAt : null, reset: five?.fiveHourResetsAt } });
+            // Pick the newest reading across all matching logins (Board and build machines), matching health-snap.js.
+            for (const x of matched) {
+              if (!num(x.usedPct) && !x.error) continue;
+              addReading(slotKey, { ...rowBase, readAt: x.readAt || null, error: x.error || null,
+                week: { pct: x.usedPct, reset: x.resetsAt || null },
+                five: { pct: x.fiveHourPct, mark: num(x.fiveHourPct) ? guard?.fiveHourAt : null, reset: null } });
+            }
           }
         } else if (cli === 'codex') {
-          const cx = lim?.codex;
-          addReading(cli, { ...base, readAt: cx?.readAt,
-            week: { pct: cx?.usedPct, reset: cx?.resetsAt }, five: { pct: cx?.fiveHour?.usedPct, reset: cx?.fiveHour?.end } });
+          addCodex(base);
+        } else if (cli === 'antigravity') {
+          addAntigravity(base);
         } else {
           addReading(cli, { ...base, message: 'This CLI gives no limits' });
         }
       }
+    }
+    // Include every uncovered Claude login reading (e.g. a separate Board login) so all views match.
+    for (const x of logins) {
+      if (!num(x.usedPct) && !x.error) continue;
+      const loginName = x.name || 'default';
+      addReading(claudeKey(x.email, x.machine ?? null, loginName, x.listedAs), {
+        projects: [], cli: 'claude', title: cliNames.claude, names: [],
+        account: loginName, machine: x.machine ?? null, email: x.email || null,
+        readAt: x.readAt || null, error: x.error || null,
+        week: { pct: num(x.usedPct) ? x.usedPct : null, reset: x.resetsAt || null },
+        five: { pct: num(x.fiveHourPct) ? x.fiveHourPct : null, reset: null },
+      });
+    }
+    if (num(lim?.usedPct)) {
+      const hlEmail = typeof lim?.account?.email === 'string' && lim.account.email ? lim.account.email : null;
+      const covered = hlEmail ? shared.has(`email:${hlEmail}`) : hasLocalLogin;
+      if (!covered) {
+        addReading(claudeKey(hlEmail, null, 'default'), {
+          projects: [], cli: 'claude', title: cliNames.claude, names: [],
+          account: 'default', machine: null, email: hlEmail,
+          readAt: lim?.readAt || null, error: null,
+          week: { pct: lim.usedPct, reset: lim?.resetsAt || null },
+          five: { pct: num(lim?.fiveHour?.usedPct) ? lim.fiveHour.usedPct : null, reset: lim?.fiveHour?.end || null },
+        });
+      }
+    }
+    const claudeAcctCounts = {};
+    for (const r of rows) {
+      if (r.cli !== 'claude') continue;
+      const label = r.account || 'default';
+      claudeAcctCounts[label] = (claudeAcctCounts[label] || 0) + 1;
+    }
+    const claudeTotal = rows.filter((r) => r.cli === 'claude').length;
+    for (const r of rows) {
+      if (r.cli !== 'claude') continue;
+      const label = r.account || 'default';
+      if (claudeAcctCounts[label] > 1) r.account = `${label} on ${r.machine || 'this machine'}`;
+      else if (claudeTotal > 1 && !r.account) r.account = label;
+    }
+    if (!seenClis.has('codex') && (num(lim?.codex?.usedPct) || num(lim?.codex?.fiveHour?.usedPct))) {
+      addCodex({ projects: [], cli: 'codex', title: cliNames.codex, names: [] });
+    }
+    if (!seenClis.has('antigravity') && lim?.antigravity && typeof lim.antigravity === 'object') {
+      addAntigravity({ projects: [], cli: 'antigravity', title: cliNames.antigravity, names: [] });
     }
     if (lim?.billing === 'api') {
       const api = lim.api, capped = num(api?.limitUsd) && api.limitUsd > 0;
@@ -92,6 +217,7 @@
         uncapped: !capped && api?.complete && num(api.spentUsd),
         week: { pct: capped && num(api.spentUsd) ? api.spentUsd / api.limitUsd * 100 : null, reset: api?.resetsAt } });
     }
+    rows.sort((a, b) => (CLI_ORDER[a.cli] ?? 9) - (CLI_ORDER[b.cli] ?? 9));
     return rows.map((r) => {
       if (!num(r.five?.pct) && !num(r.five?.mark)) delete r.five;
       const windows = [r.week, r.five].filter(Boolean);
@@ -101,17 +227,38 @@
       }
       const hit = windows.some((w) => w.hit);
       const guarded = windows.filter((w) => num(w.mark));
+      const agUnread = r.cli === 'antigravity' && !windows.some((w) => num(w.pct));
       const status = hit ? ['Guard reached', 'bad'] : windows.some((w) => w.full) ? ['Limit reached', 'bad']
+        : agUnread ? ['Not read', 'warn']
         : r.error ? ['Incomplete', 'warn']
         : r.uncapped ? ['No cap set', 'quiet']
         : guarded.some((w) => !num(w.pct)) ? ['Missing reading', 'warn']
         : guarded.length ? ['Safe', 'ok'] : windows.some((w) => num(w.pct)) ? ['Healthy', 'ok']
         : r.message ? ['No limits', 'quiet'] : ['Not reported', 'warn'];
-      if (r.cli !== 'api' && !r.message && !num(r.week.pct)) {
-        if (!num(r.week.mark)) delete r.week;
+      if (r.cli !== 'api' && !r.message && !num(r.week?.pct)) {
+        if (!num(r.week?.mark)) delete r.week;
         if (!r.week && !r.five && !r.error) r.message = 'Not reported';
       }
       return { ...r, repo: r.projects?.join(', '), status };
+    });
+  }
+  const METER_NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
+  function weeklyMeters(machine, board, health, cards, only, seatOpts) {
+    const rows = usageRows(machine, board, health, cards, only, seatOpts).filter((r) => Object.hasOwn(METER_NAMES, r.cli));
+    const counts = {};
+    for (const r of rows) counts[r.cli] = (counts[r.cli] || 0) + 1;
+    return rows.map((r) => {
+      const extra = counts[r.cli] > 1 ? (r.group || r.account) : null;
+      const shortLabel = METER_NAMES[r.cli] + (extra ? ` (${extra})` : '');
+      return {
+        cli: r.cli, label: `${shortLabel} weekly limit used`, shortLabel,
+        pct: num(r.week?.pct) ? Math.round(r.week.pct) : null,
+        rawPct: num(r.week?.pct) ? r.week.pct : null,
+        fiveHourPct: num(r.five?.pct) ? Math.round(r.five.pct) : null,
+        resetsAt: r.week?.reset || null, fiveHourEnd: r.five?.reset || null,
+        readAt: r.readAt || null, guard: r.cli === 'claude' && num(r.week?.mark) ? r.week.mark : null,
+        error: r.error || null, account: r.account || null, group: r.group || null, names: r.names || [],
+      };
     });
   }
   function usageSummary(machine, only, rows, cards = []) {
@@ -344,5 +491,5 @@
       return { repo: s.repo, at: s.at, notice: `${age} minute${age === 1 ? '' : 's'} old. ${why}` };
     }));
   }
-  window.BELT_RULES = { cliNames, usageRows, usageSummary, oldestRead, ageLines, STAGES, FIXES, DIFF_SOURCES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, diffBytes, diffMeta, passedChip, backChips, waitWords, testSkippedNow, idleWords, sameCard };
+  window.BELT_RULES = { cliNames, usageRows, weeklyMeters, usageSummary, oldestRead, ageLines, STAGES, FIXES, DIFF_SOURCES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, diffBytes, diffMeta, passedChip, backChips, waitWords, testSkippedNow, idleWords, sameCard };
 })();
