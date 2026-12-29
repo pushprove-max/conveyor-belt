@@ -143,6 +143,18 @@ test('shots must recognize Setup and Add project even though neither has a panel
   assert.equal(main.dataset.drawn, 'rules/add-project');
 });
 
+// The wizard had an address but no tab in the Rules ribbon.
+test('The Add project tab opens the wizard from Rules', async () => {
+  const { w } = await bootWizard({ query: '?tab=rules&view=projects' });
+  const tab = $(w, '#sub-add-project');
+  assert.equal(tab.textContent, '+ Add project');
+  tab.click();
+  await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'add-project');
+  assert.equal(wiz(w).hidden, false);
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Start');
+});
+
 // Bug caught: Add project button missing from project picker or Rules All projects, or failing to open Start at ?tab=rules&view=add-project.
 test('D1: clicking Add project in project picker and in Rules opens Start at wizard address', async () => {
   const { w } = await bootWizard({ query: '?tab=rules&view=projects' });

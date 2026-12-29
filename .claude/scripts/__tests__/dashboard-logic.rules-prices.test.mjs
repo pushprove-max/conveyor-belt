@@ -46,9 +46,16 @@ const CLEARED = { 'gpt-local': { provider: 'other', name: 'Local', aliases: ['gp
 const MS = { builder: { model: 'claude-opus-5-5', models: { codex: ['gpt-new-x', 'sol'] } } };
 const draft = (model) => ({ model, name: 'Blue', provider: 'openai', input: '1', output: '2', cacheRead: '0.1', cacheWrite: '' });
 
+// The table must price both kinds of tokens and never show an unknown rate as free.
+test('Example card cost uses the output price and leaves missing prices unknown', () => {
+  assert.equal(api.exampleCost(rate(4)), 0.6);
+  assert.equal(api.exampleCost({ input: 4 }), null);
+  assert.equal(api.exampleCost(null), null);
+});
+
 // Bug it catches: Save model in Add model sent a save for an unpriced ID that a pack model (gpt-local) has as an
 // alias; the host (`conveyor.sh prices add`) refuses it as an alias of gpt-local, so the save failed with nothing
-// changed. The refusal names Change this price, which each pack model's line has (a priced alias has no line of
+// changed. The refusal names Edit, which each pack model's line has (a priced alias has no line of
 // its own with Not <model>).
 test('addSave: an ID another pack model has as an alias is refused, priced or not, with no save sent; a new ID is sent', () => {
   // The model settings and control record on screen, as rules.js holds them, for a priceFacts that reads them there.
@@ -59,9 +66,9 @@ test('addSave: an ID another pack model has as an alias is refused, priced or no
   api.addSave(P, draft('gpt-daybreak-blue-latest'));
   api.addSave(P, draft('gpt-priced-alt'));
   api.addSave(P, draft('claude-opus-5-5'));
-  assert.deepEqual(said, ['gpt-daybreak-blue-latest is another ID of Local: first take it off Other IDs in Change this price on Local.',
-    'gpt-priced-alt is another ID of Priced: first take it off Other IDs in Change this price on Priced.',
-    'claude-opus-5-5 is priced already: use Change this price on it.']);
+  assert.deepEqual(said, ['gpt-daybreak-blue-latest is another ID of Local: first take it off Other IDs in Edit on Local.',
+    'gpt-priced-alt is another ID of Priced: first take it off Other IDs in Edit on Priced.',
+    'claude-opus-5-5 is priced already: use Edit on it.']);
   assert.equal(sent.length, 0, 'no refused save is sent');
   api.addSave(P, draft('gpt-brand-new'));
   // Copied as plain data: the steps are arrays of the other context, so deepEqual would compare prototypes.

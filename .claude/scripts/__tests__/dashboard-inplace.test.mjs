@@ -278,9 +278,9 @@ const PANELS = [
   { id: 'rules-prices', opts: { tab: 'rules' },
     base: (d) => { d.panels.rules.data.prices = clone(PRICES); },
     rows: (body) => new Map([...byKey(body.querySelectorAll('.rules-price-seat'), (n) => `seat:${n.dataset.seat}`),
-      ...byKey(body.querySelectorAll('.rules-prices > ul.rules-price-lines > li'), (n) => `model:${n.dataset.model}`)]),
+      ...byKey(body.querySelectorAll('.rules-recent .rules-price-lines > tbody'), (n) => `model:${n.dataset.model}`)]),
     title: (row) => row.querySelector(':scope > .rules-price-seatname'),
-    untitled: (row) => row.matches('li'),
+    untitled: (row) => row.matches('tbody'),
     // Bug it catches: a new price or name drew every tile and line anew.
     rename: (d) => { const n = d.panels.rules.data.prices.names; Object.keys(n).forEach((k) => { n[k] += RENAMED; }); },
     renamed: (body) => [[body.querySelector('[data-model="claude-sonnet-5-5"] .rules-price-linename'), `Sonnet 5.5${RENAMED}`]],

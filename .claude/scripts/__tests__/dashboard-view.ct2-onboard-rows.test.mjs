@@ -33,6 +33,27 @@ function snap(onboarded) {
 // The Rules panel's rows (shown() throws when the page hides the panel).
 const drawnRows = (w) => Array.from(shown(w, 'rules').querySelectorAll('.rules-row'));
 
+// The long help crowded the control and the completed wizard lost its step list.
+test('Rule help stays open through refresh and completed setup still lists the groups', () => {
+  const w = rulesPage({ query: '?tab=rules&view=rules' }), d = snap(null);
+  delete d.panels.rules.data.control.onboarded;
+  deliver(w, d);
+  const rows = drawnRows(w), start = rows.find((r) => r.dataset.rule === 'start');
+  assert.doesNotMatch(start.querySelector('.rules-what').textContent, /Follow-ups/);
+  const help = start.querySelector('details');
+  assert.equal(help.open, false);
+  help.querySelector('summary').click();
+  assert.match(help.textContent, /Follow-ups/);
+  const update = snap({ at: '2026-11-01T00:00:00Z', rules: rows.map((r) => r.dataset.rule) });
+  next(w, update);
+  assert.ok(help.isConnected && help.open);
+  w.document.getElementById('sub-setup').click();
+  const done = w.document.querySelector('.rules-complete');
+  assert.match(done.textContent, /Setup complete/);
+  assert.match(done.querySelector('.onboard-steps').textContent, /Belt & lanes/);
+  assert.equal(w.posts.length, 0);
+});
+
 test('Reserved cores keeps the typed and stepped preview across refresh without replacing a saved list, and protected Judge levels cannot send a change', () => {
   const w = rulesPage({ query: '?tab=rules&group=belt' }), d = snap(null);
   d.panels.rules.data.cores = { reserved: [0, 2], slots: 3, unavailable: null };

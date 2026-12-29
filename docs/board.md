@@ -2410,7 +2410,7 @@ Set up the first project on a machine with `conveyor setup` ([Setup](setup.md#se
 Board admin can add existing projects or create new projects on the Board. Non-admins see a note that an admin is
 needed to add a project.
 
-To open the wizard, click **Add project** in the **Show** scope menu in the top bar or in
+To open the wizard, click **Rules › + Add project**, or click **Add project** in the **Show** scope menu or in
 **Telemetry › Projects & Foremen** (`?tab=rules&view=add-project`).
 
 The wizard walks through six steps. Nothing changes on the build machine, in Git, or on the tracker until you confirm
@@ -2510,7 +2510,7 @@ The wizard warns you about the missing backup and missing pull requests before y
 
 ## Set up a new repository
 
-Until you set up a repository, the **Rules** tab opens on its **Onboarding & Setup** view, which shows the setup, and
+Until you set up a repository, the **Rules** tab opens on its **Setup Wizard** view, which shows the setup, and
 the tab's mark shows 1. In the other views of the tab, the line above the panels says that the project is not set up:
 click **Set up** on it to go back to the setup. No other
 tab shows the setup, and the Board does not open the Rules tab by itself. With **All projects** under **Show**, the
@@ -2529,7 +2529,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
    Judge, Findings the Judge always accepts, Fix P3 review findings, Auto-pick models by card group, Card account, Review account and Serena.
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
    Step 0 picks a preset or project that sets it.
-3. **Belt & lanes**: Cards at once, Lanes and Quiet hours.
+3. **Belt & lanes**: Cards at once, Quiet hours and Lanes.
 4. **Testing & checks**: Lint check, What the review will check, Run the Test step,
    Skip Test step at 1 card at once,
    Card Spine, Run tests in the Test step only, Stop a card's tests at the first failure,
@@ -2616,8 +2616,8 @@ this repository yet**. Its **Set up** button shows the setup again and moves the
 **Finish** records the setup in the project's control record. The setup closes and the focus moves to the page title.
 When a newer Conveyor has a
 rule that you did not set, the setup does not show by itself, and the Rules tab stays on the **Rules** view. The
-**Onboarding & Setup** button shows **<n> new**. A line on the Rules tab says **<n> new rules to review**. Its
-**Review** button, or the **Onboarding & Setup** button, shows the setup, titled **New rules for <owner/repo>**, with
+**Setup Wizard** button shows **<n> new**. A line on the Rules tab says **<n> new rules to review**. Its
+**Review** button, or the **Setup Wizard** button, shows the setup, titled **New rules for <owner/repo>**, with
 only the steps that hold the new rules. It opens on the first of these steps. Click **Back** to show Step 0.
 The setup changes only the rules it asks. A rule that you set before keeps its value, also when you pick a preset
 or a project on Step 0. When the control record marks a rule as set while the setup
@@ -2625,7 +2625,7 @@ is open, for example after a setup on another page or `conveyor.sh control onboa
 rule and keeps the step that it shows. The build machine refuses a change from the setup to a rule that
 is already set, and the setup shows its reason, such as **land-as is already set; the setup does not change it**.
 
-When all the rules are set, the **Onboarding & Setup** view shows a **Setup complete** card. Its **Back to Rules**
+When all the rules are set, **Setup Wizard** shows the completed steps beside **Setup complete**. Its **Back to Rules**
 button shows the Rules view. The card changes no rule. When the project's engine keeps no setup, a line says so in place
 of the card.
 
@@ -2653,29 +2653,29 @@ If you drop entries in Self-heals, the Board lists the waves it finished and nam
 If the build machine accepted an issue from the Tests tab but the reply lost its text, the Board says **Done**
 and closes the form. Check the issue list before you file it again.
 
-Until you set up the project, the Rules tab opens on its **Onboarding & Setup** view
+Until you set up the project, the Rules tab opens on **Setup Wizard**
 ([Set up a new repository](#set-up-a-new-repository)).
 
-A bar at the top of the Rules tab shows one view at a time: **Rules**, **Lanes**, **Presets**, **Onboarding & Setup**,
-**Model prices** and **Projects**. Each button shows a count: the rules that differ from the preset in force, the
-cards at once, the presets, the
-rules to review in the setup (**<n> new** for a project set up before), the models with no price, and the projects that
-**Projects and Foremen** shows (one when **Show** names a project). The view you choose stays in the address (`?view=`),
+The tabs at the top open **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard**
+and **Model Prices**. Admins can open **+ Add project** to start the project wizard.
+The tabs show the daily dollar limit, the rules that differ from the preset, the cards at once, the presets,
+the rules to review and the models with no price. The view you choose stays in the address (`?view=`),
 so a reload or a link opens it again. Another tab removes `?view=` from the address. A link to a rule (`?rule=`) opens the Rules view at the group of that rule, and
 opens the Rules panel if it is closed. A link to a group (`?group=`, for example `?group=automation`) does the same at
-that group. `?view=settings` is a second name of the Rules view. **Onboarding & Setup** opens the setup, also when the project has new rules to
+that group. `?view=settings` is a second name of the Rules view. **Setup Wizard** opens the setup, also when the project has new rules to
 review.
 **Set up later** and **Finish** show the Rules view, or the first view with a visible panel when Rules is hidden in
-**Customize**. **Projects** opens **Projects and Foremen**. The **Lanes** view
+**Customize**. The **Lanes** view
 shows the lanes of the project (**Belt & lanes**, below). In the
 bar, type in **Search any rule** to go to the Rules view and show only the rules that match, from all the rules, also
-when **Modified from preset** was on. This box and the search box in the Rules panel show the same text. The chip
+when **Modified from preset** was on. The chip
 beside the search box opens **Presets**. It shows the preset and version in use. The next chip shows how many rules differ. When you show all
 projects, the bar is not shown, and the tab shows all its panels with the project choice.
 
 Under the view buttons, a summary strip shows five tiles: **Active preset**, **Belt & lanes**, **Models & AI**,
-**Landing & push** and **Spend & limits**. The tiles show the preset, the cards at once, the Builder model,
-where landed cards go and the weekly limit pause. **Active preset** opens Presets. **Belt & lanes** opens Lanes.
+**Landing & push** and **Spend & limits**. The tiles show the preset, the cards at once, the Builder and Reviewer models,
+where landed cards go and the daily dollar limit. The second lines show the preset version, reserved cores and quiet
+hours, Judge and Auto-pick, push settings and the weekly and 5-hour limits. **Active preset** opens Presets. **Belt & lanes** opens Lanes.
 Each other tile opens its group in Rules.
 
 For split limits, batch landings, dollar limits, Self-heals expiry and batch size, click **−** or **+** or type
@@ -2683,11 +2683,10 @@ a whole number. In Rules, press Enter or leave the field to save. In All project
 
 ### All projects
 
-**All projects** is the first panel of the Rules tab, full width, with the chip **This machine**. It shows in the
-**Projects** view of the bar, above **Projects and Foremen**. In **Projects and Foremen**, each project shows its state
-as a chip, then the measures **Cards at once** (the cards running of its limit, with a bar), **Landed today** and **Cost today**. Its rules
-show as the measure **Rules: builds**, a **Follow-ups** or **No follow-ups** chip and the measure **Never**. Its seats
-show as three measures: **Builder**, **Reviewer** and **Judge**, each with its model, or "off" for a judge that is off.
+**All projects** shows the daily dollar limit and the update policy for this machine. Each colour on the spend bar
+shows one project's share. The table below shows each project's own limit and how much of it remains.
+The **Projects matrix** compares priorities, labels to skip, slots, spend, seats and state. Open a project's Board
+or its rules from its row. **Foremen & pending wakes** lists the wakes each Foreman has yet to answer.
 **Raise or turn off the limit** in the machine head opens
 that view.
 
@@ -2708,7 +2707,7 @@ that view.
   When today's spend of every project on the machine together reaches 90% of the limit, no project starts a new card.
   Cards running finish. Picking starts again at midnight, or when you raise or turn off the limit. A bar shows today's
   spend, with a mark at the 90% point, and three measures under it: **Today** "$412.30 of $800.00", **Of the limit**
-  "52%" and **The pause comes at** "$720.00". The bar shows in the warning colour when the limit paused the picks. When you save a higher limit, the bar
+  "52%" and **The pause comes at** "$720.00". The bar has a warning border when the limit paused the picks. When you save a higher limit, the bar
   leaves the warning colour at once if the spend of today's steps with an exact price is under its new mark. The pause
   counts only the steps
   with an exact price, so a day with estimated steps can pass the mark before it pauses. **Save** is off until you change
@@ -2723,7 +2722,7 @@ The note below the limit shows the default path of the build machine's host file
 ### The Rules panel
 
 The **Rules** panel holds the settings. At its top, a line says when each change is saved. In every view of the Rules
-tab, the bar at the bottom of the window shows the last change you made here, with **Undo** when you can undo it.
+tab, the search row shows the last change you made here, with **Undo** when you can undo it.
 As an **Undo** of a setting saves, the build machine checks that
 no other save changed that setting since your change. This includes the settings in the project's
 `.conveyor/project.json`, such as the standing kinds, the split limits and the lists of **Auto-pick models by card
@@ -2731,19 +2730,19 @@ group**. When another save changed it (from another
 tab, or with `conveyor.sh`), the **Undo** keeps that save, saves nothing and says so, and **Last change here** shows no
 **Undo** for that change. The **Undo** of a lower **Cards at once** puts back the cap and the lanes it closed in one
 save: both, or neither. **Undo** asks for a second click when it would skip queued issues. It does nothing if the lanes have changed since.
-What happens to that **Undo** shows in the view you are in. In **Projects** and **Onboarding & Setup**, it shows in the bar. The bar stays until something else is said, also when no **Undo** is
+What happens to that **Undo** shows in the view you are in. In **All projects** and **Setup Wizard**, it shows in the bar. The bar stays until something else is said, also when no **Undo** is
 left.
 
-Above the rules are a search box and a row of group buttons: **Issue tracker** first, then the seven rule groups. A dot on a group button shows that a rule in that
+Above the rules is a row of group buttons, **Issue tracker** first, then the seven rule groups. A dot on a group button shows that a rule in that
 group differs from the preset in force. Click a group to show its rules under the buttons. Under the group name, a
 line shows how many rules and parts it shows, and the project, such as `9 rules · 3 sections · owner/repo`. In a
 group, each part of its rules is a card with a heading of its own and the number of its rules that show. You change
-each rule there, in its row. Type in the search box to
+each rule there, in its row. Click **?** beside a rule to read its longer help. Type in the search box to
 find a rule in all the groups. Type a provider name such as GitLab and click **Open Issue tracker** to edit its settings.
 The search reads the group name, the part heading, the rule name, the words under it,
 the names of its choices, the rule key and some more words for the rule, such as `budget`, `PR`, `github`, `claude` or
 `flaky`. Only the rules that match show, and a group with no match hides. When no rule matches, a line says so. Click
-**Modified from preset** beside the search box to show only the rules that differ from the preset in force, in all
+**Modified from preset** beside the groups to show only the rules that differ from the preset in force, in all
 the groups. The button shows how many there are. Click it again to turn the filter off: the search, or the group you chose,
 shows again. The group you chose, the
 search text and this filter stay only while the page is open.
@@ -2895,7 +2894,7 @@ for the capability comparison table.
      starting shape they are, or **Custom**, and the kinds of each lane, such as **Card 1: 2 kinds · Card 2: open**
      (the first six lanes, then how many more). Click **Open the Lanes view** to change them.
 
-     The **Lanes** view shows **Cards at once**, **Lanes** and **Quiet hours**. Click **+ Add lane** to raise
+     The **Lanes** view shows **Cards at once**, **Quiet hours**, the kinds, the lanes and the queue. Click **+ Add lane** to raise
      **Cards at once** by one. **Lanes** shows one
      lane for each card at once, up to 100, with the kinds of card that each lane can start
      ([Lanes](configuration.md#lanes)). The lanes
@@ -3088,16 +3087,16 @@ how to change it. Conveyor prices each step of a card with these prices. Each re
 With no cache write price, a 5-minute cache write costs 1.25 times the input price. A 1-hour cache write costs twice
 the input price. A price shows up to 4 decimal places.
 
-- The head line has one chip: "Each model in use has a price", or how many models in use have no price.
 - One tile for each seat: **Builder**, **Reviewer** and **Judge**. A tile shows the model of that seat, its ID, its
   input and output price in large figures ("$4 in", "$20 out"), and its cache read and cache write prices. A chip
   shows where the price comes from: "Built-in", "Set here" (your price, in the pack) or "No price" (each figure is
   a dash). Two seats on one model show that model in both tiles. A seat with no model says "no model set".
+- **Models in use** lists the seat models and says how many models in use have no price. In each price table,
+  the bar shows the output price. **Est. card** compares models for a card with 100,000 input tokens,
+  10,000 output tokens and no cache. A dash means the price is unknown.
 - **Also ran in the last 30 days** has one line for each model that this project's card sessions used and that no seat
   has. A model that the Tests step or the research lane is set to, and that no card session used, is in the fold
-  below. A line shows the model's name, its input and
-  output price ("$2 / $10") and the chip of where its price comes from. Press a line to open it: its ID, its marks
-  (Tests, research lane, or the number of sessions in the last 30 days), its other IDs, and its buttons.
+  below. Click the model name to see its ID, marks, other IDs and fast mode details.
 - **N other models, not in use** is a fold. Open it to see **Find a model**, **+ Add model** and the first 8 models.
   Type a model's ID, display name or one of its other IDs in **Find a model** to see up to 40 models that match. The
   fold lists first each model that a seat or the project's model list offers with no price
@@ -3123,13 +3122,13 @@ the input price. A price shows up to 4 decimal places.
   shows **This is…** and **Add as new model**.
 - A model's fast mode is a line in its tile or open line, with **Edit :fast**. A fast mode whose model has no price
   has a tile or line of its own. A seat that is set to a fast mode, by its ID or by an alias, shows the fast mode's
-  price in its tile, and **Change this price** changes that price. When card sessions used that model at its
+  price in its tile, and **Edit** changes that price. When card sessions used that model at its
   standard price, the model is a line under **Also ran**.
 - An OpenCode model says where its price comes from: "As OpenCode reports" (the default), "Set here" (**Set my
   price**; **Back to OpenCode's** undoes it), or the price of a known model, when you mark the ID with **This is…**.
   An OpenCode model that you add with **Add model** is like any added model.
 
-**Change this price** opens the price in place, in its tile or line: the display name, other IDs, and the four prices
+**Edit** opens the price in place, in its tile or line: the display name, other IDs, and the four prices
 (Input, Output, Cache read and Cache write, each "$ per 1M"). **Save** saves the changes and **Cancel** drops them. A
 price set here has **Reset to built-in**, which puts back the built-in price. When built-in prices change,
 Conveyor recalculates stored card costs. When two seats have one model, a change
@@ -3149,8 +3148,8 @@ days, has no price.
 
 **+ Add model** adds a model that the Board does not know: its ID as sessions report it, a display name, a provider,
 and its prices. "Same price as…" copies the prices of a known model. **Save model** saves it. You cannot add an ID that is an alias of
-a model in your pack: first open **Change this price** on that model and remove the ID from its Other IDs. When the ID
-belongs to a model with no line of its own (a fast mode, or a model with no price), there is no **Change this price**
+a model in your pack: first open **Edit** on that model and remove the ID from its Other IDs. When the ID
+belongs to a model with no line of its own (a fast mode, or a model with no price), there is no **Edit**
 and no Other IDs: remove the ID with `conveyor.sh prices alias <model> remove <id>`. An added model is priced like a built-in one, has
 an "added" mark when its line is open, and has **Remove**.
 
@@ -3360,7 +3359,7 @@ not shown. On a phone, the menu and **Overwrite** are on a line of their own.
 The list of presets is on the left. Type in **Find a preset** to show only the presets with those words in the name or
 the description. **All**, **Built-in** and **Saved** choose the kind, and each shows its count. Each preset is a card.
 A card shows the name and version, a **Built-in** or **Saved** chip, an **Active here** chip when this project uses the preset, all of
-the description, and up to 4 chips that sum up the rules of the preset, for example "2 cards", "Start: Held", "Target:
+the description, model chips in the colours of their programs, and up to 4 chips for rules such as "2 cards", "Start: Held", "Target:
 PR" or "$20/card". It also shows the changes of the preset against the rules now (**Same as now** when it has none)
 and **Used by**: the projects on this machine that use it. Click a card to pick the preset. A long list scrolls in its
 place.

@@ -99,9 +99,9 @@
     return probe.asked.filter((k) => !confirmed.includes(k));
   }
   // The steps of the rules asked (OB.keys): each of onbGroups with a rule asked, then Other rules with the rest.
-  function onbSteps() {
-    const groups = onbGroups(), named = groups.flatMap(([, ks]) => ks), rest = OB.keys.filter((k) => !named.includes(k));
-    return groups.map(([name, ks]) => [name, ks.filter((k) => OB.keys.includes(k))]).concat([[OTHER_STEP, rest]]).filter(([, ks]) => ks.length);
+  function onbSteps(keys = OB.keys) {
+    const groups = onbGroups(), named = groups.flatMap(([, ks]) => ks), rest = keys.filter((k) => !named.includes(k));
+    return groups.map(([name, ks]) => [name, ks.filter((k) => keys.includes(k))]).concat([[OTHER_STEP, rest]]).filter(([, ks]) => ks.length);
   }
   // The repository as owner/repo, from its GitHub/GHES address (repoUrl); else the project's name.
   const onbSlug = () => S.ctx.text.ownerRepo(S.d.repoUrl) || S.d.repo;
@@ -817,6 +817,6 @@
     shared0 = shared;
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows; onbCopySnap,
     // onbCopyPick and onbSlug for their test (dashboard-logic.rules-prices.test.mjs).
-    return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead, NOT_ASKED, onbTodo, onbSetUp, onbCopySnap, onbCopyPick, onbSlug };
+    return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead, NOT_ASKED, onbTodo, onbSetUp, onbCopySnap, onbCopyPick, onbSlug, onbSteps };
   });
 })();

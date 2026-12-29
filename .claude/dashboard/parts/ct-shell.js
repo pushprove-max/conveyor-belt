@@ -428,17 +428,17 @@
     if (started && !jumping && cur.dest === 'plan') syncPlan(pendingPlanAddress);
   };
   function drawSub(on = activeSub()) {
-    const el = byId('subribbon'), subs = subsOf(cur.dest).filter(([k]) => !(cur.dest === 'rules' && k === 'add-project')), repos = app.repoNames(), one = app.projectOnly(), m = app.machinePart();
+    const el = byId('subribbon'), subs = subsOf(cur.dest).filter(([k]) => k !== 'add-project' || upd.isAdmin()), repos = app.repoNames(), one = app.projectOnly(), m = app.machinePart();
     const figs = CT.subFigures(cur.dest, { count: panelCount, read, rules: rulesCount,
       cliUpdates: cur.dest === 'telemetry' && DA.use('health-clis', {}).count(read('health')?.cliVersions), faults: healthFaults(), money: app.money, one });
     app.setHidden(el, !subs.length);
     const steps = cur.dest === 'plan' && planFlow?.steps;
-    if (!keyed(el, [cur.dest, on, figs, steps, repos, one, m && m.host])) return;
+    if (!keyed(el, [cur.dest, on, subs.length, figs, steps, repos, one, m && m.host])) return;
     if (!subs.length) { el.replaceChildren(); return; }
     const tabs = h('div', 'sub-tabs');
     tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', `${destOf(cur.dest)[1]} views`);
     subs.forEach(([k, label]) => {
-      const b = h('button', `sub-tab${k === on ? ' active' : ''}`, label);
+      const b = h('button', `sub-tab${k === on ? ' active' : ''}`, k === 'add-project' ? `+ ${label}` : label);
       b.type = 'button'; b.dataset.sub = k; b.id = `sub-${k}`; b.tabIndex = k === on || (!on && k === subs[0][0]) ? 0 : -1;
       b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(k === on));
       if (cur.dest === 'plan') {
@@ -848,10 +848,9 @@
     const b = e.target.closest('[data-sub]'), by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
     if (!b || !by) return;
     e.preventDefault();
-    const subs = Array.from(byId('subribbon').querySelectorAll('[data-sub]:enabled'), (tab) => tab.dataset.sub);
-    const i = subs.indexOf(b.dataset.sub);
+    const subs = Array.from(byId('subribbon').querySelectorAll('[data-sub]:enabled')), i = subs.indexOf(b);
     if (i < 0) return;
-    pickSub(subs[(i + by + subs.length) % subs.length], true);
+    pickSub(subs[(i + by + subs.length) % subs.length].dataset.sub, true);
   }
   // View k of the destination in view picked from the ribbon (a click, Enter or an arrow): the ribbon is drawn anew,
   // so restore focus for arrow navigation. Brief and File focus the composer and Issues on activation.
@@ -860,7 +859,8 @@
       if (!planFlow || planFlow.steps[k].off) return;
       planFlow.open(k);
       if (!arrow && (k === 'brief' || k === 'file')) return;
-    } else go(cur.dest, k);
+    } else if (cur.dest === 'rules' && k === 'add-project') DA.openAddProject();
+    else go(cur.dest, k);
     DASH_FOCUS.focusQuiet(byId('subribbon').querySelector(`[data-sub="${k}"]`));
   }
   // Before app.js's own keys (capture): 1 to 9 open the destinations, and app.js's 1 to 6 then do nothing. A modal or

@@ -275,15 +275,8 @@ button, input { font: inherit; color: inherit; }
 .rules-tile { display: grid; justify-items: start; gap: 2px; text-align: left; white-space: normal; }
 .rules-tile-name { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); }
 .rules-tile-value { overflow-wrap: anywhere; }
-/* The Undo bar: the last change made here and its Undo, pinned to the bottom of the window while it has an Undo. It is
-   never taller than the room the page leaves for it (--undo-room): a line that wraps more (a long preset name on a
-   phone) scrolls in the bar. */
-:root { --undo-room: 5rem; }
-.rules-undo-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 0 var(--sp-5); background: var(--bg); color: var(--text); border-top: 1px solid var(--border);
-  max-height: var(--undo-room); overflow-y: auto; }
+.rules-subnav-content { display: contents; }
 .rules-undo-bar[hidden] { display: none; }
-/* The page leaves room under the panels for the bar, so it covers no rule at the foot of the page. */
-#grid:has(+ .rules-undo-bar:not([hidden])) { padding-bottom: var(--undo-room); }
 #grid[data-rules-view] > .panel[data-view-off],
 #onboard:has(~ #grid[data-rules-view]:not([data-rules-view="setup"])) { display: none; }
 .onboard-title { font-size: var(--fs-lg); }

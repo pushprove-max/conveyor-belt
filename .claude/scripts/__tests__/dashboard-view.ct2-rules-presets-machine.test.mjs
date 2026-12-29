@@ -34,6 +34,26 @@ test('Preset review applies only checked rows and cannot overwrite on the first 
   assert.deepEqual(w.posts.slice(1).map((x) => x.body.args), [['save', 'Solo', '--id', 'solo', '--version', '3']]);
 });
 
+// The summary omitted the newer version and preset cards omitted their model seats.
+test('Preset summary shows the applied version and the available model changes', () => {
+  const d = full(), r = d.panels.rules.data, w = v2({ query: '?tab=rules&view=presets&repo=sample' });
+  const model = { cli: 'codex', model: 'gpt-new', effort: 'high' };
+  r.control.preset = { id: 'team', version: 2, set: { model: r.control.model } };
+  r.presets = { presets: [{ id: 'team', name: 'Team', version: 3, set: { model } }] };
+  deliver(w, d);
+  const bar = w.document.getElementById('rules-subnav'), p = panel(w, 'rules-presets');
+  assert.equal(bar.querySelectorAll('.rules-tile-detail').length, 5);
+  assert.match(act(bar, 'rules-tile-preset').textContent, /v2 applied · v3 ready/);
+  assert.match(act(bar, 'rules-tile-models').textContent, /claude-opus-5-5.*gpt-6.1-sol/);
+  assert.ok(bar.querySelector('.rules-last'));
+  assert.equal(p.querySelector('.pre-card .cli-codex').textContent, model.model);
+  act(p, 'preset-pick-team').click();
+  const change = p.querySelector('.pre-diff [data-rule="model"]');
+  assert.match(change.querySelector('.pre-now').textContent, /claude-opus-5-5/);
+  assert.match(change.querySelector('.pre-after').textContent, /gpt-new/);
+  assert.ok(act(change, 'preset-row-model').checked);
+});
+
 test('Editing preset numbers across groups leaves project rules untouched and saves both edits together', async () => {
   const d = full(), r = d.panels.rules.data;
   r.presets = { file: 'presets.json', unread: null, skipped: [], here: null, presets: [] };
@@ -42,6 +62,11 @@ test('Editing preset numbers across groups leaves project rules untouched and sa
   deliver(w, d);
   const p = panel(w, 'rules-presets');
   act(p, 'preset-save-rules').click();
+  // The preset editor used to print the whole explanation beside the control.
+  const key = act(p, 'preset-in-teststeponly').closest('.rules-row').querySelector('.rules-key');
+  assert.doesNotMatch(key.querySelector('.rules-what').textContent, /Sessions read/);
+  key.querySelector('summary').click();
+  assert.match(key.querySelector('details[open]').textContent, /Sessions read/);
   act(p, 'number-cardusd').nextElementSibling.click();
   const days = act(p, 'number-healsdays');
   days.value = '42';
@@ -54,6 +79,68 @@ test('Editing preset numbers across groups leaves project rules untouched and sa
   const args = post.body.args, set = JSON.parse(args[args.indexOf('--set') + 1]);
   assert.equal(set.rules.cardusd, 25);
   assert.equal(set.rules.healsdays, 42);
+});
+
+// The Telemetry panel was the only place that mounted the projects and waiting wakes.
+test('All projects keeps the matrix and pending wakes current while a limit is being typed', () => {
+  const d = full(), m = d.panels.machine.data, w = v2({ query: '?tab=rules&view=projects&repo=sample' });
+  m.dayUsd = 100;
+  m.projects[0].rules.dayusd = 20;
+  m.projects[0].todayUsd = 10;
+  m.projects[0].models.judge = { on: true, model: 'gemini-pro', effort: 'high' };
+  m.projects.push({ ...m.projects[0], repo: 'second', todayUsd: 5 });
+  m.todayUsd = 15;
+  deliver(w, d);
+  const p = panel(w, 'machine-all'), field = act(p, 'allp-usd');
+  // Machine settings left all the help visible and the matrix lost seat colours and spend context.
+  const key = field.closest('.rules-row').querySelector('.rules-key');
+  assert.doesNotMatch(key.querySelector('.rules-what').textContent, /At 90%/);
+  key.querySelector('summary').click();
+  assert.match(key.querySelector('details[open]').textContent, /At 90%/);
+  const seats = p.querySelector('.allp-matrix .project-models');
+  assert.match(seats.querySelector('.chip.cli-claude').textContent, /opus/);
+  assert.match(seats.querySelector('.chip.cli-codex').textContent, /gpt/);
+  assert.match(seats.querySelector('.chip.cli-antigravity').textContent, /gemini/);
+  const spend = () => p.querySelector('.allp-matrix tbody tr:last-child').cells[2];
+  assert.equal(spend().querySelector('progress').position, 0.25);
+  assert.equal(spend().querySelector('.chip-warn'), null);
+  assert.equal(p.querySelectorAll('.allp-matrix tbody tr').length, 2);
+  assert.match(p.querySelector('.allp-matrix').textContent, /claude-opus-5-5/);
+  assert.match(p.querySelector('.foremen').textContent, /blocked: #13/);
+  field.focus();
+  field.value = '130';
+  field.dispatchEvent(new w.Event('input'));
+  const update = clone(d), machine = update.panels.machine.data;
+  machine.projects[1].todayUsd = 10;
+  machine.projects[1].todayLeftOut = 2;
+  machine.todayUsd += 5;
+  machine.foremen[0].waiting = [];
+  next(w, update);
+  assert.equal(w.document.activeElement, field);
+  assert.equal(field.value, '130');
+  assert.ok(key.querySelector('details').open);
+  assert.equal(spend().querySelector('progress').position, 0.5);
+  assert.match(spend().querySelector('.chip-warn').textContent, /2 unpriced/);
+  assert.match(p.querySelector('.allp-matrix tbody tr:last-child').textContent, /\$10\.00/);
+  assert.equal(p.querySelector('.allp-own tbody tr:last-child .allp-room').textContent, '$10.00');
+  assert.equal(p.querySelector('.allp-shares span:last-child').style.width, '50%');
+  assert.doesNotMatch(p.querySelector('.foremen').textContent, /blocked: #13/);
+});
+
+// A policy or limit change rebuilds the boxes and used to lose the open help and keyboard focus.
+test('All projects keeps focus on the same help when a project turns its limit off', () => {
+  const d = full(), w = v2({ query: '?tab=rules&view=projects&repo=sample' });
+  d.panels.machine.data.projects[0].rules.dayusd = 20;
+  deliver(w, d);
+  const p = panel(w, 'machine-all'), help = () => p.querySelector('.rules-box:has(.allp-own) summary');
+  help().click();
+  help().focus();
+  const update = clone(d);
+  update.panels.machine.data.projects[0].rules.dayusd = 0;
+  next(w, update);
+  assert.equal(w.document.activeElement, help());
+  assert.ok(help().parentElement.open);
+  assert.equal(p.querySelector('.allp-matrix progress'), null);
 });
 
 test('All projects increment changes the daily limit draft without posting until Save', async () => {
