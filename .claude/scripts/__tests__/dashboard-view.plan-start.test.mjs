@@ -113,10 +113,24 @@ test('each project keeps its own draft across steering', async () => {
   const w = await page('?tab=plan', { sample: [PLAN], b: [{ ...PLAN, id: 'ba9876543210' }] }, d);
   step(w, 2).click();
   assert.equal(at(w), '2');
+  await settle();
+  assert.equal($(w, '#page-title').textContent, '2. Decisions');
+  // The list used to open under the top bar. jsdom needs a box for the chip beside the page title.
+  $(w, '#page-scope').getBoundingClientRect = () => ({ left: 235, bottom: 184 });
+  $(w, '#page-scope').click();
+  const menu = $(w, '#steer'), position = cssRule('#steer');
+  assert.equal(menu.style.getPropertyValue('--chip-left'), '235px');
+  assert.equal(menu.style.getPropertyValue('--chip-bottom'), '184px');
+  assert.match(position.left, /var\(--chip-left\)/);
+  assert.match(position['--menu-top'], /var\(--chip-bottom\)/);
+  assert.equal(position.top, 'var(--menu-top)');
   $(w, '[data-act="steer-project"][data-project="b"]').click();
   await settle(); await settle();
   assert.equal($(w, '.plan-studio').dataset.repo, 'b');
   assert.ok($(w, '.plan-resume'), 'b starts on its own saved list');
+  assert.equal($(w, '#page-title').textContent, '1. Brief & Plans');
+  assert.equal($(w, '#page-scope').textContent, 'b');
+  $(w, '#page-scope').click();
   $(w, '[data-act="steer-project"][data-project="sample"]').click();
   await settle();
   assert.equal(at(w), '2', 'sample keeps its stage');
@@ -143,6 +157,7 @@ test('on the live feed Plan waits for the steered project\'s Rules part, then sh
   await settle(); await settle();
   $(w, '.saved-card .btn-primary').click();
   assert.equal(at(w), '2');
+  $(w, '#page-scope').click();
   $(w, '[data-act="steer-project"][data-project="b"]').click();
   await settle();
   assert.ok(!$(w, '#panel-plan .plan-studio'), 'no workspace is drawn while b\'s part is asked for');
@@ -165,6 +180,7 @@ test('on the live feed Plan asks only for Rules and loads issues for the steered
   const es = w.sources[0];
   es.readyState = 1; es.emit('open'); es.emit('snapshot', d);
   await settle();
+  $(w, '#page-scope').click();
   $(w, '[data-act="steer-project"][data-project="b"]').click();
   await settle(); await settle();
   const fetch = w.fetch;
@@ -382,9 +398,11 @@ test('Stop bypasses a pending poll, survives navigation and shows host refusal f
   assert.equal(run().textContent, 'Stopping…');
   assert.equal(review().textContent, 'Stop');
   $(w, '#plan-document').click();
+  $(w, '#page-scope').click();
   $(w, '[data-act="steer-project"][data-project="widgetshop"]').click();
   await settle();
   assert.equal($(w, '.plan-studio').dataset.repo, 'widgetshop');
+  $(w, '#page-scope').click();
   $(w, '[data-act="steer-project"][data-project="sample"]').click();
   await settle();
   assert.equal(run().textContent, 'Stopping…');
@@ -433,6 +451,7 @@ test('leaving an unconfirmed retry by step or project must say which action was 
   $(w, '#plan-document').click();
   assert.match(barText(w), /did not send .*Run the last turn/);
   retry();
+  $(w, '#page-scope').click();
   $(w, '[data-act="steer-project"][data-project="widgetshop"]').click();
   await settle();
   assert.equal($(w, '.plan-studio').dataset.repo, 'widgetshop');

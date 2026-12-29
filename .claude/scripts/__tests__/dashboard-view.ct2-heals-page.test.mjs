@@ -131,7 +131,7 @@ test('Summary badge: non-Self-heals tab uses healsSummary with zero eager fetch,
   w.document.getElementById('nav-selfheals').click();
   await settle(); await settle();
   assert.deepEqual((w.partAsks || []).filter((u) => u.includes('tab=heals')), ['part?repo=widgetshop&tab=heals'], 'opening Self-heals fetches heals');
-  assert.equal(w.document.querySelector('#panel-selfheals .panel-count').textContent, '1', 'panel count shows widgetshop filtered count');
+  assert.equal(w.document.querySelector('#page-title + .panel-count').textContent, '1', 'page heading shows widgetshop filtered count');
   assert.equal(badge.textContent, '4', 'nav badge stays whole-host count after heals load');
   w.document.querySelector('#subribbon [data-sub="entries"]').click();
   await settle();

@@ -123,7 +123,7 @@
       return sec;
     }
     row.append(h('span', 'subbar-crumb-label', plan.archivedAt ? 'Archived:' : 'Open:'));
-    const title = h('h1', 'plan-title');
+    const title = h('h2', 'plan-title');
     title.id = 'plan-subbar-target';
     row.append(ctx.text.fill(title, titleOf(plan), '', new Set(), 'title'));
     const proj = projectChip(api?.repo, api?.hostRepos);

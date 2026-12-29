@@ -6,7 +6,7 @@
 // Needs you (panels/needs.js rulesLink).
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, full, settle, act, rulesP, pricesP, panel, issuesP, advance, cases, record, lostBody, bcard } from './dashboard-view.helpers.mjs';
+import { deliver, next, full, settle, act, rulesP, pricesP, panel, issuesP, advance, cases, record, lostBody, bcard, startFrom } from './dashboard-view.helpers.mjs';
 import { v2, two, showAt, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -128,7 +128,7 @@ test('All open issues: an armed Retry in a collapsed panel leaves no data-armed 
   const d = full(), r = d.panels.rules.data;
   r.open.issues = [{ repo: 'sample', issue: 13, title: 'Broken build', priority: 'P2', labels: [], created: '2026-11-01T00:00:00Z' }];
   r.blocked = [{ issue: 13 }];
-  const w = v2({ query: '?tab=overview' }); deliver(w, d);
+  const w = v2({ pair: ['rules-issues', 'belt'], query: '?tab=overview' }); deliver(w, d);
   shown(w, 'rules-issues');
   issuesP(w).querySelector('[data-issue="13"] [data-act="pick"]').click();
   act(issuesP(w), 'bulk-retry').click();
@@ -289,6 +289,36 @@ test('Rules: Wait shown while a Board pin change is Sending clears once the Boar
   answerBoard(); await settle(); await settle();
   assert.doesNotMatch(issuesNote().textContent, /^Wait:/, 'Wait message must clear once the Board answers');
   assert.ok(issuesNote().querySelector('[data-act="undo"]'), 'Undo button stays usable after Wait clears');
+});
+
+test('Setup Wizard offers the Rules project choice and saves to the project picked in the heading', async () => {
+  const w = v2({ query: '?tab=rules&view=rules' });
+  deliver(w, twoRules((r) => { r.control.onboarded = null; }));
+  w.document.getElementById('sub-setup').click();
+  const chip = w.document.getElementById('page-scope');
+  assert.equal(chip.hidden, false);
+  assert.equal(chip.textContent, 'sample');
+  chip.click();
+  w.document.querySelector('#steer [data-project="widgetshop"]').click();
+  await settle();
+  assert.equal(chip.textContent, 'widgetshop');
+  const box = w.document.getElementById('onboard');
+  assert.equal(box.hidden, false);
+  startFrom(w, '');
+  act(box, 'onboard-next').click();
+  await settle();
+  assert.ok(w.posts.length > 0, 'Next saves the first group of rules');
+  assert.deepEqual([...new Set(w.posts.map((p) => p.body.repo))], ['widgetshop']);
+});
+
+// The summary changes the address before the grid repaints. The heading used to lag one view behind.
+test('Rules summary tiles change the page heading on the same click', () => {
+  const w = v2({ query: '?tab=rules&view=rules' });
+  deliver(w, full());
+  for (const [tile, title] of [['belt', 'Lanes'], ['preset', 'Presets']]) {
+    act(w.document, 'rules-tile-' + tile).click();
+    assert.equal(w.document.getElementById('page-title').textContent, title);
+  }
 });
 
 // Bug it catches: typing in "Search any rule" while already on the Rules view called go('rules') on every keystroke,

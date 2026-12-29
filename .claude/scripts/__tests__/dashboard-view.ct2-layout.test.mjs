@@ -41,7 +41,7 @@ test('Cost: a member can estimate a replay but only an admin can run it', async 
 
 // ---- motion ----
 test('under reduced motion nothing animates', () => {
-  const w = v2({ reducedMotion: true, rects: true });
+  const w = v2({ pair: ['cost', 'belt'], open: ['cost'], reducedMotion: true, rects: true });
   assert.equal(w.document.documentElement.dataset.motion, 'off');
   deliver(w, full());
   shown(w, 'cost');
@@ -325,7 +325,7 @@ test('a startup Time answer does not mark a newer failed change as sent', async 
 // Bug it catches: a collapse of Health (or a tab change that takes it out of the page) left its Performance read
 // (GET perf) running: applyLayout stopped nothing, so the read went on with no tab to show it.
 test('a Performance read in flight is cancelled when Health is collapsed', () => {
-  const w = v2({ list: ['health'], query: '?tab=overview&view=perf' }), real = w.fetch, asks = [];
+  const w = v2({ pair: ['health', 'belt'], list: ['health', 'belt'], query: '?tab=overview&view=perf' }), real = w.fetch, asks = [];
   w.fetch = (url, opt) => (/^perf\?/.test(url) ? (asks.push(opt.signal), new Promise(() => {})) : real(url, opt));
   deliver(w, full());
   assert.equal(asks.length, 1, 'Performance reads once');

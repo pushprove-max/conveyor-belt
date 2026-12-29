@@ -96,7 +96,7 @@ test('a snapshot equal to the last, or the page shown again, writes no aria-busy
 // so Health drew once without its restart row and once more to put it back.
 test('opening a collapsed panel with a read error draws Health no more times', () => {
   // Reduced motion: collapsing Landed hides its body at once before the first snapshot, keeping it collapsed on its view.
-  const w = v2({ query: '?tab=overview&view=landed', feed: true, reducedMotion: true }), es = w.sources[0];
+  const w = v2({ pair: ['landed', 'belt'], open: ['landed'], query: '?tab=overview&view=landed', feed: true, reducedMotion: true }), es = w.sources[0];
   panel(w, 'landed').querySelector('.tool.collapse').click();
   es.readyState = 1; es.emit('open'); snap(w, full()); frames(w);
   assert.equal(panel(w, 'landed').dataset.collapsed, 'true', 'Landed is collapsed on its view');

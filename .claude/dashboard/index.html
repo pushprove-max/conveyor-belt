@@ -96,11 +96,20 @@
 <div id="term-view" class="term-view" hidden></div>
 
 <div id="workspace" class="workspace">
-  <main id="main-col" class="main-col">
-    <!-- Single-project steering: on a view with a panel that holds one project, while every project is shown. -->
-    <div id="steer" class="repo-steer" hidden></div>
-    <!-- The panels of the destination in view, in a fixed order (parts/ct-shell.js). -->
-    <div id="grid" class="grid" aria-busy="true"></div>
+  <main id="main-col" class="main-col main-stage">
+    <section class="page-panel" aria-labelledby="page-title">
+      <header class="panel-head">
+        <div class="panel-title-group">
+          <h1 class="panel-title" id="page-title" tabindex="-1"></h1>
+          <span class="chip chip-info" id="page-area"></span>
+          <button type="button" class="chip chip-quiet" id="page-scope" aria-controls="steer" aria-expanded="false" aria-haspopup="dialog" hidden></button>
+          <span class="chip chip-quiet" id="page-project"></span>
+        </div>
+      </header>
+      <div class="panel-body">
+        <div id="grid" class="grid" aria-busy="true"></div>
+      </div>
+    </section>
   </main>
   <!-- The Needs you Action Dock: parts/ct-shell.js puts the Needs you panel in it, under its head and filters. -->
   <aside id="action-dock" class="action-dock" aria-label="Needs you Action Dock" hidden></aside>
@@ -108,6 +117,7 @@
 
 <!-- The popovers of the strip. Scope, Machine Pulse and Menu: parts/ct-shell.js. Each overlay takes the one slot of
      parts/ct-overlays.js: the one that opens closes the one before it. -->
+<div id="steer" class="popover ct-pop" role="dialog" aria-label="Pick a project for this view" hidden></div>
 <div id="scope-pop" class="popover ct-pop" role="dialog" aria-label="Project scope and sort" hidden></div>
 <div id="pulse-pop" class="popover ct-pop" role="dialog" aria-label="Machine Pulse" hidden>
   <!-- head.js draws the machine's state, slots, cost and Pause all projects here, on every view. -->

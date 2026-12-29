@@ -244,7 +244,7 @@
   }
   // A panel that holds one project at a time: one that does not list every project's rows (projects, panel() in
   // app.js), such as the Board's panels on Overview. With more than one project on the host and Show at every project,
-  // it shows pickBlock in place of its data. On index.html (parts/ct-shell.js sets app.steers) the steering bar picks the
+  // it shows pickBlock in place of its data. On index.html (parts/ct-shell.js sets app.steers) the scope chip picks the
   // project such a panel shows (?repo=, apart from Show's filter), so the panel shows that project's data.
   const holdsOne = (mod) => !mod.projects;
   const needsPick = (mod) => holdsOne(mod) && !projectOnly() && !app.steers && repoNames().length > 1;
@@ -702,7 +702,7 @@
     return keys.length ? { failed: keys.map((k) => partFailed.get(k)).find(Boolean) || null } : null;
   }
   // The project each snapshot and incremental panel event of the live feed holds the parts of: the address filter
-  // (?project=), or the steered project (?repo=) on pages with single-project steering (app.steers); read from the
+  // (?project=), or the steered project (?repo=) on pages with a project choice (app.steers); read from the
   // address alone, as the project list comes with the first snapshot. The server gives the steered project for none or
   // for a name it does not hold.
   const feedRepo = () => param('project') || (app.steers ? param('repo') || '' : '');

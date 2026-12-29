@@ -450,7 +450,7 @@
       dock.append(...bars);
       el.classList.add('vfy-panel');
       const ui = window.DASH_APP.use('verify-ui', ctx);
-      ctx.patch(el, [ui.panelHeadEl('Diff Scan', top, ''), body, ...(bars.length ? [dock] : [])]);
+      ctx.patch(el, [...(top.length ? [ui.panelHeadEl(top)] : []), body, ...(bars.length ? [dock] : [])]);
     },
     // Each second on the Tests tab: the Release Tier's chip turns to a warning as its last whole run passes the limit
     // with no new part (releaseChip() reads the clock), so the notices are built again and drawn when they differ. Bug:

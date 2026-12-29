@@ -967,8 +967,6 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
 .vfy-quote-head, .vfy-dock, .vfy-meta, .vfy-footer, .vfy-proofs {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
 }
-.vfy-head { gap: 10px; margin-inline: -18px; padding: 14px 48px 14px 18px; border-bottom: 1px solid var(--border); }
-.vfy-head h3 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -.01em; }
 .vfy-head .tests-release.chip-quiet { color: var(--ok); background: var(--ok-bg); }
 .vfy-panel .chip { max-width: 100%; white-space: normal; }
 .vfy-utility, .vfy-scan-note, .vfy-kpi-sub, .vfy-proofs { font-size: var(--fs-xs); color: var(--muted); }

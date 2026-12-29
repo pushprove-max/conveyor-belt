@@ -994,11 +994,11 @@ foot has **Show fewer**, which shows the first rows again. A batch of cards is o
 you and Declined, **Show 5 more** adds the new rows under the rows that you see, and those rows do not change: an
 F-number explanation that you opened in Declined stays open.
 
-Every panel shows, in a fixed order and width. A panel's head collapses it, except on **Plan**, where the sole panel stays open. A collapsed panel still keeps its count in
-its head and in its destination up to date.
-When you open it, it shows its latest data. After the next update of the Board, a collapsed panel shows no buttons in
-its head, for example **Dismiss all** in Declined. Until that update, the buttons stay. They come back when you open
-it, with the latest count.
+The heading shows the view, its area in blue and the project scope. The page stays in the centre of the window
+and is at most 1360 pixels wide. A view with one panel stays open, even if you closed it on an earlier visit.
+If the panel has a count, it appears beside the page title.
+On **On the Belt**, you can fold each panel with the arrow in its heading. Its count stays up to date.
+Open it to see the latest data.
 
 A running card's step changes on the Board at once. Its action, cost, tokens, reply count and time since its
 last output can be up to 15 s behind. Pulse shows the new action at once. Its figures can be up to
@@ -1228,9 +1228,9 @@ stays on **Show 100 more**. When that press shows the last rows, the button goes
 
 **Pause and stop** and **Push & Checks** on **Live Floor**, **Held and queued issues**, **All open issues** and
 **Queue forecast** on **Queue**, and the **Rules**, **Tests** and **Benchmarks** destinations hold one project at a
-time. With **Show** at **All projects** and two or more projects on the machine, the steering bar above the view picks
-which project those single-project panels steer (on **Live Floor**, **Push & Checks** also shows controls for each
-project that has something to push or check). Click **Filter whole Board to <project>** in the steering bar to set
+time. With **Show** at **All projects** and two or more projects on the machine, click the project name in the
+page heading. Pick a project for this view. On **Live Floor**, **Push & Checks** also shows controls for each
+project that has something to push or check. Click **Filter whole Board to <project>** in the same menu to set
 **Show** to that project. **Projects & Foremen** on **Telemetry** lists every project's rows, so it stays as it is.
 
 ## Control Tower v2
@@ -1470,7 +1470,7 @@ On wider screens it returns to the state it had before you opened **Plan**.
 
 ## Plan page
 
-**Plan** opens on **1. Brief & Plans**, which holds the new-plan composer and the saved plans list. With several projects and **Show** at all projects, use the single-project steering bar above the panel to switch projects. When **Show** filters the Board to one project, a project menu appears above the draft and changes only Plan.
+**Plan** opens on **1. Brief & Plans**, which holds the new-plan composer and the saved plans list. With several projects and **Show** at all projects, click the project name in the heading to switch projects. When **Show** filters the Board to one project, a project menu appears above the draft and changes only Plan.
 Write your brief in **Start a Plan**. If you have saved plans, click that heading to fold or reopen the form.
 The highlighted card shows which plan the steps open.
 
@@ -1804,7 +1804,7 @@ If an issue has no link and the Board asks you to check GitHub, look for it ther
 
 ## Control Tower views and controls
 
-With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show
+With **Show** at all projects, click the project name in the heading of a view that works on one project. Pick a project to show
 it in those panels. The rest of the page still shows every project. **Filter whole Board to** sets **Show** to that
 project.
 
@@ -2594,12 +2594,13 @@ first. When you type the saved SSH target and folder again, there is no change t
 
 Each choice is saved when you click it. A model is saved when you pick it, with no **Save**. If you leave before the
 end, the rules you set stay set.
-**Set up later** hides the setup until the next time the Board opens, and moves the focus to the heading of the first
-panel. While the repository is not set up, a line on the Rules tab, above the setup, says **Conveyor is not set up for
+With **Show** at all projects, click the project name in the **Setup Wizard** heading to choose which project to set up.
+**Set up later** hides the setup until the next time the Board opens and moves the focus to the page title.
+While the repository is not set up, a line on the Rules tab, above the setup, says **Conveyor is not set up for
 this repository yet**. Its **Set up** button shows the setup again and moves the focus to its title.
 
-**Finish** records the setup in the project's control record. The setup then goes, and the focus moves to the heading
-of the first panel. When a newer Conveyor has a
+**Finish** records the setup in the project's control record. The setup closes and the focus moves to the page title.
+When a newer Conveyor has a
 rule that you did not set, the setup does not show by itself, and the Rules tab stays on the **Rules** view. The
 **Onboarding & Setup** button shows **<n> new**. A line on the Rules tab says **<n> new rules to review**. Its
 **Review** button, or the **Onboarding & Setup** button, shows the setup, titled **New rules for <owner/repo>**, with
@@ -2716,8 +2717,7 @@ group**. When another save changed it (from another
 tab, or with `conveyor.sh`), the **Undo** keeps that save, saves nothing and says so, and **Last change here** shows no
 **Undo** for that change. The **Undo** of a lower **Cards at once** puts back the cap and the lanes it closed in one
 save: both, or neither. **Undo** asks for a second click when it would skip queued issues. It does nothing if the lanes have changed since.
-What happens to that **Undo** shows in the view you are in. In **Projects** and **Onboarding & Setup**, or when the
-view's panel is collapsed, it shows in the bar. The bar stays until something else is said, also when no **Undo** is
+What happens to that **Undo** shows in the view you are in. In **Projects** and **Onboarding & Setup**, it shows in the bar. The bar stays until something else is said, also when no **Undo** is
 left.
 
 Above the rules are a search box and a row of group buttons: **Issue tracker** first, then the seven rule groups. A dot on a group button shows that a rule in that
@@ -3794,7 +3794,7 @@ with Conveyor, the panel says "No project releases with Conveyor."
 
 The answer under the version buttons clears when a run starts or ends.
 
-An address that ends with `#release-notes` opens the Release panel, though the panel starts collapsed. The release
+An address that ends with `#release-notes` opens the Release panel. The release
 notes link in `/pulse` has this address. With `?notes=<version>` in the address, the version field of the project that
 `?notesOf=` names shows that version, while its notes draft is in the state folder. With no `?notesOf=`, each project
 with that draft shows it. The other projects show their next version. The page then goes to the notes of the project

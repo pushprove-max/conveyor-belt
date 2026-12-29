@@ -550,7 +550,7 @@ ${bodyCss}
     if (!d) { sec.append(h('p', 'board-from', 'The plan has no decisions to show yet.')); return sec; }
     const at = list.indexOf(d), prev = prevOf(list, d), next = nextOf(list, d), chosen = chosenOf(d, st);
     const main = h('div', 'plan-dec-main'), line = h('header', 'doc-header'), grid = h('div', 'options-grid');
-    const question = ctx.text.fill(h('h1'), d.title, '', new Set(), 'title');
+    const question = ctx.text.fill(h('h2'), d.title, '', new Set(), 'title');
     question.id = 'plan-question'; question.tabIndex = -1;
     line.append(h('div', 'eyebrow', `DECISION ${at + 1} OF ${list.length}`), question);
     if (d.category) line.append(ctx.text.fill(h('span', 'cat-pill'), d.category, '', new Set(), 'title'));

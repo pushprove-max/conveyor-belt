@@ -394,7 +394,7 @@
       try {
         const el = pushTest();
         el.dataset.repo = String(d.repo);
-        // Named when another project's: the steering bar names the project shown, not this one.
+        // Named when another project's: the scope chip names the project shown, not this one.
         if (recs.length > 1 || d !== S.d) el.prepend(S.ctx.tag(d.repo));
         return el;
       } finally { R = null; }

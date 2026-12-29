@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's shell (index.html): the Top Telemetry Strip (the 9
 // destinations, Scope, Machine Pulse, Needs you and the utilities), the alert strip, the sub-view ribbon, the
-// steering bar, the Needs you Action Dock and the fixed layout of the panels. It draws round app.js and does not change it: the panels, the live
+// page heading, the Needs you Action Dock and the fixed layout of the panels. It draws round app.js and does not change it: the panels, the live
 // feed, the head's 7 tiles (head.js, in the KPI ribbon), the machine head (in Machine Pulse) and Preferences are
 // app.js's own, drawn from the same data as on the old Board. index.html loads this file after panels/index.js,
 // parts/ct-shell-rules.js and parts/ct-overlays.js, and before boot.js; boot.js calls DASH_APP.start() once every file is in, and the start
@@ -168,17 +168,10 @@
     try { base.setTab(d[2], false); } finally { jumping = false; }
     viewChanged(was);
     apply(openParams);
-    const v = openOne();
+    const v = subOf(cur.dest, cur.sub);
     draw();
     if (!auto && cur.dest === 'terminal') term.focusTermFrame();
     app.say(v ? `${d[1]}: ${v[1]}` : d[1]);
-  }
-  // A view of one panel opens it when it is collapsed (Projects & Foremen starts so), once each time it is picked or
-  // its address is loaded. Gives the view in view, or null.
-  function openOne() {
-    const v = subOf(cur.dest, cur.sub);
-    if (v && Array.isArray(v[2]) && v[2].length === 1 && app.modules.has(v[2][0])) app.expand(v[2][0]);
-    return v;
   }
   function sync() { cur = fromAddress(); write(false); apply(); draw(); }
   // A jump to panel id: the address of its destination's view is written first (a new place in Back), so the tab's
@@ -232,7 +225,7 @@
           return CT.tileHref(u.toString(), id, tab, at && firstSub(at.dest) ? at : null);
         } catch { return was; }  // a page opened from a file
       },
-      // Whether the single-project steering bar is shown for the current view (steerFacts is the one source of this fact).
+      // Whether the project chip opens a choice for the current view (steerFacts is the one source of this fact).
       steering: () => Boolean(byId('steer') && steerFacts(started && destOf(cur.dest)[2] === app.tab ? cur : fromAddress())),
       steer: (repo) => { if (typeof repo === 'string' && app.repoNames().includes(repo)) steer(repo); },
       terminalsOn: () => term.isOn(),
@@ -402,7 +395,7 @@
     b.replaceChildren(app.icon(n === null ? 'quiet' : n ? 'bad' : 'ok'), h('span', null, 'Needs you'), h('span', 'ct-mono', fig(n)));
     b.setAttribute('aria-label', n === null ? 'Needs you: not read' : `Needs you: ${n}`);
   }
-  // ---- the alert strip, the view ribbon and the steering bar ----
+  // ---- the alert strip, the view ribbon and the page heading ----
   const alerts = CT_ALERTS.create({ app: () => app, byId, headEl, limited, toggle, keyed, TOP, tileLinks, upd: () => upd, isStarted: () => started });
   const restartFeed = () => alerts.restartFeed();
   const drawAlerts = () => alerts.drawAlerts();
@@ -411,10 +404,10 @@
   // The count Rules' own bar gives view k (parts/rules-studio.js, its buttons hidden here: ct-shell.css), or null.
   // Its buttons are named by data-act: they have no id (a lookup by #rules-view-<k> found none, so no Rules view had a figure).
   const rulesCount = (k) => { const c = document.querySelector(`#rules-subnav [data-act="rules-view-${k}"] > .panel-count`); return c && c.textContent !== '' ? c.textContent : null; };
-  function drawSub() {
+  // Rules with no view in the address: the view parts/rules-studio.js shows.
+  const activeSub = () => cur.sub || (cur.dest === 'rules' && app.grid.dataset.rulesView) || null;
+  function drawSub(on = activeSub()) {
     const el = byId('subribbon'), subs = subsOf(cur.dest).filter(([k]) => !(cur.dest === 'rules' && k === 'add-project')), repos = app.repoNames(), one = app.projectOnly(), m = app.machinePart();
-    // Rules with no view in the address: the view parts/rules-studio.js shows.
-    const on = cur.sub || (cur.dest === 'rules' && app.grid.dataset.rulesView) || null;
     const figs = CT.subFigures(cur.dest, { count: panelCount, read, rules: rulesCount,
       cliUpdates: cur.dest === 'telemetry' && DA.use('health-clis', {}).count(read('health')?.cliVersions), faults: healthFaults(), money: app.money, one });
     app.setHidden(el, !subs.length);
@@ -441,10 +434,12 @@
   // here (?repo=) apart from Show's filter, which Filter whole Board sets to it.
   function steerFacts(at = cur) {
     const d = destOf(at.dest), repos = app.repoNames();
-    const ones = shownPanels(at.dest, at.sub, idsOn(d[2])).filter((id) => app.modules.has(id) && app.holdsOne(app.modules.get(id)));
+    // Setup edits the Rules project without displaying the Rules panel.
+    const view = at.dest === 'rules' && at.sub === 'setup' ? 'rules' : at.sub;
+    const ones = shownPanels(at.dest, view, idsOn(d[2])).filter((id) => app.modules.has(id) && app.holdsOne(app.modules.get(id)));
     if (app.projectOnly() || repos.length < 2 || !ones.length) return null;
     const held = app.partData(app.partOf(ones[0]));
-    return { name: d[1], repos, now: CT.steered(app.param('repo'), repos, held && held.repo) };
+    return { repos, now: CT.steered(app.param('repo'), repos, held && held.repo) };
   }
   function steer(repo) {
     app.params({ repo });
@@ -453,35 +448,46 @@
     app.redrawAll();
     app.say(`Steering ${repo}`);
   }
-  function drawSteer() {
-    const el = byId('steer'), s = steerFacts();
-    app.setHidden(el, !s);
-    if (!keyed(el, s ? [s.name, s.repos, s.now] : [])) return;
-    if (!s) { el.replaceChildren(); return; }
-    const row = h('div', 'ct-row-wrap'), seg = h('div', 'ct-seg'), text = h('span', 'steer-text'), all = h('button', 'btn btn-quiet', `Filter whole Board to ${s.now}`);
-    seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Pick the project to steer');
-    s.repos.forEach((r) => {
-      const b = h('button', r === s.now ? 'active' : null, r);
-      b.type = 'button'; b.dataset.act = 'steer-project'; b.dataset.project = r;
-      b.setAttribute('aria-pressed', String(r === s.now));
-      b.addEventListener('click', () => steer(r));
-      seg.append(b);
-    });
-    text.append(h('strong', null, s.name), ' steers one project at a time (Global scope is All projects). Steering:');
-    row.append(app.chip('Single-project steering', 'info'), text, seg);
+  function drawTitle() {
+    const view = cur.dest === 'benchmarks' ? app.grid.querySelector('.bench-page')?.dataset.page : activeSub();
+    const step = cur.dest === 'plan' && document.querySelector('.subtab[aria-current="step"]')?.id;
+    app.setText(byId('page-title'), CT.pageTitle(cur.dest, view || cur.sub, step));
+  }
+  // Move the live count so local panel redraws also update the page heading.
+  let counted = null;
+  function drawPage() {
+    const s = steerFacts(), pop = byId('steer'), pick = byId('page-scope'), label = byId('page-project');
+    drawTitle();
+    const ids = shownPanels(cur.dest, activeSub(), idsOn(app.tab));
+    const panel = ids.length === 1 ? app.panels.get(ids[0]) : null;
+    if (panel !== counted) {
+      if (counted) counted.heading.after(counted.count);
+      if (panel) byId('page-title').after(panel.count);
+      counted = panel;
+    }
+    app.setText(byId('page-area'), cur.dest.toUpperCase());
+    app.setHidden(pick, !s);
+    app.setHidden(label, Boolean(s));
+    app.setText(s ? pick : label, s ? s.now : app.projectOnly() || 'All projects');
+    if (!keyed(pop, [cur.dest, cur.sub, s])) return;
+    if (OV.shows(pop)) OV.close(true);
+    if (!s) { pop.replaceChildren(); return; }
+    const body = h('div', 'sheet-body'), all = h('button', 'btn btn-quiet', `Filter whole Board to ${s.now}`);
+    s.repos.forEach((r) => body.append(scopeButton(r, '', r === s.now, true)));
     all.type = 'button'; all.dataset.act = 'steer-filter';
-    all.addEventListener('click', () => app.setProject(s.now));
-    el.replaceChildren(row, all);
+    all.addEventListener('click', () => { OV.close(true); app.setProject(s.now); });
+    body.append(all);
+    pop.replaceChildren(body);
   }
   function draw() {
-    drawNav(); drawScope(); drawPulse(); drawNeeds(); drawDock(); drawSub(); drawSteer(); drawAlerts(); TOP.place(app); tileLinks();
+    drawNav(); drawScope(); drawPulse(); drawNeeds(); drawDock(); drawSub(); drawPage(); drawAlerts(); TOP.place(app); tileLinks();
     if (OV.shows(byId('pulse-pop')) && !byId('pulse-more').contains(document.activeElement)) drawPulseMore();
     if (OV.shows(byId('scope-pop'))) drawScopePop();
     upd.renderIfOpen();
     window.CT_MARK_DRAWN(app, cur, shownPanels(cur.dest, cur.sub, idsOn(app.tab)));
   }
   // ---- the popovers: Scope, Machine Pulse and Menu, and app.js's Preferences, in the overlay slot ----
-  const POPS = { 'pill-scope': ['scope-pop', () => drawScopePop()], 'pill-pulse': ['pulse-pop', () => drawPulseMore()], 'btn-mobile-menu': ['menu-pop', () => drawMenu()] };
+  const POPS = { 'page-scope': ['steer'], 'pill-scope': ['scope-pop', () => drawScopePop()], 'pill-pulse': ['pulse-pop', () => drawPulseMore()], 'btn-mobile-menu': ['menu-pop', () => drawMenu()] };
   // keep: a popover that shows is drawn again, not closed.
   function toggle(id, keep = false) {
     const [pop, fill] = POPS[id];
@@ -519,12 +525,12 @@
     body.append(list, sort);
     app.patch(byId('scope-pop'), [popHead('Project scope and sort', `${repos.length} projects`), body]);
   }
-  function scopeButton(repo, side, on) {
+  function scopeButton(repo, side, on, local = false) {
     const b = h('button', `btn ${on ? 'btn-primary' : 'btn-quiet'} pop-row`);
-    b.type = 'button'; b.dataset.act = 'scope'; b.dataset.project = repo || '';
+    b.type = 'button'; b.dataset.act = local ? 'steer-project' : 'scope'; b.dataset.project = repo || '';
     b.setAttribute('aria-pressed', String(on));
     b.append(repo ? app.tag(repo) : h('span', null, 'All projects'), h('span', 'ct-mono', side));
-    b.addEventListener('click', () => { OV.close(true); app.setProject(repo); });
+    b.addEventListener('click', () => { OV.close(true); if (local) steer(repo); else app.setProject(repo); });
     return b;
   }
   function between(title, side) {
@@ -852,7 +858,7 @@
   }
   // The layout is fixed: every panel shows, in the default order and at its own length, with no control to move it,
   // set its width or drag its length (hidden here, so a screen reader does not offer them either; ct-shell.css hides
-  // them too). Each panel keeps its collapse. This is for this page alone: app.fixedLayout keeps index.html's layout
+  // them too). Only panels sharing a view can fold. This is for this page alone: app.fixedLayout keeps index.html's layout
   // (Customize's hide, order and length) as it was saved (app-layout.js save()).
   function fixLayout() {
     app.TABS.forEach(([t]) => {
@@ -865,6 +871,11 @@
     app.applyLayout();
   }
   function wire() {
+    // Plan and Benchmarks can replace their view without navigating the shell.
+    for (const id of ['plan', 'bench']) {
+      const p = app.panels.get(id);
+      if (p) new window.MutationObserver(drawTitle).observe(p.body, { childList: true, subtree: true, attributeFilter: ['aria-current', 'data-page'] });
+    }
     const nav = byId('top-nav');
     nav.addEventListener('click', onNav);
     nav.addEventListener('scroll', navFade, { passive: true });
@@ -898,12 +909,13 @@
   const start0 = DA.start;
   // The shell starts once app.js's start has drawn the panels, even when its last step (the first read of the data)
   // throws: the strip, its Restart and the alerts are what is left to act with then. The error still goes up. Before
-  // it: the steering bar picks the project of each panel that holds one (app-tabs.js needsPick()), the layout is not
+  // it: the page heading picks the project of each panel that holds one (app-tabs.js needsPick()), the layout is not
   // saved (fixLayout()), and Projects and Foremen is on the Overview tab, where Telemetry's Projects & Foremen shows it.
   DA.start = function start() {
     DA.core(wraps);
     app.steers = true;
     app.fixedLayout = true;
+    for (const id of CT.singlePanels(app.modules.keys())) app.modules.get(id).collapsible = false;
     // The Action Dock shows Needs you on every tab, with its cards' lines from the Board's part (drawDock): the page
     // asks for the parts of that panel's tab too, for the project in view (app-tabs.js askParts).
     app.alsoAsks = app.modules.has(CT.DOCKED) ? [app.tabOf(CT.DOCKED)] : [];
@@ -924,7 +936,6 @@
     cur = fromAddress();
     write(false);
     apply();
-    openOne();
     // The overlays' keys first (capture, in this order): a modal's or a drawer's stop the shell's.
     OV.start({ app, go, showDock, pauseProject: (repo, act) => quickPause(repo, act, null, true), pauseMachine, update: upd });
     window.CT_NOTIFY?.start?.({ app, go, openNeeds });

@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { VIEW, read, css, LIST, TAB, family, titleOf, state, deliver, full, cases, caseNames, moreText, act, key, next, recordFocus } from './dashboard-view.helpers.mjs';
+import { VIEW, read, css, STORE, LIST, TAB, family, titleOf, state, deliver, full, frames, cases, caseNames, moreText, act, key, next, recordFocus } from './dashboard-view.helpers.mjs';
 import { v2, shown, $, panelState, PANEL_STATES, PANEL_DRAWN } from './dashboard-view.ct2-helpers.mjs';
 
 const { JSDOM } = createRequire(import.meta.url)('jsdom');
@@ -19,25 +19,54 @@ const page = (list, extra) => v2({ tab: 'overview', list, extra });
 
 // ---- the panel list: one file and one entry a panel ----
 // Bug it catches: a panel file the list does not name (never loaded), or a panel whose title is not its own in v2.
-test('v2 page: every panel is one file in panels/ and one entry of the list, each shown under its own title', () => {
+test('v2 page: every panel is one file in panels/ and one entry of the list, each shown under its view title', () => {
   const files = fs.readdirSync(path.join(VIEW, 'panels')).filter((f) => f !== 'index.js').map((f) => f.replace(/\.js$/, '')).sort();
   assert.deepEqual(files, LIST.slice().sort(), 'the files in panels/ are exactly the list');
   assert.deepEqual(LIST, ['machine', 'board', 'rules', 'needs', 'belt', 'belt3d', 'tests', 'bench', 'landed', 'release', 'declined', 'health', 'lanes', 'cost', 'metrics'], 'the panels the issues name, in their default order');
   const w = v2({ tab: 'overview' });
   deliver(w, full());
-  for (const id of LIST.flatMap(family)) assert.equal(shown(w, id).querySelector('.panel-title').textContent, titleOf(id), `${id} is shown under its title`);
+  for (const id of LIST.flatMap(family)) {
+    const p = shown(w, id);
+    const active = $(w, '#subribbon .sub-tab.active');
+    if (active && id !== 'needs') assert.equal($(w, '#page-title').textContent, active.firstChild.textContent, `${id} shows its view title`);
+    if (id === 'needs' || !p.querySelector('.collapse').hidden) assert.equal(p.querySelector('.panel-title').textContent, titleOf(id));
+    else assert.equal(p.querySelector('.collapse').disabled, true, `${id} has no fold`);
+  }
 });
 
-// Issue 2639: the 3D View tab's header showed a blank place next to the drag grip, as the Board's stylesheet cut its "Belt 3D" title
-// to one hidden pixel. It shows its title as every other tab does. Bug it catches: a rule that hides the Belt 3D title
-// (or every panel title) again. jsdom has no layout, so the check is the computed styles of index.html's stylesheets
-// (ct-base.css through ct-shell.css), loaded into the page.
-test('v2 page: the Belt 3D title shows in its header, as the other titles do', () => {
-  // One page: shown() moves it from the Belt 3D view to the Tests view.
-  const w = v2({ tab: 'belt3d' }), st = w.document.createElement('style');
+// Switching tabs detaches the old panel before the shell moves its count back.
+test('v2 page: the Projects count leaves the title on 3D View and returns with Projects', () => {
+  const w = v2({ tab: 'overview' });
+  deliver(w, full());
+  const projects = shown(w, 'machine');
+  const count = $(w, '#page-title + .panel-count');
+  assert.equal(count.textContent, '1');
+  assert.equal(projects.contains(count), false);
+  shown(w, 'belt3d');
+  assert.ok(projects.contains(count));
+  assert.equal($(w, '#page-title + .panel-count').hidden, true);
+  shown(w, 'machine');
+  assert.equal($(w, '#page-title + .panel-count'), count);
+});
+
+// A saved fold used to leave 3D View with only a closed line. Check the page title before moving to Tests.
+test('v2 page: 3D ignores a saved fold and shows its floor under the page heading', () => {
+  const store = { [STORE]: JSON.stringify({ tabs: { belt3d: { collapsed: ['belt3d'] } } }) };
+  const w = v2({ tab: 'belt3d', store }), st = w.document.createElement('style');
   st.textContent = css;
   w.document.head.append(st);
-  const look = (id) => { const c = w.getComputedStyle(shown(w, id).querySelector('.panel-title')); return [c.position, c.width, c.height, c.overflow, c.clipPath, c.display, c.visibility]; };
+  deliver(w, full());
+  const floor = $(w, '#panel-belt3d');
+  assert.equal(floor.querySelector('.tool.collapse').disabled, true);
+  assert.equal(floor.querySelector('.panel-body').hidden, false);
+  assert.ok(floor.querySelector('.b3v'));
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.panel-title-group > :not([hidden])'), (el) => el.textContent),
+    ['Interactive 3D Factory Floor', 'BELT3D', 'All projects']);
+  const look = (id) => {
+    shown(w, id);
+    const c = w.getComputedStyle($(w, '#page-title'));
+    return [c.position, c.width, c.height, c.overflow, c.clipPath, c.display, c.visibility];
+  };
   const belt = look('belt3d'), tests = look('tests');
   assert.notEqual(belt[1], '1px', 'the Belt 3D title is not cut to one pixel');
   assert.notEqual(belt[0], 'absolute', 'the Belt 3D title is not taken out of the header');
@@ -54,7 +83,9 @@ test('v2 page: each panel states its tab and its default length: about 5 to 8 ro
     deliver(w, full());
     for (const id of LIST.flatMap(family).filter((x) => TAB(x) === tab)) {
       // The tab is the one the drawn panel carries (app.js sets data-tab from its module), not the fixture's TAB().
-      const p = shown(w, id), length = p.dataset.length;
+      const p = shown(w, id);
+      frames(w); // Switching views schedules the visible panel's length measurement for the next frame.
+      const length = p.dataset.length;
       stated[id] = [p.dataset.tab, length === 'all' ? 'all' : Number(length)];
     }
   }

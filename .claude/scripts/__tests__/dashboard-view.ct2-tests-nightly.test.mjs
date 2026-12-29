@@ -31,7 +31,8 @@ const show = (words) => { const w = v2({ query: '?tab=tests&view=map&project=sam
 test('Tests page head: the nightly notice is a chip linked to the rule in each view, and none without it', () => {
   const w = show(WORDS), a = tp(w).querySelector('a.tests-nightly');
   assert.ok(a, `no nightly chip in the Test Map view's head: ${tp(w).outerHTML.slice(0, 600)}`);
-  assert.equal(tp(w).querySelector('.vfy-head > h3 + a.tests-nightly'), a, 'the notice follows the view title');
+  assert.equal(w.document.getElementById('page-title').textContent, 'Test Map & Suite Speed');
+  assert.equal(tp(w).querySelector('.vfy-head > a.tests-nightly:first-child'), a, 'the notice comes first without a second title');
   assert.equal(a.textContent, 'Nightly off');
   assert.equal(a.title, WORDS);
   assert.ok(a.querySelector('.chip, [class*="chip"]'), `the words are not drawn as a chip: ${a.outerHTML}`);
@@ -49,13 +50,15 @@ const shownIn = (view, id) => {
   const w = v2({ query: `?tab=tests&view=${view}` }); deliver(w, withWords(WORDS));
   const p = panel(w, id), a = p.querySelector('a.tests-nightly');
   assert.ok(a, `no nightly chip in the ${view} view's panel ${id}: ${p.outerHTML.slice(0, 600)}`);
-  assert.equal(p.querySelector('.vfy-head > h3 + a.tests-nightly'), a, `the notice follows the title of ${id}`);
+  assert.equal(w.document.getElementById('page-title').textContent, w.document.getElementById('sub-' + view).firstChild.textContent);
+  assert.equal(p.querySelector('.vfy-head > a.tests-nightly:first-child'), a, `the notice comes first without a second title in ${id}`);
   assert.equal(a.textContent, 'Nightly off');
   assert.equal(a.title, WORDS);
   assert.equal(new URL(a.href, 'https://board.example.com/').searchParams.get('rule'), 'nightly', `the chip's link: ${a.href}`);
   // The next snapshot turns the rule on and changes nothing else of the view's own part: the chip goes all the same.
   next(w, withWords(null));
   assert.equal(p.querySelector('.tests-nightly'), null, `a chip in ${id} with no nightlyOff in the snapshot`);
+  if (view === 'diffscan') assert.equal(p.querySelector('.vfy-head'), null, 'no empty row after the last notice goes');
 };
 // Bug it catches: Test Settings & Auto-file shows the tests-settings panel alone, so with test.main set and the
 // nightly rule off it says nothing of the nightly run.
@@ -67,7 +70,7 @@ test('Diff Scan view: the nightly chip heads the Diff Scan panel', () => shownIn
 // Tests panel draws, so Diff Scan kept the chip of a nightly rule that was turned on since.
 test('Diff Scan view: a Tests event takes the chip away while both Tests panels are collapsed', () => {
   // Reduced motion: a collapse hides the body at once, with no fold timer to run.
-  const d = withWords(WORDS), w = live({ query: '?tab=tests&view=diffscan', reducedMotion: true }, d);
+  const d = withWords(WORDS), w = live({ pair: ['tests', 'tests-settings'], query: '?tab=tests&view=diffscan', reducedMotion: true }, d);
   const p = panel(w, 'release-diffscan');
   assert.ok(p.querySelector('a.tests-nightly'), `no nightly chip before the rule changed: ${p.outerHTML.slice(0, 600)}`);
   for (const id of ['tests', 'tests-settings']) {
@@ -84,7 +87,7 @@ test('Diff Scan view: a Tests event takes the chip away while both Tests panels 
 test('Diff Scan view: a Tests action\'s reply after that event does not bring the nightly chip back', async () => {
   const d = TA.snap({ acts: [TA.rec()] });
   d.panels.tests.data.tests.nightlyOff = WORDS;
-  const w = live({ query: '?tab=tests&view=history', reducedMotion: true }, d);
+  const w = live({ pair: ['tests', 'tests-settings'], query: '?tab=tests&view=history', reducedMotion: true }, d);
   TA.tp(w).querySelector('[data-act="tab-history-actions"]').click();
   let answer;
   w.replies = { control: new Promise((r) => { answer = r; }) };

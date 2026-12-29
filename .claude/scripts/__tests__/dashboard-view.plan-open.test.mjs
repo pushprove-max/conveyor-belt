@@ -111,6 +111,20 @@ async function onPlan(list, talk = null) {
   await settle(); await settle();
   return w;
 }
+// The open plan and its question used to add a second main heading.
+test('Plan keeps one main heading through Decisions and Back to the list', async () => {
+  const w = await onPlan([DECIDED]);
+  const headings = () => Array.from(w.document.querySelectorAll('h1'), (el) => el.id);
+  $(w, '#plan-stage-2').click();
+  assert.ok($(w, 'h2#plan-question'));
+  assert.deepEqual(headings(), ['page-title']);
+  $(w, '#plan-back').click();
+  await settle();
+  assert.equal($(w, '#page-title').textContent, '1. Brief & Plans');
+  assert.equal($(w, '.plan-resume h2').textContent, 'Saved Plans');
+  assert.deepEqual(headings(), ['page-title']);
+});
+
 const reads = (w) => w.plansAsks.length;
 test('a stalled list body times out, then failed polls lock writes and back off until recovery', async () => {
   const w = await onPlan([PLAN]), good = w.plansReply;
@@ -1472,7 +1486,7 @@ test('Pick all Recommended saves recommended options on undecided decisions sequ
   assert.equal($(w, '#plan-dec-1').title, 'D-01 · A', 'first saved pick stays stored');
 });
 
-// Bug it catches (#3606 D1, D2, D3): multi-project Plan showed both #steer and #plan-scope, allowed collapsing the
+// Bug it catches (#3606 D1, D2, D3): multi-project Plan showed both the scope chip menu and #plan-scope, allowed collapsing the
 // sole Plan panel into a blank page, centered .plan-head on Decisions while left-aligning on Plan, narrowed .plan-doc
 // to 820px against full-width Plan · current / Issues, repeated the Planner seat 4x, and rendered a `- ` icon inside
 // the quiet plan ID chip.
@@ -1496,13 +1510,16 @@ test('Plan keeps one project switcher, prevents collapsing Plan, aligns header a
   deliver(w, d);
   await settle(); await settle();
 
-  // D1: Only #steer is visible under All projects; #plan-scope is hidden. Filtering to Workshop hides #steer and shows #plan-scope.
-  assert.equal($(w, '#steer').hidden, false, 'steering bar is visible under All projects');
-  assert.equal($(w, '#plan-scope'), null, 'local Plan project picker is omitted while steering bar is visible');
+  // Only the heading picks a project until the whole Board is filtered.
+  assert.equal($(w, '#page-scope').hidden, false);
+  assert.equal($(w, '#steer').hidden, true);
+  assert.equal($(w, '#plan-scope'), null, 'local Plan project picker is omitted while scope chip menu is visible');
+  $(w, '#page-scope').click();
+  assert.equal($(w, '#steer').hidden, false, 'the scope chip opens the project menu');
   $(w, '#steer [data-act="steer-filter"]').click();
   await settle(); await settle();
-  assert.equal($(w, '#steer').hidden, true, 'steering bar hides once Show filters to one project');
-  assert.ok($(w, '#plan-scope'), 'local Plan project picker appears once steering bar hides');
+  assert.equal($(w, '#page-scope').hidden, true, 'project choice hides once Show filters to one project');
+  assert.ok($(w, '#plan-scope'), 'local Plan project picker appears once scope chip menu hides');
 
   // D1: Plan panel cannot be collapsed.
   const p = panel(w, 'plan');
@@ -2212,6 +2229,7 @@ test('steering away stops the previous project log even when both projects have 
   await settle();
   $(w, `#plan-resume-${RUNNING.id}`).click();
   await settle();
+  $(w, '#page-scope').click();
   $(w, '#steer [data-project="Studio"]').click();
   await settle();
   advance(w, 4000); await settle();

@@ -869,7 +869,7 @@
       return;
     }
     // Drawn inside placed() (a function, not the parts): a kept field takes the handlers the draw adds to its copy (carry, parts/app-parts.js).
-    const parts = () => (tests() ? [window.DASH_APP.use('verify-ui', S.ctx).panelHeadEl('Test Settings & Auto-file', headChips(), S.d.repo), actionsHead(), limits(), autofile()].filter(Boolean)
+    const parts = () => (tests() ? [window.DASH_APP.use('verify-ui', S.ctx).panelHeadEl(headChips(), S.d.repo), actionsHead(), limits(), autofile()].filter(Boolean)
       : [h('p', 'warn-note', 'Conveyor could not read the test settings of this project. Its pack does not read, or the build machine runs an older Conveyor.')]);
     placed(rootOf(el, 'tests tests-set vfy-panel'), parts, still, S.ctx, PLACE);
   }
@@ -892,9 +892,7 @@
     if (has('table') && unkept !== null) {
       chips.push(S.ctx.chip(`Passes Not Kept: ${unkept}`, unkept ? 'warn' : 'ok'));
     }
-    const title = has('table') ? 'File Explorer' : has('map') ? 'Test Map & Suite Speed'
-      : has('history') ? 'Edits, Removed & Actions' : 'Suite Reset';
-    const parts = has('patterns') ? [] : [window.DASH_APP.use('verify-ui', S.ctx).panelHeadEl(title, chips, S.d.repo)];
+    const parts = has('patterns') ? [] : [window.DASH_APP.use('verify-ui', S.ctx).panelHeadEl(chips, S.d.repo)];
     // The Suite speed box, beside the Test map (ct-board.css): parts/tests-suite.js
     if (has('map')) parts.push(...suitePart(obj(S.d.testMap) ? mapPart(S.d.testMap) : null));
     if (has('patterns')) parts.push(patternsPart(chips));

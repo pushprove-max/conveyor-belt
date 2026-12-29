@@ -545,7 +545,7 @@
     run(steps, copy ? `${name}: as in ${onbFromName()}` : own ? `${name}: as it is` : `${name}: the default`);
     OB.rule = null; OB.plain = false;
   }
-  // Shuts the setup; later: Later pressed, which shuts it for this visit and moves the focus to the first panel's heading.
+  // Later shuts the setup for this visit and moves focus to the page heading.
   function onbClose(later) {
     OB.open = false;
     OB.box.hidden = true;
@@ -749,16 +749,10 @@
     if (again && !again.disabled) S.ctx.focusQuiet(again);
     else if (mine && !dlg.contains(at)) S.ctx.focusQuiet(dlg.querySelector('.onboard-title'));
   }
-  // The focus goes to the heading of the first panel of the page, below the setup (Finish, Later): the Setup view
-  // gives way to Rules first, or the first view whose panel shows (leaveSetup), as the view shows no panel; a panel the
-  // view leaves out is passed over, and so is All projects (panels/machine.js), the machine's settings above the
-  // Projects view, not the project's.
+  // Finish and Later leave Setup before focusing the new view's visible heading.
   function onbToPanels() {
     if (shared0.leaveSetup) shared0.leaveSetup();
-    const head = document.querySelector('#grid .panel:not([hidden]):not([data-view-off]):not(#panel-machine-all) .panel-title');
-    if (!head) return;
-    if (!head.hasAttribute('tabindex')) head.tabIndex = -1;
-    S.ctx.focusQuiet(head);
+    S.ctx.focusQuiet(document.getElementById('page-title'));
   }
   // A project set up before (its record confirms at least one rule): rules added later are only counted on the line.
   const onbSetUp = (c) => list(c && c.onboarded && c.onboarded.rules).length > 0;

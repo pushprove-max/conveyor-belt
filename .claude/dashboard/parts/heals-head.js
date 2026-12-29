@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// View title, expiry, last read time and guide shared by the eight Self-heals views.
+// Active count, expiry, last read time and guide shared by the eight Self-heals views.
 window.DASH_APP.part('heals-head', ({ S, h, swap, daysSaid, NOT_READ }) => {
   const RULES_AT = { view: 'settings', group: 'automation' };  // where Rules › Self-heals opens (headEl, drawHead)
   const CARDS_DOC ='https://github.com/pushprove-max/conveyor-belt/blob/main/docs/cards.md#harm-or-self-heals';
@@ -48,10 +48,9 @@ window.DASH_APP.part('heals-head', ({ S, h, swap, daysSaid, NOT_READ }) => {
     // them), so it opens that project's rules, not the project choice. Written at each draw: Show may change.
     const only = ctx.param('project');
     ctx.setAttr(head.querySelector('.sh-rules'), 'href', ctx.panelHref('rules', { ...RULES_AT, project: only, repo: only }));
-    const [, title] = window.CT_SHELL.SUBS.selfheals.find(([key]) => key === S.drawnView);
     const { panelHeadEl } = window.DASH_APP.use('verify-ui', ctx);
     const project = ctx.only() || (m.lists.length === 1 ? m.lists[0].repo : 'All projects');
-    const heading = panelHeadEl(title, [ctx.chip(`${project} · ${m.es.length} active self-heals`, 'info')], 'Control Tower v2 · Unified Verify View');
+    const heading = panelHeadEl([ctx.chip(`${project} · ${m.es.length} active self-heals`, 'info')]);
     if (head.firstChild === side) head.prepend(heading);
     else swap(head.firstChild, heading);
     ctx.setText(head.querySelector('.sh-pill'), days ? `Expires after ${days} days` : `Days an entry stays: ${NOT_READ}`);

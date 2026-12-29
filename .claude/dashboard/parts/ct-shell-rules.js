@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's rules (index.html): the destination an address opens, a
 // destination's address, the panels each view shows, the parts of the Tests panel each Tests view draws, the
-// destinations' badges, the views' figures, the weekly meter, the project the steering bar steers, the KPI tiles'
+// destinations' badges, the views' figures, the weekly meter, the project the scope chip selects, the KPI tiles'
 // links, the Needs you count in Scope, the command palette's entries and matches, the Action Dock's filters and
 // sections and its fold on Plan, the destination each key opens, the plan list, Start plan's sources, seats, body and armed confirmation, a role's model roster (the Rules picker's too), and the strip's scroll to its active destination. Each takes data and gives data, with no page: window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
 (() => {
@@ -44,6 +44,18 @@
   const subsOf = (dest) => SUBS[dest] || [];
   const subOf = (dest, key) => subsOf(dest).find((s) => s[0] === key) || null;
   const destOf = (key) => DESTS.find((d) => d[0] === key) || null;
+  function singlePanels(ids) {
+    const shared = new Set(Object.values(SUBS).flat().flatMap(([, , group]) => group?.length > 1 ? group : []));
+    return Array.from(ids).filter((id) => !shared.has(id));
+  }
+  function pageTitle(dest, sub, step) {
+    if (dest === 'belt3d') return 'Interactive 3D Factory Floor';
+    if (dest === 'plan') {
+      return ({ 'plan-back': '1. Brief & Plans', 'plan-stage-2': '2. Decisions', 'plan-document': '3. Draft & Review',
+        'plan-file-step': '4. Preflight & File' })[step] || 'Plan';
+    }
+    return subOf(dest, sub)?.[1] || destOf(dest)[1];
+  }
   const firstSub = (dest) => (OWN.has(dest) || !subsOf(dest).length ? null : subsOf(dest)[0][0]);
 
   // The destination and view an address opens: tab, the app.js tab in view; view, the address's ?view=; hash, its
@@ -285,7 +297,7 @@
   // Machine Pulse's quick action of one project (the machine part's project): 'pause' or 'resume', as its own record
   // says (mode: run is Pause), else as its state says (running is Pause).
   const projectAct = (p) => (obj(p) && p.mode ? (p.mode === 'run' ? 'pause' : 'resume') : (obj(p) && p.state === 'running' ? 'pause' : 'resume'));
-  // The project the steering bar steers, of repos (the host's projects): the address's ?repo= (want) when it is one,
+  // The project the scope chip selects, of repos (the host's projects): the address's ?repo= (want) when it is one,
   // else the one the panels' part holds (held: the project the server steers for none), else the first.
   function steered(want, repos, held) {
     const list = Array.isArray(repos) ? repos.filter((r) => typeof r === 'string') : [];
@@ -941,7 +953,7 @@
   }
   const planCopyReady = (p) => p?.state === 'done' && (p.filing == null || p.filing.state === 'done');
   const planCopyName = (title) => Array.from(title).slice(0, 73).join('') + ' (Copy)';
-  // Whether Plan renders its own project picker: only with 2+ Plan repos when the shell's single-project steering bar
+  // Whether Plan renders its own project picker: only with 2+ Plan repos when the shell's project picker
   // is not shown above the panel (ctx.steering(), backed by steerFacts() in parts/ct-shell.js).
   const planShowLocalPicker = (repos, steering) => !steering && strs(repos).length > 1;
   // Whether two seats (a plan's recorded seat and the Planner bar's active seat) pick the same CLI, model and effort.
@@ -968,7 +980,7 @@
     }
     return { left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 };
   }
-  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, droppedCount: heals?.droppedCount, weekly, projectAct, steered,
+  window.CT_SHELL = { singlePanels, pageTitle, DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, droppedCount: heals?.droppedCount, weekly, projectAct, steered,
     needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotOf, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planRunResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
     planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planReviewState, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planSpendAmount, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };

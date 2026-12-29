@@ -513,6 +513,7 @@
     const heading = h('h2', 'panel-title', title);
     heading.id = `panel-${id}-title`;
     const count = h('span', 'panel-count');
+    count.id = `panel-${id}-count`;
     const tools = {
       up: tool('move move-up', `Move ${title} up`, 'up', () => { move(id, -1); DASH_FOCUS.focusInto(tools.up.disabled ? tools.down : tools.up); }),
       down: tool('move move-down', `Move ${title} down`, 'down', () => { move(id, 1); DASH_FOCUS.focusInto(tools.down.disabled ? tools.up : tools.down); }),
@@ -610,7 +611,7 @@
       // picking(): true while this panel shows the project choice, not its data (Show at every project, a panel that
       // holds one project): a panel's own draw (a timer, a reply that came back) draws nothing then.
       picking: () => app.needsPick(mod),
-      // steering(): true while the shell's single-project steering bar is shown for this view (parts/ct-shell.js).
+      // steering(): true when the project chip opens a choice for this view (parts/ct-shell.js).
       steering: () => Boolean(app.steering && app.steering()),
       steer: (repo) => { if (app.steer) app.steer(repo); },
       // terminalsOn(): true when /api/terms reports terminals are enabled (parts/ct-shell.js).
@@ -653,7 +654,7 @@
     grip.hidden = true;
     el.append(head, body, foot, grip);
     frameDrag(el, id);
-    const p = { mod, el, body, count, tools, foot, rowsNote, showAll, grip, drawn: undefined, pick: '', state: 'loading', renders: 0, draws: 0, nums: new Map() };
+    const p = { mod, el, body, heading, count, tools, foot, rowsNote, showAll, grip, drawn: undefined, pick: '', state: 'loading', renders: 0, draws: 0, nums: new Map() };
     showAll.addEventListener('click', () => {
       // Show fewer of a panel whose lists were shown whole (clipApply): each list of its rows back to its first page,
       // the focus on the list's Show more.
