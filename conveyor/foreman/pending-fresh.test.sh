@@ -3,7 +3,7 @@
 # timeout: 60
 # lib.sh pending_fresh, as waiter.sh deliver runs it before a stop relays the pending wakes: each blocked card a wake
 # names that `conveyor.sh health` (a stub, CONVEYOR_FOREMAN_ASK) no longer holds blocked is taken out of the wake.
-# The drain case goes through the hook. The others call pending_fresh directly.
+# Drain goes through the hook and termread through the waiter. The others call pending_fresh directly.
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
 B=$(mktemp -d) || exit 1
@@ -186,7 +186,33 @@ out=$(fresh "Conveyor: alpha: no loop" "$nl")
   || fail "noloop wake was dropped when health failed to read: $out"
 }
 
-cases=(nyrsummary nohostfile spacename colonname registeredname remotename escapename drain noloop)
+# Grouping all reads in one subshell delayed TERM until after the wake was removed and idle read.
+# Only the real waiter and off exercise the trap while off waits for waiter.lock after sending TERM.
+t_termread() {
+  fixture termread
+  . "$SRC/../tests/wait.sh"
+  export XDG_DATA_HOME=$T/data CONVEYOR_FOREMAN_SESSION_PID=$BASHPID
+  export LOCKAT=$T/fd/waiter.lock LOCKED=$T/off-waiting WAIT_CEILING=10
+  export CONVEYOR_FOREMAN_ASK='
+    [ "$CONVEYOR_CMD" = health ] || exit 3
+    . "$WAITS"
+    : > "$HOME/reading"
+    wait_until "test -f $LOCKED" || exit 1
+    : > "$HOME/returned"
+    cat "$HOME/health"'
+  echo s1 > "$T/fd/session"
+  echo '{"blocked":[]}' > "$HOME/health"
+  local wake=$T/fd/pending/block.wake p
+  printf '%s\n' 'Conveyor: alpha: blocked: #7' 'alpha: #7 is blocked since 2026-12-08T09:58:00Z: tests failed' > "$wake"
+  WAITS=$SRC/../tests/wait.sh bash "$SRC/waiter.sh" <<<'{"session_id":"s1"}' & p=$!
+  wait_until "test -f $HOME/reading" || fail "waiter never read health"
+  PYTHONPATH=$SRC/.. pylockat off </dev/null || fail "off failed to stop the waiter"
+  wait "$p" || fail "waiter did not stop cleanly"
+  [ -f "$HOME/returned" ] || fail "health did not return while off waited for the lock"
+  [ -s "$wake" ] || fail "waiter processed health after TERM and removed the wake"
+}
+
+cases=(nyrsummary nohostfile spacename colonname registeredname remotename escapename drain noloop termread)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

@@ -520,23 +520,24 @@ print(json.dumps(unreported.folder_alias(), separators=(",", ":"), ensure_ascii=
 }
 pending_fresh() {
   local f repos now wnow lnow t known alias
-  t=$(bash "$FHERE/watch-alerts.sh" --fresh 2>/dev/null) && [[ $t =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + t))
-  bash "$FHERE/flaky-fresh.sh" 2>/dev/null || :
-  alias=$(fresh_alias) || alias='{}'
+  # Close the lock in each read, including the shell waiting for its children. Keep TERM traps between reads.
+  t=$(exec 7>&-; exec bash "$FHERE/watch-alerts.sh" --fresh 2>/dev/null) && [[ $t =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + t))
+  bash "$FHERE/flaky-fresh.sh" 7>&- 2>/dev/null || :
+  alias=$(exec 7>&-; fresh_alias) || alias='{}'
   # repos: each repo a card or noloop line can be of (FRESHFORMS splits), the folder name read as the record it links to (alias);
   # blocked_now passes over one with no record.
-  repos=$(cat "$PENDING"/*.wake 2>/dev/null | jq -Rr --argjson alias "$alias" "$FRESHFORMS"'splits | select(.r != "" and (.rest | forms) != null) | $alias[.r] // .r' 2>/dev/null | sort -u)
+  repos=$(exec 7>&-; cat "$PENDING"/*.wake 2>/dev/null | jq -Rr --argjson alias "$alias" "$FRESHFORMS"'splits | select(.r != "" and (.rest | forms) != null) | $alias[.r] // .r' 2>/dev/null | sort -u)
   [ -n "$repos" ] || return 0
-  now=$(blocked_now both <<<"$repos")
-  [ "$(jq -c '[.blocked, .waiting, .loop] | map(length) | add' <<<"$now")" != 0 ] || return 0
-  wnow=$(jq -c .waiting <<<"$now") lnow=$(jq -c .loop <<<"$now") now=$(jq -c .blocked <<<"$now")
+  now=$(exec 7>&-; blocked_now both <<<"$repos")
+  [ "$(exec 7>&-; jq -c '[.blocked, .waiting, .loop] | map(length) | add' <<<"$now")" != 0 ] || return 0
+  wnow=$(exec 7>&-; jq -c .waiting <<<"$now") lnow=$(exec 7>&-; jq -c .loop <<<"$now") now=$(exec 7>&-; jq -c .blocked <<<"$now")
   # known: the repo of each record recmain reads (mine, then records), whether or not its health read, and this
   # checkout's folder name, the name mine gave it before a record named it: a wake it queued then keeps that name.
-  known=$({ mine; records; printf '%s\n' "${CONVEYOR_MAIN##*/}"; } 2>/dev/null | cut -f1 | jq -Rcn '[inputs | select(. != "")]') || return 0
+  known=$(exec 7>&-; { mine; records; printf '%s\n' "${CONVEYOR_MAIN##*/}"; } 2>/dev/null | cut -f1 | jq -Rcn '[inputs | select(. != "")]') || return 0
   for f in "$PENDING"/*.wake; do
     [ -f "$f" ] || continue
-    t=$(jq -Rrs --argjson now "$now" --argjson wnow "$wnow" --argjson lnow "$lnow" --argjson known "$known" --argjson alias "$alias" "$FRESH" "$f" 2>/dev/null) || continue
-    if [ -z "$t" ]; then rm -f "$f" && PENDING_DROPPED=$((PENDING_DROPPED + 1)); elif [ "$t" != "$(cat "$f")" ]; then printf '%s\n' "$t" > "$f.tmp" && mv -f "$f.tmp" "$f"; fi
+    t=$(exec 7>&-; jq -Rrs --argjson now "$now" --argjson wnow "$wnow" --argjson lnow "$lnow" --argjson known "$known" --argjson alias "$alias" "$FRESH" "$f" 2>/dev/null) || continue
+    if [ -z "$t" ]; then rm -f "$f" && PENDING_DROPPED=$((PENDING_DROPPED + 1)); elif [ "$t" != "$(exec 7>&-; cat "$f")" ]; then printf '%s\n' "$t" > "$f.tmp" && mv -f "$f.tmp" "$f"; fi
   done
 }
 # The wake (raw text) without the blocked cards $now (each repo's blocked cards, of the repos read: ref, since and the

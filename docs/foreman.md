@@ -1300,6 +1300,10 @@ checks if a waiter runs. When none runs, it starts one from the newest Conveyor 
 next turn ends. It tries 10 times at most. After that it writes one line to `waiter.log` that says the tries did not
 keep a waiter running, and `/pulse` shows `waiter down` with that reason.
 
+If another process still holds `waiter.lock` after a stop tries to take over, the stop records the process IDs and
+commands it can see with the file open in `waiter.log`. The session can continue. When the lock is free, Conveyor
+starts a listener if the session still has the role and no other waiter took over.
+
 The file `waiter.log` in the
 Foreman's folder (`foreman` in the folder that `conveyor.sh state-dir` prints) has a line each time a waiter starts and each time
 one stops, with the reason. A waiter that was killed has no time to write its reason. When a stop, a session's
