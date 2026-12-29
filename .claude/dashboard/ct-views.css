@@ -55,9 +55,15 @@
 .belt-models { gap: 8px 14px; font-size: var(--fs-sm); min-width: 0; }
 .belt-models .tl-meta { gap: 4px; min-width: 0; max-width: 100%; }
 .rows.belt { gap: 0; }
-.belt .belt-card:not(.pb-card) { display: grid; padding: 0; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: start; border-left: 4px solid var(--accent); border-radius: 10px; }
+.rows.belt { gap: 10px; }
+.belt .belt-card:not(.pb-card) { display: grid; padding: 10px 12px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: start; border-left: 4px solid var(--accent); border-radius: 10px; }
 .belt-card > .card-acts { grid-area: 1 / 2; gap: 6px; margin: 0; max-width: min(26ch, 55vw); }
 .belt-card > .card-acts .answer-note { overflow-wrap: anywhere; }
+/* On a phone the buttons go below the card's text, so the title has the full width. */
+@media (max-width: 700px) {
+  .belt .belt-card:not(.pb-card) { grid-template-columns: minmax(0, 1fr); }
+  .belt-card:not(.pb-card) > .card-acts { grid-area: auto; max-width: none; margin-top: 8px; }
+}
 .belt-card .row-main .project-tag { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 5px;
   background: color-mix(in srgb, var(--accent) 10%, var(--surface-2)); border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
   font: 11px var(--mono); color: var(--accent); overflow-wrap: anywhere; }
