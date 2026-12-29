@@ -558,9 +558,11 @@
   // (parts/ct-shell-rules.js weekly()).
   function weeklyBlock(m) {
     const hp = app.partData('health'), wk = CT.weekly(hp && hp.limits, m.projects), g = wk ? wk.guard : null;
+    const old = wk && DA.oldReading(wk.readAt);
     const el = h('div', 'pulse-block');
     el.append(between('Weekly Claude limit used (primary)', h('span', 'ct-mono', wk ? `${wk.pct}%${g !== null ? ` / guard ${g}%` : ''}` : 'Not read')));
-    if (wk) el.append(meter(wk.pct, g, g !== null && wk.pct >= g ? 'bad' : 'ok', `${wk.pct}% of the weekly limit used${g !== null ? `; the guard pauses at ${g}%` : ''}`));
+    if (wk) el.append(meter(wk.pct, g, g !== null && wk.pct >= g ? 'bad' : old ? 'warn' : 'ok', `${wk.pct}% of the weekly limit used${g !== null ? `; the guard pauses at ${g}%` : ''}`));
+    if (old) el.append(between('Old reading', app.since(wk.readAt, ' ago')));
     return el;
   }
   // What the host answered to the last quick pause: the note keeps it through each draw of Machine Pulse.

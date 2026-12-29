@@ -275,7 +275,8 @@
     const lim = Array.isArray(limits) ? limits.find((l) => obj(l) && num(l.pct)) : null;
     if (!lim) return null;
     const p = Array.isArray(projects) ? projects.find((x) => obj(x) && typeof x.repo === 'string' && x.repo === lim.repo) : null;
-    return { pct: Math.round(lim.pct), guard: p && num(p.guard) ? p.guard : null, repo: typeof lim.repo === 'string' ? lim.repo : null };
+    return { pct: Math.round(lim.pct), guard: p && num(p.guard) ? p.guard : null,
+      repo: typeof lim.repo === 'string' ? lim.repo : null, readAt: lim.readAt };
   }
   // Machine Pulse's quick action of one project (the machine part's project): 'pause' or 'resume', as its own record
   // says (mode: run is Pause), else as its state says (running is Pause).

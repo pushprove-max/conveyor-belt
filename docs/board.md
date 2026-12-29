@@ -1194,7 +1194,8 @@ On the right of the strip:
   **Pause all projects**, a **For…** timed-pause menu beside it (**1 hour**, **2 hours**, **4 hours**, and **Until next
   5h reset** when a future reset time is known), a **Resumes in <remaining>** countdown chip while a timed machine pause
   is active, a **Pause** or **Resume** for each project, the all-projects daily dollar limit, the weekly
-  Claude limit against its project's guard, and **Restart feed**, which asks for a second click. The pill also shows a
+  Claude limit against its project's guard, and **Restart feed**, which asks for a second click. If the weekly
+  reading is more than 15 minutes old, **Old reading** shows how long ago Conveyor read it. The pill also shows a
   badge for Conveyor update state: **Update blocked**, `<step>/5` while applying, **Draining → `<version>`** (or
   **Draining**), purple **Pinned `<version>`**, `<version>` when an update is available, or **Drift** when the Board
   and build host differ. In the popover, the **Conveyor version** block shows the installed version or the host and

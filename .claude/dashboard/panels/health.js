@@ -16,7 +16,6 @@
 // "Show output"; a one-line error shows a plain sentence of what failed, the raw line under "Raw error"; a wait given in
 // seconds ("retry after 1022 s") reads "try again in 17 min".
 const HEALTH_LINE = 100; // the most characters a row's text shows before the rest goes under "Show output"
-const OLD_READING_MS = 15 * 60 * 1000; // a usage or account reading older than this shows its age and is a warning
 const ACCOUNTS_DOC = 'https://github.com/pushprove-max/conveyor-belt/blob/main/conveyor/README.md#accounts'; // how an account is added to the host file
 window.DASH_APP.panel({
   id: 'health',
@@ -410,11 +409,10 @@ window.DASH_APP.panel({
         check('Weekly spend', ctx.chip('No cap set', 'quiet'), ctx.text.measure('Spent this week', ctx.money(api.spentUsd)), resets, partial);
       }
     }
-    // A reading older than OLD_READING_MS says when it was read and how long ago ("from 9:00 AM, 6 h 00 min ago"):
+    // An old reading says when it was read and how long ago ("from 9:00 AM, 6 h 00 min ago"):
     // its figures may no longer be true. Null for a newer one, or one with no time.
     const old = (iso) => {
-      const t = typeof iso === 'string' ? Date.parse(iso) : NaN;
-      if (Number.isNaN(t) || Date.now() - t <= OLD_READING_MS) return null;
+      if (!window.DASH_APP.oldReading(iso)) return null;
       const s = h('span', 'detail');
       s.append(`from ${ctx.clock(iso)}, `, ctx.since(iso, ' ago'));
       return s;

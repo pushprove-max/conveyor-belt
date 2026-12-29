@@ -113,6 +113,11 @@
   }
   const motion = () => doc.documentElement.dataset.motion !== 'off';
   const parse = (iso) => { const t = typeof iso === 'string' ? Date.parse(iso) : NaN; return Number.isNaN(t) ? null : t; };
+  const OLD_READING_MS = 15 * 60 * 1000;
+  function oldReading(iso) {
+    const t = parse(iso);
+    return t !== null && now() - t > OLD_READING_MS;
+  }
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   // The median of the numbers xs, or null with none (DASH_APP.median): the Benchmarks' figures (panels/bench.js) and
   // the run time of a test file in the Rules tab's Card Spine picker (parts/rules-spine.js).
@@ -889,5 +894,5 @@
   }
 
   window.DASH_APP = { openFeed, post, panel, head, start, core, part, use, control, goLogin, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, DEPENDS_MAX, partData: (id) => app.partData(id), get overlay() { return overlay; },
-    textOrStatus, get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
+    oldReading, textOrStatus, get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());
