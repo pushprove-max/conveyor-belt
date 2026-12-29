@@ -342,9 +342,9 @@
   }
 
   function renderViewerBody(st) {
-    const parts = [];
-    if (st.notice) parts.push(banner(st.notice, 'ok'));
-    if (st.error) parts.push(banner(st.error, 'bad'));
+    st.msgEl = h('div', 'local-issue-msg');
+    const parts = [st.msgEl];
+    if (st.notice) st.msgEl.append(banner(st.notice, 'ok'));
     parts.push(renderMeta(st.issue));
     const labelsRow = renderLabelsRow(st.issue);
     if (labelsRow) parts.push(labelsRow);
@@ -366,7 +366,7 @@
     const editBtn = h('button', 'btn', st.editing ? 'Viewing' : 'Edit');
     editBtn.type = 'button'; editBtn.dataset.act = 'local-edit';
     editBtn.disabled = st.busy || st.editing;
-    editBtn.addEventListener('click', () => { st.editing = true; st.notice = null; st.error = null; drawIssueView(st); });
+    editBtn.addEventListener('click', () => { st.editing = true; st.notice = null; drawIssueView(st); });
     const stateBtn = h('button', 'btn', isOpen ? 'Close issue' : 'Reopen issue');
     stateBtn.type = 'button'; stateBtn.dataset.act = isOpen ? 'local-close' : 'local-reopen';
     stateBtn.disabled = st.busy;
@@ -383,7 +383,8 @@
   }
 
   async function patchIssue(st, changes, okMsg, exitEdit) {
-    st.busy = true; st.error = null; st.notice = null;
+    st.busy = true; st.notice = null;
+    st.msgEl.replaceChildren();
     try {
       const data = await apiJson(`/api/tracker/local/issues/${st.num}`, {
         method: 'PATCH',
@@ -393,17 +394,20 @@
       st.notice = okMsg;
       if (exitEdit) st.editing = false;
     } catch (err) {
-      st.error = err.message || 'Could not update issue.';
+      st.msgEl.replaceChildren(banner(err.message || 'Could not update issue.', 'bad'));
+      return;
     } finally {
       st.busy = false;
-      drawIssueView(st);
     }
+    drawIssueView(st);
   }
 
   async function postComment(st, ta) {
     const text = ta.value.trim();
-    if (!text) { st.error = 'Comment cannot be empty.'; drawIssueView(st); return; }
-    st.busy = true; st.error = null; st.notice = null;
+    st.notice = null;
+    if (!text) { st.msgEl.replaceChildren(banner('Comment cannot be empty.', 'bad')); return; }
+    st.busy = true;
+    st.msgEl.replaceChildren();
     try {
       const data = await apiJson(`/api/tracker/local/issues/${st.num}/comments`, {
         method: 'POST',
@@ -412,11 +416,12 @@
       st.issue = data.issue;
       st.notice = 'Comment posted.';
     } catch (err) {
-      st.error = err.message || 'Could not post comment.';
+      st.msgEl.replaceChildren(banner(err.message || 'Could not post comment.', 'bad'));
+      return;
     } finally {
       st.busy = false;
-      drawIssueView(st);
     }
+    drawIssueView(st);
   }
 
   async function loadIssue(st) {
@@ -435,7 +440,7 @@
     const num = Number(number);
     const { el, body, foot } = drawerShell(`Issue #${num}`, repo, 'viewer');
     body.append(h('p', 'tracker-hint', `Loading #${num}…`));
-    const st = { repo, num, el, body, foot, issue: null, editing: false, busy: false, notice: notice || null, error: null };
+    const st = { repo, num, el, body, foot, issue: null, editing: false, busy: false, notice: notice || null };
     showDrawer(el, el.querySelector('[data-close-overlay]'), opener);
     loadIssue(st);
   }

@@ -352,7 +352,7 @@
       body.firstChild ? table : h('span', 'board-from', `No project on ${ctx.machine} yet.`));
   }
   // ---- Machine-wide Conveyor updates and version pin (Rules -> All projects) ----
-  const UP = { winDraft: null, note: '', busy: false, sentPol: null };
+  const UP = { winDraft: null, note: '', busy: false, sentPol: {} };
   const updApiOf = () => window.DASH_APP.update || null;
   const updRulesOf = () => window.UPDATE_RULES || null;
 
@@ -372,8 +372,8 @@
 
   function updPolicyOf(R, cu) {
     const base = R.policyDetailsOf(cu);
-    if (!UP.sentPol) return base;
-    const out = { ...base, ...UP.sentPol };
+    const out = { ...base };
+    for (const [key, sent] of Object.entries(UP.sentPol)) out[key] = sent.value;
     const parts = out.windowUtc.split('-');
     if (parts.length === 2) { out.winStart = parts[0]; out.winEnd = parts[1]; }
     return out;
@@ -444,7 +444,10 @@
   function updPolicyRow(cu, R, ctx, admin, again) {
     const h = ctx.h, api = updApiOf(), pol = updPolicyOf(R, cu), off = !admin || UP.busy;
     const sendPol = (patch, msg, onOk) => updPost(ctx, again, 'api/update/policy', patch, msg, () => {
-      UP.sentPol = { ...(UP.sentPol || {}), ...patch };
+      const before = R.policyDetailsOf(cu);
+      for (const [key, value] of Object.entries(patch)) {
+        UP.sentPol[key] = { value, was: before[key], msg };
+      }
       if (onOk) onOk();
     });
     const status = R.rulesStatusChipOf(cu);
@@ -581,9 +584,13 @@
     // The limit saved stays shown until a part reads another limit than the one it was saved over.
     AP.read = num(d.dayUsd) ? d.dayUsd : 0;
     if (AP.sent && AP.read !== AP.sent.was) AP.sent = null;
-    if (UP.sentPol && cu && R) {
+    if (cu && R) {
       const incoming = R.policyDetailsOf(cu);
-      if (Object.entries(UP.sentPol).every(([k, v]) => incoming[k] === v)) UP.sentPol = null;
+      for (const [key, sent] of Object.entries(UP.sentPol)) {
+        if (incoming[key] === sent.was && incoming[key] !== sent.value) continue;
+        if (UP.note === sent.msg) UP.note = '';
+        delete UP.sentPol[key];
+      }
     }
     // Keep the latest snapshot for handlers wired during an earlier full draw.
     AP_LAST.set(el, { d, ctx });

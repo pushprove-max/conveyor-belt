@@ -263,7 +263,7 @@
     if (S.tab === 'donewhen') return JSON.stringify([S.tab, S.gone, c.repo, c.card, c.landed, c.doneWhen, c.step, c.stepAt, c.time]);
     if (S.tab === 'seats') return JSON.stringify([S.tab, S.gone, Boolean(S.acts), c.repo, c.card, c.issue, c.landed, c.acts, c.stalls, c.split, c.seats, c.gaveWay, c.gaveWayFixing, c.beyond]);
     if (S.tab === 'reviews') return JSON.stringify([S.tab, c.repo, c.card, c.url, c.repoUrl, c.landed, c.reviews, c.track, c.earlier]);
-    if (S.tab === 'diff') return JSON.stringify([S.tab, c.repo, c.card]);
+    if (S.tab === 'diff') return JSON.stringify([S.tab, S.gone, c.repo, c.card, c.step, c.stepAt, c.landed]);
     return JSON.stringify([S.tab, c.repo, c.card, c.url, c.repoUrl, c.track, c.earlier, c.testSkip, c.usd, c.done && c.done.usd]);
   }
   function drawSummary(ctx, c, el, card) {
@@ -356,7 +356,7 @@
   }
   function tabBody(ctx, c) {
     if (S.tab === 'donewhen' || S.tab === 'seats') return own(ctx, c, S.tab);
-    if (S.tab === 'diff') return [diffView(ctx, c.repo, c.card)];
+    if (S.tab === 'diff') return [diffView(ctx, c.repo, c.card, true, S.tabSig)];
     return steps(ctx, c);
   }
   // Steps & Timeline: the step track, then every recorded step open (its lint and test folds, wait · run).
@@ -520,12 +520,11 @@
   }
   // ---- card diff (shared by Card Inspector's Diff tab and Needs you's Inspect diff fold) ----
   const hasCardId = (repo, card) => typeof repo === 'string' && repo !== '' && typeof card === 'string' && card !== '';
-  // Fetch GET /diff?repo=<repo>&card=<card> fresh on each open (sharing an in-flight read), repainting every
-  // .diff-view showing that key when it settles.
-  function readDiff(box) {
+  // Folds can join any in-flight read. A new Inspector signature needs a fresh patch.
+  function readDiff(box, sig) {
     const k = box.dataset.diffKey, was = DIFFS.get(k);
-    if (was && was.busy) { paintDiff(box); return; }
-    const o = { busy: true, meta: null, error: null, shown: new Set() };
+    if (was && was.busy && (!sig || sig === was.sig)) { paintDiff(box); return; }
+    const o = { sig, busy: true, meta: null, error: null, shown: new Set() };
     DIFFS.set(k, o);
     new Set([box, ...document.querySelectorAll('.diff-view')]).forEach((el) => {
       if (el.ctx && el.dataset.diffKey === k) paintDiff(el);
@@ -577,7 +576,7 @@
     box.replaceChildren(...out);
   }
   // Diff view container for the Card Inspector's Diff tab (load: true fetches immediately when opened).
-  function diffView(ctx, repo, card, load = true) {
+  function diffView(ctx, repo, card, load = true, sig) {
     const box = ctx.h('div', 'diff-view');
     if (!hasCardId(repo, card)) {
       box.append(ctx.h('p', 'board-from', 'No diff is available for this card.'));
@@ -587,7 +586,7 @@
     box.dataset.repo = repo;
     box.dataset.card = card;
     box.dataset.diffKey = diffKey(repo, card);
-    if (load) readDiff(box);
+    if (load) readDiff(box, sig);
     return box;
   }
   // Collapsed <details> fold for Needs you rows: fetches /diff only when the operator opens it.

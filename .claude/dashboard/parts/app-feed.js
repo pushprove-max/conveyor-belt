@@ -312,16 +312,29 @@
   // once, at the page's first draw of Customize as it loads. On until then, and when the server keeps none. The read
   // does not hold a reload to a new copy (uncounted): the new page reads it again, and an answer that is late or never
   // comes would keep the page on the old copy.
-  let openAtStart = true, openRead = false;
+  let openAtStart = true, openRead = false, openPending = null, openError = '', openSaved = false;
   function readOpenAtStart() {
     openRead = true;
     uncounted('open.json').then((r) => (r && r.ok ? r.json() : null)).then((o) => {
-      if (o && typeof o.openAtStart === 'boolean' && o.openAtStart !== openAtStart) { openAtStart = o.openAtStart; drawCustomize(); }
+      if (!openSaved && o && typeof o.openAtStart === 'boolean' && o.openAtStart !== openAtStart) { openAtStart = o.openAtStart; drawCustomize(); }
     }).catch(() => {});
   }
-  function pickOpenAtStart(v) {
-    openAtStart = v === 'on';
-    post('open-at-start', { openAtStart }).catch(() => {});
+  async function pickOpenAtStart(v) {
+    openPending = v === 'on';
+    openError = '';
+    drawCustomize();
+    try {
+      const r = await post('open-at-start', { openAtStart: openPending });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      openAtStart = openPending;
+      openSaved = true;
+    } catch (err) {
+      openError = `Open at start was not saved. ${err.message}`;
+      say(openError);
+    } finally {
+      openPending = null;
+      drawCustomize();
+    }
   }
   // Preferences: the Density, Theme, Time, Date, Open at start and Notifications choices.
   function drawCustomize() {
@@ -335,8 +348,11 @@
       choice('Theme', THEMES, app.prefs.theme, (v) => change(() => { app.prefs.theme = v; })),
       choice('Time', CLOCKS, app.prefs.time, (v) => change(() => { app.prefs.time = v; })),
       choice('Date', DATES, app.prefs.date, (v) => change(() => { app.prefs.date = v; })),
-      choice('Open at start', ['on', 'off'], openAtStart ? 'on' : 'off', pickOpenAtStart),
     ];
+    const start = choice('Open at start', ['on', 'off'], (openPending ?? openAtStart) ? 'on' : 'off', pickOpenAtStart);
+    if (openPending !== null) start.querySelector('input:not(:checked)').disabled = true;
+    if (openError) start.append(chip(openError, 'bad'));
+    items.push(start);
     if (window.CT_NOTIFY && typeof window.CT_NOTIFY.renderPrefs === 'function') items.push(window.CT_NOTIFY.renderPrefs(app));
     box.replaceChildren(...items);
     if (held) { const again = byId(held) || box.querySelector(`input[value="${held}"]`); DASH_FOCUS.focusQuiet(again); }

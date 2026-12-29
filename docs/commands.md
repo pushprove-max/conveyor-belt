@@ -1340,7 +1340,8 @@ Plans:
   A new name keeps the id, brief and review. Run **Preflight** again before you file.
 - `plan copy <id> --rev <planRev> -` takes a name the same way as `plan rename` and prints the new id.
   Wait for a planner reply and for any run, review or filing to finish. The copy keeps the conversation,
-  decisions, mockups, planner and cap. It starts at revision 1 with no spend, draft, review or issues.
+  decisions, mockups, screenshots, description, linked GitHub issue, planner and cap. It starts at revision 1
+  with no spend, draft, review or issues filed from the plan.
 - `plan move <id> --to <project> --rev <planRev>` moves an idle, unfiled plan to another local project in
   `conveyor/host.json`. If a screenshot is missing, the plan stays in the source project.
   It keeps the plan id, revision, messages, screenshots, artifacts and spend lines, checks the copy,

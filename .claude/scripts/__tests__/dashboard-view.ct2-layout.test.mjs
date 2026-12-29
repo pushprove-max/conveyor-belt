@@ -231,9 +231,16 @@ test('Open at start in Preferences shows the value the server keeps and posts a 
   const sheet = prefs(w);
   assert.deepEqual(openRadios(sheet), [['on', false], ['off', true]], 'the kept Off is shown after the page reads open.json');
   const on = sheet.querySelector('input[name="choice-open at start"][value="on"]');
-  on.checked = true; on.dispatchEvent(new w.Event('change', { bubbles: true }));
+  // Disabling the whole fieldset on save dropped keyboard focus from Preferences.
+  on.focus();
+  on.click();
+  const picked = () => sheet.querySelector('input[name="choice-open at start"]:checked');
+  assert.ok(!picked().matches(':disabled'), 'the pending pick can take focus');
+  assert.equal(w.document.activeElement, picked());
   assert.deepEqual(w.posts, [{ url: 'open-at-start', body: { openAtStart: true } }], 'a pick of On is sent to the server');
   assert.deepEqual(w.openJson, { openAtStart: true });
+  await settle();
+  assert.equal(w.document.activeElement, picked(), 'focus stays on the saved choice');
 });
 
 // Bug it catches: a server with no open.json (none set yet) read as Off, so the default would stop the Board opening.

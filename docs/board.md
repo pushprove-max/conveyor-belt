@@ -1044,6 +1044,7 @@ open, a change in one tab does not undo a choice that you made in the other.
 
 Preferences also has **Open at start**: On (the default) or Off. With Off, a Claude Code session start does not open
 the Board in the browser, in any project on this machine. The Board keeps this choice for all browsers, so each one shows the same value.
+If the save fails, the Board shows the error and selects the previous choice again.
 
 Preferences also has **Notifications**. It is off by default and saved in this browser. Turn on **Browser notifications**
 to get alerts across all tabs, including when the Board tab is in the background:
@@ -1454,8 +1455,8 @@ From the command line, run `conveyor.sh plan move <id> --to <project> --rev <rev
 
 After the planner replies, click **Duplicate** on a card to add a copy to **Active**. Wait for any run, review or filing to
 finish first. In an open plan, click **More**, then **Duplicate**. Check the name and click **Duplicate** again.
-The suggested name ends in ` (Copy)`. The copy keeps the conversation, picks, mockups, planner and cap. It starts at $0.
-Drafts, reviews and issues stay with the original.
+The suggested name ends in ` (Copy)`. The copy keeps the conversation, picks, mockups, screenshots, description,
+linked GitHub issue, planner and cap. It starts at $0. Drafts, reviews and issues filed from the plan stay with the original.
 If the Board loses the reply from **Duplicate** on a card, it reads the plan list again and tells you to check **Saved plans** before duplicating again.
 If it loses the reply from the open-plan **Duplicate** dialog, it reads the plan list again and keeps **Duplicate** and the name field off. It also tells you to check **Saved plans** before duplicating again.
 
@@ -1850,8 +1851,8 @@ its last output. The Card Inspector has five tabs. The arrow keys move between t
 - **Diff**: shows the card's patch when you open the tab. It shows a source badge (**Live worktree**, **Kept patch**,
   **Landed commit**, or **No diff**), a file-change summary with total `+added / -removed` counts and each changed
   file, and the patch with a **Copy diff** button. When the patch is larger than the size limit, a notice says that the
-  diff is truncated and gives the total size. Each time you open the tab, it reads the card's latest patch. Updates to
-  the belt do not redraw the open tab or read the patch again.
+  diff is truncated and gives the total size. The open tab reads the patch again when the card starts a step,
+  repeats a step, lands or leaves the belt.
 - **Done when (met/items)**: the card's last Done-when check, open to show each item. If you close it, it stays
   closed while the Card Inspector shows this card. On the Board's card rows the check stays closed until you open it.
 - The last tab, of the seats and the card's buttons: the builder, the reviewer and the judge of the card, with the
@@ -2605,7 +2606,8 @@ that view. It has five rows:
   plus **Machine channel** (**Stable releases** or **Main**) and **Check interval** (**15 min**, **30 min**,
   **1 hour**, or **6 hours**). Under **Auto-update**, choose **When idle** or **Quiet window** (with UTC start and end
   fields in `HH:MM` and **Save window**). Admins also get **Check now** and **Versions, Pin & Rollback…**. Members see
-  the controls disabled with a read-only note.
+  the controls disabled with a read-only note. If someone changes a setting elsewhere, **All projects** shows
+  the new value when the Board reads it.
 - **Machine version pin**: shows whether this machine follows its channel or is pinned to one release or commit SHA.
   A pin pauses auto-update until an admin unpins it. Admins get **Pin at current** (pins the running version with no
   restart) when unpinned, **Unpin & resume** when pinned, and **Rollback / Pin specific…** to open the **Versions,
@@ -2693,6 +2695,7 @@ for the capability comparison table.
   section as you type, and lets admins pick **Create in Held** or **Create & Queue**. Clicking any `#N` issue opens
   the inline Local Issue Drawer to view the issue, click **Edit** (then **Save changes** or **Cancel**), **Post
   comment**, **Close issue**, or **Reopen issue**. Local issue reads and edits require admin access.
+  If a save or comment fails, the drawer shows the error and keeps your text so you can try again.
 
 1. **Queue & intake**
    - **Issue filtering**: **Build issues** (the P0 to P3 switches and Follow-ups), **Never build** (area labels),

@@ -68,11 +68,21 @@ test('Card Inspector Diff tab: lazy fetches on each open, renders summary, badge
 
   // Closing and reopening the Inspector fetches the latest patch instead of showing a stale cached copy.
   $(w, '#card-inspect [data-close-overlay]').click();
-  reply = diffOk({ source: 'landed', truncated: false, diff: PATCH.replace('+const b = 3;', '+const b = 9;') });
+  const pending = Promise.withResolvers();
+  reply = pending.promise;
   shown(w, 'belt').querySelector(`li[data-key*="${c.card}"] [data-act="inspect"]`).click();
   await settle();
   await settle();
   assert.equal(w.diffAsks.length, 2, 'reopening the Diff tab fetches /diff again');
+  // A landing during a worktree read used to join that read and keep its old patch.
+  const landed = full();
+  landed.panels.belt.data.cards[0].landed = true;
+  reply = diffOk({ source: 'landed', truncated: false, diff: PATCH.replace('+const b = 3;', '+const b = 9;') });
+  next(w, landed);
+  await settle();
+  assert.equal(w.diffAsks.length, 3, 'landing requests a fresh patch while the old read is pending');
+  pending.resolve(diffOk({ source: 'worktree', truncated: true }));
+  await settle();
   assert.match($(w, '#card-inspect .diff-summary').textContent, /Landed commit/);
   assert.equal($(w, '#card-inspect .diff-truncated'), null, 'updated diff clears truncation notice');
   assert.equal($(w, '#card-inspect .diff-pane .d-add').textContent, '+const b = 9;');

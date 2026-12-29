@@ -33,8 +33,8 @@ planrenamesave() {
 }
 # Both locks stay held until the complete plan becomes visible to plan list.
 plancopysave() (
-  local src=$PLANS/$1 id stage kind f name decisions=0 versions=0
-  for f in "$src/"{plan.json,messages.jsonl,artifacts,artifacts/decision,artifacts/mockup,filing,filing/journal.json,reviews}; do
+  local src=$PLANS/$1 id stage kind dir f name decisions=0 versions=0
+  for f in "$src/"{plan.json,messages.jsonl,artifacts,artifacts/decision,artifacts/mockup,attachments,filing,filing/journal.json,reviews}; do
     [ ! -L "$f" ] || { plandie "Cannot duplicate a plan through a link."; return; }
   done
   planidle "$1" || return
@@ -50,22 +50,27 @@ plancopysave() (
   stage=$(mktemp -d "$PLANS/.copy.XXXXXXXX") || return 1
   trap 'rm -rf "$stage"' EXIT
   cp "$src/messages.jsonl" "$stage/" || return 1
-  for kind in decision mockup; do
-    mkdir -p "$stage/artifacts/$kind" || return 1
-    for f in "$src/artifacts/$kind/"*; do
+  for dir in artifacts/decision artifacts/mockup attachments; do
+    kind=${dir##*/}
+    mkdir -p "$stage/$dir" || return 1
+    for f in "$src/$dir/"*; do
       name=${f##*/}
       [[ $kind != decision || ($name != plan && $name != batch) ]] || continue
       [[ -e $f || -L $f ]] || continue
       [[ -f $f && ! -L $f ]] || { plandie "Cannot copy $kind $name. Only regular files are allowed."; return; }
       if [ "$kind" = decision ]; then ((++decisions))
-      elif [[ $name =~ ^v[1-9][0-9]*$ ]]; then ((++versions)); fi
+      elif [[ $kind = mockup && $name =~ ^v[1-9][0-9]*$ ]]; then ((++versions)); fi
       ((decisions <= PLANDECMAX && versions <= PLANMOCKUPS)) || { plandie "Cannot copy more than $PLANDECMAX decisions or $PLANMOCKUPS mockup versions."; return; }
-      cp "$f" "$stage/artifacts/$kind/" || return 1
+      cp "$f" "$stage/$dir/" || return 1
     done
   done
   jq -ec --arg id "$id" --arg name "$2" --arg now "$(clock)" \
-    '{id: $id, name: $name, created: $now, updated: $now, planRev: 1, state: "done", cli, model, effort, planusd, run, pid: null, pstart: null, reason: null}' \
-    "$src/plan.json" > "$stage/plan.json" && mv "$stage" "$PLANS/$id" || return 1
+    '{id: $id, name: $name, created: $now, updated: $now, planRev: 1, state: "done", cli, model, effort, planusd, run, pid: null, pstart: null, reason: null}
+     + (with_entries(select(.key | IN("shots", "issueNum", "issueTitle", "description", "issueRepo"))))' \
+    "$src/plan.json" > "$stage/plan.json" || return 1
+  planmoveshots "$stage" "$PLANS/$id" \
+    || { plandie "Plan $1 has an invalid or missing screenshot or its paths could not be saved; nothing copied" 1; return; }
+  mv "$stage" "$PLANS/$id" || return 1
   echo "$id"
 )
 # Move an idle, unfiled plan to another project record, holding both records' index.lock in canonical path order.
