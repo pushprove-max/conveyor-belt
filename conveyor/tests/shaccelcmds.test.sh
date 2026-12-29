@@ -247,7 +247,8 @@ t_shaccelcmdsflockwait() {
 }
 
 # Bug caught: the cat builtin bypasses libc open() (e.g. via raw syscall) so LD_PRELOAD libconveyor_deps.so stops
-# recording files that the engine reads with cat.
+# recording files that the engine reads with cat, or delegates read.txt/missing.txt to the system cat (which still
+# prints hello and writes both manifest entries when running as root because ulimit -u 1 does not limit root).
 t_shaccelcmdscattrace() {
   shaccel_host || return 0
   local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh so m out
@@ -256,14 +257,33 @@ t_shaccelcmdscattrace() {
   m=$d/manifest
   so=$(HERE=$SRC CODE='' XDG_CACHE_HOME="$T/shaccel-cache" bash -c '. "$1/lib/portable.sh" && . "$1/lib/testcache.sh" && cachedeps' _ "$SRC") \
     || fail "cannot build libconveyor_deps.so via cachedeps"
-  # ulimit -u 1 blocks fork so delegating either open to the system cat cannot print hello or write the manifest entry.
+  # Block fork in userspace via LD_PRELOAD so delegation fails even as root (ulimit -u 1 does not apply to uid 0).
+  gcc -shared -fPIC -o "$d/nofork.so" -x c - -ldl <<'C' || fail "cannot build nofork preload helper"
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+static int nofork(void) {
+  const char *v = getenv("SHACCEL_NO_FORK");
+  return v && v[0] == '1' && v[1] == '\0';
+}
+
+pid_t fork(void) {
+  static pid_t (*real)(void);
+  if (nofork()) { errno = EPERM; return -1; }
+  if (!real) real = dlsym(RTLD_NEXT, "fork");
+  return real ? real() : (errno = ENOSYS, -1);
+}
+C
   out=$(shaccel_env PATH=/usr/bin:/bin:$PATH XDG_CACHE_HOME="$T/shaccel-cache" \
-    LD_PRELOAD="$so" CONVEYOR_DEPS_ROOT="$d/root" CONVEYOR_DEPS_OUT="$m" \
+    LD_PRELOAD="$d/nofork.so:$so" CONVEYOR_DEPS_ROOT="$d/root" CONVEYOR_DEPS_OUT="$m" \
     bash -c '
       . "$1" --test-cmds || exit 98
       [ "$(type -t cat)" = builtin ] || exit 96
       cd "$2" || exit 97
-      ulimit -u 1 || exit 95
+      export SHACCEL_NO_FORK=1
       cat read.txt || exit 94
       cat missing.txt 2>/dev/null || :
     ' _ "$L" "$d/root" 2>&1) || fail "cat builtin under tracer failed (rc=$?): $out"

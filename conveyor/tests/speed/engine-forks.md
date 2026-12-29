@@ -75,17 +75,21 @@ All programs the suite started: 628,125 before, 562,064 after (10% fewer). Those
 
 The suite was recounted with the same `BASH_ENV` / `BASH_XTRACEFD` `set -x` trace on `nobypasses`, `review` and
 `startrule` (note that `set -x` still prints simple commands executed as builtins, so these counts show command
-invocations; `bwrap` cannot create user namespaces in the sandbox, and the Zygote state daemon did not start because the
-temp socket path exceeded `sun_path`):
+invocations; in the original run `bwrap` could not create user namespaces in the sandbox, and the Zygote state daemon
+did not start because the temp socket path exceeded `sun_path`):
 
 - `nobypasses` (32/32 cases, `rc=0`, 600 trace files): 58,573 engine invocations (63,761 all). Top engine programs:
   `jq` 14,238, `git` 7,510, `flock` 7,244, `stat` 3,735, `rm` 3,223, `sleep` 2,762, `grep` 2,562, `python3` 2,481,
   `awk` 1,945, `sed` 1,837, `cat` 1,828, `sort` 1,196, `find` 972, `mv` 842, `wc` 645, `head` 616, `mkdir` 577,
   `ps` 471, `tail` 414, `tr` 366.
-- `review` (13/13 cases, 10/13 `rc=0`, 232 trace files; `chain` and `nogo` stopped under sandbox `bwrap` namespace denial
-  and `privmask` hit `AF_UNIX` path length): 22,371 engine invocations (24,840 all). Top engine programs: `jq` 6,008,
-  `flock` 4,298, `sleep` 1,959, `stat` 1,216, `rm` 1,000, `grep` 983, `git` 831, `awk` 759, `python3` 710, `sed` 661,
-  `cat` 515, `head` 473, `ps` 455, `mv` 340, `wc` 280, `cksum` 280, `tail` 269, `mkdir` 196, `sort` 160, `timeout` 99.
+- `review` (13/13 cases, `rc=0`, 502 trace files; recounted with a short `TMPDIR` so `privmask`'s `AF_UNIX` socket starts,
+  a pass-through `bwrap` shim matching `sandboxstubs()` in `conveyor/tests/helpers/engine.sh` so `chain`, `nogo` and
+  `filefail` run their full review sequences, per-PID `BASH_XTRACEFD` files so `set -x` stays out of `2>&1` captures and
+  `gh` stderr, and Zygote off so every trace line attributes to its `lib/*.sh` file; `nogo` loaded only the `jq` builtin
+  so its 300 KB issue body stays in-process): 36,618 engine invocations (40,116 all). Top engine programs: `jq` 11,498,
+  `stat` 2,866, `flock` 2,335, `ps` 2,026, `python3` 1,911, `grep` 1,861, `rm` 1,721, `awk` 1,518, `git` 1,323,
+  `head` 1,176, `cat` 1,145, `sleep` 968, `sed` 966, `mv` 795, `cksum` 718, `wc` 556, `tail` 431, `sort` 397,
+  `mkdir` 312, `gh` 250.
 - `startrule` (26/26 cases, `rc=0`, 569 trace files): 30,692 engine invocations (35,731 all). Top engine programs:
   `flock` 10,179, `jq` 6,663, `sleep` 4,677, `sed` 1,206, `grep` 814, `stat` 772, `python3` 630, `awk` 574, `mv` 497,
   `rm` 449, `dirname` 400, `git` 379, `mkdir` 374, `head` 371, `cat` 346, `uname` 257, `gh` 205, `env` 201, `cksum` 191,
@@ -109,5 +113,5 @@ services disables them), these programs run in-process when `PATH` finds the sys
 - `mkdir` (new): `-p`, `-m <octal>` (up to `0777`), `--`.
 
 Together, `flock`, `rm`, `cat` and `mkdir` account for 12,872 of 58,573 engine invocations in `nobypasses` (22%, or 29%
-of non-`jq`), 6,009 of 22,371 in `review` (27%, or 37% of non-`jq`), and 11,348 of 30,692 in `startrule` (37%, or 47%
+of non-`jq`), 5,513 of 36,618 in `review` (15%, or 22% of non-`jq`), and 11,348 of 30,692 in `startrule` (37%, or 47%
 of non-`jq`). Next candidates for a follow-up: `stat`, `mv`, `head`, `tail`, `wc` and `cksum`.
