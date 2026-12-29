@@ -4,6 +4,28 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A forward grep parsed the entire history and missed the last answer with
+# extra JSON whitespace. Neither a later tool child nor a partial event counts.
+t_busycontexttail() {
+  setup '[]'
+  local d=$T/$CASE/cards
+  mkdir -p "$d"
+  echo '{"card":"c1-7","step":"worktree","pid":42,"started":"then"}' > "$ST/cards.jsonl"
+  {
+    echo '{"type":"system","subtype":"init"}'
+    echo '{"type":"assistant","message":{"usage":{"input_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}'
+    printf '{"type":  "assistant","message":{"text":"%070000d","usage":{"input_tokens":30,"cache_read_input_tokens":60,"cache_creation_input_tokens":10}}}\n' 0
+    echo '{"type":"assistant","parent_tool_use_id":"child","message":{"usage":{"input_tokens":9,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}'
+    echo '{"type":"assistant","message":{}}'
+    printf '{"type":"assistant","message":{"usage":'
+  } > "$d/c1-7.events"
+  fx_in '. "$HERE/lib/busy.sh" || exit 9
+    p_alive() { return 0; }
+    busy_cards "$CARDS" "$STATE" c1-7'
+  [ "$RC" = 0 ] && jq -e '."c1-7".context == {tokens:100,cacheHitPct:60}' "$T/$CASE/run.out" >/dev/null ||
+    fail "wrong last main-session context: $(head -c 500 "$T/$CASE/run.out")"
+}
+
 # A short trend window or a tuning marker must not cut a ten-minute warning short.
 t_perfpressure() {
   setup '[]'

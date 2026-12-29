@@ -121,9 +121,26 @@ busy_context() { # <cards> <id>
   [ -n "$f" ] && [ -f "$f" ] || { echo null; return 0; }
   cli=$(head -n 1 -- "$f" 2>/dev/null | jq -r 'if .type == "system" and .subtype == "init" then "claude" elif .type == "thread.started" then "codex" else empty end' 2>/dev/null)
   case $cli in
-    claude) u=$({ grep -E '"type" ?: ?"assistant"' "$f" || :; } | jq -cRn '[inputs | fromjson? | objects | select(.type == "assistant" and .parent_tool_use_id == null)
-        | .message.usage? | objects] | last | select(. != null) | [.input_tokens, .cache_read_input_tokens, .cache_creation_input_tokens]
-        | select(all(type == "number")) | {t: add, r: .[1]}' 2>/dev/null) ;;
+    claude) u=$(PYTHONPATH="$HERE" python3 -S -c 'import sys
+if sys.path[:1] == [""]: del sys.path[0]
+import json
+from pylib.dispatch import backwards
+
+with open(sys.argv[1], "rb") as events:
+    for line in backwards(events):
+        if b"\"assistant\"" not in line or b"\"usage\"" not in line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue  # The last event can still be in flight.
+        if not isinstance(row, dict) or row.get("type") != "assistant" or row.get("parent_tool_use_id") is not None:
+            continue
+        message = row.get("message")
+        if isinstance(message, dict) and isinstance(message.get("usage"), dict):
+            print(json.dumps(message["usage"]))
+            break
+' "$f" | jq -c "{t: ($CLCTXOF), r: .cache_read_input_tokens}") ;;
     codex) roll=$(rollout "$f") && [ -n "$roll" ] && u=$({ grep '"token_count"' "$roll" || :; } | tail -n 1 \
         | jq -c '.payload.info.last_token_usage | {t: (.input_tokens | numbers), r: ((.cached_input_tokens | numbers) // 0)}' 2>/dev/null) ;;
   esac

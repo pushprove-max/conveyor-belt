@@ -557,7 +557,7 @@ NOTESNOW=' (if ($r | type) == "object" and ($r.blocked | type) == "array" then [
 # filed its slices (begun(), pylib/snapshot/snapbelt.py). ACTSNOW sets them on the card's belt row.
 # Include landings, push failures and pull request membership even when no card has a new line.
 snapacts() { # <r>
-  local ids a l GITHUB=${GITHUB:-$SNAPGH}
+  local ids a l
   ids=$(jq -r '"\"step\":\"landed\"", "\"step\":\"push\"", "\"step\":\"pushed\"", "\"issue\":0,", (.lines[]? | "{\"card\":\"\(.)\",")' <<<"$1") || return 1
   # shellcheck source=/dev/null # the engine's lib files SNAPLIBS names, in build order
   for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || return 1; done
@@ -570,10 +570,37 @@ snapacts() { # <r>
         | .landed += ([$r.endBelt | to_entries[] | select(.value.step == "push" and $r.ended[.key] and (.key | IN($r.loopCards[]) | not))] | length)
       else . end | del(.loopCards, .pushEnabled)' <<<"$1"
 }
-# Update snapprint's r only after the correction succeeds.
+# The loop counts in r can change without a card line. So can the refs and push
+# records that endedrows reads. For held rows snapissues reads the feed or
+# the newer local queue with its retries. A running push reads a live log and pid.
+snapactskey() {
+  (set -o pipefail
+    { p_filekeys "$STATE" "$RETRIED" "$KEPT" "$CONTROL" "$MAINRED" "$PUSHED" "$ST/pushlast" "$LANDPR" "$MAIN/.conveyor/project.json" \
+        "$GITHUB/issues" "$ISSUES" "$ISSUES.retry" &&
+      git -C "$MAIN" for-each-ref --format='%(refname) %(objectname)' refs/heads refs/remotes &&
+      printf '%s\n' "$r"; } | p_sha256)
+}
+# Publish the key sampled before snapacts with its result in one rename. A
+# record appended during the correction must miss this entry on the next read.
 snapupdate() {
-  local rr
-  if rr=$(snapacts "$r") && [ -n "$rr" ]; then r=$rr
+  local rr key='' last cache=$KEPT.acts GITHUB=${GITHUB:-$SNAPGH}
+  if [ ! -e "$PUSHING" ]; then
+    if ! key=$(snapactskey); then
+      echo "conveyor: cannot read inputs for $cache" >&2
+      key=''
+    elif [ -f "$cache" ]; then
+      if { IFS= read -r last && [ "$last" = "$key" ] && IFS= read -r rr && [ -n "$rr" ]; } < "$cache"; then
+        r=$rr
+        return 0
+      fi
+    fi
+  fi
+  if rr=$(snapacts "$r") && [ -n "$rr" ]; then
+    r=$rr
+    if [ -n "$key" ] && [ ! -e "$PUSHING" ]; then
+      printf '%s\n' "$key" "$rr" > "$cache.$BASHPID" && mv -f "$cache.$BASHPID" "$cache" ||
+        echo "conveyor: cannot save the snapshot correction in $cache" >&2
+    fi
   else
     echo "conveyor: cannot update the kept snapshot from the card records" >&2
     [ "$r" != null ] || return 0
