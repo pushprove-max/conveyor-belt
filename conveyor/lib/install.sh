@@ -47,21 +47,22 @@ install() { # <commit> [<repository>]
     # the mirror's own lock, as installs of other projects of this machine use it too, and so is the move into place:
     # two projects that take the same commit at once install it one after the other, and the second takes the folder
     # the first made (exit 3), where it took the first one's folder away before it was moved, or moved its own into it.
-    ( flock -w 600 9 || exit 1
+    ( flock -w 600 9 || { echo "conveyor: could not lock $m.lock for install" >&2; exit 1; }
       [ ! -e "$d" ] || exit 3
       p_mirror_fetch_locked "$m" "$c" "$src" 600 || exit 1
       # Made beside its place and moved in once read-only, so a version folder is never there half made. Each install
       # makes its own folder (<commit>.part.XXXXXX), its mode as mkdir gives it: an older engine builds in <commit>.part
       # and moves it in after it lets the lock go, so that folder is never removed or used here.
       p=$(mktemp -d "$d.part.XXXXXX") && chmod "$(printf %o $((0777 & ~0$(umask))))" "$p" || exit 1
-      { git clone -q --no-checkout "file://$m" "$p" && git -C "$p" remote set-url origin "$src" \
-        && git --no-replace-objects -C "$p" -c advice.detachedHead=false checkout -q --detach "$c" && installed "$c" '' "$p"; } \
+      git clone -q --no-checkout "file://$m" "$p" && git -C "$p" remote set-url origin "$src" \
+        && git --no-replace-objects -C "$p" -c advice.detachedHead=false checkout -q --detach "$c" \
         || { rm -rf "$p"; exit 1; }
+      installed "$c" '' "$p" || { echo "conveyor: $p failed verification against commit $c" >&2; rm -rf "$p"; exit 1; }
       # An older engine lets the mirror's lock go before it moves its folder in, so its move can come after this check:
       # when the move fails with the folder there, that folder is taken now, as at exit 3, and this one's copy put away.
       chmod -R a-w "$p" && mv "$p" "$d" \
         || { [ -e "$d" ] || exit 2; [ ! -e "$p" ] || { chmod -R u+w "$p" && rm -rf "$p"; } || exit 2; exit 3; }
-    ) 9>>"$m.lock" 2>/dev/null; rc=$?
+    ) 9>>"$m.lock"; rc=$?
     # A new commit installed is an engine update: on the machine's yes to the lean settings, each lean key Conveyor
     # never wrote is written (leansettings(), lib/lean.sh, run from the newly installed commit in a subshell when
     # present so an upgrade applies that commit's lean settings on the first install, falling back to this file's
@@ -502,13 +503,14 @@ released() { # <commit>
 }
 # How far <commit> is behind the plugin's pushed <branch>, for doctor.
 behind() { # <commit> <branch>
-  local u h d n=''
+  local u h m=$VERSIONS/mirror.git n
   IFS=$'\t' read -r u h < <(mainof "$2") && [ -n "$h" ] || { echo "how far behind the plugin's $2 it is could not be read"; return; }
   [ "$h" != "$1" ] || { echo "the plugin's $2 as pushed"; return; }
-  d=$(mktemp -d) && git init -q --bare "$d" && timeout 120 git -C "$d" fetch -q --filter=blob:none "$u" "refs/heads/$2" 2>/dev/null \
-    && n=$(git -C "$d" rev-list --count "$1..FETCH_HEAD" 2>/dev/null)
-  rm -rf "$d"
-  echo "${n:-some} commit$([ "$n" = 1 ] || echo s) behind the plugin's $2 ($h)"
+  mkdir -p "$VERSIONS" && n=$({
+    flock -w 120 9 || { echo "conveyor: could not lock $m.lock for doctor" >&2; exit 1; }
+    p_mirror_fetch_locked "$m" "$h" "$u" 120 && git --no-replace-objects -C "$m" rev-list --count "$1..$h"
+  } 9>>"$m.lock") || { echo "how far behind the plugin's $2 it is could not be read"; return; }
+  echo "$n commit$([ "$n" = 1 ] || echo s) behind the plugin's $2 ($h)"
 }
 # The one line doctor, the Foreman's start and Pulse show while a pack that follows the plugin's main or its
 # releases runs a commit here that is not the newest it could take: the commit it runs, that newest one, the time of
@@ -541,7 +543,8 @@ stalenote() { # [live]
   IFS=$'\t' read -r ok why < <({ cat "$ENGINELOG" 2>/dev/null || :; } | jq -nRr --arg w "$w" '[inputs | fromjson? | objects] as $l
     | [([$l[] | select(.exit == 0) | .time | strings] + [$w] | map(select(. != "")) | max // "none in the log"),
        ([$l[] | select(.exit != 0)] | last | if . == null then "none in the log"
-         else (.output // "" | tostring | split("\n") | map(select(test("\\S"))) | last) // "it ended with exit code \(.exit)" end)] | @tsv' \
+         else (.output // "" | tostring | split("\n") | map(select(test("\\S"))) | select(length > 0) | join(" "))
+           // "it ended with exit code \(.exit)" end)] | @tsv' \
     2>/dev/null)
   echo "Conveyor runs an old engine here: commit ${c:0:7}, and the plugin's $n is at ${h:0:7} · last take that worked: ${ok:-none in the log} · last failure: ${why:-none in the log} · to take it, run: cd $(printf %q "$MAIN") && bash $(printf %q "$HERE/conveyor.sh") take"
 }

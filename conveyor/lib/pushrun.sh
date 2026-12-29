@@ -245,7 +245,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     ! pushall || all=' all'
     pass="$sha batch$all $*"
   else
-    [ "${PUSHBY:-}" != full ] && [ ! -f "$ST/push.check.off" ] || return 0
+    [ "${PUSHBY:-}" != full ] || return 0
     pushcheck || { echo "conveyor: the push check is off (push.check, control push-check): no test file runs before the push" >&2; return 0; }
   fi
   packget test.command tc test.fileCommand fc test.list lm test.cache mode || { why='packget failed before the push'; pushreadfail; return 1; }

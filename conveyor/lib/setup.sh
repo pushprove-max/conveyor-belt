@@ -2256,11 +2256,14 @@ doctor() {
   # The control record setup writes (heldstart()): with none, the loop would queue every open issue. With one, the
   # open issues it holds.
   if [ ! -s "$CONTROL" ]; then no "the control record $CONTROL (with none, the loop queues every open issue)" "run /conveyor-belt:setup, which writes it with every open issue held"
-  elif c=$(ctl 2>/dev/null) \
-    && { if [ "$(_tracker_type)" = github ]; then e=$(gh_run --timeout 60 issue list --state open --limit 100000 --json number 2>/dev/null)
-         else e=$(TRACKER_TIMEOUT=60 tracker_openissues 2>/dev/null); fi; } \
+  elif ! c=$(ctl); then
+    no "cannot read the control record $CONTROL" "correct the record and run conveyor.sh doctor again"
+  elif { if [ "$(_tracker_type)" = github ]; then e=$(gh_run --timeout 60 issue list --state open --limit 100000 --json number)
+         else e=$(TRACKER_TIMEOUT=60 tracker_openissues); fi; } \
     && e=$(jq -e --argjson c "$c" '[.[].number | select(IN($c.held[]))] | length' <<<"$e"); then
     ok "$(heldline "$e")"
+  else
+    no_build "open issues not checked (cannot read the list)" "check access to the issue tracker and run conveyor.sh doctor again"
   fi
   [ -z "$build_held" ] || ok "Board-only hold is active ($bo_hold)"
   # The pack names test.main and the rule nightly is off (nightlyoff(), lib/control.sh): a note, as nothing is wrong.

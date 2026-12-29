@@ -242,6 +242,8 @@ t_batchcheckstop() {
 t_batchoff() {
   local tip
   batchfixture off 'touch "$STUB/checked"; exit 1'
+  # A leftover switch used to skip the ordinary push tests when batching was off.
+  touch "$ST/push.check.off" || fail "could not leave the old push switch"
   pushnow
   [ ! -e "$STUB/checked" ] && [ "$(cat "$STUB/ran")" = "$tip lib/cart.test.js" ] &&
     [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$tip" ] ||

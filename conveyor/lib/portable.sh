@@ -607,7 +607,7 @@ ownclone() { [ "$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null)" = "${HE
 p_mirror_fetch_locked() { # <mirror> <commit> <src> [<timeout>]
   local m=$1 c=$2 src=$3 tout=${4:-60}
   git init -q --bare "$m" \
-    && { git --no-replace-objects -C "$m" cat-file -e "$c^{commit}" \
+    && { git --no-replace-objects -C "$m" cat-file -e "$c^{commit}" 2>/dev/null \
       || timeout "$tout" git -C "$m" fetch -q --no-tags "$src" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'; } \
     && git --no-replace-objects -C "$m" cat-file -e "$c^{commit}"
 }

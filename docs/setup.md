@@ -917,7 +917,8 @@ Conveyor runs an old engine here: commit 0543507, and the plugin's main is at 9f
 ```
 
 The line gives the commit the project runs, the newest commit, the time of the last take that worked, the reason the
-last background take failed, and the command that takes the newest commit now. Run that command in a terminal. If it
+last background take failed, and the command that takes the newest commit now. The failure includes all the lines
+of output that the log kept for that take. Run that command in a terminal. If it
 fails too, its output says why. `doctor` reads the newest commit from GitHub. The Foreman and `/pulse` use the newest
 commit that the last take found.
 
@@ -1061,6 +1062,7 @@ Before it adds the project to the host file, setup writes the project's control 
 held, and each issue that is open at setup is held. Thus the first loop builds nothing: it does not queue the backlog
 of the project. Setup and `conveyor.sh doctor` say
 "N open issues held; release one with `conveyor.sh control release <issue>` or on the Board". To let new issues go into the Queue by themselves, run `conveyor.sh control start queue`.
+If `doctor` cannot read the control record or list the open issues, it reports that the project is not ready to build.
 When the project had no control record, `/conveyor-belt:setup` then runs `conveyor.sh preset apply factory-default`
 and says what it applied: the rules Conveyor recommends for a new project ([Rules presets](configuration.md#rules-presets)).
 A second setup does not change the record ([The control record](configuration.md#the-control-record)).
