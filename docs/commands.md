@@ -1711,7 +1711,7 @@ Reading the belt:
   `snapshot` write the reason to standard error.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
   When a card lands a commit, Conveyor asks the model to compare it with the issue and write release notes.
-  It skips split slices and review follow-ups. Use `conveyor.sh control rules relnotes=off` to stop these calls.
+  It skips review follow-ups. Each part of a split issue gets its own notes. Use `conveyor.sh control rules relnotes=off` to stop these calls.
   If the notes fail the style check, Conveyor asks for one rewrite. The commit stays on main if the notes fail.
   A landed card's `releaseNotes` field is `null` if the card has no notes. When `status` is `ok`, `built` lists
   what the card built and `decisions` lists other changes. When `status` is `failed`, `reason` tells you why.

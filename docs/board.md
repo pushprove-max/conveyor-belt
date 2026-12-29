@@ -2880,7 +2880,7 @@ for the capability comparison table.
      **Model** and **Effort**. A model that the CLI does not list has "(not listed)" after it, and then the line also
      shows when the seat has no change.
 
-     **Release notes** is **On** by default. Conveyor writes notes when a card lands. It skips split parts and review follow-ups.
+     **Release notes** is **On** by default. Conveyor writes notes when a card lands. It skips review follow-ups. Each part of a split issue gets its own notes.
      Select **Off** to stop these calls for this project. The Board saves the switch (`rules.relnotes`) at once.
      To set the `relnotes` seat, pick a CLI, model and effort, then press **Save**.
      To use a light model again, pick **Default** in the CLI menu and press **Save**.

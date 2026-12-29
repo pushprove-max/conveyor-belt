@@ -341,6 +341,10 @@
 .landed-notes ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
 .landed-notes li { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.5; color: var(--text); }
 .landed-notes li > span { min-width: 0; }
+/* The tags of one list share one column as wide as its longest tag, and never wrap. */
+.landed-decisions > ul { grid-template-columns: fit-content(150px) minmax(0, 1fr); }
+.landed-decisions > ul > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.landed-decisions .landed-dec-tag { min-width: 0; overflow: hidden; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
 .landed-built li::before {
   content: "✓"; flex: none; width: 17px; height: 17px; border-radius: 50%; margin-top: 2px; text-align: center;
   background: var(--ok-bg); color: var(--ok); font-size: 10px; font-weight: 800;
