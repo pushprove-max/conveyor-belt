@@ -123,7 +123,7 @@ sq_first() {
   # Store the file before clearing the runner. Hidden put must run it on main to accept it.
   if [ "${3:-}" = hidden ]; then
     tune '.test.fileCommand = "bash"' || fail "hidden setup"
-    echo 'bash app.sh' > "$STUB/hidden.sh"
+    echo 'test -f app.sh && bash app.sh' > "$STUB/hidden.sh"
     (cd "$R" && loop hidden put 7 tests/h.test.sh "$STUB/hidden.sh" --says "The app runs.") || fail "store hidden test"
   fi
   tune '.test = {command:""} | .productPaths = []' || fail "empty pack"

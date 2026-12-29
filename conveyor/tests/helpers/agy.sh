@@ -81,6 +81,7 @@ cat > /dev/null; echo "$*" >> "$STUB/calls"; echo "{\"event\":\"init\",\"convers
 e=$(head -n 1 "$STUB/agy-errors"); tail -n +2 "$STUB/agy-errors" > "$STUB/agy-errors.new"; mv "$STUB/agy-errors.new" "$STUB/agy-errors"
 [ -z "$e" ] || { echo "$e"; exit 1; }
 echo two >> a.txt
+echo '{"event":"step_update","step_update":{"state":"DONE","usage":{"input_tokens":30,"output_tokens":4}}}'
 echo '{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":30,"output_tokens":4}}}'
 SH
   chmod +x "$STUB/agy"; : > "$STUB/calls"

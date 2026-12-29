@@ -10,8 +10,10 @@
 # Shared fixture for research-file --serve and direct CLI tests: detached worktree, alpha origin remote, host.json,
 # stubbed gh recording calls under $STUB/rf-gh.log, and optional foreign URL map in $STUB/rf-foreign.
 rf_setup() {
-  local bin
-  setup '[]'
+  local bin issues
+  # Both release cases need open issues when control checks the local release.
+  issues=$(jq -cn '[range(5;8) | {number:., title:"Task", body:"Details", labels:[{name:"bug"}]}]') || fail "seed open issues"
+  setup "$issues"
   bin=$STUB/rf-bin
   RF_W=$R-research
   RF_LD=$ST/lanes/research
@@ -56,14 +58,14 @@ case "${1:-}:${2:-}" in
     echo "https://github.com/example/alpha/issues/$n"
     ;;
   issue:list)
-    echo '[]'
+    exec "$STUB/gh" "$@"
     ;;
   api:graphql)
     if [ -f "$RF_GRAPHQL_FAIL" ]; then
       echo "HTTP 403: API rate limit exceeded" >&2
       exit 1
     fi
-    echo '{"data":{"repository":{"nameWithOwner":"example/alpha","issues":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}'
+    exec "$STUB/gh" "$@"
     ;;
   *)
     echo "unexpected gh call: $*" >&2

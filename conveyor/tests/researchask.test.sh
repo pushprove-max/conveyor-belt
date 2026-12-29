@@ -249,24 +249,21 @@ t_researchaskclis() {
 
 # Check research-ask routing, tracked Write refusal and start instructions.
 researchask_check_guard() { # <worktree> <lane dir>
-  local w=$1 ld=$2 ver raq out wrapped
-  ver=$T/$CASE/ver; mkdir -p "$ver/conveyor/lanes" "$ver/conveyor/lib"
-  cp -a "$SRC/lanes/." "$ver/conveyor/lanes/"
-  cp "$SRC/lib/portable.sh" "$ver/conveyor/lib/"
-  raq=$(printf %q "$ver/conveyor/lanes/research-ask")
+  local w=$1 ld=$2 raq out wrapped
+  raq=$(printf %q "$SRC/lanes/research-ask")
   printf '#!/bin/sh\necho fake\n' > "$w/reports/research/research-ask" && chmod +x "$w/reports/research/research-ask"
-  out=$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
-    bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg c "$raq --cli codex --model cx-rev <<<'ok'" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}')")
+  out=$(CLAUDE_CODE_SHELL=$SRC/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
+    bash "$SRC/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg c "$raq --cli codex --model cx-rev <<<'ok'" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}')")
   [ -z "$out" ] || fail "claude guard denied engine research-ask: $out"
   out=$(CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
-    bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg c "$raq --cli codex --model cx-rev <<<'ok'" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}')")
+    bash "$SRC/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg c "$raq --cli codex --model cx-rev <<<'ok'" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}')")
   wrapped=$(jq -er '.hookSpecificOutput.updatedInput.command // empty' <<<"$out") || fail "codex guard did not allow/wrap research-ask: $out"
   [[ $wrapped == *"research-bash"* ]] || fail "codex guard did not wrap research-ask in research-bash: $wrapped"
-  out=$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
-    bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg f "$w/a.txt" '{cwd:$d,tool_name:"Write",tool_input:{file_path:$f,content:"x"}}')")
+  out=$(CLAUDE_CODE_SHELL=$SRC/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
+    bash "$SRC/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg f "$w/a.txt" '{cwd:$d,tool_name:"Write",tool_input:{file_path:$f,content:"x"}}')")
   jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "guard allowed Write to $w/a.txt: $out"
   out=$(CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
-    bash "$ver/conveyor/lanes/research.sh" start <<<'{"source":"compact"}')
+    bash "$SRC/lanes/research.sh" start <<<'{"source":"compact"}') || fail "research start failed: $out"
   [[ $out == *"research-ask"* && $out == *"in parallel"* && $out == *"conveyor.sh lane ask"* && $out != *"Bash runs in a sandbox"* && $out != *"Bash has no network"* ]] \
     || fail "start() missing research-ask docs or leaked sandbox wording: $out"
 }

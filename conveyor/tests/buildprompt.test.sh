@@ -485,7 +485,7 @@ t_rulefilesagent() {
     || fail "agentfiles() printed empty-ruleFiles note when ruleFiles is set: $(cat "$T/$CASE/run.out")"
   # Bug caught (E2): an unreadable/invalid pack must not print the false "ruleFiles is empty" note.
   cp "$R/.conveyor/project.json" "$T/$CASE/good.json"
-  fx_in 'jq ".bogusField = 1" "$PACK" > "$PACK.tmp" && mv "$PACK.tmp" "$PACK" && . "$HERE/lib/setup.sh" && agentfiles'
+  fx_in 'jq ".bogusField = 1" "$PACK" > "$PACK.tmp" && mv "$PACK.tmp" "$PACK" && . "$HERE/lib/setup.sh" && CMD_RUN=setup.sh agentfiles'
   ! grep -qF 'ruleFiles is empty' "$T/$CASE/run.out" && grep -qF 'not checked: ruleFiles' "$T/$CASE/run.out" \
     || fail "agentfiles() hid pack read failure behind an empty-ruleFiles note: $(cat "$T/$CASE/run.out")"
   mv "$T/$CASE/good.json" "$R/.conveyor/project.json"

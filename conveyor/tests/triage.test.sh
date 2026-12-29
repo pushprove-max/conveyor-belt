@@ -54,7 +54,6 @@ t_snaptriage() {
     {"issue":1,"reason":"stopped at the dollar limit of the card: it spent $20 of $20"},
     {"card":"c20261117T100000-r-0","issue":0,"part":{"n":1,"of":2},"onMain":true},
     {"issue":3,"reason":"the changed tests failed again after 2 rounds"},
-    {"push":true,"reason":"the push of main keeps failing"},
     {"issue":5,"reason":"the changed tests failed again after 2 rounds"},
     {"card":"c20261117T100000-r-9","issue":9,"title":"Security check","onMain":true},
     {"issue":10,"reason":$r}],
@@ -64,17 +63,19 @@ t_snaptriage() {
   # These blocks predate the build. A new block replaces the kept row and its onMain fields.
   keptline c20261117T100000-r-0 0 blocked "$today"T00:00:00Z '{"result":"","reason":"review failed"}'
   keptline c20261117T100000-r-9 9 blocked "$today"T00:00:00Z '{"result":"","reason":"review failed"}'
+  # The live read appends the push row from records, replacing any kept push row.
+  keptpushfailure
   s=$(keptread) || fail "cannot read triage"
   jq -e '(.autopilot | .on == false and .scope == null and .handledToday == 0 and .recentRulings == [])
     and (.needsYou | (.blocked | map(.triage) |
       (.[0] | .guardrail == "Budget cap raise" and .safe == false and .recommended.action == "retry" and .recommended.args == [1,"--usd",30])
       and (.[1] | .safe and .alwaysRule.kind == "shut-on-main" and .recommended.action == "shut" and .recommended.args == ["c20261117T100000-r-0","--done"])
       and (.[2] | .recommended.action == "comment-retry" and .alwaysRule.kind == "first-test-retry")
-      and (.[3] | .safe and .alwaysRule.kind == "push-retry" and .recommended.action == "push-now" and .alternatives[0].action == "merge-pr")
-      and .[4].alwaysRule == null and .[4].recommended.action != "comment-retry"
-      and .[5].safe == false and .[5].alwaysRule == null)
+      and (.[6] | .safe and .alwaysRule.kind == "push-retry" and .recommended.action == "push-now" and .alternatives[0].action == "merge-pr")
+      and .[3].alwaysRule == null and .[3].recommended.action != "comment-retry"
+      and .[4].safe == false and .[4].alwaysRule == null)
     # Bug it catches (#3790): long multiline first-test-failure reasons with CR/tab/ANSI exceeded control limits.
-    and (.blocked[6].triage.recommended | .action == "comment-retry" and .args[0] == 10
+    and (.blocked[5].triage.recommended | .action == "comment-retry" and .args[0] == 10
       and (.args[1] | length == 2500 and contains("\n") and (test("[\r\t\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]") | not)))
     and .engine.triage.safe == false and .pipeline[0].triage.safe == false
     and .shutDeps[1].triage.recommended.action == "review"
@@ -93,7 +94,7 @@ t_snaptriage() {
   jq -cn '"asked-fix","push-retry" | {source:"standing",kind:.,answer:.,utc:"2023-11-14T23:00:00Z"}' >> "$CONVEYOR_RULING_LOG"
   s=$(keptread) || fail "cannot read live auto settings"
   jq -e '(.needsYou.asks[0].triage | .safe == false and .guardrail == "Product design" and .ruling.answer == "Dark")
-    and (.needsYou.blocked[5].triage | .guardrail == "Security check" and .safe == false and .alwaysRule == null)
+    and (.needsYou.blocked[4].triage | .guardrail == "Security check" and .safe == false and .alwaysRule == null)
     and (.autopilot | .on and .scope == "full" and .handledToday == 2 and .standing == ["shut-on-main"]
       and .reserved == ["palette"] and (.recentRulings | length == 20 and .[0].utc > .[19].utc))' <<<"$s" >/dev/null \
     || fail "missing precedent or stale auto summary: $s"

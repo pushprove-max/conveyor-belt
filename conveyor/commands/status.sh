@@ -56,7 +56,7 @@ status_build_local() {
     } 2>"$err_f"
   )
   rc=$?
-  grep -vE '^conveyor: the snapshot is being made (anew )?from the whole card records \([^)]*\); this one takes longer$' "$err_f" >&2 || :
+  grep -vxF 'conveyor: card summaries are rebuilding, reading the original records' "$err_f" >&2 || :
   rm -f "$err_f"
   [ -z "$gh_tmp" ] || rm -rf "$gh_tmp"
   [ "$rc" = 0 ] && [ -n "$out" ] || return 1
