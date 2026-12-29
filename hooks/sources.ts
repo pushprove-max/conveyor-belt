@@ -642,9 +642,8 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
 const CANNOT = 'units: the Conveyor snapshot cannot be read'
 const WHY: Record<string, string> = { nofile: 'this machine has no host file', config: 'the host file is not understood' }
 // The snapshot of every record as one board, or the one line saying why there is none. A record that cannot be read
-// costs only its own note while another's can; nothing is ever shown from an earlier fetch. cut: why the fetch's output
-// was cut short, when it was; then no record is trusted.
-export const boardOf = (f: Fetched | null, cut: string | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> => {
+// gets a note and, when available, its labelled snapshot from the down feed. A cut fetch supplies no records.
+export const boardOf = (f: Fetched | null, cut: string | null = null, kept: Feed | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> => {
   const none = (why: string, host = '') => ({ snap: null, note: `${CANNOT} (${why})`, notes: [], host })
   if (cut) return none(cut, f?.host?.name ?? '')
   if (!f) return none('the fetch did not run')
@@ -654,7 +653,9 @@ export const boardOf = (f: Fetched | null, cut: string | null = null): Pick<Stat
   if (how !== 'local' && how !== 'ssh') return none(WHY[how] ?? 'the fetch did not finish', name)
   if (how === 'ssh' && rc === 255) return none(`${name} is unreachable`, name)
   if (rc === 124 || rc === 137) return none(`${name} did not answer in time`, name)
-  return boardFrom(name, f.records, f.own)
+  const ssh = f.ownAt?.ssh ?? f.mapHost
+  const matching = kept && (ssh === null ? kept.host === name && kept.local === (how === 'local') : sameMachine(kept, ssh))
+  return boardFrom(name, f.records, f.own, matching ? kept : null, f.ownAt)
 }
 
 // The dashboard collector's live feed: its units-feed.json (stream.json with each snapshot cut to what /pulse draws),
@@ -723,19 +724,20 @@ export const undatedMap = (f: Feed | null, mapRec: string, mapHost: string | nul
 const newerEngine = (to: string) => `a project that follows releases or main gets a newer engine when its loop, a hook or conveyor.sh take takes one; with plugin.commit in .conveyor/project.json, move it to ${to}`
 export const OLD_MAP_FETCH = `units: the test map is not shown: this project's engine is too old to say which machine the map is on; ${newerEngine('a commit of v1.12.0 or later')}`
 export const OLD_OWN_FETCH = `units: no project gets the keys on the live feed's board: this project's engine is too old to say which machine its record is on; ${newerEngine('a newer engine')}`
+const feedFrom = (f: Feed, repo: string) => ({ ssh: f.local ? '' : f.ssh || null, main: f.records.find(r => r.repo === repo)?.main ?? '' })
+const downNote = (f: Feed, what = 'the board') => `units: the live stream is down${f.error ? ` (${f.error})` : ''}; ${what} is as ${f.host || 'the host'} was ${f.heardAt ? `at ${clockOf(f.heardAt)}` : 'last heard'}`
 export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: string | null, ownAt: OwnAt | null = null, mapAt: number | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>> => {
   const mine = ownAt && sameMachine(f, ownAt.ssh) && f.records.some(r => r.repo === own && r.main === ownAt.main) ? own : ''
   const b = boardFrom(f.host, f.records, mine)
   // A card's pictures are found, and its actions (a held pipeline change's too) sent, on the machine and main
   // its snapshot was read at, not where the session's host file points.
-  const ssh = f.local ? '' : f.ssh || null
-  const from = (repo: string) => ({ ssh, main: f.records.find(r => r.repo === (repo || mine))?.main ?? '' })
+  const from = (repo: string) => feedFrom(f, repo || mine)
   if (b.snap) b.snap.needs = b.snap.needs.map(n => ({ ...n, from: from(n.repo) }))
   if (b.snap?.pipeline) b.snap.pipeline = b.snap.pipeline.map(p => ({ ...p, from: from(p.repo) }))
   if (own && !ownAt) b.notes.push(OLD_OWN_FETCH)
   // stream.rebuilding holds only records whose own stream is up: another record's feed that is down does not hide one.
   b.notes.unshift(...(f.rebuilding ?? []).filter(x => x.lag > 60).map(x => rebuildingNote(x.repo, x.lag)))
-  if (!f.live) b.notes.unshift(`units: the live stream is down${f.error ? ` (${f.error})` : ''}; the board is as ${f.host || 'the host'} was ${f.heardAt ? `at ${clockOf(f.heardAt)}` : 'last heard'}`)
+  if (!f.live) b.notes.unshift(downNote(f))
   const r = mapRec ? f.records.find(x => x.main === mapRec && (x.live ?? f.live)) : undefined
   // The older fetch read no map when the snapshot's testMap is an object (its skip test).
   const tm = (r?.json as any)?.testMap
@@ -759,12 +761,25 @@ export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: strin
 
 // The cards of own, the session's own project, carry no project name (laneCard finds the Fast lane's card among them);
 // every other record's carry its repo. With no own (this checkout is no record's), every card carries its name.
-const boardFrom = (name: string, records: { repo: string; json: unknown; retried?: string[]; readAt?: number | null; live?: boolean }[], own: string): Pick<State, 'snap' | 'note' | 'notes' | 'host'> => {
+const boardFrom = (name: string, records: { repo: string; json: unknown; retried?: string[]; readAt?: number | null; live?: boolean }[], own: string, kept: Feed | null = null, ownAt: OwnAt | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> => {
   const none = (why: string) => ({ snap: null, note: `${CANNOT} (${why})`, notes: [] as string[], host: name })
   const read = records.map(r => ({ ...r, rec: parseRecord(own && r.repo === own ? '' : r.repo, r.json, r.retried) }))
+  const failed = read.filter(r => !r.rec)
+  if (failed.length === read.length) return none(`${name} gave no snapshot`)
+  const notes = failed.map(r => `units: the ${r.repo} snapshot cannot be read`)
+  // Only replace failed host records. Keep their feed origin for pictures and actions.
+  if (kept) for (const r of failed) {
+    const old = kept.records.find(x => x.repo === r.repo)
+    if (!old) continue
+    if (r.repo === own && old.main !== ownAt?.main) own = ''
+    const rec = parseRecord(r.repo === own ? '' : r.repo, old.json, old.retried)
+    if (!rec) continue
+    const from = feedFrom(kept, r.repo)
+    for (const row of [...rec.needs, ...rec.pipeline]) row.from = from
+    Object.assign(r, old, { rec })
+    notes.push(downNote(kept, `the ${r.repo} snapshot`))
+  }
   const recs = read.map(r => r.rec).filter((r): r is Rec => !!r)
-  if (!recs.length) return none(`${name} gave no snapshot`)
-  const notes = read.filter(r => !r.rec).map(r => `units: the ${r.repo} snapshot cannot be read`)
   for (const r of read) if (r.rec && !r.rec.queue) notes.push(`units: the ${r.repo} queue was not read (GitHub did not list the issues)`)
   const queues = recs.map(r => r.queue).filter((q): q is Queued[] => !!q)
   const held = new Map<string, number>()
@@ -807,7 +822,7 @@ const boardFrom = (name: string, records: { repo: string; json: unknown; retried
       landed: recs.flatMap(r => r.landed).sort((a, b) => at(b.at) - at(a.at)),
       landedCount: recs.reduce((n, r) => n + r.landedCount, 0),
       // A record that was not read spent an unknown amount today, so the total is partial, like an unpriced step.
-      todayUsd: recs.length < read.length || recs.some(r => r.todayUsd === null) ? null : Math.round(recs.reduce((n, r) => n + (r.todayUsd as number), 0) * 100) / 100,
+      todayUsd: failed.length || recs.some(r => r.todayUsd === null) ? null : Math.round(recs.reduce((n, r) => n + (r.todayUsd as number), 0) * 100) / 100,
       todayLeftOut: recs.reduce((n, r) => n + (r.todayLeftOut ?? 0), 0),
       todayEstimate: recs.reduce((n, r) => n + (r.todayEstimate ?? 0), 0),
       // Records that keep their state under one folder share a declined list, so a line is counted once by its id.

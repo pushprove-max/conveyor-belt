@@ -7,7 +7,7 @@ import type { Load, Tab } from './units-actions'
 import { boardOf, boardOfFeed, foremanOf, noteLines, OLD_MAP_FETCH, paneParts, parseFetch, parseLimit, parseStream, rowAt, seatFromGit, seenOf, tableText, toasts, undatedMap } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
 import type { Line } from './elements'
-import type { Fetched, OwnAt, Research, Seen, State } from './sources'
+import type { Feed, Fetched, OwnAt, Research, Seen, State } from './sources'
 
 // Conveyor's board: what needs you, the cards on the belt, the queue, what landed today and the two lanes, as
 // `/pulse` and a side pane; with the pane on, a toast for a card that newly needs you or lands. One fetch a minute
@@ -243,25 +243,30 @@ let mapGot: Fetched['testMap'] = null
 // The last board built from the feed, with its text, the own, ownAt, mapRec, mapHost and mapAt it was built for and the Time it wrote its notes' times
 // in (clockOf(0), "12:00 AM" or "00:00"): the same text is not parsed into cards again under the same Time. null: the
 // text is not a feed.
-let feedBuilt: { key: string; own: string; ownAt: OwnAt | null; mapRec: string; mapHost: string | null; mapAt: number | null; clock: string; board: Board } | null = null
+let feedBuilt: { key: string; feed: Feed; own: string; ownAt: OwnAt | null; mapRec: string; mapHost: string | null; mapAt: number | null; clock: string; board: Board } | null = null
 const feedBoardOf = (key: string): Board | null => {
   const clock = clockOf(0)
   if (feedBuilt?.key !== key || feedBuilt.own !== own || feedBuilt.ownAt !== ownAt || feedBuilt.mapRec !== mapRec || feedBuilt.mapHost !== mapHost || feedBuilt.mapAt !== mapAt || feedBuilt.clock !== clock) {
     const f = parseStream(key)
     if (!f) return null
-    feedBuilt = { key, own, ownAt, mapRec, mapHost, mapAt, clock, board: boardOfFeed(f, own, mapRec, mapHost, ownAt, mapAt) }
+    feedBuilt = { key, feed: f, own, ownAt, mapRec, mapHost, mapAt, clock, board: boardOfFeed(f, own, mapRec, mapHost, ownAt, mapAt) }
   }
   return feedBuilt.board
 }
-const readFeed = async ($: EngineInterface): Promise<{ board: Board; at: number; key: string } | { over: string } | null> => {
+// Checks can reuse the last read even if the stream was down and we kept the host's rows.
+let lastFeed: { at: number; key: string; live: boolean } | null = null
+let readingHost = false
+const readFeed = async ($: EngineInterface, check = false) => {
   if (!feedDir) return null
   const file = `${feedDir}/units-feed.json`
   const st = await $.fs.stat(file).catch(() => undefined)
   if (!st || (await $.clock.now()) - st.mtimeMs > STREAM_FRESH) return null
   if (st.size > MAX_DATA) return { over: overCap("the Board's live feed (units-feed.json)", st.size, 'it is not read, reading the host') }
-  const key = feedText((await $.fs.read(file)) as string)
+  const key = check && lastFeed?.at === st.mtimeMs ? lastFeed.key : feedText((await $.fs.read(file)) as string)
   const board = feedBoardOf(key)
-  return board ? { board, at: st.mtimeMs, key } : null
+  if (!board || !feedBuilt) return null
+  lastFeed = { at: st.mtimeMs, key, live: feedBuilt.feed.live }
+  return { ...lastFeed, board, feed: feedBuilt.feed }
 }
 
 // feedDir from FEED_DIR_SCRIPT: a run that fails, or prints anything but one absolute path, leaves it unnamed. One run
@@ -297,11 +302,13 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
   // snapshots are built fresh.
   const fresh = [...freshFor]
   freshFor.clear()
-  // A feed whose stream is down keeps the Board's last snapshot, from before such a change: the host is then asked for
-  // the records fresh, as with no feed. So is a live one when no view is wanted (the pane off): its fresh records are
+  // A down stream can supply the opening board. From the next poll on, read the host until the stream returns.
+  // Ask the host even with a live feed when no view is wanted (the pane off) and fresh records are requested:
   // the ones a named key or the menu asked for (askedTick), and its snapshot can still be from before the last action
   // (a pause the feed has not published yet). No feed draw (feedTick) runs then to lay that older board over them.
-  const fed0 = got && 'board' in got && !(fresh.length && (!anyWanted() || !parseStream(got.key)?.live)) ? got : null
+  const opening = feedAt < 0 && !readingHost && !fresh.length
+  const fed0 = got && 'board' in got && (opening || (got.live && (!fresh.length || anyWanted()))) ? got : null
+  readingHost = !fed0
   const mode = fed0 ? ['feed', `${feedDir}/units-feed.json`] : fresh.length ? ['fresh', ...fresh] : []
   // The Foreman's files as they were before the fetch reads them: a change while it runs is read again next second.
   const dir0 = foremanDir
@@ -323,7 +330,7 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
   ])
   if (taken) stamps ??= taken
   const f = r && r.exitCode === 0 ? parseFetch(r.stdout) : null
-  if (f && fed0 && f.mapRec && (f.mapHost === null || (!f.testMap && mapAt !== null && undatedMap(parseStream(fed0.key), f.mapRec, f.mapHost)))) await mapOfOwn($, cwd, f)
+  if (f && fed0 && f.mapRec && (f.mapHost === null || (!f.testMap && mapAt !== null && undatedMap(fed0.feed, f.mapRec, f.mapHost)))) await mapOfOwn($, cwd, f)
   // The fetch read the feed file again for its testmap line (none when the feed it read carries the map): a feed
   // rewritten while it ran (a stream that came back with its map) is the one the board is built from, never the older
   // one read before it.
@@ -351,7 +358,13 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
   // second read gives no map, so the first read's map, for the record this fetch named, is the one shown.
   const firstMap = fed0 && fed !== fed0 && f && !f.testMap ? (feedBoardOf(fed0.key)?.testMap ?? null) : null
   // The feed's board again for the own and mapRec this fetch named, which the feed was read before.
-  const board: Board = fed && f ? (feedBoardOf(fed.key) ?? fed.board) : boardOf(f, r?.isStdoutTruncated ? CUT : null)
+  // A failed host read must not erase the down stream's labelled rows. A pane-off key still needs a fresh answer.
+  const kept = got && 'board' in got && !got.live && got.board.snap && anyWanted() ? got : null
+  let board: Board = fed && f ? (feedBoardOf(fed.key) ?? fed.board) : boardOf(f, r?.isStdoutTruncated ? CUT : null, kept?.feed)
+  if (!board.snap && kept) {
+    const old = feedBoardOf(kept.key) ?? kept.board
+    board = { ...old, notes: [...old.notes, board.note] }
+  }
   // Once a newer feed supplies a map, clear the older cached fetch map so a later down-stream refresh with no testmap
   // line does not bring it back.
   if (f && !board.notes.includes(OLD_MAP_FETCH) && (board.testMap || firstMap)) [mapAt, mapGot] = [null, null]
@@ -439,10 +452,11 @@ const feedTick = ($: EngineInterface) => {
       }
       return
     }
-    if (st.mtimeMs !== feedAt || !drawn) {
+    const kept = readingHost && lastFeed?.at === st.mtimeMs && !lastFeed.live
+    if (!kept && (st.mtimeMs !== feedAt || !drawn)) {
       // The Board's Time first: the feed's board writes its notes' times as it is built.
       await readTime($).catch(() => undefined)
-      const got = await readFeed($)
+      const got = await readFeed($, true)
       // A feed too big to read is never read: a poll reads the host and says why, at once when the views hold a
       // board this feed gave (feedAt then -1, so the next second starts no second poll).
       if (!got || !('board' in got)) {
@@ -453,8 +467,12 @@ const feedTick = ($: EngineInterface) => {
         }
         return
       }
-      if (!drawn || got.key !== feedKey) return await drawFeed($, got, drawn)
-      feedAt = got.at
+      // A rewrite of a down stream carries old rows, even when it arrives during a host fetch.
+      if (got.live || !readingHost) {
+        readingHost = false
+        if (!drawn || got.key !== feedKey) return await drawFeed($, got, drawn)
+        feedAt = got.at
+      }
     }
     // Nothing new in the feed, but a running step's "last output N s ago" counts on: the clock moves each second.
     if (drawn?.snap?.belt.some(b => b.live?.lastOutputAt != null)) await update($, clockNow, () => now0)
@@ -529,10 +547,10 @@ const checkTick = ($: EngineInterface) => {
   const cwd = main
   checkBusy = true
   void (async () => {
-    // Only a fresh feed file that gives a board stands in for the check: the Board writes records null before it has a
+    // Only a live feed with a fresh board stands in for the check: the Board writes records null before it has a
     // snapshot (parseStream refuses it), and the host's records then move with no feed to show it.
-    const fed = await readFeed($).catch(() => null)
-    if (fed && 'board' in fed && fed.board?.snap) return
+    const fed = await readFeed($, true).catch(() => null)
+    if (fed && 'board' in fed && fed.live && fed.board.snap) return
     const fetch = await fetchPath($, cwd)
     if (!stamps && !(await knowsStamp($, fetch))) return
     const now = await readStamps($, cwd, fetch)
@@ -544,7 +562,7 @@ const checkTick = ($: EngineInterface) => {
     // A record given back by a fetch (collect) that the host file no longer names gets no row from any fetch: it is
     // dropped, not fetched again at each check.
     for (const k of freshFor) if (!now.has(k)) freshFor.delete(k)
-    if (!freshFor.size) return
+    if (!moved.length) return
     void tick($).catch(() => undefined)
   })().catch(() => undefined).finally(() => { checkBusy = false })
 }
@@ -643,6 +661,8 @@ const begin = async ($: EngineInterface) => {
   feedAt = -1
   feedKey = null
   feedBoard = null
+  lastFeed = null
+  readingHost = false
   foremanDir = ''
   foremanSeen = null
   dataOver = null

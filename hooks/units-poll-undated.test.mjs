@@ -3,7 +3,7 @@
 // clearing cached fetched maps when collect() or poll() publishes a newer feed map.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { FEED, MAIN, PATHS, T, feedOf, load } from './units-poll.helpers.mjs'
+import { FEED, MAIN, PATHS, SNAP, T, feedOf, load } from './units-poll.helpers.mjs'
 
 const MAP1 = { state: 'running', done: 1, of: 4, started: null }
 const MAP2 = { state: 'running', done: 3, of: 4, started: null }
@@ -29,9 +29,9 @@ test('with an older Board and a fetch older than clocked, a stream that comes ba
   assert.deepEqual((await state()).testMap, DONE, "the earlier poll's 3 of 4 stayed over the finished map")
 })
 
-test('when collect reads a newer feed map during the fetch, a later down-stream refresh does not bring back the fetched map', async () => {
+test('when collect reads a newer feed map during the fetch, a later feed refresh does not bring back the fetched map', async () => {
   // Bug (hfeed5eb9f577): when the feed recovered with the finished map while a down-stream fetch ran, collect() itself
-  // published the finished map (drawFeed never ran); without clearing mapGot in collect(), the next down-stream
+  // published the finished map (drawFeed never ran); without clearing mapGot in collect(), the next feed
   // refresh with no testmap line brought back the older fetched 3-of-4 map.
   const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false, ssh: 'owner@lab', map: MAP1 }) } }
   let phase = 1
@@ -48,24 +48,24 @@ test('when collect reads a newer feed map during the fetch, a later down-stream 
   })
   assert.deepEqual((await state())?.testMap, DONE)
   phase = 2
-  files[`${FEED}/units-feed.json`] = { text: feedOf({ live: false, ssh: 'owner@lab', map: DONE, readAt: T + 1, clocked: true }), at: T + 2 }
+  files[`${FEED}/units-feed.json`] = { text: feedOf({ live: true, ssh: 'owner@lab', readAt: T + 1, clocked: true }), at: T + 2 }
   await fire(60_000)
   assert.equal((await state())?.testMap, null, `stale progress map came back after collect() showed finished feed: ${JSON.stringify((await state())?.testMap)}`)
 })
 
 test('when drawFeed shows a newer map while a slow fetch is in flight, poll clears the fetched map it overwrote', async () => {
   // Bug (hfeed5eb9f577): drawFeed ran while a down-stream fetch was in flight and showed the finished map; when that
-  // older fetch then finished (and re-reading the feed failed so collect fell back to fed0), collect re-stored MAP2 in
-  // mapGot while poll published fb (DONE). Without clearing mapGot in poll(), the next down-stream refresh brought MAP2 back.
+  // older fetch then finished, collect re-stored MAP2 in mapGot while poll published fb (DONE).
+  // Without clearing mapGot in poll(), the next feed refresh brought MAP2 back.
   const feedPath = `${FEED}/units-feed.json`
   const files = { [`${FEED}/.named`]: { text: '' }, [feedPath]: { text: feedOf({ live: false, ssh: 'owner@lab', map: MAP1 }), at: T } }
   let phase = 1, resolveFetch
   const { state, fire, flush } = await load({
     files,
     fetch: mode => {
+      if (phase === 2 && mode === '') return new Promise(r => { resolveFetch = r })
       if (!mode.startsWith('feed')) return null
       if (phase === 1) return `${PATHS}maprec\t${MAIN}\nmaphost\towner@lab\ntestmap\t${JSON.stringify(MAP1)}\nhost\t\tfeed\t0\n`
-      if (phase === 2) return new Promise(r => { resolveFetch = r })
       return `${PATHS}maprec\t${MAIN}\nmaphost\towner@lab\nhost\t\tfeed\t0\n`
     },
   })
@@ -78,15 +78,13 @@ test('when drawFeed shows a newer map while a slow fetch is in flight, poll clea
   files[feedPath] = { text: feedOf({ live: true, ssh: 'owner@lab', map: DONE, readAt: T + 1, clocked: true }), at: T + 1 }
   await fire(1000)
   assert.deepEqual((await state())?.testMap, DONE)
-  // Feed is momentarily absent when collect re-reads it after fetch resolves, so collect keeps fed0 (at T < T+1) and
-  // stores MAP2 in mapGot, while poll keeps fb (DONE) over collect's older state.
-  delete files[feedPath]
-  resolveFetch(`${PATHS}maprec\t${MAIN}\nmaphost\towner@lab\ntestmap\t${JSON.stringify(MAP2)}\nhost\t\tfeed\t0\n`)
+  // The host answers after the stream recovered. Its older map must not replace DONE.
+  resolveFetch(`${PATHS}maprec\t${MAIN}\nmaphost\towner@lab\ntestmap\t${JSON.stringify(MAP2)}\nhost\tbox\tssh\t0\nbakery\t${JSON.stringify(SNAP)}\n`)
   await flush()
   assert.deepEqual((await state())?.testMap, DONE)
-  // Stream is down on poll 3 with no testmap line: MAP2 must not come back.
+  // Keep poll 3 in feed mode without a map. A host poll would clear mapGot itself.
   phase = 3
-  files[feedPath] = { text: feedOf({ live: false, ssh: 'owner@lab', map: DONE, readAt: T + 1, clocked: true }), at: T + 2 }
+  files[feedPath] = { text: feedOf({ live: true, ssh: 'owner@lab', readAt: T + 1, clocked: true }), at: T + 2 }
   await fire(60_000)
   assert.equal((await state())?.testMap, null, `stale progress map came back after poll() kept newer feedBoard: ${JSON.stringify((await state())?.testMap)}`)
 })

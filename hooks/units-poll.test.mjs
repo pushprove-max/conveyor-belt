@@ -319,7 +319,7 @@ test('with the pane off a named key after the host file renames the record fetch
   assert.deepEqual(toasts.filter(t => t.includes('not on the Actions tab')), [], 'the key refused Pause after current')
 })
 
-test('after a newer feed shows the finished map, a later down-stream refresh with no testmap does not bring back the old progress map', async () => {
+test('after a newer feed shows the finished map, a later feed refresh with no testmap does not bring back the old progress map', async () => {
   // Bug (hfeed5eb9f577): a fetch while the SSH stream was down cached 3 of 4 in mapGot; after a newer feed showed the
   // finished map, SSH dropped again and a refresh printed maprec/maphost with no testmap, bringing back the stale 3 of 4.
   const DONE = { state: 'made', sources: 4, tests: 4, age: null }
@@ -338,9 +338,9 @@ test('after a newer feed shows the finished map, a later down-stream refresh wit
   files[`${FEED}/units-feed.json`] = { text: feedOf({ live: true, ssh: 'owner@lab', map: DONE, readAt: T + 1, clocked: true }), at: T + 1 }
   await fire(1000)
   assert.deepEqual((await state())?.testMap, DONE)
-  // SSH drops again: the next refresh still names maprec/maphost but gets no testmap line from conveyor.sh testmap.
+  // Keep the refresh in feed mode with no map. A down stream now reads the host, which clears mapGot itself.
   phase = 2
-  files[`${FEED}/units-feed.json`] = { text: feedOf({ live: false, ssh: 'owner@lab', map: DONE, readAt: T + 1, clocked: true }), at: T + 2 }
+  files[`${FEED}/units-feed.json`] = { text: feedOf({ live: true, ssh: 'owner@lab', readAt: T + 1, clocked: true }), at: T + 2 }
   await fire(60_000)
   assert.equal((await state())?.testMap, null, `stale progress map came back after finished feed: ${JSON.stringify((await state())?.testMap)}`)
 })
