@@ -35,7 +35,7 @@ def shell():
     """The shell's functions the commands are read with, and their stubs."""
     return "\n".join([STUBS, *(f"{v}='{snapfix.quoted(f, v)}'" for v, f in (("RECJQ", "lib/testrun.sh"), ("NOTPASSED", "lib/testrun.sh"),
                                                                               ("CUTJQ", "lib/failat.sh"), ("NAMEDJQ", "lib/failat.sh"),
-                                                                              ("TAPUNJQ", "lib/failat.sh"))),
+                                                                              ("NODEMSGJQ", "lib/failat.sh"), ("TAPUNJQ", "lib/failat.sh"))),
                       *(snapfix.shfn(n, f) for n, f in FNS)])
 
 
