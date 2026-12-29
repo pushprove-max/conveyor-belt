@@ -25,6 +25,7 @@ import time
 from types import SimpleNamespace
 
 from .. import cardruns, locks, summaries, tables, views
+from ..rowsview import issuepick
 from . import (
     acts,
     bench,
@@ -518,7 +519,10 @@ def closewait(f):
 
 
 def pickrecords(f, c, k, ended, only, iss, area, fu, builtl):
-    current, old = records.loads(k.cards), records.loads(k.retried)
+    def cardlines(lines):
+        return [r for r in records.loads(lines) if not issuepick(r.get("card"), r.get("issue"))]
+
+    current, old = cardlines(k.cards), cardlines(k.retried)
     landed = records.landedtsv(f)
     history = landed + ended + current
     ua, rw, q, nx, bl = keptpicks(f, c, iss, k, history, old, landed, area, fu, builtl, only)

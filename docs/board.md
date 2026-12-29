@@ -3589,7 +3589,8 @@ the Judge's seat, the box names the seat that the Judge chose.
   (`conveyor.sh control card`).
 - **Pick for me** asks the project's judge to choose the three seats for the issue. The card shows the judge's model,
   effort and reason for each seat. Each call counts toward the day's spend, even if Conveyor refuses the answer.
-  The settings change when you press **Apply**. **Discard** drops the choice.
+  A queued issue keeps its place in **Up next**. The settings change when you press **Apply**.
+  **Discard** drops the choice.
 
 A step that already runs keeps its settings. The next step uses the new ones. [Configuration](configuration.md#settings-for-one-card)
 tells more.
