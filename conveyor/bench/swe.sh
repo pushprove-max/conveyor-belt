@@ -461,7 +461,7 @@ swe_history_arm() {
 # whether the project's judge names its model (else it follows the reviewer), and its judgeOn and judgeAlways; null
 # when the control record does not read.
 swe_history() {
-  local arms recipes n models prices fd request armfd x gc=false ga=false ch c df wl
+  local arms recipes n models prices fd request armfd x gc=false ga=false ch c=null df wl
   local snap=$ST/snapshot.json live=$ST/snapshot.live.json pct agent shared guard
   local SWE_MAINC builder='' catalog stop control=false
   # Scan the published session costs while resolving the models to price.
@@ -488,12 +488,18 @@ swe_history() {
   # snapshot for the same project's guard readings and main, without a refresh.
   if [ "$live" -nt "$snap" ]; then snap=$live; fi
   if [ -e "$snap" ]; then
-    guard=$(jq -ce 'select((.control | type) == "object" and (.limits | type) == "array")
-      | .control as $c | (.limits | max_by(.pct).pct) as $pct
+    # Limits belong to the accounts selected by this snapshot's control.
+    # With no control, keep only main and read both guards live after repair.
+    guard=$(jq -ce '
+      select((.limits | type) == "array" and
+        has("control") and ((.control | type) == "object" or .control == null))
+      | ([.bench.versions[]? | select(.name == "main")] | first.commit) as $main
+      | if .control == null then {main: $main} else
+        .control as $c | (.limits | max_by(.pct).pct) as $pct
       | (.limits | map(select(.account == $c.account)) | first) as $builder
       | {pct: $pct, agent: $builder.pct, shared: ($builder.pct != null and $builder.pct == $pct),
          separate: ($builder == null),
-         control: {mode: "run", guard: $c.guard, account: $c.account}, main: ([.bench.versions[]? | select(.name == "main")] | first.commit)}' "$snap") \
+         control: {mode: "run", guard: $c.guard, account: $c.account}, main: $main} end' "$snap") \
       || { echo "conveyor: cannot read the benchmark guard from $snap" >&2; return 1; }
     mapfile -t x < <(jq -r '(.pct // ""), (.agent // ""), .shared, (.main // ""), (.control | tojson), .separate' <<<"$guard")
     pct=${x[0]} agent=${x[1]} shared=${x[2]} SWE_MAINC=${x[3]} c=${x[4]}
@@ -504,7 +510,7 @@ swe_history() {
   local armpid=$!
   if [ "$control" = false ]; then
     wl=$(swe_left '' '' false | jq -c '. + {stop: null}')
-  elif [ -n "${guard:-}" ]; then
+  elif [ "$c" != null ]; then
     # Conveyor seats can all use other logins. Claude arms still use the
     # builder's account, whose saved reading then lies outside the snapshot.
     if [ "${x[5]}" = true ]; then agent=$(ACCT=$(ctlacct "$c") lastpct) || return 1; fi

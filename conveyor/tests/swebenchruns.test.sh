@@ -63,6 +63,23 @@ t_swehistorycontrol() {
   o=$(loop bench swe history) || fail "bad control hid history"
   jq -e '(.runs | length) == 3 and .defaults == null and .weekLeft.stop == null' <<<"$o" >/dev/null \
     || fail "history used unavailable control settings"
+
+  # A snapshot built after the refusal stores null, which used to hide every run.
+  jq -cn '{time:(now|todate), account:"bench", pct:95}' > "$ST/limit.jsonl"
+  loop snapshot --fresh >/dev/null || fail "could not refresh the snapshot"
+  jq -e 'has("control") and .control == null' "$ST/snapshot.json" >/dev/null || fail "expected a refused control record"
+  o=$(loop bench swe history) || fail "snapshot with null control hid history"
+  jq -e --arg first "$R1" --arg second "$R2" --arg third "$R3" '
+    [.runs[].id] == [$third,$second,$first] and .defaults == null and .weekLeft.stop == null' <<<"$o" >/dev/null \
+    || fail "history lost runs or used refused settings after refresh"
+
+  # After repair, using the default login's snapshot limits missed the named account's guard.
+  echo '{"mode":"run","guard":80,"account":"bench"}' > "$ST/control.json"
+  o=$(loop bench swe history) || fail "repairing control hid history until the next snapshot"
+  jq -e --arg first "$R1" --arg second "$R2" --arg third "$R3" '
+    [.runs[].id] == [$third,$second,$first] and (.defaults | type) == "object"
+    and .guard == {conveyor:true,agent:true} and .weekLeft == {conveyor:5,agent:5,shared:true,stop:20}' <<<"$o" >/dev/null \
+    || fail "history lost runs or ignored the repaired guard before refresh: $(jq -c '{guard,weekLeft}' <<<"$o")"
 }
 
 # A failed catalogue lookup used to abort history before it read the runs.
