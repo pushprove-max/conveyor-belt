@@ -234,6 +234,11 @@ The Foreman keeps its saved state in `state.md`, in the Foreman's folder (`forem
 `conveyor.sh state-dir` prints). The line of a finished item starts with `- DONE`, or ends with ` - DONE`. Each try to end a turn, and each
 start, moves those items, with their indented lines, to `state-archive-<date>.md` beside `state.md`. If that move
 fails, the first try to end the turn is refused with the error.
+
+On macOS, the Foreman keeps the old `state.md` as a hidden `.state.md.before-archive.*` copy for at least seven days.
+At each start and stop, it checks the copies against the hashes in their names. If a hash differs, the Foreman
+reports the file. It deletes a matching copy only if its status last changed more than seven days ago.
+
 The cap on the saved state counts only its open lines, not the `- DONE` items. The cap is 8,000 bytes. When the open
 lines go over the cap, the first try to end the turn is refused, with a request to cut them to 5,500 bytes: mark the finished items and make the rest shorter. The next try
 ends the turn. The same first try is refused when an open line waits on something that is over: an

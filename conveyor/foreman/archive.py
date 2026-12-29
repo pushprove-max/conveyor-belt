@@ -6,16 +6,16 @@ state-archive-<YYYY-MM-DD>.md beside state.md under one timestamp line, then sta
 temp file of the rest (renameat2 RENAME_EXCHANGE on Linux, renamex_np RENAME_SWAP on macOS). The archive is written
 first, and it and its folder are synced to disk (F_FULLFSYNC on macOS); a failed sync fails the run with state.md
 left as it is: a kill between the two repeats an item, never loses one, and state.md is never absent.
-A write to state.md is never lost, though no writer takes a lock. The temp file is written as .state.md.writing.*,
+Writers take no lock. The temp file is written as .state.md.writing.*,
 then renamed .state.md.archiving.<hash of the rest>.<hash of what was read>.<random> for the swap; once swapped, it
 is renamed .state.md.before-archive.<hash of what it holds>.<random>. If state.md no longer holds what was read, it
 is swapped back and the run fails, so the next run archives again. Every run checks both later names and fails
-naming one whose content matches no hash in its name, so a write made through a descriptor opened before the swap
-is reported, not dropped. Only its own run ever renames an .archiving file, and no run deletes one: deleting by
-name could remove the file another run had just swapped in. A run deletes a matching .before-archive file, which no
-run renames again, only under a Linux write lease, which the kernel grants only while no other descriptor is open on
-the file and which holds back any new open until the delete; where no lease can be taken (another descriptor open,
-or macOS), the file is left for a later run.
+naming one whose content matches no hash in its name. This catches writes through a descriptor opened before the
+swap while the copy is still there. Only its own run ever renames an .archiving file, and no run deletes one:
+deleting by name could remove the file another run had just swapped in.
+On Linux a run deletes a matching .before-archive file only under a write lease. The kernel grants it only when
+no other descriptor is open and holds back new opens until the delete. On macOS there is no lease. A run deletes
+a matching copy only if its last status change (including the rename) was more than seven days ago.
 """
 import ctypes
 import fcntl
@@ -34,6 +34,7 @@ folder = os.path.dirname(os.path.abspath(path))
 KEPT = ".state.md.before-archive."
 SWAPPING = ".state.md.archiving."
 WRITING = ".state.md.writing."
+MAC_RETENTION = 7 * 86400
 def read(name):
     with open(name, "rb") as f:
         return f.read()
@@ -54,16 +55,19 @@ for name in sorted(os.listdir(folder)):
         held = os.path.join(folder, name)
         fd = os.open(held, os.O_RDONLY)
         try:
-            try:
-                fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
-                leased = True
-            except (AttributeError, OSError):
-                leased = False
+            if sys.platform == "darwin":
+                remove = os.fstat(fd).st_ctime < time.time() - MAC_RETENTION
+            else:
+                try:
+                    fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+                    remove = True
+                except (AttributeError, OSError):
+                    remove = False
             with os.fdopen(os.dup(fd), "rb") as f:
                 body = f.read()
             if not name.startswith(kept_as(body)):
                 sys.exit(f"{held} was written after it was swapped out of state.md: copy what it holds into state.md, then delete it")
-            if leased:
+            if remove:
                 os.unlink(held)
         finally:
             os.close(fd)
