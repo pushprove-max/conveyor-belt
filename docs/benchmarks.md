@@ -328,6 +328,12 @@ To read older results, give their results key. It shows:
   model's reading;
 - the totals of each version, and the run-to-run noise for that number of tasks.
 
+Versions reads the steps and commits without a model call. Compare asks for readings only for the first 12
+flipped tasks it shows. It reuses each saved reading when you swap the two sides.
+
+On the command line, `bench swe diff` asks for readings for all flipped tasks. Add `--no-readings` to skip them
+or `--readings <task>...` to name the tasks to read. Put either option after `--json` if you use it.
+
 For a new reading, Compare uses the first command it finds on the host, in order, `claude`, `codex`, then `agy`.
 The models are `claude-haiku-5-5`, `gpt-6-luna` and `gemini-3.8-flash`, in that order. The Board shows the
 cost under **Compare readings** in the **Cost** panel.

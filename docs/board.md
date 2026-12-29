@@ -4912,10 +4912,13 @@ shows no answer when it works, and shows a refusal beside the button.
 If the Board cannot read the history or a run again, it shows the last data it read and says why the read failed.
 Click **Read again** to try again.
 
-Two pages load what they show with no click: the commits on **Versions & Drift** and the readings on **Compare**. Each comes
-from `bench swe diff`, which calls the model for each flipped task that has no saved reading. So the page asks for
-the diff of a pair of results once while the Board is open. A redraw, or a return to the page, uses the answer that it
-has. A new pair asks once more: a new version on **Versions & Drift**, or a changed picker on **Compare**. A pair also asks
+**Versions & Drift** loads the steps and commits automatically. It calls no model.
+**Compare** asks for readings only for the flipped tasks it shows (up to 12). It calls the model once for each
+of those tasks with no saved reading. If you swap the two sides, **Compare** reuses the saved readings.
+
+Each page keeps its own answer from `bench swe diff` for each pair of results while the Board is open.
+When you return to the page or the Board redraws it, the page uses that answer.
+A new pair asks once more: a new version on **Versions & Drift**, or a changed picker on **Compare**. A pair also asks
 once more when a later run adds a flipped task that its diff does not have, also after an ask that did not come. When a run is
 deleted, from the Board or on the build machine, a page asks again only for the diffs of the results that the run took
 away. The other diffs stay. A change to another project and back keeps the diffs of each project. A diff or a
@@ -5019,7 +5022,7 @@ set has fewer, so treat the two as equal. A gap of 0 tasks is that case. With fe
 "Fewer than two arms or versions have results to compare." when at least one unarchived run exists, "Every run is
 archived." when every run is archived, or "No runs yet." when there are no runs. While the page has not read the two sides, it says "not kept". With one shared task, which both resolved, the verdict says so; for any other result on fewer than 3 shared tasks it says "not kept". Four boxes put each task in one place: both resolve, only the first, only the second, or neither. They add
 up to the shared tasks. **The flipped tasks** lists the tasks that only one resolved, with the first step where the two
-runs went apart. The list shows at most 12 tasks. **Why, in short** has the model's reading of each flipped task, from
+runs went apart. The list shows at most 12 tasks. **Why, in short** has the model's reading of each task shown, from
 `bench swe diff`, which the page asks for by itself. The page marks it as the model's reading, not a fact. When
 `bench swe diff` read another result of a task than the one shown (the result shown is a run with `--again`'s own),
 or gave no reading, the task shows "not kept" in place of the reading. Click a flipped task to open it on **Task**.

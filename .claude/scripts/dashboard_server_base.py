@@ -164,7 +164,7 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # or bench (the Benchmarks tab: Start, Stop, List versions, an arm's preflight, an arm saved, Compare, and Archive,
 # Restore and Delete of runs: `conveyor.sh bench swe <n> [--solo | [--arm <arm>]... [--task <id>] [--engine <version>]] [--settings
 # <json>] [--again] | stop [<run id>] | runs archive|restore|delete <run id>... | versions | arms check
-# [--settings <json>] <arm>... | arms save <name> <spec json> | diff <A> <B> [--json]`, an arm being a host arm's name or
+# [--settings <json>] <arm>... | arms save <name> <spec json> | diff <A> <B> [--json] [--no-readings | --readings <task>...]`, an arm being a host arm's name or
 # a saved revision's ID; Start and a check answer their receipt; an admin's alone),
 # or card-issue (Landed today's File on GitHub on a landed card with no GitHub issue, by its card id: `conveyor.sh
 # cardissue <card id>`, which answers the issue's address),
@@ -466,7 +466,11 @@ def bench_args_ok(v):
         return (3 <= n <= 2 + BENCH_RUNS_MAX and v[1] in ('archive', 'restore', 'delete')
                 and all(BENCH_RUN.fullmatch(x) for x in v[2:]))
     if v[:1] == ['diff']:
-        return n in (3, 4) and all(BENCH_SIDE.fullmatch(x) for x in v[1:3]) and v[3:] in ([], ['--json'])
+        if n < 3 or not all(BENCH_SIDE.fullmatch(x) for x in v[1:3]):
+            return False
+        rest = v[4:] if v[3:4] == ['--json'] else v[3:]
+        return rest in ([], ['--no-readings']) or (
+            rest[0] == '--readings' and len(rest) > 1 and all(BENCH_SIDE.fullmatch(t) for t in rest[1:]))
     if v[:2] == ['arms', 'save']:
         return n == 4 and bench_spec_ok(v[2], v[3])
     if v[:2] == ['arms', 'check']:

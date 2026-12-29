@@ -102,43 +102,33 @@
     if (solo !== null) el.append(K.svg('line', { x1: x(0), x2: x(vs.length - 1), y1: y(solo), y2: y(solo), class: 'bench-solo bench-s4' }), K.svg('text', { x: x(vs.length - 1), y: y(solo) - 6, 'text-anchor': 'end' }, 'Claude alone'));
     return el;
   }
-  // The diff (`bench swe diff --json`) of two results keys, once read. It is asked for once for a pair while the Board is
-  // open (K.B.diffs, the project's own: a change of project keeps each one's), again for a flipped task the pair's
-  // answers did not cover yet (below), and again once a run deleted took results under one of its keys (forget: a new
-  // run can reuse its results key): each reading in it is a model call for a task with none saved, so a redraw uses
-  // what it has. A diff that failed (no answer, or a flipped task with no reading: `diff` saves none then) is not asked
-  // for again by a redraw: it asks again when the Board starts again, for Compare when the pickers change (change:
-  // K.B.cmp.n, which Compare passes) once more, or when the page shows a flipped task no ask of the pair named yet. That
-  // task (ids, not in e.tried) asks once more: a later run can add a task under keys already read, and the diff read
-  // before it has no entry for it. Each ask adds its tasks to e.tried, so a failed ask is not asked again on each draw.
-  // An answer adds its tasks, and each flipped task it gives a reading of, to e.ids and e.tried, so a task a failed ask
-  // named asks again when the pickers change, and Compare asks nothing more of a pair that Versions read whole. Versions
-  // asks for one at a time (alone): each answer draws the page, which asks for the next. Nothing here draws before the
-  // answer.
+  // Versions asks for steps and commits one pair at a time. Keep its answers separate from Compare's readings.
+  // Each request records the tasks on screen (tried), so a redraw asks again only for a newly shown task.
+  // Keep the last answer and its task ids until a new one succeeds. Changing pickers retries missing readings.
+  // A delete drops both views' answers for the keys it emptied (forget).
   function diffStatus(e) {
     if (e?.busy) return 'Reading the diff…';
     if (e?.error) return K.B.ctx.text.fill(h('span'), `The Board could not read the diff. ${e.error}`, null, new Set(), 'bench-diff');
     return null;
   }
-  const missing = (e) => !e.data || K.list(e.data.flipped).some((f) => !K.obj(f) || !f.reading);
+  const missing = (e, ids) => !e.data || K.list(e.data.flipped).some((f) => !K.obj(f) || (ids.includes(f.task) && !f.reading));
   function wantDiff(a, b, alone, change, ids = []) {
-    const D = K.B.diffs, k = `${a}|${b}`, old = D.get(k), got = old ? old.ids : new Set(), tried = old ? old.tried : new Set();
+    const D = K.B.diffs, k = `${a}|${b}|${alone}`, old = D.get(k), got = old ? old.ids : new Set(), tried = old ? old.tried : new Set();
     if (!window.DASH_APP.update.isAdmin()) return old;
-    const again = old && change !== undefined && old.change !== change && (ids.some((id) => !got.has(id)) || missing(old));
+    const again = old && change !== undefined && old.change !== change && (ids.some((id) => !got.has(id)) || missing(old, ids));
     if (old && (old.busy || !(again || ids.some((id) => !tried.has(id))))) return old;
     // Show the wait on this draw only. The next draw must still ask for the pair.
     if (alone && Array.from(D.values()).some((x) => x.busy)) return { busy: true, data: old?.data };
-    const e = { a, b, busy: true, data: old ? old.data : null, change, ids: got, tried: new Set([...tried, ...ids]) };
+    const e = { a, b, busy: true, data: old ? old.data : null, change, ids: got, tried: new Set(ids) };
     D.set(k, e);
-    K.ask(['diff', a, b, '--json']).then((text) => {
+    const readings = alone ? ['--no-readings'] : ['--readings', ...ids];
+    K.ask(['diff', a, b, '--json', ...readings]).then((text) => {
       const data = JSON.parse(text);
       if (!Array.isArray(data?.flipped)) throw new Error('The answer has no list of flipped tasks.');
       return data;
     }).then((data) => {
       e.data = data;
-      const read = data.flipped.filter((f) => K.obj(f) && typeof f.task === 'string' && f.reading).map((f) => f.task);
-      e.ids = new Set([...got, ...ids, ...read]);
-      e.tried = new Set([...e.tried, ...read]);
+      e.ids = new Set(ids);
     }, (err) => {
       e.error = err.message;
     }).then(() => {

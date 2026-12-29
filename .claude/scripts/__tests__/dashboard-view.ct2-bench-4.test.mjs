@@ -66,7 +66,7 @@ test('Compare, Conveyor against Claude alone on 50 tasks: the verdict, the four 
     { task: TASKS[26], a: { resolved: true }, b: { resolved: true }, reading: 'Both resolved it.' }, { task: TASKS[27], a: { resolved: true }, b: { resolved: false }, reading: 'Of the kept trial.' },
     { task: TASKS[28], a: { resolved: true }, b: { resolved: false }, reading: null }] }));
   go(w, 'compare');
-  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['diff', BH.study().hist.runs[0].cols[0].key, 'solo', '--json']], 'the two arms\' results keys, asked for with no click');
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['diff', BH.study().hist.runs[0].cols[0].key, 'solo', '--json', '--readings', ...TASKS.slice(25, 37)]], 'the two arms\' results keys, asked for with no click');
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: Is one arm or version better than another, on the same tasks, and why?');
   assert.deepEqual(heads(w), ['Head to head', 'Where they differ', 'The flipped tasks', 'Cost and time']);
   assert.deepEqual(Array.from(act(bp(w), 'cmp-a').options, (o) => o.textContent), ['Conveyor v1.9.0', 'Conveyor, Codex builds v1.9.0', 'Claude, then a review', 'Codex alone', 'Claude + Superpowers',
