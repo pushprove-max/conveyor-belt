@@ -13,6 +13,7 @@ const test = cases(import.meta.url);
 function part() {
   const w = new JSDOM('<ul><li id="row"></li></ul>', { runScripts: 'outside-only' }).window;
   const parts = {}, fetched = [];
+  // The Inspector includes form() in its tab signature. Time and date preferences stay fixed here.
   w.DASH_APP = { part: (name, fn) => { parts[name] = fn; }, form: () => '24-hour dd/mm/yyyy UTC' };
   // The real rules (parts/belt-rules.js), not stand-ins: a stand-in that lacks a rule board-cards.js calls later
   // (gaveWayTip) breaks each row's draw here though the Board draws it.
