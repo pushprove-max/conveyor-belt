@@ -50,7 +50,11 @@ case ${2-} in
   '') fresh='' ;;
   --live)
     [ "$#" = 2 ] || { [ "$#" = 3 ] && [ "$3" = --fresh ]; } || { echo 'usage: conveyor.sh snapshot --live [--fresh]' >&2; exit 2; }
-    fresh=${3-} panel=live KEPT=$ST/snapshot.live.json ;;
+    fresh=${3-} panel=live
+    # Status reads the newer kept file without building panels or starting a cold live build.
+    if [ "$1" != status ] || [ "$ST/snapshot.live.json" -nt "$KEPT" ]; then
+      KEPT=$ST/snapshot.live.json
+    fi ;;
   --part)
     [ "$#" = 3 ] && [[ $3 = tests || $3 = heals ]] || { echo 'usage: conveyor.sh snapshot --part tests|heals' >&2; exit 2; }
     fresh='' panel=$3 KEPT=$ST/snapshot.live.json ;;
@@ -855,6 +859,12 @@ fi
 refresh='' keptread='' summarybuild=''
 if [ -z "$fresh" ] && [ -s "$KEPT" ]; then
   keptread=1
+  # Either build can fail after the latest save. snapfailjson checks the failure against KEPT.
+  if [ "$1" = status ]; then
+    for failure in "$ST/snapshot.json.failed" "$ST/snapshot.live.json.failed"; do
+      if [ "$failure" -nt "$SNAPFAIL" ]; then SNAPFAIL=$failure; fi
+    done
+  fi
   # A raw archive scan can take minutes. Keep the slow panels and overlay recordsNow until the builder releases the lock.
   if [ "$panel" = live ] && [ -e "$ST/state.db.build.lock" ] && ! flock -n 8 8<"$ST/state.db.build.lock"; then
     if [ -n "${CONVEYOR_SNAPREFRESH:-}" ]; then
