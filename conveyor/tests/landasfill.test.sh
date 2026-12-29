@@ -156,9 +156,15 @@ t_prfillpushoff() {
   local out
   lf_state
   loop control rules push=off > /dev/null || fail "control rules push=off failed"
+  # A gap behind the last push used to make every idle turn fetch again after the fill.
   # shellcheck disable=SC2016 # run in the loop's shell
   out=$(la_eng eval 'nopack="" new="" pusher="" tried="" triedat=0 PUSH_RETRY=600
-    pushturn; [ -z "$pusher" ] || { wait "$pusher"; pusher=""; }' 2>&1) || fail "pushturn failed: $out"
+    old=$(git rev-parse "$(pushed)^") && locked append "$(line old 0 landed ok "{\"sha\":\"$old\"}")" || exit 1
+    pushturn; [ -z "$pusher" ] || { wait "$pusher"; pusher=""; }
+    fillat=""
+    prfetch() { echo fetch >> "$STUB/extra"; }
+    pushturn' 2>&1) || fail "pushturn failed: $out"
+  [ ! -e "$STUB/extra" ] || fail "the idle push worker fetched for a landing already behind the last push"
   [ "$(la_pushedof)" = 'c1:1:7 c2:1:8 c3:1:8' ] \
     || fail "pushturn with rules.push=off did not fetch origin/main and write pushed lines for cards 2 and 3: $(la_pushedof)"
 }

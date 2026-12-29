@@ -19,6 +19,25 @@ _sui_assert_busy() { # <sf> <rf> <hist> <svc_log> <out> <rc> <label> [match]
   fi
 }
 
+# A temporary PICKPARENTS leaked its cache and lock and made each readiness check fetch the parent again.
+t_selfupdateparentcache() {
+  setup '[]'
+  mkdir -p "$ST/testactions" "$STUB/probe" || fail "create the queue and temporary folder"
+  echo '[{"number":7,"body":"Depends on: #5"}]' > "$STUB/closed-issues.json"
+  echo '{"cards":[{"id":"ta-1","card":null,"held":false,"title":"fix","body":"","label":"Review follow-up of #7","labels":[],"parent":7}]}' > "$ST/testactions/cards.json"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in '. "$HERE/lib/selfupdateapply.sh" || exit 9
+    export TMPDIR="$STUB/probe"
+    touch "$STATE" "$RETRIED" || exit 2
+    selfupdate_project_ready
+    [ "$?" = 1 ] || exit 2
+    nowcardwhy ta-1 "[{\"number\":5}]" "$(ctl)"'
+  [ "$RC" = 0 ] && grep -qx "queued card ta-1 is ready" "$T/$CASE/run.out" && grep -q "waits on an open issue its parent" "$T/$CASE/run.out" \
+    || fail "self-update and control now did not check the follow-up: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/body-asked")" = 7 ] && ! compgen -G "$STUB/probe/*.cache*" >/dev/null \
+    || fail "the probes fetched #7 twice or left temporary cache files: $(cat "$STUB/body-asked"); $(ls "$STUB/probe")"
+}
+
 # Bug caught (#3921): apply --auto entered the waiting drain and wrote restart.json while a card ran or a released
 # issue or queued card was ready, holding back every new card across all projects.
 t_selfupdateautoidle() {

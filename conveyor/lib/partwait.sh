@@ -138,7 +138,7 @@ tcretry() { TACARDSHELD=1 RETRYWHY=$TCRETRY retry "$1" > /dev/null 2>&1 && echo 
 # parent and the label "Review follow-up of ...", whose card has not landed: one given back is picked again): a follow-up has no issue body of
 # its own to carry the line, so it waits on each open issue and each card not landed its parent's lines name, as the parent would. They are read
 # at each pick, so a line the owner adds to the parent after the follow-up was filed holds it. An open parent's body is
-# the one the pick's open issues have; a closed one's is asked of GitHub. Prints the record, each such entry with pdeps
+# the one the pick's open issues have. Closed parents' lines last five minutes. Prints the record, each such entry with pdeps
 # (those lines), or with punread "bad" (invalid `Depends on:` line) or punread true (unreadable) when its parent's lines are anything but text; no other entry has
 # either. Each entry of the record comes out once, in its place: testpick() saves the record it prints and picks by
 # index, so a dropped entry would be lost for good. Fails when one would not.
@@ -253,7 +253,7 @@ parentbodies() { # <the bodies so far, {"<n>": "<body>"}> <the issue fields of o
   fi
   printf '%s\n' "$1"; return 1
 }
-parentlines() { # <the record's cards json> <the open issues json> <the card lines read, one a line> [bad]
+parentlines() ( # <the record's cards json> <the open issues json> <the card lines read, one a line> [bad]
   local ps p out r='{}' qs='' n=0 miss=''
   ps=$(printf '%s\n%s\n' "$1" "$3" | jq -Rrn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $r
     | ([inputs | fromjson? | objects | select('"$TADONE"') | .card | strings] | INDEX(.)) as $landed
@@ -261,24 +261,43 @@ parentlines() { # <the record's cards json> <the open issues json> <the card lin
   ps="[${ps//$'\n'/,}]"
   # No review follow-up to read a parent for: the answer, with no jq started (#2563 cut the jq starts of each pick).
   [ "$ps" != '[]' ] || { echo '{}'; return 0; }
-  # The parents not in the open issues, in one jq run, not one for each parent (#2563).
-  for p in $(jq -r --argjson ps "$ps" '$ps - map(.number) | .[]' <<<"$2"); do
+  # Self-update and control now use temporary PICKPARENTS files but share the project's cache.
+  local file=$ST/parentlines.cache lock now cache='{}' need
+  local -a parents
+  exec {lock}>>"$file.lock" && flock "$lock" || { echo "conveyor: cannot lock $file" >&2; return 1; }
+  now=${CONVEYOR_NOW:-$EPOCHSECONDS}
+  if [ -e "$file" ]; then
+    cache=$(cat "$file") || return 1
+  fi
+  need=$(printf '%s\n%s\n' "$2" "$cache" | jq -nr --argjson ps "$ps" --argjson now "$now" '
+    input as $o | INDEX($o[]; .number) as $open
+    | input | with_entries(select($open[.key] == null and .value.at <= $now and .value.at > ($now - 300)))
+    | tojson, (($ps - ($o | map(.number)) - (keys | map(tonumber))) | .[])') || return 1
+  mapfile -t parents <<<"$need"
+  for p in "${parents[@]:1}"; do
     qs+=" i$p: issue(number: $p) { body }"; n=$((n + 1))
     [ "$n" -lt 100 ] || { r=$(parentbodies "$r" "$qs") || miss=1; qs='' n=0; }
   done
   [ -z "$qs" ] || r=$(parentbodies "$r" "$qs") || miss=1
   # The whole answer in one jq run (#2563): each stderr line on a line of its own (a body's line has no newline), then
   # the answer, last. The open issues and the bodies go on its input, as Linux refuses an argument over 128 KiB.
-  out=$(printf '%s\n%s\n' "$2" "$r" | jq -nr --argjson ps "$ps" --argjson bad "$([ "${4:-}" = bad ] && echo true || echo false)" "$DEPS"'input as $o | input as $r
+  out=$(printf '%s\n%s\n%s\n' "$2" "$r" "${parents[0]}" | jq -nr --argjson ps "$ps" --argjson now "$now" --argjson bad "$([ "${4:-}" = bad ] && echo true || echo false)" "$DEPS"'input as $o | input as $fresh | input as $cache
+    | (($cache | map_values(.lines)) + $fresh) as $r
     | [$ps[] | . as $p | (first($o[] | select(.number == $p) | {body: (.body // "")}) // ($r[$p | tostring] | strings | {body: .}) // null) as $j
       | if $j == null then {p: $p, say: "conveyor: the Depends on: lines of #\($p) could not be read; its review follow-ups wait"}
-        else ($j | cardbaddeps | badrule) as $b
-        | if $b != null then {p: $p, line: (if $bad then false else null end), say: "conveyor: #\($p) has \($b); its review follow-ups wait"}
+        else ($j | cardbaddeps) as $errors | ($errors | badrule) as $b
+        | if $b != null then {p: $p, invalid: ($errors | join("\n")), line: (if $bad then false else null end), say: "conveyor: #\($p) has \($b); its review follow-ups wait"}
           else {p: $p, line: ([$j.body | splits("\r?\n") | select(test("^\\s*Depends on:"))] | join("\n"))} end end]
-    | {lines: (map({key: (.p | tostring), value: .line}) | from_entries), say: [.[].say | strings]} | (.say[]), (.lines | tojson)') || return 1
+    | (($cache + (map((.p | tostring) as $k | select($fresh[$k] != null)
+        | {key: $k, value: {at: $now, lines: (.invalid // .line)}}) | from_entries)) | tojson),
+      (.[] | .say | strings), (map({key: (.p | tostring), value: .line}) | from_entries | tojson)') || return 1
+  if [ "${out%%$'\n'*}" != "$cache" ]; then
+    printf '%s\n' "${out%%$'\n'*}" > "$file.new" && mv -f "$file.new" "$file" || return 1
+  fi
+  out=${out#*$'\n'}
   [ "${out%$'\n'*}" = "$out" ] || printf '%s\n' "${out%$'\n'*}" >&2
   printf '%s\n' "${out##*$'\n'}"; [ -z "$miss" ] || return 3
-}
+)
 # The sibling card a part's lines (retry()'s) say it is blocked on (its last end line is a blocked one with waitsOn), or
 # nothing: Retry of the part retries that sibling. Nothing while partback() gives the part back.
 partsib() { # <the card's lines>

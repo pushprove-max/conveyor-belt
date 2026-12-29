@@ -102,6 +102,25 @@ t_h63nowsplit() {
   out=$(loop control now "$id" 2>&1) && fail "control now accepted $id waiting on $part"
   [[ $out == *"$why"* && $out != *"$dep"* ]] || fail "wrong split part refusal: $out"
 }
+# A second reader during the first query could overwrite its result. A reopened parent must also evict the old lines.
+t_parentcachewriters() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'rec="[{\"label\":\"Review follow-up of #7\",\"parent\":7}]"
+    issuesask() {
+      # Try the competing pick without waiting on our own lock.
+      ( flock() { command flock -n "$@"; }
+        issuesask() { echo raced > "$STUB/race"; }
+        tcparents "$rec" "[]" "" ) >/dev/null 2>&1
+      echo "{\"data\":{\"repository\":{\"i7\":{\"body\":\"Depends on: #5\"}}}}"
+    }
+    tcparents "$rec" "[]" "" | jq -r ".[0].pdeps"
+    tcparents "$rec" "[{\"number\":7,\"body\":\"Depends on: #6\"}]" "" | jq -r ".[0].pdeps"
+    issuesask() { echo "{\"data\":{\"repository\":{\"i7\":{\"body\":\"\"}}}}"; }
+    tcparents "$rec" "[]" "" | jq -c ".[0].pdeps"'
+  [ ! -e "$STUB/race" ] && [ "$(cat "$T/$CASE/run.out")" = $'Depends on: #5\nDepends on: #6\n""' ] \
+    || fail "two picks queried the same parent at once or a reopened parent kept stale lines: $(cat "$T/$CASE/run.out")"
+}
 # Bug it catches: pickfar() read the far issues of an entry's own body alone, so a review follow-up whose closed parent
 # #7 depends on other/repo#600 let the idle turn skip the pick, and #600's closing waited up to PICKFULL seconds; then
 # every closed parent counted as waiting, so a follow-up whose closed parent names only #5 made each idle turn pick
@@ -114,11 +133,14 @@ t_h63pickidleparent() {
     time: "2026-12-01T00:00:01Z", labels: []}]}' > "$ST/testactions/cards.json" || fail "the record of cards"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in "$H63IDLE"'
-    h63ask() { H63BODY=$1; issuesask() { printf "{\"data\": {\"repository\": {\"i7\": {\"body\": \"%s\"}}}}\n" "$H63BODY"; }; TCPROBE=1 testpick "[]" > /dev/null 2>> "$T/$CASE/pick.err"; }
-    h63keep; h63ask "Depends on: #5"; h63keep; h63idle; h63ask "Depends on: other/repo#600"; h63keep; h63idle
+    h63ask() { H63BODY=$1; issuesask() { echo "$CONVEYOR_NOW" >> "$STUB/asked"; printf "{\"data\": {\"repository\": {\"i7\": {\"body\": \"%s\"}}}}\n" "$H63BODY"; }; TCPROBE=1 testpick "[]" > /dev/null 2>> "$T/$CASE/pick.err"; }
+    h63keep; CONVEYOR_NOW=1000 h63ask "Depends on: #5"; h63keep; h63idle
+    CONVEYOR_NOW=1299 h63ask "Depends on: other/repo#600"; h63keep; h63idle
+    CONVEYOR_NOW=1300 h63ask "Depends on: other/repo#600"; h63keep; h63idle
     pickfar "[{\"number\": 7, \"body\": \"Depends on: other/repo#600\"}]" && echo far'
-  [ "$(paste -sd' ' "$T/$CASE/run.out")" = 'none kept skip none full far' ] \
-    || fail "the idle turn did not pick for a follow-up whose closed parent was not read or names other/repo#600, or did not skip for one whose parent names #5 (want none kept skip none full far): $(cat "$T/$CASE/run.out")"
+  [ "$(paste -sd' ' "$STUB/asked")" = '1000 1300' ] || fail "a pick fetched the closed parent again before expiry or extended its lifetime: $(cat "$STUB/asked")"
+  [ "$(paste -sd' ' "$T/$CASE/run.out")" = 'none kept skip kept skip none full far' ] \
+    || fail "the idle turn did not skip for cached #5 or pick for other/repo#600 after expiry: $(cat "$T/$CASE/run.out")"
 }
 # Bug it catches: pickfar() counted every card that had not landed, so a blocked card past its one retry, which
 # testpick() never takes again but by a retry, made each idle turn a full pick that asked GitHub for other/repo#600.
@@ -169,7 +191,7 @@ t_h63pickidlebadparent() {
     out=$(TCPROBE=1 testpick "[]" 2>> "$T/$CASE/pick.err"); [ -z "$out" ] || echo "picked:$out"
     h63keep; h63idle
     issuesask() { return 1; }
-    TCPROBE=1 testpick "[]" > /dev/null 2>> "$T/$CASE/pick.err"
+    CONVEYOR_NOW=$((EPOCHSECONDS + 300)) TCPROBE=1 testpick "[]" > /dev/null 2>> "$T/$CASE/pick.err"
     h63keep; h63idle'
   [ "$(paste -sd' ' "$T/$CASE/run.out")" = 'kept skip none full' ] \
     || fail "a closed parent with invalid Depends on forced a full pick on idle turns, picked the follow-up, or an unreadable parent skipped (want kept skip none full): $(cat "$T/$CASE/run.out")"

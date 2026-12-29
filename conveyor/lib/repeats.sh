@@ -60,8 +60,14 @@ REPEATSIG='def norm: gsub("\\bc[0-9]{8}T[0-9]{6}(-[A-Za-z0-9_]+)*"; "N") | gsub(
     else norm | .[0:60] end;'
 repeatsig() { jq -nr --arg r "${1%%$'\n'*}" "$REPEATSIG"' $r | sig'; } # <reason>
 repeatsput() { printf '%s\n' "$2" > "$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.new"; return 1; }; } # <file> <the record>
-# The state of an issue and when it closed: "<OPEN|CLOSED>\t<closedAt>", or "" when GitHub did not say.
-repeatstate() { gh_run --timeout 20 issue view "$1" --json state,closedAt 2>/dev/null </dev/null | jq -r 'select(.state | IN("OPEN", "CLOSED")) | "\(.state)\t\(.closedAt // "")"' 2>/dev/null; } # <issue>
+# Read the closing times and the open count in one request. Missing answers stay unknown.
+repeatstates() { # <record>
+  local q a
+  q=$(jq -r '[.filed[].issue] | unique | map(" i\(.): issue(number: \(.)) { state closedAt }") | join("")' <<<"$1") || return 1
+  [ -n "$q" ] || { echo '{}'; return 0; }
+  a=$(issuesask "$q" 20) || echo "conveyor: GitHub could not read all repeat issues. Unread issues count as open." >&2
+  jq -c '.data.repository // {}' <<<"${a:-null}"
+}
 # The project is the plugin's own repository: main's origin and the plugin's (manifestrepo(), lib/install.sh), each read
 # as <host>\t<owner>/<name> by ghparse() (lib/ghremote.sh), are one, with no regard to case. Fails when they differ or
 # either cannot be read.
@@ -157,8 +163,10 @@ repeatcount() { # <record file> <card> <reason>
     || { echo "conveyor: repeated block \"$sig\": the Foreman's folder could not be found to read its notes; nothing filed" >&2; return 1; }
   # Each issue filed for the signature, not only the last: one closed and then reopened is open again. Any open one
   # adds nothing; else the count starts at the newest closing, and that issue is the one the new issue names.
+  local states=''
   while IFS= read -r n; do
-    s=$(repeatstate "$n")
+    [ -n "$states" ] || states=$(repeatstates "$rec") || return 1
+    s=$(jq -r --arg k "i$n" '.[$k] | "\(.state)\t\(.closedAt // "")"' <<<"$states") || return 1
     case ${s%%$'\t'*} in
       OPEN) return 0 ;;
       CLOSED) [ -n "$old" ] && [[ ! ${s#*$'\t'} > $at ]] || { at=${s#*$'\t'} old=$n; } ;;
@@ -191,9 +199,9 @@ repeatcount() { # <record file> <card> <reason>
   # stops filing in the plugin's own repository too and keeps its time on the record, as repeatnote() does. Bugs: the
   # plugin's own project counted only the notes on its own record, and never checked plugin-bugs.md for a note of the
   # same signature, so with three notes of a host project (one matching) it filed a duplicate fourth report.
-  while IFS= read -r m; do
-    s=$(repeatstate "$m"); [ "${s%%$'\t'*}" = CLOSED ] || open=$((open + 1))
-  done < <(jq -r --arg s "$sig" '[.filed[] | select(.sig != $s) | .issue] | unique | .[]' <<<"$rec")
+  [ -n "$states" ] || states=$(repeatstates "$rec") || return 1
+  open=$(jq --arg s "$sig" --argjson states "$states" '[.filed[] | select(.sig != $s) | .issue]
+    | unique | map(select($states["i\(.)"].state != "CLOSED")) | length' <<<"$rec") || return 1
   repeatown || { repeatnote "$f" "$rec" "$sig" "$cards" "$now" "$open"; return; }
   [ -n "$notes" ] || notes=$(foremandir 2>/dev/null)/plugin-bugs.md || notes=''
   if [ -n "$notes" ] && repeatnoted "$notes" "$sig"; then repeatnotekeep "$f" "$rec" "$sig" "$REPEATNOTEAT" "$now" "$notes"; return; fi

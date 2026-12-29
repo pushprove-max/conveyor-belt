@@ -3390,7 +3390,9 @@ log as not landed.
 
 In **Queue forecast** on **Queue** (**Queue Forecast**), "waiting on another card" opens the waiting list. It shows each waiting card with the cards it waits
 on, as "waits on #12 (testing), #13 (landed)". A review follow-up waits on its parent's `Depends on:` lines when
-Conveyor cannot read them, as "waits on the Depends on: lines of #7, which Conveyor cannot read". The **Wait for the issues it depends on** row sets the guard On or Off. With it Off,
+Conveyor cannot read them, as "waits on the Depends on: lines of #7, which Conveyor cannot read".
+Conveyor keeps a closed parent's lines for five minutes. If you edit them, a pick in that time can still use the old lines.
+The **Wait for the issues it depends on** row sets the guard On or Off. With it Off,
 each waiting GitHub issue that nothing else holds or skips has **Queue anyway**, which asks once and then sends `control force`.
 If another hold applies, the waiting list shows it too. For example, a new issue that still needs its first release
 shows "also new, not released". Waiting cards with no GitHub issue have no **Queue anyway**.
