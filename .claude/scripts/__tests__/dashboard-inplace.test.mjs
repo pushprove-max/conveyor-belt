@@ -352,7 +352,7 @@ const PANELS = [
     parts: (row) => [row.querySelector(':scope > .chip')].filter(Boolean),
     churn: (d) => { const x = d.panels.health.data; delete x.limit.codex; x.records[0].quarantined = [{ line: 4, field: 'step', time: d.updatedAt }]; },
     gone: ['dt:Codex limit', 'dd:Codex limit'], came: ['dt:Records set aside', 'dd:Records set aside'] },
-  // Lanes: a row a lane, by its project and lane; its title is the lane's name, so its lines are renamed.
+  // Lanes: each row keeps its lane name chip while its reason line changes.
   { id: 'lanes', opts: {},
     rows: (body) => byKey(body.querySelectorAll(':scope > ul.rows > li'), (n) => n.dataset.key),
     title: () => null,
@@ -360,7 +360,7 @@ const PANELS = [
     rename: (d) => { const r = d.panels.lanes.data.records[0]; r.fast.dirty = 3; r.research.run.topic += RENAMED; },
     renamed: (body) => [[body.querySelector('li[data-key="sample:Fast lane"] > p.reason'), '3 files changed, not committed'],
       [body.querySelector('li[data-key="sample:Research lane"] > p.reason'), /^Working: Compare OCR vendors \(renamed\), last activity /]],
-    parts: (row) => [row.querySelector(':scope > .row-main > .title')],
+    parts: (row) => [row.querySelector(':scope > .row-main > .chip:first-child')],
     churn: (d) => { const rs = d.panels.lanes.data.records; rs[0].research = null; rs.push({ repo: 'widgetshop', fast: { present: false }, research: null }); },
     gone: ['sample:Research lane'], came: ['widgetshop:Fast lane'] },
   // Cost: a row a card of the last 7 days, by project and card (its Show more box kept with it).
