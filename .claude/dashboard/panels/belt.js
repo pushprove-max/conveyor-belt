@@ -26,6 +26,7 @@
   // (parts/rules-lanes.js).
   const LANE_KINDS = { issue: 'GitHub issues', followup: 'Review follow-ups', test: 'Test fixes', red: 'Main-red fixes', release: 'Release fixes', hand: 'Hand branches', heal: 'Self-heals' };
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  const idleBelt = (d) => !(Array.isArray(d.behind) && d.behind.length) && !(num(d.building) && d.building > 0);
   const kindOf = (c) => (Object.prototype.hasOwnProperty.call(LANE_KINDS, c.cardKind) ? c.cardKind : 'issue');
   // The lane card c started on ("Card 3", its picked line's), in its kind's colour (ct-board.css .lk-*), the kind named on
   // hover and to a screen reader: never the colour alone. The list row and a Stages card draw it.
@@ -193,11 +194,13 @@
   }
   // What a Stages card draws and does (parts/belt-inspect.js, stages): its Inspector, its lane chip, its time in the step
   // and its cost and tokens as the list row counts them, its `now:` line in words, and its Live Activity.
+  const openActivity = (ctx, c, from) => INSPECT.activity(ctx, c, actionSaid(c.live.action), from, (f) => inspect(ctx, c, f));
   const stageUi = (ctx) => ({
+    badges: (c) => stepBadges(ctx, c),
     open: (c, from) => inspect(ctx, c, from),
     lane: (c) => laneChip(ctx, c),
     said: actionSaid,
-    live: (c, from) => INSPECT.activity(ctx, c, actionSaid(c.live.action), from, (f) => inspect(ctx, c, f)),
+    live: (c, from) => openActivity(ctx, c, from),
     facts: (c) => {
       const t = c.track && typeof c.track === 'object' ? c.track : null, since = (t && t.since) || c.stepAt;
       const tok = c.tokens && num(c.tokens.claude) && num(c.tokens.codex) ? c.tokens.claude + c.tokens.codex : null;
@@ -205,6 +208,83 @@
       return [since ? ctx.since(since, ' in this step') : ctx.h('span', null, 'time not read'), ctx.h('span', 'live-cost', cost)];
     },
   });
+  function stepBadges(ctx, c) {
+    const box = ctx.h('span', 'belt-models');
+    for (const b of window.DASH_TRACK_RULES.modelSteps(c.track)) {
+      const badges = ctx.metaPills(b, { usd: c.usd, done: c.done?.usd }, c.track.records || []);
+      badges.prepend(ctx.h('span', 'ct-muted', b.name));
+      box.append(badges);
+    }
+    box.hidden = !box.childNodes.length;
+    return box;
+  }
+  function usageStrip(ctx, d) {
+    const DA = window.DASH_APP, h = ctx.h, machine = DA.partData('machine'), board = DA.partData('board'), health = DA.partData('health');
+    const rows = window.BELT_RULES.usageRows(machine, board, health, d.cards, ctx.only(), DA.use('seat-menus', {}));
+    const strip = h('section', 'belt-limits'), grid = h('div', 'belt-usage-grid');
+    const title = h('div', 'belt-usage-head');
+    title.append(h('h3', null, 'LLM & CLI Usage Limits (All Project Seats)'));
+    for (const [id, label] of [['rules', 'Guard limits →'], ['health', 'Quota health →']]) {
+      const link = h('a', 'btn btn-quiet', label);
+      link.href = ctx.panelHref(id);
+      title.append(link);
+    }
+    const overview = h('div', 'belt-overview');
+    const { totals, quotas } = window.BELT_RULES.usageSummary(machine, ctx.only(), rows);
+    const spend = num(totals?.todayUsd) ? ctx.money(totals.todayUsd, totals.todayEstimate > 0) : 'Not priced';
+    const priced = ctx.text.measure('Today spend', spend);
+    if (totals?.todayLeftOut > 0) priced.append(ctx.chip(`${totals.todayLeftOut} unpriced`, 'warn'));
+    overview.append(ctx.text.measure('Loop status', totals?.state ? window.DASH_MACHINE_RULES.stateLabel(totals.state) : 'Not reported'),
+      ctx.text.measure('Active slots', slotCount(d)), priced,
+      ctx.text.measure('LLM / CLI quotas', rows.length ? `${quotas} of ${rows.length} read` : 'Not reported'));
+    const section = h('div', 'belt-usage-section');
+    section.append(title, grid);
+    strip.append(overview, section);
+    if (!rows.length) grid.append(h('p', 'board-from', 'No project seat readings. Check the project models in Rules.'));
+    if (!health || health.limitError) grid.append(h('p', 'board-from', health?.limitError || 'Health did not report usage limits.'));
+    for (const r of rows) {
+      const tile = h('article', 'belt-usage'), head = h('div', 'belt-usage-head');
+      tile.dataset.cli = r.cli;
+      head.append(h('strong', `chip cli-${r.cli}`, r.title), ...r.names.map((n) => ctx.chip(n, 'quiet')));
+      const old = r.readAt && DA.oldReading(r.readAt);
+      if (old) head.append(ctx.chip('Old reading', 'warn'));
+      else if (r.status) head.append(ctx.chip(...r.status));
+      tile.append(head);
+      function bar(label, { pct, mark, reset, hit }, value) {
+        const line = h('div', 'belt-usage-line');
+        const used = value || (num(pct) ? `${Math.round(pct)}%` : 'Not reported');
+        const guard = num(mark) ? `Guard ${mark}%` : '';
+        const reading = h('span', 'belt-reading');
+        reading.append(h('strong', null, used));
+        if (reset) reading.append(h('span', 'ct-muted', ` · Resets ${ctx.when(reset)}`));
+        line.append(h('span', null, label), reading);
+        const meter = DA.meter(pct, mark, hit ? 'bad' : old ? 'warn' : 'ok', `${label} ${used} ${guard}`);
+        if (guard) {
+          const tick = meter.querySelector('.ct-meter-mark');
+          tick.dataset.label = `${mark}%`;
+          tick.title = guard;
+        }
+        tile.append(line, meter);
+      }
+      if (r.cli === 'api') {
+        const cap = r.api?.limitUsd > 0 ? ctx.money(r.api.limitUsd) : 'No cap';
+        bar('Weekly API cap', r.week, num(r.api?.spentUsd) ? `${ctx.money(r.api.spentUsd)} / ${cap}` : null);
+      } else {
+        bar('Weekly limit', r.week);
+        bar('5-hour window', r.five);
+      }
+      const note = h('div', 'ct-muted');
+      ctx.text.fill(note, [r.repo, r.account, ['codex', 'api'].includes(r.cli) && 'Board machine', r.error].filter(Boolean).join(' · '), null, new Set(), 'title');
+      tile.append(note);
+      grid.append(tile);
+    }
+    const toolbar = h('div', 'belt-usage-head');
+    if (view === 'list') for (const p of window.BELT_RULES.pushBoxes(d.pushes)) {
+      if (!p.unknown && !p.unpushed.length && d.pushes.some((x) => x?.repo === p.repo && Array.isArray(x.unpushed))) toolbar.append(ctx.tag(p.repo), ctx.chip('All pushed', 'ok'));
+    }
+    if (toolbar.childNodes.length) strip.append(toolbar);
+    return strip;
+  }
   // v2's List | Stages toggle, in the panel's heading: the view pressed shows at once.
   function viewToggle(ctx) {
     const box = ctx.h('span', 'seg belt-view');
@@ -295,8 +375,14 @@
     ctx.patch(li, parts);
   }
 
+  // A snapshot behind the card records uses the loop's own count.
+  function slotCount(d) {
+    const n = num(d.building) ? d.building : d.cards.filter((c) => !c.landed && !c.offCap).length;
+    return num(d.cap) ? `${n} of ${d.cap}` : n;
+  }
   window.DASH_APP.panel({
     id: 'belt',
+    reads: ['machine', 'health', 'board'],
     title: 'On the belt',
     size: 'wide',
     tab: 'overview',
@@ -311,15 +397,11 @@
     // or has landed and waits for its push or for its issue to close, as the Cards building tile of the head counts them
     // (head.js). While a project's snapshot is behind its card records, the count is the loop's own now (the part's building, from
     // loop.json: dashboard.sh), not the cards it shows.
-    count: (d) => {
-      const all = d.cards.filter((c) => !c.landed && !c.offCap).length;
-      const n = num(d.building) ? d.building : all;
-      return typeof d.cap === 'number' ? `${n} of ${d.cap}` : n;
-    },
+    count: slotCount,
     // A belt shown from a snapshot behind the card records is never "empty": cards may have begun since. On v2 it is
     // never empty either: its count of the cap, the List | Stages toggle and the Push column show with no card too, and
-    // the list says the belt is empty (render).
-    isEmpty: (d) => !v2() && d.cards.length === 0 && !(Array.isArray(d.behind) && d.behind.length),
+    // the list has its own empty state (render).
+    isEmpty: (d) => !v2() && d.cards.length === 0 && idleBelt(d),
     empty(el, ctx) { el.append(ctx.state('empty', 'The belt is empty', 'Conveyor builds no card now.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the belt', message)); },
     // Each second, whether or not a new snapshot came: the time since a running step's last output counts on, and
@@ -360,22 +442,27 @@
         : new Set(d.cards.filter((c) => c && c.followup === true && !c.landed).map((c) => `${c.repo}:${c.card}`)).size;
       // On v2, the List | Stages toggle follows (viewToggle): the list or the Stages board shows (parts/belt-inspect.js).
       const toggle = ct ? viewToggle(ctx) : null;
-      ctx.headActs(...(fu ? [ctx.chip(`${fu} ${fu === 1 ? 'follow-up' : 'follow-ups'}`, 'info')] : []), ...(toggle ? [toggle] : []));
+      ctx.headActs(...(fu ? [ctx.chip(`${fu} ${fu === 1 ? 'follow-up' : 'follow-ups'}${ct ? ' queued or held' : ''}`, 'info')] : []), ...(toggle ? [toggle] : []));
       if (toggled && toggle) ctx.focusQuiet(toggle.querySelector(`[data-belt-view="${was.dataset.beltView}"]`));
       if (!el.firstChild) el.append(h('ul', 'rows belt'), h('div', 'belt-stages'), ctx.state('empty', 'The belt is empty', 'Conveyor builds no card now.'));
       const board = el.querySelector(':scope > .belt-stages'), idle = board.nextElementSibling;
-      el.firstChild.hidden = ct && view === 'stages';
+      const list = el.querySelector(':scope > .belt');
+      if (ct) {
+        const old = el.querySelector(':scope > .belt-limits'), strip = usageStrip(ctx, d);
+        if (old) ctx.patch(old, Array.from(strip.childNodes)); else el.prepend(strip);
+      }
+      list.hidden = ct && view === 'stages';
       board.hidden = !(ct && view === 'stages');
       const rows = ct && view === 'list' ? window.UNITS.beltRows(d) : d.cards;
-      idle.hidden = !(ct && view === 'list' && rows.length === 0);
+      idle.hidden = !(ct && view === 'list' && rows.length === 0 && idleBelt(d));
       if (!board.hidden) INSPECT.stages(ctx, board, d.cards, d.pushes, stageUi(ctx));
       // A panel drawn whole (ctx.whole: a new time format, project or model name) keeps no row as it was.
       // Skip hidden list reconciliation while Stages view is active; toggling back to List triggers ctx.redraw() (ctx.whole).
       const again = ctx.whole;
-      if (!el.firstChild.hidden) ctx.list(el.firstChild, rows, (c) => c.batchPush ? 'push:' + c.repo : `${c.repo}:${c.card}`, (item) => {
+      if (!list.hidden) ctx.list(list, rows, (c) => c.batchPush ? 'push:' + c.repo : `${c.repo}:${c.card}`, (item) => {
         if (item.batchPush) return h('li', 'row belt-card pb-card');
         const li = h('li', 'row belt-card');
-        // Only the head, one meta line, the track and the buttons: the live line, the reviews, the note chips, "Back to
+        // The head, one meta line, the track and the buttons: the reviews, the note chips, "Back to
         // Build" and every recorded step (its Steps & Timeline tab) are in the card's Inspector (inspectLines, INSPECT).
         // The buttons follow the track on its line (.track-line), at the left, and wrap under it when the line has no room.
         const line = h('div', 'track-line');
@@ -429,7 +516,9 @@
         const metas = [['times', [c.start, c.pickedAt, c.totalSec, c.priorSec, c.earlier], () => times(c, ctx)],
           ['pill', [what, Boolean(t && t.reason)], () => stepPill(ctx, c, what, null, null)]];
         if (runs(c, t) && since) metas.push(['since', since, () => ctx.since(since, ' in this step')]);
-        metas.push(['repo', c.repo, () => ctx.tag(c.repo)], ['model', model, () => h('span', null, model)],
+        const dw = window.BELT_RULES.doneCount(c.doneWhen);
+        if (ct && dw) metas.push(['dw', dw, () => ctx.chip(`DW ${dw}`, 'quiet')]);
+        metas.push(['repo', c.repo, () => ctx.tag(c.repo)], ['model', model, () => ct && c.model ? ctx.chip(model, 'quiet') : h('span', null, model)],
           ['cost', [c.card, c.reading, c.atEnd], () => {
             const s = h('span', 'live-cost');
             if (c.reading) s.append(ctx.text.measure('Cost so far', h('span', 'num')), ctx.text.count('', 'tokens'));
@@ -450,6 +539,24 @@
         }
         // Its skipped Test step stays drawn as the track gives it, with the rule Skip the Test step on too.
         track.hidden = !ctx.track(track, t, skipped ? false : c.testSkip, ct && !c.landed);
+        if (ct) {
+          line.querySelector('.belt-models')?.remove();
+          line.append(stepBadges(ctx, c));
+          const live = window.DASH_WORKER.current(c);
+          let now = li.querySelector(':scope > .live-action');
+          if (!live?.action) now?.remove();
+          else {
+            if (!now) {
+              now = h('button', 'btn btn-quiet live-action');
+              now.type = 'button';
+              now.dataset.act = 'live-activity';
+              now.addEventListener('click', () => openActivity(ctx, li.card, now));
+              li.append(now);
+            }
+            now.replaceChildren();
+            ctx.text.fill(now, `now: ${actionSaid(live.action)}`, ctx.text.repoOf(c), new Set(), 'title');
+          }
+        }
         // The card's buttons after its track on its line (cardActs), drawn again only when which of them apply changed, so a button
         // armed by its first press stays armed through a refresh of the card's figures.
         // On v2 Inspect first, then only the commands this Board knows (canOf).

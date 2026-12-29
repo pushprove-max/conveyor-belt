@@ -85,6 +85,26 @@ hcr_fail() { # <the failed try's JSON output> [<the file it goes to>]
     usage: {input_tokens: 100000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1000}}' > "${2:-$STUB/failout}"
 }
 
+# Stop used to discard every outstanding group's usage, leaving a zero price.
+t_healscheckstopcost() {
+  hcr_setup
+  mkfifo "$STUB/paid" "$STUB/hold" || fail "no check barrier"
+  # Only the runner knows which calls are still outstanding when TERM interrupts wait.
+  hcr_check 'HEALSCHECKAT=3
+    exec 7<>"$STUB/paid"
+    healsrun() {
+      echo "{\"step\":\"judge\",\"model\":\"claude-haiku-5-5\",\"usage\":{\"input\":100000,\"write\":0,\"write1h\":0,\"read\":0,\"output\":0}}" > "$3.use"
+      if [[ $3 == *.2 ]]; then
+        read -rt 10 _ <&7 && read -rt 10 _ <&7 && kill -TERM "$me"
+      else
+        echo paid >&7
+      fi
+      read -rt 15 _ <> "$STUB/hold"
+    }'
+  jq -e '.state=="stopped" and .models.first.usd==0.03 and .usd==0.03' "$ST/healscheck.json" >/dev/null ||
+    fail "Stop lost paid check groups: $(cat "$ST/healscheck.json")"
+}
+
 # Bug it catches: one call of 79 that failed once (a short API error) ended the whole check, Failed.
 t_healscheckretryonce() {
   local u3 u4

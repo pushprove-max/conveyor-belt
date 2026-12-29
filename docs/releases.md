@@ -512,6 +512,7 @@ itself after a failed sign-in holds the fix cards too. With the belt running, a 
 on the queue, and the loop starts no suite or release by itself after its fix cards land. `conveyor.sh pick --dry`
 names the fix issue that the paused loop would start.
 
+If Conveyor cannot read which fixes may start, the Board shows all queued issues and cards as waiting for the release.
 Other issues and cards stay in the queue. Each issue or card that waits shows `waits for release <version>` on its line
 in the Queue on the Board and in /pulse. `conveyor.sh foreman status` lists both on the `waits for release <version>:`
 line. A fix that you file holds the queue at the next pick, also before the

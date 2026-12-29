@@ -33,6 +33,42 @@ function snap(onboarded) {
 // The Rules panel's rows (shown() throws when the page hides the panel).
 const drawnRows = (w) => Array.from(shown(w, 'rules').querySelectorAll('.rules-row'));
 
+test('Reserved cores keeps the typed and stepped preview across refresh without replacing a saved list, and protected Judge levels cannot send a change', () => {
+  const w = rulesPage({ query: '?tab=rules&group=belt' }), d = snap(null);
+  d.panels.rules.data.cores = { reserved: [0, 2], slots: 3, unavailable: null };
+  deliver(w, d);
+  const panel = shown(w, 'rules'), cores = panel.querySelector('[data-rule="cores"]');
+  const input = cores.querySelector('input'), setting = () => cores.querySelector('code').textContent;
+  assert.equal(input.value, '2');
+  input.focus();
+  input.value = '4';
+  input.dispatchEvent(new w.Event('input'));
+  const refresh = (slots, value) => {
+    const updated = clone(d);
+    updated.panels.rules.data.cores.slots = slots;
+    next(w, updated);
+    assert.match(cores.querySelector('.rules-cores').textContent, new RegExp(`${slots} test slots`));
+    assert.equal(cores.querySelector('input').value, value);
+  };
+  refresh(4, '4');
+  assert.equal(w.document.activeElement, input);
+  assert.equal(setting(), '"reserveCores": 4');
+  input.blur();
+  cores.querySelector('button[aria-label="Raise reserved cores"]').click();
+  refresh(5, '5');
+  assert.equal(setting(), '"reserveCores": 5');
+  act(cores, 'cores-default').click();
+  refresh(6, '0');
+  assert.equal(setting(), '"reserveCores": 0');
+  assert.match(cores.querySelector('.rules-cores').textContent, /Cores 0, 2/);
+  for (const level of ['P0', 'P1']) {
+    const toggle = act(panel, `judge-rare-${level}`);
+    assert.equal(toggle.disabled, true);
+    toggle.click();
+  }
+  assert.equal(w.posts.length, 0);
+});
+
 test('v2 Rules: switching P3 review fixes leaves P3 queue picks alone', async () => {
   const w = rulesPage({ query: '?tab=rules&group=models' });
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['p3fix'] });
@@ -131,6 +167,62 @@ const toStep = (w, name) => {
   assert.ok(step(w).includes(name), `the setup reaches the step ${name}; it is on ${step(w)}`);
 };
 const toBelt = (w) => toStep(w, 'Belt & lanes');
+
+test('Opening Setup directly draws Step 0 and Quiet hours before the Rules panel has supplied its clock', () => {
+  const w = v2({ query: '?tab=rules&view=setup&repo=sample' });
+  deliver(w, snap(null));
+  assert.equal(box(w).hidden, false);
+  assert.ok(act(box(w), 'onboard-step-0'));
+  toBelt(w);
+  assert.ok(act(box(w), 'quiet-window'));
+});
+
+test('Setup can return directly from a later group to Step 0 without saving the intervening groups', async () => {
+  const w = rulesPage();
+  deliver(w, snap(null));
+  startFrom(w, '');
+  toBelt(w);
+  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-step-0').click()), []);
+  assert.match(step(w), /^0\. Starting preset/);
+  assert.ok(act(box(w), 'onboard-start-default'));
+});
+
+test('Refreshing a focused split limit keeps the edit and the next click steps from the typed number', async () => {
+  const d = snap(null), w = rulesPage({ query: '?tab=rules&group=queue' });
+  deliver(w, d);
+  const field = act(shown(w, 'rules'), 'number-split-files');
+  field.focus();
+  field.value = '12';
+  field.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const refreshed = clone(d);
+  refreshed.panels.rules.data.control.rules.healsdays = 42;
+  next(w, refreshed);
+  assert.equal(w.document.activeElement, field);
+  assert.equal(field.value, '12');
+  const posts = await sent(w, () => field.nextElementSibling.click());
+  assert.deepEqual(posts.map((p) => p.args), [['files=13']]);
+});
+
+test('Rules steppers send the typed value and the correct increment, and reject an out-of-range batch size', async () => {
+  const d = snap(null), w = rulesPage({ query: '?tab=rules&group=queue' });
+  Object.assign(d.panels.rules.data.control.rules, { cardusd: 20, pushbatch: true, batchsize: 3 });
+  deliver(w, d);
+  const field = (k) => act(shown(w, 'rules'), `number-${k}`);
+  const type = (k, value) => {
+    const f = field(k);
+    f.value = value;
+    f.dispatchEvent(new w.Event('input'));
+    f.dispatchEvent(new w.Event('change'));
+  };
+  const args = async (fn) => (await sent(w, fn)).map((p) => [p.action, ...p.args]);
+  assert.deepEqual(await args(() => field('split-chars').nextElementSibling.click()), [['split-limits', 'chars=4000']]);
+  assert.deepEqual(await args(() => type('pushbatchwhen', '17')), [['rules', 'pushbatchwhen=17']]);
+  assert.deepEqual(await args(() => field('cardusd').previousElementSibling.click()), [['rules', 'cardusd=15']]);
+  assert.deepEqual(await args(() => type('healsdays', '43')), [['rules', 'healsdays=43']]);
+  assert.deepEqual(await args(() => type('batchsize', '21')), []);
+  assert.equal(field('batchsize').validity.valid, false);
+  assert.deepEqual(await args(() => type('batchsize', '12')), [['rules', 'batchsize=12']]);
+});
 
 test('v2 Setup: issue limits stay under Split large issues and an old grown setting adds no row', async () => {
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['build'] });

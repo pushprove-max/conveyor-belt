@@ -12,7 +12,8 @@
 // usd (null when a step has no price), firstTry, reviews, open}] | null, replays: [each project whose engine
 // runs the judge replay study: {repo, repoUrl (its repository's https address, else null), last: its last replay (null
 // when none ran; each of its differ with url, its issue's address, else null), judge: its judge seat's settings}]};
-// sessions is every session on this machine ({todayUsd, weekUsd}). The three figures are the priced steps' dollars,
+// sessions is every session on this machine ({todayUsd, todayComplete, weekUsd, unpricedRequests}).
+// The three card figures are the priced steps' dollars,
 // and the steps they leave out are listed with why; a host from before that gives null for a figure with an
 // unpriced step, shown as "not priced". A card's own sum with an unpriced step in it is null, never a part sum.
 // Why a step has no price, in words: Claude Code's name for a message it wrote itself, with no model run
@@ -134,7 +135,7 @@ function sessionCosts(cards, sessions) {
   const rows = [['Cards only', card], ...groups];
   const total = (key, parts) => parts.length && parts.every(r => Number.isFinite(r?.[key]))
     ? parts.reduce((sum, r) => sum + r[key], 0) : null;
-  for (const name of ['Plans', 'Self-heals']) {
+  for (const name of ['Plans', 'Self-heals', 'Research reviews', 'Compare readings']) {
     const parts = sessions.buildCosts.map(cost => cost?.[name]);
     rows.push([name, { tokens: total('tokens', parts), usd: total('usd', parts), missing: !parts.length || parts.some(r => !r) }]);
   }
@@ -303,11 +304,12 @@ window.DASH_APP.panel({
           table.append(tr);
         }
         out.push(h('h3', 'group-title', 'Cards and sessions outside cards'), table);
-        if (costs.some(([, row]) => row.missing)) out.push(h('p', 'warn-note', 'The build snapshots lack plan or self-heal costs.'));
+        if (costs.some(([, row]) => row.missing)) out.push(h('p', 'warn-note', 'The build snapshots lack some costs for sessions outside cards.'));
         for (const warning of sessionWarnings(s.outside)) out.push(h('p', 'warn-note', warning));
       }
       p.append(h('span', null, 'Every session on this machine: '), ctx.number('s-today', s.todayUsd, ctx.money),
-        h('span', null, s.todayComplete ? ' today, ' : ' today (the Board did not read every request), '), ctx.number('s-week', s.weekUsd, ctx.money), h('span', null, ' this limit week.'));
+        h('span', null, s.todayComplete ? ' today, ' : ' today (the Board did not read every request), '), ctx.number('s-week', s.weekUsd, ctx.money),
+        h('span', null, s.unpricedRequests > 0 ? ' this limit week (partial, some requests have no price).' : ' this limit week.'));
       out.push(p);
     } else out.push(ctx.unread('The Board could not read the cost of every session on this machine. It reads it again in about a minute.', d.sessionsError));
     // The per-card table and its Show more box stay in the panel, and what is around them is drawn in place (#1940,

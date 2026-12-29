@@ -368,16 +368,18 @@
       if (o.type === 'number') { input.min = '1'; input.step = 'any'; } else input.maxLength = REASON_MAX;
       input.placeholder = o.placeholder || '';
     }
-    input.value = S.drafts.has(k) ? S.drafts.get(k) : set;
+    const current = S.drafts.has(k) ? S.drafts.get(k) : set;
+    input.value = o.format ? o.format(current) : current;
     if (o.toggle) {
       input.setAttribute('aria-checked', String(input.value === 'true'));
       input.textContent = input.disabled ? 'Status unknown' : input.value === 'true' ? 'Enabled' : 'Paused';
     }
     input.dataset.act = `${o.act}-field`; input.setAttribute('aria-label', o.label);
     const flag = S.ctx.chip('Unsaved', 'warn');
-    const unsaved = () => S.drafts.has(k) && (S.drafts.get(k).trim() !== set || (!!o.ask && set === ''));
+    const draft = () => o.parse ? S.drafts.get(k) : S.drafts.get(k).trim();
+    const unsaved = () => S.drafts.has(k) && (draft() !== set || (!!o.ask && set === ''));
     const save = button('Save', 'btn-primary', `${o.act}-save`, `Save: ${o.label}`, () => {
-      const v = S.drafts.has(k) ? S.drafts.get(k).trim() : null;
+      const v = S.drafts.has(k) ? draft() : null;
       if (v === null) return;
       const why = o.check(v, set);
       if (why) { say(why); return; }
@@ -398,7 +400,10 @@
     });
     const cancel = button('Cancel', 'btn-quiet', `${o.act}-cancel`, `Cancel: ${o.label}`, () => { S.drafts.delete(k); draw(); });
     function mark() { const on = unsaved(); [flag, save, cancel].forEach((x) => { x.hidden = !on; }); }
-    if (!o.toggle) input.addEventListener(o.choices ? 'change' : 'input', () => { S.drafts.set(k, input.value); mark(); });
+    if (!o.toggle) input.addEventListener(o.choices ? 'change' : 'input', () => {
+      S.drafts.set(k, o.parse ? o.parse(input.value) : input.value);
+      mark();
+    });
     const clear = o.clear && (set !== '' || S.drafts.has(k)) ? button(o.clear, 'btn-quiet', `${o.act}-clear`, `${o.clear}: ${o.label}`, () => { S.drafts.set(k, ''); draw(); }) : null;
     mark();
     const out = [input, clear, flag, save, cancel];

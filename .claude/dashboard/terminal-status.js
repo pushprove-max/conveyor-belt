@@ -326,6 +326,7 @@
   function watchTerms(state, fetchJson, readTerms, updateActivity, syncNotice) {
     state.loadTermsSeq = 0;
     let loading = false;
+    let lastReturn = -Infinity;
     let timer;
     const poll = activityPoll(state, fetchJson, loadTerms, updateActivity, pollError);
 
@@ -363,13 +364,20 @@
         timer = undefined;
         pollError('');
       } else if (timer === undefined) {
-        timer = window.setInterval(() => !loading && poll(), 5000);
+        timer = window.setInterval(() => !document.hidden && !loading && poll(), 5000);
       }
     }
 
-    window.addEventListener('focus', () => loadTerms());
+    function refreshOnReturn() {
+      const now = window.performance.now();
+      if (loading || now - lastReturn < 1000) return;
+      lastReturn = now;
+      loadTerms();
+    }
+
+    window.addEventListener('focus', refreshOnReturn);
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) loadTerms();
+      if (!document.hidden) refreshOnReturn();
     });
     return { loadTerms, invalidate, lock, syncPolling };
   }

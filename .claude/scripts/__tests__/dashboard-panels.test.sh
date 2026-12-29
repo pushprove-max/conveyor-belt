@@ -187,6 +187,7 @@ H_S0=$(snap "$(jq -cn --arg b "$(iso $((NOW - 3600)))" --arg t1 "$(iso $((NOW - 
   metrics: {today: {landed: 2}, week: {landed: 5, blocked: 1, firstReviewGo: 3, firstReviewOf: 5, firstReviewPass: 0.6, leadSec: {p50: 1200}},
     prev: {landed: 4}, days: [{day: "2026-12-09", landed: 2}], slots: [{hour: 11, used: 1}], guardWindows: [{holds: 1}],
     rates: {h24: {buckets: [{start: $b, runningHours: 1}], cardsPerHour: 1.5, usdPerHour: 3.25}, d7: {runningHours: 10, landed: 5, usd: 20.5, cardsPerHour: 0.5, usdPerHour: 2.05}},
+    limitReadings24h: [[($b | fromdate), "", 32], [($t1 | fromdate), "", 40]],
     projection: {limitPts24h: 8},
     cards: [{card: "c1", issue: 10, title: "first", state: "landed", at: $t1, metrics: {leadSec: 1000}}],
     steps: [{card: "c1", issue: 10, steps: [{step: "build", sec: 30}]}]}
@@ -202,6 +203,7 @@ H_S1=$(snap "$(jq -cn --arg b "$(iso $((NOW - 7200)))" --arg t1 "$(iso $((NOW - 
     cards: [{card: "c3", issue: 20, title: "other", state: "landed", runs: 1, today: 3, week: 9.5}], picks: []},
   metrics: {today: {landed: 1}, week: {landed: 3, blocked: 0, firstReviewGo: 2, firstReviewOf: 3, firstReviewPass: 0.667, leadSec: {p50: 800}},
     guardWindows: [], rates: {h24: {buckets: [{start: $b, runningHours: 1}], cardsPerHour: 0.5, usdPerHour: 1.5}, d7: {runningHours: 5, landed: 3, usd: 9.5, cardsPerHour: 0.6, usdPerHour: 1.9}},
+    limitReadings24h: [[($b | fromdate), "", 28], [(($b | fromdate) + 3600), "", 32]],
     projection: {limitPts24h: 4},
     cards: [{card: "c3", issue: 20, title: "other", state: "closed", at: $t1, metrics: {leadSec: 800}}], steps: []}
 }')")
@@ -209,6 +211,8 @@ parts "$H_LIM" "$H_S0" "$H_S1"
 jq -c '.records[0].repoUrl = "https://example.com/org/p0" | .records[0].readAt = "'"$AT"'"' "$RUN/conveyor.json" > "$RUN/conveyor.tmp" && mv -f "$RUN/conveyor.tmp" "$RUN/conveyor.json"
 full_hist=$(panels | jq -c '{updatedAt, panels: (.panels | {landed, metrics, cost, declined})}')
 sub_hist=$(panels history) || fail "panels history failed on rich fixture"
+jq -e '.panels.metrics.data.limitProjection == {ptsPerHour: 6, projectedPct: 52, hoursToReset: 2}' <<<"$sub_hist" >/dev/null \
+  || fail "history and full panels can agree on a missing projection: $(jq -c '.panels.metrics.data.limitProjection' <<<"$sub_hist")"
 [ "$(jq -c '.panels | keys' <<<"$sub_hist")" = '["cost","declined","landed","metrics"]' ] || fail "panels history did not emit only the four historical panels: $(jq -c '.panels | keys' <<<"$sub_hist")"
 [ "$sub_hist" = "$full_hist" ] || fail "panels history diverged from full-build output"
 
@@ -243,7 +247,9 @@ H_LIM_LIVE=$(jq -cn --arg reset "$(iso $((NOW_LIVE + 7200)))" --arg at "$(iso $(
   '{limit: {usedPct: 40, resetsAt: $reset, history: [{at: $at, pct: 38}], today: {spentUsd: 12.5, complete: true}, cost: {week: 55.25}}, error: null}')
 printf '%s\n' "$H_LIM_LIVE" > "$HDIR/out/cache/part-limit.json"
 H_LIVE_SNAP=$(jq -cn --argjson s "$H_S0" --arg b "$(iso $((NOW_LIVE - 3600)))" --arg t1 "$(iso $((NOW_LIVE - 600)))" \
-  '$s | .historySum = "1-1" | .landed = [{card: "c20261209T114000-p0-10", issue: 10, title: "first", step: "landed", time: $t1, totalSec: 900, usd: 1.5, reviews: 1}] | .metrics.rates.h24.buckets = [{start: $b, runningHours: 1}]')
+  --argjson shift "$((NOW_LIVE - NOW))" \
+  '$s | .metrics.limitReadings24h[][0] += $shift
+   | .historySum = "1-1" | .landed = [{card: "c20261209T114000-p0-10", issue: 10, title: "first", step: "landed", time: $t1, totalSec: 900, usd: 1.5, reviews: 1}] | .metrics.rates.h24.buckets = [{start: $b, runningHours: 1}]')
 jq -cn --argjson s "$H_LIVE_SNAP" --arg at "$(iso "$NOW_LIVE")" \
   '{host: "devbox", reachable: true, error: null, records: [{repo: "p0", steered: true, repoUrl: "https://example.com/org/p0", readAt: $at, snap: $s}], stream: {live: true, heardAt: $at, since: null, error: null}}' > "$HDIR/out/stream.json"
 H_HIST_REC=$(jq -cn --arg day "$(jq -r .day <<<"$H_LIVE_SNAP")" --arg t1 "$(iso $((NOW_LIVE - 600)))" --arg t2 "$(iso $((NOW_LIVE - 1200)))" '{

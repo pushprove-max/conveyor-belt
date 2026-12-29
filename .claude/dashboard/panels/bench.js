@@ -242,14 +242,14 @@
     b.append(f);
     return b;
   }
-  // The resolve rate of k of n with its 95% range (Wilson), in the arm's colour. Of no task (n 0) there is no rate: the
+  // The resolve rate of k of n with its 95% range (Wilson). Of no task (n 0) there is no rate: the
   // range has no point, so it does not read as 0%.
-  function ciBar(k, n, s) {
-    const [lo, hi] = wilson(k, n), d = h('div', 'bench-ci'), band = h('span', `bench-ci-band bench-s${s || 7}`);
+  function ciBar(k, n) {
+    const [lo, hi] = wilson(k, n), d = h('div', 'bench-ci'), band = h('span', 'bench-ci-band');
     d.title = `95% range ${pct(lo)} to ${pct(hi)}`;
     band.style.left = `${lo * 100}%`; band.style.width = `${(hi - lo) * 100}%`;
     d.append(band);
-    if (n) { const pt = h('span', `bench-ci-pt bench-s${s || 7}`); pt.style.left = `calc(${k / n * 100}% - 1px)`; d.append(pt); }
+    if (n) { const pt = h('span', 'bench-ci-pt'); pt.style.left = `${k / n * 100}%`; d.append(pt); }
     return d;
   }
   const SVG = 'http://www.w3.org/2000/svg';
@@ -368,11 +368,16 @@
     runDrawQueued = true;
     window.queueMicrotask(flushRunDraw);
   }
+  // A page can use the same run for several arms. Show its read failure once on that page.
+  const staleRuns = new Map();
   // A run's tasks: read once, and again while it is the run in progress and the snapshot says it moved on.
   function readRun(id) {
     const repo = B.repo, k = `${repo}|${id}`, was = B.runs.get(k), l = live();
     const stamp = l && l.id === id ? liveStamp() : '';
-    if (typeof repo !== 'string' || (was && (was.busy || was.stamp === stamp))) return was;
+    if (typeof repo !== 'string' || (was && (was.busy || was.stamp === stamp))) {
+      if (was && was.data && was.error) staleRuns.set(id, was);
+      return was;
+    }
     const o = { stamp, busy: true, data: was ? was.data : null, error: null };
     B.runs.set(k, o);
     getJSON(`bench?repo=${encodeURIComponent(repo)}&run=${encodeURIComponent(id)}`).then((x) => { if (obj(x) && obj(x.run)) o.data = x; else o.error = 'the answer did not read'; },
@@ -398,8 +403,10 @@
   // While the history (or a run) is read, or why it could not be.
   function reading(what, o) {
     const x = o || B.hist;
-    if (x && x.error && !x.data) {
-      const st = B.ctx.state('error', `The Board could not read ${what}`, x.error);
+    if (x && x.error) {
+      const st = x.data
+        ? callout([B.ctx.text.fill(h('span'), `The Board could not read ${what} again. It shows the last data it read. ${x.error}`, null, new Set(), 'bench-read'), ' '], 'warn')
+        : B.ctx.state('error', `The Board could not read ${what}`, x.error);
       st.append(button('Read again', 'btn-quiet', 'read-again', 'Read the benchmarks again', () => { if (o) o.stamp = null; readHist(true); draw(); }));
       return st;
     }
@@ -516,11 +523,17 @@
       say(key, ok ? done(text) : error || `Not done: ${B.ctx.refusal(text)}`, ok ? 'ok' : 'bad', repo, more);
     });
   }
-  // A read that the page starts by itself (the diff of a pair): the text of the answer, or null when it did not come. It
-  // shares nothing with `send`: it takes no part in B.busy (a click is never refused for it) and says nothing, as the page
-  // has no button to say it by. An answer that comes after a change of project is kept in its own project's diffs.
-  function ask(args) {
-    return B.ctx.post('control', { action: 'bench', args, repo: B.repo }).then((r) => r.text().then((t) => (r.ok ? String(t) : null))).catch(() => null);
+  // A diff takes no part in B.busy. The pair keeps its own answer or refusal across project changes.
+  async function ask(args) {
+    let r, text;
+    try {
+      r = await B.ctx.post('control', { action: 'bench', args, repo: B.repo });
+      text = await r.text();
+    } catch (err) {
+      throw new Error(err?.localError || window.DASH_APP.NO_ANSWER, { cause: err });
+    }
+    if (!r.ok) throw new Error(B.ctx.refusal(text.trim() || `the build machine answered ${r.status}`));
+    return text;
   }
   // Stop the run: it names the run (`bench swe stop <id>`: a Stop that comes late never stops the run after it) and stays
   // off until the build machine answers, once the run and its containers ended (swe_stop). The mockup's page has the
@@ -620,7 +633,11 @@
     // Drawn in place (#1940, B.ctx.patch): the page shown stays the node it is, each row of a run, an arm or a task too
     // (table), with its new figures; another page picked is drawn anew (its key).
     page.dataset.key = B.page;
-    page.append(...P[B.page]());
+    staleRuns.clear();
+    const contents = P[B.page]();
+    if (hist() && B.hist.error) page.append(reading('the runs'));
+    staleRuns.forEach((o, id) => page.append(reading(`the run ${id}`, o)));
+    page.append(...contents);
     root.append(pages(), page);
     B.ctx.patch(el, [root]);
     // A control that is off while an answer is out (Start, Check the arms first: K.B.busy) cannot take the focus: its key

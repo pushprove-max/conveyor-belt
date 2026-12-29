@@ -393,9 +393,13 @@
     };
   }
 
+  function windowText(pol) {
+    const z = window.DASH_APP.schedule();
+    return `${z.local(pol.windowUtc)} ${z.abbr}`;
+  }
   function scheduledTiming(pol, activeN) {
     if (pol.when === 'window' && pol.windowUtc) {
-      return ` Auto-update is scheduled for quiet window \`${pol.windowUtc} UTC\`.`;
+      return ` Auto-update is scheduled for quiet window \`${windowText(pol)}\`.`;
     }
     if (activeN > 0) {
       return ` Auto-update will drain ${activeN} running ${activeN === 1 ? 'card' : 'cards'} and update when idle.`;
@@ -479,6 +483,12 @@
     return null;
   }
 
+  function failedCheckChip(cu, state, upd) {
+    const error = nonEmpty(cu.error);
+    if (!error || upd || (state !== 'uptodate' && state !== 'off')) return null;
+    return { label: 'Check failed', tone: 'warn', spinner: false, error };
+  }
+
   function pulseVerChip(state, pin, drift, w, lat, run, upd) {
     if (state === 'pinned' && pin) return { label: `Pinned (${pin.version})`, tone: 'purple', spinner: false };
     if (state === 'blocked') return { label: drift.drift ? 'Blocked · Drift' : 'Blocked', tone: 'bad', spinner: false };
@@ -502,7 +512,7 @@
 
   function pulsePolicyLabel(pin, pol) {
     if (pin) return `Pinned · ${pin.version}`;
-    if (pol.mode === 'auto') return `Auto · ${pol.when === 'window' && pol.windowUtc ? `${pol.windowUtc} UTC` : 'when idle'}`;
+    if (pol.mode === 'auto') return `Auto · ${pol.when === 'window' && pol.windowUtc ? windowText(pol) : 'when idle'}`;
     return pol.mode === 'notify' ? 'Notify only' : 'Off';
   }
 
@@ -530,15 +540,16 @@
     const drift = driftOf(cu);
     const checking = opts.checking === true;
     const upd = hasUpdate(cu);
+    const failure = failedCheckChip(cu, state, upd);
     const checkedPart = typeof opts.checkedAgo === 'string' && opts.checkedAgo
       ? `Checked ${opts.checkedAgo}`
       : (nonEmpty(cu.checkedAt) ? 'Checked recently' : 'Not checked yet');
     return {
       state,
-      verChip: pulseVerChip(state, pin, drift, w, lat, run, upd),
+      verChip: failure || pulseVerChip(state, pin, drift, w, lat, run, upd),
       versionLine: pulseVersionLine(cu, drift, run),
       policyLabel: pol.channel ? pulsePolicyLabel(pin, pol) : UNKNOWN_POLICY,
-      metaLine: checking ? 'Checking GitHub releases…' : pol.channel ? `${checkedPart} · ${channelLabel(pol.channel)}` : '',
+      metaLine: checking ? 'Checking GitHub releases…' : failure ? failure.error : pol.channel ? `${checkedPart} · ${channelLabel(pol.channel)}` : '',
       drift,
       actions: pulseActions(pin, drift, run, upd, admin, checking),
       readonlyNote: admin ? null : 'Checking and updating Conveyor requires an Admin account.',
@@ -593,7 +604,7 @@
   function healthAutoNext(pol, checkedPart, skipReason) {
     if (pol.mode === 'auto' && AUTO_SKIP_TEXT[skipReason]) return `${AUTO_SKIP_TEXT[skipReason]} ${checkedPart}.`;
     if (pol.mode !== 'auto') return `Auto-update is ${pol.mode}. ${checkedPart}.`;
-    const whenText = pol.when === 'window' && pol.windowUtc ? `${pol.windowUtc} UTC` : 'when idle';
+    const whenText = pol.when === 'window' && pol.windowUtc ? windowText(pol) : 'when idle';
     return `Auto-update is auto (${whenText}). ${checkedPart}.`;
   }
 
@@ -688,10 +699,12 @@
       ...(pin ? [{ id: 'unpin', label: 'Unpin', primary: true }] : []),
       { id: 'check', label: checking ? 'Checking…' : 'Check now', primary: false, disabled: checking },
     ], admin);
-    return healthRow('conveyor-version', 'Conveyor version', healthVerChip(state, pin, w),
-      healthVerText(cu, state, pin, drift, run, lat, w, upd), {
+    const failure = failedCheckChip(cu, state, upd);
+    const text = healthVerText(cu, state, pin, drift, run, lat, w, upd);
+    return healthRow('conveyor-version', 'Conveyor version', failure || healthVerChip(state, pin, w),
+      failure ? `${text} · ${failure.error}` : text, {
         actions,
-        next: healthVerNext(state, pin, pol, ref, w, run, lat, checkedPart, pinAgo, cu.autoSkipReason),
+        next: failure ? '' : healthVerNext(state, pin, pol, ref, w, run, lat, checkedPart, pinAgo, cu.autoSkipReason),
         output: outputText ? { tail: outputText, label: 'Show output' } : null,
         readonlyNote: admin ? null : 'Admin only',
       });
@@ -781,7 +794,7 @@
     const upd = hasUpdate(cu);
     const activeN = activeCardsOf(cu, opts);
     const out = [
-      { label: 'Open Conveyor Update details', hint: paletteStatusHint(state, pin, drift, w, lat, run, upd), group: 'Update', act: 'update-details' },
+      { label: 'Open Conveyor Update details', hint: failedCheckChip(cu, state, upd)?.label || paletteStatusHint(state, pin, drift, w, lat, run, upd), group: 'Update', act: 'update-details' },
       { label: 'Auto-update settings (Rules › All projects)', hint: pol.channel ? `Mode: ${pol.mode} · ${pol.channel}` : UNKNOWN_POLICY, group: 'Update', dest: 'rules', sub: 'projects' },
       { label: 'Open Telemetry › Health', hint: 'Version, launcher & service checks', group: 'Update', dest: 'telemetry', sub: 'health' },
     ];
@@ -874,13 +887,26 @@
     return { ...base, winStart, winEnd, windowUtc: `${winStart}-${winEnd}`, checkMinutes, keepVersions };
   }
 
-  function validateWindow(start, end) {
+  // Daily windows recur at fixed UTC times. Use the browser's current offset for both ends,
+  // including overnight windows. Keep the offset used to display a draft until it is saved.
+  function windowClock(now) {
+    const offset = new Date(now).getTimezoneOffset();
+    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const shift = (times, delta) => times.split('-').map((time) => {
+      const [hour, minute] = time.split(':').map(Number);
+      return new Date((hour * 60 + minute + delta) * 60000).toISOString().slice(11, 16);
+    }).join('-');
+    return { zone, local: (times) => shift(times, -offset), utc: (times) => shift(times, offset) };
+  }
+
+  function validateWindow(start, end, clock) {
     const s = nonEmpty(start);
     const e = nonEmpty(end);
     if (!HHMM_RE.test(s) || !HHMM_RE.test(e)) {
-      return { ok: false, windowUtc: '', error: 'Window times must use HH:MM (UTC), e.g. 03:00 and 05:00.' };
+      return { ok: false, windowUtc: '', error: 'Enter a time such as 15:30 or 3:30 PM.' };
     }
-    return { ok: true, windowUtc: `${s}-${e}`, error: '' };
+    const local = `${s}-${e}`;
+    return { ok: true, windowUtc: clock.utc(local), local, error: '' };
   }
 
   function skipTagOf(cu) {
@@ -929,7 +955,10 @@
     if (pin) return { label: `Pinned at ${pin.version}`, tone: 'purple' };
     if (state === 'blocked') return { label: 'Update blocked', tone: 'bad' };
     if (state === 'draining' || state === 'applying') return { label: opVerb(workerOf(cu)?.kind), tone: 'info' };
-    if (hasUpdate(cu) && lat) return { label: `${run.version ? `${run.version} → ` : ''}${lat.version} available`, tone: 'info' };
+    const upd = hasUpdate(cu);
+    if (upd && lat) return { label: `${run.version ? `${run.version} → ` : ''}${lat.version} available`, tone: 'info' };
+    const failure = failedCheckChip(cu, state, upd);
+    if (failure) return failure;
     return { label: run.version ? `Up to date (${run.version})` : 'Up to date', tone: 'ok' };
   }
 
@@ -948,9 +977,10 @@
     runningOf,
     latestOf,
     workerOf,
+    isBlockedLive,
     channelLabel,
     policyDetailsOf,
-    validateWindow,
+    validateWindow, windowClock,
     skipTagOf,
     stepperOf,
     previousVersionOf,

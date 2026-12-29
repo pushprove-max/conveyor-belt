@@ -234,6 +234,11 @@ The Foreman keeps its saved state in `state.md`, in the Foreman's folder (`forem
 `conveyor.sh state-dir` prints). The line of a finished item starts with `- DONE`, or ends with ` - DONE`. Each try to end a turn, and each
 start, moves those items, with their indented lines, to `state-archive-<date>.md` beside `state.md`. If that move
 fails, the first try to end the turn is refused with the error.
+
+On macOS, the Foreman keeps the old `state.md` as a hidden `.state.md.before-archive.*` copy for at least seven days.
+At each start and stop, it checks the copies against the hashes in their names. If a hash differs, the Foreman
+reports the file. It deletes a matching copy only if its status last changed more than seven days ago.
+
 The cap on the saved state counts only its open lines, not the `- DONE` items. The cap is 8,000 bytes. When the open
 lines go over the cap, the first try to end the turn is refused, with a request to cut them to 5,500 bytes: mark the finished items and make the rest shorter. The next try
 ends the turn. The same first try is refused when an open line waits on something that is over: an
@@ -1295,6 +1300,10 @@ checks if a waiter runs. When none runs, it starts one from the newest Conveyor 
 next turn ends. It tries 10 times at most. After that it writes one line to `waiter.log` that says the tries did not
 keep a waiter running, and `/pulse` shows `waiter down` with that reason.
 
+If another process still holds `waiter.lock` after a stop tries to take over, the stop records the process IDs and
+commands it can see with the file open in `waiter.log`. The session can continue. When the lock is free, Conveyor
+starts a listener if the session still has the role and no other waiter took over.
+
 The file `waiter.log` in the
 Foreman's folder (`foreman` in the folder that `conveyor.sh state-dir` prints) has a line each time a waiter starts and each time
 one stops, with the reason. A waiter that was killed has no time to write its reason. When a stop, a session's
@@ -1333,7 +1342,8 @@ asks the host about the record over ssh. Open decisions for that record come fro
   `auto decide` leaves a marked question open in both `on` and `narrow` under "Waiting for the owner" with the reason
   "hard to undo", even when it has a recommended option or your ruling log holds the same answer to the same question.
   The mark stays in the question everywhere it shows. A question that only has the words "one-way" in its text is not
-  marked. A band above the prompt shows whether auto is on.
+  marked. A band above the prompt shows whether auto is on. Each open session checks the mode and decision
+  count when it prepares a prompt and before it opens a picker.
 - Three `needs you` items from the engine are open decisions too, so auto decides them like any other
   ([Cards](cards.md)). A card that is blocked with its work kept: the recommended step is "Retry keeping the work",
   which gives the card back as `conveyor.sh retry <issue>` does. Auto retries an issue once for one block reason: when

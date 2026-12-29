@@ -244,7 +244,7 @@
     const cleared = partFailed.delete(k);
     schedule(cleared || window.UNITS.panelImpact(id, tab) === 'body' ? BODY : CHROME);
   }
-  function hydrateParts() {
+  function hydrateParts(retryFailed = false) {
     if (project || typeof window.fetch !== 'function' || !panels) return;
     for (const [id, partTab] of PULSE_PARTS) {
       const cur = panels[id]?.data;
@@ -252,7 +252,7 @@
       for (const repo of cur.repos) {
         if (typeof repo !== 'string' || !repo || repo === cur.repo) continue;
         const k = `${id} ${repo}`;
-        if ((own(cur.others, repo) && !partStale.has(k)) || partOut.has(k) || partFailed.has(k)) continue;
+        if ((own(cur.others, repo) && !partStale.has(k)) || partOut.has(k) || (!retryFailed && partFailed.has(k))) continue;
         const token = {};
         partOut.set(k, token);
         window.fetch(`/part?repo=${encodeURIComponent(repo)}&tab=${partTab}`)
@@ -481,6 +481,7 @@
       if (!live || stream?.readyState === 3) missedPoll = true;
       return;
     }
+    if (partFailed.size) hydrateParts(true);
     if (!live) fallback();
   }, 15000);
 })();

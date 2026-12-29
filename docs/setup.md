@@ -571,6 +571,8 @@ For Codex, it looks only when Codex is installed. A second route is one of these
 When setup finds no key for a CLI, it first asks where you keep one (`--claude-key`, `--codex-key`): `none` when you
 use no API key, `settings`, or the path of a key file (below).
 
+In a script, setup waits for the early answers, including `--fast-lane` and `--research-lane`, before it asks
+about routes or makes a model call to check them.
 Setup checks each route with one real call before it offers it: the CLI's own login, each proxy through the CLI, and
 the API with your key. It shows each route that it checked. A route that fails is shown with the reason, and is not
 offered. Each role is offered only the routes of its own CLI. When a role has more than its CLI's own login, setup
@@ -855,8 +857,8 @@ The pack's `plugin` names the engine the project runs, in one of three ways:
   `vX.Y.Z` tag with a GitHub release that is not a draft or a prerelease. The loop looks for a new release about once a
   minute. It installs and checks a new release, then takes it. When `gh` is missing or signed out, `take` and `doctor`
   use the newest `vX.Y.Z` Git tag. The doctor report tells you when it used tags.
-- `{"follow": "main"}`, to test changes before they are released. The loop takes each new commit of the plugin's
-  pushed `main` in the same way.
+- `{"follow": "main"}`, to test changes before they are released. When Conveyor merges a landing pull request here,
+  it checks the plugin's `main` at once. The loop also checks about once a minute for merges made elsewhere.
 - `plugin.commit`: the project runs exactly that commit. Nothing changes when `main` moves or a release is published.
   Repo-level `plugin.commit` takes precedence over machine-wide `updates` settings and `updates.pin` in
   `~/.config/conveyor/host.json`. Machine-wide updates, rollbacks, and pins skip projects that set `plugin.commit`.
@@ -882,10 +884,10 @@ On an SSH client or without an installed engine, a checkout Board still fast-for
 - On the Board, **Rules › All projects** holds the machine-wide update and pin controls. Only a Board admin can run
   update actions, change policy, pin, unpin, or roll back ([Board](board.md#all-projects)).
 
-The loop moves to the new engine at its next pick when the new commit changes engine code, when the loop cannot read
-which files the commit changes, or when you change `plugin.commit` and the loop runs from an installed commit
-([Configuration](configuration.md#the-pack)). After a commit that changes no engine code, the loop goes on with no
-restart. A card in flight goes on with the new engine
+When Conveyor takes a commit, it wakes the loop. The loop restarts if the commit changes engine code or the loop
+cannot read which files changed. It stops Self-heals upkeep that can run again. A whole-feature review can finish
+and file its findings. If you change `plugin.commit`, a loop that runs from an installed commit checks the new pin
+at its next pick ([Configuration](configuration.md#the-pack)). A card in flight goes on with the new engine
 from its next step. The step in progress ends on the old engine, and the card keeps its worktree, its files and the
 steps it passed. No passed step runs again, and the card is not stopped or retried. A loop that runs from a checkout
 with no uncommitted engine changes gives each card it starts a copy of the engine files of its commit. A commit that
@@ -917,7 +919,8 @@ Conveyor runs an old engine here: commit 0543507, and the plugin's main is at 9f
 ```
 
 The line gives the commit the project runs, the newest commit, the time of the last take that worked, the reason the
-last background take failed, and the command that takes the newest commit now. Run that command in a terminal. If it
+last background take failed, and the command that takes the newest commit now. The failure includes all the lines
+of output that the log kept for that take. Run that command in a terminal. If it
 fails too, its output says why. `doctor` reads the newest commit from GitHub. The Foreman and `/pulse` use the newest
 commit that the last take found.
 
@@ -1061,6 +1064,7 @@ Before it adds the project to the host file, setup writes the project's control 
 held, and each issue that is open at setup is held. Thus the first loop builds nothing: it does not queue the backlog
 of the project. Setup and `conveyor.sh doctor` say
 "N open issues held; release one with `conveyor.sh control release <issue>` or on the Board". To let new issues go into the Queue by themselves, run `conveyor.sh control start queue`.
+If `doctor` cannot read the control record or list the open issues, it reports that the project is not ready to build.
 When the project had no control record, `/conveyor-belt:setup` then runs `conveyor.sh preset apply factory-default`
 and says what it applied: the rules Conveyor recommends for a new project ([Rules presets](configuration.md#rules-presets)).
 A second setup does not change the record ([The control record](configuration.md#the-control-record)).

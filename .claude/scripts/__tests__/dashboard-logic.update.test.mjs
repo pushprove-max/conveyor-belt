@@ -7,7 +7,7 @@ import vm from 'node:vm';
 
 const src = readFileSync(new URL('../../dashboard/parts/update-rules.js', import.meta.url), 'utf8');
 const scopeSrc = readFileSync(new URL('../../dashboard/parts/update-scope.js', import.meta.url), 'utf8');
-const ctx = { window: {} };
+const ctx = { window: { DASH_APP: { schedule: () => ({ local: (s) => s === '03:00-05:00' ? '8:30 AM-10:30 AM' : assert.fail(s), abbr: 'IST' }) } } };
 vm.runInNewContext(src, ctx);
 vm.runInNewContext(scopeSrc, ctx);
 const R = ctx.window.UPDATE_RULES;
@@ -62,7 +62,7 @@ test('auto mode shows immediate banner with idle-drain or windowUtc timing and h
   const winCu = baseCu({ policy: { mode: 'auto', channel: 'releases', when: 'window', windowUtc: '03:00-05:00', pin: null } });
   const bWin = plain(R.bannerOf(winCu, { me: ADMIN }));
   assert.equal(bWin.visible, true);
-  assert.match(bWin.text, /`03:00-05:00 UTC`/);
+  assert.match(bWin.text, /`8:30 AM-10:30 AM IST`/);
 
   assert.equal(R.bannerOf(baseCu({ skipped: 'v1.62.0' }), { me: ADMIN }).visible, false);
   assert.equal(R.bannerOf(baseCu({ skipped: SHA_NEW }), { me: ADMIN }).visible, false);

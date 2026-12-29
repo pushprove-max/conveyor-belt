@@ -233,8 +233,8 @@
       .then(() => say('Copied.'), () => say('Not copied: the browser gave no clipboard.'));
   }
   // The arguments of a test action before its files: an explain's facts give their times as this page shows them, in
-  // this browser's time zone and the Time set in Customize (#770), so it sends both.
-  const actArgs = (how) => (how === 'explain' ? [how, '--time', new Intl.DateTimeFormat().resolvedOptions().timeZone, S.ctx.hours()] : [how]);
+  // the Board's time zone and the Time set in Customize (#770), so it sends both.
+  const actArgs = (how) => (how === 'explain' ? [how, '--time', window.DASH_APP.timezone().id, S.ctx.hours()] : [how]);
   // An action of a row: its box shows at once, beside its buttons: sending until the build machine answers, then
   // asked (or why it was refused) until the next snapshot says whether it runs or waits for a free place: the build
   // machine answers with its id either way; one that cannot be sent says why there.

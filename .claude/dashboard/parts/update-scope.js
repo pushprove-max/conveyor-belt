@@ -14,7 +14,7 @@
     return { label: 'Unmanaged (left alone)', tone: 'warn' };
   }
 
-  function projectScopeRow(p, runVer, targetVer, targetCommit, blocked) {
+  function projectScopeRow(p, runVer, targetVer, targetCommit, blocked, passed) {
     const repo = nonEmpty(p.repo);
     if (p.pinned === true) {
       const ver = fmtVersion(p.release) || shortSha(p.pluginCommit) || 'pinned';
@@ -23,7 +23,10 @@
     const curVer = fmtVersion(p.release) || shortSha(p.engineCommit) || runVer || '—';
     const refMatch = isObj(p.refused) && isHex(targetCommit) && sameCommit(p.refused.commit, targetCommit);
     if (refMatch) return { kind: 'project', label: repo, current: curVer, target: targetVer || '—', action: 'Pack check failed', tone: 'bad', pinned: false };
-    if (blocked) return { kind: 'project', label: repo, current: curVer, target: targetVer || '—', action: 'Pre-check passed', tone: 'ok', pinned: false };
+    if (blocked) return {
+      kind: 'project', label: repo, current: curVer, target: targetVer || '—',
+      action: passed ? 'Pre-check passed' : 'Not checked', tone: passed ? 'ok' : 'quiet', pinned: false,
+    };
     return { kind: 'project', label: repo, current: curVer, target: targetVer || curVer, action: 'Machine-wide', tone: 'info', pinned: false };
   }
 
@@ -53,7 +56,8 @@
     const targetCommit = (activeW && activeW.target.commit) || (lat ? lat.commit : '');
     const rows = componentScopeRows(cu, run, targetVer, drift, blocked);
     const projects = Array.isArray(cu.projects) ? cu.projects.filter((p) => isObj(p) && nonEmpty(p.repo)) : [];
-    projects.forEach((p) => rows.push(projectScopeRow(p, run.version, targetVer, targetCommit, blocked)));
+    const passed = blocked && R.isBlockedLive(w, run, lat, R.pinOf(cu)) && w.step > 2;
+    projects.forEach((p) => rows.push(projectScopeRow(p, run.version, targetVer, targetCommit, blocked, passed)));
     return rows;
   }
 

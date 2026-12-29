@@ -114,7 +114,7 @@ def _validate_object_schema(key, val):
 def _validate_array_schema(key, val):
     if not isinstance(val, list) or not all(isinstance(x, str) and x and not _has_ctrl(x) for x in val):
         return None, f'tracker.{key} must be an array of non-empty strings'
-    return (list(val) if val else None), None
+    return list(val), None
 
 
 def _validate_schema_value(key, val, spec, tauth):

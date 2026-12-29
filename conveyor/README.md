@@ -442,7 +442,8 @@ The event or clock tells the loop which work to do.
   The pick does not wait for the job. A stop of the loop ends the job
   too. If the job is filing an issue, a stop of the loop itself first lets it record the issue's number on its list,
   whereas stopping the machine service (`conveyor.sh machine`) signals the whole process tree including the upkeep job's
-  children and can interrupt an in-flight filing. A restart on new code and the end of a `run` wait for the job to end.
+  children and can interrupt an in-flight filing. A restart on new code stops upkeep once any filing is safe.
+  The end of a `run` waits for the job to end.
 - `turnpicks` picks an issue and starts its card. It keeps picking below the cap to fill
   the free slots. Each further pick reads the cap again from the control record, stops while a session's API-side
   error is fresh, and makes every check the first pick made. Picks stop when one starts no card.
@@ -2793,22 +2794,6 @@ When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, t
 starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a
 build that does not load, each jq call runs the jq on `PATH`. The missing build does not itself record a hook failure.
 
-The `CONVEYOR_GUARD_BIN` environment variable chooses whether `guard-dispatch.sh`, `guardrun.sh`, and `opencode/guard.sh`
-run the shell wrapper or the prototype `conveyor-guard` binary. When it is `sh`, empty, or unset, the wrappers run in
-shell as described above. When it is `rust`, each wrapper checks the binary before any hook starts and hands off to it
-with `exec` (mode `dispatch` with `--conveyor-dir`, mode `run`, or mode `eval`). Any other value refuses the call with
-exit 2.
-
-On `rust`, the wrapper reads `${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/bin/conveyor-guard`. It resolves symlinks and
-refuses any path inside the `versions` directory under that Conveyor data folder or under
-`$HOME/.local/share/conveyor/versions`. It also refuses the call with exit 2 if both `XDG_DATA_HOME` and `HOME` are
-unset, if the file is missing or not executable, or if `exec` fails. There is no fallback to the shell wrapper before
-or after `exec`. To install the prototype binary, run
-`cargo build --release --manifest-path conveyor/guard-rs/Cargo.toml --locked` and copy
-`conveyor/guard-rs/target/release/conveyor-guard` to that path. To compare this prototype against Bash with and without
-`sh-accel`, run `python3 conveyor/guard-rs/bench.py --breakdown`; recorded results and platform notes are in
-`conveyor/guard-rs/BENCHMARK.md`.
-
 `card-settings.json` sets `BASH_MAX_TIMEOUT_MS` in its `env` next to `CLAUDE_CODE_PROMPT_CACHE_TTL`. This is the
 longest time a Claude card session's Bash tool waits for a command in the foreground. With the `5m` cache time, a
 session uses this value, `240000` (4 minutes, as the brief's `timeout 240`). With the `1h` cache time, the engine uses
@@ -3151,9 +3136,10 @@ and `into` lists the test files that a split adds or that a merge changes (empty
 removes the file and changes another test file is a merge into that file; one that changes no other test file is a
 delete.
 
-For a speed-up or Optimize card without a plan, the file runs alone on main's code before the build to
-count its cases. The brief gives the CPU seconds of the file's recent runs (their median, or its median on record),
-its count of cases and their average CPU seconds. A split may take those CPU seconds plus a start-up allowance for
+For a speed-up or Optimize card without a measured profile, Conveyor counts case starts in the committed file
+without running it. For a card without a plan, the brief gives the median CPU seconds of the file's recent runs
+or its median on record. When the count and the median are available, it also gives the estimated average CPU
+seconds per case. A split may take the median CPU seconds plus a start-up allowance for
 each file it adds, as above. A change that keeps the file and adds no test file is held to the limit that the lists
 above give for its verdict. That limit comes from runs on main's code in the same step. The check uses the figure in
 the brief only when the run of the file on main's code fails or gives no CPU seconds, as above. The brief also says how the check above takes a split, and what the issue's verdict asks. It includes a rebuild
@@ -3786,8 +3772,9 @@ with the saved one before it sends a pair to the judge.
 
 After a fix lands, check it on the default branch. A later audit that omits a finding leaves its status alone.
 
-- `conveyor.sh fallback-audit verify [<pair id>]` looks for any fallback in the original symbol.
-  A match gives `Still present`. A clean scan gives `Verified`. A missing file or symbol gives `Could not verify`.
+- `conveyor.sh fallback-audit verify [<pair id>]` looks for the finding's pair ID.
+  A match gives `Still present`. A scan that finishes without errors and finds no match gives `Verified`,
+  even if another fallback remains in the same symbol. A missing file or symbol gives `Could not verify`.
 - `conveyor.sh guard-audit verify [<pair id>]` checks the saved inputs (the witness) against the pinned scan.
   It replays those inputs and checks current values. The guard must accept both sets for `Verified`.
   A rejection gives `Still present`. A missing or changed guard kind or an unusable witness gives `Could not verify`.
@@ -3810,8 +3797,10 @@ by pair id across waves, and number accepted cards `1..M`. Truncated, stopped, f
 `watermarkSha`. Each completed wave saves its findings, cards and skips. Omitted findings stay `Open`, and unreviewed findings never enter card
 build prompts. `conveyor.sh testaction ssot-audit stop <id>` stops an SSOT audit and refuses any other action.
 
-`conveyor.sh ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of a done SSOT
-audit through `spfile()` (diverged first, then bypass, then exact copy), sets the priority label with `--prio` and
+After an SSOT audit ends, you can file cards from its completed waves even if a later wave failed, stopped or
+ran out of time.
+`conveyor.sh ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]` files those cards
+through `spfile()` (diverged first, then bypass, then exact copy), sets the priority label with `--prio` and
 starts cards or issues held or queued with `--held` or `--queue`, refuses findings that are `Dismissed`, `Filed`,
 `Landed` or `Verified`, and marks each filed finding `Filed` in `testactions/ssot/findings.json`. With `--batch` and two
 or more unfiled cards, `ca_filebatch()` validates every selected card through `ca_held()`, `issueform()` and
@@ -4359,7 +4348,7 @@ left out. `--full` prints all of it. A missing or wrong argument exits 2, and a 
 
 ## Belt 3D
 
-The Board's 3D View tab (after Overview; `?tab=belt3d` opens it) shows a factory floor: one belt lane for each card
+The Board's 3D View tab (`?tab=belt3d` opens it) shows a factory floor with one belt lane for each card
 on the belt, with six pads (Build, Review, Fix, Test, Land, Push), each coloured by what happened at that step, and the
 card's crate on the step it is in. Each lane has the card's number and title at its left (a long name or title ends in
 "…" before the Build step) and its live status at its right. **Test: getting ready** shows no count or time.
@@ -4371,7 +4360,9 @@ and each step. Its **Just landed** count is of the newest landed cards that the 
 **Landed today** tile gives the count of the day. A card that split its issue landed nothing, so it is not in the
 **Just landed** bay or its count. Hover a card for its full title; click it for its six steps and their times, its review rounds, why it
 is stuck or what it waits on, and its cost. It reads the snapshot's cards and nothing else, and draws only while it is
-in view; with motion off nothing glides and the belts stand still.
+in view. With motion off nothing glides and the belts stand still. The upper left corner names the host and shows
+how many slots are in use. The upper right shows your local time and the loop state. **List** gives you the same
+card details and actions without WebGL.
 
 It draws with three.js 0.170.0 (MIT), vendored in `.claude/dashboard/vendor/three/` with its licence and each
 file's sha256 in the README there, and fetched only when the panel is first shown: the page loads nothing from another

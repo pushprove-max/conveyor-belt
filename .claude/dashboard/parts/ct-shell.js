@@ -472,6 +472,7 @@
   function draw() {
     drawNav(); drawScope(); drawPulse(); drawNeeds(); drawDock(); drawSub(); drawSteer(); drawAlerts(); TOP.place(app); tileLinks();
     if (OV.shows(byId('pulse-pop')) && !byId('pulse-more').contains(document.activeElement)) drawPulseMore();
+    if (OV.shows(byId('scope-pop'))) drawScopePop();
     upd.renderIfOpen();
     window.CT_MARK_DRAWN(app, cur, shownPanels(cur.dest, cur.sub, idsOn(app.tab)));
   }
@@ -501,7 +502,7 @@
     const projects = new Map((Array.isArray(m.projects) ? m.projects : []).filter((p) => p && typeof p.repo === 'string').map((p) => [p.repo, p]));
     const list = h('div', 'ct-col pop-list'), body = h('div', 'sheet-body'), sort = h('label', 'ct-row pop-sort'), box = h('input');
     list.append(scopeButton(null, `${repos.length} repos`, !one));
-    repos.forEach((r) => { const p = projects.get(r); list.append(scopeButton(r, p ? `${fig(p.used)}/${fig(p.cap)} · ${p.state}` : '', one === r)); });
+    repos.forEach((r) => { const p = projects.get(r); list.append(scopeButton(r, p ? `${fig(p.used)}/${fig(p.cap)} · ${DA.stateLabel(String(p.state || 'not read'))}` : '', one === r)); });
     if (upd.isAdmin()) {
       const add = h('button', 'btn btn-quiet pop-row', 'Add project');
       add.type = 'button'; add.dataset.act = 'add-project';
@@ -512,7 +513,7 @@
     box.addEventListener('change', () => app.setProjectSort(box.checked));
     sort.append(box, h('span', null, 'Sort every multi-project list by project'));
     body.append(list, sort);
-    byId('scope-pop').replaceChildren(popHead('Project scope and sort', `${repos.length} projects`), body);
+    app.patch(byId('scope-pop'), [popHead('Project scope and sort', `${repos.length} projects`), body]);
   }
   function scopeButton(repo, side, on) {
     const b = h('button', `btn ${on ? 'btn-primary' : 'btn-quiet'} pop-row`);
@@ -529,14 +530,14 @@
     return el;
   }
   // A meter of pct percent (null: not read), with a mark at mark percent: the widths are CSSOM writes (el.style).
-  function meter(pct, mark, tone, said) {
+  DA.meter = function meter(pct, mark, tone, said) {
     const el = h('div', 'ct-meter'), fill = h('div', `ct-meter-fill ${tone}`);
     el.setAttribute('role', 'img'); el.setAttribute('aria-label', said);
     fill.style.width = `${num(pct) ? Math.max(0, Math.min(100, pct)) : 0}%`;
     el.append(fill);
     if (num(mark)) { const at = h('div', 'ct-meter-mark'); at.style.left = `${mark}%`; el.append(at); }
     return el;
-  }
+  };
   function limitBlock(m) {
     const el = h('div', 'pulse-block'), day = num(m.dayUsd) && m.dayUsd > 0 ? m.dayUsd : null, held = limited();
     const go = h('button', `btn ${held ? 'btn-primary' : 'btn-quiet'}`, held ? 'Raise or turn off the limit' : 'Manage limit');
@@ -549,7 +550,7 @@
     const spent = num(c.value) ? `Today ${(c.fmt || app.money)(c.value)} of ${app.money(day)} (${pct}%).` : `Today's spend is not priced, of ${app.money(day)}.`;
     // The pause mark is All projects' own (panels/machine.js PAUSE_AT); none when that panel file is not loaded.
     const R = window.DASH_MACHINE_RULES, at = R && num(R.PAUSE_AT) ? R.PAUSE_AT : null, mark = at === null ? null : Math.round(at * 100);
-    el.append(meter(pct, mark, held ? 'warn' : 'ok', `${num(pct) ? `${pct}%` : 'not read'} of the all-projects daily limit${at === null ? '' : `; the pause comes at ${mark}%`}`));
+    el.append(DA.meter(pct, mark, held ? 'warn' : 'ok', `${num(pct) ? `${pct}%` : 'not read'} of the all-projects daily limit${at === null ? '' : `; the pause comes at ${mark}%`}`));
     // While the limit holds the picks, the machine head above says why, with its spend rule.
     if (!held) el.append(h('p', 'ct-mono ct-muted', at === null ? spent : `${spent} Pause comes at ${app.money(day * at)}.`));
     return el;
@@ -561,7 +562,7 @@
     const old = wk && DA.oldReading(wk.readAt);
     const el = h('div', 'pulse-block');
     el.append(between('Weekly Claude limit used (primary)', h('span', 'ct-mono', wk ? `${wk.pct}%${g !== null ? ` / guard ${g}%` : ''}` : 'Not read')));
-    if (wk) el.append(meter(wk.pct, g, g !== null && wk.pct >= g ? 'bad' : old ? 'warn' : 'ok', `${wk.pct}% of the weekly limit used${g !== null ? `; the guard pauses at ${g}%` : ''}`));
+    if (wk) el.append(DA.meter(wk.pct, g, g !== null && wk.pct >= g ? 'bad' : old ? 'warn' : 'ok', `${wk.pct}% of the weekly limit used${g !== null ? `; the guard pauses at ${g}%` : ''}`));
     if (old) el.append(between('Old reading', app.since(wk.readAt, ' ago')));
     return el;
   }
@@ -578,7 +579,7 @@
   function projectRow(p, note) {
     const row = h('div', 'ct-between pulse-project'), left = h('div', 'ct-row'), right = h('div', 'ct-row'), state = String(p.state || 'not read');
     const act = CT.projectAct(p);
-    left.append(app.tag(p.repo), app.chip(state, state === 'running' ? 'ok' : state.startsWith('paused') ? 'warn' : 'bad'));
+    left.append(app.tag(p.repo), app.chip(window.DASH_APP.stateLabel(state), state === 'running' ? 'ok' : state.startsWith('paused') ? 'warn' : 'bad'));
     const b = h('button', 'btn btn-quiet', act === 'pause' ? 'Pause' : 'Resume');
     b.type = 'button'; b.dataset.act = `project-${act}`; b.dataset.project = p.repo;
     b.setAttribute('aria-label', act === 'pause' ? `Pause ${p.repo} after current` : `Resume ${p.repo}`);
@@ -839,7 +840,6 @@
       if (!p?.ctx || p.body.hidden || p.el.hasAttribute('data-ct-off')) continue;
       if (p.state === 'ready' || (id === 'health' && cur.sub === 'clis')) p.ctx.redraw();
     }
-    if (OV.shows(byId('scope-pop'))) drawScopePop();
     if (DA.projectWizard && typeof DA.projectWizard.redraw === 'function') DA.projectWizard.redraw();
   } });
   DA.update = upd;
@@ -895,8 +895,8 @@
         return;
       }
     }
-    if (e.key === '/' && cur.dest === 'tests') {
-      const search = [...app.grid.querySelectorAll('.tests-search, .vfy-search')].find((el) => !el.closest('[hidden], [data-ct-off]'));
+    if (e.key === '/' && (cur.dest === 'tests' || (cur.dest === 'queue' && ['issues', 'umbrellas'].includes(cur.sub)))) {
+      const search = [...app.grid.querySelectorAll(cur.dest === 'tests' ? '.tests-search, .vfy-search' : '.rules-search')].find((el) => !el.closest('[hidden], [data-ct-off]'));
       if (search) { e.preventDefault(); DASH_FOCUS.focusInto(search); }
       return;
     }

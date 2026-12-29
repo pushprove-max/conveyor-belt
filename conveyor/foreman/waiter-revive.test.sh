@@ -19,7 +19,7 @@ unset CONVEYOR_FOREMAN_ASK CONVEYOR_FOREMAN_LAUNCH CONVEYOR_MAIN CLAUDE_PROJECT_
 OLD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa NEW=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 # fixture <case>: a Foreman of its own in $B/<case> (T), its folder FD, no session marked (CONVEYOR_FOREMAN=1, as the
 # launcher's); two version folders, OLD and the newer NEW; a stand-in session's process SP; the stand-in watcher W,
-# which writes a poll line to polls.log every 0.2 s until it is stopped. A held waiter is started from OLD. Its config
+# which writes a poll line to polls.log every 0.2 s until it is stopped. Unless bare, start a held waiter from OLD. Its config
 # folder has no host file, as a machine with no host file yet; the owner's own host file is never read.
 fixture() {
   CASE=$1 T=$B/$1
@@ -30,6 +30,7 @@ fixture() {
   sleep 600 & SP=$! # sleep: the stand-in for the session's process, ended with the case
   export CONVEYOR_FOREMAN_SESSION_PID=$SP
   W="while :; do echo \$\$ >> $T/polls.log; sleep 0.2; done" # sleep: the stand-in watcher's wait between two polls
+  [ "${2:-}" != bare ] || return 0
   # Session s1: off stops a waiter of another session than its own empty one (common_claim.py _waiter_end).
   echo '{"session_id":"s1"}' | CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" --check > /dev/null 2>&1
   H=$(wpid); waiting "$OLD" || fail "the hook started no waiter from $OLD: $(cat "$FD/waiter.log")"
@@ -563,7 +564,30 @@ t_revivelock() {
   ! grep -q 'starts them again' "$FD/waiter.log" 2>/dev/null || fail "--revive tried to restart while waiter.lock was held: $(cat "$FD/waiter.log")"
 }
 
-cases=(update stderr stalekill downkeep renew pitfalls resumed ack startresumed off sessionend giveup longps oldindex oldclaimage startline livehandoff scrubenv nativerevive revivelock)
+# A slow alert read kept a killed stop's lock. A second holder then left the Foreman deaf after takeover timed out.
+# Only a real stop can show the fd inherited at startup and the listener left after the hook exits.
+t_lockrelease() {
+  fixture lockrelease bare
+  local waiter=$V/$OLD/conveyor/foreman/waiter.sh p birth holder=$BASHPID
+  mkfifo "$T/go" || fail "no alert barrier"
+  echo 'if [[ $0 == */watch-alerts.sh && $1 == --fresh ]]; then : > "$HOME/ready"; read -r -t 45 _ <> "$HOME/../go"; exit 0; fi' > "$T/pause"
+  BASH_ENV=$T/pause CONVEYOR_FOREMAN_WATCHERS=$W bash "$waiter" <<<'{"session_id":"s1"}' & p=$!
+  birth=$(p_started "$p")
+  wait_until "[ -f $HOME/ready ]" || fail "stop never checked alerts"
+  p_alive "$p" "$birth" && kill -KILL "$p" || fail "lost the first stop"
+  wait "$p" 2>/dev/null
+  exec 8>>"$FD/waiter.lock"
+  flock -n 8 || { echo go > "$T/go"; fail "the alert read kept waiter.lock after its waiter died"; }
+  echo go > "$T/go"
+  CONVEYOR_FOREMAN_WATCHERS=$W bash "$waiter" 8>&- <<<'{"session_id":"s1","stop_hook_active":true}' || fail "stop did not pass"
+  grep -Eq "this stop passes.* $holder .*waiter-revive.test.sh" "$FD/waiter.log" || fail "missing holder: $(cat "$FD/waiter.log")"
+  wait_until "under \"\$(pgrep -f '$waiter --revive wait$')\" flock" || fail "no reviver waiting for release"
+  exec 8>&-
+  waiting "$NEW" && wait_until "[ -s $T/polls.log ]" || fail "no listener after release: $(cat "$FD/waiter.log")"
+  endsession; gone || fail "listener outlived its session"
+}
+
+cases=(update stderr stalekill downkeep renew pitfalls resumed ack startresumed off sessionend giveup longps oldindex oldclaimage startline livehandoff scrubenv nativerevive revivelock lockrelease)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

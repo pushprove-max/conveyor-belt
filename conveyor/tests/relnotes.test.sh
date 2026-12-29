@@ -18,7 +18,12 @@ notesland() {
     askmodel() {
       echo "$ASKSEAT $3" >> "$STUB/ncalls"
       [ "$ASKSEAT" = relnotes ] || return 3
-      [ "$NOTES_MODE" != rewrite ] || { [ ! -d "$CARDS/c7.code" ] && [ -f "$AGY_GUARD" ]; } || return 3
+      if [ "$NOTES_MODE" = rewrite ]; then
+        [ ! -d "$CARDS/c7.code" ] && [ -f "$AGY_GUARD" ] || return 3
+        # After landing removed the settings, askmodel kept the expensive one-hour cache on both calls.
+        local CLAUDE_CODE_PROMPT_CACHE_TTL=1h
+        cacheenv && [ "$CLAUDE_CODE_PROMPT_CACHE_TTL" = 5m ] || return 3
+      fi
       [[ $5 == *"body of 7"* && $5 == *"+two"* && $5 == *"numstat"* && $5 == *"$RELRULES"* && -n $6 ]] || return 3
       jq -er .model <<<"$(seat "$ASKSEAT" "$4")" > "$1/model" || return 3
       echo "{\"result\":\"ok\",\"modelUsage\":{\"claude-haiku-fixture\":{}},\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":5}}" > "$1/raw"
@@ -33,8 +38,11 @@ notesland() {
     # Landing deletes the copy. Both the guard and the style check must still work.
     if [ "$NOTES_MODE" = rewrite ]; then
       mkdir "$CARDS/c7.code" && ln -s "$HERE" "$CARDS/c7.code/conveyor" || exit 3
+      # The state writer loads the Board price table beside the engine when it records the landing.
+      ln -s "$HERE/../.claude" "$CARDS/c7.code/.claude" || exit 3
       CODE=$CARDS/c7.code/conveyor
       AGY_GUARD=$CODE/agy/guard.mjs
+      CARD_SETTINGS=$CODE/card-settings.json
     fi
     if [ "$NOTES_MODE" = privacy ]; then privmask() { return 1; }; fi
     if [ "$NOTES_MODE" = interrupted ]; then cardrelnotes() { exit 42; }; fi

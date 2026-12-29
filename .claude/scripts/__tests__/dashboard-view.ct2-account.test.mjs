@@ -2,11 +2,50 @@
 // The Account dialog on the page (parts/ct-account.js): what it shows after a write to the account. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { cases, settle } from './dashboard-view.helpers.mjs';
+import { cases, deliver, full, saved, settle, STORE } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const flush = async () => { for (let i = 0; i < 6; i += 1) await settle(); };
+
+test('An unavailable stored timezone must report the problem instead of breaking Board startup', () => {
+  const w = v2({ store: { [STORE]: JSON.stringify({ timezone: 'Invalid/Zone' }) } });
+  assert.match($(w, '#toast-stack').textContent, /Cannot use the saved timezone.*Auto is on/);
+  assert.equal(w.DASH_APP.timezone().id, 'America/New_York');
+  w.close();
+});
+
+test('Timezone changes must update the clock and account dates, persist across visits and reset to the browser zone', async () => {
+  const w = v2(), date = '2026-01-31T22:45:00Z';
+  deliver(w, full());
+  w.meReply = { ok: true, json: async () => ({ user: 'member', role: 'member', created: date, devices: [] }) };
+  await w.CT_ACCOUNT.open();
+  const facts = () => $(w, '.acc-facts').textContent;
+  assert.equal($(w, '#acct-tz-select').value, 'America/New_York');
+  assert.match(facts(), /01\/31\/2026, 5:45 PM/);
+  $(w, '#acct-tz-Manual').click();
+  const select = $(w, '#acct-tz-select');
+  select.value = w.Intl.supportedValuesOf('timeZone').find((id) => /^Asia\/Kath?mandu$/.test(id));
+  select.dispatchEvent(new w.Event('change'));
+  assert.match(facts(), /02\/01\/2026, 4:30 AM/);
+  assert.match($(w, '#clock').textContent, /10:45:00 PM GMT\+5:45/);
+  assert.equal(saved(w).timezone, select.value);
+  const next = v2({ store: { [STORE]: w.localStorage.getItem(STORE) } });
+  assert.equal(next.DASH_APP.stamp(Date.parse(date), { date: true }), '02/01/2026, 4:30 AM');
+  $(next, '#customize-open').click();
+  for (const value of ['24-hour', 'dd/mm/yyyy']) {
+    const input = $(next, `#customize input[value="${value}"]`);
+    input.checked = true;
+    input.dispatchEvent(new next.Event('change', { bubbles: true }));
+  }
+  assert.equal(next.DASH_APP.stamp(Date.parse(date), { date: true }), '01/02/2026, 04:30');
+  assert.match($(next, '#clock').textContent, /22:45:00 GMT\+5:45/);
+  $(w, '#acct-tz-Auto').click();
+  assert.equal(saved(w).timezone, '');
+  assert.match(facts(), /01\/31\/2026, 5:45 PM/);
+  next.close();
+  w.close();
+});
 
 // Bug it catches: Re-enroll authenticator, then Turn off authenticator codes: the server drops the pending secret with
 // the codes, but the dialog kept the setup's QR and Verify & enable, whose code the server then refused ("no

@@ -17,7 +17,7 @@ from .cardruns import epoch, isnum
 from .schema import PAST_CALLS
 
 MARKS = ("start", "filed", "pushed", "issue")
-SESSIONS = ("seats", "build", "review", "test", "fix", "rebase", "whole")
+SESSIONS = ("seats", "build", "review", "test", "fix", "rebase", "whole", "ask")
 ENDS = ("landed", "closed", "blocked", "pushed")
 # The lines that are not a card's last stage line (l): its closing lines, the calls beside the review, and a refused
 # landing or a fit (land, fit: landrefused() and fitrec(), lib/claim.sh), and a loopend line (the stop of the review
@@ -42,13 +42,19 @@ def filingfail(x):
                                                                       and r.startswith(FILINGWHY) and FILINGKEPT in r))
 
 
+def issuepick(card, issue):
+    """Manual seat choices share an issue's spend record and have no running card."""
+    return card == f"seats-{issue}"
+
+
 def wholeend(x):
     """rows.jq wholeend: the whole line of a whole-feature review that ended, the closing line of a card it is the
     first line of (whole-<parent>); health's ending() (pylib/snapshot/health.py) reads it too. Issue 3246."""
     return g(x, "step") == "whole" and g(x, "result") in ("kept", "none", "failed")
 
 
-STAGES = {"picked": 0, "build": 1, "decision": 1, "fix": 3, "landing": 5}
+STAGES = {"picked": 0, "build": 1, "decision": 1, "fix": 3, "fit": 5, "land": 5, "landing": 5}
+START_STEP = {"build": "build", "lint": "lint", "review": "review", "fix": "fix", "test": "tests", "fit": "fit", "land": "landing"}
 KINDS = ("harm", "self-heals", "cleanup", "already guarded", "docs drift")
 # A judged line of a GO review's tail (rows.jq tail): a finding outside the change, sorted to its list or declined.
 OUTSIDE = re.compile(r"(^|\n)(OUTSIDE|SELFHEALS|DECLINED): ", re.MULTILINE)
@@ -522,13 +528,13 @@ def _nomark(s, x, gt):
     first = s.get("n") == 0 and isnum(s.get("n"))
     if first:
         s["first"] = {k: x.get(k) for k in FIRST}
-    # A whole line can be a card's first line (whole-<parent>, a parent with no card: wrrun(), lib/whole.sh): it is
-    # still a priced step, timed from its own time, as no line is before it.
-    if first and step != "whole":
+    # A whole review, ask call, or manual seat choice can be the first line. Time each press on its own.
+    manual = step == "seats" and issuepick(x.get("card"), x.get("issue"))
+    if first and step not in ("whole", "ask") and not manual:
         pass
     elif _is(*SESSIONS)(x) or (step in ("judge", "split", "grown") and "sec" in x) or (step in ("warm", "fit", "relnotes", *PAST_CALLS) and isinstance(x.get("usage"), dict)) \
             or (step in ("fit", "relnotes", *PAST_CALLS) and isinstance(x.get("unread"), str)):
-        s["s1"] = jadd(s.get("s1"), [stepline(x, x.get("time") if first else gt)])
+        s["s1"] = jadd(s.get("s1"), [stepline(x, x.get("time") if first or manual else gt)])
         # A whole review keeps its judge inline, without a separate judge record.
         if step == "whole" and isinstance(x.get("judge"), dict) and "sec" in x["judge"]:
             judge = {**x["judge"], "step": "judge", "time": x["time"]}
@@ -582,6 +588,25 @@ def fold(s, x, consts):
     return s
 
 
+def latest_start(log):
+    """Keep a step through its result until the next start. A different result without a start is an older record."""
+    finished = None
+    for line in reversed(log):
+        step = line.get("step")
+        if step == "start":
+            name = line.get("of")
+            if isinstance(name, str) and name in START_STEP and finished in (None, name):
+                return line, finished is not None
+            break
+        if step in ("decision", "brief", "rebase", "picked", "blocked"):
+            break
+        if step in START_STEP:
+            if finished:
+                break
+            finished = step
+    return None, False
+
+
 def _at(s, consts):
     f, l = s.get("first"), s.get("l")
     ls = g(l, "step")
@@ -621,12 +646,12 @@ def _from(wt):
     return m["c"] if m else None
 
 
-def _x(s, at, end, consts):
-    f, wt, sp, r = s.get("first"), s.get("wt"), s.get("sp"), s.get("r")
+def _x(s, at, end, consts, review):
+    f, wt, sp = s.get("first"), s.get("wt"), s.get("sp")
     ls = g(s.get("l"), "step")
     closed = g(end, "step") == "closed" and g(end, "reason") in consts["shut"] and isinstance(g(end, "reason"), str)
-    return {"at": "brief" if at == "picked" else "tests" if at == "landing" and ls != "test" else at,
-            "review": jadd(r, 1) if at == "review" else None,
+    return {"at": "brief" if at == "picked" else "tests" if at == "landing" and ls != "test" else START_STEP.get(at, at),
+            "review": review,
             "decision": alt(g(s.get("l"), "decision"), None) if at == "decision" else None,
             "releaseNotes": s.get("releaseNotes"),
             "tokens": {"claude": s.get("tc"), "codex": s.get("tx")},
@@ -656,12 +681,14 @@ def row(s, consts):
     """The card's row of its state s (rows.jq row)."""
     f, r = s.get("first"), s.get("r")
     end = s.get("le") if g(s.get("le"), "step") == "blocked" else s.get("lc")
-    at = _at(s, consts)
+    begun, finished = latest_start(s["log"]) if end is None else (None, False)
+    at = begun["of"] if begun else _at(s, consts)
+    review = jadd(r, 0 if finished else 1) if begun and at == "review" else None
     stage = STAGES[at] if at in STAGES else 4 if jcmp(jadd(r, 0 if g(s.get("l"), "step") == "review" else 1), 1) > 0 else 2
     return {"card": g(f, "card"), "issue": g(f, "issue"), "name": _name(f), "title": alt(g(f, "title"), ""), "step": alt(g(end, "step"), at),
-            "stage": stage, "reviews": r, "startedAt": g(f, "time"), "stepAt": s.get("gt"), "steps": jadd(s.get("s1"), s.get("s2")),
+            "stage": stage, "reviews": r, "startedAt": g(f, "time"), "stepAt": begun["time"] if begun else s.get("gt"), "steps": jadd(s.get("s1"), s.get("s2")),
             "result": alt(g(end, "result"), ""), "sha": alt(g(end, "sha"), ""), "reason": _reason(end),
-            "tail": alt(g(end, "tail"), ""), "kept": alt(g(end, "kept"), ""), "x": _x(s, at, end, consts)}
+            "tail": alt(g(end, "tail"), ""), "kept": alt(g(end, "kept"), ""), "x": _x(s, at, end, consts, review)}
 
 
 def rows(lines, consts, kept=None):

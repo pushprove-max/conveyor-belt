@@ -139,6 +139,50 @@ class Steps(unittest.TestCase):
 
 
 class Rows(unittest.TestCase):
+    def test_manual_picks_cost_money_without_opening_a_card(self):
+        """The first press lost its cost and later presses left an open, eventually stuck card."""
+        server = importlib.import_module("pylib.recordserver")
+        snapdefs = importlib.import_module("pylib.snapshot.snapdefs")
+        snapcost = importlib.import_module("pylib.snapshot.snapcost")
+        data = "\n".join([line("seats", card="seats-5", time=f"2026-11-10T10:0{n}:00Z", usage={"output": n}, sec=2)
+                          for n in (1, 2)] + [line("picked"), line("seats", usage={"output": 3}, sec=1)]) + "\n"
+        lines = views.records(data.encode())
+        rows = views.rows(lines, *ROWARGS)
+        args = [a for k, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:]) for a in ("--arg", k, v)]
+        self.assertEqual(rows, json.loads(jq(source("jq/rows.jq"), list(map(json.loads, data.splitlines())), "--argjson", "max", ROWARGS[0], *args)))
+        snap = snapdefs.Snap(snapfix.inputs(rows, []))
+        self.assertEqual([s["usage"]["output"] for s in snapcost.steps(snap)], [1, 2])
+        self.assertEqual([c["card"] for c in snap.c], ["c1"])
+        self.assertEqual([r["card"] for r in views.health(lines)], ["c1", "c1"])
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as out:
+            snapfix.write(os.path.join(folder, "cards.jsonl"), data)
+            server.answer(folder, {}, ["turncards"], b"", "")
+            # A newer seat charge hid the blocked dependency from ovlended.
+            snapfix.write(os.path.join(folder, "cards.jsonl"), data + line("blocked") + "\n")
+            deps = [{"cards": [{"id": "wait", "ovlDeps": [5]}]}, [{"number": 5}]]
+            server.answer(folder, {}, ["ovlended"], json.dumps(deps).encode(), "")
+        opened, ended = out.getvalue().splitlines()
+        self.assertEqual(json.loads(opened)["card"], "c1")
+        self.assertEqual(ended, "wait\t5")
+
+    def test_lint_and_pretests_do_not_announce_review_before_it_starts(self):
+        lines = [line("picked"), line("brief")]
+        for name, result, before, slot in [
+            ("build", "ok", False, 0), ("lint", "pass", True, 0), ("test", "pass", True, 3),
+            ("review", "GO", False, 1), ("fit", "ok", False, 3), ("test", "pass", False, 3), ("land", None, False, 4),
+        ]:
+            mark = {"before": "review"} if before else {}
+            for event in [line("start", of=name, **mark)] + ([line(name, result=result, **mark)] if result else []):
+                lines.append(event)
+                row = views.rows(views.records("\n".join(lines).encode()), *ROWARGS)[0]
+                six = track.track(row, 3, None)
+                self.assertEqual((row["step"], row["x"]["review"], six["at"]),
+                                 (name, 1 if name == "review" else None, slot), event)
+                self.assertEqual(six["steps"][1]["n"], int(name in ("review", "fit", "land") or (name == "test" and not before)), event)
+        # No start records on an older card. Keep the inferred step without inventing a round.
+        old = views.rows(views.records("\n".join([line("picked"), line("build")]).encode()), *ROWARGS)[0]
+        self.assertEqual((old["step"], old["x"]["review"], track.track(old, 3, None)["label"]), ("review", None, "review"))
+
     def test_past_call_still_counts_in_hourly_cost(self):
         """The hourly jq report dropped the retired call's dollars even when the card row kept them."""
         timerates = importlib.import_module("pylib.snapshot.timerates")

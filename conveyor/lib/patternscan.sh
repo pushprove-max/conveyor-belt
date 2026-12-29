@@ -58,7 +58,7 @@ Give a card for each pattern worth preventing. Give no card for any other patter
 PSHEALID='^[hd][0-9a-f]{12}$' PSMAXBATCH=25
 # What a scan of the self-heals (--source selfheals or both) is asked too, after PSASK. The triage lines are read
 # (psparse()) only with ids that the dossier's selfHeals gives.
-PSASKHEALS="The dossier's selfHeals part reads the self-heals list of the project: the review findings kept to fix later. The id of a self-heal is h or d and 12 hexadecimal digits. A card's PROOF may cite the ids of the self-heals that the dossier gives, with the commits. Put first the patterns of the areas, files and families of the escalation radar below (self-heals that were moved up to harm), before P3 cleanup. Then give each triage of a self-heal on a line of its own, outside a CARD block:
+PSASKHEALS="The dossier's selfHeals part reads the self-heals list of the project: the review findings kept to fix later. The id of a self-heal is h or d and 12 hexadecimal digits. A card's PROOF may cite the ids of the self-heals that the dossier gives, with the commits. Put first the patterns of the areas, files and families of the escalation radar in selfHeals.escalationRadar (self-heals that were moved up to harm), before P3 cleanup. Then give each triage of a self-heal on a line of its own, outside a CARD block:
 PROMOTE-HARM: <self-heal id> | <severity> | <one-line reason>
 DROP-STALE: <self-heal id> | <kind: missing-file, line-gone or duplicate> | <one-line reason>
 CLUSTER-BATCH: <cluster id> | <area, or multi> | <count> | <self-heal ids, comma-separated> | <one-line root cause>
@@ -194,7 +194,7 @@ psfacts() { # <id>
       | '"$psline" <<<"$st" 2>/dev/null) || closed=''
   fi
   [ -z "$closed" ] || p+=$'\n\n'"These patterns were closed earlier. If the same topic comes back, use the same id. Do not give a new id to a topic of this list, and do not give GONE for it. Each is <id> | <tier> | <target> | <summary>:"$'\n'"$closed"
-  [ "$src" = commits ] || p+=$'\n\n'"$PSASKHEALS"$'\n'"The escalation radar (selfHeals.escalationRadar): $(jq -c '.selfHeals.escalationRadar // null' "$f.facts" 2>/dev/null || echo null)"
+  [ "$src" = commits ] || p+=$'\n\n'"$PSASKHEALS"
   p+=$'\n\n'"The dossier:"$'\n'"$out"
 }
 # The ids of the store's dismissed patterns, a JSON list ([] when there is no store); fails when the store does not

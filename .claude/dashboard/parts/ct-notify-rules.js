@@ -330,10 +330,19 @@
     return null;
   }
 
+  // Cards and the GitHub approval list can fail independently of decisions.
+  function needsBaseline(prev, part) {
+    const data = partData(part);
+    if (!data?.cards) return prev;
+    if (data.cards.before !== null) return data;
+    return { ...data, cards: { ...data.cards, before: prev?.cards.before ?? null } };
+  }
+
   function newNeeds(prevNeeds, nextNeeds) {
     if (!prevNeeds || !nextNeeds) return [];
     const prevKeys = new Set(needsEvents(prevNeeds).map((ev) => ev.key));
-    return needsEvents(nextNeeds).filter((ev) => !prevKeys.has(ev.key));
+    return needsEvents(nextNeeds).filter((ev) => !prevKeys.has(ev.key)
+      && (ev.kind !== 'before' || prevNeeds.cards?.before !== null));
   }
 
   function idleEvent(prevBelt, nextBelt, nextSnap) {
@@ -369,8 +378,12 @@
     for (const ev of candidates) {
       if ((hasSeen && seen.has(ev.key)) || batch.has(ev.key)) continue;
       batch.add(ev.key);
-      out.push(ev);
-      if (out.length >= MAX_BATCH) break;
+      if (out.length < MAX_BATCH) out.push(ev);
+    }
+    if (batch.size > out.length) {
+      const last = out[out.length - 1];
+      const suffix = ` and ${batch.size - out.length} more`;
+      last.body = cleanText(last.body, 140 - suffix.length) + suffix;
     }
     return out;
   }
@@ -387,8 +400,10 @@
     for (const k of Array.from(seen)) if (typeof k === 'string' && k.startsWith(prefix)) seen.delete(k);
   }
 
-  function rearmSeen(nextSnap, seen) {
+  function rearmSeen(nextSnap, seen, prevSnap) {
     if (!seen || typeof seen.delete !== 'function') return;
+    // Reverse the comparison to find items that left Needs you.
+    for (const ev of newNeeds(partData(nextSnap?.needs), partData(prevSnap?.needs))) seen.delete(ev.key);
     const nextBelt = partData(nextSnap?.belt);
     // Clear the idle dedup key once work starts again so a later busy-to-idle cycle alerts once.
     const active = activeCount(nextBelt);
@@ -407,6 +422,7 @@
     DEFAULTS,
     MAX_BATCH,
     cleanText,
+    needsBaseline,
     normalizePrefs,
     samePrefs,
     toggleTerminal,

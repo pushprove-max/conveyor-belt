@@ -81,7 +81,7 @@ declare -F testhome > /dev/null || . "${BASH_SOURCE[0]%/*}/testgit.sh" || return
 # run's end; each name finds the program it found before), so a program looked for is not missed in a home folder;
 # Each file gets private settings and state under /tmp, outside the recorded inputs.
 # Existing ~/.cargo and ~/.rustup stay
-# named in CARGO_HOME and RUSTUP_HOME when unset, so Rust tests (guardrs.test.sh) still find them after HOME moves.
+# named in CARGO_HOME and RUSTUP_HOME when unset, so Rust tests still find them after HOME moves.
 # The runner's shares folder
 # (share_init) is found here, with the tracer not loaded, and given as CONVEYOR_TEST_SHARES: the test slots' library
 # that CONVEYOR_TEST_SLOTS names is the engine's, outside the checkout, and a read of it would keep the pass out.

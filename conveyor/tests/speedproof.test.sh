@@ -9,6 +9,26 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# The hollow check lost the judge's usage on success and failure, so neither reached the card limit.
+t_hollowspend() {
+  setup '[]'
+  fx_wt 'echo changed > a.test.sh' a.test.sh old
+  fx_in 'judgecall() {
+      echo "$HOLLOWDONE" > "$1.judge"
+      jq -cn --argjson n "$n" "{model: \"gpt-a\", sec: 1, usage: {output: \$n}} + (if \$n == 2 then {failed: \"timeout\"} else {} end)"
+      [ "$n" = 1 ]
+    }
+    n=1
+    fixproof c7 "$FXWT" "{\"number\":7}" a.test.sh "$HOLLOWFIX" || exit 8
+    n=2
+    fixproof c7 "$FXWT" "{\"number\":7}" a.test.sh "$HOLLOWFIX" && exit 9
+    cardsteps c7 && jq -cs "$SPENTSTEPS" "$ST/cards.jsonl"'
+  [ "$RC" = 0 ] && [[ $WHY == *timeout* ]] && jq -se 'length == 2 and all(.[];
+    map([.step,.of,.issue,.result,.usage.output]) == [["judge","hollow",7,"ok",1],["judge","hollow",7,"failed",2]])' "$T/$CASE/run.out" >/dev/null \
+    || fail "hollow check spend (exit $RC, $WHY): $(cat "$T/$CASE/run.out")"
+  recok "$ST/cards.jsonl" "hollow check judge"
+}
+
 # Fixture for optproof()/speedproof() cases: main holds tests/slow.test.sh (recorded median 10 CPU s), tests/other.test.sh
 # and tests/helpers/old.sh. mainrun-cmd logs each file it is asked to run, fails on any non-*.test.sh file (such as a
 # sourced helper), and reports 10 CPU s on slow.test.sh when it contains "slow", 4 when "fast", and 2 on any other test.
@@ -180,13 +200,15 @@ t_pairtimes() {
     fail "stale CPU, mixed timings or a 15% saving passed: $(cat "$T/$CASE/run.out")"
 }
 
-# A measured brief must skip HEAD, but a corrupt profile must still run the target on HEAD.
+# Neither a measured profile nor an unreadable one should start a test run for the brief.
 t_pairbrief() {
   sp_setup
   fx_in '
     cd "$CONVEYOR_MAIN" || exit 1
     tests() { cat "$1.rerun" >> "$STUB/runs"; }
-    testfails() { echo "{\"okcases\":[{\"cases\":[\"one\",\"two\"]}]}"; }
+    printf "t_one() { :; }\nt_two() { :; }\n" > tests/slow.test.sh
+    git add tests/slow.test.sh && git commit -qm "two cases" || exit 1
+    echo "t_uncommitted() { :; }" >> tests/slow.test.sh
     brief() {
       local issue
       issue=$(jq -cn --argjson p "$1" '"'"'{sha:"abc",profile:$p,rootCause:"a:1",levers:["reuse"],
@@ -197,8 +219,8 @@ t_pairbrief() {
     brief "{\"file\":\"tests/slow.test.sh\",\"sha\":\"abc\",\"caseCount\":1,\"cases\":[{\"case\":\"hot\",\"sec\":7}]}" > "$STUB/measured" &&
       [ ! -e "$STUB/runs" ] && brief "\"bad\""'
   [ "$RC" = 0 ] && grep -q '"case":"hot".*"a:1".*"reuse".*"a".*"keep".*"wait"' "$STUB/measured" &&
-    [ "$(cat "$STUB/runs")" = $'fail\ttests/slow.test.sh' ] && grep -q 'HEAD run found 2 cases' "$T/$CASE/run.out" ||
-    fail "lost profile or wrong HEAD fallback: $(cat "$STUB/measured" "$T/$CASE/run.out")"
+    [ ! -e "$STUB/runs" ] && grep -q '2 case starts' "$T/$CASE/run.out" ||
+    fail "brief lost the profile, ran HEAD or missed case starts: $(cat "$STUB/measured" "$T/$CASE/run.out")"
 }
 
 sp_plan() {

@@ -87,7 +87,17 @@
   }
   // The rules the record c does not say were confirmed. An engine whose record has no onboarded key cannot save the
   // setup: it is never asked there.
-  const onbTodo = (c) => (own(c, 'onboarded') ? onbAsked(c).filter((k) => !list(c.onboarded && c.onboarded.rules).includes(k)) : []);
+  // The setup, the initial view and its count share one row probe during a synchronous paint.
+  let probe;
+  function onbTodo(c) {
+    if (!own(c, 'onboarded')) return [];
+    if (!probe || probe.record !== c || probe.view !== S.d) {
+      probe = { record: c, view: S.d, asked: onbAsked(c) };
+      window.queueMicrotask(() => { probe = null; });
+    }
+    const confirmed = list(c.onboarded && c.onboarded.rules);
+    return probe.asked.filter((k) => !confirmed.includes(k));
+  }
   // The steps of the rules asked (OB.keys): each of onbGroups with a rule asked, then Other rules with the rest.
   function onbSteps() {
     const groups = onbGroups(), named = groups.flatMap(([, ks]) => ks), rest = OB.keys.filter((k) => !named.includes(k));
@@ -651,7 +661,7 @@
     // Lanes, though, is drawn from the record in force (with its copied lanes, for the copied Cards at once): a change
     // there sends the lanes it changes (`lanes edit`, rules-lanes.js) and the host keeps the others, but lanes drawn for
     // the default's cap would hide those past it. Both draws draw every row, the step's rows shown: a row's own check (the Release suite's devbox
-    // check, which can lease a devbox) starts only when the step shown has its row at the machine in force (not one
+    // login check) starts only when the step shown has its row at the machine in force (not one
     // copied, not confirmed yet); else the draws are a probe (S.probe), whose Check the box is off (rules-suite.js).
     const lanes = keys.includes('lanes') && !set('lanes') ? onbCopy('lanes', c) : null, suite = set('suite') ? null : onbCopy('suite', c);
     // A copied Cards at once with no copied lanes (a preset's: its lanes are not copied) is not drawn in: a click there keeps Cards at once at
@@ -693,7 +703,13 @@
   function onbHead(dlg, c, steps, set) {
     const h = S.ctx.h;
     dlg.querySelector('.onboard-title').textContent = onbSetUp(c) ? `New rules for ${onbSlug()}` : `Set up Conveyor for ${onbSlug()}`;
-    const start = h('li', `onboard-start-step${OB.start ? '' : ' onboard-done'}`, `0. Starting preset or project: ${onbReviewOwn(c) ? 'None' : onbFromName() || 'Factory defaults'}`);
+    const start = h('li', `onboard-start-step${OB.start ? '' : ' onboard-done'}`);
+    const first = button(`0. Starting preset or project: ${onbReviewOwn(c) ? 'None' : onbFromName() || 'Factory defaults'}`, 'btn-quiet onboard-source', 'onboard-step-0', null, () => {
+      OB.step = 0;
+      onbBack();
+    });
+    first.disabled = S.busy;
+    start.append(first);
     if (OB.start) start.setAttribute('aria-current', 'step');
     dlg.querySelector('.onboard-steps').replaceChildren(start, ...steps.map(([name, ks], i) => {
       const li = h('li', ks.every(set) ? 'onboard-done' : null), go = button(`${i + 1}. ${name}`, 'onboard-step', `onboard-step-${i + 1}`, null, () => { OB.start = false; OB.step = i; onbDraw(); onbFocusStep(); });

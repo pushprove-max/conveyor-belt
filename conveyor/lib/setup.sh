@@ -339,7 +339,10 @@ setup() { # as SETUP_USAGE
     setup_q_run interactive late || return 1
   else
     setup_q_run need early || return 1
-    if [ -z "$bo" ]; then routeask || return; setup_q_run need route || return 1; fi
+    if [ -z "$bo" ] && [ ${#need[@]} = 0 ]; then
+      routeask || return
+      setup_q_run need route || return 1
+    fi
     setup_q_run need late || return 1
     setup_q_run need project || return 1
   fi
@@ -2256,11 +2259,14 @@ doctor() {
   # The control record setup writes (heldstart()): with none, the loop would queue every open issue. With one, the
   # open issues it holds.
   if [ ! -s "$CONTROL" ]; then no "the control record $CONTROL (with none, the loop queues every open issue)" "run /conveyor-belt:setup, which writes it with every open issue held"
-  elif c=$(ctl 2>/dev/null) \
-    && { if [ "$(_tracker_type)" = github ]; then e=$(gh_run --timeout 60 issue list --state open --limit 100000 --json number 2>/dev/null)
-         else e=$(TRACKER_TIMEOUT=60 tracker_openissues 2>/dev/null); fi; } \
+  elif ! c=$(ctl); then
+    no "cannot read the control record $CONTROL" "correct the record and run conveyor.sh doctor again"
+  elif { if [ "$(_tracker_type)" = github ]; then e=$(gh_run --timeout 60 issue list --state open --limit 100000 --json number)
+         else e=$(TRACKER_TIMEOUT=60 tracker_openissues); fi; } \
     && e=$(jq -e --argjson c "$c" '[.[].number | select(IN($c.held[]))] | length' <<<"$e"); then
     ok "$(heldline "$e")"
+  else
+    no_build "open issues not checked (cannot read the list)" "check access to the issue tracker and run conveyor.sh doctor again"
   fi
   [ -z "$build_held" ] || ok "Board-only hold is active ($bo_hold)"
   # The pack names test.main and the rule nightly is off (nightlyoff(), lib/control.sh): a note, as nothing is wrong.
@@ -2326,6 +2332,7 @@ doctor() {
     sw=$(seatwarns)
     while IFS= read -r e; do [ -z "$e" ] || echo "warning: $e"; done <<<"$sw"
     routes || { bad=1; build_bad=1; }
+    # routes accepts exit 0 even with an empty stream. askcheck requires an answer from askmodel at low effort.
     askcheck || { bad=1; build_bad=1; }
     doctorclaude
   fi

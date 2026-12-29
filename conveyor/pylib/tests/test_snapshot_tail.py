@@ -315,6 +315,7 @@ class Heals(unittest.TestCase):
                         {"dropped": {"time": "d", "why": "harm", "filed": "t-1", "ended": True, "state": "closed"}},
                         {"dropped": {"time": "c", "why": "harm", "filed": 100201, "ended": True, "state": "landed"}},{"dropped": {"time": "b"}}, {"dropped": {"time": "a"}}, {}],
             "droppedTotal": 6,
+            "droppedByReason": {"harm": 4},
             "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None, "fix": None,
             "fixable": {"ids": [], "estimate": 0.10}, "stepModels": None,
             **{key: {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": []}
@@ -364,6 +365,8 @@ class Heals(unittest.TestCase):
                 got = heals.healssnap(F(st), recs)
         ids = [x.get("id") for x in got["dropped"]]
         self.assertEqual(got["droppedTotal"], 265)
+        # Counting only loaded rows hid older fixes from the reason chips.
+        self.assertEqual(got["droppedByReason"], {"expired": 251, "harm": 6, "fixed": 8})
         self.assertEqual(len(got["dropped"]), 205)  # 200 newest regular + harm-5d + harm-30d + expired-harm-10d + fix-latest + both-harm-fix
         for must_keep in ("r000", "r199", "harm-5d", "harm-30d", "expired-harm-10d", "fix-latest", "both-harm-fix"):
             self.assertIn(must_keep, ids)
@@ -687,9 +690,11 @@ class Heals(unittest.TestCase):
             line = lambda c, n, s, **k: json.dumps({"card": c, "issue": n, "step": s, **k})
             recs = [line("whole-11", 11, "whole", result="kept"), line("whole-12", 12, "whole", result="none"),
                     line("whole-13", 13, "whole", result="failed"), line("whole-14", 14, "whole", result="unfiled")]
-            es = [{"dropped": {"time": "a", "why": "harm", "filed": i}} for i in (11, 12, 13, 14)]
+            # A Pick for me press neither keeps a finished issue busy nor closes one with no cards.
+            recs.extend(line(f"seats-{i}", i, "seats", result="ok") for i in (11, 15))
+            es = [{"dropped": {"time": "a", "why": "harm", "filed": i}} for i in (11, 12, 13, 14, 15)]
             got = heals.healsended(F(st), es, recs, "")
-        self.assertEqual(got, {"11": "closed", "12": "closed", "13": "closed", "14": "no record"})
+        self.assertEqual(got, {"11": "closed", "12": "closed", "13": "closed", "14": "no record", "15": "no record"})
 
     def test_map_read(self):
         """Bug caught: the test map a batch reads is taken otherwise than mapread(): lines of areas give each source

@@ -25,8 +25,8 @@ from .jqv import (
 )
 from .metrics import inn, landed, origin, r3, r4, share, spread, totals
 
-KIND = {"build": "build", "rebase": "build", "review": "review", "judge": "judge", "seats": "judge", "split": "judge", "grown": "judge", "fit": "judge", "relnotes": "judge", "fix": "fix", "warm": "fix",
-        **dict.fromkeys(PAST_CALLS, "judge")}
+KIND = {"build": "build", "rebase": "build", "review": "review", "whole": "judge", "judge": "judge", "seats": "judge", "split": "judge", "grown": "judge", "fit": "judge", "relnotes": "judge", "fix": "fix", "warm": "fix",
+        "ask": "judge", **dict.fromkeys(PAST_CALLS, "judge")}
 STEPSEC = {"slotWait": "slotSec", "build": "buildSec", "review": "reviewSec", "fix": "fixSec", "tests": "testSec", "landing": "landSec",
            "toPush": "pushSec", "queue": "queueSec"}
 
@@ -75,7 +75,11 @@ def runs(b, e, w):
 
 
 def ran(s):
-    return isinstance(s, dict) and (KIND.get(s.get("step")) is not None or s.get("step") == "test")
+    if not isinstance(s, dict):
+        return False
+    if s.get("step") == "whole":
+        return s.get("ran") is not False
+    return KIND.get(s.get("step")) is not None or s.get("step") == "test"
 
 
 def livestep(c, now):
@@ -100,7 +104,8 @@ def steps(cs, now, t0p):
         for s in each(c.get("steps")):
             if not ran(s):
                 continue
-            r = alt(s.get("ran"), s.get("sec"))
+            # A whole review's sec can include days since the parent's last line.
+            r = s.get("ran") if s.get("step") == "whole" else alt(s.get("ran"), s.get("sec"))
             al = r if isnum(r) else 0
             sec = max(0, al - (s["wait"] if isnum(s.get("wait")) else 0))
             if s.get("step") == "test" and not (sec > 0 and s.get("result") != "skipped"):
@@ -250,7 +255,7 @@ def daily(hs, cards):
     return [{"hs": d, "cs": [c for c in cards if c["_d"] == d[0]["day"]]} for d in group_by(hs, lambda h: h["day"])]
 
 
-def rates(cs, laterk, smp, pu, every, waits, now, t0w, t0p, week, prevw, cardusd):
+def rates(cs, laterk, smp, pu, every, waits, now, t0w, t0p, week, prevw, cardusd, asks=()):
     """rates($cs; $laterk; $smp; $pu; $every; $waits; $now; $t0w; $t0p; $week; $prevw; $cardusd)."""
     h0, hp = hstart(now), hstart(t0p)
     ended = []
@@ -260,6 +265,8 @@ def rates(cs, laterk, smp, pu, every, waits, now, t0w, t0p, week, prevw, cardusd
             if e >= t0p:
                 ended.append({**c, "_h": hstart(e), "_d": lday(e)})
     st = steps(cs, now, t0p)
+    # Standalone calls contribute dollars and running hours, but never count as cards.
+    st.extend(steps(asks, now, t0p))
     hrs = hours(table(st, ended, hp), hp, h0)
     c24 = h0 - 82800
     hs24, hp24 = [h for h in hrs if h["h"] >= c24], [h for h in hrs if c24 - 86400 <= h["h"] < c24]

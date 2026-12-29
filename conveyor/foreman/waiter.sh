@@ -61,6 +61,7 @@
 # one WATCHER DOWN wake and ends (the Stop hook's waiter delivers it at once; a held one leaves it in pending for the
 # next stop): the next hook of the session starts a
 # waiter again through the shim, which installs the project's commit again.
+# --revive wait first waits for waiter.lock after a takeover times out, unless a new waiter took over.
 # --revive starts the watchers again when they end while the session lives, by no off and no end of the session: a
 # waiter ended by a TERM from outside (onterm; at an engine update the hook it runs in can be ended so), one that moves
 # to a new install (its new copy may end before it runs them), one whose install is gone with no delivery, or one whose
@@ -102,9 +103,9 @@ SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/waiter.sh
 pending_check() {
   local t
   pending_fresh
-  t=$(bash "$FHERE/idle-fresh.sh" 2>/dev/null)
+  t=$(exec 7>&-; exec bash "$FHERE/idle-fresh.sh" 2>/dev/null)
   [[ ${t##*$'\n'} =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + ${t##*$'\n'}))
-  CHECKED=$(sed '$d' <<<"$t")
+  CHECKED=$(exec 7>&-; exec sed '$d' <<<"$t")
 }
 # IDLERE: idle.py's pattern of the end of an idle line, any form (idle-fresh.sh --text), for pending_run, which --check never runs. Read here at the
 # start, not at a relay: the install can be removed while the waiter runs, and its WATCHER DOWN wake must still go.
@@ -120,7 +121,7 @@ pending_check() {
 foreman "$SID" || exit 0
 # Terminal and native consumers call --pending under claim.lock.
 if [ "$MODE" = --pending ]; then
-  pending_check
+  pending_check || exit 1
   pending_run '' "$CHECKED"
   exit 0
 fi
@@ -153,10 +154,43 @@ native_session() {
   [ -n "$SID" ] && [ -f "$FD/delivery.json" ] \
     && jq -e --arg s "$SID" 'type == "object" and .session == $s' "$FD/delivery.json" >/dev/null 2>&1 7>&-
 }
+# scrub_launcher_env: unsets inherited parent session-reaping tokens (*_SPAWN_TOKEN, *_SESSION_ID, *_CONVERSATION_ID,
+# excluding CONVEYOR_*) inside detached subshells before p_execsid so host runners do not reap detached waiters.
+scrub_launcher_env() {
+  local v
+  while IFS= read -r v; do
+    case $v in
+      CONVEYOR_*) ;;
+      *_SPAWN_TOKEN | *_SESSION_ID | *_CONVERSATION_ID) unset -v -- "$v" 2>/dev/null || : ;;
+    esac
+  done < <(compgen -e 7>&- 9>&-)
+}
+# reviver: starts `waiter.sh --revive` (see the top) in a process group of its own, fd 7 and 9 closed (it holds no
+# waiter.lock and no claim.lock), its output nowhere, from this copy, or the newest one when this install is gone. The
+# signals onterm and deliver trap are set back first, as in handoff.
+reviver() {
+  [ -z "$terminal" ] || return 0
+  local s=$SELF
+  [ -f "$s" ] || s=$(newest)
+  (trap - TERM HUP INT PIPE EXIT; exec 7>&- 9>&-; scrub_launcher_env; p_execsid bash "$s" --revive "$@" <<<"$(jq -cn --arg s "$SID" '{session_id: $s}')" > /dev/null 2>&1) &
+}
+# Only a takeover that timed out waits for an inherited descriptor. A new waiter can win while we wait.
+wait_for_release() {
+  local current
+  while ! flock -w 1 "$FD/waiter.lock" true; do
+    { read -r current _ < "$FD/waiter.pid"; } 2>/dev/null && waiter_matches "$current" && return 1
+    foreman "$SID" || return 1
+    native_session || kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" 2>/dev/null || return 1
+  done
+}
 # --revive (see the top): the tries to start the watchers again, 10 at most, each after CONVEYOR_FOREMAN_REVIVE s.
 if [ "$MODE" = --revive ]; then
   for n in $(seq 0 10); do
-    sleep "${CONVEYOR_FOREMAN_REVIVE:-30}"
+    if [ "$n" = 0 ] && [ "${2:-}" = wait ]; then
+      wait_for_release || exit 0
+    else
+      sleep "${CONVEYOR_FOREMAN_REVIVE:-30}"
+    fi
     # Check waiter.lock before the slow liveness probe (native tick): otherwise a live waiter can expire and exit
     # while the probe returns 0 for the old lease, letting this reviver see the lock free and restart after expiry.
     [ -e "$FD/waiter.lock" ] && ! flock -n "$FD/waiter.lock" true 2>/dev/null && exit 0
@@ -219,11 +253,9 @@ else
       elif [ "$AFTER" = true ]; then log "the stop that follows a refused stop takes over from the waiter $old"
       else log "the stop takes over from the waiter $old of an earlier stop, whose hook the session may no longer read"; fi
     fi
-    # A waiter can take over 10 s to end on TERM (it stops its watchers, 5 s a group, or relays a wake): it gets KILL, as
-    # a stop that passes leaves no waiter. The watchers of a killed waiter stay in watchers.pid, which the orphans step
-    # below stops. The lock is still held 5 s after the KILL only by another process that inherited fd 7. When the KILL
-    # finds no process, the old waiter had ended, and another process holds the lock: a stop that read the same old
-    # waiter took it first (its waiter runs), or one that inherited fd 7.
+    # A waiter can take over 10 s to end on TERM (it stops its watchers, 5 s a group, or relays a wake). After
+    # KILL its watchers stay in watchers.pid for the orphans step below. Another stop can win the lock, or a child
+    # can still hold it. After 5 s more the hook passes and leaves the reviver to wait for the lock.
     # waiter.ending names the waiter told to end before its TERM: Pulse (hooks/units-fetch.sh) reads its watchers,
     # which it stops before it ends, as starting, not down, until this waiter writes its own waiter.pid.
     if waiter_matches "${old:-}" signal; then
@@ -236,7 +268,17 @@ else
       else
         log "the waiter $old had ended, and another process held waiter.lock for 10 s (a stop that took over first, or one that inherited fd 7)"
       fi
-      flock -w 5 7 || { log "waiter.lock is still held 5 s later by another process than the waiter $old; this stop passes"; exit 0; }
+      if ! flock -w 5 7; then
+        exec 7>&- # exclude this stop and its diagnostic children from the open files
+        holders=''
+        for p in $(p_holders "$FD/waiter.lock"); do
+          birth=$(p_started "$p") && cmd=$(ps -ww -o args= -p "$p") && p_alive "$p" "$birth" || continue
+          holders+=" $p $cmd"
+        done
+        log "waiter.lock is still held 5 s later by another process than the waiter $old; this stop passes; open by:${holders:- no process still visible}"
+        reviver wait
+        exit 0
+      fi
     fi
   fi
 fi
@@ -277,17 +319,6 @@ downfile() {
     printf '%s\n' "$1" > "$FD/watchers.down.$$" && mv -f "$FD/watchers.down.$$" "$FD/watchers.down"
   fi
 }
-# scrub_launcher_env: unsets inherited parent session-reaping tokens (*_SPAWN_TOKEN, *_SESSION_ID, *_CONVERSATION_ID,
-# excluding CONVEYOR_*) inside detached subshells before p_execsid so host runners do not reap detached waiters.
-scrub_launcher_env() {
-  local v
-  while IFS= read -r v; do
-    case $v in
-      CONVEYOR_*) ;;
-      *_SPAWN_TOKEN | *_SESSION_ID | *_CONVERSATION_ID) unset -v -- "$v" 2>/dev/null || : ;;
-    esac
-  done < <(compgen -e 7>&- 9>&-)
-}
 # handoff [<watcher left out>]: starts the waiter that listens until the next stop, on this one's lock (its fd 7), in
 # a process group of its own, its output nowhere (a hook's stderr open would hold the wake back), and names it in
 # waiter.pid before this one ends, so a stop that comes next finds it. The signals deliver ignores are set back first:
@@ -303,15 +334,6 @@ handoff() {
   if [ "$g" = "$p" ]; then log "the waiter $p that listens until the next stop is its own process group"
   else log "the waiter $p that listens until the next stop is not its own process group: its group is ${g:-gone}"; fi
   why="$why; the waiter $p listens until the next stop"
-}
-# reviver: starts `waiter.sh --revive` (see the top) in a process group of its own, fd 7 and 9 closed (it holds no
-# waiter.lock and no claim.lock), its output nowhere, from this copy, or the newest one when this install is gone. The
-# signals onterm and deliver trap are set back first, as in handoff.
-reviver() {
-  [ -z "$terminal" ] || return 0
-  local s=$SELF
-  [ -f "$s" ] || s=$(newest)
-  (trap - TERM HUP INT PIPE EXIT; exec 7>&- 9>&-; scrub_launcher_env; p_execsid bash "$s" --revive <<<"$(jq -cn --arg s "$SID" '{session_id: $s}')" > /dev/null 2>&1) &
 }
 if [ "$MODE" = --check ]; then
   foreman "$SID" || exit 0
@@ -352,11 +374,11 @@ ACK=$(mktemp "$FD/ack.XXXXXX") || { why='no temporary file could be made'; exit 
 deliver() {
   : > "$ACK"
   live
-  pending_check
-  local text; text=$(pending_run "$ACK" "$CHECKED") || return 1
+  pending_check || return 1
+  local text; text=$(exec 7>&-; pending_run "$ACK" "$CHECKED") || return 1
   # k: the stop sent-stop names, the turn the wake opens follows it: this stop's KEY, or for another hook (the
   # session's start) the transcript's last reply now, empty before the session's first one.
-  local k=$KEY; [ -n "$k" ] || k=$(stop_key "$TPATH")
+  local k=$KEY; [ -n "$k" ] || k=$(exec 7>&-; stop_key "$TPATH")
   trap '' TERM HUP INT PIPE
   printf '%s\n' "$text" >&2 || { why="its hook's stderr takes no wake (the session no longer reads it); the wake waits in pending, and the waiter its restarter starts relays it at the next stop"; stop_all; reviver; exit 0; }
   trap - PIPE
@@ -366,7 +388,7 @@ deliver() {
   while IFS= read -r f; do mv -f "$f" "$f.sent-$SID.$CONVEYOR_FOREMAN_SESSION_PID"; done < "$ACK"
   # Claude resumes on exit 2. The other CLIs can still refuse the relay's prompt.
   if [ -z "${CONVEYOR_INTERACTIVE_CLI:-}" ] && [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ]; then
-    timeout -k 1 2 bash "$FHERE/../../hooks/term-state.sh" claude UserPromptSubmit <<<"$IN" >/dev/null 2>&1 || true
+    timeout -k 1 2 bash "$FHERE/../../hooks/term-state.sh" claude UserPromptSubmit <<<"$IN" >/dev/null 2>&1 7>&- || true
   fi
   why='it delivered a wake'
 }
@@ -414,7 +436,7 @@ if [ -z "$MODE" ] && [ -n "$AFTER" ]; then
     to=${f##*.sent-} keep=true
     if [ "$lost" = false ] && [ "$to" = "$SID.$CONVEYOR_FOREMAN_SESSION_PID" ]; then keep=false
     elif [ "$lost" = false ] && [ -n "$SID" ] && [[ $to == "$SID".* ]]; then
-      [ -n "$opened" ] || { opened=false; wake_opened "$TPATH" "$sent" "$(head -n 1 "$FD/last-wake.txt" 2>/dev/null)" && opened=true; }
+      [ -n "$opened" ] || { opened=false; wake_opened "$TPATH" "$sent" "$(head -n 1 "$FD/last-wake.txt" 2>/dev/null)" 7>&- && opened=true; }
       [ "$opened" = false ] || keep=false
     fi
     if [ "$keep" = true ]; then mv -f "$f" "${f%.sent-*}"; else rm -f "$f"; fi

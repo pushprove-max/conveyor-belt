@@ -318,7 +318,7 @@ relask() { # <prompt> <file>
   local c d s rc
   c=$(ctl 2>/dev/null) || c=''
   d=$(mktemp -d) || { echo "no scratch folder"; return 1; }
-  s=$(askmodel "$d" "$RELNOTES_TIMEOUT" medium "$c" "$1"); rc=$?
+  s=$(ASKSPEND=release-prep askmodel "$d" "$RELNOTES_TIMEOUT" medium "$c" "$1"); rc=$?
   [ -z "$s" ] || { rm -rf "$d"; echo "$s"; return 1; }
   [ "$rc" = 0 ] && [ -n "$(tr -d '[:space:]' < "$d/answer" 2>/dev/null)" ] && cp "$d/answer" "$2" \
     || { rm -rf "$d"; echo "the model gave no notes (exit $rc; 124 is the ${RELNOTES_TIMEOUT}s timeout)"; return 1; }
@@ -870,7 +870,7 @@ release() { # <version>
   # it), which must hold the files checked. Only $pr, the
   # one read above, is merged (exit 2 when another is open now), so the merge checked is the one made.
   if [ -n "$pr" ]; then
-    out=$(prmerge release "$pr" 2>&1); rc=$?
+    out=$(prmerge release "$pr" "" "$sha" 2>&1); rc=$?
     [ $rc = 0 ] || [ $rc = 3 ] || { echo "conveyor: release: refused, nothing tagged or released: the landing pull request was not merged: ${out:0:600}" >&2; return 1; }
     printf '%s\n' "$out"
     m=$(relatmerge "$pr") || { echo "conveyor: release: refused, nothing tagged or released: $m" >&2; return 1; }

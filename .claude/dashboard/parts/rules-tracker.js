@@ -114,7 +114,7 @@
         authRefs: [], activeCards: 0, activeCardIds: [], detected: null, remoteUrl: null,
         testResult: null, testTime: null, testing: false, detecting: false, saving: false,
         codeTab: 'pack', advOpen: false, armed: false, armTimer: null, error: null, notice: null,
-        template: 'Agile', removingRef: null,
+        removingRef: null,
       });
     }
     return STORE.get(repo);
@@ -130,7 +130,7 @@
     gitlab: (out) => { out.host ||= 'gitlab.com'; if (out.useWorkItems === undefined) out.useWorkItems = true; },
     'azure-devops': (out) => {
       out.workItemType ||= 'Issue';
-      out.stateMap = Object.assign({ open: 'New, Active', closed: 'Closed', notPlanned: 'Removed' }, out.stateMap || {});
+      out.stateMap = { ...ADO_PRESETS.Agile, ...out.stateMap };
       if (!Array.isArray(out.markdownFields)) out.markdownFields = ['System.Description'];
     },
     linear: (out) => {
@@ -149,52 +149,7 @@
     return out;
   }
 
-  function cleanStateMap(src, keys) {
-    const sm = {};
-    if (src) keys.forEach((k) => { const v = src[k] && String(src[k]).trim(); if (v) sm[k] = v; });
-    return Object.keys(sm).length ? sm : null;
-  }
-
-  const copyIf = (t, src, keys) => keys.forEach((k) => { if (src[k]) t[k] = src[k]; });
-  const copyVis = (t, src) => { if (src.visibility === 'public' || src.visibility === 'private') t.visibility = src.visibility; };
-
-  const PACK_BUILDERS = {
-    github(t, d) {
-      if (d.host && d.host !== 'github.com') t.host = d.host;
-      copyIf(t, d, ['repo', 'authRef']); copyVis(t, d);
-      if (typeof d.closeOnPush === 'boolean') t.closeOnPush = d.closeOnPush;
-    },
-    gitlab(t, d) {
-      if (d.host && d.host !== 'gitlab.com') t.host = d.host;
-      copyIf(t, d, ['repo', 'authRef']); copyVis(t, d);
-      if (typeof d.useWorkItems === 'boolean') t.useWorkItems = d.useWorkItems;
-    },
-    'azure-devops'(t, d) {
-      copyIf(t, d, ['org', 'project', 'repo', 'workItemType', 'areaPath', 'authRef']);
-      if (Array.isArray(d.markdownFields) && d.markdownFields.length) t.markdownFields = d.markdownFields.filter(Boolean);
-      const sm = cleanStateMap(d.stateMap, ['open', 'closed', 'notPlanned']);
-      if (sm) t.stateMap = sm;
-    },
-    linear(t, d) {
-      copyIf(t, d, ['team', 'project', 'authRef']);
-      if (typeof d.syncPriority === 'boolean') t.syncPriority = d.syncPriority;
-      const sm = cleanStateMap(d.stateMap, ['done', 'canceled']);
-      if (sm) t.stateMap = sm;
-      t.forge = d.forge || 'auto';
-    },
-    local(t, d) {
-      t.storage = d.storage || 'state';
-      if (t.storage === 'repo') { t.path = d.path || '.conveyor/issues'; t.autoCommit = !!d.autoCommit; }
-      t.forge = d.forge || 'none';
-    },
-  };
-
-  // Build schema-valid .conveyor/project.json tracker block (never includes secrets or UI-only keys).
-  function toPackTracker(d) {
-    const t = { type: d.type };
-    if (PACK_BUILDERS[d.type]) PACK_BUILDERS[d.type](t, d);
-    return t;
-  }
+  let toPackTracker;
 
   function defaultDraftFor(type, st, repo) {
     const det = st.detected && typeof st.detected === 'object' ? st.detected : {};
@@ -209,24 +164,26 @@
     return fromTracker((byType[type] || byType.local)());
   }
 
+  function savedAuth(tracker, refs) {
+    const p = provOf(tracker.type);
+    const authRef = tracker.authRef || '';
+    const found = refs.find((r) => r.ref === authRef);
+    if (found) return { authRef, authMethod: found.method, envVar: found.envVar || p.defaultEnv };
+    if (tracker.type === 'local') return { authRef: '', authMethod: 'cli', envVar: '' };
+    return { authRef, authMethod: p.cliLabel ? 'cli' : 'env', envVar: p.defaultEnv };
+  }
+
   function syncAuthFromSaved(st) {
-    const p = provOf(st.draft.type);
-    const ref = st.draft.authRef || '';
-    const found = st.authRefs.find((r) => r.ref === ref);
-    if (found) {
-      st.authMethod = found.method;
-      st.authRef = found.ref;
-      st.envVar = found.envVar || p.defaultEnv;
-    } else if (st.draft.type === 'local') {
-      st.authMethod = 'cli';
-      st.authRef = '';
-      st.envVar = '';
-    } else {
-      st.authMethod = p.cliLabel ? 'cli' : 'env';
-      st.authRef = ref || '';
-      st.envVar = p.defaultEnv;
-    }
+    Object.assign(st, savedAuth(st.draft, st.authRefs));
     st.tokenDraft = '';
+  }
+
+  function savedToken(st, ref) {
+    return st.authRefs.find((r) => r.ref === ref && r.type === st.draft.type && r.method === 'token' && r.token);
+  }
+
+  function needsToken(st) {
+    return st.authMethod === 'token' && !st.tokenDraft.trim() && !savedToken(st, st.draft.authRef);
   }
 
   function buildAuthPreview(st) {
@@ -246,8 +203,8 @@
       entry.envVar = (st.envVar || p.defaultEnv).trim();
     } else {
       entry.method = 'token';
-      const found = st.authRefs.find((r) => r.ref === ref && r.method === 'token' && r.token);
-      if (st.tokenDraft) entry.token = '**** (masked on save; saved to 0600 file only)';
+      const found = savedToken(st, ref);
+      if (st.tokenDraft.trim()) entry.token = '**** (masked on save; saved to 0600 file only)';
       else if (found) entry.token = `${found.token} (keep existing or enter new token)`;
       else entry.token = '**** (saved to 0600 file only)';
     }
@@ -257,8 +214,10 @@
   function isDirty(st) {
     if (!st.draft) return false;
     if (st.tokenDraft.trim()) return true;
-    const savedNorm = JSON.stringify(toPackTracker(st.saved));
-    const draftNorm = JSON.stringify(toPackTracker(st.draft));
+    const auth = savedAuth(st.saved, st.authRefs);
+    if (st.authMethod !== auth.authMethod || st.envVar !== auth.envVar) return true;
+    const savedNorm = JSON.stringify(toPackTracker(st.saved, st.saved));
+    const draftNorm = JSON.stringify(toPackTracker(st.draft, st.saved));
     return savedNorm !== draftNorm;
   }
 
@@ -284,8 +243,7 @@
     if (!d) return '';
     const belt = Array.isArray(d.beltSteps) ? d.beltSteps.map((x) => `${x.issue}:${x.step}:${x.landed ? 1 : 0}`).join(',') : '';
     const on = Array.isArray(d.onBelt) ? d.onBelt.join(',') : '';
-    const rd = S.read == null ? '' : String(S.read);
-    return `${d.repo}|${rd}|${d.building ?? ''}|${on}|${belt}`;
+    return `${d.repo}|${d.building ?? ''}|${on}|${belt}`;
   }
 
   function loadConfig(repo, refresh) {
@@ -310,6 +268,8 @@
         st.configured = !!d.configured;
         st.saved = fromTracker(d.tracker || { type: 'github' });
         st.authRefs = Array.isArray(d.authRefs) ? d.authRefs : [];
+        st.authError = d.authError;
+        st.cardsError = d.cardsError;
         st.activeCards = typeof d.activeCards === 'number' ? d.activeCards : 0;
         st.activeCardIds = Array.isArray(d.activeCardIds) ? d.activeCardIds : [];
         st.detected = d.detected || null;
@@ -331,11 +291,7 @@
     const st = stateOf(repo);
     if (!st.loaded || st.loading) return;
     const curKey = snapKeyOf();
-    if (!curKey || curKey === st.snapKey) return;
-    const curBelt = curKey.split('|').slice(2).join('|');
-    const prevBelt = st.snapKey ? st.snapKey.split('|').slice(2).join('|') : '';
-    if (st.activeCards > 0 || curBelt !== prevBelt) loadConfig(repo, true);
-    else st.snapKey = curKey;
+    if (curKey && curKey !== st.snapKey) loadConfig(repo, true);
   }
 
   function redrawTracker(st) {
@@ -401,7 +357,7 @@
     if (st.testing || !st.isAdmin) return;
     st.testing = true; st.error = null; st.notice = null;
     redrawTracker();
-    const body = { repo, tracker: toPackTracker(st.draft) };
+    const body = { repo, tracker: toPackTracker(st.draft, st.saved) };
     const auth = buildAuthPayload(st);
     if (auth) body.auth = auth;
     apiJson('/api/tracker/test', {
@@ -414,7 +370,7 @@
         st.error = r.data.error || `Connection test failed (HTTP ${r.status}).`;
       } else {
         st.testResult = r.data;
-        st.testTime = new Date().toLocaleTimeString();
+        st.testTime = Date.now();
       }
       redrawTracker();
     }).catch(() => {
@@ -453,7 +409,7 @@
 
   function runSave(repo) {
     const st = stateOf(repo);
-    if (st.saving || !st.isAdmin || !isDirty(st)) return;
+    if (st.saving || !st.isAdmin || !isDirty(st) || needsToken(st)) return;
     const switching = isSwitching(st);
     if (switching && st.activeCards > 0) return;
     if (switching && !st.armed) {
@@ -465,7 +421,7 @@
     }
     clearArm(st);
     st.saving = true; st.error = null; st.notice = null;
-    const packTracker = toPackTracker(st.draft), auth = buildAuthPayload(st);
+    const packTracker = toPackTracker(st.draft, st.saved), auth = buildAuthPayload(st);
     if (auth && !packTracker.authRef) packTracker.authRef = auth.ref;
     const body = auth ? { repo, tracker: packTracker, auth } : { repo, tracker: packTracker };
     redrawTracker();
@@ -516,11 +472,12 @@
     const oldName = provOf(st.saved.type).name, blocked = switching && st.activeCards > 0;
     if (disc) disc.disabled = !dirty || st.saving;
     delete save.dataset.armed;
-    if (!dirty) {
+    if (!dirty || needsToken(st)) {
       save.disabled = true;
       save.className = 'btn tracker-btn-primary';
       save.textContent = 'Save tracker settings';
-      note.textContent = `Saved configuration active for ${repo} (${pname}).`;
+      note.replaceChildren();
+      fillText(note, dirty ? 'Enter your token to save the tracker settings.' : `Saved configuration active for ${repo} (${pname}).`);
     } else if (blocked) {
       save.disabled = true;
       save.className = 'btn';
@@ -550,7 +507,7 @@
     const root = el && el.closest ? el.closest('.tracker-set') : null;
     if (!root) return;
     const pre = root.querySelector('.tracker-code-block');
-    if (pre) pre.textContent = st.codeTab === 'pack' ? JSON.stringify({ tracker: toPackTracker(st.draft) }, null, 2) : buildAuthPreview(st);
+    if (pre) pre.textContent = st.codeTab === 'pack' ? JSON.stringify({ tracker: toPackTracker(st.draft, st.saved) }, null, 2) : buildAuthPreview(st);
     syncSaveBar(root.querySelector('.tracker-save-bar'), repo, st);
   }
 
@@ -698,13 +655,20 @@
     return grid;
   }
 
+  function azureTemplate(map) {
+    return Object.keys(ADO_PRESETS).find((name) =>
+      Object.entries(ADO_PRESETS[name]).every(([key, value]) => map[key].split(',').map((s) => s.trim()).join(', ') === value)
+    ) || 'Custom';
+  }
+
   function renderAdvanced(h, repo, st) {
     const d = st.draft, ro = !st.isAdmin;
     const det = h('details', 'tracker-adv');
     det.open = !!st.advOpen;
     det.addEventListener('toggle', () => { st.advOpen = det.open; });
     const sum = h('summary', null, 'Advanced mapping & defaults');
-    const chipTxt = d.type === 'azure-devops' ? `${st.template} workflow` : d.type === 'linear' ? `Done: ${(d.stateMap && d.stateMap.done) || 'Done'}` : d.type === 'local' ? 'Zero network calls' : 'Defaults active';
+    const template = d.type === 'azure-devops' && azureTemplate(d.stateMap);
+    const chipTxt = d.type === 'azure-devops' ? `${template} workflow` : d.type === 'linear' ? `Done: ${(d.stateMap && d.stateMap.done) || 'Done'}` : d.type === 'local' ? 'Zero network calls' : 'Defaults active';
     sum.append(chipOf(st, chipTxt, 'quiet'));
     const body = h('div', 'tracker-adv-body tracker-form-grid');
     if (d.type === 'github') {
@@ -720,7 +684,7 @@
     } else if (d.type === 'azure-devops') {
       const sm = d.stateMap || (d.stateMap = Object.assign({}, ADO_PRESETS.Agile));
       body.append(
-        makeField(h, 'Process template preset', selectInput(h, repo, st, 'tracker-ado-preset', [['Agile', 'Agile (New / Active -> Closed / Removed)'], ['Basic', 'Basic (To Do / Doing -> Done)'], ['Scrum', 'Scrum (New / Approved / Committed -> Done / Removed)']], st.template, ro, (v) => { st.template = v; d.stateMap = Object.assign({}, ADO_PRESETS[v]); clearArm(st); redrawTracker(st); })),
+        makeField(h, 'Process template preset', selectInput(h, repo, st, 'tracker-ado-preset', [['Agile', 'Agile (New / Active -> Closed / Removed)'], ['Basic', 'Basic (To Do / Doing -> Done)'], ['Scrum', 'Scrum (New / Approved / Committed -> Done / Removed)'], ...(template === 'Custom' ? [['Custom', 'Custom']] : [])], template, ro, (v) => { d.stateMap = Object.assign({}, ADO_PRESETS[v]); clearArm(st); redrawTracker(st); })),
         makeField(h, 'Work item type', textInput(h, repo, st, 'tracker-wit', d.workItemType, 'Issue', ro, (v) => { d.workItemType = v; clearArm(st); })),
         makeField(h, 'Open states (comma-separated)', textInput(h, repo, st, 'tracker-sm-open', sm.open, 'New, Active', ro, (v) => { sm.open = v; clearArm(st); })),
         makeField(h, 'Closed state', textInput(h, repo, st, 'tracker-sm-closed', sm.closed, 'Closed', ro, (v) => { sm.closed = v; clearArm(st); })),
@@ -771,7 +735,7 @@
     const box = h('div', 'tracker-test-box');
     const head = h('div', 'tracker-test-head');
     const title = h('div');
-    title.append(h('strong', null, 'Connection verification'), h('span', 'tracker-hint tracker-ts', st.testing ? 'Running tracker test…' : st.testTime ? `Last checked ${st.testTime}` : 'Not checked yet'));
+    title.append(h('strong', null, 'Connection verification'), h('span', 'tracker-hint tracker-ts', st.testing ? 'Running tracker test…' : st.testTime ? `Last checked ${window.DASH_APP.stamp(st.testTime, { seconds: true })}` : 'Not checked yet'));
     head.append(title);
     if (st.isAdmin) {
       const onTest = typeof st.onTest === 'function' ? st.onTest : () => runTest(repo);
@@ -857,7 +821,7 @@
     });
     head.append(hl, seg);
     const pre = h('pre', 'tracker-code-block');
-    pre.textContent = st.codeTab === 'pack' ? JSON.stringify({ tracker: toPackTracker(st.draft) }, null, 2) : buildAuthPreview(st);
+    pre.textContent = st.codeTab === 'pack' ? JSON.stringify({ tracker: toPackTracker(st.draft, st.saved) }, null, 2) : buildAuthPreview(st);
     sec.append(head, pre);
     return sec;
   }
@@ -886,7 +850,14 @@
   }
 
   function renderBanners(h, repo, st, set) {
-    if (st.error) { const er = h('div', 'tracker-banner tracker-banner-bad'); er.setAttribute('role', 'alert'); er.textContent = st.error; set.append(er); }
+    const errors = [st.error, st.authError && `Could not read credential profiles. ${st.authError}`,
+      st.cardsError && `Could not read running cards. ${st.cardsError}`];
+    for (const error of errors.filter(Boolean)) {
+      const er = h('div', 'tracker-banner tracker-banner-bad');
+      er.setAttribute('role', 'alert');
+      fillText(er, error);
+      set.append(er);
+    }
     if (st.notice) { const ok = h('div', 'tracker-banner tracker-banner-ok'); ok.setAttribute('role', 'status'); ok.textContent = st.notice; set.append(ok); }
     if (st.activeCards > 0) {
       const warn = h('div', 'tracker-banner tracker-banner-warn');
@@ -964,6 +935,7 @@
     const repo = S && S.d ? S.d.repo : null;
     const set = h('section', 'rules-set tracker-set');
     set.dataset.set = 'tracker';
+    set.dataset.find = ['Issue tracker', 'Auth profiles', 'Advanced mapping & defaults', ...PROVIDERS.map((p) => p.name)].join('\n').toLowerCase();
     if (!repo) {
       set.append(h('h4', 'rules-set-name', 'Issue tracker'), h('p', 'rules-set-what', 'Select a project to view or edit its issue tracker.'));
       return set;
@@ -990,6 +962,7 @@
   }
 
   window.DASH_APP.part('rules-tracker', (shared) => {
+    ({ toPackTracker } = window.DASH_APP.use('rules-tracker-pack', shared));
     ({ S, ARM_MS, button, draw, relength } = shared);
     return { rulesTracker, ensureTrackerLoaded, trackerToPack: toPackTracker,
       trackerForm: { PROVIDERS, provOf, fromTracker, defaultDraftFor, syncAuthFromSaved, toPackTracker, buildAuthPayload, renderProviderCard, renderConnection, authControls, makeField, selectInput, renderAdvanced, renderTestBox, clearArm, apiJson } };

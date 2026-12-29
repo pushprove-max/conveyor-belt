@@ -329,6 +329,26 @@ class AzdoDriverApiTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return drv, calls
 
+    def test_missing_hand_closed_children_are_not_reported_open(self):
+        parent = {"id": 1, "fields": {"System.State": "Active"}, "relations": [
+            {"rel": "System.LinkTypes.Hierarchy-Forward", "url": f"https://dev.azure.com/acme/proj/_apis/wit/workItems/{i}"}
+            for i in (2, 3, 4)]}
+        drv = AzdoTracker(org="acme", project="proj", env={"AZDO_PAT": "test"})
+        children = {"value": [{"id": i, "fields": {"System.State": "Closed"}} for i in (2, 3)]}
+        # A Task outside the parent's state map must neither block the list nor count as closed.
+        children["value"].append({"id": 4, "fields": {"System.WorkItemType": "Task", "System.State": "In Progress"}})
+        with mock.patch.object(drv, "_fetch_team_members", return_value=frozenset()), mock.patch.object(
+            drv, "_request_json", side_effect=[
+                parent, children, {"workItems": [{"id": 1}]}, {"value": [parent]}, children,
+                {"workItems": []}, parent, {"value": []},
+            ]
+        ) as request:
+            self.assertEqual([p["open"] for p in drv.get_issue(1)["parts"]], [False, False, True])
+            self.assertEqual(request.call_args.kwargs["body"]["ids"], [2, 3, 4])
+            self.assertEqual([p["open"] for p in drv.list_issues()[0]["parts"]], [False, False, True])
+            with self.assertRaisesRegex(TrackerError, "omitted children"):
+                drv.get_issue(1)
+
     def test_list_issues_batches_200_maps_fields_and_post_filters_tags(self):
         # Bug caught: WIQL hydration exceeding 200 IDs/batch, CONTAINS matching P10 for P1, or wrong hierarchy/owner mapping.
         ids = list(range(1, 402))  # 401 -> batches of 200, 200, 1
@@ -340,7 +360,11 @@ class AzdoDriverApiTests(unittest.TestCase):
                 wiql_queries.append(body["query"])
                 self.assertIn("[System.TeamProject] = 'proj'", body["query"])
                 self.assertIn("[System.AreaPath] UNDER 'proj\\Team'", body["query"])
+                if "EVER [System.State] = 'Closed'" in body["query"]:
+                    return _FakeResp({"workItems": [{"id": 1}]})
                 return _FakeResp({"workItems": [{"id": i} for i in ids]})
+            if "/workitems/1/updates?" in url:
+                return _FakeResp({"value": [{"fields": {"System.State": {"oldValue": "Closed", "newValue": "Active"}}}]})
             if "/_apis/wit/workitemsbatch" in url:
                 self.assertNotIn("fields", body)
                 self.assertEqual(body["$expand"], "Relations")
@@ -403,6 +427,9 @@ class AzdoDriverApiTests(unittest.TestCase):
         self.assertEqual(batch_sizes, [200, 200, 1])
         self.assertEqual(len(all_items), 401)
         first, second, third = all_items[0], all_items[1], all_items[2]
+        # A reopened work item used to bypass the owner hold. Only its updates should be read.
+        self.assertEqual(first["stateReason"], "REOPENED")
+        self.assertIsNone(second["stateReason"])
         self.assertEqual(first["key"], "#1")
         self.assertEqual(first["url"], "https://dev.azure.com/acme/proj/_workitems/edit/1")
         self.assertEqual(first["body"], "## Heading\n\nBody")

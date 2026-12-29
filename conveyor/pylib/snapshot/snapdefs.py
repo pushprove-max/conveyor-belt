@@ -6,7 +6,7 @@ who opened its issue, a landed card's row and the forecast). The comments in lib
 import math
 import time
 
-from ..rowsview import jkey
+from ..rowsview import issuepick, jkey
 from . import cards
 from .cards import seatsof
 from .jqv import (
@@ -121,7 +121,9 @@ class Snap:
         self.all0, self.waits = i["all"][0], i["all"][1]
         self.iss, self.mx, self.tracks = i["iss"], i["max"], {}
         self.tac, self.tid = i["tt"]["tac"], i["tt"]["tid"]
-        self.runsOf = runsof(self.all0)
+        # Keep manual seat choices in all0 for spend, outside the card runs and the belt.
+        runs = [c for c in self.all0 if not issuepick(c.get("card"), c.get("issue"))]
+        self.runsOf = runsof(runs)
         self.laterk = {tostring(k["card"]): True for r in self.runsOf.values() for k in r[:-1]}
         running = self.h.get("pushing")
         if g(running, "stale"):
@@ -136,7 +138,7 @@ class Snap:
             state = waiting
         self.un = {jkey(g(u, "sha")): state if g(u, "card") in carried else waiting for u in each(self.h.get("unpushed"))}
         self.open_numbers = {jkey(y.get("number")) for y in self.iss or []}
-        self.c = [self.after(dict(c)) for c in self.all0 if not truth(g(c, "x", "retried"))]
+        self.c = [self.after(dict(c)) for c in runs if not truth(g(c, "x", "retried"))]
         self.bycard = {c.get("card"): {"s": c.get("startedAt"), "e": g(c, "x", "endAt"), "from": g(c, "x", "from")} for c in self.all0}
         froms = {g(c, "x", "from") for c in self.all0 if isinstance(g(c, "x", "from"), str)}
         self.rowof = {c.get("card"): c for c in self.all0 if c.get("card") in froms}

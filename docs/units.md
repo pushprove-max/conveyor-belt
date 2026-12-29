@@ -188,6 +188,7 @@ right-aligned and the title is what gives way.
      the line has no room for that, the cost shows as `$4.10+`, and the dollars and the gap go on a line under it.
   2. The step line: the step that runs and where the card is in its steps, with its review round when it has one
      (`Review · step 2 of 6 · round 1`), then a bar of 10 cells for the steps done: `▰` for done, `▱` for to come.
+     The Board and Pulse show Lint, Fit or Test while that check runs. The first review round appears when the review starts.
      A project with the rule "Skip the Test step" on counts 5 steps. In the terminal, the pane shows a spinner before
      this line while the step runs. In the Code tab of Claude Desktop, it shows one native bar and no spinner (see
      [The pane](#the-pane)).
@@ -359,6 +360,8 @@ A word wider than the pane breaks between whole characters.
   the problem leaves the count. A line in the file that already has `filed as #<n>`, `filed as conveyor-belt #<n>`,
   or `filed as <owner>/conveyor-belt#<n>` (with words before its evidence) is not counted; an issue of another
   repository stays in the count.
+  When Pulse shows more than one Foreman, each starts on a new line with its project names, then its state
+  and the reason if it is not listening.
 - **`[ Machine details ]`**: closed at first. Click it, or press `m` while the pane has the focus, to open or close it.
   It shows the session that has the Foreman role, the waiter and the watchers, the link to the plugin problems file,
   the test map line and the weekly limit. When the link is wider than the pane, the pane shows `its file: see /pulse`
@@ -489,7 +492,8 @@ tab, with its answer. After Hold, the line also has an `[ Undo ]` button. Close 
 When the board comes from the Board's live feed, an action on a card goes only to the computer and main checkout
 where the feed read the card. When the host file reads that project on another computer or in another checkout,
 nothing is sent, and the line names the two places. When the project's engine is too old to make this check, nothing
-is sent, and the line says to use the Board.
+is sent, and the line says to use the Board. If the check for action support fails, the line gives the reason.
+Try the action again to repeat the check.
 
 A card that waits for your yes to a visible change shows two pictures, side by side when the pane is wide enough:
 Before, the screen at the card's base commit, and After, the screen with the card's change. They are the first
@@ -498,8 +502,8 @@ its place: `Before: 4958fb6` (the base commit) or `After: the card's change`. `B
 snapshot gives no base commit. When the card kept no pictures, as in a project that takes no screenshots, the two
 texts show. That text shows when the picture is not there, while it is copied, when it is not a PNG file, when it is over 4096 pixels on a side, and when the
 pictures on the tab are over 2 MiB together. When the snapshots come from a build machine, each picture is copied
-first to `~/.cache/conveyor/units/<card>/`. Only your user can read the copy. A picture that did not come is asked for again
-a minute later.
+first to `~/.cache/conveyor/units/<card>/`. Only your user can read the copy. If the mod cannot get or read a
+picture, it shows the reason below the picture's text. It tries again a minute later.
 
 ### The actions tab
 
@@ -789,8 +793,8 @@ is on now, all in one command (over `ssh` when the records are on a build machin
 open between checks).
 When a record's checksum changes, a fetch starts at once, and that record's snapshot is built new for it
 (`conveyor.sh snapshot --fresh`), so a card started, a step, a landing or a block shows within about 5 seconds, plus
-the time that build takes. If that fetch fails or brings no snapshot for the record, the next check asks for it
-again, though its checksum has not changed since. Any other check that finds no change fetches nothing. When a project is pinned to an older engine
+the time that build takes. If that fetch fails or brings no snapshot for the record, the mod tries again when
+a checksum changes or at the next minute poll. When a project is pinned to an older engine
 whose fetch script has no `stamp` mode or no `capabilities` subcommand (including v1.60.0), the mod skips this check for it.
 
 The Foreman row follows the Foreman's folder at once: each second the mod looks at the write times of its role mark
@@ -850,12 +854,19 @@ parts `/pulse` and the pane draw, so the Tests page's history does not grow it. 
 own settings, not the session's: the Board's folder outside the project checkout (`conveyor.sh state-dir --dashboard`, or `dashboard/` in the state folder on an older engine). When it cannot be named (no Board
 job here, or no state folder), each poll asks again, the board is read from the host, and a line under it says
 `units: the live feed's folder was not found (no Board job here, or its state folder cannot be named); reading the host`.
-While that file is fresh (written in the last 30 s), the board is read from it: once a second the mod looks at it, and
+The Board refreshes the file's date even when its contents stay the same. Pulse shows a new action
+at once. Changes to figures alone wait for the next feed update, every 10 s.
+While that file is fresh (updated in the last 30 s) and the stream is live, the mod reads the board from it. Once a second the mod looks at it, and
 a file that changed is drawn at once (a rewrite that only moved its heartbeat, `stream.heardAt`, is not built into a
 board again), so a card's step or a control change is in the views within about 2 seconds; the minute's fetch then
 asks no host for the snapshots, nor for the test map when the feed has it (below); it still reads the lanes. A stream that is down keeps its last board, with a note under it:
-`units: the live stream is down (<why>); the board is as <host> was at <time>`. That note is only for a feed or ssh
-that is down. When a project's snapshot takes too long to make again, the stream stays live, and while the snapshot is
+`units: the live stream is down (<why>); the board is as <host> was at <time>`. While the stream is down, the mod
+checks the host every 5 seconds for changes. It reads snapshots from the host when a checksum changes and at
+each minute poll. If the host does not answer, the mod keeps the board from the feed and shows the read error.
+If only one project fails, the mod keeps that project's snapshot from the feed and says how old it is.
+The other projects show the rows the host sent.
+
+When a project's snapshot takes too long to make again, the stream stays live, and while the snapshot is
 more than a minute behind a note says `units: the <repo> snapshot is rebuilding (<n>m behind; counts are live)`, also
 when the feed of another project is down. In the pane, these notes show right above BUILD MATRIX, one for each
 project whose snapshot is behind. While the snapshot says that project's loop builds a card (its
@@ -909,7 +920,7 @@ Then three reads on this machine:
 
 ## When something cannot be read
 
-A snapshot that cannot be read is one plain note in every view, and nothing from an earlier fetch:
+When neither the host nor the feed gives a snapshot, every view shows one note:
 `units: the Conveyor snapshot cannot be read (<why>)`, where the reason is one of `<host> is unreachable`,
 `<host> did not answer in time`, `<host> gave no snapshot`,
 `this machine has no host file at <paths looked at>`, `the host file is not understood`,

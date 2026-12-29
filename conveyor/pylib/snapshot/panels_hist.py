@@ -24,6 +24,8 @@ from .jqv import (
     r4,
     sort_by,
 )
+from .snapcost import limitpoints
+from .timerates import hstart
 
 
 def _landed_sum(obj):
@@ -178,15 +180,12 @@ def _limproj(records, lim_obj, nowt):
     u = lim_obj.get("usedPct") if isinstance(lim_obj, dict) and isnum(lim_obj.get("usedPct")) else None
     rat = lim_obj.get("resetsAt") if isinstance(lim_obj, dict) and isinstance(lim_obj.get("resetsAt"), str) else None
     at_ts = fromdate_or(rat) if rat is not None else None
-    if u is None or rh == 0:
+    samples = [g(r, "snap", "metrics", "limitReadings24h") for r in records or []]
+    if u is None or rh == 0 or any(not isinstance(rows, list) for rows in samples):
         return {"ptsPerHour": None, "projectedPct": None, "hoursToReset": None}
-    pts_vals = []
-    for r in records or []:
-        proj = g(r, "snap", "metrics", "projection")
-        pv = g(proj, "limitPts24h") if isinstance(proj, dict) else None
-        if isnum(pv):
-            pts_vals.append(pv)
-    p = (0 if not pts_vals else add(pts_vals)) / rh
+    start = hstart(nowt) - 23 * 3600
+    readings = (row for rows in samples for row in rows if start <= row[0] <= nowt)
+    p = limitpoints(readings) / rh
     h = None if at_ts is None else max((at_ts - nowt) / 3600, 0)
     return {
         "ptsPerHour": r4(p),
@@ -400,6 +399,7 @@ def _panel_declined(records, cerr):
             "docs": docs,
             "dropped": [_heal_dropped(x, r) for x in each(sh.get("dropped"), True) if isinstance(x, dict)],
             "droppedTotal": _dropped_total(sh.get("droppedTotal")),
+            "droppedByReason": sh.get("droppedByReason"),
         })
     return {
         "error": None,
@@ -539,6 +539,7 @@ def _panel_cost(records, cerr, lim):
             "outside": g(lim_obj, "outside"), "outsidePartial": g(lim_obj, "outsidePartial"),
             "buildCosts": [g(r, "snap", "cost", "outside") for r in records or []],
             "weekUsd": g(lim_obj, "cost", "week"),
+            "unpricedRequests": g(lim_obj, "cost", "unpricedRequests"),
         }
     return {
         "error": None,

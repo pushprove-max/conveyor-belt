@@ -102,6 +102,7 @@ cardrelnotes() { # <card> <issue number> <issue json> <control>
   # The landed line removes the card's code copy in the lock's subshell.
   if [ ! -d "${CODE:-}" ]; then
     [ -n "${CONVEYOR_AGY_GUARD:-}" ] || AGY_GUARD=${AGY_GUARD/#"$CODE"/"$HERE"}
+    [ -n "${CONVEYOR_CARD_SETTINGS:-}" ] || CARD_SETTINGS=${CARD_SETTINGS/#"$CODE"/"$HERE"}
     CODE=$HERE
   fi
   why="the landed commit could not be read"

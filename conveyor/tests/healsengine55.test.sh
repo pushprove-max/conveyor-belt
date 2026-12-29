@@ -72,6 +72,10 @@ t_h55pshealsproof() {
     echo "{\"id\":\"0000000000e5\",\"action\":\"pattern-scan\",\"state\":\"done\",\"end\":\"2026-01-01T00:00:00Z\"}" > "$TESTACTS/0000000000e5.json"
     pssnap | jq -e ".latest.selfHeals.dropStale | length == 1001"'
   [ "$RC" = 0 ] || fail "psfacts failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  # The scan used to send the radar twice, once in the instructions and once in the dossier.
+  jq -Rse 'split("The dossier:\n") | (.[0] | contains("selfHeals.escalationRadar") and (contains("\"families\"") | not))
+    and (.[1] | fromjson | .selfHeals.escalationRadar.families | type == "array")' "$T/$CASE/p.selfheals" >/dev/null ||
+    fail "the scan must name the escalation radar and send its data only in the dossier"
   tail -n 1 "$T/$CASE/p.selfheals" | jq -e '.selfHeals | .dropStaleCount == 1001 and (.dropStale | length) == 50
     and .dropStale[0].id == "h100000001000" and .dropStale[-1].id == "h100000000951"' >/dev/null ||
     fail "the model did not get the first 50 stale entries and their full count"

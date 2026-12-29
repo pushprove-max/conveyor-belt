@@ -112,6 +112,16 @@ async function walkCreateToReview(w, required) {
   assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Review');
 }
 
+test('Opening Create directly keeps rule search and summary ahead of the repository form', async () => {
+  const { w } = await bootCreate();
+  await openCreateRepo(w);
+  const nav = w.document.getElementById('rules-subnav');
+  assert.equal(nav.hidden, false);
+  assert.ok(act(nav, 'rules-subnav-find'));
+  assert.equal(nav.querySelectorAll('.rules-tile').length, 5);
+  assert.ok(nav.compareDocumentPosition(wiz(w)) & w.Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
 // Bug caught: Start step missing flow switcher or showing the wrong Repository fields after toggling flows.
 test('D1: toggling Create a new project and Add an existing project shows each flow Repository fields', async () => {
   const { w } = await bootCreate();

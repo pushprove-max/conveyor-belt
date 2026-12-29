@@ -158,7 +158,7 @@ SAMPLES = [{"time": "2026-11-10T00:30:00Z", "slots": 2, "cap": 2, "wait": {"3": 
 
 def inputs(cards, waits):
     """The last jq's inputs (Snap's i) of the snapshot of the cards: nothing else known, no GitHub issue but three."""
-    return {"hs": {"time": "2026-11-10T12:00:00Z", "unpushed": [], "nowMax": 3}, "control": {}, "all": [cards, waits], "max": 2, "lim": [],
+    return {"hs": {"time": "2026-11-10T12:00:00Z", "unpushed": [], "nowMax": 3}, "control": {}, "all": [cards, waits], "max": 2, "lim": [], "readings": [],
             "pickRecords": {}, "allowed": None, "reds": [], "repairs": [],
             "history": [], "old": [], "ended": [], "live": {}, "others": [],
             "iss": [{"number": n, "title": t, "labels": [], "body": b} for n, t, b in

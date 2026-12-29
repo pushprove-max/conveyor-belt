@@ -307,6 +307,8 @@
   function lanesIndex(el) {
     const on = S.ctx.param('view') === 'lanes', lanes = el.querySelector('.rules-row[data-rule="lanes"]');
     if (!lanes) return el;
+    const add = el.querySelector('[data-act="lanes-add"]');
+    if (add) add.hidden = !on;
     const ctlBox = lanes.querySelector(':scope > .rules-ctl'), card = lanes.closest('.rules-group'), set = lanes.closest('.rules-set');
     ctlBox.querySelectorAll(':scope > .lanes-short').forEach((x) => { x.hidden = on; });
     ctlBox.querySelectorAll(':scope > .lanes, :scope > .lanes-one').forEach((x) => { x.hidden = !on; });

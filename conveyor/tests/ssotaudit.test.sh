@@ -390,8 +390,7 @@ t_ssotfileflags() {
 # handled pairs before batching, or losing completed waves or advancing the watermark on stop.
 t_ssotmultiwave() {
   tasetup
-  local ta=$ST/testactions py p1 p2 p3 sha1 sha2 sha3 id1 id2 id3 id4 out
-  py=$(command -v python3)
+  local ta=$ST/testactions p1 p2 p3 sha1 sha2 sha3 id1 id2 id3 id4 out
   mkdir -p "$R/src"
   printf 'CONTRACT_ALPHA = 10\nCONTRACT_BETA = 20\nCONTRACT_GAMMA = 30\n' > "$R/src/a.py"
   printf 'CONTRACT_ALPHA = 11\nCONTRACT_BETA = 22\nCONTRACT_GAMMA = 33\n' > "$R/src/b.py"
@@ -448,7 +447,8 @@ t_ssotmultiwave() {
   jq -e '.state == "running" and .batch == 2 and .batches == 2' "$ta/$id3.json" > /dev/null \
     || fail "live wave progress missing on record: $(cat "$ta/$id3.json")"
   out=$(loop testaction ssot-audit stop "$id3" 2>&1) || fail "stop scan3: $out"
-  jq -e '.state == "stopped" and .watermarkHeld == true and .findings == []' "$ta/$id3.json" > /dev/null \
+  jq -e --arg p "$p1" '.state == "stopped" and .watermarkHeld == true and [.findings[].pairId] == [$p]
+    and [.cards[] | [.n,.pairId]] == [[1,$p]]' "$ta/$id3.json" > /dev/null \
     || fail "stopped multi-wave record wrong: $(cat "$ta/$id3.json")"
   jq -e --arg s "$sha2" --arg id "$id3" --arg p "$p1" --arg q "$p2" --arg h "$sha3" '
     .watermarkSha == $s and any(.findings[]; .pairId == $p and .scanId == $id and .card.body != null)
@@ -456,23 +456,17 @@ t_ssotmultiwave() {
          and (.fingerprint | test("^[a-f0-9]{64}$")))' "$ta/ssot/findings.json" > /dev/null \
     || fail "stop lost wave one or advanced watermark: $(cat "$ta/ssot/findings.json")"
   # 4. TERM arriving between wave 1 parse and wave 2 launch stops before wave 2 starts and never advances watermarkSha.
-  rm -f "$T/$CASE/hold-wave-2" "$STUB/ta-args"
-  cat > "$STUB/python3" <<EOF
-#!/usr/bin/env bash
-if [[ "\${1:-}" == */ssotaudit.py && " \$* " == *" --check-judge "* && ! -e "$T/$CASE/sent-term" ]]; then
-  : > "$T/$CASE/sent-term"
-  p=\$(jq -r '.pid // empty' "$ta/"*.json 2>/dev/null | head -n 1) # pipe: single running record pid
-  [ -z "\$p" ] || kill -TERM "\$p" 2>/dev/null
-fi
-exec "$py" "\$@"
-EOF
-  chmod +x "$STUB/python3" || fail "python3 stop-between-waves wrapper"
+  ssot_stop_after_parse
   id4=$(SSOT_MAX_GROUPS=1 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id4 =~ ^[0-9a-f]{12}$ ]] || fail "scan4: $id4"
   # wait_until: background audit transitions to stopped once TERM is observed after wave 1 parse.
   wait_until "[ \"\$(tarec $id4 .state)\" = stopped ]" "cat '$ta/$id4.json' '$ta/$id4.err'" || fail "scan4 did not stop between waves"
   [ "$(wc -l < "$STUB/ta-args")" = 1 ] || fail "wave 2 ran despite stop between waves: $(cat "$STUB/ta-args")"
   jq -e --arg s "$sha2" --arg bad "$sha3" '.watermarkSha == $s and .watermarkSha != $bad' "$ta/ssot/findings.json" > /dev/null \
     || fail "between-wave stop advanced watermark: $(cat "$ta/ssot/findings.json")"
+  # A paid wave must still be fileable after the next wave stops.
+  loop control rules testissues=off >/dev/null || fail "set testissues off"
+  out=$(loop ssot-audit file "$id3" --cards 1 2>&1) || fail "file stopped audit: $out"
+  jq -e '.filed["1"] != null' "$ta/$id3.json" >/dev/null || fail "stopped audit lost its filing: $out"
 }
 
 # Bug it catches (#3690, E2): ssotrun() silently ignoring a corrupt findings.json store or failing without naming a

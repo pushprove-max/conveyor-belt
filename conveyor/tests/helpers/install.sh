@@ -16,6 +16,17 @@ codeenv() {
   # CLAUDE_CONFIG_DIR: the case's own, as an install writes auto-update in Claude Code's settings (autoupdate(), lib/lean.sh).
   export XDG_DATA_HOME=$T/$CASE/data CLAUDE_CONFIG_DIR=$T/$CASE/claude; V=$T/$CASE/data/conveyor/versions; D=$T/$CASE/code
 }
+# In a subshell, show boardloops the foreground Board until the fixture starts its replacement.
+foreground_board() { # <installed commit>
+  export TEST_BOARD_LOOP="$V/$1/.claude/scripts/dashboard.sh"
+  ps() {
+    command ps "$@"
+    if [ "$*" = "-A -ww -o pid=,ppid=,args=" ] && [ ! -e "$STUB/board-start" ]; then
+      echo "999999 1 bash $TEST_BOARD_LOOP --loop"
+    fi
+  }
+  export -f ps
+}
 # capbound <control.sh> <n>: change only the cap's upper bound. Fail unless exactly one cap bound matches.
 capbound() {
   local re='\.cap | type == "number" and \. >= 1 and \. <= '

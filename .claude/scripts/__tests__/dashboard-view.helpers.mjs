@@ -843,7 +843,7 @@ export const fail = (n, h, verdict, cases = ['mergeclean'], tail = null) => ({ c
 const file = (o) => ({ runs: [], timedRuns: 6, failedSteps: 0, flaky: 0, issue: null, slowOnPurpose: null, slower: false, ...o });
 export const TESTS = {
   settings: { slowIssues: false, slower: { share: 0.25, runs: 3, minRuns: 5 }, files: { 'conveyor/tests/e2e.test.sh': { slowOnPurpose: 'runs the whole loop' } },
-    survey: { on: 'off', hour: 3, last: null, next: null } },
+    survey: { on: 'off', hour: 3, last: null, next: null, hostOffset: 0 } },
   files: [
     file({ file: 'conveyor/tests/e2e.test.sh', cpu: 40, median: 39, change: 0.026, runs: [run(40, 30, 509, 1)], lastRun: { sec: 30, cpu: 40, clockPerCpu: 0.75 },
       slowOnPurpose: 'runs the whole loop', usual: 39 }),
@@ -1062,7 +1062,7 @@ export const SAYS = {
     'Turning P2 off would skip 2 of the 3 queued issues. Turning Follow-ups off would skip 1 of the 3 queued issues.',
     'Never build', 'labels Conveyor skips', 'area:infra', 'Cards at once', 'cards on the belt at once, in any step; a card that lands or pushes does not count', 'the default', 'Pause at the weekly Claude limit', 'Conveyor starts no new card when your weekly Claude use reaches this percent.', 'Off', '90%', '95%', '98%', 'Used44%',
     'Builder', 'Builds the card and fixes findings.', 'Reviewer', 'Reviews each round of changes.',
-    'Queue forecast', 'ready to build', 'waiting on another card', 'held by you or a label', 'skipped by a rule', 'Next up', '#21', 'Later', 'Last', 'Second half', 'waits on #20', 'ready',
+    'Queue forecast', 'Ready to build', 'Waiting on another card', 'Held', 'Skipped by rules', 'Next up', '#21', 'Later', 'Last', 'Second half', 'waits on #20', 'ready',
     'Forecast for the queue: about $2.85.', 'Skipped', 'Infra thing', 'Conveyor never builds area:infra'],
   empty: 'No rules to show', failed: 'The Board could not read the rules' },
   needs: { title: 'Needs you', count: '3', data: ['Button copy', 'Staff see a new button.', 'Waiting for your yes', 'Broken build', 'tests failed twice', 'Blocked', 'Ship it?', 'Retry puts #13 back in the queue, and a new card builds it in its turn.', 'Blocked because: tests failed twice. Retry starts a new card, from the kept work if there is any.'], empty: 'Nothing needs you', failed: 'The Board could not read Needs you' },

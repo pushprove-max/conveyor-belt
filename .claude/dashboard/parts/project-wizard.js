@@ -377,7 +377,7 @@
       st.testing = false;
       if (trackerTestKey(st, tf) !== reqKey) { render(); return; }
       if (!r.ok) { st.testError = r.data.error || `Connection test failed (HTTP ${r.status}).`; st.testResult = null; }
-      else { st.testResult = r.data; st.testTime = new Date().toLocaleTimeString(); }
+      else { st.testResult = r.data; st.testTime = Date.now(); }
       render();
     }).catch(() => {
       if (reqGen !== testGen) return;

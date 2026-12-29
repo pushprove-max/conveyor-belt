@@ -389,7 +389,7 @@ class GitHubForge(ForgeBase):
             "--limit",
             str(limit),
             "--json",
-            "number,title,state,headRefName,baseRefName,mergedAt,closedAt,mergeCommit,isCrossRepository,url",
+            "number,title,state,headRefName,headRefOid,baseRefName,mergedAt,closedAt,mergeCommit,isCrossRepository,url",
         ]
         if state is not None:
             args.extend(["--state", state])
@@ -472,7 +472,7 @@ class GitHubForge(ForgeBase):
         self._run(args, stdin=stdin)
         return {"number": num, "updated": True}
 
-    def pr_merge(self, number: int | str, *, method: str | None = None) -> dict[str, Any]:
+    def pr_merge(self, number: int | str, *, method: str | None = None, head: str | None = None) -> dict[str, Any]:
         """Merge a pull request using merge, squash, or rebase."""
         num = parse_number(number, "PR number")
         merge_method = "merge" if method is None else method
@@ -481,6 +481,8 @@ class GitHubForge(ForgeBase):
                 f"invalid merge method {method!r} (expected one of {', '.join(sorted(_ALLOWED_MERGE_METHODS))})"
             )
         args = ["pr", "merge", str(num), *self._repo_args(), f"--{merge_method}"]
+        if head is not None:
+            args.extend(["--match-head-commit", head])
         self._run(args)
         return {"number": num, "merged": True, "method": merge_method}
 

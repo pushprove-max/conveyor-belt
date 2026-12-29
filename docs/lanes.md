@@ -134,7 +134,8 @@ read-only review outside the sandbox, sessions run
 `conveyor.sh lane ask` with the same flags. `research-ask` checks that the model name is well formed and that the CLI
 takes the effort, refuses extra flags, and runs in read-only mode. You can run several requests in parallel.
 Each gets its own answer. Antigravity starts in a separate folder with only the read-only hook.
-Its prompt gives the full path to the lane.
+Its prompt gives the full path to the lane. The Board lists the cost of these calls under **Research reviews**
+in the **Cost** panel.
 
 The Research lane keeps your MCP servers and the project's MCP servers enabled. An MCP server runs outside
 the sandbox and can write outside the lane's folders. The guard lets tools it does not recognise run.

@@ -25,6 +25,18 @@ upnext = importlib.import_module("pylib.snapshot.upnext")
 
 
 class Picks(unittest.TestCase):
+    def test_pick_for_me_does_not_remove_queued_issue_from_up_next(self):
+        asm.putback(self)
+        with tempfile.TemporaryDirectory() as d:
+            st, args = asm.fixture(d)
+            issue = {**asm.ISSUES[-1], "number": 7, "title": "seven"}
+            asm.write(os.path.join(d, "github", "issues"), json.dumps([*asm.ISSUES[:2], issue]))
+            with open(os.path.join(st, "cards.jsonl"), "a") as fh:
+                print(asm.line("seats-7", 7, "seats", "03:00:00"), file=fh)
+            rc, board, err = asm.run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual([x["issue"] for x in json.loads(board)["queue"]["order"]], [7])
+
     def test_rebuild_cannot_force_an_archive_scan_or_hide_a_new_pick(self):
         with tempfile.TemporaryDirectory() as st:
             path = os.path.join(st, "cards.jsonl")

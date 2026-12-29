@@ -89,6 +89,8 @@
   const dur = (v) => (num(v) ? C.dur(v) : K.NONE);
   const pts = (v) => `${Math.round(v * 1000) / 10} pts`;
   const left = (n) => (num(n) && n > 0 ? ` (${n} ${n === 1 ? 'step' : 'steps'} not priced, left out)` : '');
+  // A period's dollars with steps left out are only part of its cost: said beside the figure, as the cost tile says it.
+  const periodUsd = (w) => (v) => (num(v) ? `${money(v, w.estimate > 0)}${left(w.leftOut)}` : K.NONE);
   // A dollar figure that leaves steps out or holds an estimate is no exact one: no change is drawn from it.
   const exact = (w) => obj(w) && !(w.leftOut > 0) && !(w.estimate > 0);
   // A record that has the sums by running hour (a snapshot from before them has none, and keeps the panel's older tiles).
@@ -134,7 +136,7 @@
   const label = (b, key) => {
     const t = Date.parse(b.start);
     if (Number.isNaN(t)) return String(b.start);
-    return key === 'h24' ? C.stamp(t) : new Date(t + 43200000).toLocaleDateString('en-US', { weekday: 'short' });
+    return key === 'h24' ? C.stamp(t) : new Date(t + 43200000).toLocaleDateString('en-US', { weekday: 'short', timeZone: window.DASH_APP.timezone().id });
   };
 
   // ---- 1. Six tiles ----
@@ -151,7 +153,7 @@
         spark(col('cardsPerHour'), 's1', 'Cards per running hour', rate, P), change(W.cardsPerHour, pv.cardsPerHour, 'up', rate, P), true),
       tile('burn', 'Cost per running hour', or(W.usdPerHour, usd), `${usd(W.usd)} in ${rh} running hours${left(W.leftOut)}`, IDLE,
         spark(col('usdPerHour'), 's2', 'Cost per running hour', C.money, P), change(ex ? W.usdPerHour : null, pv.usdPerHour, null, C.money, P), true),
-      tile('cost', 'Cost per landed card', or(W.perLandedUsd, usd), `${usd(W.usd)} over ${W.landed} landed cards`, why,
+      tile('cost', 'Cost per landed card', or(W.perLandedUsd, usd), `${usd(W.usd)} over ${W.landed} landed cards${left(W.leftOut)}`, why,
         spark(col('perLandedUsd'), 's2', 'Cost per landed card', C.money, P), change(ex ? W.perLandedUsd : null, pv.perLandedUsd, 'down', C.money, P)),
       tile('cycle', 'Cycle time, median', or(cyc.p50, C.dur), `90th: ${dur(cyc.p90)}`, why,
         spark(col('cycleSec'), '', 'Cycle time', C.dur, P), change(cyc.p50, pcyc.p50, 'down', C.dur, P)),
@@ -169,11 +171,11 @@
     const pv = obj(W.prev) || {}, T = obj(W.totals) || {}, PT = obj(pv.totals) || {};
     const count = (v) => (num(v) ? String(v) : K.NONE), p50 = (t) => (obj(t.cycleSec) ? t.cycleSec.p50 : null);
     const p90 = (t) => (obj(t.cycleSec) ? t.cycleSec.p90 : null);
-    // A period's dollars with steps left out are only part of its cost: said beside the figure, as the cost tile says it.
-    const usd = (w) => (v) => (num(v) ? `${money(v, w.estimate > 0)}${left(w.leftOut)}` : K.NONE), cap = (s) => `${s[0].toUpperCase()}${s.slice(1)}`;
+    const cap = (s) => `${s[0].toUpperCase()}${s.slice(1)}`;
+    const usd = periodUsd(W), prevUsd = periodUsd(pv);
     const rows = [['Cards landed', W.landed, pv.landed, count, count], ['Running hours', W.runningHours, pv.runningHours, count, count],
-      ['Cards per running hour', W.cardsPerHour, pv.cardsPerHour, rate, rate], ['Dollars', W.usd, pv.usd, usd(W), usd(pv)],
-      ['Cost per running hour', W.usdPerHour, pv.usdPerHour, usd(W), usd(pv)], ['Cost per landed card', W.perLandedUsd, pv.perLandedUsd, usd(W), usd(pv)],
+      ['Cards per running hour', W.cardsPerHour, pv.cardsPerHour, rate, rate], ['Dollars', W.usd, pv.usd, usd, prevUsd],
+      ['Cost per running hour', W.usdPerHour, pv.usdPerHour, usd, prevUsd], ['Cost per landed card', W.perLandedUsd, pv.perLandedUsd, usd, prevUsd],
       ['Cycle time, median', p50(T), p50(PT), dur, dur], ['Cycle time, 90th percentile', p90(T), p90(PT), dur, dur],
       ['Passed first review', T.firstReviewPass, PT.firstReviewPass, K.pct, K.pct], ['Block rate', T.blockRate, PT.blockRate, K.pct, K.pct]];
     return figure('previous', 'Previous period', table(['Figure', cap(P.name), cap(P.prev)], rows.map(([name, now, was, f, pf]) => [name, f(now), pf(was)])));
@@ -302,7 +304,7 @@
   function projects(recs, pkey) {
     return figure('projects', 'By project', table(['Project', 'Cards / run h', 'Cost / run h', 'Per card'], recs.map((r) => {
       const w = has(r) ? r.rates[pkey] : {};
-      return [C.tag(r.repo), rate(w.cardsPerHour), money(w.usdPerHour, w.estimate > 0), money(w.perLandedUsd, w.estimate > 0)];
+      return [C.tag(r.repo), rate(w.cardsPerHour), money(w.usdPerHour, w.estimate > 0), periodUsd(w)(w.perLandedUsd)];
     })));
   }
   // ---- 7. Reviews to land ----
@@ -360,11 +362,11 @@
     if (!days.length) return [h('figcaption', 'group-title', title), none(IDLE)];
     const cw = 20, ch = 16, L = 34, T = 16, most = Math.max(1, ...cells.map((c) => (num(c.landed) ? c.landed : 0)));
     const svg = K.chart('Cards landed by day and hour, last 7 days', L + 24 * cw, T + days.length * ch + 2);
-    [0, 6, 12, 18].forEach((x) => svg.append(K.s('text', { class: 'tick', x: L + x * cw + 2, y: 11 }, `${x}:00`)));
+    [0, 6, 12, 18].forEach((x) => svg.append(K.s('text', { class: 'tick', x: L + x * cw + 2, y: 11 }, K.hourLabel(C, rates, x))));
     days.forEach((day, j) => {
       svg.append(K.s('text', { class: 'tick', x: 0, y: T + j * ch + 12 }, K.DAY(day)));
       cells.filter((c) => c.day === day).forEach((c) => {
-        const at = { x: L + c.hour * cw, y: T + j * ch, width: cw - 2, height: ch - 2, rx: 2 }, when = `${K.DAY(day)} ${c.hour}:00`;
+        const at = { x: L + c.hour * cw, y: T + j * ch, width: cw - 2, height: ch - 2, rx: 2 }, when = K.hourLabel(C, rates, c.hour, j);
         let r;
         if (c.landed === null || c.landed === undefined) r = K.s('rect', { ...at, class: 'heat-later' }, K.tip(`${when}: not yet`));
         else if (c.running === false) r = K.s('rect', { ...at, class: 'paused' }, K.tip(`${when}: ${IDLE_HOUR}`));
@@ -381,15 +383,15 @@
     if (!v.length) return [title, none('not enough samples yet')];
     const cap = Math.max(1, ...v.map((x) => (num(x.cap) ? x.cap : 0)), ...v.map((x) => x.slots));
     const SW = 514, H = 70, base = 54, L = 34, cw = (SW - L) / 24, room = 44;
-    const svg = K.chart(`Mean slots in use by hour today, cap ${cap}: ${v.map((x) => `${x.hour}:00 ${x.slots}`).join(', ')}`, SW, H);
+    const svg = K.chart(`Mean slots in use by hour today, cap ${cap}: ${v.map((x) => `${K.hourLabel(C, rec.rates, x.hour)} ${x.slots}`).join(', ')}`, SW, H);
     svg.append(K.s('line', { class: 'axis', x1: L, x2: SW, y1: base, y2: base }), K.s('line', { class: 'prev', x1: L, x2: SW, y1: base - room, y2: base - room }),
       K.s('text', { class: 'tick', x: 0, y: base - room + 4 }, `cap ${cap}`));
     v.forEach((x) => {
       const hh = (x.slots / cap) * room;
-      svg.append(K.s('g', { class: 'bar' }, K.tip(`${x.hour}:00: ${x.slots} of ${num(x.cap) ? x.cap : cap} slots`), K.s('rect', { class: 'hit', x: L + x.hour * cw, y: 4, width: cw, height: base - 4 }),
+      svg.append(K.s('g', { class: 'bar' }, K.tip(`${K.hourLabel(C, rec.rates, x.hour)}: ${x.slots} of ${num(x.cap) ? x.cap : cap} slots`), K.s('rect', { class: 'hit', x: L + x.hour * cw, y: 4, width: cw, height: base - 4 }),
         K.s('rect', { class: 'fill-s3', x: L + x.hour * cw + 2, y: base - hh, width: cw - 4, height: hh, rx: 2 })));
     });
-    [0, 6, 12, 18].forEach((x) => svg.append(K.s('text', { class: 'tick', x: L + x * cw + cw / 2, y: H - 3, 'text-anchor': 'middle' }, `${x}:00`)));
+    [0, 6, 12, 18].forEach((x) => svg.append(K.s('text', { class: 'tick', x: L + x * cw + cw / 2, y: H - 3, 'text-anchor': 'middle' }, K.hourLabel(C, rec.rates, x))));
     return [title, svg];
   }
 
@@ -400,7 +402,8 @@
   const when = (iso) => {
     const t = Date.parse(iso);
     if (Number.isNaN(t)) return K.NONE;
-    return new Date(t).toDateString() === new Date(C.now()).toDateString() ? `around ${C.stamp(t)} today` : `around ${C.stamp(t, { date: true })}`;
+    const day = (ms) => C.stamp(ms, { date: true, time: false });
+    return day(t) === day(C.now()) ? `around ${C.stamp(t)} today` : `around ${C.stamp(t, { date: true })}`;
   };
   // The four figures: queue empty in, day spend at midnight, weekly limit at the reset, cards before the reset.
   function forecast(rec, d) {

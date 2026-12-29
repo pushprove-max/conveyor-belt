@@ -233,7 +233,7 @@
     fillText(verLine, blk.versionLine);
     verRow.append(verLine, app.chip(blk.policyLabel, 'quiet'));
     const foot = h('div', 'ct-between pulse-update-meta');
-    const meta = h('span', 'ct-muted', blk.metaLine);
+    const meta = fillText(h('span', 'ct-muted'), blk.metaLine);
     const acts = h('div', 'ct-row');
     blk.actions.forEach((a) => {
       const btn = h('button', `btn btn-sm ${a.primary ? 'btn-primary' : 'btn-quiet'}`, a.label);

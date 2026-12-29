@@ -5,6 +5,10 @@ window.CT_MARK_DRAWN = (app, cur, ids) => {
   const main = document.getElementById('main-col');
   if (!main) return;
   const { dest, sub } = cur;
+  // Held & Queued and Umbrellas share a panel, even when switching views needs no redraw.
+  if (dest === 'queue' && ids.length === 1) {
+    app.panels.get(ids[0]).ctx.title(window.CT_SHELL.subOf(dest, sub)[1]);
+  }
   // Setup and Add project draw outside the panel grid.
   const overlay = dest === 'rules' && (sub === 'setup'
     ? document.getElementById('grid')?.dataset.rulesView === 'setup'

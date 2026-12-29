@@ -871,7 +871,7 @@ class Delivery(Interactive):
                 mock.patch.object(terminal, "_band"), mock.patch.object(picker, "_input", answer), \
                 mock.patch.object(picker, "_call", side_effect=["", decision, ruling]), \
                 mock.patch.object(picker.run, "MAIN", common.CONVEYOR_MAIN), \
-                mock.patch.object(terminal.context, "terminal_text", return_value={"start": "", "state": "", "rules": ""}), \
+                mock.patch.object(terminal.context, "terminal_text", return_value={"start": "", "state": "", "rules": "Wake rules"}), \
                 common_claim.terminal_claim("codex", "") as sid, delivery.listen(sid) as ready:
             self.assertTrue(common.pending_put(first))
 
@@ -882,9 +882,13 @@ class Delivery(Interactive):
             with self.assertRaises(EOFError):
                 terminal._conversation(self.driver, self.reader, {"mark": sid, "nativeId": "one"}, "", {}, None, ready)
         self.assertEqual(self.driver.argv.call_args_list, [mock.call("one")] * 3)
-        self.assertIn(first, paid.call_args_list[0].args[2])
-        self.assertIn("Yes", paid.call_args_list[1].args[2])
-        self.assertIn(second, paid.call_args_list[2].args[2])
+        # Repeating the turn's instructions on the picker answer bloats the resumed conversation.
+        prompts = [call.args[2] for call in paid.call_args_list]
+        for text in (step.INSTRUCTION, "Wake rules"):
+            self.assertEqual([prompt.count(text) for prompt in prompts], [1, 0, 1])
+        self.assertIn(first, prompts[0])
+        self.assertIn("Yes", prompts[1])
+        self.assertIn(second, prompts[2])
         self.assertEqual(Path(common.FD, "last-wake.txt").read_text(), second)
         self.assertFalse(list(self.pending.iterdir()))
 

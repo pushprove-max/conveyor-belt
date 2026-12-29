@@ -21,17 +21,44 @@ function mediaRule(sheet, query, selector) {
   return null;
 }
 
+function startPulse(w) {
+  w.intervals = [];
+  w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
+  for (const script of [...w.document.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+}
+
+// Bug it catches (#4414): a trailing project name looked like the owner of the next Foreman's fault.
+test('/pulse groups each Foreman fault with its project and keeps a single Foreman unlabelled', () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    startPulse(w);
+    const data = full();
+    const foremen = data.panels.machine.data.foremen;
+    foremen[0].waiter = { state: 'listening' };
+    foremen.push({ projects: ['other'], held: true, waiter: { state: 'down: connection lost' } });
+    deliver(w, data);
+    const labels = el => Array.from(el.children, child => child.textContent);
+    const groups = w.document.querySelectorAll('.strip .foreman');
+    assert.deepEqual(Array.from(groups, labels), [
+      ['sample', 'Foreman listening'],
+      ['other', 'Foreman not listening', 'down: connection lost'],
+    ]);
+    foremen.shift();
+    next(w, data);
+    const single = labels(w.document.querySelector('.strip .grow'));
+    assert.deepEqual(single.slice(0, 2), ['Foreman not listening', 'down: connection lost']);
+    assert.ok(!single.includes('other'));
+  } finally { w.close(); }
+});
+
 // Bug it catches (#3622): degraded or expired Foreman delivery rendered manual Copy wake and Copy terminal command
 // buttons in both /pulse and the Board's Machine panel, and appended .foreman-waiting into /pulse's status strip.
 for (const pulse of [false, true]) {
   test(`${pulse ? '/pulse' : 'Board'} refresh shows Foreman delivery status without Copy wake or Copy terminal command buttons`, () => {
     const w = pulse ? pulseDom('https://example.com/pulse') : v2();
     try {
-      if (pulse) {
-        w.intervals = [];
-        w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
-        for (const script of [...w.document.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
-      } else shown(w, 'machine');
+      if (pulse) startPulse(w);
+      else shown(w, 'machine');
       const data = full(), summaries = ['first', 'blocked `card`'];
       function check(monitoring, delivery, pendingSummary, label, send = next) {
         data.panels.machine.data.foremen[0].delivery = { monitoring, delivery, pendingSummary, pendingCount: pendingSummary.length };

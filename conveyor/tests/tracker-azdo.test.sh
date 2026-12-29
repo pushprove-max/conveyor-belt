@@ -40,6 +40,7 @@ def handle_get(p):
             "pullRequestId": 7, "title": "Add widget", "status": "active",
             "sourceRefName": "refs/heads/feat/widget", "targetRefName": "refs/heads/main",
             "lastMergeCommit": {"commitId": "deadbeef"},
+            "lastMergeSourceCommit": {"commitId": "srcsha123"},
         }]}
     if p.endswith("/_apis/git/repositories/app/pullrequests/7"):
         return 200, {
@@ -391,12 +392,18 @@ urllib.request.OpenerDirector.open = local_open'
   out=$(az_forge_call forge.pr_list '{"state":"open","head":"feat/widget","base":"main"}' 2>&1); rc=$?
   [ "$rc" = 0 ] && jq -e 'length == 1 and .[0].number == 7 and .[0].state == "OPEN" and .[0].headRefName == "feat/widget"' <<<"$out" >/dev/null \
     || fail "forge.pr_list failed: rc=$rc out=$out"
+  local head
+  head=$(jq -er '.[0].headRefOid' <<<"$out") || fail "forge.pr_list omitted the head: $out"
 
   out=$(az_forge_call forge.pr_view '{"number":7}' 2>&1); rc=$?
   [ "$rc" = 0 ] && jq -e '.number == 7 and .body == "PR body"' <<<"$out" >/dev/null \
     || fail "forge.pr_view failed: rc=$rc out=$out"
 
-  out=$(az_forge_call forge.pr_merge '{"number":7,"method":"squash"}' 2>&1); rc=$?
+  # The bridge must reject a moved head before sending the completion PATCH.
+  out=$(az_forge_call forge.pr_merge '{"number":7,"head":"old"}' 2>&1); rc=$?
+  [ "$rc" != 0 ] && [[ $out == *"moved from old to $head"* ]] &&
+    jq -se 'all(.body.status != "completed")' "$AZ_REQ_LOG" >/dev/null || fail "merged a moved head: $out"
+  out=$(az_forge_call forge.pr_merge "$(jq -cn --arg head "$head" '{number:7,method:"squash",head:$head}')" 2>&1); rc=$?
   [ "$rc" = 0 ] && jq -e '.number == 7 and .merged == true and .method == "squash"' <<<"$out" >/dev/null \
     || fail "forge.pr_merge failed: rc=$rc out=$out"
   jq -e 'select(.method == "PATCH" and .body.status == "completed" and .body.lastMergeSourceCommit.commitId == "srcsha123" and .body.completionOptions.mergeStrategy == "squash")' \

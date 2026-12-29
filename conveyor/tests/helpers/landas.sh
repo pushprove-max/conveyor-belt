@@ -94,7 +94,7 @@ la_land() { # <n> [<fix rounds>]
 # $STUB/view-fail is there; $STUB/view-first, when there is one, is sourced before a view); every
 # pr call, and every REST pulls call, is logged in $STUB/pr-calls ($STUB/pulls-then, when there is one, is sourced
 # after a REST pulls read), and the length of each of its arguments, one a line,
-# in $STUB/pr-arglens. A merge (gh pr merge <n> --merge) makes GitHub's merge commit on origin's
+# in $STUB/pr-arglens. A merge (gh pr merge <n> --merge --match-head-commit <sha>) makes GitHub's merge commit on origin's
 # main, of it and the head branch, unless $STUB/merge-refuse holds the reason GitHub gives (gh then exits with the
 # status $STUB/merge-exit holds, or 1); $STUB/merge-first, when there is one, is sourced before a merge, and
 # $STUB/merge-then after one.
@@ -108,17 +108,20 @@ la_prstub() {
 echo "$*" >> "$STUB/pr-calls"; for a; do echo "${#a}"; done >> "$STUB/pr-arglens"; c=$2; n=''; [ "$c" != edit ] && [ "$c" != merge ] && [ "$c" != view ] || { n=$3; shift; }; shift 2
 # The body is kept in a file and given to jq by --rawfile: a body over 131,072 bytes is too long for one argument.
 : > "$STUB/prbody"
-l=30; s=open; while [ $# -gt 0 ]; do case $1 in --head) h=$2 ;; --base) b=$2 ;; --title) t=$2 ;; --body) printf '%s' "$2" > "$STUB/prbody" ;; --body-file) cat -- "$2" > "$STUB/prbody" ;; --limit) l=$2 ;; --state) s=$2 ;; --merge) shift; continue ;; esac; shift 2; done
+l=30; s=open; while [ $# -gt 0 ]; do case $1 in --head) h=$2 ;; --base) b=$2 ;; --title) t=$2 ;; --body) printf '%s' "$2" > "$STUB/prbody" ;; --body-file) cat -- "$2" > "$STUB/prbody" ;; --limit) l=$2 ;; --state) s=$2 ;; --match-head-commit) expected=$2 ;; --merge) shift; continue ;; esac; shift 2; done
 case $c in
   list) [ "$s" != merged ] || [ ! -e "$STUB/merged-fail" ] || exit 124
     cat "$STUB"/pr.* 2>/dev/null | jq -cs --arg h "$h" --arg b "$b" --argjson l "$l" --arg s "${s^^}" '[.[] | select(.head == $h and .base == $b and .state == $s)] | sort_by(-.number) | .[:$l] | [.[] | {number, url: "https://github.com/o/r/pull/\(.number)", isCrossRepository: (.cross // false), mergedAt: (.mergedAt // (if .state == "MERGED" then "2026-01-02T00:00:00Z" else null end)), mergeCommit: (if .mergeCommit then {oid: .mergeCommit} else null end)}]' ;;
   repos/*) IFS='&' read -ra q <<<"${c#*\?}"; for i in "${q[@]}"; do case ${i%%=*} in head) h=${i#*=} ;; base) b=${i#*=} ;; state) s=${i#*=} ;; per_page) l=${i#*=} ;; esac; done
-    cat "$STUB"/pr.* 2>/dev/null | jq -cs --arg h "$h" --arg b "$b" --argjson l "$l" --arg s "${s^^}" '[.[] | select("{owner}:\(.head)" == $h and .base == $b and .state == $s)] | sort_by(-.number) | .[:$l] | map({number, html_url: "https://github.com/o/r/pull/\(.number)", head: {ref: .head, repo: (if .cross == "gone" then null else {full_name: (if .cross then "o/fork" else "o/r" end)} end)}, base: {ref: .base, repo: {full_name: "o/r"}}})'
+    head=$(git -C "$(cat "$STUB/origin")" rev-parse -q --verify "refs/heads/${h#*:}" 2>/dev/null)
+    cat "$STUB"/pr.* 2>/dev/null | jq -cs --arg sha "$head" --arg h "$h" --arg b "$b" --argjson l "$l" --arg s "${s^^}" '[.[] | select("{owner}:\(.head)" == $h and .base == $b and .state == $s)] | sort_by(-.number) | .[:$l] | map({number, html_url: "https://github.com/o/r/pull/\(.number)", head: {sha: $sha, ref: .head, repo: (if .cross == "gone" then null else {full_name: (if .cross then "o/fork" else "o/r" end)} end)}, base: {ref: .base, repo: {full_name: "o/r"}}})'
     [ ! -e "$STUB/pulls-then" ] || . "$STUB/pulls-then" ;;
   merge) [ ! -e "$STUB/merge-first" ] || . "$STUB/merge-first"
     [ ! -e "$STUB/merge-refuse" ] || { cat "$STUB/merge-refuse" >&2; exit "$(cat "$STUB/merge-exit" 2>/dev/null || echo 1)"; }
     o=$(cat "$STUB/origin"); export GIT_AUTHOR_NAME=gh GIT_AUTHOR_EMAIL=gh@example.com GIT_COMMITTER_NAME=gh GIT_COMMITTER_EMAIL=gh@example.com
-    hd=$(git -C "$o" rev-parse "refs/heads/$(jq -r .head "$STUB/pr.$n")") && bs=refs/heads/$(jq -r .base "$STUB/pr.$n") \
+    hd=$(git -C "$o" rev-parse "refs/heads/$(jq -r .head "$STUB/pr.$n")") || exit 1
+    [ -z "$expected" ] || [ "$hd" = "$expected" ] || { echo "head changed from $expected to $hd" >&2; exit 1; }
+    bs=refs/heads/$(jq -r .base "$STUB/pr.$n") \
       && m=$(git -C "$o" commit-tree "$hd^{tree}" -p "$bs" -p "$hd" -m "Merge pull request #$n") && git -C "$o" update-ref "$bs" "$m" || exit 1
     jq --arg m "$m" '.state = "MERGED" | .mergeCommit = $m' "$STUB/pr.$n" > "$STUB/pr.new" && mv "$STUB/pr.new" "$STUB/pr.$n"
     [ ! -e "$STUB/merge-then" ] || . "$STUB/merge-then" ;;

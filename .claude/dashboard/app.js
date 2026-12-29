@@ -151,14 +151,66 @@
     if (hr < 24) return `${hr} h ${String(m % 60).padStart(2, '0')} min`;
     return `${d} d ${hr % 24} h`;
   }
-  // The one formatter of every time and date the Board writes, in the Time and Date set in Customize: "3:04 PM" or
-  // "15:04", "11/18/2026" or "18/11/2026". ms: a time in ms. date: the date first ("11/18/2026, 3:04 PM"); time: false
-  // for the date alone; seconds: with the seconds; zone: a time zone (Belt 3D's ET clock), else the browser's own.
+  const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zoneId = () => prefs?.timezone || detected;
+  let cachedZone;
+  function timezone(ms = Date.now()) {
+    const id = zoneId(), minute = Math.floor(ms / 60000);
+    if (cachedZone?.id === id && cachedZone.minute === minute) return cachedZone;
+    const name = (timeZoneName) => new Intl.DateTimeFormat('en-US', { timeZone: id, timeZoneName })
+      .formatToParts(ms).find((p) => p.type === 'timeZoneName').value;
+    const offset = name('longOffset'), abbr = name('short');
+    const minutes = offset === 'GMT' ? 0 : (offset[3] === '-' ? -1 : 1) * (Number(offset.slice(4, 6)) * 60 + Number(offset.slice(7)));
+    cachedZone = { id, detected, minute, abbr, minutes, offset: offset.replace('GMT', 'UTC') };
+    return cachedZone;
+  }
+  function parseTime(text) {
+    const m = /^(\d{1,2}):([0-5]\d)(?:\s*(AM|PM))?$/i.exec(text.trim());
+    if (!m || (m[3] ? +m[1] < 1 || +m[1] > 12 : +m[1] > 23)) return NaN;
+    return (m[3] ? +m[1] % 12 + (m[3].toUpperCase() === 'PM' ? 12 : 0) : +m[1]) * 60 + +m[2];
+  }
+  // Daily schedules have no date. Apply the same current offset in both directions, even across midnight.
+  function schedule() {
+    const { minutes: shift, abbr, id } = timezone();
+    const local = (value) => value.split('-').map((t) => stamp((parseTime(t) + shift) * 60000, { zone: 'UTC' })).join('-');
+    const host = (value) => {
+      const n = parseTime(value);
+      return Number.isFinite(n) ? new Date((n - shift) * 60000).toISOString().slice(11, 16) : '';
+    };
+    const range = (value) => value.split('-').map(host).join('-');
+    return { local, host, range, abbr, id, label: (value) => `${local(value)} ${abbr}` };
+  }
+  function batchTime(value, act, name, save) {
+    const z = schedule(), box = h('span', 'rules-suite-field'), input = h('input', 'field');
+    input.dataset.act = act;
+    input.setAttribute('aria-label', `${name}: at a time in ${z.id}`);
+    input.value = typeof value === 'string' ? z.local(value) : '';
+    input.addEventListener('input', () => input.setCustomValidity(''));
+    input.addEventListener('change', () => {
+      const utc = z.host(input.value);
+      if (utc) save(utc);
+      else {
+        input.setCustomValidity('Enter a time such as 15:30 or 3:30 PM.');
+        input.reportValidity();
+      }
+    });
+    box.append('At (', zoneLink(), ') ', input);
+    return box;
+  }
+  function zoneLink(label = timezone().abbr) {
+    const b = h('button', 'zone-link', label);
+    b.type = 'button';
+    b.title = timezone().id + ' · Change timezone in Account & Security';
+    b.addEventListener('click', () => window.CT_ACCOUNT.open(b, 'me'));
+    return b;
+  }
+  // The Board's clock and date in Preferences. Calendar-only values can specify UTC.
   const stampFormats = new Map();
   function stamp(ms, { date = false, time = true, seconds = false, zone } = {}) {
     // A page that has not read the layout yet reads the kept Time and Date.
     const p = prefs || prefsOf(stored()), h24 = p.time === '24-hour';
-    const key = `${zone || ''} ${h24}`;
+    zone ??= zoneId();
+    const key = `${zone} ${h24}`;
     if (!stampFormats.has(key)) {
       stampFormats.set(key, new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: h24 ? 'h23' : 'h12',
         year: 'numeric', month: '2-digit', day: '2-digit', hour: 'numeric', minute: '2-digit', second: '2-digit' }));
@@ -168,13 +220,27 @@
     const hm = `${h24 ? v.hour.padStart(2, '0') : v.hour}:${v.minute}${seconds ? `:${v.second}` : ''}${h24 ? '' : ` ${v.dayPeriod}`}`;
     return [date && day, time && hm].filter(Boolean).join(', ');
   }
+  // Invert a full stamp. Check both sides of a clock change so a skipped or repeated hour cannot
+  // silently select a different instant. Matching the stamp also rejects dates such as 31 February.
+  function parseStamp(text) {
+    const m = /^(\d\d)\/(\d\d)\/(\d{4}), (\d{1,2}:\d\d):([0-5]\d)( AM| PM)?$/i.exec(text);
+    if (!m) return null;
+    const minutes = parseTime(m[4] + (m[6] || ''));
+    if (!Number.isFinite(minutes)) return null;
+    const [day, month] = prefs.date === 'dd/mm/yyyy' ? [m[1], m[2]] : [m[2], m[1]];
+    const local = Date.UTC(+m[3], +month - 1, +day, 0, minutes, +m[5]);
+    const offsets = new Set([timezone(local - 86400000).minutes, timezone(local + 86400000).minutes]);
+    const matches = [...offsets].map((offset) => local - offset * 60000)
+      .filter((ms) => stamp(ms, { date: true, seconds: true }) === text.toUpperCase());
+    return matches.length === 1 ? new Date(matches[0]).toISOString().replace('.000Z', 'Z') : null;
+  }
   // est: the figure holds a step priced as an estimate (a step whose usage was read in part or not at all): it has `~`.
   function money(v, est) {
     if (typeof v !== 'number' || !Number.isFinite(v)) return 'not priced';
     return `${est ? '~' : ''}$${v.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
   }
   // The Time and Date set in Customize, as one text.
-  function form() { const p = prefs || prefsOf(stored()); return `${p.time} ${p.date}`; }
+  function form() { const p = prefs || prefsOf(stored()); return `${p.time} ${p.date} ${zoneId()}`; }
   // A number counts from the value this panel showed last to the new one.
   // done(), when given, runs once the figure shows its new value.
   function tween(el, from, to, fmt, done) {
@@ -259,6 +325,10 @@
   }
 
   // ---- what stops the loop, and dependencies: words the machine head, Projects and the Board share ----
+  function stateLabel(state) {
+    return state.replace(/^paused by quiet hours \(until ((?:[01]\d|2[0-3]):[0-5]\d) UTC\)$/,
+      (_, end) => `paused by quiet hours (until ${schedule().label(end)})`);
+  }
   // One line for a loop that picks nothing: who paused it and how to start it again. name: the project, or null for the whole machine; guard: the weekly-limit guard's percent, or null; reason: why the
   // loop paused itself (a sign-in failure: health's reason, shown beside it), or null; day: {spent: the snapshot's cost.today, estimate: how many of today's steps it prices as an estimate, limit: the rule dayusd, reading: the weekly percent the guard holds against}, a figure not a number left out. Nothing for a loop that runs. The daily-limit guard (daywhy(), conveyor/lib/records.sh) counts no estimated step, while cost.today does: spent is named only when estimate is a known 0, so the line never shows a spend that is not the guard's.
   function pausedSaid(state, name, guard, reason, day = {}) {
@@ -268,6 +338,7 @@
     if (state === 'paused') return name ? `Paused by you (Pause ${name}). ${resume} to pick again.` : `Every project paused by you (Pause all projects). ${resume} to pick again.`;
     if (state === 'paused by guard') return `Paused by the weekly-limit guard${num(guard) ? ` at ${guard}%` : ''}${num(day.reading) ? `: the weekly reading is ${Math.round(day.reading * 10) / 10}%` : ''}. ${num(guard) ? `Picks resume when the weekly reading falls under ${guard}%, or when you set "Pause at the weekly Claude limit" in Rules above ${num(day.reading) ? `${Math.round(day.reading * 10) / 10}%` : 'the weekly reading'}, or turn it off.` : 'Raise or turn off "Pause at the weekly Claude limit" in Rules to pick again.'}`;
     if (state === 'stopped' && name) return `Stopped by Stop now: the cards in progress went back to the queue. ${resume} to pick again.`;
+    if (typeof state === 'string' && state.startsWith('paused')) return `Paused${stateLabel(state).slice(6)}.`;
     return null;
   }
 
@@ -276,7 +347,7 @@
   // dash) or failed (a cross, and why); never colour alone. The join before a step fills once the card has reached
   // it, so the track reads as one bar of progress from left to right, by steps, never by time.
   const STEP_NAMES = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'];
-  const AT = { brief: 0, build: 0, review: 1, fix: 2, tests: 3, waiting: 4, landing: 4, push: 5, issue: 5 };
+  const AT = { brief: 0, build: 0, lint: 0, review: 1, fix: 2, fit: 3, tests: 3, waiting: 4, landing: 4, push: 5, issue: 5 };
   const stepAt = step => Object.hasOwn(AT, step) ? AT[step] : undefined;
   function currentFile(f) {
     const file = f?.now?.file;
@@ -387,6 +458,7 @@
       time: CLOCKS.includes(s.time) ? s.time : PREFS0.time, date: DATES.includes(s.date) ? s.date : PREFS0.date };
     // pulse.html loads app.js without parts/ct-notify-rules.js and calls prefsOf() via stamp().
     if (window.CT_NOTIFY_RULES) out.notify = window.CT_NOTIFY_RULES.normalizePrefs(s.notify);
+    out.timezone = s.timezone ?? '';
     return out;
   };
   // By keyboard: up a row shorter, down a row longer (to all at the last), Page Up and Down five, Home one, End all.
@@ -509,7 +581,7 @@
   function frameCtx(p, heading, acts) {
     const mod = p.mod;
     return Object.assign({
-      h, chip, submitter, icon, tip, unread, md: (...a) => app.md(...a),
+      h, chip, submitter, icon, tip, unread, md: (...a) => app.md(...a), metaPills: app.metaPills,
       // Call before a panel draws a part again; the function it returns puts the keyboard back on a name drawn anew
       // (no scroll). Focus opens a lint command's tip, so a tip the reader had closed (Escape) is shut again.
       focusKeeper: () => {
@@ -894,5 +966,6 @@
   }
 
   window.DASH_APP = { openFeed, post, panel, head, start, core, part, use, control, goLogin, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, DEPENDS_MAX, partData: (id) => app.partData(id), get overlay() { return overlay; },
+    timezone, schedule, zoneLink, batchTime, stateLabel, parseStamp,
     oldReading, textOrStatus, get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

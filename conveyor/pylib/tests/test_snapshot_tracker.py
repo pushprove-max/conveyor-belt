@@ -45,8 +45,7 @@ class SnapshotTrackerTest(unittest.TestCase):
         fake_drv.list_issues.return_value = [
             {"number": 42, "key": "ENG-42", "url": "https://linear.example.com/issue/ENG-42", "body": "", "labels": []},
         ]
-        fake_drv.auth_status.return_value = {"ok": True}
-        fake_drv.reach_check.return_value = {"ok": True}
+        fake_drv.reach_check.return_value = {"ok": True, "checks": [{"name": "auth", "ok": True}]}
 
         with mock.patch.object(snap_issues, "get_tracker", return_value=fake_drv), \
                 mock.patch.object(snap_healthin, "get_tracker", return_value=fake_drv):
@@ -123,15 +122,30 @@ class SnapshotTrackerTest(unittest.TestCase):
         self.assertEqual([i.get("benefitYes") for i in got], [True, False, True, False])
         self.assertEqual([snap_bw.benefitwait(i) for i in got], [False, True, False, True])
 
+    def test_trackerhealth_reports_login_detail_before_skipped_checks(self):
+        from pylib.snapshot import healthin
+
+        f = mock.Mock(main="/repo")
+        f.get.return_value = "azure-devops"
+        with mock.patch.object(healthin, "get_tracker") as driver:
+            driver.return_value.reach_check.return_value = {"ok": False, "checks": [
+                {"name": "auth", "ok": False, "detail": "token expired"},
+                {"name": "access", "ok": False, "detail": "skipped"},
+            ]}
+            _, health = healthin.trackerhealth(f)
+        self.assertEqual((health["ok"], health["reached"], health["why"]), (False, None, "token expired"))
+
     def test_trackerhealth_preserves_why_on_reach_failure(self):
-        """Bug caught: healthin.trackerhealth() dropped reach_check's why/error whenever auth_status returned ok=True."""
+        """Bug caught: the Board lost the first failed connection check's detail."""
         from pylib.snapshot import healthin as snap_healthin
 
         fake_f = mock.Mock(main="/repo")
         fake_f.get.return_value = "linear"
         fake_drv = mock.Mock()
-        fake_drv.auth_status.return_value = {"ok": True}
-        fake_drv.reach_check.return_value = {"ok": False, "why": "API endpoint unreachable"}
+        fake_drv.reach_check.return_value = {"ok": False, "checks": [
+            {"name": "auth", "ok": True},
+            {"name": "team", "ok": False, "detail": "API endpoint unreachable"},
+        ]}
         with mock.patch.object(snap_healthin, "get_tracker", return_value=fake_drv):
             tt, th = snap_healthin.trackerhealth(fake_f)
         self.assertEqual(tt, "linear")
@@ -145,8 +159,7 @@ class SnapshotTrackerTest(unittest.TestCase):
         fake_f.get.return_value = "linear"
         fake_f.path.return_value = "/nonexistent-ghlimit"
         fake_drv = mock.Mock()
-        fake_drv.auth_status.return_value = {"ok": True}
-        fake_drv.reach_check.return_value = {"ok": True}
+        fake_drv.reach_check.return_value = {"ok": True, "checks": [{"name": "auth", "ok": True}]}
         fake_drv.rate_limit.return_value = {"remaining": 420, "limit": 500, "resetAt": "2027-01-01T00:00:00Z"}
         with mock.patch.object(snap_healthin, "get_tracker", return_value=fake_drv):
             _tt, th = snap_healthin.trackerhealth(fake_f)

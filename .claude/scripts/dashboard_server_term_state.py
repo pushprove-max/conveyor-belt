@@ -13,6 +13,7 @@ from collections import deque
 
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
+import dashboard_server_ssh as _ssh
 import dashboard_server_term as _term
 import dashboard_server_term_file as _file
 import dashboard_server_term_grants as _grants
@@ -147,6 +148,7 @@ def _term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=Tru
             ';', 'display-message', '-p', marker + 'end', ';', 'source-file', '-'])
     with tempfile.TemporaryFile() as err, subprocess.Popen(
             args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, start_new_session=True) as proc:
+        timed_out = False
         try:
             data, complete = _term_read_lists(proc, (marker + 'end\n').encode(), deadline)
             if not complete:
@@ -166,13 +168,22 @@ def _term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=Tru
             try:
                 remaining = deadline - time.monotonic()
                 out, _ = proc.communicate(commands.encode(), timeout=remaining if prefix else min(1, remaining))
-            except (subprocess.TimeoutExpired, OSError):
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                return sessions, previous
+            except OSError:
                 return sessions, previous
             if proc.returncode or time.monotonic() >= deadline:
                 return sessions, previous
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            raise
         finally:
             if proc.poll() is None:
                 _ws._term_kill_attach_pg(proc, signal.SIGKILL)
+            if prefix and (timed_out or proc.returncode == 255):
+                # Match run_script without charging SSH liveness checks to the activity deadline.
+                threading.Thread(target=_ssh.ssh_mux_clear, args=(args,), kwargs={'probe': timed_out}, daemon=True).start()
 
     screens = out.decode(errors='replace').split(separator)
     if len(screens) != len(targets) + 1 or screens[-1]:

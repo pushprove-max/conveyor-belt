@@ -23,9 +23,9 @@ HEALSHARMED=-1000000
 # ended list's), whether that issue has ended: it has a card, and each of its cards has such a line (healssweepopen(),
 # lib/heals.sh; the snapshot's harm marks, healsended(), pylib/snapshot/heals.py).
 # shellcheck disable=SC2034 # read by healsbusy(), healssweepopen() and healsitems() (lib/heals.sh)
-HEALSENDSTEPJQ=$(sed -n '/^def wholeend:/p' "${CODE:-${BASH_SOURCE[0]%/*}/..}/jq/rows.jq")' def healsendstep: (.step | IN("landed", "closed")) or wholeend;'
+HEALSENDSTEPJQ=$(sed -n '/^def wholeend:/p; /^def issuepick:/p' "${CODE:-${BASH_SOURCE[0]%/*}/..}/jq/rows.jq")' def healsendstep: (.step | IN("landed", "closed")) or wholeend;'
 # shellcheck disable=SC2034 # read by healssweepopen() (lib/heals.sh)
-HEALSENDEDJQ="$HEALSENDSTEPJQ"' def healscardsended: group_by(.card) | length > 0 and all(any(healsendstep));'
+HEALSENDEDJQ="$HEALSENDSTEPJQ"' def healscardsended: map(select(issuepick | not)) | group_by(.card) | length > 0 and all(any(healsendstep));'
 # jq: harmentry, of an entry of the self-heals list, whether a harm batch card takes it (healsharmbatch(); the open
 # check, healssweepopen(), lib/heals.sh; the expiry, healsexpiry(), which never drops one): effect harm, or effect
 # cleanup with the reason of a finding parked there in place of a follow-up (parkedwhy: FULOW, P2BATCH, PIPEHEAL or

@@ -47,21 +47,22 @@ install() { # <commit> [<repository>]
     # the mirror's own lock, as installs of other projects of this machine use it too, and so is the move into place:
     # two projects that take the same commit at once install it one after the other, and the second takes the folder
     # the first made (exit 3), where it took the first one's folder away before it was moved, or moved its own into it.
-    ( flock -w 600 9 || exit 1
+    ( flock -w 600 9 || { echo "conveyor: could not lock $m.lock for install" >&2; exit 1; }
       [ ! -e "$d" ] || exit 3
       p_mirror_fetch_locked "$m" "$c" "$src" 600 || exit 1
       # Made beside its place and moved in once read-only, so a version folder is never there half made. Each install
       # makes its own folder (<commit>.part.XXXXXX), its mode as mkdir gives it: an older engine builds in <commit>.part
       # and moves it in after it lets the lock go, so that folder is never removed or used here.
       p=$(mktemp -d "$d.part.XXXXXX") && chmod "$(printf %o $((0777 & ~0$(umask))))" "$p" || exit 1
-      { git clone -q --no-checkout "file://$m" "$p" && git -C "$p" remote set-url origin "$src" \
-        && git --no-replace-objects -C "$p" -c advice.detachedHead=false checkout -q --detach "$c" && installed "$c" '' "$p"; } \
+      git clone -q --no-checkout "file://$m" "$p" && git -C "$p" remote set-url origin "$src" \
+        && git --no-replace-objects -C "$p" -c advice.detachedHead=false checkout -q --detach "$c" \
         || { rm -rf "$p"; exit 1; }
+      installed "$c" '' "$p" || { echo "conveyor: $p failed verification against commit $c" >&2; rm -rf "$p"; exit 1; }
       # An older engine lets the mirror's lock go before it moves its folder in, so its move can come after this check:
       # when the move fails with the folder there, that folder is taken now, as at exit 3, and this one's copy put away.
       chmod -R a-w "$p" && mv "$p" "$d" \
         || { [ -e "$d" ] || exit 2; [ ! -e "$p" ] || { chmod -R u+w "$p" && rm -rf "$p"; } || exit 2; exit 3; }
-    ) 9>>"$m.lock" 2>/dev/null; rc=$?
+    ) 9>>"$m.lock"; rc=$?
     # A new commit installed is an engine update: on the machine's yes to the lean settings, each lean key Conveyor
     # never wrote is written (leansettings(), lib/lean.sh, run from the newly installed commit in a subshell when
     # present so an upgrade applies that commit's lean settings on the first install, falling back to this file's
@@ -307,11 +308,11 @@ hooksmissing() { # <folder>
 # For a pack that follows the plugin's main or its releases (docs/setup.md, Following releases or main, or pinning a commit), what keeps the project up
 # to date on this machine, with nobody asked: run by the loop once a minute, beside its cards and never one
 # of them, and by shim.sh (`conveyor.sh take`): first, on a machine that has taken no commit yet, then beside a hook
-# once a minute at most. For releases, _su_release_lookup uses the newest version tag if gh is missing or signed out.
+# once a minute. A local merge checks main immediately. For releases, _su_release_lookup uses the newest version tag if gh is missing or signed out.
 # When headof (main or releases) returns a commit this project has not taken,
 # that commit is installed (install()), its own pack check is run on the project's
 # pack, and every hook the project's .claude/settings.json runs through shim.sh must be in it. Then it is the
-# project's current engine (ENGINE): the loop restarts on it at its next pick when it changes engine code or the files
+# project's current engine (ENGINE): the loop wakes and restarts when it changes engine code or the files
 # it changes cannot be read, else goes on as it is (stale(), above), and shim.sh runs
 # hooks from it; cards in flight end on the engine they started on. A commit that fails its check or lacks a hook is
 # not taken and not tried again: the project stays on its engine, and ENGINE's refused (Needs you, in the snapshot)
@@ -321,10 +322,10 @@ hooksmissing() { # <folder>
 # queue behind it; a commit pushed after the running take read main is taken at the next look). `take wait`, for a
 # caller that needs a commit taken before it goes on (setup, install-service, board, shim.sh's first take and its
 # repair of a missing install), waits for the running take instead, then takes.
-take() { # [wait] [--force]
+take() { # [wait|merged] [--force]; merged waits for an earlier look and checks only main
   local a wait='' force=''
   for a in "$@"; do
-    case $a in wait) wait=1 ;; --force) force=1 ;; *) echo "usage: take [wait] [--force]" >&2; return 2 ;; esac
+    case $a in wait) wait=1 ;; merged) wait=merged ;; --force) force=1 ;; *) echo "usage: take [wait] [--force]" >&2; return 2 ;; esac
   done
   ( if [ -n "$wait" ]; then flock -w 600 9 || { echo "conveyor: another take of the plugin's main did not end" >&2; exit 1; }
     else flock -n 9 || { echo "conveyor: another take of the plugin's Conveyor runs now: this one ends"; exit 0; }; fi
@@ -354,6 +355,7 @@ taken() { # [force: 1] [wait: 1]
   local f h u n why t c mode pin_c force=${1:-} wait=${2:-} cur held='' tc tn rel
   packget plugin.follow f || return 1; [ -n "$f" ] || return 0
   followpolicy "$f" mode pin_c f || return $?
+  [ "$wait" != merged ] || [ "$f" = main ] || return 0
   # Listed for the prune of every other project of this machine, whose host file may not name this one.
   grep -qxF "$MAIN" "$FOLLOWERS" 2>/dev/null || { mkdir -p "${FOLLOWERS%/*}" && echo "$MAIN" >> "$FOLLOWERS"; } || return 1
   # ENGINE's lock (emptied by take()) gets the commit this take read and its name, for stalenote().
@@ -388,9 +390,8 @@ taken() { # [force: 1] [wait: 1]
     # A record that is not there, empty or not JSON is begun again. Following releases, the release's tag is kept
     # beside its commit (release), for doctor.
     enginerecord "$ENGINE" "$tc" "$why" "$rel" || return 1
-    if [ -z "$why" ]; then echo "conveyor: took Conveyor commit $tc of $tn: the loop restarts on it at its next pick unless it changes no engine code"
-      # The Board does not restart on it by itself: one on the commit before is started again on this one.
-      [ -n "$held" ] || boardrenew
+    if [ -z "$why" ]; then echo "conveyor: took Conveyor commit $tc of $tn: the loop wakes and restarts unless it changes no engine code"
+      wakeloop
     else echo "conveyor: did not take Conveyor commit $tc of $tn, as $why; the project stays on $(jq -r '.commit // "no commit"' "$ENGINE")" >&2; fi
   fi
   # The project's commit whose install is gone (main has not moved since, or its newest commit was refused) is
@@ -401,6 +402,10 @@ taken() { # [force: 1] [wait: 1]
     [ -z "$t" ] || printf '%s\n' "$t"
     echo "conveyor: Conveyor commit $c, the project's engine, was not installed: installed it again"
   fi
+  # Merge can run inside the Board service. Leave renewal to the next ordinary
+  # look, which checks the running Board even when the engine is already current.
+  # boardrenew reports its own failure. It does not change the outcome of the take.
+  [ "$wait" = merged ] || [ -n "$held" ] || boardrenew || :
   # The engine update that put this engine in place may have been an older engine's install(), with no auto-update
   # step: this engine writes it, while no write is recorded (aucatchup(), lib/lean.sh). A failure does not stop the take.
   { declare -F aucatchup >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && aucatchup >&2 || :
@@ -502,13 +507,14 @@ released() { # <commit>
 }
 # How far <commit> is behind the plugin's pushed <branch>, for doctor.
 behind() { # <commit> <branch>
-  local u h d n=''
+  local u h m=$VERSIONS/mirror.git n
   IFS=$'\t' read -r u h < <(mainof "$2") && [ -n "$h" ] || { echo "how far behind the plugin's $2 it is could not be read"; return; }
   [ "$h" != "$1" ] || { echo "the plugin's $2 as pushed"; return; }
-  d=$(mktemp -d) && git init -q --bare "$d" && timeout 120 git -C "$d" fetch -q --filter=blob:none "$u" "refs/heads/$2" 2>/dev/null \
-    && n=$(git -C "$d" rev-list --count "$1..FETCH_HEAD" 2>/dev/null)
-  rm -rf "$d"
-  echo "${n:-some} commit$([ "$n" = 1 ] || echo s) behind the plugin's $2 ($h)"
+  mkdir -p "$VERSIONS" && n=$({
+    flock -w 120 9 || { echo "conveyor: could not lock $m.lock for doctor" >&2; exit 1; }
+    p_mirror_fetch_locked "$m" "$h" "$u" 120 && git --no-replace-objects -C "$m" rev-list --count "$1..$h"
+  } 9>>"$m.lock") || { echo "how far behind the plugin's $2 it is could not be read"; return; }
+  echo "$n commit$([ "$n" = 1 ] || echo s) behind the plugin's $2 ($h)"
 }
 # The one line doctor, the Foreman's start and Pulse show while a pack that follows the plugin's main or its
 # releases runs a commit here that is not the newest it could take: the commit it runs, that newest one, the time of
@@ -541,7 +547,8 @@ stalenote() { # [live]
   IFS=$'\t' read -r ok why < <({ cat "$ENGINELOG" 2>/dev/null || :; } | jq -nRr --arg w "$w" '[inputs | fromjson? | objects] as $l
     | [([$l[] | select(.exit == 0) | .time | strings] + [$w] | map(select(. != "")) | max // "none in the log"),
        ([$l[] | select(.exit != 0)] | last | if . == null then "none in the log"
-         else (.output // "" | tostring | split("\n") | map(select(test("\\S"))) | last) // "it ended with exit code \(.exit)" end)] | @tsv' \
+         else (.output // "" | tostring | split("\n") | map(select(test("\\S"))) | select(length > 0) | join(" "))
+           // "it ended with exit code \(.exit)" end)] | @tsv' \
     2>/dev/null)
   echo "Conveyor runs an old engine here: commit ${c:0:7}, and the plugin's $n is at ${h:0:7} · last take that worked: ${ok:-none in the log} · last failure: ${why:-none in the log} · to take it, run: cd $(printf %q "$MAIN") && bash $(printf %q "$HERE/conveyor.sh") take"
 }

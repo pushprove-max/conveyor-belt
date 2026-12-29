@@ -535,7 +535,7 @@ tastart() { # <id>
     # ca_run writes its PID before scanning so taqueue can release TALOCK.
     ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; ca_run "$r" "$wt" ) >> "$f.err" 2>&1 < /dev/null 8>&- {TALOCK}>&- &
   else
-    if [ "$how" = optimize ]; then facts="" p=""; elif [ "$how" = suite-plan ]; then facts=''; spcommit "$1" || return; elif [ "$how" = pattern-scan ]; then facts=''; psfacts "$1" || return; else facts=$(testfacts "$t") || { tafail "$1" "the records of $t could not be read"; return; }; fi # spcommit(), lib/suiteplan.sh: its sha and r
+    if [ "$how" = optimize ]; then facts="" p=""; elif [ "$how" = suite-plan ]; then facts=''; spcommit "$1" || return; elif [ "$how" = pattern-scan ]; then facts=''; psfacts "$1" || return; else facts=$(testfacts "$t" "$how") || { tafail "$1" "the records of $t could not be read"; return; }; fi # spcommit(), lib/suiteplan.sh: its sha and r
     # The facts as the session reads them: an explain's with each time as the Board that asked shows it (tawhen(), in
     # its zone: TZ, read by jq's strflocaltime).
     shown=$facts
@@ -548,7 +548,8 @@ tastart() { # <id>
     if [ "$how" = judge ]; then p=$TAJUDGE; elif [ "$how" = explain ]; then p=$TAEXPLAIN; fi
     [[ $how = @(suite-plan|pattern-scan|optimize) ]] || p+=$'\n\n'"$(jq -r --arg f "$t" '"Test file: \($f)\n\nIts newest run, from the card test steps, the whole-suite runs (the release suite'"'"'s too) and its runs on its own: "
       + (if .newest == null then "none recorded" else "\(.newest.run), \(.newest.time): \(.newest.result). When you say how its newest run ended, say it of this run and name it" end)
-      + ".\n\nIts recorded times, from the test lines of the card records, the whole-suite runs and the test-speed survey, oldest first (times: its CPU seconds in a card run; clocks: its seconds on the clock in that run; timed: its seconds and CPU seconds in a run of a card that changed it; carried: true, that card step kept it as passed and did not run it, its times are those of an earlier step of that card; whole: true, a whole-suite run, and hand: true, a run of chosen test files by hand, each with its CPU seconds (cpu), seconds on the clock (sec) and result; survey: true, the time the test-speed survey saved for it, with its cpu and sec and no result):\n"
+      + ".\n\n" + (if (.omitted | add) > 0 then "Left out of this history: \(.omitted.runs) runs, \(.omitted.cards) cards and \(.omitted.flaky) flaky entries.\n\n" else "" end)
+      + "Its recorded times, from the test lines of the card records, the whole-suite runs and the test-speed survey, oldest first (times: its CPU seconds in a card run; clocks: its seconds on the clock in that run; timed: its seconds and CPU seconds in a run of a card that changed it; carried: true, that card step kept it as passed and did not run it, its times are those of an earlier step of that card; whole: true, a whole-suite run, and hand: true, a run of chosen test files by hand, each with its CPU seconds (cpu), seconds on the clock (sec) and result; survey: true, the time the test-speed survey saved for it, with its cpu and sec and no result):\n"
       + (if .runs == [] then "none recorded" else .runs | map(tojson) | join("\n") end)
       + "\n\nThe cards that ran it: " + (if .cards == [] then "none recorded" else .cards | map("\(.card) (#\(.issue))") | join(", ") end)
       + "\n\nIts flaky entries (a case of it failed and then passed when run again):\n" + (if .flaky == [] then "none" else .flaky | map(tojson) | join("\n") end)
@@ -589,13 +590,15 @@ tafail() { # <id> <why>: a queued action that could not start, failed
 # cases did; a time-out in another file ran it to its end, filecmd(), unless the step's failures, its last attempt's, name it stopped or waiting (on temp space, never started) too, testfails(), or its first attempt's do and the last timed out too, which may have ended before the file ran again), a whole-suite run (the release suite's too), a run of chosen files by hand, or a run of it alone (tafile(), its record in $TESTACTS), {time, run (which run it was),
 # result}, null with none. Times are to the second: runs that share the newest time are all named in one, as which
 # ran last is not known.}
-TAFAILS=5
-testfacts() { # <file>
+# Judge and Explain see at most TAHISTORY timing rows, flaky entries and names per file list.
+# Other callers of testfacts keep the full history.
+TAFAILS=5 TAHISTORY=20
+testfacts() { # <file> [judge|explain]
   local fl defs refs st
   st=$(histstart)
   fl=$(jq -c --arg f "$1" --arg st "$st" "$HISTFROM"'[.entries | arrays | .[] | objects | select(.case == $f or ((.case | strings) | startswith($f + ": "))) | fromstart($st)]' "$FLAKY" 2>/dev/null) || fl='[]'
   testowners
-  { olds; endedrecs; recs; } 2>/dev/null | jq -cRn --arg f "$1" --arg st "$st" --slurpfile fl <(printf '%s' "$fl") --argjson n "$TAFAILS" --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") \
+  { olds; endedrecs; recs; } 2>/dev/null | jq -cRn --arg f "$1" --arg st "$st" --slurpfile fl <(printf '%s' "$fl") --arg how "${2:-}" --argjson limit "$TAHISTORY" --argjson n "$TAFAILS" --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") \
     --slurpfile su <(jq -cR 'fromjson? | objects' "$SUITERUNS" 2>/dev/null) --slurpfile sv <(testsurvey) \
     --slurpfile ta <(cat "$TESTACTS"/*.json 2>/dev/null | jq -cR --arg f "$1" 'fromjson? | objects | select(.action == "run" and .file == $f and (.result | strings) and (.end | strings))' 2>/dev/null) "$HISTFROM"'$fl[0] as $fl | ($su | map(fromstart($st))) as $su | ($ta | map(select($st == "" or (.end | strings) >= $st))) as $ta | ($sv[0] | map(fromstart($st))) as $sv | '"$OWNERS$FAILURE"'([inputs | fromjson? | objects | select(.step == "test")] | startlines($st)) as $ls
     | ([$ls[] | failedrun | select(any(failedfiles[]; . == $f)) | failure($f)] | sort_by(.time) | reverse | .[:$n]) as $fails
@@ -625,7 +628,28 @@ testfacts() { # <file>
        | if length < 2 then first
          else {time: $t, run: ((map(.run) | join(" and ")) + ", which ended in the same second, so which of them ran last is not known"),
            result: (if (map(.result) | unique | length) == 1 then .[0].result else map("\(.result) on \(.run)") | join("; ") end)} end) as $nw
-    | {runs: ($c + $w + $v | sort_by(.time)), cards: ($c | map({card, issue}) | unique_by(.card)), flaky: $fl, failures: $fails, newest: $nw}'
+    | {runs: ($c + $w + $v | sort_by(.time)), cards: ($c | map({card, issue}) | unique_by(.card)), flaky: $fl, failures: $fails, newest: $nw}
+    | if $how == "" then . else
+      # Find the rise on the full series before selecting the rows the session sees.
+      def rise:
+        def mean: add / length;
+        def sse: mean as $m | map((. - $m) * (. - $m)) | add;
+        [.runs | to_entries[] | .key as $index | .value | select(.carried != true)
+          | {time, card, index: $index, t: (.times // .cpu // .timed.cpu?)} | select(.t | numbers | . > 0)] as $r
+        | [$r[].t | log] as $g
+        | [range(1; $r | length) as $i | {i: $i, cost: (($g[:$i] | sse) + ($g[$i:] | sse)), rise: (($g[$i:] | mean) - ($g[:$i] | mean))}] | min_by(.cost)
+        | if . == null or .rise <= 0 then null else {from: $r[.i - 1], to: $r[.i]} end;
+      . as $all
+      | .at = (if $how == "explain" then rise else null end)
+      | (.runs | length) as $count
+      | (if .at then .at.to.index else $count end) as $center
+      | ([0, ([$count - $limit, $center - ($limit / 2 | floor)] | min)] | max) as $start
+      | .runs = .runs[$start:$start + $limit]
+      | .cards = (.runs | map(select(.card != null) | {card, issue}) | unique_by(.card))
+      | .flaky |= (sort_by(.time) | .[-$limit:])
+      | .omitted = {runs: ($count - (.runs | length)), cards: (($all.cards | length) - (.cards | length)),
+          flaky: (($all.flaky | length) - (.flaky | length))}
+      end'
 }
 # A jq def, when: a record's UTC time (2026-11-19T01:26:07Z) or seconds since 1970, in the time zone of TZ (an explain
 # asked from the Board: the zone of its browser) on a clock of <hours> (its Time setting: 24-hour, else 12-hour), as
@@ -656,12 +680,9 @@ tachanges() { # <file> <facts> <worktree> [<hours>]
   ld=$({ olds; endedrecs; recs; } 2>/dev/null | jq -cRn '[inputs | fromjson? | objects | select(.step == "landed" and (.card | type) == "string" and (.sha | strings | test("^[0-9a-f]{40}$")))
     | {card, issue, sha, time}]') || ld='[]'
   # The landed records go in as a file: as one argument, a long history passes the 128 KiB Linux takes (#344).
-  cs=$(jq -c --slurpfile l <(printf '%s' "$ld") '$l[0] as $l | def mean: add / length; def sse: mean as $m | map((. - $m) * (. - $m)) | add;
-    [.runs[] | select(.carried != true) | {time, card, t: (.times // .cpu // .timed.cpu?)} | select(.t | numbers | . > 0)] as $r
-    | [$r[].t | log] as $g
-    | [range(1; $r | length) as $i | {i: $i, cost: (($g[:$i] | sse) + ($g[$i:] | sse)), rise: (($g[$i:] | mean) - ($g[:$i] | mean))}] | min_by(.cost)
-    | if . == null or .rise <= 0 then {at: null} else $r[.i - 1] as $a | $r[.i] as $n
-      | {at: {from: $a, to: $n}, lo: ($a.time | fromdate), hi: ($n.time | fromdate), own: ([$l[] | select(.card == $n.card)] | last | .sha)} end' <<<"$2") \
+  cs=$(jq -c --slurpfile l <(printf '%s' "$ld") '$l[0] as $l
+    | if .at == null then {at: null} else .at.to as $n
+      | {at, lo: (.at.from.time | fromdate), hi: ($n.time | fromdate), own: ([$l[] | select(.card == $n.card)] | last | .sha)} end' <<<"$2") \
     || { echo "The commits in the window of a rise in its time: they could not be read."; return 0; }
   fs=$(mapread "$3" 2>/dev/null | jq -c --arg f "$1" '[(.sources | objects | to_entries[] | select(any(.value[]?; . == $f)) | .key), (.shared | arrays | .[] | strings)] | unique' 2>/dev/null)
   mapfile -t files < <(jq -r --arg f "$1" '[$f] + ((. // []) - [$f]) | .[]' <<<"${fs:-null}")
@@ -674,15 +695,18 @@ tachanges() { # <file> <facts> <worktree> [<hours>]
   fi
   mapfile -t -O "${#shas[@]}" shas < <(git -C "$3" --literal-pathspecs log --first-parent --reverse --format='%H %ct' HEAD -- "${files[@]}" 2>/dev/null \
     | awk -v lo="$(jq '.lo' <<<"$cs")" -v hi="$(jq '.hi' <<<"$cs")" -v own="$own" '$2 > lo && $2 <= hi && $1 != own')
-  out=$(jq -r "$w"'"The window of the rise in its time: from its last run at its usual time (\(.at.from.t) s at \(.at.from.time | when)) to its first slower run (\(.at.to.t) s at \(.at.to.time | when)"
-    + (if .at.to.card | type == "string" then ", the test step of card \(.at.to.card)). The commits made in that window that changed \($ARGS.positional | join(", ")) (the test file, the files the test map links to it and the files the map shares with most tests), and the commit that landed card \(.at.to.card) when it changed one of them, that commit first and the others" else ", a whole-suite run). The commits made in that window that changed \($ARGS.positional | join(", ")) (the test file, the files the test map links to it and the files the map shares with most tests), all of them" end)
+  out=$(jq -r "$w"'($ARGS.positional[:$limit] | join(", ")) + (if ($ARGS.positional | length) > $limit then " (\(($ARGS.positional | length) - $limit) more files left out)" else "" end) as $names
+    | "The window of the rise in its time: from its last run at its usual time (\(.at.from.t) s at \(.at.from.time | when)) to its first slower run (\(.at.to.t) s at \(.at.to.time | when)"
+    + (if .at.to.card | type == "string" then ", the test step of card \(.at.to.card)). The commits made in that window that changed \($names) (the test file, the files the test map links to it and the files the map shares with most tests), and the commit that landed card \(.at.to.card) when it changed one of them, that commit first and the others" else ", a whole-suite run). The commits made in that window that changed \($names) (the test file, the files the test map links to it and the files the map shares with most tests), all of them" end)
     + " oldest first, each with its card and its diff of those files:"
     + (if $none == "1" then " none: no commit that changed one of these files was made in that window." else "" end)' \
-    --arg none "$([ ${#shas[@]} -gt 0 ] || echo 1)" --args "${files[@]}" <<<"$cs")
+    --arg none "$([ ${#shas[@]} -gt 0 ] || echo 1)" --argjson limit "$TAHISTORY" --args "${files[@]}" <<<"$cs")
   while IFS=$'\t' read -r sha at card issue; do
     if [ "$card" != - ]; then out+=$'\n\n'"Card $card (#$issue), landed as commit $sha at $at"; else out+=$'\n\n'"Commit $sha at $at, landed by no card on record"; fi
     out+=": $(git -C "$MAIN" log -1 --format=%s "$sha")"$'\n'"Its changed files (lines added, lines removed):"$'\n'
-    out+=$(git -C "$MAIN" show --no-color --format= --numstat --diff-merges=first-parent "$sha" | awk -F'\t' '{print "  " $3 " (+" $1 ", -" $2 ")"}')
+    out+=$(git -C "$MAIN" show --no-color --format= --numstat --diff-merges=first-parent "$sha" | awk -F'\t' -v lim="$TAHISTORY" '
+      NR <= lim { print "  " $3 " (+" $1 ", -" $2 ")" }
+      END { if (NR > lim) print "  " NR - lim " more changed files left out" }')
     d=$(git -C "$MAIN" --literal-pathspecs show --no-color --format= --diff-merges=first-parent "$sha" -- "${files[@]}")
     keep=$d
     if [ $((used + ${#d})) -gt "$TACHANGEMAX" ]; then
@@ -694,7 +718,9 @@ tachanges() { # <file> <facts> <worktree> [<hours>]
     out+=$'\n'"Its diff:"$'\n'"$keep"
     [ ${#keep} -lt ${#d} ] || continue
     n=$(printf '%s\n' "$d" | wc -l); k=0; [ -z "$keep" ] || k=$(printf '%s\n' "$keep" | wc -l)
-    rest=$(printf '%s\n' "$d" | awk -v k="$k" '/^diff --git a\// { f = $0; sub(/^diff --git a\//, "", f); sub(/ b\/.*$/, "", f) } NR > k && f != "" && !s[f]++ { printf "%s%s", (c++ ? ", " : ""), f }')
+    rest=$(printf '%s\n' "$d" | awk -v k="$k" -v lim="$TAHISTORY" '/^diff --git a\// { f = $0; sub(/^diff --git a\//, "", f); sub(/ b\/.*$/, "", f) } NR > k && f != "" && !s[f]++ {
+      if (++c <= lim) printf "%s%s", (c > 1 ? ", " : ""), f
+    } END { if (c > lim) printf " (%d more files left out)", c - lim }')
     out+=$'\n'"[Left out: lines $((k + 1)) to $((n)) of its $((n)) lines of diff, of the files ${rest:-named above}; the diffs of these facts keep to $TACHANGEMAX characters.]"
   done < <([ ${#shas[@]} -eq 0 ] || printf '%s\n' "${shas[@]}" | jq -Rr --slurpfile l <(printf '%s' "$ld") "$w"'split(" ") as [$s, $t] | ([$l[0][] | select(.sha == $s)] | last) as $c
     | [$s, ($t | tonumber | when), ($c.card // "-"), ($c.issue // "none")] | @tsv')
@@ -805,7 +831,7 @@ testofmain() { # <commit> <path>
 # end, state (queued, running, done, stopped, failed or timed out), load (the machine's 1-minute load at the ask), limit
 # (TEST_TIMEOUT, the seconds the test run may run once it has its slot, as a card's test step; once it ran, that limit
 # times the load factor as it started, the one it has, from its start: testonce(), lib/testrun.sh, talimit()), result (pass
-# or fail; null until it ends, and when it did not run), sec (the file's clock seconds as its runner timed it, else the
+# or fail; null until it ends, and when voidrun finds no test result), sec (the file's clock seconds as its runner timed it, else the
 # command's), cpu (the file's CPU seconds; null when its runner gave none), wait (the seconds it waited for its slot),
 # pid (while it runs) and reason (failed: why)}; <id>.txt, the command's output as it writes it, kept when it ends;
 # <id>.err, the runner's own errors. It is queued as
@@ -864,8 +890,14 @@ tarunfile() { # <the record> <worktree>
     trap '' TERM
     taend "$tp"; wait "$tp" 2>/dev/null; state=stopped
   elif IFS=$'\t' read -r rc w s < "$wt.res" 2>/dev/null && [ -n "$s" ]; then
-    if [ "$rc" = 0 ]; then res='"pass"'; else res='"fail"'; fi
-    [ "$rc" != 124 ] || state="timed out"
+    if x=$(voidrun "$wt" "$rc"); then
+      state=failed
+      why=$(jq -cn --arg r "$x" '$r')
+    elif [ "$rc" = 0 ]; then res='"pass"'
+    else
+      res='"fail"'
+      [ "$rc" != 124 ] || state="timed out"
+    fi
   else
     state=failed; why=$(jq -cn --arg r "it did not run: $(tail -n 5 "$wt.test" 2>/dev/null)" '$r[0:600]')
   fi

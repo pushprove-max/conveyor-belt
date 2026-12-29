@@ -23,6 +23,7 @@ import dashboard_server_term_grants as _term_grants
 TERM_LANE_FAST_CLIS = _term_foreman.TERM_FOREMAN_CLIS | frozenset({'shell-local'})
 TERM_LANE_RESEARCH_CLIS = _term_foreman.TERM_FOREMAN_CLIS
 TERM_RESEARCH_SETUP_TIMEOUT = 120
+_TERM_RESEARCH_SETUP_LOCK = threading.Lock()
 _TERM_LANE_UNSET_ENV = (
     'CONVEYOR_FOREMAN',
     'CONVEYOR_FOREMAN_DIR',
@@ -728,7 +729,7 @@ def _term_stream_research_create(handler, argv, env, timeout=TERM_RESEARCH_SETUP
 
 
 def _term_prepare_research_setup(repo, cli, model, effort, new_folder=False):
-    """Validate checkout, config state, model/effort, and conveyor.sh path under TERM_LOCAL_SESSIONS_LOCK."""
+    """Validate checkout, config state, model/effort, and conveyor.sh path under the research setup lock."""
     refuse = _term_grants._term_refuse
     raw_host, host_json, main_real = _term_resolve_host_main(repo)
     _, cli_err = _term_read_research_cli(main_real, repo=repo)
@@ -814,7 +815,7 @@ def handle_research_setup(handler, user, store, max_bytes):
         reason = getattr(e, 'reason', None) or 'refused'
         handler._term_audit('term-research-setup', user, '-', result='refused', status=e.code, reason=reason, repo=repo, **more)
         return handler.reply(e.code, str(e))
-    with _term.TERM_LOCAL_SESSIONS_LOCK:
+    with _TERM_RESEARCH_SETUP_LOCK:
         try:
             main_real, folder, argv = _term_prepare_research_setup(repo, cli, model, effort, new_folder=new_folder)
         except _auth.Refused as e:

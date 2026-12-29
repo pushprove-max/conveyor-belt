@@ -31,7 +31,7 @@
   const reasonRef = (t) => { const six = sixOf(t); return six && six.steps[5].state === 'done' ? undefined : null; };
   // The place of track t's last failed step among its six (failure(), the blocked drawer's failed step), -1 with none.
   const lastFailed = (t) => { const six = sixOf(t); return six ? six.steps.map((s) => s.state).lastIndexOf('failed') : -1; };
-  window.DASH_TRACK_RULES = { stepBefore, reasonRef, lastFailed, stepName, blockFindings };
+  window.DASH_TRACK_RULES = { stepBefore, reasonRef, lastFailed, stepName, blockFindings, modelSteps };
   // "Review 2 of 3", "Fix 2": a step that ran more than once, or the round in progress. Tests that passed only when the
   // cases that had not passed ran again: "Test passed on re-run", never a plain success. A fix the Done-when check on
   // the build's reply started is Build's (track.jq replyFix), never Fix: "Build · reply check fix" while it runs. So is
@@ -202,6 +202,9 @@
   }
   // records: one per recorded line, each with its own seconds; detail (17 summed slots) from a snapshot without them.
   const stepsOf = (t) => (t && Array.isArray(t.records) ? t.records : t && Array.isArray(t.detail) ? t.detail : []).filter((s) => s && typeof s.name === 'string' && STEP_WORD[s.state]);
+  function modelSteps(t) {
+    return stepsOf(t).filter((s) => typeof s.model === 'string' && s.model).map((s) => barOf([s]));
+  }
   // The fix in progress of track t, as fixOf names it; null when the card is in no fix or its steps were not given. The
   // review gate's lint fix after the build is Build's, after a rebuild Land's (track.jq lintFix), as the six steps name it.
   // A lint fix on Fix (the review gate's after a fix round, the landing gate's) is named as the strip names it.
@@ -297,7 +300,16 @@
     const before = earlierLines(was, earlier, repoUrl, repo, ups, testSkip);
     const all = stepsOf(t).filter((s) => !(testSkip === true && (s.name === 'tests skipped' || (s.name === 'tests' && s.state === 'skipped'))));
     const { bars, wait } = barsOf(t, all);
-    bars.forEach((b) => ol.append(barItem(b, { t, card, mine, all, repoUrl, repo, filed: ups, cost })));
+    bars.forEach((b, i) => {
+      const item = barItem(b, { t, card, mine, all, repoUrl, repo, filed: ups, cost });
+      // track.py places a review's Judge immediately after it. Split judges have no review.
+      const review = b.round || (b.parts[0].name === 'judge' && bars[i - 1]?.round);
+      if (review) {
+        item.dataset.reviewRound = String(review);
+        item.dataset.reviewStep = b.round ? 'review' : 'judge';
+      }
+      ol.append(item);
+    });
     placeBars(det, total, bars, t, wait, cost);
     ol.setAttribute('aria-label', 'The time of every step, in order, on one time axis');
     det.append(sum, ...before, total, ol);
@@ -482,12 +494,13 @@
     const time = b.timed ? took(b.secs) : '';
     b.dur.textContent = time;
     b.bar.hidden = !time;
-    const clocks = b.start !== null && b.end !== null ? `, ${clock(new Date(b.start).toISOString())} to ${b.state === 'now' ? 'now' : clock(new Date(b.end).toISOString())}` : '';
+    const clocks = b.start !== null && b.end !== null ? `${clock(new Date(b.start).toISOString())} to ${b.state === 'now' ? 'now' : clock(new Date(b.end).toISOString())}` : '';
+    if (clocks && b.timed) setData(b.tip.parentElement, 'clocks', clocks);
     const reason = b.state === 'failed' ? `: ${b.why ? b.why.split('\n')[0] : b.parts[b.parts.length - 1].name}` : '';
     // The step's state is a chip in its row's colour (STEP_CHIP), with the step's own word; the rest stays its words.
     // The one-second tick calls this again: while the state is as drawn, only the two texts change in place, so the
     // tick adds or takes no node (ct2-timeline.test.mjs).
-    const head = `${b.name}: `, rest = `${time ? `, ${time}` : ''}${clocks}${reason}`;
+    const head = `${b.name}: `, rest = `${time ? `, ${time}` : ''}${clocks ? `, ${clocks}` : ''}${reason}`;
     if (b.tip.dataset.state === b.state && b.tip.childNodes.length === 3) {
       if (b.tip.firstChild.data !== head) b.tip.firstChild.data = head;
       if (b.tip.lastChild.data !== rest) b.tip.lastChild.data = rest;

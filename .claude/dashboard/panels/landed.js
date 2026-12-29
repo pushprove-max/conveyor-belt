@@ -10,9 +10,9 @@
 // work was first picked up and tookSec its overall time from then to the landing (a card resumed from a kept patch
 // counts the earlier card's time); batch the cards it landed with in one landing, itself among them (null: alone).
 // A round also has fixed (a fix round followed it) and judge (what the judge made of it, its judge chips).
-// Under the day's sum, the day's totals, one line a project: its landings and their spend (as the day's sum), then three
-// chips: the findings the judge accepted and declined on the reviews of the cards that landed today, and the fix rounds of those cards. The live part holds the day's newest
-// cards; the older ones come from the history (older below).
+// Under the day's sum, each project's line shows its landings and their spend. Once all its landings are read,
+// three chips show accepted findings, declined findings and fix rounds for those cards. The live part holds the
+// day's newest cards; the older ones come from the history (older below).
 // A card with no GitHub issue (issue 0) also has body, and filed and filedUrl once File on GitHub filed an issue from it.
 // What File on GitHub asked, by card ("<repo>/<card>"): {busy} while it is out, then {said}, the build machine's answer.
 const FILING = new Map();
@@ -90,7 +90,7 @@ window.DASH_APP.panel({
       h('span', null, s.short ? '' : ' at list prices')];
     const sum = h('p', 'foot');
     sum.append(...spent(SPEND(d.cards, DAY_COUNT(d)), 'total'));
-    // Each project's line: its landings and their spend (as the day's line), then its findings and fix rounds.
+    // Count findings and fix rounds by project. Show them only when the project's landings are complete.
     const per = new Map();
     d.cards.forEach((c) => {
       const t = per.get(c.repo) || { accepted: 0, declined: 0, fixes: 0, cards: [] };
@@ -108,7 +108,9 @@ window.DASH_APP.panel({
       const li = h('p', 'foot');
       // Its findings and fix rounds: three chips, the judge's two in the tones of its chips (BELT_RULES.JUDGE).
       const J = window.BELT_RULES.JUDGE;
-      li.append(ctx.tag(repo), ...spent(SPEND(t.cards, REPO_COUNT(d, repo, t.cards)), `total:${repo}`),
+      const s = SPEND(t.cards, REPO_COUNT(d, repo, t.cards));
+      li.append(ctx.tag(repo), ...spent(s, `total:${repo}`));
+      if (!s.short) li.append(
         ctx.chip(`${t.accepted} ${t.accepted === 1 ? 'finding' : 'findings'} accepted`, J.Accepted.tone), ctx.chip(`${t.declined} declined`, J.Declined.tone),
         ctx.chip(`${t.fixes} ${t.fixes === 1 ? 'fix round' : 'fix rounds'}`, 'quiet'));
       totals.append(li);

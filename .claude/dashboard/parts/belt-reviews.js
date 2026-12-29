@@ -78,9 +78,9 @@
     det.painted = true;
     if (got && got.busy) got.shown.add(det);
     const was = det.querySelector(':scope > .review-findings');
-    if (was) det.linesOpen = Array.from(was.querySelectorAll('details.finding-lines'), (d) => d.open);
+    if (was) det.linesOpen = linesOpen(was);
     const shown = got && got.data ? findings(det, got.data) : null, chip = sum.querySelector('.review-holds');
-    if (shown && det.linesOpen) shown.el.querySelectorAll('details.finding-lines').forEach((d, i) => { if (det.linesOpen[i]) d.open = true; });
+    if (shown) restoreLines(shown.el, det.linesOpen);
     if (chip) chip.remove();
     // On a card row (row()) it is one of the row's parts, before the judge chips.
     const host = sum.querySelector(':scope > .review-parts') || sum;
@@ -93,10 +93,10 @@
   // hold (hold). A finding's id is the one this review's own answers give it when it restated an earlier finding (the
   // answer is its line, as answers() in lib/donewhen.sh records it), else the one a later review's answers give the
   // finding first recorded in this review (their first round and line). The next review's answer on that id is its fix's.
-  function findings(det, data) {
+  function findings(det, data, filter) {
     const ctx = det.ctx, h = ctx.h, T = ctx.text, d = det.dataset, round = Number(d.round), url = d.url || null;
     const all = data.reviews.filter((x) => x && typeof x === 'object' && int(x.round)), rv = all.find((x) => x.round === round);
-    const list = keptOf(rv);
+    const list = keptOf(rv).filter((f) => !filter || filter === 'all' || f.sort === filter || T.findingOf(lineOf(f)).m?.[1] === filter);
     if (!list.length) return { el: h('p', 'board-from', 'No finding of this review is on record.'), hold: 0, of: 0 };
     // Why no fix round came (the Fix row's Not fixed): "the fix loop ended at the review limit", else loopEnd's why
     // with its counts ("the review passed (2 reviews)"); '' on a review after which a fix round came.
@@ -125,7 +125,7 @@
   // panel draws it (findingEl), then the judge's reason (whyOf); an outside one with its follow-up (judgeSorted), a
   // self-heals one with a link to the Self-heals list. The findings are the ones the fold reads (GET reviews, READS).
   // again: a read that failed is read again (a press); then: called when a read this list waits for ends.
-  function sorted(ctx, c, r, count, { sort, head }, again, then) {
+  function sorted(ctx, c, r, count, { sort, head }, again, then, structured = false) {
     const h = ctx.h, T = ctx.text, box = h('div', `insp-judge-list judge-${sort}`);
     box.dataset.sort = sort;
     box.append(h('h4', 'insp-judge-head', head));
@@ -137,6 +137,11 @@
     const got = READS.get(keyOf(d));
     if (got.busy) { box.dataset.busy = 'true'; return say('Reading the findings…'); }
     if (got.error) { box.dataset.error = 'true'; return say(`The findings did not come: ${got.error}`); }
+    if (structured) {
+      const dataset = { ...d, round: r.round, running: !c.landed, url: T.repoOf(c) };
+      box.append(findings({ ctx, dataset, filed: ctx.filedOf(c.track, c.earlier) }, got.data, sort).el);
+      return box;
+    }
     const rv = got.data.reviews.find((x) => x && typeof x === 'object' && x.round === r.round), list = keptOf(rv);
     const these = list.filter((f) => f.sort === sort);
     if (!these.length) return say('The findings of this review are not kept.');
@@ -310,6 +315,12 @@
     if (!J) { if (at.firstChild) at.replaceChildren(); return; }  // a closed list is not drawn again: the row stays as it is
     put(at, sorted(li.ctx, li.c, r, li.count, J, again, () => showRow(li, false)));
   }
+  function linesOpen(box) {
+    return Array.from(box.querySelectorAll('details.finding-lines'), (d) => d.open);
+  }
+  function restoreLines(box, open) {
+    if (open) box.querySelectorAll('details.finding-lines').forEach((d, i) => { if (open[i]) d.open = true; });
+  }
   // The focused control of panel, found again after a draw by its kind and place among its kind.
   function place(panel) {
     const at = document.activeElement, sel = 'a[href], button, summary, select, input';
@@ -328,5 +339,5 @@
     at.replaceChildren(box);
     keep();
   }
-  window.DASH_APP.part('belt-reviews', () => ({ fold, sync, parts, row, rowSync, sorted, put, place }));
+  window.DASH_APP.part('belt-reviews', () => ({ fold, sync, parts, row, rowSync, sorted, put, place, linesOpen, restoreLines }));
 })();

@@ -238,7 +238,7 @@ reopened() { # <open issues, a json list>
     t=$(gh_run --timeout 20 issue view "$n" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || t=''
     [ "$t" != false ] || { locked retry "$n"; stdbkeeps; } || true
   # The open list goes in by file, not as an argument: one argument over 128 KiB (a few long bodies) fails to start jq on Linux.
-  done < <(jq -rs --arg shut "$SHUT" --slurpfile open <(printf '%s' "$1") '$open[0] as $open | map(select(.step != "push")) | group_by(.issue)[]
+  done < <(jq -rs --arg shut "$SHUT" --slurpfile open <(printf '%s' "$1") '$open[0] as $open | '"$ISSUEHISTORY"'
     | select((.[0].issue | IN($open[].number)) and all(.step != "landed" and .step != "pushed" and (.step != "closed" or .reason == $shut)))
     | group_by(.card) | max_by(.[0].time) | select(any(.step == "closed" and .reason == $shut)) | .[0].issue' < <(endedrecs; echo; turncards history) 2>/dev/null)
 }
@@ -253,7 +253,7 @@ approved() { # <open issues, a json list>
     w=''; if [ "$o" = old ]; then r=$(stdb ask issue retried "$n" 2>/dev/null) && ! jq -se --arg why "$OLDOWNWHY" 'any(.[]; .step == "blocked" and .retriedWhy == $why)' <<<"$r" >/dev/null 2>&1 && w=$OLDOWNWHY; fi
     [ -n "$w" ] || { [ "$k" != - ] && i=$(jq -ce --argjson n "$n" 'map(select(.number == $n)) | first' <<<"$1") && i=$(relbody "$n" "$i") && jq -en --slurpfile now <(printf '%s' "$i") --slurpfile was "$ST/$k/$c.body" "$SEE"' ($was[0] | type) == "object" and ($now[0] | approvals) > ($was[0] | approvals)' >/dev/null 2>&1; } || continue
     { RETRYWHY=$w locked retry "$n"; stdbkeeps; } || true
-  done < <(jq -rs --arg yes "$YES" --arg lintyes "$LINTYES" --slurpfile open <(printf '%s' "$1") "$OLDOWN"'$open[0] as $open | map(select(.step != "push")) | group_by(.issue)[]
+  done < <(jq -rs --arg yes "$YES" --arg lintyes "$LINTYES" --slurpfile open <(printf '%s' "$1") "$OLDOWN"'$open[0] as $open | '"$ISSUEHISTORY"'
     | select((.[0].issue | IN($open[].number)) and all(.step != "landed" and .step != "pushed" and .step != "closed"))
     | group_by(.card) | max_by(.[0].time) | map(select(.step == "blocked")) | last | select(. != null) | (.reason // "") as $r
     | ($r | oldown($yes)) as $o | select($o or (($r | startswith($yes) or startswith($lintyes)) and (.kept // "") != ""))
@@ -283,7 +283,7 @@ startagain() { # <open issues, a json list>
     echo "conveyor: a check session on $(jq -r '"\(.cli) \(.model)"' <<<"$s") started: $([[ $n =~ ^[0-9]+$ ]] && echo "issue #$n" || echo "card $n"), whose card stopped before any work or when the model API refused each try, is put back"
     { locked retry "$n"; stdbkeeps; } || true
   done < <(jq -rs --slurpfile open <(printf '%s' "$1") --argjson p "$API_PAUSE" '$open[0] as $open | def open: all(.step != "landed" and .step != "pushed" and .step != "closed");
-    map(select(.step != "push")) | group_by(.issue)[]
+    '"$ISSUEHISTORY"'
     | if .[0].issue == 0 then group_by(.card)[] | select(open) else select((.[0].issue | IN($open[].number)) and open) | group_by(.card) | max_by(.[0].time) end
     | map(select(.step == "blocked")) | last | select(. != null)
     | select((.spent.start | type) == "object" and (try (.time | fromdate) catch now) + $p <= now) | "\(if .issue == 0 then .card else .issue end)\t\(.spent.start | tojson)"' < <(turncards history) 2>/dev/null)
@@ -294,7 +294,7 @@ startagain() { # <open issues, a json list>
 signinback() {
   local n
   while read -r n; do ! startonce "$n" || retry "$n" >&2 || true; done < <(stdb ask lines cards | jq -rs 'def open: all(.step | IN("landed", "pushed", "closed") | not); def signin: map(select(.step == "blocked")) | last | .spent.start.signin? == true;
-    map(select(.step != "push")) | group_by(.issue)[] | if .[0].issue == 0 then group_by(.card)[] | select(open and signin) | .[0].card
+    '"$ISSUEHISTORY"' | if .[0].issue == 0 then group_by(.card)[] | select(open and signin) | .[0].card
       else select(open) | group_by(.card) | max_by(.[0].time) | select(signin) | .[0].issue end' 2>/dev/null)
 }
 # Under the lock, on the owner's `control release` (the Board's Queue too): each released issue whose cards in the

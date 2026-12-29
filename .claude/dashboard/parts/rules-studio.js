@@ -11,7 +11,7 @@
 // rule's group (a link in the page sets ?view= with it: panels/needs.js); ?group= at load the same, at that group. The bar is drawn again after draws of
 // the Rules panels (panels/rules.js draw(), unless views is false on a filter-only redraw), so its counts and preset follow a change made here. While the tab shows
 // the project choice (All projects), the bar hides and every panel shows, the choice with them. Under the buttons, the
-// bar's summary strip (tiles()) shows Presets or a group of Rules; under #grid, the Undo bar (undoBar()).
+// bar's summary strip (tiles()) opens Presets, Lanes or a group of Rules. The Undo bar sits below #grid.
 (() => {
   'use strict';
   // Each view: key, name, the panel it shows (null: the setup's box), and what its count counts.
@@ -53,13 +53,11 @@
   }
   // View v shown: kept in the address (a reload or a link keeps it).
   function go(v) { N.ctx.params({ view: v }); paint(); }
-  // The summary strip (#2538, slice 2): a tile for the preset in force, which shows Presets, and one for each of four
-  // groups of the Rules view (SETS, by key), which shows Rules at that group, as its pill does (rules-rows.js). Each
-  // says the value in force of the group's main rule, from the record shown (record()).
+  // The preset and lane tiles open their views. The other tiles open their Rules group.
   const TILES = ['preset', 'belt', 'models', 'landing', 'spend'];
   function tileValue(k, c) {
-    const p = sh.presetNow(), m = sh.S.d.modelSettings, g = c && sh.num(c.guard);
-    if (k === 'preset') return p ? `${p.name}, ${sh.plural(p.drift, 'rule differs', 'rules differ')}` : 'No preset';
+    const m = sh.S.d.modelSettings, g = c && sh.num(c.guard);
+    if (k === 'preset') return sh.presetNow()?.name || 'No preset';
     if (!c) return 'Not read';
     if (k === 'belt') return `${sh.plural(sh.capOf(sh.S.d, c), 'card', 'cards')} at once`;
     if (k === 'models') return m && m.builder ? `Builder: ${sh.roleInForce('builder', 'model', m.builder).s.model || 'the default'}` : 'No models named yet';
@@ -71,13 +69,16 @@
     strip.setAttribute('role', 'group'); strip.setAttribute('aria-label', 'Summary of the rules');
     strip.append(...TILES.map((k) => {
       const name = k === 'preset' ? 'Active preset' : sh.SETS.find((s) => s[0] === k)[1], value = tileValue(k, c);
-      const b = sh.button('', 'btn-quiet rules-tile', `rules-tile-${k}`, `${name}: ${value}. Show ${k === 'preset' ? 'Presets' : `the ${name} rules`}`, () => jump(k));
+      const b = sh.button('', 'btn-quiet rules-tile', `rules-tile-${k}`, `${name}: ${value}. Show ${k === 'preset' ? 'Presets' : k === 'belt' ? 'Lanes' : `the ${name} rules`}`, () => {
+        if (k === 'belt') { N.ctx.expand('rules'); go('lanes'); }
+        else jump(k);
+      });
       b.append(h('span', 'rules-tile-name', name), window.DASH_APP.text.fill(h('span', 'rules-tile-value'), value, null, new Set(), 'notes'));
       return b;
     }));
     return strip;
   }
-  // A tile pressed: Presets, or Rules at the tile's group with no search and no filter (opened when it is collapsed).
+  // Presets, or Rules at a group with no search and no filter (opened when it is collapsed).
   function jump(k) {
     if (k === 'preset') { go('presets'); return; }
     Object.assign(sh.S, { ruleSet: k, ruleFind: '', ruleModified: false });
@@ -118,8 +119,12 @@
     find.type = 'search'; find.placeholder = 'Search any rule'; find.value = sh.S.ruleFind; find.dataset.act = 'rules-subnav-find';
     find.setAttribute('aria-label', 'Search any rule, in the Rules view');
     find.addEventListener('input', () => search(find.value));
-    side.append(find, N.ctx.chip(p ? `Preset: ${p.name}` : 'No preset', p ? 'info' : 'quiet'));
+    const preset = sh.button('', 'btn-quiet rules-active-preset', 'rules-active-preset', 'Show Presets', () => jump('preset'));
+    preset.append(N.ctx.chip(p ? `Preset: ${p.name}${p.version ? ` · v${p.version}` : ''}` : 'No preset', p ? 'ok' : 'quiet'));
+    side.append(find, preset);
+    if (p) side.append(N.ctx.chip(p.drift ? `${p.drift} modified from preset` : 'Matches preset', p.drift ? 'warn' : 'quiet'));
     const out = [views, side, tiles()];
+    if (v === 'add-project') return out;
     // Onboarding & Setup with no setup to show (its line and its box hidden) for a project set up (its record confirms
     // a rule: onbSetUp): the Setup complete card, whose Back to Rules shows the Rules view. It sends nothing. A record
     // that confirms none (an older engine's, with no onboarded key, which cannot save one) gets a line, not the card.
@@ -149,10 +154,10 @@
     const grid = document.getElementById('grid'), ctx = N.ctx;
     if (!grid || !ctx || N.busy) return;
     N.busy = true;
-    try { if (isWizard()) paintWizard(grid, ctx); else paintNow(grid, ctx); } finally { N.busy = false; }
+    try { paintNow(grid, ctx); } finally { N.busy = false; }
   }
   // The Undo bar (#2538, slice 2): after #grid, pinned to the bottom of the window (ct-base.css), the line Last change here
-  // as the Rules panel's head draws it (lastLine), shown in each view while that line has an Undo; so its Undo asks
+  // as the Rules panel's head draws it (lastLine), shown in each view. Its Undo asks
   // again for a change that skips queued issues and refuses one for another project (undoAsk), and sends no lanes
   // changed since (lanesStill). Its controls are off while a change is out (lock), as a panel's are.
   function undoBar(grid, ctx, on, at) {
@@ -162,23 +167,19 @@
       grid.after(N.undo);
     }
     if (!N.undo) return;
-    const line = on ? sh.lastLine('undo-bar') : null, can = !!line && !!line.querySelector('[data-act="undo-bar"]');
+    ctx.setHidden(N.undo, !on);
+    if (!on) { N.undo.replaceChildren(); return; }
+    const line = sh.lastLine('undo-bar');
     // Its own line says the answer to its Undo (BAR) only in the project that Undo was for (undoRepo): another project
-    // picked empties it. Bug: one project's answer showed in the bar of another. With no Undo, the bar still shows on
-    // the tab while that line says something, alone. Bug: a successful Undo that left no Undo for the new last change
-    // hid the bar, and the answer, in Setup and Projects.
+    // picked empties it. Keep the answer even when an Undo leaves no further Undo.
     const kept = N.undo.querySelector(':scope > .rules-note');
     if (kept && (!sh.S.d || N.undoRepo !== sh.S.d.repo)) kept.replaceChildren();
-    const said = on && !!kept && kept.textContent !== '';
-    ctx.setHidden(N.undo, !can && !said);
-    // Hidden: its line goes too, so an Undo left armed in it does not hold the page's reload (app-feed.js busy()).
-    if (!can) { N.undo.replaceChildren(...(said ? [kept] : [])); return; }
     // Its Undo goes from the panel the view shows (run() reads S.from, and says the host's answer in that panel's line),
     // never as the setup's when the setup was used last; in a view that shows no panel of the Rules part (Setup,
     // Projects), or one collapsed (data-collapsed, set at the click: its body hides once it has folded), from the bar, whose own line under it says the answer (BAR). Bug: it
     // went from the Rules panel, so in Presets the host's refusal was said in a hidden panel.
     line.addEventListener('click', () => {
-      const p = VIEWS.find(([k]) => k === viewNow())[2], at = sh.S.at.get(p);
+      const p = isWizard() ? null : VIEWS.find(([k]) => k === viewNow())[2], at = sh.S.at.get(p);
       sh.S.from = at && !at.el.closest('[hidden], [data-collapsed="true"]') ? p : sh.BAR;
       N.undoRepo = sh.S.d.repo;
     }, true);
@@ -187,8 +188,6 @@
     if (at) sh.placed(N.undo, () => [line], sh.lock, at.ctx); else { sh.lock(line); N.undo.replaceChildren(line, note); }
   }
   function paintWizard(grid, ctx) {
-    if (N.nav) ctx.setHidden(N.nav, true);
-    if (N.undo) { ctx.setHidden(N.undo, true); N.undo.replaceChildren(); }
     if (sh.OB && sh.OB.box) { sh.OB.open = false; ctx.setHidden(sh.OB.box, true); }
     if (sh.OB && sh.OB.line) ctx.setHidden(sh.OB.line, true);
     ctx.setAttr(grid, 'data-rules-view', 'add-project');
@@ -201,10 +200,19 @@
     if (on && !N.nav) {
       N.nav = ctx.h('section', 'rules-subnav');
       N.nav.id = 'rules-subnav'; N.nav.setAttribute('aria-label', 'Rules views'); N.nav.hidden = true;
-      (document.getElementById('onboard-line') || grid).before(N.nav);
+      // On a direct Add project link the wizard can mount before the setup line.
+      document.querySelector('#project-wizard, #onboard-line, #grid').before(N.nav);
     }
     if (N.nav) ctx.setHidden(N.nav, !on);
     undoBar(grid, ctx, on, at);
+    if (isWizard()) {
+      if (on) {
+        if (at) sh.placed(N.nav, () => parts('add-project'), () => {}, at.ctx);
+        else N.nav.replaceChildren(...parts('add-project'));
+      }
+      paintWizard(grid, ctx);
+      return;
+    }
     // Once: a ?rule= or ?group= left in the address must not hold every later pick. Rules shows, and opens when it is collapsed,
     // so its draw takes the rule (the overlay's ctx expands it: a collapsed panel draws no ctx of its own).
     if (on && N.rule) { N.rule = false; ctx.params({ view: 'rules' }); ctx.expand('rules'); }
@@ -227,6 +235,7 @@
     if (N.shown !== v && at) at.ctx.relength();  // another view: the tab is laid out with its panels only
     // Projects opens Projects and Foremen when it starts collapsed, once each time the view is picked.
     if (v === 'projects' && N.shown !== 'projects') ctx.expand('machine');
+    if (v === 'presets' && N.shown !== 'presets') sh.retryPreset();
     N.shown = v;
   }
   window.DASH_APP.part('rules-studio', function (shared) {

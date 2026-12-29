@@ -144,10 +144,10 @@
   const PART = 'rules';
   const S = { d: null, ctl: null, ctlAt: null, was: {}, guessed: false, floor: null, read: null, turned: false, refused: null,
     kept: new Map(), at: new Map(), from: PART, heard: new WeakSet(), raw: null, ctx: null, out: new Set(), area: '', kind: '', quietDraft: new Map(), keep: null,
-    open: new Set(), armed: null, unarm: null, moved: new Map(), picked: new Set(), waitsOpen: false, dep: null, depText: '',
+    open: new Set(), armed: null, unarm: null, moved: new Map(), picked: new Set(), runway: new Set(), waitsOpen: true, depDrafts: new Map(),
     drafts: null, priceEdit: null, priceAdd: null, priceFind: '', priceSaved: new Map(), priceThis: new Map(), priceOpen: new Set(),
     standingSaved: new Map(), pickSaved: new Map(), splitSaved: new Map(), presetsSaved: new Map(), pickDraft: new Map(), cores: null, bare: null, bareFor: null, idle: null, shown: new Map(),
-    ruleSet: 'models', ruleFind: '', ruleModified: false, choosing: null, probe: false, lintOpen: new Set(),
+    coreDraft: null, ruleSet: 'models', ruleFind: '', ruleModified: false, choosing: null, probe: false, lintOpen: new Set(),
     // out: the projects a batch of run() is out for; busy: one is out for the project on screen (none drawn yet: for
     // any), so its controls are off while another project's stay on.
     get busy() { return this.d ? this.out.has(this.d.repo) : this.out.size > 0; } };
@@ -222,7 +222,15 @@
     // One kept with no steps of its change (of: one an older page saved) has no Undo: sent, it would not be checked.
     // An Undo of Order first an older page saved, with a hold step (orderUndoOld): kept with no Undo. One of a lower
     // cap an older page saved as two steps goes as one (capOne, parts/rules-lanes.js).
-    const undo = isUndo(v.undo) && !orderUndoOld(v.what, v.undo) && Array.isArray(v.of) && v.of.every(isStep) ? capOne(v.undo) : null;
+    const steps = Array.isArray(v.of) && v.of.every(isStep);
+    const undo = steps && isUndo(v.undo) && !orderUndoOld(v.what, v.undo) ? capOne(v.undo) : null;
+    // A saved schedule can outlive the clock format and zone used when it was saved.
+    if (steps && v.of.length === 1 && v.of[0][0] === 'rules' && v.of[0][1].length === 1) {
+      const [key, value] = v.of[0][1][0].split('=');
+      if ((key === 'quiet' && quietOk(value)) || (key === 'pushbatchwhen' && WORD_BACK.pushbatchwhen(value))) {
+        v.what = words(...v.of[0]);
+      }
+    }
     return Object.assign({}, v, { undo, of: undo ? v.of : null });
   }
   const lastPut = (all) => { try { window.localStorage.setItem(LAST_KEY, JSON.stringify(all)); } catch { /* it then shows for no later visit */ } };
@@ -509,10 +517,6 @@
   }
 
   // ---- the open issues (All open issues, parts/rules-produce.js) ----
-  // The name of the held issues, held by you (the control record) or by a label, in Queue forecast's count: the two of
-  // the Board's four "not being built" states they are (the other two, Skipped by a rule and Waiting on another card,
-  // are counted apart).
-  const HELD = 'Held by you or a label';
   const IFILTERS = ['iq', 'istate', 'iprio', 'iarea', 'ilabel', 'iby', 'isort', 'idir'];
 
   // Where the Machine section was (#462): one line. The test limits are on the Tests page (#520).
@@ -671,7 +675,7 @@
   const STILL = new Set(['list-more', 'list-all', 'pick', 'pick-all', 'rules-find', 'rules-modified']
     .concat(IFILTERS, SETS.map(([k]) => `rules-set-${k}`)));
   // Ends each draw of a Rules panel and the setup: its long texts as parts (ctx.textParts); while a change is out, controls off.
-  const lock = (root) => { S.ctx.textParts(root); if (S.busy) root.querySelectorAll('button, input, select').forEach((b) => { if (!STILL.has(b.dataset.act)) b.disabled = true; }); };
+  const lock = (root) => { S.ctx.textParts(root); if (S.busy) root.querySelectorAll('button, input, select').forEach((b) => { if (!b.hasAttribute('data-local') && !STILL.has(b.dataset.act)) b.disabled = true; }); };
   // The panels drawn from the one Rules part, in their default order: [id, title, width, its sections, its count,
   // where it is: {tab, order, closed} (the Rules tab when it has none: panel() in app.js)]. Each has its own line
   // (.rules-note: say) under its sections.
@@ -772,7 +776,7 @@
   const { placed, on } = window.DASH_APP.use('rules-place'), shared = { on, AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX: window.DASH_APP.DEPENDS_MAX, STANDING, ROWCOPY, batchSize, BATCH_SIZES, batchEntries, SETS, partOf, ARM_MS,
     KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, BAR, OB, num, list, ctl, same, plural, prio, pre,
     isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, serenaArg, quietOk, draftOf,
-    draftPut, draftDrop, say, run, button, lastRead, lastLine, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength, PANELS, placed };
+    draftPut, draftDrop, say, run, button, lastRead, lastLine, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength, PANELS, placed };
   Object.assign(shared, window.DASH_APP.use('rules-prices', shared), seatMenus);
   Object.assign(shared, window.DASH_APP.use('rules-moves', shared));
   const suite = window.DASH_APP.use('rules-suite', shared);
@@ -871,8 +875,9 @@
     S.raw = [d, read, view.repo];
     // The machine's cores kept, whichever project is drawn (only the part's top names them); null from an older engine.
     S.cores = d && d.cores && typeof d.cores === 'object' && Array.isArray(d.cores.reserved) ? d.cores : null;
+    if (S.cores && !S.cores.unavailable && S.coreDraft === String(S.cores.reserved.length)) S.coreDraft = null;
     if (S.d && view.repo !== S.d.repo) {
-      S.picked.clear(); S.open.clear(); S.armed = null; S.turned = false; S.dep = null;
+      S.picked.clear(); S.runway.clear(); S.open.clear(); S.armed = null; S.turned = false; S.depDrafts = new Map();
       const pin = !S.ctl && S.floor !== null ? ctl() : null;
       S.kept.set(S.d.repo, { ctl: pin || S.ctl, ctlAt: pin ? S.floor : S.ctlAt, was: S.was, guessed: S.guessed, floor: S.floor, refused: S.refused });
       Object.assign(S, { ctl: null, ctlAt: null, was: {}, guessed: false, floor: null, refused: null }, S.kept.get(view.repo));
@@ -915,6 +920,7 @@
     empty(el, ctx) { el.append(ctx.state('empty', 'No rules to show', 'Conveyor did not run on this project on the build machine yet, so it has no rules. Start Conveyor there, and they show here.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the rules', message)); },
     render: render(id),
+    expanded: id === `${PART}-presets` ? shared.retryPreset : undefined,
     // The Rules tab's mark: 1 while the project in view is not set up (its record has onboarded null, or one that
     // confirms no rule); a record with no onboarded key (an older engine) is never asked.
     attention: id === PART ? (d) => {

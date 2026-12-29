@@ -146,9 +146,7 @@ ISSUE_COMMENTS_QUERY = """query($id: String!, $first: Int!, $after: String) {
   }
 }"""
 
-ISSUE_HISTORY_QUERY = """query($id: String!, $first: Int!, $after: String) {
-  issue(id: $id) {
-    history(first: $first, after: $after) {
+_HISTORY_FIELDS = """{
       nodes {
         id
         createdAt
@@ -159,13 +157,9 @@ ISSUE_HISTORY_QUERY = """query($id: String!, $first: Int!, $after: String) {
         removedLabels { id name }
       }
       pageInfo { hasNextPage endCursor }
-    }
-  }
-}"""
+    }"""
 
-ISSUE_CHILDREN_QUERY = """query($id: String!, $first: Int!, $after: String) {
-  issue(id: $id) {
-    children(first: $first, after: $after) {
+_CHILDREN_FIELDS = """{
       nodes {
         id
         number
@@ -174,35 +168,46 @@ ISSUE_CHILDREN_QUERY = """query($id: String!, $first: Int!, $after: String) {
         team { id key }
       }
       pageInfo { hasNextPage endCursor }
-    }
-  }
-}"""
+    }"""
 
-ISSUE_RELATIONS_QUERY = """query($id: String!, $first: Int!, $after: String) {
-  issue(id: $id) {
-    relations(first: $first, after: $after) {
+_RELATIONS_FIELDS = """{
       nodes {
         id
         type
         relatedIssue { id number identifier state { type } team { id key } }
       }
       pageInfo { hasNextPage endCursor }
-    }
-  }
-}"""
+    }"""
 
-ISSUE_INVERSE_RELATIONS_QUERY = """query($id: String!, $first: Int!, $after: String) {
-  issue(id: $id) {
-    inverseRelations(first: $first, after: $after) {
+_INVERSE_RELATIONS_FIELDS = """{
       nodes {
         id
         type
         issue { id number identifier state { type } team { id key } }
       }
       pageInfo { hasNextPage endCursor }
-    }
-  }
-}"""
+    }"""
+
+
+def _issue_connection(name: str, fields: str) -> str:
+    return ("query($id: String!, $first: Int!, $after: String) { issue(id: $id) { "
+            + name + "(first: $first, after: $after) " + fields + " } }")
+
+
+ISSUE_HISTORY_QUERY = _issue_connection("history", _HISTORY_FIELDS)
+ISSUE_CHILDREN_QUERY = _issue_connection("children", _CHILDREN_FIELDS)
+ISSUE_RELATIONS_QUERY = _issue_connection("relations", _RELATIONS_FIELDS)
+ISSUE_INVERSE_RELATIONS_QUERY = _issue_connection("inverseRelations", _INVERSE_RELATIONS_FIELDS)
+
+# Bound the cost of nested GraphQL pages. Each connection continues with its own cursor.
+LIST_ISSUES_QUERY = TEAM_ISSUES_QUERY.replace(
+    _ISSUE_CORE_FIELDS,
+    _ISSUE_CORE_FIELDS
+    + " history(first: 10) " + _HISTORY_FIELDS
+    + " children(first: 10) " + _CHILDREN_FIELDS
+    + " relations(first: 10) " + _RELATIONS_FIELDS
+    + " inverseRelations(first: 10) " + _INVERSE_RELATIONS_FIELDS,
+)
 
 CREATE_ISSUE_MUTATION = (
     """mutation($input: IssueCreateInput!) {

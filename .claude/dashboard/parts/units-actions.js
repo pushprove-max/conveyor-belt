@@ -295,12 +295,16 @@
     }
     return tools;
   }
-  function previewNodes(raw, lines) {
+  function previewNodes(raw, lines, failures) {
     const out = [];
     if (raw) out.push(h('span', 'mono', raw));
     if (lines.length) {
       if (out.length) out.push('\n');
       out.push(part('mono', lines.join('\n')));
+    }
+    if (failures.length) {
+      if (out.length) out.push('\n');
+      out.push(part('mono', 'The Board could not read the lines. ' + failures.join(' ')));
     }
     return out.length ? out : [part('mono', 'No saved lines for this file.')];
   }
@@ -312,25 +316,28 @@
     body.append(result);
     const read = async (route, params) => {
       const r = await window.fetch('/' + route + '?' + new URLSearchParams({ repo: c.repo, ...params }));
-      if (!r.ok) throw new Error('No ' + route);
+      if (!r.ok) {
+        const reason = await window.DASH_APP.textOrStatus(r);
+        throw new Error(reason.trim() || `the server answered ${r.status}`);
+      }
       return r.json();
     };
     const card = c.card;
     const tests = evidence(c).filter(t => t.kind === 'test').map(t => t.at.split(':')[0]);
     const debug = view.groups.find(g => g.repo === c.repo)?.debug.find(a => tests.includes(a.file));
-    const lines = [];
+    const lines = [], failures = [];
+    const route = kind === 'log' && debug ? 'debug' : 'excerpts';
     let raw = kind === 'log' ? output : '';
     try {
-      if (kind === 'log' && debug) {
-        const data = await read('debug', { round: debug.round });
+      const data = await read(route, route === 'debug' ? { round: debug.round } : { card });
+      if (route === 'debug') {
         for (const d of data.debuggers) if (d.text) lines.push('Debug ' + debug.round, d.text);
       } else {
-        const data = await read('excerpts', { card });
         for (const x of text.excerptsAt(data.excerpts, at, review)) {
           x.lines.forEach((s, i) => lines.push(((x.from ?? 1) + i) + ' ' + s));
         }
       }
-    } catch { /* The saved card can still hold the failure. */ }
+    } catch (e) { failures.push('/' + route + ': ' + (e?.message || e)); }
     if (!raw && !lines.length) {
       if (output) {
         if (kind === 'test') raw = output;
@@ -339,10 +346,10 @@
         try {
           const data = await read('donewhen', { card });
           lines.push(...data.items.flatMap(x => [x.text, x.builder, x.reviewer]).filter(s => s?.includes(path)));
-        } catch { /* No recorded evidence for this file. */ }
+        } catch (e) { failures.push('/donewhen: ' + (e?.message || e)); }
       }
     }
-    result.replaceChildren(...previewNodes(raw, lines));
+    result.replaceChildren(...previewNodes(raw, lines, failures));
   }
   function cardBody(box, c) {
     if (c.push) {

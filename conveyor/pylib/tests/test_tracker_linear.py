@@ -247,11 +247,13 @@ class LinearTrackerPaginationAndReachTests(unittest.TestCase):
 
     def test_reach_check_paginates_teams_states_labels_and_detects_paired_forge(self):
         # Bug caught: single-page reads missing team/state/label on page 2, or reach_check ignoring pack remote.
+        viewers = []
         def handler(_m, _u, _h, body, _t):
             q = body["query"]
             v = body.get("variables") or {}
             after = v.get("after")
             if "viewer" in q:
+                viewers.append(q)
                 return FakeResponse({"data": {"viewer": {"id": "u-1", "displayName": "owner"}}})
             if "teams(" in q:
                 if after is None:
@@ -283,6 +285,8 @@ class LinearTrackerPaginationAndReachTests(unittest.TestCase):
                     env={"LINEAR_API_KEY": self.api_key},
                 )
                 res = tr.reach_check()
+                tr.rate_limit()
+        self.assertEqual(len(viewers), 1, "missing quota headers caused a second viewer login")
         self.assertTrue(res["ok"], res)
         by_name = {c["name"]: c for c in res["checks"]}
         self.assertEqual(by_name["team"]["team"], "ENG")
@@ -341,6 +345,32 @@ class LinearTrackerOperationsTests(unittest.TestCase):
             return extra(method, url, headers, body, timeout)
 
         return handler
+
+    def test_list_avoids_per_issue_requests_and_keeps_nested_continuations(self):
+        def extra(_m, _u, _h, body, _t):
+            query = body["query"]
+            if "issues(" in query:
+                fields = ("history", "relations", "inverseRelations", "children")
+                for name in fields:
+                    self.assertIn(name + "(", query)
+                rows = [{**_issue_node(i), **{name: _conn([]) for name in fields}} for i in (1, 2)]
+                rows[0]["history"] = _conn([{"fromState": STATE_DONE, "toState": STATE_TODO}])
+                rows[0]["children"] = _conn([_issue_node(3)], has_next=True, cursor="next")
+                blocker = {**_issue_node(1), "team": {"key": "ENG"}}
+                rows[1]["inverseRelations"] = _conn([{"type": "blocks", "issue": blocker}])
+                return FakeResponse({"data": {"team": {"issues": _conn(rows)}}})
+            self.assertIn("children(", query)
+            self.assertEqual(body["variables"]["after"], "next")
+            self.assertEqual(body["variables"]["id"], "iss-1")
+            return FakeResponse({"data": {"issue": {"children": _conn([_issue_node(4, state=STATE_DONE)])}}})
+
+        rec = OpenerRecorder(self._base_handler(extra))
+        with mock.patch("pylib.tracker.linear.urllib.request.build_opener", side_effect=rec.build):
+            first, second = LinearTracker(team="ENG", env={"LINEAR_API_KEY": self.api_key}).list_issues()
+        self.assertEqual(len(rec.requests), 3)  # teams, issues and one child continuation
+        self.assertEqual(first["stateReason"], "REOPENED")
+        self.assertEqual([p["open"] for p in first["parts"]], [True, False])
+        self.assertIn("Depends on: #1", second["body"])
 
     def test_issue_read_merges_relations_history_reopen_children_and_priority(self):
         # Bug caught: missed pagination on history/children/relations, duplicate or invalid Depends on lines,

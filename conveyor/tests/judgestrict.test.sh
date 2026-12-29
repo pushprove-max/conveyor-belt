@@ -97,6 +97,18 @@ t_strictharm() {
     || fail "wrong entries left after FIXED: $(cat "$ST/selfheals.jsonl" "$T/$CASE/run.out")"
 }
 
+# The command saved P0 and P1 even though the judge ignored them.
+t_judgerarelevels() {
+  setup '[]'
+  local level out
+  for level in P0 P1; do
+    out=$(loop control judge rare "$level" 2>&1)
+    [ $? = 2 ] && [[ $out == *'judge rare <P2|P3>'* ]] || fail "judge rare $level did not refuse with the valid levels: $out"
+  done
+  out=$(ctlrec judge rare P2 P3) && jq -e '.judgeRare == ["P2","P3"]' <<< "$out" >/dev/null \
+    || fail "judge rare P2 P3 did not save both levels: $out"
+}
+
 # A forbidden decline used to remove the finding even when rare cases were off.
 t_strictdecline() {
   judgeall "[$(issue 8 2026-01-01 P1 area:engine)]"
@@ -106,7 +118,7 @@ t_strictdecline() {
   judgeone 8 "$STUB/review"
   [ "$(jf 8 .verdict)" = NO-GO ] && [ "$(jf 8 '.judge.accepted | map(.n) | tojson')" = '[1,2,3,4,5]' ] && [ "$(jf 8 '.judge.declined[].n')" = 6 ] \
     || fail "forbidden declines or lost valid decline: $(jr 8)"
-  loop control judge rare P0 P1 P2 >/dev/null || fail "cannot set rare levels"
+  ctlset '.judgeRare = ["P0","P1","P2"]' # Older records could include P0 and P1.
   cat "$STUB/judge.1" > "$STUB/judge.2"
   judgeone 8 "$STUB/review"
   [ "$(jf 8 '.judge.declined | map(.n) | tojson')" = '[5,6]' ] || fail "rare levels overrode P0/P1 or lost P2: $(jr 8)"

@@ -776,7 +776,33 @@ drop_legacy_dashboard() { # <1 when OUT uses default external path>
   local old
   [ "${1:-0}" = 1 ] && [ -s "$OUT/index.html" ] || return 0
   old=$(legacy_dashboard_dir) || return 0
-  [ -d "$old" ] && [ ! -L "$old" ] && [ ! "$old" -ef "$OUT" ] || return 0
+  [ ! -L "$old" ] && [ ! "$old" -ef "$OUT" ] || return 0
+  # The log folder may already be gone. Run --install outside the job it boots out,
+  # then let the new loop remove the folder after launchd has reopened both streams.
+  local plist=$HOME/Library/LaunchAgents/$LABEL_PREFIX$NAME.plist
+  if [ "$(host_os)" = Darwin ] && [ -f "$plist" ]; then
+    local job log k overrides=()
+    job=$(<"$plist") || return 1
+    log=$(xml "$old/$NAME.log")
+    if [[ $job == *"<string>$log</string>"* ]]; then
+      for k in "${BOARD_ENV_KEYS[@]}"; do
+        # --loop exports its computed default, which must not become an override.
+        [ "$k" != CONVEYOR_DASHBOARD_DIR ] && [ -n "${!k:-}" ] || continue
+        overrides+=("$k=${!k}")
+      done
+      local label=$LABEL_PREFIX$NAME.reinstall
+      # Unload the submitted job even when --install fails, so launchd cannot run it again.
+      launchctl submit -l "$label" -o "$OUT/$NAME.log" -e "$OUT/$NAME.log" -- \
+        /usr/bin/env "PATH=$PATH" "HOME=$HOME" "${overrides[@]}" "$BASH" -c '
+          "$BASH" "$1" --install
+          rc=$?
+          launchctl remove "$0" || exit 1
+          exit "$rc"
+        ' "$label" "$HERE/$NAME.sh" 2>>"$OUT/$NAME.log"
+      return $?
+    fi
+  fi
+  [ -d "$old" ] || return 0
   if ps -eo args= 2>/dev/null | OLD=$old awk '
     $0 ~ /(^|\/)(dashboard_server|dashboard_stream)\.py([[:space:]]|$)/ {
       s = " " ENVIRON["OLD"]; n = length(s); p = index($0, s)

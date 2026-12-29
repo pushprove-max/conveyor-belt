@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 
 # A retired mutation setting must not send a card with only mutation targets to build or close its issue.
 t_dwmutblock() {
@@ -427,7 +428,7 @@ t_dwreviewholds() {
   # A decline or a sweep of findings outside the diff could turn a lone blocker into GO.
   loop control judge on || fail "enable judge"
   loop control judge skip-p01 off || fail "enable judging P0/P1"
-  loop control judge rare P0 P1 P2 || fail "set rare levels"
+  ctlset '.judgeRare = ["P0","P1","P2"]' # Older records could include P0 and P1.
   # shellcheck disable=SC2016 # expanded in fx_in
   fx_in 'wt=$FXWT
     record c7 7 review NO-GO "{}" || exit 1

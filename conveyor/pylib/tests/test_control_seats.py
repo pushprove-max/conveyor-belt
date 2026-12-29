@@ -118,9 +118,9 @@ class Seat(Base):
         self.assertFalse(self.rec("judge", "off")["judgeOn"])
         self.assertEqual(self.rec("judge", "always", "b", "a", "b")["judgeAlways"], ["b", "a"])
         self.assertEqual(self.rec("judge", "always")["judgeAlways"], [])
-        self.assertEqual(self.rec("judge", "rare", "P2", "P0", "P2")["judgeRare"], ["P0", "P2"])
+        self.assertEqual(self.rec("judge", "rare", "P3", "P2", "P3")["judgeRare"], ["P2", "P3"])
         self.assertEqual(self.rec("judge", "rare", "none")["judgeRare"], [])
-        for args in (["rare"], ["rare", "none", "P1"], ["on", "x"], ["always", "-a"]):
+        for args in (["rare"], ["rare", "P0"], ["rare", "P1"], ["rare", "none", "P2"], ["on", "x"], ["always", "-a"]):
             self.refused("judge", *args)
 
     def test_the_light_judge_accepts_any_cli_and_model_and_refuses_unknown_or_bad_effort(self):
@@ -437,7 +437,7 @@ class Parity(Base):
         self.put('{"claude":null,"codex":["gpt-x"],"opencode":["p/m"],"antigravity":["gem-1"]}', os.path.join(self.dir, "clis"))
         self.put({"accounts": [{"name": "work", "configDir": "~/w"}]}, self.host)
         actions = ["model claude claude-x high", "model opencode p/m", "reviewer codex gpt-x", "judge antigravity gem-1",
-                   "tests claude claude-a low", "judge off", "judge on", "judge always b a b", "judge rare P2 P0 P2",
+                   "tests claude claude-a low", "judge off", "judge on", "judge always b a b", "judge rare P3 P2 P3",
                    "judge rare none", "judge light claude-a low", "judge light default", "reviewer default",
                    "card 12 builder claude-b medium", "card 12 reviewer gpt-x", "card 12 judge opencode:p/m",
                    "card 12 builder clear", "card 13 judge codex custom-j low", "card 13 clear", "card 9 reviewer clear",

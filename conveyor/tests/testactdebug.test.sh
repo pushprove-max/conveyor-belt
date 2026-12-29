@@ -523,6 +523,52 @@ t_tahandrun() {
   [ "$out" = "[\"the run of chosen test files by hand on ${sha:0:12}\",[[false,true]]]" ] \
     || fail "the Judge's facts of a run by hand do not name it so, or mark it whole: $out"
 }
+# A killed Tests run was shown as a test failure and displaced the judge's newest result.
+t_tahostfault() {
+  tasetup
+  fx_in '
+    tests() { TEST_WAIT=0 TEST_RUN=1; echo killed > "$1.test"; return 137; }
+    tafile tests/x.test.sh || exit 1
+    wait'
+  [ "$RC" = 0 ] && jq -e '.state == "failed" and .result == null and (.reason | contains("signal"))' "$ST/testactions/"*.json >/dev/null &&
+    [ "$(tanewest)" = null ] || fail "killed run counted as a test result: $(cat "$T/$CASE/run.out" "$ST/testactions/"*.json)"
+}
+
+# A restart stranded queued asks. Both prompts grew without bound and a newest-only cut loses an old rise.
+t_tarestartprompts() {
+  tasetup
+  # A large commit could still fill the prompt with names after its diff was cut.
+  local i
+  for i in {0..29}; do echo changed > "$R/$i"; done
+  git -C "$R" add -- {0..29} && git -C "$R" commit -qm "change mapped files" || fail "commit mapped files"
+  jq -cn 'range(0;40) | {step:"test", card:("sample-" + tostring), issue:., result:"pass",
+    time:(1767225600 + . | todate), times:{"tests/x.test.sh": (if . < 5 then 1 else 10 end)}}' > "$STUB/history"
+  jq -cn --arg sha "$(git -C "$R" rev-parse HEAD)" '{step:"landed",card:"sample-5",issue:5,sha:$sha}' >> "$STUB/history"
+  fx_in '
+    TACHANGEMAX=1
+    recs() { cat "$STUB/history"; }
+    mapread() { jq -cn "{shared:[range(30) | tostring]}"; }
+    tarun() {
+      local id how
+      jqget "$1" id id action how
+      printf "%s" "$3" > "$STUB/$how"
+      tadrop "$2"
+      taput "$TESTACTS/$id.json" "$(jq -c ".state = \"done\"" <<<"$1")"
+    }
+    cli=claude model=m effort=low
+    sha=$(git -C "$MAIN" rev-parse HEAD)
+    TAMAX=0 taenqueue judge tests/x.test.sh "$sha" &&
+      TAMAX=0 taenqueue explain tests/x.test.sh "$sha" &&
+      runlock'
+  [ "$RC" = 0 ] && [ -s "$STUB/judge" ] && [ -s "$STUB/explain" ] ||
+    fail "restart left actions queued: $(cat "$T/$CASE/run.out" "$ST/testactions/"*.json)"
+  grep -q '20 runs, 20 cards' "$STUB/judge" && grep -q '"card":"sample-39"' "$STUB/judge" &&
+    ! grep -q 'sample-4 ' "$STUB/judge" || fail "judge history lost its newest runs or retained old cards"
+  grep -q '20 runs, 20 cards' "$STUB/explain" && grep -q '"card":"sample-4"' "$STUB/explain" &&
+    grep -q 'first slower run (10 s' "$STUB/explain" && grep -q '11 more files left out' "$STUB/explain" &&
+    grep -q '10 more changed files left out' "$STUB/explain" && grep -q '(10 more files left out)' "$STUB/explain" &&
+    ! grep -q '"card":"sample-39"' "$STUB/explain" || fail "explain history missed the rise or kept the full list"
+}
 tdrefused() { # <the reason> <the words of testaction debug>...
   local why=$1 out; shift
   out=$(loop testaction debug "$@" 2>&1); [ $? = 2 ] && grep -qF -- "$why" <<<"$out" || fail "testaction debug $* was not refused (exit 2) with the reason $why: $out"

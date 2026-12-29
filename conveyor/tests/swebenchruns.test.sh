@@ -148,8 +148,16 @@ t_swerunsdeletediff() {
   swe; swerunsfx; local o
   mkdir -p "$T/$CASE/bin"
   # stub: Compare asks `claude -p` for each flipped task's reading; the stand-in answers with the count of its calls.
-  printf '#!/usr/bin/env bash\ncat > /dev/null; n=$(($(cat "%s/n" 2>/dev/null || echo 0) + 1)); echo $n > "%s/n"; echo "reading $n"\n' "$T/$CASE" "$T/$CASE" > "$T/$CASE/bin/claude" \
-    && chmod +x "$T/$CASE/bin/claude" && export PATH=$T/$CASE/bin:$PATH || fail "the model's stand-in was not made"
+  cat > "$T/$CASE/bin/claude" <<'EOF'
+#!/usr/bin/env bash
+[[ $* == *"--model claude-haiku-5-5"*"--output-format json"* ]] || exit 1
+cat > /dev/null
+counter=${0%/*}/../n
+n=$(($(cat "$counter" 2>/dev/null || echo 0) + 1))
+echo "$n" > "$counter"
+jq -cn --arg r "reading $n" '{result:$r,usage:{input_tokens:10000,cache_creation_input_tokens:0,cache_read_input_tokens:0,output_tokens:20}}'
+EOF
+  chmod +x "$T/$CASE/bin/claude" && export PATH=$T/$CASE/bin:$PATH || fail "the model's stand-in was not made"
   put() { mkdir -p "$B/results/$1" && jq -nc --arg a "$1" --argjson r "$2" '{task: "proj__a-1", arm: $a, key: $a, label: $a, resolved: $r, fired: true, sessions: 1, tokens: 1, minutes: 1, steps: []}' > "$B/results/$1/proj__a-1.json"; }
   rd() { loop bench swe diff "$1" "$2" --json | jq -r '.flipped[0].reading'; }
   put stub-b false && put stub-c true && put stub-bx false || fail "the results were not written"
@@ -158,4 +166,6 @@ t_swerunsdeletediff() {
   put stub-b false || fail "the result was not made again"
   [ "$(rd stub-a stub-b) $(rd stub-b stub-c) $(rd stub-bx stub-c) $(rd stub-a stub-bx)" = "reading 5 reading 6 reading 3 reading 4" ] \
     || fail "after delete of $R3, Compare of stub-a stub-b and of stub-b stub-c did not read again, or one of stub-bx stub-c and stub-a stub-bx did ($(cat "$T/$CASE/n") calls)"
+  jq -se 'length==6 and all(.[]; .step.usage.input==10000 and .usd>0)' "$ST/bench-spend.jsonl" >/dev/null ||
+    fail "Compare missed a Claude call or charged again for cached text"
 }

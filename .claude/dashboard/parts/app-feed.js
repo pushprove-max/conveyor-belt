@@ -21,9 +21,8 @@
   // True when panel p was drawn last from this same part: a panel with same() is then told it came again (draw).
   // stale: p was deferred while collapsed or hidden by data-ct-off (defer took its head's actions out), so even the same part draws it.
   function drawnFrom(p, part, stale) {
-    // A panel with older entries asks for the history when it is time to read it again, and is drawn again only when a
-    // newer history has come; not whole (ctx.whole), so a panel that draws its rows with ctx.list keeps the rows that
-    // did not change.
+    // A panel with older entries asks for the history when due. A change to the history or its error draws
+    // the panel again in place, so ctx.list keeps the rows that did not change.
     if (typeof p.mod.older === 'function' && histDue() && olderShown()) readHistory();
     const older = typeof p.mod.older === 'function' && p.hist !== app.histVer;
     p.hist = app.histVer;
@@ -108,7 +107,15 @@
     const fault = partFault(part);
     // A new Time or Date (redrawAll) reaches the kept rows' time tooltips too.
     if (keptThrough(p, fault.state, fault.raw)) { retitle(p.body); return; }
+    p.historyNote?.remove();
     const state = drawBody(p, part, fault);
+    if (typeof p.mod.older === 'function' && app.histError && (state === 'ready' || state === 'empty')) {
+      p.historyNote = unread('The Board could not read the history. Older entries may be missing or out of date.', app.histError);
+      p.historyNote.setAttribute('role', 'status');
+      // The panel can patch its entire body when the user changes views.
+      p.historyNote.classList.add('help-line');
+      p.body.before(p.historyNote);
+    }
     helpLines(p, state);
     retitle(p.body);
     textParts(p.body);  // the long runs of text drawn as parts (parts/app-parts.js)
@@ -305,16 +312,29 @@
   // once, at the page's first draw of Customize as it loads. On until then, and when the server keeps none. The read
   // does not hold a reload to a new copy (uncounted): the new page reads it again, and an answer that is late or never
   // comes would keep the page on the old copy.
-  let openAtStart = true, openRead = false;
+  let openAtStart = true, openRead = false, openPending = null, openError = '', openSaved = false;
   function readOpenAtStart() {
     openRead = true;
     uncounted('open.json').then((r) => (r && r.ok ? r.json() : null)).then((o) => {
-      if (o && typeof o.openAtStart === 'boolean' && o.openAtStart !== openAtStart) { openAtStart = o.openAtStart; drawCustomize(); }
+      if (!openSaved && o && typeof o.openAtStart === 'boolean' && o.openAtStart !== openAtStart) { openAtStart = o.openAtStart; drawCustomize(); }
     }).catch(() => {});
   }
-  function pickOpenAtStart(v) {
-    openAtStart = v === 'on';
-    post('open-at-start', { openAtStart }).catch(() => {});
+  async function pickOpenAtStart(v) {
+    openPending = v === 'on';
+    openError = '';
+    drawCustomize();
+    try {
+      const r = await post('open-at-start', { openAtStart: openPending });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      openAtStart = openPending;
+      openSaved = true;
+    } catch (err) {
+      openError = `Open at start was not saved. ${err.message}`;
+      say(openError);
+    } finally {
+      openPending = null;
+      drawCustomize();
+    }
   }
   // Preferences: the Density, Theme, Time, Date, Open at start and Notifications choices.
   function drawCustomize() {
@@ -328,8 +348,11 @@
       choice('Theme', THEMES, app.prefs.theme, (v) => change(() => { app.prefs.theme = v; })),
       choice('Time', CLOCKS, app.prefs.time, (v) => change(() => { app.prefs.time = v; })),
       choice('Date', DATES, app.prefs.date, (v) => change(() => { app.prefs.date = v; })),
-      choice('Open at start', ['on', 'off'], openAtStart ? 'on' : 'off', pickOpenAtStart),
     ];
+    const start = choice('Open at start', ['on', 'off'], (openPending ?? openAtStart) ? 'on' : 'off', pickOpenAtStart);
+    if (openPending !== null) start.querySelector('input:not(:checked)').disabled = true;
+    if (openError) start.append(chip(openError, 'bad'));
+    items.push(start);
     if (window.CT_NOTIFY && typeof window.CT_NOTIFY.renderPrefs === 'function') items.push(window.CT_NOTIFY.renderPrefs(app));
     box.replaceChildren(...items);
     if (held) { const again = byId(held) || box.querySelector(`input[value="${held}"]`); DASH_FOCUS.focusQuiet(again); }
@@ -541,6 +564,7 @@
     else { word = 'Polling'; tone = 'ok'; }
     return [word, tone];
   }
+  let metaWidthKey = '';
   function status() {
     const el = byId('status'), up = byId('updated'), at = byId('updated-at');  // at: the update's clock time, for the top row (index.html)
     const age = app.updatedAt === null ? null : now() - app.updatedAt;
@@ -557,7 +581,13 @@
       const tests = app.tab === 'tests' && project(app.last?.panels?.tests?.data);
       const read = tests?.testsStale ? parse(tests.testsReadAt) : null;
       const rows = read !== null && read < app.updatedAt ? ` · Tests read ${ago(now() - read)} ago` : '';
-      setText(at, app.updatedAt === null ? '' : stamp(app.updatedAt) + rows);
+      setText(at, app.updatedAt === null ? '' : `${stamp(app.updatedAt)} ${window.DASH_APP.timezone().abbr}${rows}`);
+    }
+    // The clock and age use a monospace font. Refit when a longer zone or age takes room from the tiles.
+    const key = [word, up.textContent.length, byId('clock').textContent.length, at?.textContent.length].join(' ');
+    if (key !== metaWidthKey) {
+      metaWidthKey = key;
+      if (!headQueued) refit(true);
     }
     const banner = byId('banner');
     const text = faultSaid(word, age);
@@ -571,7 +601,10 @@
     if (doc.hidden) return;
     if (app.tipAt && !app.tipAt.isConnected) closeTip();
     const t = now();
-    setText(byId('clock'), stamp(t, { seconds: true }));
+    const zone = window.DASH_APP.timezone();
+    setText(byId('clock'), `${stamp(t, { seconds: true })} ${zone.abbr}`);
+    const local = byId('acct-local');
+    if (local) setText(local, `${stamp(t, { seconds: true })} ${zone.abbr}`);
     app.retryParts(t);
     doc.querySelectorAll('time[data-since]').forEach((el) => {
       if (el.dataset.showParentAfter) setHidden(el.parentElement, t <= Number(el.dataset.showParentAfter));

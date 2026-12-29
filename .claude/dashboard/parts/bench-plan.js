@@ -281,21 +281,23 @@
     head.append(h('span', 'term-title', 'The command it runs'), copy);
     body.append(h('code', 'mono bench-cmd', cmd));
     cmdBox.append(head, body);
-    s.append(K.callout(said, tone), K.grid('4', K.stat(K.usd(usd), 'Estimated cost', 'at list prices'), K.stat(K.fmtMin(mins), 'Machine time', 'tasks run one after another'),
+    s.append(K.grid('4', K.stat(K.usd(usd), 'Estimated cost', 'at list prices'), K.stat(K.fmtMin(mins), 'Machine time', 'tasks run one after another'),
       K.stat(`${K.sum(parts.map((p) => p.usual))} usual, ${K.sum(parts.map((p) => p.worst))} at worst`, 'Sessions', `across ${K.plural(arms.length, 'arm')}`),
       K.stat(String(K.sum(parts.map((p) => p.reused))), 'Kept results', `reused at no cost; ${K.plural(todo, 'new task run')}`)),
-    checkReport(),
-    K.add(h('div', 'bench-row bench-space'), [K.add(h('div', 'bench-row'), [b, checkButton(arms)]),
+      K.callout(said, tone));
+    const actions = K.box(null, null, 'bench-launch');
+    actions.append(checkReport(),
+      K.add(h('div', 'bench-row bench-space'), [K.add(h('div', 'bench-row'), [b, checkButton(arms)]),
       h('span', 'bench-note bench-belt', `Belt: ${K.num(lim.cpus) === null || !lim.memory ? K.NOT_KEPT : `Cards and the run share the machine. Each task's container gets ${lim.cpus} CPUs and ${lim.memory}.`}`)]),
-    offWhy(arms), K.refusedAt('start'), K.refusedAt('check'), cmdBox);
-    return s;
+      offWhy(arms), K.refusedAt('start'), K.refusedAt('check'), cmdBox);
+    return [s, actions];
   }
-  // The plan's verdict above the questions (the mockup's): the tasks and the arms, the difference the tasks can show, and
+  // The plan's verdict below the questions: the tasks and the arms, the difference the tasks can show, and
   // ok while Start can send it.
   function planVerdict(n, arms) {
     const shows = K.noised(n) >= n ? 'shows only a total break' : `noise ${K.noiseSaid(n)} tasks (${K.noisePct(n)})`;
     return K.verdict(arms.length && !startWhy(arms) ? 'ok' : 'warn', 'Plan', [`${K.plural(n, 'task')} across ${K.plural(arms.length, 'arm')} `, K.chip(shows, 'info')],
-      'Tasks run one after another, and the run reuses each arm\'s kept results. Pick a question below, or set the arms and the tasks.');
+      'Tasks run one after another, and the run reuses each arm\'s kept results. Pick a question above, or set the arms and the tasks.');
   }
   function plan() {
     const top = K.answers('Which run answers my question, and what will it cost?', 'Pick the question first. The planner sets the tasks and arms, and shows the cost before you start.');
@@ -306,9 +308,13 @@
     const moved = (v, pg) => {
       pg.querySelector(':scope > .bench-verdict').replaceWith(planVerdict(v, picked()));
       updateKept(pg, v);
-      pg.querySelector(':scope > .bench-before').replaceWith(before(v, agg));
+      const [summary, launch] = before(v, agg);
+      pg.querySelector(':scope > .bench-before').replaceWith(summary);
+      pg.querySelector(':scope > .bench-launch').replaceWith(launch);
     };
-    return [top, planVerdict(n, picked()), K.add(h('div', 'bench-grid bench-g-3'), Object.entries(QS).map(question)), armsBox(n), tasksBox(n, moved), before(n, agg)];
+    const [summary, launch] = before(n, agg);
+    return [top, K.grid('3', ...Object.entries(QS).map(question)), planVerdict(n, picked()),
+      summary, tasksBox(n, moved), armsBox(n), launch];
   }
   window.DASH_APP.part('bench-plan', function (shared) {
     K = shared;

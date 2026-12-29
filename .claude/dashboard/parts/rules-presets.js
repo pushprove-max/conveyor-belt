@@ -56,9 +56,8 @@
   // [value, words, the data-act word it had before the words changed]: the Rules tab's, with the value set when it is another); a number the Rules tab steps ({step: [lowest, highest], from: the value
   // stepped from when none is set, off: the words of null}), a seat (seat), the judge's levels (levels), kinds (kinds),
   // area labels (labels), Serena's roles (roles), the lanes (lanes), an account (account), the suite machine (machine)
-  // or the daily dollar limit (usd) have a control of their own (of those, labels, lanes, account, machine and usd are
-  // the Rules tab's own), and Combined run is due a UTC time of day too, as on the Rules tab. The choices of
-  // the card and issue dollar limits (Off and USD_STEPS, rules-moves.js), are the Rules tab's own, filled when rules.js asks for the part.
+  // or a dollar limit (usd) have a control of their own (of those, labels, lanes, account, machine and usd are
+  // the Rules tab's own), and Combined run is due a UTC time of day too, as on the Rules tab.
   // A rule with no row on the Rules tab (the fix seats, Blocked cards in a row) has its name from the docs, in the
   // group of what it sets.
   const RULES = [
@@ -77,15 +76,15 @@
     ['start', null, null, 'queue', [['queue', 'Queue'], ['held', 'Held']]], ['startCollaborator', "Collaborators' issues start in", 'An issue that a collaborator or a member of the organization opens.', 'queue', [['queue', 'Queue'], ['held', 'Held']]],
     ['flakyheld', 'Flaky-test issues start held', 'A flaky-test issue that Conveyor files or opens again is held until you release it.', 'queue', ON], ['depGuard', 'Wait for the issues it depends on','An issue waits for the issues it depends on.', 'queue', ON],
     ['split', null, null, 'queue', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
-    ['pick', null, null, 'models', [['off', 'Off'], ['on', 'On']]], ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', []],
-    ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', []], ['dayusd', 'Project daily dollar limit', 'The most this project can spend in a day. At 90% of it no new card starts.', 'spend', 'usd'],
+    ['pick', null, null, 'models', [['off', 'Off'], ['on', 'On']]], ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', 'usd'],
+    ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', 'usd'], ['dayusd', 'Project daily dollar limit', 'The most this project can spend in a day. At 90% of it no new card starts.', 'spend', 'usd'],
     ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list. A Real bug, or a parked cleanup entry that waits for a harm batch, does not expire.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
     ['docsweeps', 'Auto-file docs sweeps', 'The loop files docs sweep cards for each area of the Docs list with an open entry and no open sweep card, at most one sweep a day for each area.', 'automation', ON],
     // The choices of Batch card size are the Rules tab's own (BATCH_SIZES, panels/rules.js), filled when rules.js asks for the part.
     ['batchsize', null, null, 'automation', []], ['harmbatch', null, null, 'automation', ON], ['healbatch', null, null, 'automation', ON],
     ['push', null, null, 'landing', ON], ['landAs', 'Send landed cards to','Main, or one pull request.', 'landing', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
     ['prMerge', 'Merge pull request', 'Who merges the pull request.', 'landing', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]], ['pushCheck', 'Test before a push', 'Changed and failed test files run on main before a push.', 'landing', [[true, 'On'], [false, 'Off'], [null, PACK]]],
-    ['pushbatch', 'Batch pushes after combined tests', 'Landings wait and are pushed together.', 'landing', ON], ['pushbatchwhen', 'Combined run is due', 'After this many landings, or at a UTC time of day.', 'landing', [[2, '2 landings'], [3, '3 landings'], [5, '5 landings'], [10, '10 landings']]],
+    ['pushbatch', 'Batch pushes after combined tests', 'Landings wait and are pushed together.', 'landing', ON], ['pushbatchwhen', 'Combined run is due', 'After this many landings, or at a local time of day.', 'landing', [[2, '2 landings'], [3, '3 landings'], [5, '5 landings'], [10, '10 landings']]],
     ['pushbatchtests', 'Combined run tests', 'Changed and failed test files, or all of them.', 'landing', [['linked', 'Changed'], ['all', 'All']]], ['lint', 'Lint check', 'Lint runs before each review and at landing.', 'testing', ON],
     ['visible', 'Approve visible changes', 'A visible change waits for your yes.', 'landing', ON], ['model', 'Builder', 'The CLI, model and effort that build each card.', 'models', 'seat'], ['reviewer', 'Reviewer', 'The CLI, model and effort that review each card.', 'models', 'seat'],
     ['judge', 'Judge seat', 'The CLI, model and effort of the judge.', 'models', 'seat'], ['tests', 'Tests seat', "The CLI, model and effort of the Tests page's actions.", 'models', 'seat'],
@@ -150,7 +149,7 @@
     return m.kind === 'local' ? name : JSON.stringify(v);
   }
   const SAID = { guard: (v) => `${v}%`, cardusd: usd, issueusd: usd, dayusd: usd, healsdays: (v) => `${v} days`, batchsize: (v) => SH.batchEntries(v),
-    pushbatchwhen: (v) => (typeof v === 'number' ? `${v} landings` : `at ${v} UTC`),
+    pushbatchwhen: (v) => (typeof v === 'number' ? `${v} landings` : `at ${window.DASH_APP.schedule().local(v)} ${window.DASH_APP.timezone().abbr}`),
     blockrun: (v) => (v === 0 ? 'Off' : plural(v, 'card', 'cards')), lanes: lanesSaid,
     serena: (v) => (list(v).length ? list(v).map((x) => nameIn(SERENA_ROLES, x)).join(', ') : 'Off') };
   // The words of a rule a record or a preset does not set, where they are not the pack's setting.
@@ -261,19 +260,32 @@
   }
   // Why Apply keeps the suite machine change of preset p in the record rec of the project shown, as the host's
   // `preset diff` answers (presetdiff(), lib/preset.sh), asked once for each project, preset version and suite machine
-  // now: its kept text, null when Apply writes it, or, until the answer, a text that holds Apply's count. An answer
-  // without the change (the host has it so already) or one that does not read keeps it too.
+  // now. Apply waits for the answer. Keep failures through redraws until the panel opens or the preset is picked.
+  const ASKING = 'asking the host whether Apply writes it';
+  const UNREAD = 'kept: the host did not say what Apply does';
   const HOSTDIFF = { key: null, kept: null };
+  function retryPreset() {
+    if (HOSTDIFF.kept !== UNREAD || !P.id || P.edit) return;
+    HOSTDIFF.key = null;
+    draw(ID, false);
+  }
   function hostKept(rec, p) {
     const key = JSON.stringify([S.d.repo, p.id, p.version, at(rec, 'suiteMachine')]);
     if (HOSTDIFF.key === key) return HOSTDIFF.kept;
-    Object.assign(HOSTDIFF, { key, kept: 'asking the host whether Apply writes it' });
-    const answer = (kept) => { if (HOSTDIFF.key === key) { HOSTDIFF.kept = kept; draw(); } };
-    const said = (t) => { try { const ch = JSON.parse(t).changes; return Array.isArray(ch) ? ch : null; } catch { return null; } };
-    S.ctx.post('control', { action: 'preset', args: ['diff', p.id], repo: S.d.repo }).then((r) => r.text().then((t) => {
-      const ch = r.ok ? said(t) : null, x = ch && ch.find((y) => y && y.key === 'suiteMachine');
-      answer(!ch ? 'kept: the host did not say what Apply does' : !x ? 'kept: the host has it so already' : typeof x.kept === 'string' ? x.kept : null);
-    })).catch(() => answer('kept: the host did not say what Apply does'));
+    Object.assign(HOSTDIFF, { key, kept: ASKING });
+    const answer = (kept) => {
+      if (HOSTDIFF.key !== key) return;
+      HOSTDIFF.kept = kept;
+      draw();
+    };
+    S.ctx.post('control', { action: 'preset', args: ['diff', p.id], repo: S.d.repo }).then(async (r) => {
+      if (!r.ok) return UNREAD;
+      const { changes } = JSON.parse(await r.text());
+      if (!Array.isArray(changes) || !changes.every((x) => x && typeof x.key === 'string')) return UNREAD;
+      const x = changes.find((y) => y.key === 'suiteMachine');
+      if (!x) return 'kept: the host has it so already';
+      return x.kept === null || typeof x.kept === 'string' ? x.kept : UNREAD;
+    }).then(answer, () => answer(UNREAD));
     return HOSTDIFF.kept;
   }
   // A project's preset in force: {p (null: none of that id now), field, set: the values it applied (the field's set,
@@ -389,7 +401,7 @@
   // The preset in force for the Rules tab's views (parts/rules-studio.js): its name, and how many rows of the Rules panel differ from it (the rows presetMarks marks); null when none is in force.
   function presetNow() {
     const f = inForce(ctlNow());
-    return f ? { name: named(f), drift: Object.values(ROWS).filter((ks) => ks.some((k) => f.changed.includes(k))).length } : null;
+    return f ? { name: named(f), version: f.field.version, drift: Object.values(ROWS).filter((ks) => ks.some((k) => f.changed.includes(k))).length } : null;
   }
   // ---- Presets: one panel above the rules (redesign B, #1885) ----
   // The panel: the line Preset in use, then the list and the preset picked side by side (one under the other on a tablet or a phone: ct-board.css). With no presets in the snapshot (an older Conveyor) it says so.
@@ -454,7 +466,7 @@
     if (on && f.changed.length) b.append(button('Put back the preset', '', 'preset-putback', `Put back every rule of ${named(f)}`, () => putBack(f, f.changed)));
     const pick = h('input'), mine = ordered().filter((p) => !p.builtin); pick.type = 'file'; pick.accept = 'application/json,.json'; pick.hidden = true; pick.dataset.act = 'preset-import-file';
     pick.addEventListener('change', () => { if (pick.files && pick.files[0]) importIt(pick.files[0]); });
-    b.append(button('Save its rules as a preset', 'btn-quiet', 'preset-save-rules', null,() => openEdit({ set: rulesNow(rec), name: 'New preset' }, { copy: true, name: 'New preset' })),
+    b.append(button('Save as new preset', 'btn-quiet', 'preset-save-rules', null,() => openEdit({ set: rulesNow(rec), name: 'New preset' }, { copy: true, name: 'New preset' })),
       button('Export these rules', 'btn-quiet', 'preset-export-rules', null,() => exportIt(null, 'the current rules')), button('Import', 'btn-quiet', 'preset-import', 'Import a preset from a file', () => pick.click()),
       button('New preset', 'btn-quiet', 'preset-new', 'Make a new preset', () => openEdit(null)), ...(mine.length ? [overwrite(mine, repo)] : []), pick);
     return b;
@@ -502,14 +514,21 @@
   // kind, Active when in use here, what it does in full, summary chips, changes against now, and who uses it.
   function presetCard(rec, p, active) {
     const h = S.ctx.h, card = h('div', 'pre-card'), on = P.id === p.id, u = usedBy(p.id), head = h('div', 'pre-chead'), hl = h('div', 'pre-hl'), foot = h('div', 'pre-cfoot');
-    const pick = () => { if (P.id !== p.id || P.edit) { P.id = p.id; P.skip.clear(); P.also = null; P.edit = null; P.skipped = null; draw(); } };
+    const pick = () => {
+      if (P.id === p.id && !P.edit) return retryPreset();
+      if (HOSTDIFF.kept === UNREAD) HOSTDIFF.key = null;
+      P.id = p.id; P.skip.clear(); P.also = null; P.edit = null; P.skipped = null; draw();
+    };
     const b = button(p.name, 'pre-pick', `preset-pick-${p.id}`, `Pick ${p.name}`, (e) => { e.stopPropagation(); pick(); });
     b.setAttribute('aria-pressed', String(on)); card.dataset.preset = p.id; card.dataset.on = String(on); card.addEventListener('click', pick);
-    head.append(b, S.ctx.chip(kindOf(p), 'quiet'), ...(active ? [S.ctx.chip('Active', 'ok')] : []));
+    head.append(b, S.ctx.chip(`v${p.version}`, 'quiet'), S.ctx.chip(kindOf(p), p.builtin ? 'info' : 'quiet'));
+    if (active) head.append(S.ctx.chip('Active here', 'ok'));
+    head.append(countChip(rec, p));
+    if (!p.builtin) head.append(deleteBtn(p, 'card'));
     hl.append(...highlights(p.set).map((t) => S.ctx.chip(t, 'quiet')));
     const used = h('span', u.length ? 'pre-used' : 'board-from pre-used', u.length ? u.join(', ') : 'no project'); used.title = `Used by ${used.textContent}`;
-    foot.append(countChip(rec, p), h('span', 'board-label', 'Used by'), used, ...(p.builtin ? [] : [deleteBtn(p, 'card')]));
-    card.append(head, window.DASH_APP.text.fill(h('p', 'pre-sum'), p.what || '', null, new Set(), 'notes'), hl, foot);
+    foot.append(hl, h('span', 'board-label', 'Used by'), used);
+    card.append(head, window.DASH_APP.text.fill(h('p', 'pre-sum'), p.what || '', null, new Set(), 'notes'), foot);
     return card;
   }
   // The right side: the editor while one is open, the preset picked, or what to do with none picked.
@@ -575,7 +594,9 @@
   function applyActs(p, n, d) {
     const h = S.ctx.h, acts = h('div', 'pre-acts'), repo = S.d.repo, others = projects().slice(1).filter(([, rec]) => rec).map(([r]) => r), keys = flat(p.set).map(([k]) => k);
     const all = keys.filter((k) => P.skip.has(k)), skips = keys.filter((k) => all.includes(k) || (k === 'suiteMachine' && d.changes.some((x) => x.key === k && x.kept))), cmd = `conveyor.sh preset apply ${applyArgs(p, skips).slice(1).join(' ')}`;
-    acts.append(button(n ? `Apply ${plural(n, 'change', 'changes')} to ${repo}` : `Set ${p.name} as the preset in use`, 'btn-primary', 'preset-apply', `Apply ${p.name} to ${repo}`, () => applyAll(p, skips, all)));
+    const apply = button(n ? `Apply ${plural(n, 'change', 'changes')} to ${repo}` : `Set ${p.name} as the preset in use`, 'btn-primary', 'preset-apply', `Apply ${p.name} to ${repo}`, () => applyAll(p, skips, all, n));
+    apply.disabled = d.changes.some((x) => x.key === 'suiteMachine' && x.kept === ASKING);
+    acts.append(apply);
     // A box checked while other projects were named is dropped once they change: Apply writes only those it named.
     if (P.also && !same(P.also.to, others)) P.also = null;
     if (others.length) {
@@ -602,12 +623,11 @@
   }
   // The other projects first (Also apply to, with all), each its own write and Undo, then this one (skips), whose Undo the
   // line shows: the project on screen at the press, so one picked while the others' writes are out is not written to.
-  function applyAll(p, skips, all) {
+  function applyAll(p, skips, all, n) {
     // Only the projects named when the box was checked, and only on the project on screen then: a box checked on
     // another project's view writes nothing.
     const here = S.d.repo, to = P.also && P.also.on === here ? P.also.to : [];
     const repos = projects().slice(1).filter(([r, rec]) => rec && r !== here && to.includes(r)).map(([r]) => r);
-    const n = diff(ctlNow(), p, new Set(skips), true).changes.filter((x) => !x.kept && !skips.includes(x.key)).length;
     let chain = Promise.resolve(true);
     repos.forEach((r) => { chain = chain.then((ok) => (ok ? applyTo(p, all, r, `applied ${p.name} to ${r}`) : false)); });
     return chain.then((ok) => {
@@ -620,15 +640,12 @@
   // ---- the editor ----
   // A rule's choices, as the Rules tab's, with the value <cur> set when it is another; Combined run is due a UTC time too.
   function editChoices(k, name, kind, cur, inP, put) {
-    const h = S.ctx.h, all = typeof cur === 'number' && !kind.some(([v]) => same(v, cur)) ? kind.concat([[cur, fmt(k, cur)]]) : kind;
+    const all = typeof cur === 'number' && !kind.some(([v]) => same(v, cur)) ? kind.concat([[cur, fmt(k, cur)]]) : kind;
     const sorted = all.slice().sort((a, b) => (a[0] === null ? -1 : b[0] === null ? 1 : typeof a[0] === 'number' && typeof b[0] === 'number' ? a[0] - b[0] : 0));
     const out = [seg(name, ...sorted.map(([v, w, was = w]) => choice(w, `preset-set-${k}-${was}`, `${name}: ${w}`, inP && same(cur, v), () => put(v))))];
+    if (SH.RULE_MAX[k]) out.unshift(SH.ruleNumber(k, name, typeof cur === 'number' ? cur : null, put));
     if (k !== 'pushbatchwhen') return out;
-    const t = h('input', 'field'), l = h('label', 'rules-suite-field');
-    t.type = 'time'; t.value = typeof cur === 'string' ? cur : ''; t.dataset.act = 'preset-set-pushbatchwhen-at'; t.setAttribute('aria-label', `${name}: at a UTC time of day`);
-    t.addEventListener('change', () => { if (/^([01]\d|2[0-3]):[0-5]\d$/.test(t.value)) put(t.value); });
-    l.append(h('span', 'board-from', 'At (UTC)'), ' ', t);
-    return out.concat([l]);
+    return out.concat([window.DASH_APP.batchTime(cur, 'preset-set-pushbatchwhen-at', name, put)]);
   }
   // A number the Rules tab steps (Cards at once, Test files at once), from <cur> or the kind's from, and its Off.
   function editStepper(k, name, kind, cur, inP, put) {
@@ -839,7 +856,6 @@
     Object.keys(shared.ROWCOPY).forEach((r) => { const k = (ROWS[r] || [])[0]; if (RULE.has(k)) [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[r]; });
     window.DASH_APP.control.hear(heard);
     RULE.get('batchsize')[4] = shared.BATCH_SIZES.map((n) => [n, shared.batchEntries(n)]);
-    ['cardusd', 'issueusd'].forEach((k) => { RULE.get(k)[4] = [0, ...shared.USD_STEPS].map((n) => [n, usd(n)]); });
-    return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights, countOf, seatOffer, presetHeard, goneSaid };  // the setup's Step 0 cards show the chips too; its rail, countOf
+    return { presetMarks, presetsPanel, retryPreset, presetNow, presetHighlights: highlights, countOf, seatOffer, presetHeard, goneSaid };  // the setup's Step 0 cards show the chips too; its rail, countOf
   });
 })();

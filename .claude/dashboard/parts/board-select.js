@@ -5,7 +5,7 @@
 // checkbox (role="checkbox") beside its own lines (card() of parts/board-cards.js, the rows of parts/board-filters.js
 // and parts/board-followups.js, the pinned card ids of panels/board.js). Pressing the checkbox checks or clears the row;
 // pressing a GitHub issue row body opens the Issue Inspector (cards with no GitHub issue and pinned card rows do not). Each group heading (and Up Next) has "Select all <n>": the group's
-// rows in view. While one row or more is checked, a sticky bar at the foot shows the count, Start now, Release hold,
+// rows in view. While one row or more is checked, a sticky bar at the foot shows the count, Start now, Queue,
 // Hold, Depends on…, Close issue and Clear. Start now and Close issue need two presses. Each action but Close issue sends, for
 // each selected row in turn, what the row's own button sends (send(), the one POST control); Close issue, which no row
 // has, sends the server's close-issue for each selected issue: an action that does not apply to a row skips it. The
@@ -112,7 +112,7 @@
     if (what === 'release') return send('release', [id], () => { if (!r.card && waitsOf(r.x).length) S.released.add(r.x.issue); }, repo);
     return send(what, [id], null, repo);
   }
-  const VERB = { now: 'Started', release: 'Released', hold: 'Held', depends: 'Set Depends on for', 'close-issue': 'Closed' };
+  const VERB = { now: 'Started', release: 'Released', hold: 'Held', retry: 'Retried', depends: 'Set Depends on for', 'close-issue': 'Closed' };
   const plural = (n) => `${n} ${n === 1 ? 'issue' : 'issues'}`;
   // The line that says what the action did in project repo (repoUrl: its address): the rows done, the rows skipped by
   // reason, and each failure with its reason, drawn by the Board's text part (a code span in it as code, a file
@@ -132,9 +132,10 @@
   }
   // The action what for each selected row, one after the other, to the project on screen at the press. Only one change
   // is out at a time for a project (send()): the bar waits while another is out for the project on screen.
-  function run(what, ns = []) {
+  function run(what, ns = [], targets) {
     if (S.busy || running()) { say(window.DASH_APP.waitLine.text); return Promise.resolve(false); }
-    const { m: all } = listed(), repo = S.d.repo, repoUrl = S.d.repoUrl, done = [], skipped = [], failed = [];
+    const all = targets || listed().m, selection = targets ? parts.picked : B.keys;
+    const repo = S.d.repo, repoUrl = S.d.repoUrl, done = [], skipped = [], failed = [];
     B.running.add(repo);
     const one = (k) => {
       const r = all.get(k);
@@ -143,14 +144,14 @@
       const why = skipOf(what, r, ns);
       if (why) { skipped.push([nameOf(r), why]); return Promise.resolve(); }
       return Promise.resolve(go(what, r, ns, repo)).then((ok) => {
-        if (ok) { done.push(nameOf(r)); B.keys.delete(k); return; }
+        if (ok) { done.push(nameOf(r)); selection.delete(k); return; }
         // send() said why on the panel's line: the build machine's reason.
         // A line about another project kept on screen (say) is not this one's reason.
         const said = S.said && S.said.repo === repo && typeof S.said.text === 'string' ? S.said.text.replace(/^Not done: /, '') : 'not done';
         failed.push([nameOf(r), said]);
       });
     };
-    return Array.from(B.keys).reduce((p, k) => p.then(() => one(k)), Promise.resolve()).then(() => {
+    return Array.from(targets ? targets.keys() : selection).reduce((p, k) => p.then(() => one(k)), Promise.resolve()).then(() => {
       B.running.delete(repo);
       if (what === 'depends' && done.length && S.d && repo === S.d.repo) { B.dep = false; B.depText = ''; }
       say(result(what, done, skipped, failed, repo, repoUrl), null, undefined, repo);
@@ -200,7 +201,7 @@
     close.classList.add(CLOSE);
     close.disabled = off || !issuesIn;
     bar.append(h('span', 'sel-count', `${n} selected`), now,
-      act('Release hold', 'btn-quiet', 'sel-release', () => run('release')), act('Hold', 'btn-quiet', 'sel-hold', () => run('hold')), dep, close,
+      act('Queue', 'btn-quiet', 'sel-release', () => run('release')), act('Hold', 'btn-quiet', 'sel-hold', () => run('hold')), dep, close,
       act('Clear', 'btn-quiet', 'sel-clear', () => { B.keys.clear(); B.dep = false; draw(); }));
     if (n >= MAX) bar.append(h('p', 'sel-max', `${MAX} is the most in one selection`));
     if (B.dep) {
@@ -219,6 +220,7 @@
   function listen(board) {
     board.addEventListener('click', (e) => {
       if (!e.target || !e.target.closest) return;
+      if (e.target.closest('[data-act="list-more"], [data-act="list-all"]')) selectionTools(board);
       const all = e.target.closest('[data-act="select-all"]');
       if (all) { e.preventDefault(); e.stopPropagation(); flipAll(all.closest('details, .board-col')); return; }
       const box = e.target.closest('.sel-box');
@@ -233,6 +235,108 @@
       e.preventDefault(); e.stopPropagation(); flip(box.closest('[data-sel]').dataset.sel);
     });
   }
+  const parts = { picked: new Set(), search: '', state: '' };
+  function partPick(ref) {
+    const k = `${S.d.repo}:${ref}`, pick = S.ctx.h('input');
+    pick.type = 'checkbox';
+    pick.dataset.act = 'pick-part';
+    pick.dataset.repo = S.d.repo;
+    pick.setAttribute('aria-label', `Select ${ref}`);
+    // renew compares markup, so include the check in the markup as well.
+    pick.defaultChecked = parts.picked.has(k);
+    pick.addEventListener('change', () => {
+      if (pick.checked) parts.picked.add(k); else parts.picked.delete(k);
+      draw();
+    });
+    return pick;
+  }
+  function partTools(box, groups) {
+    const h = S.ctx.h, tools = h('div', 'umbrella-tools'), filters = h('div', 'rules-held-tools');
+    const search = h('input', 'field rules-search'), state = h('select', 'field');
+    search.type = 'search';
+    search.placeholder = 'Search umbrellas';
+    search.dataset.act = 'umbrella-search';
+    search.setAttribute('aria-label', search.placeholder);
+    search.value = parts.search;
+    search.addEventListener('input', () => { parts.search = search.value; draw(); });
+    state.dataset.act = 'umbrella-state';
+    state.setAttribute('aria-label', 'Filter umbrellas by state');
+    for (const [value, label] of [['', `All (${groups.length})`], ['blocked', 'Has blocked'], ['open', 'Not closed']]) {
+      const option = h('option', null, label);
+      option.value = value;
+      option.selected = parts.state === value;
+      state.append(option);
+    }
+    state.addEventListener('change', () => { parts.state = state.value; draw(); });
+    filters.append(search, state);
+    const visible = new Set(), all = new Map(), q = parts.search.trim().toLowerCase();
+    for (const { det, u, children } of groups) {
+      det.hidden = !`#${u.issue} ${u.title || ''}`.toLowerCase().includes(q)
+        || (parts.state === 'blocked' && !children.some((p) => p.state === 'blocked'))
+        || (parts.state === 'open' && !u.notClosed);
+      children.forEach((p) => {
+        const k = `${S.d.repo}:${p.ref}`;
+        all.set(k, p);
+        if (!det.hidden) visible.add(k);
+      });
+    }
+    for (const k of parts.picked) if (!all.has(k)) parts.picked.delete(k);
+    const bar = window.DASH_APP.use('verify-ui', S.ctx).selToolbarEl([...visible], parts.picked, (next) => {
+      parts.picked.clear();
+      next.forEach((k) => parts.picked.add(k));
+      draw();
+    });
+    bar.dataset.targets = JSON.stringify([...visible]);
+    tools.append(filters, bar);
+    if (!visible.size) tools.append(h('p', 'board-empty', groups.length ? 'No matching parts.' : 'No open umbrellas.'));
+    box.prepend(tools);
+    if (!parts.picked.size) return;
+    const dock = h('div', 'board-selbar umbrella-dock');
+    dock.append(h('span', 'sel-count', `${parts.picked.size} selected`));
+    for (const what of ['release', 'retry']) {
+      const targets = new Map();
+      for (const k of parts.picked) {
+        const p = all.get(k);
+        if (!p.card || num(p.card.issue) === null) continue;
+        if (what === 'retry' ? p.state === 'blocked' : later.movesOf(p.card, p.col).mine) {
+          targets.set(k, { x: p.card, col: p.col });
+        }
+      }
+      const n = targets.size, ids = [...targets.keys()].join(',');
+      const act = () => run(what, [], targets);
+      const b = what === 'retry'
+        ? later.guarded(`part-retry:${ids}`, 'spend', `Retry blocked (${n})`, `Click again to retry ${n}`, 'part-retry', null, act)
+        : button(`Queue held parts (${n})`, 'btn-primary', 'part-release', null, act);
+      b.disabled = !n || running() || S.busy;
+      b.dataset.targets = ids;
+      dock.append(b);
+    }
+    dock.append(button('Clear', 'btn-quiet sel-clear', 'part-clear', null, () => { parts.picked.clear(); draw(); }));
+    box.append(dock);
+  }
+  function selectionTools(board) {
+    const ids = [...new Set(Array.from(board.querySelectorAll('.board-col:not([hidden]) [data-sel]'), (r) => r.dataset.sel))];
+    let box = board.parentElement.querySelector('.queue-tools');
+    if (!box) {
+      box = S.ctx.h('div', 'queue-tools');
+      board.before(box);
+    }
+    const ui = window.DASH_APP.use('verify-ui', S.ctx);
+    const tools = ui.selToolbarEl(ids, B.keys, (next) => {
+      B.keys.clear();
+      for (const k of next) {
+        if (B.keys.size === MAX) break;
+        B.keys.add(k);
+      }
+      if (!B.keys.size) B.dep = false;
+      draw();
+    });
+    // Equal counts after a filter change can still mean different click targets.
+    tools.dataset.targets = JSON.stringify(ids);
+    const fresh = S.ctx.h('div');
+    fresh.append(tools);
+    S.ctx.renew(box, fresh);
+  }
   // Each draw of the Board panel el (cards()): drop rows that left the lists, and show the sticky bulk bar while 1+
   // rows are checked.
   function selDrawn(el) {
@@ -244,6 +348,7 @@
     const before = B.keys.size;
     Array.from(B.keys).forEach((k) => { if (!k.startsWith(mine) || (!m.has(k) && (whole || !/^#/.test(nameOfKey(k))))) B.keys.delete(k); });
     if (S.armed === NOW && B.keys.size !== before) S.armed = false;
+    selectionTools(board);
     // The bar's box is the sticky part (ct-board.css), in the panel after the lists: it stays at the foot of the screen
     // while the panel is in view. The bar on its own would stick only inside its box, which is as tall as the bar.
     let box = el.querySelector(':scope > .board-selbox');
@@ -253,6 +358,6 @@
   window.DASH_APP.part('board-select', function (shared) {
     ({ S, num, issues, kinds, waitsOf, waitsOnly, button, say, draw, send, DEPENDS_MAX } = shared);
     later = shared;
-    return { selKey, selBox, selAll, selDrawn };
+    return { selKey, selBox, selAll, selDrawn, partPick, partTools };
   });
 })();

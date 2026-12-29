@@ -24,3 +24,25 @@ t_precheckpaths() {
   out=$(cd "$R" && PATH="$SRC/../node_modules/.bin:$PATH" loop precheck 2>&1) || fail "precheck with unchanged paths: $out"
   [ -f "$STUB/checked-paths" ] && [ ! -e "$deps/.tmp" ] && [ ! -e "$deps/.vite" ] || fail "precheck did not isolate caches"
 }
+
+# A newer build from another card must not hide a type error in an older root file.
+t_prechecksharedinfo() {
+  local out dir other=$T/$CASE/other deps=$T/$CASE/deps info=node_modules/.tmp/tsconfig.app.tsbuildinfo
+  setup '[]'
+  tune '.linkFromMain = ["node_modules"] | .test.checkCommand = "tsc -b"'
+  mkdir -p "$deps"
+  for dir in "$R" "$other"; do
+    mkdir -p "$dir/src"
+    ln -s "$deps" "$dir/node_modules" || fail "cannot link shared dependencies"
+    # Without incremental, tsc checks for a missing app.js even with noEmit and rebuilds.
+    printf '{"compilerOptions":{"noEmit":true,"incremental":true,"skipLibCheck":true,"tsBuildInfoFile":"./%s"},"files":["src/app.ts"]}\n' "$info" > "$dir/tsconfig.json"
+  done
+  echo 'const value: number = "bad";' > "$R/src/app.ts"
+  echo 'const value: number = 1;' > "$other/src/app.ts"
+  touch -t 202601011005 "$R/src/app.ts" "$R/tsconfig.json"
+  (cd "$other" && "$SRC/../node_modules/.bin/tsc" -b) || fail "cannot build clean sibling"
+  test -s "$other/$info" && touch -r "$other/$info" "$other/stamp" || fail "missing shared build info"
+  out=$(cd "$R" && PATH="$SRC/../node_modules/.bin:$PATH" loop precheck 2>&1) && fail "precheck accepted stale build info: $out"
+  [[ $out == *src/app.ts*TS2322* ]] || fail "missing type error: $out"
+  [ ! "$other/$info" -nt "$other/stamp" ] || fail "precheck touched shared build info"
+}

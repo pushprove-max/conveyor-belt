@@ -481,8 +481,8 @@ t_healsfixstopretry() {
   # The saved landing must finish before the session can signal, even on a busy test host.
   loop heals fix land "$id" && read -rt 90 ready <&7 || fail "last pass did not start: $(hfc_why)"
   loop heals fix stop "$id" &&
-    jq -e '.state=="stopped" and .counts.secondLanded==1 and .counts.open==2' "$ST/healsfix.json" ||
-    fail "stop ignored during the last pass or lost landed work: $(hfc_why)"
+    jq -e '.state=="stopped" and .counts.secondLanded==1 and .counts.open==2 and has("usd") and .usd==null' "$ST/healsfix.json" ||
+    fail "stop lost landed work or priced an interrupted last pass as free: $(hfc_why)"
   exec 7>&-
 }
 

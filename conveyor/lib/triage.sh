@@ -34,7 +34,8 @@ def keywords: [strings | ascii_downcase | scan("[a-z0-9]{4,}") | select(IN("what
 def precedent($rows):
   (.question | keywords) as $words
   | [$rows[] | select(.source == "ask") | . as $row
-     | [(.question | keywords)[] | select(IN($words[]))] | select(length > 0)
+     | [(.question | keywords)[] | select(IN($words[]))]
+     | select(length >= 2 and length * 2 > ($words | length))
      | {score:length, row:$row}] | max_by(.score).row;
 def choice($label;$action;$args): {label:$label,action:$action,args:$args};
 # Match TEST_ISSUE_BODY in .claude/scripts/dashboard_server_control.py and keep lines printable for comment-retry.

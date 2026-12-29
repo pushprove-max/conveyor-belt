@@ -2785,11 +2785,18 @@ test('window focus and visibilitychange refresh loadTerms and applyCapability di
     assert.equal(termsCalls, beforeHidden);
 
     // Session removed externally -> window focus refreshes and disposes the dead/deleted tab and pane.
+    let now = 5000;
+    w.performance.now = () => now;
     sessions = [sessions[0]];
     w.dispatchEvent(new w.Event('focus'));
+    Object.defineProperty(doc, 'hidden', { configurable: true, get: () => false });
+    doc.dispatchEvent(new w.Event('visibilitychange'));
     await settle();
     await settle();
-    assert.equal(termsCalls, beforeHidden + 1);
+    assert.equal(termsCalls, beforeHidden + 1, 'focus and visibility must share the in-flight load');
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    await settle();
+    assert.equal(termsCalls, beforeHidden + 1, 'a fast response must not cause a second load on return');
     assert.equal(sockets[0].readyState, 3);
     assert.equal(adapters[0].disposed, true);
     assert.equal(doc.querySelectorAll('#pane-host .pane').length, 0);
@@ -2799,7 +2806,7 @@ test('window focus and visibilitychange refresh loadTerms and applyCapability di
     w.innerWidth = 0;
     w.innerHeight = 0;
     sessions.push({ id: 's-new', kind: 'shell-local', repo: 'api', label: 'new shell' });
-    Object.defineProperty(doc, 'hidden', { configurable: true, get: () => false });
+    now += 1000;
     doc.dispatchEvent(new w.Event('visibilitychange'));
     await settle();
     assert.equal(termsCalls, beforeHidden + 2);
@@ -5945,6 +5952,11 @@ test('5 s activity polls preserve rail focus, update all markers and ignore repl
     button.focus();
     assert.equal(w.activityTimer.ms, 5000);
     const tick = w.activityTimer.fn;
+    Object.defineProperty(doc, 'hidden', { configurable: true, value: true });
+    const beforeHidden = calls.length;
+    await tick();
+    assert.equal(calls.length, beforeHidden, 'hidden terminal must pause periodic activity reads');
+    Object.defineProperty(doc, 'hidden', { configurable: true, value: false });
     await tick();
     assert.equal(doc.querySelector('.sitem-sel'), button);
     assert.equal(doc.activeElement, button);
@@ -6006,7 +6018,10 @@ test('older reads cannot prune a new terminal, revive an ended one or undo a loc
   });
   try {
     const { doc, w, sockets } = page;
+    let now = 0;
+    w.performance.now = () => now;
     function startRead() {
+      now += 1000; // Each stale read needs a distinct return, outside the duplicate event window.
       read = Promise.withResolvers();
       w.dispatchEvent(new w.Event('focus'));
     }

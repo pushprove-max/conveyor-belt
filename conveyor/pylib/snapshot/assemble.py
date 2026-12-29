@@ -25,6 +25,7 @@ import time
 from types import SimpleNamespace
 
 from .. import cardruns, locks, summaries, tables, views
+from ..rowsview import issuepick
 from . import (
     acts,
     bench,
@@ -60,8 +61,8 @@ from . import control as readcontrol
 from .facts import Facts, PackError, Refused, parse, readjson, readtext
 from .jqv import JqError, alt, enc, fromdate, isnum, tostring
 from .metrics import guardwindows
+from .rellimit import NONE, rellimit
 from .rellimit import held as relheld
-from .rellimit import rellimit
 from .testfiles import testowners
 from .upnext import expanded, pending, resumedsplits, upnext
 
@@ -341,12 +342,12 @@ def keptpicks(f, c, iss, k, cs, old, landed, area, fu, builtl, only):
 
 
 def relwait(f, iss, c, k):
-    """rw: the release limit while it is on ({issues, cards, version}), as a dry pick reads it; None while it is off
-    or a record does not read."""
+    """The active limit with its version, empty if the fix set cannot be read. None while the limit is off."""
     try:
         rl = rellimit(f, iss, c, k.cards, k.ended)
-    except (OSError, ValueError, TypeError, AttributeError):
-        return None
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        print(f"conveyor: cannot read the release limit: {exc}", file=sys.stderr)
+        rl = NONE
     r = readjson(os.path.join(f.cards, "release", "run.json"))
     v = r.get("version") if isinstance(r, dict) else None
     # While a run holds the release hold, its own version (relhold(), lib/push.sh): a new run waits there for a
@@ -518,7 +519,10 @@ def closewait(f):
 
 
 def pickrecords(f, c, k, ended, only, iss, area, fu, builtl):
-    current, old = records.loads(k.cards), records.loads(k.retried)
+    def cardlines(lines):
+        return [r for r in records.loads(lines) if not issuepick(r.get("card"), r.get("issue"))]
+
+    current, old = cardlines(k.cards), cardlines(k.retried)
     landed = records.landedtsv(f)
     history = landed + ended + current
     ua, rw, q, nx, bl = keptpicks(f, c, iss, k, history, old, landed, area, fu, builtl, only)
@@ -683,6 +687,10 @@ def inputs(f, err, *, live=False):
                 k.livecache.pop("prices")
         else:
             pc, pr, pricedok = parts.priced(f, al)
+    # Price standalone calls with the same table, then keep them out of card counts and the belt.
+    asks = [r for r in pc if r.get("steps") and r["steps"][0]["step"] == "ask"]
+    if asks:
+        pc = [r for r in pc if r not in asks]
     cf, cp = far(f)
     area, fu, builtl = f.text("labels.areaPrefix"), f.text("labels.followup"), f.text("labels.built")
     current, picks = pickrecords(f, c, k, ended, h["only"], iss, area, fu, builtl)
@@ -722,8 +730,8 @@ def inputs(f, err, *, live=False):
     tt = tacards(f)
     guardargs = k.readings, k.samples, k.guardlog, lines, every
     windows = livepart(k, "guards", guardargs, lambda: guardwindows(*guardargs)) if live else guardwindows(*guardargs)
-    i = ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
-            **picks, "live": lv["live"], "others": h.pop("others"),
+    i = ({"hs": h, "control": c, "all": [cs, waits], "asks": asks, "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
+            "readings": k.readings, **picks, "live": lv["live"], "others": h.pop("others"),
             "fuch": parts.fufiles(f, tt["queued"]),
             "foreman": {"delivery": wakes.status(folder, ht)},
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,

@@ -385,33 +385,48 @@ plangrounded() {
   planwrite "$1" '.ground = "complete"'
 }
 # <id> <run> <cli> <model> <effort> <dollars left of the cap> <runner pid>: the run's output, a line at a time from
-# stdin, added to runs/<n>.out and its text to the events. Each line that can carry usage prices the output so far
+# stdin, added to runs/<n>.out and its text to the events. Usage lines trigger pricing at most once a second
 # (planuse(), stepsusd()); once that reaches the dollars left, runs/<n>.cap is made and the runner sent a TERM, which
 # ends the CLI's tree (planrun()). A CLI that writes its usage only at its end is cut there, when it has spent it.
 # Codex writes its running total during a turn to its session file (rollout(), lib/claudelast.sh), not to its output:
-# each output line after that file grew, and each PLANTICK seconds with no line, prices the run too (a part of a line
+# check for growth on each output line and each PLANTICK seconds with no line (a part of a line
 # read before the wait ended is kept for the rest of it). Bug: a Codex run went on past the cap until its turn ended, or
 # while its output was quiet.
 planwatch() {
   local d=$PLANS/$1 o=$PLANS/$1/runs/$2.out l p='' rc=0 u usd cut='' rf='' rs='' x t=()
-  [ "$3" != codex ] || t=(-t "$PLANTICK")
+  local pending='' next=0 now
+  # Quote complete lines for jq's JSON reader. Its raw reader can split a UTF-8 character (plananswer).
   while [ "$rc" = 0 ] || [ "$rc" -gt 128 ]; do
+    t=()
+    if [ -n "$pending" ]; then t=(-t 1)
+    elif [ "$3" = codex ]; then t=(-t "$PLANTICK"); fi
     l=''; IFS= read -r "${t[@]}" l; rc=$?
     if [ "$rc" -gt 128 ]; then p+=$l
     else
       l=$p$l p=''
       [ "$rc" = 0 ] || [ -n "$l" ] || break
       printf '%s\n' "$l" >> "$o"
-      jq -nc --rawfile line /dev/stdin --argjson n "$2" '$line | '"$PLANTEXT" <<<"$l" >> "$d/events.jsonl"
+      printf '%s\n' "$l"
     fi
     [ -z "$cut" ] || continue
-    if [ "$rc" -le 128 ] && [[ $l == *'"usage"'* || $l == *'"tokens"'* ]]; then :
+    if [ -n "$pending" ] || { [ "$rc" -le 128 ] && [[ $l == *'"usage"'* || $l == *'"tokens"'* ]]; }; then :
     elif [ "$3" = codex ] && { [ -n "$rf" ] || rf=$(rollout "$o"); } && [ -n "$rf" ] && x=$(wc -c < "$rf" 2> /dev/null) && [ "$x" != "$rs" ]; then rs=$x
     else continue; fi
+    # A burst can end in silence. Wake to price the pending output even without another line.
+    now=${EPOCHREALTIME/[.,]/}
+    if (( now < next )); then pending=1; continue; fi
+    pending=''
+    next=$((now + 1000000))
     u=$(planuse "$3" "$4" "$5" "$o") && [ -n "$u" ] && usd=$(printf '[%s]' "$u" | stepsusd) && [ "$usd" != null ] || continue
     jq -en --argjson s "$usd" --argjson c "$6" '$s >= $c' > /dev/null || continue
     cut=1; : > "$d/runs/$2.cap"; kill -TERM "$7" 2> /dev/null
-  done
+  done | python3 -I -S -u -c 'import json, sys
+for n, line in enumerate(sys.stdin.buffer, 1):
+    try:
+        print(json.dumps(line.decode("utf-8")))
+    except UnicodeDecodeError as error:
+        print(f"Cannot read plan output line {n}: {error}", file=sys.stderr)' |
+    jq --unbuffered -c --argjson n "$2" "$PLANTEXT" >> "$d/events.jsonl"
 }
 # <id> <run>: the pid of the run's CLI (runs/<n>.cli, planrun()) while it lives, else nothing. The CLI is a child of
 # the runner, and lives on after a kill of the runner alone, as planwatch() does, which still writes its output.

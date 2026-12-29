@@ -573,7 +573,7 @@ Tests:
   The Board's Merge and the pane's Merge send the number of the pull request that they show.
   When GitHub's limit for the account refuses the merge, the reason starts with `GitHub's limit for this account is used
   up; it resets at HH:MM`. `pr merge <n> --time <zone>` gives that time in the time zone `<zone>`, such as
-  `America/New_York`. The Board's Merge sends the browser's time zone. With no `--time`, the time is in the zone of
+  `America/New_York`. The Board's Merge sends the time zone you chose in Account & Security. With no `--time`, the time is in the zone of
   the machine that runs Conveyor.
 - `lint` runs the pack's lint commands ([Lint](configuration.md#lint)) on the worktree it is called in. It reads the
   worktree as `git add -A` would stage it, so it sees an edit that is not staged and a file that is not tracked. It
@@ -723,7 +723,10 @@ Tests:
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root
   cause of one case, each in a copy of main that it can change.
-  `testaction judge` checks test health, failures and hollow cases.
+  When the loop restarts, it picks up queued actions. If a machine fault interrupts a run, the action
+  shows the reason. The judge leaves that run out of the test results.
+  `testaction judge` checks test health, failures and hollow cases. It gets the 20 newest timings.
+  `testaction explain` gets up to 20 timings around the rise in CPU time. Both show how many runs they left out.
   `testaction optimize <file>` profiles one file at the tip of main and prints the plan ID. The Tests seat reads
   the profile. Only an `OPTIMIZE` verdict gets a second read. Neither session changes the files or queues a card.
   If `worktree.setup` fails before profiling starts, the plan records the command and its error.
@@ -800,7 +803,8 @@ Tests:
   before **Masks missing** (P2) and **Silent degrade** (P3).
 - `fallback-audit dismiss <pair id> --why <reason>` dismisses a finding. `fallback-audit restore <pair id>` opens it again.
 - `fallback-audit verify [<pair id>]` checks landed fixes on the default branch. A missing file or symbol gives
-  `Could not verify`. A fallback in the same symbol gives `Still present`. A clean scan gives `Verified`.
+  `Could not verify`. A match for the finding's pair ID gives `Still present`. If the scan finishes without
+  errors and finds no match, it gives `Verified` even if the same function has another fallback.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `optimize-plan build <id>` queues one Optimize card from a plan at the current commit of main. Read
   `testactions/<id>.json` in the state folder first. If either model says `KEEP`, the record gives the reason.
@@ -816,8 +820,9 @@ Tests:
   (`conveyor/README.md`, Test actions).
 - `pattern-scan dismiss <id> <pattern id> --why <reason>` marks a pattern of a pattern scan as an accepted limit.
   Later scans do not propose it again (`conveyor/README.md`, Test actions).
-- `ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of an SSOT audit that
-  ended done and sets each filed finding to `Filed` in `testactions/ssot/findings.json`. On the Board, an admin can
+- `ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of an SSOT audit
+  and sets each filed finding to `Filed` in `testactions/ssot/findings.json`. If a code audit stops, fails or runs
+  out of time, you can still file cards from the waves it finished. On the Board, an admin can
   file all 40 cards of a wave in one request, including edits to each title and body. With `--batch` and two or more
   unfiled cards, it validates every selected card first, groups them by area (`labels.areaPaths`), splits each area
   group by the `rules.batchsize` rule (and further if a combined body would pass the body limit), files one combined
@@ -1146,7 +1151,7 @@ Findings that repeat:
   more from 3 cards or more.
   At most 3 groups show, the largest first. Each group shows its count, 3 example findings with their cards and a
   proposed rule line from the judge's model. The judge runs on the account and the route that a review's judge uses. A
-  finding that names no file is in the area "no area". The command writes no file in the project or its state folder.
+  finding that names no file is in the area "no area". Each call to the judge counts toward the day's spend.
   The Foreman runs it once a week and asks you about each proposed line. When you say yes, it files an issue, and a
   card adds the line to the card rules. A proposed line must not name the project, a login from the pack's `owners`,
   a commit author's full name, a URL, an e-mail address or an `@` login. When the judge gives no usable line for a
@@ -1335,7 +1340,8 @@ Plans:
   A new name keeps the id, brief and review. Run **Preflight** again before you file.
 - `plan copy <id> --rev <planRev> -` takes a name the same way as `plan rename` and prints the new id.
   Wait for a planner reply and for any run, review or filing to finish. The copy keeps the conversation,
-  decisions, mockups, planner and cap. It starts at revision 1 with no spend, draft, review or issues.
+  decisions, mockups, screenshots, description, linked GitHub issue, planner and cap. It starts at revision 1
+  with no spend, draft, review or issues filed from the plan.
 - `plan move <id> --to <project> --rev <planRev>` moves an idle, unfiled plan to another local project in
   `conveyor/host.json`. If a screenshot is missing, the plan stays in the source project.
   It keeps the plan id, revision, messages, screenshots, artifacts and spend lines, checks the copy,

@@ -247,9 +247,8 @@ def _respond(history, reader, request, confirmed, expected):
     return prompt
 
 
-def _next(driver, expected, rules, prompt):
+def _next(driver, expected, prefix, prompt):
     argv = driver.argv(expected)
-    prefix = INSTRUCTION + "\n" + rules + "\n"
     if isinstance(prompt, tuple):
         if callable(getattr(driver, "attach", None)):
             return _run(driver, argv, prefix + "Inspect the attached image.", prompt)
@@ -301,11 +300,13 @@ def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules=
     prompt = _opening(history, prompt, action_reader, expected, owner, wake, resume)
     if prompt is None:
         return None
+    prefix = INSTRUCTION + "\n" + rules + "\n"
     for _ in range(MAX_STEPS):
         try:
             if not common.holds(sid):
                 raise Pause("this terminal no longer holds the role")
-            output = _next(driver, expected, rules, prompt)
+            output = _next(driver, expected, prefix, prompt)
+            prefix = ""
             expected, request = read_step(driver.events(output), expected)
         except (Pause, OSError, ValueError, TypeError, RecursionError) as exc:
             reason = str(exc) if isinstance(exc, Pause) else "could not verify the driver's answer"

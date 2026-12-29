@@ -10,6 +10,8 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/revive.sh" # gonecard(), wtchange()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh" # serveeng(), nojobs()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/install.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -290,21 +292,75 @@ t_turnupkeepbg() {
     || fail "the upkeep job's expiry of h-old is not in the Self-heals list after the job ended: $(cat "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
 }
 
-# Issue 3164. Bug it catches: a `serve` restarted on new code (exec) while the Self-heals upkeep job ran, so the new loop
-# did not know the job and started a second one beside it. The turn's start (turnopen()) names no restart script (new)
-# while the job runs, and names it once the job has ended. The job is a stand-in that runs until the case ends it.
+# A merge just after take waited both for the next remote look and for a timed pick.
+t_prwake() {
+  local old merged out
+  setup '[]'; la_prstub; codeenv; newloop
+  export XDG_CONFIG_HOME=$T/$CASE/config
+  tune '.push.landAs = "pr" | del(.plugin.commit) | .plugin.follow = "main"'
+  ln -s "$SRC/../.claude/scripts" "$R/.claude/scripts" && copy_engine "$R/conveyor" &&
+    git -C "$R" add -f conveyor ':!conveyor/state' .conveyor/project.json &&
+    git -C "$R" commit -qm engine && git -C "$R" push -qu origin main &&
+    old=$(git -C "$R" rev-parse HEAD) || fail "could not publish the first engine"
+  printf '\n# Engine change\n' >> "$R/conveyor/lib/run.sh"
+  # Record which install starts the Board without touching a service.
+  printf 'echo "$HERE" > "$STUB/board-start"\n' > "$R/conveyor/commands/board.sh"
+  la_land 1
+  la_eng push c1 1 || fail "could not push the engine change"
+  # A live shell must receive URG from the separate merge command and exec the selected install.
+  # shellcheck disable=SC2016 # evaluated by serveeng
+  out=$(serveeng "$R/conveyor" '
+    cd "$R" && take && [ "$(enginecommit "$ENGINE")" = "$old" ] || { echo "first take failed for $old"; exit 1; }
+    OWN=$old RAN=$old FOLLOW="" serve=1 left=1 ttook=$SECONDS
+    declare -A mine=() kids=()
+    runtraps
+    pid=$BASHPID
+    self=$(p_started "$pid") || exit 2
+    jq -n --argjson pid "$pid" --arg started "$self" \
+      "{pid: \$pid, started: \$started}" > "$SAYS" || exit 2
+    # Restarting the Board from its own Merge killed the request.
+    echo OPEN > "$STUB/state.1"
+    foreground_board "$old"
+    bash "$HERE/conveyor.sh" pr merge 7 > "$STUB/merge.out" && [ -n "$nudged" ] || { echo "merge or URG failed"; exit 3; }
+    BASH=$STUB/newloop eventkind=wake
+    turnopen() { restartdue; restartcheck; }
+    cardchecks() { :; }; turnended() { :; }
+    turncount() { old=$due; }
+    turnask() { exit 4; }
+    dispatchpick
+    exit 5
+  ' 2>&1) || fail "merge did not wake and restart the loop: $out"
+  merged=$(git -C "$T/$CASE/origin" rev-parse main)
+  grep -qx 1 "$STUB/closed" && [ ! -e "$STUB/board-start" ] ||
+    fail "Merge failed to close issue 1 or restarted its own Board: $out"
+  [ "$(tail -1 "$STUB/merge.out")" = "conveyor: pull request #7 is merged into origin/main" ] ||
+    fail "the Board would show install output instead of the merge result: $(cat "$STUB/merge.out")"
+  [ "$merged" != "$old" ] && [ "$(cat "$STUB/newloop.args")" = "$V/$merged/conveyor/conveyor.sh serve" ] \
+    || fail "loop did not start the merged engine $merged: $out"
+  # The next look used to leave the Board behind because Merge had already taken the commit.
+  # shellcheck disable=SC2016 # evaluated by serveeng
+  out=$(serveeng "$V/$merged/conveyor" '
+    foreground_board "$old"
+    cd "$R" && take
+  ' 2>&1) && [ "$(cat "$STUB/board-start")" = "$V/$merged/conveyor" ] ||
+    fail "the next look did not restart the older Board on $merged: $out"
+}
+
+# A restart waited for repeatable upkeep. It must stop and reap that job before
+# the next loop can start a second one.
 t_upkeeprestart() {
   setup '[]'
   # fx_in loads state-dir, which skips the card records that run creates before turnopen checks them.
   : >> "$ST/cards.jsonl" || fail "could not create the card records"
-  # packturn(), the call after the restart script is named, says it and ends the engine shell there. The job's pid is
-  # read as a job of the shell that runs the turn (p_jobruns()), so each state is a shell of its own.
   # shellcheck disable=SC2016 # expanded in the engine shell
-  local t='turndue() { due=/new/conveyor/conveyor.sh; }; packturn() { echo "new: [$new]"; kill "$keeper" 2>/dev/null; exit 0; }; pusher="" FOLLOW="" serve=1; '
-  fx_in "$t"'sleep 600 & keeper=$!; turnopen' # sleep: the upkeep job, running
-  [ "$(grep '^new:' "$T/$CASE/run.out")" = 'new: []' ] || fail "with the upkeep job running, turnopen() named a restart script: $(cat "$T/$CASE/run.out")"
-  fx_in "$t"'sleep 0 & keeper=$!; wait "$keeper"; turnopen' # sleep: the upkeep job, ended
-  [ "$(grep '^new:' "$T/$CASE/run.out")" = 'new: [/new/conveyor/conveyor.sh]' ] || fail "with the upkeep job ended, turnopen() did not name the restart script: $(cat "$T/$CASE/run.out")"
+  fx_in '
+    turndue() { due=/new/conveyor/conveyor.sh; }
+    packturn() { ! upkeeps && [ "$new" = /new/conveyor/conveyor.sh ]; exit $?; }
+    pusher="" FOLLOW="" serve=1
+    ( ev_signal started && ev_wait never 30 ) & keeper=$!
+    ev_wait started || exit 1
+    turnopen'
+  [ "$RC" = 0 ] || fail "restart waited for or left upkeep running: $(cat "$T/$CASE/run.out")"
 }
 
 # Before the first dispatch a missing log used to report a read error.

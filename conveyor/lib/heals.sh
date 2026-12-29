@@ -64,7 +64,7 @@ healsbusy() { # <scratch folder>
     --slurpfile en "$hd/ended" \
     "$HEALSENDSTEPJQ"'def idx: map({key: ., value: true}) | from_entries; def done: any(healsendstep);
     ($en[0] | idx) as $aec | def cdone: done or ((.[0].card | type) == "string" and $aec[.[0].card] != null);
-    map(objects) | group_by(.card) as $g | ($g | map(select(cdone) | .[0])) as $end | ($g | map(select(cdone | not) | .[0])) as $open
+    map(objects | select(issuepick | not)) | group_by(.card) as $g | ($g | map(select(cdone) | .[0])) as $end | ($g | map(select(cdone | not) | .[0])) as $open
     | (($end | map(.card) | idx) + $aec) as $ec | ($g | map(.[0].card) | idx) as $have | ($r | map(.card | strings) | idx) as $rs
     | ($r | map(.issue | select(. != null and . != 0)) | unique) as $ri
     | ([($ta[0][], $re[0][]) | select((.card | type) == "string" and $ec[.card] == null) | .card, (.was // [])[]]
@@ -605,7 +605,7 @@ HEALSPART='def ispart: test("^- \\*\\*[A-Za-z]+[0-9]+ \\[P[0-3]\\]");
 healsitems() { # <the open issues json>
   local h busy
   h=$(healsheld "$1") || return 1
-  busy=$(stdb ask lines cards 2>/dev/null | jq -cs "$HEALSENDSTEPJQ"'group_by(.card) | map(select(any(healsendstep) | not) | .[0].issue)' 2>/dev/null) || busy='[]'
+  busy=$(stdb ask lines cards 2>/dev/null | jq -cs "$HEALSENDSTEPJQ"'map(select(issuepick | not)) | group_by(.card) | map(select(any(healsendstep) | not) | .[0].issue)' 2>/dev/null) || busy='[]'
   { jq -c --arg fu "$FOLLOWUP" --arg p "$AREA" '.cards[]? | select(.card == null and ((.labels // []) | index($fu) != null))
       | select(.body // "" | test("(?:^|\n)Kind: ") | not)
       | {kind: "card", id, issue: (.parent // 0), area: ((.labels // []) | map(select(startswith($p))) | .[0] // null),
@@ -893,14 +893,7 @@ healsonce() {
     || { HEALSTRIED=$SECONDS; ( healssort ) 8>&- < /dev/null & sorter=$!; }
   return 1
 }
-# Keep each call's usage and price after its temporary worktree goes away.
-healsspend() { # <step JSON>
-  local step usd
-  step=$(jq -ce --arg now "$(clock)" '{step: "judge", time: $now, model, cli, usage, tokens, stats, unread} | del(.[] | nulls)' <<<"$1") &&
-    usd=$(stepsusd <<<"[$step]") &&
-    jq -c --argjson usd "$usd" '{time, step: ., usd: $usd}' <<<"$step" >> "$ST/heals-spend.jsonl" ||
-    { echo "conveyor: cannot record self-heals usage in $ST/heals-spend.jsonl" >&2; return 1; }
-}
+healsspend() { callspend heals "$1"; }
 
 # `conveyor.sh heals sort`: the sort of the work filed before the self-heals list existed, by the same rule. The loop
 # runs it by itself before its first pick, until HEALSSORT logs one (healsonce()); the command runs it again by hand.

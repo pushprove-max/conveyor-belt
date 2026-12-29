@@ -446,10 +446,11 @@ def tail(f, r, k, saw, pr, archjudged, err=sys.stderr, tp=None, sp=None):
     jrec, jold = judgedline(k.cards), judgedline(k.retried)
     parsed = []
     dec = declined(f, k.declined, jrec, jold, archjudged, parsed=parsed)
-    rr = reviewerrates(f, k.declined, jrec + jold, parsed=parsed)
+    judged = [*archjudged, *jold, *jrec]
+    rr = reviewerrates(f, k.declined, judged, parsed=parsed)
     sh = r["selfheals"] if "partRevs" in r else healssnap(f, k.cards, k.ended, r, k.actions)
     r = full(f, r, dec, rr, sh, pr, mv, tp, sp)
-    r["reviewStops"] = reviewstops([*archjudged, *jold, *jrec])
+    r["reviewStops"] = reviewstops(judged)
     if f.o.get("panel") == "live":
         path = f.path("HISTORY") + ".key"
         hs = k.ledger

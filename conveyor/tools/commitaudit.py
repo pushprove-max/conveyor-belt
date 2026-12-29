@@ -23,7 +23,7 @@ which can exceed MAXBYTES. It uses Python's standard library only. It reads:
       pattern's own files and exclude drop a hit, raw-fsync's guarded fallback in flushed(), raw-realpath's line of a
       here-document or quoted block, and what VIEWS leave of a line for raw-realpath and test-sleep (Matches; test-sleep's read with the lines before it);
   the defenses: the core card rules (CONVEYOR_CARD_RULES, else ../rules/card-core.md, as lib/paths.sh RULES), the
-      byte limit tests/cardrules.test.sh holds them to, the pack's card rules (<repo>/.conveyor/card-rules.md), its area
+      pack's card rules (<repo>/.conveyor/card-rules.md), its area
       rules (areas) and its lint commands (lint.commands) in <repo>/.conveyor/project.json.
 It writes {repo, headSha, mode (history or diff), range, scannedCommits (merges too), nonMergeCommits, bugCommits,
 unpackedFindings, severityCounts {P0..P3}, fixOnFixRate (the bug commits of depth 1 or more, of all bug commits),
@@ -45,7 +45,7 @@ depthCounts {<depth>: <bug commits>}, cascades, diffSignatures, patternHits, def
       del, a removed) line of a commit matches; recent is within RECENTDAYS days of the head commit;
   patternHits [{patternId, file, line, reason}]: in diff mode, each line of the whole diff of <base>..<head> that a
       pattern matches, at its line in <head> (a removed line: in <base>); [] in history mode;
-  defenses {cardCoreWords, cardCoreLimit (bytes), cardRulesWords, areaRules [{glob, file, words}], lintScripts};
+  defenses {cardCoreWords, cardRulesWords, areaRules [{glob, file, words}], lintScripts};
   hotspots [{file, bugCommits, recentBugCommits, diffLines}]: the files the most bug commits changed, at most
       MAXHOTSPOTS.
 With --state <dir> and --source selfheals or both (both is the default with --state; commits, with none), it reads the

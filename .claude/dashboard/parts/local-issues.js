@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Inline Local Markdown Issue Composer & Viewer Drawer for projects with tracker.type === "local".
-// Exposes window.DASH_LOCAL_ISSUES (isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput).
+// Exposes window.DASH_LOCAL_ISSUES (isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput, refreshTimes).
 // Talks to:
 //   GET   /api/tracker/local/issues/<n>?repo=<repo>
 //   POST  /api/tracker/local/issues/check
@@ -77,9 +77,24 @@
     return data;
   }
 
-  function formatWhen(iso) {
-    if (!iso || typeof iso !== 'string') return '';
-    return iso.replace('T', ' ').replace(/\.\d+Z$/, 'Z');
+  let app;
+  window.DASH_APP.core(given => { app = given; return {}; });
+
+  function writeTime(el) {
+    const ms = app.parse(el.dateTime);
+    el.textContent = ms === null ? 'time not read' : app.stamp(ms, { date: true });
+  }
+
+  function issueTime(iso, prefix = '') {
+    const hint = h('span', 'tracker-hint', prefix), time = h('time');
+    if (typeof iso === 'string') time.dateTime = iso;
+    writeTime(time);
+    hint.append(time);
+    return hint;
+  }
+
+  function refreshTimes() {
+    document.querySelectorAll('.local-issue-drawer time').forEach(writeTime);
   }
 
   function banner(text, tone) {
@@ -267,8 +282,8 @@
     if (issue.stateReason) row.append(chip(String(issue.stateReason), 'info'));
     const author = issue.author && issue.author.login ? issue.author.login : 'owner';
     row.append(h('span', 'tracker-hint', `by ${author}`));
-    if (issue.createdAt) row.append(h('span', 'tracker-hint', `created ${formatWhen(issue.createdAt)}`));
-    if (issue.closedAt) row.append(h('span', 'tracker-hint', `closed ${formatWhen(issue.closedAt)}`));
+    if (issue.createdAt) row.append(issueTime(issue.createdAt, 'created '));
+    if (issue.closedAt) row.append(issueTime(issue.closedAt, 'closed '));
     return row;
   }
 
@@ -294,7 +309,7 @@
       const li = h('li', 'local-issue-comment');
       const head = h('div', 'local-issue-comment-head');
       const author = c.author && c.author.login ? c.author.login : 'owner';
-      head.append(h('strong', null, author), h('span', 'tracker-hint', formatWhen(c.createdAt)));
+      head.append(h('strong', null, author), issueTime(c.createdAt));
       li.append(head, fillText(h('div', 'local-issue-comment-body'), c.body || ''));
       ul.append(li);
     });
@@ -342,9 +357,9 @@
   }
 
   function renderViewerBody(st) {
-    const parts = [];
-    if (st.notice) parts.push(banner(st.notice, 'ok'));
-    if (st.error) parts.push(banner(st.error, 'bad'));
+    st.msgEl = h('div', 'local-issue-msg');
+    const parts = [st.msgEl];
+    if (st.notice) st.msgEl.append(banner(st.notice, 'ok'));
     parts.push(renderMeta(st.issue));
     const labelsRow = renderLabelsRow(st.issue);
     if (labelsRow) parts.push(labelsRow);
@@ -366,7 +381,7 @@
     const editBtn = h('button', 'btn', st.editing ? 'Viewing' : 'Edit');
     editBtn.type = 'button'; editBtn.dataset.act = 'local-edit';
     editBtn.disabled = st.busy || st.editing;
-    editBtn.addEventListener('click', () => { st.editing = true; st.notice = null; st.error = null; drawIssueView(st); });
+    editBtn.addEventListener('click', () => { st.editing = true; st.notice = null; drawIssueView(st); });
     const stateBtn = h('button', 'btn', isOpen ? 'Close issue' : 'Reopen issue');
     stateBtn.type = 'button'; stateBtn.dataset.act = isOpen ? 'local-close' : 'local-reopen';
     stateBtn.disabled = st.busy;
@@ -383,7 +398,8 @@
   }
 
   async function patchIssue(st, changes, okMsg, exitEdit) {
-    st.busy = true; st.error = null; st.notice = null;
+    st.busy = true; st.notice = null;
+    st.msgEl.replaceChildren();
     try {
       const data = await apiJson(`/api/tracker/local/issues/${st.num}`, {
         method: 'PATCH',
@@ -393,17 +409,20 @@
       st.notice = okMsg;
       if (exitEdit) st.editing = false;
     } catch (err) {
-      st.error = err.message || 'Could not update issue.';
+      st.msgEl.replaceChildren(banner(err.message || 'Could not update issue.', 'bad'));
+      return;
     } finally {
       st.busy = false;
-      drawIssueView(st);
     }
+    drawIssueView(st);
   }
 
   async function postComment(st, ta) {
     const text = ta.value.trim();
-    if (!text) { st.error = 'Comment cannot be empty.'; drawIssueView(st); return; }
-    st.busy = true; st.error = null; st.notice = null;
+    st.notice = null;
+    if (!text) { st.msgEl.replaceChildren(banner('Comment cannot be empty.', 'bad')); return; }
+    st.busy = true;
+    st.msgEl.replaceChildren();
     try {
       const data = await apiJson(`/api/tracker/local/issues/${st.num}/comments`, {
         method: 'POST',
@@ -412,11 +431,12 @@
       st.issue = data.issue;
       st.notice = 'Comment posted.';
     } catch (err) {
-      st.error = err.message || 'Could not post comment.';
+      st.msgEl.replaceChildren(banner(err.message || 'Could not post comment.', 'bad'));
+      return;
     } finally {
       st.busy = false;
-      drawIssueView(st);
     }
+    drawIssueView(st);
   }
 
   async function loadIssue(st) {
@@ -435,10 +455,10 @@
     const num = Number(number);
     const { el, body, foot } = drawerShell(`Issue #${num}`, repo, 'viewer');
     body.append(h('p', 'tracker-hint', `Loading #${num}…`));
-    const st = { repo, num, el, body, foot, issue: null, editing: false, busy: false, notice: notice || null, error: null };
+    const st = { repo, num, el, body, foot, issue: null, editing: false, busy: false, notice: notice || null };
     showDrawer(el, el.querySelector('[data-close-overlay]'), opener);
     loadIssue(st);
   }
 
-  window.DASH_LOCAL_ISSUES = { isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput };
+  window.DASH_LOCAL_ISSUES = { isLocal, setTrackerType, openComposer, openIssue, parseLabelsInput, refreshTimes };
 })();

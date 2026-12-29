@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Part of dashboard_server.py: isolated build-host SSH launcher (POST /api/terms {kind:
-# 'shell-host', repo}) and remote conveyor-term tmux session discovery, history, kill, and attach argv. Always uses
-# non-multiplexed SSH (ControlMaster=no, ControlPath=none) so polling errors and ssh_mux_clear() never touch active
-# terminal sessions, and SSH disconnects leave remote conveyor-term tmux sessions alive for reconnect.
+# 'shell-host', repo}) and remote conveyor-term tmux session discovery, history, kill, and attach argv.
+# Only terminal polls share a master. Neither they nor the collector can disconnect an active attach.
 import json
 import re
 import secrets
@@ -15,6 +14,7 @@ import time
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
+import dashboard_server_ssh as _ssh
 import dashboard_server_term as _term
 import dashboard_server_term_create as _term_create
 import dashboard_server_term_grants as _term_grants
@@ -45,13 +45,16 @@ _TERM_HOST_PROBE_ONLY = object()  # marker: back off pane_dead probe only (host/
 _TERM_HOST_PROBE_BACKOFF = {}    # target -> (fail_count, retry_after_monotonic, Refused | None | _TERM_HOST_PROBE_ONLY)
 # Interactive user-facing attachCommand keeps ControlMaster=no and ControlPath=none (so ssh_mux_clear() and
 # polling never touch it) while omitting BatchMode=yes (allow prompts/2FA) and EscapeChar=none (allow ~.).
-TERM_SSH_ATTACH_OPTS = (
+_TERM_SSH_COMMON_OPTS = (
     '-o', 'ConnectTimeout=5',
     '-o', 'ServerAliveInterval=15',
     '-o', 'ServerAliveCountMax=3',
+    '-o', 'StrictHostKeyChecking=accept-new',
+)
+TERM_SSH_ATTACH_OPTS = (
+    *_TERM_SSH_COMMON_OPTS,
     '-o', 'ControlMaster=no',
     '-o', 'ControlPath=none',
-    '-o', 'StrictHostKeyChecking=accept-new',
 )
 TERM_SSH_ISOLATED_OPTS = (
     '-o', 'BatchMode=yes',
@@ -77,7 +80,7 @@ _TERM_REMOTE_TMUX_RESOLVE = (
     '[ -f "$t" ] && [ -x "$t" ] || { echo "conveyor-term: tmux binary is not executable: $t" >&2; exit 1; }'
 )
 
-# Read-only POSIX script run over non-interactive isolated SSH to locate and verify the remote conveyor-term socket
+# Read-only POSIX script run over non-interactive SSH to locate and verify the remote conveyor-term socket
 # using the same precedence (CONVEYOR_TERM_SOCKET > CONVEYOR_TERM_SOCKET_DIR > Darwin > XDG_RUNTIME_DIR >
 # RUNTIME_DIRECTORY > /run/user/<uid>), macOS 103-byte sun_path fallback, path safety, ownership, non-symlink, and
 # 0700 rules as dashboard_term_service.sh.
@@ -149,17 +152,24 @@ def _term_ssh_build_argv(target, remote_cmd, *, tty=False, opts=TERM_SSH_ISOLATE
     return argv
 
 
-def term_ssh_argv(target, remote_cmd, *, tty=False):
-    """Build a non-multiplexed ssh argv (disables ControlMaster; leaves forwarding to ~/.ssh/config)."""
-    return _term_ssh_build_argv(target, remote_cmd, tty=tty, opts=TERM_SSH_ISOLATED_OPTS)
+def term_ssh_argv(target, remote_cmd, *, tty=False, poll=False):
+    """Keep attaches and one-off commands off the terminal poll master."""
+    opts = TERM_SSH_ISOLATED_OPTS
+    if poll and not tty:
+        sockd = _ssh.ssh_mux_dir(terminal_poll=True)
+        if sockd is None:
+            print('dashboard: no safe SSH socket directory for terminal polls, using isolated SSH', file=sys.stderr)
+        else:
+            opts = ('-o', 'BatchMode=yes', *_TERM_SSH_COMMON_OPTS, *_ssh.ssh_mux_options(sockd), '-o', 'EscapeChar=none')
+    return _term_ssh_build_argv(target, remote_cmd, tty=tty, opts=opts)
 
 
-def term_ssh_tmux_argv(target, remote_sock, tmux_args, *, tty=False):
-    """Build an isolated ssh argv invoking tmux (`-N -S <remote_sock> <tmux_args...>`) on target."""
+def term_ssh_tmux_argv(target, remote_sock, tmux_args, *, tty=False, poll=False):
+    """Build an ssh argv invoking tmux (`-N -S <remote_sock> <tmux_args...>`) on target."""
     if not _term_valid_remote_sock(remote_sock):
         raise ValueError(f'invalid remote conveyor-term socket path: {remote_sock!r}')
     cmd = ['-N', '-S', remote_sock, *tmux_args]
-    return term_ssh_argv(target, f'{_TERM_REMOTE_TMUX_RESOLVE} && exec "$t" {shlex.join(cmd)}', tty=tty)
+    return term_ssh_argv(target, f'{_TERM_REMOTE_TMUX_RESOLVE} && exec "$t" {shlex.join(cmd)}', tty=tty, poll=poll)
 
 
 def _term_new_session_args(sid, cwd, kind, repo, owner, label, command=None, extra_options=()):
@@ -340,7 +350,11 @@ def _term_host_check_rc(run, session_id, target, fallback_msg, *, cached_sock=No
 
 
 def term_host_socket_path(target, timeout=TERM_SSH_TIMEOUT):
-    """Resolve and validate the remote conveyor-term tmux socket path over isolated non-interactive SSH."""
+    """Reuse a validated socket path or probe the remote host on a cache miss."""
+    with _TERM_HOST_PROBE_LOCK:
+        cached = _TERM_HOST_SOCK_CACHE.get(target)
+    if cached is not None:
+        return cached
     refuse = _term_grants._term_refuse
     argv = term_ssh_argv(target, _TERM_REMOTE_SOCK_PROBE_SCRIPT, tty=False)
     run = _term_run_isolated_ssh(argv, timeout, 'remote conveyor-term socket probe')
@@ -349,12 +363,14 @@ def term_host_socket_path(target, timeout=TERM_SSH_TIMEOUT):
     sock = (run.stdout.strip().splitlines() or [''])[-1].strip()
     if not _term_valid_remote_sock(sock):
         raise refuse(f'remote conveyor-term socket path on {target} is invalid', 502, 'tmux-failed')
-    return sock
+    with _TERM_HOST_PROBE_LOCK:
+        return _TERM_HOST_SOCK_CACHE.setdefault(target, sock)
 
 
 def term_tmux_host_run(target, remote_sock, tmux_args, timeout=TERM_SSH_TIMEOUT):
-    """Run a tmux command against the remote conveyor-term socket over isolated non-multiplexed SSH."""
-    argv = term_ssh_tmux_argv(target, remote_sock, tmux_args, tty=False)
+    """Share the poll connection for session and pane lists only."""
+    poll = tmux_args[0] in ('list-sessions', 'list-panes')
+    argv = term_ssh_tmux_argv(target, remote_sock, tmux_args, poll=poll)
     return _term_run_isolated_ssh(argv, timeout, 'remote conveyor-term tmux')
 
 
@@ -432,7 +448,7 @@ def _term_host_list_run(target, active_sock, tmux_args):
     """Run a list-sessions/list-panes command (cold combined probe+tmux when active_sock is None)."""
     try:
         if active_sock is None:
-            argv = term_ssh_argv(target, _term_host_sock_tmux_script(tmux_args), tty=False)
+            argv = term_ssh_argv(target, _term_host_sock_tmux_script(tmux_args), poll=True)
             return _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term sessions')
         return term_tmux_host_run(target, active_sock, tmux_args)
     except _auth.Refused as e:
@@ -486,8 +502,8 @@ def _term_host_state(target, host, active_sock, deadline, observations):
 
     def argv(args):
         if cold:
-            return term_ssh_argv(target, _term_host_sock_tmux_script(args))
-        return term_ssh_tmux_argv(target, active_sock, args)
+            return term_ssh_argv(target, _term_host_sock_tmux_script(args), poll=True)
+        return term_ssh_tmux_argv(target, active_sock, args, poll=True)
 
     def parse(rows, panes):
         sessions, _ = _term_host_rows(rows, target, host, active_sock, panes)
@@ -614,7 +630,7 @@ def term_create_host_shell(repo, owner):
         args = _term_new_session_args(raw_sid, cwd, 'shell-host', repo, owner, label,
                                       command=_term_host_shell_cmd(cwd, engine))
         run = term_tmux_host_run(target, remote_sock, args)
-    _term_host_check_rc(run, None, target, f'could not create remote terminal session on {target}')
+    _term_host_check_rc(run, None, target, f'could not create remote terminal session on {target}', cached_sock=remote_sock)
     created_s = (run.stdout.strip().splitlines() or [''])[-1].strip()
     created_at = _auth.stamp(int(created_s)) if created_s.isdigit() else _auth.stamp(time.time())
     session = {
@@ -643,7 +659,7 @@ def term_host_kill_session(session_id):
     remote_sock = term_host_socket_path(target)
     with TERM_HOST_SESSIONS_LOCK:
         run = term_tmux_host_run(target, remote_sock, ['kill-session', '-t', f'={raw_sid}'])
-    _term_host_check_rc(run, session_id, target, f'could not end remote terminal session on {target}')
+    _term_host_check_rc(run, session_id, target, f'could not end remote terminal session on {target}', cached_sock=remote_sock)
     _term_grants._term_drop_tickets_for_session(session_id)
     return {'killed': True, 'sessionId': session_id}
 
@@ -684,7 +700,7 @@ def term_host_check_session(session_id):
     _, target, _, _ = _term_require_remote_host()
     remote_sock = term_host_socket_path(target)
     chk = term_tmux_host_run(target, remote_sock, ['has-session', '-t', f'={raw_sid}'])
-    _term_host_check_rc(chk, session_id, target, f'could not attach to remote terminal session on {target}')
+    _term_host_check_rc(chk, session_id, target, f'could not attach to remote terminal session on {target}', cached_sock=remote_sock)
     return term_ssh_tmux_argv(target, remote_sock, ['attach-session', '-t', f'={raw_sid}'], tty=True)
 
 
@@ -752,7 +768,7 @@ def _term_host_probe_record_error(run, session_id, target, cached_sock):
 
 
 def term_host_pane_dead_status(session_id):
-    """Best-effort #{pane_dead}/#{pane_dead_status} probe for a remote session over a single isolated SSH call.
+    """Best-effort #{pane_dead}/#{pane_dead_status} probe for a remote session over a single SSH poll.
     Caches remote_sock per target (invalidating only on socket-absent errors) and backs off on failures.
     Returns (is_dead, exit_status_or_None), or None when the remote host cannot be probed."""
     raw_sid = term_strip_remote_session_id(session_id)
@@ -776,7 +792,7 @@ def term_host_pane_dead_status(session_id):
                 timeout=TERM_SSH_TIMEOUT,
             )
         else:
-            argv = term_ssh_argv(target, _term_host_pane_dead_probe_script(raw_sid, fmt), tty=False)
+            argv = term_ssh_argv(target, _term_host_pane_dead_probe_script(raw_sid, fmt), poll=True)
             run = _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term pane_dead probe')
     except _auth.Refused as e:
         _term_host_probe_fail(target, error=e)

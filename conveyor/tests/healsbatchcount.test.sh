@@ -22,11 +22,18 @@ t_healsbatchretryclosed() {
 
 # Bug it catches (#3541): healsbatch(), healsitems() and HEALSENDEDJQ (healssweepopen()) checked only landed/closed,
 # leaving completed whole-<issue> review cards (step "whole" with result kept, none or failed) busy forever.
+# A refused Pick for me press must not keep the same issue busy after its review ends.
 t_healsbatchwhole() {
-  local is11 is15
+  local is11 is15 out
   is11=$(issue 11 2026-01-01 | jq -c '.title = "[P2] a.sh:1 fault 11. Proof: a.sh:1"')
   is15=$(issue 15 2026-01-01 | jq -c '.title = "[P2] a.sh:2 fault 15. Proof: a.sh:2"')
   setup "[$is11,$is15]"
+  loop control judge codex gpt-a medium >/dev/null || fail "could not set the judge"
+  echo 'no choices' > "$STUB/codex-answer"
+  out=$(loop control card 11 pick 2>&1) && fail "accepted a non-JSON answer: $out"
+  [[ $out == *"no JSON object"* ]] || fail "expected an unreadable answer: $out"
+  jq -se 'any(.step == "seats" and .card == "seats-11" and .result == "failed" and .usage.output == 7)' "$ST/cards.jsonl" >/dev/null \
+    || fail "missing spend for the refused choice on issue 11"
   jq -cn '{card: "whole-11", issue: 11, step: "whole", result: "kept", time: "2026-11-01T00:00:00Z"},
     {card: "whole-12", issue: 12, step: "whole", result: "none", time: "2026-11-01T00:00:00Z"},
     {card: "whole-13", issue: 13, step: "whole", result: "failed", time: "2026-11-01T00:00:00Z"},

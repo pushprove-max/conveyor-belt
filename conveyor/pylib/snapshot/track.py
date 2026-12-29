@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A card's track (jq/track.jq, the comments there say what each part means): reviews, the review rounds of its log,
 and track(of, perr), its six steps, the 17 steps of its detail and every line it recorded."""
+from ..rowsview import START_STEP, latest_start
 from .jqv import alt, each, fromdate, g, isnum, jcmp, jin, jlen, test
 from .jqv import tostring as tstr
 from .metrics import timeline
@@ -14,7 +15,7 @@ AFTER = {"push": "pushing", "pushfail": "push failed; it is tried again", "pushh
          "issue": "waiting for GitHub to close the issue", "issuefail": "GitHub did not close the issue"}
 # A lint line's result (lintline(), lib/lint.sh) as its timeline row's chip, [word, kind].
 LINTCHIP = {"pass": ["pass", "ok"], "findings": ["findings", "warn"], "error": ["error", "bad"]}
-KINDAT = {"build": "build", "review": "review", "fix": "fix", "tests": "test", "landing": "land"}
+KINDAT = {v: k for k, v in START_STEP.items()}
 # What a card does between a passed review and its Test or Land step (the comment above $ready in jq/track.jq).
 READY = ("fit", "lint", "wait")
 WAITFOR = {"turn": "the landing turn", "cap": "room under the card cap", "release": "the release"}
@@ -364,6 +365,8 @@ def roundof(t, kind, of):
         return f"review {r} after the test fix" if kind == "review" else "tests again"
     if kind == "review":
         return f"review {r}" + (f" of {of}" if jcmp(r, of) <= 0 else "")
+    if kind == "fix" and not t.nrev:
+        return "fix"
     return f"fix after review {t.nrev}" if kind == "fix" else "tests"
 
 
@@ -488,7 +491,8 @@ def track(c, of, perr, rv=None, testskip=None):
     for ln in log:
         t.line(ln, c)
     last = log[-1] if log else None
-    pre = t.phase == "pretest" or (g(last, "step") == "start" and g(last, "of") == "test" and g(last, "before") == "review")
+    begun, finished = latest_start(log) if c.get("result") == "" else (None, False)
+    pre = t.phase == "pretest" or (g(begun, "of") == "test" and g(begun, "before") == "review")
     kind = kindof(c, last, log[-2] if len(log) > 1 else None)
     after = alt(g(c, "x", "after"), None)
     dec = c.get("result") == "" and after is None and g(last, "step") == "decision"
@@ -497,8 +501,14 @@ def track(c, of, perr, rv=None, testskip=None):
     # idle: no step in work after the build; between steps but for the wait for a lint fix, which keeps the last review.
     idle = betweenof(c, log, kind, after, dec)
     between = idle and not lw
-    at = alt(t.cur, 4) if lw and kind is None else atof(c, t, kind, after, dec, last, between)
-    label = "Lint: fix starts" if lw else labelof(t, kind, after, dec, at, of, waitlabel(c, last), between)
+    stay = (lw and kind is None) or (finished and kind in ("review", "fix"))
+    at = alt(t.cur, 4) if stay else atof(c, t, kind, after, dec, last, between)
+    if kind == "review" and not begun:
+        label = "review"
+    elif kind == "review" and finished:
+        label = f"review {t.nrev}"
+    else:
+        label = "Lint: fix starts" if lw else labelof(t, kind, after, dec, at, of, waitlabel(c, last), between)
     detail = detailof(t, at, kind, label, after, dec, pre)
     u = Six()
     for ln in log:
@@ -514,7 +524,8 @@ def track(c, of, perr, rv=None, testskip=None):
     lit = [k for k, s in enumerate(s6) if s["state"] != "todo"]
     top = max(alt(six, -1), max(lit) if lit else -1)
     # Neither a lint run nor the wait for a lint fix begins a new Review, Fix or Test round.
-    steps = steps6(c, u, s6, six, kind, top, pre, of, ready, ahead, None if lw or kind == "lint" else six)
+    counting = not (lw or finished or kind == "lint" or (kind == "review" and not begun))
+    steps = steps6(c, u, s6, six, kind, top, pre, of, ready, ahead, six if counting else None)
     why = whyof(s6, log, after, perr)
     if g(c, "x", "shut") is True and detail[15]["state"] == "failed":
         detail[15]["state"] = "done"
@@ -523,6 +534,11 @@ def track(c, of, perr, rv=None, testskip=None):
     kept = [alt(y.get("reason"), "") for y in log if y.get("step") == "worktree" and alt(y.get("reason"), "") != ""]
     since = None if at is None else alt(g(c, "proof", "at") if isinstance(g(c, "proof", "at"), str) else None, g(last, "time")) if kind == "proof" \
         else alt(g(c, "live", "at") if isinstance(g(c, "live", "at"), str) else None, g(last, "time"))
+    # A retry shares the Test start, but its first run is already in sec.
+    if kind == "test" and isnum(g(c, "live", "before")) and isinstance(g(c, "live", "at"), str):
+        since = c["live"]["at"]
+    elif begun and kind == begun["of"] and c.get("stepAt"):
+        since = c["stepAt"]
     return {"steps": steps, "at": six, "label": label, "since": since, "reason": why, "lastReview": lastrev,
             "back": {"reason": conflictwhy(([y for y in log if g(y, "step") == "start" and g(y, "of") == "rebase"] or [{}])[-1])} if kind == "rebase" and six == 0 else None, "kept": kept[0] if kept else None,
             "grown": None if not gl else {"before": g(gl[-1], "files"), "after": gl[-1].get("after")},

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>]
 #           | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>]
-#           | reopen <id> | list | rulings <term>... | growth <unit> <ruling-id> <subject> +<n>...
+#           | reopen <id> | list | rulings <term>...
 #           | digest [<YYYY-MM-DD>] [--no-picks | --picks <ledger>...]
 # digest: the owner's day's page; dashboard.sh writes it beside data.js.
 # answer records the answer in the ledger. --picker also writes the ruling log. No answer is delivered to any pane
@@ -14,11 +14,6 @@
 # and a row never credits someone with an answer they did not give. needsmain() (conveyor/lib/needsask.sh) dates a
 # release as the owner's only for a row marked `owner`.
 # add with no --unit records the live unit its id names (Decision 44).
-# growth <unit> <ruling-id> <subject> +<n>...: main records a test-count raise under the owner's grant (Decision 34). It
-# appends an answered row, `Unit <unit>: may it grow <subject> +<n>, ...?` answered `Yes (<ruling-id>)`, the row
-# new-test-count.sh's growth() ties a plan's `Subject growth:` line to. Refused, nothing written, from any checkout that
-# is not main's, so a Builder cannot grant itself a raise. An `answer` to a question that asks to grow a subject by +<n>
-# warns on stderr when the answer holds no ruling id; it never refuses.
 # rulings <term>...: the owner's earlier picker answers from the ruling log, for a plan author to read before it writes
 # a question. Void rows are left out; a term is plain text matched in any case on the question or the answer;
 # newest first, one line each, `<id> <et>: <question> -> <answer>`. Exit 0 with nothing printed when no row matches.
@@ -47,7 +42,7 @@
 # Test seams: CONVEYOR_MAIN; XDG_CONFIG_HOME (where the host file is); CONVEYOR_RULING_LOG.
 set -uo pipefail
 DIGEST_USAGE='digest [<YYYY-MM-DD>] [--no-picks | --picks <ledger>...]'
-USAGE="usage: decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>] | reopen <id> | list | rulings <term>... | growth <unit> <ruling-id> <subject> +<n>... | $DIGEST_USAGE
+USAGE="usage: decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>] | reopen <id> | list | rulings <term>... | $DIGEST_USAGE
 answer records the answer in the ledger without sending it to a pane or session. --question checks the question text.
 --picker requires --asked-at and --question. It reads the picker event from stdin and also writes the ruling log."
 case ${1:-} in
@@ -72,8 +67,43 @@ else
   esac
 fi
 L=${CONVEYOR_LEDGER:-$PP_MAIN/.claude/metrics/decisions.jsonl}
-RULINGS=${CONVEYOR_RULING_LOG:-$HOME/.claude/rulings/conveyor.jsonl}
+RULINGS=${CONVEYOR_RULING_LOG:-}
 die() { echo "decision: $*" >&2; exit 1; }
+ruling_paths() {
+  local HERE MAIN=$PP_MAIN cfg projects='' repo remote=false log
+  local -A seen=()
+  logs=()
+  unread=()
+  if [ -n "$RULINGS" ]; then logs+=("$RULINGS"); return; fi
+  HERE=$(dirname "$0")/../../conveyor || die "cannot locate the engine from $0"
+  . "$HERE/lib/standing.sh" || die "cannot load standing.sh"
+  # Only --picks spans projects. Resolve each ledger's local checkout and count a shared Foreman once.
+  if [ "$#" -gt 0 ]; then
+    . "$HERE/lib/hostlocal.sh" || die "cannot load hostlocal.sh"
+    cfg=$(_hostlocal_file) || die "cannot locate the host file"
+    if [ -e "$cfg" ]; then
+      projects=$(jq -r '.records[]? | select(.ledger as $l | $ARGS.positional | index($l)) |
+        [.repo, .main] | @tsv' --args "$@" < "$cfg") || die "cannot read projects from $cfg"
+    fi
+  fi
+  if [ -z "$projects" ]; then
+    RULINGS=$(rulingslog) || die "cannot locate the ruling log for $PP_MAIN (rulings_log failed)"
+    logs+=("$RULINGS")
+    return
+  fi
+  local CONVEYOR_FOREMAN_DIR=''
+  if host_is_remote "$cfg"; then remote=true
+  elif [ "$?" != 1 ]; then die "cannot read the host in $cfg"; fi
+  while IFS=$'\t' read -r repo MAIN; do
+    if $remote; then
+      MAIN=$(host_foreman_main "$repo" "$MAIN") || { unread+=("$repo (local checkout not found)"); continue; }
+    fi
+    [ -n "$MAIN" ] && log=$(rulingslog) || { unread+=("$repo (ruling log not found)"); continue; }
+    [ -z "${seen[$log]:-}" ] || continue
+    seen[$log]=1
+    logs+=("$log")
+  done <<<"$projects"
+}
 usage() { die "$USAGE"; }
 
 # lock <-s|-x> -- held on the ledger itself until the script exits.
@@ -280,9 +310,6 @@ case "${1:-}" in
       printf '%s\n' "$ruling"
       exit 0
     fi
-    # A growth grant is read by its ruling id; an answer without one grants nothing, so say so now, never refuse.
-    ! jq -e --arg a "$3" '(.question | test("\\bgrow\\b.*[+][0-9]"; "i")) and ($a | test("r-[0-9]{8}-[0-9]{6}-[0-9a-z]+-[0-9a-z]+") | not)' <<<"$prev" >/dev/null \
-      || echo "decision: warning: $2 asks to grow a test count and the answer holds no ruling id (r-YYYYMMDD-HHMMSS-...), so new-test-count.sh will read it as no grant" >&2
     answered "$by" "$(jq -c --arg a "$3" --arg at "$(now)" '.answeredAt = $at | .answer = $a' <<<"$prev")" ;;
   reopen)
     # reopen <id>: a notification closed a chat ask without the owner's answer.
@@ -313,21 +340,28 @@ case "${1:-}" in
     if [ "$mode" = picks ]; then rows=$(for L in "$@"; do lock -s; fold || exit 1; exec 9<&-; done | jq -cs 'add') || exit 1
     else lock -s; rows=$(fold) || exit 1; exec 9<&-; fi
     # The ledger and the picker rows reach jq by stdin and a file, never as arguments: at their real sizes (over 1 MB)
-    # an argument list is past the host's limit and jq never starts. An empty file is "not read".
+    # an argument list is past the host's limit and jq never starts. Each log gives an array or its unread path.
     # --no-picks omits the picker section, so skip reading $RULINGS and creating the temp file.
     pf=""
     pk_args=(--argjson pk '[]')
     if [ "$mode" != ledger ]; then
+      if [ "$mode" = picks ]; then ruling_paths "$@"; else ruling_paths; fi
       pf=$(mktemp "${TMPDIR:-/tmp}/decision-digest.XXXXXX") || die "could not make a temp file"
-      [ ! -r "$RULINGS" ] || jq -nRc '[inputs | fromjson? | objects | select(.source == "ask" and .void != true)]' "$RULINGS" > "$pf" 2>/dev/null || : > "$pf"
+      for log in "${logs[@]}"; do
+        jq -nRc '[inputs | fromjson? | objects | select(.source == "ask" and .void != true)]' 2>/dev/null < "$log" >> "$pf" ||
+          unread+=("$log")
+      done
+      for log in "${unread[@]}"; do
+        jq -cn --arg log "$log" '$log' >> "$pf" || die "cannot record unread ruling log $log"
+      done
       pk_args=(--slurpfile pk "$pf")
     fi
-    printf '%s' "$rows" | TZ=America/New_York jq -nr "${pk_args[@]}" --arg day "$day" --arg rl "$RULINGS" --arg mode "$mode" "$SAME_Q"'
+    printf '%s' "$rows" | TZ=America/New_York jq -nr "${pk_args[@]}" --arg day "$day" --arg mode "$mode" "$SAME_Q"'
       def one: tostring | gsub("[\r\n]+"; " ");
       def q300: one | .[:300];
       def et: try (fromdateiso8601 | strflocaltime("%Y-%m-%d %H:%M")) catch "?";
       def sec($h; $l): $h + " (\($l | length))", (if $l == [] then "- none" else $l[] end);
-      input as $rows | ($pk[0] // null) as $picks |
+      input as $rows | ([$pk[] | arrays] | add) as $picks |
       (if $mode == "picks" then empty else
       "# The owner'"'"'s decisions, \($day) (ET)",
       sec("## Open"; [$rows[] | select(.answeredAt == null)] | sort_by(.askedAt)
@@ -338,37 +372,22 @@ case "${1:-}" in
         | map("- \(._t | et | .[11:]) \(.id): \(.question | q300) -> \(.answer | one)"
           + (if (.history // []) == [] then "" else " (corrected; earlier: \(.history | map(.answer | one) | join("; ")))" end))) end),
       (if $mode == "ledger" then empty
-       elif $picks == null then "## Other picker answers \($day) (not read)", "- NOT READ: \($rl)"
+       elif $picks == null then "## Other picker answers \($day) (not read)"
        else [$rows[] | .question | flat] as $rq
          | sec("## Other picker answers \($day)"; [$picks[] | select(((.utc // "") | et)[:10] == $day)
            | ((.question // "") | flat) as $f | select(any($rq[]; . == $f) | not)] | sort_by(.utc)
-         | map("- \(.utc | et | .[11:]) \(.id): \(.question | q300) -> \(.answer | one)")) end)'
+         | map("- \(.utc | et | .[11:]) \(.id): \(.question | q300) -> \(.answer | one)")) end),
+      ($pk[] | strings | "- NOT READ: \(.)")'
     rc=$?; [ -z "$pf" ] || rm -f "$pf"; exit $rc ;;
   list)
     [ $# -eq 1 ] || usage
     lock -s
     fold ;;
-  growth)
-    # growth <unit> <ruling-id> <subject> +<n>...: the write is main's alone (Decision 34).
-    [ $# -ge 5 ] && [ $(($# % 2)) = 1 ] || usage
-    unit=$2 rid=$3; shift 3
-    [[ $unit =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] && [[ $rid =~ ^r-[0-9]{8}-[0-9]{6}-[0-9a-z]+-[0-9a-z]+$ ]] || usage
-    list=""
-    while [ $# -gt 0 ]; do
-      [[ $1 =~ ^[A-Za-z0-9._-]+$ ]] && [[ $2 =~ ^\+[1-9][0-9]*$ ]] || usage
-      list="${list:+$list, }$1 $2"; shift 2
-    done
-    [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(cd -P "$PP_MAIN" 2>/dev/null && pwd -P)" ] || die "growth is written from main's checkout ($PP_MAIN) only, not from here; nothing written"
-    lock -x
-    cur=$(fold) || exit 1
-    id="growth-$unit-$(date -u +%Y%m%dT%H%M%SZ)"
-    ! jq -e --arg id "$id" 'any(.[]; .id == $id)' <<<"$cur" >/dev/null || die "decision $id already exists"
-    append "$(jq -cn --arg id "$id" --arg q "Unit $unit: may it grow $list?" --arg a "Yes ($rid)" --arg at "$(now)" --arg u "$unit" \
-      '{id: $id, askedAt: $at, question: $q, proposedDefault: "yes", source: "decision.sh growth", answeredAt: $at, answer: $a, unit: $u}')" ;;
   rulings)
     [ $# -ge 2 ] || usage
     shift
     for t in "$@"; do [ -n "$t" ] || usage; done
+    ruling_paths
     [ -r "$RULINGS" ] || die "cannot read the ruling log $RULINGS"
     # The terms go in as JSON, not --args: jq would take a term starting with - as an option.
     terms=$(printf '%s\n' "$@" | jq -Rsc 'ascii_downcase | split("\n")[:-1]') || die "could not read the terms"

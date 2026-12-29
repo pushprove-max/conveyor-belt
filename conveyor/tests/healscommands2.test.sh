@@ -165,9 +165,8 @@ t_hc2testheld() {
 }
 
 # Bug it catches: STEPSNOW updated step/stepAt when a kept belt card advanced from build to review, but left
-# track.label ("building"), track.since, track.at (0), track.steps (Build "now"), and review (null) stale, so the
-# Board's Belt tab kept showing the card as still Building. Also checks missing reviews does not drop the row and
-# existing reviews computes length + 1 while preserving track history fields.
+# track.label ("building"), track.since, track.at (0) and track.steps (Build "now") stale. An inferred step
+# must not announce a round, even when the card has a prior review.
 t_hc2stepreview() {
   local c=c20261117T100000-r-7 c2=c20261117T100001-r-8 now s
   setup '[]'; now=$(utcat "$EPOCHSECONDS")
@@ -187,14 +186,14 @@ t_hc2stepreview() {
   s=$(keptread)
   jq -e --arg c "$c" --arg t "$now" '
     [.belt[] | select(.card == $c)] | select(length == 1) | .[0]
-    | .step == "review" and .stepAt == $t and .review == 1
+    | .step == "review" and .stepAt == $t and .review == null and .track.steps[1].n == 0
     and .track.since == $t and .track.label == "" and .track.at == 1
     and .track.steps[0].state == "done" and .track.steps[0].sec == 4 and .track.steps[1].state == "now"
     and .track.detail == [{name: "Brief", state: "done"}] and .track.records == 2
     and .track.kept == "kept/a" and .track.grown == {before: 1, after: 2} and .track.files == {run: 1, of: 2}' <<<"$s" > /dev/null \
     || fail "$c advancing build -> review kept stale track fields: $(jq -c --arg c "$c" '[.belt[] | select(.card == $c)]' <<<"$s")"
-  jq -e --arg c "$c2" '.belt[] | select(.card == $c) | .review == 2 and .track.at == 1 and .track.steps[1].state == "now"' <<<"$s" > /dev/null \
-    || fail "$c2 advancing build -> review with one prior review did not set review 2: $(jq -c --arg c "$c2" '[.belt[] | select(.card == $c)]' <<<"$s")"
+  jq -e --arg c "$c2" '.belt[] | select(.card == $c) | .step == "review" and .review == null and .track.at == 1 and .track.steps[1].state == "now"' <<<"$s" > /dev/null \
+    || fail "$c2 inferred a second review round before it started: $(jq -c --arg c "$c2" '[.belt[] | select(.card == $c)]' <<<"$s")"
 }
 
 # Bug it catches: STEPSNOW left Test "now", track.at 3, track.label "tests", and stale track.since when a kept belt

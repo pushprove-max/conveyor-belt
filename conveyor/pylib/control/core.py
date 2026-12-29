@@ -21,6 +21,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import time
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -509,6 +510,21 @@ def handheld(c, hand=(), plan=(), new=()):
             c.pop(key, None)
 
 
+def rulings_log(main=None):
+    """Use the picker logger's Foreman folder, including its project group resolution."""
+    override = os.environ.get("CONVEYOR_RULING_LOG")
+    if override:
+        return override
+    engine = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    lib = os.path.join(engine, "guards", "lib", "rulings.sh")
+    env = dict(os.environ, CONVEYOR_MAIN=main) if main else None
+    result = subprocess.run(["bash", "-c", '. "$1" && rulings_log', "_", lib],
+                            env=env, stdout=subprocess.PIPE, text=True, check=False)
+    if result.returncode:
+        raise OSError(f"cannot locate the Foreman ruling log (rulings_log exited {result.returncode})")
+    return result.stdout.rstrip("\n")
+
+
 def owner_holds(path, repo):
     """Count legacy rulings without a project and scoped rulings for this project."""
     for line, raw in enumerate(readfile(path).splitlines(), 1):
@@ -542,8 +558,13 @@ def migrate_parents(c, folder, repo, opened=None):
         parents.intersection_update(c["handHeld"])
         if not parents:
             return
-        path = os.environ.get("CONVEYOR_RULING_LOG") or os.path.expanduser("~/.claude/rulings/conveyor.jsonl")
+        path = "the Foreman ruling log"
+        path = rulings_log()
         parents.difference_update(owner_holds(path, repo))
+        # Mixed handHeld records predate the move of Board rulings to the Foreman folder.
+        if parents and not os.environ.get("CONVEYOR_RULING_LOG"):
+            path = os.path.expanduser("~/.claude/rulings/conveyor.jsonl")
+            parents.difference_update(owner_holds(path, repo))
     except (OSError, ValueError) as e:
         raise Refused(f"conveyor: cannot read parent holds from {path}: {e}") from e
     if parents:

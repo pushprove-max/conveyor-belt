@@ -24,7 +24,6 @@ async function terminalBoard(agentState, terminal, permission = 'granted') {
     w.sessionRow.agentState = state;
     const before = w.polls;
     tick(w, 5000);
-    if (w.document.hidden) w.intervals.find(t => t.ms === 5000).fn();
     await settle();
     assert.equal(w.polls, before + 1);
   }
@@ -46,7 +45,15 @@ test('an initial wait appears in navigation and title without alerting or blocki
   assert.equal($(w, '#nav-terminal .nav-badge.info').textContent, '1');
   assert.equal(w.document.title, 'Conveyor Board');
   w.pageHidden = true;
-  await poll('waiting');
+  w.sessionRow.agentState = 'waiting';
+  const before = w.polls;
+  tick(w, 5000);
+  for (const timer of w.intervals.filter(t => t.ms === 5000)) timer.fn();
+  await settle();
+  assert.equal(w.polls, before, 'terminal alerts must not keep polling a hidden Board');
+  w.pageHidden = false;
+  w.dispatchEvent(new w.Event('focus'));
+  await settle();
   assert.equal($(w, '#nav-terminal .warn').textContent, '1 waiting');
   assert.equal(w.document.title, '(1 waiting) Conveyor Board');
   assert.equal(alerts.created.length, 1);

@@ -28,6 +28,7 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 asm = importlib.import_module("pylib.tests.asmfix")
 rowsio = importlib.import_module("pylib.snapshot.rowsio")
+panels_hist = importlib.import_module("pylib.snapshot.panels_hist")
 builder = importlib.import_module("pylib.summarybuild")
 control = importlib.import_module("pylib.control")
 records = asm.assemble.records
@@ -74,6 +75,42 @@ class Archived(unittest.TestCase):
         with open(os.path.join(self.st, "loop.json"), "w") as f:
             json.dump({"pid": os.getpid(), "started": "now",
                        "commit": "b" * 40, "checkout": CONVEYOR}, f)
+
+    def test_parallel_cards_double_count_limit_and_archiving_loses_reviews(self):
+        judge = {"accepted": [], "declined": []}
+        def review(card, issue, date):
+            return line(card, issue, "review", "00:03:00", model="m", judge=judge, time=date + "T00:03:00Z")
+
+        self.gz("cards-2026-11.jsonl.gz", [
+            *ARCHIVE[:2], line(A, 1, "worktree", "00:02:00", limit=40), line(B, 2, "worktree", "00:02:00", limit=40),
+            review(A, 1, "2026-11-10"), review(B, 2, "2026-11-10"),
+            line(A, 1, "landed", "00:04:00", limit=50), line(B, 2, "landed", "00:05:00", limit=50)])
+        self.gz("cards-2026-10.jsonl.gz", [review("c20261015T000000-ex-6", 6, "2026-10-15"),
+                                           review("c20261001T000000-ex-7", 7, "2026-10-01")])
+        asm.write(os.path.join(self.st, "cards.jsonl"), "\n".join([*asm.CARDS, review(asm.OPEN, 5, "2026-11-10")]) + "\n")
+        asm.write(os.path.join(self.st, "retried.jsonl"), review("c20261110T000000-ex-8", 8, "2026-11-10") + "\n")
+        readings = [("2026-11-09T12:59", "", 10), ("2026-11-10T00:02", "", 40),
+                    ("2026-11-10T00:03", "other", 70), ("2026-11-10T00:04", "", 50),
+                    ("2026-11-10T00:05", "other", 72), ("2026-11-10T01:00", "", 0),
+                    ("2026-11-10T02:00", "", 3), ("2026-11-10T12:01", "", 20)]
+        asm.write(os.path.join(self.st, "limit.jsonl"), "".join(
+            json.dumps({"time": t + ":00Z", "account": account, "pct": pct}) + "\n" for t, account, pct in readings))
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        snap = json.loads(out)
+        self.assertEqual(snap["metrics"]["projection"]["limitPts24h"], 10 + 2 + 3)
+        self.assertEqual([(r["model"], r["reviews"]) for r in snap["reviewerRates"]], [("m", 5)])
+
+        # Two projects saw the same 40 to 50 rise. Only the second saw the later rise from 3 to 5.
+        metrics = snap["metrics"]
+        metrics["rates"]["h24"]["buckets"] = [{"start": "2026-11-10T11:00:00Z", "runningHours": 1}]
+        second = {**metrics, "limitReadings24h": [
+            [asm.NOW - 12 * 3600 + 150, "", 40], [asm.NOW - 12 * 3600 + 270, "", 50],
+            [asm.NOW - 3600, "", 3], [asm.NOW, "", 5]], "projection": {"limitPts24h": 12}}
+        records = [{"repo": "p0", "snap": snap}, {"repo": "p1", "snap": {**snap, "metrics": second}}]
+        limit = {"limit": {"usedPct": 5, "resetsAt": "2026-11-10T14:00:00Z"}}
+        panel = panels_hist._panel_metrics(records, None, limit, snap["health"]["time"])
+        self.assertEqual(panel["data"]["limitProjection"], {"ptsPerHour": 17, "projectedPct": 39, "hoursToReset": 2})
 
     def test_large_archive_does_not_lock_out_writers_or_lose_a_concurrent_append(self):
         name = "cards-2026-11.jsonl.gz"

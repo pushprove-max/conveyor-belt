@@ -46,7 +46,7 @@ load_engine() { # <main>
     && . "$HERE/lib/paths.sh" \
     && eval "$(sed -n '/^PYMOD=/,/^import runpy/p' "$HERE/lib/records.sh")" && [ -n "${PYMOD:-}" ] \
     && . "$HERE/lib/packread.sh" && . "$HERE/lib/slots.sh" && . "$HERE/lib/control.sh" && . "$HERE/lib/session.sh" \
-    && . "$HERE/lib/review.sh" && . "$HERE/lanes/research-model.sh" || rc=$?
+    && . "$HERE/lib/review.sh" && . "$HERE/lib/spend.sh" && . "$HERE/lanes/research-model.sh" || rc=$?
   HERE=$HERE/lanes
   return "$rc"
 }
@@ -130,25 +130,28 @@ pick_defaults_and_validate() { # <cli> <want_model> <want_effort> <pack> -> sets
 run_claude() { # <wt> <model> <effort> <lim> <prompt file> <out file> <err file>
   local wt=$1 model=$2 effort=$3 lim=$4 pf=$5 outf=$6 errf=$7 args=()
   claudedyn
-  args=(-p --model "$model" --permission-mode plan --tools Read,Grep,Glob
+  args=(-p --output-format json --model "$model" --permission-mode plan --tools Read,Grep,Glob
     --strict-mcp-config --setting-sources "" --no-session-persistence
     "${CLAUDE_PP[@]}" "${CLAUDE_RESTRICT[@]}" "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}")
   [ -z "$effort" ] || args+=(--effort "$effort")
-  (cd "$wt" && exec timeout --kill-after=30 "$lim" claude "${args[@]}" <"$pf" >"$outf" 2>"$errf" 8>&- 9>&-)
+  (cd "$wt" && exec timeout --kill-after=30 "$lim" claude "${args[@]}" <"$pf" >"$td/raw" 2>"$errf" 8>&- 9>&-) || return $?
+  jq -er 'select(.is_error != true) | .result | strings' "$td/raw" >"$outf" 2>>"$errf" ||
+    { echo "research-ask: could not read claude output" >>"$errf"; return 1; }
 }
 
 run_codex() { # <wt> <model> <effort> <lim> <prompt file> <out file> <err file>
   local wt=$1 model=$2 effort=$3 lim=$4 pf=$5 outf=$6 errf=$7 args=()
   model=$(codexmodel "$model") || { printf '%s\n' "$model" >"$errf"; return 1; }
+  RUN_MODEL=$model
   (cd "$wt" && codexargs && codexsb read-only sandbox \
-    && args=(exec --skip-git-repo-check "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c 'web_search="disabled"') \
+    && args=(exec --json --ephemeral -o "$outf" --skip-git-repo-check "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c 'web_search="disabled"') \
     && { [ -z "$effort" ] || args+=(-c "model_reasoning_effort=\"$effort\""); } \
-    && exec timeout --kill-after=30 "$lim" codex "${args[@]}" - <"$pf" >"$outf" 2>"$errf" 8>&- 9>&-)
+    && exec timeout --kill-after=30 "$lim" codex "${args[@]}" - <"$pf" >"$td/err" 2>"$errf" 8>&- 9>&-)
 }
 
 run_opencode() { # <wt> <model> <effort> <lim> <prompt file> <out file> <err file>
   local wt=$1 model=$2 effort=$3 lim=$4 pf=$5 outf=$6 errf=$7 evf rc=0
-  evf=$(mktemp) || { echo "research-ask: could not create scratch file for opencode" >"$errf"; return 1; }
+  evf=$td/events
   (unset OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT OPENCODE_CLI_CONFIG_CONTENT OPENCODE_PERMISSION OPENCODE_CONFIG \
     && REVIEW_TIMEOUT=$lim ocrun "$wt" "$model" "$effort" <"$pf" >"$evf" 2>"$errf" 8>&- 9>&-)
   rc=$?
@@ -158,14 +161,13 @@ run_opencode() { # <wt> <model> <effort> <lim> <prompt file> <out file> <err fil
       rc=1
     fi
   fi
-  rm -f "$evf"
   return "$rc"
 }
 
 run_agy() { # <wt> <model> <effort> <lim> <prompt file> <out file> <err file>
   local wt=$1 model=$2 effort=$3 lim=$4 pf=$5 outf=$6 errf=$7 tmpd evf s rc=0
   tmpd=$(mktemp -d) || { echo "research-ask: could not create scratch folder for antigravity" >"$errf"; return 1; }
-  evf=$tmpd/events
+  evf=$td/events
   # --add-dir would load the lane's .agents/hooks.json alongside the read-only hook.
   if ! ln -s "$wt" "$tmpd.rv"; then
     rm -rf "$tmpd"
@@ -185,9 +187,6 @@ run_agy() { # <wt> <model> <effort> <lim> <prompt file> <out file> <err file>
       echo "research-ask: could not read antigravity output" >>"$errf"
       rc=1
     fi
-  else
-    s=$(jq -rRn "$NOSTARTSAID" "$evf" 2>/dev/null || :)
-    [ -z "$s" ] || printf '%s\n' "$s" >>"$errf"
   fi
   rm -rf "$tmpd" "$tmpd.rv"
   return "$rc"
@@ -211,12 +210,23 @@ execute_ask() { # <cli> <want_model> <want_effort> <prompt file> <out file> <err
   [[ $lim =~ ^[1-9][0-9]*$ ]] || lim=900
   before=$(git --no-optional-locks -C "$wt" status --porcelain --untracked-files=no 2>/dev/null) \
     || { echo "research-ask: could not inspect tracked file status in $wt" >"$errf"; return 1; }
+  local td=${pf%/*} start=$SECONDS
   case $cli in
     claude) run_claude "$wt" "$RUN_MODEL" "$RUN_EFFORT" "$lim" "$pf" "$outf" "$errf" || rc=$? ;;
     codex) run_codex "$wt" "$RUN_MODEL" "$RUN_EFFORT" "$lim" "$pf" "$outf" "$errf" || rc=$? ;;
     opencode) run_opencode "$wt" "$RUN_MODEL" "$RUN_EFFORT" "$lim" "$pf" "$outf" "$errf" || rc=$? ;;
     antigravity) run_agy "$wt" "$RUN_MODEL" "$RUN_EFFORT" "$lim" "$pf" "$outf" "$errf" || rc=$? ;;
   esac
+  local events
+  case $cli in
+    claude) events=$td/raw ;;
+    codex) events=$td/err ;;
+    *) events=$td/events ;;
+  esac
+  if [ -f "$events" ]; then
+    [ "$rc" = 0 ] || jq -rRn "$NOSTARTSAID" "$events" >>"$errf" 2>&1
+    askspend research "$cli" "$td" "$RUN_MODEL" "$RUN_EFFORT" "$((SECONDS - start))" 2>>"$errf" || rc=1
+  fi
   after=$(git --no-optional-locks -C "$wt" status --porcelain --untracked-files=no 2>/dev/null) \
     || { echo "research-ask: could not verify tracked file status in $wt after running $cli" >>"$errf"; return 1; }
   if [ "$after" != "$before" ]; then
@@ -250,7 +260,7 @@ serve_one() {
   bad=$(validate_cli "$cli" 2>&1) || { reply false 2 "" "$bad"$'\n'; return 0; }
   [ -z "$model" ] || bad=$(validate_model_shape "$model" 2>&1) || { reply false 2 "" "$bad"$'\n'; return 0; }
   td=$(mktemp -d) || { reply false 1 "" "research-ask: could not create temp folder"$'\n'; return 0; }
-  pf=$td/prompt outf=$td/out errf=$td/err
+  pf=$td/prompt outf=$td/out errf=$td/stderr
   : >"$outf"; : >"$errf"
   jq -j '.ask.prompt' <<<"$req" >"$pf" || { rm -rf "$td"; reply false 1 "" "research-ask: could not write prompt"$'\n'; return 0; }
   execute_ask "$cli" "$model" "$effort" "$pf" "$outf" "$errf" || rc=$?
@@ -263,7 +273,7 @@ main() {
   local ASK_CLI='' ASK_MODEL='' ASK_EFFORT='' td pf outf errf req r rc=0
   parse_args "$@" || exit $?
   td=$(mktemp -d) || { echo "research-ask: could not create temp folder" >&2; exit 1; }
-  pf=$td/prompt outf=$td/out errf=$td/err
+  pf=$td/prompt outf=$td/out errf=$td/stderr
   : >"$outf"; : >"$errf"
   cat >"$pf" || { rm -rf "$td"; echo "research-ask: could not read prompt from stdin" >&2; exit 1; }
   if ! grep -q '[^[:space:]]' "$pf"; then

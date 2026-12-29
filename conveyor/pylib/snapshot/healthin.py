@@ -531,16 +531,20 @@ def trackerhealth(f, gh_tuple=None):
     drv = None
     try:
         drv = get_tracker(repo_root=f.main)
-        st = drv.auth_status()
-        ok = bool(st.get("ok")) if isinstance(st, dict) else False
-        why = None if ok else (st.get("why") or st.get("error") or "tracker authentication failed" if isinstance(st, dict) else "tracker authentication failed")
-        if ok:
-            rc = drv.reach_check()
-            reached = bool(rc.get("ok")) if isinstance(rc, dict) else False
-            if not reached and isinstance(rc, dict):
-                why = rc.get("why") or rc.get("error") or why
-        else:
-            reached = None
+        rc = drv.reach_check()
+        checks = rc.get("checks") if isinstance(rc, dict) else None
+        if not isinstance(checks, list) or not checks or not all(
+            isinstance(c, dict) and isinstance(c.get("ok"), bool) for c in checks
+        ) or checks[0].get("name") != "auth":
+            raise ValueError(f"{tt} returned invalid connection checks")
+        ok = checks[0]["ok"]
+        failed = next((c for c in checks if not c["ok"]), None)
+        if rc.get("ok") is not (failed is None):
+            raise ValueError(f"{tt} returned inconsistent connection checks")
+        reached = rc["ok"] if ok else None
+        why = failed.get("detail") if failed else None
+        if failed and (not isinstance(why, str) or not why):
+            raise ValueError(f"{tt} returned no detail for the failed check")
     except (TrackerError, OSError, ValueError, TypeError) as e:
         ok, reached, why = False, None, str(e).replace("\n", " ")[:300]
     out = {"type": tt, "ok": ok, "reached": reached, "why": None if (ok and reached is not False) else (str(why)[:300] if why else None), "readAt": rd}
@@ -762,16 +766,15 @@ def _obj(x):
 
 def prsync(f, c):
     """prsync(): LANDPR brought up to date with the landing pull request GitHub has (no GitHub folder)."""
-    lp = readjson(f.path("LANDPR"))
-    openpr = isinstance(lp, dict) and lp.get("merged") is None and lp.get("closed") is None and isnum(lp.get("number"))
-    if landas(f, c) != "pr" and not openpr:
-        return
-    with open(os.path.join(f.st, "pushed.lock"), "a") as lk:
+    with open(f.path("LANDPR") + ".lock", "a") as lk:
         try:
             fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        _sync(f, lp)
+        lp = readjson(f.path("LANDPR"))
+        openpr = isinstance(lp, dict) and lp.get("merged") is None and lp.get("closed") is None and isnum(lp.get("number"))
+        if landas(f, c) == "pr" or openpr:
+            _sync(f, lp)
 
 
 def _sync(f, lp):

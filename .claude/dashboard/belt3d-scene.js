@@ -9,7 +9,7 @@
 // app.css .b3-deck) shows behind the floor; the deck is HTML, SVG and CSS, nothing drawn here.
 // createScene throws when WebGL cannot be had. A frame says whether the floor has settled (every spring at rest and
 // nothing pulsing), so the panel asks for no more frames until something moves it; `wake` asks for them again after
-// the host's size changed, as a new size clears the canvas (issue 569).
+// a resize clears the canvas (issue 569) or WebGL restores the context.
 import * as THREE from './vendor/three/three.module.min.js';
 import { RoundedBoxGeometry } from './vendor/three/addons/geometries/RoundedBoxGeometry.js';
 import { CSS2DRenderer, CSS2DObject } from './vendor/three/addons/renderers/CSS2DRenderer.js';
@@ -25,13 +25,9 @@ const C_WARN = new THREE.Color('#f3c46c');
 
 // The floor, in the scene's lengths: a step's pad at SX(i), lane r at RZ(r) (the stuck lanes follow the running ones), the
 // column heads above the first lane, the bays below the last.
-const SX = (i) => -14 + 6 * i, RZ = (r) => 2.6 * r, HEAD_Z = -2.5;
+const SX = (i) => -14 + 6 * i, HEAD_Z = -2.5;
 const BELT_Y = 0.345, PAD_H = 0.24, PAD_TOP = BELT_Y + PAD_H, BAY_TOP = 0.2;
-const BAY_X = [-25.5, -8.5, 8.5, 25.5];
-const bayEdge = (n) => RZ(n - 1) + 2.2;  // the near edge of the bays, below the last of n lanes
-// The floor runs from HEAD_Z - 1 to bayEdge(n) + 9.3: 2.6 n + 12.4 deep with n lanes. panels/belt3d.js sizes the
-// stage by that (DEPTH there), or by the window's room below it where that is taller, so the panel's height changes
-// only when the number of lanes, or that room, does.
+const PRESETS = { Command: [0, 1.07], Hero: [-0.6, 0.52], Top: [0, 1.5], Focus: [-0.42, 0.68] };
 
 // Critically damped spring: eases in and out, never overshoots, so a crate glides and settles.
 const sp = (x = 0) => ({ x, v: 0 });
@@ -42,10 +38,21 @@ function spring(s, to, w, dt) {
 }
 
 export function createScene({ host, labelsEl, hover, pick, wake }) {
+  let compact = false;
+  const RZ = (r) => (compact ? 5.6 : 3.05) * r;
+  const bayEdge = (n) => n ? RZ(n - 1) + 2.2 : 0;
+  const bayX = (j) => compact ? (j % 2 ? 9 : -8) : (j - 1.5) * 17;
+  const bayZ = (j) => bayEdge(lanes) + (compact && j >= 2 ? 10 : 0);
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
+  renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    // Three.js restores the update flag, but the new context has no cached shadows.
+    renderer.shadowMap.needsUpdate = true;
+    wake();
+  });
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.domElement.className = 'b3-canvas';
   host.prepend(renderer.domElement);
@@ -207,23 +214,40 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
     group.add(ghost);
     [back, ...edges, ghost].forEach((m) => { m.visible = false; });
     const hit = solid(G.rowHit, M.hit, 0.5, 0.45, z, 0, group);
+    if (compact) {
+      for (const mesh of group.children) {
+        if ([G.slab, G.rim, G.rowHit].includes(mesh.geometry)) mesh.scale.x = 0.56;
+      }
+    }
     hit.userData.row = true;
+    // One arch, scaled and mirrored to follow the direction of the return.
+    const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(), new THREE.Vector3(0.5, 3, -1.6), new THREE.Vector3(1, 0, 0));
+    const path = new THREE.Group();
+    path.position.set(0, PAD_TOP + 0.5, z);
+    const arc = new THREE.Line(mine(new THREE.BufferGeometry().setFromPoints(curve.getPoints(32))),
+      mine(new THREE.LineBasicMaterial({ color: C_WARN, transparent: true })));
+    const spark = solid(mine(new THREE.SphereGeometry(0.18)), edgeMat, 0, 0, 0, 0, path);
+    path.add(arc);
+    group.add(path);
     scene.add(group);
     return { z, stuck, group, own, pads, slabMat, tex, glow, hit, els: [], key: null, live: false, hot: 0, isHot: false, speed: 0, glowA: 0, at: -1,
-      back, backMat, backTex, edges, edgeMat, ghost, ghostMat, way: null, backA: 0 };
+      path, spark, curve, arc, back, backMat, backTex, edges, edgeMat, ghost, ghostMat, way: null, backA: 0 };
   }
   let bays = null;
   function layout(state) {
-    const now = state.rows.map((r) => (r.stuck ? 's' : 'r')).join('');
+    const now = String(compact) + state.rows.map((r) => (r.stuck ? 's' : 'r')).join('');
     if (now !== shape) {
+      renderer.shadowMap.needsUpdate = true;
       shape = now;
       rows.forEach(dropRow);
       rows = state.rows.map((r, i) => makeRow(i, r.stuck));
       lanes = rows.length;
       // The bays sit below the last lane.
       bayGroup.clear();
-      const edge = bayEdge(lanes);
-      BAY_X.forEach((x) => { solid(G.bayRim, M.rim, x, 0.06, edge + 4.5, 1, bayGroup); solid(G.bay, M.bay, x, 0.1, edge + 4.5, 2, bayGroup); });
+      state.bays.forEach((_, j) => {
+        solid(G.bayRim, M.rim, bayX(j), 0.06, bayZ(j) + 4.5, 1, bayGroup);
+        solid(G.bay, M.bay, bayX(j), 0.1, bayZ(j) + 4.5, 2, bayGroup);
+      });
       bays = null;
       // The stage's height follows the number of lanes (panels/belt3d.js --b3-depth): fitted here, whatever the
       // window's height did before (the observer above keeps the canvas at a host change that came with one).
@@ -232,21 +256,20 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
       fit();
     }
     // Every element the panel hands over has its place; one it no longer hands over is taken off the floor.
-    state.heads.forEach((el, i) => label(el, i === 0 ? -33.6 : i === 7 ? 20.2 : SX(i - 1), 0.3, HEAD_Z, i === 0 || i === 7 ? 0 : 0.5, scene));
+    state.heads.forEach((el, i) => label(el, i === 0 ? -33.6 : i === 7 ? 20.2 : SX(i - 1), 0.3, compact ? -5 : HEAD_Z, i === 0 || i === 7 ? 0 : 0.5, scene));
     state.rows.forEach((r, i) => {
       const row = rows[i], els = [r.name, r.now, ...r.marks, r.label];
       row.els.filter((el) => !els.includes(el)).forEach(unlabel);
       row.els = els;
-      label(r.name, -33.6, 0.3, row.z, 0, scene);
-      label(r.now, 20.2, 0.3, row.z, 0, scene);
+      label(r.name, compact ? -17 : -33.6, 0.3, row.z - (compact ? 2.8 : 0), 0, scene);
+      label(r.now, compact ? 1 : 20.2, 0.3, row.z - (compact ? 2.8 : 0), 0, scene);
       r.marks.forEach((el, k) => label(el, SX(k), PAD_TOP + 0.3, row.z, 0.5, scene));
       // "← back to <step>": above the amber stretch, midway between its steps, clear of their pads' marks and the
       // lane above (the panel hides it while its card has not gone back).
       label(r.label, r.back ? (SX(r.back.to) + SX(r.back.from)) / 2 : 0, BELT_Y, row.z - 1.25, 0.5, scene);
     });
     if (!bays) {
-      const edge = bayEdge(lanes);
-      state.bays.forEach((el, j) => label(el, BAY_X[j] - 7.3, 0.3, edge + 0.95, 0, scene));
+      state.bays.forEach((el, j) => label(el, bayX(j) - 7.3, 0.3, bayZ(j) + 0.95, 0, scene));
       bays = true;
     }
   }
@@ -255,7 +278,8 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
   const crates = new Map();
   function crate(c) {
     const k = { obj: new THREE.Group(), mat: mat(CRATE[c.kind] || CRATE.queued, { roughness: 0.52, transparent: true }), lamp: mat('#10131a', { roughness: 0.4, emissive: 0x000000, transparent: true }),
-      target: new THREE.Vector3(), alpha: 0, px: null, show: false, inBay: false, kind: c.kind };
+      target: new THREE.Vector3(), alpha: 0, px: null, show: false, kind: c.kind };
+    k.obj.visible = false;
     solid(G.crate, k.mat, 0, 0.43, 0, 3, k.obj);
     solid(G.lid, k.mat, 0, 0.9, 0, 3, k.obj);
     solid(G.lamp, k.lamp, 0, 0.5, 0.76, 0, k.obj);
@@ -293,16 +317,17 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
     k.target.set(x, y, z);
     if (!k.px || snap) { k.px = sp(x); k.py = sp(y); k.pz = sp(z); k.lift = sp(0); }
     k.show = true;
-    k.inBay = inBay;
+    k.hit.scale.x = inBay ? 1 : 2 / 15.2;
+    k.hit.position.x = inBay ? 6.4 : 0;
   }
 
   // ---- camera: a slight perspective, framed to the free area (the details panel takes its share) ----
-  const cam = new THREE.PerspectiveCamera(22, 1, 10, 500);
+  const cam = new THREE.PerspectiveCamera(22, 1, 1, 1000);
   const DIR = new THREE.Vector3(0, 44, 19).normalize(), LOOK = new THREE.Vector3(), v3 = new THREE.Vector3();
   const side = sp(0);
   // aside: the width the open details take off the floor's right, from the stylesheet (--b3-aside, app.css): 0 where
   // they open below the floor instead, as on a phone, where there is no room beside it. top and bottom: the bands
-  // above and below the floor (--b3-top: the header strip and the deck's top readouts; --b3-bottom: its bottom ones).
+  // above and below the floor (--b3-top for the readouts and --b3-bottom for the cameras).
   let W = 0, H = 0, aside = 0, top = 110, bottom = 40, bounds = [];
   const px = (x, y, z) => { v3.set(x, y, z).project(cam); return [(v3.x + 1) * W / 2, (1 - v3.y) * H / 2]; };
   function extent(d) {
@@ -313,13 +338,16 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
     for (const b of bounds) { const [x, y] = px(b.x, b.y, b.z); e[0] = Math.min(e[0], x); e[1] = Math.min(e[1], y); e[2] = Math.max(e[2], x); e[3] = Math.max(e[3], y); }
     return e;
   }
+  let preset = 'Command', focus = null, orbit = 0;
   function fit() {
     if (!W || !H) return;
-    const z0 = HEAD_Z - 1, z1 = bayEdge(lanes) + 9.3;
+    const z0 = compact ? -6 : HEAD_Z - 1, z1 = bayZ(3) + 9.3, halfWidth = compact ? 19.5 : 35;
+    const [yaw, pitch] = PRESETS[preset === 'Focus' && !focus ? 'Command' : preset];
+    DIR.set(Math.sin(yaw + orbit) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw + orbit) * Math.cos(pitch));
+    LOOK.set(0.5, 0, (z0 + z1) / 2);
     if (fit.lookAt !== lanes) {
       fit.lookAt = lanes;
-      LOOK.set(0.5, 0, (z0 + z1) / 2);
-      bounds = [[-34.4, z0], [35.4, z0], [-34.4, z1], [35.4, z1]].map(([x, z]) => new THREE.Vector3(x, 0, z));
+      bounds = [-halfWidth, halfWidth].flatMap((x) => [z0, z1].map((z) => new THREE.Vector3(x + 0.5, 0, z)));
       key.position.set(-24, 48, LOOK.z + 16);
       key.target.position.copy(LOOK);
       const half = (z1 - z0) / 2 + 4;
@@ -328,12 +356,22 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
     }
     // The header strip and the deck's readouts above and below; the details panel, when open beside the floor, takes its
     // width off the right.
-    const L = 20, R = W - 20 - side.x * aside, T = top, B = H - bottom;
+    const L = compact ? 8 : 20, R = W - L - side.x * aside, T = top, B = H - bottom;
     cam.aspect = W / H;
     cam.zoom = 1;
     cam.clearViewOffset();
     cam.updateProjectionMatrix();
-    let lo = 20, hi = 480;
+    if (focus) {
+      LOOK.copy(focus.position);
+      cam.position.copy(LOOK).addScaledVector(DIR, Math.max(35, 48 / cam.aspect));
+      cam.lookAt(LOOK);
+      cam.updateMatrixWorld();
+      cam.setViewOffset(W, H, side.x * aside / 2, (bottom - top) / 2, W, H);
+      host.style.setProperty('--u', '18px');
+      host.style.setProperty('--ub', '18px');
+      return;
+    }
+    let lo = 20, hi = 950;
     for (let i = 0; i < 22; i++) { const d = (lo + hi) / 2, e = extent(d); if (e[2] - e[0] > R - L || e[3] - e[1] > B - T) lo = d; else hi = d; }
     let e = extent(hi);
     // A stage much taller than it is wide (a phone's window filled, issue 449): from the farthest it stands, the floor
@@ -343,7 +381,7 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
     cam.setViewOffset(W, H, (e[0] + e[2]) / 2 - (L + R) / 2, (e[1] + e[3]) / 2 - (T + B) / 2, W, H);
     // Text is sized by the floor (--u: the pixels of one length of it at the lanes, --ub at the bays), so it scales
     // with the floor and never crowds it.
-    const one = (z) => `${(px(1, 0, z)[0] - px(0, 0, z)[0]).toFixed(3)}px`;
+    const one = (z) => `${Math.abs(px(1, 0, z)[0] - px(0, 0, z)[0]).toFixed(3)}px`;
     host.style.setProperty('--u', one(RZ(0)));
     host.style.setProperty('--ub', one(bayEdge(lanes) + 3.1));
   }
@@ -351,10 +389,12 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
     const w = host.clientWidth, h = host.clientHeight;
     if (!w || !h || (w === W && h === H)) return;
     W = w; H = h;
+    compact = w < 720;
+    host.classList.toggle('compact', compact);
     const css = window.getComputedStyle(host), len = (k, d) => { const v = parseFloat(css.getPropertyValue(k)); return Number.isFinite(v) ? v : d; };
     aside = len('--b3-aside', 0);
-    top = len('--b3-top', 110);
-    bottom = len('--b3-bottom', 40);
+    top = len('--b3-top', 64);
+    bottom = len('--b3-bottom', 72);
     renderer.setSize(W, H);
     labels.setSize(W, H);
     fit.lookAt = null;
@@ -388,7 +428,7 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
     for (const h of ray.intersectObjects(hits, false)) {
       if (h.object.userData.row) { const row = rows.find((w) => w.hit === h.object); if (row && row.key) return row.key; continue; }
       const k = crates.get(h.object.userData.card);
-      if (k && k.show && k.inBay) return h.object.userData.card;
+      if (k && k.show) return h.object.userData.card;
     }
     return null;
   }
@@ -435,7 +475,6 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
       const off = (a, b) => Math.abs(a - b) > 0.002, offC = (a, b) => off(a.r, b.r) || off(a.g, b.g) || off(a.b, b.b);
       const rests = (s, at) => !off(s.x, at) && !off(s.v, 0);
       for (const c of crates.values()) c.show = false;
-      const edge = bayEdge(lanes);
       for (const c of state.cards) {
         if (c.row === null && c.bay === null && !crates.has(c.key)) continue;
         const kk = crates.get(c.key) || adopt(c, state.cards) || crate(c);
@@ -443,7 +482,7 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
         hang(kk, 'badge', c.badge);
         kk.kind = c.kind;
         if (c.row !== null) place(kk, SX(c.at), PAD_TOP, rows[c.row].z, false, !motion);
-        else if (c.bay !== null) place(kk, BAY_X[c.bay] - 6.4, BAY_TOP, edge + 3.1 + 2.3 * c.slot, true, !motion);
+        else if (c.bay !== null) place(kk, bayX(c.bay) - 6.4, BAY_TOP, bayZ(c.bay) + 3.1 + 2.3 * c.slot, true, !motion);
       }
       state.rows.forEach((r, i) => {
         const row = rows[i];
@@ -458,18 +497,25 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
             // A crate lifts off its pad while it has ground to cover, and sets down as it arrives.
             const lift = Math.min(1.5, 0.3 * Math.hypot(c.target.x - c.px.x, c.target.z - c.pz.x));
             spring(c.lift, lift, 6, dt);
-            busy ||= !rests(c.px, c.target.x) || !rests(c.py, c.target.y) || !rests(c.pz, c.target.z) || !rests(c.lift, lift);
           }
-          c.obj.position.set(c.px.x, c.py.x + c.lift.x, c.pz.x);
+          // Keep the rendered position fixed once the springs settle, even while a lamp pulses.
+          const moving = !rests(c.px, c.target.x) || !rests(c.py, c.target.y) || !rests(c.pz, c.target.z) || !rests(c.lift, 0);
+          busy ||= motion && moving;
+          const pos = c.obj.position, { x, y, z } = pos;
+          if (moving) pos.set(c.px.x, c.py.x + c.lift.x, c.pz.x);
+          else pos.copy(c.target);
+          if (c.obj.visible && (pos.x !== x || pos.y !== y || pos.z !== z)) renderer.shadowMap.needsUpdate = true;
         }
         c.alpha += ((c.show ? 1 : 0) - c.alpha) * k;
+        const visible = c.alpha > 0.01;
+        if (visible !== c.obj.visible) renderer.shadowMap.needsUpdate = true;
+        c.obj.visible = visible;
         if (!c.show && c.alpha < 0.01 && !state.cards.some((x) => x.key === key)) {
           if (c.tag) unlabel(c.tag);
           if (c.badge) unlabel(c.badge);
           c.obj.removeFromParent(); c.mat.dispose(); c.lamp.dispose(); crates.delete(key);
           continue;
         }
-        c.obj.visible = c.alpha > 0.01;
         c.mat.opacity = c.lamp.opacity = c.alpha;
         c.mat.color.lerp(C_CRATE[c.kind] || C_CRATE.queued, k);
         const lamp = c.kind === 'run' ? C_ACCENT : c.kind === 'blocked' ? C_BAD : BLACK;
@@ -495,15 +541,21 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
         row.backA += ((way ? 1 : 0) - row.backA) * k;
         if (way) {
           const x0 = SX(way.to), x1 = SX(way.from), len = x1 - x0;
-          row.back.scale.x = len; row.back.position.x = (x0 + x1) / 2;
+          row.path.position.x = x1;
+          row.arc.scale.x = -len;
+          row.curve.getPoint(motion ? (t * 0.8) % 1 : 0.5, row.spark.position);
+          row.spark.position.x *= -len;
+          row.back.scale.x = Math.abs(len); row.back.position.x = (x0 + x1) / 2;
           row.backTex.repeat.set(len / 3, 1);
-          for (const e of row.edges) { e.scale.x = len; e.position.x = (x0 + x1) / 2; }
+          for (const e of row.edges) { e.scale.x = Math.abs(len); e.position.x = (x0 + x1) / 2; }
           row.ghost.position.x = x1;
           if (motion && c && c.px && c.px.x - c.target.x > 0.05) row.backTex.offset.x += dt * 0.6;
         }
         busy ||= row.speed > 0.002 || off(row.hot, row.isHot ? 1 : 0) || off(row.glowA, row.key ? 1 : 0) || off(row.backA, way ? 1 : 0)
           || (motion && row.live && row.glowA > 0.01) || Boolean(way && motion && c && c.px && c.px.x - c.target.x > 0.05);
         const seen = row.backA > 0.01;
+        row.path.visible = seen;
+        row.arc.material.opacity = row.backA;
         for (const m of [row.back, ...row.edges, row.ghost]) m.visible = seen;
         row.backMat.opacity = row.edgeMat.opacity = row.ghostMat.opacity = row.backA;
         for (const p of row.pads) {
@@ -511,7 +563,9 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
           m.color.lerp(C_PAD[p.state] || C_PAD.todo, k);
           m.emissive.lerp(C_GLOW[p.state] || BLACK, k);
           m.emissiveIntensity = p.state === 'now' ? 0.7 + 0.35 * pulse : 0.6;
-          p.mesh.scale.y += (s - p.mesh.scale.y) * k;
+          const height = p.mesh.scale.y, next = height + (s - height) * k;
+          p.mesh.scale.y = off(next, s) ? next : s;
+          if (height !== p.mesh.scale.y) renderer.shadowMap.needsUpdate = true;
           p.mesh.position.y = BELT_Y + (PAD_H / 2) * p.mesh.scale.y;
           busy ||= offC(m.color, C_PAD[p.state] || C_PAD.todo) || offC(m.emissive, C_GLOW[p.state] || BLACK) || off(p.mesh.scale.y, s)
             || (motion && p.state === 'now');
@@ -521,6 +575,17 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
       // The words first: a lanes' rebuild above took each lane's label and status off the page, and only this puts them
       // back. Drawn after the floor, a WebGL draw that throws (three.js reading a shader's log from a context Safari
       // has lost, as on an iPad back from the background) left every lane's words off until a draw went through.
+      const next = state.camera || 'Command';
+      const target = next === 'Focus' ? crates.get(state.selected) : null;
+      const follow = target?.show ? target.obj : null;
+      const auto = state.auto && motion;
+      if (next !== preset || focus !== follow || follow || auto || orbit) {
+        preset = next;
+        focus = follow;
+        orbit = auto ? 0.48 * Math.sin(t * 0.32) : 0;
+        fit();
+      }
+      busy ||= Boolean(auto);
       labels.render(scene, cam);
       renderer.render(scene, cam);
       return !busy;

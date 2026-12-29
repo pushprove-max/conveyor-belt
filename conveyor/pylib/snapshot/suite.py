@@ -71,7 +71,7 @@ def surveyday(on, t):
 
 
 def surveystate(f):
-    """The survey for the Board's Test settings: {on, hour, last, next}; None where the shell prints nothing."""
+    """Survey settings for the Board, including the host clock's offset from UTC in minutes."""
     try:
         on, hour = surveyon(packtext(f, "test.survey")), packtext(f, "test.surveyHour")
     except PackError:
@@ -100,7 +100,10 @@ def surveystate(f):
                 break
         else:
             return None
-    return {"on": on, "hour": hour, "last": last, "next": nx}
+    # The scheduler reads localtime on this host, which can differ from the Board server.
+    if nx:
+        t = time.localtime(time.mktime(time.strptime(f"{nx} {hour}", "%Y-%m-%d %H")))
+    return {"on": on, "hour": hour, "last": last, "next": nx, "hostOffset": t.tm_gmtoff // 60}
 
 
 # lib/suiteplan.sh

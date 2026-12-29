@@ -1191,31 +1191,60 @@ swe_summarycli() {
   return 1
 }
 swe_summary() ( # <cli> <engine folder or empty> <A> <B> <facts>
-  local d
+  local d model effort=low start rc=0
+  case $1 in
+    claude) model=$(jq -er '.relnotes.model' <<<"$MODELDEFAULTS") || exit 1 ;;
+    codex) model=$(jq -er '.relnotesCodex' <<<"$MODELDEFAULTS") || exit 1 ;;
+    antigravity) model=gemini-3.8-flash; effort='' ;;
+  esac
   d=$(mktemp -d) || exit 1
   trap 'rm -rf "$d"' EXIT
   cd "$d" || exit 1
   set -o pipefail
+  start=$SECONDS
   { if [ -n "$2" ]; then printf 'Two versions of an engine that builds code changes'; else printf 'Two ways of building code changes (%s and %s)' "$3" "$4"; fi
-    printf ' ran one SWE-bench task; one resolved it and one did not. From these facts only, say in two or three plain sentences why the runs most likely went apart. Do not guess beyond the facts.\n\n'
+    printf ' ran one SWE-bench task; one resolved it and one did not. From these facts only, say in two or three plain sentences why the runs most likely went apart. Refer to the runs by name or outcome, never by side or order. Do not guess beyond the facts.\n\n'
     printf '%s\n' "$5"; } |
     case $1 in
-      claude) CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 timeout 300 claude -p --tools "" --setting-sources "" --strict-mcp-config --no-session-persistence ;;
-      codex) timeout 300 codex exec --ephemeral --skip-git-repo-check --ignore-user-config --sandbox read-only --disable shell_tool \
-        -c 'web_search="disabled"' -c 'hooks.PreToolUse=[{matcher=".*",hooks=[{type="command",command="exit 2"}]}]' - ;;
+      claude) CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 timeout 300 claude -p --model "$model" --effort "$effort" --output-format json \
+        --tools "" --setting-sources "" --strict-mcp-config --no-session-persistence > raw ;;
+      codex) timeout 300 codex exec --json -o answer -m "$model" -c "model_reasoning_effort=\"$effort\"" \
+        --ephemeral --skip-git-repo-check --ignore-user-config --sandbox read-only --disable shell_tool \
+        -c 'web_search="disabled"' -c 'hooks.PreToolUse=[{matcher=".*",hooks=[{type="command",command="exit 2"}]}]' - > err ;;
       antigravity)
         mkdir .agents && echo '{"mcpServers":{}}' > .agents/mcp_config.json &&
           jq -n --arg c "echo '{\"decision\":\"deny\"}'" '{summary:{PreToolUse:[{matcher:"*",hooks:[{type:"command", command:$c}]}]}}' > .agents/hooks.json || exit 1
-        agyexec 300 "" | jq -Rern "$AGYANSWER" ;;
-    esac
+        agyexec 300 "$model" > events ;;
+    esac || rc=$?
+  askspend bench "$1" "$d" "$model" "$effort" "$((SECONDS - start))" || exit 1
+  [ "$rc" = 0 ] || exit "$rc"
+  case $1 in
+    claude) jq -er 'select(.is_error != true) | .result | strings' raw ;;
+    codex) cat answer ;;
+    antigravity) jq -Rern "$AGYANSWER" events ;;
+  esac
 )
 # Two sides that both run an engine are told the engine changes to the stage where their runs went apart; for any
 # other two, changes is null. Each side's totals have cost, the list price of its results on those tasks (costsum: a
 # result kept before costs were has none, so it is unknown, never $0). steps: the stages whose engine files a commit
 # between the two sides changed, a task flipped or not (stagemap.sh's map of B's engine, in the order of a card's
 # stages); null when a side runs no engine or the map cannot be made.
-swe_diff() { # <A> <B> [--json]
+swe_diff() { # <A> <B> [--json] [--no-readings | --readings <task>...]
   local ca cb va vb ka kb d da db ids id fa fb st sm='' files=() flips='[]' ch why n e='' steps=null
+  local LC_ALL=C json='' wanted='*' opts=("${@:3}")
+  if [[ ${opts[0]:-} == --json ]]; then json=1; opts=("${opts[@]:1}"); fi
+  if (( ${#opts[@]} )); then
+    if [[ ${opts[0]} == --no-readings && ${#opts[@]} == 1 ]]; then wanted=''
+    elif [[ ${opts[0]} == --readings && ${#opts[@]} -gt 1 ]]; then
+      for id in "${opts[@]:1}"; do
+        [[ $id =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "conveyor: invalid task id: $id" >&2; return 2; }
+      done
+      wanted="${opts[*]:1}"
+    else
+      echo "usage: conveyor.sh bench swe diff <A> <B> [--json] [--no-readings | --readings <task>...]" >&2
+      return 2
+    fi
+  fi
   swe_side "$1" || return 1; ca=$SIDE_COMMIT; va=$SIDE_NAME; ka=$SIDE_KEY; swe_side "$2" || return 1; cb=$SIDE_COMMIT; vb=$SIDE_NAME; kb=$SIDE_KEY
   da=$SWE_DIR/results/$ka; db=$SWE_DIR/results/$kb
   ids=$(comm -12 <(cd "$da" 2>/dev/null && ls -- *.json 2>/dev/null | sort) <(cd "$db" 2>/dev/null && ls -- *.json 2>/dev/null | sort) | sed 's/\.json$//')
@@ -1231,7 +1260,9 @@ swe_diff() { # <A> <B> [--json]
         | sort_by(. as $s | $o | index($s) // 99)') || steps=null
   else sm=''
   fi
-  d=$SWE_DIR/diff/$ka/$kb; mkdir -p "$d"
+  # Only the reading is shared. Keep the facts and changes in the order requested.
+  if [[ $ka < $kb ]]; then d=$SWE_DIR/diff/$ka/$kb; else d=$SWE_DIR/diff/$kb/$ka; fi
+  [ -z "$wanted" ] || mkdir -p "$d" || return 1
   while IFS= read -r id; do
     fa=$(cat "$da/$id.json"); fb=$(cat "$db/$id.json")
     [ "$(jq -n --argjson a "$fa" --argjson b "$fb" '$a.resolved == $b.resolved')" = false ] || continue
@@ -1242,7 +1273,8 @@ swe_diff() { # <A> <B> [--json]
     [ "$ch" = null ] || [ ${#files[@]} = 0 ] || ch=$(git -C "$e" log --format='%h%x09%s' "$ca...$cb" -- "${files[@]}" 2>/dev/null | jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {commit: .[0], title: .[1]})')
     n=$(jq -nc --arg t "$id" --arg s "$st" --argjson a "$fa" --argjson b "$fb" --argjson ch "$ch" --arg va "$va" --arg vb "$vb" "$SWE_STAGE"'
       {task: $t, apart: $s, a: ($a | facts), b: ($b | facts), changes: $ch, versions: [$va, $vb]}')
-    if [ -s "$d/$id.txt" ]; then why=$(cat "$d/$id.txt")
+    if [[ $wanted != '*' && " $wanted " != *" $id "* ]]; then why=''
+    elif [ -s "$d/$id.txt" ]; then why=$(cat "$d/$id.txt")
     else
       if [[ ! -v cli ]]; then cli=$(swe_summarycli) || cli=''; fi
       why=''
@@ -1262,17 +1294,18 @@ swe_diff() { # <A> <B> [--json]
     | ($ra | length) as $n | ($ra | tot) as $ta | ($rb | tot) as $tb | noised($n) as $dd
     | {a: {version: $va, commit: ($ca | c), totals: $ta}, b: {version: $vb, commit: ($cb | c), totals: $tb}, tasks: $n,
        same: [$ra[] | .task] - [$f[] | .task], flipped: $f, steps: $steps, noise: $noise, withinNoise: ((($ta.resolved - $tb.resolved) | fabs) < $dd)}')
-  [ "${3:-}" != --json ] || { printf '%s\n' "$j"; return; }
-  jq -r --arg e "$e" '"\(.a.version) against \(.b.version) on the \(.tasks) tasks both ran:",
+  [ -z "$json" ] || { printf '%s\n' "$j"; return; }
+  jq -r --arg wanted "$wanted" --arg e "$e" '"\(.a.version) against \(.b.version) on the \(.tasks) tasks both ran:",
     "  \(.a.version): \(.a.totals.resolved) resolved, \(.a.totals.sessions) sessions, \(.a.totals.tokens) tokens, \(.a.totals.minutes) minutes",
     "  \(.b.version): \(.b.totals.resolved) resolved, \(.b.totals.sessions) sessions, \(.b.totals.tokens) tokens, \(.b.totals.minutes) minutes",
     "  \(.noise)\(if .withinNoise then "; this difference is within the noise" else "; this difference is past the noise" end).",
     "  The same in both: \(.same | length) task(s)\(if .same == [] then "" else ": \(.same | join(", "))" end). Flipped: \(.flipped | length).",
-    (.flipped[] | "", "\(.task): \(if .a.resolved then "resolved by \(.versions[0]) only" else "resolved by \(.versions[1]) only" end); the runs went apart at: \(.apart)",
+    (.flipped[] | .task as $task | "", "\(.task): \(if .a.resolved then "resolved by \(.versions[0]) only" else "resolved by \(.versions[1]) only" end); the runs went apart at: \(.apart)",
       "  \(.versions[0]): sessions \(.a.sessions), tokens \(.a.tokens), minutes \(.a.minutes), fix rounds \(.a.fixRounds), test \(.a.test // "none"), blocked \(.a.blocked // "no")\(if .a.findings != [] then ", findings: \(.a.findings | join(" | "))" else "" end)",
       "  \(.versions[1]): sessions \(.b.sessions), tokens \(.b.tokens), minutes \(.b.minutes), fix rounds \(.b.fixRounds), test \(.b.test // "none"), blocked \(.b.blocked // "no")\(if .b.findings != [] then ", findings: \(.b.findings | join(" | "))" else "" end)",
       "  Engine changes to the \(.apart) stage between them: \(if .changes == null and $e == "" then "none to show (they are not two versions of the engine)" elif .changes == null then "unknown (the stage map could not be made)" elif .changes == [] then "none" else (.changes | map("\(.commit) \(.title)") | join("; ")) end)",
-      "  The model'"'"'s reading (from the facts above only): \(.reading // "none: the model call failed")")' <<<"$j"
+      (if $wanted == "*" or ($wanted | split(" ") | index($task)) then
+        "  The model'"'"'s reading (from the facts above only): \(.reading // "none: the model call failed")" else empty end))' <<<"$j"
 }
 swe_main() {
   local n='' eng=main named='' arms=() a k set=''
@@ -1283,7 +1316,7 @@ swe_main() {
     history) [ $# = 1 ] && { swe_history; return; } ;;
     show) [ $# = 2 ] && { swe_show "$2"; return; } ;;
     versions) [ $# = 1 ] && { SWE_VERSIONS=$(swe_versions) && swe_board && printf '%s\n' "$SWE_VERSIONS"; return; } ;;
-    diff) { [ $# = 3 ] || { [ $# = 4 ] && [ "$4" = --json ]; }; } && { swe_diff "$2" "$3" "${4:-}"; return; } ;;
+    diff) [ $# -ge 3 ] && { shift; swe_diff "$@"; return; } ;;
     arms) shift; swe_arms "$@"; return ;;
     runs) [ $# -ge 3 ] && [[ $2 =~ ^(archive|restore|delete)$ ]] && { shift; swe_runs "$@"; return; } ;;
   esac
@@ -1298,7 +1331,7 @@ swe_main() {
   if [ -n "$n" ] && [ -n "$named" ]; then
     k=''; for a in "${arms[@]}"; do [ "$(swe_arm "$a" | jq -r .kind)" = agent ] || k=1; done; [ -n "$k" ] || n=''
   fi
-  [ -n "$n" ] || { echo "usage: conveyor.sh bench swe <1-$(swe_conf .tasks)> [--arm <arm>]... [--solo] [--engine <version | commit>] [--settings <json>] [--again] [--task <id>] | bench swe arms [check [--settings <json>] <arm>...] | bench swe arms save <name> <spec json> | bench swe arms show <id> | bench swe stop [<run id>] | bench swe runs archive|restore|delete <run>... | bench swe results [--json] | bench swe history | bench swe show <run> | bench swe diff <A> <B> [--json] | bench swe versions" >&2; return 2; }
+  [ -n "$n" ] || { echo "usage: conveyor.sh bench swe <1-$(swe_conf .tasks)> [--arm <arm>]... [--solo] [--engine <version | commit>] [--settings <json>] [--again] [--task <id>] | bench swe arms [check [--settings <json>] <arm>...] | bench swe arms save <name> <spec json> | bench swe arms show <id> | bench swe stop [<run id>] | bench swe runs archive|restore|delete <run>... | bench swe results [--json] | bench swe history | bench swe show <run> | bench swe diff <A> <B> [--json] [--no-readings | --readings <task>...] | bench swe versions" >&2; return 2; }
   swe_settings "$set" || return
   mapfile -t arms < <(printf '%s\n' "${arms[@]}" | awk '!seen[$0]++')
   swe_run "$n" "$eng" "${arms[@]}"

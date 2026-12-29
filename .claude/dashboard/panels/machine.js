@@ -21,7 +21,10 @@
   // A state is said in the Board's words: its record's name for an unread record is not one of them, and the
   // all-projects limit's chip is the machine head's (head.js).
   const WORDS = new Map([['control record unreadable', 'Settings not read'], [LIMIT, 'Paused by the all-projects daily limit']]);
-  const cap1 = (s) => WORDS.get(s) || s.charAt(0).toUpperCase() + s.slice(1);
+  function stateLabel(state) {
+    const label = window.DASH_APP.stateLabel(state);
+    return WORDS.get(state) || label.charAt(0).toUpperCase() + label.slice(1);
+  }
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   // The share of the all-projects daily limit where no project starts a new card (machinedaywhy(),
   // conveyor/lib/records.sh): All projects' bar and Machine Pulse (parts/ct-shell.js) put their mark there.
@@ -47,7 +50,7 @@
     const list = names.map(String);
     return isGroup && list.length > 1 ? list : [list[0]];
   };
-  window.DASH_MACHINE_RULES = { limitedRepos, meterOver, foremanLinks, PAUSE_AT };
+  window.DASH_MACHINE_RULES = { limitedRepos, meterOver, foremanLinks, PAUSE_AT, stateLabel };
 
   // Its rules as the Board's facts (ctx.text): the priorities it builds and the labels it never builds as measures,
   // follow-ups on or off as a chip.
@@ -95,7 +98,7 @@
     // with no price a chip of their own.
     const slots = measure('Cards at once', num(p.used) ? String(p.used) : '—', num(p.cap) ? String(p.cap) : null);
     slots.classList.add('project-slots');
-    head.append(name, ctx.chip(p.state ? cap1(p.state) : 'State not read', STATE[p.state] || 'warn'), slots,
+    head.append(name, ctx.chip(p.state ? stateLabel(p.state) : 'State not read', STATE[p.state] || 'warn'), slots,
       measure('Landed today', num(p.landedToday) ? String(p.landedToday) : '—'), measure('Cost today', ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0)));
     if (num(p.todayLeftOut) && p.todayLeftOut > 0) head.append(ctx.chip(`${p.todayLeftOut} ${p.todayLeftOut === 1 ? 'step has' : 'steps have'} no price`, 'warn'));
     li.append(head);
@@ -138,7 +141,7 @@
     head.append(h('span', 'title', f.group ? `Foreman of the group ${names.join(', ')}` : `Foreman of ${names[0]}`));
     names.forEach((r) => head.append(ctx.tag(r)));
     // Its project (one of its group) the all-projects limit paused: the limit's chip, as on the project's section.
-    if (names.some((r) => limited.has(r))) head.append(ctx.chip(cap1(LIMIT), STATE[LIMIT]));
+    if (names.some((r) => limited.has(r))) head.append(ctx.chip(stateLabel(LIMIT), STATE[LIMIT]));
     const meta = h('p', 'row-meta');
     if (f.held) {
       head.append(ctx.chip('A session holds the role', 'ok'));
@@ -319,7 +322,7 @@
     // Enter and Save send the same way: only a change, with no Save out, and Save goes off until the answer.
     const send = () => { if (!changed()) return; save.disabled = true; apSave(ctx, again, AP.draft); };
     field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
-    money.append(h('span', 'board-from', '$'), field);
+    money.append(h('span', 'board-from', '$'), window.DASH_APP.usd.stepper(h, field, 'All-projects daily limit', 10));
     save.type = 'button'; save.dataset.act = 'allp-save'; save.disabled = !changed();
     save.addEventListener('click', send);
     const line = h('div', 'allp-line'), label = h('label', 'board-label', 'All-projects daily dollar limit'), note = h('span', 'board-note', AP.note);
@@ -352,7 +355,7 @@
       body.firstChild ? table : h('span', 'board-from', `No project on ${ctx.machine} yet.`));
   }
   // ---- Machine-wide Conveyor updates and version pin (Rules -> All projects) ----
-  const UP = { winDraft: null, note: '', busy: false, sentPol: null };
+  const UP = { winDraft: null, note: '', busy: false, sentPol: {} };
   const updApiOf = () => window.DASH_APP.update || null;
   const updRulesOf = () => window.UPDATE_RULES || null;
 
@@ -372,8 +375,8 @@
 
   function updPolicyOf(R, cu) {
     const base = R.policyDetailsOf(cu);
-    if (!UP.sentPol) return base;
-    const out = { ...base, ...UP.sentPol };
+    const out = { ...base };
+    for (const [key, sent] of Object.entries(UP.sentPol)) out[key] = sent.value;
     const parts = out.windowUtc.split('-');
     if (parts.length === 2) { out.winStart = parts[0]; out.winEnd = parts[1]; }
     return out;
@@ -397,8 +400,14 @@
   }
 
   function updWindowLine(h, ctx, pol, admin, again, sendPol) {
-    const line = h('div', 'upd-rules-line');
-    const draft = UP.winDraft || { start: pol.winStart, end: pol.winEnd };
+    const line = h('div', 'upd-rules-line upd-window');
+    const z = window.DASH_APP.schedule(), form = window.DASH_APP.form();
+    const draft = UP.winDraft || { start: z.local(pol.winStart), end: z.local(pol.winEnd), form };
+    if (draft.form !== form) {
+      if (draft.utcStart) draft.start = z.local(draft.utcStart);
+      if (draft.utcEnd) draft.end = z.local(draft.utcEnd);
+      draft.form = form;
+    }
     const keepDraft = () => { UP.winDraft = UP.winDraft || { ...draft }; return UP.winDraft; };
     const sIn = h('input', 'field upd-win-in');
     sIn.id = 'upd-win-start';
@@ -406,45 +415,56 @@
     sIn.value = draft.start;
     sIn.disabled = !admin || UP.busy;
     sIn.dataset.act = 'upd-win-start';
-    sIn.setAttribute('aria-label', 'Window start UTC');
+    sIn.setAttribute('aria-label', `Window start ${z.abbr}`);
     const eIn = h('input', 'field upd-win-in');
     eIn.id = 'upd-win-end';
     eIn.type = 'text';
     eIn.value = draft.end;
     eIn.disabled = !admin || UP.busy;
     eIn.dataset.act = 'upd-win-end';
-    eIn.setAttribute('aria-label', 'Window end UTC');
+    eIn.setAttribute('aria-label', `Window end ${z.abbr}`);
     const save = h('button', 'btn btn-quiet btn-sm', 'Save window');
     save.type = 'button';
     save.dataset.act = 'upd-win-save';
     const dirty = () => {
       const d = UP.winDraft;
-      return Boolean(d && (d.start.trim() !== pol.winStart || d.end.trim() !== pol.winEnd));
+      return Boolean(d && (d.utcStart !== pol.winStart || d.utcEnd !== pol.winEnd));
     };
     save.disabled = !admin || UP.busy || !dirty();
     const onType = () => {
       const d = keepDraft();
       d.start = sIn.value;
       d.end = eIn.value;
+      d.utcStart = z.host(d.start);
+      d.utcEnd = z.host(d.end);
       save.disabled = !admin || UP.busy || !dirty();
     };
     sIn.addEventListener('input', onType);
     eIn.addEventListener('input', onType);
     const submitWin = () => {
-      const chk = updRulesOf().validateWindow(sIn.value, eIn.value);
+      const chk = updRulesOf().validateWindow(z.host(sIn.value), z.host(eIn.value), { utc: (v) => v });
       if (!chk.ok) { UP.note = `Not saved: ${chk.error}`; again(); return; }
-      sendPol({ windowUtc: chk.windowUtc }, `Saved quiet window ${chk.windowUtc} UTC.`, () => { UP.winDraft = null; });
+      sendPol({ windowUtc: chk.windowUtc }, 'Saved quiet window.', () => { UP.winDraft = null; });
     };
     save.addEventListener('click', submitWin);
     [sIn, eIn].forEach((inp) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !save.disabled) { e.preventDefault(); submitWin(); } }));
-    line.append(sIn, h('span', 'ct-muted', 'to'), eIn, h('span', 'ct-muted upd-sub', 'UTC'), save);
+    const label = h('span', 'ct-muted upd-sub', 'Window (');
+    label.append(window.DASH_APP.zoneLink(), ')');
+    const info = h('span', 'ct-muted upd-sub upd-zone', 'Shown in your timezone: ');
+    info.append(h('strong', null, z.id), ' ', h('span', 'ct-mono', `(${z.abbr} · ${window.DASH_APP.timezone().offset})`));
+    if (z.abbr !== 'UTC') info.append(' · ', h('span', 'ct-mono', `${pol.windowUtc} UTC`), ' on host');
+    info.append(' · ', window.DASH_APP.zoneLink('Change in Account & Security'));
+    line.append(label, sIn, h('span', 'ct-muted', 'to'), eIn, save, info);
     return line;
   }
 
   function updPolicyRow(cu, R, ctx, admin, again) {
     const h = ctx.h, api = updApiOf(), pol = updPolicyOf(R, cu), off = !admin || UP.busy;
     const sendPol = (patch, msg, onOk) => updPost(ctx, again, 'api/update/policy', patch, msg, () => {
-      UP.sentPol = { ...(UP.sentPol || {}), ...patch };
+      const before = R.policyDetailsOf(cu);
+      for (const [key, value] of Object.entries(patch)) {
+        UP.sentPol[key] = { value, was: before[key], msg };
+      }
       if (onOk) onOk();
     });
     const status = R.rulesStatusChipOf(cu);
@@ -462,6 +482,7 @@
       modeLine.append(chk, openV);
     }
     const items = [modeLine];
+    if (status.error) items.push(ctx.text.fill(h('span', 'board-note'), status.error, null, new Set(), 'declined'));
     if (!admin) items.push(h('span', 'upd-admin-lock', 'Read-only: signed in as a member. An admin manages Conveyor updates.'));
     if (pol.mode !== 'off') {
       const chLine = h('div', 'upd-rules-line');
@@ -471,7 +492,7 @@
       if (pol.mode === 'auto') {
         const wLine = h('div', 'upd-rules-line');
         wLine.append(h('span', 'upd-rules-label', 'When to restart'), updSeg(h, 'Auto-update restart timing', [['idle', 'When idle'], ['window', 'Quiet window']], pol.when, off, 'upd-when',
-          (v) => sendPol({ when: v }, `Saved restart timing: ${v === 'window' ? 'Quiet window (UTC)' : 'When idle'}.`)));
+          (v) => sendPol({ when: v }, `Saved restart timing: ${v === 'window' ? 'Quiet window' : 'When idle'}.`)));
         items.push(wLine);
         if (pol.when === 'window') items.push(updWindowLine(h, ctx, pol, admin, again, sendPol));
       }
@@ -541,7 +562,7 @@
   function allProjectsKey(d, ctx, cu, admin) {
     const rows = projectsOf(d).map((p) => [p.repo, p.rules && p.rules.dayusd]);
     const on = AP.draft ? AP.draft.on : spendSetOf(d) !== null;
-    return JSON.stringify([d.dayUsd, d.state, num(d.todayUsd), rows,
+    return JSON.stringify([d.dayUsd, d.state, num(d.todayUsd), rows, window.DASH_APP.form(),
       ctx.machine, on, AP.sent, AP.note, admin, UP.note, UP.busy, UP.sentPol, Boolean(UP.winDraft), cu]);
   }
 
@@ -580,9 +601,13 @@
     // The limit saved stays shown until a part reads another limit than the one it was saved over.
     AP.read = num(d.dayUsd) ? d.dayUsd : 0;
     if (AP.sent && AP.read !== AP.sent.was) AP.sent = null;
-    if (UP.sentPol && cu && R) {
+    if (cu && R) {
       const incoming = R.policyDetailsOf(cu);
-      if (Object.entries(UP.sentPol).every(([k, v]) => incoming[k] === v)) UP.sentPol = null;
+      for (const [key, sent] of Object.entries(UP.sentPol)) {
+        if (incoming[key] === sent.was && incoming[key] !== sent.value) continue;
+        if (UP.note === sent.msg) UP.note = '';
+        delete UP.sentPol[key];
+      }
     }
     // Keep the latest snapshot for handlers wired during an earlier full draw.
     AP_LAST.set(el, { d, ctx });
@@ -598,11 +623,10 @@
     };
     const top = h('p', 'allp-top'), box = h('div', 'allp'), addBtn = addProjectBtn(ctx);
     top.append(ctx.chip('This machine', 'info'), h('span', 'board-from', 'Settings for every project this machine runs'), ...(addBtn ? [addBtn] : []));
-    box.append(apLimit(d, ctx, again));
+    const path = h('p', 'board-from');
+    path.append('The limit is in the host file on ', ctx.machine, '. The default path is ', h('code', null, '~/.config/conveyor/host.json'), '.');
+    box.append(apLimit(d, ctx, again), path, apOwn(d, ctx));
     if (cu && R) box.append(updPolicyRow(cu, R, ctx, admin, again), updPinRow(cu, R, ctx, admin, again));
-    box.append(apOwn(d, ctx),
-      apRow(ctx, h('span', 'board-label', 'Where it is kept'), 'So every project\'s loop on this machine reads the same limit.',
-        h('span', 'board-from', `The host file of ${ctx.machine}. Another machine keeps its own limit.`)));
     el.replaceChildren(top, box);
     ctx.textParts(el);  // the build machine's answer in the note: a `name` in it as a code span
     restoreFocus(el, ctx, held);

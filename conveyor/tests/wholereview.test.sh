@@ -264,12 +264,14 @@ t_wholereviewage() {
 t_wholereviewpin() {
   setup '[]'; wrparts
   # shellcheck disable=SC2016 # expanded in the engine shell
-  WR7=$WR7 fx_in 'reviewed() {
+  WR7=$WR7 fx_in "$(declare -f wrturns)"'
+    reviewed() {
       ev_signal reviewing && ev_wait release || return 1
-      echo "VERDICT: GO" > "$1.review"; echo "{}"
+      printf "%s\n" "[P1] a.txt:1 the page never gets the data. Proof: nothing writes it" "VERDICT: NO-GO" > "$1.review"
+      echo "{}"
     }
     ev_open release
-    ( umbrellas "$WR7"; wait "$wrpid" ) & reader=$!
+    wrturns "$WR7" & reader=$!
     ev_wait reviewing || exit 1
     declare -A mine=() kids=()
     eventkind=timer serve=1 reviver="" archiver="" scanner="" recorddir=$STUB
@@ -283,7 +285,7 @@ t_wholereviewpin() {
     dispatchpick || exit 1
     ev_signal release && wait "$reader"'
   [ -e "$STUB/picked" ] || fail "restart skipped the idle pick while the reader held the review lock"
-  [ "$RC" = 0 ] && jq -e '.result == "none"' "$ST/whole.jsonl" >/dev/null ||
+  [ "$RC" = 0 ] && jq -e '.result == "kept" and (.followups[0] | startswith("#"))' "$ST/whole.jsonl" >/dev/null ||
     fail "restart interrupted the reader before it saved the review: $(cat "$T/$CASE/run.out")"
 }
 

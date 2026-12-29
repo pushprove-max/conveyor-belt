@@ -181,7 +181,7 @@ t_fileeachclosefds() {
 }
 
 # Bug it catches: fileeach() replaced HOME with a missing /tmp/conveyor-path.*.home under tracing without exporting
-# CARGO_HOME and RUSTUP_HOME, so guardrs.test.sh failed to find cargo installed under ~/.cargo/bin on the Test step.
+# CARGO_HOME and RUSTUP_HOME, so a Rust test failed to find cargo installed under ~/.cargo/bin on the Test step.
 t_fileeachcargo() {
   local d=$T/$CASE rc out
   mkdir -p "$d/h1/.cargo" "$d/h1/.rustup" "$d/h2" "$d/deps" "$d/custom-c" "$d/custom-r" || fail "setup"

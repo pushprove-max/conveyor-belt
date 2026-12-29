@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, act, ruled, rulesP, issuesP, key } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { coreOf, v2 } from './dashboard-view.ct2-helpers.mjs';
 
 // The Rules part at <cap> cards at once (the record's), with its lanes (undefined: no key) and laneLend, and its queue:
 // #21 pinned, a review follow-up #20, #22, and a ready Tests page card; more(part), when given, changes it further.
@@ -38,6 +38,13 @@ const lane = (w, n) => act(row(w), `lane-${n}`);
 const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map(({ body: { undoes, ...b } }) => b); };
 // A change sends a lane for each card at once, Card 1 first: the lanes it changes, null for each other (`lanes edit`).
 const lanesSent = (edit) => [{ action: 'lanes', args: ['edit', JSON.stringify(edit)], repo: 'sample' }];
+
+test('Add lane raises Cards at once without replacing the existing lanes or their kinds', async () => {
+  const w = shownWith(2, [['issue'], ['test']], true);
+  const add = act(ruled(w), 'lanes-add');
+  assert.equal(add.hidden, false);
+  assert.deepEqual(await sent(w, () => add.click()), [{ action: 'cap', args: ['3'], repo: 'sample' }]);
+});
 // Its Undo sends the lanes it changes back, from the lanes the host answered the change with (`lanes edit ... from`).
 const undoSent = (edit, held) => [{ action: 'lanes', args: ['edit', JSON.stringify(edit), 'from', JSON.stringify(held)], repo: 'sample' }];
 // A starting shape sends every lane drawn, from the record's lanes as the snapshot has them: the same form.
@@ -535,8 +542,48 @@ test('Rules lanes: live snapshot refresh at cap 1 keeps queue and link nodes in 
   assert.equal(q1.querySelector('li.lanes-q[data-issue="22"] a[href]'), a1, 'cap-1 queued link keeps its node');
 });
 
-// Bug it catches: Quiet hours (UTC) missing from Rules > Belt & lanes, sent invalid or equal-bound windows, or failed
+test('Refused Undo must not freeze Last change here in the old quiet hours zone and clock', async () => {
+  const w = shownWith(2, [[], []], false, (r) => { r.control.rules.quiet = null; });
+  const row = () => rulesP(w).querySelector('[data-rule="quiet"]');
+  const input = act(row(), 'quiet-window');
+  input.value = '10:00 PM-6:00 AM';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  let quiet = '03:00-11:00';
+  w.reply = { ok: true, status: 200, text: async () => JSON.stringify({ mode: 'run', rules: { quiet } }) };
+  await sent(w, () => act(row(), 'quiet-save').click());
+  const last = () => rulesP(w).querySelector('.rules-last');
+  assert.match(last().textContent, /Quiet hours 10:00 PM-6:00 AM EST/);
+  quiet = '04:00-12:00';  // Another tab saved a different window.
+  await sent(w, () => act(last(), 'undo').click());
+  await settle();
+  assert.equal(last().querySelector('button'), null);
+  const app = coreOf(w);
+  app.change(() => { app.prefs.timezone = 'Asia/Tokyo'; app.prefs.time = '24-hour'; });
+  assert.match(last().textContent, /Quiet hours 12:00-20:00 GMT\+9/);
+});
+
+test('Changing timezone from Quiet hours must convert the visible draft and retain its UTC endpoints', async () => {
+  const w = shownWith(2, [[], []], false, (r) => { r.control.rules.quiet = '02:00-06:00'; });
+  const qrow = () => rulesP(w).querySelector('[data-rule="quiet"]');
+  const input = () => act(qrow(), 'quiet-window');
+  assert.equal(input().value, '9:00 PM-1:00 AM');
+  input().value = '11:30 PM-1:30 AM';
+  input().dispatchEvent(new w.Event('input', { bubbles: true }));
+  w.meReply = { ok: true, json: async () => ({ user: 'member', role: 'member' }) };
+  qrow().querySelector('.zone-link').click();
+  await settle();
+  await settle();
+  const select = w.document.getElementById('acct-tz-select');
+  select.value = 'Asia/Tokyo';
+  select.dispatchEvent(new w.Event('change'));
+  assert.equal(input().value, '1:30 PM-3:30 PM');
+  assert.deepEqual(await sent(w, () => act(qrow(), 'quiet-save').click()),
+    [{ action: 'rules', args: ['quiet=04:30-06:30'], repo: 'sample' }]);
+});
+
+// Bug it catches: Local quiet hours missing from Rules > Belt & lanes, sent invalid or equal-bound windows, or failed
 // to send quiet=HH:MM-HH:MM and quiet=off.
+// Sending the user's evening as UTC would pause picks five hours early on the fixture clock.
 test('Rules quiet hours: renders under Belt & lanes, validates, saves, and turns off', async () => {
   const w = shownWith(2, [[], []], false, (r) => { r.control.rules.quiet = null; });
   const qrow = () => rulesP(w).querySelector('.rules-row[data-rule="quiet"]');
@@ -549,12 +596,20 @@ test('Rules quiet hours: renders under Belt & lanes, validates, saves, and turns
   input.dispatchEvent(new w.Event('input', { bubbles: true }));
   assert.deepEqual(await sent(w, () => act(qrow(), 'quiet-save').click()), [], 'equal start/end is refused client-side');
 
-  input.value = '22:00-06:00';
+  input.value = '10:00 PM-6:00 AM';
   input.dispatchEvent(new w.Event('input', { bubbles: true }));
-  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ mode: 'run', rules: { quiet: '22:00-06:00' } })) };
-  assert.deepEqual(await sent(w, () => act(qrow(), 'quiet-save').click()), [{ action: 'rules', args: ['quiet=22:00-06:00'], repo: 'sample' }]);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ mode: 'run', rules: { quiet: '03:00-11:00' } })) };
+  assert.deepEqual(await sent(w, () => act(qrow(), 'quiet-save').click()), [{ action: 'rules', args: ['quiet=03:00-11:00'], repo: 'sample' }]);
+  assert.equal(act(qrow(), 'quiet-window').value, '10:00 PM-6:00 AM');
   assert.ok(act(qrow(), 'quiet-off'), 'Off button appears when quiet hours are active');
+  // Last change here used to show the host window, or keep the clock format in use at save time.
+  const last = () => rulesP(w).querySelector('.rules-last-what').textContent;
+  assert.match(last(), /Quiet hours 10:00 PM-6:00 AM EST/);
+  const app = coreOf(w);
+  assert.deepEqual(await sent(w, () => app.change(() => { app.prefs.time = '24-hour'; })), [{ time: '24-hour' }]);
+  assert.match(last(), /Quiet hours 22:00-06:00 EST/);
 
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ mode: 'run', rules: { quiet: null } })) };
   assert.deepEqual(await sent(w, () => act(qrow(), 'quiet-off').click()), [{ action: 'rules', args: ['quiet=off'], repo: 'sample' }]);
+  assert.match(last(), /Quiet hours off/);
 });

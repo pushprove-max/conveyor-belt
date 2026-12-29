@@ -5,10 +5,35 @@
 // dashboard-view.helpers.mjs (the snapshot) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
 import { T0, CONTROL, full, iso, clone, next, inCol, cases } from './dashboard-view.helpers.mjs';
-import { v2, two, showAt, shown } from './dashboard-view.ct2-helpers.mjs';
+import { coreOf, v2, two, showAt, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const DAY = 86400000;
+
+test('Quiet-hours pause chips and reasons must follow the chosen zone and clock instead of showing UTC', () => {
+  const d = two(), state = 'paused by quiet hours (until 11:00 UTC)';
+  d.panels.board.data.state = state;
+  d.panels.machine.data.projects[0].state = state;
+  const w = v2({ query: '?tab=overview&view=board' });
+  next(w, d);
+  const bar = () => shown(w, 'board-loop').querySelector('.board-state');
+  assert.equal(bar().dataset.state, state);
+  assert.equal(bar().textContent.match(/until 6:00 AM EST/g)?.length, 2);
+  // The project scope menu used to show the engine's UTC text even when the bar showed local time.
+  const scope = w.document.getElementById('pill-scope');
+  scope.click();
+  const row = () => w.document.querySelector('#scope-pop [data-project="sample"]');
+  assert.match(row().textContent, /2\/3 · paused by quiet hours \(until 6:00 AM EST\)/);
+  row().focus();
+  const app = coreOf(w);
+  app.change(() => { app.prefs.timezone = 'Asia/Tokyo'; app.prefs.time = '24-hour'; });
+  assert.equal(w.document.activeElement, row());
+  assert.match(row().textContent, /until 20:00 GMT\+9/);
+  scope.click();
+  assert.equal(bar().textContent.match(/until 20:00 GMT\+9/g)?.length, 2);
+  const project = shown(w, 'machine').querySelector('.project[data-project="sample"]');
+  assert.equal(project.textContent.match(/until 20:00 GMT\+9/g)?.length, 2);
+});
 
 // Bug it catches: an issue the page never drew (#99, queued two days ago while another project was shown), held by an
 // answer from another tab that came then, moved into Held with no hold time: under Time in column it took its old

@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shlex
+import sys
 import threading
 import time
 import unicodedata
@@ -50,13 +51,32 @@ BENCH_LIMIT = 90       # GET /bench: dashboard.sh --bench's one ssh command (its
 ANSWER_KEYS = {'id', 'answer', 'askedAt', 'repo'}
 DECISION_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$')
 ASKED_AT = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
-# The same log ruling-log.sh appends to, under the same flock(2) lock on the file.
-RULINGS = os.environ.get('CONVEYOR_RULING_LOG') or os.path.expanduser('~/.claude/rulings/conveyor.jsonl')
+# Keep login and unsent records in their original folder when the ruling log moves.
+_LOG_OVERRIDE = os.environ.get('CONVEYOR_RULING_LOG')
+_BOARD_STORE = os.path.dirname(_LOG_OVERRIDE) if _LOG_OVERRIDE else os.path.expanduser('~/.claude/rulings')
+
+
+def rulings_path(board_main):
+    """Resolve the picker log only when the Board writes a ruling."""
+    if _LOG_OVERRIDE:
+        return _LOG_OVERRIDE
+    conveyor_dir = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'conveyor')
+    if conveyor_dir not in sys.path:
+        sys.path.insert(0, conveyor_dir)
+    from pylib.control.core import rulings_log
+    try:
+        path = rulings_log(board_main())
+    except ValueError as e:
+        raise OSError(f'cannot locate the ruling log: {e}') from e
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    return path
+
+
 # Records an earlier version kept for an answer it could not pass on to main; none is written now.
-UNSENT = os.path.join(os.path.dirname(RULINGS), 'dashboard-unsent')
+UNSENT = os.path.join(_BOARD_STORE, 'dashboard-unsent')
 ET = zoneinfo.ZoneInfo('America/New_York')
-# The login. The store and the certificate sit beside the ruling log, outside the served folder.
-AUTH = os.environ.get('CONVEYOR_DASHBOARD_AUTH') or os.path.join(os.path.dirname(RULINGS), 'dashboard-auth.json')
+# The login store and certificate stay outside the served folder.
+AUTH = os.environ.get('CONVEYOR_DASHBOARD_AUTH') or os.path.join(_BOARD_STORE, 'dashboard-auth.json')
 TLS = os.path.join(os.path.dirname(AUTH), 'dashboard-tls')
 CERT, KEY = os.path.join(TLS, 'cert.pem'), os.path.join(TLS, 'key.pem')
 AUDIT = os.path.join(os.path.dirname(AUTH), 'dashboard-audit.jsonl')
@@ -144,7 +164,7 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # or bench (the Benchmarks tab: Start, Stop, List versions, an arm's preflight, an arm saved, Compare, and Archive,
 # Restore and Delete of runs: `conveyor.sh bench swe <n> [--solo | [--arm <arm>]... [--task <id>] [--engine <version>]] [--settings
 # <json>] [--again] | stop [<run id>] | runs archive|restore|delete <run id>... | versions | arms check
-# [--settings <json>] <arm>... | arms save <name> <spec json> | diff <A> <B> [--json]`, an arm being a host arm's name or
+# [--settings <json>] <arm>... | arms save <name> <spec json> | diff <A> <B> [--json] [--no-readings | --readings <task>...]`, an arm being a host arm's name or
 # a saved revision's ID; Start and a check answer their receipt; an admin's alone),
 # or card-issue (Landed today's File on GitHub on a landed card with no GitHub issue, by its card id: `conveyor.sh
 # cardissue <card id>`, which answers the issue's address),
@@ -446,7 +466,11 @@ def bench_args_ok(v):
         return (3 <= n <= 2 + BENCH_RUNS_MAX and v[1] in ('archive', 'restore', 'delete')
                 and all(BENCH_RUN.fullmatch(x) for x in v[2:]))
     if v[:1] == ['diff']:
-        return n in (3, 4) and all(BENCH_SIDE.fullmatch(x) for x in v[1:3]) and v[3:] in ([], ['--json'])
+        if n < 3 or not all(BENCH_SIDE.fullmatch(x) for x in v[1:3]):
+            return False
+        rest = v[4:] if v[3:4] == ['--json'] else v[3:]
+        return rest in ([], ['--no-readings']) or (
+            rest[0] == '--readings' and len(rest) > 1 and all(BENCH_SIDE.fullmatch(t) for t in rest[1:]))
     if v[:2] == ['arms', 'save']:
         return n == 4 and bench_spec_ok(v[2], v[3])
     if v[:2] == ['arms', 'check']:

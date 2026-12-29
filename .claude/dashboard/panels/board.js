@@ -403,7 +403,7 @@
   function projectState(d, h) {
     // What the next pick does, and who stopped the picks (why: in one line, with how to start them again), as Start now says it too.
     const { st, why } = pickState();
-    const [said, tone] = STATES[st] || [String(st || 'not read'), 'quiet'];
+    const [said, tone] = STATES[st] || [window.DASH_APP.stateLabel(String(st || 'not read')), 'quiet'];
     // A loop paused while a check run goes is paused for it.
     const word = st === 'paused' && running() ? `Paused for ${running().name}` : said;
     const state = h('div', 'board-state');
@@ -752,7 +752,7 @@
     // In a parent's row: its part's link (by the part), else the summary's issue link, else its summary; a part of
     // the row that changed is drawn anew.
     const row = keep.parent ? to.querySelector(`.board-parent[data-issue="${keep.parent}"]`) : null;
-    const inRow = row && (keep.part ? row.querySelector(`.board-part[data-part="${keep.part}"] [data-act="part-card"]`) : row.querySelector(keep.link ? ':scope > summary a.issue' : ':scope > summary'));
+    const inRow = row && (keep.part ? row.querySelector(`.board-part[data-part="${keep.part}"] [data-act="${keep.act}"]`) : row.querySelector(keep.link ? ':scope > summary a.issue' : ':scope > summary'));
     // A control the draw kept (rows()) takes the focus back itself: the lookups below find the first control of its
     // kind, which is another pin's Move up or the other column's Show more.
     const kept = keep.node && keep.node.isConnected && to.contains(keep.node) ? keep.node : null;

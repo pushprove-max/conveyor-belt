@@ -155,11 +155,14 @@ const PANELS = [
     parts: (row) => [row.querySelector(':scope > .row-main > .issue'), row.querySelector(':scope > .yes input')].filter(Boolean),
     churn: (d) => { const c = d.panels.needs.data.cards; c.waiting.push(newCard(c.waiting[0], 'c9-90', 90)); c.blocked = []; },
     gone: ['blocked:c2-13'], came: ['waiting:c9-90'] },
-  // Its rows are the phone's list of the cards (li, keyed by card) and each lane's labels on the floor (by issue).
+  // Its rows are the list of all cards (li, keyed by card) and each lane's labels on the floor (by issue).
   { id: 'belt3d', opts: { tab: 'belt3d', extra: SCENE },
     rows: (body) => new Map([...byKey(body.querySelectorAll('.b3-list > li'), (n) => n.dataset.key), ...byKey(body.querySelectorAll('.b3-nm'), (n) => `lane:${n.dataset.issue}`)]),
     title: (row) => (row.matches('.b3-nm') ? row.lastChild : row.querySelector('.b3-row-title')),
-    rename: (d) => { const b = d.panels.belt3d.data; [...b.belt, ...b.needs].forEach((c) => { c.title += RENAMED; }); },
+    rename: (d) => {
+      const b = d.panels.belt3d.data;
+      [...b.belt, ...b.needs, ...b.landed, ...Object.values(b.queue).flat()].forEach((c) => { c.title += RENAMED; });
+    },
     churn: (d) => { const b = d.panels.belt3d.data.belt; b.push(newCard(b[1], 'c8-80', 80)); b.shift(); },
     gone: ['lane:63', 'card:sample:c3-63'], came: ['lane:80', 'card:widgetshop:c8-80'] },
   // #1936, the Board page's three panels (panels/board.js, its rows put in place by parts/board-rows.js).

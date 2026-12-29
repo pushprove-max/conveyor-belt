@@ -37,6 +37,17 @@ t_archfindings() {
     || fail "archive run left wrong findings in live lists or archive: $(cat "$T/$CASE/run.out")"
 }
 
+# History lost the builder's evidence once the card's records moved to the archive.
+t_archdonewhen() {
+  setup '[]'
+  mkdir -p "$ST/archive" || fail "archive directory"
+  printf '%s\n' '{"card":"c20260501T000000-test-2","step":"build","doneWhenItems":[{"n":1,"text":"Check","said":"passed"}]}' |
+    gzip -c > "$ST/archive/cards-2026-05.jsonl.gz" || fail "archive the build"
+  loop history donewhen c20260501T000000-test-2 |
+    jq -e '.items == [{n:1,text:"Check",builder:"passed",reviewer:null}]' >/dev/null ||
+    fail "history donewhen lost archived evidence"
+}
+
 # A full snapshot used to leave a second database of runs beside state.db.
 t_archkeepsruns() {
   setup '[]'
@@ -57,6 +68,36 @@ archcards() {
     | ($b + {card: "c2-2", step: "picked"}), ($b + {card: "c2-2", step: "landed", sha: "abc1234", product: true}),
       ($b + {card: "c2-2", step: "pushed"}), ($b + {card: "c2-2", step: "issue"}),
       ($b + {card: "c3-3", issue: 3, time: $now, step: "picked"})' >> "$ST/cards.jsonl" && echo "${t:0:7}"
+}
+
+# Bug it catches: one open worktree stopped cleanup of all packed refs. During
+# compression a review finishes and another starts. Both trees must survive.
+t_archreviewed() {
+  setup '[]'
+  archcards >/dev/null || fail "the records were not written"
+  fx_in 'stage() {
+      echo "$1" > "$MAIN/change" && git -C "$MAIN" add change && git -C "$MAIN" write-tree
+    }
+    pin() {
+      local tree
+      tree=$(stage "$1") && git -C "$MAIN" update-ref "refs/conveyor/reviewed/$tree" "$tree" && echo "$tree"
+    }
+    old=$(pin old) && retry=$(pin retry) && recent=$(pin recent) &&
+      git -C "$MAIN" pack-refs --all &&
+      echo "{\"card\":\"c2-2\",\"issue\":2,\"step\":\"review\",\"time\":\"2000-01-01T00:00:00Z\",\"tree\":\"$old\"}" >> "$STATE" &&
+      echo "{\"card\":\"c1-1\",\"issue\":1,\"step\":\"review\",\"tree\":\"$retry\"}" >> "$RETRIED" || exit 1
+    mkdir -p "$CARDS" || exit 1
+    eval "real_$(declare -f archprep)"
+    archprep() {
+      real_archprep "$@" &&
+        record c3-3 3 worktree ok &&
+        record c3-3 3 review ok "{\"tree\":\"$recent\"}" &&
+        pending=$(stage pending) && heldtree "$MAIN" c3-3 3 "$pending"
+    }
+    archiverun
+    git -C "$MAIN" for-each-ref --format="%(objectname)" refs/conveyor/reviewed/ > "$ST/held" &&
+      [ "$(sort "$ST/held")" = "$(printf "%s\n" "$recent" "$retry" "$pending" | sort)" ]'
+  [ "$RC" = 0 ] || fail "archive did not release only the old tree: $(cat "$T/$CASE/run.out" "$ST/held")"
 }
 
 # Bug it catches: the archive run split the records it read, picked their ended lines and gzipped each month's moved

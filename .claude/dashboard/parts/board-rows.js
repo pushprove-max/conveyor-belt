@@ -43,6 +43,7 @@
   }
   // A row new to the page: its parts marked for renew, and a row that holds rows keyed a level down.
   function made(f) {
+    if (f.tagName === 'DETAILS') f.foldRepo = S.d?.repo;
     if (!f.matches(NEST) || said(f)) return S.ctx.marked(f);
     const cs = Array.from(f.children), keys = keyed(cs);
     cs.forEach((c) => { c.dataset.key = keys.get(c); made(c); });
@@ -66,6 +67,11 @@
   // A kept row n shows its new copy f.
   function put(n, f) {
     if (n === f) return;
+    // A selection can redraw a Queue fold before its queued toggle updates the saved state.
+    if (n.tagName === 'DETAILS') {
+      if (n.foldRepo === S.d?.repo && n.matches('.board-parent, .board-group, .queue-group')) f.open = n.open;
+      n.foldRepo = S.d?.repo;
+    }
     sync(n, f);
     const own = said(n) || said(f);
     if (n.matches(NEST) && !own && (f.children.length || !f.textContent)) { rows(n, Array.from(f.children)); return; }

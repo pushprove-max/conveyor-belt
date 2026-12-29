@@ -152,7 +152,7 @@ PUSHSTATE=$PUSHLAST.worker
 PUSHFULL=$PUSHLAST.full
 push() { # <card> <issue> [<commit>]
   local activepush=1
-  local lk rc hk=$RELKEPT plog logs pwhy='' pcheck='' pproc=$BASHPID pstart=''
+  local lk prlock='' rc hk=$RELKEPT plog logs pwhy='' pcheck='' pproc=$BASHPID pstart=''
   local requested=${EPOCHREALTIME/[.,]/}
   plog=$PUSHLOGS/$(date -u +%Y%m%dT%H%M%SZ)-$BASHPID.log
   mkdir -p "$PUSHLOGS" 2>/dev/null && : > "$plog" 2>/dev/null || plog=''
@@ -188,6 +188,7 @@ push() { # <card> <issue> [<commit>]
         done
       ) & beat=$!
       pushone "$@" {lk}>&- {hk}>&-; rc=$?
+      [ -z "$prlock" ] || exec {prlock}>&-
       kill "$beat" 2>/dev/null
       wait "$beat" 2>/dev/null || :
     fi
@@ -326,6 +327,9 @@ pushone() { # <card> <issue> [<commit>]
   # elsewhere), then the pull request is opened or updated. When either fails, the push line says why, and the push is owed
   # still (no pushed line). Each card's pushed line names the pull request (pr); no issue is waited on: they close at its merge.
   if [ "$la" = pr ]; then
+    # Git runs the project's tests inside push. Serialize only the PR and card writes
+    # with mergeone(), which asks the forge to merge exactly the head it read.
+    exec {prlock}>>"$LANDPR.lock" && flock "$prlock" || { echo "conveyor: cannot lock the landing pull request after pushing $sha" >&2; return 1; }
     { m=$(landingat "$sha") && { m=$(landpr "${got[@]}") || { m="the commit is on $REMOTE/$LANDING, but $m"; false; }; }; } || { record "$1" "$2" push fail "$(jq -cn --arg s "$sha" --argjson t "$took" --arg r "$m" --arg l "${plog:-}" '{sha:$s,reason:$r,sec:$t,kind:"transport"} + (if $l == "" then {} else {log: $l} end)')"; return 1; }
     echo "$sha $REMOTE $LANDING" > "$PUSHED"
     for a in "${got[@]}"; do read -r c n s <<<"$a"; record "$c" "$n" pushed ok "{\"sha\":\"$s\",\"sec\":$took,\"head\":\"$sha\",\"pr\":$m$fl}"; [ "$n" = 0 ] || dwkept "$c" "$n" "$s"; done
@@ -544,7 +548,7 @@ pushfillnow() {
 LANDING=conveyor/landing
 landas() { local d x=${1:-}; packget push.landAs d && { [ -n "$x" ] || x=$(ctl 2>/dev/null); } && x=$(jq -er --arg d "$d" '.landAs // $d' <<<"$x" 2>/dev/null) && echo "$x"; }
 pushto() { local la; la=$(landas) || return 1; if [ "$la" = pr ]; then echo "$LANDING"; else echo "$BRANCH"; fi; }
-# The pull requests GitHub has open from LANDING into the pack's branch, as a JSON array of {number, url}, newest
+# The pull requests GitHub has open from LANDING into the pack's branch, as a JSON array of {number, url, sha}, newest
 # first; or, when GitHub could not be asked, gh's error, and it fails. They are read through REST's pulls?head=
 # {owner}:LANDING, which lists those from a branch of that name in any repository of the owner, so one from a fork of
 # the owner's own is listed too: it is left out (and one whose fork is deleted, with no head repository), as Conveyor
@@ -557,13 +561,13 @@ landingprs() { # [seconds to wait for gh, default 60]
   if _push_use_forge; then
     out=$(jq -cn --arg h "$LANDING" --arg b "$BRANCH" --argjson l "$PRLIST" '{state: "open", head: $h, base: $b, limit: $l}' \
       | TRACKER_TIMEOUT="${1:-60}" tracker_call forge.pr_list - 2>&1) \
-      && jq -ce 'arrays | map(select(.isCrossRepository == false) | {number, url})' <<<"$out" 2>/dev/null \
+      && jq -ce 'arrays | map(select(.isCrossRepository == false) | {number, url, sha: .headRefOid})' <<<"$out" 2>/dev/null \
       || { echo "$out"; return 1; }
     return
   fi
   b=$(jq -rn --arg b "$BRANCH" '$b | @uri') || return 1
   out=$(gh_run --timeout "${1:-60}" api "repos/{owner}/{repo}/pulls?head={owner}:$LANDING&base=$b&state=open&per_page=100" 2>&1) \
-    && jq -ce 'arrays | map(select(.head.repo.full_name != null and .head.repo.full_name == .base.repo.full_name) | {number, url: .html_url})' <<<"$out" 2>/dev/null \
+    && jq -ce 'arrays | map(select(.head.repo.full_name != null and .head.repo.full_name == .base.repo.full_name) | {number, url: .html_url, sha: .head.sha})' <<<"$out" 2>/dev/null \
     || { echo "$out"; return 1; }
 }
 # <text>: the landing pull request's text (landpr()) as it is posted. In a public repository, each line of card report text
@@ -723,13 +727,13 @@ prtestedclear() {
 # GitHub's time, when GitHub shows it merged (closed unmerged, the one from LANDING merged on GitHub after that close is
 # named merged instead, with its cards carried, at this sync or a later one); when a merge is observed and no release
 # run holds RELHOLD, prmain() brings local $BRANCH to $REMOTE/$BRANCH. One open that $LANDPR does not name has its carried cards worked out
-# (prcarried()). Skipped while a push or a merge holds the push lock (each writes $LANDPR itself), and when GitHub does not answer. With Land as main
+# (prcarried()). Skipped while a push or a merge holds the pull request lock (each writes $LANDPR itself), and when GitHub does not answer. With Land as main
 # it still asks while $LANDPR names one open: a pull request left open when the rule changed is merged or closed on
 # GitHub later, and the Board must not keep showing it.
 prsync() {
   local lk out n u car merged=''
   [ "$(landas 2>/dev/null)" = pr ] || jq -e 'objects | .merged == null and .closed == null and (.number | type) == "number"' "$LANDPR" > /dev/null 2>&1 || return 0
-  { exec {lk}>>"$PUSHED.lock"; } 2>/dev/null || return 0
+  { exec {lk}>>"$LANDPR.lock"; } 2>/dev/null || return 0
   if flock -n "$lk"; then
     if out=$(landingprs 20 {lk}>&-) \
       && n=$(jq -er '.[0].number // 0 | numbers' <<<"$out" 2>/dev/null); then
@@ -752,7 +756,7 @@ prsync() {
   exec {lk}>&-
 }
 # prsync() with none open from LANDING: pull request <n>, which $LANDPR names open or closed unmerged, brought to
-# GitHub's state, under prsync()'s push lock (fd $lk, closed for each gh call). One merged on GitHub is merged here too,
+# GitHub's state, under prsync()'s pull request lock (fd $lk, closed for each gh call). One merged on GitHub is merged here too,
 # with GitHub's time, so health's landingMerged names it (lib/views.sh), and sets merged=1 for prsync() to call prmain().
 # With a paired forge, also closes the tracker issues of the merged pull request. A lookup that fails (the host does not answer, or
 # the card records cannot be read) leaves $LANDPR as it is, so the next sync asks again. One recorded closed is asked
@@ -791,9 +795,15 @@ prclosed() { # <n>
   prstate "$mn" '.closed = $t | .merged = $m | .carried = $c' --arg m "$(jq -r .mergedAt <<<"$m")" --argjson c "$car" \
     && { merged=1; ! _push_use_forge || _pr_close_issues "$mn" {lk}>&- || :; }
 }
-# Close the tracker issues of all cards pushed into or carried by pull request <n> (under the push lock).
+# Close the tracker issues of all cards pushed into or carried by pull request <n> (under the pull request lock).
 _pr_close_issues() { # <pr number>
-  local n=$1 rc=0 c i out st
+  local n=$1 rc=0 c i out st rows
+  rows=$(stdb ask lines cards | jq -rs --argjson n "$n" --slurpfile pr "$LANDPR" '
+    (if $pr[0].number == $n then $pr[0].carried // [] else error("wrong landing pull request") end) as $car
+    | map(select(.step == "pushed" and (.pr == $n or (.card | IN($car[]))) and .issue != 0))
+    | unique_by(.card) | .[] | "\(.card) \(.issue)"') \
+    || { echo "conveyor: cannot read the cards to close issues for pull request #$n" >&2; return 1; }
+  [ -n "$rows" ] || return 0
   while read -r c i; do
     if _push_use_forge; then
       if out=$(jq -cn --argjson i "$i" --arg cm "Closed by the merge of pull request #$n." '{number: $i, reason: "completed", comment: $cm}' | tracker_write close_issue - 2>&1); then
@@ -809,9 +819,7 @@ _pr_close_issues() { # <pr number>
       || [ "$(gh_run --timeout 20 issue view "$i" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null)" = CLOSED ]; then record "$c" "$i" issue ok
     else rc=1; record "$c" "$i" issue fail "$(jq -cn --arg r "the merge of pull request #$n did not close the issue: ${out:0:600}" '{reason: $r}')"
       echo "conveyor: issue #$i was not closed after the merge: ${out:0:600}" >&2; fi
-  done < <(stdb ask lines cards 2>/dev/null | jq -rs --argjson n "$n" --slurpfile car <(jq -c --argjson n "$n" 'objects | select(.number == $n) | .carried // [] | arrays' "$LANDPR" 2>/dev/null) \
-    'map(select(.step == "pushed" and (.pr == $n or (.card | IN(($car[0] // [])[]))) and .issue != 0))
-    | unique_by(.card) | .[] | "\(.card) \(.issue)"')
+  done <<<"$rows"
   return $rc
 }
 # The rule "Merge PR" (docs/configuration.md): who merges the pull request of Land as pr. button (the default): only the
@@ -819,22 +827,22 @@ _pr_close_issues() { # <pr number>
 # merges it when nothing is on the belt and nothing can be picked, once the push run passes on it (idlemerge()). The
 # control record's prMerge, else the pack's push.prMerge. Fails when either cannot be read.
 prmergerule() { local d x; packget push.prMerge d && x=$(ctl 2>/dev/null) && x=$(jq -er --arg d "$d" '.prMerge // $d' <<<"$x" 2>/dev/null) && echo "$x"; }
-# The merge of the open pull request from LANDING, by <who> (button, release or idle), under the push lock (no push
-# goes to LANDING during it): GitHub's merge with --merge, a merge commit, so main here takes origin's default branch as it is
+# The merge of the open pull request from LANDING, by <who> (button, release or idle), under the pull request lock.
+# GitHub merges only the named head. With --merge it makes a merge commit, so main here takes origin's default branch as it is
 # then (prmain()). The issues of the cards in it (those whose pushed line names it, and those it carried
 # from one closed unmerged: $LANDPR's carried) that GitHub still shows open are
 # closed, each with an issue line, and $LANDPR says merged: the next push opens a new pull request (landpr()). A merge
 # GitHub refuses (checks, conflicts) leaves the pull request open, and $LANDPR's merge gives GitHub's reason. With none
 # open and $LANDPR naming one merged, the owner's Merge (button) says that one is already merged, and exit is 0. Exit 2:
 # no pull request is open (for button: and $LANDPR names none merged), or with <n> the open one is not <n>; 1: refused,
-# or it could not be asked; 3: merged, but main or an issue was not brought in line
+# or it could not be asked; 3: merged, but main, the engine or an issue was not brought in line
 # after it (said on stderr). Idle's merge is not asked, and exit is 0, when idle no longer holds just before it (mergecall()).
-prmerge() { # <who> [<n> [<zone>]]
+prmerge() { # <who> [<n> [<zone> [<tested head>]]]
   local lk rc
-  { exec {lk}>>"$PUSHED.lock"; } 2>/dev/null && flock "$lk" || { echo "conveyor: the push lock could not be taken; nothing merged" >&2; return 1; }
+  { exec {lk}>>"$LANDPR.lock"; } 2>/dev/null && flock "$lk" || { echo "conveyor: the pull request lock could not be taken; nothing merged" >&2; return 1; }
   mergeone "$@" {lk}>&-; rc=$?; exec {lk}>&-; return $rc
 }
-mergeone() { # <who> [<n> [<zone>]]
+mergeone() { # <who> [<n> [<zone> [<tested head>]]]
   local n out sha m mc c i st w rc=0 want=${2:-}
   # A read or merge GitHub's limit refused says first when the limit resets, in <zone>, the Board's (`conveyor.sh pr
   # merge --time`), as the owner can do nothing until then (ghresetsay(), lib/ghlimit.sh).
@@ -856,12 +864,24 @@ mergeone() { # <who> [<n> [<zone>]]
       && { echo "conveyor: $m"; return 0; }
     echo "conveyor: no pull request from $LANDING into $BRANCH is open; nothing merged" >&2; return 2
   fi
+  sha=$(jq -er '.[0].sha | strings | select(test("^[0-9a-f]{40}\\z"))' <<<"$out") \
+    || { echo "conveyor: cannot read the head commit of pull request #$n; nothing merged" >&2; return 1; }
+  # The remote can show the new head before git push returns. Its cards must be
+  # recorded before we close their issues. Never wait here while holding LANDPR.lock.
+  if [ "$sha" != "$(pushed)" ] && jq -e --arg s "$sha" '.sha == $s' "$PUSHING" >/dev/null 2>&1 &&
+      ! ( flock -n 9 ) 9>>"$PUSHED.lock"; then
+    echo "conveyor: the push of $sha is still recording its cards. Try Merge again when the push ends." >&2
+    return 1
+  fi
+  if [ -n "${4:-}" ] && [ "$sha" != "$4" ]; then
+    echo "conveyor: pull request #$n moved from tested commit $4 to $sha; nothing merged" >&2
+    return 1
+  fi
   # One $LANDPR does not name (reopened, or opened on GitHub, since the last push or sync) has its carried cards worked
   # out before the merge, while origin's default branch still lacks them: after it, their issues are closed too.
   [ "$n" = "$(jq -r 'objects | .number' "$LANDPR" 2>/dev/null)" ] || { c=$(prcarried "$n") && prstate "$n" '.carried = $c' --argjson c "$c"; } \
     || { echo "conveyor: pull request #$n was not merged, as the cards it carries could not be read: ${c:0:600}" >&2; return 1; }
-  sha=$(pushed) || sha=''
-  out=$(mergecall "$1" "$n" 2>&1 < /dev/null); mc=$?
+  out=$(mergecall "$1" "$n" "$sha" 2>&1 < /dev/null); mc=$?
   [ "$mc" != 4 ] || return 0
   if [ "$mc" != 0 ]; then
     ! ghlimited "$out" || ! w=$(ghresetsay "${3:-}") || out="$w: $out"
@@ -875,24 +895,26 @@ mergeone() { # <who> [<n> [<zone>]]
   # GitHub closes the issues the pull request names itself, seconds after the merge: a close it refuses as that one
   # landed after the first read is done when a second read finds the issue closed.
   _pr_close_issues "$n" || rc=3
+  # The Board displays the last stdout line. Keep the merge result there.
+  take merged >&2 || { rc=3; echo "conveyor: pull request #$n merged but the engine update failed" >&2; }
   return $rc
 }
 # GitHub's merge of pull request <n> for <who>. For idle, the rule, Land as, the card records and the queue are read
 # again after gh_write()'s privacy check, under the card records lock, which is held until gh has ended (idlegate()):
 # `control` (the rule, a hold, a release) and the pick take that lock, so each one either ends before that read, and
 # stops the merge, or waits until GitHub's answer. A gh that has started can still be sending the merge, so the lock is
-# kept over gh's wait, to gh_write()'s time limit: with every card closed, no card waits on it. The open issues are those read before (IDLEOPEN, idlenow()). The merge runs under the push lock
-# (prmerge(), idlemerge()), and idle's under the release hold too. Exit 4: idle no longer holds, or the lock could not
+# kept over gh's wait, to gh_write()'s time limit: with every card closed, no card waits on it. The open issues are those read before (IDLEOPEN, idlenow()). The merge runs under the pull request lock
+# (prmerge()), and idle's under the release hold too. Exit 4: idle no longer holds, or the lock could not
 # be taken, and nothing was asked; any failure of the merge itself is 1, as gh's own exit 4 (sign-in needed) must read
 # as a refusal.
-mergecall() { # <who> <pull request>
+mergecall() { # <who> <pull request> <head>
   local gate='' held='' payload
   [ "$1" != idle ] || gate=idlegate
   if _push_use_forge; then
-    payload=$(jq -cn --argjson n "$2" '{number: $n, method: "merge"}') \
+    payload=$(jq -cn --argjson n "$2" --arg h "$3" '{number: $n, method: "merge", head: $h}') \
       && GHGATE=$gate tracker_write forge.pr_merge "$payload" && return 0
   else
-    GHGATE=$gate gh_write pr merge "$2" --merge && return 0
+    GHGATE=$gate gh_write pr merge "$2" --merge --match-head-commit "$3" && return 0
   fi
   [ -z "$held" ] || return 4
   return 1
@@ -1012,7 +1034,7 @@ idleone() {
   x=$(prfetch) || { echo "conveyor: Merge PR idle: $x" >&2; return 1; }
   PUSHTESTED=$PUSHED.prtested pushtests "$c" "$n" "$sha" "$x" || return 1
   idlenow || return 0
-  mergeone idle
+  prmerge idle "" "" "$sha"
 }
 # The push record of push()'s push (pproc, its process; else this shell's) of <commit>, since now, at <stage>, with
 # started, when the push began (pstart; else now), which a new stage leaves as it was, and base, the commits the remote
@@ -1186,7 +1208,7 @@ relbranch() { # <default branch commit> <pull request> [prep merge rule]
   if [ "${3:-}" = idle ]; then
     if card=$(idlecard) && read -r c i <<<"$card" && IDLENOREL=1 idlenow \
       && PUSHTESTED=$PUSHED.prtested pushtests "$c" "$i" "$head" "$sha" >&2 && IDLENOREL=1 idlenow; then
-      IDLENOREL=1 prmerge idle "$n" >&2 || rc=$?
+      IDLENOREL=1 prmerge idle "$n" "" "$head" >&2 || rc=$?
       if { [ "$rc" = 0 ] || [ "$rc" = 3 ]; } && sha=$(prfetch) && git merge-base --is-ancestor "$head" "$sha"; then
         echo "$sha"; return 0
       fi

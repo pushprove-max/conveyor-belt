@@ -217,11 +217,13 @@
     # and d7 (today and the 6 days before it, a bucket a local day), each with prev, the same period before it; and
     # heat, the 7 days by hour. An hour is a clock hour of local time. A running hour is one in which a card landed or
     # a step ran, priced or not, the current hour as a whole one; every other hour is idle and in no rate, and a bucket
-    # with no running hour has null rates. A step that ran is a model step (build, rebase, review, judge, seats, split, fix, warm) or
+    # with no running hour has null rates. A step that ran is a model step (build, rebase, review, whole, judge, seats, split, fix, warm) or
     # a test with seconds, less its wait for a test slot, at the times it waited (waitAt: rows.jq), else at its start
     # (bug: the wait was always taken from its start, so a run, a wait and a run read as one run at the end); a test that did not run (skipped, no seconds) and every other
     # line run no hour. A step's seconds end at its line's time, a test's at its runEnd when it has one, not later (bug: a
     # failed test's line is written after the check of the failure on main, so its run read as hours later than it ran).
+    # For whole, ran is the duration. A failed checkout (ran: false) runs no hour. Without a duration, count only
+    # the end hour: sec can include days since the parent's last line.
     # A step's dollars are spread evenly over its seconds, to its end (all in the hour of its end when it has no seconds), each
     # hour's part uncut. A window's usd is its hours' sum cut to 4 places; its buckets', byStep's and byOrigin's are cut
     # so that they add up to it (r4parts: largest remainder). Bug: each hour's part was cut first, so a window that held
@@ -230,9 +232,9 @@
     # after a start line of it with no waitFor, its live record with no cli and no waitFor (a card that waits for room
     # under the cap, for the release, for the landing turn, for its seat's CLI or for a test slot runs no hour). A step
     # with no price adds no dollars and 1 to leftOut of the hour of its end, one priced as an estimate 1 to estimate. A rate is a sum over the
-    # running hours, null with none. byStep: build (a rebuild too), review, judge (the judge of a review, a step of its
-    # own in the card's steps, so not in the review's dollars, the judge's call of the rule Pick settings, seats, and of
-    # the rule Split large issues, a split line with sec: rows.jq) and
+    # running hours, null with none. byStep: build (a rebuild too), review, judge (whole-feature reviews, whole,
+    # the judge of a review as a separate step, Pick settings calls, seats, and Split large issues calls,
+    # split lines with sec: rows.jq) and
     # fix (a keep-warm ping too: a warm line with a usage, rows.jq, keeps warm the session the fix resumes); a test runs no model. byOrigin (h24 and d7, not prev): the cards, landed, blocked and usd of each card origin.
     # Only the 14 days from $t0p are read.
     # $cs: every card (the retried ones too), with its metrics and its runs' sums; $laterk: the cards a later run of their
@@ -250,7 +252,7 @@
       def lday: strflocaltime("%Y-%m-%d");
       ($now | hstart) as $h0 | ($t0p | hstart) as $hp
       # Past cards can still have a paid hiddenauthor call.
-      | {build: "build", rebase: "build", review: "review", judge: "judge", seats: "judge", split: "judge", grown: "judge", fit: "judge", hiddenauthor: "judge", relnotes: "judge", fix: "fix", warm: "fix"} as $kind
+      | {build: "build", rebase: "build", review: "review", whole: "judge", judge: "judge", seats: "judge", split: "judge", grown: "judge", fit: "judge", hiddenauthor: "judge", relnotes: "judge", fix: "fix", warm: "fix"} as $kind
       # Each hour a step that ran in the stretches $iv ([[<from>, <to>], ...], oldest first) ran in, with the share of its
       # seconds in it; with no seconds, all in the hour of its end.
       | def spans($iv): ($iv | map(.[1] - .[0]) | add) as $t
@@ -263,8 +265,9 @@
             reduce ($w | sort_by(.[0]))[] as $x ({at: $b, iv: []}; if $x[1] <= .at or $x[0] >= $e then .
               else (if $x[0] > .at then .iv += [[.at, $x[0]]] else . end) | .at = $x[1] end)
             | (if .at < $e then .iv + [[.at, $e]] else .iv end) | if . == [] then null else . end end;
-        def ran: $kind[.step] != null or .step == "test";
-      ([$cs[] | origin as $o | .card as $cd | (.steps[] | select(ran) | ((.ran // .sec) | if type == "number" then . else 0 end) as $all
+        def ran: if .step == "whole" then .ran != false else $kind[.step] != null or .step == "test" end;
+      ([$cs[] | origin as $o | .card as $cd | (.steps[] | select(ran)
+          | ((if .step == "whole" then .ran else .ran // .sec end) | if type == "number" then . else 0 end) as $all
           | ($all - (.wait | numbers // 0) | if . > 0 then . else 0 end) as $sec
           | select(.step != "test" or ($sec > 0 and .result != "skipped")) | (.time | fromdate) as $e | ([(.runEnd | numbers), $e] | min) as $re
           | {e: $e, iv: (runs($re - $all; $re; .waitAt) // [[$re - $sec, $re]]), usd, est: (.usd != null and .estimate != null), k: .step, o: $o, c: $cd}),

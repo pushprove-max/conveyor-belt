@@ -107,7 +107,7 @@ class ForgeBase(ABC):
         """Update a pull or merge request's title or body."""
 
     @abstractmethod
-    def pr_merge(self, number: int | str, *, method: str | None = None) -> dict[str, Any]:
+    def pr_merge(self, number: int | str, *, method: str | None = None, head: str | None = None) -> dict[str, Any]:
         """Merge a pull or merge request using an optional merge method."""
 
     @abstractmethod

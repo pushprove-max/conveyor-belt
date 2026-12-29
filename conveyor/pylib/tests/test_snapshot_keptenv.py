@@ -68,7 +68,14 @@ class KeptEnv(unittest.TestCase):
                 rebuild.assert_not_called()
                 with mock.patch.object(builder.s, "RULE_VERSION", builder.s.RULE_VERSION + 1):
                     read()
-                rebuild.assert_called_once()
+                    rebuild.assert_called_once()
+                    # Without snapshot settings a price script edit left the old step and hour prices in place.
+                    rates = Path(d, "dashboard_limit_pricing.py")
+                    rates.write_text(builder.s.PRICE_SCRIPT.read_text().replace("PRICES = {", 'PRICES = {"sample": (1, 2, 3),', 1))
+                    rebuild.reset_mock()
+                    with mock.patch.object(builder.s, "PRICE_SCRIPT", rates):
+                        builder.tables.opened(st, builder.s.SOURCES).close()
+                    rebuild.assert_called_once()
 
     def test_pack_catches_imported_fold_rules_without_versioning_prose_or_price_tables(self):
         root = Path(CONVEYOR).parent

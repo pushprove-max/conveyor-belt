@@ -166,7 +166,7 @@ def fixture(d, full):
 LIMITS = {"fd": 7, "tam": 3, "tdx": 3, "tdl": 2700}
 # The fields of a state folder with no source state (no survey record, suite plan or run, host file, board, kept
 # versions or serena), with 16 cores, as the bash snapshot gave them.
-BARE = {"survey": {"on": "off", "hour": 3, "last": None, "next": None}, "suitePlan": None,
+BARE = {"survey": {"on": "off", "hour": 3, "last": None, "next": None, "hostOffset": 0}, "suitePlan": None,
         "suiteNow": {"run": None, "cores": 16, "accelerators": {"testTmpfs": {"value": "auto", "on": "{linux}"},
                                                                "test.poolCommand": {"value": None, "on": False}, "test.cache": {"value": "off", "on": False}},
                      "trend": [], "comparison": None,
@@ -178,7 +178,7 @@ BARE = {"survey": {"on": "off", "hour": 3, "last": None, "next": None}, "suitePl
 SCANKEYS = {"action": "pattern-scan", "state": "done", "commit": "{s1}", "cli": "claude", "model": "m", "effort": "low", "mode": "history", "since": "all",
             "area": None, "diffSpec": None, "diffs": "hotspots"}
 FULL = {
-    "survey": {"on": "weekly", "hour": 3, "last": {"period": "2026-W47", "issue": 12, "at": None}, "next": "2026-11-23"},
+    "survey": {"on": "weekly", "hour": 3, "last": {"period": "2026-W47", "issue": 12, "at": None}, "next": "2026-11-23", "hostOffset": 0},
     "suitePlan": {"id": "p2", "start": "2026-11-06T00:00:00Z", "end": "2026-11-06T01:00:00Z", "commit": "{s1}", "target": 10, "toggles": [],
                   "cards": [{"n": 1, "title": "split a"}], "skipped": [], "accelerators": {"testTmpfs": {"on": True, "value": "auto"}},
                   "filed": {"1": "#21", "2": "e1", "3": "#22"}, "before": {"time": "2026-11-05T00:00:00Z", "wall": 40, "cpu": 3.25},

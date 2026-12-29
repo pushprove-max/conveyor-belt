@@ -206,6 +206,7 @@ def _rich_fixture():
                  "dropped": {"time": AT, "why": "aged"}},
             ],
             "droppedTotal": 5500,
+            "droppedByReason": {"fixed": 5499, "harm": 1},
         },
         suiteDefaults={"size": "8x16", "idleStop": "", "dir": 123},
         checkRun={"name": "ci", "done": 2, "all": 3, "counts": {"failed": 1}},
@@ -253,6 +254,7 @@ def _rich_fixture():
             "rates": {"h24": {"buckets": [{"start": "2026-12-09T11:00:00Z", "runningHours": 1}],
                               "cardsPerHour": 1.5, "usdPerHour": 3.25},
                       "d7": {"runningHours": 10, "landed": 5, "usd": 20.5, "cardsPerHour": 0.5, "usdPerHour": 2.05}},
+            "limitReadings24h": [[NOW - 3600, "", 32], [NOW - 600, "", 40]],
             "projection": {"limitPts24h": 8},
             "cards": [{"card": "c1", "issue": 10, "title": "first", "state": "landed", "at": AT,
                        "metrics": {"leadSec": 1000}, "name": "n"}],
@@ -282,6 +284,7 @@ def _rich_fixture():
             "rates": {"h24": {"buckets": [{"start": "2026-12-09T10:00:00Z", "runningHours": 1}],
                               "cardsPerHour": 0.5, "usdPerHour": 1.5},
                       "d7": {"runningHours": 5, "landed": 3, "usd": 9.5, "cardsPerHour": 0.6, "usdPerHour": 1.9}},
+            "limitReadings24h": [[NOW - 7200, "", 28], [NOW - 3600, "", 32]],
             "projection": {"limitPts24h": 4},
             "cards": [{"card": "c3", "issue": 20, "title": "other", "state": "closed", "at": AT,
                        "metrics": {"leadSec": 800}}],
@@ -304,7 +307,7 @@ def _rich_fixture():
     lim = {
         "limit": {"usedPct": 40, "resetsAt": "2026-12-09T14:00:00Z",
                   "history": [{"at": "2026-12-09T11:30:00Z", "pct": 38}],
-                  "today": {"spentUsd": 12.5, "complete": True}, "cost": {"week": 55.25}},
+                  "today": {"spentUsd": 12.5, "complete": True}, "cost": {"week": 55.25, "unpricedRequests": 2}},
         "accounts": {
             "here": [{"name": "local", "email": "l@example.com", "usedPct": 10, "fiveHourPct": 5,
                       "resetsAt": AT, "readAt": AT, "error": None, "foreman": True}],
@@ -546,6 +549,8 @@ class SnapshotPanelsTest(unittest.TestCase):
             asmfix.write(os.path.join(st, "plans/spend.jsonl"), json.dumps(entry) + "\n"
                          + json.dumps(dict(entry, time="2026-11-09T11:00:00Z")) + "\n")
             asmfix.write(os.path.join(st, "heals-spend.jsonl"), json.dumps(dict(entry, usd=0.5)) + "\n")
+            asmfix.write(os.path.join(st, "research-spend.jsonl"), json.dumps(dict(entry, usd=1)) + "\n")
+            asmfix.write(os.path.join(st, "bench-spend.jsonl"), json.dumps(dict(entry, usd=None)) + "\n")
             rc, out, err = asmfix.run_in(st, args)
             self.assertEqual(rc, 0, err)
             snap["cost"]["outside"] = json.loads(out)["cost"]["outside"]
@@ -563,17 +568,23 @@ class SnapshotPanelsTest(unittest.TestCase):
             data = json.loads(limited)["panels"][name]["data"]
             self.assertEqual(data["limit"], {"pct": 40, "from": "loop", "readAt": old, "state": "backoff"})
             self.assertEqual(data["others"]["p1"]["limit"], {"pct": 55, "from": "loop", "readAt": old, "state": None})
-        self.assertEqual(json.loads(header)["projection"], json.loads(limited)["panels"]["metrics"]["data"]["limitProjection"])
+        # Matching nulls hid a missing projection in limit.json.
+        projection = json.loads(header)["projection"]
+        self.assertEqual(projection, {"ptsPerHour": 6, "projectedPct": 52, "hoursToReset": 2})
+        self.assertEqual(projection, json.loads(limited)["panels"]["metrics"]["data"]["limitProjection"])
         full = self._run_py_panels("full", paths, fnt=fnt_s, inst="aaaaaaaaaaaa", idle="null")
         panels = json.loads(full)["panels"]
         self.assertEqual(panels["belt"]["data"]["snapshots"][0],
                          {"repo": "p0", "at": AT, "every": 300, "building": True, "failed": False, "down": False})
         cost = panels["cost"]["data"]
         self.assertEqual(cost["sessions"]["outside"], lim["limit"]["outside"])
+        # Dropping the unpriced requests made a partial week look complete.
+        self.assertEqual(cost["sessions"]["unpricedRequests"], 2)
         host_cost, missing = cost["sessions"]["buildCosts"]
         self.assertIsNone(missing)
         self.assertEqual({k: (v["tokens"], v["usd"]) for k, v in host_cost.items()},
-                         {"Plans": (17, 0.25), "Self-heals": (17, 0.5)})
+                         {"Plans": (17, 0.25), "Self-heals": (17, 0.5),
+                          "Research reviews": (17, 1), "Compare readings": (17, None)})
         self.assertEqual(cost["cards"]["byRepo"][conv["records"][0]["repo"]]["todayTokens"], 49)
         # A cycle read has no record.live. It must not hide a gone push behind a connection error.
         self.assertFalse(panels["board"]["data"]["unreachable"])
@@ -581,6 +592,8 @@ class SnapshotPanelsTest(unittest.TestCase):
         self.assertEqual(panels["board"]["data"]["unpushed"][0]["title"], "Update the Board")
         self.assertEqual(panels["belt"]["data"]["pushes"][0]["unpushed"][0]["title"], "Update the Board")
         history = json.loads(self._run_py_panels("history", paths))
+        # History must carry full reason counts even when the panel has only a few rows.
+        self.assertEqual(history["panels"]["declined"]["data"]["heals"][0]["droppedByReason"], {"fixed": 5499, "harm": 1})
         self.assertEqual(history["panels"], {k: panels[k] for k in ("landed", "metrics", "cost", "declined")})
 
     def test_error_and_empty_records(self):

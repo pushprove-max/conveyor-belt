@@ -17,7 +17,8 @@
   function when(iso) {
     const t = parse(iso);
     if (t === null) return 'not read';
-    return stamp(t, { date: new Date(t).toDateString() !== new Date(now()).toDateString() });
+    const day = (ms) => stamp(ms, { date: true, time: false });
+    return stamp(t, { date: day(t) !== day(now()) });
   }
   // A model ID as the Board shows it: an alias in a project's pack (Rules, Model prices) is the display name of the
   // model it means, and a model the pack gives a display name, or names aliases of, has that name; ":fast" stays on. Any other ID is shown

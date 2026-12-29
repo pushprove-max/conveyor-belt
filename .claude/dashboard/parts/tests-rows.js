@@ -671,7 +671,6 @@
   }
 
   // ---- Test limits ----
-  const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;  // a time as `test-settings history-start` takes it
   function limits() {
     const h = S.ctx.h, el = section('tests-limits section-box', 'Test Limits & Survey', PACK), s = settings();
     const active = list(tests().files).filter((f) => window.CT_SHELL.activeTestFile(f) && !f.wholeOnly && typeof f.file === 'string');
@@ -717,11 +716,15 @@
   // it; nothing is deleted. A section of its own: it saves to the control record, the Test limits to the pack file.
   function history() {
     const el = section('tests-history', 'Test history', CONTROL);
+    // Keep complete drafts in UTC across preference changes. Leave incomplete input as typed.
+    const format = (v) => v === '' ? '' : v.invalid ?? S.ctx.stamp(Date.parse(v), { date: true, seconds: true });
+    const placeholder = format('2026-11-21T00:00:00Z');
     el.append(row('history-start', 'Test history starts at', 'Only the runs, failed steps and flaky entries on or after this time count on this page, in its drafts and for the Tests judge. Older ones are kept, not counted. Empty: every run counts.', null,
-      ...setting('historyStart', { act: 'history-start', label: 'Test history starts at', placeholder: '2026-11-21T00:00:00Z', clear: 'Count every run',
-        check: (v) => (v === '' || UTC.test(v) ? null : 'Type a UTC time like 2026-11-21T00:00:00Z, or leave it empty.'),
+      ...setting('historyStart', { act: 'history-start', label: 'Test history starts at', placeholder, format, clear: 'Count every run',
+        parse: (v) => v.trim() === '' ? '' : window.DASH_APP.parseStamp(v.trim()) ?? { invalid: v },
+        check: (v) => typeof v === 'string' ? null : `Enter a date and time like ${placeholder} in ${window.DASH_APP.timezone().id}, or leave it empty. Avoid skipped or repeated hours.`,
         send: (v) => control(['history-start', v === '' ? 'clear' : v]),
-        said: (v) => (v === '' ? 'Every run counts again' : `Test history starts at ${v}`) })));
+        said: (v) => (v === '' ? 'Every run counts again' : `Test history starts at ${format(v)}`) })));
     return el;
   }
 

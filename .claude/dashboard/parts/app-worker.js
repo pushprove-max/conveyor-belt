@@ -65,6 +65,7 @@
   function step(c, name) {
     const round = /^(?:fix (?:after review )?|review )(\d+)/i.exec(c.track?.label || '');
     if (c.step === 'lint') return 'Lint';
+    if (c.step === 'fit') return 'Fit';
     if (c.step === 'review') return ('Review ' + (c.review || round?.[1] || '')).trim();
     if (c.step === 'fix') return ('Fix ' + (round?.[1] || '')).trim();
     return name || c.step;

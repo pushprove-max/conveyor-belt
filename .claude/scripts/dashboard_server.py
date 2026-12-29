@@ -20,7 +20,7 @@ removed from that Foreman's plugin-bugs.md; nothing is filed); and manage
 users (below). Every write is taken from the page's own address only (own_page), and each names the user who made it
 (the ruling row, the approval or decline line, the server's log line). An answer is recorded in the
 decisions ledger and the ruling log and sent to no pane. A dashboard-unsent/<id>.json an earlier version left beside
-the ruling log is cleared when the page posts that answer again.
+the old ruling log is cleared when the page posts that answer again.
 
 The page opens `/ws/feed` as a WebSocket after login. Older pages use server-sent events at `/events`.
 Both start with `snapshot` (the whole of data.js, when there is one), then each time the feed has a
@@ -67,7 +67,7 @@ written out again with only the tags, attributes and CSS an allowlist names (no 
 under a CSP of its own with `script-src 'none'` and `sandbox` (dashboard_server_plans.py); with `&source=1`, its text as
 stored, as text/plain under the same CSP.
 
-The login: users in dashboard-auth.json beside the ruling log (env CONVEYOR_DASHBOARD_AUTH), each with a name, a
+The login: users in dashboard-auth.json (env CONVEYOR_DASHBOARD_AUTH), each with a name, a
 role (admin or member), an scrypt hash, when it was created and last logged in, its MFA state and its trusted
 devices; and the self-signed certificate in dashboard-tls/ beside it. A member uses the Board and manages only their
 own password, MFA and devices (`/me`); an admin also manages every user (`/users`, 403 for a member). A new user, or

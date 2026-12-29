@@ -9,7 +9,8 @@
 # `size --list` reads the worktree it was called in too, and makes no state folder either; nor does `precheck` or `shots`, which a build session runs
 # where it may write only in its worktree, its shot outputs and the temporary folders. `tuning` only reads this machine's settings.
 # `lane research` makes the lane's folder. Research creation with flags and `lane ask` when it needs a host model
-# can also write clis.json and clis.json.lock. `plan` writes only plans/ (lib/planrun.sh). CALLED is the caller's folder.
+# can also write clis.json and clis.json.lock. Each ask writes research-spend.jsonl (lib/spend.sh).
+# `plan` writes only plans/ (lib/planrun.sh). CALLED is the caller's folder.
 CALLED=$PWD
 # Keeps the cards folder's name, and takes the name kept. One command at a time (the flock) keeps the name it chose
 # when no name is kept, and a file that holds no name (an empty one, say) is no name kept: it is replaced, whole,
@@ -246,8 +247,7 @@ checkedunknown() { # <checked file> [<sum>]: without a sum, just the line number
     [ "${BASH_REMATCH[1]}" = "$2" ] && echo "${BASH_REMATCH[2]} ${BASH_REMATCH[3]} ${BASH_REMATCH[4]}"
   fi
 }
-# Group only card steps. A whole review can have its own whole-<issue> key.
-CARDGROUPS='map(select(.step | IN("push", "pushed", "issue", "bugproof", "whole") | not)) | group_by(.card)'
+. "$HERE/lib/cardgroups.sh" || return 1
 
 # The card records on stdin (a reader of $STATE itself: recs(), turncards history), less the lines the last check of them
 # ($STATE.checked) refused only for a name it does not know, as a reader of a copy drops them (check(), lib/views.sh).
@@ -631,18 +631,7 @@ record() { # <card> <issue> <step> <result> [extra json]
 }
 recappend() { { RECERR=$(locked append "$1" 2>&1 >&3); } 3>&1; local rc=$?; [ -z "$RECERR" ] || printf '%s\n' "$RECERR" >&2; return "$rc"; } # <line>: record()'s append; RECERR its stderr, which still goes to stderr (the log)
 recwhy() { local w; w=$(awk -v p="${2:-.}" 'NF { l = $0; if ($0 ~ p) m = $0 } END { print (m != "" ? m : l) }' <<<"$1"); w=${w:-it gave no message}; printf '%s' "${w:0:300}"; } # <text> [regex]: its last line that is not blank and matches the regex (else its last line that is not blank), cut at 300 characters
-# The dollars of steps at list price (dashboard_limit.py work, the Board's price table with the pack's prices over it):
-# steps [{step, model, usage, tokens, ...}] as a JSON array on stdin; null when one of them has no price, or the price
-# could not be read. spent() and replayusd() (lib/replay.sh) price with it. stepswork prints the pricer's whole answer,
-# {usd, state, unpriced, basis} (usd the priced steps' sum, unpriced how many have no price), or nothing when it failed. stepswork floor prices a step whose usage was read in part (unread: a try's usage unknown) at the usage it counted, unrounded (exact: true), as the pricer leaves such an estimate out and otherwise rounds to 4 places: what a build's cap (usdleft()) takes as spent at least. Each try on another model it holds (alsoUsed: APIFOLD, BOTHTRIES) is a step of its own there, as the pricer prices it on an unread step (bug: floor dropped those tries, as the pricer reads alsoUsed only with unread set).
-stepswork() { # [floor]
-  local pp; packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
-  jq -c --argjson p "$pp" --arg f "${1:-}" '{steps: (if $f == "floor" then map(. as $s | del(.unread, .alsoUsed), (if (($s.unread | strings) // "") != "" then $s.alsoUsed | arrays | .[] | objects | select((.usage | type) == "object") | {step: $s.step, model, usage, stats, time: $s.time} else empty end)) else . end), live: null, prices: $p, exact: ($f == "floor")}' 2>/dev/null | python3 "$CODE/../.claude/scripts/dashboard_limit.py" work 2>/dev/null
-}
-stepsusd() {
-  local u; u=$(stepswork | jq -c 'if .state == "known" then .usd else null end' 2>/dev/null) || u=''
-  printf '%s\n' "${u:-null}"
-}
+. "${BASH_SOURCE[0]%/*}/spend.sh" || return 1
 # What a card and the cards of its issue spent: {card, issue}, each the dollars at list price of the sessions, reviews
 # and keep-warm pings (warm lines: warmstop(), lib/claudelast.sh; one with no usage reached no model and costs
 # nothing, so it leaves no total unpriced), split checks with sec, the judge calls of a grown change (grown lines: legacy records)
@@ -661,12 +650,13 @@ stepsusd() {
 # line counts once.
 # shellcheck disable=SC2034 # read by usdcheck() in commands/retry.sh and repeatcount() in lib/repeats.sh
 ARCHLESS='def archless($a): ($a | map("\(.card)\t\(.step)\t\(.time)") | INDEX(.)) as $k | map(select($k["\(.card)\t\(.step)\t\(.time)"] == null));'
-# Records a review's judge line (step judge, of review: model, effort, sec, tokens, usage, cacheFirst, stats, unread,
+# Records a review or hollow check's judge line (model, effort, sec, tokens, usage, cacheFirst, stats, unread,
 # judgedAt and cli; unread when sec is set with no usage object; result failed when failed is set) when .judge holds a
 # non-empty model. With soft, uses line()+locked append so block() and stopuse() never recurse into block().
-reviewjudge() { # <card> <issue> <fields json> [soft]
-  local j r l
-  j=$(jq -c '.judge | objects | select(.model | strings | . != "") | {of: "review"} + with_entries(select(.key | IN("model", "effort", "sec", "tokens", "usage", "cacheFirst", "stats", "unread", "judgedAt", "cli"))) + (if has("sec") and (.usage | type) != "object" then {unread: "the judge'"'"'s answer holds no token usage"} else {} end) + (if .failed then {reason: (.failed | tostring)} else {} end)' <<<"$3" 2>/dev/null)
+reviewjudge() { # <card> <issue> <fields json> [soft|hollow]
+  local j r l of=review
+  [ "${4:-}" != hollow ] || of=hollow
+  j=$(jq -c --arg of "$of" '.judge | objects | select(.model | strings | . != "") | {of: $of} + with_entries(select(.key | IN("model", "effort", "sec", "tokens", "usage", "cacheFirst", "stats", "unread", "judgedAt", "cli"))) + (if has("sec") and (.unread | type) != "string" and (.usage | type) != "object" then {unread: "the judge'"'"'s answer holds no token usage"} else {} end) + (if .failed then {reason: (.failed | tostring)} else {} end)' <<<"$3" 2>/dev/null)
   [ -n "$j" ] || return 0
   r=$(jq -r 'if .reason then "failed" else "ok" end' <<<"$j")
   if [ "${4:-}" = soft ]; then
@@ -679,13 +669,14 @@ reviewjudge() { # <card> <issue> <fields json> [soft]
 SPENTSTEPS='def judge($t; $paired):
   $paired.stats.approvals as $a
   | (if $a.parts then $a else .stats.approvals // $a end) as $checks
-  | {step: "judge", model, usage, tokens, time: $t} + (if $checks then {stats: {approvals: $checks}} else {} end);
+  | {step: "judge", model, usage, tokens, time: $t} + (if (.unread | type) == "string" then {unread} else {} end)
+    + (if $checks then {stats: {approvals: $checks}} else {} end);
   reduce (.[] | objects) as $x ({j: {}, out: []}; ($x.card | tostring) as $c | .j[$c] as $p
   | ($x.step == "review" and ($x.judge | type) == "object" and ($x.judge | has("sec"))) as $pair
   | (if $p != null and ($pair | not) and ($p | has("sec")) then .out += [$p | judge(.time; null)] else . end)
   | .j |= (del(.[$c]) | if $x.step == "judge" and $x.of == "review" then .[$c] = $x else . end)
   | ([$x | .time as $t
-    | (if (.step == "split" and has("sec")) or (.step | IN("seats", "build", "review", "fix", "rebase", "whole")) or ((.step | IN("warm", "grown", "fit", "hiddenauthor", "relnotes")) and (.usage | type) == "object") or ((.step | IN("grown", "fit", "hiddenauthor", "relnotes")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
+    | (if ((.step == "split" or (.step == "judge" and .of == "hollow")) and has("sec")) or (.step | IN("seats", "build", "review", "fix", "rebase", "whole", "ask")) or ((.step | IN("warm", "grown", "fit", "hiddenauthor", "relnotes")) and (.usage | type) == "object") or ((.step | IN("grown", "fit", "hiddenauthor", "relnotes")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
     | ., (.judge | objects | select(has("sec")) | if $pair and $p != null then judge($p.time; $p) else judge($t; null) end)]) as $em
   | .out += $em) | .out + [.j[] | select(has("sec")) | judge(.time; null)]'
 # The views of the card records (pylib/views.py, the module pylib.views: its usage names each view and its args): the

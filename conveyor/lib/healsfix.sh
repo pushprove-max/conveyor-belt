@@ -252,7 +252,8 @@ healsfixpool() { # <function> <arg>...
     while [ -z "$HFSTOP" ] && jobs -pr > "$w/jobs" && [ "$(wc -l < "$w/jobs")" -ge "$HEALSFIXAT" ]; do wait -n 2>/dev/null; healsfixcount; done
     [ -z "$HFSTOP" ] || break
     (
-      trap '[ -z "${HFCALL:-}" ] || kill -TERM "$HFCALL" 2>/dev/null
+      trap '[ -z "${HFCALL:-}" ] || { kill -TERM "$HFCALL" 2>/dev/null; wait "$HFCALL"; }
+            [ -z "${HFSESSION:-}" ] || [ -s "$HFSESSION.s" ] || healsfixcost null
             [ -z "${HFSTART:-}" ] || healsfixelapsed
             exit 143' TERM
       "$f" "$a"
@@ -342,7 +343,7 @@ healsfixfile() { # <k>
   for ((g = 0; g * HEALSFIXGROUP < n; g++)); do
     o=$b.f$g
     sed -n "$((g * HEALSFIXGROUP + 1)),$(((g + 1) * HEALSFIXGROUP))p" "$b.in" > "$o.in" && healsfixprompt fixer "$f" "$o.in" > "$o.ask" || continue
-    ! healsfixask fixer "$wt" "$o" "$w/j/fixer.$k" "$f" || healsfixread "$o" "$w/j/fixer.$k.v" FIXED STALE NOTCOMMENT
+    ! healsfixask fixer "$wt" "$o" "$f" || healsfixread "$o" "$w/j/fixer.$k.v" FIXED STALE NOTCOMMENT
   done
   jq -r .id "$b.in" > "$w/j/fixer.$k.done"
   if ! git -C "$wt" diff --quiet || [ -n "$(git -C "$wt" ls-files -o --exclude-standard)" ]; then
@@ -373,7 +374,7 @@ healsfixjudge() { # <id>
   local o=$w/j/judge.$1 f
   jq -c --arg i "$1" 'select(.id == $i)' "$w/entries" > "$o.in" && f=$(jq -r .file "$o.in") \
     && healsfixprompt judge "$f" "$o.in" "$w/j/k$(healsfixk "$f").diff1" > "$o.ask" \
-    && healsfixask judge "$w/clean" "$o" "$o" && healsfixread "$o" "$o.v" CORRECT PARTIAL FALSE NEEDLESS MISSED
+    && healsfixask judge "$w/clean" "$o" && healsfixread "$o" "$o.v" CORRECT PARTIAL FALSE NEEDLESS MISSED
   echo "$1" > "$o.done"
 }
 # The second model's sessions of file <k>, a job of healsfixpool(): one an entry, one after the other in the file's
@@ -388,7 +389,7 @@ healsfixsecond() { # <k>
   for i in $(jq -r --arg f "$f" 'select(.file == $f) | .id' "$w/entries"); do
     o=$w/j/second.$i p=false c=false why=''
     jq -c --arg i "$i" 'select(.id == $i)' "$w/entries" > "$o.in" && cp "$wt/$f" "$o.before" && healsfixprompt second "$f" "$o.in" > "$o.ask" \
-      && healsfixask second "$wt" "$o" "$w/j/second.$k" "$f" && healsfixread "$o" "$o.v" FIXED STALE NOTCOMMENT
+      && healsfixask second "$wt" "$o" "$f" && healsfixread "$o" "$o.v" FIXED STALE NOTCOMMENT
     v=$(jq -r .v "$o.v" 2>/dev/null)
     if [ "$v" = FIXED ]; then
       if git -C "$wt" diff --quiet && [ -z "$(git -C "$wt" ls-files -o --exclude-standard)" ]; then why='the second model called it fixed but changed nothing'
@@ -407,25 +408,30 @@ healsfixsecond() { # <k>
 # index, and <file>'s text), so the second try neither reads nor keeps the first one's edits; nor does a write step's
 # session that fails at the end leave a change. Not a Claude one whose output says a usage limit or a refused login
 # (healschecklimit()): other CLIs get the second try in each case. Its line {step, model, ids, usd} is
-# added to <job>.s, usd the usage of its tries (<out>.uses), each read by its CLI's own reader, at list price
-# (stepsusd(), lib/records.sh: null when one could not be read). Fails with no answer.
+# written to <out>.s so TERM can distinguish this session from earlier sessions of the same job.
+# Its usd is the price of its tries (<out>.uses), or null on Stop or missing usage. Fails with no answer.
 healsfixask() { healsfixtimed "$1" healsfixsession "$@"; }
-healsfixsession() { # <name> <folder> <out> <job> [<file>: a step that changes files]
-  local o=$3 t=0 rc u ok=false
+healsfixsession() { # <name> <folder> <out> [<file>: a step that changes files]
+  local o=$3 t=0 rc u ok=false HFSESSION=''
   : > "$o.uses" || return 1
-  [ -z "${5:-}" ] || cp -- "$2/$5" "$o.pre" || return 1
+  [ -z "${4:-}" ] || cp -- "$2/$4" "$o.pre" || return 1
+  HFSESSION=$o
   while :; do
-    healsrun "${HFSTEP[$1]}" "$2" "$o" "$HEALSFIXLIMIT" "$([ "$t" = 0 ] && echo 0 || echo "$HEALSCHECKAGAIN")" "${5:+write}" & HFCALL=$!
+    healsrun "${HFSTEP[$1]}" "$2" "$o" "$HEALSFIXLIMIT" "$([ "$t" = 0 ] && echo 0 || echo "$HEALSCHECKAGAIN")" "${4:+write}" & HFCALL=$!
     wait "$HFCALL"; rc=$?; HFCALL=''
     [ ! -s "$o.use" ] || cat "$o.use" >> "$o.uses"
     [ "$rc" != 0 ] || [ ! -f "$o.ans" ] || { ok=true; break; }
-    [ -z "${5:-}" ] || { git -C "$2" checkout-index -a -f && git -C "$2" clean -fdq && cp -- "$o.pre" "$2/$5"; } || break
+    [ -z "${4:-}" ] || { git -C "$2" checkout-index -a -f && git -C "$2" clean -fdq && cp -- "$o.pre" "$2/$4"; } || break
     [ "$t" = 0 ] && { [ "$(jq -r .agent <<<"${HFSTEP[$1]}")" != claude ] || ! healschecklimit "$o"; } || break
     t=1
   done
   u=$(jq -s . "$o.uses" | stepsusd)
-  jq -cn --arg s "$1" --arg m "$(jq -r .model <<<"${HFSTEP[$1]}")" --slurpfile i "$o.in" --argjson u "${u:-null}" '{step: $s, model: $m, ids: [$i[].id], usd: $u}' >> "$4.s"
+  healsfixcost "${u:-null}" || return 1
   $ok
+}
+healsfixcost() { # <usd or null> for the active session of healsfixtimed
+  jq -cn --arg s "$HFSTEPKEY" --arg m "$(jq -r .model <<<"${HFSTEP[$HFSTEPKEY]}")" --slurpfile i "$HFSESSION.in" --argjson u "$1" \
+    '{step: $s, model: $m, ids: [$i[].id], usd: $u}' >> "$HFSESSION.s"
 }
 # The verdicts of session <out> (its entries <out>.in, its answer text <out>.ans), words <word>..., added to <file>.
 healsfixread() { # <out> <file> <word>...

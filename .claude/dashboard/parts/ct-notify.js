@@ -153,8 +153,9 @@
     const next = extractPanels(panels);
     if (!next) return;
     const prev = prevPanels;
+    next.needs = rules().needsBaseline(prev?.needs, next.needs);
     prevPanels = next;
-    rules().rearmSeen(next, seen);
+    rules().rearmSeen(next, seen, prev);
     if (!prev) return;
     const prefs = prefsNow();
     if (!prefs.enabled) return;

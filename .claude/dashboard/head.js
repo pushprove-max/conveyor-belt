@@ -314,7 +314,7 @@
       { key: 'landed', label: 'Landed today', panel: 'landed', drop: 3,
         read: (part) => { const l = part('landed'); return { value: l ? n(l.count) : null }; } },
       // Cards stopped for the owner: held, waiting for their yes, blocked, or asking a decision (cards.asks, read as the
-      // Needs you panel reads it: asksOf, above). Red when any, green at none. With more than
+      // Needs you panel reads it: asksOf, above). When none wait, count the other open items in the dock. With more than
       // one project on the host, each project's count follows, so a block in the project not on screen is seen.
       { key: 'needs', label: 'Needs you', panel: 'needs',
         read: (part) => {
@@ -325,6 +325,10 @@
           const stopped = stoppedOf(part('needs'));
           const cards = stopped === null ? null : stopped.length;
           const k = cards === null ? null : cards + asks.length;
+          if (k === 0 && window.DASH_APP.needsCount) {
+            const open = window.DASH_APP.needsCount(part('needs'));
+            if (open) return { value: open, tone: 'bad', said: plural(open, 'item needs you', 'items need you') };
+          }
           const repos = part('board') && Array.isArray(part('board').repos) ? part('board').repos : [];
           const per = k !== null && repos.length > 1 ? repos.map((r) => `${r} ${stopped.filter((x) => x && x.repo === r).length + (asks.includes(r) ? 1 : 0)}`).join(' · ') : null;
           const said = [cards ? `${plural(cards, 'card is', 'cards are')} stopped for you` : '', asks.length ? 'issues opened by others wait for your yes' : ''].filter(Boolean).join(', and ');

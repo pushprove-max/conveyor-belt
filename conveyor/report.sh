@@ -39,7 +39,8 @@ cards | jq -rs --arg since "$since" '
         | to_entries[] | "\(.value)\(" " * (30 - (.value | length)))\($a[.key] | pad(22))"), "";
   block("week from \($since)"), (group_by(.day)[] | block(.[0].day))'
 
-jq -rs --arg o "$OWNER" 'group_by(.card)[] | select(any(.step == "landed" or .step == "closed" or .step == "blocked") | not)
+. "$HERE/lib/cardgroups.sh"
+jq -rs --arg o "$OWNER" "$OPENCARDS"'opencards
   | (map(select(.step == "review")) | length) as $r
   | "open (no closing line): \(.[0].card) issue #\(.[0].issue), last step \(last.step) at \(last.time)",
     (select($r > 5) | "open past 5 reviews, for \($o) to stop by hand: \(.[0].card) issue #\(.[0].issue): \($r) reviews")' "$STATE"

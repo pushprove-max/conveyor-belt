@@ -210,7 +210,9 @@ def day_start(now):
 def build_host_cost(state, now):
     midnight = day_start(now)
     return {"Plans": _requests.ledger_cost([state], "plans/spend.jsonl", midnight, now),
-            "Self-heals": _requests.ledger_cost([state], "heals-spend.jsonl", midnight, now)}
+            "Self-heals": _requests.ledger_cost([state], "heals-spend.jsonl", midnight, now),
+            "Research reviews": _requests.ledger_cost([state], "research-spend.jsonl", midnight, now),
+            "Compare readings": _requests.ledger_cost([state], "bench-spend.jsonl", midnight, now)}
 
 
 def build(status, usage_path, now, cache_dir, projects, sessions=None, roots=None):

@@ -458,7 +458,7 @@ class RequestCacheAndRows(unittest.TestCase):
 
     def test_cache_reuse_preserves_schema_upgrade_and_coverage_extension(self):
         # Bug: reusing an in-memory request cache across build() helpers could skip schema upgrades
-        # (Claude v7 -> v8, Codex v5 -> v6) or falsely reuse a narrower subscription coverage window for API week.
+        # (Claude v7 -> v9, Codex v5 -> v6) or falsely reuse a narrower subscription coverage window for API week.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cache, projects, sessions = root / "cache", root / "projects", root / "codex-sessions"
@@ -499,10 +499,35 @@ class RequestCacheAndRows(unittest.TestCase):
             self.assertEqual(out["requests"], 1)  # only req-now1 in the 12 h subscription window
             self.assertEqual(out["api"]["requests"], 3)  # req-mon + req-now1 + cx-1 after coverage extended to monday
             saved = json.loads(claude_cache.read_text())
-            self.assertEqual(saved["version"], 8)
+            self.assertEqual(saved["version"], 9)
+            self.assertNotIn("side", saved)
             self.assertEqual(saved["covered"][0], monday)
             self.assertEqual(saved["offsets"][str(cur_log)], len(line1))
             self.assertEqual(json.loads(codex_cache.read_text())["version"], 6)
+
+            # Dropping the v8 side map must not replay the transcripts.
+            saved.update(version=8, side={key: False for key in saved["requests"]})
+            claude_cache.write_text(json.dumps(saved))
+            with mock.patch.object(limit._usage, "request_row", wraps=limit.request_row) as parse:
+                _, upgraded = _run_build("fresh", usage, now + 60, cache, projects, sessions, None, env)
+            parse.assert_not_called()
+            self.assertEqual(upgraded["api"]["requests"], 3)
+            self.assertNotIn("side", json.loads(claude_cache.read_text()))
+
+            # Idle cycles rewrote both caches. Skipping the write must still serve later helpers from memory.
+            readers = limit._requests
+            with readers.request_cache_scope() as memo, mock.patch.object(readers, "_save_cache") as save:
+                stamp = now + 120
+                self.assertEqual(len(readers.requests(projects, claude_cache, monday, stamp)), 2)
+                self.assertEqual(len(readers.codex_requests([sessions], codex_cache, monday, stamp)), 1)
+                save.assert_not_called()
+                for path in (claude_cache, codex_cache):
+                    self.assertTrue(readers.reuses(memo[str(path)], monday, stamp))
+                    self.assertEqual(memo[str(path)]["covered"], [monday, stamp])
+                # Moving the start earlier changes coverage even with no additional rows.
+                readers.requests(projects, claude_cache, monday - 1, stamp)
+                save.assert_called_once()
+                self.assertEqual(save.call_args.args[1]["covered"], [monday - 1, stamp])
 
     def test_cache_reuse_preserves_expiration_and_offset_handling(self):
         # Bug: reusing the request cache across build() helpers could retain expired >2-week rows,
@@ -529,7 +554,7 @@ class RequestCacheAndRows(unittest.TestCase):
             _run_build("fresh", usage, now, cache, projects, None, None, env)
             saved = json.loads(claude_cache.read_text())
             saved["requests"]["req-expired"] = [now - 2 * limit.WEEK - 10, "claude-sonnet-5-5", 10, 0, 0, 0, 10]
-            saved["cwd"]["req-expired"], saved["session"]["req-expired"], saved["side"]["req-expired"] = "/tmp/work", "s0", False
+            saved["cwd"]["req-expired"], saved["session"]["req-expired"] = "/tmp/work", "s0"
             claude_cache.write_text(json.dumps(saved))
             line2 = _claude_line(now + 30, "req-now2", "/tmp/work")
             with open(cur_log, "a") as f:

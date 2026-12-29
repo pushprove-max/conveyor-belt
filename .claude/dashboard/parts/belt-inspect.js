@@ -20,7 +20,7 @@
   // what draws the card's buttons there (acts), and the buttons drawn (actsBox, for actsKey); sumSig/tabsSig/tabSig:
   // the last drawn signatures of the summary, tab strip and active tab so volatile ticks patch only what changed; dwShut: the owner closed the card's Done-when line;
   // dwFresh: the Done when tab is not drawn yet since the Inspector opened or its tab changed (own(): it reads again
-  // items whose read failed); judge: the judge chip open on each review (its index: the chip's label), forgotten when the Inspector closes.
+  // items whose read failed); judge: the open filter and its step by review round, forgotten when the Inspector closes.
   // lines(c): the card's step and live lines for its summary (panels/belt.js), or null (Landed today's cards).
   const S = { el: null, key: null, card: null, tab: 'steps', ctx: null, acts: null, lines: null, actsBox: null, actsKey: null, sumSig: null, tabsSig: null, tabSig: null, gone: false, dwShut: false, dwFresh: true, judge: new Map() };
   const DIFFS = new Map();  // In-flight and last-read GET /diff state keyed by [repo, card], shared by Inspector and Needs you folds
@@ -87,6 +87,7 @@
     ctx.text.fill(title, typeof c.title === 'string' && c.title ? c.title : 'untitled', ctx.text.repoOf(c), new Set(), 'title');
     const effort = typeof c.effort === 'string' && c.effort ? ` · ${c.effort}` : '';
     model.textContent = c.model ? `${ctx.modelName(c.model, c.repo)}${effort}` : 'no AI model in this step';
+    model.append(ui.badges(c));
     facts.replaceChildren(...ui.facts(c));
     go.title = `Open the Card Inspector of ${refOf(c)}`;
     const action = window.DASH_WORKER.current(c)?.action;
@@ -222,6 +223,7 @@
     if (!shown() || S.belt !== belt) return;
     const c = R().sameCard(cards, S.card);
     if (!c) { if (belt && !S.gone) { S.gone = true; draw(); } return; }
+    if (keyOf(c) !== S.key) S.judge.clear();
     Object.assign(S, { gone: false, key: keyOf(c), card: c });
     S.ctx = ctx;
     draw();
@@ -263,8 +265,8 @@
     if (S.tab === 'donewhen') return JSON.stringify([S.tab, S.gone, c.repo, c.card, c.landed, c.doneWhen, c.step, c.stepAt, c.time]);
     if (S.tab === 'seats') return JSON.stringify([S.tab, S.gone, Boolean(S.acts), c.repo, c.card, c.issue, c.landed, c.acts, c.stalls, c.split, c.seats, c.gaveWay, c.gaveWayFixing, c.beyond]);
     if (S.tab === 'reviews') return JSON.stringify([S.tab, c.repo, c.card, c.url, c.repoUrl, c.landed, c.reviews, c.track, c.earlier]);
-    if (S.tab === 'diff') return JSON.stringify([S.tab, c.repo, c.card]);
-    return JSON.stringify([S.tab, c.repo, c.card, c.url, c.repoUrl, c.track, c.earlier, c.testSkip, c.usd, c.done && c.done.usd]);
+    if (S.tab === 'diff') return JSON.stringify([S.tab, S.gone, c.repo, c.card, c.step, c.stepAt, c.landed]);
+    return JSON.stringify([S.tab, c.repo, c.card, c.url, c.repoUrl, c.track, c.reviews, c.landed, c.earlier, c.testSkip, c.usd, c.done && c.done.usd]);
   }
   function drawSummary(ctx, c, el, card) {
     const head = el.querySelector('#card-inspect-title'), headText = `Card Inspector: ${refOf(c)} (${c.repo})`;
@@ -309,9 +311,14 @@
       const live = panel.dataset.tab === 'steps' ? panel.querySelector(':scope > details.track-detail') : null;
       const inPlace = Boolean(live && live.dataset.card === c.card);
       if (panel.dataset.tab !== 'steps') panel.replaceChildren();
-      const keep = window.DASH_APP.use('belt-reviews', {}).place(panel), back = stepPlace(ctx, panel);
+      const RV = window.DASH_APP.use('belt-reviews', {}), keep = RV.place(panel), back = stepPlace(ctx, panel);
+      if (inPlace) panel.querySelectorAll('.step-findings').forEach((box) => {
+        const active = S.judge.get(box.r.round);
+        if (active?.step === box.step && box.querySelector('details.finding-lines')) active.linesOpen = RV.linesOpen(box);
+      });
       const out = steps(ctx, c, inPlace);
       if (inPlace) ctx.patch(panel, out); else panel.replaceChildren(...out);
+      timelineFilters(ctx, c, panel);
       keep(); back();
     }
     else { const keep = window.DASH_APP.use('belt-reviews', {}).place(panel), back = stepPlace(ctx, panel); panel.replaceChildren(...tabBody(ctx, c)); keep(); back(); }
@@ -321,7 +328,7 @@
   // draws again only when its own signature changed.
   function draw() {
     const c = S.card, ctx = S.ctx, el = S.el, want = R().tabs(c);
-    const sumSig = summarySig(c), tabsSig = JSON.stringify([want, S.tab]), tSig = tabSig(c);
+    const sumSig = summarySig(c), tabsSig = JSON.stringify([want, S.tab]), tSig = tabSig(c) + window.DASH_APP.form();
     if (sumSig === S.sumSig && tabsSig === S.tabsSig && tSig === S.tabSig) return;
     const card = el.querySelector('.insp-card'), tabs = el.querySelector('.insp-tabs');
     let hadTop = false;
@@ -356,7 +363,7 @@
   }
   function tabBody(ctx, c) {
     if (S.tab === 'donewhen' || S.tab === 'seats') return own(ctx, c, S.tab);
-    if (S.tab === 'diff') return [diffView(ctx, c.repo, c.card)];
+    if (S.tab === 'diff') return [diffView(ctx, c.repo, c.card, true, S.tabSig)];
     return steps(ctx, c);
   }
   // Steps & Timeline: the step track, then every recorded step open (its lint and test folds, wait · run).
@@ -373,9 +380,48 @@
     if (!t) out.unshift(h('p', 'board-from', 'No step of this card is on record yet.'));
     return out;
   }
-  // Reviews: a block a finished review, the latest last: its fold, whose line is row 1 (the review chip, a mark a
-  // severity count and one chip for the findings that came back; opened, each finding with its Reviewer, Judge and Fix
-  // rows and Reviewed lines), then row 2, the judge's chips (all four counts, a zero too: judgeRow), the list of the
+  function filters(box, judge) {
+    const { ctx, r } = box, row = judgeRow(ctx, judge);
+    const levels = ctx.text.findingCounts(r);
+    if (!levels.length && !judge.length) return;
+    if (!judge.length) row.replaceChildren();
+    row.prepend(...[...levels, [null, 'All']].map(([n, level]) => {
+      const b = ctx.h('button', n ? 'declined-level insp-sev' : 'chip chip-quiet', n ? `${n} ${level}` : level);
+      b.type = 'button';
+      b.dataset.level = level;
+      b.dataset.sort = n ? level : 'all';
+      b.addEventListener('click', () => toggleFilter(box, level));
+      return b;
+    }));
+    box.append(row, ctx.h('div', 'insp-judge-at'));
+  }
+  function toggleFilter(box, label) {
+    const round = box.r.round, was = S.judge.get(round);
+    if (was?.label === label && (!box.step || was.step === box.step)) S.judge.delete(round);
+    else S.judge.set(round, { label, step: box.step || 'review' });
+    if (!box.step) showJudge(box, true);
+    else box.closest('.timeline').querySelectorAll('.step-findings').forEach((other) => {
+      if (other.r.round === round) showJudge(other, true);
+    });
+  }
+  function timelineFilters(ctx, c, panel) {
+    const RV = window.DASH_APP.use('belt-reviews', {}), reviews = Array.isArray(c.reviews) ? c.reviews : [];
+    panel.querySelectorAll(':scope > .track-detail > .timeline > [data-review-round]').forEach((li) => {
+      const r = reviews.find((x) => x?.round === Number(li.dataset.reviewRound));
+      if (!r) return;
+      const box = ctx.h('div', 'step-findings');
+      Object.assign(box, { ctx, c, r, count: reviews.length, step: li.dataset.reviewStep });
+      const { judge } = RV.parts(ctx, r, { zero: false, press: (label) => toggleFilter(box, label) });
+      filters(box, judge);
+      if (!box.childNodes.length) return;
+      li.querySelectorAll('.tl-review .insp-sev').forEach((e) => e.remove());
+      li.append(box);
+      showJudge(box, false);
+    });
+  }
+  // Reviews: a block a finished review, the latest last: its fold, whose line is row 1 (the review chip and the
+  // findings that came back; opened, each finding with its Reviewer, Judge and Fix rows and Reviewed lines),
+  // then row 2, the severity filters and judge chips (all four counts, a zero too: judgeRow), the list of the
   // chip open, and why the fix loop ended on it. The judge's text line ("judge: 2 accepted, ...") is not drawn here:
   // its chips say it. A block stays the same node while its review is as it was (ctx.list, as Landed's review
   // lines): a new token count redraws no open fold or list; a kept fold learns the card's count of reviews and whether
@@ -387,15 +433,12 @@
     // part of it, so a fix that starts keeps the block.
     const items = all.map((r, i) => ({ r, i, key: `${i}:${JSON.stringify({ ...r, fixed: undefined })}` }));
     const facts = (box) => { Object.assign(box, { ctx, c, count: all.length }); return JSON.stringify([all.length, [...ctx.filedOf(c.track, c.earlier)]]); };
-    ctx.list(panel, items, (x) => x.key, ({ r, i }) => {
+    ctx.list(panel, items, (x) => x.key, ({ r }) => {
       const box = h('section', 'insp-review'), e = ctx.loopEnd(r);
-      Object.assign(box, { r, at: i });
-      const { head, judge } = RV.parts(ctx, r, { zero: true, press: (label) => {
-        if (S.judge.get(box.at) === label) S.judge.delete(box.at); else S.judge.set(box.at, label);
-        showJudge(box, true);
-      } });
-      box.append(RV.fold(ctx, c, r, all.length, !c.landed, head));
-      if (judge.length) box.append(judgeRow(ctx, judge), h('div', 'insp-judge-at'));
+      Object.assign(box, { r, ctx });
+      const { head, judge } = RV.parts(ctx, r, { zero: true, press: (label) => toggleFilter(box, label) });
+      box.append(RV.fold(ctx, c, r, all.length, !c.landed, head.filter((e) => !e.matches('.insp-sev'))));
+      filters(box, judge);
       if (e) box.append(h('p', 'loop-end insp-loop-end', e));
       box.facts = facts(box);
       showJudge(box, true);
@@ -409,7 +452,7 @@
     if (!all.length) panel.append(h('p', 'board-from', 'No review of this card has finished yet.'));
     // Above the reviews while one has judge chips: what the judge does (the row of On the belt shows no review). A help
     // line (data-help), so ctx.list keeps it where it is.
-    const help = panel.querySelector(':scope > .insp-judge-help'), judged = Boolean(panel.querySelector(':scope > .insp-review > .insp-judge'));
+    const help = panel.querySelector(':scope > .insp-judge-help'), judged = Boolean(panel.querySelector(':scope > .insp-review > .insp-judge .board-label'));
     if (judged && !help) {
       const p = h('p', 'board-from help-line insp-judge-help', 'The judge decides which review findings the builder must fix.');
       p.dataset.help = 'inspect';
@@ -429,11 +472,25 @@
   function showJudge(box, again) {
     const at = box.querySelector(':scope > .insp-judge-at');
     if (!at) return;
-    const open = S.judge.get(box.at) || null, J = open ? R().JUDGE[open] : null;
+    const active = S.judge.get(box.r.round), open = active && (!box.step || active.step === box.step) && active.label;
+    const J = open && (R().JUDGE[open] || { sort: open === 'All' ? 'all' : open, head: `${open} findings` });
     box.querySelectorAll(':scope > .insp-judge > button[data-sort]').forEach((b) => b.setAttribute('aria-expanded', String(Boolean(J) && b.dataset.sort === J.sort)));
     if (!J) { at.replaceChildren(); return; }
     const RV = window.DASH_APP.use('belt-reviews', {});
-    RV.put(at, RV.sorted(box.ctx, box.c, box.r, box.count, J, again, () => showJudge(box, false)));
+    const list = RV.sorted(box.ctx, box.c, box.r, box.count, J, again, () => showJudge(box, false), Boolean(box.step || !R().JUDGE[open]));
+    if (box.step) {
+      const go = box.ctx.h('button', 'btn btn-quiet', 'Open in Reviews tab →');
+      go.type = 'button';
+      go.addEventListener('click', () => {
+        pick('reviews');
+        const review = Array.from(S.el.querySelectorAll('.insp-review')).find((el) => el.r.round === box.r.round);
+        const button = review?.querySelector('[aria-expanded="true"][data-sort]');
+        if (button) box.ctx.focusInto(button);
+      });
+      RV.restoreLines(list, active.linesOpen);
+      list.append(go);
+    }
+    RV.put(at, list);
   }
   // Done when and Seats & Actions: the card's own lines from the Board (DASH_APP.cardFoot) cut between the two tabs:
   // its Done-when check on Done when; its seats, stalls, split, slot and the note of a change on Seats & Actions,
@@ -506,11 +563,13 @@
     close.dataset.closeOverlay = '';
     head.append(title, close);
     const sum = h('div', 'why-block live-summary');
-    sum.append(h('strong', 'why-label', 'Summary'), h('span', 'why-line', `now: ${said}`));
+    sum.append(h('strong', 'why-label', 'Live Activity & Session Pulse'), ctx.text.fill(h('span', 'why-line'), `now: ${said}`, ctx.text.repoOf(c), new Set(), 'title'));
+    if (num(c.live.turns)) sum.append(ctx.chip(`${c.live.turns} model replies`, 'quiet'));
+    if (c.live.lastOutputAt) sum.append(ctx.since(c.live.lastOutputAt, ' since last output'));
     const body = h('div', 'sheet-body');
     body.append(ctx.text.fill(h('p', 'insp-title'), typeof c.title === 'string' && c.title ? c.title : 'untitled', null, new Set(), 'title'), sum,
       ctx.text.termBox(raw, { title: 'Raw command or action', card: c.card }));
-    const go = h('button', 'btn btn-primary', 'Open Card Inspector'), foot = h('footer', 'sheet-foot');
+    const go = h('button', 'btn btn-primary', 'Open Card Inspector →'), foot = h('footer', 'sheet-foot');
     go.type = 'button';
     go.dataset.act = 'open-inspector';
     go.addEventListener('click', () => inspect(from));
@@ -520,12 +579,11 @@
   }
   // ---- card diff (shared by Card Inspector's Diff tab and Needs you's Inspect diff fold) ----
   const hasCardId = (repo, card) => typeof repo === 'string' && repo !== '' && typeof card === 'string' && card !== '';
-  // Fetch GET /diff?repo=<repo>&card=<card> fresh on each open (sharing an in-flight read), repainting every
-  // .diff-view showing that key when it settles.
-  function readDiff(box) {
+  // Folds can join any in-flight read. A new Inspector signature needs a fresh patch.
+  function readDiff(box, sig) {
     const k = box.dataset.diffKey, was = DIFFS.get(k);
-    if (was && was.busy) { paintDiff(box); return; }
-    const o = { busy: true, meta: null, error: null, shown: new Set() };
+    if (was && was.busy && (!sig || sig === was.sig)) { paintDiff(box); return; }
+    const o = { sig, busy: true, meta: null, error: null, shown: new Set() };
     DIFFS.set(k, o);
     new Set([box, ...document.querySelectorAll('.diff-view')]).forEach((el) => {
       if (el.ctx && el.dataset.diffKey === k) paintDiff(el);
@@ -577,7 +635,7 @@
     box.replaceChildren(...out);
   }
   // Diff view container for the Card Inspector's Diff tab (load: true fetches immediately when opened).
-  function diffView(ctx, repo, card, load = true) {
+  function diffView(ctx, repo, card, load = true, sig) {
     const box = ctx.h('div', 'diff-view');
     if (!hasCardId(repo, card)) {
       box.append(ctx.h('p', 'board-from', 'No diff is available for this card.'));
@@ -587,7 +645,7 @@
     box.dataset.repo = repo;
     box.dataset.card = card;
     box.dataset.diffKey = diffKey(repo, card);
-    if (load) readDiff(box);
+    if (load) readDiff(box, sig);
     return box;
   }
   // Collapsed <details> fold for Needs you rows: fetches /diff only when the operator opens it.

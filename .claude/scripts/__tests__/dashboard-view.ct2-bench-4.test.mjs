@@ -47,6 +47,17 @@ test('Benchmarks: members cannot start a run but can copy its command, and admin
   }
 });
 
+test('Scoreboard keeps agreement counts with the shared tasks and opens the planner from the verdict', async () => {
+  const w = await opened(BH.study(), 'score');
+  const counts = Array.from(box(w, 'What arms agree on').querySelectorAll('[data-arms] b'), (b) => Number(text(b)));
+  assert.equal(counts[0], 13, 'tasks that no arm resolves must stay in the first bar');
+  assert.equal(counts.reduce((a, b) => a + b, 0), 50, 'each task belongs to one bar');
+  act(bp(w), 'to-plan').click();
+  await settle();
+  assert.equal(page(w).dataset.page, 'plan');
+  assert.ok(q(w, '.bench-cmd'));
+});
+
 // ---- Compare ----
 // Bug it guards: Compare read only the runs ticked and showed a table of totals with no answer. It takes any two arms or
 // versions, says which is better against the noise of the tasks both graded, puts every task in one of four boxes,
@@ -63,11 +74,12 @@ test('Compare, Conveyor against Claude alone on 50 tasks: the verdict, the four 
   BH.open(w, set);
   await settle(); await settle();
   w.reply = BH.reply(JSON.stringify({ flipped: [{ task: TASKS[25], a: { resolved: true }, b: { resolved: false }, reading: 'The review caught a missed case, and the fix round handled it.' },
-    { task: TASKS[26], a: { resolved: true }, b: { resolved: true }, reading: 'Both resolved it.' }, { task: TASKS[27], a: { resolved: true }, b: { resolved: false }, reading: 'Of the kept trial.' }] }));
+    { task: TASKS[26], a: { resolved: true }, b: { resolved: true }, reading: 'Both resolved it.' }, { task: TASKS[27], a: { resolved: true }, b: { resolved: false }, reading: 'Of the kept trial.' },
+    { task: TASKS[28], a: { resolved: true }, b: { resolved: false }, reading: null }] }));
   go(w, 'compare');
-  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['diff', BH.study().hist.runs[0].cols[0].key, 'solo', '--json']], 'the two arms\' results keys, asked for with no click');
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['diff', BH.study().hist.runs[0].cols[0].key, 'solo', '--json', '--readings', ...TASKS.slice(25, 37)]], 'the two arms\' results keys, asked for with no click');
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: Is one arm or version better than another, on the same tasks, and why?');
-  assert.deepEqual(heads(w), ['Head to head', 'Where they differ', 'The flipped tasks', 'Cost and time']);
+  assert.deepEqual(heads(w), ['Head to head', 'Where they differ', 'Cost and time', 'The flipped tasks']);
   assert.deepEqual(Array.from(act(bp(w), 'cmp-a').options, (o) => o.textContent), ['Conveyor v1.9.0', 'Conveyor, Codex builds v1.9.0', 'Claude, then a review', 'Codex alone', 'Claude + Superpowers',
     'Claude alone', 'Claude + Caveman', 'Conveyor v1.8.0', 'Conveyor v1.7.0', 'Conveyor v1.6.0', 'Conveyor v1.5.0', 'Conveyor v1.4.0'], 'any arm, or any version of the Conveyor arm');
   assert.equal(text(q(w, '.bench-vv')), 'Conveyor v1.9.0 is better: it resolves 12 more of 50. That is past the noise of 10.');
@@ -75,14 +87,28 @@ test('Compare, Conveyor against Claude alone on 50 tasks: the verdict, the four 
   assert.deepEqual(fours(w), [['Both resolve', 25], ['Only Conveyor v1.9.0', 12], ['Only Claude alone', 0], ['Neither', 13]]);
   const flips = rows(q(w, '.bench-flips'));
   assert.equal(flips.length, 12);
-  assert.deepEqual(flips[0], [TASKS[25], 'Conveyor v1.9.0', 'saved at review', 'not kept']);
+  assert.deepEqual(flips[0], [TASKS[25], 'Conveyor v1.9.0', 'saved at review', 'Reading the diff…']);
   assert.deepEqual(Array.from(box(w, 'Cost and time').querySelectorAll('.bench-pair'), (p) => text(p)), ['CostConveyor v1.9.0$96.00Claude alone$15.50', 'Cost per resolved taskConveyor v1.9.0$2.59Claude alone$0.62',
     'Machine timeConveyor v1.9.017.5 hClaude alone2.5 h', 'TokensConveyor v1.9.020.5MClaude alone2.4M', 'Sessions a taskConveyor v1.9.04.0Claude alone1.0']);
   assert.equal(text(box(w, 'Cost and time').querySelector('.bench-callout')), 'Each extra fix of Conveyor v1.9.0 costs $6.71.');
   await settle(); await settle();
   assert.deepEqual(rows(q(w, '.bench-flips')).slice(0, 3).map((r) => [r[0], r[3]]), [[TASKS[25], 'The review caught a missed case, and the fix round handled it.'],
     [TASKS[26], 'not kept'], [TASKS[27], 'not kept']]);
-  assert.match(text(box(w, 'Where they differ').querySelector('.bench-note')), /is one model call's reading of the facts of both runs, and is labelled as such on the Board\.$/);
+  assert.match(text(box(w, 'The flipped tasks').querySelector('.bench-note')), /is one model call's reading of the facts of both runs, and is labelled as such on the Board\.$/);
+  // A retry for a missing reading hid the good ones, and a lost connection printed the browser's error.
+  const why = (i) => text(q(w, `.bench-flips tr[data-task="${TASKS[i]}"]`).lastElementChild);
+  const kept = why(25);
+  await pick(w, 'cmp-b', 'arm:caveman');
+  let disconnect;
+  w.reply = new Promise((resolve, reject) => { disconnect = reject; });
+  await pick(w, 'cmp-b', 'arm:solo');
+  assert.equal(why(25), kept);
+  assert.equal(why(28), 'Reading the diff…');
+  disconnect(new TypeError('Failed to fetch'));
+  await settle();
+  assert.equal(why(25), kept);
+  assert.ok(why(28).includes(w.DASH_APP.NO_ANSWER));
+  assert.doesNotMatch(why(28), /Failed to fetch/);
   page(w).querySelector(`.bench-flips tr[data-task="${TASKS[25]}"]`).click();
   await settle();
   assert.deepEqual(picked(w), ['task']);
@@ -101,7 +127,11 @@ test('Compare: a reading asked for one pair is not shown for the pair a Scoreboa
   await settle();
   go(w, 'score');
   await settle();
-  page(w).querySelector('.bench-leader tr[data-cmp="caveman"]').click();
+  const leader = q(w, '.bench-leader');
+  assert.deepEqual(Array.from(leader.querySelectorAll('th'), text), ['Tier', 'Arm', 'Resolved (95% CI)', 'Clean', 'Broke tests', 'Fired', '$/resolved', 'Min']);
+  assert.equal(text(leader.querySelector('tbody td:nth-child(3)')), '74% (37/50)', 'the leader keeps its numerator and denominator beside its rate');
+  assert.equal(leader.querySelector('tbody td:nth-child(3) .bench-ci-pt').style.left, '74%');
+  leader.querySelector('tr[data-cmp="caveman"]').click();
   await settle();
   assert.deepEqual([act(bp(w), 'cmp-a').value, act(bp(w), 'cmp-b').value], ['arm:conveyor', 'arm:caveman'], 'another pair, opened from the Scoreboard');
   assert.equal(held.length, 2, 'the other pair asks at once, whatever the first reply');
@@ -112,7 +142,7 @@ test('Compare: a reading asked for one pair is not shown for the pair a Scoreboa
 
 // Bug it guards: a page that loads its readings by itself asked the model again on each draw. A reading is a model call
 // for each task with none saved: the diff of a pair is asked for once while the Board is open (a redraw, a return to the
-// page, a pair seen before use what it has), once more for a new pair, and a diff that failed is shown as missing and
+// page, a pair seen before use what it has), once more for a new pair, and a diff that failed shows its refusal and is
 // not asked for again by itself.
 test('Compare: the readings are asked for once for a pair, once more when a picker changes, and not again after a failure', async () => {
   const w = bench(), sent = () => w.posts.splice(0).map((p) => p.body.args), reading = () => rows(q(w, '.bench-flips'))[0][3];
@@ -133,7 +163,7 @@ test('Compare: the readings are asked for once for a pair, once more when a pick
   w.reply = { ok: false, status: 502, text: () => Promise.resolve('conveyor: the model did not answer') };
   await pick(w, 'cmp-b', 'arm:conveyor-codex-claude');
   assert.deepEqual(sent().map((a) => a.slice(0, 1)), [['diff']], 'a new pair asks, and the answer is a failure');
-  assert.equal(reading(), 'not kept', 'a reading the model did not give shows as missing');
+  assert.match(reading(), /the model did not answer/, 'a failed diff used to hide the refusal as a missing reading');
   go(w, 'score'); go(w, 'compare');
   await settle(); await settle();
   assert.deepEqual(sent(), [], 'a failed diff is not asked for again on each draw');
@@ -179,6 +209,8 @@ test('Compare, Conveyor against Claude + Caveman: the table lists at most 12 fli
 // shared tasks, and the verdict changes with the pair: 2 apart is not told apart, a version 10 above Claude alone is.
 test('Compare: the four boxes add up to the shared tasks, and the verdict changes when the pickers change', async () => {
   const w = await opened(BH.study(), 'compare');
+  assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-pickers label'), (l) => l.firstChild.textContent), ['Arm A', 'Arm B'],
+    'the picker labels identify the same two sides as the paired bars');
   const sum = () => fours(w).reduce((s, [, v]) => s + v, 0);
   assert.equal(sum(), 50);
   await pick(w, 'cmp-b', 'arm:conveyor-codex-claude');
@@ -244,7 +276,7 @@ test('Compare, 2 runs of 1 task: nothing can be told yet, and only cost and time
 test('Live run, 7 arms on 50 tasks going: the verdict, the figures, the grid with the working step, the score so far, the events and Stop', async () => {
   const w = await opened(BH.live());
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: What is the run doing now, will it finish in time, and is it on budget?');
-  assert.deepEqual(heads(w), [`${BH.LIVE} · 50 tasks × 7 arms`, 'Tasks by arm', 'Score so far']);
+  assert.deepEqual(heads(w), [`${BH.LIVE} · 50 tasks × 7 arms`, 'Score so far', 'Tasks by arm', 'Task and arm names']);
   assert.equal(text(q(w, '.bench-vv')), 'On time and on budget. 73 of 350 task runs done; about 7.6 h left.');
   assert.equal(text(q(w, '.bench-vw')), 'Spent $61.24 of the $293 estimate. The usage guard\'s week left: not kept.');
   assert.deepEqual(stats(w).map((s) => s.slice(0, 2)), [['73/350', 'Task runs done'], ['7.6 h', 'Left, at this pace'], ['$61.24', 'Spent so far'], ['0', 'Not run']]);
@@ -256,7 +288,11 @@ test('Live run, 7 arms on 50 tasks going: the verdict, the figures, the grid wit
   assert.equal(cell(LT[0], 'conveyor').className, 'bench-gc bench-g-ok');
   assert.equal(cell(LT[11], 'conveyor').className, 'bench-gc', 'a task not reached waits');
   assert.equal(page(w).querySelectorAll('.bench-gt').length, 50);
-  assert.deepEqual(Array.from(box(w, 'Score so far').querySelectorAll('.bench-lrow'), text).slice(0, 2), ['Conveyor v1.9.010 of 10', 'Conveyor, Codex builds v1.9.010 of 10']);
+  assert.equal(page(w).querySelectorAll('.bench-progress i').length, 350, 'the overview includes waiting tasks across all seven arms');
+  assert.equal(q(w, '.bench-progress .bench-g-work').title, `${LT[10]} · Codex alone · Running agent · 4 min`);
+  assert.deepEqual(rows(q(w, '.bench-live-score')).slice(0, 2), [
+    ['Conveyor v1.9.0', '10 of 10 (100%)', '0'], ['Conveyor, Codex builds v1.9.0', '10 of 10 (100%)', '0']]);
+  assert.equal(rows(q(w, '.bench-live-score'))[3][2], '1', 'only the arm working on the next task has a task in flight');
   // The engine's noise of 10 tasks (SWE_NOISED): sqrt(20) = 4.5, rounded up to 5; rounded to 4, a difference of 4 read as shown.
   assert.equal(text(box(w, 'Score so far').querySelector('.bench-note')), '10 tasks: only a difference of 5 or more shows.');
   // The events are the mockup's terminal box, Events tail (bench-run.js tail()): a line an event, the newest first. Bug
@@ -314,9 +350,9 @@ test('Live run: a run with --again counts no kept result as reused', async () =>
 test('Live run: a task an arm did not run is left out for every arm, so all are scored on the same tasks', async () => {
   const s = BH.live(), cells = s.shows[BH.LIVE].tasks[0].cells;
   cells[1].result = 'not run: the harness could not grade it'; cells[1].resolved = false;
-  const w = await opened(s), rows = Array.from(box(w, 'Score so far').querySelectorAll('.bench-lrow'), text);
-  assert.equal(rows[0], 'Conveyor v1.9.09 of 9', 'the arm that ran every task drops the task the other did not run');
-  assert.equal(rows[1], 'Conveyor, Codex builds v1.9.09 of 9', 'the arm with one task not run counts 9 shared tasks, not 10');
+  const w = await opened(s), scores = rows(q(w, '.bench-live-score'));
+  assert.deepEqual(scores[0].slice(0, 2), ['Conveyor v1.9.0', '9 of 9 (100%)'], 'the first arm drops the task the other did not run');
+  assert.deepEqual(scores[1].slice(0, 2), ['Conveyor, Codex builds v1.9.0', '9 of 9 (100%)'], 'the arm with one task not run counts 9 shared tasks');
   assert.equal(text(box(w, 'Score so far').querySelector('.bench-note')), '9 tasks: only a difference of 5 or more shows.');
   assert.equal(box(w, 'Score so far').querySelectorAll('.bench-ci')[1].title, '95% range 70% to 100%', 'the range is of 9 tasks, not 10');
 });
@@ -346,7 +382,7 @@ test('Live run, the first run running in the history before the snapshot says so
   const s = BH.live();
   s.live = null; s.hist.runs = [s.hist.runs[0]];
   const w = await opened(s, 'run');
-  assert.deepEqual(heads(w), [`${BH.LIVE} · 50 tasks × 7 arms`, 'Tasks by arm', 'Score so far']);
+  assert.deepEqual(heads(w), [`${BH.LIVE} · 50 tasks × 7 arms`, 'Score so far', 'Tasks by arm', 'Task and arm names']);
 });
 
 // Bug it catches: each new event drew the Events tail as a new box with its lines at the top, so a reader who scrolled
@@ -427,7 +463,7 @@ test('Task, 7 arms on one task of the study: the verdict, each arm, the card\'s 
   set.shows[BH.STUDY].tasks.flatMap((t) => t.cells).flatMap((c) => c.steps || []).filter((s) => s.step === 'build').forEach((s) => { s.model = 'claude-sonnet'; });
   const w = await opened(set, 'task');
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: What happened on one task, arm by arm, and is the task itself the problem?');
-  assert.deepEqual(heads(w), [`django · ${TASKS[0]}`, 'Each arm on this task', 'Conveyor\'s card, step by step', 'The review, in full', 'This task over time']);
+  assert.deepEqual(heads(w), [`django · ${TASKS[0]}`, 'Each arm on this task', 'Task facts', 'This task over time', 'Conveyor\'s card, step by step', 'The review, in full']);
   assert.equal(text(q(w, '.bench-vv')), BH.TITLE);
   assert.equal(text(q(w, '.bench-vw')), '7 of 7 arms resolve it. An easy task: it tells the arms apart only on cost and time.');
   assert.deepEqual(rows(q(w, '.bench-arms'))[0], ['Conveyor v1.9.0', 'resolved', '21', '2 of 2 fail-to-pass · 40 of 40 pass-to-pass', '']);
@@ -436,21 +472,21 @@ test('Task, 7 arms on one task of the study: the verdict, each arm, the card\'s 
   assert.deepEqual(spans.map((s) => Math.round(parseFloat(s.style.left))), [0, 52, 62, 71, 81, 90], 'the build took 11 of the 21 minutes, each step after it 2');
   assert.deepEqual(spans.map((s) => s.textContent), ['build', 'review', 'fix', 'review', 'test', 'land'], 'each bar holds its step word only');
   // Bug it catches: a step's facts joined into one bar label ("build · claude-sonnet · 300k tok"), with no label for the
-  // model or the tokens.
+  // model or the tokens, or a row missing the time shown by the bar.
   const facts = Array.from(page(w).querySelectorAll('.bench-swim-facts > .bench-swim-step'));
   assert.deepEqual(facts.map((f) => [f.dataset.step, f.querySelector('b').textContent, Array.from(f.querySelectorAll('.chip'), (c) => [c.lastChild.textContent, c.className]), measures(f)]), [
-    ['build', 'build', [], [['Model', 'claude-sonnet'], ['Tokens', '300k tok']]],
-    ['review', 'review', [['NO-GO', ('chip chip-' + 'bad')]], [['Tokens', '20k tok']]],
-    ['fix', 'fix', [], [['Tokens', '20k tok']]],
-    ['review', 'review', [['GO', ('chip chip-' + 'ok')]], [['Tokens', '20k tok']]],
-    ['test', 'test', [['ok', ('chip chip-' + 'ok')]], [['Tokens', '20k tok']]],
-    ['landed', 'land', [], [['Tokens', '20k tok']]]]);
+    ['build', 'build', [], [['Time', '11 min'], ['Model', 'claude-sonnet'], ['Tokens', '300k tok']]],
+    ['review', 'review', [['NO-GO', ('chip chip-' + 'bad')]], [['Time', '2 min'], ['Tokens', '20k tok']]],
+    ['fix', 'fix', [], [['Time', '2 min'], ['Tokens', '20k tok']]],
+    ['review', 'review', [['GO', ('chip chip-' + 'ok')]], [['Time', '2 min'], ['Tokens', '20k tok']]],
+    ['test', 'test', [['ok', ('chip chip-' + 'ok')]], [['Time', '2 min'], ['Tokens', '20k tok']]],
+    ['landed', 'land', [], [['Time', '2 min'], ['Tokens', '20k tok']]]]);
   // The mockup's fold holds the review's own text: no "Review 1:" label; a review with none kept (the GO) says not kept.
   const reviews = Array.from(q(w, 'details[data-fold^="review-"]').querySelectorAll('p'), text);
   assert.match(reviews[0], /^\[P1\] reverse_related\.py:310 through_fields is not made hashable/);
   assert.equal(reviews[1], 'not kept');
   assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-vd'), (d) => d.textContent), ['1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0']);
-  assert.deepEqual(kv(box(w, 'This task over time')), [['Repository', 'django'], ['Difficulty', 'easy (resolved by 7 of 7 arms)'], ['Patch size', '1 file, +7 −3'], ['Task image', 'not kept']]);
+  assert.deepEqual(kv(box(w, 'Task facts')), [['Repository', 'django'], ['Difficulty', 'easy (resolved by 7 of 7 arms)'], ['Patch size', '1 file, +7 −3'], ['Task image', 'not kept']]);
 });
 
 // Bug it guards: a result kept before the grade's report showed its hidden tests as 0 of 0. With 1 task run, the Task
@@ -461,7 +497,7 @@ test('Task, 2 runs of 1 task: the verdict and Difficulty read as on any page, an
   assert.ok(q(w, '.bench-verdict').classList.contains('bench-verdict-ok'));
   assert.equal(text(q(w, '.bench-vw')), '5 of 5 arms resolve it. An easy task: it tells the arms apart only on cost and time.');
   assert.deepEqual(rows(q(w, '.bench-arms')).map((r) => r[3]), ['not kept', 'not kept', 'not kept', 'not kept', 'not kept']);
-  assert.deepEqual(kv(box(w, 'This task over time')).slice(1), [['Difficulty', 'easy (resolved by 5 of 5 arms)'], ['Patch size', 'not kept'], ['Task image', 'not kept']]);
+  assert.deepEqual(kv(box(w, 'Task facts')).slice(1), [['Difficulty', 'easy (resolved by 5 of 5 arms)'], ['Patch size', 'not kept'], ['Task image', 'not kept']]);
 });
 
 // Bug it catches: This task over time took the newest 12 Conveyor runs before it looked at the task, so 12 newer runs of
@@ -472,6 +508,13 @@ test('Task, 12 newer runs of one version: the one run of an older version keeps 
   const w = await opened(s, 'task'), dots = Array.from(page(w).querySelectorAll('.bench-vd'), (d) => d.textContent);
   assert.equal(dots.filter((v) => v === '1.8.0').length, 12, 'the newest 12 runs each have a dot');
   assert.ok(dots.includes('1.7.0'), `the one v1.7.0 run has a dot: ${dots}`);
+});
+
+test('Task: the reason a live run blocks a rerun stays under the buttons instead of below the timeline', async () => {
+  const w = await opened(BH.live(), 'task');
+  const button = act(bp(w), 'run-again');
+  assert.ok(button.disabled);
+  assert.equal(text(button.closest('.bench-tools').parentElement.nextElementSibling), 'A run goes now: this task can run again when it ends.');
 });
 
 // Bug it catches: Run this task again sent no --settings, so a task kept with a taskTimeout of 7200 ran again on the
@@ -510,6 +553,8 @@ test('Task map, 50 of 500 tasks run: the coverage verdict, one square a task by 
   const sq = (t) => page(w).querySelector(`.bench-sq[data-t="${t}"]`);
   assert.deepEqual([sq(TASKS[0]).className, sq(TASKS[30]).className, sq(TASKS[40]).className, sq(BH.ORDER[60]).tagName], ['bench-sq bench-sq-all', 'bench-sq bench-sq-some', 'bench-sq bench-sq-none', 'SPAN']);
   assert.equal(sq(TASKS[30]).title, `${TASKS[30]}: Task 31 of the study. 3 of 7 arms resolve it. Click to open.`);
+  assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-legend span'), text), ['Every arm', 'Some arms', 'No arm', 'Not run yet'],
+    'the agreement legend must distinguish partial agreement before switching to one arm');
   await pick(w, 'map-by', 'solo');
   assert.deepEqual([sq(TASKS[0]).className, sq(TASKS[30]).className], ['bench-sq bench-sq-all', 'bench-sq bench-sq-none'], 'by Claude alone, which resolves the first 25');
   assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-legend span'), text), ['Resolved', 'Unresolved', 'Not run yet']);
@@ -537,7 +582,7 @@ test('Task map, 2 runs of 1 task: 1 of 500 tasks has results, its square opens i
 test('Plan a run, the study\'s arms: the questions set the tasks and arms, and Before you start shows the cost and the command', async () => {
   const w = await opened(BH.study(), 'plan');
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: Which run answers my question, and what will it cost? Pick the question first. The planner sets the tasks and arms, and shows the cost before you start.');
-  assert.deepEqual(heads(w), ['Plan', 'Arms', 'Tasks', 'Before you startUsage guard not kept']);
+  assert.deepEqual(heads(w), ['Plan', 'Before you startUsage guard not kept', 'Tasks', 'Arms']);
   assert.deepEqual(Array.from(page(w).querySelectorAll('.bench-q'), (x) => [x.dataset.q, x.getAttribute('aria-pressed')]), [['works', 'false'], ['better', 'true'], ['value', 'false']]);
   assert.deepEqual(rows(q(w, '.bench-planarms')).map((r) => r.slice(1)), [['Conveyor', 'ready', '$1.92', '21', '50'], ['Conveyor, Codex builds', 'ready', '$1.38', '18', '50'], ['Claude, then a review', 'ready', '$0.61', '6', '50'],
     ['Codex alone', 'ready', '$0.44', '5', '50'], ['Claude + Superpowers', 'expired', '$0.93', '9', '50'], ['Claude alone', 'ready', '$0.31', '3', '50'], ['Claude + Caveman', 'changed', '$0.27', '3', '50']]);
@@ -684,7 +729,7 @@ test('The history is read again when the snapshot\'s runsKey changes, and not wh
   assert.equal(reads(), n + 1, 'the same runsKey reads nothing again');
 });
 
-// Bug it catches (#3644): on narrow/coarse viewports, .bench-g-4 and .bench-kv did not collapse to 1 column at <=560px,
+// Bug it catches (#3644): on narrow/coarse viewports, the phone needs two tiles per row and one column of task facts,
 // interactive button.bench-sq stayed 14px (or stretched to 44px tall by ct-floor.css) instead of enlarging while legend
 // swatches stay compact, and .bench-cellgrid used a hardcoded task-ID width without sticky opaque task-ID cells.
 test('Benchmarks narrow and coarse CSS stacks grids, pins opaque task-ID cells, and enlarges interactive task-map buttons', async () => {
@@ -716,7 +761,7 @@ test('Benchmarks narrow and coarse CSS stacks grids, pins opaque task-ID cells, 
   assert.equal(cs(grid).getPropertyValue('--bench-task-col').trim(), 'minmax(7.5rem, 11rem)');
 
   style.textContent = cssAt(560);
-  assert.equal(cs(q(w, '.bench-g-4')).gridTemplateColumns, 'minmax(0px, 1fr)');
+  assert.equal(cs(q(w, '.bench-g-4')).gridTemplateColumns, 'repeat(2, minmax(0px, 1fr))');
   assert.equal(cs(grid).getPropertyValue('--bench-task-col').trim(), 'minmax(6.5rem, 9.5rem)');
 
   go(w, 'task');

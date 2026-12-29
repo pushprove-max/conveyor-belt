@@ -47,7 +47,7 @@
   --b3-glide: cubic-bezier(.25, .7, .3, 1); --b3-slide: cubic-bezier(.22, .8, .25, 1);
   /* The deck behind the floor (issue 393), the owner's mockup's colours. */
   --b3-deck-in: #141a3e; --b3-deck-mid: #090b1c; --b3-deck-out: #03040a; --b3-holo: #8b93ff; --b3-grid: rgba(127, 136, 255, .55); --b3-grid-glow: #7f88ff;
-  --b3-cyan-line: rgba(111, 240, 255, .8); --b3-ro: #9fe9ff; --b3-ro-free: #4fbf82; --b3-ro-track: #1d2350;
+  --b3-cyan-line: rgba(111, 240, 255, .8); --b3-ro: #9fe9ff; --b3-ro-free: #4fbf82;
 }
 /* The dark set, twice: when the system asks for it and no theme is chosen, and when the owner chooses it. */
 @media (prefers-color-scheme: dark) {

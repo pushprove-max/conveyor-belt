@@ -27,6 +27,12 @@ test('openIssues: a release that cleared the last reason queues the issue before
   assert.equal(openIssues()[0].state, 'queued');
 });
 
+test('a dependency in Fit must say what it checks instead of just on the belt', () => {
+  const S = { d: { beltSteps: [{ issue: 20, step: 'fit' }] } };
+  const { where } = produce({ S, list: (xs) => xs || [] });
+  assert.equal(where(20), 'checking that the change still fits main');
+});
+
 test('waitingAll: the start rule must not look like a manual hold', () => {
   const held = [1, 2].map((issue) => ({ issue, reasons: [{ kind: 'you', new: true }] }));
   const S = { d: { open: { held }, waits: held.map(({ issue }) => ({ issue, waitsFor: [3] })) } };
@@ -59,6 +65,8 @@ test('openIssues: the control hold of a split must not show as Held by you', () 
   assert.equal(row.plainHold, false);
 });
 
+const rowChips = (row) => row.kids.flatMap((cell) => cell.kids || []).filter((item) => item?.chip);
+
 function issueRows(held, ctl) {
   const issues = held.map(({ issue }) => ({ issue }));
   const el = () => ({ dataset: {}, classList: { add() {} }, append(...xs) { this.kids = (this.kids || []).concat(xs); }, setAttribute() {}, addEventListener() {} });
@@ -83,7 +91,7 @@ test('All open issues keeps warning chips for automatic and unknown holds and id
     { issue: 12, reasons: [{ kind: 'you' }] },
   ];
   const { openIssues, issueRow } = issueRows(held, () => ({ held: held.map(x => x.issue), planHeld: [9, 12] }));
-  const chips = Array.from(openIssues(), issueRow).flatMap(row => row.kids.filter(k => k?.chip).map(k => [k.chip, k.tone]));
+  const chips = Array.from(openIssues(), issueRow).flatMap(rowChips).map(k => [k.chip, k.tone]);
   assert.deepEqual(chips, [
     ['Held again after an edit', 'warn'], ['New, not released', 'warn'], ['Held', 'warn'],
     ['Parents of parts', 'warn'], ['Parents of parts', 'warn'],
@@ -107,7 +115,7 @@ test('openIssues and issueRow: landedOpen shows Landed, open for N item(s); unkn
   ];
   const { openIssues, issueRow, STATES } = issueRows(held, () => ({ held: [], order: [] }));
   const rows = new Map(openIssues().map((r) => [r.issue, r]));
-  const chipOf = (issue) => issueRow(rows.get(issue)).kids.find((k) => k && k.chip).chip;
+  const chipOf = (issue) => rowChips(issueRow(rows.get(issue)))[0].chip;
   for (const issue of nums4) {
     assert.equal(rows.get(issue).state, 'landedOpen', `#${issue}`);
     assert.equal(chipOf(issue), 'Landed, open for 1 item(s)', `#${issue}`);

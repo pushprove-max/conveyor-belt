@@ -103,15 +103,22 @@ class Track(unittest.TestCase):
         self.assertEqual([(r["state"], r.get("why")) for r in records[-2:]], [("done", None), ("failed", reason)])
         self.assertEqual(enc(records), jq(source("jq/track.jq") + " track(2; null) | .records", jq_card))
 
-    def test_relnotes_cost_and_unpriced_calls_reach_both_rate_windows(self):
+    def test_whole_and_relnotes_cost_and_unpriced_calls_reach_both_rate_windows(self):
         cs = [{"card": k, "issue": 1, "result": "landed", "x": {"log": []},
                "steps": [ln("relnotes", "10:00:03", sec=3, **price)]} for k, price in (("c1", {"usd": 2}), ("c2", {}))]
+        cs.append({"card": "whole-2", "issue": 2, "result": "kept", "x": {"log": []},
+                   "steps": [ln("whole", "08:00:03", ran=3, sec=3, usd=5)]})
+        # Failed reviews must not count the gap since the last card line. A failed checkout ran no model.
+        cs.extend({"card": f"whole-{n}", "issue": n, "result": "failed", "x": {"log": []},
+                   "steps": [ln("whole", t, sec=172740, **fields)]}
+                  for n, t, fields in [(3, "06:00:03", {}), (4, "04:00:03", {"ran": False, "usd": 0})])
         py = timerates.rates(cs, {}, [], [], 60, [], NOW, NOW - 604800, NOW - 1209600, {}, {}, None)
         prog = source("jq/metrics.jq") + "\n.n as $n | rates(.cs; {}; []; []; 60; []; $n; $n - 604800; $n - 1209600; {}; {}; null)"
         for rates in (py, json.loads(jq(prog, {"n": NOW, "cs": cs}))):
             for window in ("h24", "d7"):
                 r = rates[window]
-                self.assertEqual((r["byStep"]["judge"]["usd"], r["usd"], r["leftOut"]), (2, 2, 1), window)
+                self.assertEqual((r["byStep"]["judge"]["usd"], r["usd"], r["leftOut"], r["runningHours"]),
+                                 (7, 7, 2, 3), window)
 
     def test_track_is_jq_track(self):
         # A card's track (the six steps, the 17 of its detail, its label and records) as jq/track.jq gives it: a
@@ -151,6 +158,16 @@ class Track(unittest.TestCase):
         self.assertEqual(rowsview.logline(review, 0, None, {}).get("tail"), tail, "the port's log entry of the review")
         rows = json.loads(jq(source("jq/rows.jq"), review, *self.rows_args))
         self.assertEqual([x.get("tail") for x in rows[0]["x"]["log"]], [tail], "rows.jq's log entry of the review")
+
+    def test_retry_clock_does_not_count_first_run_twice(self):
+        start = ln("start", "01:00:00", of="test")
+        live = {"step": "test", "before": 600, "at": "2026-11-10T01:10:00Z"}
+        card = {"card": "c-test", "issue": 7, "result": "", "step": "tests", "stepAt": start["time"],
+                "live": live, "x": {"at": "tests", "log": [start]}}
+        got = track.track(card, 3, None)
+        self.assertEqual(enc(got), jq(source("jq/track.jq") + " track(3; null)", card))
+        step = got["steps"][3]
+        self.assertEqual((step["n"], step["sec"], got["since"]), (2, 600, live["at"]))
 
     def test_steps_after_a_passed_review(self):
         """Bug caught (#2958): after a GO review the fit check and the lint after it have no step the track knows, so
@@ -256,6 +273,14 @@ class Track(unittest.TestCase):
         marks = {"done": "+", "now": ">", "skipped": "-", "failed": "!", "todo": "."}
         seen = {c["card"]: [t["label"], t["at"], "".join(marks[s["state"]] for s in t["steps"]), t["detailAt"]] for c, t in zip(cards, got)}
         self.assertEqual(seen, {"c-built": ["lint", 0, ">.....", 5], "c-linted": ["lint", 0, ">.....", 5], "c-fixed": ["lint", 0, ">.....", 7]})
+
+    def test_first_lint_fix_cannot_follow_review_zero(self):
+        log = [ln("picked", "01:00:00"), ln("build", "01:10:00"), ln("start", "01:10:01", of="lint", before="review"),
+               ln("lint", "01:10:02", result="findings", gate="review"), ln("start", "01:10:03", of="fix")]
+        card = {"card": "c-fix", "issue": 7, "step": "fix", "result": "", "x": {"at": "fix", "log": log}}
+        got = track.track(card, 3, None)
+        self.assertEqual((got["label"], got["steps"][1]["n"]), ("fix", 0))
+        self.assertEqual(enc(got), jq(source("jq/track.jq") + " track(3; null)", card))
 
     def test_lint_after_pretest_fix_does_not_count_extra_fix_round(self):
         """Self-heals entry h041438dfc35b. Bug caught: after a fix for a failed pre-review test, lintgate() writes a

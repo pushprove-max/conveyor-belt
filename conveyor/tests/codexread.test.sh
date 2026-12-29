@@ -166,6 +166,27 @@ codexreadok() {
   [ "$got" = "$want" ] || fail "Codex ok was $got, expected $want for $*"
 }
 
+# A stalled first try made the second try's tokens look like the whole judge cost.
+t_judgestallspend() {
+  setup '[]'
+  fx_wt : b.txt one
+  fx_in 'REVIEW_PAUSE=0
+    judgerun() {
+      if [ ! -e "$1.stalled" ]; then echo stopped > "$1.stalled"; return 1; fi
+      rm "$1.stalled"
+      echo accepted > "$1.judge"
+      echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":100,\"cached_input_tokens\":60,\"output_tokens\":7}}" > "$1.judge.events"
+    }
+    j=$(CALLSTEP=sort CALLSEAT="{\"agent\":\"codex\",\"model\":\"gpt-a\",\"effort\":\"medium\"}" judgecall "$FXWT" instructions brief) || exit 8
+    reviewlines c7 7 ok "{\"judge\":$j}" || exit 9
+    cardsteps c7 > "$STUB/steps" && jq -cs "$SPENTSTEPS" "$ST/cards.jsonl" > "$STUB/jqsteps"'
+  [ "$RC" = 0 ] && jq -se 'length == 2 and all(.[]; [.[] | select(.step == "judge")] |
+    length == 1 and .[0].usage.output == 7 and (.[0].unread | contains("stalled")))' "$STUB/steps" "$STUB/jqsteps" >/dev/null \
+    || fail "judge retry lost its usage or the stall warning (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -se 'length == 1 and .[0].step.usage.output == 7 and (.[0].step.unread | contains("stalled"))' "$ST/heals-spend.jsonl" >/dev/null \
+    || fail "Self-heals saved the second try as the whole cost before marking the stall"
+}
+
 t_codexcheckjudge() {
   # A missing nested copy hid the paired judge's checks from both spend readers.
   setup '[]'

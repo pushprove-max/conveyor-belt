@@ -44,7 +44,7 @@ export const register: Register = on => {
 
   on('prompt.compose', async ($, e, next) => {
     const r = await next(e)
-    const b = await read($, band)
+    const b = await refresh($)
     if (!b || b.scope === 'off') return r
     const text = await engine($, 'rules')
     return text ? { sections: [...r.sections, { id: 'conveyor-belt:auto', text, scope: 'session' }] } : r
@@ -52,7 +52,7 @@ export const register: Register = on => {
 
   // On in full, the owner is away: a picker would wait for nobody. Narrow leaves it open.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) =>
-    (await read($, band))?.scope === 'full'
+    (await refresh($))?.scope === 'full'
       ? { deny: 'auto is on: the owner is away. Decide this yourself by the auto rules, log it with its why, and do not ask.' }
       : next(e),
   ).catch(($, e, next) => next(e)) // a failed guard lets the picker through: asking the owner is the safe side

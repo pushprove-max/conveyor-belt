@@ -48,6 +48,65 @@
           | if $j != null and $log[$j].step == "review" then .held[$j | tostring] = $i
             else .out += [$i] + (if .held[$i | tostring] != null then [.held[$i | tostring]] else [] end) end)
       | .out;
+      # The six steps every card is drawn with: Build (the set-up from the worktree on, then the build; never
+      # the time the issue sat queued), Review and Fix (every round, with their count), Test, Land (the landing; the
+      # rebuild or port after its conflict runs on Build again, $back below, but its seconds count on Land) and Push (the
+      # push of main, the close of the issue and the follow-ups named on it).
+      # The loop files the follow-ups before it lands: that filing is part of Land, so the track only ever moves on from
+      # left to right (a filing drawn as Push would step back to Land when the landing begins).
+      # Each is done, now, skipped, failed or todo, with its seconds.
+      # A fix the Done-when check on a session's reply started (donewhen.sh checked(): its start right after a build,
+      # fix or rebuild line whose Done-when check failed items (rows.jq checkFailed), its line's reason "the Done-when check failed") is part of the
+      # step of the session it checks (last), never a Fix round of its own: after the build it is Build's, with a note
+      # (replyFix: now while it runs, done after), so Fix is never ticked before the first review. rc: the start in
+      # progress is one.
+      # A lint fix (lintgate(), lib/lint.sh: its start right after a lint line with findings) is named by the gate on
+      # that line (its lint.gate, rows.jq gate): the review gate's is the step of the session before it, as the reply check's is (after
+      # the build, Build's, lintFix: now while it runs, done after; after a fix round Fix's, after a rebuild Land's,
+      # lintFix: now while it runs); the landing gate's is a Fix round (lintFix: now on Fix while it runs). lg: the gate of the start in progress, else null; lk: that gate, kept until its fix line.
+      def sixsteps($log; $last; $gate): reduce $log[] as $l ({s: [range(6) | {state: "todo", sec: null}], cur: null, rev: 0, fix: 0, pushed: false, issue: null, closed: false, filed: null, last: $last, prev: null, rc: false, lg: null, lk: $gate, pl: false};
+          def add($i): .s[$i].sec = (.s[$i].sec // 0) + ($l.took // 0) | .cur = $i;
+          .rc = ($l.step == "start" and $l.of == "fix" and .prev.checkFailed == true)
+          | .lg = (if $l.step == "start" and $l.of == "fix" and .prev.step == "lint" and .prev.result == "findings" then .prev.gate // null else null end)
+          | .lk = (.lg // .lk)
+          | if $l.step | IN("worktree", "deps", "brief") then add(0)
+          elif $l.step == "build" then add(0) | .s[0].state = "done" | .last = 0
+          elif $l.step == "review" then add(1) | .s[1].state = "done" | .rev += 1
+          elif $l.step == "fix" and .lk == "review" then add(.last) | if .last == 0 then .s[0].lintFix = "done" else . end
+          elif $l.step == "fix" and ($l.reason | type == "string" and startswith("the Done-when check failed")) then add(.last) | if .last == 0 then .s[0].replyFix = "done" else . end
+          elif $l.step == "fix" then add(2) | .s[2].state = "done" | .fix += 1 | .last = 2
+          # Tests that failed are run again after their fix: the step is to come again, not failed. Tests that passed
+          # only when the cases that did not pass ran again (tests()) are drawn so (rerun); a later reused pass
+          # (card(): reused) keeps that badge, while a later non-reused first-time pass clears it once it runs every
+          # file or case that had passed on re-run before review.
+          # Its runs' seconds waiting for a test slot and running, added up (a line that does not give them adds none).
+          # runs: the runs the lines record; a line with rerun (tests() ran the failed cases again at once) is two.
+          # A pass before the first review (before: "review", pretest(), lib/cardland.sh) leaves the step to come: the Test step runs after the reviews.
+          # ag: what of the last run before the review passed only on re-run, [{file, cases}] (rows.jq again); a later pass that went
+          # first time (ranFiles, ranCases) and ran not each of them kept their pass (tests(): <worktree>.rerun), so it is drawn rerun too.
+          # An entry was run again when that pass ran its file whole (no ranCases of it, or in ranWhole: a case a fix removed or
+          # renamed is in none of its case lines), or ran each of its cases.
+          elif $l.step == "test" then add(3) | .runs = (.runs // 0) + (if $l.rerun != null then 2 else 1 end) | .s[3].state = (if $l.result == "pass" and $l.before != "review" then "done" else "todo" end)
+            | .s[3].rerun = (if $l.result == "pass" and $l.reused == true then .s[3].rerun == true
+                elif $l.ranFiles != null then any((.ag // [])[]; . as $a | ($a.file | IN($l.ranFiles[]) | not)
+                  or (($l.ranCases // {})[$a.file] as $rc | $rc != null and ($a.file | IN(($l.ranWhole // [])[]) | not)
+                    and ($a.cases == [] or any($a.cases[]; IN($rc[]) | not))))
+                else $l.result == "pass" and $l.rerun != null end)
+            | .ag = (if $l.before == "review" then $l.again // [] else .ag end)
+            | if ($l.wait | type) == "number" and ($l.run | type) == "number" then .s[3].wait = (.s[3].wait // 0) + $l.wait | .s[3].run = (.s[3].run // 0) + $l.run else . end
+          # The landing that met a conflict ran until the rebuild began: those seconds are the landing's.
+          elif $l.step == "start" and $l.of == "split" then .
+          elif $l.step == "start" then (if $l.of == "rebase" then add(4) else . end) | .pl = ($l.of == "lint" and $l.before == "review")
+            | .cur = (if .rc or .lg == "review" or .pl then .last else {build: 0, review: 1, fix: 2, test: 3}[$l.of] // 4 end)
+          elif $l.step == "rebase" then add(4) | .last = 4
+          elif $l.step == "filed" then add(4) | .filed = ($l.n // 0)
+          elif $l.step == "landed" then add(4) | .s[4].state = "done"
+          elif $l.step == "closed" then .closed = true
+          elif $l.step == "pushed" then add(5) | .pushed = true
+          elif $l.step == "issue" then add(5) | .issue = $l.result
+          elif $l.step == "blocked" then ({worktree: 0, deps: 0, brief: 0}[$l.stop // ""] // .cur // 0) as $i
+            | if $l.stop == "yes" then . else .s[$i].sec = (.s[$i].sec // 0) + ($l.took // 0) | .s[$i].state = "failed" end
+          else . end | .prev = $l | if $l.step == "fix" then .lk = null else . end);
     def track($of; $perr): . as $c | .x.log as $log
       | ["queued", "picked", "worktree ready", "dependencies linked", "brief written", "building", "review 1", "fix 1", "review 2", "fix 2", "review 3",
          "tests", "rebuild", "landing", "pushed", "issue closed", "follow-ups filed"] as $names
@@ -98,7 +157,8 @@
       | ($log | last) as $last
       # pre: the card is in its tests before the first review (pretest(), lib/cardland.sh: their start line is marked
       # before "review"), or in the fix of them, so the reviews and fixes drawn ahead of the tests step are still to come, not skipped.
-      | ($t.phase == "pretest" or ($last.step == "start" and $last.of == "test" and $last.before == "review")) as $pre
+      | ([$log[] | select(.step == "start")] | last) as $begun
+      | ($t.phase == "pretest" or ($begun.of == "test" and $begun.before == "review" and $c.result == "")) as $pre
       # A bug card's proof run (snapshot.sh: .proof) is drawn on Build, the step whose change it checks, never as the review after it.
       # A start line of the Test or Land step that opens a wait (waitFor: lib/waits.sh), but a test run's before the
       # first review: the card waits (wait), named by what it waits for ($waitfor). So does one with no waitFor whose
@@ -117,7 +177,9 @@
          elif ($last.step | IN("fit", "lint")) and ($log | length) > 1 and $log[-2].step == "start" and $log[-2].of == $last.step then $last.step
          elif $waitlabel != null then "wait"
          elif $last.step == "start" and $last.of != "split" then $last.of elif $c.proof then "proof"
-         else {build: "build", review: "review", fix: "fix", tests: "test", landing: "land"}[$c.x.at] // null end) as $kind
+         else {build: "build", review: "review", fix: "fix", tests: "test", landing: "land", fit: "fit", lint: "lint"}[$c.x.at] // null end) as $kind
+      | ($kind != null and $last.step == $kind and $begun.of == $kind) as $finished
+      | ($kind == "review" and $begun.of != "review") as $inferred
       | ($c.x.after // null) as $after
       # dec: the card's last line is a session's question to the owner (askowner(), lib/decision.sh): it waits for the
       # answer in the step it had reached (its start line's, else the brief), and no step runs: that step is drawn to
@@ -136,13 +198,14 @@
       | ($idle and ($lw | not)) as $between
       # wait: landed, not pushed, with push off: no step runs until the owner presses Push landed.
       | (if $after == "wait" or $between then null elif $after then (if $after | IN("issue", "issuefail") then 15 else 14 end) elif $c.result != "" then null
-         elif $dec or ($lw and $kind == null) or ($kind == "lint" and $t.pl) then $t.cur // 4 elif $kind then ($t | place($kind))
+         elif $dec or ($lw and $kind == null) or ($kind == "lint" and $t.pl) or ($finished and ($kind | IN("review","fix"))) then $t.cur // 4 elif $kind then ($t | place($kind))
          elif $last.step == "picked" or ($last.step == "start" and $last.of == "split") then 2 elif $last.step == "worktree" then 3 else 4 end) as $at
       | ($t.nrev + 1) as $r
       # The fix in progress is the next one of the card, counted like the reviews: over every fix, a fix after failed tests too.
       | ([$log[] | select(.step == "fix")] | length + 1) as $f
       | (if $after == "wait" then "Landed, waiting for Push landed" elif $between then "between steps" elif $at == null then "" elif $after then {push: "pushing", pushfail: "push failed; it is tried again", pushheld: "push failed its check and waits for a fix",issue: "waiting for GitHub to close the issue", issuefail: "GitHub did not close the issue"}[$after]
          elif $dec then "waiting for your decision" elif $lw then "Lint: fix starts"
+         elif $inferred then "review" elif $kind == "review" and $finished then "review \($t.nrev)"
          elif $kind == null then ["making the worktree", "linking dependencies", "writing the brief"][$at - 2]
          elif $kind == "file" then "filing follow-ups" elif $kind == "rebase" then "rebuilding after a conflict" elif $kind == "land" then "landing" elif $kind == "build" then "building" elif $kind == "proof" then "proof run"
          elif $kind == "wait" then $waitlabel elif $kind == "fit" then "checking that the change still fits main" elif $kind == "lint" then "lint"
@@ -150,71 +213,14 @@
          elif $t.phase == "rebuild" then (if $kind == "review" then "review \($r) after the rebuild" else "tests after the rebuild" end)
          elif $t.phase == "tfix" then (if $kind == "review" then "review \($r) after the test fix" else "tests again" end)
          elif $kind == "review" then "review \($r)" + (if $r <= $of then " of \($of)" else "" end)
+         elif $kind == "fix" and $t.nrev == 0 then "fix"
          elif $kind == "fix" then "fix after review \($t.nrev)" else "tests" end) as $label
       # The filing is the last step drawn and comes before the landing: it does not make the steps before it skipped.
       # Nor is the rebuild skipped by a landing that has only begun: that landing may yet meet a conflict.
       | ([(if $kind == "file" then null else $at end) // -1, ($t.s | to_entries | map(select(.value.state != "todo" and .key != 16) | .key) | max // -1)] | max | [., 14] | min) as $reached
       | [range(17) as $i | $t.s[$i] | {name: $names[$i], state: (if $i == $at then (if $dec then "todo" elif $label =="fix after failed tests" or ($after | IN("pushfail", "pushheld", "issuefail")) then "failed" else "now" end)
           elif .state == "todo" and $i < $reached and ($i != 12 or $reached > 13) and ($pre and $i >= 6 and $i <= 10 | not) then "skipped" else .state end), sec} + (if $i == 16 and .n != null then {n} else {} end)] as $detail
-      # The six steps every card is drawn with: Build (the set-up from the worktree on, then the build; never
-      # the time the issue sat queued), Review and Fix (every round, with their count), Test, Land (the landing; the
-      # rebuild or port after its conflict runs on Build again, $back below, but its seconds count on Land) and Push (the
-      # push of main, the close of the issue and the follow-ups named on it).
-      # The loop files the follow-ups before it lands: that filing is part of Land, so the track only ever moves on from
-      # left to right (a filing drawn as Push would step back to Land when the landing begins).
-      # Each is done, now, skipped, failed or todo, with its seconds.
-      # A fix the Done-when check on a session's reply started (donewhen.sh checked(): its start right after a build,
-      # fix or rebuild line whose Done-when check failed items (rows.jq checkFailed), its line's reason "the Done-when check failed") is part of the
-      # step of the session it checks (last), never a Fix round of its own: after the build it is Build's, with a note
-      # (replyFix: now while it runs, done after), so Fix is never ticked before the first review. rc: the start in
-      # progress is one.
-      # A lint fix (lintgate(), lib/lint.sh: its start right after a lint line with findings) is named by the gate on
-      # that line (its lint.gate, rows.jq gate): the review gate's is the step of the session before it, as the reply check's is (after
-      # the build, Build's, lintFix: now while it runs, done after; after a fix round Fix's, after a rebuild Land's,
-      # lintFix: now while it runs); the landing gate's is a Fix round (lintFix: now on Fix while it runs). lg: the gate of the start in progress, else null; lk: that gate, kept until its fix line.
-      | (reduce $log[] as $l ({s: [range(6) | {state: "todo", sec: null}], cur: null, rev: 0, fix: 0, pushed: false, issue: null, closed: false, filed: null, last: 0, prev: null, rc: false, lg: null, lk: null, pl: false};
-          def add($i): .s[$i].sec = (.s[$i].sec // 0) + ($l.took // 0) | .cur = $i;
-          .rc = ($l.step == "start" and $l.of == "fix" and .prev.checkFailed == true)
-          | .lg = (if $l.step == "start" and $l.of == "fix" and .prev.step == "lint" and .prev.result == "findings" then .prev.gate // null else null end)
-          | .lk = (.lg // .lk)
-          | if $l.step | IN("worktree", "deps", "brief") then add(0)
-          elif $l.step == "build" then add(0) | .s[0].state = "done" | .last = 0
-          elif $l.step == "review" then add(1) | .s[1].state = "done" | .rev += 1
-          elif $l.step == "fix" and .lk == "review" then add(.last) | if .last == 0 then .s[0].lintFix = "done" else . end
-          elif $l.step == "fix" and ($l.reason | type == "string" and startswith("the Done-when check failed")) then add(.last) | if .last == 0 then .s[0].replyFix = "done" else . end
-          elif $l.step == "fix" then add(2) | .s[2].state = "done" | .fix += 1 | .last = 2
-          # Tests that failed are run again after their fix: the step is to come again, not failed. Tests that passed
-          # only when the cases that did not pass ran again (tests()) are drawn so (rerun); a later reused pass
-          # (card(): reused) keeps that badge, while a later non-reused first-time pass clears it once it runs every
-          # file or case that had passed on re-run before review.
-          # Its runs' seconds waiting for a test slot and running, added up (a line that does not give them adds none).
-          # runs: the runs the lines record; a line with rerun (tests() ran the failed cases again at once) is two.
-          # A pass before the first review (before: "review", pretest(), lib/cardland.sh) leaves the step to come: the Test step runs after the reviews.
-          # ag: what of the last run before the review passed only on re-run, [{file, cases}] (rows.jq again); a later pass that went
-          # first time (ranFiles, ranCases) and ran not each of them kept their pass (tests(): <worktree>.rerun), so it is drawn rerun too.
-          # An entry was run again when that pass ran its file whole (no ranCases of it, or in ranWhole: a case a fix removed or
-          # renamed is in none of its case lines), or ran each of its cases.
-          elif $l.step == "test" then add(3) | .runs = (.runs // 0) + (if $l.rerun != null then 2 else 1 end) | .s[3].state = (if $l.result == "pass" and $l.before != "review" then "done" else "todo" end)
-            | .s[3].rerun = (if $l.result == "pass" and $l.reused == true then .s[3].rerun == true
-                elif $l.ranFiles != null then any((.ag // [])[]; . as $a | ($a.file | IN($l.ranFiles[]) | not)
-                  or (($l.ranCases // {})[$a.file] as $rc | $rc != null and ($a.file | IN(($l.ranWhole // [])[]) | not)
-                    and ($a.cases == [] or any($a.cases[]; IN($rc[]) | not))))
-                else $l.result == "pass" and $l.rerun != null end)
-            | .ag = (if $l.before == "review" then $l.again // [] else .ag end)
-            | if ($l.wait | type) == "number" and ($l.run | type) == "number" then .s[3].wait = (.s[3].wait // 0) + $l.wait | .s[3].run = (.s[3].run // 0) + $l.run else . end
-          # The landing that met a conflict ran until the rebuild began: those seconds are the landing's.
-          elif $l.step == "start" and $l.of == "split" then .
-          elif $l.step == "start" then (if $l.of == "rebase" then add(4) else . end) | .pl = ($l.of == "lint" and $l.before == "review")
-            | .cur = (if .rc or .lg == "review" or .pl then .last else {build: 0, review: 1, fix: 2, test: 3}[$l.of] // 4 end)
-          elif $l.step == "rebase" then add(4) | .last = 4
-          elif $l.step == "filed" then add(4) | .filed = ($l.n // 0)
-          elif $l.step == "landed" then add(4) | .s[4].state = "done"
-          elif $l.step == "closed" then .closed = true
-          elif $l.step == "pushed" then add(5) | .pushed = true
-          elif $l.step == "issue" then add(5) | .issue = $l.result
-          elif $l.step == "blocked" then ({worktree: 0, deps: 0, brief: 0}[$l.stop // ""] // .cur // 0) as $i
-            | if $l.stop == "yes" then . else .s[$i].sec = (.s[$i].sec // 0) + ($l.took // 0) | .s[$i].state = "failed" end
-          else . end | .prev = $l | if $l.step == "fix" then .lk = null else . end)) as $u
+      | sixsteps($log; 0; null) as $u
       | (if $after == "wait" or $between then null elif $after then 5 elif $c.result != "" then null elif $dec or ($lw and $kind == null) then $u.cur // 0 elif $kind == null then 0 elif ($kind == "fix" and ($u.rc or $u.lg == "review")) or ($kind == "lint" and $u.pl) then $u.cur
          else {build: 0, proof: 0, rebase: 0, review: 1, fix: 2, test: 3}[$kind] // 4 end) as $base
       | ($ready and $base == 4) as $preparing
@@ -225,7 +231,7 @@
       | (if $ahead and $lastReview.verdict == "GO" then 3 else $base end) as $six
       # nx: the step whose round runs now, counted in its n: $six, but none for a lint run or the wait for a lint fix,
       # which draw the step the card had reached with no new round of it begun.
-      | (if $lw or $kind == "lint" then null else $six end) as $nx
+      | (if $lw or $kind == "lint" or $finished or $inferred then null else $six end) as $nx
       # back: the card rebuilds or ports its change after a landing conflict (landconflict(), lib/cardland.sh: its start
       # line of the rebase): it is back in Build, drawn in the warning colour, with the reason its last start line of the
       # rebase gives (conflictwhy).
@@ -260,7 +266,9 @@
                + (if $nx == 3 then ($c.live.before | if $kind == "test" and type == "number" then . else null end) as $b
                    | {n: (($u.runs // 0) + 1 + (if $b == null then 0 else 1 end))} + (if $b == null then {} else {sec: ((.sec // 0) + $b)} end) else {} end)
              elif $i == 5 and $u.filed != null then {followups: $u.filed} else {} end)],
-         at: $six, label: $label, since: (if $at == null then null elif $kind == "proof" then ($c.proof.at | strings) // $last.time else ($c.live.at | strings) // $last.time end),
+         at: $six, label: $label, since: (if $at == null then null elif $kind == "proof" then ($c.proof.at | strings) // $last.time
+           elif $kind == "test" and ($c.live.before | type) == "number" and ($c.live.at | type) == "string" then $c.live.at
+           elif $kind == $begun.of and $c.stepAt then $c.stepAt else ($c.live.at | strings) // $last.time end),
          reason: $why, lastReview: $lastReview, back: (if $back then {reason: ([$log[] | select(.step == "start" and .of == "rebase")] | last | conflictwhy)} else null end),
          # How the card took up its issue's kept patch, as its worktree line says ("resumed from the kept patch of card
          # <card>: ...", or why it was built from nothing); null for a card whose worktree line gives no reason.

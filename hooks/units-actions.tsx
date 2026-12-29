@@ -64,7 +64,8 @@ const CAPS_TOKEN = /^[A-Za-z0-9._-]+$/
 // as a full fetch) exits `nofile` right away instead of building snapshots or touching waiter.log.
 const CAPS_PROBE = 'HOME=/dev/null XDG_CONFIG_HOME=/dev/null CONVEYOR_FOREMAN_DIR=/dev/null exec bash "$1" capabilities'
 const CAPS_MS = 10_000
-const capsCache = new Map<string, Promise<ReadonlySet<string>>>()
+type Caps = ReadonlySet<string> & { why?: string }
+const capsCache = new Map<string, Promise<Caps>>()
 
 function parseCaps(stdout: string): ReadonlySet<string> | null {
   const lines = stdout.split(/\r?\n/).filter(Boolean)
@@ -79,18 +80,25 @@ function parseCaps(stdout: string): ReadonlySet<string> | null {
 
 // Queries `bash <fetch> capabilities` and caches the result per (fetch path, mtimeMs) so polling stays cheap.
 // An unreadable script, non-zero exit, timeout, or unrecognized output fails closed to an empty set.
-export async function fetchCaps($: EngineInterface, fetch: string): Promise<ReadonlySet<string>> {
-  const st = await $.fs.stat(fetch).catch(() => undefined)
-  if (!st || typeof st.mtimeMs !== 'number' || !Number.isFinite(st.mtimeMs)) return new Set()
+export async function fetchCaps($: EngineInterface, fetch: string): Promise<Caps> {
+  const failed = (why: string) => Object.assign(new Set<string>(), { why: `Cannot check ${fetch} capabilities (${why})` })
+  const st = await $.fs.stat(fetch).catch(e => ({ why: String(e) }))
+  if (st && 'why' in st) return failed(st.why)
+  if (!st || !Number.isFinite(st.mtimeMs)) return failed('no file time')
   const key = `${fetch}\0${st.mtimeMs}`
   const hit = capsCache.get(key)
   if (hit) return hit
   const run = $.process.run(['bash', '-c', CAPS_PROBE, 'units-caps', fetch], { cwd: '/', timeoutMs: CAPS_MS }).then(
-    r => (r && r.exitCode === 0 && typeof r.stdout === 'string' ? parseCaps(r.stdout) ?? new Set<string>() : new Set<string>()),
-    () => new Set<string>(),
+    r => {
+      if (!r || r.exitCode !== 0) return failed(r ? r.stderr?.trim() || `exit ${r.exitCode}` : 'no answer')
+      return typeof r.stdout === 'string' ? parseCaps(r.stdout) ?? new Set<string>() : failed('no output')
+    },
+    e => failed(String(e)),
   )
   capsCache.set(key, run)
-  return run
+  const caps: Caps = await run
+  if (caps.why) capsCache.delete(key)
+  return caps
 }
 
 // The press's command: the fetch script's act mode, in the main checkout. An install whose fetch reports no act
@@ -105,7 +113,8 @@ async function send($: EngineInterface, ctx: Ctx, a: Act, line: Line, undo: Act 
   const fetch = await ctx.fetch()
   const caps = await fetchCaps($, fetch)
   let said: Said
-  if (!caps.has('act')) said = { text: `Not done: ${fetch} has no act mode (the project's engine is older); use the Board`, ...kept }
+  if (caps.why) said = { text: `Not done: ${caps.why}. Try again.`, ...kept }
+  else if (!caps.has('act')) said = { text: `Not done: ${fetch} has no act mode (the project's engine is older); use the Board`, ...kept }
   else if (a.from && (a.from.ssh === null || !a.from.main)) said = { text: 'Not done: the live feed does not name the machine or checkout of this row; use the Board', ...kept }
   else if (a.from && !caps.has('--from')) said = { text: `Not done: ${fetch} cannot check where this row was read (the project's engine is older); use the Board`, ...kept }
   else {
@@ -695,7 +704,7 @@ function noNeeds() {
 // asked; or the time it was found missing (no picture to draw, a file of another kind, or over the limits below), as a
 // picture that did not come is asked again PIC_RETRY_MS later. Kept for the load: each file is named by its content.
 type Png = { png: string; bytes: number; width: number; height: number }
-const pics = new Map<string, Png | { missing: number } | 'reading'>()
+const pics = new Map<string, Png | { missing: number; why: string } | 'reading'>()
 // Counts the pictures read: the Needs you tab reads it, so it is drawn again when one comes.
 const picsRead = atom({ plugin: 'conveyor-belt', key: 'pics' } as const, 0)
 // An Image draws a PNG of up to 4096 px a side, and the Images of one tree hold 2 MiB of bytes in all.
@@ -721,6 +730,7 @@ export const pngOf = (b64: string): Png | null => {
 // names it. Used by the Needs you tab's pictures (readPic).
 export async function fileOf($: EngineInterface, fetch: string, cwd: string, n: Need, repo: string, label: string, path: string): Promise<{ path: string } | { why: string }> {
   const caps = await fetchCaps($, fetch)
+  if (caps.why) return { why: caps.why }
   if (!caps.has('file')) return { why: `${fetch} has no file mode (the project's engine is older)` }
   if (n.from && (n.from.ssh === null || !n.from.main)) return { why: 'the live feed does not name the machine or checkout of this card' }
   const src = n.from ? [n.from.ssh ?? '', n.from.main] : []
@@ -732,11 +742,20 @@ export async function fileOf($: EngineInterface, fetch: string, cwd: string, n: 
 // Reads a picture of card n (fileOf, label shot); its bytes are read from where the fetch found or copied it.
 async function readPic($: EngineInterface, ctx: Ctx, n: Need, repo: string, file: string, k: string) {
   pics.set(k, 'reading')
-  const fetch = await ctx.fetch().catch(() => '')
-  const f = fetch ? await fileOf($, fetch, ctx.main, n, repo, 'shot', file) : { why: '' }
-  const b = 'path' in f ? await $.fs.read(f.path, { as: 'bytes', length: PIC_BYTES + 1 }).catch(() => undefined) : undefined
-  const got = typeof b?.base64 === 'string' ? pngOf(b.base64) : null
-  pics.set(k, got ?? { missing: await $.clock.now().catch(() => 0) })
+  let got: Png | null = null
+  let why: string
+  try {
+    const f = await fileOf($, await ctx.fetch(), ctx.main, n, repo, 'shot', file)
+    if ('why' in f) why = f.why
+    else {
+      const b = await $.fs.read(f.path, { as: 'bytes', length: PIC_BYTES + 1 })
+      got = typeof b?.base64 === 'string' ? pngOf(b.base64) : null
+      why = 'The file is not a valid PNG or is too large.'
+    }
+  } catch (e) {
+    why = `Cannot read the picture (${String(e)})`
+  }
+  pics.set(k, got ?? { missing: await $.clock.now().catch(() => 0), why })
   await update($, picsRead, v => v + 1)
 }
 
@@ -773,7 +792,11 @@ export async function needsEl($: EngineInterface, ui: { Box: El; Text: El; Butto
     if (file !== null && (pic === undefined || (typeof pic === 'object' && 'missing' in pic && s.now - pic.missing >= PIC_RETRY_MS))) void readPic($, ctx, n, repo, file, k).catch(() => undefined)
     const ok = Image && typeof pic === 'object' && 'png' in pic && pic.bytes <= room ? pic : null
     // An alt wraps at its picture's width, as the terminal wraps it (noteLines).
-    if (!ok) return [<Text key={name} dimColor>{alt}</Text>, noteLines(alt, pw).length]
+    if (!ok) {
+      const why = typeof pic === 'object' && 'missing' in pic ? pic.why : ''
+      const height = noteLines(alt, pw).length + (why ? noteLines(why, pw).length : 0)
+      return [<Text key={name} dimColor>{why ? `${alt}\n${why}` : alt}</Text>, height]
+    }
     room -= ok.bytes
     const tall = Math.max(1, Math.min(24, Math.round(pw * ok.height / ok.width / 2)))
     return [(

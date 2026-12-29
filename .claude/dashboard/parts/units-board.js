@@ -105,11 +105,15 @@
     const info = line('inline grow');
     if (!v.foremen.length) info.append(dim('No Foreman data'));
     for (const f of v.foremen) {
+      let group = info;
+      if (v.foremen.length > 1) {
+        group = line('inline foreman', dim(f.projects.join(', ')));
+        info.append(group);
+      }
       const delivery = text.deliveryStatus(f.delivery);
-      if (delivery) info.append(part(delivery.warn ? 'tag warn' : 'tag ok', delivery.label));
-      else info.append(f.why ? part('tag warn', 'Foreman not listening') : part('tag ok', 'Foreman listening'));
-      if (f.why) info.append(dim(f.why));
-      if (v.foremen.length > 1) info.append(dim(f.projects.join(', ')));
+      if (delivery) group.append(part(delivery.warn ? 'tag warn' : 'tag ok', delivery.label));
+      else group.append(f.why ? part('tag warn', 'Foreman not listening') : part('tag ok', 'Foreman listening'));
+      if (f.why) group.append(dim(f.why));
     }
     for (const g of v.groups) {
       if (g.paused) info.append(part('tag warn', g.repo + ' paused'));

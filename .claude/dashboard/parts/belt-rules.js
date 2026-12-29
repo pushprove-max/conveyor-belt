@@ -10,11 +10,82 @@
   'use strict';
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const list = (v) => (Array.isArray(v) ? v : []);
+  const cliNames = { claude: 'Claude Code', codex: 'Codex CLI', opencode: 'OpenCode', antigravity: 'Antigravity', unknown: 'Unknown CLI' };
+  // The weekly guard can report a five-hour hold. Never use that reading as a week's percentage.
+  function usageRows(machine, board, health, cards, only, { cliOf, SEATS }) {
+    const rows = [], lim = health?.limit;
+    for (const project of list(machine?.projects)) {
+      const repo = project?.repo;
+      if (!repo || (only && only !== repo)) continue;
+      const part = board?.repo === repo ? board : board?.others?.[repo];
+      const guard = part?.guard || list(health?.records).find((r) => r?.repo === repo)?.guard;
+      const seats = new Map();
+      function add(cli, name) {
+        if (!cli) return;
+        if (!seats.has(cli)) seats.set(cli, new Set());
+        if (name) seats.get(cli).add(name);
+      }
+      for (const [key, name] of SEATS) {
+        if (key === 'judge' && (part?.control?.judgeOn === false || project.models?.judge?.on === false)) continue;
+        const s = part?.modelSettings?.[key] || project.models?.[key];
+        if (s?.agent || s?.model) add(s.agent || cliOf(s, s.model) || 'unknown', name);
+      }
+      for (const [key, seat] of Object.entries(part?.modelSettings || {})) {
+        if (!SEATS.some(([k]) => k === key) && seat?.agent) add(seat.agent, key);
+      }
+      for (const c of list(cards)) {
+        if (c?.repo !== repo) continue;
+        for (const s of [c, ...list(c.track?.records)]) {
+          if (s?.cli || s?.model) add(s.cli || cliOf(null, s.model), null);
+        }
+      }
+      const accounts = list(health?.limits).filter((a) => a?.repo === repo);
+      if (accounts.length) add('claude');
+      for (const [cli, names] of seats) {
+        const base = { repo, cli, title: Object.hasOwn(cliNames, cli) ? cliNames[cli] : cli, names: [...names] };
+        if (cli === 'claude') {
+          for (const a of accounts.length ? accounts : [null]) {
+            const g = !a || (a.account || null) === (guard?.account || null) ? guard : null;
+            const weekly = g?.window !== 'five_hour';
+            // With several accounts the two guard leaders can be different logins.
+            const five = accounts.length <= 1 || !weekly ? g : null;
+            const login = list(health?.accounts?.list).find((x) => x?.cards && (a?.email ? x.email === a.email : a?.account && x.name === a.account));
+            const roles = accounts.length <= 1 ? base.names : list(a.uses).map((use) => ({ build: 'Builder', review: 'Reviewer', fix: 'Fix' })[use] || use);
+            rows.push({ ...base, names: roles, account: a?.account || (accounts.length > 1 ? 'Default account' : null), readAt: a?.readAt || g?.readAt, error: login?.error || g?.said,
+              week: { pct: a ? a.pct : weekly ? g?.reading : null, mark: project.guard, reset: (weekly && g?.resetsAt) || login?.resetsAt },
+              five: { pct: five?.fiveHourReading ?? login?.fiveHourPct, mark: guard?.fiveHourAt, reset: five?.fiveHourResetsAt } });
+          }
+        } else {
+          const cx = cli === 'codex' ? lim?.codex : null;
+          rows.push({ ...base, readAt: cx?.readAt,
+            week: { pct: cx?.usedPct, reset: cx?.resetsAt }, five: { pct: cx?.fiveHour?.usedPct, reset: cx?.fiveHour?.end } });
+        }
+      }
+    }
+    if (lim?.billing === 'api') {
+      const api = lim.api, capped = num(api?.limitUsd) && api.limitUsd > 0;
+      rows.push({ title: 'API', cli: 'api', names: [], api, error: !api?.complete ? 'The Board could not price every request.' : null,
+        week: { pct: capped && num(api.spentUsd) ? api.spentUsd / api.limitUsd * 100 : null, reset: api?.resetsAt } });
+    }
+    return rows.map((r) => {
+      const windows = [r.week, r.five].filter(Boolean);
+      for (const w of windows) w.hit = num(w.mark) && num(w.pct) && w.pct >= w.mark;
+      const hit = windows.some((w) => w.hit);
+      const guarded = windows.filter((w) => num(w.mark));
+      const status = hit ? ['Guard reached', 'bad'] : guarded.some((w) => !num(w.pct)) ? ['Missing reading', 'warn']
+        : guarded.length ? ['Below guard', 'ok'] : null;
+      return { ...r, status };
+    });
+  }
+  function usageSummary(machine, only, rows) {
+    const totals = only ? list(machine?.projects).find((p) => p?.repo === only) : machine;
+    return { totals, quotas: rows.filter((r) => num(r.week.pct)).length };
+  }
   // The six steps of a card's track, in order: the Stages board's columns. Push is the terminus: a landed card waits
   // there for its push or for its issue to close.
   const STAGES = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'];
   // A card's step (the snapshot's step) when its track names no step in work: the column it is in.
-  const BY_STEP = { brief: 'Build', build: 'Build', review: 'Review', fix: 'Fix', tests: 'Test', proof: 'Test', waiting: 'Land', landing: 'Land', push: 'Push', issue: 'Push' };
+  const BY_STEP = { brief: 'Build', build: 'Build', lint: 'Build', review: 'Review', fix: 'Fix', fit: 'Test', tests: 'Test', proof: 'Test', waiting: 'Land', landing: 'Land', push: 'Push', issue: 'Push' };
   // The column of card c: its track's step in work, else its failed step, else its step's; a landed card is in Push.
   function stageOf(c) {
     if (!c || typeof c !== 'object') return 'Build';
@@ -209,5 +280,5 @@
       return { repo: s.repo, at: s.at, notice: `${age} minute${age === 1 ? '' : 's'} old. ${why}` };
     }));
   }
-  window.BELT_RULES = { ageLines, STAGES, FIXES, DIFF_SOURCES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, diffBytes, diffMeta, passedChip, backChips, waitWords, testSkippedNow, idleWords, sameCard };
+  window.BELT_RULES = { usageRows, usageSummary, ageLines, STAGES, FIXES, DIFF_SOURCES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, diffBytes, diffMeta, passedChip, backChips, waitWords, testSkippedNow, idleWords, sameCard };
 })();

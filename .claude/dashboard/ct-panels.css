@@ -790,6 +790,9 @@ strong.text-pill { font-weight: 700; }
 .upd-table tbody tr:last-child td { border-bottom: 0; }
 .upd-rules-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .upd-rules-label { font-size: var(--fs-xs); color: var(--muted); min-width: 110px; }
-.upd-win-in { width: 76px; font-family: var(--mono); font-size: var(--fs-xs); }
+.upd-win-in { flex: 0 1 calc(8ch + 26px); font-family: var(--mono); font-size: var(--fs-xs); }
+.upd-window { gap: 6px; }
+.upd-zone { flex-basis: 100%; }
+.upd-zone .ct-mono { white-space: nowrap; }
 .upd-admin-lock { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
 .upd-modal .btn-armed, .upd-modal [data-armed] { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); }

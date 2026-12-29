@@ -13,11 +13,16 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
 
-# A filed plan must not give its copy any approval, issues, spending or run files.
+# A filed plan must not give its copy any approval, filed issues, spending or run files.
 t_plancopy() {
-  local d rev id dst
+  local d rev id dst shot
   pf_setup
   d=$ST/plans/$PFID
+  # Duplicate dropped the reference issue and screenshot needed for later turns.
+  jq '. + {issueRepo:"example/project", issueNum:17, issueTitle:"Layout", description:"Move the menu"}' \
+    "$d/plan.json" > "$d/linked" && mv "$d/linked" "$d/plan.json" || fail "link setup failed"
+  printf '\211PNG\r\n\032\n' > "$T/$CASE/image"
+  shot=$(loop plan shots add "$PFID" screen "$T/$CASE/image") || fail "PNG upload failed"
   rev=$(jq .planRev "$d/plan.json")
   mkdir "$d/filing" "$d/runs"
   echo '{"state":"done","issues":[{"number":42}]}' > "$d/filing/journal.json"
@@ -39,6 +44,10 @@ t_plancopy() {
   id=$(printf ' New ' | loop plan copy "$PFID" --rev "$rev" -) || fail "filed plan refused"
   ! compgen -G "$ST/plans/.copy.*" >/dev/null || fail "copy left a private staging directory behind"
   dst=$ST/plans/$id
+  jq -e --arg shot "$shot" --arg path "$dst/attachments/$shot.png" '
+    .issueRepo == "example/project" and .issueNum == 17 and .issueTitle == "Layout" and .description == "Move the menu"
+    and .shots == [{id:$shot, name:"screen", path:$path}]' "$dst/plan.json" >/dev/null \
+    && cmp "$d/attachments/$shot.png" "$dst/attachments/$shot.png" || fail "copy lost its linked issue or screenshot"
   loop plan list | jq -e --arg id "$id" 'length == 2 and (map(select(.id == $id))[0] |
     .name == "New" and .title == "Brief" and .planRev == 1 and .spent == 0 and .state == "done"
     and .saved.mockup and (has("pins") | not) and .filing == null and .round == null and .batch == null)' >/dev/null \

@@ -296,13 +296,14 @@ t_questionsmatch() {
 
   # 1b. Host file without claudeProxy and no Anthropic key: both setup and JSON ask --claude-key with no model call (E1).
   jq 'del(.claudeProxy)' <<<"$h0" > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "could not strip claudeProxy"
-  sq_run env -u ANTHROPIC_API_KEY PATH="$b:$PATH" bash "$X" setup
+  local early=(--fast-lane no --research-lane no --matt-skills no)
+  sq_run env -u ANTHROPIC_API_KEY PATH="$b:$PATH" bash "$X" setup "${early[@]}"
   [ "$RC" = 2 ] && [[ $ERR == *"--claude-key"* ]] || fail "missing claudeProxy setup did not ask --claude-key (rc=$RC): err=$ERR"
   need_f=$(sq_need_flags "$ERR")
-  sq_run env -u ANTHROPIC_API_KEY PATH="$b:$PATH" bash "$X" setup --questions --json
+  sq_run env -u ANTHROPIC_API_KEY PATH="$b:$PATH" bash "$X" setup --questions --json "${early[@]}"
   [ "$RC" = 0 ] && [ -z "$ERR" ] || fail "missing claudeProxy --questions --json failed (rc=$RC): err=$ERR"
   sq_check_schema "$OUT"
-  json_f=$(jq -c 'map(.flag)' <<<"$OUT")
+  json_f=$(jq -c 'map(.flag | select(IN("--fast-lane","--research-lane","--matt-skills") | not))' <<<"$OUT")
   [ "$json_f" = "$need_f" ] || fail "missing claudeProxy flags mismatch: json=$json_f need=$need_f"
   jq -e 'map(select(.flag == "--claude-key"))[0] | .kind == "text" and .required == true and .safeDefault == false' \
     <<<"$OUT" >/dev/null || fail "--claude-key missing or wrong metadata in JSON: $OUT"
@@ -457,6 +458,11 @@ t_questionsroutes() {
   h0=$(cat "$XDG_CONFIG_HOME/conveyor/host.json")
   jq 'del(.claudeProxy)' <<<"$h0" > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "could not strip claudeProxy"
 
+  # Setup used to pay for the login probe before the early answers and again after them.
+  sq_run env PATH="$b:$PATH" bash "$X" setup --claude-key none
+  [ "$RC" = 2 ] && [[ $ERR == *"--fast-lane"* ]] && [ ! -s "$log" ] \
+    || fail "setup did not wait for early answers before probing: $ERR $(cat "$log")"
+
   # 1. Live proof input: working Claude login + working API exits 2 asking --builder-route.
   mkdir -p "$okb"
   # stub: working claude login stub so live setup reaches --builder-route on the F2 proof input.
@@ -473,7 +479,7 @@ s.handle_request()')
   srv_pid=$!
   read -r api_port <&3 || { kill "$srv_pid" 2>/dev/null || :; exec 3<&-; fail "could not start mock Anthropic API server"; }
   exec 3<&-
-  sq_run env -u CLAUDE_PROXY_KEY PATH="$okb:$b:$PATH" ANTHROPIC_API_KEY=sk-fake CONVEYOR_ANTHROPIC_API="http://127.0.0.1:$api_port" bash "$X" setup
+  sq_run env -u CLAUDE_PROXY_KEY PATH="$okb:$b:$PATH" ANTHROPIC_API_KEY=sk-fake CONVEYOR_ANTHROPIC_API="http://127.0.0.1:$api_port" bash "$X" setup --fast-lane no --research-lane no --matt-skills no
   kill "$srv_pid" 2>/dev/null || :; wait "$srv_pid" 2>/dev/null || :
   [ "$RC" = 2 ] && [[ $ERR == *"--builder-route <fallback, api, subscription"* ]] \
     || fail "F2 proof setup did not exit 2 asking --builder-route (rc=$RC): err=$ERR"

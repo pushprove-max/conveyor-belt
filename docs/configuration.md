@@ -93,8 +93,10 @@ Some pack settings that this site names:
   It is empty by default.
 - `tracker`: optional issue tracker configuration in `.conveyor/project.json`. Legacy packs that omit `tracker` or
   `tracker.type` keep defaulting to `github` with no migration step. For a full capability comparison across all five
-  providers, see [Choosing an issue tracker](setup.md#choosing-an-issue-tracker). Keep only non-secret provider fields
-  in this block:
+  providers, see [Choosing an issue tracker](setup.md#choosing-an-issue-tracker). If a login or connection fails,
+  **Health** shows the reason from the first check that failed. If a tracker update times out, the Board reports
+  the error. It keeps the issue list only if the update saved it before the timeout. Keep only non-secret
+  provider fields in this block:
   - `type`: `github` (default), `gitlab`, `azure-devops`, `linear` or `local`.
   - `host`, `repo`, `project`, `org` and `team`: provider coordinates. `host` is the tracker host name, such as
     `github.com`, `gitlab.example.com` or `dev.azure.com`. `repo` is the repository path or slug, including nested
@@ -122,7 +124,8 @@ Some pack settings that this site names:
     token) apply only to `https://dev.azure.com`. For an on-prem Azure DevOps Server URL or any other non-default
     host, create an `authRef` with `conveyor.sh tracker auth set <ref> --type azure-devops --method <cli|env|token>
     --host <base_url>` and set `tracker.authRef`. Azure DevOps reports `create_label` and `close_on_push` as `no`
-    in `conveyor.sh tracker capabilities` (or `false` with `--json`).
+    in `conveyor.sh tracker capabilities` (or `false` with `--json`). A child you close by hand counts as closed
+    for its umbrella. Conveyor holds a reopened work item for the owner.
   - Linear credentials: `LINEAR_API_KEY` (raw API key, or `lin_oauth_...` OAuth bearer token) applies only to
     `https://api.linear.app`. An `authRef` saved without `--host` also applies only to `https://api.linear.app`. For
     another host, create an `authRef` with `conveyor.sh tracker auth set <ref> --type linear --method <env|token>
@@ -1211,8 +1214,8 @@ when Conveyor first checks the list, so it stays for the whole number of days. C
 The rule `batchsize` (`rules.batchsize` in the control record) sets the most entries one batch card of the Self-heals
 list or one docs sweep card holds. The number is from 1 to 20, and 10 at first. A control record with no `rules.batchsize`, or with a value
 that does not read, gives 10. `conveyor.sh control rules batchsize=<1-20>` sets it and refuses any other value. The
-row **Batch card size** on the Rules tab sets 1, 3, 5 or 10 entries, and also shows the number in force when it is
-another. The rule applies to each batch card and docs sweep card filed after you set it: by **Batch fix** and **File docs sweep card** on the Board, by
+row **Batch card size** on the Rules tab shows the current size. Type a whole number from 1 to 20 or use **−** and **+**.
+The rule applies to each batch card and docs sweep card filed after you set it: by **Batch fix** and **File docs sweep card** on the Board, by
 `conveyor.sh heals batch` and `conveyor.sh heals docs`, and by the rules **Auto-file docs sweeps**, **Auto-file harm batches** and **Auto-file self-heals batches**. A card
 filed before keeps its entries.
 
@@ -1343,7 +1346,9 @@ flight go on, so the day's spend can pass the limit. It is a whole number of dol
 `off`. At first it is `off`. `conveyor.sh control rules dayusd=<dollars|off>` sets it. The day is the local day of the
 machine that runs Conveyor, from midnight. Today's spend is the cost of the steps of all the project's cards that
 ended today, also the cards that `conveyor.sh retry` took out of the records, at the same list prices as the other
-limits. A step with no price is not counted, and the log of the loop says so.
+limits. The total also includes model calls to check issues before filing, prepare release notes and suggest rules
+for repeated findings. In a host project, `planissues --check` checks paths. The judge runs when you file the plan.
+A step with no price is not counted, and the log of the loop says so.
 
 When today's spend is 90% or more of the daily limit, Conveyor starts no new card: no issue, review follow-up or split
 part. Health and `foreman status` show `paused by daily limit: today's spend $9 is 90% or more of the $10 daily
@@ -1379,8 +1384,9 @@ A project timed pause does not clear a sign-in pause (`signin` is not `null`). P
 clear `pauseUntil` ([Commands](commands.md)).
 
 `rules.quiet` in the control record sets recurring UTC quiet hours as `HH:MM-HH:MM`, or `null` when off
-(`conveyor.sh control rules quiet=<HH:MM-HH:MM|off>`, or **Quiet hours (UTC)** under **Rules › Belt & lanes** on the
-Board). Start and end must differ, and overnight windows such as `22:00-06:00` work. From the start time up to the end
+with `conveyor.sh control rules quiet=<HH:MM-HH:MM|off>`. On the Board, go to **Rules › Belt & lanes**.
+Enter the times in the time zone shown beside **Quiet hours**. The Board converts them to UTC when you save.
+Start and end must differ, and overnight windows such as `22:00-06:00` work. From the start time up to the end
 time in UTC, Conveyor starts no new cards and reports `paused by quiet hours (until <HH:MM> UTC)`. Running cards
 finish, and picks resume when the window ends.
 
@@ -1631,7 +1637,8 @@ and its replay gets no such findings. These are the lines that the review record
 The change is the one that the review read, on the commit that the review ran on. Each review line keeps the staged
 tree that its review read, so a review that a fix round came after, such as a first NO-GO review, is replayed on its
 change from before that fix. A git ref under `refs/conveyor/reviewed/` holds each such tree, so `git gc` keeps it.
-If you delete that ref, git can remove the tree. A review line without
+The archive run removes the ref when no review in the card records or the retried lines uses the tree.
+It keeps the trees of reviews still in progress. Git can remove a tree after it loses its ref. A review line without
 the tree in git uses the commit that landed, or the kept patch of a blocked card. A review is skipped when it has
 none of these. It is also skipped when the change does not apply on that commit, or is not the change that the judge
 read: the patch-id must be the one that the review line keeps. For a finding of a kind that the project always
@@ -1669,7 +1676,9 @@ Board shows why the checks ran again.
 
 `conveyor precheck` gives the check command a temporary folder in `TMPDIR`. For Node commands that inherit
 `NODE_OPTIONS`, Conveyor redirects TypeScript build information and Vite's default caches under `node_modules`
-to that folder. Conveyor removes the folder when the command ends.
+to that folder. If a TypeScript build information file already exists, Conveyor copies it there for
+the incremental check. Conveyor resets the copy's timestamp so `tsc -b` checks this card's sources
+even if another card wrote the file later. Conveyor removes the folder when the command ends.
 
 When the checks fail at the start of a Test step, no test file runs. The test line names the command.
 The card goes to one fix session with the output. Conveyor checks the fix and blocks the card if the checks
@@ -2399,10 +2408,10 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   This includes P3 findings even with `p3fix=off`.
   Select **Judge P0/P1** or run `conveyor.sh control judge skip-p01 off` to have the judge check these reviews too.
   `conveyor.sh control judge skip-p01 on` restores the default. P2, P3 and untagged findings alone do not skip the judge,
-- the levels at which the judge can decline a finding as a rare case (`conveyor.sh control judge rare <level>...`,
-  P2 or P3, or May decline as a rare case on the Rules tab). P0 and P1 stay off even if selected. A rare case is a finding whose proof needs an input, timing or setup that the project runs only
-  rarely. At each other level, "rare case" is no reason to decline. `conveyor.sh control judge rare none` clears the
-  levels. The default is none: the judge declines no finding as a rare case,
+- the levels at which the judge can decline a finding as a rare case. Select P2, P3 or both under **May decline as a
+  rare case** on the Rules tab or use `conveyor.sh control judge rare <level>...`. The command rejects P0 and P1.
+  A rare case is a finding whose proof needs an input, timing or setup that the project runs only rarely.
+  `conveyor.sh control judge rare none` clears the levels. By default, the judge declines no finding as a rare case,
 - the light judge (`conveyor.sh control judge light [<cli>] <model> [effort]`). **Skip P0/P1** applies to both judges.
   For reviews that need a judge, the light judge takes the place of the main judge (the project's judge, a picked judge
   or a judge set with `control card`) if there is no P0 finding and the change touches no file of the pack's `pipelineFiles`.
@@ -2922,9 +2931,13 @@ can still send commits.
 
 ## Merge PR
 
-Merge PR sets who merges the pull request of Land as `pr`.
+Merge PR sets who merges the pull request of Land as `pr`. You can merge the pushed commit while the next push
+runs its tests. If the branch moves after Conveyor reads the head commit, the merge fails. Check the new head
+before you try again.
 
 - `button` (the default): only you merge it. Use **Merge** in Push and tests on the Board's Overview tab, or `conveyor.sh pr merge`.
+  When a merge updates the engine, the loop tries to restart an older Board at its next check for updates.
+  If the Board cannot restart, Conveyor reports the error and keeps the new engine.
 - `release`: the release merges it. `release-prep` runs the whole suite on `conveyor/landing` while its pull request
   is open, and on the default branch on GitHub when none is open. `release` checks
   that head first: the checkout must be on the local default branch, at the head of `conveyor/landing`, while the pull

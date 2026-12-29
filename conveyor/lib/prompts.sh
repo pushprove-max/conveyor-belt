@@ -27,7 +27,7 @@ GLOBRX=$RX'def globrx: (if startswith("/") then "^" else "(^|/)" end) as $a | en
 # expression of a whole path, * any characters but / and a ** path part zero or more folders (a/**, **/b.ts,
 # a/**/b.ts; not .*, which misses a path's newline; ** parts in a row as one, linkparts); null for a key whose ** is not a whole part (linkbad, lib/pack.sh,
 # whose check refuses it). linkof($p): the key (the input) links path $p: it is $p, or a key with a * that matches it.
-# linksto() and testsel() match the links with it, linkspecs() reads linkbad; pylib/testsel/select.py link_rx() is its twin.
+# linksto() and testsel() match the links with it. linkspecs() reads linkbad.
 # shellcheck disable=SC2034 # read by linksto() (lib/testlist.sh) and testsel() (lib/testrun.sh)
 LINKRX=$LINKBAD'def linkrx: if linkbad then null else linkparts as $s | ($s | length) as $n
   | "^" + reduce range($n) as $i (""; (if $i > 0 and $s[$i - 1] != "**" then "/" else "" end) as $d

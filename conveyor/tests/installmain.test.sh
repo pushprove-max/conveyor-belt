@@ -9,6 +9,15 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/install.sh"
 
+# Install used to discard Git's reason for a failed fetch.
+t_installfetcherror() {
+  local out
+  setup '[]'; coderepo
+  git -C "$D" remote set-url origin "$D/missing.git" || fail "could not set a missing origin"
+  out=$(bash "$D/conveyor/conveyor.sh" install "$B" 2>&1) && fail "install succeeded without an origin"
+  grep -F 'fatal:' <<<"$out" | grep -F "$D/missing.git" >/dev/null || fail "install hid the Git error: $out"
+}
+
 # Bug it catches (#3132): `auto decide` called in an install folder, with no CONVEYOR_MAIN, took the install (a git
 # clone of its own) as the project and failed at the mkdir of its state folder, with no word of the cause. The fake
 # install here is writable, so the old code's mkdir works and makes the state folder this case looks for.

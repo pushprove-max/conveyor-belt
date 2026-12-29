@@ -42,7 +42,13 @@
   // The colour of a state word's chip, as the Board's facts draw a state: landed or passed ok, failed or blocked bad;
   // any other state the colour other.
   const stateTone = (word, other) => (/^(landed|ok|passed)$/.test(word) ? 'ok' : /^(fail|failed|blocked|error)$/.test(word) ? 'bad' : other);
-  const rates = window.DASH_APP.use('metrics-rates', { s, spark: sparkSvg, tip, chart, num, NONE, pct, rate, tokens, DAY, FIRST_TIP, blockSegs, stateTone });
+  // Heat rows and daily buckets cover the same host days. Only the buckets give the instant a day began.
+  function hourLabel(ctx, rates, hour, row) {
+    const bucket = rates?.d7?.buckets?.at(row ?? -1), start = Date.parse(bucket?.start);
+    if (!Number.isFinite(start)) return `${ctx.stamp(hour * 3600000, { zone: 'UTC' })} (host)`;
+    return ctx.stamp(start + hour * 3600000, { date: row !== undefined });
+  }
+  const rates = window.DASH_APP.use('metrics-rates', { hourLabel, s, spark: sparkSvg, tip, chart, num, NONE, pct, rate, tokens, DAY, FIRST_TIP, blockSegs, stateTone });
   let period = 'd7';       // the period of the sections by running hour: 'd7' (open at first) or 'h24'; a redraw keeps it
   window.DASH_APP.panel({
     id: 'metrics',
@@ -306,12 +312,12 @@
         const cap = Math.max(1, ...v.map((x) => (num(x.cap) ? x.cap : 0)), ...v.map((x) => x.slots));
         const W = 280, H = 110, base = 86, top = 8, x = (hr) => 4 + (hr * (W - 8)) / 23, y = (n) => base - (n * (base - top)) / cap;
         const line = v.map((p, i) => `${i ? 'L' : 'M'}${x(p.hour).toFixed(1)} ${y(p.slots).toFixed(1)}`).join('');
-        const svg = chart(`Cards at once today, by hour, of ${cap}: ${v.map((p) => `${p.hour}:00 ${p.slots}`).join(', ')}`, W, H);
+        const svg = chart(`Cards at once today, by hour, of ${cap}: ${v.map((p) => `${hourLabel(ctx, r.rates, p.hour)} ${p.slots}`).join(', ')}`, W, H);
         svg.append(s('line', { x1: 0, x2: W, y1: base, y2: base, class: 'axis' }), s('line', { x1: 0, x2: W, y1: top, y2: top, class: 'grid' }));
         svg.append(s('path', { d: `${line}L${x(v[v.length - 1].hour).toFixed(1)} ${base}L${x(v[0].hour).toFixed(1)} ${base}Z`, class: 'area' }), s('path', { d: line, class: 'area-line' }));
-        v.forEach((p) => svg.append(s('rect', { x: x(p.hour) - 5, y: top, width: 10, height: base - top, class: 'hit' }, tip(`${p.hour}:00: ${p.slots} of ${num(p.cap) ? p.cap : cap} cards at once`))));
-        svg.append(s('text', { x: 0, y: H - 6, class: 'tick' }, '0:00'), s('text', { x: W / 2, y: H - 6, class: 'tick', 'text-anchor': 'middle' }, '12:00'),
-          s('text', { x: W, y: H - 6, class: 'tick', 'text-anchor': 'end' }, '23:00'), s('text', { x: W, y: top - 1, class: 'tick', 'text-anchor': 'end' }, `${cap} cards`));
+        v.forEach((p) => svg.append(s('rect', { x: x(p.hour) - 5, y: top, width: 10, height: base - top, class: 'hit' }, tip(`${hourLabel(ctx, r.rates, p.hour)}: ${p.slots} of ${num(p.cap) ? p.cap : cap} cards at once`))));
+        svg.append(s('text', { x: 0, y: H - 6, class: 'tick' }, hourLabel(ctx, r.rates, 0)), s('text', { x: W / 2, y: H - 6, class: 'tick', 'text-anchor': 'middle' }, hourLabel(ctx, r.rates, 12)),
+          s('text', { x: W, y: H - 6, class: 'tick', 'text-anchor': 'end' }, hourLabel(ctx, r.rates, 23)), s('text', { x: W, y: top - 1, class: 'tick', 'text-anchor': 'end' }, `${cap} cards`));
         return figure('slots', 'Cards at once today', svg);
       }
       function table(r) {
@@ -338,20 +344,18 @@
       }
 
       // Reviewers: a row for each reviewer model and effort (the record's reviewerRates, the snapshot's, of the review
-      // lines of 30 days in the live records, so an archived card is left out, most reviews first): its reviews,
+      // lines of the last 30 days, most reviews first): its reviews,
       // findings, what the judge accepted, declined and found outside the change, the declined share and the declined
       // findings by kind. Keyed by its key (ctx.patch).
       function reviewers(r) {
         const t = h('table', 'metrics-table metrics-reviewers'), thead = h('thead'), body = h('tbody'), top = h('tr');
         const COLS = ['Reviewer', 'Reviews', 'Findings', 'Accepted', 'Declined', 'Outside', 'Declined share', 'Declined by kind'];
-        // The mockup's title. The Board's own footnote (not the mockup's) says what the figures are and that an archived
-        // card is left out of them.
         t.append(h('caption', 'group-title', 'Reviewers (30 days)'));
         COLS.forEach((x, i) => top.append(h('th', i > 0 && i < 7 ? 'r' : null, x)));
         thead.append(top);
         const list = r.reviewerRates.filter((x) => x && typeof x === 'object' && typeof x.key === 'string');
         if (!list.length) {
-          const tr = h('tr'), td = h('td', 'unknown', 'No review the judge ruled on in the last 30 days, archived cards left out.');
+          const tr = h('tr'), td = h('td', 'unknown', 'The judge ruled on no reviews in the last 30 days.');
           td.colSpan = COLS.length; tr.dataset.key = 'none'; tr.append(td); body.append(tr);
         }
         list.forEach((x) => {
@@ -364,9 +368,7 @@
             cell(num(x.declinedPct) ? `${x.declinedPct}%` : NONE, 6, 'r'), cell(kinds.length ? facts(...kinds.map(([k, n]) => N(n, k))) : NONE, 7, 'rr-kinds'));
           body.append(tr);
         });
-        const foot = h('tfoot'), fr = h('tr'), fd = h('td', 'foot', 'What the judge did with the findings of each reviewer. Archived cards are left out.');
-        fd.colSpan = COLS.length; fr.append(fd); foot.append(fr);
-        t.append(thead, body, foot);
+        t.append(thead, body);
         return t;
       }
 

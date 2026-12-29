@@ -26,7 +26,7 @@
 # call's ask, out and err; a later failed check writes over it, a check that passes leaves it; none when they could
 # not be copied, and the reason says so), written at the start,
 # after each group and at the end; a new check replaces it. Each call's usage, read by its CLI's own reader, is priced
-# at list price (stepsusd(), lib/records.sh); a usd is null while one of its calls has no price. A record written before the steps were named
+# at list price (stepsusd(), lib/spend.sh); a usd is null while one of its calls has no price. A record written before the steps were named
 # first and second has haiku and sonnet in their place (steps[].name, by, models); the snapshot reads it as first and
 # second (checknames(), pylib/snapshot/heals.py).
 HEALSCHECKGROUP=10 HEALSCHECKAT=4 HEALSCHECKLIMIT=1800 HEALSCHECKAGAIN=20
@@ -235,7 +235,7 @@ healscheckrm() { chmod -R u+w "$1" 2>/dev/null; rm -rf "$1"; } # <w>
 # <step>'s CLI ({agent, model, effort}, healsmodel()) in the copy of main (healsrun()). Returns 0; 2 when stopped; 1 when
 # a group's last try failed (HCWHY says which, HCFAILED is the base path of its files), the other calls stopped.
 healscheckstep() { # <name> <step> <entries>
-  local name=$1 step=$2 e=$3 n g next=0 got=0 k p rc u j ok end agent
+  local name=$1 step=$2 e=$3 n g next=0 got=0 k p rc j ok end agent
   local -A job=() again=()
   agent=$(jq -r .agent <<<"$step") || return 1
   n=$(($(wc -l < "$e"))) && g=$(((n + HEALSCHECKGROUP - 1) / HEALSCHECKGROUP)) && : > "$w/$name.v" && : > "$w/$name.steps" || return 1
@@ -246,10 +246,14 @@ healscheckstep() { # <name> <step> <entries>
         && healscheckprompt "$w/$name.$next.in" > "$w/$name.$next.ask" || { HCWHY="the $name reader's prompt could not be written"; healscheckkill "${!job[@]}"; return 1; }
       healsrun "$step" "$w/main" "$w/$name.$next" "$HEALSCHECKLIMIT" & job[$!]=$next; next=$((next + 1))
     done
-    [ -z "$HCSTOP" ] || { healscheckkill "${!job[@]}"; return 2; }
-    [ ${#job[@]} -gt 0 ] || return 0
-    p=''; wait -n -p p "${!job[@]}"; rc=$?
-    [ -z "$HCSTOP" ] || { healscheckkill "${!job[@]}"; return 2; }
+    if [ -z "$HCSTOP" ]; then
+      [ ${#job[@]} -gt 0 ] || return 0
+      p=''; wait -n -p p "${!job[@]}"; rc=$?
+    fi
+    if [ -n "$HCSTOP" ]; then
+      healscheckcost stop || return 1
+      return 2
+    fi
     if [ -z "${p:-}" ]; then
       # A bash before 5.3 can take a call that ended off its job table before this wait sees it: `wait -n` then returns
       # with p unset (as in watch(), lib/session.sh). Such a call is no running job (p_jobs()); its own wait gives its
@@ -266,21 +270,32 @@ healscheckstep() { # <name> <step> <entries>
     end=false
     if ! $ok && { [ -n "${again[$k]:-}" ] || { [ "$agent" = claude ] && healschecklimit "$w/$name.$k"; }; }; then
       # The other calls, ended: each one's usage counts too, as calls at once often reach a limit together.
-      end=true; healscheckkill "${!job[@]}"
-      for j in "${job[@]}"; do healscheckusage "$w" "$name" "$j" || :; done
-      job=()
+      end=true
     elif ! $ok; then
+      rm -f "$w/$name.$k.use" || { healscheckkill "${!job[@]}"; return 1; }
       again[$k]=1; healsrun "$step" "$w/main" "$w/$name.$k" "$HEALSCHECKLIMIT" "$HEALSCHECKAGAIN" & job[$!]=$k
     fi
-    u=$(jq -s . "$w/$name.steps" | stepsusd)
-    healscheckset --arg s "$name" --argjson d "$got" --argjson u "${u:-null}" '(.steps[] | select(.name == $s)).done = $d | .models[$s].usd = $u
-      | .usd = (if .models.first.usd == null or .models.second.usd == null then null else (.models.first.usd + .models.second.usd) * 10000 | round / 10000 end)' || { healscheckkill "${!job[@]}"; return 1; }
+    healscheckcost "$end" || { healscheckkill "${!job[@]}"; return 1; }
     $end || continue
     if [ -n "${again[$k]:-}" ]; then HCWHY="the $name reader's call of group $((k + 1)) of $g failed 2 times; the last ended with exit $rc: $(healscheckwhy "$w/$name.$k")"
     else HCWHY="the $name reader's call of group $((k + 1)) of $g ended with exit $rc and no answer: $(healscheckwhy "$w/$name.$k")"; fi
     HCFAILED=$w/$name.$k
     return 1
   done
+}
+# Save this reader's price after the last jobs have had a chance to write their usage.
+healscheckcost() { # <false while running, true on failure, stop on TERM>
+  local j u missing=''
+  if [ "$1" != false ]; then
+    healscheckkill "${!job[@]}"
+    for j in "${job[@]}"; do
+      healscheckusage "$w" "$name" "$j" && [ -s "$w/$name.$j.use" ] || missing=1
+    done
+    job=()
+  fi
+  [ -n "$missing" ] || u=$(jq -s . "$w/$name.steps" | stepsusd)
+  healscheckset --arg s "$name" --argjson d "$got" --argjson u "${u:-null}" '(.steps[] | select(.name == $s)).done = $d | .models[$s].usd = $u
+    | .usd = (if .models.first.usd == null or .models.second.usd == null then null else (.models.first.usd + .models.second.usd) * 10000 | round / 10000 end)'
 }
 # Whether a failed call's output (<base>.out, its errors <base>.err) says a usage limit (API Error 429) or a refused
 # login: the readings apitries() (APIERROR) and nostart() (LOGINSAID) of lib/session.sh make of a Claude call's.
@@ -320,7 +335,7 @@ healscheckkill() { [ $# = 0 ] || { trap '' TERM; kill -TERM "$@" 2>/dev/null; wa
 # files for each CLI: <base>.ans, the answer text (none when it gave no answer or only blank text), <base>.use, the call's usage as a step
 # line {step, model, usage, tokens or stats, time, cli}, read by its CLI's own reader (SESSIONREAD, CODEXREAD,
 # OPENCODEREAD or AGYREAD), with unread (why) when its usage could not be read, or only in part, so the run's cost
-# is unknown (stepsusd(), lib/records.sh), and <base>.err, its errors; <base>.out keeps the
+# is unknown (stepsusd(), lib/spend.sh), and <base>.err, its errors; <base>.out keeps the
 # CLI's own output. A TERM (healscheckkill()) is passed to the CLI, and the files are still left. Exits with the CLI's
 # exit (124: its timeout).
 healsrun() { # <step> <folder> <base> <seconds> [<delay> [write]]
