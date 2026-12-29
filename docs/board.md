@@ -5273,6 +5273,11 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   **Rules › Self-heals** opens **Automation & Foreman** for the project in **Show**. Set **Self-heals expiry** there.
   When a read fails, the tab keeps the last list and its read time.
 - **Checks & Auto-Fix** actions (`view=tools`): holds **Audit patterns**, **Run check now**, **Run comment fix with <fixer>**, their run boxes, and the **Queued follow-up sort log** outside the title line.
+  With several projects in **Show**, the two tools list the last run and cost for each project. Choose one project to start a run.
+  A dash means the run has no result for that count. A stopped check has no results. A stopped fix shows what landed before it stopped.
+  **Check Which Are Fixed** shows how many entries the check dropped, how many are still open and how many it marked fixed with no file change.
+  **Fix Comments & Docs Pass** counts fixes that landed from either model. **Escalated larger** counts entries sent to the second model.
+  **Judge rejected** counts entries the judge graded other than correct. The second model can fix an entry the judge rejected.
   **Open results** takes you to **Tests** › **Commit Patterns** without starting a scan.
   **Audit patterns** starts a pattern scan of the Self-heals list alone, for the project that the tab shows:
   click it, then click it again. The Tests tab of that project then opens (on Control Tower v2, at **Commit

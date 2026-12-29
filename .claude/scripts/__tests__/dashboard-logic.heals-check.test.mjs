@@ -59,6 +59,31 @@ const { estimate, ESTIMATE } = parts['heals-check']({ num, seats });
 const fix = parts['heals-fix']({ num, chk: parts['heals-check']({ num, seats }) });
 const DEFAULTS = { 'check.first': 'claude-haiku-5-5', 'check.second': 'claude-sonnet-5-5', 'fix.fixer': 'claude-haiku-5-5', 'fix.judge': 'claude-haiku-5-5', 'fix.second': 'claude-opus-5-5' };
 
+test('last run tiles exclude unsure checks, stale drops and ungraded entries from the totals', () => {
+  const check = parts['heals-check']({ num, seats });
+  const values = (tiles) => Object.fromEntries(tiles);
+  assert.deepEqual(values(check.summary({ state: 'done', counts: { fixedDropped: 3, open: 2, fixedUnchanged: 0, unsure: 1 } })),
+    { 'Dropped fixed': 3, 'Still present': 2, 'Fixed-unchanged': 0 });
+  assert.deepEqual(values(fix.summary({ state: 'done', counts: { judgeLanded: 2, secondLanded: 1, staleDropped: 1 },
+    entries: [{ judge: { grade: 'correct' } }, { judge: { grade: 'partial' }, second: {} }, { second: {} }] })),
+    { 'Comments fixed': 3, 'Escalated larger': 2, 'Judge rejected': 1 });
+  assert.equal(values(fix.summary({ state: 'done', counts: { judgeLanded: 1 } }))['Comments fixed'], null);
+});
+
+test('last run tiles hide initial zeros but keep results a stopped fix already landed', () => {
+  const check = parts['heals-check']({ num, seats });
+  const totals = (tiles) => Object.values(Object.fromEntries(tiles));
+  const counts = { fixedDropped: 0, open: 0, fixedUnchanged: 0, judgeLanded: 0, secondLanded: 0 };
+  for (const state of ['running', 'failed', 'stopped']) {
+    assert.deepEqual(totals(check.summary({ state, counts })), [null, null, null], state);
+  }
+  for (const state of ['running', 'failed']) {
+    assert.deepEqual(totals(fix.summary({ state, counts, entries: [] })), [null, null, null], state);
+  }
+  assert.deepEqual(totals(fix.summary({ state: 'stopped', counts: { ...counts, judgeLanded: 1 },
+    entries: [{ judge: { grade: 'correct' } }] })), [1, 0, 0]);
+});
+
 test('saved work excludes mixed legacy grades and files omitted from the kept branch', () => {
   const row = { file: 'a.sh', result: 'open', judge: { grade: 'correct' }, proof: { pass: true } };
   const rec = { landing: [{ step: 'judge', kept: true }], entries: [

@@ -136,16 +136,44 @@
     let b = head.querySelector('.sh-check-btn');
     if (b.dataset.sig !== sig) { const f = make(sig, stop, ask, repo, stop ? rec.id : null); b.replaceWith(f); b = f; }
     b.disabled = !x || S.busy;
-    S.ctx.setAttr(b, 'title', x ? 'Checks each open entry of the Self-heals and Docs lists against main. Drops the fixed entries whose file changed, and marks the others for you' : audit.ONE);
+    if (x) S.ctx.setAttr(b, 'title', 'Checks each open entry of the Self-heals and Docs lists against main. Drops the fixed entries whose file changed, and marks the others for you');
+    else audit.choose(b);
     const line = head.querySelector('.sh-check-read'), done = rec && rec.state === 'done';
     line.hidden = !done;
     if (done) S.ctx.setText(line, `last check ${day(rec.ended, true)}, ${fixedOf(rec)}${docsOf(rec)}`);
   }
 
   // ---- the check box ----
+  function summary(rec) {
+    const c = rec.state === 'done' ? obj(rec.counts) : {};
+    return [['Dropped fixed', num(c.fixedDropped)], ['Still present', num(c.open)], ['Fixed-unchanged', num(c.fixedUnchanged)]];
+  }
+  function drawRuns(box, lists, record, results, cost) {
+    const ctx = S.ctx, { kpiTileEl } = window.DASH_APP.use('verify-ui', ctx);
+    box.hidden = !lists.length;
+    patch(box, lists.map((x) => {
+      const run = h('section', 'sh-tool-run'), head = h('div', 'sh-chk-head'), rec = record(x);
+      run.dataset.key = x.repo;
+      head.append(said(h('strong'), x.repo, x));
+      run.append(head);
+      if (!rec) {
+        head.append(ctx.chip('No run recorded', 'quiet'));
+        return run;
+      }
+      head.append(ctx.chip(...STATE[rec.state]));
+      if (rec.ended || rec.started) head.append(h('span', 'sh-hint', day(rec.ended || rec.started, true)));
+      if (rec.state === 'failed' && rec.reason) run.append(said(h('p', 'sh-hint'), rec.reason, x));
+      const tiles = h('div', 'vfy-kpis');
+      for (const [label, value] of results(rec)) tiles.append(kpiTileEl({ label, value: value ?? '—' }));
+      tiles.append(kpiTileEl({ label: cost, value: ctx.money(rec.usd) }));
+      run.append(tiles);
+      return run;
+    }));
+  }
   const boxEl = () => { const box = h('section', 'sh-chk'); box.hidden = true; return box; };
   function drawBox(m) {
     const ctx = S.ctx, box = S.parts.chkBox, x = listOf(), rec = recOf(x);
+    if (!x) return drawRuns(box, m.lists, recOf, summary, 'Last run cost');
     box.hidden = !rec;
     if (!rec) { box.replaceChildren(); return; }
     const [word, tone] = STATE[rec.state], t0 = ctx.parse(rec.started), t1 = ctx.parse(rec.ended);
@@ -243,6 +271,6 @@
   window.DASH_APP.part('heals-check', (shared) => {
     ({ S, h, said, plural, patch, send, audit, num, seats } = shared);
     // post, day, STATE, short, modelOf, atDefault, seats: Fix comments' too (parts/heals-fix.js)
-    return { seats, atDefault, namesOf, checkNamesOf, button, readEl, draw, boxEl, drawBox, marked, rowChips, detailEls, gone, post, day, STATE, short, modelOf, recOf, fixedOf, docsOf, stepOf, splitOf, readBy, estimate, effortOf, sameEffort, ESTIMATE };
+    return { seats, atDefault, namesOf, checkNamesOf, button, readEl, draw, boxEl, drawBox, drawRuns, summary, marked, rowChips, detailEls, gone, post, day, STATE, short, modelOf, recOf, fixedOf, docsOf, stepOf, splitOf, readBy, estimate, effortOf, sameEffort, ESTIMATE };
   });
 })();
