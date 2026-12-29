@@ -738,6 +738,8 @@ def inputs(f, err, *, live=False):
     guardargs = k.readings, k.samples, k.guardlog, lines, every
     windows = livepart(k, "guards", guardargs, lambda: guardwindows(*guardargs)) if live else guardwindows(*guardargs)
     issues_read_at = cards.readat(iss, f.path("ISSUESREAD"))
+    tc_path = os.path.join(f.st, "testactions", "cards.json")
+    ft_cards = tt["queued"] if tt["queued"] is not None else ([] if not os.path.exists(tc_path) else None)
     i = ({"hs": h, "control": c, "all": [cs, waits], "asks": asks, "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
             "readings": k.readings, **picks, "live": lv["live"], "others": h.pop("others"),
             "fuch": parts.fufiles(f, tt["queued"]),
@@ -751,7 +753,9 @@ def inputs(f, err, *, live=False):
             # GitHub issue wait on them.
             "fn": cards.filingstates(healthrun.recs(f, k)[0], issues_read_at),
             "rb": release.relbodies(f, c),
-            "mt": parts.maintest(f, iss), "ft": parts.fulltest(f, iss, read_at=issues_read_at), "su": alt(release.suites(f), []), "rl": release.releasemain(f),
+            "mt": parts.maintest(f, iss),
+            "ft": parts.fulltest(f, iss, read_at=issues_read_at, card_lines=ended + healthrun.recs(f, k)[0], cards=ft_cards),
+            "su": alt(release.suites(f), []), "rl": release.releasemain(f),
             "dr": release.driftof(f, *(k.drift or (k.cards, k.retried))),
             "fl": parts.flaky(f, ht, iss, defs, refs, c, rem), "eng": parts.engrefused(f), "wh": parts.wholefailed(f), "hd": parts.dropped(f),
             "tr": parts.testrulesburst(f), "np": np_, "smp": k.samples, "pu": k.pushes + apushes, "every": every,

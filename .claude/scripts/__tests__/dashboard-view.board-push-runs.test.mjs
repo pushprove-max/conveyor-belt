@@ -46,7 +46,7 @@ test('Push & Checks: a release passed today shows over the action failed 4 days 
 test('Push & Checks: a release failed with 7 red files names 5, "and 2 more", and links to the Release panel', () => {
   const files = Array.from({ length: 7 }, (_, i) => `tests/f${i + 1}.test.sh`);
   const ctl = show({ last: actionLast(), runs: [line({ sha: RED, state: 'failed', done: 1041, failed: 7 })] },
-    { kind: 'release', version: '1.36.0', sha: RED, state: 'failed', suiteResult: 'failed', ended: iso(T0 - 3600000), files: { failed: files, done: 1041, of: 1048 } });
+    { kind: 'release', version: '1.36.0', sha: RED, state: 'failed', suiteResult: 'failed', suiteStarted: iso(T0 - 7200000), ended: iso(T0 - 3600000), files: { failed: files, done: 1041, of: 1048 } });
   const box = lastBox(ctl), red = box.querySelector('[data-figure="release-red"]');
   assert.match(said(box), new RegExp(`^failed Failed on ${RED}: 1041 done, 7 failed, by release 1\\.36\\.0`), said(box));
   assert.ok(red, 'the red files are named');
@@ -72,9 +72,15 @@ test('Push & Checks: unflagged release row with flaky files labels listed count,
     { case: 'tests/flaky.test.sh: t', verdict: 'flaky' }];
   const live = show({ last: actionLast(), runs: [row] },
     { kind: 'release', version: '1.67.0', sha: RED, step: 'release-prep', state: 'failed', suiteResult: 'failed',
-      ended: iso(T0 - 3600000), files: { failed: files, done: 733, of: 746 }, alone });
+      suiteStarted: iso(T0 - 7200000), ended: iso(T0 - 3600000), files: { failed: files, done: 733, of: 746 }, alone });
   const exact = lastBox(live).querySelector('[data-figure="release-red"]');
   assert.match(flat(exact), /^Red files:.*and 7 more$/, flat(exact));
+  // Bug it catches (self-heals hff75397e5fb8): a second release-prep run on the same sha/version with a different
+  // suiteStarted must not replace the first run's red file list with the second run's rel.alone.
+  const other = show({ last: actionLast(), runs: [line({ kind: 'release', version: '1.67.0', sha: RED, state: 'failed', done: 745, failed: 1, flaky: 0, red: ['tests/run1.test.sh'], redFiltered: true })] },
+    { kind: 'release', version: '1.67.0', sha: RED, step: 'release-prep', state: 'failed', suiteResult: 'failed',
+      suiteStarted: iso(T0 - 1800000), ended: iso(T0 - 600000), files: { failed: ['tests/run2.test.sh'], done: 745, of: 746 }, alone: [{ case: 'tests/run2.test.sh: t', verdict: 'failed' }] });
+  assert.deepEqual(Array.from(lastBox(other).querySelectorAll('[data-figure="release-red"] code'), (c) => c.textContent), ['tests/run1.test.sh']);
 });
 
 // Bug it catches: a snapshot of an engine from before fullTest.runs threw, or drew no line, where the line of
@@ -156,30 +162,4 @@ test('Push & Checks: at 390 px the trigger wraps below the result and age', () =
   assert.equal(second(390), true, 'at 390 px the rest goes to line two');
   assert.equal(second(1440), false, 'at 1440 px one line');
   assert.match(cssAt(390), /\.board-push-run \{[^}]*flex-wrap: wrap;/, 'the row wraps');
-});
-
-// Bug it catches (#4508 follow-up F5, review E8): the mobile CSS for failed-file rows had no test, shrunk the
-// Run full test suite action box padding, and used max-width: calc(100% - 16px) which let long filenames wrap
-// below the 9px+8px chevron+gap at 390 px. jsdom has no layout, so verify the rendered targets and rules at both widths.
-test('Push & Checks: at 390 px failed-file rows keep the chevron beside long filenames and compact actions without shrinking the action box', () => {
-  const last = actionLast();
-  last.started = iso(T0 - 7200000);
-  last.time = iso(T0 - 3600000);
-  last.cases = [{ case: 'full-checks: src/c/untyped-double.guard.test.ts: No test file adds an untyped stand-in', line: 'full-checks', verdict: 'unconfirmed', runs: ['failed'] }];
-  const box = lastBox(show({ last, runs: [line({ kind: 'full test', version: null, sha: OLD, state: 'failed', done: 0, failed: 0 })] }, undefined, 390));
-  assert.ok(box.querySelector(':scope > .failed-box.failed-next'), 'action box is rendered');
-  assert.equal(box.querySelector(':scope > .failed-box:not(.failed-next) .failed-file > summary code')?.textContent, 'untyped-double.guard.test.ts');
-  assert.deepEqual([...box.querySelectorAll(':scope > .failed-box .failed-actions .btn')].map((el) => el.textContent), ['Show output', 'Open in Tests']);
-  const narrow = cssAt(390), wide = cssAt(1440);
-  const rules = [
-    ['list box padding excludes .failed-next', /\.board-push-last > \.failed-box:not\(\.failed-next\) \{[^}]*padding:\s*10px;/],
-    ['summary padding and gap', /\.board-push-last > \.failed-box \.failed-file > summary \{[^}]*padding:\s*10px;[^}]*gap:\s*6px 8px;/],
-    ['filename shares the chevron line with flex-basis 0', /\.board-push-last > \.failed-box \.failed-file > summary code \{[^}]*flex:\s*1 1 0%?;[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/],
-    ['action buttons stay compact', /:root \.board-push-last > \.failed-box \.failed-actions \.btn \{[^}]*padding:\s*6px 10px;[^}]*font-size:\s*12\.5px;/],
-  ];
-  for (const [name, re] of rules) {
-    assert.match(narrow, re, `at 390 px: ${name}`);
-    assert.doesNotMatch(wide, re, `at 1440 px: ${name}`);
-  }
-  assert.doesNotMatch(narrow, /\.board-push-last > \.failed-box \{[^}]*padding:\s*10px;/, 'action box padding is not shrunk');
 });

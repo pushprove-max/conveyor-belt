@@ -3760,7 +3760,7 @@ pushed", including cards that landed on an earlier day. When a GitHub issue is s
 Held and queued issues shows it as **Landed, not pushed**.
 
 In **Push & Checks** on **Live Floor**, each project starts with four tiles. **Waiting for a push** shows how many
-landed cards wait for a push (with the oldest card's age, and commits ahead when the push record holds a different count),
+landed cards wait for a push (with the oldest card's age, and commits ahead when main is ahead by a different count),
 or **Unknown** when the Board has no list. **Last push** shows the current push or the last push result and age.
 **Last full test run** shows the current run or latest result, with its age and how many commits behind main the run is
 when the snapshot knows it. **Landing pull request** links to the open pull request, or says **None** and "Nothing to
@@ -3829,12 +3829,14 @@ the project. A run that its time limit stopped shows a `cut` chip and says how m
 <reason>, and Conveyor pushed nothing". A failed run keeps its `failed` chip at any age.
 When the newest action run has failed or flaky cases, Push & Checks draws the same **Failed tests** and **Flaky tests**
 file rows used on Release, counting tests in each heading. Above failed tests, an action box shows open fix cards when
-cases have them, or says how many tests failed with no open fix card, shows any recorded reason a fix issue was not
-filed, and holds **Run full test suite** (even when every failure has a fix card). A run with only flaky cases shows **Flaky
-tests** with no action box. Each file row opens to show the test name, a single-line reason (or
-"Failed with no message. Its output has the details.", or "Failed with no message. No output was kept." when none was kept), a **Fix card #N** link when a
-case has a fix card, **Show output** (which says when no output was kept), and **Open in Tests**. The first failed file starts open
-and all others closed, showing up to 20 files and **Show more**.
+cases have them (including open issue-free cards from the Tests page), or says how many tests failed with no open fix
+card, shows any recorded reason a fix issue was not filed or could not be updated (`Issue #N: <reason>`, marking the box
+as needing attention), and holds **Run full test suite** (even when every failure has a fix card). A run with only flaky
+cases shows **Flaky tests** with no action box. Each file row opens to show the test name, a single-line reason (or
+"Failed with no message. Its output has the details.", or "Failed with no message. No output was kept." when none was
+kept), a **Fix card #N** link (or **Fix card `<card id>`** for an issue-free Tests page card, tagged `(reused)` or
+`(closed)` when that applies; closed cards do not count as open), **Show output** (which says when no output was kept),
+and **Open in Tests**. The first failed file starts open and all others closed, showing up to 20 files and **Show more**.
 
 Push landed, Run full test suite and Release share their results for each commit. When one of them passed on the
 commit, the next runs no test: Push landed pushes at once, and the result says "Reused the green run of <time> on

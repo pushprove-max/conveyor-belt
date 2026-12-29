@@ -275,7 +275,7 @@ p.failed-meta { margin: 6px 0 0; }
   .failed-body > div { padding-left: 14px; }
   .board-push-last > .failed-box:not(.failed-next) { padding: 10px; }
   .board-push-last > .failed-box .failed-file > summary { padding: 10px; gap: 6px 8px; }
-  .board-push-last > .failed-box .failed-file > summary code { flex: 1 1 0%; min-width: 0; overflow-wrap: anywhere; }
+  .board-push-last > .failed-box .failed-file > summary code { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 18px); overflow-wrap: anywhere; }
   :root .board-push-last > .failed-box .failed-actions .btn { padding: 6px 10px; font-size: 12.5px; }
 }
 .release-machine-steps { margin: 0; padding: 0; list-style: none; gap: 4px; }

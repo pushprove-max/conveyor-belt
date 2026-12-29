@@ -844,7 +844,7 @@ health() {
          + (if .kind == "check" then .check as $k | {fix: ([$rd[0][]? | select(.check == $k)] | last | if . == null then null elif .card == null then {card: null, state: "queued"} else holder(.card) end
            # A queued one under a loop limited by --only (only: true) is never picked by it either.
            | if . == null then null else . + {needsYou: ($loop != true or (.state | IN("blocked", "closed", "gone") or (. == "queued" and ($state != "running" or $only)) or (. == "landed" and $ctl.rules.push == false)))}
-             + (if $loop == true and $only and .state == "queued" then {only: true} else {} end) end)} else {} end) else null end), pushFailingSince: ($fail[0].time // null), pushFails: ($fail | length), pushing: (if $pushing == null then null else $pushing + {cards: $carried, ahead: ($ahead | length)} | del(.base) end), pushLast: $pushlast,
+             + (if $loop == true and $only and .state == "queued" then {only: true} else {} end) end)} else {} end) else null end), pushFailingSince: ($fail[0].time // null), pushFails: ($fail | length), ahead: ($ahead | length), pushing: (if $pushing == null then null else $pushing + {cards: $carried, ahead: ($ahead | length)} | del(.base) end), pushLast: $pushlast,
        pushWaits: (($pw[0] // null) as $w | ($un | last) as $u
          | if $u == null or $loop != true or $ctl.rules.push == false or ($pushing != null and ($pushing.stale | not)) or any($fail[]; .sha == $u.sha) then null
            elif $w != null and $w.sha == $u.sha and ($w.turns | numbers) >= 3 and ($w.held | type) == "string" then {held: $w.held, turns: $w.turns}

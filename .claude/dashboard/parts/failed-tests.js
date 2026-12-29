@@ -9,10 +9,13 @@
     .map((r) => ({ ...r, tests: r.tests.filter((t) => t.flaky === flaky) }))
     .filter((r) => r.tests.length);
 
+  const isCovered = (t) => Boolean(!t.issueClosed && !t.noFixWhy && (t.issue > 0 || t.card));
+  const fixReasonOf = (t) => (t.issue > 0 && t.noFixWhy ? `Issue #${t.issue}: ${t.noFixWhy}` : t.noFixWhy);
+
   function fullRunNext(behind, data) {
     const failedTests = data.failed.flatMap((r) => r.tests.filter((t) => !t.flaky));
-    const uncovered = failedTests.filter((t) => !(t.issue > 0) || t.issueClosed);
-    const fixReasons = [...new Set(uncovered.map((t) => t.noFixWhy).filter(Boolean)
+    const uncovered = failedTests.filter((t) => !isCovered(t));
+    const fixReasons = [...new Set(uncovered.map(fixReasonOf).filter(Boolean)
       .map((s) => s.replace(/\s*No issue filed\.?$/i, '').trim()).filter(Boolean))];
     const parts = [];
     if (uncovered.length === 0 && data.fixes.length > 0) {
@@ -156,8 +159,9 @@
       const timed = late.has(key) || late.has(name);
       const reran = c.verdict === 'failed' || c.verdict === 'fix' || (Array.isArray(c.runs) && c.runs.includes('failed'));
       const issue = typeof c === 'object' && Number.isInteger(c.issue) && c.issue > 0 ? c.issue : null;
-      const issueClosed = Boolean(issue && typeof c === 'object' && c.closed === true);
-      const noFixWhy = typeof c === 'object' && c.verdict === 'fix' && !issue && typeof c.why === 'string' && c.why.trim() ? c.why.trim() : null;
+      const card = typeof c === 'object' && typeof c.card === 'string' && c.card.trim() ? c.card.trim() : null;
+      const issueClosed = Boolean((issue || card) && typeof c === 'object' && c.closed === true);
+      const noFixWhy = typeof c === 'object' && c.verdict === 'fix' && typeof c.why === 'string' && c.why.trim() ? c.why.trim() : null;
       const reused = typeof c === 'object' && c.reused === true;
       if (!ownLine && !alone.length && name === file && lines.length > 0) {
         const seen = new Set();
@@ -169,7 +173,7 @@
           judged.add(caseId);
           const output = stripJob(l, job);
           const caseTimed = timed || late.has(caseName) || late.has(caseId);
-          files.get(file).tests.push({ name: caseName, flaky, reran, issue, issueClosed, noFixWhy, reused,
+          files.get(file).tests.push({ name: caseName, flaky, reran, issue, card, issueClosed, noFixWhy, reused,
             output, why: flaky && !l && !caseTimed ? '' : reason(l || (caseTimed ? 'Timed out' : ''), caseName, caseId, file, job, Boolean(output)) });
         }
         return;
@@ -177,7 +181,7 @@
       const line = lines[0] || '';
       const output = typeof c === 'object' && typeof c.output === 'string' && c.output.trim()
         ? c.output : stripJob(line, job);
-      files.get(file).tests.push({ name, flaky, reran, issue, issueClosed, noFixWhy, reused,
+      files.get(file).tests.push({ name, flaky, reran, issue, card, issueClosed, noFixWhy, reused,
         output, why: flaky && !line && !timed ? '' : reason(line || (timed ? 'Timed out' : ''), name, key, file, job, Boolean(output)) });
     }
     // suiteprog's progress marks can be bare case names, hashes or paths with colons.
@@ -209,16 +213,20 @@
 
   // fullrun() stores filed issue numbers on individual cases instead of a top-level fixes list.
   function caseFixes(rows) {
-    const byIssue = new Map();
+    const byKey = new Map();
     for (const row of rows) {
       for (const t of row.tests) {
-        if (t.flaky || !(t.issue > 0) || t.issueClosed) continue;
-        if (!byIssue.has(t.issue)) byIssue.set(t.issue, { issue: t.issue, state: 'open', files: [], fromCases: true });
-        const f = byIssue.get(t.issue);
+        if (t.flaky || t.issueClosed || (!(t.issue > 0) && !t.card)) continue;
+        const key = t.issue > 0 ? `issue:${t.issue}` : `card:${t.card}`;
+        if (!byKey.has(key)) byKey.set(key, {
+          ...(t.issue > 0 ? { issue: t.issue } : { card: t.card }),
+          state: 'open', files: [], fromCases: true,
+        });
+        const f = byKey.get(key);
         if (!f.files.includes(row.file)) f.files.push(row.file);
       }
     }
-    return [...byIssue.values()];
+    return [...byKey.values()];
   }
 
   function button(h, label, click) {
@@ -269,6 +277,10 @@
           if (link.matches?.('a,button')) link.classList.add('push-sha');
           link.textContent = label;
           head.append(link);
+        } else if (t.card) {
+          const tags = [t.reused ? 'reused' : '', t.issueClosed ? 'closed' : ''].filter(Boolean);
+          const label = `Fix card ${t.card}${tags.length ? ` (${tags.join(', ')})` : ''}`;
+          head.append(h('span', 'failed-meta failed-fix-link', label));
         }
         item.append(head);
         if (t.why) item.append(text.fill(h('div', 'failed-meta'), t.why));
@@ -320,12 +332,15 @@
     const tests = failed.flatMap((row) => row.tests.filter((t) => !t.flaky));
     const n = tests.length;
     const fromCases = fixes.length > 0 && fixes.every((f) => f.fromCases);
-    const uncovered = fromCases ? tests.filter((t) => !(t.issue > 0) || t.issueClosed).length : 0;
+    const uncoveredList = fromCases ? tests.filter((t) => !isCovered(t)) : [];
+    const uncovered = uncoveredList.length;
+    const hasUpdateFail = uncoveredList.some((t) => t.issue > 0 && t.noFixWhy);
     box.append(h('strong', null, !fixes.length
       ? `${count(n, 'test')} failed in the last full run, and no card fixes ${n === 1 ? 'it' : 'them'}.`
       : blocked ? 'Needs attention. Conveyor will not restart the suite by itself.'
-        : uncovered > 0 ? `${count(n - uncovered, 'test')} covered by open fix cards; ${count(uncovered, 'test')} failed without one.`
-          : 'Conveyor is fixing this. You do not have to do anything.'),
+        : hasUpdateFail ? 'Needs attention. Conveyor could not update all fix issues.'
+          : uncovered > 0 ? `${count(n - uncovered, 'test')} covered by open fix cards; ${count(uncovered, 'test')} failed without one.`
+            : 'Conveyor is fixing this. You do not have to do anything.'),
     text.fill(h('p', 'failed-meta'), next));
     if (!fixes.length || blocked || uncovered > 0) box.classList.add('failed-manual');
     if (!fixes.length) {

@@ -3,8 +3,9 @@
 // two-click button of another part still armed), and a push in progress says how far main is ahead of the remote.
 // Shared setup: dashboard-view.helpers.mjs (full(): the page's data) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, cases, full, iso, T0, settle, frames } from './dashboard-view.helpers.mjs';
+import { deliver, next, cases, cssAt, full, iso, T0, settle, frames } from './dashboard-view.helpers.mjs';
 import { v2, two, shown, snap as liveSnap } from './dashboard-view.ct2-helpers.mjs';
+import { buildFailureSnapshot } from '../../../conveyor/tests/helpers/shots-failure-snap.mjs';
 
 const test = cases(import.meta.url);
 // The page's data with the Board's part changed by fix.
@@ -139,7 +140,7 @@ test('Push & Checks separates inline landings and failures and never arms the ot
     b.unpushed = LANDED;
     b.fullTest = { command: true };
     b.others = { other: { ...b, repo: 'other', landingPr: { number: 36 },
-      pushing: null, pushLast: { ahead: 3, ok: false },
+      ahead: 3, pushing: null, pushLast: { ahead: 3, ok: false },
       checkRuns: [{ repo: 'other', name: 'CI', done: 3, all: 4, leftSec: 5400, lanes: [] }],
       unpushed: [{ ...LANDED[0], sha: 'abcdef123456', title: 'Fix `build`' }, { issue: 8, title: 'Next', sha: '1234567', since: iso(T0) }],
       fullTest: { command: true, last: { state: 'failed', kind: 'run', yieldSec: 1500, cases: [
@@ -457,4 +458,113 @@ test('Push & Checks keeps other project controls visible across scoped Board upd
   w.sources[0].emit('panel', { id: 'board', rev: 3, partRevs: { sample: 1, widgetshop: 3 }, part: s3.panels.board, updatedAt: s3.updatedAt });
   await settle();
   assert.deepEqual((w.partAsks || []).filter((u) => u.includes('tab=overview')), [], 'hidden Push & Checks sends zero background overview fetch');
+});
+
+// Bug it catches (self-heals h5da238a50113): when no push was running, the Waiting for a push tile read stale
+// pushLast.ahead (counted from the last push's main commit), omitting later landings and showing no count before the
+// first push.
+test('Waiting for a push uses current ahead instead of stale pushLast.ahead when idle or before first push', () => {
+  const landed2 = [
+    { issue: 1, card: 'c1', sha: 'aaa1111', since: iso(T0 - 600000) },
+    { issue: 2, card: 'c2', sha: 'bbb2222', since: iso(T0 - 300000) },
+  ];
+  const subOf = (fix) => shown(page(fix), 'board-push').querySelector('.push-tiles .push-sub').textContent;
+  assert.match(subOf((b) => { b.unpushed = landed2; b.pushing = null; b.pushLast = { ok: true, ahead: 0 }; b.ahead = 3; }),
+    /3 commits ahead/, 'stale pushLast.ahead=0 must not hide 3 commits ahead');
+  assert.doesNotMatch(subOf((b) => { b.unpushed = landed2; b.pushing = null; b.pushLast = { ok: true, ahead: 3 }; b.ahead = 2; }),
+    /commits ahead/, 'stale pushLast.ahead=3 must not override ahead=2 matching 2 landed cards');
+  assert.doesNotMatch(subOf((b) => { b.unpushed = landed2; b.pushing = null; b.pushLast = { ok: true, ahead: 3 }; delete b.ahead; }),
+    /commits ahead/, 'absent ahead with no running push must not fall back to stale pushLast.ahead');
+  assert.match(subOf((b) => { b.unpushed = landed2; b.pushing = null; b.pushLast = null; b.ahead = 3; }),
+    /3 commits ahead/, 'first project with no push record yet still shows ahead count');
+});
+
+// Bug it catches (self-heals he51038f4e98f, h7673dcaef6ee): Push & Checks ignored open Tests page fix cards with no
+// GitHub issue number (case.card), and discarded why when fullfix.sh recorded an existing issue number alongside a
+// failed comment attempt.
+test('Push & Checks counts case.card fix cards without an issue and shows failed comment updates on existing issues', () => {
+  const showCases = (cases) => shown(page((b) => {
+    b.repoUrl = 'https://github.com/example/sample';
+    b.releaseRun = null;
+    b.fullTest = {
+      command: true, why: null, running: null,
+      runs: [{ kind: 'full test', sha: 'abc1234def01', state: 'failed', started: iso(T0 - 2 * 3600000), time: iso(T0 - 3600000) }],
+      last: { kind: 'run', sha: 'abc1234def01', state: 'failed', started: iso(T0 - 2 * 3600000), time: iso(T0 - 3600000), cases },
+    };
+  }), 'board-push');
+
+  const byCard = showCases([{ file: 't.test.sh', case: 't.test.sh: one', verdict: 'fix', issue: null, card: 'c20261229T01-test', reused: true }]);
+  const cardBox = byCard.querySelector('.failed-next');
+  assert.match(cardBox.textContent, /Conveyor is fixing this\. You do not have to do anything\./);
+  assert.doesNotMatch(cardBox.className, /failed-manual/);
+  assert.equal(byCard.querySelector('.failed-fix-link').textContent, 'Fix card c20261229T01-test (reused)');
+
+  // Bug it catches (review E1): a closed issue-free Tests page fix card must not keep the action box claiming Conveyor is fixing it.
+  const closedCard = showCases([{ file: 't.test.sh', case: 't.test.sh: one', verdict: 'fix', issue: null, card: 'c20261229T01-test', reused: true, closed: true }]);
+  const closedBox = closedCard.querySelector('.failed-next');
+  assert.match(closedBox.className, /failed-manual/, 'closed issue-free fix card must mark action box manual');
+  assert.doesNotMatch(closedBox.textContent, /Conveyor is fixing this/);
+  assert.match(closedBox.textContent, /no card fixes it/);
+  assert.equal(closedCard.querySelector('.failed-fix-link').textContent, 'Fix card c20261229T01-test (reused, closed)');
+  assert.ok(closedBox.querySelector('[data-act="full-test"]'), 'offers rerun when the only issue-free fix card is closed');
+
+  const commentFailed = showCases([{
+    file: 't.test.sh', case: 't.test.sh: two', verdict: 'fix', issue: 42, reused: true,
+    why: 'the comment could not be added to it',
+  }]);
+  const warnBox = commentFailed.querySelector('.failed-next');
+  assert.match(warnBox.className, /failed-manual/, 'failed comment update must mark action box manual');
+  assert.doesNotMatch(warnBox.textContent, /Conveyor is fixing this/);
+  assert.match(warnBox.textContent, /Issue #42: the comment could not be added to it/);
+  assert.equal(warnBox.querySelector('.failed-fix a').href, 'https://github.com/example/sample/issues/42');
+  assert.ok(warnBox.querySelector('[data-act="full-test"]'), 'offers rerun when failure was not recorded on issue');
+});
+
+// Bug it catches (self-heals h007bb8f83979, hcd161c652d5f, h8fd63927d032, h87c3a5c7e2e6): at 390 px, mobile rules
+// either shrank .failed-box.failed-next padding to 10px, wrapped long filenames below the chevron (calc(100% - 16px)
+// left less than the 9px content-box chevron + 8px gap = 17px), or stretched short filenames (flex-grow: 1) pushing
+// the failure count badge away from the filename.
+test('Push & Checks at 390 px keeps failed-next padding, prevents chevron wrapping, and keeps badges beside short filenames', () => {
+  const snapData = buildFailureSnapshot({ full, iso, now: T0 });
+  const last = snapData.panels.board.data.fullTest.last;
+  last.cases.push({
+    file: 'dashboard-view.ct2-rules-opencode-effort.test.mjs',
+    case: 'dashboard-view.ct2-rules-opencode-effort.test.mjs: keeps effort',
+    verdict: 'fix', issue: null, line: '', output: 'exit 1',
+  });
+  const w = v2({ query: '?tab=overview&view=push', width: 390 });
+  deliver(w, snapData);
+  const style = w.document.createElement('style');
+  // jsdom has no layout or media-query evaluation; apply cssAt(390) and inspect computed styles on the failure snapshot.
+  style.textContent = cssAt(390);
+  w.document.head.append(style);
+  const cs = (el) => w.getComputedStyle(el);
+  const root = shown(w, 'board-push');
+  const nextBox = root.querySelector('.board-push-last > .failed-box.failed-next');
+  const filesBox = root.querySelector('.board-push-last > .failed-box:not(.failed-next)');
+  const shortRow = root.querySelector('.failed-file[data-file="chain lanes coverage-gate"] > summary');
+  const longCode = root.querySelector('.failed-file[data-file="dashboard-view.ct2-rules-opencode-effort.test.mjs"] > summary code');
+  assert.ok(nextBox && filesBox && shortRow && longCode, 'failure snapshot renders all expected Push & Checks rows');
+  assert.equal(cs(nextBox).padding, '14px 16px', 'Run full test suite action box keeps 14px 16px padding at 390 px');
+  assert.equal(cs(filesBox).padding, '10px', 'file list box uses compact 10px padding at 390 px');
+  const longStyle = cs(longCode);
+  assert.equal(longStyle.flexGrow, '0', 'short filename must not stretch to push the failure badge away');
+  assert.equal(longStyle.minWidth, '0px', 'filename can shrink inside flex summary row');
+  assert.equal(longStyle.overflowWrap, 'anywhere', 'long filename wraps instead of overflowing');
+  const maxW = /^calc\(100%\s*-\s*(\d+(?:\.\d+)?)px\)$/.exec(longStyle.maxWidth);
+  assert.ok(maxW && Number(maxW[1]) >= 17, `max-width (${longStyle.maxWidth}) must leave >= 17px (9px content-box chevron + 8px gap)`);
+  assert.equal(cs(shortRow.querySelector('.chip:last-child')).marginLeft, '0px', 'badge stays beside short filename at 390 px');
+  assert.deepEqual([...root.querySelectorAll('.board-push-last > .failed-box .failed-file .failed-actions > .btn, .board-push-last > .failed-box .failed-file .failed-actions > .output > summary.btn')].slice(0, 2).map((el) => el.textContent), ['Show output', 'Open in Tests']);
+  const narrow = cssAt(390), wide = cssAt(1440);
+  const rules = [
+    ['list box padding excludes .failed-next', /\.board-push-last > \.failed-box:not\(\.failed-next\) \{[^}]*padding:\s*10px;/],
+    ['summary padding and gap', /\.board-push-last > \.failed-box \.failed-file > summary \{[^}]*padding:\s*10px;[^}]*gap:\s*6px 8px;/],
+    ['filename shares the chevron line without stretching short names', /\.board-push-last > \.failed-box \.failed-file > summary code \{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*calc\(100% - 18px\);[^}]*overflow-wrap:\s*anywhere;/],
+    ['action buttons stay compact', /:root \.board-push-last > \.failed-box \.failed-actions \.btn \{[^}]*padding:\s*6px 10px;[^}]*font-size:\s*12\.5px;/],
+  ];
+  for (const [name, re] of rules) {
+    assert.match(narrow, re, `at 390 px: ${name}`);
+    assert.doesNotMatch(wide, re, `at 1440 px: ${name}`);
+  }
+  assert.doesNotMatch(narrow, /\.board-push-last > \.failed-box \{[^}]*padding:\s*10px;/, 'action box padding is not shrunk');
 });

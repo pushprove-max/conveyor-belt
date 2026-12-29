@@ -217,10 +217,14 @@ test('Commit patterns: Run scan\'s Started box stays after a switch to another p
 const settingsOf = (d) => { const w = v2({ query: '?tab=tests&view=settings' }); deliver(w, d); return w; };
 const ruleBox = (w, name) => Array.from(sp(w).querySelectorAll('.tests-rule')).find((r) => r.dataset.rule === name);
 
+// Bug it catches (self-heals h868bed52f4f6): Hard box claimed the engine sets memory limits for each test slot
+// and unconditionally caps thread pools, though slot_mine() (conveyor/lib/slots.sh) only pins workers to a slot core
+// with taskset on Linux and sets default thread-pool limits for unset variables.
 test('Settings shows the fixed hard box without snapshot metadata and keeps slow files read-only during rule edits', async () => {
   const w = settingsOf(snap());
   const box = sp(w).querySelector('[data-limit="box"]');
-  assert.match(box.textContent, /Hard box for each test file.*On \(pack-owned\)/);
+  assert.match(box.textContent, /Hard box for each test file.*On Linux with taskset.*pins each test worker to its slot core.*default thread-pool limits for unset variables.*no memory limit.*On \(pack-owned\)/);
+  assert.doesNotMatch(box.textContent, /CPU and memory limits|and caps its thread pools/i);
   assert.equal(box.querySelector('button, input, select'), null);
   const rule = () => ruleBox(w, 'over usual');
   act(rule(), 'rule-on-field').click();

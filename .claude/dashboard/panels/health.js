@@ -20,6 +20,7 @@ window.DASH_APP.panel({
   id: 'health',
   title: 'Health',
   size: 'small',
+  reads: ['machine'],
   tab: 'overview',
   order: 3,
   projects: true,  // filtered to one project, its record's checks and the limits of its accounts alone; the host, this machine's limit and the accounts stay the machine's
