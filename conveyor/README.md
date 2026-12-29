@@ -504,6 +504,8 @@ card's test runs. The same run moves each line of `dispatch.jsonl` and `overlap.
 `conveyor.sh retry` can still give back a shut card that was moved. The cost, token and history totals read the
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.
+When the job moves cards, it compacts `state.db` only if more than a quarter of its pages are free.
+It then writes pending changes to the database and clears `state.db-wal`, even if it skipped compaction.
 The snapshot reads archived cards from `state.db`. If a whole review arrives after a card went to
 the archive, Conveyor adds the review to that card's summary in the database.
 

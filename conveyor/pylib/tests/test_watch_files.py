@@ -2,6 +2,8 @@
 """Kept files and timeouts of the live snapshot writer."""
 # unit: conveyor/pylib/watch.py
 # unit: conveyor/pylib/snapshot/cleanup.py
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -67,6 +69,38 @@ class PushFeed(unittest.TestCase):
 
 
 class ClearBuildFiles(unittest.TestCase):
+    def test_archive_skips_small_rewrites_and_releases_the_wal_with_a_live_connection(self):
+        # Keep the daemon's connection open so closing the last connection cannot clear the WAL.
+        with tempfile.TemporaryDirectory() as d, contextlib.closing(state.connect(d)) as db:
+            wal = Path(d) / "state.db-wal"
+            args = ["state", d, "vacuum"]
+            db.execute("CREATE TABLE scratch(data BLOB)")
+            db.execute("INSERT INTO scratch VALUES (zeroblob(131072)), (zeroblob(2097152))")
+            db.execute("DELETE FROM scratch WHERE rowid = 1")
+            free = db.execute("PRAGMA freelist_count").fetchone()[0]
+            self.assertGreater(free, 0)
+            self.assertGreater(wal.stat().st_size, 0)
+            self.assertEqual(state.main(args), 0)
+            self.assertEqual(db.execute("PRAGMA freelist_count").fetchone()[0], free)
+            self.assertEqual(wal.stat().st_size, 0)
+
+            db.execute("DELETE FROM scratch")
+            self.assertEqual(state.main(args), 0)
+            self.assertEqual(db.execute("PRAGMA freelist_count").fetchone()[0], 0)
+            self.assertEqual(wal.stat().st_size, 0)
+
+    def test_archive_reports_a_blocked_wal_truncation(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.closing(state.connect(d)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            db = state.connect(d)
+            db.execute("PRAGMA busy_timeout=0")
+            with mock.patch.object(state, "connect", return_value=db), contextlib.redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit) as caught:
+                    state.main(["state", d, "vacuum"])
+                self.assertNotEqual(caught.exception.code, 0)
+                self.assertIn("state.db-wal", err.getvalue())
+                self.assertIn("busy", err.getvalue())
+
     def test_archive_vacuum_leaves_busy_snapshot_files_and_removes_only_idle_caches(self):
         # A live reader's hard link can outlast the checked lock. Neither may lose its input.
         with tempfile.TemporaryDirectory() as d:
