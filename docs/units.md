@@ -360,6 +360,8 @@ A word wider than the pane breaks between whole characters.
   the problem leaves the count. A line in the file that already has `filed as #<n>`, `filed as conveyor-belt #<n>`,
   or `filed as <owner>/conveyor-belt#<n>` (with words before its evidence) is not counted; an issue of another
   repository stays in the count.
+  When Pulse shows more than one Foreman, each starts on a new line with its project names, then its state
+  and the reason if it is not listening.
 - **`[ Machine details ]`**: closed at first. Click it, or press `m` while the pane has the focus, to open or close it.
   It shows the session that has the Foreman role, the waiter and the watchers, the link to the plugin problems file,
   the test map line and the weekly limit. When the link is wider than the pane, the pane shows `its file: see /pulse`
