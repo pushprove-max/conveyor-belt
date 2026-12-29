@@ -14,7 +14,7 @@
   const saves = new Map();  // `<repo> <version>` -> the last Save: {state: saving | saved | refused, said, findings, checked, text}
   const modes = new Map();  // `<repo> <version>` -> 'preview' while the open box shows as a preview (else Edit)
   // `<repo> <version>` -> the id of the box's open (Edit), its data-edit: a box opened again after Cancel is a new field
-  // to the reload guard (parts/app-feed.js), not the one the owner typed in before.
+  // to the reload guard (parts/app-view.js), not the one the owner typed in before.
   const opens = new Map();
   let opened = 0;
   // The text as the server saves it: line ends made \n, with one at its end.
@@ -139,10 +139,10 @@
   function editEls(ctx, repo, v, sv) {
     const h = ctx.h, at = `${repo} ${v}`, acts = h('div', 'release-notes-acts');
     const box = h('textarea', 'field release-notes-edit');
-    // The label names the project: a new copy of the page knows a typed box by its label (parts/app-feed.js), and
+    // The label names the project: a new copy of the page knows a typed box by its label (parts/app-view.js), and
     // two projects can be at one version.
     box.value = edits.get(at); box.setAttribute('aria-label', `Release notes of ${repo} ${v}`);
-    // Cleared, it is still an edit: a new copy of the page waits for it (parts/app-feed.js). Its value is the open's id.
+    // Cleared, it is still an edit: a new copy of the page waits for it (parts/app-view.js). Its value is the open's id.
     box.dataset.edit = opens.get(at) || '0';
     // As the owner types, the line of the last Save says whether its findings are of the text in the box. The line is
     // found on the page at each input: a redraw in place keeps the page's nodes, not the ones this draw made
@@ -154,7 +154,7 @@
       if (now && now.textContent !== was.textContent) was.replaceWith(now);
     });
     // Preview shows the text in the box as the panel shows notes. The box stays in the page, hidden, so a new copy of
-    // the page still waits for the edit (parts/app-feed.js, busy()), and Save sends its text.
+    // the page still waits for the edit (parts/app-view.js, busy()), and Save sends its text.
     const preview = modes.get(at) === 'preview';
     box.hidden = preview;
     const saving = !!sv && sv.state === 'saving';

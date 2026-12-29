@@ -1216,6 +1216,10 @@ does not load the page, and the notice says that it loads when you finish.
 A new version also removes each page file that it no longer has, so an old page does not stay at its address. The
 Board's data stays.
 
+If the Board cannot draw a panel after a version change, it reloads the page once, even if you scrolled down.
+If the panel fails again, the Board shows the error. If a field has unsaved text, the Board shows the error
+and waits to reload, even when you switch browser tabs.
+
 When a script file that the whole page needs does not load, the page shows "The page could not load all of its files."
 and a **Reload** button in place of the panels. Click **Reload** to try again. This holds for the files that
 **app.js** lists and the page loads after it. When **app.js** itself does not load, the page shows no such message and

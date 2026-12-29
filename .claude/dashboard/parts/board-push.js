@@ -494,7 +494,7 @@
   // Redraw Health or the belt. ctx.patch keeps a node with data-armed as it is, so a guarded button that is no
   // longer armed loses it first, and shows its own words again. Only guarded()'s buttons (data-to marks them), whose
   // arm is S.armed: a two-click button of another part (ctx.twice, as Restart the Board's feed) keeps its marker while
-  // it waits for its second click, which the page's reload check (busy(), parts/app-feed.js) reads.
+  // it waits for its second click, which the page's reload check (busy(), parts/app-view.js) reads.
   function armRedraw() {
     if (!S.armRedraw) return;
     document.querySelectorAll('button[data-guard][data-armed][data-to]').forEach((b) => { if (b.dataset.arm !== S.armed) delete b.dataset.armed; });

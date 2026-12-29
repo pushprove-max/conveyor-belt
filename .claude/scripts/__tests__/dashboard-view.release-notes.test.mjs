@@ -5,7 +5,7 @@
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { deliver, full, cases, act, settle, newCopy, tick } from './dashboard-view.helpers.mjs';
-import { telemetryPage } from './dashboard-view.ct2-helpers.mjs';
+import { coreOf, telemetryPage } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // The line conveyor/tools/notes-check.sh prints for the Save of "### Fixed" (the server names the file release/<v>.md).
@@ -48,6 +48,31 @@ test('release notes: the findings of a Save show only while the box holds the te
   assert.deepEqual(findings(part), [FINDING], 'the box holds the text saved again: its finding shows');
   typeIn(w, part().querySelector('textarea'), 'Fixed');
   assert.deepEqual(findings(part), [], 'the owner corrected the heading: the old finding goes as they type');
+});
+
+// Bug it catches: after a failed draw the old data-edit field blocked Cancel's redraw and every reload.
+test('release notes: Cancel after failed draws closes the edit and releases the reload', async () => {
+  const { w, part } = await notesPage('Fixed.');
+  await click(part, 'notes-edit');
+  typeIn(w, part().querySelector('textarea'), '');
+  newCopy(w);
+  const panel = coreOf(w).panels.get('release');
+  const patch = panel.ctx.patch;
+  panel.ctx.patch = () => { throw new Error('release draw failed'); };
+  try {
+    panel.ctx.redraw();
+    panel.ctx.redraw();
+  } finally {
+    panel.ctx.patch = patch;
+  }
+  assert.equal(panel.body.querySelectorAll('[data-draw-error]').length, 1);
+  assert.equal(part().querySelector('textarea').value, '');
+  assert.equal(w.navigations, 0);
+  await click(part, 'notes-cancel');
+  assert.equal(part().querySelector('textarea'), null);
+  assert.equal(panel.body.querySelector('[data-draw-error]'), null);
+  tick(w, 1000);
+  assert.equal(w.navigations, 1);
 });
 
 // Bug it catches: Preview of a cleared box drew an empty area, with no word that the notes are empty.

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // A panel's draw, Customize's choices, the head line's tiles, the machine head, the overlays, the data refresh (data.js
-// and the live feed) and a newer copy of the page. Part of app.js, which hands it `app` (its names, and its state
+// and the live feed). Part of app.js, which hands it `app` (its names, and its state
 // through getters and setters) as it loads (DASH_APP.core); boot.js loads it before the panels.
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
   let app, ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, STALE_MS, THEMES, ago, answerer, arrange, askParts, skeleton, waiting, keepAsked, panelUpdated, lacks, feedAsk,
-    arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc, drawTabs,
+    arrangeSoon, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc, drawTabs,
     dropHeld, faultsChanged, hold, holdArrange, goLogin, h, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
     num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly, projectSort,
     readHistory, refusal, remote, restartHere, retitle, retryText, say, setAttr, setData, setHidden, setProject,
     setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, sinceMs, stamp, stateBlock, submitter, tabOf, textParts, tip, uncounted, undoLine, unread, when, withOlder;
   const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, STALE_MS, THEMES, ago, answerer, askParts, skeleton, waiting, keepAsked, panelUpdated, lacks, feedAsk,
-    arrange, arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc,
+    arrange, arrangeSoon, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc,
     drawTabs, dropHeld, faultsChanged, hold, holdArrange, goLogin, h, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
     namesKey, now, num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly,
     projectSort, readHistory, refusal, remote, restartHere, retitle, retryText, say, setAttr, setData, setHidden,
@@ -74,7 +74,7 @@
   // it anew: each open "Every step", output and inner scroll was closed or reset.
   function keptThrough(p, state, raw) {
     if (p.note) { p.note.remove(); p.note = null; }
-    if (state !== 'error' || !['ready', 'empty'].includes(p.state)) return false;
+    if (state !== 'error' || (!['ready', 'empty'].includes(p.state) && !failedDraft(p))) return false;
     p.note = h('div', 'panel-note');
     p.note.setAttribute('role', 'status');
     p.note.append(unread(`The Board could not read ${p.mod.title} just now, so it shows what it read last. If this continues, press Restart the Board's feed, below.`, raw), restartHere());
@@ -96,6 +96,8 @@
     p.opening = !!opening;
     try { drawNow(p, part); } finally { p.opening = false; }
   }
+  const panelDraft = (p) => app.hasDraft(p.body.querySelectorAll('input, textarea'));
+  const failedDraft = (p) => p.state === 'error' && panelDraft(p) && p.body.querySelector('[data-draw-error]');
   function drawNow(p, part) {
     const was = p.dirty;
     // Its fault is again its state and note (panelFaults): a stale panel is always drawn below (drawnFrom), and that
@@ -109,6 +111,7 @@
     if (keptThrough(p, fault.state, fault.raw)) { retitle(p.body); return; }
     p.historyNote?.remove();
     const state = drawBody(p, part, fault);
+    if (state === 'ready' || state === 'empty') app.drawSucceeded(p.mod.id);
     if (typeof p.mod.older === 'function' && app.histError && (state === 'ready' || state === 'empty')) {
       p.historyNote = unread('The Board could not read the history. Older entries may be missing or out of date.', app.histError);
       p.historyNote.setAttribute('role', 'status');
@@ -178,6 +181,10 @@
   // state 'error' when the panel threw.
   function drawBody(p, part, { state, message, raw }) {
     const mod = p.mod;
+    // A new part or Save/Cancel must get to draw. Keep the live controls that
+    // emptyInPlace clears so a second throw can put them back with their handlers.
+    const previousError = failedDraft(p);
+    const draft = previousError && Array.from(p.body.childNodes).filter((node) => node !== previousError);
     try {
       // A panel that holds one project, with every project shown: the project choice, no project's data. Its state is
       // 'empty', so the next draw of a project builds it whole. The choice is built once for each pickKey: built again
@@ -234,8 +241,11 @@
       // The page's own fault: what to try, and the error itself on tap.
       const error = stateBlock('error', `The Board could not draw ${mod.title}`, 'Reload the page to draw it again.');
       error.dataset.drawError = mod.id;
-      p.body.replaceChildren(error);
+      if (draft) p.body.replaceChildren(error, ...draft);
+      else if (panelDraft(p)) p.body.prepend(error);
+      else p.body.replaceChildren(error);
       tip(p.body.querySelector('.state-detail'), details(String((e && e.message) || e)));
+      app.newView();
     }
     return state;
   }
@@ -622,7 +632,7 @@
       try { p.mod.tick(p.body, p.ctx); } catch { /* the next part that differs draws the panel whole */ }
     });
     status();
-    newView();
+    app.newView();
   }
   // A refresh round changes each panel's data in place (the panels' own in-place updates): no panel is drawn anew, so
   // the page never moves and is never scrolled by the Board.
@@ -882,85 +892,9 @@
       if (!a || typeof a !== 'object' || parse(a.at) === null) { beatEnd(); return; }
       if (app.alive === null || a.at !== app.alive.at) app.aliveSeenAt = now();
       app.alive = a;
-      if (typeof a.view === 'string') { if (app.view === null) app.view = a.view; else if (a.view !== app.view) { newer = true; newView(); } }
+      app.newView(a.view);
       beatEnd();
     }, () => { app.aliveOld = false; beatEnd(); });
-  }
-  // A page left open picks up a newer copy of itself only when the owner loses nothing by it (busy(): no focused field,
-  // no typed text, no two-click button or question that waits for its second click, no request in flight but the
-  // uncounted open.json read, which the new copy does again) and is not mid-read (readingBusy(): scrolled down,
-  // touching/scrolling, or viewing an open overlay or dialog). Until then the head says "New version. Reload" by the
-  // status mark; the page reloads once it is idle (looked at on each tick and keystroke) or hidden, but never while a
-  // panel holds it (holdReload: a text the browser did not store for a reload). Its Reload click waits only on busy()
-  // and holds (the click took the focus off a field), never on readingBusy(), and the note says so while busy().
-  let newer = false, reloading = false;
-  // A field the owner typed in, by its panel, label and place among the panel's fields of that label (a box that
-  // can close names its project): a panel draws a field again (with its draft) as a new element in the same place. It holds
-  // the reload while it has text, or always if it edits saved text (data-edit: the Release notes box; cleared is an edit).
-  // data-edit holds the id of the box's open, part of its name: a box closed and opened again is not the one typed in.
-  // A password is kept as typed, spaces too (the server takes one of only spaces).
-  const typed = new Set(), kept = (f) => (f.type === 'password' ? f.value !== '' : f.value.trim() !== '') || f.dataset.edit !== undefined;
-  const TEXT = ['text', 'search', 'email', 'url', 'tel', 'password', 'number'];
-  const textField = (el) => el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT.includes(el.type));
-  const fieldName = (f) => `${f.tagName}\n${f.getAttribute('aria-label') || f.name || f.placeholder || ''}\n${f.dataset.edit || ''}`;
-  const fieldKey = (f) => {
-    const p = f.closest('[data-panel]'), name = fieldName(f);
-    const same = p ? Array.from(p.querySelectorAll('input, textarea')).filter((x) => fieldName(x) === name) : [f];
-    return `${p ? p.dataset.panel : ''}\n${name}\n${same.indexOf(f)}`;
-  };
-  // In the page, and in the panels of the other tabs (out of the page, with what the owner left in them).
-  const everywhere = (sel) => [doc, ...Array.from(panels.values(), (p) => p.el).filter((el) => el && !el.isConnected)]
-    .flatMap((root) => Array.from(root.querySelectorAll(sel)));
-  // A caller reads an answer's body in the then() of the answer, before the next event or timer, where busy() runs: an
-  // answer whose body no read has started by then is done.
-  function inFlight() {
-    asks.forEach((a) => { if (a.answered && a.reading === 0) asks.delete(a); });
-    return asks.size > 0;
-  }
-  function busy() {
-    const a = doc.activeElement;
-    if (a && a.matches('input, textarea, select')) return true;
-    if (everywhere('input, textarea').some((f) => kept(f) && typed.has(fieldKey(f)))) return true;
-    // Each two-click button while it waits for its second click, and each question open for a confirm, has data-armed.
-    // One in a collapsed panel (the Rules note's Undo: panels/rules.js keeps its mark there) holds nothing: no click reaches it.
-    if (everywhere('[data-armed]').some((b) => !b.closest('[data-collapsed="true"]'))) return true;
-    return inFlight();
-  }
-  function reload() { reloading = true; window.location.reload(); }
-  // Each key a panel holds the reload by (ctx.holdReload): a text the page alone holds, as the browser did not store it
-  // for a reload (no panel sets a hold now). It holds the reload while the page is hidden too; a Reload click
-  // then says that a reload loses those texts, and a second click (sure) loads it: the owner, who may have copied them,
-  // chooses. Bug: the hold stayed after the owner copied every text, and Reload never loaded the new version. A busy
-  // click replaces the warning, so it clears sure. Bug: a later single click reloaded with no warning shown.
-  const holds = new Set();
-  let sure = false;
-  function holdReload(key, on) {
-    if (on) holds.add(key); else if (holds.delete(key)) newView();
-  }
-  function readingBusy() {
-    if ((window.scrollY || 0) > 0) return true;
-    const deck = doc.querySelector('.needs-deck-canvas');
-    if (deck && deck.scrollTop > 0) return true;
-    if (app.scrolling?.()) return true;
-    return Boolean(doc.querySelector('#overlay-bg:not([hidden]), dialog[open]'));
-  }
-  function newView() {
-    if (!newer || reloading) return;
-    if (!holds.size && (doc.hidden || (!busy() && !readingBusy()))) { reload(); return; }
-    const note = byId('new-view');
-    if (note.hidden) { note.hidden = false; fitHead(); }
-  }
-  function watchView() {
-    byId('reload').addEventListener('click', () => {
-      const t = byId('new-view').firstChild;
-      if (busy()) { sure = false; t.textContent = 'New version. It loads once you finish. '; }
-      else if (holds.size && !sure) { sure = true; t.textContent = 'New version. A reload loses the texts this browser tab could not store. Click Reload again to load it. '; }
-      else { reload(); return; }
-      app.say(t.textContent);
-    });
-    // Before the field's own handler, which may draw it again as a new element out of its panel.
-    doc.addEventListener('input', (e) => { if (textField(e.target) && kept(e.target)) typed.add(fieldKey(e.target)); newView(); }, true);
-    doc.addEventListener('visibilitychange', newView);
   }
   // The Board's feed (the collector) restarted, from the head or a panel's button (restartHere()): what the host
   // answered goes under the head, and to the promise returned (the panel shows it beside its button).
@@ -986,6 +920,6 @@
     window.DASH_APP.holdScroll = holdScroll;
     window.DASH_APP.putScroll = putScroll;
     return { title, goTo, drawCustomize, refit, tick, draw, putCount, later, drawHead, asking, restart, panelHref, buildHead, fitHead,
-      shownAgain, follow, refresh, watchView, watchMotion, overlay, helpLines, holdReload, holdInner, putInner, putCutSoon };
+      shownAgain, follow, refresh, watchMotion, overlay, helpLines, holdInner, putInner, putCutSoon };
   });
 })();
