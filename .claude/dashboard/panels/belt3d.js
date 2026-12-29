@@ -694,7 +694,7 @@
     view.note.hidden = false;
     view.three.disabled = true;
     view.focusCam.disabled = true;
-    setMode(true);
+    showMode(true);
   }
   // The scene's code (and three.js with it) is fetched the first time the panel is shown.
   function load() {
@@ -705,14 +705,13 @@
     mod.then((m) => {
       view.scene = m.createScene({ host: view.stage, labelsEl: view.labels, hover: tip, pick, wake: run });
       view.stage.addEventListener('webglcontextlost', (event) => {
-        const resume = !view.listMode;
         fail('WebGL lost the floor. Showing List.');
         event.target.addEventListener('webglcontextrestored', () => {
           view.failed = false;
           view.three.disabled = false;
           view.focusCam.disabled = false;
           view.note.hidden = true;
-          if (resume) setMode(false);
+          if (!view.choseList) showMode(false);
         }, { once: true });
       }, true);
       view.loading = false;
@@ -797,6 +796,11 @@
     b.setAttribute('aria-pressed', String(on));
   }
   function setMode(list) {
+    view.choseList = list;
+    showMode(list);
+  }
+  // A failed draw can show List before webglcontextlost without changing the user's choice.
+  function showMode(list) {
     view.listMode = list;
     view.stage.hidden = list;
     view.list.hidden = !list;

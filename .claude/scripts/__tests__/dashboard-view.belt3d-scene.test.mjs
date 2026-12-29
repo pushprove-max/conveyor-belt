@@ -160,7 +160,11 @@ const PANEL_SCENE = `HTMLCanvasElement.prototype.getContext = function (k) { ret
   window.DASH_BELT3D_SCENE = { createScene(o) {
     window.b3hover = o.hover; window.b3pick = o.pick; window.b3wake = o.wake;
     return {
-      frame(st, dt) { window.b3frames.push({ camera: st.camera, selected: st.selected, motion: st.motion, open: st.open, rows: st.rows.length, cards: st.cards.length, cardKeys: st.cards.map((c) => c.key), dt }); return true; },
+      frame(st, dt) {
+        if (window.b3drawError) throw window.b3drawError;
+        window.b3frames.push({ camera: st.camera, selected: st.selected, motion: st.motion, open: st.open, rows: st.rows.length, cards: st.cards.length, cardKeys: st.cards.map((c) => c.key), dt });
+        return true;
+      },
       resize() { window.b3resizes += 1; },
     };
   } };`;
@@ -192,11 +196,34 @@ async function openPanel(opts = {}, snapshot = clockSnap()) {
   return { w, stage };
 }
 
-test('belt3d: a restored canvas resumes the floor without overriding a chosen List', async () => {
+async function openCanvas() {
   const { w, stage } = await openPanel();
+  const canvas = w.document.createElement('canvas');
+  stage.append(canvas);
+  return { w, stage, canvas };
+}
+
+test('belt3d: a draw error before webglcontextlost must not leave the restored floor in List', async () => {
+  const { w, stage, canvas } = await openCanvas();
   try {
-    const canvas = w.document.createElement('canvas');
-    stage.append(canvas);
+    w.b3drawError = new Error('shader log unavailable');
+    w.b3wake();
+    frames(w);
+    assert.match($(w, '.b3-note').textContent, /shader log unavailable/);
+    assert.ok(stage.hidden);
+    canvas.dispatchEvent(new w.Event('webglcontextlost'));
+    const before = w.b3frames.length;
+    w.b3drawError = null;
+    canvas.dispatchEvent(new w.Event('webglcontextrestored'));
+    frames(w);
+    assert.equal(stage.hidden, false);
+    assert.ok(w.b3frames.length > before);
+  } finally { w.close(); }
+});
+
+test('belt3d: a restored canvas resumes the floor without overriding a chosen List', async () => {
+  const { w, stage, canvas } = await openCanvas();
+  try {
     const modes = w.document.querySelectorAll('.b3v-strip .b3v-seg button');
     for (const list of [false, true]) {
       if (list) modes[1].click();

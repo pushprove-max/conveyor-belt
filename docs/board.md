@@ -886,7 +886,8 @@ the note under **Pause all projects** say what the button does, at each width.
   Hover over a crate for its title. Select it to open the inspector beside the floor or below it on a narrow screen.
   **Previous card** and **Next card** move through the filtered cards. **Focus Cam** shows the selected crate in 3D.
   **List** includes every card in the bays and opens the same inspector. The Board shows **List** if WebGL
-  is unavailable. If the floor loses its WebGL context, it returns when the browser restores it.
+  is unavailable. When the browser restores the WebGL context, the floor returns even after a draw error.
+  If you chose **List**, the Board stays in **List**.
   You can hold a queued issue, release a held issue, retry a blocked card or approve a change.
   Under **Reviews**, each review is one row: its state chip, for example **Review
   2: changes asked**, and one mark for each severity count, for example **1 P1** and **2 P2**. The row has no judge
