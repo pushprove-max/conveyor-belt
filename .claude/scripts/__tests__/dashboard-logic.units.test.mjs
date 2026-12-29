@@ -38,7 +38,7 @@ test('Worker activity hides patterns, worktree paths and wrappers from all four 
   const cases = [
     ['Searching the code for "Depends on"', 'Grep: [Dd]epends on', "command: /bin/bash -lc 'rg \"[Dd]epends on\" docs'", 'grep: \\bDepends.*on|', 'grep_search: [Dd]epends on'],
     ['Searching the code', 'Grep: \\b.*|', 'command: rg ".*"', 'glob: *', 'find_by_name: .*'],
-    ['Reading push.sh', 'Read: /home/user/c20261228T163833-example-9/push.sh', 'command: cat lib/push.sh', 'read: lib/push.sh', 'view_file: lib/push.sh'],
+    ['Reading push.sh', 'Read: /srv/work/c20261228T163833-example-9/push.sh', 'command: cat lib/push.sh', 'read: lib/push.sh', 'view_file: lib/push.sh'],
     ['Editing units-data.js', 'Edit: parts/units-data.js', 'file change: parts/units-data.js', 'write: parts/units-data.js', 'replace_file_content: parts/units-data.js'],
     ['Running the test status.test.sh', 'Bash: bash tests/status.test.sh', "command: /bin/bash -lc 'bash tests/status.test.sh'", 'bash: tests/status.test.sh', 'run_command: bash tests/status.test.sh'],
     ['Looking at the changes', 'Bash: git diff', "command: /bin/bash -lc '__cv_out() { git status -suall; }'", 'bash: git status', 'run_command: git diff'],
@@ -47,7 +47,7 @@ test('Worker activity hides patterns, worktree paths and wrappers from all four 
     ['Searching the web', 'WebSearch', 'web search', 'websearch', 'search_web: docs'],
     ['Working with a helper', 'Agent: check', 'collab tool call', 'task: check', 'invoke_subagent'],
     ['Writing its answer', 'writing', 'agent message'],
-    ['Running a command check.sh', 'Bash: bash ./check.sh', "command: /bin/bash -lc '__cv_out() { bash /home/user/check.sh; }'", 'bash: ./check.sh', 'run_command: bash ./check.sh'],
+    ['Running a command check.sh', 'Bash: bash ./check.sh', "command: /bin/bash -lc '__cv_out() { bash /srv/work/check.sh; }'", 'bash: ./check.sh', 'run_command: bash ./check.sh'],
   ];
   for (const [expected, ...actions] of cases) {
     for (const action of actions) assert.equal(window.DASH_WORKER.words(action), expected, action);
