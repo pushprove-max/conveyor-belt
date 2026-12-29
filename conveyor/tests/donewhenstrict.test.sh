@@ -301,17 +301,17 @@ dwreviewholds_confirm() {
     [ "$(visible "$wt.review")" = no ] && [ "$(grep -c "^VERDICT:" "$wt.review")" = 1 ] || exit 7
     cardreview
     [ -z "$go" ] && [ "$res" = GO ] || exit 10
-    # With visibility missing too, a holds-only prompt left cardreview no usable answer.
+    # When both lines were missing the engine repeated the whole review.
     review() {
       if [ ! -e "$wt.firsttry" ]; then
         echo "VERDICT: GO"
-      elif [[ $2 == brief && $3 == "full instructions"* ]]; then
-        printf "USER-VISIBLE: no\nDONE-WHEN: D1 holds\nVERDICT: GO\n"
+      elif [[ $2 == "D1: Link the page" && $3 != *"full instructions"* && $3 == *"USER-VISIBLE: no"*"DONE-WHEN: D1 holds"* ]]; then
+        printf "DONE-WHEN: D1 holds\nUSER-VISIBLE: no\n"
       fi > "$1.review"
       echo "{}"
     }
     rm -f "$wt.firsttry"
-    reviewed "$wt" brief "full instructions" "[1]" && [ "$(visible "$wt.review")" = no ]'
+    reviewed "$wt" brief "full instructions" "[1]" "" "" normal && [ "$(visible "$wt.review")" = no ]'
   [ "$RC" = 0 ] && [ "$(paste -sd "|" "$T/$CASE/order")" = "try|try|block: review 0: the GO is missing DONE-WHEN: D3 holds|try|try|try|try" ] \
     || fail "expected missing D3 to block, disputed D3 to give one P2, then GO with D1 and D3 (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
 }
