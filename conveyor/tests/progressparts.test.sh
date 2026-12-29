@@ -143,6 +143,11 @@ t_nodemsgbugcase() {
   fx_in 'bugcases "$FXWT" 1 "{\"body\":\"Bug error: cut line error matches\"}" n.test.mjs'
   [ "$RC" = 0 ] && jq -e --arg l "$long" '[.[].case] == [$l]' "$T/$CASE/run.out" >/dev/null \
     || fail "bugcases missed the cut Node spec failure matching Bug error (exit $RC): $(cat "$T/$CASE/run.out")"
+  # Bug it catches: if nodemsgline() accepts a stack frame as a message, both testfails() and caselines() append
+  # frameOnlyFn and bugcases() still returns "frame only"; check testfails() keeps the frame out of .line.
+  fx_in 'testfails "$FXWT.test" 1'
+  [ "$RC" = 0 ] && jq -e '(.files[] | select(.file == "n.test.mjs") | .cases[] | select(.name == "frame only") | .line) | (contains("frameOnlyFn") | not) and contains("at n.test.mjs:2")' "$T/$CASE/run.out" >/dev/null \
+    || fail "testfails saved the stack frame as the error message for frame only (exit $RC): $(cat "$T/$CASE/run.out")"
   fx_in 'bugcases "$FXWT" 1 "{\"body\":\"Bug error: frameOnlyFn\"}" n.test.mjs'
   [ "$RC" = 0 ] && jq -e '[.[].case] == ["frame only"]' "$T/$CASE/run.out" >/dev/null \
     || fail "bugcases misparsed the stack frame under frame only (exit $RC): $(cat "$T/$CASE/run.out")"
