@@ -472,6 +472,9 @@ any project is in progress, or when the host file's project records cannot be re
 wait for the run to end or correct the records, then run `conveyor.sh board`. If the Board still runs older code than the
 project, `conveyor.sh doctor` names both commits; `conveyor.sh board` moves the Board to the project's release.
 
+On a Mac, read Board errors in `dashboard.log` in the Board's folder. Run `conveyor.sh state-dir --dashboard`
+to find the default folder.
+
 When **No login on this device** is off and no admin has a password, `conveyor.sh board` stops and names the fix. Then
 setup asks you for an admin password in Claude Code's prompt. It runs `conveyor.sh board --password-file <file>`,
 which adds the admin `admin` with that password (or gives it to an `admin` that has no password yet), deletes the file and starts the Board. The password is never on a
@@ -1044,6 +1047,8 @@ Preferences also has **Notifications**. It is off by default and saved in this b
 to get alerts across all tabs, including when the Board tab is in the background:
 
 - **Needs you** (on by default): alerts for a new blocked card, question, approval, failed push, or main-branch test failure.
+  If an item clears and comes back, you get another alert. After a failed read, the Board checks for new items
+  against the last good read.
 - **Suite finished** (on by default): alerts when a full-test or release suite moves from running to passed, failed, or flaky.
 - **Belt idle** (off by default): alerts when the belt drops from at least one active card to zero with an empty queue.
 - **Agent waiting for input** (off by default) alerts you when an agent starts to wait for input.
@@ -1051,6 +1056,8 @@ to get alerts across all tabs, including when the Board tab is in the background
   browser notification to go to that session. The **Alerts** button in `/terminal` shares this setting.
 - **Sound chime** (off by default): plays a short tone when an alert fires. If your browser blocks sound, the alert still shows.
 - **Test alert**: sends one sample alert so you can check your browser settings and sound.
+
+If more than five alerts arrive in one Board update, the fifth says how many more there are.
 
 When you turn on **Browser notifications**, the Board asks your browser for permission if it has not asked yet. If the
 browser blocks notifications or does not support them, Preferences shows a note and the Board still shows alerts inside
@@ -3466,6 +3473,8 @@ writes the issue's `Depends on: #N` line on GitHub (`conveyor.sh control depends
 issue that is not open, a cycle, or an issue whose card already runs.
 
 The **Issue Inspector** also has **Start now**, at every screen width. Use it to build one issue next.
+If quiet hours, low disk space or the daily limit for all projects stops picks, the pause line and the reply to
+**Start now** tell you why.
 Click it. It shows "Click again to start #N now". Click it again: the Board sends `conveyor.sh control now` for the
 issue. Conveyor releases the issue and builds it at the first pick with room for it, before the queue order. Room is
 a free slot under **Cards at once**, or else a slot beyond it. Only a few **Start now** cards run beyond **Cards at
