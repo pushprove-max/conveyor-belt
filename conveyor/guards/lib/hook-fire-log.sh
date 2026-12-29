@@ -53,7 +53,7 @@
 #               only (nothing else; _hook_fire_log_summary) or a file tool's
 #               path.
 #   reason      on a BLOCK row only: at most 80 characters, [A-Za-z0-9 ._:-]
-#               only, of the hook's OWN source line that refused (the line above
+#               only, from HOOK_FIRE_REASON or the hook's OWN source line (the line above
 #               when it holds only `exit <n>`), found by a DEBUG trap that keeps
 #               the last top-level line; never input. Empty when none was kept.
 #               Allow, ask and advise rows never carry content.
@@ -72,6 +72,7 @@ hook_fire_log_arm() {
   # tool_use_id is the payload's last key, so it is read from the tail.
   _HOOK_FIRE_INPUT=$1 _HOOK_FIRE_HEAD=${1:0:4096} _HOOK_FIRE_TAIL=${1:$(( ${#1} > 512 ? ${#1} - 512 : 0 ))} _HOOK_FIRE_EVENT=${2-} _HOOK_FIRE_HOOK=${BASH_SOURCE[1]##*/} _HOOK_FIRE_FILE=${BASH_SOURCE[1]} _HOOK_FIRE_PID=${BASHPID-} _HOOK_FIRE_T0=${EPOCHREALTIME-}
   HOOK_FIRE_BLOCK='' HOOK_FIRE_ASK='' HOOK_FIRE_ADVISE='' HOOK_FIRE_WAIT_MS='' HOOK_FIRE_LEGS='' _HOOK_FIRE_LINE=''
+  HOOK_FIRE_REASON='' _HOOK_FIRE_LEG='' _HOOK_FIRE_START=$_HOOK_FIRE_T0
   # The last top-level line the hook ran, for a block row's reason. Line 1
   # is the exit trap's own firing. Functions do not inherit a DEBUG trap (no set -T),
   # so a `block` call in a function keeps its caller's line.
@@ -80,12 +81,22 @@ hook_fire_log_arm() {
   return 0
 }
 
+hook_fire_leg() { # Start the next leg, closing the previous one even on an early exit.
+  local now=$EPOCHREALTIME ms
+  if [ -n "$_HOOK_FIRE_LEG" ]; then
+    ms=$(( (${now//[!0-9]/} - ${_HOOK_FIRE_START//[!0-9]/}) / 1000 ))
+    HOOK_FIRE_LEGS+="${HOOK_FIRE_LEGS:+ }$_HOOK_FIRE_LEG=$ms"
+  fi
+  _HOOK_FIRE_LEG=$1 _HOOK_FIRE_START=$now
+}
+
 _hook_fire_log_exit() {
   local rc=$? decision=allow
   set +eu +o pipefail
   # A subshell never writes the row: only the shell that armed the trap. Bash
   # before 5 (no BASHPID, no %()T) writes none at all.
   [ -n "$_HOOK_FIRE_PID" ] && [ "$BASHPID" = "$_HOOK_FIRE_PID" ] && (( BASH_VERSINFO[0] >= 5 )) || return "$rc"
+  [ -z "$_HOOK_FIRE_LEG" ] || hook_fire_leg ''
   if [ "$rc" = 2 ] && [ -z "$HOOK_FIRE_BLOCK" ] && _hook_fire_log_repair; then
     _hook_fire_log_write advise >/dev/null 2>&1
     exit 0
@@ -340,8 +351,8 @@ _hook_fire_log_write() { # decision
     _hook_fire_log_summary
     # The refusing line of the hook's own source (never input), or the line above
     # a bare `exit <n>`. Read only here: an allow row opens no file.
-    local reason='' n=0 prev='' l t
-    if [[ $_HOOK_FIRE_LINE =~ ^[0-9]+$ ]] && [ -r "$_HOOK_FIRE_FILE" ]; then
+    local reason=$HOOK_FIRE_REASON n=0 prev='' l t
+    if [[ -z $reason && $_HOOK_FIRE_LINE =~ ^[0-9]+$ ]] && [ -r "$_HOOK_FIRE_FILE" ]; then
       while IFS= read -r l || [ -n "$l" ]; do
         if (( ++n == _HOOK_FIRE_LINE )); then
           t=${l//[[:space:]]/}

@@ -280,7 +280,9 @@ search_text() {
 # The command's search text, read once: the search, aws and card rules below all judge it, and each walk costs a
 # character at a time.
 # Keep quoted newlines inside their words for all three checks.
+hook_fire_leg split
 mapfile -d '' -t COMMAND_SEGS < <(split_search_segments "$(search_text "$CMD")" '\0')
+hook_fire_leg paths
 declare -A ALIAS=() FORLIST=() READVAR=()
 KEPT=()
 case "$CMD" in *rg*|*grep*) ;; *) return 0 ;; esac
@@ -443,7 +445,7 @@ for LINE in "${COMMAND_SEGS[@]}"; do
 Instead: the same search on one named directory, for example rg <pattern> <directory>/." >&2
   echo "Whole repo: serena find_symbol / find_referencing_symbols answer a symbol question without a filesystem walk.${ROOTS:+ To search the tree anyway, name the roots: $TOOL ... $ROOTS}" >&2
   [ -z "$TRY" ] || echo "Try: $TRY" >&2
-  exit 2
+  guard_refuse search-unbounded
 done
 [ -z "$HINT_MSG" ] || : "${HOOK_FIRE_ADVISE:=1}"
 return 0

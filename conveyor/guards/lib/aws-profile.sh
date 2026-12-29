@@ -28,7 +28,7 @@ if [ -e "$AWS_PACK" ]; then
     | if type != "object" then error("expected guards object")
       elif has("awsProfileFence") | not then false
       elif .awsProfileFence | type == "boolean" then .awsProfileFence
-      else error("set guards.awsProfileFence to true or false") end end' "$AWS_PACK") || exit 2
+      else error("set guards.awsProfileFence to true or false") end end' "$AWS_PACK") || guard_refuse aws-settings
 fi
 [ "$AWS_FENCE" = true ] || return 0
 for AWS_SEG in "${COMMAND_SEGS[@]}"; do
@@ -57,6 +57,6 @@ for AWS_SEG in "${COMMAND_SEGS[@]}"; do
   done
   [[ $PROFILE =~ ^[A-Za-z0-9_.-]+$ ]] && continue
   echo "BLOCKED: this project requires a named AWS profile.
-Instead: add --profile <name> to the aws command or set AWS_PROFILE." >&2; exit 2
+Instead: add --profile <name> to the aws command or set AWS_PROFILE." >&2; guard_refuse aws-profile
 done
 return 0

@@ -26,6 +26,11 @@ wr_cmd() {
   local w=${1#./} c=${2#./} a
   [ -n "$c" ] || return 1
   { [ "$w" = "$c" ] || [[ $w == */"$c" ]]; } && return 0
+  # wr_real resolves the folder only. Different final words cannot match.
+  # Leave HOME expansion, trailing slashes and command-substitution trimming to it.
+  if [[ ${1##*/} != "${c##*/}" ]]; then
+    [[ $1 == '~' || $c == '~' || $1 == */ || $c == */ || $1 == *$'\n' || $c == *$'\n' ]] || return 1
+  fi
   a=$(wr_real "$WR_CWD" "$1") && [ "$a" = "$(wr_real "$WR_ROOT" "$c")" ]
 }
 # Skip the command, options and redirections.
@@ -54,12 +59,12 @@ wr_deadline() {
   wr_left "\`timeout $1\`"
   local left=$WR_LEFT
   [[ $1 =~ ^([0-9]+(\.[0-9]*)?|\.[0-9]+)([smhd]?)$ ]] || { echo "BLOCKED: the guard cannot read the duration \`$1\` of \`timeout $1\`, so it cannot tell whether the command ends before this session does (${left}s left).
-Instead: write the duration as a number of seconds under ${left}, such as \`timeout 600\`." >&2; exit 2; }
+Instead: write the duration as a number of seconds under ${left}, such as \`timeout 600\`." >&2; guard_refuse timeout-invalid; }
   awk -v n="${BASH_REMATCH[1]}" -v u="${BASH_REMATCH[3]}" -v l="$left" \
     'BEGIN { s = n * (u == "m" ? 60 : u == "h" ? 3600 : u == "d" ? 86400 : 1); exit !(s > 0 && s < l) }' && return 0
   echo "BLOCKED: \`timeout $1\` lets the command run until or past the end of this session, which has ${left}s left: the session's own timeout then stops it, and the card blocks with no result.
 Instead: give the command a timeout under ${left}s, or start no more long runs and end with what you know." >&2
-  exit 2
+  guard_refuse timeout-deadline
 }
 # priv_is_check <cwd> <word>: 0 when <word> resolves to .../privacy/check.sh (normalized for .. and symlinks).
 priv_is_check() {
@@ -169,15 +174,25 @@ priv_check_guard() {
     if [ "$mask" = 1 ] || [ $# -eq 0 ]; then
       echo "BLOCKED: privacy/check.sh with no file arguments and no piped or redirected stdin waits on stdin and stalls the session.
 Instead: pass the changed file paths (bash conveyor/privacy/check.sh <file>...), pipe stdin (or pass -), or run conveyor.sh precheck." >&2
-      exit 2
+      guard_refuse privacy-stdin
     fi
   done
 }
-WR_CWD=$(echo "$INPUT" | jq -r '.cwd // empty'); [ -d "$WR_CWD" ] || WR_CWD=$PWD
+[ -d "$WR_CWD" ] || WR_CWD=$PWD
 priv_check_guard
 if [ -n "$WR_PACK" ]; then
-  mapfile -t WR_WHOLE < <(jq -r '.test.wholeCommands // [] | .[] | strings' <<<"$WR_PACK" 2>/dev/null)
-  WR_CHANGED=$(jq -r '.test.changed // "" | strings' <<<"$WR_PACK" 2>/dev/null)
+  # One jq for the pack. Keep empty slots and quoted newlines in the four
+  # commands, then one word per whole-suite runner.
+  mapfile -d '' -t WR_FIELDS < <(jq -sj '
+    if length == 1 and (.[0] | type == "object") then .[0].test else error("expected one project object") end
+    | {changed:"", command:"", fileCommand:"", full:"", wholeCommands:[]} + .
+    | if (.wholeCommands | type) == "array" then [.changed, .command, .fileCommand, .full, .wholeCommands[]]
+      else error("expected test.wholeCommands array") end
+    | if all(.[]; type == "string" and index("\u0000") == null)
+      then .[] | ., "\u0000" else error("expected test command strings") end' <<<"$WR_PACK")
+  [ "${#WR_FIELDS[@]}" -ge 4 ] || { echo "BLOCKED: cannot read test commands in $GUARD_ROOT/.conveyor/project.json." >&2; guard_refuse test-settings; }
+  WR_CHANGED=${WR_FIELDS[0]}
+  WR_WHOLE=("${WR_FIELDS[@]:4}")
   WR_ROOT=$GUARD_ROOT
   WR_RUNS_CHANGED=0 WR_TESTS=0 WR_PLAIN=0
   # The engine's short-summary wrapper (below, where a test command is rewritten), beside this hook.
@@ -186,8 +201,9 @@ if [ -n "$WR_PACK" ]; then
   # and the command word of test.command, test.fileCommand and test.full (past NAME=VALUE words, options, a duration
   # and the wrappers named below).
   WR_PACKRUN=("$WR_CHANGED")
-  for WR_F in command fileCommand full; do
-    load_words "$(jq -r --arg f "$WR_F" '.test[$f] // "" | strings' <<<"$WR_PACK" 2>/dev/null)"
+  for WR_F in "${WR_FIELDS[@]:1:3}"; do
+    [ -n "$WR_F" ] || continue
+    load_words "$WR_F"
     for WR_X in "${WORDS[@]}"; do
       case "$WR_X" in [A-Za-z_]*=*|-*|+*) continue ;; esac
       case "${WR_X##*/}" in env|bash|sh|timeout|nice|time|command|exec|nohup|setsid|stdbuf) continue ;; esac
@@ -246,7 +262,7 @@ if [ -n "$WR_PACK" ]; then
       WR_ONE=$((WR_TESTS | WR_HO))
       for WR_C in "${WR_PACKRUN[@]}" "${WR_WHOLE[@]}"; do [ "$WR_ONE" = 1 ] || ! wr_cmd "$WR_HEAD" "$WR_C" || WR_ONE=1; done
       [ "$WR_ONE" = 0 ] || { echo "BLOCKED: ${WR_HEAD##*/} runs tests. The rule Only the Test step runs tests is on: a card's session runs no tests, the Test step runs the tests the change touches after the session.
-Instead: read the last Test step's result, the file <worktree>.test beside this worktree (none yet when no Test step has run)." >&2; exit 2; }
+Instead: read the last Test step's result, the file <worktree>.test beside this worktree (none yet when no Test step has run)." >&2; guard_refuse test-step-only; }
     fi
     [ "$WR_TESTS$WR_HO" = 00 ] || [ "${PREFIX[brief]}" = 1 ] || WR_PLAIN=1
     for WR_C in "${WR_PACKRUN[@]}"; do wr_cmd "$WR_HEAD" "$WR_C" && [ "${PREFIX[brief]}" = 0 ] && WR_PLAIN=1; done
@@ -255,7 +271,7 @@ Instead: read the last Test step's result, the file <worktree>.test beside this 
       wr_cmd "$WR_HEAD" "$WR_C" && [ -z "${PREFIX[named]}" ] && [ ${#WR_ARGS[@]} = 0 ] || continue
       echo "BLOCKED: $WR_C with no case named runs the whole suite. In a card's session run only the cases your change touches; the loop's Test step runs what the change touches before the card lands.
 Instead: name the cases: $WR_C <case> [<case> ...]." >&2
-      exit 2
+      guard_refuse whole-suite
     done
     if wr_cmd "$WR_HEAD" "$WR_CHANGED"; then WR_RUNS_CHANGED=$((WR_RUNS_CHANGED + 1)); fi
     if [ "${WR_HEAD##*/}" = node ] && word_match '^--test$' "${WRAP[@]}"; then
@@ -266,12 +282,14 @@ Instead: name the cases: $WR_C <case> [<case> ...]." >&2
         [[ $WR_A != *[*?[]* ]] && [ ! -d "$WR_P" ] || WR_BAD=$WR_A
       done
       [ -z "$WR_BAD" ] || { echo "BLOCKED: node --test over $WR_BAD runs every test file it finds. In a card's session run only the test files your change touches.
-Instead: name the files: node --max-old-space-size=4096 --test <file> [<file> ...]." >&2; exit 2; }
+Instead: name the files: node --max-old-space-size=4096 --test <file> [<file> ...]." >&2; guard_refuse node-test-directory; }
     fi
   done
   [ "$WR_RUNS_CHANGED" -lt 2 ] || { echo "BLOCKED: this call runs $WR_CHANGED $WR_RUNS_CHANGED times; it runs once a session. The loop's Test step runs what the change touches before the card lands.
-Instead: run it once, and after it name the cases or test files you changed since." >&2; exit 2; }
-  WR_SID=$(echo "$INPUT" | jq -r '.session_id // empty' | tr -c 'A-Za-z0-9_-' '_')
+Instead: run it once, and after it name the cases or test files you changed since." >&2; guard_refuse changed-repeated; }
+  if [ "$WR_TESTS" = 1 ] || [ "$WR_RUNS_CHANGED" = 1 ]; then
+    WR_SID=$(echo "$INPUT" | jq -r '.session_id // empty' | tr -c 'A-Za-z0-9_-' '_')
+  fi
   # Run foreground tests in the session's shell so zsh needs no exported functions.
   # Leave background jobs visible to the budget trap. A command's own EXIT trap can replace it.
   # The session test budget (conveyor/README.md, The session test budget): a test command let through is run behind an
@@ -310,13 +328,13 @@ Instead: run it once, and after it name the cases or test files you changed sinc
   fi
   if [ "$WR_TESTS" = 1 ]; then
     WR_BUDGET=$(jq -r '.test.sessionBudget // 3600 | numbers' <<<"$WR_PACK" 2>/dev/null); WR_BUDGET=${WR_BUDGET:-3600} # the schema's default
-    WR_LDIR=$(p_testbudget) || exit 2
+    WR_LDIR=$(p_testbudget) || guard_refuse budget-path
     WR_LOG=$WR_LDIR/${CONVEYOR_CARD//\//_}-$WR_SID.testsec
     WR_USED=$(cat "$WR_LOG" 2>/dev/null | awk '$1 ~ /^[0-9]+(\.[0-9]+)?$/ { s += $1 } END { print s + 0 }')
     if awk -v u="$WR_USED" -v b="$WR_BUDGET" 'BEGIN { exit !(u > b) }'; then
       echo "BLOCKED: this session's test commands have used $WR_USED CPU s, over its test budget of $WR_BUDGET CPU s (the pack's test.sessionBudget). No more test runs in this session. Narrow to one case: read its code and the output you already have. Or stop and report what you know. The card's test step still runs the tests before the card lands.
 Instead: stop running tests; report what you found and what is not verified." >&2
-      exit 2
+      guard_refuse test-budget
     fi
     mkdir -p "$WR_LDIR" 2>/dev/null
     CMD=". $(shq "${WR_TB%/*}/testbudget.sh") $(shq "$WR_LOG") || exit \$?"$'\n'$WR_RUN
@@ -327,7 +345,7 @@ Instead: stop running tests; report what you found and what is not verified." >&
     WR_DIR=${CONVEYOR_GUARD_STATE:-$HOME/.cache/conveyor/changed-runs}
     mkdir -p "$WR_DIR" 2>/dev/null
     ( set -C; : > "$WR_DIR/${CONVEYOR_CARD//\//_}-$WR_SID" ) 2>/dev/null || { echo "BLOCKED: $WR_CHANGED already ran in this session; it runs once a session. The loop's Test step runs what the change touches before the card lands.
-Instead: name the cases or test files you changed since it ran." >&2; exit 2; }
+Instead: name the cases or test files you changed since it ran." >&2; guard_refuse changed-already-ran; }
   fi
 fi
 return 0
