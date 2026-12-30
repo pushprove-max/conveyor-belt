@@ -3,7 +3,7 @@
 
 Starts the real Board server (dashboard_server.py) and real engine (conveyor/conveyor.sh) in an
 isolated temporary home directory. Stubs cover GitHub, the tracker host, systemctl, agy,
-serena and the tools that samplemake puts on PATH, including claude. Verifies:
+and the tools that samplemake puts on PATH, including claude. Verifies:
 - All five flows (existing folder, existing address, new on GitHub, new in empty repository, new on
   this machine only), asserting each new project appears in the Board's project list (GET /data.js).
 - All five Chain items end to end from writer to what the page is given:
@@ -123,10 +123,6 @@ exec {shlex.quote(os.path.join(g_dir, 'systemctl'))} "$@"
     # stub: shadow any host agy CLI so doctor's agysignin() never invokes a live model or hangs waiting on the host keyring.
     _write_exec(os.path.join(bin_dir, 'agy'), '''#!/usr/bin/env bash
 printf '%s\\n' '{"event":"result","result":{"status":"SUCCESS","response":"OK","num_turns":1}}'
-''')
-    # stub: shadow any host serena CLI so doctor's serenadoctor() stays hermetic and avoids slow host startup.
-    _write_exec(os.path.join(bin_dir, 'serena'), '''#!/usr/bin/env bash
-echo 'Serena 2.1.0'
 ''')
     # stub: log github.com git calls to git-gh.log, serve url-map.json tracker repos, and delegate the rest to pc_write_github_git_stub.
     _write_exec(os.path.join(bin_dir, 'git'), f'''#!/usr/bin/env bash

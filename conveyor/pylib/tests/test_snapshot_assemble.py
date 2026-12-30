@@ -575,7 +575,7 @@ class SameBytes(unittest.TestCase):
             os.makedirs(d)
             st, args = fixture(d)
             write(os.path.join(st, "cards.jsonl"), "".join(x + "\n" for x in CARDS + odd))
-            # A live serena --version can time out on just one build. Keep tool lookup and Git refs local.
+            # Keep tool lookup and Git refs local so snapshot stays deterministic.
             args.extend([f"path={d}/cards", f"benchsource={d}/main"])
             os.utime(os.path.join(d, "github", "gh"), (NOW, NOW))
             cardruns.EPOCHS["2026-11-10T03:00:00Z"] = 0

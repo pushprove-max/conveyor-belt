@@ -5,8 +5,7 @@
 // Rules (the owner chose mockup B, indexed settings, #861): under the head, a search box and an index of seven groups (SETS) as pills, the group picked under them, each in parts (cards) under a heading
 // of their own; with search text, every rule that matches, by group (index()). One row a rule, each with what it does and its control; a choice of two or more is one segmented control (seg). The
 // rows, each in the group and part SETS gives it: the Reviews part's Most and Least reviews per card, Minor findings end the reviews, Why the last 50 cards stopped reviewing; the Card seats part's Builder, then Build prompt (Full or Lean) and Fix session (Resume or Fresh) (parts/rules-suite.js), then Reviewer (Builder and Reviewer: CLI, model and effort), Judge (on or off, CLI, model and effort), Findings the Judge always accepts (the finding kinds the
-// judge always accepts, with the kinds the review prompt names to pick from), Release notes, Card account, Review account, Serena (the card sessions that start with Serena, a checkbox a role, with what the build machine
-// found: parts/rules-suite.js), the Self-heals part's five rows (the model and effort of each step of Check which are fixed and Fix comments: parts/rules-moves.js). Cards at once, Pause at the weekly Claude limit (Off, 90%, 95%, 98%, beside the weekly limit's use), Test files at once (a stepper for the record's suiteAtOnce, 1 to
+// judge always accepts, with the kinds the review prompt names to pick from), Release notes, Card account, Review account, the Self-heals part's five rows (the model and effort of each step of Check which are fixed and Fix comments: parts/rules-moves.js). Cards at once, Pause at the weekly Claude limit (Off, 90%, 95%, 98%, beside the weekly limit's use), Test files at once (a stepper for the record's suiteAtOnce, 1 to
 // 999; a note when it is above the machine's test slots, which it runs at; "needs a newer Conveyor" for a record without it), Release suite mode (the record's suiteMode: One by one or In parallel,
 // what a release takes when its press names no mode; "needs a newer Conveyor" for a record without it), Release suite runs on (the record's suiteMachine: This machine, a Namespace Devbox or a Linux
 // box over ssh, with Check the box; parts/rules-suite.js), Stop a card's tests at the first failure (the record's rules.failfast: On or Off; parts/rules-suite.js), Run tests in the Test step only (the
@@ -117,7 +116,7 @@
     ['queue', 'Queue & intake', 'Choose which issues enter the belt and where they start.', [['filter', 'Issue filtering', 'build', 'never', 'dep-guard', 'followupdepth'],
       ['start', 'Where new issues start', 'start', 'start-collaborator', 'start-outside', 'flakyheld'], ['split', 'Large issue splitting', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars']]],
     ['models', 'Models & AI', 'Choose who builds, reviews, judges and writes release notes.', [['reviews', 'Reviews', 'reviewsmax', 'reviewsmin', 'minorstop', 'p3fix', 'reviewstops'], ['seats', 'Card seats', 'builder', 'build-prompt', 'fix-session', 'reviewer', 'judge', 'judge-always', 'relnotes'],
-      ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts & code search', 'account', 'review-account', 'serena'], ['healsmodels', 'Self-heals', ...HEALS_KEYS]]],
+      ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts', 'account', 'review-account'], ['healsmodels', 'Self-heals', ...HEALS_KEYS]]],
     ['belt', 'Belt & lanes', 'How many cards run at the same time, and on which cores.', [['concurrency', 'Belt concurrency', 'cap', 'quiet', 'lanes'], ['host', 'Host resources', 'cores']]],
     ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'willcheck', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
       ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'nightly']]],
@@ -241,15 +240,12 @@
   // The rules that hold a word, a number or a list (as rulesGuess in rules-moves.js keeps them): each the value of the
   // `control rules` command that puts back the record's value v, or null when v is none the command takes.
   const word = (ok) => (v) => (ok.includes(v) ? v : null);
-  // The value of `control rules serena=<roles>`: the roles joined with commas, off for none (parts/rules-suite.js, rules-setup.js).
-  const serenaArg = (roles) => roles.join(',') || 'off';
   // The one quiet-hours window check for both undoOf (WORD_BACK.quiet) and the row's Save validation (rules-rows.js).
   const quietOk = (v) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/.test(v) && v.slice(0, 5) !== v.slice(6);
   const WORD_BACK = {
     split: word(['off', 'shadow', 'on']), pick: word(['off', 'on']), pushbatchtests: word(['linked', 'all']),
     pushbatchwhen: (v) => (Number.isInteger(v) ? String(v) : typeof v === 'string' && /^\d\d:\d\d$/.test(v) ? v : null),
     quiet: (v) => (v === null || v === undefined ? 'off' : quietOk(v) ? v : null),
-    serena: (v) => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? serenaArg(v) : null),
   };
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   // The change that puts a setting back as the record c held it before the change [action, args]; null for an action
@@ -776,7 +772,7 @@
   // it uses from here and from the parts before it, and gives back what the others use. A kept lane's handlers use on.
   const { placed, on } = window.DASH_APP.use('rules-place'), shared = { on, AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX: window.DASH_APP.DEPENDS_MAX, STANDING, ROWCOPY, batchSize, BATCH_SIZES, batchEntries, SETS, partOf, ARM_MS,
     KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, BAR, OB, num, list, ctl, same, plural, prio, pre,
-    isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, serenaArg, quietOk, draftOf,
+    isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, quietOk, draftOf,
     draftPut, draftDrop, say, run, button, lastRead, lastLine, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength, PANELS, placed };
   Object.assign(shared, window.DASH_APP.use('rules-prices', shared), seatMenus);
   Object.assign(shared, window.DASH_APP.use('rules-moves', shared));

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """What the snapshot build adds to its record (snapmain.out()) before it prints it (tail(), called by assemble.py
 build()): moved.json and the since of each issue in Held and Queue (movedsaw()), declined and
-declinedRest, reviewerRates, selfheals, prices, standing, pushCheck, lintCommands, serena (bench.py), cost.replay,
+declinedRest, reviewerRates, selfheals, prices, standing, pushCheck, lintCommands, cost.replay,
 testActions, tests and testMap (tests.py; tests.settings.survey, tests.suitePlan and tests.suiteNow: suite.py), bench
 (bench.py), and cost.unpriced's order, then HISTORY with historySum, metrics.steps, landedUsd and landedEstimate, and
 the cuts of landed, branches (lanekeys()) and pushedCards. The comments there say what each part means."""
@@ -328,13 +328,11 @@ def testsin(f, r, tp, sp):
 def full(f, r, dec, rr, sh, pr, mv, tp=None, sp=None):
     """$d/full: the record with the parts made after it (see the module's doc); tp is tests.parts()'s (tests, testMap,
     the test actions' records), with none the three fields are left out; sp is {survey, suitePlan, suiteNow,
-    patternScan, serena, bench} (suite.parts(), bench.parts()), with none serena, bench and the four keys of tests are
+    patternScan, bench} (suite.parts(), bench.parts()), with none bench and the four keys of tests are
     left out."""
     r = {k: v for k, v in r.items() if k != "cols"}
     r.update(declined=dec["shown"], declinedRest=dec["rest"], reviewerRates=rr, selfheals=sh, prices=pr)
     r["standing"], r["pushCheck"], r["lintCommands"] = packparts(f)
-    if sp is not None:
-        r["serena"] = sp["serena"]
     rp = lastline(f.path("REPLAYS"))
     c = r.get("cost")
     if c is not None and not isinstance(c, dict):
@@ -552,7 +550,7 @@ def cuts(f, r, hs, lk):
 
 def tail(f, r, k, saw, pr, archjudged, err=sys.stderr, tp=None, sp=None):
     """The record printed, from $d/out (r), the copy (k), the time the snapshot began (saw), the prices part (pr), the
-    archive's review and picked lines (archjudged), the Tests page's parts (tp, tests.parts()) and the suite's, Serena's
+    archive's review and picked lines (archjudged), the Tests page's parts (tp, tests.parts()) and the suite's
     and the benchmarks' (sp: suite.parts() and bench.parts()); JqError where the shell's jq stops (exit 1)."""
     o = cols(r)
     mv = None if o is None else moved(f, o, saw)

@@ -2827,7 +2827,7 @@ off, Split large issues on, Pick settings off, lint on, Test step on, Stop a car
 tests off, Skip the Test step off, Push after a combined test run on (after 5 landings, `pushbatchtests` set to `linked`). Of the rules of
 Cards with no GitHub issue, only the foreman's issues are on. Self-heals expiry is 90 days, Batch card size 10,
 follow-up depth 3, `blockrun` 3, the dollar limits 20 a card, 50 an issue and none a day. `flakyheld`, `docsweeps`,
-`harmbatch` and `healbatch` are off, `serena` and Never build are empty, and
+`harmbatch` and `healbatch` are off, Never build is empty, and
 reviews are 2 to 3. Factory default sets no seat, model, CLI or account. A rule that a control record does not hold
 keeps the value Conveyor gives it. Factory default changes a project only in three cases: you apply it, you confirm its values in the Board's Setup with
 **Factory defaults** picked on Step 0 (clicking **Keep this value** on a row saves that rule's preset value at once,
@@ -2843,7 +2843,7 @@ Review account (`account`, `reviewAccount`), the fix and test fix seats (`fix`, 
 (`fixSession`), where a collaborator's new
 issues start (`startCollaborator`), Release suite runs on (`suiteMachine`), and the rules `blockrun`, `dayusd`,
 `batchsize` (Batch card size), `docsweeps`, `harmbatch`, `healbatch`, `flakyheld`, `followupdepth`, `never` (Never build),
-`serena`, `reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
+`reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
 A preset never holds the per-card settings
 (`cards`), `filing`, `testsFrom`, the held, released, forced or pinned issues, or the host file's settings.
 It never holds the time a devbox last ran its setup (`setupAt`).
@@ -3058,28 +3058,6 @@ Each project keeps two settings in `control.json`.
   Use `conveyor.sh control relnotes default` to clear the seat (`null`). Conveyor then looks for a light model on the builder's CLI first.
   `conveyor.sh doctor` warns if this seat cannot start. The warning does not change build readiness.
   If Conveyor finds no light model, the card's release notes step tells you how to set one.
-
-### The rule Serena
-
-The rule **Serena** is off in a new project. It names the card sessions that start with Serena, a code search tool:
-build, fix, test fix, review and judge. Such a session can find a function, and the code that calls it, without
-reading whole files. The prompt of a Claude build, fix or test fix session tells it to load Serena's search tools
-with one ToolSearch call before its first search of code. A Claude review or judge gets Serena's tools at its start,
-so its prompt has no such line, nor has a session on a proxy route whose `toolSearch` is `"false"` (`claudeProxy`). The prompt then names a tool
-for each search: `find_symbol` to find a symbol by name, `find_referencing_symbols` to find each caller of a function,
-and `get_symbols_overview` before it reads a whole file. It sends a search for a file by its name to Glob (or find,
-in a shell), and a search for strings, comments or settings to grep. It can
-use only Serena's search tools: Serena's tools that change files or run commands are not open to it. Serena starts
-with its web dashboard off and its search tools on, whatever your `~/.serena/serena_config.yml` says. Serena's own
-project files, in `.serena/`, never join a card's change: the repository's `.git/info/exclude` file names `/.serena/`. A Codex session gets
-Serena's search tools alone. OpenCode sessions get no Serena. Antigravity sessions that the rule names get Serena from
-`.agents/mcp_config.json` in the card's worktree, which never joins the change. When the worktree has its own file there or a symbolic link,
-when git does not ignore that file, or when a symbolic link that git sees in the worktree leads out of it or to a
-folder that holds a symbolic link that git ignores, that session
-starts without Serena. When Serena is not installed on the build machine, the
-sessions start without it, and the log says `Serena rule on, but serena is not installed`. The Rules tab's row in
-Models sets the rule, as does `conveyor.sh control rules serena=build,fix,testfix`; `serena=off` turns it off.
-`conveyor.sh setup --serena yes` installs Serena and turns the rule on ([Setup](setup.md#setup)).
 
 ### Settings for one card
 

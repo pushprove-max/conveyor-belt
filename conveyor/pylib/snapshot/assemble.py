@@ -646,7 +646,7 @@ def panels(f, snap, k, c):
 
 def inputs(f, err, *, live=False):
     """(snapmain.out()'s inputs (Snap's i), the copy, the prices part, the archive's review and picked lines, the Tests
-    page's parts: tests.parts(), the suite's, Serena's and the benchmarks' parts: suite.parts() and bench.parts()),
+    page's parts: tests.parts(), the suite's and the benchmarks' parts: suite.parts() and bench.parts()),
     read now; None when the card records cannot be copied or checked."""
     with procs.stage("records"):
         got = copied(f, err)

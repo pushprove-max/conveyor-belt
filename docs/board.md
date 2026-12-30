@@ -2867,7 +2867,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
    Follow-up depth, Your new issues start in, Collaborators' issues start in, Outside issues, Flaky-test issues start
    held, Split large issues and its limits.
 2. **Models & AI**: Most reviews per card, Least reviews per card, Minor findings end the reviews, Builder, Build prompt, Reviewer,
-   Judge, Findings the Judge always accepts, Fix P3 review findings, Auto-pick models by card group, Card account, Review account and Serena.
+   Judge, Findings the Judge always accepts, Fix P3 review findings, Auto-pick models by card group, Card account and Review account.
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
    Step 0 picks a preset or project that sets it.
 3. **Belt & lanes**: Cards at once, Quiet hours and Lanes.
@@ -3216,12 +3216,7 @@ for the capability comparison table.
      To use a light model again, pick **Default** in the CLI menu and press **Save**.
      With **Default**, the Board leaves effort unset. Conveyor uses no effort for Antigravity and **low** for other CLIs.
    - **Automatic model routing**: **Auto-pick models by card group**.
-   - **Accounts & code search**: **Card account** and **Review account** pick the accounts ([Accounts](#accounts)).
-     **Serena (code search in card sessions)** has one checkbox for each kind of card session: Build, Fix, Test fix,
-     Review and Judge. A checked session starts with Serena ([The rule Serena](configuration.md#the-rule-serena)).
-     Under the boxes, a line says what the build machine has: `Installed: <version> at <path>`, or `Not installed on
-     the build machine: setup can install it`. When Serena is not installed, you cannot check a box, and a rule that
-     is on says `Serena rule on, but serena is not installed`. You can still clear a box that is checked.
+   - **Accounts**: **Card account** and **Review account** pick the accounts ([Accounts](#accounts)).
    - **Self-heals**: the models of the two buttons of the Self-heals tab, **Run check now** and **Run
      comment fix**. The card lists five rows (count **5**): **Check: first reader**, **Check: second reader**, **Fix:
      fixer**, **Fix: judge** and **Fix: larger model**. Search rules matches each step row on its own. Each row uses
@@ -3689,7 +3684,7 @@ machine ([Rules presets](configuration.md#rules-presets)).
 
 A preset holds the rules of the Rules tab: Cards at once, Lanes and whether lanes lend themselves, the seats (builder,
 reviewer, judge, Tests, fix and test fix), the Card account and the Review account, Release suite runs on, where new
-issues and a collaborator's new issues start, and the rules of each group, Never build and Serena too. It never holds
+issues and a collaborator's new issues start, and the rules of each group, including Never build. It never holds
 the settings of one card, or the held, released, forced or pinned issues. **Apply** keeps an account that the host
 file does not list, a seat whose CLI is not installed and a devbox for Release suite runs on when this machine has no
 `devbox` command or the account has no devbox of that name. Only an admin changes Release suite runs on: a member's

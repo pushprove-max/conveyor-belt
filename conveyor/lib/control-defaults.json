@@ -61,7 +61,6 @@
     "nightly": false,
     "p2followups": "queue",
     "quiet": null,
-    "serena": [],
     "never": []
   },
   "model": {

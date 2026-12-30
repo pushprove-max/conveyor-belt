@@ -34,7 +34,7 @@ DEFAULTS = os.path.join(CONVEYOR, "lib", "control-defaults.json")
 SUM = "a" * 64
 # The engine's facts as lib/control.sh gives them (ctlpy()); the parity case reads lib/control.sh's own.
 FACTS = ["cap0=6", "nowmax=3", "lanesmax=100", 'lanekinds=["issue","followup","test","red","release","hand","heal"]',
-         "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$", "serena=build|fix|testfix|review|judge"]
+         "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$"]
 # A record of each kind of key the core actions change, an unknown key with text jq escapes (DEL, a control
 # character) and text it does not (an accent), and a lane past a lower cap.
 RECORD = {"held": [3, 5, 8], "order": [5, "c20260101T000000-p-9"], "released": {"8": "2026-01-01T00:00:00Z", "5": "x"},
@@ -439,15 +439,16 @@ class Actions(Base):
 
     def test_rules(self):
         """Bug caught: a rule set otherwise than control() sets it (an area rule in never, a number, a dollar limit
-        off as 0, the Serena roles sorted, retired keys kept), a rule it does not take changed the record, or
+        off as 0, retired keys kept), a rule it does not take (including retired serena=build) changed the record, or
         a pair of test rules that cannot hold together was saved."""
         r = self.rec("rules", "area:old=on", "area:new=off", "healsdays=7", "batchsize=5", "cardusd=off", "pushbatchwhen=02:30",
-                     "serena=review,build,review", "P2=on", "pick=on", keys=["prefix=area:"])
-        self.assertEqual([r["rules"][k] for k in ("never", "healsdays", "batchsize", "cardusd", "pushbatchwhen", "serena", "P2", "pick")],
-                         [["area:new"], 7, 5, 0, "02:30", ["build", "review"], True, "on"])
+                     "P2=on", "pick=on", keys=["prefix=area:"])
+        self.assertEqual([r["rules"][k] for k in ("never", "healsdays", "batchsize", "cardusd", "pushbatchwhen", "P2", "pick")],
+                         [["area:new"], 7, 5, 0, "02:30", True, "on"])
         self.assertNotIn("pickBack", r)
         self.assertNotIn("noMockup", r)
-        for args in (("P4=off",), ("healsdays=3651",), ("batchsize=21",), ("serena=all",), ("area:x y=on",)):
+        self.assertNotIn("serena", r["rules"])
+        for args in (("P4=off",), ("healsdays=3651",), ("batchsize=21",), ("serena=build",), ("serena=off",), ("serena=all",), ("area:x y=on",)):
             with self.subTest(args=args):
                 self.assertEqual(self.act("rules", *args, keys=["prefix=area:"])[0], 2)
         self.assertEqual(self.act("rules", "P1=on")[0], 2, "rules with no prefix= key")
@@ -455,6 +456,22 @@ class Actions(Base):
         rc, _, err = self.act("rules", "testskip=on", keys=["prefix=area:"])
         self.assertEqual(rc, 2)
         self.assertIn("control rules: testskip=on with teststeponly=on is refused", err)
+
+    def test_strips_legacy_serena(self):
+        """Bug caught: an existing control.json with legacy rules.serena in the record or preset set/was maps failed
+        validation or kept serena on read."""
+        raw = {"rules": {"serena": ["build"]}, "preset": {
+            "id": "p", "version": 1, "at": "2026-01-01T00:00:00Z",
+            "set": {"rules": {"serena": ["build"], "P1": True}},
+            "was": {"rules": {"serena": []}, "preset": {"set": {"rules": {"serena": ["review"]}}}},
+        }}
+        self.put(raw)
+        c, _ = core.read(self.path, core.defaults(DEFAULTS), control.options(FACTS, needed=()))
+        self.assertNotIn("serena", c["rules"])
+        self.assertNotIn("serena", c["preset"]["set"]["rules"])
+        self.assertNotIn("serena", c["preset"]["was"]["rules"])
+        self.assertNotIn("serena", c["preset"]["was"]["preset"]["set"]["rules"])
+        self.assertTrue(c["preset"]["set"]["rules"]["P1"])
 
     def test_nightly_rule_clears_the_nightly_note(self):
         """Bug caught: the owner's `control rules nightly=off` left the loop start's nightly note (nightlyask(),
@@ -934,11 +951,11 @@ class Parity(Base):
                    ("cap 2 keep", "e7fdd7d746eaeb4e"), ("cap 2", "02e8a3af9fb3012a"), ("cap off", "d584dddda87d9ec1"),
                    ("guard 40", "fd76a9f11eaaa8b6"), ("guard off", "6555b59d28e3546e"), ("pause", "6be8a906ca9ea7a0"),
                    ("stop", "3eebf6449f3f498e"), ("resume", "301f970eacb8b5ce"),
-                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "e08b64e4326302a1"),
-                   ("rules pick=on teststeponly=on", "918d20fe3408c79e"), ("rules teststeponly=on testskip=on", "30f405f729527f97"),
-                   ("rules teststep=solo", "30f405f729527f97"), ("rules teststeponly=off", "4f3ae55a28533b8a"),
-                   ("CTLSYNC=1 hold 6", "76b63331ccb7c49d"), ("order --was '[\"1\"]' 4", "020cd04b2b1c78f7"), ("cap 0", "020cd04b2b1c78f7"),
-                   ("hold 0", "020cd04b2b1c78f7"), ("rules P4=on", "020cd04b2b1c78f7"), ("order x", "020cd04b2b1c78f7")]
+                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30", "9feb6f293973f950"),
+                   ("rules pick=on teststeponly=on", "dfdd347bf13e7758"), ("rules teststeponly=on testskip=on", "a2c03886dbd021a4"),
+                   ("rules teststep=solo", "a2c03886dbd021a4"), ("rules teststeponly=off", "4990a9f905cb1aa5"),
+                   ("CTLSYNC=1 hold 6", "cf87e6ca12ab886f"), ("order --was '[\"1\"]' 4", "c629a775d253ebe8"), ("cap 0", "c629a775d253ebe8"),
+                   ("hold 0", "c629a775d253ebe8"), ("rules P4=on", "c629a775d253ebe8"), ("order x", "c629a775d253ebe8")]
         # The refusals (exit 2).
         refused = {"cap 2 keep", "rules teststeponly=on testskip=on", "rules teststep=solo", "order --was '[\"1\"]' 4",
                    "cap 0", "hold 0", "rules P4=on", "order x"}

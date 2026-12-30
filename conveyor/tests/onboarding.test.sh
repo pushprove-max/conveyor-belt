@@ -291,7 +291,7 @@ t_setupexit2needs() {
 }
 
 # Bug caught: scripted `setup --lean-settings yes|no` given alone prompted for project flags or touched pack, control,
-# host, or Board-only files instead of updating only the lean settings record and Claude user settings.
+# host, or Board-only files, or wrote to serena_config.yml after retirement. (Legacy v2 undo: claudegated.test.sh.)
 t_setupleanalone() {
   local X h0 auth term sh=$T/$CASE/serena rec
   doctor_sample
@@ -300,14 +300,16 @@ t_setupleanalone() {
   mkdir -p "$(dirname "$auth")" "$sh"
   printf '{"users":{},"localNoAuth":true}\n' > "$auth"
   printf '{"mode":"off"}\n' > "$term"
+  printf 'web_dashboard: true\n' > "$sh/serena_config.yml"
   h0=$(cat "$XDG_CONFIG_HOME/conveyor/host.json")
   rec=$XDG_DATA_HOME/conveyor/lean-settings.json
   ob_run env SERENA_HOME="$sh" bash -c 'cd "$1" && bash "$2" setup --lean-settings yes' _ "$S" "$X"
   [ "$RC" = 0 ] \
     && grep -qxF "conveyor: saved the answer yes to the lean settings in $rec" <<<"$OUT" \
-    && jq -e '.v == 2 and .answer == "yes"' "$rec" >/dev/null \
+    && jq -e '.v == 2 and .answer == "yes" and ((.added | index("serena:web_dashboard")) == null)' "$rec" >/dev/null \
     && jq -e '.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION == "false" and .env.CLAUDE_CODE_ENABLE_AWAY_SUMMARY == "0" and .skillListingMaxDescChars == 400' "$CLAUDE_CONFIG_DIR/settings.json" >/dev/null \
-    || fail "setup --lean-settings yes alone failed (rc=$RC): $OUT"
+    && [ "$(cat "$sh/serena_config.yml")" = 'web_dashboard: true' ] \
+    || fail "setup --lean-settings yes alone failed or modified serena_config.yml (rc=$RC): $OUT"
   [ ! -e "$S/.conveyor/project.json" ] && [ ! -e "$S/conveyor/state/control.json" ] \
     && [ "$(cat "$XDG_CONFIG_HOME/conveyor/host.json")" = "$h0" ] \
     && [ "$(cat "$auth")" = '{"users":{},"localNoAuth":true}' ] \
@@ -316,7 +318,7 @@ t_setupleanalone() {
   ob_run env SERENA_HOME="$sh" bash -c 'cd "$1" && bash "$2" setup --lean-settings no' _ "$S" "$X"
   [ "$RC" = 0 ] \
     && grep -qxF "conveyor: saved the answer no to the lean settings in $rec" <<<"$OUT" \
-    && jq -e '.v == 2 and .answer == "no"' "$rec" >/dev/null \
+    && jq -e '.v == 2 and .answer == "no" and .added == []' "$rec" >/dev/null \
     && jq -e '(.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION // null) == null and (.env.CLAUDE_CODE_ENABLE_AWAY_SUMMARY // null) == null and (.skillListingMaxDescChars // null) == null' "$CLAUDE_CONFIG_DIR/settings.json" >/dev/null \
     || fail "setup --lean-settings no alone failed (rc=$RC): $OUT"
 }

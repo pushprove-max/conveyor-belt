@@ -530,7 +530,7 @@ t_snaplive() {
     and (.metrics | has("projection")) and .metrics.steps and .metrics.cards[0].card == $c and .pushedCards
     and (.declined | map(.id) | unique | length) == 25 and .prices.overrides and .selfheals.areas and .partRevs.tests and .partRevs.heals
     and any(.declined[]; .id == "d0" and .finding == (("x"*2047)+"…")) and .prices.builtIn and .open.held[0].since
-    and has("pushCheck") and has("standing") and has("lintCommands") and has("serena") and has("bench")
+    and has("pushCheck") and has("standing") and has("lintCommands") and (has("serena") | not) and has("bench")
     and has("reviewerRates") and has("reviewStops") and .metrics.today and .metrics.week and .metrics.guardWindows
     and .cost.cards and .cost.unpriced
     ' <<<"$s" >/dev/null || fail "live refresh stale, missing fields or oversized (${#s}): $(jq -c '{belt,control:.control.held,held:.open.held,declined,prices,metrics:.metrics.cards}' <<<"$s")"

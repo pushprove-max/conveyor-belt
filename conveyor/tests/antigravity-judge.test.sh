@@ -24,7 +24,6 @@ t_judgerulesfirst() {
     card="Conveyor card ${FXWT##*/}. header${gap}findings"
     for cli in judgeclaude judgeoc judgecodex agyjudge; do
       static=Instructions
-      [ "$cli" = judgeoc ] || static+="$gap$SERENATIP"
       path=$FXWT.rv/staged.diff
       [ "$cli" != judgecodex ] || path=
       for brief in "$rules$card" "$card" "${rules}findings"; do
@@ -33,8 +32,8 @@ t_judgerulesfirst() {
         p=$(<"$FXWT.judge.events")
         prefix=$static suffix=$brief
         if [ "$brief" = "$rules$card" ]; then prefix=$rules$static; suffix=$card; fi
-        [[ $p == "$prefix"*"$path"*"$gap$suffix" ]] || {
-          echo "$cli misplaced rules, instructions, Serena, diff or findings for $brief: ${p:0:200}"
+        [[ $p == "$prefix"*"$path"*"$gap$suffix" && $p != *"$SERENATIP"* ]] || {
+          echo "$cli misplaced rules, instructions, diff or findings, or leaked Serena for $brief: ${p:0:200}"
           exit 1
         }
       done

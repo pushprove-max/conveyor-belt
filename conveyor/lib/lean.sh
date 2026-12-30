@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # The lean settings (#1825), on the user's yes to setup's question (`setup --lean-settings yes|no`, commands/setup.md):
 # in Claude Code's user settings, ${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json (a link followed to its target),
-# prompt suggestions and away summaries off and each skill's description in the skill listing capped (LEANKEYS); in
-# Serena's config, ${SERENA_HOME:-~/.serena}/serena_config.yml when it is there, its web dashboard off. Card sessions
-# read neither file (they start with --setting-sources "" and Serena's dashboard off on its command line): this is for
-# the user's own sessions.
+# prompt suggestions and away summaries off and each skill's description in the skill listing capped (LEANKEYS). Card
+# sessions read neither file (they start with --setting-sources ""): this is for the user's own sessions.
+# Serena web dashboard writes are retired; leanno() and leandoctor() still read legacy v2 records carrying LEANSERENA.
 # The record, one per machine (leanrec): {v: 2 (leanpath), answer: yes|no, added: the keys Conveyor wrote in the claude
 # file and LEANSERENA when it wrote that, claude and serena: the two files, each link followed (leanput), at: the UTC
 # time it was last written}. An older engine on this machine (a project pinned to it) reads and saves that record
@@ -169,27 +168,18 @@ leanclaude() { # <added keys of the file, JSON>
   mapfile -t -O "${#w[@]}" w < <(jq -r '.[].key' <<<"$k")
   echo "conveyor: wrote $(jq -r 'map(.key) | join(", ")' <<<"$k") in the Claude settings $f"
 }
-# Serena's web_dashboard line set to false, when the config is there, the line is true and <added> does not name it;
-# LEANSERENA is then added to the caller's array w.
-leanserena() { # <added keys, JSON>
-  local f
-  jq -e --arg k "$LEANSERENA" 'index($k) == null' <<<"$1" >/dev/null && f=$(leanserenaf) && [ -f "$f" ] || return 0
-  grep -Eq "$(leandash true)" "$f" || return 0
-  leanwritef "$f" sed -E "s/$(leandash true)/\\1false\\2/" "$f" \
-    || { echo "conveyor: Serena's config $f could not be written" >&2; return 1; }
-  w+=("$LEANSERENA"); echo "conveyor: turned off Serena's web dashboard in $f"
-}
 # Each key never written, written while the record's answer is yes; install() runs it after it installs a new commit.
 # A machine with no yes takes no lock (the answer is read again under it). A record whose file leanpath refuses
 # changes nothing. A record that does not name the files as leanput names them now (an older one whose added names
 # no key, or a file name that is now another one) is saved again with no key written. The Claude
 # keys are written in the file of the Claude Code folder the environment names now: each such folder gets them once.
+# Serena's web_dashboard is no longer written on fresh setup or update; leanno() still undoes legacy v2 records.
 leansettings() { [ "$(jq -r '.answer' "$(leanrec)" 2>/dev/null)" != yes ] || leanlocked leanwrite; }
 leanwrite() {
   local a c f w=() rc=0
   [ "$(jq -r '.answer' "$(leanrec)" 2>/dev/null)" = yes ] || return 0
   f=$(leanclaudef) && leanserenaf >/dev/null || return 1
-  a=$(leanadded); c=$(leanclaudemap); leanclaude "$(leanclaudekeys "$f")" || rc=1; leanserena "$a" || rc=1
+  a=$(leanadded); c=$(leanclaudemap); leanclaude "$(leanclaudekeys "$f")" || rc=1
   if [ ${#w[@]} != 0 ]; then
     leanput yes "$(jq -c --arg f "$f" --arg s "$LEANSERENA" '.[$f] += [$ARGS.positional[] | select(. != $s)] | with_entries(select(.value != []))' --args "${w[@]}" <<<"$c")" \
       "$(jq -c '. + $ARGS.positional' --args "${w[@]}" <<<"$a")" || rc=1

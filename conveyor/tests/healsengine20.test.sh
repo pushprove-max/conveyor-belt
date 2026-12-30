@@ -131,27 +131,19 @@ t_h20pushgatecache() {
     || fail "blocked line after failing pushgate did not carry pushgate wait duration: $(st 'select(.card == "c7" and .step == "blocked")')"
 }
 
-# Bug it catches: a Claude review or judge, whose tools hold no ToolSearch (reviewtools()) and get Serena's tools at
-# once, was told to load them with a ToolSearch call; and each Serena line sent file name searches to grep, which reads
-# file contents, not to Glob. A Claude build still gets the line that loads deferred tools, but not one through a proxy
-# whose toolSearch is "false", which has no ToolSearch tool either.
+# Bug it catches (#4597): after Serena retirement, legacy rules.serena = ["review", "judge", "build"] still caused
+# serenaargs() to set SERENA_A, SERENA_NO, or SERENA_SAY (with ToolSearch or find_symbol) for Claude sessions,
+# including through a proxy with toolSearch "false".
 t_h20serenasay() {
   local w=$T/$CASE/cards/c7-7 r
   serenacase '["review", "judge", "build"]' serena
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in "$SERENAWT"' && for r in review judge build; do reviewtools; serenaargs "$w" $r claude; printf "%s" "$SERENA_SAY" > "$T/$CASE/$r.say"; done
+  fx_in "$SERENAWT"' && for r in review judge build; do reviewtools; serenaargs "$w" $r claude; printf "%s|%s|%s|%s" "${#SERENA_A[@]}" "$SERENA_NO" "$SERENA_SAY" "$([ ! -e "$w.mcp.json" ] && echo none || echo wrote)" > "$T/$CASE/$r.say"; done
     mkdir -p "${HOST%/*}" && jq -n "{claudeProxy: {kind: \"proxy\", baseUrl: \"http://127.0.0.1:9\", toolSearch: \"false\", roles: {builder: \"proxy\"}}}" > "$HOST" \
-      && serenaargs "$w" build claude && printf "%s" "$SERENA_SAY" > "$T/$CASE/nosearch.say"'
+      && serenaargs "$w" build claude && printf "%s|%s|%s|%s" "${#SERENA_A[@]}" "$SERENA_NO" "$SERENA_SAY" "$([ ! -e "$w.mcp.json" ] && echo none || echo wrote)" > "$T/$CASE/nosearch.say"'
   [ "$RC" = 0 ] || fail "serenaargs failed (exit $RC): $(cat "$T/$CASE/run.out")"
-  for r in review judge; do
-    grep -qF 'find_symbol' "$T/$CASE/$r.say" && ! grep -qF 'ToolSearch' "$T/$CASE/$r.say" \
-      || fail "a Claude $r with Serena was told to call ToolSearch, a tool it does not have, or got no Serena line: $(cat "$T/$CASE/$r.say")"
-  done
-  grep -qF 'ToolSearch' "$T/$CASE/build.say" || fail "a Claude build with Serena lost the line that loads its deferred tools: $(cat "$T/$CASE/build.say")"
-  grep -qF 'find_symbol' "$T/$CASE/nosearch.say" && ! grep -qF 'ToolSearch' "$T/$CASE/nosearch.say" \
-    || fail "a Claude build through a proxy whose toolSearch is \"false\" was told to call ToolSearch, or got no Serena line: $(cat "$T/$CASE/nosearch.say")"
-  for r in review judge build; do
-    grep -qF 'Glob' "$T/$CASE/$r.say" && ! grep -qiE 'grep for [^.]*file names' "$T/$CASE/$r.say" \
-      || fail "the Claude $r's Serena line sends file name searches to grep, not to Glob: $(cat "$T/$CASE/$r.say")"
+  for r in review judge build nosearch; do
+    [ "$(cat "$T/$CASE/$r.say")" = '0|||none' ] \
+      || fail "a Claude $r session still got Serena args or prompt after retirement: $(cat "$T/$CASE/$r.say")"
   done
 }

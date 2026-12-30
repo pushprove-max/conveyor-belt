@@ -80,7 +80,8 @@ t_serenafailclosed() {
     rc=0; jq -cn --arg d "$d" '{session_id:"s1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"update_plan",tool_input:{plan:[]}}' \
       | node "$e/codex/guard.mjs" "$d/s.json" "$d" >/dev/null 2>"$d/err" || rc=$?
     [ "$rc" = 0 ] || fail "codex/guard.mjs [$label] refused non-MCP update_plan (rc=$rc): $(cat "$d/err")"
-    # lib/serena.sh disables Serena for Claude build, Claude review, Codex, and Antigravity with no empty restriction.
+    # lib/serena.sh has serenarule() retired (#4597): serenaargs clears stale state and returns early without reading
+    # data/serena-tools.json (ERR=0), writing no MCP or agy config for any role/agent.
     fx_in "CODE='$d/code'
       for pair in 'build claude' 'review claude' 'build codex' 'review antigravity'; do
         read -r role agent <<<\"\$pair\"
@@ -92,8 +93,8 @@ t_serenafailclosed() {
     out=$(cat "$T/$CASE/run.out")
     for f in "$e/data/serena-tools.json" "$d/code/data/serena-tools.json"; do [ ! -e "$f" ] || chmod 600 "$f"; done
     for pair in 'build:claude' 'review:claude' 'build:codex' 'review:antigravity'; do
-      grep -qxF "$pair|A=0|NO=|SAY=|MCP=no|AGY=no|ERR=1" <<<"$out" \
-        || fail "serenaargs [$label] [$pair] did not fail closed (rc=$RC): $out"
+      grep -qxF "$pair|A=0|NO=|SAY=|MCP=no|AGY=no|ERR=0" <<<"$out" \
+        || fail "serenaargs [$label] [$pair] did not stay disabled after retirement (rc=$RC): $out"
     done
   done
 }

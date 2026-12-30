@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's tests.settings.survey, tests.suitePlan, tests.suiteNow (plus Python-only trend and comparison),
-tests.patternScan, serena and bench made in
+tests.patternScan and bench made in
 Python (pylib/snapshot/suite.py, bench.py), against the values the bash snapshot gave on the same state folder
 (surveystate(), lib/survey.sh; spsnap() and spnow(), lib/suiteplan.sh; pssnap(), lib/patternscan.sh;
-serenastatus(), lib/serena.sh; the bench part of the bash snapshot() with swe_versionsnow(), bench/swe.sh): each field
+the bench part of the bash snapshot() with swe_versionsnow(), bench/swe.sh): each field
 the same JSON text, number for number and key for key. Run by conveyor/unit/unit.sh when a module named below changes, or from the
 repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_suite.py."""
 # unit: conveyor/pylib/snapshot/suite.py
@@ -36,7 +36,7 @@ enc = jqv.enc
 NOW = snapfix.NOW
 DEAD = 2 ** 22 + 7
 PACK = snapfix.PACK
-FIELDS = ("survey", "suitePlan", "suiteNow", "patternScan", "serena", "bench")
+FIELDS = ("survey", "suitePlan", "suiteNow", "patternScan", "bench")
 # Expected bench.soloKey when no builder seat is set in control.json and Claude is installed.
 DEFAULT_SOLO_KEY = f"solo-{json.loads(snapfix.source('lib/control-defaults.json'))['model']['model']}"
 
@@ -72,8 +72,7 @@ def state(d, st, s1, s2, s3):
     taken) whose filings landed by issue, by a card that picked the entry again (its landed line in the ended list), and
     by the landed list; suite runs before the history's start, without a wall, before the plan, and two after its cards
     landed of which only the older holds their commits; a host file with the tmpfs on at 1 MB and a core kept; a board
-    whose running run's process is gone; a source with releases, a peeled tag, a bad name and main; a serena that prints
-    two lines."""
+    whose running run's process is gone; and a source with releases, a peeled tag, a bad name and main."""
     write(os.path.join(st, "control.json"), json.dumps({"testsFrom": "2026-11-02T00:00:00Z"}))
     write(os.path.join(st, "survey.json"), json.dumps({"month": "2026-W47", "issue": 12, "at": 5}))
     # Card ids of CARDIDRE's form and whole landed lines: the copy's check sets aside a line of any other.
@@ -138,9 +137,6 @@ def state(d, st, s1, s2, s3):
     gitdo(src, "tag", "-a", "-m", "ten", "v1.10.0")
     gitdo(src, "tag", "v2.0")
     commit(src, "c")
-    # stub: a serena on PATH whose --version prints two lines, as the real one does not run here.
-    write(os.path.join(d, "bin", "serena"), "#!/bin/sh\nprintf 'serena 1.2.3\\nmore\\n'\n")
-    os.chmod(os.path.join(d, "bin", "serena"), 0o755)
     return src
 
 
@@ -164,8 +160,8 @@ def fixture(d, full):
 # The engine's limits the snapshot is asked with (FLAKY_DAYS, lib/flaky.sh; TAMAX, lib/testaction.sh; TADEBUGMAX and
 # TADEBUGLIMIT, lib/testdebug.sh).
 LIMITS = {"fd": 7, "tam": 3, "tdx": 3, "tdl": 2700}
-# The fields of a state folder with no source state (no survey record, suite plan or run, host file, board, kept
-# versions or serena), with 16 cores, as the bash snapshot gave them.
+# The fields of a state folder with no source state (no survey record, suite plan or run, host file, board or kept
+# versions), with 16 cores, as the bash snapshot gave them.
 BARE = {"survey": {"on": "off", "hour": 3, "last": None, "next": None,
                    "hours": [(NOW + (i - 12) * 3600) * 1000 for i in range(24)]}, "suitePlan": None,
         "suiteNow": {"run": None, "cores": 16, "accelerators": {"testTmpfs": {"value": "auto", "on": "{linux}"},
@@ -174,7 +170,7 @@ BARE = {"survey": {"on": "off", "hour": 3, "last": None, "next": None,
                      "weeklyCardCost": {"days": 7, "top": [], "unmeasuredRuns": 0}},
         "patternScan": {"running": None, "latest": None, "watermarkSha": None, "commitsSinceWatermark": None, "lastScanId": None, "lastScanAt": None,
                         "patterns": [], "tracked": []},
-        "serena": {"installed": False, "path": None, "version": None}, "bench": None}
+        "bench": None}
 # The fields of the whole fixture (state()), as the bash snapshot gave them.
 SCANKEYS = {"action": "pattern-scan", "state": "done", "commit": "{s1}", "cli": "claude", "model": "m", "effort": "low", "mode": "history", "since": "all",
             "area": None, "diffSpec": None, "diffs": "hotspots"}
@@ -218,7 +214,6 @@ FULL = {
                      {"id": "p4", "status": "landed", "baselinePerWeek": True, "afterPerWeek": 1},
                      {"id": "p5", "status": "filed", "baselinePerWeek": 1, "afterPerWeek": 0}],
         "tracked": [{"id": "p2", "landedSha": "{s1}", "before": None, "after": None, "outcome": None, "estimate": {"baselinePerWeek": 2, "afterPerWeek": 0.5}}]},
-    "serena": {"installed": True, "path": "{serena}", "version": "serena 1.2.3"},
     # soloKey uses control-defaults.json's builder model once clinames=claude marks Claude installed.
     "bench": {"live": {"state": "stopped", "pid": DEAD, "current": None, "active": None, "run": "r1"}, "soloKey": DEFAULT_SOLO_KEY,
               "versions": [{"name": "main", "commit": "{main}"}, {"name": "v1.10.0", "commit": "{v1.10.0}"}, {"name": "v1.2.0", "commit": "{v1.2.0}"}],
@@ -235,7 +230,7 @@ def stale(st, src):
 
 class Same(unittest.TestCase):
     def compare(self, full, want, gone=None, acts=None, board=None):
-        """The six fields of the Python snapshot on the fixture, each the same JSON text, number for number and key
+        """The five fields of the Python snapshot on the fixture, each the same JSON text, number for number and key
         for key, as want (the bash snapshot's, with "{d}": the fixture's folder, "{s1}": main's first commit, "{main}",
         "{v1.10.0}" and "{v1.2.0}": the bench source's commits, "{linux}": whether this is Linux, "{pid}": this
         process), with 16 cores. gone: a bench source that is no folder (one that cannot be read, or a URL git reads),
@@ -243,7 +238,7 @@ class Same(unittest.TestCase):
         as JSON}; board: bench/swe/board.json written as JSON. Gives (the fields, the kept versions)."""
         with tempfile.TemporaryDirectory() as d:
             main, st, src = fixture(d, full)
-            subs = {"{d}": d, "{serena}": os.path.join(d, "bin", "serena"), "{linux}": sys.platform.startswith("linux"), "{pid}": os.getpid(),
+            subs = {"{d}": d, "{linux}": sys.platform.startswith("linux"), "{pid}": os.getpid(),
                     "{s1}": gitdo(main, "rev-list", "--max-parents=0", "HEAD"), "{s3}": gitdo(main, "rev-parse", "HEAD")}
             if src:
                 subs.update({f"{{{v}}}": gitdo(src, "rev-parse", f"{v}^{{commit}}") for v in ("main", "v1.10.0", "v1.2.0")})
@@ -262,9 +257,8 @@ class Same(unittest.TestCase):
                 write(os.path.join(d, "bin", "claude"), "#!/bin/sh\nexit 0\n")
                 os.chmod(os.path.join(d, "bin", "claude"), 0o755)
             os.makedirs(os.path.join(d, "shm"))
-            # PATH: d/bin first (stub serena when full, stub claude when use_bin), and no folder of a serena of this
-            # machine; the tmpfs folder of testtmpfs() in d.
-            path = [p for p in os.environ.get("PATH", "").split(":") if p and not os.path.exists(os.path.join(p, "serena"))]
+            # PATH: d/bin first (stub claude when use_bin); the tmpfs folder of testtmpfs() in d.
+            path = [p for p in os.environ.get("PATH", "").split(":") if p]
             env = {"PATH": ":".join(([f"{d}/bin"] if use_bin else []) + path), "CONVEYOR_TEST_SHM": os.path.join(d, "shm")}
             args = [a if a != "clinames=" else "clinames=claude" for a in snapfix.snapargs(main, d, LIMITS)] if use_bin else snapfix.snapargs(main, d, LIMITS)
             pout, perr = io.StringIO(), io.StringIO()
@@ -276,10 +270,10 @@ class Same(unittest.TestCase):
             self.assertEqual(rc, 0, perr.getvalue()[-2000:])
             r = jqv.loads(pout.getvalue())
             py = {"survey": r["tests"]["settings"]["survey"], "suitePlan": r["tests"]["suitePlan"], "suiteNow": r["tests"]["suiteNow"],
-                  "patternScan": r["tests"]["patternScan"], "serena": r["serena"], "bench": r["bench"]}
+                  "patternScan": r["tests"]["patternScan"], "bench": r["bench"]}
             for k in FIELDS:
                 self.assertEqual(enc(py[k]), enc(snapfix.fill(want[k], subs)), f"{k}: the Python snapshot's is the first, the bash snapshot's the second")
-            self.assertEqual(list(r).index("serena"), list(r).index("lintCommands") + 1, "serena is not where the bash snapshot put it")
+            self.assertNotIn("serena", r, "retired serena key must not be in snapshot")
             self.assertEqual(list(r)[list(r).index("testMap") + 1], "bench", "bench is not where the bash snapshot put it")
             vp = os.path.join(st, "bench", "swe", "versions.json")
             if not os.path.exists(vp):
@@ -288,11 +282,11 @@ class Same(unittest.TestCase):
                 return py, json.load(fh)
 
     def test_fields(self):
-        """Bug caught: the Python snapshot has no survey, suitePlan, suiteNow, serena or bench (left to this part of
+        """Bug caught: the Python snapshot has no survey, suitePlan, suiteNow, patternScan or bench (left to this part of
         the port), or makes one otherwise than the shell on the same files: the survey's next date past the kept
         period, the plan taken, its run before, its cards' landed time by issue, entry and landed list, its run after
         that holds their commits (not the newest), a run's CPU and wait, the cores less those kept, an accelerator,
-        serena's first line, a gone run shown stopped, the solo key, or the versions in release order. And the latest
+        a gone run shown stopped, the solo key, or the versions in release order. And the latest
         pattern scan's filed cards dropped (filed always {}), so the Board no longer marks a filed scan card as filed,
         or kept with a value that is no text."""
         # A full build used to read the same plan again for scans, actions and audits.
@@ -310,7 +304,7 @@ class Same(unittest.TestCase):
         # testTmpfs "auto" takes the tmpfs folder on Linux only: on macOS both snapshots give /tmp, so off.
         linux = sys.platform.startswith("linux")
         self.assertEqual((a["testTmpfs"]["on"], a["test.poolCommand"]["on"], a["test.cache"]["on"]), (linux, True, True))
-        self.assertEqual((py["serena"]["version"], py["bench"]["live"]["state"]), ("serena 1.2.3", "stopped"))
+        self.assertEqual(py["bench"]["live"]["state"], "stopped")
         self.assertEqual([x["name"] for x in py["bench"]["versions"]], ["main", "v1.10.0", "v1.2.0"])
         # Bugs caught: the snapshot did not publish the store's watermark with the scan that ended done last, took the
         # scan that started last (a2), or left out latest's commit, cards or skipped (the Board's Latest scan reads them).
@@ -336,15 +330,15 @@ class Same(unittest.TestCase):
         self.assertEqual((s["commitsSinceWatermark"], s["running"]["id"], s["running"]["state"], next(iter(s))), (2, "0000000000a6", "queued", "running"))
 
     def test_no_source_state(self):
-        """Bug caught: with no survey record, suite plan, suite run, host file, board, kept versions or serena, the
+        """Bug caught: with no survey record, suite plan, suite run, host file, board or kept versions, the
         Python snapshot gives these fields otherwise than the shell (a plan or run where the shell has null, a survey
-        with a last, serena installed, a board of its own)."""
+        with a last, a board of its own)."""
         py, _ = self.compare(False, BARE)
         # Bug caught too: with no pattern scan and no store, tests.patternScan missing or null where the Board reads
         # its keys, not those of the empty store with nothing running.
-        self.assertEqual((py["survey"]["last"], py["suitePlan"], py["suiteNow"]["run"], py["serena"]["installed"], py["patternScan"]),
-                         (None, None, None, False, {"running": None, "latest": None, "watermarkSha": None, "commitsSinceWatermark": None,
-                                                    "lastScanId": None, "lastScanAt": None, "patterns": [], "tracked": []}))
+        self.assertEqual((py["survey"]["last"], py["suitePlan"], py["suiteNow"]["run"], py["patternScan"]),
+                         (None, None, None, {"running": None, "latest": None, "watermarkSha": None, "commitsSinceWatermark": None,
+                                             "lastScanId": None, "lastScanAt": None, "patterns": [], "tracked": []}))
 
     def test_tracked_is_the_same_as_the_shell(self):
         """Bugs caught (issue 3094): psnap() gives another tracked than pssnap() (lib/patternscan.sh) on one store: a

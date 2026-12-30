@@ -131,3 +131,21 @@ EOF
     && grep -qxF 'build readiness: not ready' <<<"$out" \
     || fail "doctor with active plugin and missing mattpocock-skills did not report build not ready (rc=$rc): $out"
 }
+
+# Bug caught (#4597): after retiring Serena writes from lean.sh, setup --lean-settings no failed to undo a legacy v2
+# lean-settings.json file carrying serena and serena:web_dashboard.
+t_leanlegacyserena() {
+  local X sh=$T/$CASE/serena sc rec out rc=0
+  doctor_sample
+  rec=$XDG_DATA_HOME/conveyor/lean-settings.json
+  mkdir -p "$sh" "$(dirname "$rec")"
+  sc=$(cd "$sh" && pwd -P)/serena_config.yml
+  printf 'web_dashboard: false\n' > "$sc"
+  jq -n --arg s "$sc" '{v: 2, answer: "yes", claude: null, serena: $s, added: ["serena:web_dashboard"]}' > "$rec"
+  out=$(cd "$S" && SERENA_HOME="$sh" bash "$X" setup --lean-settings no 2>&1) || rc=$?
+  [ "$rc" = 0 ] \
+    && grep -qxF "conveyor: saved the answer no to the lean settings in $rec" <<<"$out" \
+    && jq -e '.v == 2 and .answer == "no" and .added == []' "$rec" >/dev/null \
+    && [ "$(cat "$sc")" = 'web_dashboard: true' ] \
+    || fail "setup --lean-settings no failed to undo legacy serena:web_dashboard (rc=$rc): $out"
+}

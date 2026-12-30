@@ -512,7 +512,7 @@ class Loaders(unittest.TestCase):
 
     def test_control(self):
         """The control record as ctlread() reads it, the defaults under it; None for one that does not read."""
-        facts = control.options(["cap0=6", "nowmax=3", "lanesmax=100", 'lanekinds=["issue"]', "cardidre=^c.*$", "serena=build"], needed=())
+        facts = control.options(["cap0=6", "nowmax=3", "lanesmax=100", 'lanekinds=["issue"]', "cardidre=^c.*$"], needed=())
         dpath = os.path.join(CONVEYOR, "lib", "control-defaults.json")
         self.put("control.json", '{"held": [3]}')
         self.assertEqual(snap.control(os.path.join(self.dir, "control.json"), dpath, facts)["held"], [3])
@@ -530,7 +530,7 @@ class Loaders(unittest.TestCase):
         self.put("retried.jsonl", self.LINE % ("blocked", ""))
         self.put("control.json", '{"held": [3]}')
         self.put("host.json", '{"accounts": [{"name": "one"}]}')
-        facts = control.options(["cap0=6", "nowmax=3", "lanesmax=100", 'lanekinds=["issue"]', "cardidre=^c.*$", "serena=build"], needed=())
+        facts = control.options(["cap0=6", "nowmax=3", "lanesmax=100", 'lanekinds=["issue"]', "cardidre=^c.*$"], needed=())
         dpath = os.path.join(CONVEYOR, "lib", "control-defaults.json")
         with mock.patch.object(subprocess.Popen, "__init__", refuse), mock.patch.object(os, "system", refuse), \
                 mock.patch.object(os, "posix_spawn", refuse), mock.patch.object(os, "posix_spawnp", refuse), mock.patch.object(os, "fork", refuse):

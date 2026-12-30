@@ -196,24 +196,6 @@ If Conveyor cannot find a light model, set the seat with the command above.
   the test files linked to their changes.
   `all` runs every test file of main except the pack's runners of the whole suite.
   After a failed run, a pull request merge that leaves the files on main unchanged keeps the tests that passed.
-- `serena`: the rule Serena, the card sessions that start with Serena, a code search tool: a list of `build`, `fix`,
-  `testfix`, `review` and `judge`, empty (off) by default (`conveyor.sh control rules serena=<role,...|off>`). A
-  Claude session of a role in the list gets Serena as its one MCP server, from the file `<card>.mcp.json` beside the
-  worktree. A Codex session of a role in the list gets it with `-c mcp_servers.serena...` settings, its search tools
-  alone, and the other servers of the Codex config stay off. An Antigravity review or judge gets it in the file `.agents/mcp_config.json` in the
-  worktree, with only its search tools in `enabledTools`. The git exclude file names that file, and the session starts
-  without Serena when the worktree has its own file there or a symbolic link, when git does not ignore that file, or
-  when a symbolic link that git sees in the worktree leads out of it, or to a folder that holds a link git ignores. Serena starts as `serena start-mcp-server --context claude-code --project <worktree>
-  --agent-interface tools --enable-web-dashboard false --enable-gui-log-window false`, so its web dashboard is off
-  and its search tools are there whatever `~/.serena/serena_config.yml` says. A Serena whose `start-mcp-server --help`
-  does not list `--agent-interface` (Serena 1.x) starts without that option. The repository's git exclude file
-  (`.git/info/exclude`) gets the line `/.serena/`, so Serena's project files never join a card's change. A session can use only its search tools (`find_symbol`,
-  `find_referencing_symbols`, `get_symbols_overview`), and its prompt has one line that names them. An Antigravity
-  build or fix session and an OpenCode session get no Serena: the Antigravity guard hook refuses each MCP
-  tool there. In an Antigravity review or judge, the guard hook allows only the search tools of the server
-  `serena` that Conveyor wrote in that file. When the file is changed or is not Conveyor's, the guard refuses each
-  MCP tool. When serena is not on PATH, the session starts without it, and the loop's log says `Serena rule on, but
-  serena is not installed`.
 - `split`: the rule Split large issues, `off`, `shadow` or `on`. It is on by default (`conveyor.sh control rules split=<off|shadow|on>`).
   Before a card builds, Conveyor checks the `split` limits in `.conveyor/project.json`. By default, the judge
   sees an issue when it reaches 6 Done-when items, 8 files, 4 areas or 5,000 characters.
@@ -906,7 +888,7 @@ brief again. It gets the whole prompt when the last session compacted its contex
 that session got it, or when Conveyor cannot tell (OpenCode and `agy`). The fixes for the mechanical checks (the project's checks, lint, the persisted-contract check, no linked test and missing commit
 trailers, before the review, in the Test step or before the card lands) continue the session in the same way on the
 builder's seat, with only their own part of the prompt. A Claude
-fix continues it only when its tools, Serena and route are the same as the session had. A resumed fix that the CLI cannot find runs once more as a new session, with the whole prompt
+fix continues it only when its tools and route are the same as the session had. A resumed fix that the CLI cannot find runs once more as a new session, with the whole prompt
 ([Review and the judge](../docs/cards.md#review-and-the-judge)). When a card lands or stops and Conveyor removes its
 worktree, it also removes the card's session transcripts, the folder `projects/<the worktree path with dashes>` in that
 account's Claude folder (`~/.claude` for the default login). Other folders in `projects/` stay. It also deletes the

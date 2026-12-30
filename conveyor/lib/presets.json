@@ -12,7 +12,7 @@
           "testissues": false, "foremanissues": true, "followupissues": false, "releaseissues": false, "splitissues": false, "healsdays": 90,
           "followupdepth": 3, "blockrun": 3, "cardusd": 20, "issueusd": 50, "dayusd": 0, "failfast": false, "teststeponly": false, "testskip": false, "teststep": "on",
           "pushbatch": true, "pushbatchwhen": 5, "pushbatchtests": "linked", "flakyheld": false, "docsweeps": false, "harmbatch": false, "healbatch": false,
-          "serena": [], "never": [], "reviewsmin": 2, "reviewsmax": 3}}}
+          "never": [], "reviewsmin": 2, "reviewsmax": 3}}}
   ],
   "gone": ["solo", "full-belt", "careful", "low-spend", "overnight", "pull-request-flow", "hotfix"]
 }

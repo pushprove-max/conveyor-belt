@@ -77,8 +77,8 @@ serenastatus() {
 # What serenastatus depends on, for the snapshot's kept copy (snappart()): the serena on PATH, and the size and times
 # of the file it leads to (a uv upgrade writes that file again and keeps the link).
 serenakey() { local p; p=$(type -P serena) || p=''; printf 'serena %s %s' "$p" "$([ -z "$p" ] || p_filekey "$(p_realpath "$p")")"; }
-# The roles the rule names, comma-separated; nothing when it is off or the control record cannot be read.
-serenarule() { local c; c=$(ctl 2>/dev/null) && jq -r '(.rules.serena | arrays) // [] | join(",")' <<<"$c"; }
+# Retired in #4597: always return empty so no card session starts Serena during the transition before runtime deletion.
+serenarule() { :; }
 # A build session's role for the rule (session1(), lib/session.sh): testfix on the testFix seat, build for a build,
 # and fix for any other step (a fix or a rebase).
 serenarole() { # <step> <seat>
@@ -186,26 +186,4 @@ serenaagyoff() { # <worktree>
   [ ! -L "$1/.agents" ] && [ ! -L "$1/.agents/mcp_config.json" ] && [ -f "$1/.agents/mcp_config.json" ] \
     && git -C "$1" check-ignore -q -- .agents/mcp_config.json 2>/dev/null && rm -f "$1/.agents/mcp_config.json"
   return 0
-}
-# doctor's line for Serena: where it is and its version; else whether the rule names a session that now starts without it.
-serenadoctor() {
-  local s r; s=$(serenastatus); r=$(serenarule)
-  if jq -e .installed <<<"$s" >/dev/null; then jq -r --arg r "${r:-off}" '"ok: serena \(.version // "(its version could not be read)") at \(.path), for the card sessions the rule Serena names: \($r)"' <<<"$s"
-  elif [ -n "$r" ]; then echo "warning: $SERENAMISS: the sessions it names ($r) start without it; conveyor.sh setup --serena yes installs it"
-  else echo "note: serena is not installed (it is optional, and the rule Serena is off); conveyor.sh setup --serena yes installs it"; fi
-}
-# setup's step for Serena (`setup --serena yes|no`, commands/setup.md). With yes: when serena is not on PATH and uv is,
-# `uv tool install serena-agent`; then, with serena on PATH, the rule Serena set to build, fix and testfix. With yes and
-# no uv, the one command that installs it is printed and the rule is left as it is. No, or no answer, changes nothing.
-# Serena's own config file is not changed here.
-serenasetup() { # <yes|no|"">
-  local b
-  [ "$1" = yes ] || return 0
-  if ! type -P serena >/dev/null; then
-    type -P uv >/dev/null || { echo "conveyor: Serena is not installed, and uv is not on PATH; install it with: uv tool install serena-agent (https://docs.astral.sh/uv/ installs uv), then run setup --serena yes again. The rule Serena stays as it is"; return 0; }
-    timeout 600 uv tool install serena-agent || { echo "conveyor: Serena could not be installed (uv tool install serena-agent); the rule Serena stays as it is" >&2; return 0; }
-    type -P serena >/dev/null || { b=$(uv tool dir --bin 2>/dev/null) || b='the folder uv tool dir --bin names'; echo "conveyor: installed Serena, but $b is not on PATH, so card sessions cannot start it: add it (uv tool update-shell), then run setup --serena yes again. The rule Serena stays as it is"; return 0; }
-    echo "conveyor: installed Serena (uv tool install serena-agent)"
-  fi
-  control rules serena=build,fix,testfix >/dev/null && echo "conveyor: set the rule Serena to build, fix and testfix: those card sessions start with Serena, its web dashboard off"
 }

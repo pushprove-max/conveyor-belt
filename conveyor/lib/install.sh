@@ -72,7 +72,7 @@ install() { # <commit> [<repository>]
     # sentence is refreshed when the user answered yes (autoallow(), lib/lean.sh).
     case $rc in
       0) echo "conveyor: $c is installed in $d, read-only"
-        if command -v claude >/dev/null 2>&1 || [ -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ] || [ -f "${SERENA_HOME:-$HOME/.serena}/serena_config.yml" ]; then
+        if command -v claude >/dev/null 2>&1 || [ -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ]; then
           if [ -f "$d/conveyor/lib/lean.sh" ]; then
             ( [ ! -f "$d/conveyor/lib/portable.sh" ] || . "$d/conveyor/lib/portable.sh"
               . "$d/conveyor/lib/lean.sh" && { leansettings >&2; ! declare -F autoupdate >/dev/null || autoupdate --quiet >&2; ! declare -F autoallow >/dev/null || autoallow >&2; } ) || :

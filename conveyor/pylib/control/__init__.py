@@ -12,9 +12,8 @@ Usage: python3 -S -m pylib.control <state folder> apply <control file> <defaults
 (the engine runs it as PYMOD does, lib/records.sh; the daemon serves it as the module control, pylib/daemon.py).
 
 The keys, each a value the caller has (the daemon has not the caller's environment):
-  cap0, nowmax, lanesmax, lanekinds, cardidre, serena  the engine's facts: CAP0 (lib/paths.sh), NOWMAX, LANESMAX,
-                                                       LANEKINDS (a JSON list), CARDIDRE (lib/control.sh) and
-                                                       SERENAROLES (lib/serena.sh); each one needed
+  cap0, nowmax, lanesmax, lanekinds, cardidre  the engine's facts: CAP0 (lib/paths.sh), NOWMAX, LANESMAX,
+                                               LANEKINDS (a JSON list) and CARDIDRE (lib/control.sh); each one needed
   holdlog, by                                          the hold log (HOLDLOG) and who a hold this drops is logged as
                                                        dropped by; both needed
   clock, releaseby, unlabeled                          CONVEYOR_NOW, CONVEYOR_RELEASEBY and CONVEYOR_UNLABELED
@@ -89,7 +88,7 @@ ACTIONS = {"pause": core.mode, "resume": core.mode, "stop": core.mode, "cap": co
            "fix": seats.seat, "test-fix": seats.seat, "card": seats.card, "heals": seats.heals, "account": routes.account,
            "review-account": routes.account}
 PRESETACTIONS = ("list", "show", "diff", "apply", "putback", "undo")
-NEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "serena", "holdlog", "by")
+NEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "by")
 PRESETNEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "presets0", "presets", "presettop",
                 "presetrules", "efforts", "clinames", "missing", "host", "suitetag")
 KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "holdby", "sums", "ovlsums", "open", "prefix", "reviews", "clinames", "efforts", "clis", "catalog", "host", "ctlheld",
@@ -131,7 +130,7 @@ def value(k, v):
         return v.split(" ") if re.fullmatch("[a-z]+( [a-z]+)*", v) else None
     if k == "missing":
         return v.split(" ") if re.fullmatch("[a-z]+( [a-z]+)*", v) else [] if v == "" else None
-    return v.split("|") if k == "serena" else v
+    return v
 
 
 def options(words, needed=NEEDED):

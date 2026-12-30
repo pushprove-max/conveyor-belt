@@ -402,8 +402,8 @@ t_codexmcpproxy() {
 # $HOME/.agents/skills with --ignore-user-config), reads its features with none of the user's config (bug: a
 # config.toml it could not load made features list fail, and plugins stayed on), its login route keeps a 60 s stream idle limit (the
 # built-in provider waits 300 s), only the project's servers get stand-ins (the home file's are not read, so turning
-# them off would name servers with no command, and Codex would not start), and Serena's settings, by the rule Serena,
-# still come after all of it (bug: an earlier setting would turn Serena off again).
+# them off would name servers with no command, and Codex would not start), and Serena stays off even with legacy
+# rules.serena in control.json (retired in #4597).
 t_codexiso() {
   isosetup "$MCPTOML"; printf '%s\n' 'plugins       stable  true' 'skill_search  stable  true' 'apps  stable  true' > "$STUB/features"
   jq -c '.rules.serena = ["review"]' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
@@ -411,9 +411,9 @@ t_codexiso() {
   fx_in 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && mkdir -p "$w/.codex" && printf "%s\n" "[mcp_servers.proj]" "command = \"p\"" > "$w/.codex/config.toml" && codexreview "$w" brief instructions m low'
   [ "$(cat "$STUB/mcp-home")" = "$XDG_DATA_HOME/conveyor/codex" ] || fail "the review loaded the user's Codex home"
   local a; a=" $(tr '\n' ' ' < "$STUB/mcp-args" 2>/dev/null)"
-  [[ $a == *' -c notify=[] --ignore-user-config --ignore-rules --disable plugins --disable skill_search -c skills.include_instructions=false -c skills.bundled.enabled=false -c model_provider="conveyor-openai" -c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = 60000} -c mcp_servers.proj.command="true" -c mcp_servers.proj.enabled=false -c mcp_servers.serena.command="'"$T/$CASE/bin/serena"'" -c mcp_servers.serena.args='* ]] \
-    && [[ $a == *' -c mcp_servers.serena.enabled=true -m m '* ]] && [[ $a != *node_repl* && $a != *mcp_servers.web* ]] \
-    || fail "codexreview <worktree with .codex/config.toml of the server proj> brief instructions m low, on a Codex with --ignore-user-config, --ignore-rules and the features plugins and skill_search, and the rule Serena on review, did not start codex apart from the user's config, on a 60 s stream idle limit, with proj off and Serena on after it: $a $(cat "$T/$CASE/run.out")"
+  [[ $a == *' -c notify=[] --ignore-user-config --ignore-rules --disable plugins --disable skill_search -c skills.include_instructions=false -c skills.bundled.enabled=false -c model_provider="conveyor-openai" -c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = 60000} -c mcp_servers.proj.command="true" -c mcp_servers.proj.enabled=false -m m '* ]] \
+    && [[ $a != *node_repl* && $a != *mcp_servers.web* && $a != *mcp_servers.serena* ]] \
+    || fail "codexreview <worktree with .codex/config.toml of the server proj> brief instructions m low, on a Codex with --ignore-user-config, --ignore-rules and the features plugins and skill_search, and legacy rules.serena on review, did not isolate codex with proj off and Serena disabled: $a $(cat "$T/$CASE/run.out")"
 }
 # Bug (#2162): the Codex check ran once a session, and a feature Codex has removed or does not list was still given to
 # --disable (Codex refuses an unknown feature, so the session would not start). Sessions read the Codex once, each in

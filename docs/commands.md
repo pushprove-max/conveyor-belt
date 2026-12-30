@@ -1626,10 +1626,9 @@ Setup and the engine:
   ([Lanes](lanes.md)). If the project has no pack and no tests, use `--no-tests` in place of `--product` and `--test`.
   `--spine yes|no|later` answers the Card Spine question, and `--spine-files <test file>`, once
   for each file, gives the list on yes ([Setup's Spine question](configuration.md#setups-spine-question)). `--link yes|no` answers if each card's worktree links the dependency folders that setup found,
-  and `--worktree-setup <command>` installs them in each card's worktree instead. `--serena yes` installs Serena when
-  it is not installed and turns on the rule Serena ([The rule Serena](configuration.md#the-rule-serena)).
-  `--lean-settings yes|no` turns off Claude Code's prompt suggestions and away summaries, caps skill descriptions at
-  400 characters and turns off Serena's web dashboard on this machine, or takes these settings away
+  and `--worktree-setup <command>` installs them in each card's worktree instead.
+  `--lean-settings yes|no` turns off Claude Code's prompt suggestions and away summaries and caps skill descriptions at
+  400 characters on this machine, or takes these settings away
   ([Setup](setup.md#setup)). Given alone, it changes only these settings. `--auto-allow yes|no` adds one Conveyor allow
   sentence to `autoMode.allow` in Claude Code's user settings on this machine, or removes it
   ([Setup](setup.md#setup)). Given alone, it changes only this setting. `--matt-skills yes|no` answers if setup

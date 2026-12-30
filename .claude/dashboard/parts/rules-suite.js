@@ -9,7 +9,7 @@
 // Part of panels/rules.js, which asks for it by name (DASH_APP.use); boot.js loads it before the panels.
 (() => {
   'use strict';
-  let S, ROWCOPY, num, send, button, post, row, draw, choice, seg, serenaArg, text, suiteDefault, ruleNumber;
+  let S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber;
   const SIZES = ['2x4', '4x8', '8x16', '16x32'];  // the sizes offered; the record's own size is added when it is another
   // A devbox's default size from control-defaults.json via the snapshot (shared suiteDefault() in parts/rules-moves.js).
   const size0 = () => suiteDefault('size');
@@ -298,34 +298,6 @@
     el.append(row('teststep', name, ROWCOPY.teststep[1],
       seg(name, tSolo, tOn), note, onlyBy));
   }
-  // Serena (Models): the record's rules.serena (`control rules serena=<role,...|off>`), the card sessions that start
-  // with Serena, one checkbox a role; under them the snapshot's serena, what the build machine found. With serena not
-  // installed there, a box that is off is disabled (a box that is on can still turn its role off), and a rule that names
-  // a role says those sessions start without it. A record without the rule is drawn disabled.
-  const SERENA_ROLES = [['build', 'Build'], ['fix', 'Fix'], ['testfix', 'Test fix'], ['review', 'Review'], ['judge', 'Judge']];
-  function rulesSerena(el, r) {
-    const h = S.ctx.h, s = S.d && S.d.serena && typeof S.d.serena === 'object' ? S.d.serena : null, known = Array.isArray(r.serena);
-    const has = s !== null && s.installed === true, on = known ? SERENA_ROLES.map(([k]) => k).filter((k) => r.serena.includes(k)) : [];
-    const arg = (roles) => `serena=${serenaArg(roles)}`, box = h('span', 'rules-list');
-    SERENA_ROLES.forEach(([k, name]) => {
-      const lab = h('label', 'rules-check'), b = h('input');
-      b.type = 'checkbox'; b.dataset.act = `serena-${k}`; b.checked = on.includes(k);
-      b.disabled = !known || (!has && !b.checked);
-      b.setAttribute('aria-label', `Serena in ${name} sessions`);
-      b.addEventListener('change', () => {
-        const to = SERENA_ROLES.map(([x]) => x).filter((x) => (x === k) !== on.includes(x));
-        send('rules', [arg(to)], null, ['rules', [arg(on)]]);
-      });
-      lab.append(b, h('span', null, name));
-      box.append(lab);
-    });
-    let found = null;
-    if (!known) found = h('span', 'board-from', 'needs a newer Conveyor');
-    else if (has) { found = h('span', 'board-from', `Installed: ${s.version || 'version not read'} at `); found.append(h('code', null, s.path)); }
-    else if (s) found = h('span', 'board-from', 'Not installed on the build machine: setup can install it');
-    const warn = known && !has && s && on.length ? h('span', 'warn-note', 'Serena rule on, but serena is not installed') : null;
-    el.append(row('serena', 'Serena (code search in card sessions)', 'the card sessions that start with Serena, its web dashboard off', box, found, warn));
-  }
   // Batch pushes after combined tests (Landing & push): the record's rules.pushbatch (`control rules pushbatch=on|off`).
   // Off (the default), each card is pushed when it lands; On, the cards that land wait until the run is due, then the
   // tests run on main and they are pushed together once those pass. When it starts is rules.pushbatchwhen: a number
@@ -520,9 +492,9 @@
     rulesBuildPrompt(el, c);
   }
   window.DASH_APP.part('rules-suite', function (shared) {
-    ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, serenaArg, text, suiteDefault, ruleNumber } = shared);
-    // SERENA_ROLES, the suite machine's kinds and its control: the Presets editor's rows and preview.
-    return { rulesSuite, rulesMode, rulesNightly, nightlyNow, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesTestStep, OVERLAP, rulesSerena, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
-      SERENA_ROLES, SUITE_KINDS: KINDS.map(([k, name]) => [k, name]), presetMachine, presetMachineBad };
+    ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber } = shared);
+    // The suite machine's kinds and its control: the Presets editor's rows and preview.
+    return { rulesSuite, rulesMode, rulesNightly, nightlyNow, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesTestStep, OVERLAP, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
+      SUITE_KINDS: KINDS.map(([k, name]) => [k, name]), presetMachine, presetMachineBad };
   });
 })();

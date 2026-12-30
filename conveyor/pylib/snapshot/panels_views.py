@@ -382,7 +382,6 @@ def _rules_of(rec, host_name, sd0):
         prices_out = None
     pc = g(s, "pushCheck")
     lc = g(s, "lintCommands")
-    ser = g(s, "serena")
     belt = g(s, "belt")
     res = {
         "repo": g(rec, "repo"),
@@ -426,7 +425,6 @@ def _rules_of(rec, host_name, sd0):
         "packPushCi": ppc if isinstance(ppc := g(s, "packPushCi"), list) and all(isinstance(x, str) for x in ppc) else None,
         "ciWorkflowProtected": g(s, "ciWorkflowProtected") is True,
         "lintCommands": lc if isinstance(lc, list) else None,
-        "serena": ser if isinstance(ser, dict) else None,
         "open": _open_of(rec),
         "readAt": g(rec, "readAt"),
     }

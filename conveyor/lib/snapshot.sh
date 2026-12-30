@@ -228,8 +228,6 @@
 #   tab; null when the pack cannot be read.
 # pushCheck: the pack's push.check (true or false), whether the run before a push runs when the control record's
 #   pushCheck is null, for the Rules tab; null when the pack cannot be read.
-# serena: the serena on this machine, {installed, path, version} (serenastatus(), lib/serena.sh), for the Rules tab's
-#   rule Serena; kept while the file serena is stays the same (serenakey()).
 # lintCommands: the pack's lint.commands, each {run, files}, listed read-only beside the rule Lint check on the Rules
 #   tab; [] when the pack sets none, null when the pack cannot be read.
 # waitWake: the pack's foreman.waitWake (default 10), the minutes a card waits for main to change, or on another card,

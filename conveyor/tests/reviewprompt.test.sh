@@ -550,7 +550,7 @@ t_truststop() {
     || fail "stopped c7-7 7 on a review whose c7-7.trust says it got the checklist: its line lacks trust: true: $(st 'select(.step == "review")') $(cat "$T/$CASE/run.out")"
 }
 
-# Diff paths used to split the shared rules and instructions from Serena and AGENTS.md.
+# Diff paths must stay after the shared rules, instructions and AGENTS.md, with no retired Serena prompt (#4597).
 t_reviewrulesfirst() {
   agysetup '[]'; serenaon '["review"]' serena; fx_wt : b.txt one
   git -C "$R" worktree add -q --detach "$T/$CASE/cards/c8" || fail "c8's worktree could not be made"
@@ -586,9 +586,9 @@ EOF
       [ "$cli" != codex ] || continue
       before=${p%%"$CARDS/$c.rv/"*}
       [[ $before != "$p" && $before == "$prefix$ins"* ]] &&
-        [[ $cli == opencode || $before == *"$SERENATIP"* ]] &&
+        [[ $before != *"$SERENATIP"* ]] &&
         [[ $cli == antigravity || $before == *"$agents"* ]] || {
-          echo "$cli review of $c lost the worktree path or put it before the static sections"
+          echo "$cli review of $c lost the worktree path, put it before the static sections, or leaked Serena"
           exit 1
         }
     done; done'

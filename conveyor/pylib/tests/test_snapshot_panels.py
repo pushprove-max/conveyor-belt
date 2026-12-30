@@ -81,7 +81,6 @@ def _rich_fixture():
         standing=["first-test-retry"],
         pushCheck=True,
         lintCommands=[{"run": "ruff", "files": "*.py"}],
-        serena={"installed": True, "path": "/usr/bin/serena", "version": "1.0"},
         accounts=["acct-a"],
         limits=[{"account": "acct-a", "uses": ["build"], "pct": 42, "readAt": AT, "email": "a@example.com"}],
         inFlight=[{"account": "acct-a", "reviewAccount": "acct-b"}],

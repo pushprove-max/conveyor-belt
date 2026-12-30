@@ -933,7 +933,7 @@ class Load(unittest.TestCase):
             self.assertEqual(schema.load_control({**good, "suiteMachine": machine}).suiteMachine, machine)
         # Bug: load_control() took the rules but dropped the rule a newer engine added.
         self.assertEqual(schema.load_control(good).rules, good["rules"], "load_control dropped rules.laterRule")
-        for k, v in (("rules", {**seed["rules"], "push": "yes"}), ("rules", {"serena": ["lint"]}), ("cards", {"7": {"builder": {"model": 1}}}),
+        for k, v in (("rules", {**seed["rules"], "push": "yes"}), ("rules", {"split": "maybe"}), ("cards", {"7": {"builder": {"model": 1}}}),
                      ("cards", {"7": {"tester": choice}}), ("startHeld", [{"from": "1", "to": None}]), ("released", {"7": 5}),
                      ("released", {"7": {"at": "t"}}), ("onboarded", {"at": 1, "rules": []}),
                      ("suiteMachine", {"kind": "cloud"}),

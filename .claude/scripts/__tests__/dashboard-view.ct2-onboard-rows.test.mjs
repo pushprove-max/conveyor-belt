@@ -20,13 +20,13 @@ const asked = (w) => Array.from(box(w).querySelectorAll('.onboard-body .rules-ro
 const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 // A project whose record is control-defaults.json, every rule in it, and whose snapshot has each pack setting the
 // Rules panel draws (Done without asking, the Split limits, Test before a push, an account): no row is drawn off for an
-// older engine. Serena is not installed, so its row is drawn with every box off, as on a current engine without it.
+// older engine.
 function snap(onboarded) {
   const d = full();
   d.panels.rules.data.control = { ...clone(DEFAULTS), onboarded };
   const lim = (n) => ({ n, from: 'default' });
   Object.assign(d.panels.rules.data, { repoUrl: 'https://github.com/example/sample-project', standing: ['asked-fix'], pushCheck: true,
-    packSplit: { doneWhen: lim(4), files: lim(6), areas: lim(3), chars: lim(3000) }, accounts: ['second'], serena: { installed: false },
+    packSplit: { doneWhen: lim(4), files: lim(6), areas: lim(3), chars: lim(3000) }, accounts: ['second'],
     packReviews: { max: 3, min: 1, minorStop: true } });
   return d;
 }
@@ -124,14 +124,14 @@ async function walk(w) {
 // (the Lint check, Merge PR, the suite rules, the dollar limits...). For a record with every rule, it asks each row
 // the Rules panel draws but Reserved cores (the machine's), Outside issues and Why the last 50 cards stopped reviewing
 // (rows that set nothing), the five Self-heals rows and Release notes (set on the Rules tab after setup), in at most 7
-// steps; Finish records each rule asked. Also: Serena, not installed, has every box drawn off, and the box dropped it as
-// a rule of an older engine, though the record has the rule.
+// steps; Finish records each rule asked.
 test('v2 Setup: a record with every rule is asked each row the Rules panel draws, but cores, start-outside, reviewstops and the five Self-heals rows', async () => {
   const skipped = ['cores', 'start-outside', 'reviewstops', 'heals-check-first', 'heals-check-second', 'heals-fix-fixer', 'heals-fix-judge', 'heals-fix-second', 'relnotes'];
   const w = rulesPage();
   deliver(w, snap(null));
   const drawn = drawnRows(w).map((r) => r.dataset.rule);
-  assert.ok(['cores', 'lint', 'pr-merge', 'cardusd', 'standing-asked-fix', 'split-files', 'serena', ...skipped.slice(3)].every((k) => drawn.includes(k)), `the Rules panel draws each kind of row: ${drawn}`);
+  assert.ok(['cores', 'lint', 'pr-merge', 'cardusd', 'standing-asked-fix', 'split-files', ...skipped.slice(3)].every((k) => drawn.includes(k)), `the Rules panel draws each kind of row: ${drawn}`);
+  assert.ok(!drawn.includes('serena'), 'the Rules panel must not draw the retired serena row');
   assert.ok(steps(w).length <= 7, `at most 7 steps: ${steps(w)}`);
   const all = await walk(w);
   assert.deepEqual([...all].sort(), drawn.filter((k) => !skipped.includes(k)).sort(), `the box asks each Rules row except ${skipped.join(', ')}`);
@@ -574,19 +574,13 @@ test('v2 Setup: the pressed Off of a dollar row closes Other and its error, and 
   assert.equal(rowOf(w, 'dayusd').dataset.set, 'true', 'dayusd-0 after 0 refused in Other sets the row');
 });
 
-// Bugs: a click on a Serena box's name redrew the box before the box's change fired, so the click sent nothing. An
-// edit to the target of an ssh box already saved marked no draft (only a redraw did), so Keep as shown and Next set
+// Bugs: an edit to the target of an ssh box already saved marked no draft (only a redraw did), so Keep as shown and Next set
 // Release suite runs on with the old target saved and the new one lost.
-test('v2 Setup: a Serena box click sends, and an edit to a saved ssh box waits to be saved', async () => {
+test('v2 Setup: an edit to a saved ssh box waits to be saved', async () => {
   const d = snap(null);
-  d.panels.rules.data.serena = { installed: true, version: '1.0', path: '/usr/local/bin/serena' };
   d.panels.rules.data.control.suiteMachine = { kind: 'ssh', target: 'ci@old.example.com' };
   const w = rulesPage();
   deliver(w, d);
-  toStep(w, 'Models & AI');
-  const posts = await sent(w, () => act(box(w), 'serena-build').closest('label').querySelector('span').click());
-  assert.deepEqual(posts.map((p) => [p.action, p.args]), [['rules', ['serena=build']]], 'a click on the name of serena-build sends serena=build');
-  assert.equal(rowOf(w, 'serena').dataset.set, 'true', 'the saved serena-build click sets Serena');
   toStep(w, 'Testing & checks');
   const target = act(box(w), 'suite-ssh-target');
   target.value = 'ci@new.example.com'; target.dispatchEvent(new w.Event('input', { bubbles: true }));

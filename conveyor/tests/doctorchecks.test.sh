@@ -123,8 +123,8 @@ t_doctortools() {
     || fail "doctor with no jq, git or gh: $out"
 }
 # jq alone not on PATH, git there. Bugs caught: the pack check, read with jq, ran when git alone was found (it named
-# the pack missing); and the optional checks read with jq (Serena, the lean settings, auto-update, the loops) ran with
-# no jq, so each printed a line read from nothing ("note: serena is not installed", "ok: one Conveyor loop ...") in
+# the pack missing); and the optional checks read with jq (the lean settings, auto-update, the loops) ran with
+# no jq, so each printed a line read from nothing ("ok: one Conveyor loop ...") in
 # place of no line. A loop stands in, a bash running a file named conveyor.sh with serve on the case's host file (as
 # doctorloops finds one by its process, with no jq), so the loops check has a line to print when it runs.
 t_doctornojq() {
@@ -138,8 +138,8 @@ t_doctornojq() {
   [ "$rc" != 0 ] || fail "doctor passed with no jq: $out"
   grep -q '^not checked: the pack, its models' <<<"$out" && ! grep -q '^\(ok\|missing\): the pack' <<<"$out" \
     || fail "doctor with no jq but git checked the pack: $out"
-  ! grep -qi 'serena\|lean settings\|auto-update\|Conveyor loop' <<<"$out" \
-    || fail "doctor with no jq ran a check read with jq (Serena, lean settings, auto-update or loops): $(grep -i 'serena\|lean settings\|auto-update\|Conveyor loop' <<<"$out")"
+  ! grep -qi 'lean settings\|auto-update\|Conveyor loop' <<<"$out" \
+    || fail "doctor with no jq ran a check read with jq (lean settings, auto-update or loops): $(grep -i 'lean settings\|auto-update\|Conveyor loop' <<<"$out")"
 }
 # Bug caught: on macOS, conveyor.sh's p_path() takes Homebrew's prefix from the first gtimeout on the PATH that
 # without() gave: the case folder, with no gnubin folders, so p_tools() failed (or Homebrew's bin, with jq, came back),

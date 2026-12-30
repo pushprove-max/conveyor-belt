@@ -15,8 +15,8 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 
-# Issue 7, the rule Serena on for build and fix sessions with a stub serena on PATH (so a session that keeps Serena
-# shows it in its arguments), the builder model m, and card c7's worktree ($FXWT).
+# Issue 7, legacy rules.serena on build and fix sessions with a stub serena on PATH (so a session that failed to
+# retire Serena would show it in its arguments), the builder model m, and card c7's worktree ($FXWT).
 bpsetup() {
   serenacase '["build", "fix"]' serena; seatset model m; fx_wt : b.txt one
   issue 7 2026-01-01 > "$T/$CASE/issue7"
@@ -42,17 +42,16 @@ bprun() { # <name> <filter> [<step> <seat> [<brief file> <args file>]]
 bprec() { [ "$(cat "$T/$CASE/$1.bp")" = "$2" ] || fail "the $1 step line's buildPrompt is '$(cat "$T/$CASE/$1.bp")', not $2"; }
 
 # Bug it catches: a control record with buildPrompt full, or with no such key (each record before the rule), changed
-# a Claude build's start: its prompt (the full card rules), its arguments (all tools, Serena) or its settings.
+# a Claude build's start: its prompt (the full card rules), its arguments (all tools, no Serena after #4597) or its settings.
 t_buildpromptfull() {
   bpsetup
   bprun absent 'del(.buildPrompt)'; bprun full '.buildPrompt = "full"'; bprec absent full; bprec full full
-  # The tools it may not use: BUILDNOTOOLS, then each of Serena's write tools (SERENAWRITE, lib/serena.sh), as before:
-  # the whole list, so a full build that lost any Serena restriction fails here.
-  fx_in 'printf "%s" "$BUILDNOTOOLS$(printf ",mcp__serena__%s" "${SERENAWRITE[@]}")" > "$T/$CASE/notools"'
-  local nt; nt=$(cat "$T/$CASE/notools"); [[ $nt == ?*,mcp__serena__?* ]] || fail "BUILDNOTOOLS or SERENAWRITE could not be read (exit $RC): $nt"
+  # Serena is retired (#4597): even with legacy rules.serena set, a full build gets only BUILDNOTOOLS and no --mcp-config.
+  fx_in 'printf "%s" "$BUILDNOTOOLS" > "$T/$CASE/notools"'
+  local nt; nt=$(cat "$T/$CASE/notools"); [[ -n $nt && $nt != *mcp__serena__* ]] || fail "BUILDNOTOOLS could not be read or leaked Serena (exit $RC): $nt"
   [ "$(grep -o -- '--disallowedTools [^ ]*' "$T/$CASE/absent.args")" = "--disallowedTools $nt" ] \
-    && [ "$(sed -E 's/--disallowedTools [^ ]+/--disallowedTools D/' "$T/$CASE/absent.args")" = "-p --model m --effort medium --permission-mode bypassPermissions --disallowedTools D --setting-sources  --strict-mcp-config --settings WT.settings --mcp-config WT.mcp.json --output-format stream-json --verbose" ] \
-    || fail "a build with no buildPrompt key was not launched as before: $(cat "$T/$CASE/absent.args")"
+    && [ "$(sed -E 's/--disallowedTools [^ ]+/--disallowedTools D/' "$T/$CASE/absent.args")" = "-p --model m --effort medium --permission-mode bypassPermissions --disallowedTools D --setting-sources  --strict-mcp-config --settings WT.settings --output-format stream-json --verbose" ] \
+    || fail "a build with no buildPrompt key was not launched as before (without Serena): $(cat "$T/$CASE/absent.args")"
   cmp -s "$T/$CASE/absent.args" "$T/$CASE/full.args" && cmp -s "$T/$CASE/absent.settings" "$T/$CASE/full.settings" \
     || fail "buildPrompt full launched otherwise than no key: $(cat "$T/$CASE/full.args")"
   for k in absent full; do
