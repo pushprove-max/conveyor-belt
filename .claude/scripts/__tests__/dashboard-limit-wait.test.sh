@@ -71,7 +71,7 @@ collect
 # The wait is over: the next collect asks, and limit.json holds the reading.
 pass 31
 collect
-[ "$(asks)" = 2 ] && jq -e --arg r "$reset" '(.limit.readAt | fromdateiso8601) and
+[ "$(asks)" = 2 ] && jq -e --arg r "$reset" '(.limit.readAt | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) and
   .limit == {usedPct: 45, resetsAt: $r, reading: "fresh", readAt: .limit.readAt}' "$OUT/limit.json" >/dev/null \
   || fail "the first collect after the 429's wait did not write the reading to limit.json: asked $(asks), $(cat "$OUT/limit.json")"
 
