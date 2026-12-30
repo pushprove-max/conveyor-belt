@@ -30,6 +30,7 @@
 #include <limits.h>
 #include <stdarg.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -293,6 +294,13 @@ typedef struct { char *name; Command *body; } Variable;
 extern struct builtin static_shell_builtins[] BASH_API;
 extern char *shell_version_string(void) BASH_API;
 extern int last_command_exit_value BASH_API;
+extern void *temporary_env BASH_API;
+extern int posixly_correct BASH_API;
+extern void push_scope(int, void *) BASH_API;
+extern void pop_scope(int) BASH_API;
+extern void begin_unwind_frame(char *) BASH_API;
+extern void add_unwind_protect(void (*)(void *), void *) BASH_API;
+extern void run_unwind_frame(char *) BASH_API;
 typedef struct bucket { struct bucket *next; char *name; void *value; } Bucket;
 extern struct { Bucket **buckets; int size; } *shell_function_defs BASH_API;
 extern Variable *find_function(char *) BASH_API;
@@ -340,10 +348,23 @@ static int colon(Words *args) {
   return colon_run(args);
 }
 
+static void uw_pop_scope(void *arg) { pop_scope((int)(uintptr_t)arg); }
+
 static int source(Words *args) {
   char path[PATH_MAX] = "", *previous = loading;
+  int rc, scoped = 0;
   loading = path;
-  int rc = source_run(args);
+  if (temporary_env) {
+    // Bash checks b->run == source_builtin to keep temporary_env for the whole sourced file.
+    int is_special = &posixly_correct && posixly_correct;
+    push_scope(8, temporary_env); // VC_BLTNENV
+    temporary_env = NULL;
+    begin_unwind_frame("conveyor_source");
+    add_unwind_protect(uw_pop_scope, (void *)(uintptr_t)is_special);
+    scoped = 1;
+  }
+  rc = source_run(args);
+  if (scoped) run_unwind_frame("conveyor_source");
   loading = previous;
   if (!*path) return rc;
   // The label becomes a literal Bash word. Leave paths with expansions alone.
@@ -476,8 +497,10 @@ static void functions_init(void) {
   if (PySys_AddAuditHook && PyRun_SimpleString && PyArg_ParseTuple)
     PySys_AddAuditHook(audit, NULL);
   if (!static_shell_builtins || !shell_version_string || !&shell_function_defs || !find_function ||
-      !&last_command_exit_value || !make_bare_simple_command ||
-      !make_bare_word || !make_word_list || !command_connect || !dispose_command ||
+      !&last_command_exit_value || !&temporary_env || !push_scope || !pop_scope ||
+      !begin_unwind_frame || !add_unwind_protect || !run_unwind_frame ||
+      !make_bare_simple_command || !make_bare_word || !make_word_list ||
+      !command_connect || !dispose_command ||
       strncmp(shell_version_string(), "5.", 2)) return;
   shell = 1;
   for (struct builtin *b = static_shell_builtins; b->name; b++) {

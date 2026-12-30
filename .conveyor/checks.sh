@@ -42,7 +42,9 @@ cleanup() {
   scanners=$(jobs -p)
   if [ -n "$scanners" ]; then
     # Follow children even across sessions. Give all trees the same TERM grace period.
-    TESTACTS='' source conveyor/lib/testaction.sh
+    # Keep TESTACTS bound across sourced helpers when an older read tracer wraps source.
+    local TESTACTS=''
+    source conveyor/lib/testaction.sh
     for p in $scanners; do taend "$p" & done
   fi
   wait 2>/dev/null
