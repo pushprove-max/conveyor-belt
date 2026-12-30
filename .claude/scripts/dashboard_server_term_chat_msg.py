@@ -513,11 +513,7 @@ def _walk_nofollow_open(root_real, rel_path, *, max_bytes=None):
             os.close(fd)
 
 
-def open_validated_regular(path, allowed_roots, *, max_bytes=None):
-    """Validate path sits under an allowed root by dirfd walk with O_NOFOLLOW and S_ISREG."""
-    clean = _clean_path(path)
-    if clean is None:
-        raise ValueError('invalid transcript path')
+def _match_root(clean, allowed_roots):
     for root in allowed_roots:
         if not isinstance(root, str) or not root or not os.path.isabs(root):
             continue
@@ -525,24 +521,38 @@ def open_validated_regular(path, allowed_roots, *, max_bytes=None):
             root_real = os.path.realpath(root)
         except OSError:
             continue
-        rel = None
         for prefix in (root.rstrip('/') + '/', root_real.rstrip('/') + '/'):
             if clean.startswith(prefix):
                 rel = clean[len(prefix):]
-                break
-        if not rel:
-            continue
-        try:
-            return _walk_nofollow_open(root_real, rel, max_bytes=max_bytes)
-        except OSError as exc:
-            if exc.errno == errno.ELOOP:
-                raise ValueError('transcript path cannot traverse a symlink') from exc
-            if exc.errno == errno.ENXIO:
-                raise ValueError('transcript path is not a regular file') from exc
-            if exc.errno == errno.ENOENT:
-                raise FileNotFoundError(clean) from exc
-            raise ValueError(f'cannot open transcript path: {exc.strerror}') from exc
-    raise ValueError('transcript path is outside allowed roots')
+                if rel:
+                    return root_real, rel
+    return None
+
+
+def _path_under_roots(path, allowed_roots):
+    clean = _clean_path(path)
+    return clean is not None and _match_root(clean, allowed_roots) is not None
+
+
+def open_validated_regular(path, allowed_roots, *, max_bytes=None):
+    """Validate path sits under an allowed root by dirfd walk with O_NOFOLLOW and S_ISREG."""
+    clean = _clean_path(path)
+    if clean is None:
+        raise ValueError('invalid transcript path')
+    matched = _match_root(clean, allowed_roots)
+    if matched is None:
+        raise ValueError('transcript path is outside allowed roots')
+    root_real, rel = matched
+    try:
+        return _walk_nofollow_open(root_real, rel, max_bytes=max_bytes)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError('transcript path cannot traverse a symlink') from exc
+        if exc.errno == errno.ENXIO:
+            raise ValueError('transcript path is not a regular file') from exc
+        if exc.errno == errno.ENOENT:
+            raise FileNotFoundError(clean) from exc
+        raise ValueError(f'cannot open transcript path: {exc.strerror}') from exc
 
 
 def _oversized_events(oversized):

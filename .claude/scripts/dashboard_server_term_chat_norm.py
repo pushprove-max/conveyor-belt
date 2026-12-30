@@ -46,6 +46,7 @@ from dashboard_server_term_chat_msg import (
     _jsonl_chat_page,
     _mark_new_origins,
     _merge_tool_event,
+    _path_under_roots,
     _read_jsonl_forward,
     _read_jsonl_lines_before,
     _safe_session_id,
@@ -433,6 +434,8 @@ def _resolve_transcript_target(source, meta, *, claude_roots=None, codex_root=No
         roots = list(claude_roots) if claude_roots is not None else [
             os.path.join(os.environ.get('CLAUDE_CONFIG_DIR') or os.path.join(home, '.claude'), 'projects')]
         tpath = meta.get('transcriptPath')
+        if tpath and not _path_under_roots(tpath, roots):
+            tpath = None
         if not tpath:
             if not agent_sid:
                 raise FileNotFoundError('missing Claude session id')
@@ -450,10 +453,15 @@ def _resolve_transcript_target(source, meta, *, claude_roots=None, codex_root=No
         return tpath, roots, agent_sid or tpath
     if source == 'codex':
         croot = Path(codex_root) if codex_root is not None else Path(os.environ.get('CODEX_HOME') or os.path.join(home, '.codex'))
-        tpath = meta.get('transcriptPath') or (codex_find_fn(croot, agent_sid) if codex_find_fn else _find_codex_rollout(croot, agent_sid))
+        roots = [str(croot / 'sessions')]
+        tpath = meta.get('transcriptPath')
+        if tpath and not _path_under_roots(tpath, roots):
+            tpath = None
+        if not tpath:
+            tpath = codex_find_fn(croot, agent_sid) if codex_find_fn else _find_codex_rollout(croot, agent_sid)
         if not tpath:
             raise FileNotFoundError('Codex rollout transcript not found')
-        return tpath, [str(croot / 'sessions')], agent_sid or tpath
+        return tpath, roots, agent_sid or tpath
     if source == 'opencode':
         if not agent_sid:
             raise FileNotFoundError('missing OpenCode session id')
@@ -462,6 +470,8 @@ def _resolve_transcript_target(source, meta, *, claude_roots=None, codex_root=No
     if source == 'antigravity':
         roots = list(agy_roots) if agy_roots is not None else _default_agy_roots(home, time.time())
         tpath = meta.get('transcriptPath')
+        if tpath and not _path_under_roots(tpath, roots):
+            tpath = None
         if not tpath:
             if agent_sid and not _safe_session_id(agent_sid):
                 raise ValueError('invalid transcript path')
