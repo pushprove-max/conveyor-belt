@@ -225,10 +225,10 @@ test('phone Upload stays busy through touch refresh and Cancel cannot let a late
   const page = await boot({ width: 390, upload: opts => new Promise(resolve => pending.push({ opts, resolve })) });
   try {
     const { doc, touch, desktop, pick, adapters, bar, action } = page;
-    assert.equal(touch.previousElementSibling.dataset.touchKey, 'Keyboard');
+    assert.equal(touch.previousElementSibling.dataset.touchKey, 'Backspace');
     pick(touch);
     assert.equal(adapters[0].inputMode, 'none');
-    assert.equal(touch.previousElementSibling.getAttribute('aria-pressed'), 'false');
+    assert.equal(doc.querySelector('[data-touch-key="Keyboard"]').getAttribute('aria-pressed'), 'false');
     doc.querySelector('[data-touch-key="Ctrl"]').click();
     assert.ok(touch.disabled && desktop.disabled);
     assert.equal(action.textContent, 'Cancel');

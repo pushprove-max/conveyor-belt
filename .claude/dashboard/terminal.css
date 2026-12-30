@@ -1082,32 +1082,124 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   pointer-events: none;
 }
 
-/* Touch accessory bar (phone viewports <= 700px and coarse-pointer screens) */
-.touch-bar {
+/* Modifier badge strip (shown above the touch bar when Ctrl or Alt is armed/locked) */
+.mod-strip {
   display: none;
   z-index: 15;
   flex-shrink: 0;
   align-items: center;
-  gap: 5px;
-  padding: 6px 8px;
+  gap: 6px;
+  padding: 4px 8px;
   background: var(--chrome-bg);
   border-top: 1px solid var(--chrome-border);
-  overflow-x: auto;
-  scrollbar-width: none;
+  font: 11px var(--font);
+  color: var(--chrome-muted);
+}
+.mod-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mod-badge {
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid var(--accent);
+  background: var(--info-bg);
+  color: var(--accent);
+  font: 600 11px/1.35 var(--font);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.mod-badge.is-locked {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.mod-hint { margin-left: auto; color: var(--chrome-muted); white-space: nowrap; }
+
+/* Fixed 7x2 touch bar (phone viewports <= 700px and coarse-pointer screens) */
+.touch-bar {
+  display: none;
+  z-index: 15;
+  flex-shrink: 0;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  padding: 5px;
+  background: var(--chrome-bg);
+  border-top: 1px solid var(--chrome-border);
+  overflow-x: hidden;
 }
 .touch-key {
-  padding: 5px 10px;
-  border-radius: 6px;
-  font: 700 11.5px var(--mono);
+  min-height: 44px;
+  min-width: 0;
+  padding: 0 2px;
+  border-radius: 8px;
+  font: 600 11px/1.1 var(--font);
   background: var(--chrome-2);
   border: 1px solid var(--chrome-border);
   color: var(--chrome-text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  overflow: hidden;
   cursor: pointer;
-  flex-shrink: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
 }
 .touch-key:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
-.touch-key.on { background: var(--info-bg); color: var(--info); border-color: var(--info); }
+.touch-key.armed, .touch-key.on { background: var(--info-bg); color: var(--accent); border-color: var(--accent); }
+.touch-key.locked { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.touch-key.danger { color: var(--bad); }
 .touch-key:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Compact More bottom sheet for secondary touch terminal controls */
+.touch-more-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  background: var(--backdrop-modal);
+}
+.touch-more-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 45;
+  background: var(--chrome-2);
+  color: var(--chrome-text);
+  border-top: 1px solid var(--chrome-border);
+  border-radius: 16px 16px 0 0;
+  padding: 12px 12px max(12px, env(safe-area-inset-bottom));
+  box-shadow: var(--shadow-modal);
+  font-family: var(--font);
+}
+.touch-more-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.touch-more-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 6px 0 2px;
+}
+.touch-more-btn {
+  min-height: 42px;
+  min-width: 0;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-bg);
+  color: var(--chrome-text);
+  font: 600 12px var(--font);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.touch-more-btn.armed, .touch-more-btn.on { background: var(--info-bg); color: var(--accent); border-color: var(--accent); }
+.touch-more-btn.locked { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.touch-more-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.touch-more-done { min-height: 28px; padding: 0 10px; }
 
 /* Slim 26px bottom status bar */
 .sbar {
@@ -1415,7 +1507,8 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 
 @media (pointer: coarse) {
-  .touch-bar { display: flex; }
+  .mod-strip { display: flex; }
+  .touch-bar { display: grid; }
   .tbanner-close { width: 32px; height: 32px; }
 }
 
@@ -1429,13 +1522,14 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
     z-index: 35;
     border-left: 0;
   }
-  .touch-bar { display: flex; }
+  .mod-strip { display: flex; }
+  .touch-bar { display: grid; }
   .tbanner-close { width: 32px; height: 32px; }
   .gcanvas { padding: 10px 12px; font-size: 12px; }
   .shell-app.embedded .tbar-left { padding-right: 4px; margin-right: 2px; border-right: 0; }
   .shell-app.embedded .tbtn { height: 24px; padding: 0 6px; }
-  .shell-app.embedded .touch-bar { padding: 4px 6px; gap: 4px; }
-  .shell-app.embedded .touch-key { padding: 4px 8px; font-size: 11px; }
+  .shell-app.embedded .touch-bar { padding: 4px 6px; gap: 3px; }
+  .shell-app.embedded .touch-key { min-height: 44px; font-size: 11px; }
   .shell-app.embedded .sbar { height: 22px; padding: 0 8px; font-size: 11px; }
   .tbar {
     height: auto;

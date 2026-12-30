@@ -600,30 +600,37 @@ test('phone viewport collapses rail into toggleable sheet and touch keys emit AN
     const sent = () => sockets[0].sent.map((x) => JSON.parse(x));
     const start = sockets[0].sent.length;
 
-    // Bug it catches (#3837): Enter must appear immediately after the Right (→) button in the touch key row.
+    // Fixed 7x2 touch bar order: Row 1 (KB, Esc, Ctrl, ^C, Tab, Paste, More), Row 2 (←, ↓, ↑, →, ⌫, Upload, Enter).
     const touchBtns = [...doc.querySelectorAll('#touch-bar .touch-key')];
-    const rightIdx = touchBtns.indexOf(keyBtn('Right'));
-    assert.ok(rightIdx >= 0);
-    assert.equal(touchBtns[rightIdx + 1], keyBtn('Enter'));
+    assert.deepEqual(
+      touchBtns.map((b) => b.dataset.touchKey),
+      ['Keyboard', 'Esc', 'Ctrl', 'CtrlC', 'Tab', 'Paste', 'More', 'Left', 'Down', 'Up', 'Right', 'Backspace', 'Upload', 'Enter'],
+    );
+    assert.equal(keyBtn('Keyboard').textContent.trim(), 'KB');
+    assert.equal(keyBtn('CtrlC').textContent.trim(), '^C');
+    assert.equal(keyBtn('Backspace').textContent.trim(), '⌫');
     assert.equal(keyBtn('Right').textContent.trim(), '→');
     assert.equal(keyBtn('Enter').textContent.trim(), 'Enter');
 
-    // Bug it catches (#3837): tapping Enter on a connected session must send '\r' as userInput.
-    // Esc, Tab, the four arrow keys, and Enter emit standard bytes as userInput JSON frames.
+    // Esc, Tab, CtrlC, arrows, Backspace, and Enter emit standard bytes as userInput JSON frames.
     keyBtn('Esc').click();
     keyBtn('Tab').click();
+    keyBtn('CtrlC').click();
     keyBtn('Up').click();
     keyBtn('Down').click();
     keyBtn('Left').click();
     keyBtn('Right').click();
+    keyBtn('Backspace').click();
     keyBtn('Enter').click();
     assert.deepEqual(sent().slice(start), [
       { type: 'userInput', data: '\x1b' },
       { type: 'userInput', data: '\t' },
+      { type: 'userInput', data: '\x03' },
       { type: 'userInput', data: '\x1b[A' },
       { type: 'userInput', data: '\x1b[B' },
       { type: 'userInput', data: '\x1b[D' },
       { type: 'userInput', data: '\x1b[C' },
+      { type: 'userInput', data: '\x7f' },
       { type: 'userInput', data: '\r' },
     ]);
 
@@ -636,7 +643,7 @@ test('phone viewport collapses rail into toggleable sheet and touch keys emit AN
     assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(ctrlBtn.classList.contains('on'), false);
     adapters[0].emitInput('c');
-    assert.deepEqual(sent().slice(start + 7), [
+    assert.deepEqual(sent().slice(start + 9), [
       { type: 'userInput', data: '\x03' },
       { type: 'userInput', data: 'c' },
     ]);
@@ -803,9 +810,9 @@ test('terminal.css hides Split below 1100px, makes rail toggleable at 701-820px,
   assert.match(cssAt(820, sheet), /\.shell-app\.rail-sheet-open\s+\.srail\s*\{\s*display:\s*flex;/);
   assert.match(tablet, /\.btn-rail\s*\{\s*display:\s*inline-flex;/);
   assert.doesNotMatch(tabletWide, /\.shell-app\.rail-sheet-open\s+\.srail\s*\{\s*display:\s*flex;/);
-  assert.match(phone, /\.touch-bar\s*\{[^}]*display:\s*flex;/);
+  assert.match(phone, /\.touch-bar\s*\{[^}]*display:\s*grid;/);
   assert.match(phone, /\.shell-app\.rail-sheet-open\s+\.srail\s*\{\s*display:\s*flex;/);
-  assert.doesNotMatch(abovePhone, /\.touch-bar\s*\{[^}]*display:\s*flex;/);
+  assert.doesNotMatch(abovePhone, /\.touch-bar\s*\{[^}]*display:\s*(?:flex|grid);/);
   assert.doesNotMatch(sheet, /\.touch-bar\s*\{[^}]*position:\s*sticky;/);
 });
 
@@ -2542,6 +2549,366 @@ test('split mode collapses rail by default, toggles rail without exiting split, 
     assert.equal(pane3.hidden, true);
     assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-3"]'));
     assert.equal(calls.some((c) => c.url === '/api/terms/kill'), false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4503 D1): touch bar regresses to horizontal scrolling, <44px targets, or misses 7x2 grid layout.
+test('terminal.css configures .touch-bar as a fixed 7x2 grid with >=44px targets and zero horizontal overflow', () => {
+  const sheet = read('terminal.css');
+  const phone = cssAt(390, sheet);
+  assert.match(phone, /\.touch-bar\s*\{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\);/);
+  assert.match(phone, /\.touch-bar\s*\{[^}]*overflow-x:\s*hidden;/);
+  assert.match(phone, /\.touch-key\s*\{[^}]*min-height:\s*44px;/);
+  assert.match(phone, /\.mod-strip\s*\{[^}]*display:\s*flex;/);
+});
+
+// Bug it catches (#4503 D2, D3): More sheet raised the soft keyboard, omitted controls, lost Alt/Ctrl badges on close,
+// or failed to arm/lock/clear sticky Ctrl and Alt on double-tap, badge dismiss, session switch, and disconnect.
+test('More sheet opens without soft keyboard, wires all 9 controls, and keeps sticky Ctrl/Alt badges across close', async () => {
+  const sessions = [
+    { id: 's-m1', kind: 'shell-local', repo: 'api', label: 'api shell', attachCommand: "tmux attach -t '=s-m1'" },
+    { id: 's-m2', kind: 'shell-local', repo: 'web', label: 'web shell', attachCommand: "tmux attach -t '=s-m2'" },
+  ];
+  const writes = [];
+  const page = await bootTerminalPage({
+    width: 390,
+    clipboard: { writeText: async (text) => { writes.push(text); } },
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (target === '/api/terms/ticket' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${sessionId}`, sessionId, expiresIn: 15 });
+      }
+      if (target.endsWith('/history?lines=2000') && method === 'GET') {
+        return jsonResp({ lines: ['hist-1'], alternateOn: false });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-m1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const moreBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="More"]');
+    const ctrlBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Ctrl"]');
+    const sheet = doc.getElementById('touch-more-sheet');
+    const modStrip = doc.getElementById('touch-mod-strip');
+    const moreKey = (id) => sheet.querySelector(`.touch-more-btn[data-touch-key="${id}"]`);
+    const sent = () => sockets[0].sent.map((x) => JSON.parse(x)).filter((m) => m.type === 'userInput').map((m) => m.data);
+
+    // Opening More must not focus textarea or raise the soft keyboard.
+    const focusBefore = adapters[0].focusCalls;
+    moreBtn.click();
+    assert.equal(sheet.hidden, false);
+    assert.equal(moreBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(adapters[0].inputMode, 'none');
+    assert.equal(adapters[0].focusCalls, focusBefore);
+    assert.deepEqual(
+      [...sheet.querySelectorAll('.touch-more-btn[data-touch-key]')].map((b) => b.dataset.touchKey),
+      ['Alt', 'ShiftTab', 'CtrlD', 'Copy', 'Find', 'History', 'Display', 'Reset', 'Attach'],
+    );
+
+    // Alt arms on 1 tap, locks on 2nd tap within 400ms, and its badge remains visible after closing More.
+    const origNow = w.Date.now;
+    let fakeNow = 1000;
+    w.Date.now = () => fakeNow;
+    try {
+      moreKey('Alt').click();
+      assert.equal(moreKey('Alt').classList.contains('armed'), true);
+      assert.equal(modStrip.hidden, false);
+      assert.match(modStrip.textContent, /Alt · armed/);
+      fakeNow = 1250;
+      moreKey('Alt').click();
+      assert.equal(moreKey('Alt').classList.contains('locked'), true);
+      assert.match(modStrip.textContent, /Alt · locked/);
+      doc.getElementById('touch-more-done').click();
+      assert.equal(sheet.hidden, true);
+      assert.equal(modStrip.hidden, false);
+      assert.match(modStrip.textContent, /Alt · locked/);
+      assert.equal(adapters[0].focusCalls, focusBefore);
+
+      // Locked Alt prefixes repeated characters until badge dismiss clears it.
+      adapters[0].emitInput('f');
+      adapters[0].emitInput('b');
+      assert.deepEqual(sent().slice(-2), ['\x1bf', '\x1bb']);
+      modStrip.querySelector('[data-mod-clear="Alt"]').click();
+      assert.equal(modStrip.hidden, true);
+
+      // Ctrl: arm, wait >400ms -> tap clears; arm + double-tap <=400ms -> lock; tap when locked -> clear.
+      fakeNow = 2000;
+      ctrlBtn.click();
+      assert.equal(ctrlBtn.classList.contains('armed'), true);
+      fakeNow = 2500;
+      ctrlBtn.click();
+      assert.equal(ctrlBtn.classList.contains('on'), false);
+      assert.equal(modStrip.hidden, true);
+
+      fakeNow = 3000;
+      ctrlBtn.click();
+      fakeNow = 3300;
+      ctrlBtn.click();
+      assert.equal(ctrlBtn.classList.contains('locked'), true);
+      adapters[0].emitInput('c');
+      adapters[0].emitInput('d');
+      assert.deepEqual(sent().slice(-2), ['\x03', '\x04']);
+      assert.equal(ctrlBtn.classList.contains('locked'), true);
+      ctrlBtn.click();
+      assert.equal(ctrlBtn.classList.contains('on'), false);
+      assert.equal(modStrip.hidden, true);
+
+      // Verify remaining More controls: ShiftTab, CtrlD, Copy, Find, History, Display, Reset, Attach.
+      moreBtn.click();
+      moreKey('ShiftTab').click();
+      assert.equal(sheet.hidden, true);
+      moreBtn.click();
+      moreKey('CtrlD').click();
+      assert.deepEqual(sent().slice(-2), ['\x1b[Z', '\x04']);
+
+      adapters[0].selectedText = 'picked';
+      moreBtn.click();
+      moreKey('Copy').click();
+      await settle();
+      assert.equal(writes.at(-1), 'picked');
+
+      moreBtn.click();
+      moreKey('Attach').click();
+      await settle();
+      assert.equal(writes.at(-1), "tmux attach -t '=s-m1'");
+
+      moreBtn.click();
+      moreKey('Reset').click();
+      assert.equal(adapters[0].resetModesCalls, 1);
+
+      moreBtn.click();
+      moreKey('Display').click();
+      assert.equal(doc.getElementById('display-popover').hidden, false);
+      doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      assert.equal(doc.getElementById('display-popover').hidden, true);
+
+      moreBtn.click();
+      moreKey('Find').click();
+      assert.equal(doc.getElementById('find-bar').hidden, false);
+      doc.getElementById('btn-find-close').click();
+
+      moreBtn.click();
+      moreKey('History').click();
+      await settle();
+      assert.equal(doc.getElementById('history-ov').hidden, false);
+      doc.getElementById('btn-history-close').click();
+
+      // Session switch clears armed/locked modifiers.
+      fakeNow = 4000;
+      ctrlBtn.click();
+      assert.equal(modStrip.hidden, false);
+      doc.getElementById('term-next').click();
+      await settle();
+      await settle();
+      sockets[1].open();
+      assert.equal(modStrip.hidden, true);
+      assert.equal(ctrlBtn.classList.contains('on'), false);
+
+      // Disconnect clears armed/locked modifiers.
+      fakeNow = 5000;
+      ctrlBtn.click();
+      fakeNow = 5200;
+      ctrlBtn.click();
+      assert.equal(modStrip.hidden, false);
+      doc.getElementById('btn-sbar-disconnect').click();
+      assert.equal(modStrip.hidden, true);
+      assert.equal(ctrlBtn.classList.contains('on'), false);
+    } finally {
+      w.Date.now = origNow;
+    }
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4503 D4): arrows/Backspace failed to repeat at 400ms/45ms or leaked timers after >8px move,
+// pointerup, pointercancel, blur, or opening More.
+test('arrows and Backspace repeat after 400ms every 45ms and cancel cleanly on slop, release, cancel, blur, or More open', async () => {
+  const sessions = [{ id: 's-rep', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const page = await bootLayoutPage({ width: 390, sessions });
+  try {
+    const { w, doc, sockets } = page;
+    const timers = installFakeTimers(w);
+    const origSetInterval = w.setInterval;
+    const origClearInterval = w.clearInterval;
+    const intervals = [];
+    let nextIntId = 1000;
+    w.setInterval = (fn, ms) => {
+      const rec = { id: nextIntId++, fn, ms, cleared: false };
+      intervals.push(rec);
+      return rec.id;
+    };
+    w.clearInterval = (id) => {
+      const rec = intervals.find((t) => t.id === id);
+      if (rec) rec.cleared = true;
+    };
+    const fireTimeout = (ms) => {
+      const active = [...timers.timers].filter((t) => !t.cleared && t.ms === ms);
+      for (const t of active) {
+        t.cleared = true;
+        t.fn();
+      }
+    };
+    const fireInterval = () => {
+      for (const rec of [...intervals]) {
+        if (!rec.cleared) rec.fn();
+      }
+    };
+    const mkPointer = (type, extra = {}) => new w.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...extra });
+    try {
+      doc.querySelector('#srail-list .sitem[data-session-id="s-rep"]').click();
+      await settle();
+      await settle();
+      sockets[0].open();
+
+      const keyBtn = (id) => doc.querySelector(`.touch-key[data-touch-key="${id}"]`);
+      const sent = () => sockets[0].sent.map((x) => JSON.parse(x)).filter((m) => m.type === 'userInput').map((m) => m.data);
+
+      // Hold Backspace: 400ms delay, 45ms repeat, cancels on pointerup, trailing click suppressed.
+      const bs = keyBtn('Backspace');
+      bs.dispatchEvent(mkPointer('pointerdown', { clientX: 10, clientY: 10 }));
+      assert.equal(sent().length, 0);
+      fireTimeout(400);
+      assert.deepEqual(sent(), ['\x7f']);
+      assert.equal(intervals.at(-1).ms, 45);
+      fireInterval();
+      fireInterval();
+      assert.deepEqual(sent(), ['\x7f', '\x7f', '\x7f']);
+      w.dispatchEvent(mkPointer('pointerup', { clientX: 10, clientY: 10 }));
+      fireInterval();
+      assert.equal(sent().length, 3);
+      bs.click();
+      assert.equal(sent().length, 3, 'trailing click after hold-repeat must be suppressed');
+
+      // Movement beyond 8px cancels pending repeat.
+      const left = keyBtn('Left');
+      left.dispatchEvent(mkPointer('pointerdown', { clientX: 10, clientY: 10 }));
+      w.dispatchEvent(mkPointer('pointermove', { clientX: 19, clientY: 10 }));
+      fireTimeout(400);
+      assert.equal(sent().length, 3);
+
+      // pointercancel cancels pending repeat.
+      left.dispatchEvent(mkPointer('pointerdown', { clientX: 10, clientY: 10 }));
+      w.dispatchEvent(mkPointer('pointercancel'));
+      fireTimeout(400);
+      assert.equal(sent().length, 3);
+
+      // window blur cancels active repeat.
+      const right = keyBtn('Right');
+      right.dispatchEvent(mkPointer('pointerdown', { clientX: 10, clientY: 10 }));
+      fireTimeout(400);
+      assert.equal(sent().length, 4);
+      w.dispatchEvent(new w.Event('blur'));
+      fireInterval();
+      assert.equal(sent().length, 4);
+
+      // Opening More cancels active repeat.
+      const up = keyBtn('Up');
+      up.dispatchEvent(mkPointer('pointerdown', { clientX: 10, clientY: 10 }));
+      fireTimeout(400);
+      assert.equal(sent().length, 5);
+      keyBtn('More').click();
+      fireInterval();
+      assert.equal(sent().length, 5);
+
+      // Subsequent normal tap after repeat still works.
+      doc.getElementById('touch-more-done').click();
+      bs.click();
+      assert.equal(sent().length, 6);
+    } finally {
+      w.setInterval = origSetInterval;
+      w.clearInterval = origClearInterval;
+    }
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (E1): mousedown on #touch-more-sheet, #touch-mod-badges, or #touch-more-backdrop blurred
+// term.textarea while keyboardOpen was true, closing the soft keyboard before click ran.
+test('More sheet, modifier badges, and backdrop prevent mousedown blur while keyboardOpen is true', async () => {
+  const sessions = [{ id: 's-md1', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const page = await bootLayoutPage({ width: 390, sessions });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-md1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const kbdBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Keyboard"]');
+    const moreBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="More"]');
+    const sheet = doc.getElementById('touch-more-sheet');
+    const backdrop = doc.getElementById('touch-more-backdrop');
+    const doneBtn = doc.getElementById('touch-more-done');
+    const moreKey = (id) => sheet.querySelector(`.touch-more-btn[data-touch-key="${id}"]`);
+    const fireMouseDown = (el) => {
+      const ev = new w.MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+
+    const origNow = w.Date.now;
+    let fakeNow = 1000;
+    w.Date.now = () => fakeNow;
+    try {
+      // Open More and arm Alt to render a modifier badge.
+      moreBtn.click();
+      moreKey('Alt').click();
+      const badge = doc.querySelector('#touch-mod-badges [data-mod-clear="Alt"]');
+      assert.ok(badge);
+
+      // With keyboardOpen=false, mousedown is not prevented.
+      assert.equal(fireMouseDown(moreKey('Alt')), false);
+      assert.equal(fireMouseDown(moreKey('ShiftTab')), false);
+      assert.equal(fireMouseDown(moreKey('CtrlD')), false);
+      assert.equal(fireMouseDown(doneBtn), false);
+      assert.equal(fireMouseDown(badge), false);
+      assert.equal(fireMouseDown(backdrop), false);
+
+      // With keyboardOpen=true, enabled sheet buttons, badges, and backdrop prevent default;
+      // sheet background and disabled buttons do not.
+      kbdBtn.click();
+      assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+      assert.equal(adapters[0].inputMode, 'text');
+      assert.equal(fireMouseDown(moreKey('Alt')), true);
+      assert.equal(fireMouseDown(moreKey('ShiftTab')), true);
+      assert.equal(fireMouseDown(moreKey('CtrlD')), true);
+      assert.equal(fireMouseDown(doneBtn), true);
+      assert.equal(fireMouseDown(badge), true);
+      assert.equal(fireMouseDown(backdrop), true);
+      assert.equal(fireMouseDown(sheet), false);
+      moreKey('ShiftTab').disabled = true;
+      assert.equal(fireMouseDown(moreKey('ShiftTab')), false);
+      moreKey('ShiftTab').disabled = false;
+
+      // Clicking Alt (locks within 400ms) and dismissing the badge after prevented mousedown
+      // keeps keyboardOpen true and focuses the terminal entry on Alt.
+      fakeNow = 1200;
+      const focusBefore = adapters[0].focusCalls;
+      moreKey('Alt').click();
+      assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+      assert.equal(adapters[0].inputMode, 'text');
+      assert.equal(adapters[0].focusCalls > focusBefore, true);
+      const activeBadge = doc.querySelector('#touch-mod-badges [data-mod-clear="Alt"]');
+      assert.ok(activeBadge);
+      activeBadge.click();
+      assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+      assert.equal(adapters[0].inputMode, 'text');
+    } finally {
+      w.Date.now = origNow;
+    }
   } finally {
     page.close();
   }

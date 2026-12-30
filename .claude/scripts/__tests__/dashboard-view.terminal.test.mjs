@@ -4262,10 +4262,11 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
   });
   try {
     const { doc, sockets, adapters } = page;
-    const copyBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Copy"]');
+    const moreBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="More"]');
+    const copyBtn = doc.querySelector('#touch-more-sheet .touch-more-btn[data-touch-key="Copy"]');
     const ctrlBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Ctrl"]');
     const notice = doc.getElementById('term-notice');
-    assert.ok(copyBtn, 'expected Copy button in #touch-bar');
+    assert.ok(copyBtn, 'expected Copy button in #touch-more-sheet');
     assert.equal(copyBtn.disabled, true);
 
     doc.querySelector('#srail-list .sitem[data-session-id="s-m1"] .sitem-sel').click();
@@ -4275,6 +4276,7 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
     assert.equal(copyBtn.disabled, false);
 
     // Tapping Copy with empty selection shows guidance and skips clipboard write.
+    moreBtn.click();
     copyBtn.click();
     await settle();
     assert.deepEqual(writes, []);
@@ -4286,6 +4288,7 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
     ctrlBtn.click();
     assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'true');
     adapters[0].selectedText = 'hello from touch';
+    moreBtn.click();
     copyBtn.click();
     await settle();
     assert.deepEqual(writes, ['hello from touch']);
@@ -4296,6 +4299,7 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
     // Rejected clipboard write shows error notice.
     writeMode = 'reject';
     adapters[0].selectedText = 'denied text';
+    moreBtn.click();
     copyBtn.click();
     await settle();
     assert.equal(notice.textContent, 'Clipboard write is unavailable. Allow clipboard access and try again.');
@@ -4303,6 +4307,7 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
     // Stale async clipboard completion after switching tabs does not overwrite the new tab's notice.
     writeMode = 'pending';
     adapters[0].selectedText = 'stale text';
+    moreBtn.click();
     copyBtn.click();
     await settle();
     doc.getElementById('term-next').click();
@@ -4317,6 +4322,7 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
     // Missing clipboard API shows unavailable notice without throwing.
     Object.defineProperty(page.w.navigator, 'clipboard', { configurable: true, value: undefined });
     adapters[1].selectedText = 'no api text';
+    moreBtn.click();
     copyBtn.click();
     await settle();
     assert.equal(notice.textContent, 'Clipboard write is unavailable. Allow clipboard access and try again.');

@@ -177,7 +177,7 @@
     termUi.clearEntryTouchSelection(entry);
     if (els.sendkeyMenu.open) termUi.setSendkeyOpen(els, false);
     if (typeof actions.closeMenus === 'function') actions.closeMenus();
-    termUi.setCtrlArmed(ctx, false);
+    window.DASH_TERM_TOUCHBAR.clearAllModifiers(ctx);
     ui.searchOpen = true;
     window.DASH_TERM_UPLOAD.syncUpload(ctx);
     ui.searchSessionId = entry.id;
@@ -261,6 +261,7 @@
     findNextPrevDir,
     formatFindStatus,
     syncFindUi,
+    openSearch,
     handleShortcut,
     handleEscape,
     wireFindEvents,

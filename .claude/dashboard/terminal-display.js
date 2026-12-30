@@ -356,6 +356,7 @@
       copySessionId: () => copySessionId(ctx),
       copyAttachCommand: () => copyAttachCommand(ctx),
       resetActiveTerminal: () => resetActiveTerminal(ctx),
+      openDisplay: () => setDisplayOpen(ctx, true, false),
       closeMenus: () => {
         setDisplayOpen(ctx, false, false);
         setMoreOpen(ctx.els, false);
@@ -391,6 +392,9 @@
       display,
       context,
       syncMoreMenu: () => display.syncMoreMenu(),
+      openDisplay: () => display.openDisplay(),
+      copyAttachCommand: () => display.copyAttachCommand(),
+      resetActiveTerminal: () => display.resetActiveTerminal(),
       applyToEntry: (entry) => display.applyToEntry(entry),
       handleZoomShortcut: (ev) => display.handleZoomShortcut(ev),
       closeMenus: () => { display.closeMenus(); context.close(false); },

@@ -184,6 +184,10 @@ test('touch key maps, ctrlByteForChar, viewport thresholds, and pickSplitPair en
   assert.equal(ui.isRailSheetViewport(821), false);
   assert.equal(ui.touchBytesForKey('Esc'), '\x1b');
   assert.equal(ui.touchBytesForKey('Tab'), '\t');
+  assert.equal(ui.touchBytesForKey('CtrlC'), '\x03');
+  assert.equal(ui.touchBytesForKey('Backspace'), '\x7f');
+  assert.equal(ui.touchBytesForKey('ShiftTab'), '\x1b[Z');
+  assert.equal(ui.touchBytesForKey('CtrlD'), '\x04');
   assert.equal(ui.touchBytesForKey('Up'), '\x1b[A');
   assert.equal(ui.touchBytesForKey('Down'), '\x1b[B');
   assert.equal(ui.touchBytesForKey('Left'), '\x1b[D');
@@ -191,6 +195,7 @@ test('touch key maps, ctrlByteForChar, viewport thresholds, and pickSplitPair en
   // Bug it catches (#3837): Enter touch key must map to '\r'.
   assert.equal(ui.touchBytesForKey('Enter'), '\r');
   assert.equal(ui.touchBytesForKey('Ctrl'), null);
+  assert.equal(ui.touchBytesForKey('More'), null);
   assert.equal(ui.touchBytesForKey('toString'), null);
   assert.equal(ui.ctrlByteForChar('c'), '\x03');
   assert.equal(ui.ctrlByteForChar('C'), '\x03');

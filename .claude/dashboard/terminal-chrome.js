@@ -709,7 +709,9 @@
     const historyOpen = actions.isHistoryOpen();
     setElInert(els.panes, on);
     setElInert(els.paneHost, historyOpen);
+    setElInert(els.touchModStrip, on);
     setElInert(els.touchBar, on);
+    setElInert(els.touchMoreSheet, on);
     setElInert(els.tbar, pulseSheet || rail);
     setElInert(els.srail, pulseSheet);
     setElInert(els.sbar, pulseSheet || rail);

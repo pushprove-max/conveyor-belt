@@ -218,7 +218,7 @@ shows the host name, **remote** or **local**.
   match. Select `Aa` to match case, or `.*` to search by regular expression. The search bar limits queries to 500
   characters. Invalid regular expressions show **Invalid regex** without stopping the terminal. Press `Escape` or
   select **×** to close the strip and clear highlights. Focus returns to the terminal, or to the **Find** button on
-  phones and touch screens when **Keyboard** is off.
+  phones and touch screens when **KB** is off.
 - **Display** opens a preferences popover stored in this browser under `conveyor-terminal-prefs-1`. Changes apply
   live to open panes and stay after a reload.
   - **Palette** picks **Follow Board**, **Light**, or **Dark**. Both **Light** and **Dark** use curated 16-color
@@ -322,7 +322,7 @@ shows the host name, **remote** or **local**.
   hides while you drag and returns when you lift your finger. Tap **Copy** beside the selection to copy it and clear
   the selection (if the clipboard refuses, a notice says so and the selection stays). Tap elsewhere on the terminal to
   clear the selection without sending input. Changing sessions, resizing, opening a modal, **Find**, **History**, or
-  ending the session also clears it. The **Copy** key in the touch bar copies the same selection.
+  ending the session also clears it. The **Copy** button in **More** on the touch bar copies the same selection.
 - Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
   ignores OSC 52 read queries (`?`), so it never reads your browser clipboard or replies to the pane. tmux uses
   `set-clipboard on` to allow plain program OSC 52 writes, so tmux answers `?` locally from its own top paste buffer.
@@ -365,20 +365,28 @@ shows the host name, **remote** or **local**.
   show both panes again. Open the pane **⋯** menu to **Replace session…** or **Remove from split**; both leave the
   former session running. Entering **Split** collapses the session rail, and **◧** toggles it open again without
   closing **Split**.
-- On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
-  **Keyboard**, **Upload**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**.
-  Tap **Upload** to choose files without opening the keyboard. Tap **Paste** for text, images or other files.
-  If the browser blocks clipboard access or returns
-  no text or image, the **Paste text** dialog opens. It shows the reason and a **Paste here** field. Paste into the field
-  to send text or files at once, or enter text from the keyboard and select **Send to terminal**. If the session is
-  no longer active or connected, the dialog stays open with your text and shows an error. **Cancel**, **Close** and
-  Escape close the dialog without sending and clear the field. On those screens, the terminal keeps
-  the on-screen keyboard closed by default so tapping tmux controls or touch-bar keys does not open it. Select
-  **Keyboard** to open the on-screen keyboard and focus the terminal. Both the **Terminal** tab and standalone
-  `/terminal` shrink to fit above the on-screen keyboard. Select **Keyboard** again to close it. Opening
-  **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns **Keyboard** off. Closing the system
-  keyboard also turns **Keyboard** off so other buttons do not reopen it. On phones (700 pixels wide or
-  less), the terminal also uses smaller text. When embedded in the Board, the terminal bars are more compact.
+- On phones (700 pixels wide or less) and touch screens (coarse pointer), a fixed 7×2 touch bar above the status line
+  does not scroll horizontally. Row 1 has **KB**, **Esc**, **Ctrl**, **^C**, **Tab**, **Paste** and **More**. Row 2 has
+  the arrow keys (**←**, **↓**, **↑**, **→**), **⌫**, **Upload** and **Enter**. Tap **^C** to send `0x03` directly,
+  or tap **⌫** to send `0x7f` directly. Tap **Upload** to choose files without opening the keyboard. Tap **Paste**
+  for text, images or other files. If the browser blocks clipboard access or returns no text or image, the
+  **Paste text** dialog opens. It shows the reason and a **Paste here** field. Paste into the field to send text or
+  files at once, or enter text from the keyboard and select **Send to terminal**. If the session is no longer active
+  or connected, the dialog stays open with your text and shows an error. **Cancel**, **Close** and Escape close the
+  dialog without sending and clear the field.
+- Tap **More** on the touch bar to open **More Controls** without opening the on-screen keyboard. It provides **Alt**,
+  **⇧Tab**, **Ctrl+D**, **Copy**, **Find**, **History**, **Display**, **Reset** and **Attach cmd**. Tap **Ctrl** or
+  **Alt** once to arm it for the next key press. Tap it again within 400 ms to lock it, or tap a locked modifier to
+  clear it. A badge strip above the touch bar shows armed or locked modifiers, so **Alt** stays visible after you close
+  **More**. Tap a badge to clear that modifier. Switching sessions or disconnecting clears both modifiers. Press and
+  hold an arrow key or **⌫** to repeat it. Repeat starts after 400 ms and runs every 45 ms. Moving your finger more
+  than 8 px, releasing or canceling the touch, leaving the window, hiding the tab, or opening **More** cancels repeat.
+- On phones and touch screens, the terminal keeps the on-screen keyboard closed by default so tapping tmux controls or
+  touch-bar keys does not open it. Select **KB** to open the on-screen keyboard and focus the terminal. Both the
+  **Terminal** tab and standalone `/terminal` shrink to fit above the on-screen keyboard. Select **KB** again to close
+  it. Opening **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns **KB** off. Closing the
+  system keyboard also turns **KB** off so other buttons do not reopen it. On phones (700 pixels wide or less), the
+  terminal also uses smaller text. When embedded in the Board, the terminal bars are more compact.
 - At 700 pixels wide or less, a switcher below the toolbar takes the place of the tabs. It shows the open project,
   the kind of terminal, the CLI, the state and the position in the list. An amber count shows how many other
   terminals need input. The arrows and desktop tabs follow the project order in the list.
@@ -436,7 +444,7 @@ inside the Board tab, the **Pulse** toggle stays hidden and a saved dock state d
 - If your Board session expires (`401`), the dock displays **Board session expired (401)** with a **Sign in again** link.
   Live terminal sessions stay connected.
 - Changing the light or dark theme updates the dock immediately. Closing Pulse removes the iframe and restores focus
-  to the active terminal, or to the **Pulse** button on phones and touch screens when **Keyboard** is off.
+  to the active terminal, or to the **Pulse** button on phones and touch screens when **KB** is off.
 
 ### Mermaid diagrams
 

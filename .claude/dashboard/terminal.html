@@ -257,20 +257,46 @@
     </aside>
   </div>
 
+  <div class="mod-strip" id="touch-mod-strip" role="status" aria-live="polite" hidden>
+    <div class="mod-badges" id="touch-mod-badges"></div>
+    <span class="mod-hint">Tap badge to clear</span>
+  </div>
+
   <div class="touch-bar" id="touch-bar" role="toolbar" aria-label="Touch terminal keys">
-    <button type="button" class="touch-key" data-touch-key="Keyboard" aria-label="Toggle keyboard" aria-pressed="false" disabled>Keyboard</button>
-    <button type="button" class="touch-key" data-touch-key="Upload" aria-label="Upload files" disabled>Upload</button>
+    <button type="button" class="touch-key" data-touch-key="Keyboard" aria-label="Toggle keyboard" aria-pressed="false" disabled>KB</button>
     <button type="button" class="touch-key" data-touch-key="Esc" aria-label="Escape" disabled>Esc</button>
     <button type="button" class="touch-key" data-touch-key="Ctrl" aria-label="Control modifier" aria-pressed="false" disabled>Ctrl</button>
+    <button type="button" class="touch-key danger" data-touch-key="CtrlC" aria-label="Ctrl+C" disabled>^C</button>
     <button type="button" class="touch-key" data-touch-key="Tab" aria-label="Tab" disabled>Tab</button>
-    <button type="button" class="touch-key" data-touch-key="Up" aria-label="Arrow Up" disabled>↑</button>
-    <button type="button" class="touch-key" data-touch-key="Down" aria-label="Arrow Down" disabled>↓</button>
-    <button type="button" class="touch-key" data-touch-key="Left" aria-label="Arrow Left" disabled>←</button>
-    <button type="button" class="touch-key" data-touch-key="Right" aria-label="Arrow Right" disabled>→</button>
-    <button type="button" class="touch-key" data-touch-key="Enter" aria-label="Enter" disabled>Enter</button>
-    <button type="button" class="touch-key" data-touch-key="Copy" aria-label="Copy selection" disabled>Copy</button>
     <button type="button" class="touch-key" data-touch-key="Paste" aria-label="Paste from clipboard" disabled>Paste</button>
+    <button type="button" class="touch-key" data-touch-key="More" aria-label="More controls" aria-controls="touch-more-sheet" aria-expanded="false" disabled>More</button>
+    <button type="button" class="touch-key" data-touch-key="Left" aria-label="Arrow Left" disabled>←</button>
+    <button type="button" class="touch-key" data-touch-key="Down" aria-label="Arrow Down" disabled>↓</button>
+    <button type="button" class="touch-key" data-touch-key="Up" aria-label="Arrow Up" disabled>↑</button>
+    <button type="button" class="touch-key" data-touch-key="Right" aria-label="Arrow Right" disabled>→</button>
+    <button type="button" class="touch-key" data-touch-key="Backspace" aria-label="Backspace" disabled>⌫</button>
+    <button type="button" class="touch-key" data-touch-key="Upload" aria-label="Upload files" disabled>Upload</button>
+    <button type="button" class="touch-key" data-touch-key="Enter" aria-label="Enter" disabled>Enter</button>
   </div>
+
+  <div class="touch-more-backdrop" id="touch-more-backdrop" hidden></div>
+  <section class="touch-more-sheet" id="touch-more-sheet" role="dialog" aria-modal="false" aria-label="More Controls" hidden>
+    <div class="touch-more-head">
+      <strong>More Controls</strong>
+      <button type="button" class="touch-more-btn touch-more-done" id="touch-more-done">Done</button>
+    </div>
+    <div class="touch-more-grid">
+      <button type="button" class="touch-more-btn" data-touch-key="Alt" aria-label="Alt modifier" aria-pressed="false" disabled>Alt</button>
+      <button type="button" class="touch-more-btn" data-touch-key="ShiftTab" aria-label="Shift+Tab" disabled>⇧Tab</button>
+      <button type="button" class="touch-more-btn" data-touch-key="CtrlD" aria-label="Ctrl+D" disabled>Ctrl+D</button>
+      <button type="button" class="touch-more-btn" data-touch-key="Copy" aria-label="Copy selection" disabled>Copy</button>
+      <button type="button" class="touch-more-btn" data-touch-key="Find" aria-label="Find in terminal" disabled>Find</button>
+      <button type="button" class="touch-more-btn" data-touch-key="History" aria-label="Terminal history" disabled>History</button>
+      <button type="button" class="touch-more-btn" data-touch-key="Display" aria-label="Display preferences">Display</button>
+      <button type="button" class="touch-more-btn" data-touch-key="Reset" aria-label="Reset terminal" disabled>Reset</button>
+      <button type="button" class="touch-more-btn" data-touch-key="Attach" aria-label="Copy attach command" disabled>Attach cmd</button>
+    </div>
+  </section>
 
   <footer class="sbar" id="sbar">
     <div class="sbar-group">
