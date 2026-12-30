@@ -244,6 +244,41 @@ t_spdwmoveheading() {
     || fail "missing - placeholder before ### heading: $body"
 }
 
+# Bug it catches (follow-up F1 / #4522 E2): hasdash() counted a blank `- <NBSP>` line as a remaining bullet,
+# skipping the placeholder before ### Notes so GitHub filing rejected the rewritten body.
+t_spdwmovenbsp() {
+  local out rc body nbsp=$'\xc2\xa0'
+  tasetup
+  spseed 0000000000ac $'## Cause\nSlow\n\n## Done when\n- '"$SP_KEEP"
+  out=$(loop suite-plan file 0000000000ac --edit 1 "Plan card" \
+    $'## Cause\nSlow\n\n## Done when\n- '"$SP_CPU"$'\n- '"$nbsp"$'\n\n### Notes\n* '"$SP_KEEP" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "card with blank NBSP dash before ### Notes failed (rc=$rc): $out"
+  body=$(jq -sr 'last | .body' "$STUB/filed")
+  [[ ${body%%### Notes*} == *"## Done when"$'\n'"- $SP_FALLBACK"* \
+    && $body == *"### Notes"$'\n'"* $SP_KEEP"* \
+    && $body == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $SP_CPU" ]] \
+    || fail "missing - placeholder when only blank NBSP dash remained before ### Notes: $body"
+}
+
+# Bug it catches (follow-up F2 / #4522): appending ## Measured by Conveyor after an unclosed top-level fence
+# trapped the heading and moved items inside the code block.
+t_spdwmoveunclosed() {
+  local out rc body uf
+  tasetup
+  spseed 0000000000ad $'## Cause\nSlow\n\n## Done when\n- '"$SP_KEEP"
+  out=$(loop suite-plan file 0000000000ad --edit 1 "Plan card" \
+    $'## Cause\nSlow\n\n## Done when\n- '"$SP_CPU"$'\n- '"$SP_KEEP"$'\n\n## Notes\n~~~text\nexample' 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "card ending with unclosed fence failed (rc=$rc): $out"
+  body=$(jq -sr 'last | .body' "$STUB/filed")
+  uf=$(printf '%s' "$body" | python3 -I -S "$SRC/pylib/fences.py" 0 "") \
+    || fail "fence reader refused rewritten body: $uf"
+  [[ $body == *$'~~~text\nexample\n~~~\n\n## Measured by Conveyor\n\n'"$SP_NOTE"$'\n\n'"- $SP_CPU" \
+    && $uf == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $SP_CPU"* ]] \
+    || fail "moved section fell inside the unclosed fence: $body"
+}
+
 # Bug it catches (#4518, #4522): overly broad proof checks in suite-plan file would move valid items that are about
 # the change and its tests, changing a plan body that has no bad items.
 t_spdwallow() {

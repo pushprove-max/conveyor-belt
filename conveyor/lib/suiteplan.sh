@@ -313,9 +313,10 @@ spdwmove() { # <body>
         | [range($top | length) | select($top[.].t | spdwbad)] as $badidx
         | if $badidx == [] then {moved: 0} else
             ($top[0].i | length) as $min
-            | def openfence($j):
+            | def fencehead($line): $line | capture("^(?<p>[ \\t]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \\t]+)*)(?<f>`{3,}|~{3,})");
+              def openfence($j):
                 if ($ml[$j] // "") | startswith("\u0002") then
-                  ($rl[$j] | capture("^[ \\t]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \\t]+)*(?<f>`{3,}|~{3,})")) as $m
+                  fencehead($rl[$j]) as $m
                   | .inf = true | .fc = ($m.f[:1]) | .fn = ($m.f | length)
                 else . end;
               def ext($j):
@@ -335,14 +336,18 @@ spdwmove() { # <body>
                       else .inf = false | .fc = "" | .fn = 0 | ext($j) end
                     else ext($j) end)
                 | {s: $s, e: .end};
-              def hasdash($lines): any($lines[]; . as $idx | (isf($idx) | not) and ($rl[$idx] | test("^[ \\t]*-[ \\t]+[^ \\t]")));
+              def hasdash($lines): any($lines[]; . as $idx | (isf($idx) | not) and ($rl[$idx] | test("^[ \\t]*-[ \\t]+.*\\S")));
+              def hasbullet($lines): bulletpos([$lines[] | if isf(.) then "" else $rl[.] end]) != [];
               def isdropped($spans; $idx): any($spans[]; $idx >= .s and $idx < .e);
               ([$badidx[] | span(.)]) as $spans
               | ($spans | map({key: (.s | tostring), value: .}) | from_entries) as $drop
               | (first(range($h + 1; $e) | select((isf(.) | not) and ($rl[.] | test("^[ \\t]*#+([ \\t]|$)")))) // $e) as $fe
+              | [range($h + 1; $fe)] as $flines
+              | [$flines[] | select(isdropped($spans; .) | not)] as $fkept
               | ($badidx | length == ($top | length)) as $allmoved
-              | (hasdash([range($h + 1; $fe)]) and (hasdash([range($h + 1; $fe) | select(isdropped($spans; .) | not)]) | not)) as $lostdash
-              | ($allmoved or $lostdash) as $needkeep
+              | (hasdash($flines) and (hasdash($fkept) | not)) as $lostdash
+              | (hasbullet($flines) and (hasbullet($fkept) | not)) as $lostbullet
+              | ($allmoved or $lostdash or $lostbullet) as $needkeep
               | ((first($spans[] | select(.s < $fe) | .s)) // $spans[0].s) as $keepat
               | ([$spans[] | $rl[.s:.e][]]) as $mlines
               | (reduce range($rl | length) as $i ({out: [], skip: 0, cut: false};
@@ -351,15 +356,26 @@ spdwmove() { # <body>
                     ($drop[$i | tostring]) as $sp
                     | .skip = $sp.e
                     | .cut = true
-                    | (if $needkeep and $i == $keepat then .out += [$top[0].i + "- " + $keep] | .cut = false else . end)
-                  elif .cut and ($rl[$i] | test("^\\s*$")) and ((.out | length) > 0 and (.out[-1] | test("^\\s*$"))) then
+                    | (if $needkeep and $i == $keepat then .out += [{i: null, t: ($top[0].i + "- " + $keep)}] | .cut = false else . end)
+                  elif .cut and ($rl[$i] | test("^\\s*$")) and ((.out | length) > 0 and (.out[-1].t | test("^\\s*$"))) then
                     .cut = false | .
                   else
-                    .out += [$rl[$i]] | .cut = false
+                    .out += [{i: $i, t: $rl[$i]}] | .cut = false
                   end) | .out) as $rem
-              | ($rem | until(length == 0 or (.[-1] | test("\\S")); .[:-1])) as $trimmed
+              | ($rem | until(length == 0 or (.[-1].t | test("\\S")); .[:-1])) as $trimmed
+              | (if ($trimmed | length) > 0 then $trimmed[-1].i else null end) as $lasti
+              | (if $lasti != null and isf($lasti) then
+                  [range(0; $lasti + 1) | select(($ml[.] // "") | startswith("\u0002"))] | last
+                else null end) as $oi
+              | (if $oi != null then
+                  fencehead($rl[$oi]) as $m
+                  | (reduce ($m.p | explode[]) as $ch (0; if $ch == 9 then . + 4 - (. % 4) else . + 1 end)) as $col
+                  | ([range(0; $col) | " "] | join("")) + $m.f
+                else null end) as $close
               | {moved: ($badidx | length),
-                 body: (($trimmed | join("\n")) + "\n\n" + $head + "\n\n" + $note + "\n\n" + ($mlines | join("\n")))}
+                 body: (($trimmed | map(.t) | join("\n"))
+                        + (if $close != null then "\n" + $close else "" end)
+                        + "\n\n" + $head + "\n\n" + $note + "\n\n" + ($mlines | join("\n")))}
           end
       end' || { echo "the Done-when proof check could not read this body"; return 1; }
 }
