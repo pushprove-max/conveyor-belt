@@ -1,0 +1,352 @@
+# SPDX-License-Identifier: Apache-2.0
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+spec = importlib.util.spec_from_file_location("dashboard_limit", Path(__file__).parents[1] / "dashboard_limit.py")
+limit = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = limit
+spec.loader.exec_module(limit)
+
+MIDWEEK_NOW = int(limit.epoch("2027-01-21T15:00:00Z"))
+
+
+def _claude_line(at, rid, cwd, sess="s1", model="claude-sonnet-5-5", inp=100, w5=20, w1=0, read=50, out=30):
+    return json.dumps({
+        "type": "assistant", "timestamp": limit.iso(at), "requestId": rid, "cwd": cwd, "sessionId": sess,
+        "message": {"model": model, "usage": {
+            "input_tokens": inp, "cache_read_input_tokens": read, "output_tokens": out,
+            "cache_creation": {"ephemeral_5m_input_tokens": w5, "ephemeral_1h_input_tokens": w1},
+        }},
+    }) + "\n"
+
+
+def _run_build(status, usage_path, now, cache_dir, projects, sessions, roots, env):
+    buf = io.StringIO()
+    with mock.patch.dict(os.environ, env, clear=False), \
+            mock.patch.object(limit._requests, "_codex_cached_read", return_value=None), \
+            mock.patch.object(limit._requests, "antigravity", return_value=None), redirect_stdout(buf):
+        rc = limit.build(status, str(usage_path), now, str(cache_dir), str(projects),
+                         str(sessions) if sessions else None, roots or [])
+    return rc, json.loads(buf.getvalue())
+
+
+class OutsideCostTotals(unittest.TestCase):
+    def test_all_cost_sources_sum_antigravity_and_opencode_lanes_and_dedupe(self):
+        # Bug it catches (#4638 D1/D2/D3): Antigravity and OpenCode lane calls were skipped or zeroed,
+        # unknown-model calls emptied known spend, and duplicate/resumed calls or grouped Foremen double-counted.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            home.mkdir()
+            cache = root / "cache"
+            cache.mkdir()
+            projects = home / ".claude/projects/p"
+            projects.mkdir(parents=True)
+            sessions = root / "sessions"
+            sessions.mkdir()
+            proj_a = root / "proj-a"
+            proj_b = root / "proj-b"
+            lane_agy = root / "lanes/proj-a-research"
+            lane_oc = root / "lanes/proj-b-fast"
+            card_wt = root / "cards/c20261230T120000-proj-a-42"
+            for d in (proj_a / "conveyor/state/foreman", proj_b / "conveyor/state", lane_agy, lane_oc, card_wt):
+                d.mkdir(parents=True)
+            # Mark Claude Foreman session under group [proj-a, proj-b]; must count once under proj-a.
+            (proj_a / "conveyor/state/foreman/session").write_text("fm-claude-1\n")
+            (projects / "fm.jsonl").write_text(
+                _claude_line(MIDWEEK_NOW, "r-fm", str(proj_a), sess="fm-claude-1", model="claude-sonnet-5-5",
+                             inp=1_000_000, w5=0, w1=0, read=0, out=0)
+                + _claude_line(MIDWEEK_NOW, "r-card", str(card_wt), sess="card-1", model="claude-sonnet-5-5",
+                               inp=1_000_000, w5=0, w1=0, read=0, out=0)
+                + _claude_line(MIDWEEK_NOW, "r-owner", str(root / "personal"), sess="own-1", model="claude-sonnet-5-5",
+                               inp=1_000_000, w5=0, w1=0, read=0, out=0)
+            )
+            os.utime(projects / "fm.jsonl", (MIDWEEK_NOW, MIDWEEK_NOW))
+            # Antigravity data dir: one research lane session (effort suffix, inherited model, dup response_id,
+            # and one unknown model call) plus one unrelated owner session.
+            agy_dir = home / ".gemini/antigravity-cli"
+            agy_dir.mkdir(parents=True)
+            cs_db = agy_dir / "conversation_summaries.db"
+            with contextlib.closing(sqlite3.connect(cs_db)) as db:
+                db.execute("CREATE TABLE conversation_summaries (conversation_id TEXT, workspace_uris TEXT, parent_conversation_id TEXT, spawner_conversation_id TEXT)")
+                db.execute("INSERT INTO conversation_summaries VALUES (?,?,?,?)", ("ag-lane", json.dumps([f"file://{lane_agy}"]), "", ""))
+                db.execute("INSERT INTO conversation_summaries VALUES (?,?,?,?)", ("ag-own", json.dumps([f"file://{root / 'personal'}"]), "", ""))
+                db.commit()
+            tf_lane = agy_dir / "brain/ag-lane/.system_generated/logs/transcript_full.jsonl"
+            tf_lane.parent.mkdir(parents=True)
+            agy_lines = [
+                {"step_index": 1, "response_id": "resp-1", "model": "gemini-4-neon-high", "input_tokens": 1_000_000, "cache_read_tokens": 0, "output_tokens": 0, "created_at": limit.iso(MIDWEEK_NOW)},
+                # No model: inherits gemini-4-neon-high from call above.
+                {"step_index": 2, "response_id": "resp-2", "input_tokens": 500_000, "cache_read_tokens": 0, "output_tokens": 0, "created_at": limit.iso(MIDWEEK_NOW)},
+                # Duplicate response_id (resumed replay): must count once.
+                {"step_index": 3, "response_id": "resp-1", "model": "gemini-4-neon-high", "input_tokens": 1_000_000, "cache_read_tokens": 0, "output_tokens": 0, "created_at": limit.iso(MIDWEEK_NOW)},
+                # Unknown model: leaves known sum intact and counts 1 call with no price.
+                {"step_index": 4, "response_id": "resp-unk", "model": "nonexistent-model-xyz", "input_tokens": 1000, "cache_read_tokens": 0, "output_tokens": 0, "created_at": limit.iso(MIDWEEK_NOW)},
+            ]
+            tf_lane.write_text("\n".join(json.dumps(x) for x in agy_lines) + "\n")
+            os.utime(tf_lane, (MIDWEEK_NOW, MIDWEEK_NOW))
+            tf_own = agy_dir / "brain/ag-own/.system_generated/logs/transcript_full.jsonl"
+            tf_own.parent.mkdir(parents=True)
+            tf_own.write_text(json.dumps({"step_index": 1, "response_id": "resp-own", "model": "gemini-4-neon-high", "input_tokens": 5_000_000, "cache_read_tokens": 0, "output_tokens": 0, "created_at": limit.iso(MIDWEEK_NOW)}) + "\n")
+            # OpenCode db: one fast lane session (cost > 0, cost == 0 fallback to price table), plus owner session.
+            oc_db = home / ".local/share/opencode/opencode.db"
+            oc_db.parent.mkdir(parents=True)
+            ms = MIDWEEK_NOW * 1000
+            with contextlib.closing(sqlite3.connect(oc_db)) as db:
+                db.execute("CREATE TABLE session_v2 (id TEXT, parent_id TEXT, directory TEXT)")
+                db.execute("CREATE TABLE session_message (id TEXT, session_id TEXT, time_created INT, data TEXT)")
+                db.execute("INSERT INTO session_v2 VALUES (?,?,?)", ("oc-lane", None, str(lane_oc)))
+                db.execute("INSERT INTO session_v2 VALUES (?,?,?)", ("oc-own", None, str(root / "personal")))
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m1", "oc-lane", ms, json.dumps({
+                    "tokens": {"input": 100, "output": 10, "reasoning": 5, "cache": {"read": 0, "write": 0}},
+                    "cost": 1.25, "model": {"providerID": "opencode", "id": "custom-model"},
+                })))
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m2", "oc-lane", ms, json.dumps({
+                    "tokens": {"input": 1_000_000, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+                    "cost": 0, "model": {"providerID": "anthropic", "id": "claude-sonnet-5-5"},
+                })))
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m-own", "oc-own", ms, json.dumps({
+                    "tokens": {"input": 1_000_000, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+                    "cost": 99.0, "model": {"providerID": "opencode", "id": "custom-model"},
+                })))
+                db.commit()
+            host = root / "host.json"
+            host.write_text(json.dumps({
+                "records": [
+                    {"repo": "proj-a", "main": str(proj_a), "lanes": {"research": {"worktree": str(lane_agy)}}},
+                    {"repo": "proj-b", "main": str(proj_b), "lanes": {"fast": {"worktree": str(lane_oc)}}},
+                    {"repo": "proj-c", "main": str(root / "proj-c")},
+                ],
+                "foreman": {"groups": [["proj-a", "proj-b", "proj-c"]]},
+            }))
+            env = {
+                "HOME": str(home), "PP_HOST": str(host), "CONVEYOR_SCRATCH": str(root),
+                "CONVEYOR_CODEX_REVIEW_HOME": str(root / "no-review"),
+                "XDG_DATA_HOME": str(home / ".local/share"),
+                "XDG_STATE_HOME": str(home / ".local/state"),
+                "ANTIGRAVITY_APP_DATA_DIR": "",
+            }
+            _, out = _run_build("missing", root / "usage", MIDWEEK_NOW, cache, home / ".claude/projects", sessions, [str(proj_a), str(proj_b)], env)
+            self.assertAlmostEqual(out["outside"]["Foreman"]["usd"], 2.0)
+            self.assertEqual(out["outside"]["Foreman"]["leftOut"], 0)
+            self.assertAlmostEqual(out["outside"]["Lanes"]["usd"], 7.75)
+            self.assertEqual(out["outside"]["Lanes"]["leftOut"], 1)
+            self.assertFalse(out["outside"]["Lanes"]["partial"])
+            self.assertAlmostEqual(out["outsideByRepo"]["proj-a"]["today"]["Foreman"]["usd"], 2.0)
+            self.assertEqual(out["outsideByRepo"]["proj-b"]["today"]["Foreman"]["usd"], 0.0)
+            self.assertAlmostEqual(out["outsideByRepo"]["proj-a"]["today"]["Lanes"]["usd"], 4.5)
+            self.assertEqual(out["outsideByRepo"]["proj-a"]["today"]["Lanes"]["leftOut"], 1)
+            self.assertAlmostEqual(out["outsideByRepo"]["proj-b"]["today"]["Lanes"]["usd"], 3.25)
+            # Configured grouped project with no lanes and no Foreman state must still appear in outsideByRepo (E2).
+            self.assertIn("proj-c", out["outsideByRepo"])
+            self.assertEqual(out["outsideByRepo"]["proj-c"]["today"]["Foreman"]["usd"], 0.0)
+            self.assertEqual(out["outsideByRepo"]["proj-c"]["today"]["Lanes"]["usd"], 0.0)
+            self.assertFalse(out["outsideByRepo"]["proj-c"]["week"]["Lanes"]["partial"])
+            # Refresh with unchanged files must return exact same figures without double-counting.
+            _, out2 = _run_build("missing", root / "usage", MIDWEEK_NOW + 60, cache, home / ".claude/projects", sessions, [str(proj_a), str(proj_b)], env)
+            self.assertAlmostEqual(out2["outside"]["Lanes"]["usd"], 7.75)
+            self.assertEqual(out2["outside"]["Lanes"]["leftOut"], 1)
+            # Appending a new line and inserting a new DB row adds only the new calls.
+            with tf_lane.open("a") as fh:
+                fh.write(json.dumps({"step_index": 5, "response_id": "resp-5", "model": "gemini-4-neon-high", "input_tokens": 100_000, "cache_read_tokens": 0, "output_tokens": 0, "created_at": limit.iso(MIDWEEK_NOW + 60)}) + "\n")
+            os.utime(tf_lane, (MIDWEEK_NOW + 60, MIDWEEK_NOW + 60))
+            with contextlib.closing(sqlite3.connect(oc_db)) as db:
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m3", "oc-lane", ms + 60000, json.dumps({
+                    "tokens": {"input": 10, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+                    "cost": 0.5, "model": {"providerID": "opencode", "id": "custom-model"},
+                })))
+                db.commit()
+            _, out3 = _run_build("missing", root / "usage", MIDWEEK_NOW + 120, cache, home / ".claude/projects", sessions, [str(proj_a), str(proj_b)], env)
+            self.assertAlmostEqual(out3["outside"]["Lanes"]["usd"], 7.75 + 0.30 + 0.50)
+
+    def test_unreadable_agy_lane_file_marks_only_lanes_partial(self):
+        # Bug it catches (#4638): one unreadable lane session must not mark Foreman partial or drop readable lane spend.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            cache = root / "cache"
+            cache.mkdir(parents=True)
+            lane = root / "lane"
+            lane.mkdir()
+            agy_dir = home / ".gemini/antigravity-cli"
+            agy_dir.mkdir(parents=True)
+            with contextlib.closing(sqlite3.connect(agy_dir / "conversation_summaries.db")) as db:
+                db.execute("CREATE TABLE conversation_summaries (conversation_id TEXT, workspace_uris TEXT)")
+                db.execute("INSERT INTO conversation_summaries VALUES (?,?)", ("good", json.dumps([f"file://{lane}"])))
+                db.execute("INSERT INTO conversation_summaries VALUES (?,?)", ("bad", json.dumps([f"file://{lane}"])))
+                db.commit()
+            good = agy_dir / "brain/good/.system_generated/logs/transcript_full.jsonl"
+            bad = agy_dir / "brain/bad/.system_generated/logs/transcript_full.jsonl"
+            for p in (good, bad):
+                p.parent.mkdir(parents=True)
+                p.write_text(json.dumps({"step_index": 1, "response_id": p.parts[-4], "model": "gemini-4-neon-high", "input_tokens": 1_000_000, "cache_read_tokens": 0, "output_tokens": 0, "created_at": limit.iso(MIDWEEK_NOW)}) + "\n")
+                os.utime(p, (MIDWEEK_NOW, MIDWEEK_NOW))
+            host = {"records": [{"repo": "p", "main": str(root / "p"), "lanes": {"research": {"worktree": str(lane)}}}]}
+            lmap = [(str(lane), "p")]
+            real_open = open
+
+            def deny_bad(path, *args, **kwargs):
+                if str(path) == str(bad):
+                    raise PermissionError(13, "denied", str(path))
+                return real_open(path, *args, **kwargs)
+
+            missed = []
+            with mock.patch.dict(os.environ, {"ANTIGRAVITY_APP_DATA_DIR": "", "XDG_STATE_HOME": str(home / ".local/state")}), \
+                    mock.patch.object(limit._outside, "open", deny_bad, create=True):
+                extra = limit.antigravity_lane_requests(home, cache, MIDWEEK_NOW - 60, MIDWEEK_NOW, lmap, missed=missed)
+            out = limit.outside_cost([], host, str(root / "p"), MIDWEEK_NOW - 60, MIDWEEK_NOW, {}, None,
+                                     extra_lanes=extra, lane_missed=missed)
+            self.assertAlmostEqual(out["Lanes"]["usd"], 3.0)
+            self.assertTrue(out["Lanes"]["partial"])
+            self.assertFalse(out["Foreman"]["partial"])
+
+    def test_ledger_cost_keeps_known_sum_when_one_entry_is_unpriced(self):
+        # Bug it catches (#4638 D2): ledger_cost returned usd=None if any single entry had usd=None.
+        with tempfile.TemporaryDirectory() as tmp:
+            ok = {"time": limit.iso(MIDWEEK_NOW), "usd": 1.25, "step": {"tokens": {"claude": 100}}}
+            unk = {"time": limit.iso(MIDWEEK_NOW), "usd": None, "step": {"tokens": {"claude": 50}}}
+            Path(tmp, "plans").mkdir()
+            Path(tmp, "plans/spend.jsonl").write_text(json.dumps(ok) + "\n" + json.dumps(unk) + "\n")
+            row = limit.ledger_cost([tmp], "plans/spend.jsonl", MIDWEEK_NOW - 60, MIDWEEK_NOW)
+            self.assertAlmostEqual(row["usd"], 1.25)
+            self.assertEqual(row["tokens"], 150)
+            self.assertEqual(row["leftOut"], 1)
+
+    def test_lane_cache_stores_raw_models_for_later_price_overrides(self):
+        # Bug it catches (E5): _agy_row() and _oc_row() cached resolved models, so later price overrides were ignored.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, cache, lane = root / "home", root / "cache", root / "lane"
+            for d in (cache, lane):
+                d.mkdir(parents=True)
+            agy_dir = home / ".gemini/antigravity-cli"
+            agy_dir.mkdir(parents=True)
+            with contextlib.closing(sqlite3.connect(agy_dir / "conversation_summaries.db")) as db:
+                db.execute("CREATE TABLE conversation_summaries (conversation_id TEXT, workspace_uris TEXT)")
+                db.execute("INSERT INTO conversation_summaries VALUES (?,?)", ("c1", json.dumps([f"file://{lane}"])))
+                db.commit()
+            tf = agy_dir / "brain/c1/.system_generated/logs/transcript_full.jsonl"
+            tf.parent.mkdir(parents=True)
+            tf.write_text(json.dumps({
+                "step_index": 1, "response_id": "r1", "model": "gemini-3.7-flash-high",
+                "input_tokens": 1_000_000, "cache_read_tokens": 0, "output_tokens": 0,
+                "created_at": limit.iso(MIDWEEK_NOW),
+            }) + "\n")
+            os.utime(tf, (MIDWEEK_NOW, MIDWEEK_NOW))
+            oc_db = home / ".local/share/opencode/opencode.db"
+            oc_db.parent.mkdir(parents=True)
+            with contextlib.closing(sqlite3.connect(oc_db)) as db:
+                db.execute("CREATE TABLE session_v2 (id TEXT, parent_id TEXT, directory TEXT)")
+                db.execute("CREATE TABLE session_message (id TEXT, session_id TEXT, time_created INT, data TEXT)")
+                db.execute("INSERT INTO session_v2 VALUES (?,?,?)", ("s1", None, str(lane)))
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m1", "s1", MIDWEEK_NOW * 1000, json.dumps({
+                    "tokens": {"input": 1_000_000, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+                    "cost": 0, "model": {"providerID": "custom", "id": "my-model"},
+                })))
+                db.commit()
+            lmap = [(str(lane), "p")]
+            env = {"ANTIGRAVITY_APP_DATA_DIR": "", "XDG_STATE_HOME": str(home / ".local/state"),
+                   "XDG_DATA_HOME": str(home / ".local/share")}
+            with mock.patch.dict(os.environ, env):
+                agy_rows = limit.antigravity_lane_requests(home, cache, MIDWEEK_NOW - 60, MIDWEEK_NOW, lmap)
+                oc_rows = limit.opencode_lane_requests(home, cache, MIDWEEK_NOW - 60, MIDWEEK_NOW, lmap)
+                before = limit._outside.summarize_items([(r[0], r[1]) for r in agy_rows + oc_rows])
+                self.assertIsNone(before["usd"])
+                self.assertEqual(before["leftOut"], 2)
+                overrides = {
+                    "gemini-3.7-flash": (1.5, 6.0, 0.15),
+                    "opencode:custom/my-model": (2.5, 10.0, 0.25),
+                }
+                with mock.patch.dict(limit._pricing.PRICES, overrides):
+                    agy_cached = limit.antigravity_lane_requests(home, cache, MIDWEEK_NOW - 60, MIDWEEK_NOW, lmap)
+                    oc_cached = limit.opencode_lane_requests(home, cache, MIDWEEK_NOW - 60, MIDWEEK_NOW, lmap)
+                    after = limit._outside.summarize_items([(r[0], r[1]) for r in agy_cached + oc_cached])
+                self.assertAlmostEqual(after["usd"], 4.0)
+                self.assertEqual(after["leftOut"], 0)
+
+    def test_lane_readers_skip_old_agy_and_use_opencode_cursor(self):
+        # Bug it catches (E6): cold-cache Antigravity read old transcripts, and OpenCode re-parsed every message on DB change.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, cache, lane = root / "home", root / "cache", root / "lane"
+            for d in (cache, lane):
+                d.mkdir(parents=True)
+            agy_dir = home / ".gemini/antigravity-cli"
+            agy_dir.mkdir(parents=True)
+            with contextlib.closing(sqlite3.connect(agy_dir / "conversation_summaries.db")) as db:
+                db.execute("CREATE TABLE conversation_summaries (conversation_id TEXT, workspace_uris TEXT)")
+                db.execute("INSERT INTO conversation_summaries VALUES (?,?)", ("old", json.dumps([f"file://{lane}"])))
+                db.commit()
+            old_tf = agy_dir / "brain/old/.system_generated/logs/transcript_full.jsonl"
+            old_tf.parent.mkdir(parents=True)
+            old_tf.write_text("{}\n")
+            os.utime(old_tf, (MIDWEEK_NOW - 8 * 86400, MIDWEEK_NOW - 8 * 86400))
+            oc_db = home / ".local/share/opencode/opencode.db"
+            oc_db.parent.mkdir(parents=True)
+            ms = MIDWEEK_NOW * 1000
+            msg = lambda cost: json.dumps({
+                "tokens": {"input": 10, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+                "cost": cost, "model": {"providerID": "opencode", "id": "custom"},
+            })
+            with contextlib.closing(sqlite3.connect(oc_db)) as db:
+                db.execute("CREATE TABLE session_v2 (id TEXT, parent_id TEXT, directory TEXT)")
+                db.execute("CREATE TABLE session_message (id TEXT, session_id TEXT, time_created INT, data TEXT)")
+                db.execute("INSERT INTO session_v2 VALUES (?,?,?)", ("s1", None, str(lane)))
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m1", "s1", ms, msg(1.0)))
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m2", "s1", ms, msg(2.0)))
+                db.commit()
+            lmap = [(str(lane), "p")]
+            env = {"ANTIGRAVITY_APP_DATA_DIR": "", "XDG_STATE_HOME": str(home / ".local/state"),
+                   "XDG_DATA_HOME": str(home / ".local/share")}
+            opened = []
+            real_open = open
+            def spy_open(path, *args, **kwargs):
+                opened.append(str(path))
+                return real_open(path, *args, **kwargs)
+            parsed = []
+            real_oc_row = limit._outside._oc_row
+            def spy_oc_row(mid, tc, raw):
+                parsed.append(mid)
+                return real_oc_row(mid, tc, raw)
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(limit._outside, "open", spy_open, create=True), \
+                    mock.patch.object(limit._outside, "_oc_row", spy_oc_row):
+                limit.antigravity_lane_requests(home, cache, MIDWEEK_NOW - 86400, MIDWEEK_NOW, lmap)
+                self.assertNotIn(str(old_tf), opened)
+                first = limit.opencode_lane_requests(home, cache, MIDWEEK_NOW - 86400, MIDWEEK_NOW, lmap)
+                self.assertEqual(parsed, ["m1", "m2"])
+                self.assertAlmostEqual(sum(r[1] for r in first), 3.0)
+                with contextlib.closing(sqlite3.connect(oc_db)) as db:
+                    db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m3", "s1", ms, msg(0.5)))
+                    db.commit()
+                parsed.clear()
+                second = limit.opencode_lane_requests(home, cache, MIDWEEK_NOW - 86400, MIDWEEK_NOW + 10, lmap)
+                self.assertEqual(parsed, ["m3"])
+                self.assertAlmostEqual(sum(r[1] for r in second), 3.5)
+
+    def test_ledger_cost_empty_previous_keeps_unpriced_or_unread_none(self):
+        # Bug it catches (E7): summarize_items([]) passed 0/0.0 into ledger_cost(), turning unread/unpriced ledgers into $0.00 and 0 tokens.
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state"
+            (state / "foreman").mkdir(parents=True)
+            entry = {"time": limit.iso(MIDWEEK_NOW), "usd": None, "step": {"model": "unknown-agy", "unread": True}}
+            (state / "foreman/antigravity-spend.jsonl").write_text(json.dumps(entry) + "\n")
+            host = {"records": [{"repo": "p", "main": str(Path(tmp) / "p")}]}
+            today, _, _ = limit.outside_totals([], host, str(Path(tmp) / "p"), MIDWEEK_NOW - 60, MIDWEEK_NOW - 60, MIDWEEK_NOW, {str(state): "p"})
+            self.assertIsNone(today["Foreman"]["usd"])
+            self.assertIsNone(today["Foreman"]["tokens"])
+            self.assertEqual(today["Foreman"]["leftOut"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

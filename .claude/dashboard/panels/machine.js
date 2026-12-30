@@ -127,9 +127,13 @@
     value.append(`${num(p.used) ? p.used : '—'}/${num(p.cap) ? p.cap : '—'}`);
     const slots = measure('Cards at once', value);
     slots.classList.add('project-slots');
+    const costEl = measure('Cost today', ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0));
+    const costSplit = window.DASH_APP.costSplitText?.(p.todayParts, ctx);
+    if (costSplit) costEl.title = costSplit;
     head.append(name, ctx.chip(p.state ? stateLabel(p.state) : 'State not read', machineTone(p.state)), slots,
-      landedToday(p, ctx), measure('Cost today', ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0)));
-    if (num(p.todayLeftOut) && p.todayLeftOut > 0) head.append(ctx.chip(`${p.todayLeftOut} ${p.todayLeftOut === 1 ? 'step has' : 'steps have'} no price`, 'warn'));
+      landedToday(p, ctx), costEl);
+    const gapUnit = Array.isArray(p.todayParts) ? ['call has', 'calls have'] : ['step has', 'steps have'];
+    if (num(p.todayLeftOut) && p.todayLeftOut > 0) head.append(ctx.chip(`${p.todayLeftOut} ${p.todayLeftOut === 1 ? gapUnit[0] : gapUnit[1]} no price`, 'warn'));
     li.append(head);
     projectNotes(li, p, ctx);
     // Its rules, its two models and its judge, one line each, so the projects compare side by side.
@@ -438,6 +442,8 @@
       act.append(edit);
       const spentTd = h('td', 'num', projectSpendTextOf(p, ctx));
       spentTd.dataset.spendRepo = p.repo;
+      const pSplit = window.DASH_APP.costSplitText?.(p.todayParts, ctx);
+      if (pSplit) spentTd.title = pSplit;
       tr.append(name, spentTd, h('td', 'num', ownLimit(p, ctx)), spendCell(p, ctx), act);
       body.append(tr);
     });
@@ -725,6 +731,7 @@
     el.querySelectorAll('td[data-spend-repo]').forEach((td) => {
       const p = byRepo.get(td.dataset.spendRepo);
       ctx.setText(td, projectSpendTextOf(p, ctx));
+      ctx.setAttr(td, 'title', window.DASH_APP.costSplitText?.(p?.todayParts, ctx) || null);
       td.parentNode.querySelector('.allp-room').replaceWith(spendCell(p, ctx));
     });
   }

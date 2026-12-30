@@ -652,3 +652,33 @@ test('terminal /pulse leaves Review and Fix to come during a first test without 
   assert.match(out, /#12 Reviewed count[\s\S]*?Test · step 3 of 6/)
   assert.match(out, /#13 Reviewed list[\s\S]*?Test · step 3 of 6/)
 })
+
+test('parseLimit parses todayCost and terminal /pulse shows full Conveyor day spend', () => {
+  // Bug it catches (#4638 D1): terminal /pulse showed card-only spend instead of limit.json todayCost.
+  const limit = parseLimit(JSON.stringify({
+    limit: { usedPct: 25, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh' },
+    todayCost: {
+      usd: 18.5, leftOut: 1, estimate: 0, partial: false,
+      parts: [{ name: 'Cards', usd: 10, leftOut: 0 }, { name: 'Lanes', usd: 8.5, leftOut: 1 }],
+    },
+  }))
+  assert.equal(limit.todayCost.usd, 18.5)
+  assert.equal(limit.todayCost.leftOut, 1)
+  const s = { ...state({}), limit }
+  assert.match(text(headerModel(s, s.snap, 120)), /today \$18\.50 \+ 1 step not priced/)
+  const bad = parseLimit(JSON.stringify({
+    limit: { usedPct: 25, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh' },
+    todayCost: { usd: 'bad', leftOut: -1 },
+  }))
+  assert.equal(bad.todayCost, undefined)
+  // Bug it catches (E4): limit: null with todayCost set invented a Claude entry instead of "weekly limit not read".
+  const costOnly = parseLimit(JSON.stringify({
+    limit: null,
+    todayCost: { usd: 4.25, leftOut: 0, estimate: 0, partial: false, parts: [] },
+  }))
+  assert.deepEqual(costOnly.clis, [])
+  assert.equal(costOnly.todayCost.usd, 4.25)
+  const cs = { ...state({}), limit: costOnly }
+  assert.match(text(headerModel(cs, cs.snap, 120)), /weekly limit not read/)
+  assert.doesNotMatch(text(headerModel(cs, cs.snap, 120)), /Claude not read/)
+})

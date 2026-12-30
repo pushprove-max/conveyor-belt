@@ -347,6 +347,7 @@
       cost: num(c.value) ? (c.fmt || app.money)(c.value) : '—',
       day: m && num(m.dayUsd) && m.dayUsd > 0 ? ` / ${app.money(m.dayUsd)}` : '',
       left: c.left || '',
+      said: c.said || '',
     };
   }
   function drawPulse() {
@@ -355,8 +356,8 @@
     const baseTone = (chip && (/chip-(ok|warn|bad)/.exec(chip.className) || [])[1]) || 'warn';
     const tone = pip && pip.dotTone && (pip.dotTone === 'bad' || (pip.dotTone === 'warn' && baseTone === 'ok')) ? pip.dotTone : baseTone;
     const word = !m || !chip ? 'Not read' : limited() ? 'Limit paused' : chip.textContent;
-    const { slots, cost, day, left } = pulseFigures(m), said = headEl().querySelector('.machine-slots');
-    app.setAttr(b, 'title', [app.answerer() === 'the build machine' ? 'Build machine' : 'This machine', said ? said.dataset.said || '' : '', left].filter(Boolean).join(' · '));
+    const { slots, cost, day, left, said: costSaid } = pulseFigures(m), said = headEl().querySelector('.machine-slots');
+    app.setAttr(b, 'title', [app.answerer() === 'the build machine' ? 'Build machine' : 'This machine', said ? said.dataset.said || '' : '', left, costSaid].filter(Boolean).join(' · '));
     if (!keyed(b, [tone, word, slots, cost, day, left, pip])) return;
     b.replaceChildren(h('span', `pulse-dot ${tone}`), h('span', 'ct-mono pulse-word', word), h('span', 'ct-dim', '·'), h('span', 'ct-mono', `${slots} slots`),
       h('span', 'ct-dim', '·'), h('span', 'ct-mono', `${cost}${day}`));
@@ -615,7 +616,10 @@
     b.type = 'button'; b.dataset.act = `project-${act}`; b.dataset.project = p.repo;
     b.setAttribute('aria-label', act === 'pause' ? `Pause ${p.repo} after current` : `Resume ${p.repo}`);
     b.addEventListener('click', () => { b.disabled = true; quickPause(p.repo, act, note); });
-    right.append(h('span', 'ct-mono ct-muted', `${fig(p.used)}/${fig(p.cap)} · ${num(p.todayUsd) ? app.money(p.todayUsd) : '—'}`), b);
+    const costText = h('span', 'ct-mono ct-muted', `${fig(p.used)}/${fig(p.cap)} · ${num(p.todayUsd) ? app.money(p.todayUsd) : '—'}`);
+    const split = window.DASH_APP.costSplitText?.(p.todayParts, { money: app.money });
+    if (split) costText.title = split;
+    right.append(costText, b);
     row.append(left, right);
     return row;
   }

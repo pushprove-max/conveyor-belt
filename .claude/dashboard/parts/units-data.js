@@ -429,13 +429,17 @@
     const rates = groups.map(g => records.find(p => p.repo === g.repo)?.rates?.h24)
       .filter(r => groups.length === 1 || r?.runningHours !== 0);
     const sum = key => rates.every(r => Number.isFinite(r?.[key])) ? rates.reduce((n, r) => n + r[key], 0) : null;
-    const todayUsd = groups.length > 1 ? machine?.todayUsd : board.todayUsd;
+    const proj = groups.length === 1 ? rows(machine?.projects).find(p => p.repo === groups[0].repo) : null;
+    const todayUsd = groups.length > 1 ? machine?.todayUsd
+      : (proj && Array.isArray(proj.todayParts) && Number.isFinite(proj.todayUsd) ? proj.todayUsd : board.todayUsd);
+    const todayParts = groups.length > 1 ? machine?.todayParts : proj?.todayParts;
     const host = machine?.host ?? panels.health?.data?.host?.name ?? '—';
     return {
       host,
       details: join(host, machine?.state, machine?.used != null && machine.used + '/' + (machine.cap ?? '—') + ' slots'),
       metric: `${figure(sum('cardsPerHour'))}/h · ${figure(sum('usdPerHour'), '$')}/h`,
       spend: figure(todayUsd, '$'),
+      ...(Array.isArray(todayParts) ? { todayParts } : {}),
     };
   }
   function dock({ control, unpushed, pushing, fullTest, landingPr, remoteCi, repoUrl }) {

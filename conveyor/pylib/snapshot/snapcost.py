@@ -165,7 +165,8 @@ def cost(s):
     ds = daysteps()
     # todayExact: today's dollars of the steps priced exactly that the daily limits count (dayspent(), views.steps()).
     tokens = None if any(x.get("unread") is not None for x in td) else sum(map(tok, td))
-    return {"todayTokens": tokens, "today": priced(td) if ok else None, "todayLeftOut": leftout(td), "todayEstimate": estimated(td),
+    week_tokens = None if any(x.get("unread") is not None for x in st) else sum(map(tok, st))
+    return {"todayTokens": tokens, "weekTokens": week_tokens, "today": priced(td) if ok else None, "todayLeftOut": leftout(td), "todayEstimate": estimated(td),
             "todayExact": priced([x for x in td if x.get("estimate") is None and x.get("step") in ds]) if ok else None, "week": priced(st) if ok else None,
             "weekLeftOut": leftout(st), "weekEstimate": estimated(st),
             "perLanded": None if not wk or not ok else r4(priced(ws) / len(wk)), "perLandedLeftOut": leftout(ws), "perLandedEstimate": estimated(ws),

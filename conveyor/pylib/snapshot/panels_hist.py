@@ -461,7 +461,7 @@ def _cost_by_repo(records):
         fg = g(c, "firstGo")
         by_repo[g(r, "repo")] = {
             "todayUsd": g(c, "today"), "todayTokens": g(c, "todayTokens"),
-            "weekUsd": g(c, "week"),
+            "weekUsd": g(c, "week"), "weekTokens": g(c, "weekTokens"),
             "perLandedUsd": g(c, "perLanded"),
             "landedAfter": g(c, "landedAfter"),
             "firstGo": fg if isnum(fg) else None,
@@ -506,6 +506,7 @@ def _cost_cards(records):
     return {
         "day": g(records[0], "snap", "day") if records else None,
         "todayTokens": _total([g(r, "snap", "cost", "todayTokens") for r in records]),
+        "weekTokens": _total([g(r, "snap", "cost", "weekTokens") for r in records]),
         "todayUsd": _total([g(r, "snap", "cost", "today") for r in records]),
         "weekUsd": _total([g(r, "snap", "cost", "week") for r in records]),
         "landedAfter": landed_after,
@@ -528,6 +529,159 @@ def _cost_cards(records):
     }
 
 
+OUTSIDE_KINDS = ("Plans", "Self-heals", "Research reviews", "Compare readings", "Test actions")
+
+
+def _norm_outside_part(name, raw):
+    if not isinstance(raw, dict):
+        return {"name": name, "tokens": None, "usd": None, "leftOut": 0, "estimate": False, "partial": True, "missing": True}
+    lo = raw.get("leftOut")
+    return {
+        "name": name,
+        "tokens": raw.get("tokens") if isnum(raw.get("tokens")) else None,
+        "usd": raw.get("usd") if isnum(raw.get("usd")) else None,
+        "leftOut": int(lo) if isnum(lo) and lo > 0 else 0,
+        "estimate": bool(raw.get("estimate")),
+        "partial": bool(raw.get("partial")),
+        "missing": False,
+    }
+
+
+def _host_kind_part(name, dicts):
+    present = [d[name] for d in dicts if isinstance(d, dict) and isinstance(d.get(name), dict)]
+    missing = not dicts or any(not isinstance(d, dict) or not isinstance(d.get(name), dict) for d in dicts)
+    usd_sum, usd_n = 0.0, 0
+    tok_sum, tok_n = 0, 0
+    tok_missing = False
+    left_out = 0
+    estimate = False
+    partial = missing
+    for row in present:
+        lo = row.get("leftOut")
+        lo_n = int(lo) if isnum(lo) and lo > 0 else 0
+        if isnum(row.get("usd")):
+            usd_sum += row["usd"]
+            usd_n += 1
+        elif not lo_n:
+            left_out += 1
+        left_out += lo_n
+        if isnum(row.get("tokens")):
+            tok_sum += int(row["tokens"])
+            tok_n += 1
+        else:
+            tok_missing = True
+        estimate |= bool(row.get("estimate"))
+        partial |= bool(row.get("partial"))
+    return {
+        "name": name,
+        "tokens": tok_sum if tok_n or not (missing or tok_missing) else None,
+        "usd": r4(usd_sum) if usd_n or not (left_out or missing) else None,
+        "leftOut": left_out,
+        "estimate": estimate,
+        "partial": partial,
+        "missing": missing,
+    }
+
+
+def _card_part(usd_val, tokens_val, left_out_val, est_val):
+    lo = int(left_out_val) if isnum(left_out_val) and left_out_val > 0 else 0
+    est = int(est_val) if isnum(est_val) and est_val > 0 else 0
+    missing = not isnum(usd_val) and lo == 0
+    return {
+        "name": "Cards",
+        "tokens": tokens_val if isnum(tokens_val) else None,
+        "usd": usd_val if isnum(usd_val) else None,
+        "leftOut": lo,
+        "estimate": est,
+        "partial": missing,
+        "missing": missing,
+    }
+
+
+def _sum_cost_parts(parts):
+    usd_sum, usd_n = 0.0, 0
+    tok_sum, tok_n = 0, 0
+    tok_missing = False
+    left_out = 0
+    estimate = 0
+    partial = False
+    for p in parts:
+        if isnum(p.get("usd")):
+            usd_sum += p["usd"]
+            usd_n += 1
+        lo = p.get("leftOut")
+        if isnum(lo) and lo > 0:
+            left_out += int(lo)
+        if isnum(p.get("tokens")):
+            tok_sum += int(p["tokens"])
+            tok_n += 1
+        else:
+            tok_missing = True
+        est = p.get("estimate")
+        if isinstance(est, bool):
+            if est:
+                estimate += 1
+        elif isnum(est) and est > 0:
+            estimate += int(est)
+        if p.get("partial") or p.get("missing"):
+            partial = True
+    return {
+        "usd": r4(usd_sum) if usd_n or not (left_out or partial) else None,
+        "tokens": tok_sum if tok_n or not (partial or tok_missing) else None,
+        "leftOut": left_out,
+        "estimate": estimate,
+        "partial": partial,
+        "parts": parts,
+    }
+
+
+def _cost_totals(records, lim_obj):
+    if not isinstance(lim_obj, dict) or not isinstance(lim_obj.get("outside"), dict):
+        return None
+    recs = records or []
+    outside_t = lim_obj.get("outside")
+    outside_w = lim_obj.get("outsideWeek") if isinstance(lim_obj.get("outsideWeek"), dict) else None
+    outside_repo = lim_obj.get("outsideByRepo") if isinstance(lim_obj.get("outsideByRepo"), dict) else {}
+    build_t = [g(r, "snap", "cost", "outside") for r in recs]
+    build_w = [g(r, "snap", "cost", "outsideWeek") for r in recs]
+    cards = _cost_cards(recs) if records is not None else {}
+
+    def _make_window(card_usd, card_tok, card_lo, card_est, out_dict, build_dicts):
+        parts = [_card_part(card_usd, card_tok, card_lo, card_est)]
+        if isinstance(out_dict, dict):
+            parts.append(_norm_outside_part("Foreman", out_dict.get("Foreman")))
+            parts.append(_norm_outside_part("Lanes", out_dict.get("Lanes")))
+        else:
+            parts.append(_norm_outside_part("Foreman", None))
+            parts.append(_norm_outside_part("Lanes", None))
+        for name in OUTSIDE_KINDS:
+            parts.append(_host_kind_part(name, build_dicts))
+        return _sum_cost_parts(parts)
+
+    today = _make_window(cards.get("todayUsd"), cards.get("todayTokens"), cards.get("todayLeftOut"), cards.get("todayEstimate"),
+                         outside_t, build_t)
+    week = _make_window(cards.get("weekUsd"), cards.get("weekTokens"), cards.get("weekLeftOut"), cards.get("weekEstimate"),
+                        outside_w, build_w) if outside_w is not None else None
+    by_repo = {}
+    for r in recs:
+        repo = g(r, "repo")
+        c = g(r, "snap", "cost")
+        raw_ro = outside_repo.get(repo) if isinstance(outside_repo, dict) else None
+        if raw_ro is None and len(recs) == 1 and not outside_repo:
+            rt_out, rw_out = outside_t, outside_w
+        else:
+            rt_out = raw_ro.get("today") if isinstance(raw_ro, dict) and isinstance(raw_ro.get("today"), dict) else None
+            rw_out = raw_ro.get("week") if isinstance(raw_ro, dict) and isinstance(raw_ro.get("week"), dict) else None
+        r_bt = [g(c, "outside")]
+        r_bw = [g(c, "outsideWeek")]
+        by_repo[repo] = {
+            "today": _make_window(g(c, "today"), g(c, "todayTokens"), g(c, "todayLeftOut"), g(c, "todayEstimate"), rt_out, r_bt),
+            "week": _make_window(g(c, "week"), g(c, "weekTokens"), g(c, "weekLeftOut"), g(c, "weekEstimate"), rw_out, r_bw)
+            if rw_out is not None else None,
+        }
+    return {"today": today, "week": week, "byRepo": by_repo}
+
+
 def _panel_cost(records, cerr, lim):
     lim_obj = g(lim, "limit")
     if records is None and lim_obj is None:
@@ -535,13 +689,20 @@ def _panel_cost(records, cerr, lim):
     sessions = None
     if lim_obj is not None:
         today = g(lim_obj, "machineToday")
+        recs = records or []
         sessions = {
             "machine": socket.gethostname(),
             "todayRequests": g(today, "requests"),
             "todayUsd": g(today, "spentUsd"),
             "todayComplete": bool(g(today, "complete")),
             "outside": g(lim_obj, "outside"),
-            "buildCosts": [g(r, "snap", "cost", "outside") for r in records or []],
+            "outsideWeek": g(lim_obj, "outsideWeek"),
+            "outsideByRepo": g(lim_obj, "outsideByRepo"),
+            "buildCosts": [g(r, "snap", "cost", "outside") for r in recs],
+            "buildCostsWeek": [g(r, "snap", "cost", "outsideWeek") for r in recs],
+            "buildCostsByRepo": {g(r, "repo"): {"today": g(r, "snap", "cost", "outside"),
+                                                "week": g(r, "snap", "cost", "outsideWeek")} for r in recs},
+            "totals": _cost_totals(records, lim_obj),
             "weekUsd": g(lim_obj, "cost", "week"),
             "unpricedRequests": g(lim_obj, "cost", "unpricedRequests"),
         }

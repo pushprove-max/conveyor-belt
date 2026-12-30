@@ -807,8 +807,8 @@ where they are). The machine head in Machine Pulse shows the machine's name unde
 machine**, the machine's state as a chip, then two measures. **Slots** shows "N of M" with a bar under it: the slots
 that all projects use, of the machine's limit. With no limit for the machine, **Slots** shows only the count with no
 bar, and its hover text says there is no limit for the machine. A card that lands uses a slot, but **Cards building** does not count it against the card cap, so the two
-figures can differ. **Cost today** shows today's cost of every project. A chip such as "2 steps have no price"
-follows when steps have no price. Point at a measure to read its full words.
+figures can differ. **Cost today** and **Cost, 7 days** show all of Conveyor's costs: cards, Foreman, fast and research lanes across every CLI, plans, self-heals, research reviews, compare readings and test actions. Hover over a cost figure or tile to see the split by kind. A chip such as "2 calls have no price"
+follows when calls or steps have no price. **Cost per landed card**, each card's own cost, and card and issue limits stay card costs only. Point at a measure to read its full words.
 
 **Needs you** counts stopped cards and one item per project with issues that others opened. When
 neither group has entries, the tile and pill count the other open items in the Action Dock.
@@ -3651,28 +3651,27 @@ leave the tab, the changes stay until you save or cancel them. A seat with no mo
 effort**, and **Save** removes its list
 ([The judge's choice of seats](configuration.md#the-judges-choice-of-seats)). A
 card shows its seats in one list ([Settings for one card](#settings-for-one-card)). The **Cost** panel counts the split check in the cost of a card.
-For today it shows tokens and dollars for **Cards only**, **Foreman**, **Lanes**, **Plans**, **Self-heals**,
-**Research reviews** and **Compare readings**.
-The last row adds those sessions to the cards in view. Only cards count toward the dollar limits.
+For today and the last 7 days, it shows tokens and dollars for **Cards only**, **Foreman**, **Lanes**, **Plans**, **Self-heals**,
+**Research reviews**, **Compare readings** and **Test actions**.
+The last row adds those sessions to the cards in view. Only cards count toward card, issue and daily dollar limits.
 If some requests have no price, the Board marks the session cost for this limit week as partial.
 The Board reads Foreman and lane sessions on this machine. It gets the other session costs from each
 project's snapshot on the build machine. If a snapshot lacks these costs, the Board shows a warning.
-The token counts include cache writes and exclude cache reads. The Board reads the Claude and Codex logs for
-current and former Foreman sessions and lane work folders. This includes the Foreman's own Codex folder.
-The Board cannot read usage for OpenCode or Antigravity research lanes. Each day one runs, including
-the day it ends, the Board shows a warning, **unknown** for lane tokens and **no price** for lane costs.
-The combined row shows the same. If the Board also cannot read Claude or Codex sessions, it shows both warnings.
-If the Board cannot read a card step's usage, both token totals that include it show **unknown**.
-Conveyor records usage after each OpenCode or Antigravity Foreman call and each plan or self-heal call.
-If you stop a Self-heals check, Conveyor counts the calls that reported usage. If a call has no price or
-you stop a fix during a session, the run shows no price.
-Calls with no record stay out of these rows.
+The token counts include cache writes and exclude cache reads. The Board reads Claude, Codex, Antigravity and OpenCode logs for
+current and former Foreman sessions and lane work folders, including the Foreman's own Codex folder.
+A Foreman of a group counts once for the first project of its group. Card worktrees stay out of outside rows, and CLI runs outside Conveyor stay out.
+An Antigravity call with no model takes the model of the call before it in that session.
+An OpenCode call uses its reported cost when positive, or the price table when its cost is 0 or missing.
+If one call has no price, the row still shows the sum of the priced calls beside a chip counting the calls with no price.
+If one session cannot be read, only its own part shows a warning and the known sum stays visible.
+Conveyor records usage after each OpenCode or Antigravity Foreman call and each plan, self-heal or test action call.
+If you stop a Self-heals check, Conveyor counts the calls that reported usage. Calls with no record stay out of these rows.
 
-In **Telemetry › Cost & Judge Replay**, **Cost of cards today** also shows what Claude and Codex
-sessions cost across all projects on the machine that runs the Board. The line names the machine.
+In **Telemetry › Cost & Judge Replay**, **Cost today** and **Cost, last 7 days** show the full Conveyor total with a split by kind on hover.
+**Cost today** also shows what Claude and Codex sessions cost across all projects on the machine that runs the Board. The line names the machine.
 It includes requests outside project folders. If there were no requests today, the Board hides the line.
 If the Board cannot read all requests, it shows a warning. An unused CLI needs no session folder.
-**Limit week** appears under the seven-day card cost. A green **Landed** chip
+**Limit week** appears under the seven-day cost. A green **Landed** chip
 marks each landed card in the table. **Retried** has a warning chip. **First review GO** appears beside the spend figures.
 It shows the share of reviewed cards that passed on the first review and landed in the last 7 days.
 The tile appears only if a reviewed card landed in that period.

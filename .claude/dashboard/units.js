@@ -334,7 +334,10 @@
   function header() {
     $('.host-txt').textContent = view?.host ?? '—';
     $('.top-metric').textContent = view?.metric ?? '—';
-    $('.top-spend').textContent = view?.spend ?? '—';
+    const spendEl = $('.top-spend');
+    spendEl.textContent = view?.spend ?? '—';
+    const split = window.DASH_APP.costSplitText(view?.todayParts, { money: window.DASH_APP.money });
+    spendEl.title = split || 'Spent today';
     const [belt, ready, wait, needs, landed] = view?.counts ?? [];
     [belt, ready, wait, view?.pushCount, needs].forEach((n, i) => { kpis[i].querySelector('.v').textContent = n ?? '—'; });
     [belt, needs, landed].forEach((n, i) => { tabs[i + 2].querySelector('.cnt').textContent = n ?? '—'; });

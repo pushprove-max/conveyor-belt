@@ -81,7 +81,8 @@ def _email_sig(email):
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _MAIN_FILE = os.path.join(_HERE, "dashboard_limit.py")
 PARTS = (os.path.join(_HERE, "dashboard_limit_usage.py"), os.path.join(_HERE, "dashboard_limit_pricing.py"),
-         os.path.join(_HERE, "dashboard_limit_probes.py"), os.path.join(_HERE, "dashboard_limit_requests.py"))
+         os.path.join(_HERE, "dashboard_limit_probes.py"), os.path.join(_HERE, "dashboard_limit_requests.py"),
+         os.path.join(_HERE, "dashboard_limit_outside.py"))
 
 
 def closing_root():
@@ -395,7 +396,8 @@ def usage(folder):
     return body, None
 
 
-def project_states(host, checkout, *, grouped=True):
+def foreman_holder_map(host, checkout, *, grouped=True):
+    """Map each project/group Foreman state dir on this machine to its owning (first-named) repo."""
     engine = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
     if engine not in sys.path:
         sys.path.insert(0, engine)
@@ -415,26 +417,35 @@ def project_states(host, checkout, *, grouped=True):
     groups = groups if isinstance(groups, list) and all(isinstance(g, list) and all(isinstance(n, str) for n in g) for g in groups) else []
     # A name in two groups, or twice in one, is not understood: no claim is made then, and each project's own folder is read.
     groups = groups if len({n for g in groups for n in g}) == sum(len(g) for g in groups) else []
-    holders = set()
+    holders = {}
     remote = lc.is_remote_host(host)
     for m in [checkout, hmain] + [r["main"] for r in recs]:
         if not isinstance(m, str) or not m:
             continue
         rec = lc.find_record(host, main=m)
+        repo = None
         if rec is not None:
             group = next((g for g in groups if rec.get("repo") in g), [rec.get("repo")])
             first = next((r for n in group for r in recs if r.get("repo") == n), rec)
+            repo = first.get("repo") if isinstance(first.get("repo"), str) and first.get("repo") else None
             m = lc.local_checkout(first.get("repo"), recs, host, fallback_main=checkout) if remote else first["main"]
         elif remote and m != checkout:
             continue
         if m:
-            holders.add(lc.state_dir_for_main(m, host))
+            state = lc.state_dir_for_main(m, host)
+            if state not in holders or (holders[state] is None and repo is not None):
+                holders[state] = repo
     return holders
 
 
-def foreman_sessions(host, checkout, *, history=False):
-    sids = set()
-    for state in project_states(host, checkout):
+def project_states(host, checkout, *, grouped=True):
+    return set(foreman_holder_map(host, checkout, grouped=grouped))
+
+
+def foreman_session_repos(host, checkout, *, history=False):
+    """Map each Foreman session ID on this machine to its owning (first-named) repo."""
+    sids = {}
+    for state, repo in sorted(foreman_holder_map(host, checkout).items()):
         folder = os.path.join(state, "foreman")
         marks = set()
         for name in ("session", "former", "threads") if history else ("session",):
@@ -446,7 +457,8 @@ def foreman_sessions(host, checkout, *, history=False):
                             marks.add(sid)
             except FileNotFoundError:
                 continue
-        sids.update(marks)
+        for sid in marks:
+            sids.setdefault(sid, repo)
         if not history:
             continue
         try:
@@ -455,8 +467,12 @@ def foreman_sessions(host, checkout, *, history=False):
         except FileNotFoundError:
             continue
         if client.get("mark") in marks and client.get("cli") == "codex" and client.get("nativeId"):
-            sids.add(client["nativeId"])
+            sids.setdefault(client["nativeId"], repo)
     return sids
+
+
+def foreman_sessions(host, checkout, *, history=False):
+    return set(foreman_session_repos(host, checkout, history=history))
 
 
 def live_ag_groups(groups, now):

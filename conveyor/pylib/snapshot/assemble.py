@@ -198,7 +198,11 @@ def build(f, err):
                     print(f"conveyor: cannot read Antigravity usage: {exc}", file=err)
             # Only the build host has the plan and self-heal ledgers for this checkout.
             try:
-                out["cost"]["outside"] = healthin.dashboard(f).build_host_cost(f.st, f.clock())
+                now_ts = f.clock()
+                dash = healthin.dashboard(f)
+                out["cost"]["outside"] = dash.build_host_cost(f.st, now_ts)
+                if hasattr(dash, "week_start"):
+                    out["cost"]["outsideWeek"] = dash.build_host_cost(f.st, now_ts, since=dash.week_start(now_ts))
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 print(f"conveyor: cannot read plan and self-heal costs: {exc}", file=err)
             live = readcontrol(f.path("CONTROL"), os.path.join(f.code, "lib", "control-defaults.json"),

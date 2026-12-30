@@ -755,7 +755,7 @@ test('allProjects() updates todayUsd, meter, estimate mark, and per-project spen
 
   w.sources[0].emit('snapshot', makeSnap(
     { todayUsd: 460, todayEstimate: 1, todayExact: 455 },
-    { todayUsd: 360, todayEstimate: 0 },
+    { todayUsd: 360, todayEstimate: 0, todayParts: [{ name: 'Cards', usd: 300, leftOut: 0 }, { name: 'Lanes', usd: 60, leftOut: 0 }] },
     { todayUsd: 100, todayEstimate: 1 },
   ));
   frames(w);
@@ -768,6 +768,8 @@ test('allProjects() updates todayUsd, meter, estimate mark, and per-project spen
   assert.equal(p.querySelector('[data-spend="today"] .fact-value').textContent, '~$460.00 of $500.00', 'Today measure updates in place');
   assert.equal(p.querySelector('[data-spend="pct"] .fact-value').textContent, '92%', 'Of the limit measure updates in place');
   assert.equal(p.querySelector('td[data-spend-repo="sample"]').textContent, '$360.00', 'sample spend cell updates in place');
+  // Bug it catches (E9): patchAllProjectsSpend() updated cell text without updating its hover title split.
+  assert.equal(p.querySelector('td[data-spend-repo="sample"]').title, 'Cards $300.00 · Lanes $60.00', 'sample spend title updates in place');
   assert.equal(p.querySelector('td[data-spend-repo="widgetshop"]').textContent, '~$100.00', 'widgetshop spend cell updates in place');
 
   // Off limit (dayUsd: 0) also patches [data-spend="off"] in place without replacing .allp.

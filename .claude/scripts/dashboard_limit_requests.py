@@ -779,86 +779,14 @@ def model_calls(rows):
 
 
 def ledger_cost(states, path, midnight, now, previous=None):
-    tokens, costs, estimate = [], [], False
-    if previous:
-        tokens.append(previous["tokens"])
-        costs.append(previous["usd"])
-        estimate = previous["estimate"]
-    for state in states:
-        file = os.path.join(state, path)
-        # The ledger starts with the project's first call.
-        with contextlib.suppress(FileNotFoundError), open(file) as stream:
-            for line, raw in enumerate(stream, 1):
-                entry = json.loads(raw)
-                at = _usage.epoch(entry["time"])
-                if at is None:
-                    raise ValueError(f"{file}:{line}: invalid spend time")
-                if not midnight <= at <= now:
-                    continue
-                step = entry["step"]
-                if step is None and entry["usd"] == 0:  # No event reached a model.
-                    continue
-                usage = step.get("usage")
-                if step.get("unread"):
-                    tokens.append(None)
-                elif step.get("tokens"):
-                    tokens.extend(step["tokens"].values())
-                    for part in (step.get("stats") or {}).get("approvals", {}).get("parts", []):
-                        tokens.extend(part["usage"][key] for key in ("input", "write", "output"))
-                elif usage:  # Claude plan and check records keep the usage split alone.
-                    tokens.extend(usage[key] for key in ("input", "write", "write1h", "output"))
-                else:
-                    tokens.append(None)
-                if path == "foreman/antigravity-spend.jsonl" and usage:
-                    row = [at, step["model"], *(usage[k] for k in ("input", "write", "write1h", "read", "output"))]
-                    costs.append(_pricing.price(row))
-                    estimate |= _pricing.estimated(row)
-                else:
-                    costs.append(entry["usd"])
-    return {"tokens": None if None in tokens else sum(tokens), "usd": None if None in costs else sum(costs),
-            "estimate": estimate}
+    import dashboard_limit_outside as _outside
+    return _outside.ledger_cost(states, path, midnight, now, previous)
 
 
-def outside_cost(sources, host, checkout, midnight, now, holders, fm):
+def outside_cost(sources, host, checkout, midnight, now, holders, fm, **kwargs):
     """Today's Conveyor sessions outside cards, across the machine. Keep unrelated CLI use out."""
-    foremen = _usage.foreman_sessions(host, checkout, history=True)
-    lanes = [os.path.expanduser(lane["worktree"]) for record in host.get("records") or []
-             for lane in (record.get("lanes") or {}).values() if isinstance(lane, dict) and lane.get("worktree")]
-    groups = {"Foreman": fm or [], "Lanes": []}
-    for rows, places in sources:
-        for row, (folder, sid) in zip(rows or [], places):
-            if card_of(folder):
-                continue
-            if isinstance(sid, str) and (sid in foremen or (sid.startswith("rollout-") and sid[-36:] in foremen)):
-                groups["Foreman"].append(row)
-            elif lanes and under(folder, lanes):
-                groups["Lanes"].append(row)
-
-    def summary(rows):
-        counts = [r[i] for r in model_calls(rows) for i in (2, 3, 4, 6)]
-        costs = [_pricing.price(r) for r in rows]
-        return {"tokens": None if None in counts else sum(counts), "usd": None if None in costs else sum(costs),
-                "estimate": any(_pricing.estimated(r) for r in rows)}
-
-    foreman = summary(groups["Foreman"])
-    for cli in ("opencode", "antigravity"):
-        foreman = ledger_cost(holders, f"foreman/{cli}-spend.jsonl", midnight, now, foreman)
-    # A grouped Foreman shares one state folder, but each project launches its own lanes.
-    for state in _usage.project_states(host, checkout, grouped=False):
-        for cli in ("opencode", "antigravity"):
-            try:
-                with open(os.path.join(state, "lanes", "research", cli + "-unmetered"), "rb") as mark:
-                    try:
-                        fcntl.flock(mark, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        active = True
-                    else:
-                        active = midnight <= int(os.fstat(mark.fileno()).st_mtime) <= now
-            except FileNotFoundError:
-                continue
-            if active:
-                return {"Foreman": foreman, "Lanes": {"tokens": None, "usd": None, "estimate": False, "unmetered": True}}
-    return {"Foreman": foreman, "Lanes": summary(groups["Lanes"])}
+    import dashboard_limit_outside as _outside
+    return _outside.outside_cost(sources, host, checkout, midnight, now, holders, fm, **kwargs)
 
 
 def cache_day(rows, now):

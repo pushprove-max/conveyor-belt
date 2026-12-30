@@ -214,7 +214,9 @@ export type Research = { state: 'none' } | { state: 'ok'; lastAt: number | null 
 // projectedPct: the limit file's projection.projectedPct, the used percent the limit reaches at the reset at the rates of
 // the last 24 hours; absent when the file gives none.
 export type CliLimit = { cli: 'claude' | 'codex' | 'antigravity'; label: string; pct: number | null; resetsAt: number | null; fiveHourPct?: number | null; fiveHourResetsAt?: number | null; readAt: number | null; stale: boolean; error?: string | null }
-export type Limit = { pct: number | null; resetsAt: number | null; readAt: number | null; stale: boolean; projectedPct?: number; clis?: CliLimit[] }
+export type TodayCostPart = { name: string; usd: number | null; leftOut: number }
+export type TodayCost = { usd: number | null; leftOut: number; estimate: number; partial: boolean; parts: TodayCostPart[] }
+export type Limit = { pct: number | null; resetsAt: number | null; readAt: number | null; stale: boolean; projectedPct?: number; clis?: CliLimit[]; todayCost?: TodayCost }
 // One window of the snapshot's metrics.rates (h24 or d7), for the METRICS lines: its figures per running hour, those of
 // the period before (prev), and the Board's read (.claude/dashboard/parts/metrics-read.js) of the dollars, share and
 // dollars per landed card of each model step (build, review, judge, fix), the median and 90th percentile of each step's
@@ -944,10 +946,38 @@ export const parseLimit = (text: string): Limit | null => {
         })
       }
     }
-    if (!clis.length) return null
+    let todayCost: TodayCost | undefined
+    if (j?.todayCost && typeof j.todayCost === 'object' && !Array.isArray(j.todayCost)) {
+      const tc = j.todayCost as Record<string, unknown>
+      const usdOk = tc.usd === null || num(tc.usd) !== null
+      const loOk = Number.isInteger(tc.leftOut) && (tc.leftOut as number) >= 0
+      const estOk = tc.estimate === undefined || (Number.isInteger(tc.estimate) && (tc.estimate as number) >= 0)
+      const partOk = tc.partial === undefined || typeof tc.partial === 'boolean'
+      const rawParts = tc.parts === undefined ? [] : tc.parts
+      const partsOk = Array.isArray(rawParts) && rawParts.every((p: unknown) =>
+        p && typeof p === 'object' && !Array.isArray(p)
+        && typeof (p as Record<string, unknown>).name === 'string'
+        && ((p as Record<string, unknown>).usd === null || num((p as Record<string, unknown>).usd) !== null)
+        && Number.isInteger((p as Record<string, unknown>).leftOut) && ((p as Record<string, unknown>).leftOut as number) >= 0)
+      if (usdOk && loOk && estOk && partOk && partsOk) {
+        todayCost = {
+          usd: tc.usd === null ? null : num(tc.usd),
+          leftOut: tc.leftOut as number,
+          estimate: (tc.estimate as number | undefined) ?? 0,
+          partial: Boolean(tc.partial),
+          parts: (rawParts as Record<string, unknown>[]).map(p => ({
+            name: p.name as string,
+            usd: p.usd === null ? null : num(p.usd),
+            leftOut: p.leftOut as number,
+          })),
+        }
+      }
+    }
+    if (!clis.length && !todayCost) return null
     return {
       pct, resetsAt, readAt: time(l?.readAt), stale: l?.reading === 'stale',
       ...(projectedPct === null ? {} : { projectedPct }),
+      ...(todayCost ? { todayCost } : {}),
       clis,
     }
   } catch { return null }
@@ -1026,9 +1056,15 @@ const dollarsLine = (p: Priced, at: number, w: number): Line[] => {
   const gap = gapLine(p, at, w)
   return gap.length ? gap : [fitWidth([{ t: ' '.repeat(at) }, cost(p)], w)]
 }
-// The day's dollars: those of its priced steps, as priceText gives them; "partial" when a record was not read.
-const dayDollars = (snap: Snap, short = false): string | null =>
-  (snap.todayUsd === null ? null : priceText(snap.todayUsd, snap.todayLeftOut ?? 0, (snap.todayEstimate ?? 0) > 0, short))
+// The day's dollars: the full Conveyor total from limit.json when present, else the snapshot's priced card steps.
+const dayCostOf = (snap: Snap, limit: Limit | null = null): { usd: number | null; leftOut: number; estimate: boolean } =>
+  (limit?.todayCost
+    ? { usd: limit.todayCost.usd, leftOut: limit.todayCost.leftOut, estimate: limit.todayCost.estimate > 0 }
+    : { usd: snap.todayUsd, leftOut: snap.todayLeftOut ?? 0, estimate: (snap.todayEstimate ?? 0) > 0 })
+const dayDollars = (snap: Snap, short = false, limit: Limit | null = null): string | null => {
+  const dc = dayCostOf(snap, limit)
+  return dc.usd === null ? null : priceText(dc.usd, dc.leftOut, dc.estimate, short)
+}
 // A card's measurements, as the dashboard's per-card detail gives them, in two lines: where its time went,
 // then what it made and cost. A reading that was not taken reads "missing", never 0. [] for a snapshot without them.
 export const metricsText = (m: Metrics | null): string[] => {
@@ -1378,7 +1414,7 @@ const item = (mark: Seg, name: Seg, details: Seg[], right: Seg[], w: number): Li
   return spread([mark, { t: ' ' }, ...fitWidth([name], Math.max(8, w - fixed)), ...details], right.length ? right : null, w)
 }
 
-const todaySeg = (snap: Snap, short = false): Seg => { const d = dayDollars(snap, short); return d === null ? { t: 'today partial', c: C.cost } : { t: `today ${d}`, c: C.cost, b: true } }
+const todaySeg = (snap: Snap, short = false, limit: Limit | null = null): Seg => { const d = dayDollars(snap, short, limit); return d === null ? { t: 'today partial', c: C.cost } : { t: `today ${d}`, c: C.cost, b: true } }
 // The first of the right parts given, widest first, that spread() keeps at w columns (it drops one wider than w - 3)
 // and that leaves the left part given beside it whole (spread() cuts the left to make room for the right: at 40
 // columns, `today $4.50 + 2 steps not priced` would cut `/pulse · shop paused` to six columns); the last when none is.
@@ -1421,7 +1457,7 @@ const isLimitOld = (c: CliLimit, now: number): boolean => {
   const rAt = c.pct !== null ? c.resetsAt : (c.fiveHourResetsAt ?? c.resetsAt)
   return c.stale || (rAt !== null && rAt <= now) || c.readAt === null || now - c.readAt > 15 * 60 * 1000
 }
-const limitClisOf = (s: State): CliLimit[] => (!s.limit ? [] : s.limit.clis?.length ? s.limit.clis
+const limitClisOf = (s: State): CliLimit[] => (!s.limit ? [] : Array.isArray(s.limit.clis) ? s.limit.clis
   : [{ cli: 'claude', label: 'Claude', pct: s.limit.pct, resetsAt: s.limit.resetsAt, readAt: s.limit.readAt, stale: s.limit.stale }])
 const cliSegs = (c: CliLimit, now: number, withReset = false): Seg[] => {
   const hasFive = c.pct === null && c.fiveHourPct !== null && c.fiveHourPct !== undefined
@@ -1435,24 +1471,25 @@ const cliSegs = (c: CliLimit, now: number, withReset = false): Seg[] => {
   ]
 }
 const limitLine = (s: State): Line => {
-  if (!s.limit) return [{ t: 'weekly limit not read', d: true }]
   const clis = limitClisOf(s)
+  if (!clis.length) return [{ t: 'weekly limit not read', d: true }]
   return [
     { t: 'weekly: ', d: true },
     ...clis.flatMap((c, i) => (i ? [{ t: ', ', d: true }, ...cliSegs(c, s.now)] : cliSegs(c, s.now, clis.length === 1))),
   ]
 }
 const limitLines = (s: State, w: number): Line[] => {
-  if (!s.limit) return wrapParts(['weekly limit not read'], w, '', ' ', { d: true })
   const clis = limitClisOf(s)
+  if (!clis.length) return wrapParts(['weekly limit not read'], w, '', ' ', { d: true })
   if (clis.length <= 1) return wrapParts(plain(limitLine(s)).split(' · '), w, '', ' · ', { d: true })
   const parts = clis.map((c, i) => `${i === 0 ? 'weekly: ' : ''}${plain(cliSegs(c, s.now))}`)
   return wrapParts(parts, w, '', ', ', { d: true })
 }
 const limitMetersModel = (s: State, w: number): Line[] => {
-  if (!s.limit) return [fitWidth([{ t: 'Weekly: not read', d: true }], w)]
+  const clis = limitClisOf(s)
+  if (!clis.length) return [fitWidth([{ t: 'Weekly: not read', d: true }], w)]
   const rows: Line[] = [[{ t: 'Weekly', d: true }]]
-  for (const c of limitClisOf(s)) {
+  for (const c of clis) {
     const hasWeek = c.pct !== null
     const hasFive = !hasWeek && c.fiveHourPct !== null && c.fiveHourPct !== undefined
     const right: Line = hasWeek
@@ -1487,11 +1524,12 @@ export const headerModel = (s: State, snap: Snap, w: number): Line[] => {
   // day's known dollars and gap go whole on a line of their own under it (gapRow), as in the pane.
   const host: Seg[] = [{ t: '  ' }, { t: '●', c: C.ok }, { t: ` ${s.host}` }]
   const left: Line = [{ t: PULSE, c: C.head, b: true }, ...loopSegs(snap)]
-  const beside = fitting([[todaySeg(snap), ...host], [todaySeg(snap)], [todaySeg(snap, true), ...host], [todaySeg(snap, true)]], w, left)
+  const beside = fitting([[todaySeg(snap, false, s.limit), ...host], [todaySeg(snap, false, s.limit)], [todaySeg(snap, true, s.limit), ...host], [todaySeg(snap, true, s.limit)]], w, left)
   const fits = cols(plain(beside)) + 3 <= w && cols(plain(left)) + cols(plain(beside)) + 2 <= w
-  const day = fits ? beside : fitting([[todaySeg(snap)], [todaySeg(snap, true)]], w)
-  const dayGap = snap.todayUsd !== null && (snap.todayLeftOut ?? 0) > 0 && !plain(day).startsWith(`today ${dayDollars(snap)}`)
-    ? [gapRow(snap.todayUsd, snap.todayLeftOut ?? 0, (snap.todayEstimate ?? 0) > 0, w, w)] : []
+  const day = fits ? beside : fitting([[todaySeg(snap, false, s.limit)], [todaySeg(snap, true, s.limit)]], w)
+  const dc = dayCostOf(snap, s.limit)
+  const dayGap = dc.usd !== null && dc.leftOut > 0 && !plain(day).startsWith(`today ${dayDollars(snap, false, s.limit)}`)
+    ? [gapRow(dc.usd, dc.leftOut, dc.estimate, w, w)] : []
   return [
     spread(left, fits ? day : null, w),
     ...(fits ? [] : [spread([], day, w)]),
@@ -1952,7 +1990,7 @@ export const landedModel = (s: State, snap: Snap, w: number, short: boolean): Li
   // The day's cost is today's priced steps (the head's figure), not the lifetime cost of the cards that landed today;
   // its gap in the short form (`$4.10+`) where the whole text does not fit (the head gives it whole).
   const heading = (short: boolean): Line => [{ t: 'LANDED TODAY', c: C.head, b: true },
-    ...(snap.landed.length ? [{ t: `  ${snap.landedCount} · `, d: true }, { t: dayDollars(snap, short) ?? 'cost partial', c: C.cost }] : [])]
+    ...(snap.landed.length ? [{ t: `  ${snap.landedCount} · `, d: true }, { t: dayDollars(snap, short, s.limit) ?? 'cost partial', c: C.cost }] : [])]
   const pad = '         '
   return [
     cols(plain(heading(false))) <= w ? heading(false) : heading(true),
@@ -2528,15 +2566,16 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
   // (spread() drops a right part too wide, and cuts the left for the rest): with its label, then the dollars and the
   // gap in full alone, then the short form (`$4.10+`) with and without the label. None where even the short form would
   // cut the host (at 24 columns, ` /pulse  buildbox` and `$4.50+` need 25): the head is the label and the host alone.
-  const spends: Line[] = [dayDollars(snap) ?? 'partial', dayDollars(snap, true) ?? 'partial'].flatMap(t => [[{ t: 'DAY SPEND ', d: true }, { t, c: C.cost, b: true }], [{ t, c: C.cost, b: true }]])
+  const dc = dayCostOf(snap, s.limit)
+  const spends: Line[] = [dayDollars(snap, false, s.limit) ?? 'partial', dayDollars(snap, true, s.limit) ?? 'partial'].flatMap(t => [[{ t: 'DAY SPEND ', d: true }, { t, c: C.cost, b: true }], [{ t, c: C.cost, b: true }]])
   const head: Line = [{ t: ` ${PULSE} `, c: C.head, b: true, i: true }, { t: ' ' }, { t: s.host, b: true }]
   const spend = spends.find(r => cols(plain(r)) + 3 <= w && cols(plain(head)) + cols(plain(r)) + 2 <= w) ?? null
   // Where only the short form fits, or none, the day's dollars, and the known dollars and gap, go on a line of their own
   // under the head (gapRow).
-  const full = spend !== null && (plain(spend) === (dayDollars(snap) ?? 'partial') || plain(spend) === `DAY SPEND ${dayDollars(snap) ?? 'partial'}`)
-  const dayGap = full ? [] : snap.todayUsd !== null && (snap.todayLeftOut ?? 0) > 0
-    ? [gapRow(snap.todayUsd, snap.todayLeftOut ?? 0, (snap.todayEstimate ?? 0) > 0, 1, w)]
-    : spend === null ? [fitWidth([{ t: ' ' }, { t: dayDollars(snap) ?? 'partial', c: C.cost, b: true }], w)] : []
+  const full = spend !== null && (plain(spend) === (dayDollars(snap, false, s.limit) ?? 'partial') || plain(spend) === `DAY SPEND ${dayDollars(snap, false, s.limit) ?? 'partial'}`)
+  const dayGap = full ? [] : dc.usd !== null && dc.leftOut > 0
+    ? [gapRow(dc.usd, dc.leftOut, dc.estimate, 1, w)]
+    : spend === null ? [fitWidth([{ t: ' ' }, { t: dayDollars(snap, false, s.limit) ?? 'partial', c: C.cost, b: true }], w)] : []
   // One project's per-hour figures go beside Day spend, before it, where the head row has room for them with the label,
   // the host and the full spend; else each project's figures start a line of their own under the head (wrapParts: they
   // wrap between figures, and a figure wider than the pane breaks at its spaces).

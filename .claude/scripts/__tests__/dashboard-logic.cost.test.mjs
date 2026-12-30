@@ -39,33 +39,60 @@ test('Replay compares both costs on one scale and never claims savings against a
   assert.equal(context.replayFigures({ ...last, findings: 0 }).agreement, null);
 });
 
-test('Cost keeps the card total separate and never counts an unpriced session as free', () => {
-  const cards = { todayTokens: 90, todayUsd: 2 };
-  const sessions = { outside: { Foreman: { tokens: 20, usd: 1 } }, buildCosts: [
-    { Plans: { tokens: 5, usd: 1 }, 'Self-heals': { tokens: 2, usd: 1 },
-      'Research reviews': { tokens: 7, usd: 2 }, 'Compare readings': { tokens: 1, usd: 1 } },
-    { Plans: { tokens: 4, usd: 2 }, 'Self-heals': { tokens: 1, usd: 0 },
-      'Research reviews': { tokens: 3, usd: 1 }, 'Compare readings': { tokens: 0, usd: 0 } },
-  ] };
+test('Cost keeps known spend when calls lack a price, includes Test actions and 7 days, and warns on partial reads', () => {
+  // Bug it catches (#4638): unpriced calls or missing snapshots wiped known totals, Test actions were omitted, and
+  // the obsolete unmetered warning hid unreadable lane reads.
+  const cards = { todayTokens: 90, todayUsd: 2, weekTokens: 300, weekUsd: 10 };
+  const sessions = {
+    outside: { Foreman: { tokens: 20, usd: 1, leftOut: 0, partial: false }, Lanes: { tokens: 10, usd: 3, leftOut: 1, partial: false } },
+    outsideWeek: { Foreman: { tokens: 50, usd: 4, leftOut: 0, partial: false }, Lanes: { tokens: 40, usd: 8, leftOut: 1, partial: false } },
+    buildCosts: [
+      { Plans: { tokens: 5, usd: 1 }, 'Self-heals': { tokens: 2, usd: 1 },
+        'Research reviews': { tokens: 7, usd: 2 }, 'Compare readings': { tokens: 1, usd: 1 }, 'Test actions': { tokens: 3, usd: 0.5 } },
+      { Plans: { tokens: 4, usd: 2 }, 'Self-heals': { tokens: 1, usd: 0 },
+        'Research reviews': { tokens: 3, usd: 1 }, 'Compare readings': { tokens: 0, usd: 0 }, 'Test actions': { tokens: 2, usd: 0.25 } },
+    ],
+    buildCostsWeek: [
+      { Plans: { tokens: 10, usd: 2 }, 'Self-heals': { tokens: 4, usd: 2 },
+        'Research reviews': { tokens: 9, usd: 3 }, 'Compare readings': { tokens: 1, usd: 1 }, 'Test actions': { tokens: 5, usd: 1 } },
+      { Plans: { tokens: 6, usd: 3 }, 'Self-heals': { tokens: 2, usd: 1 },
+        'Research reviews': { tokens: 5, usd: 2 }, 'Compare readings': { tokens: 0, usd: 0 }, 'Test actions': { tokens: 3, usd: 0.5 } },
+    ],
+  };
   const rows = context.sessionCosts(cards, sessions);
   assert.equal(rows.find(([name]) => name === 'Plans')[1].tokens, 9);
+  assert.equal(rows.find(([name]) => name === 'Test actions')[1].usd, 0.75);
   assert.equal(rows[0][1].usd, 2);
-  assert.equal(rows.at(-1)[1].usd, 11);
-  assert.equal(rows.at(-1)[1].tokens, 133);
-  // A step without a price made the partial card subtotal look complete in both rows.
+  assert.equal(rows.at(-1)[1].usd, 14.75);
+  assert.equal(rows.at(-1)[1].tokens, 148);
+  assert.equal(rows.at(-1)[1].leftOut, 1);
+  assert.equal(rows.at(-1)[1].week.usd, 37.5);
+  // A step without a price keeps the known sum and counts leftOut.
   const partial = context.sessionCosts({ ...cards, todayLeftOut: 1 }, sessions);
-  assert.equal(partial[0][1].usd, null);
-  assert.equal(partial.at(-1)[1].usd, null);
+  assert.equal(partial[0][1].usd, 2);
+  assert.equal(partial[0][1].leftOut, 1);
+  assert.equal(partial.at(-1)[1].usd, 14.75);
+  assert.equal(partial.at(-1)[1].leftOut, 2);
+  // An unpriced Plans entry keeps the other parts' sum and adds to leftOut.
   sessions.buildCosts[0].Plans.usd = null;
-  assert.equal(context.sessionCosts(cards, sessions).at(-1)[1].usd, null);
-  // A missing build snapshot used to look like zero spend.
+  const unp = context.sessionCosts(cards, sessions);
+  assert.equal(unp.at(-1)[1].usd, 13.75);
+  assert.equal(unp.at(-1)[1].leftOut, 2);
+  // A missing build snapshot marks only that row missing without clearing known spend.
   sessions.buildCosts[0] = null;
   const missing = context.sessionCosts(cards, sessions);
-  assert.equal(missing.at(-1)[1].tokens, null);
-  assert.equal(missing.at(-2)[1].missing, true);
-  // An unmetered lane used to replace the warning about unread sessions.
-  const warnings = context.sessionWarnings({ Lanes: { unmetered: true }, Foreman: { partial: true } });
+  assert.equal(missing.find(([name]) => name === 'Plans')[1].missing, true);
+  assert.equal(missing.at(-1)[1].usd, 9.25);
+  // Partial warnings cover both Lanes and Foreman without the obsolete unmetered text.
+  const warnings = context.sessionWarnings({ Lanes: { partial: true }, Foreman: { partial: true } });
   assert.equal(warnings.length, 2);
-  assert.match(warnings.join(' '), /OpenCode/);
-  assert.match(warnings.join(' '), /could not read all Claude or Codex sessions/);
+  assert.match(warnings.join(' '), /lane sessions/);
+  assert.match(warnings.join(' '), /Claude or Codex sessions/);
+  // Bug it catches (E8): unread entries returned 0 tokens instead of null, and missing host kinds added 5 to leftOut.
+  const unread = context.sumKind([{ tokens: null, usd: null, leftOut: 1 }]);
+  assert.equal(unread.tokens, null);
+  assert.equal(unread.usd, null);
+  assert.equal(unread.leftOut, 1);
+  const noBuild = context.sessionCosts(cards, { buildCosts: [null] });
+  assert.equal(noBuild.at(-1)[1].leftOut, 0);
 });

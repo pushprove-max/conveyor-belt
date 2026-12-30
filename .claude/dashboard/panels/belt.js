@@ -263,6 +263,8 @@
     }
     const spend = num(totals?.todayUsd) ? ctx.money(totals.todayUsd, totals.todayEstimate > 0) : 'Not priced';
     const priced = tile('Today spend', spend, num(totals?.todayUsd) && `${landed ?? 'Count not reported'} landed · ${used} active`);
+    const spendSplit = DA.costSplitText?.(totals?.todayParts, ctx);
+    if (spendSplit) priced.title = spendSplit;
     if (totals?.todayLeftOut > 0) priced.lastChild.append(' ', ctx.chip(`${totals.todayLeftOut} unpriced`, 'warn'));
     const tone = rows.some((r) => r.status[1] === 'bad') ? 'bad' : rows.some((r) => r.status[1] === 'warn' || (r.readAt && DA.oldReading(r.readAt))) ? 'warn' : 'ok';
     tile('LLM / CLI quotas', rows.length ? ctx.chip(`${quotas} / ${rows.length} read`, tone) : 'Not reported', limits);
