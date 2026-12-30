@@ -66,7 +66,7 @@ def _valid_agy_cache(cache):
 
 
 def _valid_oc_cache(cache):
-    return (isinstance(cache, dict) and cache.get("version") == 2
+    return (isinstance(cache, dict) and cache.get("version") == 3
             and all(isinstance(cache.get(k), dict) for k in ("requests", "costs", "cwd", "session", "repo", "cursors"))
             and isinstance(cache.get("unread", []), list))
 
@@ -388,39 +388,24 @@ def opencode_lane_requests(home, cache_dir, since, now, lane_map, *, missed=None
                     continue
                 live_sids.add(sid)
                 cur = cursors.get(sid)
-                has_cur = (
-                    covers_since
-                    and isinstance(cur, list) and len(cur) == 2
-                    and isinstance(cur[0], (int, float)) and not isinstance(cur[0], bool)
-                    and isinstance(cur[1], str)
-                    and cur[0] >= since_ms
-                )
+                valid_cur = isinstance(cur, (int, float)) and not isinstance(cur, bool)
+                has_cur = covers_since and valid_cur and cur >= since_ms
                 if has_cur:
                     query = (
-                        "SELECT id, time_created, data FROM session_message "
-                        "WHERE session_id = ? AND (time_created > ? OR (time_created = ? AND id > ?)) "
-                        "ORDER BY time_created, id"
+                        "SELECT id, time_created, time_updated, data FROM session_message "
+                        "WHERE session_id = ? AND time_created >= ? AND time_updated >= ? "
+                        "ORDER BY time_updated, id"
                     )
-                    params = (sid, cur[0], cur[0], cur[1])
+                    params = (sid, since_ms, cur)
                 else:
                     query = (
-                        "SELECT id, time_created, data FROM session_message "
+                        "SELECT id, time_created, time_updated, data FROM session_message "
                         "WHERE session_id = ? AND time_created >= ? "
-                        "ORDER BY time_created, id"
+                        "ORDER BY time_updated, id"
                     )
                     params = (sid, since_ms)
-                sess_cur = list(cur) if (
-                    isinstance(cur, list) and len(cur) == 2
-                    and isinstance(cur[0], (int, float)) and not isinstance(cur[0], bool)
-                    and isinstance(cur[1], str)
-                ) else None
-                for msg_id, time_created, raw_data in db.execute(query, params):
-                    if (
-                        isinstance(time_created, (int, float)) and not isinstance(time_created, bool)
-                        and isinstance(msg_id, str)
-                        and (sess_cur is None or (time_created, msg_id) > (sess_cur[0], sess_cur[1]))
-                    ):
-                        sess_cur = [time_created, msg_id]
+                sess_cur = cur if valid_cur else None
+                for msg_id, time_created, time_updated, raw_data in db.execute(query, params):
                     res = _oc_row(msg_id, time_created, raw_data)
                     if res is None:
                         continue
@@ -428,6 +413,12 @@ def opencode_lane_requests(home, cache_dir, since, now, lane_map, *, missed=None
                     seen[key] = row
                     costs[key] = direct_cost
                     where[key], sess[key], repos[key] = directory, sid, repo
+                    # Advance only after a parsed row so in-place updates via time_updated are not skipped.
+                    if (
+                        isinstance(time_updated, (int, float)) and not isinstance(time_updated, bool)
+                        and (sess_cur is None or time_updated > sess_cur)
+                    ):
+                        sess_cur = time_updated
                 if sess_cur is not None:
                     cursors[sid] = sess_cur
             cursors = {sid: c for sid, c in cursors.items() if sid in live_sids}
@@ -443,7 +434,7 @@ def opencode_lane_requests(home, cache_dir, since, now, lane_map, *, missed=None
     sess = {k: sess.get(k) for k in seen}
     repos = {k: repos.get(k) for k in seen}
     data = {
-        "version": 2, "dbSig": sig, "requests": seen, "costs": costs,
+        "version": 3, "dbSig": sig, "requests": seen, "costs": costs,
         "cwd": where, "session": sess, "repo": repos, "cursors": cursors,
         "unread": sorted(missing), "complete": not missing,
         "covered": _requests.covered(held, since, now), "cycle": now,

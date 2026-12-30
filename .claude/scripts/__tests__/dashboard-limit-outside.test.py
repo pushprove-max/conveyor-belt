@@ -104,18 +104,18 @@ class OutsideCostTotals(unittest.TestCase):
             ms = MIDWEEK_NOW * 1000
             with contextlib.closing(sqlite3.connect(oc_db)) as db:
                 db.execute("CREATE TABLE session_v2 (id TEXT, parent_id TEXT, directory TEXT)")
-                db.execute("CREATE TABLE session_message (id TEXT, session_id TEXT, time_created INT, data TEXT)")
+                db.execute("CREATE TABLE session_message (id TEXT, session_id TEXT, time_created INT, time_updated INT, data TEXT)")
                 db.execute("INSERT INTO session_v2 VALUES (?,?,?)", ("oc-lane", None, str(lane_oc)))
                 db.execute("INSERT INTO session_v2 VALUES (?,?,?)", ("oc-own", None, str(root / "personal")))
-                db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m1", "oc-lane", ms, json.dumps({
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", ("m1", "oc-lane", ms, ms, json.dumps({
                     "tokens": {"input": 100, "output": 10, "reasoning": 5, "cache": {"read": 0, "write": 0}},
                     "cost": 1.25, "model": {"providerID": "opencode", "id": "custom-model"},
                 })))
-                db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m2", "oc-lane", ms, json.dumps({
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", ("m2", "oc-lane", ms, ms, json.dumps({
                     "tokens": {"input": 1_000_000, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
                     "cost": 0, "model": {"providerID": "anthropic", "id": "claude-sonnet-5-5"},
                 })))
-                db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m-own", "oc-own", ms, json.dumps({
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", ("m-own", "oc-own", ms, ms, json.dumps({
                     "tokens": {"input": 1_000_000, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
                     "cost": 99.0, "model": {"providerID": "opencode", "id": "custom-model"},
                 })))
@@ -161,7 +161,7 @@ class OutsideCostTotals(unittest.TestCase):
                 fh.write(json.dumps({"step_index": 5, "response_id": "resp-5", "model": "gemini-4-neon-high", "input_tokens": 100_000, "cache_read_tokens": 0, "output_tokens": 0, "created_at": limit.iso(MIDWEEK_NOW + 60)}) + "\n")
             os.utime(tf_lane, (MIDWEEK_NOW + 60, MIDWEEK_NOW + 60))
             with contextlib.closing(sqlite3.connect(oc_db)) as db:
-                db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m3", "oc-lane", ms + 60000, json.dumps({
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", ("m3", "oc-lane", ms + 60000, ms + 60000, json.dumps({
                     "tokens": {"input": 10, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
                     "cost": 0.5, "model": {"providerID": "opencode", "id": "custom-model"},
                 })))
@@ -247,9 +247,9 @@ class OutsideCostTotals(unittest.TestCase):
             oc_db.parent.mkdir(parents=True)
             with contextlib.closing(sqlite3.connect(oc_db)) as db:
                 db.execute("CREATE TABLE session_v2 (id TEXT, parent_id TEXT, directory TEXT)")
-                db.execute("CREATE TABLE session_message (id TEXT, session_id TEXT, time_created INT, data TEXT)")
+                db.execute("CREATE TABLE session_message (id TEXT, session_id TEXT, time_created INT, time_updated INT, data TEXT)")
                 db.execute("INSERT INTO session_v2 VALUES (?,?,?)", ("s1", None, str(lane)))
-                db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m1", "s1", MIDWEEK_NOW * 1000, json.dumps({
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", ("m1", "s1", MIDWEEK_NOW * 1000, MIDWEEK_NOW * 1000, json.dumps({
                     "tokens": {"input": 1_000_000, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
                     "cost": 0, "model": {"providerID": "custom", "id": "my-model"},
                 })))
@@ -300,10 +300,10 @@ class OutsideCostTotals(unittest.TestCase):
             })
             with contextlib.closing(sqlite3.connect(oc_db)) as db:
                 db.execute("CREATE TABLE session_v2 (id TEXT, parent_id TEXT, directory TEXT)")
-                db.execute("CREATE TABLE session_message (id TEXT, session_id TEXT, time_created INT, data TEXT)")
+                db.execute("CREATE TABLE session_message (id TEXT, session_id TEXT, time_created INT, time_updated INT, data TEXT)")
                 db.execute("INSERT INTO session_v2 VALUES (?,?,?)", ("s1", None, str(lane)))
-                db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m1", "s1", ms, msg(1.0)))
-                db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m2", "s1", ms, msg(2.0)))
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", ("m1", "s1", ms - 1000, ms - 1000, msg(1.0)))
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", ("m2", "s1", ms, ms, msg(2.0)))
                 db.commit()
             lmap = [(str(lane), "p")]
             env = {"ANTIGRAVITY_APP_DATA_DIR": "", "XDG_STATE_HOME": str(home / ".local/state"),
@@ -327,11 +327,12 @@ class OutsideCostTotals(unittest.TestCase):
                 self.assertEqual(parsed, ["m1", "m2"])
                 self.assertAlmostEqual(sum(r[1] for r in first), 3.0)
                 with contextlib.closing(sqlite3.connect(oc_db)) as db:
-                    db.execute("INSERT INTO session_message VALUES (?,?,?,?)", ("m3", "s1", ms, msg(0.5)))
+                    db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", ("m3", "s1", ms + 1000, ms + 1000, msg(0.5)))
                     db.commit()
                 parsed.clear()
                 second = limit.opencode_lane_requests(home, cache, MIDWEEK_NOW - 86400, MIDWEEK_NOW + 10, lmap)
-                self.assertEqual(parsed, ["m3"])
+                # time_updated >= cursor skips older m1 while keeping the frontier m2 re-readable for same-ms updates.
+                self.assertEqual(parsed, ["m2", "m3"])
                 self.assertAlmostEqual(sum(r[1] for r in second), 3.5)
 
     def test_ledger_cost_empty_previous_keeps_unpriced_or_unread_none(self):
@@ -346,6 +347,101 @@ class OutsideCostTotals(unittest.TestCase):
             self.assertIsNone(today["Foreman"]["usd"])
             self.assertIsNone(today["Foreman"]["tokens"])
             self.assertEqual(today["Foreman"]["leftOut"], 1)
+
+    def test_opencode_cursor_reads_in_place_updated_messages(self):
+        # Bug it catches (F1, #4638 follow-up): opencode_lane_requests() cursored on (time_created, id) and
+        # advanced sess_cur when _oc_row() returned None, permanently skipping OpenCode rows finalized in place.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, cache, lane = root / "home", root / "cache", root / "lane"
+            for d in (cache, lane):
+                d.mkdir(parents=True)
+            oc_db = home / ".local/share/opencode/opencode.db"
+            oc_db.parent.mkdir(parents=True)
+            ms = MIDWEEK_NOW * 1000
+            tick = [MIDWEEK_NOW]
+
+            def touch_db():
+                tick[0] += 1
+                os.utime(oc_db, (tick[0], tick[0]))
+
+            def body(inp, out, cost):
+                return json.dumps({
+                    "tokens": {"input": inp, "output": out, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+                    "cost": cost, "model": {"providerID": "opencode", "id": "custom"},
+                })
+
+            with contextlib.closing(sqlite3.connect(oc_db)) as db:
+                db.execute("CREATE TABLE session_v2 (id TEXT, parent_id TEXT, directory TEXT)")
+                db.execute("CREATE TABLE session_message (id TEXT, session_id TEXT, time_created INT, time_updated INT, data TEXT)")
+                db.execute("INSERT INTO session_v2 VALUES (?,?,?)", ("s1", None, str(lane)))
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", ("m-empty", "s1", ms, ms, "{}"))
+                db.commit()
+            touch_db()
+
+            lmap = [(str(lane), "p")]
+            env = {"ANTIGRAVITY_APP_DATA_DIR": "", "XDG_STATE_HOME": str(home / ".local/state"),
+                   "XDG_DATA_HOME": str(home / ".local/share")}
+            with mock.patch.dict(os.environ, env):
+                # In-progress row with no tokens returns None and must not advance the cursor.
+                r1 = limit.opencode_lane_requests(home, cache, MIDWEEK_NOW - 86400, MIDWEEK_NOW + 60, lmap)
+                self.assertEqual(r1, [])
+
+                # Finalize m-empty in place (same id, time_created, and time_updated).
+                with contextlib.closing(sqlite3.connect(oc_db)) as db:
+                    db.execute("UPDATE session_message SET data = ? WHERE id = ?", (body(100, 10, 1.25), "m-empty"))
+                    db.commit()
+                touch_db()
+                r2 = limit.opencode_lane_requests(home, cache, MIDWEEK_NOW - 86400, MIDWEEK_NOW + 60, lmap)
+                self.assertEqual(len(r2), 1)
+                self.assertAlmostEqual(r2[0][1], 1.25)
+                self.assertEqual((r2[0][0][2], r2[0][0][6]), (100, 10))
+
+                # Empty assistant row before a completed row, then finalized in place via time_updated.
+                with contextlib.closing(sqlite3.connect(oc_db)) as db:
+                    db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", ("m-empty-2", "s1", ms + 100, ms + 100, "{}"))
+                    db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", ("m-done", "s1", ms + 200, ms + 200, body(50, 5, 0.50)))
+                    db.commit()
+                touch_db()
+                r3 = limit.opencode_lane_requests(home, cache, MIDWEEK_NOW - 86400, MIDWEEK_NOW + 60, lmap)
+                self.assertAlmostEqual(sum(r[1] for r in r3 if r[1] is not None), 1.75)
+
+                with contextlib.closing(sqlite3.connect(oc_db)) as db:
+                    db.execute("UPDATE session_message SET time_updated = ?, data = ? WHERE id = ?",
+                               (ms + 500, body(250, 25, 2.00), "m-empty-2"))
+                    db.commit()
+                touch_db()
+                r4 = limit.opencode_lane_requests(home, cache, MIDWEEK_NOW - 86400, MIDWEEK_NOW + 60, lmap)
+                self.assertEqual(len(r4), 3)
+                self.assertAlmostEqual(sum(r[1] for r in r4 if r[1] is not None), 3.75)
+
+                # Partial row with tokens and cost=0, finalized in place first at same time_updated, then later time_updated.
+                with contextlib.closing(sqlite3.connect(oc_db)) as db:
+                    db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", ("m-partial", "s1", ms + 600, ms + 600, body(10, 0, 0)))
+                    db.commit()
+                touch_db()
+                r5 = limit.opencode_lane_requests(home, cache, MIDWEEK_NOW - 86400, MIDWEEK_NOW + 60, lmap)
+                part5 = [r for r in r5 if r[0][0] == (ms + 600) / 1000.0]
+                self.assertEqual((len(part5), part5[0][1], part5[0][0][2]), (1, None, 10))
+
+                with contextlib.closing(sqlite3.connect(oc_db)) as db:
+                    db.execute("UPDATE session_message SET data = ? WHERE id = ?", (body(200, 20, 3.00), "m-partial"))
+                    db.commit()
+                touch_db()
+                r6 = limit.opencode_lane_requests(home, cache, MIDWEEK_NOW - 86400, MIDWEEK_NOW + 60, lmap)
+                part6 = [r for r in r6 if r[0][0] == (ms + 600) / 1000.0]
+                self.assertEqual((len(part6), part6[0][1], part6[0][0][2], part6[0][0][6]), (1, 3.00, 200, 20))
+                self.assertAlmostEqual(sum(r[1] for r in r6 if r[1] is not None), 6.75)
+
+                with contextlib.closing(sqlite3.connect(oc_db)) as db:
+                    db.execute("UPDATE session_message SET time_updated = ?, data = ? WHERE id = ?",
+                               (ms + 900, body(500, 50, 4.00), "m-partial"))
+                    db.commit()
+                touch_db()
+                r7 = limit.opencode_lane_requests(home, cache, MIDWEEK_NOW - 86400, MIDWEEK_NOW + 60, lmap)
+                part7 = [r for r in r7 if r[0][0] == (ms + 600) / 1000.0]
+                self.assertEqual((len(part7), part7[0][1], part7[0][0][2], part7[0][0][6]), (1, 4.00, 500, 50))
+                self.assertAlmostEqual(sum(r[1] for r in r7 if r[1] is not None), 7.75)
 
 
 if __name__ == "__main__":
