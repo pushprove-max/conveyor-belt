@@ -37,6 +37,53 @@ from dashboard_server_term_chat_step import (
 )
 
 
+def _nonneg_int(value):
+    return value if type(value) is int and value >= 0 else None
+
+
+def _usage_entry(tokens, limit=None):
+    if type(tokens) is not int or tokens < 0:
+        return None
+    lim = limit if type(limit) is int and limit > 0 else None
+    pct = min(100, round(tokens * 100 / lim)) if lim is not None else None
+    return {'tokens': tokens, 'limit': lim, 'pct': pct}
+
+
+def _opencode_usage_from_data(raw_data):
+    """Extract latest context usage from an OpenCode assistant session_message.data JSON payload."""
+    if not raw_data:
+        return None
+    try:
+        data = json.loads(raw_data) if isinstance(raw_data, str) else raw_data
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    tok = data.get('tokens')
+    if not isinstance(tok, dict):
+        return None
+    cache = tok.get('cache')
+    if cache is not None and not isinstance(cache, dict):
+        return None
+    total = 0
+    seen = False
+    for present, val in (
+        ('input' in tok, tok.get('input')),
+        (isinstance(cache, dict) and 'read' in cache, cache.get('read') if isinstance(cache, dict) else None),
+        (isinstance(cache, dict) and 'write' in cache, cache.get('write') if isinstance(cache, dict) else None),
+    ):
+        if not present:
+            continue
+        n = _nonneg_int(val)
+        if n is None:
+            return None
+        total += n
+        seen = True
+    if not seen or total <= 0:
+        return None
+    return _usage_entry(total, None)
+
+
 def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, call_id, part_updated, raw_data,
                             *, file_id='', max_media_bytes=None, session_repo=None, bg_state=None,
                             allow_bg_update=False, bg_fallbacks=None):
@@ -251,6 +298,7 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
             ).fetchall()
     dedup, order, ev_keys, row_max_ts = {}, [], {}, None
     by_call_id, bg_tasks, stopped_tasks, bg_fallbacks = {}, {}, set(), []
+    usage, last_usage_msg = None, None
     for pm_id, p_ord, p_cid, p_raw in prior_tool_rows:
         try:
             pdata = json.loads(p_raw) if isinstance(p_raw, str) else {}
@@ -270,6 +318,11 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
         for tid in extract_bg_task_ids(None, pout or ''):
             bg_tasks[tid] = cid
     for m_id, m_type, m_seq, m_upd, m_data, p_ord, p_type, call_id, p_upd, p_data in rows:
+        if before_tok is None and m_type == 'assistant' and m_id != last_usage_msg and m_data:
+            last_usage_msg = m_id
+            found_usage = _opencode_usage_from_data(m_data)
+            if found_usage is not None:
+                usage = found_usage
         ev_ts = max(int(p_upd or 0), int(m_upd or 0))
         row_max_ts = ev_ts if row_max_ts is None else max(row_max_ts, ev_ts)
         if p_type in ('step-finish', 'compaction'):
@@ -313,7 +366,10 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
         new_ts = row_max_ts if row_max_ts is not None else since_ts
         live_cur = encode_cursor_fn({'v': 1, 's': 'opencode', 'id': session_id, 'ts': int(new_ts),
                                      'dev': st.st_dev, 'ino': st.st_ino})
-        return _cap_chat_response(dict(envelope, cursor=live_cur, reset=False), events, max_bytes=max_bytes)
+        res_env = dict(envelope, cursor=live_cur, reset=False)
+        if usage is not None:
+            res_env['usage'] = usage
+        return _cap_chat_response(res_env, events, max_bytes=max_bytes)
     live_cur = '' if before_key is not None else encode_cursor_fn({
         'v': 1, 's': 'opencode', 'id': session_id,
         'ts': int(row_max_ts if row_max_ts is not None else max_updated),
@@ -335,7 +391,7 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
     })) if kept else None
     has_more = base_cut > 0
     bc = mk_b(0) if (has_more and mk_b) else None
-    return _cap_chat_response(
-        dict(envelope, cursor=live_cur, reset=reset, hasMore=has_more, beforeCursor=bc),
-        kept, max_bytes=max_bytes, make_before=mk_b,
-    )
+    res_env = dict(envelope, cursor=live_cur, reset=reset, hasMore=has_more, beforeCursor=bc)
+    if before_tok is None and usage is not None:
+        res_env['usage'] = usage
+    return _cap_chat_response(res_env, kept, max_bytes=max_bytes, make_before=mk_b)
