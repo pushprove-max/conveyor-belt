@@ -42,8 +42,8 @@
       brightWhite: '#f4f7fb',
     }),
     light: Object.freeze({
-      background: '#fbfcfe',
-      foreground: '#171c26',
+      background: '#e6e9ef',
+      foreground: '#2b3040',
       black: '#171c26',
       red: '#b42318',
       green: '#067647',
@@ -178,7 +178,8 @@
     });
   }
 
-  function contrastRatioFor(contrast) {
+  function contrastRatioFor(contrast, bg) {
+    if (isLightColor(bg)) return contrast === 'enhanced' ? 7 : 4.5;
     return contrast === 'enhanced' ? 4.5 : 1;
   }
 
@@ -188,21 +189,21 @@
     if (hasStoredBlink || typeof base.cursorBlink !== 'boolean') {
       base.cursorBlink = p.cursorBlink;
     }
-    base.minimumContrastRatio = contrastRatioFor(p.contrast);
     base.macOptionIsMeta = p.macOptionIsMeta;
     if (p.fontSize !== null) base.fontSize = p.fontSize;
     if (p.palette === 'light' || p.palette === 'dark') base.theme = buildTheme('', '', p.palette);
+    base.minimumContrastRatio = contrastRatioFor(p.contrast, base.theme && base.theme.background);
     return base;
   }
 
   function applyPrefsLive(state, rawPrefs, helpers) {
     if (state.disposed || !state.term) return false;
     const prefs = normalizePrefs(rawPrefs);
+    state.contrast = prefs.contrast;
     const opts = state.term.options;
     if (opts) {
       opts.cursorStyle = prefs.cursorStyle;
       opts.cursorBlink = prefs.cursorBlink;
-      opts.minimumContrastRatio = contrastRatioFor(prefs.contrast);
       opts.macOptionIsMeta = prefs.macOptionIsMeta;
       if (prefs.fontSize !== null && opts.fontSize !== prefs.fontSize) {
         opts.fontSize = prefs.fontSize;
@@ -210,6 +211,7 @@
       if (prefs.palette === 'light' || prefs.palette === 'dark') {
         opts.theme = buildTheme('', '', prefs.palette);
       }
+      opts.minimumContrastRatio = contrastRatioFor(prefs.contrast, opts.theme && opts.theme.background);
     }
     state.copyOnSelect = prefs.copyOnSelect;
     if (prefs.ligatures && !state.ligaturesAddon && state.LigaturesAddon && helpers.tryLoadLigatures) {

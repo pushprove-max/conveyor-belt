@@ -3502,11 +3502,12 @@ test('applyPrefs updates mounted adapter options and toggles LigaturesAddon live
       macOptionIsMeta: true,
     });
     assert.equal(term.options.fontSize, 18);
-    assert.equal(term.options.minimumContrastRatio, 4.5);
+    assert.equal(term.options.minimumContrastRatio, 7);
     assert.equal(term.options.cursorStyle, 'bar');
     assert.equal(term.options.cursorBlink, false);
     assert.equal(term.options.macOptionIsMeta, true);
-    assert.equal(term.options.theme.background, '#fbfcfe');
+    assert.equal(term.options.theme.background, '#e6e9ef');
+    assert.equal(term.options.theme.foreground, '#2b3040');
     assert.equal(term.options.theme.yellow, '#8a5a00');
     assert.equal(ligCount, 1);
     assert.equal(ligDisposed, 0);
@@ -3514,6 +3515,59 @@ test('applyPrefs updates mounted adapter options and toggles LigaturesAddon live
     adapter.applyPrefs({ ligatures: false });
     assert.equal(ligDisposed, 1);
     adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4596): contrastRatioFor ignored background lightness and setTheme left minimumContrastRatio stale
+// when the Board theme changed live under Follow Board.
+test('minimumContrastRatio tracks light and dark backgrounds across mount, applyPrefs, and setTheme', async () => {
+  const env = makeEnv();
+  try {
+    const prefsApi = env.window.CT_TERM_PREFS;
+    const dark = prefsApi.buildTheme('', '', 'dark');
+    const light = prefsApi.buildTheme('', '', 'light');
+    assert.equal(light.background, '#e6e9ef');
+    assert.equal(light.foreground, '#2b3040');
+    assert.equal(dark.background, '#0b0e14');
+    assert.equal(prefsApi.contrastRatioFor('standard', light.background), 4.5);
+    assert.equal(prefsApi.contrastRatioFor('enhanced', light.background), 7);
+    assert.equal(prefsApi.contrastRatioFor('standard', dark.background), 1);
+    assert.equal(prefsApi.contrastRatioFor('enhanced', dark.background), 4.5);
+
+    const store = new Map();
+    setFakeLocalStorage(env.window, () => ({
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)); },
+    }));
+
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host, { terminalOptions: { theme: dark } });
+    const term = env.terms[0];
+    assert.equal(term.options.minimumContrastRatio, 1);
+
+    assert.equal(adapter.setTheme(light), true);
+    assert.equal(term.options.theme.background, '#e6e9ef');
+    assert.equal(term.options.minimumContrastRatio, 4.5);
+
+    adapter.applyPrefs({ palette: 'follow', contrast: 'enhanced' });
+    assert.equal(term.options.minimumContrastRatio, 7);
+
+    assert.equal(adapter.setTheme(dark), true);
+    assert.equal(term.options.theme.background, '#0b0e14');
+    assert.equal(term.options.minimumContrastRatio, 4.5);
+
+    adapter.applyPrefs({ palette: 'light', contrast: 'standard' });
+    assert.equal(term.options.theme.background, '#e6e9ef');
+    assert.equal(term.options.minimumContrastRatio, 4.5);
+    adapter.dispose();
+
+    store.set(prefsApi.PREFS_STORE_KEY, JSON.stringify({ palette: 'follow', contrast: 'enhanced' }));
+    const lightAdapter = env.makeAdapter();
+    await lightAdapter.mount(env.host, { terminalOptions: { theme: light } });
+    assert.equal(env.terms[1].options.minimumContrastRatio, 7);
+    lightAdapter.dispose();
   } finally {
     env.cleanup();
   }
