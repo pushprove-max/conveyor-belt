@@ -93,7 +93,11 @@ if [ -n "$login_acct" ]; then
     echo "conveyor: account '$login_acct' configDir $login_dir is not a directory" >&2
     exit 1
   fi
-  export CLAUDE_CONFIG_DIR="$login_dir"
+  if [ "$(p_realpath "$login_dir" 2>/dev/null || printf '%s' "${login_dir%/}")" = "$(p_realpath "$HOME/.claude" 2>/dev/null || printf '%s' "$HOME/.claude")" ]; then
+    unset CLAUDE_CONFIG_DIR
+  else
+    export CLAUDE_CONFIG_DIR="$login_dir"
+  fi
 fi
 
 login_bin=$(type -P "$login_cli") || { echo "conveyor: $login_cli is not installed or not on PATH" >&2; exit 1; }

@@ -172,7 +172,7 @@ roomed() { # <machine settings>; under the machine lock: prints why not, else ta
 # the loop's guard reads the project's seats.
 cardheld() { # <control record> <issue>
   ! acctseatblocked "$1" "$2" || return 0
-  jq -e --arg n "$2" '(.guard // .guard5h) != null and (.cards // {} | has($n))' <<<"${1:-null}" >/dev/null 2>&1 || return 1
+  jq -e --arg n "$2" '((.guard // .guard5h) != null or (.accountOrder.claude | type == "array")) and (.cards // {} | has($n))' <<<"${1:-null}" >/dev/null 2>&1 || return 1
   [ "$(state "$(pauselift "$1")" "$(SEATCARD=$2 guardread "$1")")" = "paused by guard" ] # a pause a red release lifts (pauselift(), lib/relfix.sh) holds its fix cards to their seats' guard
 }
 # With the cap reached and no commit from run.sh redfix(): the test files the loop's own cards that wait for main (live

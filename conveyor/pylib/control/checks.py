@@ -95,6 +95,34 @@ def machine(v):
     return v["kind"] == "local" or (test("^[A-Za-z0-9._][A-Za-z0-9._@-]*$", v["target"]) and test("^(~$|~/|/)", v["dir"]) and "\n" not in v["dir"])
 
 
+def account_order_ok(v, acct):
+    """accountOrder: null, or {claude?, codex?} with each value null or a non-empty unique list of null or account names."""
+    if v is None:
+        return True
+    if not set(v.keys()).issubset({"claude", "codex"}):
+        return False
+    for pool in v.values():
+        if pool is None:
+            continue
+        if not pool or len(pool) != len(set(pool)):
+            return False
+        if not all(nullor(x, lambda s: test(acct, s)) for x in pool):
+            return False
+    return True
+
+
+def review_account_ok(c):
+    """When accountOrder.claude is a list, reviewAccount must be null, in it, or 'default' when null is in it."""
+    order = c.get("accountOrder")
+    pool = order.get("claude") if isinstance(order, dict) else None
+    ra = c.get("reviewAccount")
+    if ra == "default":
+        return isinstance(pool, list) and None in pool
+    if not isinstance(pool, list) or ra is None:
+        return True
+    return ra in pool
+
+
 def tests(f):
     """ctlcheck()'s tests of the record c past its types, in its order: (the key named when it fails, the test of c)."""
     acct = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
@@ -119,6 +147,8 @@ def tests(f):
         ("pauseUntil", lambda c: nullor(c.get("pauseUntil"), utc)),
         ("suiteMachine", lambda c: machine(c["suiteMachine"])),
         ("account", lambda c: all(nullor(c.get(k), lambda v: test(acct, v)) for k in ("account", "reviewAccount"))),
+        ("accountOrder", lambda c: account_order_ok(c.get("accountOrder"), acct)),
+        ("reviewAccount", review_account_ok),
     )
 
 

@@ -33,13 +33,13 @@ def readjson(path):
         raise Fails(f"{path} does not read: {e}") from e
 
 
-def folder(host, name, home):
+def folder(host, name, home, key="accounts"):
     """acctdir() (lib/paths.sh): the folder of the account name in the host file at host: the configDir of the first
-    object of its accounts with that name whose configDir is a non-empty string (one with an empty or no configDir
-    is passed over), under home when it starts with ~/ or is relative. None when there is none, when the file does
-    not read as one JSON value, or when jq's read of it fails first (accounts neither a list, an object nor null)."""
+    object of its accounts (or codexAccounts) with that name whose configDir is a non-empty string (one with an empty
+    or no configDir is passed over), under home when it starts with ~/ or is relative. None when there is none, when
+    the file does not read as one JSON value, or when jq's read of it fails first (neither a list, an object nor null)."""
     try:
-        a = alt(dot(readjson(host), "accounts"), [])
+        a = alt(dot(readjson(host), key), [])
         if not isinstance(a, (list, dict)):
             return None
         for x in a.values() if isinstance(a, dict) else a:
@@ -51,14 +51,71 @@ def folder(host, name, home):
     return None
 
 
+def _claude_pool(c):
+    order = c.get("accountOrder")
+    pool = order.get("claude") if isinstance(order, dict) else None
+    return pool if isinstance(pool, list) else None
+
+
 def account(c, a, args, o):
     """account [<name>] and review-account [<name>]: the builder's and the Claude reviewer's account, a name the host
-    file lists (folder()); with no name, none."""
+    file lists (folder()); with no name, none. When accountOrder.claude is set, review-account must be in it (or
+    'default' when null is in it), and account cannot diverge from accountOrder.claude[0]."""
     if len(args) > 1:
         bad(a, args)
+    pool = _claude_pool(c)
+    if a == "account" and pool is not None:
+        raise Refused("conveyor: accountOrder.claude is set; change it with conveyor.sh control account-order claude ... (or --clear); nothing changed", 2)
+    if a == "review-account" and pool is not None:
+        if not args:
+            c["reviewAccount"] = None
+            return
+        v = args[0]
+        if v == "default" and None in pool:
+            c["reviewAccount"] = "default"
+            return
+        if v not in pool:
+            raise Refused(f"conveyor: {v} is not in accountOrder.claude; nothing changed", 2)
+        c["reviewAccount"] = v
+        return
     if args and not (NAME.fullmatch(args[0]) and o.get("host") and folder(o["host"], args[0], "") is not None):
         raise Refused(f"conveyor: {args[0]} is not one of the accounts the host file {o.get('host', '')} lists; nothing changed", 2)
     c["account" if a == "account" else "reviewAccount"] = args[0] if args else None
+
+
+def account_order(c, a, args, o):
+    """account-order <claude|codex> <default|name>... | --clear: set or clear the ordered subscription pool for cli.
+    For claude, sync legacy account to pool[0] and reject if an existing reviewAccount is outside the new pool."""
+    if len(args) < 2 or args[0] not in ("claude", "codex"):
+        bad(a, args)
+    cli, rest = args[0], args[1:]
+    order = dict(c["accountOrder"]) if isinstance(c.get("accountOrder"), dict) else {}
+    if rest == ["--clear"]:
+        order.pop(cli, None)
+        c["accountOrder"] = order or None
+        if cli == "claude" and c.get("reviewAccount") == "default":
+            c["reviewAccount"] = None
+        return
+    if "--clear" in rest:
+        bad(a, args)
+    pool = []
+    seen = set()
+    key = "accounts" if cli == "claude" else "codexAccounts"
+    for item in rest:
+        val = None if item == "default" else item
+        if val is not None and not (NAME.fullmatch(val) and o.get("host") and folder(o["host"], val, "", key) is not None):
+            raise Refused(f"conveyor: {item} is not one of the {key} the host file {o.get('host', '')} lists; nothing changed", 2)
+        if val in seen:
+            raise Refused(f"conveyor: duplicate account '{item}' in account-order {cli}; nothing changed", 2)
+        seen.add(val)
+        pool.append(val)
+    if cli == "claude":
+        ra = c.get("reviewAccount")
+        if ra is not None and not (ra in pool or (ra == "default" and None in pool)):
+            raise Refused(f"conveyor: reviewAccount '{ra}' is not in the new accountOrder.claude; change or clear review-account first; nothing changed", 2)
+        c["account"] = pool[0]
+    order[cli] = pool
+    c["accountOrder"] = order
 
 
 def strfield(text, k):

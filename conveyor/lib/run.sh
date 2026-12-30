@@ -355,7 +355,7 @@ pickcontrol() {
   # The guard reads the account the next card will use (a record that does not read keeps the last one read).
   local guardrow='' binding=''
   pct=''
-  if [ -n "$guard" ]; then
+  if [ -n "$guard" ] || { [ -n "$ctl" ] && poolhas "$ctl"; }; then
     guardrow=$(guardread "$ctl" ask)
     pct=$guardrow
     binding=$(jq -r '"\(.window) \(.account)"' <<<"$guardrow")
@@ -752,7 +752,7 @@ turneligible() {
   fi
   # The accounts of the seats the record keeps for an open issue (`control card`) are asked for too, outside the lock:
   # pick holds that issue's card alone while one is at the guard (cardheld(), lib/pick.sh); the queue goes on.
-  [ "$asking" != 1 ] || [ "$ask" != running ] || [ -z "$guard" ] || [ -z "$issues" ] \
+  [ "$asking" != 1 ] || [ "$ask" != running ] || { [ -z "$guard" ] && ! poolhas "$ctl"; } || [ -z "$issues" ] \
     || for n in $(seatissues "$ctl" "$issues"); do
       guardclock "$(SEATCARD=$n guardread "$ctl" ask)"
     done

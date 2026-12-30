@@ -167,7 +167,7 @@ replay() { # judge [<cli>] <model> [<effort>] [--last <n>] [--estimate]
   # The accounts a review of a card started now would use (cardaccts(), as Pick for me reads them).
   mapfile -t x < <(SEATCARD='' cardaccts "$c")
   # shellcheck disable=SC2034 # ACCT and RACCT are read by judgecall() in lib/review.sh
-  local ACCT=${x[0]-} RACCT=${x[1]-}
+  local ACCT=${x[0]-} RACCT; if [ -n "${x[1]+x}" ]; then RACCT=${x[1]}; else unset RACCT; fi
   # The judge's prompt as a review's judge is given it now (judgeprompt(), with the control record's rare-case levels).
   local jp; jp=$(judgeprompt)
   for k in "${cs[@]}"; do

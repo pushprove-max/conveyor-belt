@@ -366,7 +366,7 @@ jqranmove() {
 # only when the reviewer is Claude as the card starts and its review account is another than ACCT: only then did the
 # guard read it, so a card whose reviewer is changed to Claude while it runs reviews on its builder's account, which
 # the guard read, never on a review account nobody read. Only the name is ever recorded, never the account's email.
-ACCT=''; RACCT=''
+ACCT=''; unset RACCT
 acctdir() { # <name>: that account's folder (~/ or a relative path is under the user's home, as the Board reads it, so the
   # guard and a session in a card's worktree read the same folder); fails for a name the host file does not list.
   # pylib.control finds it (folder() of pylib/control/routes.py: ctlask, lib/control.sh); acctdirjq() is the shell's
@@ -381,7 +381,7 @@ acctdirjq() { # <name>
 acctsig() { # <name-or-empty>: 16-hex sha256 of the login's lowercased emailAddress (never writes the email), or empty.
   local d meta e
   if [ -n "$1" ]; then d=$(acctdir "$1") || return 0; else d=$HOME/.claude; fi
-  if [ "$d" = "$HOME/.claude" ]; then meta=$HOME/.claude.json; else meta=$d/.claude.json; fi
+  meta=$(claudejson "$d")
   e=$(jq -r '.oauthAccount.emailAddress | strings | ascii_downcase | gsub("^ +| +$"; "")' "$meta" 2>/dev/null) || return 0
   [ -n "$e" ] || return 0
   printf '%s' "$e" | p_sha256 | cut -c1-16
@@ -403,17 +403,26 @@ acctenvsh() { # <name>
 # With bare, a call with no tools (claudebare(): askmodel(), startcheck(), routecall()) runs with the variable unset
 # (issue 3063: through an API proxy such a call with it set came back empty); that is safe, as the call has no tool to
 # write a memory with, runs one or two turns, and runs in a new scratch folder with no memory of its own.
+# Normalize any folder resolving to $HOME/.claude to empty so callers unset CLAUDE_CONFIG_DIR (macOS Keychain invariant).
+claudedefault_norm() { # <folder>
+  local d=${1:-} rp hp
+  [ -n "$d" ] || return 0
+  rp=$(p_realpath "$d" 2>/dev/null || printf '%s' "${d%/}")
+  hp=$(p_realpath "$HOME/.claude" 2>/dev/null || printf '%s' "$HOME/.claude")
+  [ "$rp" = "$hp" ] || printf '%s\n' "$d"
+}
 acctrun() { # <folder from acctenv> [bare]
+  local d; d=$(claudedefault_norm "${1:-}")
   if [ "${2:-}" = bare ]; then unset CLAUDE_CODE_DISABLE_AUTO_MEMORY; else export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1; fi
-  if [ -n "$1" ]; then export CLAUDE_CONFIG_DIR="$1"; else unset CLAUDE_CONFIG_DIR; fi; }
-# What of the control record decides the accounts a card started on it uses: its account, reviewAccount and reviewer,
-# and the seats it keeps for an issue (cards: a card of that issue runs on them).
-acctkey() { jq -c '[.account, .reviewAccount, .reviewer, .cards]' <<<"${1:-null}" 2>/dev/null; }
+  if [ -n "$d" ]; then export CLAUDE_CONFIG_DIR="$d"; else unset CLAUDE_CONFIG_DIR; fi; }
+# What of the control record decides the accounts a card started on it uses: its account, reviewAccount, accountOrder,
+# reviewer, and the seats it keeps for an issue (cards: a card of that issue runs on them).
+acctkey() { jq -c '[.account, .reviewAccount, .accountOrder, .reviewer, .cards]' <<<"${1:-null}" 2>/dev/null; }
 # The accounts a card started on the control record uses, one name a line ("" for the default login): its builder's,
 # and with a Claude reviewer its review's (reviewAccount, else the builder's).
 cardaccts() { # <control record>
   local s; ctlacct "$1"
-  s=$(seat reviewer "${1:-null}") && [ "$(jq -r .agent <<<"$s")" = claude ] && jq -r '.reviewAccount // .account // ""' <<<"${1:-null}" || :
+  s=$(seat reviewer "${1:-null}") && [ "$(jq -r .agent <<<"$s")" = claude ] && jq -r 'if .reviewAccount == "default" then "" else .reviewAccount // .account // "" end' <<<"${1:-null}" || :
 }
 # Select the highest reading per window. A weekly hold takes precedence over a five-hour hold.
 # An account at its limit holds back every card that would use it. Asked for (reading)
@@ -425,6 +434,7 @@ cardaccts() { # <control record>
 # With SEATCARD set to an issue, the accounts of that issue's card, on the seats the record keeps for it (seat()):
 # pick holds that card alone when one of them is at the guard (cardheld(), lib/pick.sh).
 guardread() { # <control record> [ask | fresh | health]
+  if declare -F poolhas >/dev/null && poolhas "${1:-null}"; then poolguardread "$@"; return; fi
   local a f=''; [ "${2:-}" != fresh ] || f=fresh
   subaccts "$1" | cut -d ' ' -f 2- | sort -u | while IFS= read -r a; do
     if [ -n "${2:-}" ]; then ACCT=$a reading "$f" "$2"; else ACCT=$a guardlast stored; fi
@@ -463,7 +473,9 @@ subaccts() { # <control record>
 # The metadata file (.claude.json) of the Claude login whose folder is <folder>: the default login's (~/.claude) is
 # ~/.claude.json, not ~/.claude/.claude.json (dashboard_limit.py config_folders()). Read by guardaccts() and
 # tn_claude() (lib/tuning.sh).
-claudejson() { if [ "$1/.claude.json" = "$HOME/.claude/.claude.json" ]; then printf '%s\n' "$HOME/.claude.json"; else printf '%s\n' "$1/.claude.json"; fi; } # <folder>
+claudejson() { # <folder>
+  if [ -z "$(claudedefault_norm "$1")" ]; then printf '%s\n' "$HOME/.claude.json"; else printf '%s\n' "$1/.claude.json"; fi
+}
 guardaccts() { # <control record>
   local a s f e r
   subaccts "$1" | while read -r s a; do

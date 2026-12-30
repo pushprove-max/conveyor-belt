@@ -370,13 +370,32 @@ cardopen() {
   # The accounts the card runs on are the control record's as it starts, for the whole card: the worktree line names
   # them (account; reviewAccount when its reviewer is Claude and reviews on another; none for the default login).
   # The loop's card starts on the record its guard read (CARDCTL), which pick found unchanged in its accounts.
-  [ -z "$cc" ] || { ACCT=$(ctlacct "$cc") && RACCT=$(cardaccts "$cc" | sed -n 2p); [ "$RACCT" != "$ACCT" ] || RACCT=''; }
+  [ -z "$cc" ] || {
+    if poolhas "$cc"; then
+      ACCT=$(poolpick "$cc" builder 2>/dev/null) || ACCT=$(ctlacct "$cc")
+      if seat reviewer "$cc" 2>/dev/null | jq -e '.agent == "claude"' >/dev/null 2>&1; then
+        RACCT=$(poolpick "$cc" reviewer 2>/dev/null) || { IFS= read -r RACCT < <(poolorder "$cc" reviewer) || RACCT=''; }
+        [ "$RACCT" != "$ACCT" ] || unset RACCT
+      else unset RACCT; fi
+    else
+      ACCT=$(ctlacct "$cc")
+      if seat reviewer "$cc" 2>/dev/null | jq -e '.agent == "claude"' >/dev/null 2>&1; then
+        RACCT=$(cardaccts "$cc" | sed -n 2p)
+        [ "$RACCT" != "$ACCT" ] || unset RACCT
+      else unset RACCT; fi
+    fi
+  }
   reading >/dev/null 2>&1
   # The card's process (p_started: with pid, it names it), for health to tell a card whose process is gone; left out
   # when ps does not say when it started. Read here: inside $(...) BASHPID is that subshell's.
   # The engine commit the card runs on to its end (RAN), for what built what and for prune() (lib/install.sh).
   me=$BASHPID
-  record "$c" "$n" worktree ok "$(jq -cn --arg r "$note" --argjson f "$(pidfields "$me")" --argjson e "$(ending)" --arg a "$ACCT" --arg ra "$RACCT" --arg as "$(acctsig "$ACCT")" --arg ras "$([ -z "$RACCT" ] || acctsig "$RACCT")" --arg g "$RAN" \
+  local ra_rec='' ra_sig=''
+  if [ -n "${RACCT+x}" ]; then
+    ra_rec=${RACCT:-default}
+    ra_sig=$(acctsig "$RACCT")
+  fi
+  record "$c" "$n" worktree ok "$(jq -cn --arg r "$note" --argjson f "$(pidfields "$me")" --argjson e "$(ending)" --arg a "$ACCT" --arg ra "$ra_rec" --arg as "$(acctsig "$ACCT")" --arg ras "$ra_sig" --arg g "$RAN" \
     '{reason:$r} + $f + (if $a == "" then {} else {account:$a} end) + (if $ra == "" then {} else {reviewAccount:$ra} end) + (if $as == "" then {} else {accountSig:$as} end) + (if $ras == "" then {} else {reviewAccountSig:$ras} end) + (if $g == "" then {} else {engine:$g} end) + $e')"
   err=$(deps "$wt") || { block "$c" "$n" "$wt" "$NODEPS: ${err:0:400}"; return; }
   record "$c" "$n" deps ok

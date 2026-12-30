@@ -115,7 +115,8 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
   [ -n "$old" ] || cxlastpurge "$1"
   [ -n "$id" ] \
     && printf '%s' "$told" | jq -cRs --arg id "$id" --arg ag "$2" --argjson end "$end" --argjson ctx "$ctx" --argjson cp "$cp" --arg m "$3" --arg a "$4" --arg st "${5:-build}" --argjson tl "$tl" --argjson mu "${mu:-null}" \
-      --argjson at "${at:-null}" --arg eff "${9:-}" '{id: $id, agent: $ag, end: $end, ctx: $ctx, compacted: $cp, model: $m, account: $a, step: $st, told: .} + $tl
+      --argjson at "${at:-null}" --arg eff "${9:-}" --arg sig "${10:-}" '{id: $id, agent: $ag, end: $end, ctx: $ctx, compacted: $cp, model: $m, account: $a, step: $st, told: .} + $tl
+        + (if $sig == "" then {} else {sig: $sig} end)
         + (if $ag == "claude" and $eff != "" then {effort: $eff} else {} end)
         + (if $mu == null then {} else {mu: $mu} end)
         + (if $at == null then {} else {agyTotal: $at} end)
@@ -257,26 +258,27 @@ _fixresume_tl() { # [<tools>]; sets caller's local tl
   tl=null
   [ $# -lt 1 ] || tl=$(jq -ce 'objects | select(keys == ["disallowed", "proxyNow", "route", "sysRulesHash"])' <<<"$1" 2>/dev/null) || tl=false
 }
-fixresume() { # <worktree> <model> <account folder> [agent: claude (the default), opencode, codex or antigravity] [<tools>] [interrupted fix] [launch]
+fixresume() { # <worktree> <model> <account folder> [agent: claude (the default), opencode, codex or antigravity] [<tools>] [interrupted fix] [launch] [expected_sig]
   local tl=null age
   _fixresume_age "$1" "${4:-claude}" "${7:-}"
   [ "${4:-claude}" != claude ] || [ $# -lt 5 ] || _fixresume_tl "$5"
-  jq -rs --arg m "$2" --arg a "$3" --arg ag "${4:-claude}" --arg ore "$OCIDRE" --argjson now "$EPOCHSECONDS" --argjson age "$age" --arg retry "${6:-}" --argjson cx "$FIXRESUMECTX" --argjson tl "$tl" \
+  jq -rs --arg m "$2" --arg a "$3" --arg ag "${4:-claude}" --arg ore "$OCIDRE" --argjson now "$EPOCHSECONDS" --argjson age "$age" --arg retry "${6:-}" --argjson cx "$FIXRESUMECTX" --argjson tl "$tl" --arg sig "${8:-}" \
     'select(length == 1) | .[0] | objects
       | select((.agent // "claude") == $ag and ($ag == "claude" or $ag == "opencode" or $ag == "codex" or $ag == "antigravity")
         and (.id | type) == "string" and (.id | test(if $ag == "opencode" or $ag == "antigravity" then $ore else "^[0-9A-Za-z-]+$" end)) and .model == $m and .account == $a
+        and ($ag != "claude" or $sig == "" or (.sig // "") == "" or .sig == $sig)
         and (.end | type) == "number" and ($retry != "" or $now - .end <= $age) and .compacted != true
         and (((.ctx | type) == "number" and .ctx < $cx) or ($retry != "" and has("ctx") and .ctx == null))
         and ($ag != "claude" or $tl == null or (has("route") and {disallowed, proxyNow, route, sysRulesHash} == $tl))) | .id' "$1.claudelast" 2>/dev/null
 }
 # Why fixresume() returned empty for the same arguments (only called on a cold fallback, never on the happy path):
-# missing, agent, model, account, age, compacted, ctx or tools.
-fixresumemiss() { # <worktree> <model> <account folder> [agent] [<tools>] [interrupted fix] [launch]
+# missing, agent, model, account, sig, age, compacted, ctx or tools.
+fixresumemiss() { # <worktree> <model> <account folder> [agent] [<tools>] [interrupted fix] [launch] [expected_sig]
   [ -s "$1.claudelast" ] || { echo missing; return 0; }
   local tl=null age why
   _fixresume_age "$1" "${4:-claude}" "${7:-}"
   [ "${4:-claude}" != claude ] || [ $# -lt 5 ] || _fixresume_tl "$5"
-  why=$(jq -rs --arg m "$2" --arg a "$3" --arg ag "${4:-claude}" --arg ore "$OCIDRE" --argjson now "$EPOCHSECONDS" --argjson age "$age" --arg retry "${6:-}" --argjson cx "$FIXRESUMECTX" --argjson tl "$tl" \
+  why=$(jq -rs --arg m "$2" --arg a "$3" --arg ag "${4:-claude}" --arg ore "$OCIDRE" --argjson now "$EPOCHSECONDS" --argjson age "$age" --arg retry "${6:-}" --argjson cx "$FIXRESUMECTX" --argjson tl "$tl" --arg sig "${8:-}" \
     'if length != 1 or (.[0] | type) != "object" then "missing"
       else .[0]
         | if ($ag == "claude" or $ag == "opencode" or $ag == "codex" or $ag == "antigravity") | not then "agent"
@@ -284,6 +286,7 @@ fixresumemiss() { # <worktree> <model> <account folder> [agent] [<tools>] [inter
           elif (.id | type) != "string" or ((.id | test(if $ag == "opencode" or $ag == "antigravity" then $ore else "^[0-9A-Za-z-]+$" end)) | not) then "missing"
           elif .model != $m then "model"
           elif .account != $a then "account"
+          elif $ag == "claude" and $sig != "" and (.sig // "") != "" and .sig != $sig then "sig"
           elif (.end | type) != "number" then "missing"
           elif $retry == "" and $now - .end > $age then "age"
           elif .compacted == true then "compacted"
@@ -538,17 +541,44 @@ warmretry() {
   [ -n "${APIRESUME:-}" ] && jq -e '.resumedFix' <<<"$APIUSED" >/dev/null
 }
 # A fix retry with the interrupted-session brief needs an answer and a matching session on the current seat.
-retryid() { # <worktree> <agent> <step> <fix rule> <model> <account folder> <tools>
+retryid() { # <worktree> <agent> <step> <fix rule> <model> <account folder> <tools> [expected_sig]
   local id
   case $3 in
-    build) buildresume "$1" "$2" ;;
+    build) buildresume "$1" "$2" "$6" "${8:-}" "$5" "$7" ;;
     fix) [ "$4" != fresh ] && id=$(resumeid "$1.out" "$2") &&
-      [ "$id" = "$(fixresume "$1" "$5" "$6" "$2" "$7" retry)" ] && printf '%s\n' "$id" ;;
+      [ "$id" = "$(fixresume "$1" "$5" "$6" "$2" "$7" retry "" "${8:-}")" ] && printf '%s\n' "$id" ;;
     *) return 1 ;;
   esac
 }
 # The session a Claude, OpenCode, Codex or agy build try in <worktree> cut off resumes: resumeid() on its output.
-buildresume() { resumeid "$1.out" "$2"; } # <worktree> <agent>
+# Verifies <worktree>.acct / <worktree>.claudelast matches (cli, account, sig, model, route) so a retry never crosses accounts or routes.
+buildresume() { # <worktree> <agent> [account folder] [expected_sig] [model] [tools]
+  local id s_cli s_acct s_sig sd cd_cur clrt=null
+  id=$(resumeid "$1.out" "$2") || return 1
+  if [ "$2" = claude ] && [ -s "$1.acct" ] && [ $# -ge 3 ]; then
+    s_cli=$(jq -r '.out.cli // ""' "$1.acct" 2>/dev/null || :)
+    s_acct=$(jq -r '.out.account // ""' "$1.acct" 2>/dev/null || :)
+    s_sig=$(jq -r '.out.sig // ""' "$1.acct" 2>/dev/null || :)
+    [ -z "$s_cli" ] || [ "$s_cli" = claude ] || return 1
+    [ -z "${4:-}" ] || [ -z "$s_sig" ] || [ "$s_sig" = "$4" ] || return 1
+    sd=$(acctenv "$s_acct" 2>/dev/null) || return 1
+    cd_cur=$(acctenv "${ACCT:-}" 2>/dev/null) || return 1
+    [ "$(claudedefault_norm "$sd")" = "$(claudedefault_norm "$cd_cur")" ] || return 1
+  fi
+  if [ "$2" = claude ] && [ -s "$1.claudelast" ] && [ $# -ge 3 ]; then
+    [ -z "${6:-}" ] || clrt=$(jq -ce 'objects | .route' <<<"$6" 2>/dev/null) || clrt=null
+    jq -e --arg id "$id" --arg a "${3:-}" --arg s "${4:-}" --arg m "${5:-}" --argjson rt "$clrt" '
+      objects
+      | if .id != $id then true
+        else (.agent // "claude") == "claude"
+          and .account == $a
+          and ($s == "" or (.sig // "") == "" or .sig == $s)
+          and ($m == "" or .model == $m)
+          and ($rt == null or (has("route") and .route == $rt))
+        end' "$1.claudelast" >/dev/null 2>&1 || return 1
+  fi
+  printf '%s\n' "$id"
+}
 # Adds the id the jq <filter> reads from <output> to <ids file>, one id a line and each once. Never fails.
 idkeep() { # <ids file> <filter> <output>
   local id
@@ -770,6 +800,16 @@ cardacctdir() { # <card>
   local a
   a=$(stdb ask card "$1" 2>/dev/null | jq -rs 'map(select(.step == "worktree")) | last | .account // ""' 2>/dev/null) \
     && a=$(acctenv "$a" 2>/dev/null) && printf '%s' "$a"
+}
+# All Claude account folders a card ran on (from <worktree>.acct when present, plus its worktree line).
+cardacctdirs() { # <card> [worktree]
+  local a d wt=${2:-}
+  {
+    [ -z "$wt" ] || acctsidecar_claudes "$wt" 2>/dev/null || :
+    stdb ask card "$1" 2>/dev/null | jq -rs 'map(select(.step == "worktree")) | last | (.account // ""), (if .reviewAccount == "default" then "" else .reviewAccount // empty end)' 2>/dev/null || :
+  } | awk '!seen[$0]++' | while IFS= read -r a; do
+    if d=$(acctenv "$a" 2>/dev/null); then printf '%s\n' "$d"; fi
+  done
 }
 # Removes a card's Claude project folder (claudeprojdir()) as tidy() (lib/push.sh) removes its worktree, so the
 # transcripts its sessions kept for a fix's --resume do not pile up on the host. It is removed only when the worktree is

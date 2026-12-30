@@ -86,7 +86,7 @@ ACTIONS = {"pause": core.mode, "resume": core.mode, "stop": core.mode, "cap": co
            "hold": core.hold, "release": core.release, "now": core.release, "order": core.order, "unpin": core.order,
            "rules": rules.rules, "model": seats.seat, "reviewer": seats.seat, "judge": seats.seat, "tests": seats.seat, "relnotes": seats.seat,
            "fix": seats.seat, "test-fix": seats.seat, "card": seats.card, "heals": seats.heals, "account": routes.account,
-           "review-account": routes.account}
+           "review-account": routes.account, "account-order": routes.account_order}
 PRESETACTIONS = ("list", "show", "diff", "apply", "putback", "undo")
 NEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "by")
 PRESETNEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "presets0", "presets", "presettop",

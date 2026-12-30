@@ -844,18 +844,36 @@ the browser. Then list it in the host file (`~/.config/conveyor/host.json`), by 
 A folder that is not absolute is under your home folder. A project that names no account runs on the default login,
 `~/.claude`, even when the engine was started with `CLAUDE_CONFIG_DIR` set.
 
-A Claude plan (`conveyor.sh plan`) uses the first of the default login and these accounts that the cards do not use.
+A Claude plan (`conveyor.sh plan`) uses the first of the default login and these accounts that the cards do not use
+(including every account in `accountOrder.claude` and per-issue overrides).
 If the cards use each of them, the plan uses the default login, and it cannot start while the usage guard holds back
-the cards. Through a Claude proxy, a plan uses the builder's account.
+the cards. Through a Claude proxy, a plan uses the builder's account. Any `configDir` that resolves to `~/.claude` runs
+as the default login with `CLAUDE_CONFIG_DIR` unset.
 
 `conveyor.sh control account <name>` sets the account a project's cards use, and
 `conveyor.sh control review-account <name>` the one its reviews use when the reviewer is Claude; either with no name
-sets none (the default login; for reviews, the cards' account). The Board's Rules tab sets both. A change reaches the
-cards started after it; a card in flight finishes on the account it started with, and one whose reviewer is changed to
-Claude while it runs reviews on the account it builds on. Each card session runs with `CLAUDE_CONFIG_DIR` set to the account's folder,
-the card's worktree line names the accounts by name (never by email), and the usage-limit guard reads every account the
-next card will use (its build account and, with a Claude reviewer, its review account; the default login is read at
-its own folder), so an account at its limit holds back only the projects that use it. An issue with its own builder or
+sets none (the default login; for reviews, the cards' account). `conveyor.sh control account-order <claude|codex> <default|name>...`
+sets an ordered pool of accounts (`default` stands for the host's default login), and
+`conveyor.sh control account-order <claude|codex> --clear` clears it. Empty lists, duplicate entries and unlisted names
+are refused. When `accountOrder.claude` is set, `account` stays synced to its first entry and
+`conveyor.sh control account` is refused until you clear the pool; `control review-account <name>` must name an account
+in the pool, or `default` when the pool includes `default`. Clearing the Claude pool also clears `reviewAccount` when
+it was `default`. The Board's Rules tab sets `account` and `review-account`.
+
+With `accountOrder.claude` set, a card starts when every required subscription role has at least one eligible account in
+the pool. Conveyor walks the pool in order and skips accounts that are at their usage guard, marked limited or needing
+sign-in, or unlisted. If a Claude session hits a confirmed usage limit or login refusal mid-step, Conveyor tries the next
+account in a fresh session on the same worktree, keeping existing edits, folding spend and enforcing the remaining dollar
+limits; it never resumes a session from another account or login. Each step record keeps its account alias and
+`attemptAccounts` rollover history (never an email). Paid API fallback runs only when every eligible account fails
+sign-in, never when any account hits a quota limit. When every account hits a quota limit, picks wait for the earliest
+reset. When every account needs sign-in, only that CLI's work waits while other CLIs continue. Without `accountOrder`,
+a change reaches the cards started after it; a card in flight finishes on the account it started with, and one whose
+reviewer is changed to Claude while it runs reviews on the account it builds on. Each card session runs with
+`CLAUDE_CONFIG_DIR` set to the account's folder (or unset for the default login), the card's worktree line names the
+accounts by name (never by email), and the usage-limit guard reads every account the next card will use (its build
+account and, with a Claude reviewer, its review account; the default login is read at its own folder), so an account at
+its limit holds back only the projects that use it. An issue with its own builder or
 reviewer (`conveyor.sh control card`) that runs on Claude has the accounts of those seats read too: when one is at its
 limit, only that issue's card waits, and the next ready issue is picked. The Board shows that issue as skipped by the
 rule `the weekly limit guard` (`the usage guard` when the five-hour guard is on). It does not read the account of

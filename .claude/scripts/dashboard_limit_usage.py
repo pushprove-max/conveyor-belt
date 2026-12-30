@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -211,12 +212,19 @@ def account_email(meta):
     return email if isinstance(email, str) else None
 
 
+def _norm_claude_folder(folder):
+    """Return (NFC-normalized folder path, is_default) for macOS Keychain naming."""
+    norm = unicodedata.normalize("NFC", folder)
+    default = os.path.realpath(os.path.join(os.path.expanduser("~"), ".claude"))
+    return norm, os.path.realpath(os.path.expanduser(norm)) == default
+
+
 def token(folder):
     # The same stores the statusline reads: the Mac keychain, else the credentials file, of the config folder given.
-    # A profile's keychain item is suffixed with the first 8 hex of sha256 of its folder path; ~/.claude's is not.
-    default = folder == os.path.join(os.path.expanduser("~"), ".claude")
+    # A profile's keychain item is suffixed with the first 8 hex of sha256 of its NFC folder path; ~/.claude's is not.
+    norm_folder, default = _norm_claude_folder(folder)
     if (os.environ.get("CONVEYOR_HOST_OS") or platform.system()) == "Darwin":
-        item = "Claude Code-credentials" + ("" if default else "-" + hashlib.sha256(folder.encode()).hexdigest()[:8])
+        item = "Claude Code-credentials" + ("" if default else "-" + hashlib.sha256(norm_folder.encode("utf-8")).hexdigest()[:8])
         r = subprocess.run(["security", "find-generic-password", "-s", item, "-w"], capture_output=True, text=True, check=False)
         raw = r.stdout if r.returncode == 0 else ""
     else:
@@ -350,7 +358,8 @@ def fetch(folder=None, cache_dir=None):
 def metadata(folder):
     """The metadata file of a config folder (config_folders()' rule)."""
     home = os.path.expanduser("~")
-    return os.path.join(home, ".claude.json") if folder == os.path.join(home, ".claude") else os.path.join(folder, ".claude.json")
+    _, is_default = _norm_claude_folder(folder)
+    return os.path.join(home, ".claude.json") if is_default else os.path.join(folder, ".claude.json")
 
 
 def usage(folder):
