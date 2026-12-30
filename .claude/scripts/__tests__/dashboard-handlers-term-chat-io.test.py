@@ -16,6 +16,14 @@ def _ok_tmux(stdout):
     return subprocess.CompletedProcess(['tmux'], 0, stdout, '')
 
 
+def _ok_ps(stdout):
+    return subprocess.CompletedProcess(['ps'], 0, stdout, '')
+
+
+_SHELL_ONLY_PS = '33049 1234 33049 33049 Ss+ bash\n'
+_CLI_NOT_RUNNING_MSG = 'The CLI of this session is not running. Open Term, or start a new session.'
+
+
 class TerminalChatTransportTests(unittest.TestCase):
     def setUp(self):
         dh.fresh()
@@ -24,10 +32,10 @@ class TerminalChatTransportTests(unittest.TestCase):
 
     def _pane_line(self, *, pane='%1', kind='lane-fast', repo='repo', cli='codex',
                    agent_sid='s1', transcript='', fm_dir='', fm_cli='', fm_sid='',
-                   cwd='/tmp/repo', dead='0', owner='max', command='codex'):
+                   cwd='/tmp/repo', dead='0', owner='max', command='codex', pane_pid='33049'):
         return (
             f'{pane}\t{kind}\t{repo}\t{cli}\t{agent_sid}\t{transcript}\t'
-            f'{fm_dir}\t{fm_cli}\t{fm_sid}\t{cwd}\t{dead}\t{owner}\t{command}\n'
+            f'{fm_dir}\t{fm_cli}\t{fm_sid}\t{cwd}\t{dead}\t{owner}\t{command}\t{pane_pid}\n'
         )
 
     def test_chat_send_serializes_stdin_buffers_and_delays(self):
@@ -230,37 +238,43 @@ class TerminalChatTransportTests(unittest.TestCase):
         # Bug (#4513 D3): send must refuse dead, raw-shell, foreign-owner, or replaced panes and delete orphaned buffers.
         _, jar = dh.login()
         cases = (
-            (self._pane_line(dead='1'), {'text': 'hi'}, 409),
-            (self._pane_line(kind='shell-local', cli=''), {'text': 'hi'}, 409),
-            (self._pane_line(kind='lane-fast', cli='shell-local'), {'text': 'hi'}, 409),
-            (self._pane_line(command='bash'), {'text': 'hi'}, 409),
-            (self._pane_line(command='-zsh'), {'text': 'hi'}, 409),
-            (self._pane_line(owner='other'), {'text': 'hi'}, 403),
-            (self._pane_line(pane='%2'), {'text': 'hi', 'paneId': '%1'}, 409),
-            ('malformed\toutput\n', {'text': 'hi'}, 502),
+            (self._pane_line(dead='1', pane_pid=''), {'text': 'hi'}, 409, False),
+            (self._pane_line(kind='shell-local', cli=''), {'text': 'hi'}, 409, False),
+            (self._pane_line(kind='lane-fast', cli='shell-local'), {'text': 'hi'}, 409, False),
+            (self._pane_line(command='bash'), {'text': 'hi'}, 409, True),
+            (self._pane_line(command='-zsh'), {'text': 'hi'}, 409, True),
+            (self._pane_line(owner='other', command='bash'), {'text': 'hi'}, 403, False),
+            (self._pane_line(pane='%2', command='bash'), {'text': 'hi', 'paneId': '%1'}, 409, False),
+            ('malformed\toutput\n', {'text': 'hi'}, 502, False),
         )
-        for out, body, want in cases:
-            with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(out)) as tm:
+        for out, body, want, expect_ps in cases:
+            with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(out)) as tm, \
+                    mock.patch.object(ds._term_chat_io.subprocess, 'run', return_value=_ok_ps(_SHELL_ONLY_PS)) as ps_mock:
                 r = dh.post('/api/terms/ct-1/chat/send', body, jar)
                 self.assertEqual(r.status, want, (out, body))
                 self.assertEqual(tm.call_count, 1)
+                self.assertEqual(ps_mock.call_count, 1 if expect_ps else 0, (out, body))
+                if expect_ps:
+                    self.assertEqual(r.body.decode('utf-8'), _CLI_NOT_RUNNING_MSG)
 
         # Bug (E1): chat/reply and chat/stop must also refuse raw shell panes inside managed sessions.
         for shell_cmd in ('bash', 'sh', '-zsh'):
-            with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(self._pane_line(command=shell_cmd))) as tm:
+            with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(self._pane_line(command=shell_cmd))) as tm, \
+                    mock.patch.object(ds._term_chat_io.subprocess, 'run', return_value=_ok_ps(_SHELL_ONLY_PS)) as ps_mock:
                 r_rep = dh.post('/api/terms/ct-1/chat/reply',
                                 {'paneId': '%1', 'promptId': 'p1', 'rev': 1, 'action': 'allow_once'}, jar)
-                self.assertEqual(r_rep.status, 409, shell_cmd)
+                self.assertEqual((r_rep.status, r_rep.body.decode('utf-8')), (409, _CLI_NOT_RUNNING_MSG), shell_cmd)
                 r_stp = dh.post('/api/terms/ct-1/chat/stop', {}, jar)
-                self.assertEqual(r_stp.status, 409, shell_cmd)
+                self.assertEqual((r_stp.status, r_stp.body.decode('utf-8')), (409, _CLI_NOT_RUNNING_MSG), shell_cmd)
                 self.assertEqual(tm.call_count, 2)
+                self.assertEqual(ps_mock.call_count, 2)
 
         # Bug (E1): dropping back to a raw shell during the settle delay must suppress Enter.
         shell_inspects = iter([self._pane_line(command='codex'), self._pane_line(command='bash')])
         shell_keys = []
         with mock.patch.object(ds, 'term_tmux_run', side_effect=lambda *a, **kw: (
             _ok_tmux(next(shell_inspects)) if a[0] == 'display-message' else (shell_keys.append(a), _ok_tmux(''))[1]
-        )):
+        )), mock.patch.object(ds._term_chat_io.subprocess, 'run', return_value=_ok_ps(_SHELL_ONLY_PS)):
             r_sh = dh.post('/api/terms/ct-sh/chat/send', {'text': 'hi'}, jar)
         self.assertEqual((r_sh.status, r_sh.json()['submitted'], r_sh.json()['reason']), (200, False, 'chat-unsupported'))
         self.assertEqual([k for k in shell_keys if k[0] == 'send-keys'], [])
@@ -481,6 +495,194 @@ class TerminalChatTransportTests(unittest.TestCase):
         self.assertIn(r"send-keys -t %3 -l -- '\;'", send_cmd)
         self.assertIn('set-option -p -u -t %3 @conveyor_agent_prompt', send_cmd)
         self.assertIn('pick:r1', send_cmd)
+
+    def test_chat_allows_launcher_bash_with_foreground_cli_and_refuses_ended(self):
+        # Bug (#4640): research.sh keeps bash as pane_current_command for antigravity (agy) and opencode;
+        # send, stop, and reply must succeed when the session's own CLI runs in the foreground group under
+        # pane_pid, refuse with the new message when it ended/backgrounded/wrong, and suppress Enter on exit.
+        import dashboard_term_state as ts_mod
+        _, jar = dh.login()
+
+        def prompt_pair(cli, pane='%4', cmd='bash', pane_pid='33049', rev=2):
+            pobj = {
+                'id': f'{cli}:q-1', 'rev': rev, 'kind': 'question', 'cli': cli,
+                'title': 'Question', 'command': '', 'body': 'Continue?', 'multiSelect': False,
+                'allowOther': False, 'choices': [{'id': '1', 'label': 'Yes', 'description': ''}],
+            }
+            line1 = self._pane_line(pane=pane, kind='lane-research', cli=cli, command=cmd, pane_pid=pane_pid)
+            return f'{line1}waiting\tquestion\t100\t100\t{cmd}\t{rev}\t{json.dumps(pobj, separators=(",", ":"))}\n'
+
+        # Local send, stop, and reply succeed for both antigravity (agy) and opencode under bash.
+        for cli, binary in (('antigravity', 'agy'), ('opencode', 'opencode')):
+            ps_live = f'33049 1234 33049 33049 Ss+ bash\n35277 33049 33049 33049 Sl+ {binary}\n'
+            events = []
+
+            def fake_tmux(*args, stdin=None, _cli=cli, _events=events):
+                _events.append((args[0], args, stdin))
+                if args[0] == 'display-message':
+                    if ';' in args:
+                        return _ok_tmux(prompt_pair(_cli))
+                    return _ok_tmux(self._pane_line(pane='%4', kind='lane-research', cli=_cli, command='bash'))
+                if args[0] == 'show-option':
+                    return _ok_tmux('')
+                return _ok_tmux('')
+
+            with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_tmux), \
+                    mock.patch.object(ds._term_chat_io.subprocess, 'run', return_value=_ok_ps(ps_live)) as ps_mock:
+                r_send = dh.post(f'/api/terms/ct-{cli}/chat/send', {'text': 'hello'}, jar)
+                r_stop = dh.post(f'/api/terms/ct-{cli}/chat/stop', {}, jar)
+                r_rep = dh.post(
+                    f'/api/terms/ct-{cli}/chat/reply',
+                    {'paneId': '%4', 'promptId': f'{cli}:q-1', 'rev': 2, 'action': 'submit', 'choices': ['1']}, jar,
+                )
+            self.assertEqual((r_send.status, r_send.json()['submitted']), (200, True), cli)
+            self.assertEqual((r_stop.status, r_stop.json()['key']), (200, 'Escape'), cli)
+            self.assertEqual((r_rep.status, r_rep.json()['consumed']), (200, True), cli)
+            self.assertEqual(ps_mock.call_count, 4, cli)  # send pre-check, enter recheck, stop, reply
+            self.assertEqual(ps_mock.call_args[0][0], ts_mod.TERM_PANE_PS_ARGV)
+            # macOS BSD ps truncates comm= at 79 columns when piped without -ww.
+            self.assertIn('-ww', ps_mock.call_args[0][0])
+
+            # Non-shell pane skips ps completely.
+            with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(self._pane_line(cli=cli, command=binary))), \
+                    mock.patch.object(ds._term_chat_io.subprocess, 'run') as ps_skip:
+                r_direct = dh.post(f'/api/terms/ct-{cli}/chat/send', {'text': 'fast'}, jar)
+            self.assertEqual((r_direct.status, r_direct.json()['submitted']), (200, True), cli)
+            ps_skip.assert_not_called()
+
+            # Ending between paste and Enter suppresses Enter.
+            ps_seq = iter([_ok_ps(ps_live), _ok_ps(_SHELL_ONLY_PS)])
+            sent_keys = []
+            with mock.patch.object(ds, 'term_tmux_run', side_effect=lambda *a, _cli=cli, _keys=sent_keys, **kw: (
+                _ok_tmux(self._pane_line(kind='lane-research', cli=_cli, command='bash'))
+                if a[0] == 'display-message' else (_keys.append(a), _ok_tmux(''))[1]
+            )), mock.patch.object(ds._term_chat_io.subprocess, 'run', side_effect=lambda *a, _seq=ps_seq, **kw: next(_seq)):
+                r_exit = dh.post(f'/api/terms/ct-{cli}-exit/chat/send', {'text': 'late'}, jar)
+            self.assertEqual((r_exit.status, r_exit.json()['submitted'], r_exit.json()['cancelled'],
+                              r_exit.json()['reason']), (200, False, True, 'chat-unsupported'), cli)
+            self.assertEqual([k for k in sent_keys if k[0] == 'send-keys'], [], cli)
+
+        # Refuse backgrounded CLI, zombie CLI, CLI under another pane_pid, and wrong CLI.
+        bad_ps_cases = (
+            ('ended', _SHELL_ONLY_PS),
+            ('backgrounded', '33049 1234 33049 33049 Ss+ bash\n35277 33049 99999 33049 Sl agy\n'),
+            ('zombie', '33049 1234 33049 33049 Ss+ bash\n35277 33049 33049 33049 Z+ agy\n'),
+            ('other-pane', '33049 1234 33049 33049 Ss+ bash\n88888 1234 88888 88888 Ss+ bash\n88889 88888 88888 88888 Sl+ agy\n'),
+            ('wrong-cli', '33049 1234 33049 33049 Ss+ bash\n35277 33049 33049 33049 Sl+ opencode\n'),
+        )
+        for label, bad_ps in bad_ps_cases:
+            tm_calls = []
+            with mock.patch.object(ds, 'term_tmux_run', side_effect=lambda *a, _calls=tm_calls, **kw: (
+                _calls.append(a[0]), _ok_tmux(self._pane_line(kind='lane-research', cli='antigravity', command='bash'))
+            )[1]), mock.patch.object(ds._term_chat_io.subprocess, 'run', return_value=_ok_ps(bad_ps)):
+                r_bad = dh.post('/api/terms/ct-bad/chat/send', {'text': 'no'}, jar)
+            self.assertEqual((r_bad.status, r_bad.body.decode('utf-8')), (409, _CLI_NOT_RUNNING_MSG), label)
+            self.assertEqual(tm_calls, ['display-message'], label)
+
+        # Remote build-host launcher panes use the same check over SSH and skip ps SSH for non-shell panes.
+        import dashboard_server_term_prompt as tp_mod
+        for cli, binary in (('antigravity', 'agy'), ('opencode', 'opencode')):
+            ps_live = f'33049 1234 33049 33049 Ss+ bash\n35277 33049 33049 33049 Sl+ {binary}\n'
+            pobj = {
+                'id': f'{cli}:r1', 'rev': 3, 'kind': 'question', 'cli': cli,
+                'title': 'Pick', 'command': '', 'body': 'Go?', 'multiSelect': False,
+                'allowOther': False, 'choices': [{'id': '1', 'label': 'Yes', 'description': ''}],
+            }
+            rem_pinfo = json.dumps({
+                'pmeta': f'waiting\tquestion\t100\t100\tbash\t3\t{json.dumps(pobj, separators=(",", ":"))}',
+                'screen': None, 'now': 105.0, 'kind': 'lane-research',
+            })
+            ssh_ps_count = [0]
+
+            def fake_rem_ssh(argv, timeout, label, *, stdin=None, _cli=cli, _ps=ps_live,
+                             _count=ssh_ps_count, _pinfo=rem_pinfo):
+                cmd = argv[-1]
+                if ' ps -A ' in cmd:
+                    # Remote macOS SSH runs ps without a tty; require -ww so long CLI paths are not truncated.
+                    self.assertIn(' -ww ', cmd)
+                    _count[0] += 1
+                    return _ok_ps(_ps)
+                if 'display-message' in cmd:
+                    pane = self._pane_line(pane='%5', kind='lane-research', cli=_cli, command='bash')
+                    if 'printf "\\n\\036\\n"' in cmd:
+                        return _ok_tmux(pane + tp_mod.TERM_CHAT_PROMPT_SEP + _pinfo)
+                    return _ok_tmux(pane)
+                return _ok_tmux('')
+
+            with mock.patch.object(ds._term_host, '_term_require_remote_host',
+                                   return_value=('box', 'ops@box.example.com', '', {})), \
+                    mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
+                    mock.patch.object(ds._term_host, '_term_run_isolated_ssh', side_effect=fake_rem_ssh):
+                r_s = ds._term_host.term_host_chat_send(f'host-ct-{cli}', 'max', text='hi')
+                r_st = ds._term_host.term_host_chat_stop(f'host-ct-{cli}', 'max')
+                r_rp = ds._term_host.term_host_chat_reply(
+                    f'host-ct-{cli}', 'max', prompt_id=f'{cli}:r1', rev=3, action='submit', choices=['1'], pane_id='%5',
+                )
+            self.assertEqual((r_s['submitted'], r_st['key'], r_rp['consumed']), (True, 'Escape', True), cli)
+            self.assertEqual(ssh_ps_count[0], 4, cli)
+
+            # Remote ended CLI refuses with the exact message and pastes nothing.
+            rem_cmds = []
+
+            def fake_rem_dead(argv, timeout, label, *, stdin=None, _cli=cli, _cmds=rem_cmds):
+                cmd = argv[-1]
+                _cmds.append(cmd)
+                if ' ps -A ' in cmd:
+                    return _ok_ps(_SHELL_ONLY_PS)
+                return _ok_tmux(self._pane_line(pane='%5', kind='lane-research', cli=_cli, command='bash'))
+
+            with mock.patch.object(ds._term_host, '_term_require_remote_host',
+                                   return_value=('box', 'ops@box.example.com', '', {})), \
+                    mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
+                    mock.patch.object(ds._term_host, '_term_run_isolated_ssh', side_effect=fake_rem_dead), \
+                    self.assertRaises(ds._auth.Refused) as ctx:
+                ds._term_host.term_host_chat_send(f'host-ct-{cli}', 'max', text='no')
+            self.assertEqual((ctx.exception.code, str(ctx.exception)), (409, _CLI_NOT_RUNNING_MSG), cli)
+            self.assertFalse(any('load-buffer' in c or 'send-keys' in c for c in rem_cmds), cli)
+
+        # Remote non-shell pane does not call ps over SSH.
+        non_shell_cmds = []
+        with mock.patch.object(ds._term_host, '_term_require_remote_host',
+                               return_value=('box', 'ops@box.example.com', '', {})), \
+                mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
+                mock.patch.object(ds._term_host, '_term_run_isolated_ssh', side_effect=lambda argv, *a, **kw: (
+                    non_shell_cmds.append(argv[-1]),
+                    _ok_tmux(self._pane_line(pane='%5', kind='lane-research', cli='antigravity', command='agy')
+                             if 'display-message' in argv[-1] else ''),
+                )[1]):
+            self.assertTrue(ds._term_host.term_host_chat_send('host-ct-direct', 'max', text='ok')['submitted'])
+        self.assertFalse(any(' ps -A ' in c for c in non_shell_cmds))
+
+        # Shared helper edge cases: job-control shell, macOS path with spaces, codex-* binary, strict errors.
+        self.assertTrue(ts_mod.pane_has_foreground_cli(
+            100, 'antigravity',
+            '100 1 100 200 Ss bash\n200 100 200 200 Sl+ /Applications/My Tool/agy\n',
+        ))
+        self.assertTrue(ts_mod.pane_has_foreground_cli(
+            100, 'codex',
+            '100 1 100 100 Ss+ bash\n101 100 100 100 Sl+ node\n102 101 100 100 Sl+ codex-x86_64-un\n',
+        ))
+        with self.assertRaises(ValueError):
+            ts_mod.pane_has_foreground_cli(100, 'antigravity', '   \n')
+        with self.assertRaisesRegex(ValueError, 'bad ps row'):
+            ts_mod.pane_has_foreground_cli(100, 'antigravity', 'bad ps row\n')
+
+        # ps failure returns 502 instead of falsely reporting that the CLI exited.
+        with mock.patch.object(ds, 'term_tmux_run',
+                               return_value=_ok_tmux(self._pane_line(kind='lane-research', cli='antigravity', command='bash'))), \
+                mock.patch.object(ds._term_chat_io.subprocess, 'run',
+                                  return_value=subprocess.CompletedProcess(['ps'], 1, '', 'ps denied')):
+            r_err = dh.post('/api/terms/ct-ps-err/chat/send', {'text': 'hi'}, jar)
+        self.assertEqual(r_err.status, 502)
+        self.assertIn('ps denied', r_err.body.decode('utf-8'))
+
+        # Unparseable ps output returns 502 naming the offending line.
+        with mock.patch.object(ds, 'term_tmux_run',
+                               return_value=_ok_tmux(self._pane_line(kind='lane-research', cli='antigravity', command='bash'))), \
+                mock.patch.object(ds._term_chat_io.subprocess, 'run', return_value=_ok_ps('not-valid-ps\n')):
+            r_parse = dh.post('/api/terms/ct-ps-bad/chat/send', {'text': 'hi'}, jar)
+        self.assertEqual(r_parse.status, 502)
+        self.assertIn('not-valid-ps', r_parse.body.decode('utf-8'))
 
 
 if __name__ == '__main__':

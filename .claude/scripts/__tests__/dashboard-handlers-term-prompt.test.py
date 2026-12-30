@@ -334,7 +334,7 @@ class TerminalPromptLifecycleTests(unittest.TestCase):
 
         def pane_pair(prompt_obj, *, pane='%7', kind='foreman', cli='codex', cmd='python3',
                       fm_cli='codex', fm_dir='/tmp/fd', state='waiting', detail='question'):
-            line1 = f'{pane}\t{kind}\trepo\t{cli}\ts1\t/tmp/t.jsonl\t{fm_dir}\t{fm_cli}\tfm-1\t/tmp/repo\t0\tmax\t{cmd}'
+            line1 = f'{pane}\t{kind}\trepo\t{cli}\ts1\t/tmp/t.jsonl\t{fm_dir}\t{fm_cli}\tfm-1\t/tmp/repo\t0\tmax\t{cmd}\t100'
             if prompt_obj is None:
                 return f'{line1}\n\t\t\t100\t{cmd}\t0\t\n'
             p_json = json.dumps(prompt_obj, separators=(',', ':'))
