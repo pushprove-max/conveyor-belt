@@ -216,7 +216,7 @@ If Conveyor cannot find a light model, set the seat with the command above.
   serena is not installed`.
 - `split`: the rule Split large issues, `off`, `shadow` or `on`. It is on by default (`conveyor.sh control rules split=<off|shadow|on>`).
   Before a card builds, Conveyor checks the `split` limits in `.conveyor/project.json`. By default, the judge
-  sees an issue when it reaches 6 Done-when items, 8 files, 4 areas or 3,000 characters.
+  sees an issue when it reaches 6 Done-when items, 8 files, 4 areas or 5,000 characters.
   The judge keeps the issue whole if all slices would have to change the same files in turn. It combines
   small slices with the slices they depend on. Conveyor rejects a split if a slice with one Done-when item
   lists a file that a slice it depends on will also change. If the answer breaks a rule or holds no JSON object,

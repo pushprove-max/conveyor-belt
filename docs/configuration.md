@@ -1423,7 +1423,7 @@ It counts the items of the Done when section (a section headed Acceptance criter
 same). When the issue has no such section, or the section has no items, it counts the items of an inline `Done when:`
 line instead, split at `; `. The limits are
 `split.doneWhen`, `split.files`, `split.areas` and `split.chars` in `.conveyor/project.json`. The defaults are
-6 Done-when items, 8 files, 4 areas and 3,000 characters. When the issue is under
+6 Done-when items, 8 files, 4 areas and 5,000 characters. When the issue is under
 all of them, Conveyor keeps it whole and asks no model, except for the check of an issue with two or more blocked cards.
 `conveyor.sh split-limits` prints the four limits in force, and `conveyor.sh split-limits files=5` or `files=default`
 sets one ([Commands](commands.md#every-command-conveyorsh-takes)). The next check uses the new limit.

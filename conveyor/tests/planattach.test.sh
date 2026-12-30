@@ -112,7 +112,7 @@ t_planneedgroups() {
     sc=$(jq -cn "{number:10,title:\"Fix parser\",body:\"Change src/a.sh.\",labels:[]}")
     sdl=$(jq -cn "{number:11,title:\"Update guide\",body:\"Clarify setup.\",labels:[{name:\"documentation\"}]}")
     sdf=$(jq -cn "{number:12,title:\"Update docs\",body:\"Update docs/guide.md and README.md.\",labels:[]}")
-    md=$(jq -cn "{number:13,title:\"Big docs\",body:(\"Update docs/guide.md.\n\" + (\"x\" * 3200)),labels:[{name:\"documentation\"}]}")
+    md=$(jq -cn "{number:13,title:\"Big docs\",body:(\"Update docs/guide.md.\n\" + (\"x\" * 5200)),labels:[{name:\"documentation\"}]}")
     [ "$(cardgroup "$sc")" = "small code" ] && [ "$(planneed "$sc" 10 "" c10)" = 1 ] || exit 11
     [ "$(cardgroup "$sdl")" = "small docs" ] && [ "$(planneed "$sdl" 11 "" c11)" = 0 ] || exit 12
     [ "$(cardgroup "$sdf")" = "small docs" ] && [ "$(planneed "$sdf" 12 "" c12)" = 0 ] || exit 13
