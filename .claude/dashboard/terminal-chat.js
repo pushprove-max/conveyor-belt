@@ -12,6 +12,7 @@
     POLL_AFTER_SEND_MAX,
     TAIL_THRESHOLD_PX,
     isNearBottom,
+    createChatScroll,
     isChatSupported,
     resolveInitialMode,
     isChatToggleShortcut,
@@ -76,57 +77,24 @@
       return agentStateOf(entry) === 'working' ? POLL_WORKING_MS : POLL_IDLE_MS;
     }
 
-    function syncTailFollowUi(entry) {
-      const chat = entry && entry.chat;
-      if (!chat) return;
-      if (chat.stream) chat.stream.dataset.tailFollow = chat.tailFollow ? '1' : '0';
-      if (chat.latestBtn) chat.latestBtn.hidden = chat.tailFollow;
-    }
-
-    function recordStreamMetrics(chat) {
-      if (!chat || !chat.stream) return;
-      chat.lastScrollTop = chat.stream.scrollTop;
-      chat.lastClientHeight = chat.stream.clientHeight;
-      chat.lastScrollHeight = chat.stream.scrollHeight;
-    }
-
-    function scrollToBottom(entry) {
-      const chat = entry && entry.chat;
-      if (!chat || !chat.stream) return;
-      chat.programmaticScroll = true;
-      chat.stream.scrollTop = chat.stream.scrollHeight;
-      recordStreamMetrics(chat);
-      chat.programmaticScroll = false;
-      syncTailFollowUi(entry);
-    }
-
-    function onStreamScroll(entry) {
-      const chat = entry && entry.chat;
-      if (!chat || !chat.stream || chat.programmaticScroll) return;
-      const st = chat.stream.scrollTop;
-      const ch = chat.stream.clientHeight;
-      const sizeChanged = chat.lastClientHeight > 0 && ch !== chat.lastClientHeight;
-      if (sizeChanged) {
-        if (chat.tailFollow) {
-          scrollToBottom(entry);
-          return;
-        }
-        recordStreamMetrics(chat);
-        syncTailFollowUi(entry);
-        return;
-      }
-      if (isNearBottom(chat.stream)) {
-        chat.tailFollow = true;
-      } else if (st < chat.lastScrollTop) {
-        chat.tailFollow = false;
-      }
-      recordStreamMetrics(chat);
-      syncTailFollowUi(entry);
-      if (chat.loadedOnce && chat.hasMore && chat.beforeCursor && !chat.olderLoading && !chat.olderError
-          && st <= chat.stream.clientHeight) {
-        loadOlder(entry);
-      }
-    }
+    const chatScroll = createChatScroll({
+      getTabs: () => state.tabs,
+      getActiveId: () => state.activeId,
+      isChatOpen,
+      isUnlocked: () => state.unlocked,
+      hasOpenModal: () => state.openModal,
+      loadOlder: (entry) => loadOlder(entry),
+      getRunApi: chatRunApi,
+    });
+    const {
+      syncTailFollowUi,
+      recordStreamMetrics,
+      captureAnchor,
+      clearUserScrollIntent,
+      hasHeightChanged,
+      scrollToBottom,
+      reconcileScroll,
+    } = chatScroll;
 
     function refreshSoon(entry) {
       const chat = entry && entry.chat;
@@ -174,6 +142,8 @@
         sig: `${atts.map((a) => (a && a.path) || '').join(',')}|${(item.text || '').length}`,
       });
       chat.tailFollow = true;
+      clearUserScrollIntent(chat);
+      chat.scrollAnchor = null;
       renderChat(entry);
       return id;
     }
@@ -302,10 +272,13 @@
       streamWrap.className = 'chat-stream-wrap';
       const stream = document.createElement('div');
       stream.className = 'chat-stream';
+      const streamInner = document.createElement('div');
+      streamInner.className = 'chat-stream-inner';
       const empty = document.createElement('div');
       empty.className = 'chat-empty';
       empty.textContent = 'Loading transcript…';
-      stream.append(empty);
+      streamInner.append(empty);
+      stream.append(streamInner);
       const latestBtn = document.createElement('button');
       latestBtn.type = 'button';
       latestBtn.className = 'chat-latest-btn';
@@ -320,6 +293,7 @@
         errBanner,
         streamWrap,
         stream,
+        streamInner,
         latestBtn,
         events: [],
         pending: [],
@@ -345,40 +319,23 @@
         lastScrollTop: 0,
         lastClientHeight: 0,
         lastScrollHeight: 0,
-        programmaticScroll: false,
+        lastInnerHeight: 0,
+        scrollAnchor: null,
+        userUpUntil: 0,
+        userMoveUntil: 0,
+        scrollbarDrag: false,
+        touchY: null,
+        touchX: null,
         resizeObserver: null,
         openFolds: new Set(),
         promptState: promptDock ? promptDock.createPromptState() : null,
         composer: composer ? composer.createComposerState() : null,
       };
-      syncTailFollowUi(entry);
-      stream.addEventListener('scroll', () => onStreamScroll(entry), { passive: true });
-      if (typeof window.ResizeObserver === 'function') {
-        const ro = new window.ResizeObserver(() => {
-          const chat = entry.chat;
-          if (!chat || chat.stream !== stream) return;
-          const ch = stream.clientHeight;
-          const sh = stream.scrollHeight;
-          if (ch <= 0) return;
-          if (ch === chat.lastClientHeight && sh === chat.lastScrollHeight) return;
-          if (chat.tailFollow) scrollToBottom(entry);
-          else recordStreamMetrics(chat);
-        });
-        ro.observe(stream);
-        entry.chat.resizeObserver = ro;
-      }
-      stream._chatOnDiagramLoad = () => {
-        if (entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
-      };
-      // img load events do not bubble, so capture phase is required to keep tail-follow pinned.
-      stream.addEventListener('load', (ev) => {
-        if (ev.target && ev.target.tagName === 'IMG' && entry.chat && entry.chat.tailFollow) {
-          scrollToBottom(entry);
-        }
-      }, true);
+      chatScroll.bind(entry);
       latestBtn.addEventListener('click', () => {
         if (!entry.chat) return;
         entry.chat.tailFollow = true;
+        clearUserScrollIntent(entry.chat);
         scrollToBottom(entry);
       });
       if (promptDock) promptDock.ensureDom(entry);
@@ -401,8 +358,8 @@
 
     function collectOpenFolds(chat) {
       const keys = new Set();
-      for (const el of chat.stream.querySelectorAll('details[open]')) {
-        const key = el.dataset.runKey || el.dataset.stepId || el.dataset.foldKey;
+      for (const el of chat.streamInner.querySelectorAll('details[open]')) {
+        const key = chatRunApi().foldKeyOf(el);
         if (key) keys.add(key);
       }
       chat.openFolds = keys;
@@ -423,25 +380,28 @@
 
     function syncPageStatusEl(entry) {
       const chat = entry && entry.chat;
-      if (!chat || !chat.stream) return;
-      const cur = chat.stream.querySelector('.chat-page-status');
+      if (!chat || !chat.streamInner) return;
+      const cur = chat.streamInner.querySelector('.chat-page-status');
       const next = pageStatusElFor(entry);
       if (cur && next) cur.replaceWith(next);
       else if (cur && !next) cur.remove();
-      else if (!cur && next) chat.stream.prepend(next);
+      else if (!cur && next) chat.streamInner.prepend(next);
     }
 
     function renderChat(entry, opts = {}) {
       const chat = ensureChatDom(entry);
       if (!chat) return;
       const openKeys = collectOpenFolds(chat);
-      const prevScrollTop = chat.stream.scrollTop;
-      const anchor = opts.anchor || null;
+      if (opts.anchor) chat.scrollAnchor = opts.anchor;
+      else if (!chat.tailFollow && (!chat.scrollAnchor || !hasHeightChanged(chat))) captureAnchor(chat);
       if (!chat.events.length && !chat.pending.length) {
-        chat.stream.textContent = '';
-        chat.stream.append(chatRunApi().buildEmptyEl(
+        chat.streamInner.textContent = '';
+        chat.streamInner.append(chatRunApi().buildEmptyEl(
           document, chat, () => setEntryMode(entry.id, 'terminal', { forceFocus: true }),
         ));
+        chat.scrollAnchor = null;
+        recordStreamMetrics(chat);
+        syncTailFollowUi(entry);
         if (typeof actions.onChatRender === 'function') actions.onChatRender(entry);
         return;
       }
@@ -471,27 +431,18 @@
       }
       const drawApi = window.DASH_TERM_CHAT_DRAW;
       if (drawApi && typeof drawApi.reconcileStream === 'function') {
-        const curStatus = chat.stream.querySelector('.chat-page-status');
+        const curStatus = chat.streamInner.querySelector('.chat-page-status');
         if (curStatus) curStatus.remove();
-        drawApi.reconcileStream(chat.stream, frag);
+        drawApi.reconcileStream(chat.streamInner, frag);
       } else {
-        chat.stream.textContent = '';
-        chat.stream.append(frag);
+        chat.streamInner.textContent = '';
+        chat.streamInner.append(frag);
       }
-      if (statusEl) chat.stream.prepend(statusEl);
+      if (statusEl) chat.streamInner.prepend(statusEl);
       if (drawApi && typeof drawApi.observe === 'function') {
         drawApi.observe(chat.stream, entry);
       }
-      if (chat.tailFollow) {
-        scrollToBottom(entry);
-      } else {
-        chat.programmaticScroll = true;
-        if (anchor) chatRunApi().restoreScrollAnchor(chat.stream, anchor);
-        else chat.stream.scrollTop = prevScrollTop;
-        recordStreamMetrics(chat);
-        chat.programmaticScroll = false;
-        syncTailFollowUi(entry);
-      }
+      reconcileScroll(entry, { force: true, shiftWithoutRects: Boolean(opts.shiftWithoutRects) });
       if (typeof actions.onChatRender === 'function') actions.onChatRender(entry);
     }
 
@@ -582,7 +533,7 @@
             scheduleNextPoll(entry);
             return { loaded: true, error: false, reset: true, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor };
           }
-          const anchor = chatRunApi().captureScrollAnchor(chat.stream);
+          const anchor = chatRunApi().captureScrollAnchor(chat.stream, chat.streamInner);
           if (Array.isArray(data.events) && chat.pending.length) {
             for (const ev of data.events) {
               if (ev && ev.kind === 'user' && ev.id) {
@@ -594,7 +545,7 @@
           chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : false;
           chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
           chat.tailFollow = false;
-          renderChat(entry, { anchor });
+          renderChat(entry, { anchor, shiftWithoutRects: true });
           return { loaded: true, error: false, reset: false, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor };
         }
         return res;
@@ -707,7 +658,7 @@
       }
       if (open && chat) {
         if (chat.tailFollow) scrollToBottom(entry);
-        else syncTailFollowUi(entry);
+        else reconcileScroll(entry);
       }
       if (canPoll(entry)) {
         if (!chat.pollInFlight && (!chat.loadedOnce || chat.pollTimer === null)) {
@@ -814,7 +765,10 @@
         for (const entry of state.tabs.values()) stopPolling(entry);
       } else {
         for (const entry of state.tabs.values()) {
-          if (canPoll(entry)) pollOnce(entry);
+          if (canPoll(entry)) {
+            if (entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
+            pollOnce(entry);
+          }
         }
       }
     };
@@ -824,14 +778,14 @@
       for (const entry of state.tabs.values()) {
         if (!isChatOpen(entry)) continue;
         if (composer) composer.syncInputHeight(entry);
-        if (entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
+        reconcileScroll(entry);
       }
     };
     const syncAfterFontSize = () => {
       for (const entry of state.tabs.values()) {
         if (!isChatOpen(entry)) continue;
         if (composer) composer.syncInputHeight(entry);
-        if (entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
+        reconcileScroll(entry);
       }
     };
     window.addEventListener('resize', onViewportResize);
@@ -920,6 +874,7 @@
       syncAfterFontSize,
       cleanup: () => {
         document.removeEventListener('visibilitychange', onVisibilityChange);
+        chatScroll.cleanup();
         lightbox.cleanup();
         window.removeEventListener('resize', onViewportResize);
       },
@@ -934,6 +889,7 @@
     POLL_AFTER_SEND_MAX,
     TAIL_THRESHOLD_PX,
     isNearBottom,
+    createChatScroll,
     isChatSupported,
     resolveInitialMode,
     isChatToggleShortcut,

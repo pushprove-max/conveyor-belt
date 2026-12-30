@@ -2217,7 +2217,10 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overflow-anchor: none;
   padding: 12px 14px;
+}
+.chat-stream-inner {
   display: flex;
   flex-direction: column;
   gap: 10px;
