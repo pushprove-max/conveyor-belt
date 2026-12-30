@@ -199,3 +199,39 @@ t_landmovedunknown() { landmovedfailure "" retry; }
 
 # A conflict must not let a busy main send the card through another fit instead of its test fix.
 t_landmovedclash() { landmovedfailure card $'fix\ntestFix' clash; }
+
+# Bug it catches (#4535): cardfailed() logged sec, wait, slotWait and run on the test fail line, then mainfailure()
+# cleared rc=0 and cardlanding() called recordtestpass() reusing the exact same durations, double-counting them across
+# the two lines. Both failure evidence and pass outcome must be kept while summed sec, slotWait, wait and run equal 1x.
+t_landmainrednosecdbl() {
+  ckpt ready_to_land
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 9
+    c=c7 n=7 wt=$FXWT br="" issue=$(jq -c ".[0]" "$STUB/issues.json") sprompt="" me=$BASHPID
+    go=end docpass="" tmain="" tfix="" fixed=0 voids=0 repaired="" sec=0 mainsec=0 waitsec=0 res=GO mk="" away=""
+    cardtest() {
+      carriedsec="" sec=42 TEST_WAIT=15 TEST_RUN=27 TEST_STEPWAIT=15 TEST_STEPWAITAT="1000:1015 " TEST_STEPEND=1042
+      ran=1 own=1 tskip="" repaired="" rc=1 go=""
+    }
+    voidrun() { return 1; }; testfails() { echo "{\"of\":1,\"timeout\":null,\"files\":[{\"file\":\"a.test\",\"cases\":[{\"name\":\"one\",\"line\":\"boom\"}]}]}"; }
+    verdicts() { echo "{\"verdicts\":[{\"case\":\"a.test: one\",\"verdict\":\"main\"}]}"; }
+    redcomplete() { return 0; }; testrulespass() { :; }; hiddentest() { return 0; }
+    cardland() { go=""; }
+    cardlanding'
+  [ "$RC" = 0 ] || fail "main-red fallthrough failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -se '
+    [.[] | select(.card == "c7" and .step == "test")] as $ts
+    | ($ts | map(.result) == ["fail", "pass"])
+    and ($ts[0] | .sec == 42 and .slotWait == 15 and .wait == 15 and .run == 27 and .slotWaitAt == [[1000, 1015]] and .runEnd == 1042
+      and any(.waits[]?; .name == "slot" and .sec == 15))
+    and ($ts[1] | .carriedSec == true and .sec == 0 and .slotWait == 0 and .wait == 0 and .run == 0
+      and (has("slotWaitAt") | not) and (has("runEnd") | not)
+      and ([.waits[]? | select(.name == "slot")] | length == 0)
+      and (.reason | contains("fails on main too")))
+    and (($ts | map(.sec) | add) == 42)
+    and (($ts | map(.slotWait) | add) == 15)
+    and (($ts | map(.wait) | add) == 15)
+    and (($ts | map(.run) | add) == 27)' "$ST/cards.jsonl" >/dev/null \
+    || fail "main-red pass-through double-counted sec/slotWait/run or dropped evidence: $(st 'select(.card == "c7" and .step == "test")')"
+  recok "$ST/cards.jsonl" "main-red fallthrough"
+}

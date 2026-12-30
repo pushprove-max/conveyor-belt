@@ -1487,7 +1487,7 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   as a session that stalled before a retry, the time of the try with none is in neither of the two. A Claude step with
   no API time from any try is all `aiWait`), `tests` (test runs, less their wait for a slot), `gitWorktree` (the
   worktree and its links, and the push; a push of several cards counts once) and `slotLockWait` (the time test and
-  lint steps waited for a slot, and the other waits that a step line names, less the judge's).
+  lint steps waited for a slot, and the other waits that a step line names, less the judge's and the push checks').
 - `pressure.memory` appears when the host has used at least 90% of RAM and at least 0.25 GB of swap
   for 10 minutes (`level` is `warning`) or an hour (`critical`). Conveyor checks the raw samples even before
   the range starts. A gap over 180 seconds breaks the run. The latest sample must be at most 5 minutes old.

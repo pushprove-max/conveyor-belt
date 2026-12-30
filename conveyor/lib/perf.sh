@@ -310,7 +310,7 @@ PERF_DEFS+=$'\n''def perfcli: if (.usage | type) != "object" or (.tokens | type)
   else [(.tokens.claude | numbers) // 0, (.tokens.codex | numbers) // 0] as [$a, $o]
     | if $a == 0 and $o == 0 then null elif $o > $a then "codex" else "claude" end end;
   def r1: . * 10 | round / 10;
-  def slotwait: if .step == "test" then (.slotWait | numbers) // (.wait | numbers)
+  def slotwait: if .step == "test" and .carriedSec != true then (.slotWait | numbers) // (.wait | numbers)
     elif .step == "lint" then .slotWait | numbers else empty end;'
 
 # The AI CLIs' readings, of the card records on stdin from <since> (a UTC time, as the records write it) on and of the
@@ -383,8 +383,8 @@ perf_hooks() { # <since> <now> <step>
 # test lines' seconds less their slot and records waits), gitWorktree (the worktree and deps lines, each from the card's line
 # before it, and the pushes' seconds: a push that carried several cards wrote the same head on each one's pushed line,
 # and counts once, as jq/metrics.jq counts it) and slotLockWait (test and lint waits for a slot and the waits of the
-# step lines, less the judge's, which is a session, and the slot's, which line() of lib/records.sh writes from a test
-# line's own wait, counted already). A reading with nothing to read from is left out.
+# step lines, less the judge's, which is a session, the slot's, which line() of lib/records.sh writes from a test
+# line's own wait, counted already, and pushgate's, which is a pre-push check run). A reading with nothing to read from is left out.
 perf_pipe() { # <since> <sample> <slots> <hook ms> < card records
   jq -cRn --arg since "$1" --argjson smp "$2" --argjson slots "$3" --argjson hook "$4" "$PERF_DEFS$HISTFROM"'
     def n: numbers // 0;
@@ -409,7 +409,7 @@ perf_pipe() { # <since> <sample> <slots> <hook ms> < card records
          hooksTools: ([$ss[] | select(.c == "claude" and .api != null) | [.sec - .api - .less, 0] | max] | sum),
          tests: ([$tests[] | [(.sec | n) - (slotwait // 0) - ([.waits | arrays | .[] | objects | select(.name == "records") | .sec | n] | add // 0), 0] | max] | sum),
          gitWorktree: ($gaps + ([$in[] | select(.step == "pushed")] | group_by(.head // .time) | map(.[0].sec | n)) | sum),
-         slotLockWait: ([($in[] | .waits | arrays | .[] | objects | select(.name | IN("judge", "slot") | not) | .sec | n), $waits[]] | sum)}}
+         slotLockWait: ([($in[] | .waits | arrays | .[] | objects | select(.name | IN("judge", "slot", "pushgate") | not) | .sec | n), $waits[]] | sum)}}
     + ($waits | if length == 0 then {} else
         {slotWaitCount: length, slotWaitPosCount: (map(select(. > 0)) | length),
          slotWaitP95Sec: (.[(length * 95 / 100 | ceil) - 1] | r1),

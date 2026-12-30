@@ -154,6 +154,24 @@ t_perfwaits() {
     || fail "empty or mixed slot waits: $(head -c 800 "$T/$CASE/run.out")"
 }
 
+# Bug it catches (#4535): slotwait() counted synthetic zero slotWait/wait on carriedSec pass-through lines (skewing
+# slotWaitCount/slotWaitSec in perf_pipe() and perf_series()), and perf_pipe() counted pushgate waits in slotLockWait.
+t_perfcarriedandpushgate() {
+  setup '[]'
+  jq -cn '{card:"c7", step:"test", result:"fail", time:"2026-12-29T12:00:10Z", sec:42, slotWait:15, wait:15, run:27, waits:[{name:"slot", sec:15}]},
+    {card:"c7", step:"test", result:"pass", time:"2026-12-29T12:00:11Z", sec:0, slotWait:0, wait:0, run:0, carriedSec:true},
+    {card:"c7", step:"landed", result:"ok", time:"2026-12-29T12:00:12Z", waits:[{name:"pushgate", sec:25}, {name:"records", sec:3}]}' > "$ST/cards.jsonl"
+  fx_in '. "$HERE/lib/busy.sh" && . "$HERE/lib/perf.sh" || exit 9
+    perf_pipe "2026-12-29T12:00:00Z" null null null < "$ST/cards.jsonl" || exit 1
+    perf_series 1798545600 1798545660 60 <(printf "[]") <(printf "{\"points\":{}}") < "$ST/cards.jsonl"'
+  [ "$RC" = 0 ] && jq -es '
+    (.[0] | .slotWaitCount == 1 and .slotWaitPosCount == 1 and .slotWaitSec == 15
+      and .slotWaitP95Sec == 15 and .slotWaitP99Sec == 15 and .slotWaitMaxSec == 15
+      and .wallSec.tests == 27 and .wallSec.slotLockWait == 18)
+    and (.[1].points | length == 1 and .[0].pipeline.slotWaitSec == 15)' "$T/$CASE/run.out" >/dev/null \
+    || fail "carriedSec pass-through or pushgate wait miscounted: $(head -c 800 "$T/$CASE/run.out")"
+}
+
 # A remote release used to keep only the checkout total, hiding the cost of worktree.setup.
 t_checkoutphases() {
   setup '[]'

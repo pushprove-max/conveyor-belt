@@ -649,6 +649,7 @@ class CardRecord(Shape):
     # When a test step waited for slots (testrec(), lib/testrun.sh): [from, to] pairs of epoch seconds.
     slotWaitAt: Annotated[list[Annotated[list[float], span]], nonempty] | None = ABSENT
     runEnd: float | None = ABSENT  # when a test step's runs ended, epoch seconds (testrec(), lib/testrun.sh)
+    carriedSec: Literal[True] = ABSENT  # main-red pass-through test line whose duration is on its preceding fail line
     run: float | None = ABSENT
     slotsFree: float | None = ABSENT
     selected: Annotated[Selected, ALT] = ABSENT
@@ -806,6 +807,7 @@ def card_rules(r):
         g("brokeMain") is None or step == "test",
         g("slotWaitAt") is None or step == "test",
         g("runEnd") is None or step == "test",
+        g("carriedSec") is None or step == "test",
         g("class") is None or step == "blocked",
         g("waitsOn") is None or step == "blocked",
         g("before") is None or step == "test" or (step == "start" and of in ("test", "lint")),

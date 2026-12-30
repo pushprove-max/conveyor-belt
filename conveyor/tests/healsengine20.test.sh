@@ -71,6 +71,66 @@ t_h20pushlive() {
     || fail "the push check's hook ran while the card's last line was not the Test step's start (exit $RC): $(cat "$T/$CASE/seen" "$T/$CASE/run.out" 2>&1)"
 }
 
+# Bug it catches (#4535): pushgate() did not record elapsed seconds and re-ran passing pre-push hooks even when HEAD,
+# index tree, hook content and push.env were unchanged, or trusted a stale/failed/symlinked cache file.
+t_h20pushgatecache() {
+  ckpt after_build
+  local h; h=$(cd "$R" && git rev-parse --path-format=absolute --git-path hooks/pre-push) || fail "the pre-push hook's path"
+  mkdir -p "${h%/*}" && echo 0 > "$T/$CASE/exit" \
+    && printf '%s\n' '#!/usr/bin/env bash' '# CONVEYOR_PUSH_GATE' \
+      "echo run >> \"$T/$CASE/runs\"; exit \$(cat \"$T/$CASE/exit\")" > "$h" && chmod +x "$h" || fail "the pre-push hook"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R"; wt=$FXWT
+    unset SECONDS; SECONDS=0
+    envval=A=1
+    pushenv() { local -n pa=$1; pa=("$envval"); }
+    pushgatelive() { SECONDS=$((SECONDS + 3)); }
+    block() { record "$1" "$2" blocked "" "$(jq -cn --arg r "$4" "{reason: \$r}")"; }
+    runs() { wc -l < "$T/$CASE/runs" 2>/dev/null | tr -d " "; }
+    pushgate c7 7 "$wt" || exit 11
+    [ "$(runs)" = 1 ] && [ "$PUSH_SEC" = 3 ] && [ -f "$wt.pushgate.ok" ] && [ ! -L "$wt.pushgate.ok" ] || exit 12
+    grep -q "\"name\":\"pushgate\",\"sec\":3" "$CARDS/c7.waits" || exit 13
+    # 1. Exact same inputs reuse the passing result without running the hook again.
+    pushgate c7 7 "$wt" || exit 14
+    [ "$(runs)" = 1 ] && [ "$PUSH_SEC" = 0 ] || exit 15
+    # 2. Changed push.env forces a fresh run.
+    envval=A=2
+    pushgate c7 7 "$wt" || exit 16
+    [ "$(runs)" = 2 ] || exit 17
+    # 3. Changed hook content forces a fresh run.
+    echo "# changed" >> "'"$h"'"
+    pushgate c7 7 "$wt" || exit 18
+    [ "$(runs)" = 3 ] || exit 19
+    # 4. Changed staged index tree forces a fresh run.
+    echo staged > "$wt/staged.txt" && git -C "$wt" add staged.txt
+    pushgate c7 7 "$wt" || exit 20
+    [ "$(runs)" = 4 ] || exit 21
+    # 5. Changed HEAD forces a fresh run.
+    git -C "$wt" commit --allow-empty -qm moved
+    pushgate c7 7 "$wt" || exit 22
+    [ "$(runs)" = 5 ] || exit 23
+    # 6. A failing hook on changed inputs clears the cache token and blocks with the elapsed pushgate wait recorded.
+    echo fail > "$wt/fail.txt" && git -C "$wt" add fail.txt
+    echo 1 > "$T/$CASE/exit"
+    pushgate c7 7 "$wt" && exit 24
+    [ "$(runs)" = 6 ] && [ ! -e "$wt.pushgate.ok" ] || exit 25
+    # 7. After a failure, the next attempt with exit 0 runs fresh.
+    echo 0 > "$T/$CASE/exit"
+    pushgate c7 7 "$wt" || exit 26
+    [ "$(runs)" = 7 ] && [ -f "$wt.pushgate.ok" ] || exit 27
+    # 8. A symlink cache token is not trusted.
+    mv "$wt.pushgate.ok" "$wt.pushgate.real" && ln -s "$wt.pushgate.real" "$wt.pushgate.ok"
+    pushgate c7 7 "$wt" || exit 28
+    [ "$(runs)" = 8 ] && [ -f "$wt.pushgate.ok" ] && [ ! -L "$wt.pushgate.ok" ] || exit 29
+    # 9. tidy() removes both the cache token and any temp file beside the worktree.
+    : > "$wt.pushgate.ok.tmp"
+    tidy "$wt"
+    [ ! -e "$wt.pushgate.ok" ] && [ ! -e "$wt.pushgate.ok.tmp" ] || exit 30'
+  [ "$RC" = 0 ] || fail "pushgate cache/timing check failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -se 'any(.card == "c7" and .step == "blocked" and any(.waits[]?; .name == "pushgate" and .sec >= 3))' "$ST/cards.jsonl" >/dev/null \
+    || fail "blocked line after failing pushgate did not carry pushgate wait duration: $(st 'select(.card == "c7" and .step == "blocked")')"
+}
+
 # Bug it catches: a Claude review or judge, whose tools hold no ToolSearch (reviewtools()) and get Serena's tools at
 # once, was told to load them with a ToolSearch call; and each Serena line sent file name searches to grep, which reads
 # file contents, not to Glob. A Claude build still gets the line that loads deferred tools, but not one through a proxy

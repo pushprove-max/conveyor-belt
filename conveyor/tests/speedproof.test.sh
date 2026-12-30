@@ -467,6 +467,9 @@ t_paircached() {
   st 'select(.step == "bugproof") | .reason' |
     grep -q 'base 2, change 2, base 3, change 3.*seems to reuse a saved result' ||
     fail "missing saved runs in the proof line"
+  # Bug it catches (#4535): paired speedproof() omitted integer sec on its bugproof record.
+  jq -e 'select(.step == "bugproof") | .sec | (type == "number" and . == floor and . >= 0)' "$ST/cards.jsonl" >/dev/null \
+    || fail "paired speedproof bugproof line has no integer sec: $(st 'select(.step == "bugproof")')"
 }
 
 # Exact 20% and 1 s must pass even with a wall time increase.
