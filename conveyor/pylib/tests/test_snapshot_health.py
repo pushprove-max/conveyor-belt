@@ -9,6 +9,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_health.py."""
 # unit: conveyor/pylib/snapshot/healthrun.py
 # unit: conveyor/pylib/snapshot/records.py
 # unit: conveyor/pylib/dispatch.py
+# unit: conveyor/pylib/snapshot/acts.py
 # unit: conveyor/pylib/snapshot/assemble.py
 import calendar
 import contextlib
@@ -866,6 +867,127 @@ class RemoteCi(unittest.TestCase):
             self.assertNotIn("landingParent", healthin.normalize_remote_ci({**good, "state": "red", "landingParent": lp}))
             for bad_lp in ({**lp, "identicalTree": False}, {**lp, "state": "red"}, {**lp, "sha": ""}):
                 self.assertNotIn("landingParent", healthin.normalize_remote_ci({**miss, "landingParent": bad_lp}), bad_lp)
+
+
+class PushFixRecheck(unittest.TestCase):
+    """Bug caught (#4618): fixof() marked a just-picked fix card gone when the read card records lacked its first line."""
+
+    def setUp(self):
+        self.asmfix = importlib.import_module("pylib.tests.asmfix")
+        self.acts = importlib.import_module("pylib.snapshot.acts")
+        self.records = importlib.import_module("pylib.snapshot.records")
+        self.watch_jq = importlib.import_module("pylib.foreman.watch_jq")
+        self.R = importlib.import_module("pylib.foreman.watch_record")
+        self.addCleanup(setattr, self.R, "PROBLEMS", self.R.PROBLEMS)
+        self.R.PROBLEMS = self.watch_jq.problems()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.asmfix.putback(self)
+        self.st, self.args = self.asmfix.fixture(self.tmp.name)
+        self.main = os.path.join(self.tmp.name, "main")
+        self.sha = subprocess.run(["git", "-C", self.main, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        self.fix_card = "c20261230T182156-ex-0"
+        self.changed = [
+            json.loads(self.asmfix.line("c1", 1, "picked", "01:00:00")),
+            json.loads(self.asmfix.line("c1", 1, "landed", "02:00:00", sha=self.sha, product=True)),
+            json.loads(self.asmfix.line("c1", 1, "push", "02:10:00", sha=self.sha, result="fail", kind="check", check="lint", reason="r")),
+        ]
+        self.asmfix.write(os.path.join(self.st, "control.json"), json.dumps({"rules": {"push": True}}))
+        self.asmfix.write(os.path.join(self.st, "mainred.json"), json.dumps({"reds": [{"sha": self.sha, "card": self.fix_card, "push": {"check": "lint"}}]}))
+
+    def _ended(self, loop=True):
+        kept = {"health": {"loop": loop, "state": "running", "only": False}}
+        return self.acts.endedrows(self.changed, self.st, kept, {"ended": [], "endClosed": []}, self.args)["pushNow"]["pushError"]
+
+    def _wake(self, pe, loop=True):
+        h = {"loop": loop, "gh": True, "time": f"{DAY0}12:00:00Z", "pushFailingSince": f"{DAY0}02:10:00Z",
+             "state": "running", "blocked": [], "waiting": [], "stuck": [], "pushError": pe}
+        args = ("--argjson", "push", "600", "--argjson", "now", str(NOW), "--argjson", "poll", "60",
+                "--argjson", "await", "[]", "--argjson", "kept", "[]", "--argjson", "owed", "[]", "--argjson", "hist", "[null]",
+                "--slurpfile", "kinds", os.path.join(os.path.dirname(CONVEYOR), ".claude", "scripts", "dashboard_needs.json"))
+        rc, rows = self.R.problems(json.dumps({"belt": [], "queue": {}, "health": h}), *args)
+        self.assertEqual(rc, 0, rows)
+        return [r.split("\t") for r in rows if r.startswith("push")]
+
+    def test_stale_records_reread_finds_picked_card_and_wakes_in_flight(self):
+        self.records.append(self.st, "cards", self.asmfix.line(self.fix_card, 0, "picked", "02:11:00", mainRed=self.sha))
+        pe = self._ended()
+        self.assertEqual((pe["fix"]["card"], pe["fix"]["state"], pe["fix"]["needsYou"]), (self.fix_card, "picked", False))
+        self.assertEqual(pe["fix"]["since"], f"{DAY0}02:11:00Z")
+        rows = self._wake(pe)
+        self.assertEqual(len(rows), 1, rows)
+        self.assertEqual(rows[0][:2], [f"push:{self.sha}:{self.fix_card}:flight", "push fix in flight"])
+        self.assertIn(f"its fix card {self.fix_card} is in flight, in its picked step", rows[0][3])
+        self.assertNotIn("is gone", rows[0][3])
+
+    def test_live_worktree_or_process_without_line_is_starting_and_absent_is_gone(self):
+        procs = importlib.import_module("pylib.snapshot.procs")
+        cards_dir = next(a.split("=", 1)[1] for a in self.args if a.startswith("cards="))
+        wt = os.path.join(cards_dir, self.fix_card)
+        # No line, no worktree, no process -> gone.
+        pe = self._ended()
+        self.assertEqual((pe["fix"]["state"], pe["fix"]["needsYou"]), ("gone", True))
+        self.assertIn(f"its fix card {self.fix_card} is gone", self._wake(pe)[0][3])
+        # Worktree directory exists -> starting (in flight while loop runs, needsYou when stopped).
+        os.makedirs(wt)
+        pe = self._ended(loop=True)
+        self.assertEqual((pe["fix"]["state"], pe["fix"]["needsYou"]), ("starting", False))
+        self.assertIn(f"its fix card {self.fix_card} is in flight, in its starting step", self._wake(pe)[0][3])
+        self.assertEqual((self._ended(loop=False)["fix"]["state"], self._ended(loop=False)["fix"]["needsYou"]), ("starting", True))
+        os.rmdir(wt)
+        # Real .live shape from watch() (no "started"): dead pid -> gone, live pid -> starting.
+        live_file = wt + ".live"
+        self.asmfix.write(live_file, json.dumps({"step": "build", "at": f"{DAY0}02:11:00Z", "last": None, "turns": 0, "pid": 2 ** 22 + 7}))
+        self.assertEqual((self._ended()["fix"]["state"], self._ended()["fix"]["needsYou"]), ("gone", True))
+        self.asmfix.write(live_file, json.dumps({"step": "build", "at": f"{DAY0}02:11:00Z", "last": None, "turns": 0, "pid": os.getpid()}))
+        self.assertEqual((self._ended()["fix"]["state"], self._ended()["fix"]["needsYou"]), ("starting", False))
+        os.unlink(live_file)
+        # Real loop.json shape from turnsay(): stale or unrelated loop -> gone; live loop listing card or others -> starting.
+        loop_file = os.path.join(self.st, "loop.json")
+        self_started = procs.started(os.getpid())
+        self.asmfix.write(loop_file, json.dumps({"pid": os.getpid(), "started": "stale", "state": "running", "cards": [self.fix_card], "others": []}))
+        self.assertEqual((self._ended()["fix"]["state"], self._ended()["fix"]["needsYou"]), ("gone", True))
+        self.asmfix.write(loop_file, json.dumps({"pid": os.getpid(), "started": self_started, "state": "running", "cards": [], "others": []}))
+        self.assertEqual((self._ended()["fix"]["state"], self._ended()["fix"]["needsYou"]), ("gone", True))
+        self.asmfix.write(loop_file, json.dumps({"pid": os.getpid(), "started": self_started, "state": "running", "cards": [self.fix_card], "others": []}))
+        self.assertEqual((self._ended(loop=True)["fix"]["state"], self._ended(loop=True)["fix"]["needsYou"]), ("starting", False))
+        self.assertEqual((self._ended(loop=False)["fix"]["state"], self._ended(loop=False)["fix"]["needsYou"]), ("starting", True))
+        self.asmfix.write(loop_file, json.dumps({"pid": os.getpid(), "started": self_started, "state": "running", "cards": [], "others": [self.fix_card]}))
+        self.assertEqual((self._ended(loop=True)["fix"]["state"], self._ended(loop=True)["fix"]["needsYou"]), ("starting", False))
+
+    def test_blocked_or_closed_card_found_on_reread_still_asks(self):
+        pick = self.asmfix.line(self.fix_card, 0, "picked", "02:11:00", mainRed=self.sha)
+        blk = self.asmfix.line(self.fix_card, 0, "blocked", "02:12:00", reason="tests failed")
+        self.records.rewrite(self.st, "cards", (pick + "\n" + blk + "\n").encode("utf-8"))
+        pe = self._ended()
+        self.assertEqual((pe["fix"]["state"], pe["fix"]["needsYou"], pe["fix"]["reason"]), ("blocked", True, "tests failed"))
+        cls = self.asmfix.line(self.fix_card, 0, "closed", "02:12:00", reason="done")
+        self.records.rewrite(self.st, "cards", (pick + "\n" + cls + "\n").encode("utf-8"))
+        pe = self._ended()
+        self.assertEqual((pe["fix"]["state"], pe["fix"]["needsYou"]), ("closed", True))
+
+    def test_endedrows_waits_for_mainred_lock_during_pick(self):
+        import fcntl
+        lock_path = os.path.join(self.st, "mainred.json.lock")
+        real_flock = fcntl.flock
+        with open(lock_path, "a", encoding="utf-8") as lk:
+            real_flock(lk, fcntl.LOCK_EX)
+            appended = []
+
+            def flock_hook(fd, op):
+                try:
+                    return real_flock(fd, op)
+                except BlockingIOError:
+                    if not appended and op == (fcntl.LOCK_SH | fcntl.LOCK_NB):
+                        appended.append(True)
+                        self.records.append(self.st, "cards", self.asmfix.line(self.fix_card, 0, "picked", "02:11:00", mainRed=self.sha))
+                        real_flock(lk, fcntl.LOCK_UN)
+                    raise
+
+            with mock.patch.object(fcntl, "flock", side_effect=flock_hook):
+                pe = self._ended()
+        self.assertTrue(appended)
+        self.assertEqual((pe["fix"]["card"], pe["fix"]["state"], pe["fix"]["needsYou"]), (self.fix_card, "picked", False))
 
 
 if __name__ == "__main__":

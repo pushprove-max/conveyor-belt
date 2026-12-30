@@ -267,21 +267,49 @@ def holder(h, cs, old):
     return {"card": h, "issue": issue, "state": st}
 
 
-def fixof(k, red, cs, old, ctx):
-    """pushError.fix: the main-red fix card of the failed check k, with needsYou."""
+def _fix_needs_you(s, ctx):
+    only = bool(ctx.get("only"))
+    return (ctx["loop"] is not True or s in ("blocked", "closed", "gone")
+            or (s == "queued" and (ctx["state"] != "running" or only))
+            or (s == "landed" and g(g(ctx["ctl"], "rules"), "push") is False))
+
+
+def _recheck_fix(h, ctx):
+    """Recheck a fix card that holder() called gone, after main-red was read."""
+    recheck = ctx.get("recheck")
+    if not callable(recheck):
+        return h, None
+    fresh_rec, fresh_old, live = recheck(h["card"])
+    fresh_cs = cards(fresh_rec)
+    fh = holder(h["card"], fresh_cs, fresh_old)
+    if fh["state"] != "gone":
+        return fh, next((c for c in fresh_cs if c["card"] == h["card"]), None)
+    if live:
+        return {**fh, "state": "starting"}, None
+    return fh, None
+
+
+def _fix_with_card(k, red, cs, old, ctx):
     x = ([e for e in each(red, optional=True) if g(e, "check") == k] or [None])[-1]
     if x is None:
-        return None
+        return None, None
     h = {"card": None, "state": "queued"} if x.get("card") is None else holder(x["card"], cs, old)
+    card = next((c for c in cs if c["card"] == h["card"]), None) if h["card"] else None
+    if h["card"] and h["state"] == "gone":
+        h, card = _recheck_fix(h, ctx)
     s = h["state"]
     # A queued one under a loop limited by --only (only: true) is never picked by it either.
     only = bool(ctx.get("only"))
-    return {**h, "needsYou": ctx["loop"] is not True or s in ("blocked", "closed", "gone") or (s == "queued" and (ctx["state"] != "running" or only))
-            or (s == "landed" and g(g(ctx["ctl"], "rules"), "push") is False), **({"only": True} if ctx["loop"] is True and only and s == "queued" else {})}
+    return {**h, "needsYou": _fix_needs_you(s, ctx), **({"only": True} if ctx["loop"] is True and only and s == "queued" else {})}, card
+
+
+def fixof(k, red, cs, old, ctx):
+    """pushError.fix: the main-red fix card of the failed check k, with needsYou."""
+    return _fix_with_card(k, red, cs, old, ctx)[0]
 
 
 def pusherror(rec, old, ahead, red, ctx):
-    """pushError: the last failed push since the first landing not pushed, else None. ctx: {loop, state, ctl, only (the loop is limited by --only; missing: not)}."""
+    """pushError: the last failed push since the first landing not pushed, else None. ctx: {loop, state, ctl, only (the loop is limited by --only; missing: not), recheck (optional callback for a card missing from rec)}."""
     f = fails(rec, unpushed(rec, ahead))
     if not f:
         return None
@@ -308,17 +336,16 @@ def pusherror(rec, old, ahead, red, ctx):
         if pick:
             red = [{"check": x.get("check"), "card": pick["card"]}]
         cs = cards(rec)
-        fix = o["fix"] = fixof(x.get("check"), red, cs, old, ctx)
-        if fix and fix["card"]:
-            card = next((c for c in cs if c["card"] == fix["card"]), None)
-            if card:
-                line = card["end"] or card["stage"]
-                fix["since"] = line.get("time")
-                step = STEPOF.get(fix["state"])
-                if step and step != fix["state"]:
-                    fix["step"] = step
-                if fix["state"] == "blocked":
-                    fix["reason"] = line.get("reason")
+        fix, card = _fix_with_card(x.get("check"), red, cs, old, ctx)
+        o["fix"] = fix
+        if fix and fix["card"] and card:
+            line = card["end"] or card["stage"]
+            fix["since"] = line.get("time")
+            step = STEPOF.get(fix["state"])
+            if step and step != fix["state"]:
+                fix["step"] = step
+            if fix["state"] == "blocked":
+                fix["reason"] = line.get("reason")
     return o
 
 

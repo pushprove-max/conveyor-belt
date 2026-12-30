@@ -510,9 +510,10 @@ def endedrows(changed, st, kept, now, args):
     ahead, nt, last, has_base = healthrun.pushes(f, ctl, last)
     pending = health.unpushed(changed, set(ahead))
     ctx = {key: g(kept, "health", key) for key in ("loop", "state", "only")}
-    red = records.redpush(readjson(f.path("MAINRED")))
-    old = healthrun.healthlines(records.ask(st, [("lines", ["retried"])])[0]) if red else []
-    error = health.pusherror(changed, old, set(ahead), red, {**ctx, "ctl": ctl})
+    with records.redheld(f) as raw_red:
+        red = records.redpush(raw_red)
+        old = healthrun.healthlines(records.ask(st, [("lines", ["retried"])])[0]) if red else []
+        error = health.pusherror(changed, old, set(ahead), red, {**ctx, "ctl": ctl, "recheck": healthrun.fixrecheck(f)})
     ahead_count = len(ahead) if has_base else None
     push = healthrun.pushcards(f, changed, running, nt)
     if push is not None:
