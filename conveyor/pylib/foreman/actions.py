@@ -251,7 +251,7 @@ def procedures(args):
 
 
 def _ask(repo, proposal, argv, body, card=""):
-    if argv[0] == "release-run":
+    if argv[0] in ("release-run", "land-branch"):
         return common.ask(repo, proposal["main"], *argv, limit=None, merge=True, host=proposal["host"])
     env = {"ASK_IN": "", "CONVEYOR_REVIEWRETRY": card}
     out = io.StringIO()

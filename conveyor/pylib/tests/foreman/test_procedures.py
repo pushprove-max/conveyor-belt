@@ -115,10 +115,11 @@ class Procedures(Base):
         self.assertEqual(self.ask.call_args.args[2:], ("release-run", "1.2.3", "--parallel"))
 
     def test_branch(self):
-        """A branch order alone does not consent to a lint change."""
+        """A branch order alone does not consent to a lint change, and waits with no ask limit."""
         self.ask.return_value = (0, "")
         self.choose("land-branch", ["topic"])
         self.assertEqual(self.ask.call_args.args[2:], ("land-branch", "topic"))
+        self.assertIsNone(self.ask.call_args.kwargs["limit"])
 
     def test_policy_order(self):
         """Only the explicit policy order can give the branch runner consent."""
