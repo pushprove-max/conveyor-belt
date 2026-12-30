@@ -1534,7 +1534,7 @@ pushturn() {
 # When $CARDS/release/run.json is missing or unreadable (or non-empty $TACARDS is unreadable), the release branch falls
 # back to $MAINRED alone.
 pushfixowed() {
-  local s rel=$CARDS/release/run.json r tc='[]'
+  local s rel=$CARDS/release/run.json r tc
   while read -r s; do
     [ -n "$s" ] && git merge-base --is-ancestor "$s" "refs/heads/$BRANCH" 2>/dev/null && ! atorigin "$s" && return 0
   done < <(

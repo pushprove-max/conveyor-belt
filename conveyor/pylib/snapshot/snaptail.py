@@ -471,13 +471,6 @@ def _has_protocol_allow_text(config):
     return False
 
 
-def has_protocol_allow(path):
-    """Follow the worktree's .git link, whose directory name can differ from the checkout's."""
-    cfg = _worktree_config(path)
-    config = readtext(cfg) if cfg else None
-    return bool(config and _has_protocol_allow_text(config))
-
-
 def lanekeys(f):
     """lanekeys(): of each lane of main holding a change, {issue, title}: the issue of its branch named as a card of
     this project, else 0, and the subject of its oldest commit main's branch has not."""

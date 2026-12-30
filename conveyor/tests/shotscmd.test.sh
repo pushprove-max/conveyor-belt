@@ -320,11 +320,17 @@ t_shotscmdexternal() {
     and ([.[] | select(has("apiStatus"))] | length == 3 and all(.apiStatus == 200 and (.apiBody | fromjson).mode == "local" and .mockupApiStatus == 404 and .meStatus == 200 and (.meBody | fromjson).local == true and .termStatus == 200 and .pulseStatus == 200))' "$d/cdp.log" >/dev/null \
     || fail "external page got a dock/DASH wait or bad snapshot api response"
   # Bug it catches (E1, E2): clickStep accepted Pulse errors/timeouts, skipped broken checks after click, spun 10 s on non-iframe clicks, and settle read tab once before auto-open.
-  local mwant sel rc; printf '<script src="app.js"></script>\n' > "$d/board.html"
+  local mwant sel rc
+  printf '<script src="app.js"></script>\n' > "$d/board.html"
   for mwant in 'term-auto:0:' 'click-notice:7:Could not load Pulse (404)' 'click-auth:7:Session expired' 'click-timeout:7:timed out' 'click-script:8:/pulse.js' 'click-display:0:'; do
-    IFS=: read -r mode want msg <<<"$mwant"; sel=''; [[ $mode == click-* ]] && sel='#btn-pulse'; [[ $mode == click-display ]] && sel='#btn-display'
+    IFS=: read -r mode want msg <<<"$mwant"
+    sel=''
+    [[ $mode == click-* ]] && sel='#btn-pulse'
+    [[ $mode == click-display ]] && sel='#btn-display'
     rm -rf "$d/out" && mkdir -p "$d/out" && : > "$d/cdp.log" && rc=0
-    out=$(. "$SRC/commands/shots.sh" || exit 9; HERE=$SRC STUB_LOG=$d/cdp.log STUB_FAIL=$mode SHOTS_CLICK=$sel SHOTS_WIDTHS=660 shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/other.html" "$d/board.html" "$d/snap.json" 1 2>&1) || rc=$?
+    out=$(. "$SRC/commands/shots.sh" || exit 9
+      HERE=$SRC STUB_LOG=$d/cdp.log STUB_FAIL=$mode SHOTS_CLICK=$sel SHOTS_WIDTHS=660 \
+        shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/other.html" "$d/board.html" "$d/snap.json" 1 2>&1) || rc=$?
     [ "$rc" = "$want" ] && { [ -z "$msg" ] || [[ $out == *"$msg"* ]]; } \
       && { if [ "$want" = 0 ]; then [ -s "$d/out/page-660.png" ]; else [ ! -e "$d/out/page-660.png" ]; fi; } \
       || fail "$mode gave exit $rc (want $want): $out"

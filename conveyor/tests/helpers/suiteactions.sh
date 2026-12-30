@@ -58,7 +58,6 @@ EOF
   "read_failures": 0,
   "artifacts_failures": 0,
   "complete_after_art_poll": false,
-  "live_file": "",
   "next_run_id": 101,
   "auto_runs": false
 }
@@ -166,10 +165,6 @@ if [ "${1:-}" = api ]; then
       repos/o/r/actions/runs/*/artifacts\?*)
         rest=${ep#repos/o/r/actions/runs/}
         rid=${rest%%/artifacts*}
-        lf=$(jq -r '.live_file // ""' "$CFG")
-        if [ -n "$lf" ] && [ -f "$lf" ]; then
-          jq -r '.progress // ""' "$lf" >> "$SA/live_progress.log"
-        fi
         if [ "$(jq -r '.complete_after_art_poll // false' "$CFG")" = true ]; then
           jq -c --arg r "$rid" '.complete_after_art_poll = false
             | if .run_details[$r] then .run_details[$r].status = "completed" | .run_details[$r].conclusion = "failure" else . end' \

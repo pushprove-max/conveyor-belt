@@ -167,11 +167,8 @@ t_relfixsplitoffmain() {
     || fail "on trunk with p2 only on main, relfixes dropped #30 to closed or picked wrong ids (exit $RC): $(cat "$RUN" "$T/$CASE/run.out" 2>/dev/null)"
 }
 
-# E2 + E6 proof. Bug it catches: splitlanded() checked any($l[]; .time > $s) before pick discarded off-branch landings,
-# letting relfixes() restart with already-tested commits; and splitafter() counted discarded off-branch landings, adding
-# the historical split as a closed fix that blocked a later ordinary fix from restarting the release.
-t_relfixsplitdiscarded() {
-  local base one oneb two three
+# Shared fixture for discarded trunk split landings on issue #30 (sets caller's base, one, oneb, two).
+rlsplitdiscarded_fx() {
   rlsplitfx 30 2026-11-19T08:01:00Z '["p1","p2"]' '[
     {"id":"p1","card":"p1b","was":["p1","p1a"],"file":null,"label":"part 1","labels":[],"parent":30,"title":"part 1","body":"Part 1.","time":"2026-11-19T08:02:00Z","held":false},
     {"id":"p2","card":"p2","was":[],"file":null,"label":"part 2","labels":[],"parent":30,"title":"part 2","body":"Part 2.","time":"2026-11-19T08:02:00Z","held":false}]' '[]' '.'
@@ -181,6 +178,7 @@ t_relfixsplitdiscarded() {
     && git -C "$R" commit -q --allow-empty -m 'part 2 on main' && two=$(git -C "$R" rev-parse HEAD) \
     && git -C "$R" push -q origin main || fail "could not commit on main"
   git -C "$R" checkout -q trunk && git -C "$R" commit -q --allow-empty -m 'part 1 on trunk' && oneb=$(git -C "$R" rev-parse trunk) \
+    && { [ "${1:-}" != push ] || git -C "$R" push -q origin trunk; } \
     && git -C "$R" checkout -q main || fail "could not commit on trunk"
   rlsplitlines "$(jq -cn --arg one "$one" --arg oneb "$oneb" --arg two "$two" '[
     {card: "p1a", issue: 0, step: "picked", entry: "p1", time: "2026-11-19T08:10:00Z"},
@@ -188,6 +186,14 @@ t_relfixsplitdiscarded() {
     {card: "p2", issue: 0, step: "landed", time: "2026-11-19T08:40:00Z", sha: $two, product: false},
     {card: "p1b", issue: 0, step: "picked", entry: "p1", time: "2026-11-19T11:25:00Z"},
     {card: "p1b", issue: 0, step: "landed", time: "2026-11-19T11:30:00Z", sha: $oneb, product: false}]')"
+}
+
+# E2 + E6 proof. Bug it catches: splitlanded() checked any($l[]; .time > $s) before pick discarded off-branch landings,
+# letting relfixes() restart with already-tested commits; and splitafter() counted discarded off-branch landings, adding
+# the historical split as a closed fix that blocked a later ordinary fix from restarting the release.
+t_relfixsplitdiscarded() {
+  local base one oneb two three
+  rlsplitdiscarded_fx
   fx_in "$RLFIXGO"
   [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
     && jq -e '.restarted == null and .fixes == []' "$RUN" > /dev/null \
@@ -236,22 +242,7 @@ t_relfixhistoricalsplit() {
 # trunk landing and blocked a later ordinary fix from restarting the release.
 t_relfixsplitdiscardedprev() {
   local base one oneb two three
-  rlsplitfx 30 2026-11-19T08:01:00Z '["p1","p2"]' '[
-    {"id":"p1","card":"p1b","was":["p1","p1a"],"file":null,"label":"part 1","labels":[],"parent":30,"title":"part 1","body":"Part 1.","time":"2026-11-19T08:02:00Z","held":false},
-    {"id":"p2","card":"p2","was":[],"file":null,"label":"part 2","labels":[],"parent":30,"title":"part 2","body":"Part 2.","time":"2026-11-19T08:02:00Z","held":false}]' '[]' '.'
-  base=$(git -C "$R" rev-parse HEAD)
-  git -C "$R" branch trunk "$base" || fail "could not create trunk branch"
-  git -C "$R" commit -q --allow-empty -m 'part 1 on main' && one=$(git -C "$R" rev-parse HEAD) \
-    && git -C "$R" commit -q --allow-empty -m 'part 2 on main' && two=$(git -C "$R" rev-parse HEAD) \
-    && git -C "$R" push -q origin main || fail "could not commit on main"
-  git -C "$R" checkout -q trunk && git -C "$R" commit -q --allow-empty -m 'part 1 on trunk' && oneb=$(git -C "$R" rev-parse trunk) \
-    && git -C "$R" push -q origin trunk && git -C "$R" checkout -q main || fail "could not commit on trunk"
-  rlsplitlines "$(jq -cn --arg one "$one" --arg oneb "$oneb" --arg two "$two" '[
-    {card: "p1a", issue: 0, step: "picked", entry: "p1", time: "2026-11-19T08:10:00Z"},
-    {card: "p1a", issue: 0, step: "landed", time: "2026-11-19T08:20:00Z", sha: $one, product: false},
-    {card: "p2", issue: 0, step: "landed", time: "2026-11-19T08:40:00Z", sha: $two, product: false},
-    {card: "p1b", issue: 0, step: "picked", entry: "p1", time: "2026-11-19T11:25:00Z"},
-    {card: "p1b", issue: 0, step: "landed", time: "2026-11-19T11:30:00Z", sha: $oneb, product: false}]')"
+  rlsplitdiscarded_fx push
   # On trunk: relfixes records #30 as landed and holds for p2's commit on main.
   tune '.defaultBranch = "trunk"'
   fx_in "$RLFIXGO"

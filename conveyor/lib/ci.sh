@@ -178,7 +178,7 @@ relsuitestate() { # <sha>
   # Put </dev/null before gh_run and close ) after 2>/dev/null so the REST read matches t_ghwrite.
   out=$(</dev/null gh_run --timeout 60 api "repos/{owner}/{repo}/commits/$1/statuses?per_page=100" 2>/dev/null) \
     && jq -r '[.[] | select(.context == "conveyor/release-suite")][0].state // "none"' <<<"$out" 2>/dev/null
-} < /dev/null
+}
 
 # Release gate called before the final HEAD check and before merging/tagging (bypassed by RELSKIP only).
 cireleasegate() { # <sha> [pr_number]

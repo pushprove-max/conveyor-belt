@@ -340,6 +340,7 @@ export async function bootTerminalPage({
   w.eval(read('terminal-chat-composer.js'));
   w.eval(read('terminal-chat-lightbox.js'));
   w.eval(read('terminal-chat-status.js'));
+  w.eval(read('terminal-chat-mode.js'));
   w.eval(read('terminal-chat.js'));
   w.eval(read('terminal.js'));
   await settle();
