@@ -137,12 +137,13 @@
     const { els, state } = ctx;
     for (const entry of state.tabs.values()) {
       if (entry && entry.pane && entry.pane.classList) {
-        entry.pane.classList.toggle('is-wide', Boolean(entry.passive));
+        entry.pane.classList.toggle('is-wide', Boolean(entry.passive && entry.viewMode !== 'chat'));
       }
     }
     if (!els.wideStrip) return;
+    const chatOpen = Boolean(ctx.actions && typeof ctx.actions.isActiveChatMode === 'function' && ctx.actions.isActiveChatMode());
     const entry = window.DASH_TERM_UI.activeEntryOf(state);
-    const isWide = Boolean(entry && entry.passive);
+    const isWide = Boolean(entry && entry.passive && !chatOpen);
     els.wideStrip.hidden = !isWide;
     if (isWide && els.wideStripCols) {
       const cols = Number.isInteger(entry.cols) && entry.cols > 0 ? entry.cols : 80;
@@ -176,7 +177,7 @@
     for (const entry of ctx.state.tabs.values()) {
       if (!entry || entry.disposed) continue;
       const session = ctx.state.sessions.find((s) => s.id === entry.id) || null;
-      const nextPassive = termWs.isPassiveForSession(touch, prefs.mobileSizing, session);
+      const nextPassive = termWs.isPassiveForSession(touch, prefs.mobileSizing, session, entry.viewMode === 'chat');
       const changed = Boolean(entry.passive) !== nextPassive;
       entry.passive = nextPassive;
       if (!changed) continue;

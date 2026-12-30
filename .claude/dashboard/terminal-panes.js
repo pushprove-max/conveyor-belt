@@ -15,6 +15,8 @@
 
     function fitAndResize(entry) {
       if (!entry || !entry.adapter || !isEntryVisible(entry) || (entry.pane && entry.pane.hidden)) return;
+      const termChat = actions.getTermChat && actions.getTermChat();
+      if (termChat && termChat.isChatOpen(entry)) return;
       if (window.DASH_TERM_UI.isHiddenViewport(window.innerWidth, window.innerHeight) || !window.DASH_TERM_WS.canSendResize(entry, document)) return;
       counts.fits += 1;
       const dims = entry.adapter.fit();
@@ -71,9 +73,11 @@
         ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null, titleUnsub: null, progress: null, progressUnsub: null, programStatusUnsub: null, blurUnsub: null,
         exitOutputLoaded: false, hasOutput: false, exitStatus: null, programStatus: null, programDoneAt: '', liveTitle: '', connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
         lastCloseCode: null, probeTimer: null, passive: null, fitCols: null,
-        pendingAckBytes: 0, ackTimer: null,
+        pendingAckBytes: 0, ackTimer: null, viewMode: 'terminal', chat: null, paneToggle: null,
       };
       state.tabs.set(session.id, entry);
+      const termChat = actions.getTermChat && actions.getTermChat();
+      if (termChat) termChat.initEntry(entry, session);
       const termSplit = actions.getTermSplit();
       if (termSplit) termSplit.ensurePaneControls(entry);
       actions.updatePaneHead(entry);
@@ -82,8 +86,10 @@
 
     function bindMountedAdapter(entry, adapter, dims) {
       const termChrome = actions.getTermChrome();
+      const termChat = actions.getTermChat && actions.getTermChat();
       entry.adapter = adapter;
       if (typeof adapter.setVisible === 'function') adapter.setVisible(isEntryVisible(entry));
+      if (termChat && typeof adapter.setSurfaceHidden === 'function') adapter.setSurfaceHidden(termChat.isChatOpen(entry));
       entry.cols = dims.cols;
       entry.rows = dims.rows;
       entry.inputUnsub = adapter.onUserInput((data) => {
@@ -132,10 +138,12 @@
         let dims;
         try {
           const isPassive = window.DASH_TERM_WS.initEntryPassive(actions.getWsCtx(), entry);
+          const termChat = actions.getTermChat && actions.getTermChat();
           dims = await adapter.mount(entry.canvas, {
             ...(isPassive ? { cols: entry.cols, rows: entry.rows } : {}),
             webgl: !window.DASH_TERM_UI.isCoarsePointer(window),
             visible: isEntryVisible(entry),
+            surfaceHidden: Boolean(termChat && termChat.isChatOpen(entry)),
             terminalOptions: termChrome.mountOptions(entry),
             inputMode: termUi.desiredInputMode(entry.id),
           });
@@ -166,6 +174,8 @@
     }
 
     function disposeEntry(entry) {
+      const termChat = actions.getTermChat && actions.getTermChat();
+      if (termChat) termChat.disposeEntry(entry);
       Object.assign(entry, { disposed: true, pendingUpload: null });
       window.DASH_TERM_WS.clearReconnectTimer(entry);
       entry.connectSeq += 1;

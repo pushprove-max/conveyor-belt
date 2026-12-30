@@ -46,8 +46,9 @@
     return Number.isInteger(raw) && raw > 0 ? raw : 0;
   }
 
-  function isPassiveForSession(touch, mobileSizing, session) {
+  function isPassiveForSession(touch, mobileSizing, session, chatCovered) {
     if (!touch) return false;
+    if (chatCovered) return true;
     if (mobileSizing === 'wide') return true;
     if (mobileSizing === 'fit') return false;
     return sessionAttachedCount(session) > 0;
@@ -55,6 +56,7 @@
 
   function canSendResize(entry, doc) {
     if (!entry || entry.passive) return false;
+    if (entry.viewMode === 'chat' && window.DASH_TERM_UI.isTouchViewport(window)) return false;
     if (doc && (doc.hidden || doc.visibilityState === 'hidden')) return false;
     return true;
   }
@@ -82,7 +84,9 @@
     const touch = window.DASH_TERM_UI.isTouchViewport(window);
     const prefs = window.CT_TERM_PREFS.readPrefs(window);
     const session = ctx.state.sessions.find((s) => s.id === entry.id) || null;
-    entry.passive = isPassiveForSession(touch, prefs.mobileSizing, session);
+    const chatCovered = Boolean(entry.viewMode === 'chat'
+      || (ctx.actions && typeof ctx.actions.isEntryChatMode === 'function' && ctx.actions.isEntryChatMode(entry.id)));
+    entry.passive = isPassiveForSession(touch, prefs.mobileSizing, session, chatCovered);
     if (entry.passive) applyDesktopGrid(entry, session);
     return entry.passive;
   }

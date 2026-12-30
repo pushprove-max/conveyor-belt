@@ -49,6 +49,8 @@
 <script defer src="/terminal-exited.js"></script>
 <script defer src="/terminal-viewport.js"></script>
 <script defer src="/terminal-panes.js"></script>
+<script defer src="/terminal-chat-md.js"></script>
+<script defer src="/terminal-chat.js"></script>
 <script defer src="/terminal.js"></script>
 </head>
 <body>
@@ -85,6 +87,14 @@
     </nav>
 
     <div class="tbar-right">
+      <div class="seg view-toggle" id="view-toggle" role="group" aria-label="View mode" hidden>
+        <button type="button" data-view-mode="chat" aria-pressed="false">Chat</button>
+        <button type="button" data-view-mode="terminal" class="active" aria-pressed="true">Terminal</button>
+      </div>
+      <div class="seg mobile-view-toggle" id="mobile-view-toggle" role="group" aria-label="Mobile view mode" hidden>
+        <button type="button" data-view-mode="chat" aria-pressed="false">Chat</button>
+        <button type="button" data-view-mode="terminal" class="active" aria-pressed="true">Term</button>
+      </div>
       <button type="button" class="tbtn btn-find" id="btn-find" aria-controls="find-bar" aria-expanded="false" disabled>Find</button>
       <button type="button" class="tbtn btn-upload" id="btn-upload" disabled>Upload</button>
       <input type="file" id="term-upload-input" multiple hidden>
@@ -572,6 +582,17 @@
       <button type="submit" class="btn btn-primary" id="policy-submit">Save policy</button>
     </div>
   </form>
+</div>
+<div class="ov-bg chat-lightbox" id="chat-lightbox" role="dialog" aria-modal="true" aria-label="Image preview" hidden>
+  <div class="chat-lightbox-card">
+    <div class="chat-lightbox-head">
+      <strong id="chat-lightbox-caption"></strong>
+      <button type="button" class="btn" id="chat-lightbox-close">Close</button>
+    </div>
+    <div class="chat-lightbox-body">
+      <img id="chat-lightbox-img" alt="">
+    </div>
+  </div>
 </div>
 </body>
 </html>

@@ -960,6 +960,8 @@ test('pasteShortcutAction handles Shift+Insert and CT_TERM_PREFS clamps and vali
     splitRatio: 80,
     splitOrientation: 'horizontal',
     mobileSizing: 'auto',
+    viewMode: 'terminal',
+    chatByCli: {},
   });
   assert.equal(prefs.normalizePrefs({ mobileSizing: 'wide' }).mobileSizing, 'wide');
   assert.equal(prefs.normalizePrefs({ mobileSizing: 'fit' }).mobileSizing, 'fit');
@@ -1015,6 +1017,10 @@ test('terminal-ws sizing helpers map Auto/Fit/Wide, gate hidden/passive resizes,
   assert.equal(ws.isPassiveForSession(true, 'auto', { attachedCount: 1 }), true);
   assert.equal(ws.isPassiveForSession(true, 'fit', { attachedCount: 3 }), false);
   assert.equal(ws.isPassiveForSession(true, 'wide', { attachedCount: 0 }), true);
+  // Bug (#4514 slice 1): Chat overlay on mobile must attach passively even with Fit sizing or 0 other viewers.
+  assert.equal(ws.isPassiveForSession(true, 'fit', { attachedCount: 0 }, true), true);
+  assert.equal(ws.isPassiveForSession(true, 'auto', { attachedCount: 0 }, true), true);
+  assert.equal(ws.isPassiveForSession(false, 'fit', { attachedCount: 0 }, true), false);
   assert.equal(ws.canSendResize({ passive: false }, { hidden: false, visibilityState: 'visible' }), true);
   assert.equal(ws.canSendResize({ passive: true }, { hidden: false, visibilityState: 'visible' }), false);
   assert.equal(ws.canSendResize({ passive: false }, { hidden: true, visibilityState: 'hidden' }), false);

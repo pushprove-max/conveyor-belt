@@ -425,6 +425,7 @@
   }
 
   function shouldFocusTerminal(ctx) {
+    if (ctx.actions && typeof ctx.actions.isActiveChatMode === 'function' && ctx.actions.isActiveChatMode()) return false;
     return !isTouchViewport(window) || ctx.ui.keyboardOpen;
   }
 
@@ -463,10 +464,12 @@
   }
 
   function syncTouchBar(ctx) {
-    const { state, ui } = ctx;
+    const { els, state, ui } = ctx;
+    const chatOpen = Boolean(ctx.actions && typeof ctx.actions.isActiveChatMode === 'function' && ctx.actions.isActiveChatMode());
+    if (els.shell) els.shell.classList.toggle('active-chat-open', chatOpen);
     const connected = isEntryConnected(activeEntryOf(state));
-    const enabled = connected && !isInputBlocked(ctx);
-    if (isInputBlocked(ctx)) clearTouchSelection(ctx);
+    const enabled = connected && !isInputBlocked(ctx) && !chatOpen;
+    if (isInputBlocked(ctx) || chatOpen) clearTouchSelection(ctx);
     if ((!enabled || !isTouchViewport(window)) && ui.keyboardOpen) ui.keyboardOpen = false;
     window.DASH_TERM_TOUCHBAR.renderTouchBar(ctx, enabled);
     syncAllInputModes(ctx);

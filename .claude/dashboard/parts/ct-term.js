@@ -169,7 +169,7 @@
   }
 
   function isRenderPaused(state) {
-    return state.manualPaused || state.hiddenPaused;
+    return state.manualPaused || state.hiddenPaused || state.surfaceHidden;
   }
 
   function settleChunk(state, entry) {
@@ -186,8 +186,8 @@
   function dispatchOneChunk(state) {
     const entry = state.queue.shift();
     if (!entry) return false;
-    // Browsers throttle write callbacks in hidden tabs; omit the callback while hidden so draining never stalls.
-    if (state.hiddenPaused) {
+    // Browsers throttle write callbacks in hidden tabs or covered Chat panes; omit the callback so draining never stalls.
+    if (state.hiddenPaused || state.surfaceHidden) {
       state.inWrite = true;
       try {
         state.term.write(entry.chunk);
@@ -253,7 +253,7 @@
   function syncPause(state) {
     if (state.disposed || !state.term) return;
     if (isRenderPaused(state)) {
-      if (state.hiddenPaused && state.inFlightEntries.size > 0) {
+      if ((state.hiddenPaused || state.surfaceHidden) && state.inFlightEntries.size > 0) {
         for (const entry of Array.from(state.inFlightEntries)) {
           settleChunk(state, entry);
         }
@@ -867,7 +867,7 @@
       term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null,
       webglAddon: null, webglLossSub: null, webglCtor: null, webglHelpers: null,
       webglEnabled: false, webglDisabled: false, webglRetried: false,
-      webglIdleTimer: null, webglRetryTimer: null, webglLastUsed: 0, paneVisible: true,
+      webglIdleTimer: null, webglRetryTimer: null, webglLastUsed: 0, paneVisible: true, surfaceHidden: false,
       searchAddon: null, searchResultsSub: null, imageAddon: null, ligaturesAddon: null, LigaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null, copyOnSelect: false, getLinkAtEvent: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,
@@ -905,6 +905,10 @@
       setFontSize: (size) => setFontSizeAdapter(state, size),
       setInputMode: (mode) => applyInputMode(state, mode),
       setVisible: (visible) => TERM_WEBGL.setVisible(state, visible),
+      setSurfaceHidden: (hidden) => {
+        TERM_WEBGL.setSurfaceHidden(state, hidden);
+        syncPause(state);
+      },
       remeasureFont: () => remeasureFontAdapter(state),
       paste: (text) => pasteAdapter(state, text),
       getSelection: () => getSelectionAdapter(state),
@@ -932,6 +936,9 @@
 
   window.CT_TERM = Object.freeze({
     createTermAdapter,
+    terminalFileUrl,
+    safeLinkUrl,
+    hasControlChar,
     SCROLLBACK_LINES,
     CHUNK_BYTES,
     HIGH_WATER_BYTES,

@@ -20,7 +20,7 @@
   }
 
   function isEffectiveVisible(state) {
-    return Boolean(state.paneVisible && !state.hiddenPaused);
+    return Boolean(state.paneVisible && !state.hiddenPaused && !state.surfaceHidden);
   }
 
   function clearIdleTimer(state) {
@@ -122,7 +122,8 @@
     state.webglDisabled = false;
     state.webglRetried = false;
     state.paneVisible = opts?.visible !== false;
-    if (state.webglEnabled && state.paneVisible) attach(state);
+    state.surfaceHidden = Boolean(opts?.surfaceHidden);
+    if (state.webglEnabled && isEffectiveVisible(state)) attach(state);
   }
 
   function syncVisibility(state) {
@@ -153,6 +154,17 @@
     syncVisibility(state);
   }
 
+  function setSurfaceHidden(state, hidden) {
+    const next = Boolean(hidden);
+    if (state.surfaceHidden === next) return;
+    state.surfaceHidden = next;
+    if (next) {
+      disposeAddon(state);
+      return;
+    }
+    syncVisibility(state);
+  }
+
   function dispose(state) {
     clearRetryTimer(state);
     if (state.webglHelpers) disposeAddon(state);
@@ -164,6 +176,7 @@
     WEBGL_RETRY_MS,
     init,
     setVisible,
+    setSurfaceHidden,
     syncVisibility,
     dispose,
   });

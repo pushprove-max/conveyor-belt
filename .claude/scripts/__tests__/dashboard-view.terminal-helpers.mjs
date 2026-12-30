@@ -151,6 +151,10 @@ export function makeFakeTermAdapter(adapters) {
         clearScrollback() { rec.clearScrollbackCalls += 1; },
         resetTerminalModes() { rec.resetModesCalls += 1; return true; },
         getLinkAtEvent() { return rec.linkAtEvent; },
+        setSurfaceHidden(hidden) {
+          rec.surfaceHiddenCalls ||= [];
+          rec.surfaceHiddenCalls.push(Boolean(hidden));
+        },
         focusQuiet() { rec.focusCalls += 1; },
         dispose() { rec.disposed = true; },
       };
@@ -262,6 +266,8 @@ export async function bootTerminalPage({
   w.eval(read('terminal-viewport.js'));
   w.eval(read('terminal-panes.js'));
   w.eval(read('terminal-touchselect.js'));
+  w.eval(read('terminal-chat-md.js'));
+  w.eval(read('terminal-chat.js'));
   w.eval(read('terminal.js'));
   await settle();
   await settle();

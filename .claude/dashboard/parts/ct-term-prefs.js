@@ -18,6 +18,8 @@
   const VALID_CURSORS = new Set(['block', 'bar', 'underline']);
   const VALID_SPLIT_ORIENTATIONS = new Set(['horizontal', 'vertical']);
   const VALID_MOBILE_SIZING = new Set(['auto', 'fit', 'wide']);
+  const VALID_VIEW_MODES = new Set(['terminal', 'chat']);
+  const VALID_CHAT_CLIS = new Set(['claude', 'codex', 'opencode', 'antigravity', 'foreman']);
 
   const PALETTES = Object.freeze({
     dark: Object.freeze({
@@ -83,6 +85,8 @@
     splitRatio: SPLIT_RATIO_DEFAULT,
     splitOrientation: 'horizontal',
     mobileSizing: 'auto',
+    viewMode: 'terminal',
+    chatByCli: Object.freeze({}),
   });
 
   function isMacPlatform(win) {
@@ -108,6 +112,15 @@
     return Math.min(SPLIT_RATIO_MAX, Math.max(SPLIT_RATIO_MIN, Math.round(value)));
   }
 
+  function normalizeChatByCli(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (VALID_CHAT_CLIS.has(k) && VALID_VIEW_MODES.has(v)) out[k] = v;
+    }
+    return out;
+  }
+
   function normalizePrefs(raw) {
     const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     return {
@@ -122,6 +135,8 @@
       splitRatio: clampSplitRatio(obj.splitRatio),
       splitOrientation: VALID_SPLIT_ORIENTATIONS.has(obj.splitOrientation) ? obj.splitOrientation : DEFAULT_PREFS.splitOrientation,
       mobileSizing: VALID_MOBILE_SIZING.has(obj.mobileSizing) ? obj.mobileSizing : DEFAULT_PREFS.mobileSizing,
+      viewMode: VALID_VIEW_MODES.has(obj.viewMode) ? obj.viewMode : DEFAULT_PREFS.viewMode,
+      chatByCli: normalizeChatByCli(obj.chatByCli),
     };
   }
 

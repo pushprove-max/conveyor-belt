@@ -3757,3 +3757,61 @@ test('CT_TERM_STATUS preserves done state, sanitizes 80-char action notes, and k
   assert.equal(fromLive.state, 'done');
   assert.equal(fromLive.doneAt, '2026-12-29T10:01:00Z');
 });
+
+// Bug it catches (#4514 slice 1): covering a pane with Chat either kept WebGL attached or reused
+// hiddenPaused so write() ACK callbacks stalled, and viewMode/chatByCli prefs were stripped on write.
+test('setSurfaceHidden parks WebGL immediately without stalling write callbacks and view prefs persist', async () => {
+  const env = makeEnv();
+  try {
+    const webgls = [];
+    const WebglAddon = makeSpyWebglClass(webgls);
+    const adapter = env.makeAdapter({ WebglAddon });
+    await adapter.mount(env.host);
+    assert.equal(adapter.renderer, 'webgl');
+
+    adapter.setSurfaceHidden(true);
+    assert.equal(adapter.renderer, 'dom', 'Chat cover immediately parks WebGL');
+    assert.equal(webgls[0].disposeCalls, 1);
+
+    let acked = 0;
+    const term = env.terms[0];
+    adapter.write('output while chat is open', () => { acked += 1; });
+    assert.equal(term.writes.length, 1, 'xterm parsing continues while Chat covers pane');
+    assert.equal(acked, 1, 'write callback fires immediately so ACK draining never stalls');
+
+    adapter.setSurfaceHidden(false);
+    assert.equal(adapter.renderer, 'webgl', 'switching back restores WebGL immediately');
+    assert.equal(webgls.length, 2);
+
+    const store = new Map();
+    const fakeWin = {
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => { store.set(k, String(v)); },
+      },
+    };
+    const prefsApi = env.window.CT_TERM_PREFS;
+    const saved = prefsApi.writePrefs(fakeWin, {
+      viewMode: 'chat',
+      chatByCli: { claude: 'chat', codex: 'terminal', bogus: 'chat', opencode: 'nope' },
+    });
+    assert.equal(saved.viewMode, 'chat');
+    assert.deepEqual(plain(saved.chatByCli), { claude: 'chat', codex: 'terminal' });
+    assert.equal(prefsApi.readPrefs(fakeWin).viewMode, 'chat');
+    assert.deepEqual(plain(prefsApi.readPrefs(fakeWin).chatByCli), { claude: 'chat', codex: 'terminal' });
+    adapter.dispose();
+
+    // Bug E7: mounting directly with surfaceHidden: true must never allocate (or evict) a WebGL context.
+    const hiddenWebgls = [];
+    const hiddenAdapter = env.makeAdapter({ WebglAddon: makeSpyWebglClass(hiddenWebgls) });
+    await hiddenAdapter.mount(env.host, { webgl: true, visible: true, surfaceHidden: true });
+    assert.equal(hiddenAdapter.renderer, 'dom');
+    assert.equal(hiddenWebgls.length, 0, 'mount with surfaceHidden must skip initial WebGL allocation');
+    hiddenAdapter.setSurfaceHidden(false);
+    assert.equal(hiddenAdapter.renderer, 'webgl');
+    assert.equal(hiddenWebgls.length, 1, 'revealing from Chat attaches WebGL once');
+    hiddenAdapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});

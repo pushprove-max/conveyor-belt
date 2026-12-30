@@ -28,6 +28,7 @@
       window.DASH_TERM_SPLIT.collectSplitEls(byId),
       window.DASH_TERM_EXITED.collectExitedEls(byId),
       window.DASH_TERM_DISPLAY.collectAllEls(byId),
+      window.DASH_TERM_CHAT ? window.DASH_TERM_CHAT.collectChatEls(byId) : {},
     );
   }
 
@@ -42,6 +43,7 @@
   let termExited = null;
   let termDesktop = null;
   let termRename = null;
+  let termChat = null;
   const termPanes = window.DASH_TERM_PANES.createTermPanes({
     els,
     state,
@@ -51,6 +53,7 @@
       getTermChrome: () => termChrome,
       getTermUi: () => termUi,
       getTermSplit: () => termSplit,
+      getTermChat: () => termChat,
       showNotice,
       setEntryError,
       focusSplitPane,
@@ -65,6 +68,7 @@
     state,
     actions: {
       isEntryVisible,
+      isEntryChatMode: (id) => Boolean(termChat && termChat.isEntryChatMode(id)),
       sendWsJson: window.DASH_TERM_WS.sendWsJson,
       handleWsMessage: (entry, ev) => termUi.handleWsMessage(entry, ev),
       reconcileClosedSession: (entry) => termUi.reconcileClosedSession(entry),
@@ -124,6 +128,7 @@
     termChrome.renderEmptyState();
     termChrome.renderStatusBar();
     if (termExited) termExited.syncClearExited();
+    if (termChat) termChat.syncAll();
     if (termUi) termUi.syncToolbar();
     if (termPulse) termPulse.syncScopeUi();
   }
@@ -261,6 +266,7 @@
 
   function syncPaneVisibility() {
     if (termSplit) termSplit.syncPaneVisibility(updatePaneHead);
+    if (termChat) termChat.syncAll();
   }
 
   function ensureMounted(entry) { return termPanes.ensureMounted(entry); }
@@ -574,6 +580,7 @@
   function handleKeydown(ev) {
     if (state.railOpener && !state.openModal) return termChrome.handleRailKeydown(ev);
     if (termChrome.handleFocusEscape(ev)) return;
+    if (termChat && termChat.handleShortcut(ev)) return;
     if (termDesktop && termDesktop.handleZoomShortcut(ev)) return;
     if (termUi && termUi.handleFindShortcut(ev)) return;
     if (termUi && termUi.handleCtrlKeydown(ev)) return;
@@ -595,6 +602,10 @@
         return;
       }
       if (termRename && termRename.handleEscape()) {
+        ev.preventDefault();
+        return;
+      }
+      if (termChat && termChat.handleEscape()) {
         ev.preventDefault();
         return;
       }
@@ -669,6 +680,7 @@
       syncPolling();
       stopViewport();
       stopWake();
+      if (termChat) termChat.cleanup();
       closeAllTabs();
     });
   }
@@ -746,6 +758,7 @@
       isStartingFresh: (s) => termExited.isStartingFresh(s),
       startFresh: (s) => termExited.startFresh(s),
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
+      isActiveChatMode: () => Boolean(termChat && termChat.isActiveChatMode()),
       syncMoreMenu: () => { if (termDesktop) termDesktop.syncMoreMenu(); },
       openDisplay: () => { if (termDesktop) termDesktop.openDisplay(); },
       copyAttachCommand: () => { if (termDesktop) return termDesktop.copyAttachCommand(); },
@@ -793,6 +806,18 @@
       closeRailSheet: () => setRailSheetOpen(false),
     },
   });
+  termChat = window.DASH_TERM_CHAT ? window.DASH_TERM_CHAT.createTermChat({
+    els,
+    state,
+    actions: {
+      fetchJson,
+      isEntryVisible,
+      focusQuiet,
+      focusEntry,
+      fitAndResize,
+      syncTouchBar: () => { if (termUi) termUi.syncTouchBar(); },
+    },
+  }) : null;
   window.DASH_TERM = Object.freeze({ parseOpenParam, wsUrlForSession });
   window.DASH_TERM_STATUS.initAlerts(activateSession, showNotice);
   populateCliOptions();
