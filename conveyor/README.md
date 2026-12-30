@@ -3467,20 +3467,26 @@ slowest cases first when the runner reports case times. Otherwise it marks the p
 The Tests seat reads the profile and the code. It can say `KEEP`, `INCONCLUSIVE` or `OPTIMIZE`. Only `OPTIMIZE`
 gets a second read. A model from another family, when set, checks for weaker tests, deadlocks and simpler changes.
 It gives objections and says `APPROVE`, `REVISE` or `KEEP`. Both sessions are read-only. Either model can say
-`KEEP`. The record gives the reason in `slowOnPurpose`. Another request at that commit returns the same ID.
+`KEEP`. The record gives the reason in `slowOnPurpose`. Each finished plan stores the git blob hashes of the target
+file and its permitted helpers in `blobs`. Another request returns the same ID while those blobs still match main
+(or at the same commit for older records with no `blobs`), and a request for a file that already has a queued or
+running plan returns that action's ID without starting a duplicate.
 
-Read `testactions/<id>.json` in the state folder. Check the commit (`sha`), profile, cause, proposed changes,
+Read `testactions/<id>.json` in the state folder. Check the commit (`sha`), `blobs`, profile, cause, proposed changes,
 permitted helpers, expected savings, checks to keep and objections. Use `conveyor.sh testaction optimize stop <id>`
 to stop a plan in the queue or while it runs.
 
 The command `conveyor.sh testaction optimize-bulk <file>...` ranks files by total CPU time over the last
-7 days. It prints cached KEEP IDs and starts up to 5 new plans. Files with the same known helper as the
-cause at that commit share one place. The command names the files it skips. Only one plan
+7 days. It prints cached KEEP IDs and starts up to 5 new plans. When a bulk profile measures under 1.5 CPU s and
+the file has no shared-helper lever across multiple test files, the plan ends as `KEEP` with `outcome` `too-fast`
+without calling a model. Files with a `null` CPU time, explicit single-file requests and multi-file helpers still
+run normally. Files with the same known helper as the
+cause at the matching blobs share one place. The command names the files it skips. Only one plan
 runs at a time. It takes one of the 3 test action slots. Planning files no issues or cards.
 
 `conveyor.sh optimize-plan build <id>` queues one Optimize card with the plan. For `REVISE`, the builder must
-address the objections. The rule `testissues` controls whether the card has a GitHub issue. If main has moved,
-ask for a new plan. On the Board, **Optimize** and **Bulk Optimize** ask for plans. **Build** runs
+address the objections. The rule `testissues` controls whether the card has a GitHub issue. If the target file or
+any permitted helper has changed on main (or main moved for an older record with no `blobs`), ask for a new plan. On the Board, **Optimize** and **Bulk Optimize** ask for plans. **Build** runs
 this command. **Keep** closes the plan until you open it again. **Mark slow on purpose** lets you
 edit and save the reason. The CPU rules then leave the file out. The Board shows the paired proof
 with separate CPU, case and wall clock times, including a result of `inconclusive`.

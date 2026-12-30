@@ -734,7 +734,10 @@ Tests:
   the profile. Only an `OPTIMIZE` verdict gets a second read. Neither session changes the files or queues a card.
   If `worktree.setup` fails before profiling starts, the plan records the command and its error.
   `testaction optimize stop <id>` stops a running or queued plan.
-  `testaction optimize-bulk <file>...` plans up to 5 files by recent total CPU time, one at a time.
+  `testaction optimize-bulk <file>...` plans up to 5 files by recent total CPU time, one at a time. It skips calling
+  a model when the measured file CPU time is under 1.5 CPU s and the file has no shared-helper lever across multiple
+  test files, recording `KEEP` with `outcome` `too-fast`. Explicit `testaction optimize <file>` requests, `null`
+  CPU times and multi-file helpers still run normally.
   `testaction suite-plan [--target <minutes>]` asks the Tests seat, in a read-only session, for a plan that makes
   the whole test suite run in the target time: settings to change and cards in waves.
   `testaction suite-plan stop <id>` stops a suite plan. `testaction stop <id>` does not stop one.
@@ -809,10 +812,13 @@ Tests:
   `Could not verify`. A match for the finding's pair ID gives `Still present`. If the scan finishes without
   errors and finds no match, it gives `Verified` even if the same function has another fallback.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
-- `optimize-plan build <id>` queues one Optimize card from a plan at the current commit of main. Read
+- `optimize-plan build <id>` queues one Optimize card from a plan whose target and permitted helper blobs still
+  match main (or whose commit matches main for older records with no `blobs`). Read
   `testactions/<id>.json` in the state folder first. If either model says `KEEP`, the record gives the reason.
-  At the same commit, another request for the file returns the same plan ID for `KEEP` or an unbuilt `OPTIMIZE` plan.
-  If main has moved, run `testaction optimize <file>` again.
+  While those blobs still match main, another request for the file returns the same plan ID for `KEEP` or an unbuilt
+  `OPTIMIZE` plan (except that an explicit `testaction optimize <file>` does not reuse a bulk `too-fast` skip).
+  A request for a file with a queued or running Optimize action skips queueing a duplicate and returns that ID.
+  If the target or a permitted helper changed on main, run `testaction optimize <file>` again.
 - `suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a suite plan that
   ended done, all of them or the numbers you give, in wave order. Each card gets a `Depends on:` line for each card
   that it needs. `--edit` files card `<n>` with the title and body you give in place of the plan's own

@@ -474,16 +474,23 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
   taenqueue "$how" "$f" "$sha"
 }
 # Record the caller's resolved seat and revision before asking the shared queue.
-taenqueue() { # <action> <file> <sha> [challenger seat]
-  local how=$1 f=$2 sha=$3 id rec
+taenqueue() { # <action> <file> <sha> [challenger seat] [bulk]
+  local how=$1 f=$2 sha=$3 id rec bulk=${5:-false} lock='' dup=''
+  TAENQ_NEW=0
   id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n') || return
   mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; no session started" >&2; return 1; }
+  if [ "$how" = optimize ]; then
+    { exec {lock}>>"$TESTACTS/queue.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the test actions' queue could not be locked; nothing started" >&2; return 1; }
+    if dup=$(opactive "$f"); then exec {lock}>&-; echo "conveyor: skipped $f. Optimize action ${dup%% *} is already ${dup#* }" >&2; echo "${dup%% *}"; return 0; fi
+  fi
   rec=$(jq -cn --arg id "$id" --arg a "$how" --arg f "$f" --arg p "$REPO" --arg t "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson l "$TESTACTION_TIMEOUT" \
-    --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg z "${zone:-}" --arg hr "${hours:-}" --argjson challenger "${4:-null}" '{id: $id, action: $a, file: $f, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e, limit: $l, verdict: null}
-      + if $a == "optimize" then {sha:$h, challenger:$challenger}
+    --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg z "${zone:-}" --arg hr "${hours:-}" --argjson challenger "${4:-null}" --argjson bulk "$bulk" '{id: $id, action: $a, file: $f, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e, limit: $l, verdict: null}
+      + if $a == "optimize" then {sha:$h, challenger:$challenger} + (if $bulk then {bulk:true} else {} end)
         elif $a == "explain" then {zone: (if $z == "" then null else $z end), hours: $hr} else {} end') &&
     taput "$TESTACTS/$id.json" "$rec" \
-    || { echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
+    || { [ -z "$lock" ] || exec {lock}>&-; echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
+  [ -z "$lock" ] || exec {lock}>&-
+  TAENQ_NEW=1
   taask "$id"
 }
 # At most TAMAX test actions run at once (sessions and runs by hand alike). Each ask is kept first as queued, in its
