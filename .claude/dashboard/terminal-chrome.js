@@ -897,10 +897,10 @@
       return;
     }
     if (ev.key !== 'Tab') return;
-    const buttons = ctx.els.srail.querySelectorAll('button:enabled:not(#btn-rail-hide)');
+    const buttons = [...ctx.els.srail.querySelectorAll('button:enabled:not(#btn-rail-hide)')].filter(isVisible);
     const first = buttons[0];
     const last = buttons[buttons.length - 1];
-    if (document.activeElement === (ev.shiftKey ? first : last)) {
+    if (first && document.activeElement === (ev.shiftKey ? first : last)) {
       ev.preventDefault();
       ctx.actions.focusQuiet(ev.shiftKey ? last : first);
     }
