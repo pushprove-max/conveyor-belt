@@ -2627,8 +2627,12 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   Admins can select **Check now** to refresh the versions, badge and **Checked** time. The badge
   updates even if you open **Health Status** before the check ends. Only admins
   can open **Show output** in the history. For a manual update, **Copy command** copies the command
-  for that machine. If Conveyor knows no command, the row shows the reason instead.
+  for that machine. For an install inside your home folder, that command omits `sudo`. If Conveyor knows no command, the
+  row shows the reason instead.
   To install a newer version, an admin selects **Update** in the column for the machine that needs it.
+  Conveyor updates native `claude` (`versions/`), `opencode`, standalone `codex` (under `.codex/packages/standalone/` when
+  `codex --help` lists `update`), writable `agy` with an update subcommand, global npm, pnpm or bun packages, and
+  writable Homebrew installs.
   If a card, Foreman or another process uses the CLI, read the warning first. Conveyor also warns you
   when it cannot tell whether the CLI is busy. Select **Update anyway** twice to proceed.
   If a CLI becomes busy or another update starts before you click, Conveyor shows why it refused

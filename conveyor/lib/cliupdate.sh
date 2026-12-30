@@ -312,6 +312,17 @@ _cu_pkg_name_from_root() { # <cli> <nm_dir> <path_pkg>
   printf '%s' "$name"
 }
 
+_cu_in_home() { # <path>
+  local h=${HOME:-} hr='' p=${1:-}
+  [ -n "$h" ] && [ -n "$p" ] || return 1
+  h=${h%/}
+  [ -n "$h" ] || return 1
+  [[ $p == "$h" || $p == "$h/"* ]] && return 0
+  hr=$(p_realpath "$h")
+  hr=${hr%/}
+  [ -n "$hr" ] && [[ $p == "$hr" || $p == "$hr/"* ]]
+}
+
 _cu_reset_detect() {
   CU_METHOD=manual
   CU_CAN_UPDATE=false
@@ -355,7 +366,11 @@ _cu_detect_brew() { # <eff_path> <path> <real_path>
     CU_UPD_CMD=("$brew_bin" upgrade "$name")
   else
     CU_METHOD=manual
-    CU_MANUAL_REASON="Homebrew prefix $prefix is not writable without sudo"
+    if _cu_in_home "$prefix"; then
+      CU_MANUAL_REASON="Homebrew prefix $prefix is not writable"
+    else
+      CU_MANUAL_REASON="Homebrew prefix $prefix is not writable without sudo"
+    fi
     CU_MANUAL_CMD=$(_cu_format_cmd "$brew_bin" upgrade "$name")
   fi
   return 0
@@ -404,8 +419,13 @@ _cu_detect_pnpm() { # <eff_path> <cli> <path> <real_path>
     CU_UPD_CMD=("$pnpm_bin" add -g --global-dir "$gdir" "${pkg}@latest")
   else
     CU_METHOD=manual
-    CU_MANUAL_REASON="pnpm global dir $gdir is not writable without sudo"
-    CU_MANUAL_CMD="sudo env PNPM_HOME=$(_cu_quote_arg "$home") $(_cu_format_cmd "$pnpm_bin" add -g --global-dir "$gdir" "${pkg}@latest")"
+    if _cu_in_home "$gdir"; then
+      CU_MANUAL_REASON="pnpm global dir $gdir is not writable"
+      CU_MANUAL_CMD="PNPM_HOME=$(_cu_quote_arg "$home") $(_cu_format_cmd "$pnpm_bin" add -g --global-dir "$gdir" "${pkg}@latest")"
+    else
+      CU_MANUAL_REASON="pnpm global dir $gdir is not writable without sudo"
+      CU_MANUAL_CMD="sudo env PNPM_HOME=$(_cu_quote_arg "$home") $(_cu_format_cmd "$pnpm_bin" add -g --global-dir "$gdir" "${pkg}@latest")"
+    fi
   fi
   return 0
 }
@@ -439,8 +459,13 @@ _cu_detect_bun() { # <eff_path> <cli> <path> <real_path>
     CU_UPD_CMD=("$bun_bin" add -g "${pkg}@latest")
   else
     CU_METHOD=manual
-    CU_MANUAL_REASON="bun global dir $gdir is not writable without sudo"
-    CU_MANUAL_CMD="sudo env BUN_INSTALL=$(_cu_quote_arg "$root") $(_cu_format_cmd "$bun_bin" add -g "${pkg}@latest")"
+    if _cu_in_home "$gdir"; then
+      CU_MANUAL_REASON="bun global dir $gdir is not writable"
+      CU_MANUAL_CMD="BUN_INSTALL=$(_cu_quote_arg "$root") $(_cu_format_cmd "$bun_bin" add -g "${pkg}@latest")"
+    else
+      CU_MANUAL_REASON="bun global dir $gdir is not writable without sudo"
+      CU_MANUAL_CMD="sudo env BUN_INSTALL=$(_cu_quote_arg "$root") $(_cu_format_cmd "$bun_bin" add -g "${pkg}@latest")"
+    fi
   fi
   return 0
 }
@@ -480,8 +505,13 @@ _cu_detect_npm() { # <eff_path> <cli> <path> <real_path>
     CU_UPD_CMD=("$npm_bin" install -g --prefix "$prefix" "${pkg}@latest")
   else
     CU_METHOD=manual
-    CU_MANUAL_REASON="npm prefix $prefix is not writable without sudo"
-    CU_MANUAL_CMD="sudo env NPM_CONFIG_PREFIX=$(_cu_quote_arg "$prefix") $(_cu_format_cmd "$npm_bin" install -g --prefix "$prefix" "${pkg}@latest")"
+    if _cu_in_home "$prefix"; then
+      CU_MANUAL_REASON="npm prefix $prefix is not writable"
+      CU_MANUAL_CMD="NPM_CONFIG_PREFIX=$(_cu_quote_arg "$prefix") $(_cu_format_cmd "$npm_bin" install -g --prefix "$prefix" "${pkg}@latest")"
+    else
+      CU_MANUAL_REASON="npm prefix $prefix is not writable without sudo"
+      CU_MANUAL_CMD="sudo env NPM_CONFIG_PREFIX=$(_cu_quote_arg "$prefix") $(_cu_format_cmd "$npm_bin" install -g --prefix "$prefix" "${pkg}@latest")"
+    fi
   fi
   return 0
 }
@@ -512,9 +542,19 @@ _cu_detect_ospkg() { # <path> <real_path>
 }
 
 _cu_detect_native() { # <eff_path> <cli> <bin> <path> <real_path>
-  local eff=$1 cli=$2 bin=$3 path=$4 rp=$5 sub='' help='' saved=$PATH
+  local eff=$1 cli=$2 bin=$3 path=$4 rp=$5 sub='' help='' saved=$PATH wdir='' writable=0
   case $cli in
     claude) sub=update ;;
+    codex)
+      if [[ $rp =~ ^(.*)/\.codex/packages/standalone/ ]]; then
+        wdir="${BASH_REMATCH[1]}/.codex/packages/standalone"
+        PATH=$eff
+        help=$(timeout -k 1 10 "$path" --help </dev/null 2>&1) || help=''
+        PATH=$saved
+        if [[ $help =~ (^|$'\n')[[:space:]]*(update)([[:space:],]|$) ]]; then
+          sub=${BASH_REMATCH[2]}
+        fi
+      fi ;;
     opencode) sub=upgrade ;;
     antigravity)
       PATH=$eff
@@ -530,11 +570,23 @@ _cu_detect_native() { # <eff_path> <cli> <bin> <path> <real_path>
     CU_MANUAL_CMD=''
     return 0
   fi
-  if [ -w "${rp%/*}" ]; then
+  if [ "$cli" = claude ] && [[ $rp =~ ^(.*)/versions/[^/]+(/.*)?$ ]]; then
+    wdir="${BASH_REMATCH[1]}/versions"
+    [ -w "$wdir" ] && [ -w "${path%/*}" ] && writable=1
+  elif [ "$cli" = codex ] && [ -n "$wdir" ]; then
+    [ -w "$wdir" ] && writable=1
+  else
+    [ -w "${rp%/*}" ] && writable=1
+  fi
+  if [ "$writable" = 1 ]; then
     CU_METHOD=native
     CU_CAN_UPDATE=true
     # shellcheck disable=SC2034 # read by lib/cliupdateapply.sh, sourced beside this file
     CU_UPD_CMD=("$path" "$sub")
+  elif _cu_in_home "$rp"; then
+    CU_METHOD=manual
+    CU_MANUAL_REASON="install directory is not writable"
+    CU_MANUAL_CMD=$(_cu_format_cmd "$path" "$sub")
   else
     CU_METHOD=manual
     CU_MANUAL_REASON="install directory is not writable without sudo"

@@ -1699,9 +1699,12 @@ Setup and the engine:
   cache expires. Pass `--force` to refresh before expiry (limited to once every 60 seconds). Unmanaged `agy` stays
   `latest-unknown` with no copyable command.
 - `clis update <cli> [--force] [--json]` starts a detached update for one CLI without pausing unrelated projects. It
-  updates native installs (`claude`, `opencode`, and writable `agy` installs that advertise an update subcommand),
-  prefix-pinned global npm, pnpm, or bun packages, and writable Homebrew installs. Installs that need `sudo`, use a
-  system package manager, or have no known installer stay `manual` and exit 2. It exits 3 when active cards or local
+  updates native installs (`claude`, `opencode`, standalone `codex` under `.codex/packages/standalone/` when
+  `codex --help` lists `update`, and writable `agy` installs that advertise an update subcommand), prefix-pinned
+  global npm, pnpm, or bun packages, and writable Homebrew installs. For a `claude` link to `versions/<v>`, it checks
+  that the `versions` folder and the link folder are writable. For standalone `codex`, it checks that the `standalone`
+  folder is writable. Installs that are not writable, use a system package manager, or have no known installer stay
+  `manual` and exit 2. A manual command omits `sudo` for an install inside the user's home folder. It exits 3 when active cards or local
   CLI processes use that CLI, or when process inspection fails, unless you pass `--force`. It exits 4 if another CLI
   update holds the host lock. After the update, it checks that the same resolved path reports the new version, runs
   `clis --smoke <cli>`, refreshes the CLI model list, and keeps up to 50 sanitized history entries (newest first).
