@@ -2,6 +2,7 @@
 // jsdom tests for /terminal 2-pane horizontal Split layout (>= 1100px) and phone rail sheet +
 // sticky touch accessory bar (<= 700px) (#3714).
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
 import { cases, cssAt, makeFakeVisualViewport, read, settle } from './dashboard-view.helpers.mjs';
 import { bootTerminalPage, installFakeTimers, jsonResp, makeFakeTermAdapter, resizeWindow, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
 
@@ -3621,5 +3622,231 @@ test('Fit mode scrolls to bottom on keyboard open and refits and refreshes on ke
     assert.ok(ad.refreshCalls > refreshBefore);
   } finally {
     page.close();
+  }
+});
+
+// Helper: parse terminal.css into CSSOM rules and read declarations matching a condition and selector.
+function parseTerminalSheet(sheet) {
+  const win = new JSDOM('').window;
+  const style = win.document.createElement('style');
+  style.textContent = sheet;
+  win.document.head.append(style);
+  return {
+    close: () => win.close(),
+    rulesIn(condText) {
+      const want = condText ? condText.replace(/\s+/g, ' ').trim() : '';
+      const out = [];
+      for (const rule of style.sheet.cssRules) {
+        if (!want && rule.type === 1) out.push(rule);
+        if (want && rule.type === 4 && rule.conditionText.replace(/\s+/g, ' ').trim() === want) {
+          for (const inner of rule.cssRules) if (inner.type === 1) out.push(inner);
+        }
+      }
+      return out;
+    },
+    decl(condText, selector, prop) {
+      let val = '';
+      for (const rule of this.rulesIn(condText)) {
+        if (rule.selectorText.split(',').some((s) => s.trim() === selector)) {
+          const got = rule.style.getPropertyValue(prop);
+          if (got) val = got.trim();
+        }
+      }
+      return val;
+    },
+  };
+}
+
+// Bug it catches (#4550 D3/D6): landscape touch screens under 500 px high kept the 38 px top bar,
+// the 26 px status row, and 32 px touch keys (leaving only ~5 terminal rows at 844x390), and
+// narrow landscape wrapped the tab strip onto a second line.
+test('touch landscape (< 500 px high) uses a 32 px top bar, hides .sbar, puts 14 keys in one 28 px row, and fits >= 12 rows at 844x390', () => {
+  // Stylesheet CSSOM check: jsdom performs no layout or media-query evaluation.
+  const css = parseTerminalSheet(read('terminal.css'));
+  try {
+    const land = '(pointer: coarse) and (max-height: 499px)';
+    assert.equal(css.decl(land, '.tbar', 'height'), '32px');
+    assert.equal(css.decl(land, '.tbar', 'max-height'), '32px');
+    assert.equal(css.decl(land, '.tbar', 'flex-wrap'), 'nowrap');
+    assert.equal(css.decl(land, '.shell-app.embedded .tbar', 'height'), '32px');
+    assert.equal(css.decl(land, '.tbar .tbtn', 'height'), '30px');
+    assert.equal(css.decl(land, '.sbar', 'display'), 'none');
+    assert.equal(css.decl(land, '.touch-bar', 'grid-template-columns'), 'repeat(14, minmax(0px, 1fr))');
+    assert.equal(css.decl(land, '.touch-key', 'height'), '28px');
+    assert.equal(css.decl(land, '.shell-app.embedded .touch-key', 'height'), '28px');
+    assert.equal(css.decl(land, '.touch-bar', 'padding'), '2px 4px');
+    assert.equal(css.decl(land, '.gcanvas', 'padding'), '4px 8px');
+
+    const narrowLand = '(pointer: coarse) and (max-height: 499px) and (max-width: 700px)';
+    assert.equal(css.decl(narrowLand, '.tab-strip', 'order'), '0');
+    assert.equal(css.decl(narrowLand, '.tab-strip', 'width'), 'auto');
+    assert.equal(css.decl(narrowLand, '.tab-strip button', 'height'), '28px');
+
+    // Arithmetic row check at 844x390 with the existing landscape font size (15 px, > 700 px wide) and keyboard closed.
+    const viewportH = 390;
+    const tbarH = parseInt(css.decl(land, '.tbar', 'height'), 10);
+    const touchKeyH = parseInt(css.decl(land, '.touch-key', 'height'), 10);
+    const touchPadV = 2 * 2 + 1; // 2px top + 2px bottom + 1px border-top
+    const canvasPadV = 4 * 2; // 4px top + 4px bottom
+    const availH = viewportH - tbarH - (touchKeyH + touchPadV) - canvasPadV;
+    // xterm.js default lineHeight 1.0 at 15 px font size produces ~18-20 px rows; assert >= 12 even at 22 px.
+    const rowsAt22px = Math.floor(availH / 22);
+    assert.ok(rowsAt22px >= 12, `expected >= 12 rows at 844x390 (avail ${availH}px -> ${rowsAt22px} rows at 22px)`);
+  } finally {
+    css.close();
+  }
+});
+
+// Bug it catches (#4550 D4): below 600 px on a remote session, #sbar-session lacked ellipsis truncation,
+// #sbar-state and the right group could shrink/overlap, and #sbar-lock ("Board session") stayed visible at 390 px.
+test('status bar hides #sbar-lock below 600 px, truncates long names, and prevents overlap while keeping #sbar-lock at >= 600 px', () => {
+  // Stylesheet CSSOM check: jsdom performs no layout or media-query evaluation.
+  const sheet = read('terminal.css');
+  const css = parseTerminalSheet(sheet);
+  try {
+    assert.equal(css.decl('', '.sbar-group', 'overflow'), 'hidden');
+    assert.equal(css.decl('', '.sbar-group:last-child', 'flex-shrink'), '0');
+    assert.equal(css.decl('', '#sbar-state', 'flex-shrink'), '0');
+    assert.equal(css.decl('', '#btn-sbar-end', 'flex-shrink'), '0');
+    assert.equal(css.decl('', '#sbar-dot', 'flex-shrink'), '0');
+    assert.equal(css.decl('', '#sbar-session', 'min-width'), '0px');
+    assert.equal(css.decl('', '#sbar-session', 'overflow'), 'hidden');
+    assert.equal(css.decl('', '#sbar-session', 'text-overflow'), 'ellipsis');
+    assert.equal(css.decl('', '#sbar-session', 'white-space'), 'nowrap');
+
+    for (const width of [390, 599]) {
+      const below = cssAt(width, sheet);
+      assert.match(below, /#sbar-lock\s*\{[^}]*display:\s*none;/, `width ${width} must hide #sbar-lock`);
+    }
+    for (const width of [600, 1280]) {
+      const atOrAbove = cssAt(width, sheet);
+      assert.doesNotMatch(atOrAbove, /#sbar-lock\s*\{[^}]*display:\s*none;/, `width ${width} must keep #sbar-lock`);
+    }
+  } finally {
+    css.close();
+  }
+});
+
+// Bug it catches (#4550 D5): at 390 px the logo stayed visible and .tbar-right wrapped buttons onto a second row,
+// while hiding buttons without overflow entries in #more-list would make tools unreachable on a phone.
+test('below 600 px the top bar hides logo and overflows extra tools into #more-list with synced state and delegation', async () => {
+  const sheet = read('terminal.css');
+  const at390 = cssAt(390, sheet);
+  assert.match(at390, /\.tbar\s+\.brand-mini[^{]*\{[^}]*display:\s*none;/);
+  assert.match(at390, /\.tbar-right\s*\{[^}]*flex-wrap:\s*nowrap;/);
+  assert.match(at390, /\.more-phone-tools\s*\{[^}]*display:\s*block;/);
+  for (const id of ['btn-find', 'btn-upload', 'btn-history', 'btn-pulse', 'btn-popout']) {
+    assert.match(at390, new RegExp(`#${id}[^{]*\\{[^}]*display:\\s*none;`), `#${id} should move to More below 600 px`);
+  }
+  const at600 = cssAt(600, sheet);
+  assert.doesNotMatch(at600, /\.more-phone-tools\s*\{[^}]*display:\s*block;/);
+  assert.doesNotMatch(at600, /\.tbar\s+\.brand-mini[^{]*\{[^}]*display:\s*none;/);
+
+  const sessions = [{ id: 's-mob', kind: 'shell-local', repo: 'api', label: 'api shell', host: 'build-host' }];
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets: [] });
+      }
+      if (target === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-mob', sessionId: 's-mob', expiresIn: 15 });
+      }
+      if (target.startsWith('/api/terms/s-mob/history')) {
+        return jsonResp({ lines: ['hello'] });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    const more = doc.getElementById('more-menu');
+    // Remote session label renders Connected and End while #sbar-lock holds Board session (hidden by CSS below 600 px).
+    doc.querySelector('#srail-list .sitem[data-session-id="s-mob"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+    assert.equal(doc.getElementById('sbar-lock').textContent, 'Board session');
+    assert.equal(doc.getElementById('btn-sbar-end').hidden, false);
+
+    // Opening #more-menu syncs disabled/hidden/href state onto overflow mirror items.
+    const btnPopout = doc.getElementById('btn-popout');
+    const btnPulse = doc.getElementById('btn-pulse');
+    btnPopout.hidden = false;
+    btnPopout.setAttribute('href', '/terminal?session=s-mob');
+    btnPulse.hidden = true;
+    more.open = true;
+    more.dispatchEvent(new page.w.Event('toggle'));
+    assert.equal(doc.getElementById('btn-more-find').disabled, false);
+    assert.equal(doc.getElementById('btn-more-upload').disabled, false);
+    assert.equal(doc.getElementById('btn-more-history').disabled, false);
+    assert.equal(doc.getElementById('btn-more-pulse').hidden, true);
+    assert.equal(doc.getElementById('btn-more-popout').hidden, false);
+    assert.equal(doc.getElementById('btn-more-popout').getAttribute('href'), '/terminal?session=s-mob');
+
+    // Clicking overflow Find closes More and opens the real Find bar.
+    doc.getElementById('btn-more-find').click();
+    assert.equal(more.open, false);
+    assert.equal(doc.getElementById('find-bar').hidden, false);
+
+    // Clicking overflow History closes More and opens the real History overlay.
+    doc.getElementById('btn-find-close').click();
+    more.open = true;
+    more.dispatchEvent(new page.w.Event('toggle'));
+    doc.getElementById('btn-more-history').click();
+    await settle();
+    assert.equal(more.open, false);
+    assert.equal(doc.getElementById('history-ov').hidden, false);
+
+    // Clicking overflow Pulse delegates when visible.
+    doc.getElementById('btn-history-close').click();
+    btnPulse.hidden = false;
+    more.open = true;
+    more.dispatchEvent(new page.w.Event('toggle'));
+    assert.equal(doc.getElementById('btn-more-pulse').hidden, false);
+    doc.getElementById('btn-more-pulse').click();
+    assert.equal(more.open, false);
+    assert.equal(doc.getElementById('pulse-pane').hidden, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4550): touch targets stayed 26 px / 27 px on phones, or touch rules could leak onto desktop
+// or regress the #4546 portrait touch-key sizing, colors, borders, or border radii.
+test('touch screens use 32 px top-bar buttons and 40 px menu rows while preserving desktop sizing, #4546 touch keys, colors, borders, and radii', () => {
+  const sheet = read('terminal.css');
+  const css = parseTerminalSheet(sheet);
+  try {
+    // Touch sizes
+    assert.equal(css.decl('(pointer: coarse)', '.tbar .tbtn', 'height'), '32px');
+    assert.equal(css.decl('(pointer: coarse)', '.shell-app.embedded .tbar .tbtn', 'height'), '32px');
+    assert.equal(css.decl('(pointer: coarse)', '.mitem', 'min-height'), '40px');
+    assert.equal(css.decl('(pointer: coarse)', '.more-popover', 'overflow-y'), 'auto');
+
+    // Desktop sizing unchanged
+    assert.equal(css.decl('', '.tbar', 'height'), '38px');
+    assert.equal(css.decl('', '.tbtn', 'height'), '26px');
+    assert.equal(css.decl('', '.mitem', 'min-height'), '');
+    assert.equal(css.decl('', '.sbar', 'height'), '26px');
+    assert.equal(css.decl('', '.more-phone-tools', 'display'), 'none');
+
+    // Portrait touch keys from #4546 unchanged (32 px, 7x2 below 600 px, 14x1 from 600 px)
+    assert.equal(css.decl('', '.touch-key', 'height'), '32px');
+    assert.equal(css.decl('', '.touch-bar', 'grid-template-columns'), 'repeat(7, minmax(0px, 1fr))');
+    assert.equal(css.decl('(min-width: 600px)', '.touch-bar', 'grid-template-columns'), 'repeat(14, minmax(0px, 1fr))');
+
+    // Existing colors, borders, and corner sizes preserved
+    assert.equal(css.decl('', '.touch-key', 'border-radius'), '8px');
+    assert.equal(css.decl('', '.touch-key', 'background'), 'var(--chrome-2)');
+    assert.equal(css.decl('', '.touch-key', 'border'), '1px solid var(--chrome-border)');
+    assert.equal(css.decl('', '.tbtn', 'border-radius'), '6px');
+    assert.equal(css.decl('', '.mitem', 'border-radius'), '5px');
+    assert.equal(css.decl('', '.sbar', 'border-top'), '1px solid var(--chrome-border)');
+    assert.equal(css.decl('', '.tbar', 'border-bottom'), '1px solid var(--chrome-border)');
+  } finally {
+    css.close();
   }
 });

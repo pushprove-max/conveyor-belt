@@ -1166,6 +1166,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   border: 1px solid var(--chrome-border);
   box-shadow: var(--shadow-menu);
 }
+.more-phone-tools { display: none; }
 .more-sub .sendkey-menu {
   position: static;
   margin: 4px 0 2px;
@@ -1255,6 +1256,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   padding: 6px 8px;
   border-radius: 5px;
   text-align: left;
+  text-decoration: none;
   font: 12px var(--font);
   cursor: pointer;
 }
@@ -1465,7 +1467,10 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   overflow: hidden;
 }
 
-.sbar-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sbar-group { display: flex; align-items: center; gap: 10px; min-width: 0; overflow: hidden; }
+.sbar-group:last-child { flex-shrink: 0; }
+#sbar-dot, #sbar-state, #btn-sbar-end { flex-shrink: 0; }
+#sbar-session { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sbar-act {
   padding: 0;
   border: 0;
@@ -1741,6 +1746,12 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   .mod-strip { display: flex; }
   .touch-bar { display: grid; }
   .tbanner-close { width: 32px; height: 32px; }
+  .tbar .tbtn,
+  .shell-app.embedded .tbar .tbtn { height: 32px; min-height: 32px; }
+  .tbar .view-toggle button,
+  .tbar .mobile-view-toggle button { height: 26px; padding: 0 8px; }
+  .mitem { min-height: 40px; }
+  .more-popover { max-height: calc(100dvh - 48px); overflow-y: auto; }
 }
 
 @media (pointer: coarse), (max-width: 700px) {
@@ -1909,6 +1920,96 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 
 @media (min-width: 600px) {
   .touch-bar { grid-template-columns: repeat(14, minmax(0, 1fr)); }
+}
+
+@media (max-width: 599px) {
+  .tbar .brand-mini,
+  .tbar-right > #btn-find,
+  .tbar-right > #btn-upload,
+  .tbar-right > #btn-history,
+  .tbar-right > #btn-pulse,
+  .tbar-right > #btn-popout { display: none; }
+  .tbar-right { flex-wrap: nowrap; min-width: 0; }
+  .more-phone-tools { display: block; }
+  .sbar { padding: 0 8px; gap: 6px; }
+  .sbar-group { gap: 6px; }
+  #sbar-lock { display: none; }
+}
+
+@media (pointer: coarse) and (max-height: 499px) {
+  .tbar,
+  .shell-app.embedded .tbar {
+    height: 32px;
+    min-height: 0;
+    max-height: 32px;
+    flex-wrap: nowrap;
+    align-items: center;
+    padding: 0 6px;
+    row-gap: 0;
+  }
+  .tbar .tbtn,
+  .shell-app.embedded .tbar .tbtn {
+    height: 30px;
+    min-height: 30px;
+  }
+  .tbar .view-toggle button,
+  .tbar .mobile-view-toggle button {
+    height: 24px;
+    padding: 0 7px;
+  }
+  .tab-strip {
+    height: 100%;
+    align-items: flex-end;
+  }
+  .gtab {
+    height: 27px;
+    margin-top: 4px;
+  }
+  .gtab-plus {
+    width: 28px;
+    height: 28px;
+    margin: 0 0 0 2px;
+    align-self: center;
+  }
+  .sbar { display: none; }
+  .touch-bar,
+  .shell-app.embedded .touch-bar {
+    grid-template-columns: repeat(14, minmax(0, 1fr));
+    padding: 2px 4px;
+    gap: 2px;
+  }
+  .touch-key,
+  .shell-app.embedded .touch-key {
+    height: 28px;
+    min-height: 28px;
+  }
+  .gcanvas { padding: 4px 8px; }
+}
+
+@media (pointer: coarse) and (max-height: 499px) and (max-width: 700px) {
+  .tab-strip {
+    order: 0;
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+    align-items: center;
+  }
+  .tab-strip button,
+  .tab-strip .gtab-plus {
+    height: 28px;
+    flex-basis: 28px;
+  }
+  .tab-strip #term-switch {
+    padding: 0 6px;
+    gap: 5px;
+  }
+  .term-lines {
+    gap: 0;
+    line-height: 1.1;
+  }
+  .term-lines small { display: none; }
 }
 
 /* ---- Live Chat transcript overlay & [Chat | Terminal] toggles ---- */

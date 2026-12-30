@@ -456,7 +456,13 @@ shows the host name, **remote** or **local**.
   keys, each 32 pixels high, and does not scroll horizontally. Below 600 pixels wide it shows two rows of seven keys.
   Row 1 has the keyboard icon button (**Toggle keyboard**), **Esc**, **Ctrl**, **^C**, **Tab**, **Paste** and **More**.
   Row 2 has the arrow keys (**←**, **↓**, **↑**, **→**), **⌫**, **Upload** and **Enter**. At 600 pixels wide and wider,
-  all 14 keys sit in one row. Tap **^C** to send `0x03` directly,
+  all 14 keys sit in one row. On touch screens under 500 pixels high, the top bar uses one row up to 32 pixels high,
+  the bottom status row hides, and the touch bar puts all 14 keys in one 28-pixel row to leave room for the terminal.
+  On touch screens, top-bar buttons are 32 pixels high (30 pixels in a 32-pixel bar under 500 pixels high) and menu
+  rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
+  **Pulse**, and **Pop out ↗** into **More ▾** so the controls stay on one row. In the same width range, the bottom
+  status row hides the lock state (such as `Board session`), truncates long session names with an ellipsis, and keeps
+  the connection state and **End** visible. Tap **^C** to send `0x03` directly,
   or tap **⌫** to send `0x7f` directly. Tap **Upload** to choose files without opening the keyboard. Tap **Paste**
   for text, images or other files. If the browser blocks clipboard access or returns no text or image, the
   **Paste text** dialog opens. It shows the reason and a **Paste here** field. Paste into the field to send text or
