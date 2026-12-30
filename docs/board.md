@@ -386,10 +386,13 @@ shows the host name, **remote** or **local**.
   An online build host with no open sessions shows no warning. If it refuses the connection, Conveyor shows a warning.
   If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
   If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
-  Click **Alerts** and allow browser notifications to get an alert when a background session needs input.
+  Open **More ▾** and click **Alerts** (inside the Board's **Terminal** tab or in `/terminal`) to get an alert when a background session needs input.
+  When you turn it on, the browser asks for permission.
+  Inside the Board, the Board sends the alert, so each wait gives one alert.
+  If the browser has no notifications or blocks them, **Alerts** still turns on and shows a short notice because alerts inside the Board still work.
   In a separate `/terminal` tab, the alert shows `<session> needs input` and the reason (`permission`, `question`, or `auth`) when reported, without command text. On the Board, the alert also shows the reason when the session reports one.
   If the connection drops and returns while the session still waits, you get no second alert for that wait.
-  Click the alert to open that session. The Board and terminal tabs share this setting.
+  Click the alert to open that session. The Board and terminal tabs share this setting, and each updates when the other changes.
   If browser notifications were off, **Alerts** turns on only terminal alerts. Click **Alerts** again to turn them off.
 - While connected, a program can report its own status with OSC 7501. The rail and split pane header show
   the percentage when the program reports progress. The status bar still shows **Connected**.
@@ -1319,7 +1322,7 @@ to get alerts across all tabs, including when the Board tab is in the background
 - **Belt idle** (off by default): alerts when the belt drops from at least one active card to zero with an empty queue.
 - **Agent waiting for input** (off by default) alerts you when an agent starts to wait for input.
   Conveyor skips the session you are viewing in the foreground. Click **Open** in the Board alert or click the
-  browser notification to go to that session. The **Alerts** button in `/terminal` shares this setting.
+  browser notification to go to that session. **More ▾ › Alerts** in the Board's **Terminal** tab and in `/terminal` shares this setting.
 - **Sound chime** (off by default): plays a short tone when an alert fires. If your browser blocks sound, the alert still shows.
 - **Test alert**: sends one sample alert so you can check your browser settings and sound.
 

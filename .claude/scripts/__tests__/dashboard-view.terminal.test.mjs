@@ -5896,7 +5896,9 @@ test('embedded terminal sends waiting and attached state only to its origin with
   const { close, button, w, alerts, doc, sockets, sessions } = await alertsPage(
     { notify: { enabled: true, events: { terminal: true } } }, parent);
   try {
-    assert.equal(button.hidden, true);
+    assert.equal(button.hidden, false);
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    assert.equal(button.classList.contains('on'), true);
     doc.querySelector('.sitem-sel').click();
     await settle();
     sockets[0].open();
@@ -5929,6 +5931,110 @@ test('embedded terminal sends waiting and attached state only to its origin with
     assert.equal(messages.at(-1).message.waitingCount, 1);
     assert.equal(alerts.created.length, 0);
     assert.equal(doc.title.includes('waiting'), false);
+  } finally { close(); }
+});
+
+// Bug it catches: initAlerts returned early when embedded, hiding More > Alerts inside the Board, dropping permission requests, or firing duplicate alerts.
+test('embedded Alerts toggles Board preference both ways, requests permission, and sends one alert from the Board', async () => {
+  const { v2 } = await import('./dashboard-view.ct2-helpers.mjs');
+  const board = v2({ tab: 'overview' });
+  const { close, button, w, read, sessions, alerts } = await alertsPage(undefined, { postMessage() {} });
+  try {
+    const desktop = installNotifyStub(board, 'granted');
+    await settle();
+    board.termsReply = jsonResp({ mode: 'local', unlocked: true, sessions: structuredClone(sessions) });
+    board.dispatchEvent(new board.Event('focus'));
+    await settle();
+    board.document.getElementById('customize-open').click();
+    assert.equal(button.hidden, false);
+    assert.equal(button.getAttribute('aria-pressed'), 'false');
+    assert.equal(button.classList.contains('on'), false);
+    assert.equal(board.document.getElementById('notify-terminal').checked, false);
+
+    // Turning Alerts on saves the shared setting, requests permission synchronously, and updates Preferences.
+    button.click();
+    assert.equal(alerts.requested(), 1);
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    assert.equal(button.classList.contains('on'), true);
+    assert.equal(read().notify.enabled, true);
+    assert.deepEqual(read().notify.events, { terminal: true, needs: false, suite: false, idle: false });
+    const onValue = w.localStorage.getItem(boardKey);
+    board.localStorage.setItem(boardKey, onValue);
+    board.dispatchEvent(new board.StorageEvent('storage', { key: boardKey, newValue: onValue }));
+    assert.equal(board.document.getElementById('notify-terminal').checked, true);
+
+    // A waiting agent produces one alert from the Board and none from the embedded terminal.
+    Object.assign(sessions[1], { agentState: 'waiting', agentUpdatedAt: '2026-12-01T12:00:00Z' });
+    await w.activityTimer.fn();
+    board.termsReply = jsonResp({ mode: 'local', unlocked: true, sessions });
+    board.dispatchEvent(new board.Event('focus'));
+    await settle();
+    assert.equal(alerts.created.length, 0);
+    assert.equal(desktop.created.length, 1);
+
+    // Turning Alerts off via Preferences updates the embedded button on storage sync.
+    board.document.getElementById('notify-terminal').click();
+    const offValue = board.localStorage.getItem(boardKey);
+    w.localStorage.setItem(boardKey, offValue);
+    w.dispatchEvent(new w.StorageEvent('storage', { key: boardKey, newValue: offValue }));
+    assert.equal(button.getAttribute('aria-pressed'), 'false');
+    assert.equal(button.classList.contains('on'), false);
+
+    // Clicking Alerts on then clicking again turns Agent waiting for input on then off.
+    button.click();
+    assert.equal(read().notify.events.terminal, true);
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    button.click();
+    assert.equal(read().notify.events.terminal, false);
+    assert.equal(button.getAttribute('aria-pressed'), 'false');
+  } finally {
+    board.close();
+    close();
+  }
+});
+
+// Bug it catches: missing or blocked browser Notification reverts Alerts or omits the in-Board fallback notice.
+test('embedded Alerts stays on and shows fallback notices when Notification is missing or blocked', async () => {
+  const { close, button, w, read, doc } = await alertsPage(undefined, { postMessage() {} });
+  try {
+    delete w.Notification;
+    button.click();
+    await settle();
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    assert.equal(read().notify.enabled, true);
+    assert.equal(read().notify.events.terminal, true);
+    assert.equal(doc.getElementById('term-notice').hidden, false);
+    assert.equal(doc.getElementById('term-notice-text').textContent,
+      'This browser shows alerts only while the Board is open.');
+
+    doc.getElementById('btn-notice-dismiss').click();
+    assert.equal(doc.getElementById('term-notice').hidden, true);
+    button.click();
+    const preDenied = installNotifyStub(w, 'denied');
+    button.click();
+    await settle();
+    assert.equal(preDenied.requested(), 0);
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    assert.equal(read().notify.events.terminal, true);
+    assert.equal(doc.getElementById('term-notice').hidden, false);
+    assert.equal(doc.getElementById('term-notice-text').textContent,
+      'Notifications are blocked in this browser. Alerts show inside the Board.');
+
+    doc.getElementById('btn-notice-dismiss').click();
+    assert.equal(doc.getElementById('term-notice').hidden, true);
+    button.click();
+    const promptDenied = installNotifyStub(w, 'default', (ctor) => {
+      ctor.permission = 'denied';
+      return Promise.resolve('denied');
+    });
+    button.click();
+    await settle();
+    assert.equal(promptDenied.requested(), 1);
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    assert.equal(read().notify.events.terminal, true);
+    assert.equal(doc.getElementById('term-notice').hidden, false);
+    assert.equal(doc.getElementById('term-notice-text').textContent,
+      'Notifications are blocked in this browser. Alerts show inside the Board.');
   } finally { close(); }
 });
 

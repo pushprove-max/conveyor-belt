@@ -363,7 +363,7 @@
   let sendAlert;
 
   function initAlerts(activateSession, showNotice) {
-    if (window.DASH_TERM_CHROME.isEmbedded()) return;
+    const embedded = window.DASH_TERM_CHROME.isEmbedded();
     const button = document.getElementById('btn-alerts');
     const key = window.DASH_TERM_PULSE.THEME_STORE_KEY;
     button.hidden = false;
@@ -393,16 +393,29 @@
     });
     button.addEventListener('click', async () => {
       if (!refresh(true)) return;
-      if (!window.Notification) return showNotice('This browser does not support notifications.');
+      if (typeof window.Notification !== 'function') {
+        return showNotice(embedded
+          ? 'This browser shows alerts only while the Board is open.'
+          : 'This browser does not support notifications.');
+      }
+      if (window.Notification.permission === 'denied') {
+        return showNotice(embedded
+          ? 'Notifications are blocked in this browser. Alerts show inside the Board.'
+          : 'Allow notifications in your browser to receive terminal alerts.');
+      }
+      if (window.Notification.permission === 'granted') return;
       try {
-        if (await window.Notification.requestPermission() !== 'granted') {
-          showNotice('Allow notifications in your browser to receive terminal alerts.');
+        const perm = await window.Notification.requestPermission();
+        if (perm !== 'granted') {
+          showNotice(embedded && perm === 'denied'
+            ? 'Notifications are blocked in this browser. Alerts show inside the Board.'
+            : 'Allow notifications in your browser to receive terminal alerts.');
         }
       } catch (err) {
         showNotice('Could not request notification permission. ' + err.message);
       }
     });
-    sendAlert = event => showAlert(event, activateSession, showNotice);
+    sendAlert = embedded ? null : event => showAlert(event, activateSession, showNotice);
   }
 
   function showAlert(event, activateSession, showNotice) {
