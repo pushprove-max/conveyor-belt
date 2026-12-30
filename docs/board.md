@@ -2668,13 +2668,18 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   Machine tuning** in any one to open the **Machine tuning** tab for the same machine. Then **Card wall-clock time** shows the
   time of the cards' steps in the time range as one bar: **AI wait**, **Tests**, **Hooks & tools**, **Git/worktree**
   and **Slot/lock wait**, each with its time and share. Eight charts follow, in two columns (one on a narrow screen). Pick a lens to see only some of them:
-  **All**, **AI & CLI**, **Conveyor Pipeline** or **Machine OS**. The Claude readings exclude Antigravity sessions.
+  **All**, **AI & CLI**, **Conveyor Pipeline** or **Machine OS**. **AI Provider Speed** and **Cache & Context** cover
+  Claude, Codex, OpenCode and Antigravity. They show an OpenCode or Antigravity speed only when the session file gives
+  both the output tokens and the request time. When a CLI ran in the range and gave no reading for a card, that card
+  shows **Not measured:** with the CLI's name. Speed is never estimated from the length of a step. The Claude readings
+  exclude Antigravity sessions.
   Put the pointer on a point of a chart to see its
   time and value. A dashed line marks a change of the machine's tuning, with the words **Tuning applied**. The
   machine charts show the machine's samples. On **Live (5m)**, the machine charts also show the readings the tab got,
   and the AI and pipeline charts show the readings the tab got since you picked the time range or the machine. On the other time ranges, they show one point for each step
   of the range. **Top consumers now** lists the busy work: a row for each card and step, then a row for each process
-  that no card owns. Each row shows its CPU, RAM and disk I/O. A card's row also shows the context of its session's
+  that no card owns. An active card shows the step from its record, as **On the Belt** does, and a closed card shows no
+  step. Each row shows its CPU, RAM and disk I/O. A card's row also shows the context of its session's
   last request and the share of it read from the cache. A dash shows a reading that the machine does not give.
   **Machine tuning** shows the settings of a
   machine that slow down tools, hooks and tests, as `conveyor.sh tuning --json` reads them. The tab shows how long

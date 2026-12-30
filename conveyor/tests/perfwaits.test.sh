@@ -172,6 +172,67 @@ t_perfcarriedandpushgate() {
     || fail "carriedSec pass-through or pushgate wait miscounted: $(head -c 800 "$T/$CASE/run.out")"
 }
 
+# Bug it catches (#4588): perf_streamread dropped Antigravity and OpenCode sessions, and perfai estimated non-Claude
+# speeds from step .sec instead of leaving untimed CLIs unmeasured or reading request durations from session files.
+t_perfcliunmeasured() {
+  setup '[]'
+  local d=$T/$CASE/cards
+  mkdir -p "$d"
+  jq -cn '{card:"c1",step:"build",cli:"codex",time:(now - 30 | floor | todate),sec:10,tokens:{claude:0,codex:200},usage:{input:800,read:600,write:0,output:200}},
+    {card:"c2",step:"build",cli:"antigravity",time:(now - 30 | floor | todate),sec:50,tokens:{claude:100,codex:0},usage:{input:500,read:200,write:0,output:100}}' > "$ST/cards.jsonl"
+  echo '{"type":"thread.started","thread_id":"t1"}' > "$d/c1.out"
+  echo '{"event":"init","conversation_id":"cv-1","init":{"model":"gem-1"}}' > "$d/c2.out"
+  perf_fixture 'perf_rangejson 1h "$ST/perf.jsonl"'
+  [ "$RC" = 0 ] && jq -e '
+    .ai.codex.sessions == 1 and .ai.codex.outputTokPerSec == 20 and .ai.codex.cacheHitPct == 42.9
+    and .ai.antigravity.sessions == 1 and (.ai.antigravity | has("outputTokPerSec") | not)
+    and (.ai.antigravity | has("ttftSec") | not) and (.ai.antigravity | has("retries") | not)
+    and .ai.antigravity.cacheHitPct == 28.6' "$T/$CASE/run.out" >/dev/null \
+    || fail "wrong Codex/Antigravity perf reading without Antigravity times: $(head -c 800 "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#4588): Antigravity step_update and OpenCode step_start/step_finish request timings were never read,
+# OpenCode steps containing tool_use or missing timestamps must not produce a fake model speed, and an unversioned
+# cached null entry written before this reader must not hide newly readable Antigravity output.
+t_perfclispeed() {
+  setup '[]'
+  local d=$T/$CASE/cards
+  mkdir -p "$d"
+  cat > "$d/c1.events" <<'EOF'
+{"event":"init","conversation_id":"cv-1","init":{"model":"gem-1"}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"agent_response","duration_seconds":10,"usage":{"input_tokens":1000,"cache_read_tokens":400,"output_tokens":200}}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"agent_response","usage":{"input_tokens":200,"output_tokens":50}}}
+EOF
+  cat > "$d/c2.out" <<'EOF'
+{"type":"step_start","timestamp":1767312000000,"sessionID":"s1","part":{"type":"step-start"}}
+{"type":"tool_use","timestamp":1767312005000,"sessionID":"s1","part":{"type":"tool","tool":"bash"}}
+{"type":"step_finish","timestamp":1767312010000,"sessionID":"s1","part":{"type":"step-finish","tokens":{"input":100,"output":500,"reasoning":0,"cache":{"read":50,"write":0}}}}
+{"type":"step_start","timestamp":1767312020000,"sessionID":"s1","part":{"type":"step-start"}}
+{"type":"text","timestamp":1767312021000,"sessionID":"s1","part":{"type":"text","text":"ok"}}
+{"type":"step_finish","timestamp":1767312022500,"sessionID":"s1","part":{"type":"step-finish","tokens":{"input":120,"output":40,"reasoning":10,"cache":{"read":80,"write":0}}}}
+EOF
+  cat > "$d/c3.out" <<'EOF'
+{"type":"step_start","sessionID":"s2","part":{"type":"step-start"}}
+{"type":"step_finish","sessionID":"s2","part":{"type":"step-finish","tokens":{"input":100,"output":20}}}
+EOF
+  perf_fixture '
+    PYTHONPATH=$HERE python3 -S -c "
+import json
+from pathlib import Path
+from pylib.pickhist import stat_key
+from pylib.snapshot.linesum import sha
+p = \"$CARDS/c1.events\"
+_, sz, _, ns = stat_key(p)
+d = Path(\"$ST/perf-streams\"); d.mkdir(exist_ok=True)
+data = json.dumps([[p, sz, ns], \"\", None])
+(d / sha(p.encode())).write_text(sha(data.encode()) + \"\n\" + data)
+" && perf_rangejson 1h "$ST/perf.jsonl"'
+  [ "$RC" = 0 ] && jq -e '
+    .ai.antigravity.sessions == 1 and .ai.antigravity.outputTokPerSec == 20 and .ai.antigravity.peakContextTokens == 1000
+    and .ai.opencode.sessions == 2 and .ai.opencode.outputTokPerSec == 20 and .ai.opencode.peakContextTokens == 150' "$T/$CASE/run.out" >/dev/null \
+    || fail "wrong Antigravity/OpenCode request speed: $(head -c 800 "$T/$CASE/run.out")"
+}
+
 # A remote release used to keep only the checkout total, hiding the cost of worktree.setup.
 t_checkoutphases() {
   setup '[]'

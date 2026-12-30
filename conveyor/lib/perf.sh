@@ -4,8 +4,8 @@
 # (busy_work, lib/busy.sh); and `conveyor.sh perf --sample`, which keeps the same readings, with no processes, in a
 # capped ring of samples with tuning markers (perf_sample). Each reading is read from the system: no model is asked and no database is read. A reading
 # that the system does not give (no heat sensor in a VM, no iowait or forks on macOS) is left out. And `conveyor.sh perf
-# --range <range> --json` (perf_rangejson), which adds the readings of a range from the records that Conveyor, Claude
-# Code and Codex already keep: the ring's trend, the AI CLIs' sessions and the pipeline's card steps, test slots and
+# --range <range> --json` (perf_rangejson), which adds the readings of a range from the records that Conveyor and the AI
+# CLIs already keep: the ring's trend, the AI CLIs' sessions and the pipeline's card steps, test slots and
 # hooks. No model is asked for those either. Sourced, never run.
 
 # The look of the readings, in seconds: the rates are of this time, and so are the busy processes' CPU on Linux (macOS
@@ -178,10 +178,12 @@ perf_trend() { # <file> <since> <now> <step>
      tuning: [$l[] | select(.tuning | type == "string") | {t, tuning}]}} | kept'
 }
 
-# One session's readings, as one JSON line, from its output: a Claude stream-json (its first line Claude's init), or a
+# One session's readings, as one JSON line, from its output: a Claude stream-json (its first line Claude's init), a
 # Codex `exec --json` stream (its first line thread.started), read with the session file Codex keeps of it (<x>.session
 # beside a kept <x>.events, reviewkeep() of lib/reviewkeep.sh, else rollout() of lib/claudelast.sh) and with what it wrote to
-# stderr (<x>.err beside <x>.out or <x>.events, <x>.err.first beside <x>.events.first). Keep event times in seconds
+# stderr (<x>.err beside <x>.out or <x>.events, <x>.err.first beside <x>.events.first), an Antigravity stream-json
+# output (its first line init, step_update or result), or an OpenCode `--format json` output (its first line
+# step_start, step_finish, tool_use, text or error). Keep event times in seconds
 # since 1970 so a later range can cut the same reading at a different start. An event with
 # no time of its own (Claude's timestamp, or written_at) has that of the last one before it that has one, and a Codex
 # stream's events have none, and its session file does not hold a retry. A Codex retry counts only when the time it
@@ -190,31 +192,37 @@ perf_trend() { # <file> <since> <now> <step>
 # so its n-th is never later; a call completes when its output, of the same call_id, comes; the error items that are
 # Codex's notices, as its hook warning, are not the model's), else the session file's start. A session with no session file to date it by
 # (codexreview() removes a passed review's) gives no Codex retries. {cli, card (the output's name up to its first dot), kind (review for an events file,
-# else out), at (<mtime>: the time perf_series puts the session in), ttft, retries, refused, peak, compactions}:
+# else out), at (<mtime>: the time perf_series puts the session in), ttft, retries, refused, peak, compactions, speed (Antigravity and OpenCode only)}:
 # - ttft: the seconds from each request to the first event of its answer, as the session's own file times them.
 #   Claude: from the session's start (its init's written_at: the request on stdin) or the last tool result (a user
 #   event) to the next assistant event, of the main session only (a subagent's events name their parent_tool_use_id).
 #   Codex: from its turn start, or the last item it was sent, to the next item of the model (a reasoning, an assistant
-#   message or a call).
+#   message or a call). Empty for Antigravity and OpenCode.
 # - retries: {"429", "529"}, the tries that the model API refused with that status and that the CLI made again in the
 #   session: Claude's api_retry events, and Codex's error events, each with the status that apistatus (APISTATUS,
 #   lib/session.sh) reads in it and with an event after it that is not turn.failed (the last refusal is not tried again).
+#   Null for Antigravity and OpenCode.
 # - refused: "429" or "529" when the session ended on that refusal, as apitries() (lib/session.sh) reads it with
 #   APIERROR: its output's last error, else, for Codex, its stderr's; for Codex never once its turn completed, nor when
 #   its last error has an event after it that is not turn.failed (a retry, above). Null otherwise. perf_ai counts it as a retry only when another try of the card's same kind follows.
 # - peak: the most context tokens that one request sent (Claude: an answer's input, cache reads and cache writes;
-#   Codex: the input of a token count's last request), null with none.
+#   Codex: the input of a token count's last request; Antigravity: agydone | agyuse | .input + .read; OpenCode: a
+#   step_finish's input plus cache reads and writes), null with none.
 # - compactions: the context compactions that the CLI made on its own: Claude's compact_boundary events with trigger
 #   auto, and Codex's compacted lines (null when its session file is not found): cpclaude and cpcodex (CPDEFS,
-#   lib/claudelast.sh).
+#   lib/claudelast.sh). Null for Antigravity and OpenCode.
+# - speed: [at, output tokens, seconds] pairs for Antigravity (DONE step_update with duration_seconds > 0 and
+#   output_tokens) and OpenCode (step_start to step_finish with no tool_use between, both timestamps set, output plus
+#   reasoning tokens).
 PERF_CUT='def within: .[] | select(.[0] >= $since);
   def ttfts: reduce .[] as $e ({q: null, out: []}; if $e.k == "q" then .q = $e.t
     elif .q != null and $e.t >= .q then .out += [$e.t - .q] | .q = null else . end) | .out;
   def codes: map(tostring) | {"429": map(select(. == "429")) | length, "529": map(select(. == "529")) | length};
   .ttft |= ([within | {k: .[1], t: .[2]}] | ttfts)
-  | .retries |= ([within | .[1]] | codes)
+  | if .retries == null then . else .retries |= ([within | .[1]] | codes) end
   | .peak |= ([within | .[1]] | max)
-  | if .compactions == null then . else .compactions |= (map(select(. >= $since)) | length) end'
+  | if .compactions == null then . else .compactions |= (map(select(. >= $since)) | length) end
+  | if .speed == null then . else .speed |= [within | [.[1], .[2]]] end'
 PERF_STREAM='def n: numbers // 0;
   def carry: (reduce .[] as $e ({t: null, out: []}; ((($e.timestamp // $e.written_at) | ts) // .t) as $t
       | .t = $t | .out += [$e + {_at: $t}]) | .out) as $o
@@ -231,6 +239,28 @@ PERF_STREAM='def n: numbers // 0;
        peak: [$main[] | select(.type == "assistant") | ._at as $t | .message.usage? | objects
          | [$t, ((.input_tokens | n) + (.cache_read_input_tokens | n) + (.cache_creation_input_tokens | n))]],
        compactions: [$in[] | select(cpclaude and .compact_metadata.trigger? == "auto") | ._at]}
+    elif $cli == "antigravity" then
+      {ttft: [], retries: null,
+       speed: [$all[] | . as $e | agydone | ($e.step_update.duration_seconds) as $d
+         | select(($d | type) == "number" and $d > 0 and (.output_tokens | type) == "number" and .output_tokens >= 0)
+         | [$mt, .output_tokens, $d]],
+       peak: [$all[] | agydone | select((.input_tokens | type) == "number")
+         | agyuse | [$mt, (.input + .read)]],
+       compactions: null}
+    elif $cli == "opencode" then
+      (reduce $all[] as $e ({start: null, tool: false, speed: []};
+        if $e.type == "step_start" then .start = (if ($e.timestamp | type) == "number" then $e.timestamp else null end) | .tool = false
+        elif $e.type == "tool_use" then .tool = true
+        elif $e.type == "step_finish" then
+          (if (.tool | not) and .start != null and ($e.timestamp | type) == "number" and $e.timestamp > .start
+             and ($e.part?.tokens?.output? | type) == "number" and $e.part.tokens.output >= 0
+           then .speed += [[$mt, ($e.part.tokens.output + (($e.part.tokens.reasoning? | numbers) // 0)), (($e.timestamp - .start) / 1000)]]
+           else . end) | .start = null | .tool = false
+        else . end) | .speed) as $sp
+      | {ttft: [], retries: null, speed: $sp,
+         peak: [$all[] | select(.type == "step_finish") | .part?.tokens? | objects | select((.input | type) == "number")
+           | [$mt, (.input + ((.cache.read? | numbers) // 0) + ((.cache.write? | numbers) // 0))]],
+         compactions: null}
     else [$roll | split("\n")[] | fromjson? | objects | ((.timestamp | ts) // null) as $t | select($t != null) | . + {_at: $t}] as $r
     | def said: (.type == "message" and .role == "assistant") or .type == "reasoning" or (.type | tostring | endswith("_call"));
     [$r[] | select(.type == "response_item" and (.payload | type) == "object") | {t: ._at, p: .payload}] as $items
@@ -265,18 +295,28 @@ perf_streamread() { # <file> <mtime>
   # Codex review, lib/review.sh; or the copy of its stderr that outfirst() makes for Codex alone) and has that stderr.
   if [ ! -s "$1" ]; then { [ -e "$1.codex" ] || [[ ${e##*/} == *.outerr* ]]; } && [ "$e" != /dev/null ] && cli=codex || return 0
   else
-    cli=$(head -n 1 -- "$1" 2>/dev/null | jq -r 'if .type == "system" and .subtype == "init" then "claude" elif .type == "thread.started" then "codex" else empty end' 2>/dev/null) \
+    cli=$(head -n 1 -- "$1" 2>/dev/null | jq -r '
+      if .type == "system" and .subtype == "init" then "claude"
+      elif .type == "thread.started" then "codex"
+      elif (.event | type) == "string" and (.event | IN("init", "step_update", "result"))
+        and ((.init | type) == "object" or (.step_update | type) == "object" or (.result | type) == "object" or (.conversation_id | type) == "string") then "antigravity"
+      elif (.type | type) == "string" and (.type | IN("step_start", "step_finish", "tool_use", "text", "error"))
+        and ((.sessionID | type) == "string" or (.part | type) == "object" or (.error | type) == "object") then "opencode"
+      else empty end' 2>/dev/null) \
       && [ -n "$cli" ] || return 0
   fi
   if [ "$cli" = codex ]; then
     cx=true r=${1%.events}.session; { [ "$kind" = review ] && [ "$r" != "$1" ] && [ -f "$r" ]; } || r=$(rollout "$1"); [ -z "$r" ] || found=true
   fi
-  # The refusal the session ended on, read as apitries() reads it; a Codex session whose turn completed ended on none.
-  end=$(jq -rRn --argjson codex "$cx" --rawfile e "$e" "$APIERROR" "$1" 2>/dev/null)
-  [ -n "$end" ] || [ $cx = false ] || end=$(jq -rRn --argjson codex true --rawfile e "$e" "$APIERROR" "$e" 2>/dev/null)
-  [ $cx = false ] || ! grep -q '"turn.completed"' "$1" || end=''
+  end=''
+  if [ "$cli" = claude ] || [ "$cli" = codex ]; then
+    # The refusal the session ended on, read as apitries() reads it; a Codex session whose turn completed ended on none.
+    end=$(jq -rRn --argjson codex "$cx" --rawfile e "$e" "$APIERROR" "$1" 2>/dev/null)
+    [ -n "$end" ] || [ $cx = false ] || end=$(jq -rRn --argjson codex true --rawfile e "$e" "$APIERROR" "$e" 2>/dev/null)
+    [ $cx = false ] || ! grep -q '"turn.completed"' "$1" || end=''
+  fi
   jq -cRn --arg cli "$cli" --arg card "${b%%.*}" --arg kind "$kind" --arg end "${end%%$'\n'*}" --rawfile roll "${r:-/dev/null}" \
-    --argjson found "$found" --argjson mt "$2" "$APISTATUS$CPDEFS$ISOTS$PERF_STREAM" < "$1"
+    --argjson found "$found" --argjson mt "$2" "$AGYUSE$APISTATUS$CPDEFS$ISOTS$PERF_STREAM" < "$1"
 }
 # perf_streamread's line of each session output last written at <since> (seconds since 1970) or later, oldest first:
 # in the cards folder (<card>.out and <card>.events, and the tries before them that a step run again keeps beside them,
@@ -314,14 +354,16 @@ PERF_DEFS+=$'\n''def perfcli: if (.usage | type) != "object" or (.tokens | type)
     elif .step == "lint" then .slotWait | numbers else empty end;'
 
 # The AI CLIs' readings, of the card records on stdin from <since> (a UTC time, as the records write it) on and of the
-# session readings in the file <streams> (perf_streams' lines), as one JSON object {claude, codex}, each {sessions (the
+# session readings in the file <streams> (perf_streams' lines), as one JSON object {claude, codex, opencode, antigravity}, each {sessions (the
 # session outputs read), ttftSec (the median of their ttft), outputTokPerSec, retries {"429", "529"} (theirs, and each
 # refused session that another try of the card's same kind follows: the next line of <streams> of that card and kind,
 # as they are oldest first), cacheHitPct,
-# peakContextTokens (the median of their peaks), autoCompactions}. outputTokPerSec and cacheHitPct are of the session
+# peakContextTokens (the median of their peaks), autoCompactions}. Claude's and Codex's outputTokPerSec are of the session
 # steps' lines: their output tokens over their time with the model (Claude: the API time of their stats, apiSec, of a
 # line with no apiLessSec, a try with no API time whose tokens it may hold, tryfold.jq addapi();
-# Codex, which gives none: the step's seconds), and their cache reads as a share of all their input tokens. Claude's
+# Codex, which gives none: the step's seconds). Antigravity's and OpenCode's outputTokPerSec come only from request
+# tokens and durations in their session files (never from step seconds). cacheHitPct is each CLI's cache reads as a
+# share of all its input tokens. Claude's
 # readBands and requestsP50 are of the build, fix and judge lines, by step: the three bands of their stats.readBands
 # ({n, read} each) summed, and the median of their stats.requests. Codex's firstCachedPct is the median of cached over
 # input of the cacheFirst of its review and judge lines. A line written before these fields has none and is left
@@ -329,15 +371,16 @@ PERF_DEFS+=$'\n''def perfcli: if (.usage | type) != "object" or (.tokens | type)
 # with nothing to read from is left out, and so is a CLI with none. The jq def perfai is that reading, of the records
 # given as its input array and of the session readings $ss, which perfretried has given their retries to: perf_series
 # takes it for each step of a range too, of the sessions all marked first, as a retry can be in a later step.
-PERF_DEFS+=$'\n''def perfretried: [.[] | objects | select(.cli | IN("claude", "codex"))] as $ss
+PERF_DEFS+=$'\n''def perfretried: [.[] | objects | select(.cli | IN("claude", "codex", "opencode", "antigravity"))] as $ss
     | [range(0; $ss | length) as $i | $ss[$i] | . as $x
-      | if (.refused | IN("429", "529")) and any($ss[$i + 1:][]; .card == $x.card and .kind == $x.kind)
+      | if (.cli | IN("claude", "codex")) and (.refused | IN("429", "529")) and any($ss[$i + 1:][]; .card == $x.card and .kind == $x.kind)
         then .refused as $c | .retries[$c] = ((.retries[$c] | numbers) // 0) + 1 else . end];
   def perfai($ss):
     def n: numbers // 0;
     [.[] | {c: perfcli, u: .usage, sec, api: ((.stats | objects | if ((.apiLessSec | numbers) // 0) > 0 then null else .apiSec end) // null)} | select(.c != null)] as $l
     | ([$l | group_by(.c)[] | {key: .[0].c, value: (
-        [.[] | {o: (.u.output | n), t: ((if .c == "claude" then .api else .sec end | numbers) // 0)} | select(.t > 0)] as $tp
+        # Never estimate Antigravity or OpenCode speed from step length (.sec).
+        [.[] | select(.c | IN("claude", "codex")) | {o: (.u.output | n), t: ((if .c == "claude" then .api else .sec end | numbers) // 0)} | select(.t > 0)] as $tp
         | {outputTokPerSec: (if $tp == [] then null else ($tp | map(.o) | add) / ($tp | map(.t) | add) | r1 end),
            cacheHitPct: ((map(.u.read | n) | add) as $rd | (map((.u.input | n) + (.u.write | n) + (.u.read | n)) | add) as $a
              | if $a > 0 then $rd / $a * 100 | r1 else null end)})}] | from_entries) as $rec0
@@ -352,10 +395,14 @@ PERF_DEFS+=$'\n''def perfretried: [.[] | objects | select(.cli | IN("claude", "c
       | group_by(.cli) | map({key: .[0].cli, value: {
         sessions: length,
         ttftSec: ([.[].ttft | arrays | .[] | numbers] | med | if . == null then null else . * 100 | round / 100 end),
-        retries: {"429": (map(.retries."429"? | n) | add), "529": (map(.retries."529"? | n) | add)},
+        retries: (if .[0].cli | IN("claude", "codex") then {"429": (map(.retries."429"? | n) | add), "529": (map(.retries."529"? | n) | add)} else null end),
         peakContextTokens: (map(.peak | numbers) | med | if . == null then null else round end),
-        autoCompactions: (map(.compactions | numbers) | if length == 0 then null else add end)}}) | from_entries) as $st
-    | [("claude", "codex") as $k | {key: $k, value: (($st[$k] // {}) + ($rec[$k] // {}) | kept)}] | from_entries | kept // {};'
+        autoCompactions: (map(.compactions | numbers) | if length == 0 then null else add end),
+        speed: ([.[].speed | arrays | .[] | select(type == "array" and length == 2 and (.[0] | type) == "number" and (.[1] | type) == "number" and .[1] > 0)]
+          | if length == 0 then null else (map(.[0]) | add) / (map(.[1]) | add) | r1 end)}}) | from_entries) as $st
+    | [("claude", "codex", "opencode", "antigravity") as $k
+      | (($st[$k] // {}) | (if .speed != null then . + {outputTokPerSec: .speed} else . end) | del(.speed)) as $sv
+      | {key: $k, value: ($sv + (($rec[$k] // {}) | kept // {}) | kept)}] | from_entries | kept // {};'
 perf_ai() { # <since> <streams> < card records
   jq -cRn --arg since "$1" --slurpfile s "$2" "$PERF_DEFS"'
     [inputs | fromjson? | objects | select((.time | type) == "string" and .time >= $since)] | perfai($s | perfretried)'
