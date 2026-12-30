@@ -90,8 +90,11 @@ def _term_tmux_matches(stderr, needles):
 def term_tmux_run(*args, timeout=TERM_TMUX_TIMEOUT, action='tmux', stdin=None):
     """Run a dashboard_term_service.sh subcommand (default `tmux`) and map TimeoutExpired/OSError to Refused."""
     refuse = _term_grants._term_refuse
+    argv = ['bash', TERM_SERVICE_SCRIPT, action, *args]
     try:
-        return _control.run_script(['bash', TERM_SERVICE_SCRIPT, action, *args], timeout, stdin=stdin)
+        if stdin is not None:
+            return _control.run_script(argv, timeout, stdin=stdin)
+        return _control.run_script(argv, timeout)
     except subprocess.TimeoutExpired:
         raise refuse('conveyor-term tmux did not finish in time', 504, 'service-unavailable') from None
     except OSError as e:
