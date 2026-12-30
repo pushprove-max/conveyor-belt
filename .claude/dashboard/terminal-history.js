@@ -104,16 +104,21 @@
       if (typeof raw === 'string') cmd = oneLine(raw);
     }
     const label = typeof (ev && ev.label) === 'string' ? oneLine(ev.label) : '';
+    let base = label || toolName || 'Step';
     if (toolName && cmd) {
-      if (cmd.toLowerCase().startsWith(toolName.toLowerCase())) return cmd;
-      return `${toolName}: ${cmd}`;
+      base = cmd.toLowerCase().startsWith(toolName.toLowerCase()) ? cmd : `${toolName}: ${cmd}`;
+    } else if (toolName && label) {
+      if (label.toLowerCase() === toolName.toLowerCase()) base = toolName;
+      else if (label.toLowerCase().startsWith(toolName.toLowerCase())) base = label;
+      else base = `${toolName}: ${label}`;
     }
-    if (toolName && label) {
-      if (label.toLowerCase() === toolName.toLowerCase()) return toolName;
-      if (label.toLowerCase().startsWith(toolName.toLowerCase())) return label;
-      return `${toolName}: ${label}`;
+    if (ev && (ev.status === 'error' || ev.isError)) {
+      return Number.isInteger(ev.exitCode) ? `${base} (failed, exit code ${ev.exitCode})` : `${base} (failed)`;
     }
-    return label || toolName || 'Step';
+    if (ev && ev.status === 'stopped') {
+      return Number.isInteger(ev.exitCode) ? `${base} (stopped, exit code ${ev.exitCode})` : `${base} (stopped)`;
+    }
+    return base;
   }
 
   function imageNameOf(im) {
@@ -127,7 +132,7 @@
     return 'Image';
   }
 
-  function formatChatHistoryLines(events, cliLabel) {
+  function formatChatHistoryLines(events, cliLabel, sessionRepo) {
     if (!Array.isArray(events) || events.length === 0) return [];
     const chatRun = window.DASH_TERM_CHAT_RUN;
     const list = chatRun && typeof chatRun.attachImageRefs === 'function'
@@ -141,10 +146,16 @@
       if (ev.kind === 'thinking') continue;
       if (ev.kind === 'meta') {
         if (ev.metaType === 'image-ref') continue;
-        const text = String(ev.text || '').trim();
+        if (ev.metaType === 'task-notification' && ev.status === 'ok') continue;
+        let text = String(ev.text || '').trim();
+        let detail = typeof ev.detail === 'string' ? ev.detail.trim() : '';
+        if (ev.metaType === 'hook' && chatRun && typeof chatRun.formatHookDisplay === 'function') {
+          const fmt = chatRun.formatHookDisplay(ev, sessionRepo);
+          text = fmt.headline;
+          detail = fmt.detail;
+        }
         if (!text) continue;
         const lines = normalizeLines(text);
-        const detail = typeof ev.detail === 'string' ? ev.detail.trim() : '';
         if (detail) lines.push(...normalizeLines(detail));
         blocks.push(lines);
         prevKind = 'meta';
@@ -182,6 +193,19 @@
         continue;
       }
       if (ev.kind === 'tool') {
+        if (ev.bgUpdate && !ev.tool && !ev.label) {
+          if (ev.status === 'ok') continue;
+          const bgText = chatRun && typeof chatRun.bgCommandLine === 'function'
+            ? chatRun.bgCommandLine(ev.status, ev.exitCode)
+            : 'Background command failed';
+          const lines = normalizeLines(bgText);
+          if (typeof ev.output === 'string' && ev.output.trim()) {
+            lines.push(...normalizeLines(ev.output.trim()));
+          }
+          blocks.push(lines);
+          prevKind = 'meta';
+          continue;
+        }
         const lines = [];
         if (prevKind !== 'assistant' && prevKind !== 'tool') {
           lines.push(formatHistoryHeader(label, ev.ts));
@@ -337,7 +361,7 @@
     if (ui.historyMode === 'chat') {
       const session = state.sessions.find((s) => s.id === ui.historySessionId) || null;
       const cliLabel = window.DASH_TERM_UI.sessionCliLabel(session);
-      const lines = ui.historyLoaded ? formatChatHistoryLines(ui.historyEvents, cliLabel) : [];
+      const lines = ui.historyLoaded ? formatChatHistoryLines(ui.historyEvents, cliLabel, session && session.repo) : [];
       const emptyMsg = typeof emptyOverride === 'string'
         ? emptyOverride
         : (ui.historyLoaded ? 'No conversation yet.' : 'Loading conversation…');

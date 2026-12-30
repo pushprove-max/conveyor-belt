@@ -184,9 +184,74 @@
     return `${n} ${word}${n === 1 ? '' : 's'}`;
   }
 
+  const ISO_TS_RE = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})\b/g;
+  const BARE_UTC_TIME_RE = /\b(\d{2}):(\d{2})(?::(\d{2}))?Z\b/g;
+  const LOCAL_DT_FMT = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const LOCAL_T_FMT = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+  const BG_RUNNING_STUB_LINE_RE = /^(?:started in background\.?|(?:command (?:is )?(?:still )?)?running in (?:the )?background[^\r\n]*|(?:task|command|shell)[_\s]+id\s*[:=]?\s*(?:"[^"]+"|'[^']+'|\S+)\.?)$/i;
+
+  function isBgRunningStub(text) {
+    const lines = String(text || '').split(/\r?\n/).map((ln) => ln.trim()).filter(Boolean);
+    return lines.length > 0 && lines.every((ln) => BG_RUNNING_STUB_LINE_RE.test(ln));
+  }
+
+  function bgCommandLine(status, exitCode) {
+    const word = status === 'stopped' ? 'stopped' : 'failed';
+    if (Number.isInteger(exitCode)) return `Background command ${word} (exit code ${exitCode})`;
+    return `Background command ${word}`;
+  }
+
+  function formatLocalTimestamps(text, refTs) {
+    const raw = String(text || '');
+    if (!raw || !/\d{2}:\d{2}/.test(raw)) return raw;
+    const withIso = raw.replace(ISO_TS_RE, (tok) => {
+      const ms = Date.parse(tok);
+      return Number.isFinite(ms) ? LOCAL_DT_FMT.format(new Date(ms)) : tok;
+    });
+    const refMs = refTs ? Date.parse(String(refTs)) : NaN;
+    const baseDate = Number.isFinite(refMs) ? new Date(refMs) : new Date();
+    return withIso.replace(BARE_UTC_TIME_RE, (tok, hh, mm, ss) => {
+      const d = new Date(Date.UTC(
+        baseDate.getUTCFullYear(), baseDate.getUTCMonth(), baseDate.getUTCDate(),
+        Number(hh), Number(mm), Number(ss || 0),
+      ));
+      return Number.isFinite(d.getTime()) ? LOCAL_T_FMT.format(d) : tok;
+    });
+  }
+
+  function formatConveyorWake(text, sessionRepo) {
+    const firstLine = String(text || '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).find(Boolean) || '';
+    if (!firstLine) return 'Conveyor';
+    const body = firstLine.replace(/^Conveyor:\s*/i, '').trim();
+    if (!body) return 'Conveyor';
+    const repo = typeof sessionRepo === 'string' ? sessionRepo.trim() : '';
+    const repoLow = repo.toLowerCase();
+    const parts = [];
+    for (const seg of body.split(' | ')) {
+      let s = seg.trim();
+      if (repoLow && s.toLowerCase().startsWith(`${repoLow}: `)) {
+        s = s.slice(repo.length + 2).trim();
+      }
+      if (s) parts.push(s);
+    }
+    return parts.length ? `Conveyor: ${parts.join(' | ')}` : 'Conveyor';
+  }
+
+  function formatHookDisplay(ev, sessionRepo) {
+    const rawText = String((ev && ev.text) || '').trim();
+    const rawDetail = typeof (ev && ev.detail) === 'string' ? ev.detail.trim() : '';
+    const isConveyor = (ev && ev.hookKind === 'conveyor') || /^Conveyor:\s*/i.test(rawText) || /^Conveyor:\s*/i.test(rawDetail);
+    const headline = isConveyor
+      ? formatConveyorWake(/^Conveyor:\s*/i.test(rawText) ? rawText : rawDetail, sessionRepo)
+      : rawText;
+    const detail = rawDetail ? formatLocalTimestamps(rawDetail, ev && ev.ts) : '';
+    return { headline, detail };
+  }
+
   function computeToolSummary(events) {
     const counts = { read: 0, edit: 0, run: 0, search: 0, agent: 0, other: 0, think: 0 };
     let failed = 0;
+    let stopped = 0;
     let added = 0;
     let removed = 0;
     let durationSec = 0;
@@ -199,6 +264,7 @@
       } else {
         counts[stepKindOf(ev)] += 1;
         if (ev.status === 'error' || ev.isError) failed += 1;
+        else if (ev.status === 'stopped') stopped += 1;
         const d = extractTextDiff(ev);
         if (d) { added += d.added; removed += d.removed; }
       }
@@ -222,13 +288,14 @@
     if (counts.think) parts.push(counts.think === 1 ? 'thought once' : counts.think === 2 ? 'thought twice' : `thought ${counts.think} times`);
     const joined = parts.join(', ');
     const label = joined ? joined[0].toUpperCase() + joined.slice(1) : 'Tools';
-    return { label, added, removed, failed, durationSec, thoughts: counts.think };
+    return { label, added, removed, failed, stopped, durationSec, thoughts: counts.think };
   }
 
   function renderStepEl(doc, ev, opts = {}) {
     const isThinking = ev.kind === 'thinking';
     const isPending = !isThinking && ev.status === 'pending' && !opts.turnEnded;
     const isError = !isThinking && (ev.status === 'error' || ev.isError);
+    const isStopped = !isThinking && ev.status === 'stopped';
     const details = h(doc, 'details', isPending ? 'chat-step is-now' : 'chat-step');
     if (ev.id) details.dataset.stepId = ev.id;
     if (opts.openKeys && ev.id && opts.openKeys.has(ev.id)) details.open = true;
@@ -252,7 +319,11 @@
       const elapsed = Number.isFinite(start) && nowMs >= start ? formatDuration((nowMs - start) / 1000) : '';
       if (elapsed) meta.append(elapsed);
     } else if (isError) {
-      meta.append(h(doc, 'span', 'chat-err', 'failed'));
+      const errLabel = Number.isInteger(ev.exitCode) ? `failed (exit code ${ev.exitCode})` : 'failed';
+      meta.append(h(doc, 'span', 'chat-err', errLabel));
+    } else if (isStopped) {
+      const stopLabel = Number.isInteger(ev.exitCode) ? `stopped (exit code ${ev.exitCode})` : 'stopped';
+      meta.append(h(doc, 'span', 'chat-stopped', stopLabel));
     } else if (diff && (diff.added || diff.removed)) {
       if (diff.added) meta.append(h(doc, 'span', 'chat-diff-add', `+${diff.added}`));
       if (diff.added && diff.removed) meta.append(' ');
@@ -316,6 +387,9 @@
       if (summaryInfo.failed) {
         meta.append(h(doc, 'span', 'chat-err', `${summaryInfo.failed} failed`));
       }
+      if (summaryInfo.stopped) {
+        meta.append(h(doc, 'span', 'chat-stopped', `${summaryInfo.stopped} stopped`));
+      }
       const dur = formatDuration(summaryInfo.durationSec);
       if (dur) meta.append(h(doc, 'span', 'chat-run-time', dur));
       summary.append(meta);
@@ -334,12 +408,44 @@
     return renderStepEl(doc, ev, opts);
   }
 
+  function renderQuietMetaFold(doc, ev, headline, detail, opts = {}) {
+    const fold = h(doc, 'details', 'chat-meta-fold chat-meta-quiet');
+    if (ev.id) {
+      fold.dataset.foldKey = ev.id;
+      fold.dataset.evId = ev.id;
+    }
+    if (opts.openKeys && ev.id && opts.openKeys.has(ev.id)) fold.open = true;
+    const summary = h(doc, 'summary', 'chat-meta-quiet-sum');
+    summary.append(svgIcon(doc, 'more', 'chat-run-arrow'));
+    summary.append(h(doc, 'span', 'chat-meta-quiet-label', headline));
+    fold.append(summary);
+    const body = h(doc, 'div', 'chat-run-body');
+    body.append(h(doc, 'pre', 'chat-tool-out', detail));
+    fold.append(body);
+    return fold;
+  }
+
   function renderMeta(doc, ev, opts = {}) {
     if (!ev || ev.metaType === 'image-ref') return null;
+    if (ev.metaType === 'task-notification' && ev.status === 'ok') return null;
+    if (ev.metaType === 'hook') {
+      const { headline, detail } = formatHookDisplay(ev, opts.sessionRepo);
+      if (!headline) return null;
+      if (detail) return renderQuietMetaFold(doc, ev, headline, detail, opts);
+      const line = h(doc, 'div', 'chat-meta chat-meta-quiet-line', headline);
+      if (ev.id) line.dataset.evId = ev.id;
+      return line;
+    }
     const text = String(ev.text || '').trim();
     if (!text) return null;
     const isErr = ev.metaType === 'error';
     const detail = typeof ev.detail === 'string' ? ev.detail.trim() : '';
+    if (ev.metaType === 'task-notification') {
+      if (detail) return renderQuietMetaFold(doc, ev, text, detail, opts);
+      const line = h(doc, 'div', 'chat-meta chat-meta-quiet-line', text);
+      if (ev.id) line.dataset.evId = ev.id;
+      return line;
+    }
     if (detail) {
       const fold = h(doc, 'details', isErr ? 'chat-fold chat-meta-fold is-error' : 'chat-fold chat-meta-fold');
       if (ev.id) {
@@ -702,39 +808,61 @@
     const list = Array.isArray(existing) ? existing.slice() : [];
     if (!Array.isArray(incoming) || !incoming.length) return list;
     const byId = new Map();
+    const byCallId = new Map();
     for (let i = 0; i < list.length; i += 1) {
       if (list[i] && list[i].id) byId.set(list[i].id, i);
+      if (list[i] && list[i].kind === 'tool' && list[i].callId) byCallId.set(list[i].callId, i);
     }
     for (const ev of incoming) {
       if (!ev || typeof ev !== 'object') continue;
-      if (ev.id && byId.has(ev.id)) {
-        const idx = byId.get(ev.id);
+      let idx = (ev.id && byId.has(ev.id)) ? byId.get(ev.id) : -1;
+      let matchedByCall = false;
+      if (idx === -1 && ev.bgUpdate && ev.callId && byCallId.has(ev.callId)) {
+        idx = byCallId.get(ev.callId);
+        matchedByCall = true;
+      }
+      if (idx !== -1) {
         const prev = list[idx];
         const prevRev = Number.isFinite(prev.rev) ? prev.rev : 0;
         const nextRev = Number.isFinite(ev.rev) ? ev.rev : 0;
-        if (nextRev >= prevRev) {
+        if (nextRev >= prevRev || (ev.bgUpdate && ev.kind === 'tool' && prev.kind === 'tool')) {
           if (ev.kind === 'tool' && prev.kind === 'tool') {
             const startTs = prev.ts || ev.ts;
-            let durationSec = Number.isFinite(ev.durationSec) && ev.durationSec >= 0 ? ev.durationSec
-              : (Number.isFinite(prev.durationSec) && prev.durationSec >= 0 ? prev.durationSec : undefined);
-            const finishedNow = prev.status === 'pending' && (ev.status === 'ok' || ev.status === 'error');
-            if (durationSec === undefined && finishedNow && prev.ts && ev.ts) {
+            const prevDone = prev.status === 'ok' || prev.status === 'error' || prev.status === 'stopped';
+            const nextDone = ev.status === 'ok' || ev.status === 'error' || ev.status === 'stopped';
+            let durationSec = Number.isFinite(ev.durationSec) && ev.durationSec >= 0 ? ev.durationSec : undefined;
+            const finishedNow = prev.status === 'pending' && nextDone;
+            if (durationSec === undefined && (finishedNow || (ev.bgUpdate && nextDone)) && prev.ts && ev.ts) {
               const t0 = Date.parse(prev.ts);
               const t1 = Date.parse(ev.ts);
               if (Number.isFinite(t0) && Number.isFinite(t1) && t1 >= t0) {
                 durationSec = Math.round(t1 - t0) / 1000;
               }
             }
+            if (durationSec === undefined && Number.isFinite(prev.durationSec) && prev.durationSec >= 0) {
+              durationSec = prev.durationSec;
+            }
+            const nextOut = ev.output !== null && ev.output !== undefined ? ev.output : '';
+            const prevOut = typeof prev.output === 'string' ? prev.output.trim() : '';
+            const useNextOut = ev.bgUpdate
+              ? Boolean(String(nextOut).trim() || !prevOut || isBgRunningStub(prevOut))
+              : (ev.output !== null && ev.output !== undefined);
+            const finalOut = useNextOut ? ev.output : prev.output;
             const merged = Object.assign({}, prev, ev, {
+              id: matchedByCall ? prev.id : (ev.id || prev.id),
+              rev: ev.bgUpdate ? Math.max(prevRev + 1, nextRev) : nextRev,
               tool: ev.tool || prev.tool || '',
               stepKind: ev.tool ? (ev.stepKind || prev.stepKind || 'other') : (prev.stepKind || ev.stepKind || 'other'),
               label: ev.tool ? (ev.label || prev.label || '') : (prev.label || ev.label || ''),
               input: ev.input !== null && ev.input !== undefined ? ev.input : prev.input,
               callId: ev.callId || prev.callId,
               ts: startTs,
-              output: ev.output !== null && ev.output !== undefined ? ev.output : prev.output,
-              text: typeof ev.output === 'string' ? ev.output : (ev.text || prev.text || ''),
+              output: finalOut,
+              text: typeof finalOut === 'string' ? finalOut : (ev.text || prev.text || ''),
             });
+            if (ev.bgUpdate && prevDone && prev.tool) delete merged.bgUpdate;
+            if (Number.isInteger(ev.exitCode)) merged.exitCode = ev.exitCode;
+            else if (Number.isInteger(prev.exitCode)) merged.exitCode = prev.exitCode;
             const prevImgs = Array.isArray(prev.images) ? prev.images : [];
             const nextImgs = Array.isArray(ev.images) ? ev.images : [];
             if (prevImgs.length || nextImgs.length) {
@@ -752,12 +880,15 @@
             if (durationSec !== undefined) merged.durationSec = durationSec;
             else delete merged.durationSec;
             list[idx] = merged;
+            if (merged.id) byId.set(merged.id, idx);
+            if (merged.callId) byCallId.set(merged.callId, idx);
           } else {
             list[idx] = ev;
           }
         }
       } else {
         if (ev.id) byId.set(ev.id, list.length);
+        if (ev.kind === 'tool' && ev.callId) byCallId.set(ev.callId, list.length);
         list.push(ev);
       }
     }
@@ -766,6 +897,9 @@
 
   window.DASH_TERM_CHAT_RUN = Object.freeze({
     isTurnEnded,
+    bgCommandLine,
+    formatLocalTimestamps,
+    formatHookDisplay,
     parseDiffLines,
     buildDiffEl,
     extractTextDiff,

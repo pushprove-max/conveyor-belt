@@ -25,13 +25,65 @@ from dashboard_server_term_chat_msg import (
 from dashboard_server_term_chat_step import (
     _iso_ts,
     compacted_meta,
+    extract_bg_task_ids,
     extract_question_text,
+    extract_stopped_task_id,
     finalize_pending_steps,
 )
 
 
-def _normalize_claude(records, oversized, *, file_id='', max_media_bytes=None, origins=None):
+def _claude_context_from_history(read_before, end_off, records):
+    """Recover background task mappings and stopped task IDs when an incremental page has a task-notification."""
+    needs = False
+    for _, raw in records:
+        if b'task-notification' in raw:
+            needs = True
+            break
+    if not needs:
+        return {}, set()
+    win_recs, scan_end, batch = [], end_off, 64
+    while scan_end > 0 and len(win_recs) < 4096:
+        recs, _, _, next_start = read_before(scan_end, batch)
+        if not recs:
+            break
+        win_recs = recs + win_recs
+        scan_end = next_start
+        batch = min(batch * 2, 4096)
+    bg_tasks = {}
+    stopped_tasks = set()
+    for _, raw in win_recs:
+        try:
+            rec = json.loads(raw.decode('utf-8'))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if not isinstance(rec, dict):
+            continue
+        msg = rec.get('message')
+        content = msg.get('content') if isinstance(msg, dict) else rec.get('content')
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            btype = block.get('type')
+            if btype == 'tool_use':
+                stid = extract_stopped_task_id(block.get('name'), block.get('input'))
+                if stid:
+                    stopped_tasks.add(stid)
+            elif btype == 'tool_result':
+                cid = block.get('tool_use_id')
+                if cid:
+                    for tid in extract_bg_task_ids(block, _tool_output_text(block.get('content'))):
+                        bg_tasks[tid] = str(cid)
+    return bg_tasks, stopped_tasks
+
+
+def _normalize_claude(records, oversized, *, file_id='', max_media_bytes=None, origins=None,
+                      bg_tasks_in=None, stopped_tasks_in=None, session_repo=None,
+                      allow_bg_update=False, bg_fallbacks=None):
     events, by_id, tag = [], {}, src_tag('claude', file_id)
+    bg_tasks = dict(bg_tasks_in or {})
+    stopped_tasks = set(stopped_tasks_in or ())
     over_pairs = sorted(zip((s for s, _ in oversized), _oversized_events(oversized)), key=lambda x: x[0])
     over_idx = 0
     for start, raw in records:
@@ -67,7 +119,10 @@ def _normalize_claude(records, oversized, *, file_id='', max_media_bytes=None, o
                     if not is_meta and not is_queued:
                         finalize_pending_steps(events)
                     target_ev = _touch_origin(origins, _append_user_text(events, f'{uid}:0', ts, content, origin_kind=okind,
-                                              is_meta=is_meta, source='claude', new_user=queued_human), start)
+                                              is_meta=is_meta, source='claude', new_user=queued_human,
+                                              session_repo=session_repo,
+                                              bg_state=(by_id, bg_tasks, stopped_tasks, origins, start),
+                                              allow_bg_update=allow_bg_update, bg_fallbacks=bg_fallbacks), start)
                     if inlined_imgs:
                         _touch_origin(origins, _attach_record_images(events, f'{uid}:img', ts, 'user', inlined_imgs,
                                       target=target_ev, new_user=queued_human), start)
@@ -89,7 +144,10 @@ def _normalize_claude(records, oversized, *, file_id='', max_media_bytes=None, o
                                 queued_texts.append(raw_t)
                         elif rtype == 'user':
                             target_ev = _touch_origin(origins, _append_user_text(events, f'{uid}:{idx}', ts, block.get('text', ''),
-                                                      origin_kind=okind, is_meta=is_meta, source='claude'), start) or target_ev
+                                                      origin_kind=okind, is_meta=is_meta, source='claude',
+                                                      session_repo=session_repo,
+                                                      bg_state=(by_id, bg_tasks, stopped_tasks, origins, start),
+                                                      allow_bg_update=allow_bg_update, bg_fallbacks=bg_fallbacks), start) or target_ev
                         else:
                             target_ev = {'id': f'{uid}:{idx}', 'kind': rtype, 'rev': 1, 'role': rtype, 'ts': ts, 'text': block.get('text', '')}
                             events.append(target_ev)
@@ -100,15 +158,21 @@ def _normalize_claude(records, oversized, *, file_id='', max_media_bytes=None, o
                     elif rtype == 'user' and not is_queued and btype == 'tool_result':
                         has_tool_result = True
                         call_id = block.get('tool_use_id') or f'{uid}:{idx}'
+                        out_txt = _tool_output_text(block.get('content'))
+                        for tid in extract_bg_task_ids(block, out_txt):
+                            bg_tasks[tid] = str(call_id)
                         t_imgs = extract_tool_result_images(start, tag, idx, block.get('content'), max_bytes=max_media_bytes)
                         _touch_origin(origins, _merge_tool_event(events, by_id, call_id, ts=ts,
-                                          output=_tool_output_text(block.get('content')),
+                                          output=out_txt,
                                           is_error=bool(block.get('is_error')), rev=2, images=t_imgs), start)
                     elif rtype == 'assistant' and btype == 'thinking':
                         events.append({'id': f'{uid}:{idx}', 'kind': 'thinking', 'rev': 1, 'role': 'assistant',
                                        'ts': ts, 'text': block.get('thinking', '')})
                     elif rtype == 'assistant' and btype == 'tool_use':
                         call_id, name, tin = block.get('id') or f'{uid}:{idx}', block.get('name') or '', block.get('input')
+                        stid = extract_stopped_task_id(name, tin)
+                        if stid:
+                            stopped_tasks.add(stid)
                         if name == 'AskUserQuestion':
                             qs = tin.get('questions', []) if isinstance(tin, dict) else []
                             qtext = extract_question_text(tin) or _text_from_blocks(tin)
@@ -119,7 +183,10 @@ def _normalize_claude(records, oversized, *, file_id='', max_media_bytes=None, o
                     finalize_pending_steps(events)
                 if queued_human and queued_texts:
                     target_ev = _touch_origin(origins, _append_user_text(events, f'{uid}:{first_text_idx}', ts, '\n'.join(queued_texts),
-                                              origin_kind=okind, is_meta=is_meta, source='claude', new_user=True), start) or target_ev
+                                              origin_kind=okind, is_meta=is_meta, source='claude', new_user=True,
+                                              session_repo=session_repo,
+                                              bg_state=(by_id, bg_tasks, stopped_tasks, origins, start),
+                                              allow_bg_update=allow_bg_update, bg_fallbacks=bg_fallbacks), start) or target_ev
                 if inlined_imgs:
                     rec_imgs.extend(inlined_imgs)
                 _touch_origin(origins, _attach_record_images(events, f'{uid}:img', ts, rtype, rec_imgs,

@@ -2964,7 +2964,8 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   flex-direction: column;
 }
 .chat-run-sum,
-.chat-step-sum {
+.chat-step-sum,
+.chat-meta-quiet-sum {
   list-style: none;
   cursor: pointer;
   display: flex;
@@ -2976,16 +2977,19 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   border-radius: 6px;
 }
 .chat-run-sum::-webkit-details-marker,
-.chat-step-sum::-webkit-details-marker {
+.chat-step-sum::-webkit-details-marker,
+.chat-meta-quiet-sum::-webkit-details-marker {
   display: none;
 }
 .chat-run-sum:focus-visible,
-.chat-step-sum:focus-visible {
+.chat-step-sum:focus-visible,
+.chat-meta-quiet-sum:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 .chat-run-sum svg,
-.chat-step-sum svg {
+.chat-step-sum svg,
+.chat-meta-quiet-sum svg {
   flex: none;
   width: 15px;
   height: 15px;
@@ -2995,11 +2999,13 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.chat-run-fold[open] > .chat-run-sum .chat-run-arrow {
+.chat-run-fold[open] > .chat-run-sum .chat-run-arrow,
+.chat-meta-quiet[open] > .chat-meta-quiet-sum .chat-run-arrow {
   transform: rotate(90deg);
 }
 .chat-run-label,
-.chat-step-label {
+.chat-step-label,
+.chat-meta-quiet-label {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -3007,7 +3013,8 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   white-space: nowrap;
 }
 .chat-run-fold[open] > .chat-run-sum .chat-run-label,
-.chat-step[open] > .chat-step-sum .chat-step-label {
+.chat-step[open] > .chat-step-sum .chat-step-label,
+.chat-meta-quiet[open] > .chat-meta-quiet-sum .chat-meta-quiet-label {
   white-space: normal;
   color: var(--chrome-text);
 }
@@ -3026,6 +3033,16 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 .chat-err {
   color: var(--bad);
+}
+.chat-stopped {
+  color: var(--chrome-muted);
+}
+.chat-meta-quiet {
+  border-left: 2px solid var(--chrome-border);
+  padding-left: 10px;
+}
+.chat-meta-quiet > .chat-run-body > pre {
+  margin: 2px 0 8px 23px;
 }
 .chat-step.is-now > .chat-step-sum {
   color: var(--chrome-text);

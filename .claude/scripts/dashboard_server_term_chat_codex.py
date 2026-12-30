@@ -11,7 +11,6 @@ from dashboard_server_term_chat_media import (
     strip_image_markers,
 )
 from dashboard_server_term_chat_msg import (
-    _TASK_NOTIF_WHOLE_RE,
     _append_user_text,
     _attach_record_images,
     _flush_oversized_events,
@@ -21,29 +20,30 @@ from dashboard_server_term_chat_msg import (
     _meta_ev,
     _origin_kind,
     _oversized_events,
-    _parse_task_notification,
     _prompt_ev,
     _text_from_blocks,
     _touch_origin,
 )
 from dashboard_server_term_chat_step import (
+    _TASK_NOTIF_SEARCH_RE,
+    _TASK_NOTIF_WHOLE_RE,
     _as_input_obj,
     _first_str,
     _iso_ts,
+    apply_bg_completion,
     clean_codex_exec_output,
     compacted_meta,
+    extract_bg_task_ids,
     extract_question_text,
+    extract_stopped_task_id,
     finalize_pending_steps,
     is_codex_exec_output,
+    parse_task_notification_info,
     strip_codex_startup_blocks,
 )
 
 _TURN_END_EVENTS = frozenset({'task_complete', 'turn_complete', 'turn_aborted'})
 _CODEX_EXEC_TOOLS = frozenset({'exec', 'exec_command', 'shell'})
-_TASK_NOTIF_SEARCH_RE = re.compile(
-    r'<task-notification\b[^>]*>(?:(?!<task-notification\b)[\s\S])*</task-notification>',
-    re.IGNORECASE,
-)
 _CODEX_IMAGE_TAG_RE = re.compile(
     r'(<image\b(?=[^>]*\b(?:name|path)\s*=)(?:[^>]*?\bpath\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s/>]+)))?[^>]*>)'
     r'|(</image\s*>)',
@@ -144,9 +144,13 @@ def _pick_wait_target(tin, last_exec_id, exec_ids):
 
 
 def _codex_context_from_history(read_before, end_off, records):
-    """Recover Codex exec call ids, last exec id, and pending wait targets before end_off."""
+    """Recover Codex exec call ids, last exec id, pending wait targets, and bg task mappings before end_off."""
     needs = False
+    needs_bg = False
+    saw_boundary = False
     for _, raw in records:
+        if b'task-notification' in raw:
+            needs_bg = True
         try:
             rec = json.loads(raw.decode('utf-8'))
         except (UnicodeDecodeError, ValueError):
@@ -156,16 +160,16 @@ def _codex_context_from_history(read_before, end_off, records):
         rtype = rec.get('type')
         payload = rec.get('payload') if isinstance(rec.get('payload'), dict) else {}
         ptype = payload.get('type')
-        if rtype == 'compacted' or (rtype == 'event_msg' and ptype in ({'task_started'} | _TURN_END_EVENTS)):
-            break
-        if rtype == 'response_item' and (
-            ptype in ('function_call_output', 'custom_tool_call_output')
-            or (ptype in ('function_call', 'custom_tool_call') and payload.get('name') == 'wait')
-        ):
-            needs = True
-            break
-    if not needs:
-        return set(), None, {}
+        if not needs and not saw_boundary:
+            if rtype == 'compacted' or (rtype == 'event_msg' and ptype in ({'task_started'} | _TURN_END_EVENTS)):
+                saw_boundary = True
+            elif rtype == 'response_item' and (
+                ptype in ('function_call_output', 'custom_tool_call_output')
+                or (ptype in ('function_call', 'custom_tool_call') and payload.get('name') == 'wait')
+            ):
+                needs = True
+    if not needs and not needs_bg:
+        return set(), None, {}, {}, set()
     win_recs, scan_end, batch = [], end_off, 64
     while scan_end > 0 and len(win_recs) < 4096:
         recs, _, _, next_start = read_before(scan_end, batch)
@@ -174,23 +178,25 @@ def _codex_context_from_history(read_before, end_off, records):
         win_recs = recs + win_recs
         scan_end = next_start
         stop = False
-        for _, raw in recs:
-            try:
-                rec = json.loads(raw.decode('utf-8'))
-            except (UnicodeDecodeError, ValueError):
-                continue
-            if not isinstance(rec, dict):
-                continue
-            payload = rec.get('payload') if isinstance(rec.get('payload'), dict) else {}
-            if rec.get('type') == 'compacted' or (
-                rec.get('type') == 'event_msg' and payload.get('type') in ({'task_started'} | _TURN_END_EVENTS)
-            ):
-                stop = True
-                break
+        if not needs_bg:
+            for _, raw in recs:
+                try:
+                    rec = json.loads(raw.decode('utf-8'))
+                except (UnicodeDecodeError, ValueError):
+                    continue
+                if not isinstance(rec, dict):
+                    continue
+                payload = rec.get('payload') if isinstance(rec.get('payload'), dict) else {}
+                if rec.get('type') == 'compacted' or (
+                    rec.get('type') == 'event_msg' and payload.get('type') in ({'task_started'} | _TURN_END_EVENTS)
+                ):
+                    stop = True
+                    break
         if stop:
             break
         batch = min(batch * 2, 4096)
     exec_ids, last_exec_id, wait_targets = set(), None, {}
+    bg_tasks, stopped_tasks = {}, set()
     for start, raw in win_recs:
         try:
             rec = json.loads(raw.decode('utf-8'))
@@ -209,6 +215,9 @@ def _codex_context_from_history(read_before, end_off, records):
             call_id = payload.get('call_id') or f'call-{start}'
             name = payload.get('name') or ''
             tin = payload.get('arguments') if ptype == 'function_call' else payload.get('input')
+            stid = extract_stopped_task_id(name, tin)
+            if stid:
+                stopped_tasks.add(stid)
             if name in _CODEX_EXEC_TOOLS:
                 exec_ids.add(call_id)
                 if name == 'exec':
@@ -218,12 +227,19 @@ def _codex_context_from_history(read_before, end_off, records):
                 if target_id:
                     wait_targets[call_id] = target_id
         elif rtype == 'response_item' and ptype in ('function_call_output', 'custom_tool_call_output'):
-            wait_targets.pop(payload.get('call_id') or f'call-{start}', None)
-    return exec_ids, last_exec_id, wait_targets
+            raw_cid = payload.get('call_id') or f'call-{start}'
+            call_id = wait_targets.pop(raw_cid, raw_cid)
+            raw_out = payload.get('output')
+            out_txt = raw_out.get('output', '') if isinstance(raw_out, dict) and isinstance(raw_out.get('output'), str) else _text_from_blocks(raw_out)
+            for tid in extract_bg_task_ids(payload, out_txt):
+                bg_tasks[tid] = call_id
+    return exec_ids, last_exec_id, wait_targets, bg_tasks, stopped_tasks
 
 
 def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_media_bytes=None, origins=None,
-                     exec_ids_in=None, last_exec_in=None, wait_targets_in=None):
+                     exec_ids_in=None, last_exec_in=None, wait_targets_in=None,
+                     bg_tasks_in=None, stopped_tasks_in=None, session_repo=None,
+                     allow_bg_update=False, bg_fallbacks=None):
     events, by_id, seen_ev, seen_ri, tag = [], {}, {}, {}, src_tag('codex', file_id)
     ev_aliases, ri_aliases = {}, {}
     over_pairs = sorted(zip((s for s, _ in oversized), _oversized_events(oversized)), key=lambda x: x[0])
@@ -231,6 +247,8 @@ def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_m
     exec_ids = set(exec_ids_in or ())
     last_exec_id = last_exec_in
     wait_targets = dict(wait_targets_in or {})
+    bg_tasks = dict(bg_tasks_in or {})
+    stopped_tasks = set(stopped_tasks_in or ())
     for start, raw in records:
         over_idx = _flush_oversized_events(events, over_pairs, over_idx, origins, start)
         try:
@@ -294,7 +312,10 @@ def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_m
                     if kind == 'user':
                         target_ev = _touch_origin(origins, _append_user_text(events, f'codex:u:{start}', ts, text,
                                                       origin_kind=_origin_kind(rec, payload),
-                                                      is_meta=bool(payload.get('isMeta') or rec.get('isMeta')), source='codex'), start)
+                                                      is_meta=bool(payload.get('isMeta') or rec.get('isMeta')), source='codex',
+                                                      session_repo=session_repo,
+                                                      bg_state=(by_id, bg_tasks, stopped_tasks, origins, start),
+                                                      allow_bg_update=allow_bg_update, bg_fallbacks=bg_fallbacks), start)
                     else:
                         target_ev = {'id': f'codex:{kind[0]}:{start}', 'kind': kind, 'rev': 1, 'role': role, 'ts': ts, 'text': text}
                         events.append(target_ev)
@@ -332,18 +353,31 @@ def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_m
                 if kind == 'user':
                     target_ev = _touch_origin(origins, _append_user_text(events, payload.get('id') or f'codex:m:{start}', ts, text,
                                                   origin_kind=_origin_kind(rec, payload),
-                                                  is_meta=bool(payload.get('isMeta') or rec.get('isMeta')), source='codex'), start)
+                                                  is_meta=bool(payload.get('isMeta') or rec.get('isMeta')), source='codex',
+                                                  session_repo=session_repo,
+                                                  bg_state=(by_id, bg_tasks, stopped_tasks, origins, start),
+                                                  allow_bg_update=allow_bg_update, bg_fallbacks=bg_fallbacks), start)
                 elif kind == 'meta':
                     stripped = strip_codex_startup_blocks(text.strip(), _match_balanced_end)
                     if stripped:
                         if _TASK_NOTIF_WHOLE_RE.fullmatch(stripped):
-                            title, detail = _parse_task_notification(stripped)
-                            events.append(_meta_ev(payload.get('id') or f'codex:m:{start}', ts, 'task-notification', title, detail, role=role or 'system'))
+                            info = parse_task_notification_info(stripped)
+                            apply_bg_completion(
+                                events, by_id, bg_tasks, stopped_tasks, origins, start,
+                                payload.get('id') or f'codex:m:{start}', ts, info,
+                                meta_fn=lambda *a, _role=role, **kw: _meta_ev(*a, role=_role or 'system', **kw),
+                                touch_fn=_touch_origin, allow_bg_update=allow_bg_update, bg_fallbacks=bg_fallbacks,
+                            )
                         elif role == 'developer':
                             notif = _TASK_NOTIF_SEARCH_RE.search(stripped)
                             if notif:
-                                title, detail = _parse_task_notification(notif.group(0))
-                                events.append(_meta_ev(payload.get('id') or f'codex:m:{start}', ts, 'task-notification', title, detail, role=role))
+                                info = parse_task_notification_info(notif.group(0))
+                                apply_bg_completion(
+                                    events, by_id, bg_tasks, stopped_tasks, origins, start,
+                                    payload.get('id') or f'codex:m:{start}', ts, info,
+                                    meta_fn=lambda *a, _role=role, **kw: _meta_ev(*a, role=_role, **kw),
+                                    touch_fn=_touch_origin, allow_bg_update=allow_bg_update, bg_fallbacks=bg_fallbacks,
+                                )
                         else:
                             events.append(_meta_ev(payload.get('id') or f'codex:m:{start}', ts, 'message', stripped, role=role or 'system'))
                 else:
@@ -374,6 +408,9 @@ def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_m
                     if target_id:
                         wait_targets[call_id] = target_id
                 else:
+                    stid = extract_stopped_task_id(name, tin)
+                    if stid:
+                        stopped_tasks.add(stid)
                     _touch_origin(origins, _merge_tool_event(events, by_id, call_id, ts=ts, tool=name, tool_input=tin, rev=1), start)
                     if name in _CODEX_EXEC_TOOLS:
                         exec_ids.add(call_id)
@@ -393,6 +430,8 @@ def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_m
                 if is_wait or call_id in exec_ids or (target_ev and target_ev.get('tool') in _CODEX_EXEC_TOOLS) or is_codex_exec_output(out):
                     out, out_err = clean_codex_exec_output(out)
                     is_err = is_err or out_err
+                for tid in extract_bg_task_ids(payload, out):
+                    bg_tasks[tid] = call_id
                 _touch_origin(origins, _merge_tool_event(events, by_id, call_id, ts=ts, output=out,
                                   is_error=is_err, rev=2, images=out_imgs), start)
         _mark_new_origins(events, origins, start)
