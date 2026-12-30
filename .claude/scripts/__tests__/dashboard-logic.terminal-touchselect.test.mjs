@@ -518,7 +518,7 @@ test('Copy button success/refusal, tap dismiss, scroll tracking, and clearing tr
     const actions = {
       setText() {}, setErr() {}, focusQuiet() {}, focusEntry() {}, renderChrome() {}, fitAndResize() {}, fitVisibleEntries() {},
       syncPanesInert() {}, showNotice() {}, fetchJson: async () => ({ lines: [] }),
-      isPulseSheetOpen: () => false, canStartFreshForeman: () => false, isStartingFresh: () => false,
+      isPulseSheetOpen: () => false, canStartFresh: () => false, isStartingFresh: () => false,
     };
     const termUi = env.window.DASH_TERM_UI.createTermUi({ els, state, actions });
 

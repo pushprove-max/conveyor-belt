@@ -394,7 +394,7 @@
       const canRetry = info.kind === 'disconnected' || info.kind === 'error';
       ctx.els.btnReconnect.hidden = !(canRetry && info.showReconnect);
       ctx.els.btnUnlockReconnect.hidden = !(canRetry && info.showUnlock);
-      const canFresh = info.kind === 'exited' && ctx.actions.canStartFreshForeman(session);
+      const canFresh = info.kind === 'exited' && ctx.actions.canStartFresh(session);
       ctx.els.btnBannerNew.hidden = !canFresh;
       ctx.els.btnBannerNew.disabled = !canFresh || ctx.actions.isStartingFresh(session);
       ctx.els.btnBannerEnd.hidden = info.kind !== 'exited';
@@ -807,7 +807,7 @@
       if (entry) actions.retryEntry(entry);
     });
     els.btnUnlockReconnect.addEventListener('click', actions.openUnlockModal);
-    els.btnBannerNew.addEventListener('click', () => actions.startFreshForeman(activeSessionOf(state)));
+    els.btnBannerNew.addEventListener('click', () => actions.startFresh(activeSessionOf(state)));
     els.btnBannerEnd.addEventListener('click', () => handleBannerEnd(ctx));
     els.btnBannerClose.addEventListener('click', () => {
       const entry = activeEntryOf(state);

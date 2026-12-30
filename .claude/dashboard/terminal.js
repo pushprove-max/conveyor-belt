@@ -26,6 +26,7 @@
       window.DASH_TERM_MODALS.collectTakeoverEls(byId),
       window.DASH_TERM_PULSE.collectPulseEls(byId),
       window.DASH_TERM_SPLIT.collectSplitEls(byId),
+      window.DASH_TERM_EXITED.collectExitedEls(byId),
       window.DASH_TERM_DISPLAY.collectAllEls(byId),
     );
   }
@@ -38,6 +39,7 @@
   let termModals = null;
   let termPulse = null;
   let termSplit = null;
+  let termExited = null;
   let termDesktop = null;
   const { loadTerms, invalidate, lock, syncPolling } = window.DASH_TERM_STATUS.watchTerms(
     state, fetchJson, readTerms, rows => termChrome.updateActivity(rows), () => termChrome.syncNotice(),
@@ -103,6 +105,7 @@
     termChrome.renderRail();
     termChrome.renderEmptyState();
     termChrome.renderStatusBar();
+    if (termExited) termExited.syncClearExited();
     if (termUi) termUi.syncToolbar();
     if (termPulse) termPulse.syncScopeUi();
   }
@@ -945,18 +948,19 @@
       fitVisibleEntries,
       syncPanesInert,
       openUnlockModal: () => termModals.openUnlockModal(),
-      canStartFreshForeman: (session) => termModals.canStartFreshForeman(session),
-      isStartingFresh: (session) => termModals.isStartingFresh(session),
-      startFreshForeman: (session) => termModals.startFreshForeman(session),
+      canStartFresh: (s) => termExited.canStartFresh(s),
+      isStartingFresh: (s) => termExited.isStartingFresh(s),
+      startFresh: (s) => termExited.startFresh(s),
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
       syncMoreMenu: () => { if (termDesktop) termDesktop.syncMoreMenu(); },
       openDisplay: () => { if (termDesktop) termDesktop.openDisplay(); },
       copyAttachCommand: () => { if (termDesktop) return termDesktop.copyAttachCommand(); },
       resetActiveTerminal: () => { if (termDesktop) termDesktop.resetActiveTerminal(); },
       closeMenus: () => { if (termDesktop) termDesktop.closeMenus(); if (termSplit) termSplit.closeMenu(false); },
-      handleExtraEscape: () => Boolean((termSplit && termSplit.handleEscape()) || (termDesktop && termDesktop.handleEscape())),
+      handleExtraEscape: () => Boolean((termExited && termExited.handleEscape()) || (termSplit && termSplit.handleEscape()) || (termDesktop && termDesktop.handleEscape())),
     },
   });
+  termExited = window.DASH_TERM_EXITED.createTermExited({ els, state, actions: { focusQuiet, postJson, loadTerms, renderChrome, showNotice, activateSession } });
   termDesktop = window.DASH_TERM_DISPLAY.attachDesktop({
     els, state,
     actions: { setText, showNotice, focusQuiet, focusEntry, focusSplitPane, fitVisibleEntries, pasteClipboard: () => { if (termUi) termUi.pasteClipboard(); }, isHistoryOpen: () => Boolean(termUi && termUi.isHistoryOpen()), isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()), shouldFocusTerminal: () => (termUi ? termUi.shouldFocusTerminal() : !window.DASH_TERM_UI.isTouchViewport(window)) },

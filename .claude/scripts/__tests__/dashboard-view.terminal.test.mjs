@@ -3984,11 +3984,12 @@ test('pruning active tab B on focus reconnects idle tab A promoted by applyCapab
   }
 });
 
-// Bug it catches (#3776): an exited Foreman pane offered only End session with no way to relaunch with --new.
-test('exited Foreman banner shows Start fresh and posts new:true while keeping shell-local hidden', async () => {
+// Bug it catches (#3776, #4504): an exited Foreman pane offered only End session with no way to relaunch with --new,
+// or unknown external sessions exposed Start fresh.
+test('exited Foreman banner shows Start fresh and posts new:true while keeping external hidden', async () => {
   const sessions = [
     { id: 'fm-dead', kind: 'foreman', repo: 'api', cli: 'codex', label: 'api foreman (codex)', dead: true, exitStatus: 1 },
-    { id: 'sh-dead', kind: 'shell-local', repo: 'api', label: 'api shell', dead: true, exitStatus: 1 },
+    { id: 'ext-dead', kind: 'external', repo: 'api', label: 'external pane', dead: true, exitStatus: 1 },
   ];
   const created = { id: 'fm-fresh', kind: 'foreman', repo: 'api', cli: 'codex', label: 'api foreman (codex)', new: true };
   const posts = [];
@@ -4011,8 +4012,8 @@ test('exited Foreman banner shows Start fresh and posts new:true while keeping s
   });
   try {
     const { doc, sockets } = page;
-    // Non-Foreman exited session hides Start fresh.
-    doc.querySelector('#srail-list .sitem[data-session-id="sh-dead"]').click();
+    // Unknown external exited session hides Start fresh.
+    doc.querySelector('#srail-list .sitem[data-session-id="ext-dead"]').click();
     await settle();
     assert.equal(doc.getElementById('btn-banner-new').hidden, true);
     assert.equal(doc.getElementById('btn-banner-end').hidden, false);
@@ -7612,6 +7613,142 @@ test('More Send key closes #more-menu and async copy suppresses notices after ta
     await settle();
     assert.equal(notice.hidden, true);
     assert.equal(noticeText.textContent, '');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4504): Start fresh stayed hidden or posted the wrong payload for exited Foremen,
+// Fast lanes, Research lanes, local shells, or remote build-host shells.
+test('Start fresh launches replacements for exited Foreman, Fast lane, Research lane, local shell, and remote shell', async () => {
+  const sessions = [
+    { id: 's-fm', kind: 'foreman', repo: 'api', cli: 'claude', mode: 'yolo', label: 'api foreman (claude)', dead: true, exitStatus: 0 },
+    { id: 's-fast', kind: 'lane-fast', repo: 'api', cli: 'codex', mode: 'yolo', label: 'api fast lane (codex)', dead: true, exitStatus: 0 },
+    { id: 's-res', kind: 'lane-research', repo: 'api', cli: 'claude', mode: 'auto', label: 'api research lane (claude)', dead: true, exitStatus: 1 },
+    { id: 's-loc', kind: 'shell-local', repo: 'api', label: 'api shell', dead: true, exitStatus: 130 },
+    { id: 'host-ct-rem', kind: 'shell-host', repo: 'api', host: 'buildbox', label: 'api (buildbox shell)', dead: true, exitStatus: 2 },
+  ];
+  const expected = [
+    ['s-fm', { kind: 'foreman', repo: 'api', cli: 'claude', new: true, mode: 'yolo' }],
+    ['s-fast', { kind: 'lane-fast', repo: 'api', cli: 'codex', mode: 'yolo' }],
+    ['s-res', { kind: 'lane-research', repo: 'api', cli: 'claude', mode: 'auto' }],
+    ['s-loc', { kind: 'shell-local', repo: 'api' }],
+    ['host-ct-rem', { kind: 'shell-host', repo: 'api' }],
+  ];
+  const createdPayloads = [];
+  let seq = 0;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url.endsWith('/history?lines=2000') && method === 'GET') {
+        return jsonResp({ lines: ['done'], historySize: 0, alternateOn: false });
+      }
+      if (url === '/api/terms' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        createdPayloads.push(body);
+        seq += 1;
+        return jsonResp({ id: `s-new-${seq}`, ...body, label: `new ${seq}`, dead: false, exitStatus: null }, 201);
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok', expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc } = page;
+    for (const [sid] of expected) {
+      doc.querySelector(`#srail-list .sitem[data-session-id="${sid}"]`).click();
+      await settle();
+      await settle();
+      const btn = doc.getElementById('btn-banner-new');
+      assert.equal(btn.hidden, false, `Start fresh should be visible for ${sid}`);
+      assert.equal(btn.disabled, false, `Start fresh should be enabled for ${sid}`);
+      btn.click();
+      await settle();
+      await settle();
+    }
+    assert.deepEqual(createdPayloads, expected.map(([, p]) => p));
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4504): Clear exited stayed visible at 0 dead sessions, Cancel sent a request, Remove N
+// failed to post to /api/terms/prune and refresh, or skipped sessions were silently ignored.
+test('Clear exited hides at zero, confirms inline without sending on Cancel, posts prune, refreshes, and reports skipped', async () => {
+  let sessions = [
+    { id: 's-live', kind: 'shell-local', repo: 'api', label: 'api live', dead: false, exitStatus: null },
+  ];
+  const pruneCalls = [];
+  let getCount = 0;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        getCount += 1;
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/prune' && method === 'POST') {
+        pruneCalls.push(JSON.parse(opts.body));
+        sessions = [{ id: 's-live', kind: 'shell-local', repo: 'api', label: 'api live', dead: false, exitStatus: null }];
+        return jsonResp({ killed: ['s-d1'], skipped: [{ sessionId: 's-d2', reason: 'live' }] });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc } = page;
+    const trigger = doc.getElementById('btn-clear-exited');
+    const pop = doc.getElementById('clear-exited-pop');
+    assert.equal(trigger.hidden, true);
+    assert.equal(pop.hidden, true);
+
+    sessions = [
+      { id: 's-live', kind: 'shell-local', repo: 'api', label: 'api live', dead: false, exitStatus: null },
+      { id: 's-d1', kind: 'lane-fast', repo: 'api', cli: 'claude', label: 'api fast lane (claude)', dead: true, exitStatus: 0 },
+      { id: 's-d2', kind: 'shell-local', repo: 'api', label: 'api shell', dead: true, exitStatus: 130 },
+    ];
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    await settle();
+    assert.equal(trigger.hidden, false);
+    assert.equal(trigger.textContent, 'Clear exited (2)');
+    assert.equal(pop.hidden, true);
+
+    trigger.click();
+    assert.equal(pop.hidden, false);
+    assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+    assert.equal(doc.getElementById('clear-exited-title').textContent, 'Remove 2 exited sessions?');
+    assert.equal(doc.getElementById('btn-clear-exited-confirm').textContent, 'Remove 2');
+    const rows = [...doc.querySelectorAll('#clear-exited-list li')].map((li) => li.textContent);
+    assert.equal(rows.length, 2);
+    assert.match(rows[0], /exit 0$/);
+    assert.match(rows[1], /exit 130$/);
+
+    doc.getElementById('btn-clear-exited-cancel').click();
+    assert.equal(pop.hidden, true);
+    assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+    assert.equal(pruneCalls.length, 0);
+
+    trigger.click();
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(pop.hidden, true);
+    assert.equal(pruneCalls.length, 0);
+
+    trigger.click();
+    const getsBefore = getCount;
+    doc.getElementById('btn-clear-exited-confirm').click();
+    await settle();
+    await settle();
+    assert.deepEqual(pruneCalls, [{ sessionIds: ['s-d1', 's-d2'] }]);
+    assert.equal(pop.hidden, true);
+    assert.equal(getCount, getsBefore + 1);
+    assert.equal(trigger.hidden, true);
+    assert.match(doc.getElementById('term-notice-text').textContent, /Cleared 1 exited session; kept 1 \(live\)\./);
   } finally {
     page.close();
   }

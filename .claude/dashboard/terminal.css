@@ -596,6 +596,48 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   gap: 4px;
 }
 
+.clear-exited-pop {
+  margin-bottom: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--chrome-2);
+  border: 1px solid var(--chrome-border);
+  font-size: 11.5px;
+  color: var(--chrome-text);
+}
+
+.clear-exited-pop ul {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.clear-exited-pop li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--chrome-bg);
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+
+.clear-exited-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.clear-exited-acts .btn-danger:hover:not(:disabled) {
+  background: var(--bad-bg);
+  color: var(--bad);
+  border-color: var(--bad);
+}
+
 .quick-btn {
   display: flex;
   align-items: center;

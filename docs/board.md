@@ -413,9 +413,12 @@ shows the host name, **remote** or **local**.
   If the connection fails to open, the **Error.** banner shows the error and offers **Retry**.
 - Exited panes stay open in `conveyor-term` with their last output and exit code until you select **End session**. If a
   command exits while a terminal is open, the status updates to **Exited** (with the exit code when known) and shows the
-  **Session exited** banner. When terminals are unlocked, the banner for an exited Foreman pane also offers
-  **Start fresh** to start a new Foreman conversation (`--new`). In the left rail, exited sessions show an **exited**
-  badge. If a session is no longer
+  **Session exited** banner. When terminals are unlocked, the banner for an exited Foreman, Fast lane, Research lane,
+  local shell, or remote build-host shell also offers **Start fresh** to launch a replacement session with its stored
+  project, kind, CLI, and mode (with `--new` for a Foreman). In the left rail, exited sessions show an **exited**
+  badge. When at least one exited session is listed, the rail footer shows **Clear exited (N)**; select it to open an
+  inline confirmation list, then select **Remove N** to remove only sessions whose panes are all exited (live, mixed,
+  or restarted sessions are kept). If a session is no longer
   in `conveyor-term`, the banner reads **Session ended.** and offers **Close**.
 - Focusing or showing `/terminal` reloads the session list and closes tabs whose session is gone, including a tab
   showing the **Session ended.** banner.

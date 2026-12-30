@@ -45,6 +45,7 @@
 <script defer src="/terminal-modals.js"></script>
 <script defer src="/terminal-pulse.js"></script>
 <script defer src="/terminal-split.js"></script>
+<script defer src="/terminal-exited.js"></script>
 <script defer src="/terminal-viewport.js"></script>
 <script defer src="/terminal.js"></script>
 </head>
@@ -126,7 +127,16 @@
       <div id="rail-result" role="status"></div>
       <div class="srail-list" id="srail-list"></div>
       <div class="srail-foot">
+        <div class="clear-exited-pop" id="clear-exited-pop" role="region" aria-label="Clear exited confirmation" hidden>
+          <strong id="clear-exited-title"></strong>
+          <ul id="clear-exited-list"></ul>
+          <div class="clear-exited-acts">
+            <button type="button" class="tbtn" id="btn-clear-exited-cancel">Cancel</button>
+            <button type="button" class="tbtn btn-danger" id="btn-clear-exited-confirm">Remove</button>
+          </div>
+        </div>
         <button type="button" class="quick-btn" id="btn-rail-new"><span>+ New terminal</span><span>⌘</span></button>
+        <button type="button" class="quick-btn" id="btn-clear-exited" aria-expanded="false" aria-controls="clear-exited-pop" hidden>Clear exited (0)</button>
         <button type="button" class="quick-btn" id="btn-rail-hide"><span>Hide rail</span><span>◧</span></button>
       </div>
     </aside>

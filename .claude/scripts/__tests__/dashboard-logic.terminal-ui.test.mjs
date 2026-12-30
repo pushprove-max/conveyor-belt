@@ -16,6 +16,17 @@ const WS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'termina
 const STATE_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-state.js'), 'utf8');
 const PASTE_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-paste.js'), 'utf8');
 const SPLIT_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-split.js'), 'utf8');
+const EXITED_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-exited.js'), 'utf8');
+
+function loadExited() {
+  const window = {};
+  new Function('window', PREFS_SRC)(window);
+  new Function('window', SRC)(window);
+  new Function('window', SETUP_SRC)(window);
+  new Function('window', MODALS_SRC)(window);
+  new Function('window', EXITED_SRC)(window);
+  return window.DASH_TERM_EXITED;
+}
 
 function loadUi() {
   const window = {};
@@ -458,19 +469,77 @@ test('syncPolicyFields keeps policySubmit disabled and blocks second submit whil
   assert.equal(els.policyError.textContent, 'save failed');
 });
 
-// Bug it catches (#3776): /terminal offered no Start fresh eligibility rule for exited Foreman recovery.
-test('canStartFreshForeman allows only unlocked foreman sessions with a valid agent CLI and repo', () => {
-  const modals = loadModals();
+// Bug it catches (#4504): Start fresh only handled Foremen or sent forbidden fields (cli/mode on shells,
+// mode=yolo on non-Claude Foremen, or mode on shell-local Fast lanes).
+test('canStartFresh and buildStartFreshPayload cover foreman, lanes, local shells, and remote shells', () => {
+  const exited = loadExited();
   const unlocked = { unlocked: true };
   for (const cli of ['claude', 'codex', 'opencode', 'antigravity']) {
-    assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'foreman', repo: 'api', cli }), true);
+    assert.equal(exited.canStartFresh(unlocked, { kind: 'foreman', repo: 'api', cli }), true);
+    assert.deepEqual(
+      exited.buildStartFreshPayload({ kind: 'foreman', repo: 'api', cli, mode: 'auto' }),
+      { kind: 'foreman', repo: 'api', cli, new: true, mode: 'auto' },
+    );
   }
-  assert.equal(modals.canStartFreshForeman({ unlocked: false }, { kind: 'foreman', repo: 'api', cli: 'codex' }), false);
-  assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'shell-local', repo: 'api', cli: 'codex' }), false);
-  assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'foreman', repo: '', cli: 'codex' }), false);
-  assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'foreman', repo: 'api', cli: 'shell-local' }), false);
-  assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'foreman', repo: 'api', cli: 'bash' }), false);
-  assert.equal(modals.canStartFreshForeman(unlocked, null), false);
+  assert.deepEqual(
+    exited.buildStartFreshPayload({ kind: 'foreman', repo: 'api', cli: 'claude', mode: 'yolo' }),
+    { kind: 'foreman', repo: 'api', cli: 'claude', new: true, mode: 'yolo' },
+  );
+  assert.deepEqual(
+    exited.buildStartFreshPayload({ kind: 'foreman', repo: 'api', cli: 'codex', mode: 'yolo' }),
+    { kind: 'foreman', repo: 'api', cli: 'codex', new: true },
+  );
+  assert.deepEqual(
+    exited.buildStartFreshPayload({ kind: 'lane-fast', repo: 'api', cli: 'codex', mode: 'yolo' }),
+    { kind: 'lane-fast', repo: 'api', cli: 'codex', mode: 'yolo' },
+  );
+  assert.deepEqual(
+    exited.buildStartFreshPayload({ kind: 'lane-fast', repo: 'api', cli: 'shell-local', mode: 'yolo' }),
+    { kind: 'lane-fast', repo: 'api', cli: 'shell-local' },
+  );
+  assert.deepEqual(
+    exited.buildStartFreshPayload({ kind: 'lane-research', repo: 'api', cli: 'claude', mode: 'auto' }),
+    { kind: 'lane-research', repo: 'api', cli: 'claude', mode: 'auto' },
+  );
+  assert.deepEqual(
+    exited.buildStartFreshPayload({ kind: 'shell-local', repo: 'api', cli: 'bash', mode: 'yolo' }),
+    { kind: 'shell-local', repo: 'api' },
+  );
+  assert.deepEqual(
+    exited.buildStartFreshPayload({ kind: 'shell-host', repo: 'api', cli: 'ssh', mode: 'yolo' }),
+    { kind: 'shell-host', repo: 'api' },
+  );
+  assert.equal(exited.canStartFresh({ unlocked: false }, { kind: 'foreman', repo: 'api', cli: 'codex' }), false);
+  assert.equal(exited.canStartFresh(unlocked, { kind: 'shell-local', repo: '' }), false);
+  assert.equal(exited.canStartFresh(unlocked, { kind: 'foreman', repo: 'api', cli: 'shell-local' }), false);
+  assert.equal(exited.canStartFresh(unlocked, { kind: 'lane-research', repo: 'api', cli: 'shell-local' }), false);
+  assert.equal(exited.canStartFresh(unlocked, { kind: 'external', repo: 'api', cli: 'claude' }), false);
+  assert.equal(exited.canStartFresh(unlocked, null), false);
+});
+
+// Bug it catches (#4504): Clear exited label/heading/exit status/skipped notice formatting regressed.
+test('terminal-exited pure helpers filter dead sessions and format Clear exited copy and prune notices', () => {
+  const exited = loadExited();
+  const list = [
+    { id: 's1', dead: true, exitStatus: 0 },
+    { id: 's2', dead: false, exitStatus: null },
+    { id: 's3', dead: true, exitStatus: null },
+  ];
+  assert.deepEqual(exited.deadSessions(list).map((s) => s.id), ['s1', 's3']);
+  assert.equal(exited.clearExitedLabel(2), 'Clear exited (2)');
+  assert.equal(exited.clearExitedHeading(1), 'Remove 1 exited session?');
+  assert.equal(exited.clearExitedHeading(2), 'Remove 2 exited sessions?');
+  assert.equal(exited.clearExitedExitText(list[0]), 'exit 0');
+  assert.equal(exited.clearExitedExitText(list[2]), 'exited');
+  assert.equal(exited.formatPruneNotice({ killed: ['s1'], skipped: [] }), '');
+  assert.equal(
+    exited.formatPruneNotice({ killed: ['s1'], skipped: [{ sessionId: 's3', reason: 'live' }] }),
+    'Cleared 1 exited session; kept 1 (live).',
+  );
+  assert.equal(
+    exited.formatPruneNotice({ killed: [], skipped: [{ sessionId: 's1', reason: 'mixed' }, { sessionId: 's3', reason: 'live' }] }),
+    'No exited sessions removed; kept 2 (mixed, live).',
+  );
 });
 
 // Bug it catches (#3780 slice 2): remote-only repos left shell-local enabled/selected and offered

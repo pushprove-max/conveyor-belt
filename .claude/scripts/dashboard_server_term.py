@@ -26,6 +26,7 @@ import dashboard_server_term_host as _term_host
 import dashboard_server_term_image as _term_image
 import dashboard_server_term_lane as _term_lane
 import dashboard_server_term_policy as _term_policy
+import dashboard_server_term_prune as _term_prune
 import dashboard_server_term_state as _term_state
 import dashboard_server_term_upload as _term_upload
 import dashboard_server_term_ws as _term_ws
@@ -35,6 +36,7 @@ TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}
 TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId}
 TERM_CREATE_BODY = 1024   # POST /api/terms: {kind, repo, cli?, mode?, model?, effort?, takeover?, new?}
 TERM_KILL_BODY = 1024     # POST /api/terms/kill: {sessionId}
+TERM_PRUNE_BODY = 16384   # POST /api/terms/prune: {sessionIds: [...]}
 TERM_POLICY_BODY = 1024   # POST /api/terms/policy: {mode, owner?, origin?, code?}
 TERM_HISTORY_LINES = frozenset({'2000', '10000'})
 TERM_TMUX_TIMEOUT = 10    # seconds for a local conveyor-term tmux control command
@@ -577,6 +579,7 @@ _TERM_POST_ROUTES = {
     '/api/terms/perf': ('term-perf', lambda s, u, st: s.terms_perf(u, st)),
     '/api/terms': ('term-create', lambda s, u, st: s.terms_create(u, st)),
     '/api/terms/kill': ('term-kill', lambda s, u, st: s.terms_kill(u, st)),
+    '/api/terms/prune': ('term-prune', lambda s, u, st: s.terms_prune(u, st)),
     '/api/terms/unlock': ('term-unlock', lambda s, u, _st: s.terms_unlock(u)),
     '/api/terms/lock': ('term-lock', lambda s, u, _st: s.terms_lock(u)),
     '/api/terms/ticket': ('term-ticket', lambda s, u, _st: s.terms_ticket(u)),
@@ -828,6 +831,10 @@ class Terms:
             return self.reply(e.code, str(e))
         self._term_audit('term-kill', user, grant['user'], result='ok', mode=grant['mode'], sessionId=session_id)
         return self.json_reply(200, res, {'Cache-Control': 'no-store'})
+
+    def terms_prune(self, user, store):
+        """POST /api/terms/prune {sessionIds}: remove only wholly dead tmux sessions after pane recheck."""
+        return _term_prune.handle_prune(self, user, store, TERM_PRUNE_BODY)
 
     def terms_unlock(self, user):
         """POST /api/terms/unlock {code?}: in local mode confirms Board auth; in admin-mfa validates
