@@ -116,6 +116,19 @@ async function serve(dir, { text, api }) {
       return;
     }
     if (rel === 'data.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(text); return; }
+    if (req.method === 'GET' && rel === 'me' && Object.hasOwn(api, 'api/me')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(api['api/me']));
+      return;
+    }
+    if (req.method === 'GET' && (rel === 'terminal' || rel === 'pulse')) {
+      const hf = path.resolve(dir, `${rel}.html`);
+      if (hf.startsWith(dir + path.sep) && fs.statSync(hf, { throwIfNoEntry: false })?.isFile()) {
+        res.writeHead(200, { 'content-type': 'text/html' });
+        fs.createReadStream(hf).pipe(res);
+        return;
+      }
+    }
     if (req.method === 'GET' && rel.startsWith('api/') && Object.hasOwn(api, rel)) {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(api[rel]));
@@ -147,7 +160,13 @@ const NOFEED = 'delete window.WebSocket;';
 const settle = (wait, broken) => `(async () => {
   const t = Date.now();
   const main = () => document.querySelector('main');
-  const drawn = () => main()?.dataset.drawn;
+  const tab = () => new URL(location.href).searchParams.get('tab');
+  const termReady = () => {
+    if (tab() !== 'terminal') return false;
+    const tv = document.getElementById?.('term-view'), fr = document.getElementById?.('term-frame');
+    return Boolean(tv && !tv.hidden && fr && fr.contentDocument?.readyState === 'complete' && fr.contentDocument.getElementById('btn-pulse'));
+  };
+  const drawn = () => main()?.dataset.drawn || (termReady() ? 'terminal/default' : '');
   const missingRow = () => main()?.querySelector('.panel:not([data-ct-off]) [data-missing]')?.dataset.missing;
   while (${wait && !broken} && !drawn() && !missingRow() && !main()?.querySelector('[data-state="error"]:not([data-ct-off])') && Date.now() - t < 20000)
     await new Promise((r) => setTimeout(r, 50));
@@ -155,10 +174,10 @@ const settle = (wait, broken) => `(async () => {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const height = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
   if (!${wait}) return { height };
-  const panels = window.DASH?.panels, tab = new URL(location.href).searchParams.get('tab');
+  const panels = window.DASH?.panels, curTab = tab();
   const tests = panels?.tests?.data, declined = panels?.declined?.data;
-  const missing = missingRow() || (tab === 'tests' && !tests?.testsRev && !Array.isArray(tests?.tests?.files) ? 'panels.tests.data.tests.files'
-    : tab === 'selfheals' && !declined?.healParts && !Array.isArray(declined?.heals) ? 'panels.declined.data.heals' : '');
+  const missing = missingRow() || (curTab === 'tests' && !tests?.testsRev && !Array.isArray(tests?.tests?.files) ? 'panels.tests.data.tests.files'
+    : curTab === 'selfheals' && !declined?.healParts && !Array.isArray(declined?.heals) ? 'panels.declined.data.heals' : '');
   const drawError = !!main()?.querySelector('.panel:not([data-ct-off]) [data-draw-error]');
   return { height, drawn: drawn(), missing, drawError, text: (main()?.innerText || document.body.innerText).trim() };
 })()`;
@@ -166,7 +185,66 @@ const settle = (wait, broken) => `(async () => {
 // origin than the page's own loopback one fails, both set before the page is asked for; a call the browser refuses
 // throws before Page.navigate, so the mockup is never shown with less, and its height is read from the layout, so
 // nothing runs in its page. Else (the page) its scripts run, and with wait it reads its snapshot as settle() says.
-async function shoot(b, url, name, width, { wait = false, inert = false } = {}) {
+const clickSpec = process.env.SHOTS_CLICK || '';
+const clickFor = (pi) => {
+  if (!clickSpec) return '';
+  const m = /^(\d+):([\s\S]+)$/.exec(clickSpec);
+  if (!m) return clickSpec;
+  return Number(m[1]) === pi ? m[2] : '';
+};
+const clickStep = (sel) => `(async () => {
+  const parts = ${JSON.stringify(sel)}.split('>>').map((s) => s.trim());
+  if (parts.length > 2 || parts.some((s) => !s)) throw new Error('invalid SHOTS_CLICK selector');
+  const docOf = () => {
+    if (parts.length === 1) return document;
+    const fr = document.querySelector(parts[0]);
+    return fr && fr.contentDocument?.readyState === 'complete' ? fr.contentDocument : null;
+  };
+  const btnSel = parts[parts.length - 1];
+  const t = Date.now();
+  let doc = null, btn = null;
+  while (Date.now() - t < 10000) {
+    doc = docOf();
+    btn = doc ? doc.querySelector(btnSel) : null;
+    if (btn) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  if (!btn) throw new Error('SHOTS_CLICK target not found: ' + ${JSON.stringify(sel)});
+  const prev = new Set(doc.querySelectorAll('iframe'));
+  const noticeEl = doc.getElementById('pulse-notice'), authEl = doc.getElementById('pulse-auth');
+  const noticeWasHidden = !noticeEl || noticeEl.hidden, authWasHidden = !authEl || authEl.hidden;
+  const pulsePane = doc.getElementById('pulse-pane'), pulseWasHidden = !pulsePane || pulsePane.hidden;
+  btn.click();
+  const openedPulse = Boolean(pulsePane && pulseWasHidden && !pulsePane.hidden);
+  const t2 = Date.now();
+  let ready = false;
+  while (Date.now() - t2 < 10000) {
+    const added = [...doc.querySelectorAll('iframe')].filter((f) => !prev.has(f));
+    const notice = doc.getElementById('pulse-notice'), auth = doc.getElementById('pulse-auth');
+    if (notice && !notice.hidden && (openedPulse || noticeWasHidden))
+      return { error: 'Pulse error: ' + (notice.innerText || notice.textContent || 'notice shown').trim() };
+    if (auth && !auth.hidden && (openedPulse || authWasHidden))
+      return { error: 'Pulse auth required: ' + (auth.innerText || auth.textContent || 'sign-in shown').trim() };
+    if (added.length && added.every((f) => {
+      const d = f.contentDocument;
+      return d?.readyState === 'complete' && ((d.querySelector('main')?.innerText || d.body?.innerText || '').trim().length > 0);
+    })) {
+      await added[0].contentDocument.fonts.ready;
+      ready = true;
+      break;
+    }
+    if (!openedPulse && !added.length) {
+      ready = true;
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  if (!ready) return { error: 'SHOTS_CLICK timed out waiting for iframe after ' + ${JSON.stringify(sel)} };
+  await document.fonts.ready;
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  return { height: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0) };
+})()`;
+async function shoot(b, url, name, width, { wait = false, inert = false, click = '' } = {}) {
   const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId: s } = await b.send('Target.attachToTarget', { targetId, flatten: true });
   await b.send('Page.enable', {}, s);
@@ -227,6 +305,17 @@ async function shoot(b, url, name, width, { wait = false, inert = false } = {}) 
       process.stderr.write(`shots: ${url} at ${width}px did not draw. ${keys.length ? 'Check snapshot keys ' + keys.join(', ') : ''}\n${view.text}\n${[...failures].join('\n')}\n`);
       await b.send('Target.closeTarget', { targetId });
       return broken ? 8 : 7;
+    }
+    if (click) {
+      const cr = await b.send('Runtime.evaluate', { expression: clickStep(click), awaitPromise: true, returnByValue: true }, s);
+      if (cr.exceptionDetails) throw new Error(`${url} click ${click}: ${cr.result.description || cr.exceptionDetails.text}`);
+      const clicked = cr.result.value || {};
+      if ((wait && broken) || clicked.error) {
+        process.stderr.write(`shots: ${url} at ${width}px click ${click} failed.${clicked.error ? ' ' + clicked.error : ''}\n${[...failures].join('\n')}\n`);
+        await b.send('Target.closeTarget', { targetId });
+        return broken ? 8 : 7;
+      }
+      tall = clicked.height;
     }
   }
   const h = Math.max(1, Math.min(H, Math.ceil(Number(tall) || 1)));
@@ -295,7 +384,7 @@ try {
       url = `http://127.0.0.1:${srv.address().port}/${encodeURIComponent(path.basename(file))}${at}`;
     }
     for (const w of W) {
-      const failure = await shoot(b, url, pname, w, pRun ? { wait: board } : { inert: true });
+      const failure = await shoot(b, url, pname, w, pRun ? { wait: board, click: clickFor(pi) } : { inert: true });
       if (failure) process.exitCode = Math.max(process.exitCode || 0, failure);
     }
   }

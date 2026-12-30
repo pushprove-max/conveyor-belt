@@ -102,8 +102,9 @@ a screenshot. Choose **Close** or press **Esc** to return to the card.
 the Board's top strip, before **Live Floor**, and opens by default on a bare Board address (without `?tab=`, `?view=`,
 `?notesOf=`, `?notes=`, `?declined=`, `?rule=`, `?group=`, `?list=`, or a `#` anchor). Switching to **Live Floor**,
 **Queue**, **3D View** or another tab keeps the Terminal frame mounted so active
-shells stay connected. Inside the Board, duplicate **Board** and **Pulse** links and the **Pulse** dock toggle stay
-hidden, and **Pop out ↗** opens the standalone page in a new tab with the active session (`?session=`). After a reload with no `session=` or `open=` query, the Terminal opens the last session you opened in that browser when it still exists. You can also open it from **Menu → Terminal** at
+shells stay connected. Inside the Board, duplicate **Board ↗** and **Pulse ↗** links stay hidden, **Pulse** opens the
+Pulse dock inside the Terminal tab (closed at start), and **Pop out ↗** opens the standalone page in a new tab with
+the active session (`?session=`). After a reload with no `session=` or `open=` query, the Terminal opens the last session you opened in that browser when it still exists. You can also open it from **Menu → Terminal** at
 1,380 pixels wide or less, or directly at `/terminal`, `/terminal/` or `/terminal.html`. Deep links also open the
 **New terminal** modal with a target selected:
 
@@ -240,7 +241,8 @@ shows the host name, **remote** or **local**.
   - **Ligatures** turns `@xterm/addon-ligatures` on or off. **Copy on select** copies selected text when the selection
     changes. **Option as Meta** maps macOS `Option` to `Meta` inside the terminal.
 - **More ▾** holds secondary actions so **Find**, **Upload**, **History**, **Split**, **Display**, and **Pulse**
-  (or **Pop out ↗** inside the Board) stay one click away. Open **More ▾** for **Send key**, **Alerts**, **Copy
+  (with **Pop out ↗** beside it inside the Board) stay one click away. Open **More ▾** for **Send key**, **Alerts**,
+  **Copy
   session ID**, **Copy attach command**, **Rename session…**, **Reset terminal**, and **Policy**.
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
@@ -528,7 +530,8 @@ shows the host name, **remote** or **local**.
 Select **Pulse** in the top bar, or open `/terminal?pulse=1`, to show the live [Pulse](units.md) view beside your
 terminals. The dock mounts an unsandboxed iframe of `/pulse` (Board, the actions tab, Belt, Needs, Landed, approvals
 and saved-log evidence). `/terminal` does not open a second live event feed of its own. When `/terminal` is embedded
-inside the Board tab, the **Pulse** toggle stays hidden and a saved dock state does not auto-open.
+inside the Board tab, the **Pulse** button stays beside **Pop out ↗** and a saved dock state does not auto-open; Pulse
+opens only when you select **Pulse**.
 
 - Switch between **All projects** and **This repo** (`/pulse?project=<repo>`) in the dock bar.
 - Drag the divider, or focus it and press arrow keys, to resize the dock between 280 and 560 pixels (capped at 45% of

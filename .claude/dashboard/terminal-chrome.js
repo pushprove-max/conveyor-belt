@@ -592,7 +592,7 @@
     document.getElementById('btn-popout').hidden = !embedded;
     if (!embedded) return;
     document.getElementById('btn-popout').href = popoutHref(null);
-    for (const el of document.querySelectorAll('.tbar .brand-mini, .tbar .nav-link, #btn-pulse')) {
+    for (const el of document.querySelectorAll('.tbar .brand-mini, .tbar .nav-link')) {
       el.hidden = true;
     }
   }
