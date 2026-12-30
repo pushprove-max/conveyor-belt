@@ -580,6 +580,31 @@ class UpdateRoutes(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(local_main, '.git', 'conveyor-engine.json')))
         self.assertFalse(os.path.exists(board_log))
 
+    def test_apply_without_target_omits_flag_and_skips_remote_wait_when_up_to_date(self):
+        # Bug caught (#4624 E1): POST /api/update/apply without target on two-machine SSH waited on stale
+        # self-update.json (or hung until timeout) when remote self-update apply printed "engine is up to date".
+        self._mock_host(target='user@buildbox', host='buildbox', engine='/remote/main')
+        steps = []
+
+        def fake_run(argv, _timeout, **_kw):
+            script = argv[-1]
+            if 'self-update apply' in script:
+                steps.append(script)
+                return _cp(argv, 0, f'conveyor: engine is up to date ({SHA_B[:7]})\n')
+            steps.append('unexpected-follow-up')
+            return _cp(argv, 1, '', f'unexpected: {argv}')
+
+        self._mock_run(fake_run)
+        r = dh.post('/api/update/apply', {'mode': 'idle'}, self.adm)
+        self.assertEqual(r.status, 202, r.text)
+        self.assertEqual(r.json()['target'], None)
+        self.assertEqual(len(steps), 1, steps)
+        self.assertIn('self-update apply', steps[0])
+        self.assertNotIn('--target', steps[0])
+        rs = _rulings()
+        self.assertEqual(len(rs), 1)
+        self.assertEqual(rs[0]['answer'], 'latest (machine, idle)')
+
 
 if __name__ == '__main__':
     unittest.main()

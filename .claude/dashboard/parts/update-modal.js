@@ -38,11 +38,6 @@
     } catch { return ''; }
   }
 
-  function applyBody(cu, mode) {
-    const sha = cu && cu.latest && typeof cu.latest.commit === 'string' ? cu.latest.commit : '';
-    return FULL_SHA_RE.test(sha) ? { target: sha, mode } : { mode };
-  }
-
   function armTwice(ctx, btn, tier, ask, onGo, disabled, disabledTitle) {
     if (disabled) {
       btn.disabled = true;
@@ -525,13 +520,13 @@
         nowB.type = 'button';
         nowB.dataset.act = 'update-apply-now';
         const ask = activeN > 0 ? `Click again to restart now (${activeN} active)` : 'Click again to restart now';
-        right.append(armTwice(ctx, nowB, 'spend', ask, () => ctx.postUpdate('api/update/apply', applyBody(cu, 'now'), 'Restarting to apply update.', { closeModal: true }), relBusy, 'Blocked while a release run is active.'));
+        right.append(armTwice(ctx, nowB, 'spend', ask, () => ctx.postUpdate('api/update/apply', { mode: 'now' }, 'Restarting to apply update.', { closeModal: true }), relBusy, 'Blocked while a release run is active.'));
       } else if (ctx.R.hasUpdate(cu) && !pin && state !== 'applying' && state !== 'off') {
         const nowB = h('button', 'btn btn-quiet btn-sm', 'Update now');
         nowB.type = 'button';
         nowB.dataset.act = 'update-apply-now';
         const ask = activeN > 0 ? `Click again to restart now (${activeN} active)` : 'Click again to restart now';
-        right.append(armTwice(ctx, nowB, 'spend', ask, () => ctx.postUpdate('api/update/apply', applyBody(cu, 'now'), 'Restarting to apply update.', { closeModal: true }), relBusy, 'Blocked while a release run is active.'));
+        right.append(armTwice(ctx, nowB, 'spend', ask, () => ctx.postUpdate('api/update/apply', { mode: 'now' }, 'Restarting to apply update.', { closeModal: true }), relBusy, 'Blocked while a release run is active.'));
         right.append(mk('Update when idle', 'apply-idle', true));
       } else if (state !== 'applying') {
         right.append(mk(ctx.isChecking() ? 'Checking…' : 'Check now', 'check', false, ctx.isChecking()));

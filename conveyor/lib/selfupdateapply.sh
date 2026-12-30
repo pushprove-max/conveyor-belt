@@ -855,7 +855,7 @@ _su_start_switch() { # <kind> <sha> <ver> <now:0|1> <autoPin:0|1> <by> <reason> 
 
 # `conveyor.sh self-update apply [--target <sha|tag>] [--now] [--auto]`
 selfupdate_apply() {
-  local target='' now=0 auto=0 pol chan='' ca='' sha='' ver='' run='' resolved='' order='' hskip='' src='' busy='' brc=0 from_ver=''
+  local target='' now=0 auto=0 pol chan='' ca='' ferr='' sha='' ver='' dv='' run='' resolved='' order='' hskip='' src='' busy='' brc=0 from_ver=''
   while [ $# -gt 0 ]; do
     case $1 in
       --target) [ $# -ge 2 ] || { echo "conveyor: --target requires a value" >&2; return 2; }; target=$2; shift 2 ;;
@@ -875,18 +875,29 @@ selfupdate_apply() {
   else
     chan=$(jq -r '.channel' <<<"$pol") || return 1
     ca=$(_su_cache_read "$(_su_cache_path)") || ca=''
-    if [ -n "$ca" ] && [ "$(jq -r '.channel' <<<"$ca")" = "$chan" ]; then
-      sha=$(jq -r '.latest.commit // empty' <<<"$ca")
-      ver=$(jq -r '.latest.version // empty' <<<"$ca")
-    fi
-    if [[ ! $sha =~ ^[0-9a-f]{40}$ ]]; then
-      ca=$(_su_fetch_latest "$chan" "$ca") || return 1
-      _su_cache_write "$(_su_cache_path)" "$ca" || { echo "conveyor: could not write update check cache" >&2; return 1; }
-      sha=$(jq -r '.latest.commit // empty' <<<"$ca")
-      ver=$(jq -r '.latest.version // empty' <<<"$ca")
-    fi
+    ca=$(_su_fetch_latest "$chan" "$ca") || return 1
+    ferr=$(jq -r '.error // ""' <<<"$ca") || return 1
+    [ -z "$ferr" ] || { echo "conveyor: update check ($chan) failed: $ferr" >&2; return 1; }
+    _su_cache_write "$(_su_cache_path)" "$ca" || { echo "conveyor: could not write update check cache" >&2; return 1; }
+    sha=$(jq -r '.latest.commit // empty' <<<"$ca")
+    ver=$(jq -r '.latest.version // empty' <<<"$ca")
     [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "conveyor: no target commit available on channel $chan" >&2; return 1; }
     [ -n "$ver" ] || ver=${sha:0:7}
+    if [ "$chan" = main ]; then
+      dv=$(_su_default_ver)
+      if [ -n "$dv" ]; then
+        if [ "$sha" = "$dv" ]; then
+          echo "conveyor: engine is up to date (${sha:0:7})"
+          return 0
+        fi
+        src=$(releaserepo 2>/dev/null || :)
+        order=$(p_commit_order "$sha" "$dv" "${VERSIONS:-}" "${HERE:+${HERE%/*}}" "$src")
+        if [ "$order" = older ]; then
+          echo "conveyor: engine is up to date (${sha:0:7} is older than default ${dv:0:7})"
+          return 0
+        fi
+      fi
+    fi
   fi
   if [ "$auto" = 1 ]; then
     run=$(_su_running_commit)

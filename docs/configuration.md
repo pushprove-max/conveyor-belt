@@ -2076,8 +2076,11 @@ Board's update pass and `self-update apply --auto` run `git merge-base --is-ance
 plugin repository (fetching the target into `mirror.git` first when local repositories do not hold it). If the target
 is an ancestor of the running commit, automatic update skips it with the reason `older`. If the commit order cannot be
 read (for example, the fetch fails, the history is shallow, or the running commit id is unavailable), automatic update
-skips it with the reason `unknown-order`. A manual `self-update apply` and `self-update rollback` can still target an
-older commit.
+skips it with the reason `unknown-order`. Without `--target`, `self-update apply` fetches the latest commit or release
+for `updates.channel` first instead of using the cached check result. If that fetch fails, it exits with the reason and
+changes nothing. On `channel: "main"`, if the fetched commit matches or is an ancestor of `default-version`,
+`self-update apply` without `--target` changes nothing and says the engine is up to date. `self-update apply --target`,
+`self-update pin`, and `self-update rollback` can still move to an older commit.
 
 An automatic update never enters the waiting drain or holds back a ready card. With `when: "idle"`, and inside
 `windowUtc` with `when: "window"`, `self-update apply --auto` reads every project in `host.json` first and checks again

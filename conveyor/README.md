@@ -4690,7 +4690,10 @@ Subcommands:
   A finished umbrella review does not count as an active card.
 - `self-update versions [--limit 20] [--json]`: makes no network calls. It merges local installs with cached releases
   and accepts `--limit` from `1` to `50`.
-- `self-update apply [--target <sha|tag>] [--now] [--auto]`: starts a detached five-phase switch. `--now` skips waiting
+- `self-update apply [--target <sha|tag>] [--now] [--auto]`: starts a detached five-phase switch. Without `--target`,
+  it fetches the latest commit or release for `updates.channel` first, exits with the reason and changes nothing if
+  the fetch fails, and on `main` changes nothing and says the engine is up to date when the fetched commit matches or
+  is an ancestor of `default-version`. `--now` skips waiting
   for cards when no release run is active. `--auto` returns `0` with no change when `updates.pin` is set, `updates.mode`
   is not `auto`, the machine already runs the target, the target is an ancestor of the running commit
   (`older`), the commit order cannot be read (`unknown-order`), or the last entry for that target in

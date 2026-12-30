@@ -103,11 +103,6 @@
     });
   }
 
-  function applyBody(cu, mode) {
-    const sha = cu && cu.latest && typeof cu.latest.commit === 'string' ? cu.latest.commit : '';
-    return FULL_SHA_RE.test(sha) ? { target: sha, mode } : { mode };
-  }
-
   function runHide(ctx, _cu, dismissKey) {
     if (dismissKey) {
       ctx.snoozedVer = dismissKey;
@@ -143,9 +138,9 @@
   const ADMIN_HANDLERS = {
     hide: runHide,
     check: (ctx) => runCheck(ctx),
-    'apply-idle': (ctx, cu) => postUpdate(ctx, 'api/update/apply', applyBody(cu, 'idle'), 'Update queued for when the belt is idle.', { closeModal: true }),
-    retry: (ctx, cu) => postUpdate(ctx, 'api/update/apply', applyBody(cu, 'idle'), 'Update queued for when the belt is idle.', { closeModal: true }),
-    'apply-now': (ctx, cu) => postUpdate(ctx, 'api/update/apply', applyBody(cu, 'now'), 'Restarting to apply update.', { closeModal: true }),
+    'apply-idle': (ctx) => postUpdate(ctx, 'api/update/apply', { mode: 'idle' }, 'Update queued for when the belt is idle.', { closeModal: true }),
+    retry: (ctx) => postUpdate(ctx, 'api/update/apply', { mode: 'idle' }, 'Update queued for when the belt is idle.', { closeModal: true }),
+    'apply-now': (ctx) => postUpdate(ctx, 'api/update/apply', { mode: 'now' }, 'Restarting to apply update.', { closeModal: true }),
     'sync-board': runSyncBoard,
     cancel: (ctx) => postUpdate(ctx, 'api/update/cancel', {}, 'Canceled pending update.', { closeModal: true }),
     unpin: (ctx) => postUpdate(ctx, 'api/update/unpin', {}, 'Removed machine-wide pin.', { closeModal: true }),

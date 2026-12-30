@@ -5,6 +5,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/install.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/selfupdate.sh"
 
 # Writes a configurable gh stub into $STUB/gh for self-update check/status/versions tests.
 _su_gh_stub() { # <dir>
@@ -186,5 +187,62 @@ t_selfupdateversions() {
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update versions --limit 2 --json 2>&1); rc=$?
   [ "$rc" = 0 ] && [ "$(jq -r '[.versions[].commit] | join(",")' <<<"$out")" = "$C,$B" ] \
     || fail "versions --limit 2 failed (rc=$rc): $out"
+  chmod -R u+w "$V" 2>/dev/null || :
+}
+
+# Bug caught (#4624): self-update apply without --target reused a stale cached check commit and moved default-version
+# backward, ignored fetch errors (exiting 0 with the old cached commit), or re-applied when default was already current.
+t_selfupdateapplyfresh() {
+  local d=$T/$CASE SU_OLD SU_NEW host sf hist dv cache orig_url stale_ca out rc
+  _su_apply_setup
+  host=$XDG_CONFIG_HOME/conveyor/host.json; sf=${host%/*}/machine/self-update.json
+  hist=${host%/*}/machine/self-update-history.jsonl; dv=$XDG_DATA_HOME/conveyor/default-version
+  cache=$XDG_CACHE_HOME/conveyor/update-check.json
+  mkdir -p "${cache%/*}"
+  jq '.updates = {channel:"main"}' "$host" > "$host.tmp" && mv -f "$host.tmp" "$host"
+  # 1. Fresh-timestamp cache holding SU_OLD while main is on SU_NEW: apply fetches and installs SU_NEW.
+  jq -cn --arg c "$SU_OLD" --arg v "${SU_OLD:0:7}" \
+    '{checkedAt:(now|floor|todate),channel:"main",latest:{version:$v,commit:$c,publishedAt:null,url:null,notes:null},error:null}' > "$cache"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --now 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" \
+    && [ "$(jq -r '[.state, .target.commit] | join("|")' "$sf")" = "done|$SU_NEW" ] \
+    && [ "$(cat "$dv")" = "versions/$SU_NEW/" ] \
+    && [ "$(jq -r '.latest.commit' "$cache")" = "$SU_NEW" ] \
+    || fail "apply reused stale cache instead of fetching SU_NEW (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null) dv=$(cat "$dv" 2>/dev/null) ca=$(cat "$cache" 2>/dev/null)"
+  # 2. Default already on SU_NEW (with stale cache pointing to SU_OLD): apply changes nothing and says up to date.
+  rm -f "$sf" "$hist" "$d/svc.log"
+  jq -cn --arg c "$SU_OLD" --arg v "${SU_OLD:0:7}" \
+    '{checkedAt:(now|floor|todate),channel:"main",latest:{version:$v,commit:$c,publishedAt:null,url:null,notes:null},error:null}' > "$cache"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --now 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *'up to date'* ]] && [ ! -e "$sf" ] && [ ! -e "$hist" ] && [ ! -e "$d/svc.log" ] \
+    && [ "$(cat "$dv")" = "versions/$SU_NEW/" ] \
+    || fail "apply did not skip when default is already on newest commit (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null)"
+  # 3. Remote main pointing to ancestor SU_OLD while default is on SU_NEW: apply changes nothing and says up to date.
+  git -C "$D" push -qf origin "$SU_OLD:refs/heads/main" || fail "could not rewind remote main"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --now 2>&1); rc=$?
+  git -C "$D" push -qf origin "$SU_NEW:refs/heads/main" || fail "could not restore remote main"
+  [ "$rc" = 0 ] && [[ $out == *'up to date'* ]] && [ ! -e "$sf" ] && [ ! -e "$hist" ] && [ ! -e "$d/svc.log" ] \
+    && [ "$(cat "$dv")" = "versions/$SU_NEW/" ] \
+    || fail "apply moved default back to ancestor SU_OLD (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null) dv=$(cat "$dv" 2>/dev/null)"
+  # 4. Failed fetch with valid cached SU_OLD exits 1 with reason and leaves cache, state, default, engine, and services untouched.
+  orig_url=$(git -C "$D" remote get-url origin) || fail "could not read origin URL"
+  jq -cn --arg c "$SU_OLD" --arg v "${SU_OLD:0:7}" \
+    '{checkedAt:(now|floor|todate),channel:"main",latest:{version:$v,commit:$c,publishedAt:null,url:null,notes:null},error:null}' > "$cache"
+  stale_ca=$(cat "$cache")
+  git -C "$D" remote set-url origin "$d/no-such-remote.git" || fail "could not break origin URL"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --now 2>&1); rc=$?
+  git -C "$D" remote set-url origin "$orig_url" || fail "could not restore origin URL"
+  [ "$rc" = 1 ] && [[ $out == *'could not resolve main branch from remote'* ]] \
+    && [ "$(cat "$cache")" = "$stale_ca" ] \
+    && [ ! -e "$sf" ] && [ ! -e "$hist" ] && [ ! -e "$d/svc.log" ] \
+    && [ "$(cat "$dv")" = "versions/$SU_NEW/" ] \
+    && [ "$(jq -r '.commit' "$R/.git/conveyor-engine.json")" = "$SU_NEW" ] \
+    || fail "failed fetch changed state or omitted reason (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null) dv=$(cat "$dv" 2>/dev/null)"
+  # 5. Explicit --target SU_OLD still moves back from SU_NEW to SU_OLD.
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_OLD" --now 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" \
+    && [ "$(jq -r '[.state, .target.commit] | join("|")' "$sf")" = "done|$SU_OLD" ] \
+    && [ "$(cat "$dv")" = "versions/$SU_OLD/" ] \
+    || fail "explicit --target SU_OLD failed (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null) dv=$(cat "$dv" 2>/dev/null)"
   chmod -R u+w "$V" 2>/dev/null || :
 }
