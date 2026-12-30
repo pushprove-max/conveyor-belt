@@ -176,15 +176,19 @@
       return Boolean(state.activeId && isEntryChatMode(state.activeId));
     }
 
-    function agentStateOf(entry) {
+    function agentStatusOf(entry) {
       const session = sessionOf(entry.id);
       if (!session) return null;
       const eff = entry.status === 'ended' ? 'ended' : (session.dead ? 'exited' : entry.status);
       const statusApi = window.CT_TERM_STATUS;
       const statusForAgent = eff === 'connecting' ? 'idle' : eff;
-      const agent = statusApi && typeof statusApi.resolveSessionAgentStatus === 'function'
+      return statusApi && typeof statusApi.resolveSessionAgentStatus === 'function'
         ? statusApi.resolveSessionAgentStatus(session, entry, statusForAgent)
         : null;
+    }
+
+    function agentStateOf(entry) {
+      const agent = agentStatusOf(entry);
       return agent ? agent.state : null;
     }
 
@@ -283,6 +287,11 @@
         id,
         kind: 'user',
         pending: true,
+        accepted: false,
+        sawWorking: false,
+        acceptedDoneAt: '',
+        expireAfterPoll: false,
+        expireAfterPollSeq: 0,
         text: typeof item.text === 'string' ? item.text : '',
         attachments: atts,
         knownUserIds,
@@ -306,6 +315,31 @@
       renderChat(entry);
     }
 
+    function acceptPendingMessage(entry, pendingId) {
+      const chat = entry && entry.chat;
+      if (!chat || !pendingId) return;
+      const p = chat.pending.find((item) => item.id === pendingId);
+      if (!p) return;
+      const agent = agentStatusOf(entry);
+      p.accepted = true;
+      p.sawWorking = Boolean(composerApi && agent && composerApi.isWorkingState(agent.state));
+      p.acceptedDoneAt = agent && agent.state === 'done' && agent.doneAt ? agent.doneAt : '';
+      p.expireAfterPoll = false;
+      p.expireAfterPollSeq = 0;
+    }
+
+    function markPendingTurnState(entry, st, healthy) {
+      const pendingApi = window.DASH_TERM_CHAT_PENDING;
+      if (!pendingApi || !entry || !entry.chat) return;
+      const working = Boolean(composerApi && composerApi.isWorkingState(st));
+      const settled = Boolean(healthy && composerApi && composerApi.isSettledState(st));
+      const agent = settled && st === 'done' ? agentStatusOf(entry) : null;
+      const doneAt = agent && agent.doneAt ? agent.doneAt : '';
+      if (pendingApi.markPendingTurnState(entry.chat, { working, settled, state: st, doneAt })) {
+        refreshSoon(entry);
+      }
+    }
+
     function startAfterSendPolling(entry) {
       const chat = entry && entry.chat;
       if (!chat) return;
@@ -323,8 +357,12 @@
       agentStateOf,
       openLightbox,
       onSendStart: (entry, item) => addPendingMessage(entry, item),
-      onSendAccepted: (entry) => startAfterSendPolling(entry),
+      onSendAccepted: (entry, pendingId) => {
+        acceptPendingMessage(entry, pendingId);
+        startAfterSendPolling(entry);
+      },
       onSendFailed: (entry, pendingId) => removePendingMessage(entry, pendingId),
+      onAgentTurnState: (entry, st, healthy) => markPendingTurnState(entry, st, healthy),
       onAfterSend: (entry) => refreshSoon(entry),
       onInputResize: (entry) => {
         if (entry && entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
@@ -669,8 +707,7 @@
         return;
       }
       if (seq !== chat.pollSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return;
-      chat.pollInFlight = false;
-      if (!state.unlocked || state.unloading) return;
+      if (!state.unlocked || state.unloading) { chat.pollInFlight = false; return; }
       chat.loadedOnce = true;
       chat.emptyReason = null;
       chat.errBanner.hidden = true;
@@ -696,7 +733,10 @@
         const pendingRemoved = composerApi && typeof composerApi.reconcilePending === 'function'
           ? composerApi.reconcilePending(chat)
           : false;
-        const changed = isReset || pendingRemoved || (Array.isArray(data.events) && data.events.length > 0)
+        const expiredRemoved = window.DASH_TERM_CHAT_PENDING
+          ? window.DASH_TERM_CHAT_PENDING.clearExpiredPending(chat, seq)
+          : false;
+        const changed = isReset || pendingRemoved || expiredRemoved || (Array.isArray(data.events) && data.events.length > 0)
           || (!chat.events.length && !chat.pending.length);
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
         if (changed) renderChat(entry);
@@ -705,6 +745,7 @@
         }
       }
       if (composer) composer.syncAgentState(entry);
+      chat.pollInFlight = false;
       if (chat.pollRefreshQueued) {
         chat.pollRefreshQueued = false;
         if (canPoll(entry)) pollOnce(entry);

@@ -453,7 +453,9 @@ shows the host name, **remote** or **local**.
   still paste paths directly into the prompt.
 - On **Send**, your message appears at once at the end of the conversation in a dimmer bubble with its files, and the text
   box clears right away so you can keep typing. The page checks for the message every 0.5 seconds for up to 10 seconds
-  until the transcript has it, then replaces the dimmer bubble with the transcript message. If the send fails, the
+  until a new transcript message ends with its text (including when consecutive sends are combined into one message),
+  then replaces the dimmer bubble with the full transcript message. An accepted message with no match clears after the
+  next turn ends. If the send fails, the
   bubble disappears, your text and files return to the text box (before any new text you typed, on their own lines), and
   the error line shows.
 - While the agent works, the composer swaps **Send** for **Queue** and shows **Stop** on touch screens or

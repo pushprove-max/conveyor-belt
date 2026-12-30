@@ -2907,3 +2907,403 @@ test('height changes keep tail-follow pinned even with a 1 px upward scroll even
     page.close();
   }
 });
+
+// Bug it catches (#4571 D1): userEventMatchesPending checked strict equality, so a CLI prefix
+// (like terminal query garbage or a Term draft) left both the transcript bubble with its picture
+// and the dimmer pending bubble.
+test('prefixed user event with picture replaces pending bubble, respects knownUserIds, order, and media-only sends', async () => {
+  const prefix = '?62;4;9;22c>0;276;0c?2026;2$y';
+  let pollN = 0;
+  let emitNext = [];
+  const sessions = [sessionRow({ id: 'ct-pfx', cli: 'claude', label: 'pfx', agentState: 'idle' })];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [() => {
+        pollN += 1;
+        if (pollN === 1) {
+          return jsonResp({
+            source: 'claude', paneId: '%1', cursor: 'c1', reset: false,
+            events: [{ id: 'u0', kind: 'user', rev: 1, text: `${prefix}check this` }],
+          });
+        }
+        const out = emitNext;
+        emitNext = [];
+        return jsonResp({ source: 'claude', paneId: '%1', cursor: `c${pollN}`, reset: false, events: out });
+      }],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+      w.DASH_TERM_UPLOAD = {
+        MAX_UPLOAD_FILES: 20,
+        stageChatFiles: async (_id, files, opts) => {
+          opts.onStage(files.map((f) => ({ path: `/tmp/up/${f.name}`, name: f.name, type: f.type, size: f.size })), [], false);
+        },
+      };
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-pfx"]').click();
+    await settle();
+    await settle();
+
+    // Stage image and send "check this"; prior u0 (already prefixed) must not match.
+    const fileInput = doc.querySelector('.chat-attach-input');
+    Object.defineProperty(fileInput, 'files', { configurable: true, value: [new w.File(['x'], 'shot.png', { type: 'image/png' })] });
+    fileInput.dispatchEvent(new w.Event('change'));
+    await settle();
+    const input = doc.querySelector('.chat-input');
+    input.value = 'check this';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'prior u0 logged before send must not match');
+
+    // New user event with prefix + picture replaces the pending bubble and keeps the full prefixed text.
+    emitNext = [{
+      id: 'u1', kind: 'user', rev: 1,
+      text: `${prefix}check this\n[Image: source: /tmp/up/shot.png]`,
+      images: [{ ref: 'r1', mime: 'image/png', name: 'shot.png' }],
+    }];
+    // Trigger poll by clicking Send? Wait: use fake timers or direct reconcile check.
+    // Re-check through real pending API with the exact DOM-created state by advancing the poll via visibility toggle.
+    Object.defineProperty(doc, 'hidden', { configurable: true, value: true });
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    Object.defineProperty(doc, 'hidden', { configurable: true, value: false });
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'prefixed user event must clear pending bubble');
+    const bubbles = [...doc.querySelectorAll('.chat-ububble')];
+    assert.equal(bubbles.length, 2, 'must leave u0 and one transcript bubble u1');
+    assert.equal(bubbles[1].dataset.evId, 'u1');
+    assert.ok(bubbles[1].querySelector('img'), 'u1 must keep its picture');
+    assert.ok(bubbles[1].textContent.includes(`${prefix}check this`), 'u1 must keep the full logged text including prefix');
+
+    // Pure rule checks: media-only with prefix, in-order matching, and single consumption.
+    const P = w.DASH_TERM_CHAT_PENDING;
+    assert.equal(
+      P.userEventMatchesPending(
+        { id: 'm1', kind: 'user', text: `${prefix}\n'/tmp/up/only.png'` },
+        { text: '', attachments: [{ path: '/tmp/up/only.png' }] },
+      ),
+      true,
+      'media-only send must match prefixed event containing its uploaded path',
+    );
+    assert.equal(
+      P.userEventMatchesPending(
+        { id: 'm2', kind: 'user', text: 'unrelated text', images: [{ ref: 'r2', mime: 'image/png' }] },
+        { text: '', attachments: [{ path: '/tmp/up/only.png' }] },
+      ),
+      false,
+      'media-only send must not match an unrelated message with a different image',
+    );
+
+    const chat = {
+      events: [
+        { id: 'e0', kind: 'user', text: 'beta' },
+        { id: 'e1', kind: 'user', text: 'alpha' },
+      ],
+      pending: [
+        { id: 'p1', text: 'alpha', attachments: [], knownUserIds: new Set() },
+        { id: 'p2', text: 'beta', attachments: [], knownUserIds: new Set() },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    assert.equal(P.reconcilePending(chat), true);
+    assert.deepEqual(Array.from(chat.pending, (p) => p.id), ['p2'], 'beta must not match before alpha consumes e1 in order');
+    assert.equal(chat.pending[0].knownUserIds.has('e0'), true, 'events before matched e1 must be marked known on later sends');
+    assert.equal(chat.pending[0].knownUserIds.has('e1'), true, 'consumed event id must be marked known on remaining sends');
+    // Second poll with no new events must not match p2 against e0 out of order.
+    assert.equal(P.reconcilePending(chat), false, 'later poll must not clear p2 against earlier e0');
+    assert.deepEqual(Array.from(chat.pending, (p) => p.id), ['p2'], 'p2 must remain pending until a user event after e1 arrives');
+    chat.events.push({ id: 'e2', kind: 'user', text: 'beta' });
+    assert.equal(P.reconcilePending(chat), true, 'new event after e1 must clear p2');
+    assert.equal(chat.pending.length, 0);
+
+    // An unmatched send before a matched send keeps earlier unconsumed events eligible, while later sends do not.
+    const midChat = {
+      events: [
+        { id: 'e0', kind: 'user', text: 'beta' },
+        { id: 'e1', kind: 'user', text: 'alpha' },
+      ],
+      pending: [
+        { id: 'p0', text: 'missing', attachments: [], knownUserIds: new Set() },
+        { id: 'p1', text: 'alpha', attachments: [], knownUserIds: new Set() },
+        { id: 'p2', text: 'beta', attachments: [], knownUserIds: new Set() },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    assert.equal(P.reconcilePending(midChat), true);
+    assert.deepEqual(Array.from(midChat.pending, (p) => p.id), ['p0', 'p2']);
+    assert.equal(midChat.pending[0].knownUserIds.has('e0'), false, 'earlier unmatched send may still match earlier unconsumed e0');
+    assert.equal(midChat.pending[0].knownUserIds.has('e1'), true, 'earlier unmatched send must not steal consumed e1');
+    assert.equal(midChat.pending[1].knownUserIds.has('e0'), true, 'later send must not match e0 before p1 match e1');
+    assert.equal(midChat.pending[1].knownUserIds.has('e1'), true, 'later send must not reuse consumed e1');
+    assert.equal(P.reconcilePending(midChat), false, 'later poll must not clear p2 out of order');
+    assert.deepEqual(Array.from(midChat.pending, (p) => p.id), ['p0', 'p2']);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4571 D3): reconcilePending matched only one pending send per user event, so when
+// the CLI joined two or more consecutive sends into one event, earlier pending bubbles stayed stuck.
+test('combined consecutive sends clear all matching pending bubbles without over-clearing or crossing knownUserIds', async () => {
+  let emitNext = [];
+  let pollN = 0;
+  const sessions = [sessionRow({ id: 'ct-comb', cli: 'claude', label: 'comb', agentState: 'idle' })];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [() => {
+        pollN += 1;
+        const out = emitNext;
+        emitNext = [];
+        return jsonResp({ source: 'claude', paneId: '%1', cursor: `c${pollN}`, reset: false, events: out });
+      }],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    const pollNow = async () => {
+      Object.defineProperty(doc, 'hidden', { configurable: true, value: true });
+      doc.dispatchEvent(new w.Event('visibilitychange'));
+      Object.defineProperty(doc, 'hidden', { configurable: true, value: false });
+      doc.dispatchEvent(new w.Event('visibilitychange'));
+      await settle();
+      await settle();
+    };
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-comb"]').click();
+    await settle();
+    await settle();
+
+    // Send two messages before poll delivers them joined into one event with a prefix.
+    const input = doc.querySelector('.chat-input');
+    for (const msg of ['first', 'second']) {
+      input.value = msg;
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      doc.querySelector('.chat-submit-btn').click();
+    }
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 2);
+
+    emitNext = [{ id: 'u1', kind: 'user', rev: 1, text: 'draft first\nsecond' }];
+    await pollNow();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'combined event must clear both pending bubbles');
+    assert.equal(doc.querySelectorAll('.chat-ububble').length, 1);
+
+    // Pure rule checks for 3-send combine with attachments, duplicate ok/ok, and knownUserIds boundary.
+    const P = w.DASH_TERM_CHAT_PENDING;
+    const threeChat = {
+      events: [{ id: 'e3', kind: 'user', text: "one\n'/tmp/up/a.png'\ntwo three\n'/tmp/up/c.png'" }],
+      pending: [
+        { id: 'p1', text: 'one', attachments: [{ path: '/tmp/up/a.png' }], knownUserIds: new Set() },
+        { id: 'p2', text: 'two', attachments: [], knownUserIds: new Set() },
+        { id: 'p3', text: 'three', attachments: [{ path: '/tmp/up/c.png' }], knownUserIds: new Set() },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    assert.equal(P.reconcilePending(threeChat), true);
+    assert.equal(threeChat.pending.length, 0, 'three consecutive sends in one event must all clear');
+    assert.equal(threeChat.fastPollUntil, 0);
+
+    const dupOne = {
+      events: [{ id: 'd1', kind: 'user', text: 'ok' }],
+      pending: [
+        { id: 'p1', text: 'ok', attachments: [], knownUserIds: new Set() },
+        { id: 'p2', text: 'ok', attachments: [], knownUserIds: new Set() },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    assert.equal(P.reconcilePending(dupOne), true);
+    assert.deepEqual(Array.from(dupOne.pending, (p) => p.id), ['p2'], 'single "ok" must clear only one of two duplicate pending sends');
+
+    const dupBoth = {
+      events: [{ id: 'd2', kind: 'user', text: 'ok\nok' }],
+      pending: [
+        { id: 'p1', text: 'ok', attachments: [], knownUserIds: new Set() },
+        { id: 'p2', text: 'ok', attachments: [], knownUserIds: new Set() },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    assert.equal(P.reconcilePending(dupBoth), true);
+    assert.equal(dupBoth.pending.length, 0, 'combined "ok\\nok" must clear both duplicate pending sends');
+
+    const boundary = {
+      events: [{ id: 'old', kind: 'user', text: 'pre\npost' }],
+      pending: [
+        { id: 'p1', text: 'pre', attachments: [], knownUserIds: new Set() },
+        { id: 'p2', text: 'post', attachments: [], knownUserIds: new Set(['old']) },
+      ],
+      fastPollUntil: 1,
+      fastPollsLeft: 1,
+    };
+    assert.equal(P.reconcilePending(boundary), false, 'event known to p2 must not combine p1 and p2');
+    assert.equal(boundary.pending.length, 2);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4571 D4): an accepted send with no transcript match stayed dimmed forever
+// instead of clearing after the next agent turn ends and post-turn reconciliation runs.
+test('unmatched accepted bubble clears after next turn ends and post-turn poll reconciles (including queued dispatch and in-flight send)', async () => {
+  let pollN = 0;
+  let emitNext = [];
+  let deferSend = false;
+  let resolveSend = null;
+  let deferPoll = false;
+  let resolvePoll = null;
+  const sessions = [sessionRow({ id: 'ct-exp', cli: 'claude', label: 'exp', agentState: 'idle' })];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [() => {
+        pollN += 1;
+        const out = emitNext;
+        emitNext = [];
+        const resp = jsonResp({ source: 'claude', paneId: '%1', cursor: `c${pollN}`, reset: false, events: out });
+        if (deferPoll) {
+          deferPoll = false;
+          return new Promise((res) => { resolvePoll = () => res(resp); });
+        }
+        return resp;
+      }],
+      onSend: () => {
+        if (deferSend) {
+          deferSend = false;
+          return new Promise((res) => { resolveSend = () => res(jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%1' })); });
+        }
+        return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%1' });
+      },
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc, adapters, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-exp"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const sendText = (text) => {
+      const input = doc.querySelector('.chat-input');
+      input.value = text;
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      doc.querySelector('.chat-submit-btn').click();
+    };
+    const pollNow = async () => {
+      Object.defineProperty(doc, 'hidden', { configurable: true, value: true });
+      doc.dispatchEvent(new w.Event('visibilitychange'));
+      Object.defineProperty(doc, 'hidden', { configurable: true, value: false });
+      doc.dispatchEvent(new w.Event('visibilitychange'));
+      await settle();
+      await settle();
+    };
+
+    // Subcase A: in-flight (not yet accepted) send is not cleared when a turn ends before acceptance.
+    deferSend = true;
+    sendText('inflight');
+    await settle();
+    adapters[0].emitProgramStatus({ state: 'working' });
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'unaccepted send must not clear on turn end');
+
+    // Accept after that turn ended -> stays until the NEXT turn ends.
+    resolveSend();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'send accepted after turn end must stay while idle');
+
+    // Subcase B: next turn starts (still visible) then ends with no match -> clears after post-turn poll.
+    adapters[0].emitProgramStatus({ state: 'working' });
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'accepted send must stay while turn is working');
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'unmatched accepted send must clear after next turn ends');
+
+    // Subcase C: matching event delivered in the post-turn poll replaces the pending bubble instead of dropping it.
+    sendText('arrives-at-end');
+    await settle();
+    await settle();
+    adapters[0].emitProgramStatus({ state: 'working' });
+    await settle();
+    emitNext = [{ id: 'u1', kind: 'user', rev: 1, text: 'arrives-at-end' }];
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0);
+    assert.equal(doc.querySelectorAll('.chat-ububble[data-ev-id="u1"]').length, 1, 'event delivered with turn end must reconcile');
+
+    // Subcase D: turn end while a poll is already in flight waits for a fresh post-turn poll before clearing.
+    sendText('late');
+    await settle();
+    await settle();
+    adapters[0].emitProgramStatus({ state: 'working' });
+    await settle();
+    deferPoll = true;
+    await pollNow();
+    const resolveStalePoll = resolvePoll;
+    resolvePoll = null;
+    assert.ok(resolveStalePoll, 'deferred poll must be in flight');
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    emitNext = [{ id: 'u2', kind: 'user', rev: 1, text: 'late' }];
+    deferPoll = true;
+    resolveStalePoll();
+    await settle();
+    await settle();
+    const resolvePostTurnPoll = resolvePoll;
+    resolvePoll = null;
+    assert.ok(resolvePostTurnPoll, 'post-turn poll must be in flight after stale poll finishes');
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'pending bubble must stay visible after stale poll finishes');
+    assert.equal(doc.querySelectorAll('.chat-ububble[data-ev-id="u2"]').length, 0, 'u2 must not appear before post-turn poll completes');
+    resolvePostTurnPoll();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0);
+    assert.equal(doc.querySelectorAll('.chat-ububble[data-ev-id="u2"]').length, 1, 'must wait for post-turn poll before clearing');
+
+    // Subcase E: unmatched accepted bubble clears even when a queued follow-up dispatches on the same turn ending.
+    sendText('ghost');
+    await settle();
+    await settle();
+    adapters[0].emitProgramStatus({ state: 'working' });
+    await settle();
+    sendText('next-queued');
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-queue-row').length, 1);
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    await settle();
+    const pendingBubbles = [...doc.querySelectorAll('.chat-ububble-pending')];
+    assert.equal(pendingBubbles.length, 1, 'ghost must clear while newly dispatched next-queued stays pending');
+    assert.match(pendingBubbles[0].textContent, /next-queued/);
+  } finally {
+    page.close();
+  }
+});
