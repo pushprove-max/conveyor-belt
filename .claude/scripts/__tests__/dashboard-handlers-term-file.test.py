@@ -18,7 +18,7 @@ PW2 = 'ana horse battery'
 WANT_CSP = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     "img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; "
-    "frame-ancestors 'none'; sandbox allow-scripts"
+    "frame-ancestors 'self'; sandbox allow-scripts"
 )
 
 
@@ -64,7 +64,7 @@ class TerminalFileRoute(TmuxTestCase):
             r_md = self._get_file(sid, os.path.join(d, 'report.md'), jar)
             self.assertEqual(r_md.status, 200)
             self.assertEqual(r_md.headers.get('Content-Type'), 'text/plain; charset=utf-8')
-            self.assertEqual(r_md.headers.get('Content-Security-Policy'), "frame-ancestors 'none'")
+            self.assertEqual(r_md.headers.get('Content-Security-Policy'), "frame-ancestors 'self'")
             self.assertEqual(r_md.headers.get('X-Content-Type-Options'), 'nosniff')
             self.assertEqual(r_md.body, files['report.md'])
 
@@ -85,6 +85,7 @@ class TerminalFileRoute(TmuxTestCase):
             r_bin = self._get_file(sid, os.path.join(d, 'blob.xyz'), jar)
             self.assertEqual(r_bin.status, 415)
             self.assertEqual(r_bin.headers.get('X-Content-Type-Options'), 'nosniff')
+            self.assertEqual(r_bin.headers.get('Content-Security-Policy'), "frame-ancestors 'self'")
 
     def test_file_route_outside_symlink_and_fs_errors(self):
         # Bug (#3865, D2): GET /api/terms/<id>/file blocked files outside D or symlinks, served folders/unreadable
@@ -117,8 +118,10 @@ class TerminalFileRoute(TmuxTestCase):
                     # Folder -> 403, missing/broken symlink -> 404.
                     r_dir = self._get_file(sid, d, jar)
                     self.assertEqual((r_dir.status, r_dir.headers.get('X-Content-Type-Options')), (403, 'nosniff'))
+                    self.assertEqual(r_dir.headers.get('Content-Security-Policy'), "frame-ancestors 'self'")
                     r_miss = self._get_file(sid, os.path.join(d, 'gone.txt'), jar)
                     self.assertEqual((r_miss.status, r_miss.headers.get('X-Content-Type-Options')), (404, 'nosniff'))
+                    self.assertEqual(r_miss.headers.get('Content-Security-Policy'), "frame-ancestors 'self'")
                     self.assertEqual(self._get_file(sid, broken_sym, jar).status, 404)
                     # Unreadable file -> 403 (mock EACCES when running as root).
                     if os.geteuid() == 0:
@@ -131,6 +134,7 @@ class TerminalFileRoute(TmuxTestCase):
                     with mock.patch.object(ds, 'TERM_FILE_MAX_BYTES', 10):
                         r_big = self._get_file(sid, big, jar)
                     self.assertEqual((r_big.status, r_big.headers.get('X-Content-Type-Options')), (413, 'nosniff'))
+                    self.assertEqual(r_big.headers.get('Content-Security-Policy'), "frame-ancestors 'self'")
                     self.assertIn('25 MiB', r_big.text)
                     self.assertEqual(r_big.headers.get('X-File-Size'), '11')
             finally:

@@ -1741,6 +1741,41 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .pulse-auth strong { color: var(--chrome-text); font-size: 13px; }
 .pulse-frame-host { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .pulse-iframe { flex: 1; width: 100%; height: 100%; border: 0; display: block; background: var(--term-bg); }
+.pane-page {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--term-bg);
+}
+.pane-page[hidden] { display: none; }
+.pane-page-bar { gap: 8px; }
+.pane-page-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.pane-page-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--chrome-text);
+  font: 600 11.5px var(--font);
+}
+.pane-page-newtab {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.pane-page-host { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.pane-page-iframe { flex: 1; width: 100%; height: 100%; border: 0; display: block; background: var(--term-bg); }
 .shell-app.pulse-resizing { user-select: none; cursor: col-resize; }
 .shell-app.pulse-resizing .pulse-iframe { pointer-events: none; }
 

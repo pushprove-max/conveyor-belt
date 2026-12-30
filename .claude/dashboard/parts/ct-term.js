@@ -109,6 +109,8 @@
     if (state.term && typeof state.term.hasSelection === 'function' && state.term.hasSelection()) return;
     const safeHref = filePath ? terminalFileUrl(state.sessionId, filePath, line) : safeLinkUrl(rawUri, state);
     if (!safeHref) return;
+    const page = state.win && state.win.DASH_TERM_PAGE;
+    if (page && typeof page.openFromTerminal === 'function' && page.openFromTerminal(state.sessionId, safeHref, ev)) return;
     state.win.open(safeHref, '_blank', LINK_WINDOW_FEATURES);
   }
 
@@ -581,7 +583,7 @@
       wireTerminal(state, term);
       state.touchSelect = mountTouchSelection(state, term, el);
       loadAddons(state, term, runtime, addons, useLigatures);
-      window.CT_TERM_LINKS.install(state, term, trackDomListener, openSafeLink, focusAdapter, safeLinkUrl, terminalFileUrl);
+      window.CT_TERM_LINKS.install(state, term, trackDomListener, openSafeLink, focusAdapter, safeLinkUrl, terminalFileUrl, LINK_URL_REGEX);
       state.term = term;
       TERM_WEBGL.init(state, runtime.WebglAddon, opts, { loadAddon, disposeOne });
       trackDomListener(state, term.textarea, 'blur', () => { if (!state.disposed) notifySet(state.blurListeners); });

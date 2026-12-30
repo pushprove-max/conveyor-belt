@@ -24,6 +24,7 @@ import dashboard_server_term_chat_io as _term_chat_io
 import dashboard_server_term_create as _term_create
 import dashboard_server_term_file as _term_file
 import dashboard_server_term_foreman as _term_foreman
+import dashboard_server_term_frame as _term_frame
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_host as _term_host
 import dashboard_server_term_image as _term_image
@@ -602,7 +603,9 @@ class Terms:
         return _term_ws.term_ws_serve(self, path, user, store, wsproto_mod)
 
     def terms_get(self, path):
-        """GET /api/terms, /api/terms/<id>/history, /api/terms/<id>/chat, /api/terms/<id>/chat/media, and /api/terms/<id>/file."""
+        """GET /api/terms, /api/terms/frame-check, /api/terms/<id>/history, /api/terms/<id>/chat, /api/terms/<id>/chat/media, and /api/terms/<id>/file."""
+        if path == _term_frame.FRAME_CHECK_PATH:
+            return _term_frame.term_frame_check_get(self)
         if _term_file.term_is_file_path(path):
             return _term_file.term_file_get(self, path)
         if _term_subpath_session_id(path, '/chat/media') is not None:

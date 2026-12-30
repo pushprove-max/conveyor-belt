@@ -308,14 +308,24 @@ shows the host name, **remote** or **local**.
   sends wheel events to the program instead of arrow keys. When mouse reporting is off, the wheel sends Up or Down
   arrow keys.
 - Hover over a link to see its destination and line number in a tooltip. Click a file path such as `reports/a.md` or
-  `src/a.ts:42` to open the file in a new tab right away. A relative path starts in the current folder of the
-  session's tmux pane. `~/` starts in your home folder on the session's machine. The path must have a slash and a file
-  extension, with no spaces. When a path ends with `:12`, `:12-20`, `#L12`, or `(12,5)`, the Board passes `line=12`
-  and `#L12` to the session file route. For UTF-8 text files, that route serves a sandboxed, line-numbered HTML view
-  that highlights and scrolls to that line. Without `line`, the route serves raw plain text.
-- A plain click opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Both OSC 8 and plain-text
-  `file://` links open the file from that session's machine in a new tab through the Board when the host is empty,
-  `localhost`, or the session's host name. Click any letter of a link, even in older messages
+  `src/a.ts:42` to open the file in a page panel inside the pane, under the Board menu bar. A relative path starts in
+  the current folder of the session's tmux pane. `~/` starts in your home folder on the session's machine. The path
+  must have a slash and a file extension, with no spaces. When a path ends with `:12`, `:12-20`, `#L12`, or `(12,5)`,
+  the Board passes `line=12` and `#L12` to the session file route. For UTF-8 text files, that route serves a
+  sandboxed, line-numbered HTML view that highlights and scrolls to that line. Without `line`, the route serves raw
+  plain text. HTML, HTM and SVG files stay in their sandbox and cannot read the Board's login cookies.
+- The page panel has **Close** on the left, the file name or site in the middle, and **New tab ↗** on the right. Select
+  **Close** or press `Escape` to go back to the same session, scroll position and typed text while the session stays
+  connected. A second link tapped inside that page opens in the panel; a link the page itself opens in a new tab does
+  so. Pages of the Board that allow framing (such as `/pulse`) open in the panel too.
+- A plain click on an `https:` link opens it in the panel when the site allows framing, inside a frame that blocks it
+  from replacing the Board page. As a link comes into view in Chat or in the terminal, the Board
+  server checks that site once with no cookies or login, a 4 s limit, and public addresses only (also after redirects).
+  Your browser keeps the answer for that site for 7 days. An `http:` link, a site that refuses framing, or a site with
+  no answer yet opens in a new tab with `noopener noreferrer` on the first tap, with no panel and no message.
+  `Ctrl`-click, `Cmd`-click, middle-click and long press keep the browser's normal link actions. Both OSC 8 and
+  plain-text `file://` links open the file from that session's machine in the panel through the Board when the host is
+  empty, `localhost`, or the session's host name. Click any letter of a link, even in older messages
   you scroll back to. If the pointer stays
   on the link until you release the button, the link opens. You can move between rows of a wrapped link even
   while the program redraws it. Drag off the link to select text in tmux. To select
@@ -455,7 +465,7 @@ shows the host name, **remote** or **local**.
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional
   **Other** field with **Submit answer**; on desktop, keys `1`–`9` select an option while the composer is empty and
   focus is not in another input field. Question text and option descriptions show line breaks, Markdown, and clickable
-  `http(s):` links that open in a new tab; opening a link in an option description does not select the option. In the
+  `http(s):` links that open in the page panel or a new tab by the same link rules; opening a link in an option description does not select the option. In the
   conversation, a Claude question fold uses the heading `Question` and shows the chosen answer under the question once
   you answer. Each button sends a semantic `POST /api/terms/<id>/chat/reply` with the prompt ID and
   revision; the server checks the active pane under its per-pane lock, sends the CLI's key sequence (including choice

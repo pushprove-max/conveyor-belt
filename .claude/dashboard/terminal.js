@@ -44,6 +44,7 @@
   let termDesktop = null;
   let termRename = null;
   let termChat = null;
+  let termPage = null;
   const termPanes = window.DASH_TERM_PANES.createTermPanes({
     els,
     state,
@@ -54,6 +55,7 @@
       getTermUi: () => termUi,
       getTermSplit: () => termSplit,
       getTermChat: () => termChat,
+      getTermPage: () => termPage,
       showNotice,
       setEntryError,
       focusSplitPane,
@@ -449,6 +451,7 @@
     state.researchSetupDirty = null;
     state.models = {};
     state.efforts = {};
+    if (termPage && termPage.reset) termPage.reset();
     closeAllTabs();
   }
 
@@ -581,12 +584,19 @@
   function handleKeydown(ev) {
     if (state.railOpener && !state.openModal) return termChrome.handleRailKeydown(ev);
     if (termChrome.handleFocusEscape(ev)) return;
-    if (termChat && termChat.handleShortcut(ev)) return;
-    if (termChat && termChat.handlePromptKeydown && termChat.handlePromptKeydown(ev)) return;
-    if (termDesktop && termDesktop.handleZoomShortcut(ev)) return;
-    if (termUi && termUi.handleFindShortcut(ev)) return;
-    if (termUi && termUi.handleCtrlKeydown(ev)) return;
-    if (termUi && termUi.handleHardwareKeydown(ev)) return;
+    const activeEntry = state.activeId ? state.tabs.get(state.activeId) : null;
+    const pageOpen = Boolean(termPage && (
+      (activeEntry && termPage.isOpen(activeEntry))
+      || (ev.target && typeof ev.target.closest === 'function' && ev.target.closest('.pane-page'))
+    ));
+    if (!pageOpen) {
+      if (termChat && termChat.handleShortcut(ev)) return;
+      if (termChat && termChat.handlePromptKeydown && termChat.handlePromptKeydown(ev)) return;
+      if (termDesktop && termDesktop.handleZoomShortcut(ev)) return;
+      if (termUi && termUi.handleFindShortcut(ev)) return;
+      if (termUi && termUi.handleCtrlKeydown(ev)) return;
+      if (termUi && termUi.handleHardwareKeydown(ev)) return;
+    }
     if (ev.key === 'Escape' && !ev.isComposing && ev.keyCode !== 229 && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
       if (state.openModal) {
         ev.preventDefault();
@@ -604,6 +614,10 @@
         return;
       }
       if (termRename && termRename.handleEscape()) {
+        ev.preventDefault();
+        return;
+      }
+      if (termPage && termPage.handleEscape()) {
         ev.preventDefault();
         return;
       }
@@ -684,6 +698,7 @@
       syncPolling();
       stopViewport();
       stopWake();
+      if (termPage) termPage.cleanup();
       if (termChat) termChat.cleanup();
       closeAllTabs();
     });
@@ -836,6 +851,10 @@
       closeRailSheet: () => setRailSheetOpen(false),
     },
   });
+  termPage = window.DASH_TERM_PAGE ? window.DASH_TERM_PAGE.createTermPage({
+    state,
+    actions: { focusQuiet, focusEntry },
+  }) : null;
   termChat = window.DASH_TERM_CHAT ? window.DASH_TERM_CHAT.createTermChat({
     els,
     state,
