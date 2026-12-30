@@ -214,14 +214,7 @@ _su_cache_read() { # <path>
 
 # Atomic write of update-check.json via temp file in the same directory and rename.
 _su_cache_write() { # <path> <json>
-  local path=$1 json=$2 tmp=''
-  mkdir -p "${path%/*}" || return 1
-  tmp=$(mktemp "${path}.XXXXXX") || return 1
-  if printf '%s\n' "$json" > "$tmp" && mv -f "$tmp" "$path"; then
-    return 0
-  fi
-  rm -f "$tmp"
-  return 1
+  p_write_atomic "$1" cache "$2"
 }
 
 # Cache path for last fetched release notes, kept separate so main checks do not drop cached notes.

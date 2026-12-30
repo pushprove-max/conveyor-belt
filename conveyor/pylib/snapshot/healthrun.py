@@ -25,6 +25,41 @@ def healthlines(lines):
     return views.health(views.records("".join(x + "\n" for x in lines).encode("utf-8", "surrogateescape")))
 
 
+def _card_live(f, card_id):
+    """True when card_id has a worktree directory, a live .live pid, or an entry in a live loop.json."""
+    if not isinstance(card_id, str) or not card_id or "/" in card_id or "\\" in card_id or card_id in (".", ".."):
+        return False
+    if f.cards:
+        wt = os.path.join(f.cards, card_id)
+        if os.path.isdir(wt):
+            return True
+        lv = readjson(wt + ".live")
+        if isinstance(lv, dict):
+            # watch() writes {step, at, last, turns, pid} with no "started" field.
+            pid = lv.get("pid")
+            if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and procs.kill0(pid) and procs.state(pid) not in (None, "Z"):
+                return True
+    sy = healthin.says(f)
+    if isinstance(sy, dict):
+        lpid, lstarted = sy.get("pid"), sy.get("started")
+        if isinstance(lpid, int) and not isinstance(lpid, bool) and isinstance(lstarted, str) and procs.alive(lpid, lstarted):
+            for key in ("cards", "others"):
+                items = sy.get(key)
+                if isinstance(items, list) and card_id in items:
+                    return True
+    return False
+
+
+def fixrecheck(f):
+    """Callback for health.pusherror(): re-read one card's records and live process or worktree after main-red was read."""
+    def check(card_id):
+        if not isinstance(card_id, str) or not card_id:
+            return [], [], False
+        rec_lines, old_lines = records.ask(f.st, [("card", [card_id]), ("retriedcard", [card_id])])
+        return healthlines(rec_lines), healthlines(old_lines), _card_live(f, card_id)
+    return check
+
+
 def recs(f, k):
     """Read the health fields of cards and retries once per build."""
     if k.health is None:
@@ -432,7 +467,7 @@ def body(f, k, c, r, old, v):
         tr = None
     mh = jsonfile(os.path.join(f.st, "machinehold.json"), lambda y: {q: y.get(q) for q in ("since", "card", "sha", "controls", "cases")})
     red = k.redpush or []
-    error = health.pusherror(r, old, set(v["ahead"]), red, {"loop": m.loop, "state": m.state, "ctl": c, "only": m.only})
+    error = health.pusherror(r, old, set(v["ahead"]), red, {"loop": m.loop, "state": m.state, "ctl": c, "only": m.only, "recheck": fixrecheck(f)})
     out = {"time": todate(now), "dayEnds": dayends(now), "repo": f.repo, "loop": m.loop, "room": m.room, "machine": m.mhost, "cores": cores(f, v["pool"]),
            "commit": m.commit, "state": m.state, "reason": m.why or None, "runState": m.runst, "nowMax": f.nowmax,
            "only": m.says["only"] if m.only else None,

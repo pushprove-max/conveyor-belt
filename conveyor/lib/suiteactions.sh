@@ -393,3 +393,450 @@ sa_check() { # [json [no-create]]
   fi
   jq -e .ok <<<"$out" >/dev/null
 }
+
+sa_relrec() {
+  ! declare -F relrec >/dev/null 2>&1 || [ ! -s "${RELRUN:-}" ] || relrec "$@"
+}
+
+sa_start() { # <command name>
+  local ef out err rc=0
+  if ! [[ ${SH_MACHINES:-} =~ ^[1-9][0-9]*$ ]] || [ "$SH_MACHINES" -lt 1 ] || [ "$SH_MACHINES" -gt 256 ]; then
+    SH_WHY="invalid machines count \"${SH_MACHINES:-}\" (must be 1 to 256)"
+    return 1
+  fi
+  ef=$(mktemp) || { SH_WHY="could not create temporary file for readiness check"; return 1; }
+  out=$(sa_check json 2>"$ef") || rc=$?
+  err=$(sa_err_line "$(cat "$ef")")
+  rm -f "$ef"
+  if [ "$rc" = 0 ] && jq -e '.ok == true' <<<"$out" >/dev/null 2>&1; then
+    SH_SLOTS=2
+    return 0
+  fi
+  if jq -e '.needs | type == "array"' <<<"$out" >/dev/null 2>&1; then
+    SH_WHY=$(jq -r '[.needs[] | select(.ok != true) | "\(.need): \(.detail)"] | join("; ")' <<<"$out")
+    [ -n "$SH_WHY" ] || SH_WHY="GitHub Actions readiness check failed"
+  else
+    SH_WHY=${err:-"GitHub Actions readiness check failed (exit $rc)"}
+  fi
+  return 1
+}
+
+sa_checkout() { # <command name> <commit>
+  local sha=$2 slug out rc=0
+  slug=$(sa_repo_slug 2>&1) || { SH_WHY=$(sa_err_line "$slug"); return 1; }
+  out=$(</dev/null gh_run --timeout 20 api "repos/$slug/commits/$sha" 2>&1) || rc=$?
+  if [ "$rc" != 0 ]; then
+    if sa_is_404 "$out" || [[ $out == *"HTTP 422"* || $out == *"No commit found for SHA"* ]]; then
+      SH_WHY="commit ${sha:0:12} is not on GitHub; push it first"
+    else
+      SH_WHY="could not check commit ${sha:0:12} on GitHub: $(sa_err_line "$out")"
+    fi
+    return 1
+  fi
+  return 0
+}
+
+sa_cancel_run() { # <slug> <gh_run_id>
+  local slug=$1 rid=$2 out rc=0
+  [[ $rid =~ ^[1-9][0-9]*$ ]] || { echo "could not be cancelled on GitHub: invalid run id \"$rid\""; return 1; }
+  out=$(</dev/null gh_write api "repos/$slug/actions/runs/$rid/cancel" -X POST 2>&1) || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "was cancelled on GitHub (run $rid)"
+    return 0
+  fi
+  echo "could not be cancelled on GitHub (run $rid): $(sa_err_line "$out")"
+  return 1
+}
+
+sa_stop() { # <gh_run_id>
+  local rid=$1 slug out
+  [ -n "$rid" ] && [ "$rid" != null ] || return 0
+  if ! slug=$(sa_repo_slug 2>&1); then
+    echo "conveyor: release-run stop: could not cancel GitHub Actions run $rid: $(sa_err_line "$slug")" >&2
+    return 1
+  fi
+  out=$(sa_cancel_run "$slug" "$rid") || {
+    echo "conveyor: release-run stop: GitHub Actions run $rid $out" >&2
+    return 1
+  }
+  return 0
+}
+
+sa_api_pages() { # <endpoint with query> <array_key>
+  local ep=$1 key=$2 page=1 sep='&' total=0 got=0 acc='[]' out len
+  [[ $ep == *\?* ]] || sep='?'
+  while :; do
+    out=$(</dev/null gh_run --timeout 20 api "${ep}${sep}page=${page}" 2>&1) || { printf '%s\n' "$out" >&2; return 1; }
+    total=$(jq -r '.total_count // 0' <<<"$out" 2>/dev/null) || { printf 'invalid JSON from %s\n' "$ep" >&2; return 1; }
+    len=$(jq -r --arg k "$key" '(.[$k] // []) | length' <<<"$out" 2>/dev/null) || { printf 'invalid JSON from %s\n' "$ep" >&2; return 1; }
+    acc=$(jq -cs --arg k "$key" '.[0] + (.[1][$k] // [])' <(printf '%s' "$acc") <(printf '%s' "$out")) || return 1
+    got=$((got + len))
+    if [ "$len" -eq 0 ] || [ "$got" -ge "$total" ]; then
+      break
+    fi
+    page=$((page + 1))
+  done
+  printf '%s\n' "$acc"
+}
+
+sa_extract_zip() { # <zip> <dest>
+  python3 - "$1" "$2" <<'PY'
+import os, stat, sys, zipfile
+zpath, dest = sys.argv[1], sys.argv[2]
+dest_abs = os.path.realpath(dest)
+os.makedirs(dest_abs, exist_ok=True)
+with zipfile.ZipFile(zpath, "r") as zf:
+    for info in zf.infolist():
+        name = info.filename
+        if name.startswith("/") or name.startswith("\\"):
+            raise ValueError(f"unsafe absolute path in artifact zip: {name}")
+        norm = os.path.normpath(name)
+        if norm == ".." or norm.startswith("../") or "/../" in norm:
+            raise ValueError(f"unsafe parent path in artifact zip: {name}")
+        mode = info.external_attr >> 16
+        if stat.S_ISLNK(mode):
+            raise ValueError(f"symlink entry refused in artifact zip: {name}")
+        target = os.path.realpath(os.path.join(dest_abs, norm))
+        if target != dest_abs and not target.startswith(dest_abs + os.sep):
+            raise ValueError(f"path escapes artifact directory: {name}")
+        if info.is_dir() or name.endswith("/"):
+            os.makedirs(target, exist_ok=True)
+        else:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with zf.open(info, "r") as src, open(target, "wb") as dst:
+                dst.write(src.read())
+PY
+}
+
+# Split newline-separated files across min(machines, count) shards, LPT using last sec in suiteruns.jsonl
+# (untimed files get median of timed selected files, or 1 if none are timed). Writes $dir/<idx>.files and
+# prints the JSON array of gzip+base64 encoded shard lists.
+sa_shard_files() { # <files_text> <machines> <suite_record> <shards_dir>
+  local ftxt=$1 machines=$2 rec=$3 sdir=$4
+  local times_json='{}' split_json n i f b64 lists=()
+  if [ -s "$rec" ]; then
+    times_json=$(jq -cRn 'reduce (inputs | fromjson? | objects | .files? | objects | to_entries[]
+      | select((.value.sec | type) == "number" and .value.sec >= 0)) as $e ({}; .[$e.key] = $e.value.sec)' "$rec" 2>/dev/null) || times_json='{}'
+  fi
+  split_json=$(jq -cn --arg m "$machines" --rawfile ft <(printf '%s\n' "$ftxt") --slurpfile tm <(printf '%s' "$times_json") '
+    def med: sort | if length == 0 then null else (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2 end;
+    ($ft | split("\n") | map(select(length > 0)) | unique) as $fs
+    | if ($fs | length) == 0 then error("no test files") else . end
+    | ($m | tonumber) as $want
+    | ([($want), ($fs | length)] | min) as $n
+    | $tm[0] as $tmap
+    | ([$fs[] | $tmap[.] | numbers] | med // 1) as $mid
+    | ([$fs[] | {f: ., t: ($tmap[.] // $mid)}] | sort_by([-.t, .f])) as $items
+    | (reduce $items[] as $it (
+        {tot: [range(0; $n) | 0], b: [range(0; $n) | []]};
+        . as $acc
+        | ([range(0; $n)] | min_by([$acc.tot[.], .])) as $k
+        | .tot[$k] += $it.t
+        | .b[$k] += [$it.f]
+      ) | .b)') || return 1
+  n=$(jq -r 'length' <<<"$split_json") || return 1
+  for ((i = 0; i < n; i++)); do
+    f="$sdir/$i.files"
+    jq -r --argjson i "$i" '.[$i][]' <<<"$split_json" > "$f" || return 1
+    b64=$(gzip -n -c "$f" | base64 | tr -d '\n\r') || return 1
+    lists+=("$b64")
+  done
+  printf '%s\n' "${lists[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))'
+}
+
+sa_import_shard() { # <idx> <out_dir> <wt>
+  local idx=$1 odir=$2 wt=$3 rc entry name had_top=0
+  [ -s "$odir/wt.rc" ] || return 1
+  rc=$(tr -d '[:space:]' < "$odir/wt.rc")
+  [[ $rc =~ ^[0-9]+$ ]] || return 1
+  if [ -d "$odir/testlog" ]; then
+    for entry in "$odir/testlog"/*; do
+      [ -e "$entry" ] || continue
+      name=${entry##*/}
+      if [ -d "$entry" ]; then
+        mkdir -p "$wt.testlog/$name" && cp -pR "$entry/." "$wt.testlog/$name/" || return 1
+      elif [ -f "$entry" ]; then
+        cp -p "$entry" "$wt.testlog/shard-$idx-$name" || return 1
+        had_top=1
+      fi
+    done
+  fi
+  if [ "$had_top" = 0 ] && [ -s "$odir/wt.test" ] && grep -qE '^(TESTRUN files=|-- (ok|FAIL) )' "$odir/wt.test"; then
+    cp -p "$odir/wt.test" "$wt.testlog/shard-$idx-wt.test" || return 1
+  fi
+  printf '%s\n' "$rc"
+}
+
+sa_missing_shard() { # <idx> <why> <wt>
+  local idx=$1 why=$2 wt=$3 f fcsv='' sfiles=()
+  mapfile -t sfiles < "$wt.shards/$idx.files" 2>/dev/null || sfiles=()
+  if [ "${#sfiles[@]}" -gt 0 ]; then
+    fcsv=$(printf '%s, ' "${sfiles[@]}")
+    fcsv=${fcsv%, }
+  fi
+  {
+    printf 'TESTRUN files=%s\n' "${#sfiles[@]}"
+    for f in "${sfiles[@]}"; do
+      printf '== %s\n-- notrun %s\n-- FAIL %s\n' "$f" "$f" "$f"
+    done
+  } > "$wt.testlog/shard-$idx-missing.log"
+  local msg="conveyor: GitHub Actions machine $idx ended with no result ($why)${fcsv:+; files: $fcsv}"
+  printf '%s\n' "$msg" > "$wt.shards/$idx.msg"
+  printf '%s\n' "$msg" >&2
+}
+
+sa_mark_missing() { # <count> <why> <wt> <fetched_ref>
+  local n=$1 why=$2 wt=$3 i
+  local -n _mfetched=$4
+  for ((i = 0; i < n; i++)); do
+    if [ -z "${_mfetched[$i]:-}" ]; then
+      SH_MISSING=1
+      sa_missing_shard "$i" "$why" "$wt"
+    fi
+  done
+  sa_write_output "$n" "$wt"
+}
+
+sa_write_output() { # <count> <wt>
+  local n=$1 wt=$2 i
+  : > "$wt.test"
+  for ((i = 0; i < n; i++)); do
+    [ ! -f "$wt.shards/$i.msg" ] || cat "$wt.shards/$i.msg" >> "$wt.test"
+    [ ! -f "$wt.shards/$i.out/wt.test" ] || cat "$wt.shards/$i.out/wt.test" >> "$wt.test"
+  done
+}
+
+sa_fetch_artifacts() { # <slug> <gh_run_id> <run_id> <count> <wt> <fetched_ref> <rc_ref>
+  local slug=$1 gh_rid=$2 run_id=$3 n=$4 wt=$5
+  local -n _fetched=$6 _rcs=$7
+  local arts a_json aid aname idx zpath odir src got_any=0
+  arts=$(sa_api_pages "repos/$slug/actions/runs/$gh_rid/artifacts?per_page=100" artifacts) || return 1
+  while IFS= read -r a_json; do
+    [ -n "$a_json" ] || continue
+    aname=$(jq -r '.name // ""' <<<"$a_json")
+    aid=$(jq -r '.id // ""' <<<"$a_json")
+    [[ $aname == "conveyor-suite-${run_id}-"* ]] || continue
+    idx=${aname#"conveyor-suite-${run_id}-"}
+    [[ $idx =~ ^[0-9]+$ ]] && [ "$idx" -lt "$n" ] || continue
+    [ -z "${_fetched[$idx]:-}" ] || continue
+    [[ $aid =~ ^[1-9][0-9]*$ ]] || continue
+    zpath="$wt.shards/$idx.zip"
+    odir="$wt.shards/$idx.out"
+    rm -rf "$odir" "$zpath"
+    if </dev/null gh_run --timeout 60 api "repos/$slug/actions/artifacts/$aid/zip" > "$zpath" 2>/dev/null \
+      && sa_extract_zip "$zpath" "$odir" 2>/dev/null \
+      && src=$(sa_import_shard "$idx" "$odir" "$wt"); then
+      _fetched[$idx]=1
+      _rcs[$idx]=$src
+      got_any=1
+    fi
+    rm -f "$zpath"
+  done < <(jq -c '.[]' <<<"$arts")
+  [ "$got_any" = 1 ] && return 0 || return 2
+}
+
+sa_collect_files() { # <wt> <alone>
+  local wt=$1 alone=$2 fs='' req='' bad=''
+  fs=$(testtracked "$wt") || return 1
+  if [ -n "${SUITERUNNERS:-}" ] || [ -n "${TESTRUNNERS:-}" ]; then
+    fs=$(printf '%s\n' "$fs" | grep -vxFf <(printf '%s\n%s\n' "${SUITERUNNERS:-}" "${TESTRUNNERS:-}" | grep .) || :)
+  fi
+  if [ "$alone" = alone ]; then
+    [ -s "$wt.rerun" ] || return 1
+    req=$(awk -F'\t' '$1 == "fail" && $2 != "" { print $2 }' "$wt.rerun" | awk '!seen[$0]++')
+    [ -n "$req" ] || return 1
+    if [ -z "$fs" ]; then
+      bad=$req
+    else
+      bad=$(printf '%s\n' "$req" | grep -vxFf <(printf '%s\n' "$fs") || :)
+    fi
+    if [ -n "$bad" ]; then
+      printf 'conveyor: cannot rerun non-test or missing path on GitHub Actions: %s\n' "$(paste -sd ', ' - <<<"$bad")" >&2
+      return 1
+    fi
+    printf '%s\n' "$req"
+    return 0
+  fi
+  if [ -n "${CONVEYOR_SUITE_FILES:-}" ]; then
+    [ -f "$CONVEYOR_SUITE_FILES" ] || return 1
+    req=$(awk 'NF && !seen[$0]++' "$CONVEYOR_SUITE_FILES")
+    [ -n "$req" ] && [ -n "$fs" ] || return 0
+    printf '%s\n' "$req" | grep -xFf <(printf '%s\n' "$fs") || :
+    return 0
+  fi
+  printf '%s\n' "$fs"
+}
+
+sa_tests() { # <worktree> <field> [alone]
+  local wt=$1 alone=${3:-} slug sha base repo_json ftxt machines mode at_once lists_json n
+  local run_id disp_payload disp_out lim poll t0 at pr='' fails=0 last_err=''
+  local gh_rid='' gh_url='' run_out run_status='' run_conc='' jobs_json j_done=0 j_running=0 j_failed=0
+  local overall_rc=0 i cmsg=''
+  local -A fetched=() rcs=()
+  SH_MISSING=''
+  lim=${TEST_TIMEOUT:-}
+  [[ $lim =~ ^[1-9][0-9]*$ ]] || lim=3600
+  poll=${CONVEYOR_ACTIONS_POLL_SEC:-20}
+  [[ $poll =~ ^[0-9]+$ ]] || poll=20
+
+  rm -rf "$wt.test" "$wt.testlog" "$wt.rc" "$wt.live" "$wt.shards"
+  mkdir -p "$wt.testlog" "$wt.shards" && : > "$wt.test" || return 1
+
+  slug=$(sa_repo_slug 2>&1) || { printf 'conveyor: %s\n' "$(sa_err_line "$slug")" > "$wt.test"; return 1; }
+  sha=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || { printf 'conveyor: could not read commit in %s\n' "$wt" > "$wt.test"; return 1; }
+  repo_json=$(</dev/null gh_run --timeout 20 api "repos/$slug" 2>&1) \
+    || { printf 'conveyor: could not read repository %s: %s\n' "$slug" "$(sa_err_line "$repo_json")" > "$wt.test"; return 1; }
+  base=$(jq -er '.default_branch | strings | select(length > 0)' <<<"$repo_json" 2>/dev/null) \
+    || { printf 'conveyor: repository %s has no default_branch\n' "$slug" > "$wt.test"; return 1; }
+
+  local f_ef f_err
+  f_ef=$(mktemp) || { printf 'conveyor: could not create temporary file to list test files\n' > "$wt.test"; rm -rf "$wt.shards"; return 1; }
+  if ! ftxt=$(sa_collect_files "$wt" "$alone" 2>"$f_ef"); then
+    f_err=$(sa_err_line "$(cat "$f_ef")")
+    rm -f "$f_ef"
+    printf '%s\n' "${f_err:-conveyor: could not list test files for GitHub Actions}" > "$wt.test"
+    rm -rf "$wt.shards"
+    return 1
+  fi
+  rm -f "$f_ef"
+  if [ -z "$(tr -d '[:space:]' <<<"$ftxt")" ]; then
+    printf 'TESTRUN files=0\n' > "$wt.test"
+    rm -rf "$wt.shards"
+    return 0
+  fi
+
+  if [ "$alone" = alone ]; then
+    machines=$(grep -c . <<<"$ftxt")
+    mode=serial
+    at_once=1
+  else
+    machines=${SH_MACHINES:-12}
+    mode=${CONVEYOR_SUITE_MODE:-serial}
+    at_once=1
+    [ "$mode" != parallel ] || at_once=${CONVEYOR_SUITE_AT_ONCE:-2}
+  fi
+
+  lists_json=$(sa_shard_files "$ftxt" "$machines" "${CONVEYOR_SUITE_RECORD:-${SUITERUNS:-}}" "$wt.shards") \
+    && n=$(jq -r 'length' <<<"$lists_json") && [[ $n =~ ^[1-9][0-9]*$ ]] \
+    || { printf 'conveyor: could not split test files across GitHub Actions machines\n' > "$wt.test"; rm -rf "$wt.shards"; return 1; }
+
+  run_id="rel-$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"
+  disp_payload=$(jq -cn --arg ref "$base" --arg id "$run_id" --arg sha "$sha" --arg mode "$mode" --arg at "$at_once" --arg lists "$lists_json" \
+    '{ref: $ref, inputs: {run_id: $id, commit: $sha, mode: $mode, at_once: $at, lists: $lists, probe: false}}') || return 1
+  disp_out=$(printf '%s' "$disp_payload" | gh_write api "repos/$slug/actions/workflows/$SA_WF_FILE/dispatches" -X POST --input - 2>&1) \
+    || { printf 'conveyor: could not start suite on GitHub Actions: %s\n' "$(sa_err_line "$disp_out")" > "$wt.test"; rm -rf "$wt.shards"; return 1; }
+
+  sa_relrec --arg id "$run_id" --argjson n "$n" \
+    '.machine.run = null | .machine.runId = $id | .machine.url = null | .machine.machines = $n | .machine.done = 0 | .machine.running = 0 | .machine.failed = 0'
+
+  at=$(date -u +%FT%TZ)
+  t0=$SECONDS
+  while :; do
+    if [ -z "$gh_rid" ]; then
+      if run_out=$(</dev/null gh_run --timeout 20 api "repos/$slug/actions/workflows/$SA_WF_FILE/runs?per_page=20" 2>&1); then
+        fails=0
+        local robj
+        robj=$(jq -c --arg id "$run_id" '(.workflow_runs // []) | map(select(((.display_title // "") | contains($id)) or ((.name // "") | contains($id)))) | first // empty' <<<"$run_out" 2>/dev/null)
+        if [ -n "$robj" ]; then
+          gh_rid=$(jq -r '.id // ""' <<<"$robj")
+          gh_url=$(jq -r '.html_url // ""' <<<"$robj")
+          if [ -n "$gh_rid" ]; then
+            sa_relrec --argjson r "$gh_rid" --arg u "$gh_url" \
+              '.machine.run = $r | .machine.url = (if $u == "" then null else $u end)'
+            continue
+          fi
+        fi
+      else
+        fails=$((fails + 1))
+        last_err=$(sa_err_line "$run_out")
+      fi
+    else
+      local r_ok=1 art_rc=0 sjobs_json=''
+      jobs_json=''
+      if run_out=$(</dev/null gh_run --timeout 20 api "repos/$slug/actions/runs/$gh_rid" 2>&1) \
+        && jobs_json=$(sa_api_pages "repos/$slug/actions/runs/$gh_rid/jobs?per_page=100" jobs 2>&1); then
+        run_status=$(jq -r '.status // ""' <<<"$run_out" 2>/dev/null)
+        run_conc=$(jq -r '.conclusion // ""' <<<"$run_out" 2>/dev/null)
+        sjobs_json=$(jq -c '[.[] | select(.name != "probe" or .conclusion != "skipped")]' <<<"$jobs_json" 2>/dev/null) || sjobs_json='[]'
+        j_done=$(jq -r '[.[] | select(.status == "completed")] | length' <<<"$sjobs_json" 2>/dev/null)
+        j_running=$(jq -r '[.[] | select(.status == "in_progress")] | length' <<<"$sjobs_json" 2>/dev/null)
+        j_failed=$(jq -r '[.[] | select(.status == "completed" and .conclusion != "success")] | length' <<<"$sjobs_json" 2>/dev/null)
+        sa_relrec --argjson d "$j_done" --argjson r "$j_running" --argjson f "$j_failed" --argjson n "$n" \
+          '.machine.done = $d | .machine.running = $r | .machine.failed = $f | .machine.machines = $n'
+        if [ "$j_done" -gt 0 ] || [ "$run_status" = completed ]; then
+          art_rc=0
+          sa_fetch_artifacts "$slug" "$gh_rid" "$run_id" "$n" "$wt" fetched rcs 2>"$wt.shards/art.err" || art_rc=$?
+          if [ "$art_rc" = 0 ]; then
+            pr=$(date -u +%FT%TZ)
+          elif [ "$art_rc" = 2 ]; then
+            :
+          else
+            r_ok=0
+            last_err=$(sa_err_line "$(cat "$wt.shards/art.err" 2>/dev/null)")
+            [ -n "$last_err" ] || last_err="could not list GitHub Actions artifacts"
+          fi
+          rm -f "$wt.shards/art.err"
+        fi
+      else
+        r_ok=0
+        last_err=$(sa_err_line "${jobs_json:-$run_out}")
+      fi
+      if [ "$r_ok" = 0 ]; then
+        fails=$((fails + 1))
+      else
+        fails=0
+        [ "$run_status" != completed ] || break
+      fi
+    fi
+
+    local now
+    now=$(date -u +%FT%TZ)
+    jq -cn --arg at "$at" --arg l "$now" --arg p "$pr" '{step: "test", at: $at, last: $l, progress: $p}' > "$wt.live.tmp" && mv -f "$wt.live.tmp" "$wt.live"
+
+    if [ "$fails" -ge 6 ]; then
+      SH_MISSING=1
+      if [ -n "$gh_rid" ]; then
+        cmsg=$(sa_cancel_run "$slug" "$gh_rid") || :
+      else
+        cmsg="no GitHub run id was listed yet"
+      fi
+      sa_mark_missing "$n" "6 failed reads in a row" "$wt" fetched
+      local ferr="conveyor: GitHub stopped answering after 6 failed reads in a row while the suite ran on $SH_NAME: ${last_err:-read failed}; $cmsg"
+      printf '%s\n' "$ferr" >> "$wt.test"
+      printf '%s\n' "$ferr" >&2
+      rm -rf "$wt.shards"
+      return 1
+    fi
+
+    if [ $((SECONDS - t0)) -ge "$lim" ]; then
+      if [ -n "$gh_rid" ]; then
+        cmsg=$(sa_cancel_run "$slug" "$gh_rid") || :
+      else
+        cmsg="no GitHub run id was listed yet"
+      fi
+      sa_mark_missing "$n" "timed out" "$wt" fetched
+      local terr="conveyor: the suite ran past its time limit, $lim s (testTimeout), on $SH_NAME and $cmsg"
+      printf '%s\n' "$terr" >> "$wt.test"
+      printf '%s\n' "$terr" >&2
+      rm -rf "$wt.shards"
+      return 124
+    fi
+
+    [ "$poll" -le 0 ] || sleep "$poll"
+  done
+
+  for ((i = 0; i < n; i++)); do
+    if [ -z "${fetched[$i]:-}" ]; then
+      SH_MISSING=1
+      overall_rc=1
+      local why='no artifact'
+      [ "$run_conc" != cancelled ] || why='cancelled'
+      sa_missing_shard "$i" "$why" "$wt"
+    elif [ "${rcs[$i]}" != 0 ]; then
+      overall_rc=1
+    fi
+  done
+  sa_write_output "$n" "$wt"
+  rm -rf "$wt.shards"
+  return "$overall_rc"
+}

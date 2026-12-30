@@ -10,6 +10,11 @@ The header shows cost and work rate. Five tabs sit below the card counts. Press 
 **2** for the actions tab, **3** for **Belt**, **4** for **Needs** or **5** for **Landed**.
 Press **m** to open or close **Machine** at the bottom. It shows the Foreman's waiter and watchers.
 
+On **Board**, the status strip shows a paused project with a **Paused** tag after its Foreman's state.
+When one Foreman handles more than one project, the tag names the project (`<project> paused`).
+A paused project with no Foreman line gets its own line with the project name and **Paused**.
+On a narrow pane the line wraps, and no tag is cut.
+
 When you change the light or dark theme in another Board or Pulse tab or frame, `/pulse` updates its theme at once.
 When a page on the same origin embeds `/pulse`, **Open full Board** and **Edit on Board** open in a new tab.
 When you open `/pulse` on its own, those links open in the same tab.

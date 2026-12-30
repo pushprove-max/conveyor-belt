@@ -80,7 +80,10 @@ def is_bg_running_stub(text):
     return bool(lines) and all(_BG_RUNNING_STUB_LINE_RE.match(ln) for ln in lines)
 
 
-def insert_cut_bg_fallbacks(kept, kept_keys, cut_ids, bg_fallbacks, *, min_key=None, max_key=None):
+_BG_FAIL_STATUSES = frozenset({'failed', 'error', 'errored', 'crashed'})
+
+
+def insert_cut_bg_fallbacks(kept, kept_keys, cut_ids, bg_fallbacks, *, min_key=None, max_key=None, trailing_ref=None):
     """Insert quiet failure/stop lines for background completions whose starting step was cut from kept."""
     if not bg_fallbacks or not cut_ids:
         return kept, kept_keys
@@ -104,7 +107,10 @@ def insert_cut_bg_fallbacks(kept, kept_keys, cut_ids, bg_fallbacks, *, min_key=N
             if k[0] > comp_key:
                 pos = i
                 break
-        fallback_ref = out_keys[pos][1] if pos < len(out_keys) else (out_keys[-1][1] if out_keys else None)
+        if pos < len(out_keys):
+            fallback_ref = out_keys[pos][1]
+        else:
+            fallback_ref = trailing_ref(comp_key) if trailing_ref is not None else comp_key
         out_evs.insert(pos, fb_meta)
         out_keys.insert(pos, (comp_key, fallback_ref))
     return out_evs, out_keys
@@ -145,8 +151,9 @@ _AGY_AGENT_MSG_RE = re.compile(
     r'^\[?\s*Message from\s+([^\]\r\n:]+?)\s*\]?\s*(?::\s*([\s\S]*)|\r?\n([\s\S]*)|$)',
     re.IGNORECASE,
 )
+_HOOK_NAME_RE = r'[A-Za-z][A-Za-z0-9 _-]{0,40}?(?::[A-Za-z0-9_.-]{1,40})*'
 _AGY_HOOK_RE = re.compile(
-    r'^(?:Hook\s+([A-Za-z0-9 _.-]{1,40}?)|([A-Za-z][A-Za-z0-9 _-]{0,40}?hook(?:\s+feedback)?))\s*(?::\s*([\s\S]*)|\r?\n([\s\S]*)|$)',
+    rf'^(?:Hook\s+([A-Za-z0-9 _.-]{{1,40}}?)|({_HOOK_NAME_RE}\s*hook(?:\s+feedback)?))\s*(?::\s*([\s\S]*)|\r?\n([\s\S]*)|$)',
     re.IGNORECASE,
 )
 _TASK_NOTIF_WHOLE_RE = re.compile(r'^<task-notification\b[^>]*>((?:(?!<task-notification\b)[\s\S])*)</task-notification>$', re.IGNORECASE)
@@ -159,9 +166,9 @@ _TASK_TAG_BODIES = {
     name: re.compile(rf'<{name}\b[^>]*>([\s\S]*?)</{name}>', re.IGNORECASE)
     for name in ('task-id', 'tool-use-id', 'status', 'summary', 'result')
 }
-_HOOK_HEAD_RE = re.compile(r'^([A-Za-z][A-Za-z0-9 _-]{0,40}?hook(?:\s+feedback)?)\s*(?::\s*([\s\S]*)|\n([\s\S]*))?$', re.IGNORECASE)
+_HOOK_HEAD_RE = re.compile(rf'^({_HOOK_NAME_RE}\s*hook(?:\s+feedback)?)\s*(?::\s*([\s\S]*)|\n([\s\S]*))?$', re.IGNORECASE)
 _HOOK_BLOCK_FRAME_RE = re.compile(
-    r'^(?:([A-Za-z][A-Za-z0-9 _-]{0,40}?)\s+)?hook\s+blocking\s+error\s+from\s+command\s+(?:"[^"]*"|\'[^\']*\')\s*:\s*',
+    rf'^(?:({_HOOK_NAME_RE})\s+)?hook\s+blocking\s+error\s+from\s+command\s+(?:"[^"]*"|\'[^\']*\')\s*:\s*',
     re.IGNORECASE,
 )
 _HOOK_SUFFIX_RE = re.compile(r'\s*hook(?:\s+feedback)?$', re.IGNORECASE)
@@ -413,17 +420,20 @@ def bg_command_line(status, exit_code=None):
     return f'Background command {word}'
 
 
-def _extract_bg_exit_code(text, *, fallback_paren=True):
+def _extract_bg_exit_code(text, *, fallback_paren=True, raw_status=''):
     s = str(text or '')
+    code = None
     matches = _BG_EXIT_CODE_RE.findall(s)
     if matches:
-        return int(matches[-1])
-    if fallback_paren:
+        code = int(matches[-1])
+    elif fallback_paren:
         pmatches = _BG_PAREN_CODE_RE.findall(s)
         if pmatches:
             last = pmatches[-1]
-            return int(last[0] or last[1])
-    return None
+            code = int(last[0] or last[1])
+    if code == 0 and str(raw_status or '').strip().lower() in _BG_FAIL_STATUSES:
+        return None
+    return code
 
 
 def _extract_bg_duration(text):
@@ -437,15 +447,18 @@ def _extract_bg_duration(text):
 def bg_status(exit_code, raw_status='', text='', *, was_stopped=False):
     rs = str(raw_status or '').strip().lower()
     is_stop_status = rs in ('stopped', 'killed', 'cancelled', 'canceled', 'terminated', 'aborted') or bool(_BG_STOP_WORD_RE.search(rs))
+    is_fail_status = rs in _BG_FAIL_STATUSES
     if exit_code == 0:
-        return 'stopped' if is_stop_status else 'ok'
+        if is_stop_status:
+            return 'stopped'
+        return 'error' if is_fail_status else 'ok'
     if type(exit_code) is int and exit_code != 0:
         if exit_code in (137, 143) and (was_stopped or is_stop_status or _BG_STOP_WORD_RE.search(str(text or ''))):
             return 'stopped'
         return 'error'
     if is_stop_status or was_stopped:
         return 'stopped'
-    if rs in ('failed', 'error', 'errored', 'crashed'):
+    if is_fail_status:
         return 'error'
     return 'ok'
 
@@ -545,7 +558,7 @@ def parse_agy_bg_message(raw, *, sender=None):
         raw_status = tm.group(4) or ''
         body = tm.group(5) if tm.group(5) is not None else (tm.group(6) if tm.group(6) is not None else (tm.group(9) or ''))
         explicit_code = tm.group(7) or tm.group(8)
-        code = int(explicit_code) if explicit_code is not None else _extract_bg_exit_code(body)
+        code = int(explicit_code) if explicit_code is not None else _extract_bg_exit_code(body, raw_status=raw_status)
         return {
             'task_id': task_id or msg_sender,
             'tool_use_id': '',
@@ -561,7 +574,7 @@ def parse_agy_bg_message(raw, *, sender=None):
         raw_status = sm.group(4) or ''
         explicit_code = sm.group(5) or sm.group(6)
         rest = sm.group(7) or ''
-        code = int(explicit_code) if explicit_code is not None else _extract_bg_exit_code(rest)
+        code = int(explicit_code) if explicit_code is not None else _extract_bg_exit_code(rest, raw_status=raw_status)
         return {
             'task_id': msg_sender if _AGY_TASK_SENDER_RE.search(msg_sender) else '',
             'tool_use_id': '',
@@ -610,7 +623,11 @@ def parse_task_notification_info(raw):
     extra = _XML_TAG_RE.sub('', _TASK_META_TAG_RE.sub('', inner))
     extra_clean = '\n'.join(ln.strip() for ln in extra.splitlines() if ln.strip())
     raw_text = '\n'.join(part for part in (summary, result_text, extra_clean) if part)
-    code = _extract_bg_exit_code(raw_text)
+    code = _extract_bg_exit_code(summary)
+    if code is None:
+        code = _extract_bg_exit_code(extra_clean, raw_status=raw_status)
+    if code is None:
+        code = _extract_bg_exit_code(result_text, raw_status=raw_status)
     if result_text or extra_clean:
         output = '\n'.join(part for part in (result_text, extra_clean) if part)
         output = _strip_bg_output(output, task_id)

@@ -180,12 +180,13 @@ test('Pulse must not start the Test clock or show counts while getting ready', (
   assert.ok(!card.progress);
 });
 
-test('without a track, engine step names still light the current bar and mark earlier steps done', () => {
+test('without a track, engine step names light the current bar and only prove Build and reviewed Review done', () => {
   const building = ['brief', 'review', 'tests', 'waiting', 'landing', 'issue', 'unknown'].map(step => ({ step }));
   building[2].tests = { done: 2, of: 7 };
   const { belt } = window.UNITS.read({ board: { data: { repo: 'one', building } } });
   assert.deepEqual(Array.from(belt, c => c.bars.findIndex(b => b.state === 'now')), [0, 1, 3, 4, 4, 5, -1]);
   assert.equal(belt[1].bars[0].state, 'done');
+  assert.deepEqual(Array.from(belt[2].bars, b => b.state), ['done', 'todo', 'todo', 'now', 'todo', 'todo']);
   assert.match(belt[2].stepText, /^Test · step 4 of 6/);
   assert.equal(belt[2].progress.done, 2);
 });
@@ -578,4 +579,41 @@ test('ruleName and Pulse pick shorten legacy no live benefit rule strings and le
   assert.equal(ruleName(null), null);
   const { groups } = window.UNITS.read({ board: { data: { repo: 'one', skipped: [{ issue: 1, rule: old }, { issue: 2, rule: 'no live benefit' }] } } });
   assert.equal(groups[0].held, '2 no live benefit');
+});
+
+// Bug it catches (#4617): a row at the test step with no track guessed every earlier step was done, marking Review and
+// Fix green during a card's first test before either ran, including across a build -> tests (no track) -> tests update.
+test('Pulse leaves Review and Fix to do during a first test without a track, marks Review done when reviewed, and keeps prior finished steps', () => {
+  const names = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'];
+  const mkTrack = (at, states) => ({ at, steps: names.map((name, i) => ({ name, state: states[i] })) });
+  const barStates = (building) => Array.from(window.UNITS.read({ board: { data: { repo: 'one', building } } }).belt, c => Array.from(c.bars, b => b.state));
+
+  assert.deepEqual(barStates([
+    { card: 'c1', step: 'tests', track: null, reviews: [] },
+    { card: 'c2', step: 'tests', track: null, review: 1 },
+    { card: 'c3', step: 'tests', track: null, reviews: [{ round: 1, verdict: 'GO' }] },
+  ]), [
+    ['done', 'todo', 'todo', 'now', 'todo', 'todo'],
+    ['done', 'done', 'todo', 'now', 'todo', 'todo'],
+    ['done', 'done', 'todo', 'now', 'todo', 'todo'],
+  ]);
+
+  // Build -> tests (no track, no review) -> tests (with track) never shows Review or Fix done.
+  assert.deepEqual(barStates([{ card: 'c4', step: 'build', track: mkTrack(0, ['now', 'todo', 'todo', 'todo', 'todo', 'todo']) }])[0],
+    ['now', 'todo', 'todo', 'todo', 'todo', 'todo']);
+  assert.deepEqual(barStates([{ card: 'c4', step: 'tests', track: null, reviews: [] }])[0],
+    ['done', 'todo', 'todo', 'now', 'todo', 'todo']);
+  assert.deepEqual(barStates([{ card: 'c4', step: 'tests', track: mkTrack(3, ['done', 'todo', 'todo', 'now', 'todo', 'todo']) }])[0],
+    ['done', 'todo', 'todo', 'now', 'todo', 'todo']);
+
+  // A prior track with Review done keeps Review done across a no-track tests row while Fix stays todo.
+  assert.deepEqual(barStates([{ card: 'c5', step: 'review', track: mkTrack(1, ['done', 'done', 'todo', 'todo', 'todo', 'todo']) }])[0],
+    ['done', 'done', 'todo', 'todo', 'todo', 'todo']);
+  assert.deepEqual(barStates([{ card: 'c5', step: 'tests', track: null, reviews: [] }])[0],
+    ['done', 'done', 'todo', 'now', 'todo', 'todo']);
+
+  // Once c5 leaves the belt, a fresh row with the same card id and no track does not inherit stale finished steps.
+  barStates([]);
+  assert.deepEqual(barStates([{ card: 'c5', step: 'tests', track: null, reviews: [] }])[0],
+    ['done', 'todo', 'todo', 'now', 'todo', 'todo']);
 });

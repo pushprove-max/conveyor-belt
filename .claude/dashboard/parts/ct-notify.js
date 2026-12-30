@@ -18,100 +18,26 @@
   let prevPanels = null;
   let previousSessions = null;
   let audioCtx = null;
-  let pushKeyBytes = null;
-  let pushKeyError = '';
   let pushSub = null;
   let pushStatus = '';
-  let lastViewing = { endpoint: '', sessionId: null, at: 0 };
   const seen = new Set();
 
   const rules = () => window.CT_NOTIFY_RULES;
-
-  function hasPushManager() {
-    return Boolean(window.pushManager
-      && typeof window.pushManager.subscribe === 'function'
-      && typeof window.pushManager.getSubscription === 'function');
-  }
-
-  function urlBase64ToUint8Array(base64String) {
-    const pad = '='.repeat((4 - (base64String.length % 4)) % 4);
-    const raw = window.atob((base64String + pad).replace(/-/g, '+').replace(/_/g, '/'));
-    const out = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
-    return out;
-  }
-
-  async function readReply(res) {
-    let text = '';
-    let data = null;
-    if (typeof res.text === 'function') {
-      text = await res.text();
-      if (text) {
-        try { data = JSON.parse(text); } catch { data = null; }
-      }
-    } else if (typeof res.json === 'function') {
-      try { data = await res.json(); } catch { data = null; }
-    }
-    return { ok: Boolean(res.ok), status: res.status || 0, data, text };
-  }
-
-  async function pushPost(path, body, opts) {
-    const res = await window.fetch(path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      ...(opts || {}),
-    });
-    return readReply(res);
-  }
+  const push = () => window.CT_PUSH;
 
   function setPushStatus(msg) {
     pushStatus = msg || '';
     updateHint();
   }
 
-  async function loadPushKey() {
-    if (!hasPushManager() || typeof window.fetch !== 'function') return null;
-    if (pushKeyBytes) return pushKeyBytes;
-    try {
-      const res = await window.fetch('/api/push/key');
-      const reply = await readReply(res);
-      if (!reply.ok || !reply.data?.publicKey) {
-        pushKeyError = reply.text || `HTTP ${reply.status}`;
-        return null;
-      }
-      pushKeyBytes = urlBase64ToUint8Array(reply.data.publicKey);
-      pushKeyError = '';
-      return pushKeyBytes;
-    } catch (err) {
-      pushKeyError = err?.message || 'request failed';
-      return null;
-    }
-  }
-
   async function hydratePushSub() {
-    if (!hasPushManager()) return null;
+    if (!push().hasPushManager()) return null;
     try {
       pushSub = await window.pushManager.getSubscription();
     } catch {
       pushSub = null;
     }
     return pushSub;
-  }
-
-  function replyReason(reply) {
-    return reply?.data?.message || reply?.text || `HTTP ${reply?.status || 0}`;
-  }
-
-  function reportViewing(sessionId, keepalive = false) {
-    if (!pushSub || !pushSub.endpoint || typeof window.fetch !== 'function') return;
-    const sid = sessionId || null;
-    const now = Date.now();
-    if (!keepalive && sid === lastViewing.sessionId && pushSub.endpoint === lastViewing.endpoint
-        && (!sid || now - lastViewing.at < 5000)) return;
-    lastViewing = { endpoint: pushSub.endpoint, sessionId: sid, at: now };
-    Promise.resolve(pushPost('/api/push/viewing', { endpoint: pushSub.endpoint, sessionId: sid },
-      keepalive ? { keepalive: true } : undefined)).catch(() => {});
   }
 
   async function unsubscribeBrowser(sub) {
@@ -130,7 +56,7 @@
       commit?.();
       updateHint();
     };
-    if (!hasPushManager()) { commit?.(); return; }
+    if (!push().hasPushManager()) { commit?.(); return; }
     try {
       const perm = permPromise ? await permPromise : permissionState();
       if (perm !== 'granted') {
@@ -143,9 +69,9 @@
       finish(`Notification permission failed: ${err?.message || 'request failed'}`);
       return;
     }
-    const key = pushKeyBytes || await loadPushKey();
+    const key = push().keyBytes() || await push().loadPushKey();
     if (!key) {
-      finish(`Could not read push key from the Board: ${pushKeyError || 'unavailable'}`);
+      finish(`Could not read push key from the Board: ${push().keyError() || 'unavailable'}`);
       return;
     }
     let sub;
@@ -161,9 +87,9 @@
       return;
     }
     try {
-      const reply = await pushPost('/api/push/subscribe', { endpoint: json.endpoint, keys: json.keys, prefs });
+      const reply = await push().post('/api/push/subscribe', { endpoint: json.endpoint, keys: json.keys, prefs });
       if (!reply.ok) {
-        finish(`Could not save push subscription on the Board: ${replyReason(reply)}`);
+        finish(`Could not save push subscription on the Board: ${push().replyReason(reply)}`);
         return;
       }
     } catch (err) {
@@ -171,26 +97,26 @@
       return;
     }
     pushSub = sub;
-    lastViewing = { endpoint: '', sessionId: null, at: 0 };
+    push().resetViewing();
     finish('');
   }
 
   async function syncPushPrefs(prefs) {
-    if (!hasPushManager()) return;
+    if (!push().hasPushManager()) return;
     const sub = pushSub || await hydratePushSub();
     if (!sub?.endpoint) return;
     try {
-      const reply = await pushPost('/api/push/prefs', { endpoint: sub.endpoint, prefs });
+      const reply = await push().post('/api/push/prefs', { endpoint: sub.endpoint, prefs });
       if (reply.status === 404) {
         const json = typeof sub.toJSON === 'function' ? sub.toJSON() : null;
         if (json?.keys) {
-          const again = await pushPost('/api/push/subscribe', { endpoint: json.endpoint, keys: json.keys, prefs });
+          const again = await push().post('/api/push/subscribe', { endpoint: json.endpoint, keys: json.keys, prefs });
           if (again.ok) { setPushStatus(''); return; }
-          setPushStatus(`Could not update push settings: ${replyReason(again)}`);
+          setPushStatus(`Could not update push settings: ${push().replyReason(again)}`);
           return;
         }
       }
-      if (!reply.ok) setPushStatus(`Could not update push settings: ${replyReason(reply)}`);
+      if (!reply.ok) setPushStatus(`Could not update push settings: ${push().replyReason(reply)}`);
       else setPushStatus('');
     } catch (err) {
       setPushStatus(`Could not update push settings: ${err?.message || 'request failed'}`);
@@ -198,7 +124,7 @@
   }
 
   async function unsubscribePush(commit) {
-    if (!hasPushManager()) { commit?.(); return; }
+    if (!push().hasPushManager()) { commit?.(); return; }
     const sub = pushSub || await hydratePushSub();
     if (!sub) { commit?.(); return; }
     const errors = [];
@@ -206,14 +132,14 @@
     if (browserErr) errors.push(browserErr);
     if (sub.endpoint) {
       try {
-        const reply = await pushPost('/api/push/unsubscribe', { endpoint: sub.endpoint });
-        if (!reply.ok) errors.push(`Could not remove push subscription on the Board: ${replyReason(reply)}`);
+        const reply = await push().post('/api/push/unsubscribe', { endpoint: sub.endpoint });
+        if (!reply.ok) errors.push(`Could not remove push subscription on the Board: ${push().replyReason(reply)}`);
       } catch (err) {
         errors.push(`Could not remove push subscription on the Board: ${err?.message || 'request failed'}`);
       }
     }
     pushSub = null;
-    lastViewing = { endpoint: '', sessionId: null, at: 0 };
+    push().resetViewing();
     pushStatus = errors.join(' ');
     commit?.();
     updateHint();
@@ -337,10 +263,10 @@
     const prev = previousSessions;
     previousSessions = sessions;
     if (!sessions) {
-      reportViewing(null);
+      push().reportViewing(pushSub, null);
       return;
     }
-    reportViewing(activeSessionId);
+    push().reportViewing(pushSub, activeSessionId);
     const prefs = prefsNow();
     rules().rearmTerminalSeen(sessions, seen);
     const events = rules().terminalDiff(prev, sessions, prefs, seen, activeSessionId);
@@ -388,14 +314,14 @@
     };
     deliver(ev, prefs);
     if (prefs.sound) playChime();
-    if (!hasPushManager()) return;
+    if (!push().hasPushManager()) return;
     const sub = pushSub || await hydratePushSub();
     if (!sub?.endpoint) return;
     try {
-      const reply = await pushPost('/api/push/test', { endpoint: sub.endpoint });
+      const reply = await push().post('/api/push/test', { endpoint: sub.endpoint });
       const fromService = reply.data !== null && typeof reply.data?.status === 'number';
       if (!fromService) {
-        setPushStatus(`Could not send test push (${reply.status || 'error'}): ${replyReason(reply)}`);
+        setPushStatus(`Could not send test push (${reply.status || 'error'}): ${push().replyReason(reply)}`);
         return;
       }
       const status = reply.data.status;
@@ -403,7 +329,7 @@
       if (status === 404 || status === 410) {
         const browserErr = await unsubscribeBrowser(sub);
         pushSub = null;
-        lastViewing = { endpoint: '', sessionId: null, at: 0 };
+        push().resetViewing();
         setPushStatus(`Push service answered ${status}${msg ? `: ${msg}` : ''}. ${browserErr || 'Subscription removed.'}`);
         return;
       }
@@ -470,12 +396,12 @@
       const next = mergeNotify(patch);
       if (on) {
         const permPromise = requestPermission();
-        if (hasPushManager()) {
+        if (push().hasPushManager()) {
           subscribePush(next, permPromise, () => setNotify(patch));
           return;
         }
         setNotify(patch);
-      } else if (hasPushManager()) {
+      } else if (push().hasPushManager()) {
         unsubscribePush(() => setNotify(patch));
       } else {
         setNotify(patch);
@@ -490,13 +416,13 @@
         const next = mergeNotify(patch);
         if (key === 'terminal' && on) {
           const permPromise = requestPermission();
-          if (hasPushManager() && !pushSub) {
+          if (push().hasPushManager() && !pushSub) {
             subscribePush(next, permPromise, () => setNotify(patch));
             return;
           }
         }
         setNotify(patch);
-        if (hasPushManager()) syncPushPrefs(next);
+        if (push().hasPushManager()) syncPushPrefs(next);
       }));
     }
     const acts = h('div', 'notify-actions');
@@ -535,25 +461,25 @@
     prevPanels = null;
     previousSessions = null;
     pushStatus = '';
-    lastViewing = { endpoint: '', sessionId: null, at: 0 };
+    push().resetViewing();
     seen.clear();
-    if (hasPushManager()) {
-      loadPushKey();
+    if (push().hasPushManager()) {
+      push().loadPushKey();
       hydratePushSub();
       window.addEventListener('storage', () => {
         hydratePushSub();
       });
       document.addEventListener('visibilitychange', () => {
-        if (document.hidden && lastViewing.sessionId) reportViewing(null, true);
+        if (document.hidden && push().hasViewing()) push().reportViewing(pushSub, null, true);
       });
       window.addEventListener('pagehide', () => {
-        if (lastViewing.sessionId) reportViewing(null, true);
+        if (push().hasViewing()) push().reportViewing(pushSub, null, true);
       });
     }
     const open = document.getElementById('customize-open');
     if (open) open.addEventListener('click', () => {
-      if (hasPushManager()) {
-        loadPushKey();
+      if (push().hasPushManager()) {
+        push().loadPushKey();
         hydratePushSub();
       }
       updateHint();

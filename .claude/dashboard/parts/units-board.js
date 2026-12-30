@@ -130,6 +130,7 @@
   function status(out, v) {
     const strip = line('row strip');
     const info = line('inline grow');
+    const paused = new Set(v.groups.filter(g => g.paused).map(g => g.repo));
     if (!v.foremen.length) info.append(dim('No Foreman data'));
     for (const f of v.foremen) {
       let group = info;
@@ -141,9 +142,13 @@
       if (delivery) group.append(part(delivery.warn ? 'tag warn' : 'tag ok', delivery.label));
       else group.append(f.why ? part('tag warn', 'Foreman not listening') : part('tag ok', 'Foreman listening'));
       if (f.why) group.append(dim(f.why));
+      for (const repo of f.projects) {
+        if (!paused.delete(repo)) continue;
+        group.append(part('tag warn', f.projects.length > 1 ? repo + ' paused' : 'Paused'));
+      }
     }
+    for (const repo of paused) info.append(line('inline foreman', dim(repo), part('tag warn', 'Paused')));
     for (const g of v.groups) {
-      if (g.paused) info.append(part('tag warn', g.repo + ' paused'));
       const f = g.follow;
       if (f.total) info.append(dim('follow-ups ' + f.total + ' (' + join(f.belt + ' belt', f.next + ' q', f.held + ' held') + ')'));
     }

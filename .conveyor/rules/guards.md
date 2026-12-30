@@ -7,3 +7,4 @@
   it out. Test a symlink to a file outside and a symlink that changes after the check.
 - A Markdown reader takes a heading only from its own line, outside a code fence and a quote. Test a heading in a
   fence, in a quote, and two headings with the same name.
+- A fix to a command reader tests the shape both ways: one command that files and must be checked, and one that only prints or stores the same text and must pass.

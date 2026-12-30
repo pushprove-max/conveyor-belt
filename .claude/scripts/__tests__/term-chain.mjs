@@ -296,6 +296,7 @@ async function bootRealTerminal(origin, width = 1280) {
   w.eval(read('parts/ct-term-search.js'));
   w.eval(read('parts/ct-term-status.js'));
   w.eval(read('parts/ct-notify-rules.js'));
+  w.eval(read('parts/ct-push.js'));
   w.eval(read('terminal-touchselect.js'));
   w.eval(read('parts/ct-term-links.js'));
   w.eval(read('parts/ct-term-prefs.js'));

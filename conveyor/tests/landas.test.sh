@@ -17,16 +17,6 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/engine.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/release.sh"
 
-# `conveyor.sh <args>` as loop runs it, from a copy of the engine with no lib/fulltest.sh: a command that loads a lib it
-# does not use (issue 465: pr.sh loaded lib/fulltest.sh) fails here, at the load.
-la_nofull() { # <args...>
-  # The state reader needs the pricing script beside this engine (summaries.version).
-  [ -d "$T/$CASE/eng" ] || { ln -s "$SRC/../.claude" "$T/$CASE/.claude" &&
-    copy_engine "$T/$CASE/eng" && rm -f "$T/$CASE/eng/lib/fulltest.sh"; } \
-    || fail "the engine could not be copied"
-  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$T/$CASE/eng/conveyor.sh" "$@"
-}
-
 # Issue 247 (the owner: cards land into one open pull request that collects them until it is merged).
 # Bugs it catches: a pr push that still goes to origin's default branch; a second pull request opened while one is
 # open; a body rewritten with only the cards of the last push (the earlier ones would not close on the merge); and a
@@ -250,21 +240,6 @@ t_prclosedopen() {
   [ "$(grep -o '^Closes #[0-9]*' <<<"$body" | paste -sd ' ')" = 'Closes #1 Closes #2' ] \
     || fail "the push into #8, opened on GitHub after #7 closed unmerged, dropped card 1: $body"
 }
-# Pause the real push inside Git, before or just after it updates the remote ref.
-la_pushbarrier() {
-  local hook
-  setup '[]'; la_prstub
-  if [ "$1" = pre-push ]; then hook=$R/.git/hooks/$1; else hook=$T/$CASE/origin/hooks/$1; fi
-  tune '.push.landAs = "pr"'
-  la_land 1; la_eng push c1 1 || fail "the first push failed"
-  la_land 2
-  ev_open testing && ev_open finish || fail "cannot open push barriers"
-  { echo '#!/usr/bin/env bash'
-    printf 'echo testing > %q && read -rt 30 _ < %q\n' "$T/$CASE/ev/testing" "$T/$CASE/ev/finish"
-  } > "$hook" && chmod +x "$hook" || fail "cannot install $hook"
-  la_eng push c2 2 & p=$!
-  ev_wait testing || fail "later push never reached $hook"
-}
 # A push held the merge lock throughout its pre-push tests. The previous head
 # must merge before the later push can leave its test barrier.
 t_prduringtests() {
@@ -400,20 +375,6 @@ t_landprbody() {
     && [ ! -s "$STUB/pr-calls" ] || fail "gh-write pr edit --body-file with a term of the terms file was not refused before gh: $out; calls: $(cat "$STUB/pr-calls")"
 }
 
-# Issue 3153's state: card 1 lands and is pushed into pull request 7 (the last push that worked); cards 2 and 3 land,
-# and their push fails once main is on conveyor/landing (the pull request's update fails, so no pushed line); then 7
-# is merged on GitHub, which puts both commits on origin's main with no push step, and origin's main is fetched here.
-la_mergednopush() {
-  setup "[$(issue 1 2026-01-01),$(issue 2 2026-01-01),$(issue 3 2026-01-01)]"; la_prstub; tune '.push.landAs = "pr"'
-  la_land 1; la_eng push c1 1 > /dev/null 2>&1 || fail "card 1's push failed: $(tail -n 1 "$ST/cards.jsonl")"
-  la_land 2; la_land 3
-  # shellcheck disable=SC2016 # run in the loop's shell: the update of the pull request fails after git push worked
-  ! la_eng eval 'landpr() { echo "pull request #7 could not be updated: HTTP 502"; return 1; }; push c3 3' > /dev/null 2>&1 \
-    && [ "$(git -C "$T/$CASE/origin" rev-parse refs/heads/conveyor/landing)" = "$(git -C "$R" rev-parse HEAD)" ] \
-    || fail "the push of cards 2 and 3 did not fail after main reached conveyor/landing: $(tail -n 1 "$ST/cards.jsonl")"
-  "$STUB/gh" pr merge 7 --merge > /dev/null && git -C "$R" fetch -q origin '+refs/heads/main:refs/remotes/origin/main' \
-    || fail "pull request 7 could not be merged on the stub's GitHub, or origin's main fetched"
-}
 # Issue 3153. Bug it catches: cards whose commits reached origin's main by a merge of the pull request, after their push
 # failed at the pull request's update, never got a pushed line: no push was owed (atorigin), so the loop's push turn
 # wrote none, and the Board showed them at "push" with no end. A second turn checks that no card gets a second line.
@@ -438,11 +399,6 @@ t_prmergednow() {
     || fail "after push-now, cards 2 and 3 do not have one pushed line each naming pull request 7 (with card 1's one line): $(la_pushedof)"
 }
 
-# The stub's GitHub shows the merge of #7 on origin's main again from the next view of #7 on.
-la_relshow() {
-  # shellcheck disable=SC2016 # sourced by the stub's view
-  printf '%s\n' 'git -C "$(cat "$STUB/origin")" update-ref refs/heads/main "$(cat "$STUB/m")"' > "$STUB/view-first"
-}
 # Issue 3168. Bug it catches: the fetch after the release's merge of the landing pull request read origin's main as
 # before the merge, so prmain() returned 0 with main here not moved; the check after it passed (HEAD was the commit
 # checked), and the release commit was made on the commit before the merge, which GitHub refused to take. Here GitHub

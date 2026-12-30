@@ -1064,7 +1064,7 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
   }
   & caption.group-title { display: table-caption; margin-bottom: 8px; }
   & :is(.chart, .perf-wall, .perf-top, .metrics-all, .metrics-scroll, .replay, .cost-summary > *,
-         .plugin-problems, .work-now, .health-section, .perf-lens, .perf-waits, .tuning-preview, .cli-history, .foremen > li, .project) {
+         .work-now, .health-section, .perf-lens, .perf-waits, .tuning-preview, .cli-history, .foremen > li, .project) {
     min-width: 0;
     padding: 13px 15px;
     border: 1px solid var(--border);
@@ -1192,7 +1192,7 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
   & .checks > dd > .chip:first-child { order: -2; }
   & .checks > dd > :is(button, .btn, .restart-here, .check-help) { order: 1; }
   & .checks > dd > :nth-child(1 of button, .btn, .restart-here, .check-help) { margin-left: auto; }
-  & .checks > dd > :is(.output, .check-next) { order: 2; }
+  & .checks > dd > :is(.output, .check-next, .plugin-problems) { order: 2; }
   & .checks:not([data-level="bad"]) > dd > .output:not([open]) { flex: 0 1 auto; margin: 0; }
   & .checks > dd > .output[open] { order: 3; }
   & .check-next { padding: 7px 10px; border-radius: 6px; background: var(--surface-2); border-left: 2px solid var(--bad); }

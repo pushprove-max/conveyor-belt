@@ -26,7 +26,7 @@
   'use strict';
   // What this part uses of panels/rules.js and the parts before it, set when rules.js asks for the part; SH: all they
   // give, read at a draw (accountCtl and neverCtl are of rules-rows.js, asked for after this part).
-  let S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER, CAP0,
+  let S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, TESTSKIPBAD, SOLOBAD, OTHER, CAP0,
     LANE_KINDS, lanesCtl, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown, readOf, SH;
   // id: the preset picked (null: none); q: the words of Find; f: the list's choice (all, built or saved); skip: the
   // rules of the preset picked not to apply; also: Also apply to as checked ({on: the project on screen then, to: the
@@ -239,8 +239,6 @@
   // preset holds {cli, model, effort}, and same() compares JSON text, in which the order of the keys counts.
   const keyed = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, keyed(v[k])])) : v);
   const alike = (a, b) => same(keyed(a), keyed(b));
-  const SOLOKEPT = 'kept: refused, teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests';
-  const TESTSKIPKEPT = 'kept: refused, testskip=on with teststeponly=on is refused: with no Test step, the sessions must run the tests';
   function diff(rec, p, skips = new Set(), host = false) {
     const has = installed(), names = hostAccounts(), changes = [], sameKeys = [];
     flat(p.set).forEach(([k, v]) => {
@@ -250,7 +248,7 @@
       changes.push(Object.assign({ key: k, now, after: v, kept }, k === 'lanes' ? { removed: dropped(now, v) } : {}));
     });
     const after = (k) => { const x = changes.find((y) => y.key === k && !y.kept && !skips.has(k)); return x ? x.after : at(rec, k); };
-    [['teststep', 'solo', SOLOKEPT], ['testskip', true, TESTSKIPKEPT]].forEach(([k, v, why]) => {
+    [['teststep', 'solo', `kept: refused, ${SOLOBAD}`], ['testskip', true, `kept: refused, ${TESTSKIPBAD}`]].forEach(([k, v, why]) => {
       if (after(k) !== v || after('teststeponly') !== true) return;
       changes.forEach((x) => { if (!x.kept && !skips.has(x.key) && ((x.key === k && x.after === v) || (x.key === 'teststeponly' && x.after === true))) x.kept = why; });
     });
@@ -866,7 +864,7 @@
   }
 
   window.DASH_APP.part('rules-presets', function (shared) {
-    ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER, CAP0,
+    ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, TESTSKIPBAD, SOLOBAD, OTHER, CAP0,
       LANE_KINDS, lanesCtl, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown, readOf } = shared); SH = shared;
     // A row's keys from the Rules tab's own map (ROWKEYS and ROWKEYS_EXTRA, rules-moves.js), as preset keys.
     ROWS = Object.fromEntries(Object.entries(Object.assign({}, shared.ROWKEYS, shared.ROWKEYS_EXTRA))

@@ -674,3 +674,38 @@ p_auto_hist_skip() { # <history_file> <target_commit>
       else "" end
   ' "$f"
 }
+
+# Refuses a symlink or non-regular target at <path>, naming <label> on stderr. Parses in bash 3.2.
+p_no_symlink() { # <path> <label>
+  local p=$1 label=$2
+  if [ -L "$p" ]; then
+    echo "conveyor: refusing symlink $label path: $p" >&2
+    return 1
+  fi
+  if [ -e "$p" ] && [ ! -f "$p" ]; then
+    echo "conveyor: refusing non-regular $label path: $p" >&2
+    return 1
+  fi
+  return 0
+}
+
+# Atomically writes <text> (with a trailing newline) to <path> via a temp file in the same directory and rename,
+# refusing empty paths, trailing slashes, symlinks, and non-regular targets. Parses in bash 3.2.
+p_write_atomic() { # <path> <label> <text>
+  local p=$1 label=$2 text=$3 dir='' tmp=''
+  if [ -z "$p" ]; then
+    echo "conveyor: refusing empty $label path" >&2
+    return 1
+  fi
+  p_no_symlink "$p" "$label" || return 1
+  case $p in
+    */) echo "conveyor: refusing non-regular $label path: $p" >&2; return 1 ;;
+    */*) dir=${p%/*}; mkdir -p "${dir:-/}" || return 1 ;;
+  esac
+  tmp=$(mktemp "${p}.XXXXXX") || return 1
+  if printf '%s\n' "$text" > "$tmp" && mv -f -- "$tmp" "$p"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}

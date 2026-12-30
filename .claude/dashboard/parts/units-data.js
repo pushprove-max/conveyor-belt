@@ -156,11 +156,15 @@
     const command = !live?.action && c.track?.steps?.[at]?.ready ? name : window.DASH_WORKER.description(c, live);
     return { live, progress, command };
   }
-  function worker(c, repo) {
+  const lastSteps = new Map();
+  const fullTrack = t => Array.isArray(t?.steps) && t.steps.length === 6 && t.steps.every(s => s?.state);
+  function worker(c, repo, key) {
     const track = c.track;
+    const prev = key ? lastSteps.get(key) : null;
+    if (key && fullTrack(track)) lastSteps.set(key, track.steps.map(s => ({ state: s.state })));
     const at = track?.at ?? window.DASH_APP.stepAt(c.step);
     const bars = names.map((name, i) => {
-      let state = track?.steps?.[i]?.state || (i < at ? 'done' : at === i ? 'now' : 'todo');
+      let state = track?.steps?.[i]?.state || window.DASH_APP.stepState(i, at, c, 'now', prev);
       if (state === 'now' && c.waitsOn) state = 'wait';
       if (i === 3 && c.testSkipped && state !== 'now') state = 'skipped';
       return { name, state };
@@ -391,7 +395,14 @@
     const source = Array.isArray(data('belt')?.cards) && (cards.length || data('belt').byRepo?.[repo] || data('belt').behind?.some(here))
       ? cards : p?.belt ?? fallback;
     const kept = new Set(fallback.filter(c => c.stays && c.card).map(c => c.card));
-    return source.filter(c => !c.landed).map(c => worker({ ...c, stays: c.stays ?? kept.has(c.card) }, repo));
+    const liveKeys = new Set();
+    const out = source.filter(c => !c.landed).map(c => {
+      const key = typeof c.card === 'string' && c.card ? repo + ':' + c.card : null;
+      if (key) liveKeys.add(key);
+      return worker({ ...c, stays: c.stays ?? kept.has(c.card) }, repo, key);
+    });
+    for (const key of lastSteps.keys()) if (key.startsWith(repo + ':') && !liveKeys.has(key)) lastSteps.delete(key);
+    return out;
   }
   function group(b, p, data, faults = []) {
     const repo = b.repo, here = c => c.repo === repo;

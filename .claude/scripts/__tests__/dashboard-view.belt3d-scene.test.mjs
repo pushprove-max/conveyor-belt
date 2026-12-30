@@ -642,3 +642,54 @@ test('belt3d panel: large backlog bounds overlay DOM nodes and scene cards while
     assert.equal(w.b3frames.at(-1).cards, 12, 'scene state.cards shrinks to 5 active lanes + 7 visible bay cards');
   } finally { w.close(); }
 });
+
+// Bug it catches (#4617): Belt 3D sixOf() marked every step before `at` as done when track was missing, showing Review
+// and Fix green during a card's first test before either ran, including across a build -> tests (no track) -> tests update.
+test('belt3d leaves Review and Fix to do during a first test without a track, marks Review done when reviewed, and keeps prior finished steps', async () => {
+  const NAMES = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'];
+  const mkTrack = (at, states) => ({ at, since: iso(T0 - 30000), steps: NAMES.map((name, i) => ({ name, state: states[i] })), records: [] });
+  const card = (issue, cid, step, track, reviews = []) => ({
+    repo: 'sample', card: cid, issue, title: `Card ${issue}`, url: `https://example.com/${issue}`,
+    step, stepAt: iso(T0 - 30000), landed: false, waitsOn: null, usd: null, turns: null, reviews, track,
+  });
+  const snap = (belt) => ({
+    ...full(),
+    panels: {
+      ...full().panels,
+      belt3d: { error: null, data: { repos: ['sample'], byRepo: {}, belt, queue: { next: [], held: [], waiting: [] }, needs: [], landed: [] } },
+    },
+  });
+  const marksOf = (w, issue) => {
+    let el = $(w, `.b3-nm[data-issue="${issue}"]`).nextElementSibling; // .b3-st
+    const out = [];
+    for (let i = 0; i < 6; i += 1) { el = el.nextElementSibling; out.push(el.className.split(' ').pop()); }
+    return out;
+  };
+  const { w } = await openPanel({}, snap([
+    card(101, 'c1-101', 'tests', null, []),
+    card(102, 'c1-102', 'tests', null, [{ round: 1, verdict: 'GO', counts: null }]),
+    card(103, 'c1-103', 'build', mkTrack(0, ['now', 'todo', 'todo', 'todo', 'todo', 'todo'])),
+    card(104, 'c1-104', 'review', mkTrack(1, ['done', 'done', 'todo', 'todo', 'todo', 'todo'])),
+  ]));
+  try {
+    assert.deepEqual(marksOf(w, 101), ['done', 'todo', 'todo', 'now', 'todo', 'todo']);
+    assert.deepEqual(marksOf(w, 102), ['done', 'done', 'todo', 'now', 'todo', 'todo']);
+    assert.deepEqual(marksOf(w, 103), ['now', 'todo', 'todo', 'todo', 'todo', 'todo']);
+
+    // Middle update drops track when build moves to its first test and when review moves to test.
+    next(w, snap([
+      card(103, 'c1-103', 'tests', null, []),
+      card(104, 'c1-104', 'tests', null, []),
+    ]));
+    frames(w);
+    assert.deepEqual(marksOf(w, 103), ['done', 'todo', 'todo', 'now', 'todo', 'todo']);
+    assert.deepEqual(marksOf(w, 104), ['done', 'done', 'todo', 'now', 'todo', 'todo']);
+
+    // Real track arrives after the no-track row.
+    next(w, snap([
+      card(103, 'c1-103', 'tests', mkTrack(3, ['done', 'todo', 'todo', 'now', 'todo', 'todo'])),
+    ]));
+    frames(w);
+    assert.deepEqual(marksOf(w, 103), ['done', 'todo', 'todo', 'now', 'todo', 'todo']);
+  } finally { w.close(); }
+});

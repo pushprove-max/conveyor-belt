@@ -759,6 +759,15 @@ def _before_cutoff(events, origins, cut_idx, end_of):
 
 def _jsonl_before_payload(base_cur, line_ends, events, origins, cut_idx):
     """Build a before-cursor payload for cutting events[:cut_idx] out of an un-sliced JSONL window."""
+    if isinstance(cut_idx, tuple):
+        first_start = cut_idx[0]
+        earlier = [ev for ev in events if origins[id(ev)][0] < first_start]
+        if earlier:
+            last_end = max(line_ends[origins[id(ev)][1]] for ev in earlier)
+            if last_end > first_start:
+                skip = sum(1 for ev in events if first_start <= origins[id(ev)][0] < last_end)
+                return dict(base_cur, b=1, off=last_end, skip=skip, fbmax=first_start)
+        return dict(base_cur, b=1, off=first_start, skip=0)
     end_off, skip = _before_cutoff(events, origins, cut_idx, lambda s: line_ends[s])
     return dict(base_cur, b=1, off=end_off, skip=skip)
 
@@ -767,15 +776,19 @@ def _valid_file_cursor(fd, st, cur, source, file_id, head_hash_fn, *, is_before=
     if cur is None or bool(cur.get('b')) != is_before:
         return False
     head_len = cur.get('hl')
+    off_ok = type(cur.get('off')) is int and 0 <= cur['off'] <= st.st_size
     if is_before:
         skip = cur.get('skip', 0)
-        if type(skip) is not int or skip < 0:
+        if type(skip) is not int or skip < 0 or not off_ok:
+            return False
+        fbmax = cur.get('fbmax')
+        if fbmax is not None and (type(fbmax) is not int or not (0 <= fbmax <= cur['off'])):
             return False
     return (
         cur.get('s') == source and cur.get('id') == file_id
         and type(cur.get('dev')) is int and cur['dev'] == st.st_dev
         and type(cur.get('ino')) is int and cur['ino'] == st.st_ino
-        and type(cur.get('off')) is int and 0 <= cur['off'] <= st.st_size
+        and off_ok
         and type(head_len) is int and 0 <= head_len <= st.st_size
         and isinstance(cur.get('head'), str)
         and head_hash_fn(fd, head_len) == cur['head']
@@ -835,11 +848,11 @@ def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_to
         new_hl = min(st.st_size, head_bytes)
         base_cur = {'v': 1, 's': source, 'id': file_id, 'dev': st.st_dev, 'ino': st.st_ino,
                     'hl': new_hl, 'head': head_hash_fn(fd, new_hl)}
-        reset, mode, end_off, prev_skip = False, 'live', 0, 0
+        reset, mode, end_off, prev_skip, prev_fb_max = False, 'live', 0, 0, None
         if before_tok is not None:
             cur = decode_fn(before_tok)
             if _valid_file_cursor(fd, st, cur, source, file_id, head_hash_fn, is_before=True):
-                mode, end_off, prev_skip = 'before', cur['off'], cur.get('skip', 0)
+                mode, end_off, prev_skip, prev_fb_max = 'before', cur['off'], cur.get('skip', 0), cur.get('fbmax')
             else:
                 reset, mode = True, 'tail'
         elif cursor_tok is not None:
@@ -890,8 +903,11 @@ def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_to
         if bg_fallbacks and base_cut > 0:
             min_key = kept_keys[0][0] if kept_keys else None
             max_key = origins[id(full_events[len(events)])][0] if len(events) < len(full_events) else None
+            if prev_fb_max is not None and (max_key is None or prev_fb_max < max_key):
+                max_key = prev_fb_max
             kept, kept_keys = insert_cut_bg_fallbacks(
-                kept, kept_keys, {id(e) for e in events[:base_cut]}, bg_fallbacks, min_key=min_key, max_key=max_key,
+                kept, kept_keys, {id(e) for e in events[:base_cut]}, bg_fallbacks,
+                min_key=min_key, max_key=max_key, trailing_ref=lambda k: (k,),
             )
         mk_b = (lambda ci: encode_fn(_jsonl_before_payload(
             base_cur, line_ends, full_events, origins, kept_keys[ci][1],

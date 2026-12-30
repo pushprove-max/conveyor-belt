@@ -166,3 +166,50 @@ la_relstale() {
   # shellcheck disable=SC2016 # sourced by the stub's merge, which sets o (origin) and m (the merge)
   printf '%s\n' 'echo "$m" > "$STUB/m"; git -C "$o" update-ref refs/heads/main "$m^1"' > "$STUB/merge-then"
 }
+
+# `conveyor.sh <args>` as loop runs it, from a copy of the engine with no lib/fulltest.sh: a command that loads a lib it
+# does not use (issue 465: pr.sh loaded lib/fulltest.sh) fails here, at the load.
+la_nofull() { # <args...>
+  # The state reader needs the pricing script beside this engine (summaries.version).
+  [ -d "$T/$CASE/eng" ] || { ln -s "$SRC/../.claude" "$T/$CASE/.claude" &&
+    copy_engine "$T/$CASE/eng" && rm -f "$T/$CASE/eng/lib/fulltest.sh"; } \
+    || fail "the engine could not be copied"
+  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$T/$CASE/eng/conveyor.sh" "$@"
+}
+
+# Pause the real push inside Git, before or just after it updates the remote ref.
+la_pushbarrier() {
+  local hook
+  setup '[]'; la_prstub
+  if [ "$1" = pre-push ]; then hook=$R/.git/hooks/$1; else hook=$T/$CASE/origin/hooks/$1; fi
+  tune '.push.landAs = "pr"'
+  la_land 1; la_eng push c1 1 || fail "the first push failed"
+  la_land 2
+  ev_open testing && ev_open finish || fail "cannot open push barriers"
+  { echo '#!/usr/bin/env bash'
+    printf 'echo testing > %q && read -rt 30 _ < %q\n' "$T/$CASE/ev/testing" "$T/$CASE/ev/finish"
+  } > "$hook" && chmod +x "$hook" || fail "cannot install $hook"
+  la_eng push c2 2 & p=$!
+  ev_wait testing || fail "later push never reached $hook"
+}
+
+# Issue 3153's state: card 1 lands and is pushed into pull request 7 (the last push that worked); cards 2 and 3 land,
+# and their push fails once main is on conveyor/landing (the pull request's update fails, so no pushed line); then 7
+# is merged on GitHub, which puts both commits on origin's main with no push step, and origin's main is fetched here.
+la_mergednopush() {
+  setup "[$(issue 1 2026-01-01),$(issue 2 2026-01-01),$(issue 3 2026-01-01)]"; la_prstub; tune '.push.landAs = "pr"'
+  la_land 1; la_eng push c1 1 > /dev/null 2>&1 || fail "card 1's push failed: $(tail -n 1 "$ST/cards.jsonl")"
+  la_land 2; la_land 3
+  # shellcheck disable=SC2016 # run in the loop's shell: the update of the pull request fails after git push worked
+  ! la_eng eval 'landpr() { echo "pull request #7 could not be updated: HTTP 502"; return 1; }; push c3 3' > /dev/null 2>&1 \
+    && [ "$(git -C "$T/$CASE/origin" rev-parse refs/heads/conveyor/landing)" = "$(git -C "$R" rev-parse HEAD)" ] \
+    || fail "the push of cards 2 and 3 did not fail after main reached conveyor/landing: $(tail -n 1 "$ST/cards.jsonl")"
+  "$STUB/gh" pr merge 7 --merge > /dev/null && git -C "$R" fetch -q origin '+refs/heads/main:refs/remotes/origin/main' \
+    || fail "pull request 7 could not be merged on the stub's GitHub, or origin's main fetched"
+}
+
+# The stub's GitHub shows the merge of #7 on origin's main again from the next view of #7 on.
+la_relshow() {
+  # shellcheck disable=SC2016 # sourced by the stub's view
+  printf '%s\n' 'git -C "$(cat "$STUB/origin")" update-ref refs/heads/main "$(cat "$STUB/m")"' > "$STUB/view-first"
+}

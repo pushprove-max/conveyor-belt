@@ -125,7 +125,9 @@ for ahead, named in ((3.4, 3), (0.4, 1)):
 EOF
 # A collect must use the snapshot before fetch, even when this login's last request was refused.
 # Only the published page and the endpoint log together show both the error and the duplicate request are gone.
+# Age $ACCT alongside claude-usage: fetch() now honors a fresh kept reading in $ACCT just like account_reading().
 touch -d '12 minutes ago' "$OUT/cache/claude-usage"
+jq -c '.at -= 720 | .bodyAt -= 720 | .next -= 720' "$ACCT" > "$ACCT.new" && mv "$ACCT.new" "$ACCT"
 echo '429 600' > "$T/answer"
 collect 2>"$T/refusal"
 grep -q '429.*retry after' "$T/refusal" || fail "the refusal was not logged"

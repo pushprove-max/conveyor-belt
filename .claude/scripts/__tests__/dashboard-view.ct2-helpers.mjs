@@ -2,7 +2,7 @@
 // Control Tower v2's page in jsdom, shared by the dashboard-view.ct2-*.test.mjs files: index.html's body, its scripts
 // left out (boot() runs app.js, head.js and the panel files as the page loads them), then the files index.html loads
 // after panels/index.js and before boot.js starts the page, in its order: ct-shell-heals.js, ct-shell-figures.js, ct-shell-rules.js, ct-notify-rules.js,
-// ct-overlays.js, ct-account.js, ct-top.js, terminal-viewport.js, ct-shell-term.js, ct-notify.js and ct-shell.js. jsdom here runs no canvas.
+// ct-overlays.js, ct-account.js, ct-top.js, terminal-viewport.js, ct-shell-term.js, ct-push.js, ct-notify.js and ct-shell.js. jsdom here runs no canvas.
 import assert from 'node:assert/strict';
 import { read, html, boot, mediaMatches, full, panel, TAB, LIST, SAYS, EMPTY, family, clone, deliver, next, pending, refresh, iso, T0 } from './dashboard-view.helpers.mjs';
 
@@ -21,6 +21,7 @@ const TERM_VIEWPORT = read('terminal-viewport.js');
 const SHELL_TERM = read('parts/ct-shell-term.js');
 const SHELL_UPDATE = read('parts/ct-shell-update.js');
 const SHELL_ALERTS = read('parts/ct-shell-alerts.js');
+const PUSH = read('parts/ct-push.js');
 const NOTIFY = read('parts/ct-notify.js');
 const SHELL = read('parts/ct-shell-heals-keys.js') + '\n' + read('parts/ct-shell-drawn.js') + '\n' + read('parts/ct-needs.js') + '\n' + read('parts/ct-shell.js');
 // window.CT_SHELL, for the destinations' list, views and palette.
@@ -42,6 +43,7 @@ ${TERM_VIEWPORT}
 ${SHELL_TERM}
 ${SHELL_UPDATE}
 ${SHELL_ALERTS}
+${PUSH}
 ${NOTIFY}
 ${SHELL}`;
 // o: boot()'s options; o.before runs before the page's files, o.extra after them. The document is index.html's.

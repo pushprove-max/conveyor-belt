@@ -20,19 +20,25 @@ t_lintprojectlimits() {
   local -a files=()
   setup '[]'
   tune --slurpfile project "$pack/project.json" '.lint = $project[0].lint'
-  for f in "$pack"/{lint-shell.sh,lint-traps.sh,size-exempt.txt}; do
+  for f in "$pack"/{lint-shell.sh,lint-poll.sh,lint-traps.sh,size-exempt.txt,test-size-exempt.txt}; do
     files+=(".conveyor/${f##*/}" "$(<"$f")")
   done
   lintwt "${files[@]}" conveyor/lib/portable.sh "$(<"$SRC/lib/portable.sh")"
   awk 'BEGIN { print "long_function() {"; for (i=1; i<=298; i++) print "  :"; print "}" }' > "$W/long.sh"
   echo 'if true; then' > "$W/broken.sh"
   awk 'BEGIN { for (i=1; i<=1001; i++) print ":" }' > "$W/large.sh"
+  mkdir -p "$W/conveyor/tests"
+  awk 'BEGIN { for (i=1; i<=600; i++) print ":" }' > "$W/conveyor/tests/exact.test.sh"
+  awk 'BEGIN { for (i=1; i<=601; i++) print ":" }' > "$W/conveyor/tests/over.test.sh"
+  # setup() puts conveyor/ in .gitignore, so stage the test fixtures explicitly.
+  git -C "$W" add -f conveyor/tests/exact.test.sh conveyor/tests/over.test.sh || fail "stage test size fixtures"
   lintin "lintcheck \"$W\" HEAD"
   [ "$RC" = 0 ] && jq -es '
     all(.complexity == [] and (.result == "pass" or .result == "no files" or .result == "findings"))
-    and ([.[].findings[]] | all(.file != "long.sh")
+    and ([.[].findings[]] | all(.file != "long.sh" and .file != "conveyor/tests/exact.test.sh")
       and any(.file == "broken.sh" and (.text | test("SC107[23]")))
-      and any(.file == "large.sh" and .text == "size 1001 lines, limit 1000"))
+      and any(.file == "large.sh" and .text == "size 1001 lines, limit 1000")
+      and any(.file == "conveyor/tests/over.test.sh" and .text == "size 601 lines, limit 600"))
   ' "$T/$CASE/out" >/dev/null || fail "project lint findings: $(cat "$T/$CASE/out")"
 }
 

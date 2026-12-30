@@ -25,16 +25,7 @@ _cu_cache_path() {
 }
 
 _cu_no_symlink() { # <path> <label>
-  local p=$1 label=$2
-  if [ -L "$p" ]; then
-    echo "conveyor: refusing symlink $label path: $p" >&2
-    return 1
-  fi
-  if [ -e "$p" ] && [ ! -f "$p" ]; then
-    echo "conveyor: refusing non-regular $label path: $p" >&2
-    return 1
-  fi
-  return 0
+  p_no_symlink "$1" "$2"
 }
 
 _cu_quote_arg() { # <arg>
@@ -114,27 +105,11 @@ _cu_cache_read() { # <path>
 }
 
 _cu_cache_write() { # <path> <json>
-  local p=$1 json=$2 tmp=''
-  _cu_no_symlink "$p" cache || return 1
-  mkdir -p "${p%/*}" || return 1
-  tmp=$(mktemp "${p}.XXXXXX") || return 1
-  if printf '%s\n' "$json" > "$tmp" && mv -f "$tmp" "$p"; then
-    return 0
-  fi
-  rm -f "$tmp"
-  return 1
+  p_write_atomic "$1" cache "$2"
 }
 
 _cu_state_write() { # <json>
-  local tmp=''
-  _cu_no_symlink "$CU_STATE" state || return 1
-  mkdir -p "$MACH" || return 1
-  tmp=$(mktemp "$CU_STATE.XXXXXX") || return 1
-  if printf '%s\n' "$1" > "$tmp" && mv -f "$tmp" "$CU_STATE"; then
-    return 0
-  fi
-  rm -f "$tmp"
-  return 1
+  p_write_atomic "$CU_STATE" state "$1"
 }
 
 _cu_lock_held() {

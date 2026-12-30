@@ -40,7 +40,7 @@ class Base(unittest.TestCase):
         self.state, self.cards, self.main = (os.path.join(tmp.name, n) for n in ('state', 'cards', 'main'))
         for d in (self.state, self.cards, self.main):
             os.makedirs(d)
-        cache = mock.patch.dict(os.environ, XDG_CACHE_HOME=self.main)
+        cache = mock.patch.dict(os.environ, XDG_CACHE_HOME=self.main, XDG_DATA_HOME=self.main)
         cache.start()
         self.addCleanup(cache.stop)
         send = mock.patch.object(watch.Out, 'send')

@@ -109,7 +109,7 @@ window.DASH_APP.panel({
     // row is the restart alone, named for it.
     const s = d.stream, data = check(s && typeof s === 'object' ? 'Age of the data on this page' : 'Board\'s feed', ctx.chip('OK', 'ok'));
     data.dd.restart = ctx.restartButton();
-    if (s && typeof s === 'object') dataRow(data.dd, s, ctx);
+    if (s && typeof s === 'object') window.DASH_APP.use('health-stream', {}).dataRow(data.dd, s, ctx, { waits: healthWaits, error: healthError });
     else data.dd.append(data.dd.restart);
     // A stuck card; one waiting on a same-file card names that card's issue and where it is (blocked, queued).
     // A main-red fix card (issue 0) by its name, "Main is red (<commit>)", as health gives it.
@@ -550,19 +550,16 @@ window.DASH_APP.panel({
           : ahead ? 'Push main to origin/main by hand. Push landed and Push now push only the cards that landed in this checkout.' : 'Make the main checkout the same as origin/main by hand. The reason is beside it.';
     }
     // The plugin problems a Foreman noted (conveyor/foreman/stop.sh): only the owner can fix or file them in the
-    // plugin's repository, so each Foreman that noted one has a warning row, with a link to the Board's copy of its
-    // file (url, served beside the page: a browser opens no file:// link from an https page). A grouped Foreman's
-    // notes come once for each of its projects, so the project filter keeps them: the row is drawn once a file.
+    // plugin's repository, so each file with notes (or a filed/dismissed result kept until reload) has a row in Health
+    // Checks holding its notes, its buttons, its results and a link to the Board's copy of its file (url, served beside
+    // the page: a browser opens no file:// link from an https page). A grouped Foreman's notes come once for each of
+    // its projects, so the project filter keeps them: the row is drawn once a file.
     const bugs = Array.isArray(d.pluginBugs) ? d.pluginBugs.filter((b, i, all) => b && b.count > 0 && typeof b.file === 'string'
       && all.findIndex((o) => o && o.file === b.file) === i) : [];
-    bugs.forEach((b) => {
-      const of = bugs.length > 1 && Array.isArray(b.projects) ? ` (${b.projects.join(', ')})` : '';
-      const link = h('a', null, b.file);
-      if (typeof b.url === 'string' && b.url) { link.href = b.url; link.target = '_blank'; link.rel = 'noopener'; }
-      check(`Plugin problems${of}`, ctx.chip(`${b.count} noted`, 'warn'), `${b.count} plugin ${b.count === 1 ? 'problem' : 'problems'} noted in `, link).next =
-        'Read each note under Plugin problems. Then fix it, or file it as an issue in the conveyor-belt repo. Then click Dismiss, unless you filed it with File on GitHub, which removes the note. When the Board says it filed the issue but could not remove the note, click Dismiss.';
+    pluginRows(bugs, d, whole, ctx).forEach((p) => {
+      const row = check(p.label, p.chip, ...p.detail, p.box);
+      if (p.alwaysShow) row.alwaysShow = true;
     });
-    const pane = pluginPane(bugs, ctx);
     // Faults and warnings stay visible in severity order. The
     // rest (except billing and alwaysShow) fold into "N checks fine". While a check here is a fault or another panel could
     // not read its data (ctx.faults()), the Data row and its restart stay out of the fold, where the texts that name
@@ -623,7 +620,6 @@ window.DASH_APP.panel({
       out.push(keyed(box, 'pace'));
     }
     out.push(...flaky);
-    if (pane) out.push(keyed(pane, 'pane'));
     out.push(work);
     ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el, here, d.cliVersions, d.records));
     el.dataset.faults = String(totals.badge);
@@ -645,7 +641,7 @@ window.DASH_APP.panel({
     const heardAt = `${f.heardAt || ''}|${f.lastHeardAt || ''}`;
     el.querySelectorAll('dd[data-heard-at]').forEach((dd) => {
       if (dd.dataset.heardAt === heardAt && !(Date.now() > Number(dd.dataset.liveUntil))) return;  // no liveUntil: NaN
-      const was = healthRank(dd); dataRow(dd, dd.stream, ctx);
+      const was = healthRank(dd); window.DASH_APP.use('health-stream', {}).dataRow(dd, dd.stream, ctx, { waits: healthWaits, error: healthError });
       ctx.textParts(dd);
       if (healthRank(dd) !== was) moved = true;
     });
@@ -654,21 +650,22 @@ window.DASH_APP.panel({
     if (el.dataset.snapOldAt && Date.now() > Number(el.dataset.snapOldAt)) moved = true;
     if (moved) { ctx.redraw(); return; }
     el.querySelectorAll('[data-age-from]').forEach((n) => {
-      const text = healthAge(n.dataset.ageFrom, ctx);
+      const text = window.DASH_APP.use('health-stream', {}).healthAge(n.dataset.ageFrom, ctx);
       if (n.textContent !== text) n.textContent = text;
     });
   },
 });
-// The Plugin problems pane (issue 1042): each note of each Foreman's plugin-bugs.md is a row with its time, card and
-// text, and Dismiss, which removes that one line from the file (POST plugin-dismiss) and files nothing. With no note,
-// there is no pane (null). A note dismissed here stays out until the next snapshot no longer has it, so it does not
-// come back for a minute; one that failed says why in its row until the next try.
+// Plugin problems rows (issue 1042, issue 4615): each note of each Foreman's plugin-bugs.md is a row inside its
+// Health Checks row with its time, card, text and Dismiss, which removes that one line from the file (POST
+// plugin-dismiss) and files nothing. A note dismissed here stays out until the next snapshot no longer has it, so it
+// does not come back for a minute; one that failed says why in its row until the next try.
 // File on GitHub (issue 1043; not on a note that names the issue it was filed as) asks the server for the issue the note proposes (POST plugin-preview) and opens it under
 // the note, its title and body editable; File the issue sends the edited title and body (POST plugin-file), which the
 // server checks for private text before gh runs. Only the note whose preview was confirmed is filed. A filed note
-// leaves the list as a dismissed one does, and the new issue's link stays in the pane until the page loads again. A
-// refused or failed filing keeps the preview open with the reason. The preview's fields are the same nodes at each
-// redraw (the live feed draws the panel every few seconds), so the owner's edits, focus and caret stay.
+// leaves the list as a dismissed one does, and the new issue's link stays in its file's row until the page loads again,
+// even when no note is left or a later snapshot drops the file. A refused or failed filing keeps the preview open with
+// the reason. The preview's fields are the same nodes at each redraw (the live feed draws the panel every few seconds),
+// so the owner's edits, focus and caret stay.
 // Record test times (conveyor/lib/setup.sh timesplan()): what the engine's plan does, in words, by its kind; null for a
 // plan the Board does not know. The answer to the button, by repo, stays through the redraws of the live feed.
 function timesWords(p) {
@@ -769,7 +766,7 @@ function pluginHitList(p, hits, ctx) {
   });
   return ul;
 }
-function pluginPreview(n, k, ctx) {
+function pluginPreview(n, k, b, ctx) {
   const h = ctx.h, p = PLUGIN_PREVIEW.get(k);
   const box = h('div', 'plugin-preview');
   // A preview opened again is another box (its buttons file and cancel that preview): the panel is drawn in place.
@@ -798,7 +795,7 @@ function pluginPreview(n, k, ctx) {
       .then((res) => {
         const far = !res.ok && /^filed as (\S+) and removed here, but (.*?)\.?$/.exec(res.said); p.busy = false;  // the build machine kept its copy: the filed list says so
         if (res.ok || far) {
-          PLUGIN_PREVIEW.delete(k); PLUGIN_DISMISSED.add(k); PLUGIN_FILED.push({ title, url: far ? far[1] : res.said, warn: far ? `Removed here, but ${far[2]}.` : '' });
+          PLUGIN_PREVIEW.delete(k); PLUGIN_DISMISSED.add(k); PLUGIN_FILED.push({ file: n.file, fileUrl: b.url, projects: Array.isArray(b.projects) ? b.projects : [], title, url: far ? far[1] : res.said, warn: far ? `Removed here, but ${far[2]}.` : '' });
         } else {
           // "filed as <link>, but the note could not be removed": filed all the same, so not "Not filed".
           if (res.hits.length) {
@@ -825,75 +822,102 @@ function pluginPreview(n, k, ctx) {
 }
 // bugs: the notes' files of the projects shown. A note dismissed or previewed is kept while the notes of all projects
 // (whole: ctx.unfiltered) hold it, so one of a project not shown now is still dismissed, or still in its preview, when
-// that project is shown again.
-function pluginPane(bugs, ctx) {
-  const h = ctx.h, key = (n) => `${n.file}\n${n.line}`, whole = ctx.unfiltered && ctx.unfiltered();
-  const notesOf = (bs) => bs.flatMap((b) => (b && Array.isArray(b.notes) ? b.notes : [])
-    .filter((n) => n && typeof n.line === 'string' && typeof n.text === 'string').map((n) => ({ ...n, file: b.file })));
-  const all = notesOf(bugs), now = new Set(notesOf(whole && Array.isArray(whole.pluginBugs) ? whole.pluginBugs : bugs).map(key));
+// that project is shown again. Each file with remaining notes or a kept filed/dismissed result yields one Health row.
+function pluginRows(bugs, d, whole, ctx) {
+  const h = ctx.h, key = (n) => `${n.file}\n${n.line}`;
+  const validNotes = (b) => (b && Array.isArray(b.notes) ? b.notes : [])
+    .filter((n) => n && typeof n.line === 'string' && typeof n.text === 'string').map((n) => ({ ...n, file: b.file }));
+  const wholeBugs = whole && Array.isArray(whole.pluginBugs) ? whole.pluginBugs : bugs;
+  const now = new Set(wholeBugs.flatMap(validNotes).map(key));
   PLUGIN_DISMISSED.forEach((k) => { if (!now.has(k)) PLUGIN_DISMISSED.delete(k); });
   PLUGIN_PREVIEW.forEach((p, k) => { if (!now.has(k) && !p.busy) PLUGIN_PREVIEW.delete(k); });
-  const notes = all.filter((n) => !PLUGIN_DISMISSED.has(key(n)));
-  if (!notes.length && !PLUGIN_FILED.length) return null;
-  const pane = h('section', 'plugin-problems'), ul = h('ul', 'rows');
-  notes.forEach((n) => {
-    const li = h('li', 'row'), head = h('div', 'row-main'), meta = h('p', 'row-meta'), k = key(n);
-    li.dataset.key = k;
-    head.append(h('span', 'title', n.text));
-    meta.append(h('span', null, n.at ? ctx.when(n.at) : 'time not noted'), h('span', null, n.card && n.card !== '-' ? `card ${n.card}` : 'no card'));
-    const off = h('button', 'btn btn-quiet', 'Dismiss');
-    off.type = 'button'; off.dataset.act = 'plugin-dismiss';
-    off.addEventListener('click', () => {
-      off.disabled = true;
-      PLUGIN_FAILED.delete(k);
-      ctx.post('plugin-dismiss', { file: n.file, line: n.line })
-        .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), () => [false, 'the Board did not answer'])
-        .then(([ok, said]) => {
-          if (ok) PLUGIN_DISMISSED.add(k); else if (/^dismissed here, but /.test(said)) { PLUGIN_DISMISSED.add(k); PLUGIN_FILED.push({ warn: `D${said.slice(1).replace(/\.$/, '')}.` }); } else PLUGIN_FAILED.set(k, `Not dismissed: ${said.replace(/\.$/, '')}.`);
-          ctx.redraw();  // "dismissed here, but <why>": the note leaves the list, so the filed list keeps the build machine's error
-        });
-    });
-    const file = h('button', 'btn btn-quiet', 'File on GitHub');
-    file.type = 'button'; file.dataset.act = 'plugin-file-open'; file.disabled = PLUGIN_PREVIEW.has(k);
-    file.addEventListener('click', () => {
-      file.disabled = true;
-      PLUGIN_FAILED.delete(k);
-      ctx.post('plugin-preview', { file: n.file, line: n.line })
-        .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), () => [false, 'the Board did not answer'])
-        .then(([ok, said]) => {
-          let got = null;
-          try { got = ok ? JSON.parse(said) : null; } catch (e) { said = 'the Board sent no issue to preview'; }
-          if (got && typeof got.title === 'string' && typeof got.body === 'string' && typeof got.repo === 'string') {
-            const title = h('input', 'plugin-title'), body = h('textarea', 'plugin-body');
-            title.type = 'text'; title.value = got.title; body.rows = 8; body.value = got.body;
-            PLUGIN_PREVIEW.set(k, { id: PLUGIN_PREVIEW_IDS.next(), title, body, repo: got.repo, busy: false, error: null, hits: [], hitBase: null, accepted: new Set() });
-          } else PLUGIN_FAILED.set(k, `Not filed: ${(got ? 'the Board sent no issue to preview' : said).replace(/\.$/, '')}.`);
-          ctx.redraw();
-        });
-    });
-    // A note that names the issue it was filed as (conveyor/foreman/filed-note.ere) gets no File on GitHub: it is filed already.
-    if (/(\s|[,;])filed as\s+(([A-Za-z0-9][A-Za-z0-9._-]*\/)?conveyor-belt\s*)?#[1-9][0-9]*([^0-9A-Za-z].*)? · evidence: /i.test(n.line)) li.append(head, meta, off);
-    else li.append(head, meta, file, off);
-    if (PLUGIN_FAILED.has(k)) li.append(h('p', 'warn-note', PLUGIN_FAILED.get(k)));
-    if (PLUGIN_PREVIEW.has(k)) li.append(pluginPreview(n, k, ctx));
-    ul.append(li);
+  const entries = [...bugs], seenFiles = new Set(bugs.map((b) => b.file));
+  const wholeFiles = new Set(wholeBugs.filter((b) => b && b.count > 0 && typeof b.file === 'string').map((b) => b.file));
+  const shownRepos = whole && whole !== d && Array.isArray(d.records)
+    ? new Set(d.records.map((r) => r && r.repo).filter(Boolean)) : null;
+  PLUGIN_FILED.forEach((f) => {
+    if (!f.file || seenFiles.has(f.file) || wholeFiles.has(f.file)) return;
+    if (shownRepos !== null && !(Array.isArray(f.projects) && f.projects.some((p) => shownRepos.has(p)))) return;
+    seenFiles.add(f.file);
+    entries.push({ file: f.file, url: f.fileUrl, projects: f.projects, count: 0, notes: [] });
   });
-  pane.append(h('h3', 'group-title', `Plugin Problems (${notes.length} note${notes.length === 1 ? '' : 's'})`),
-    h('p', 'row-meta', 'The Foreman noted these problems in Conveyor. File on GitHub shows the issue first, and files it only when you click File the issue. Dismiss removes a note from its file. It does not file an issue.'));
-  if (notes.length) pane.append(ul);
-  if (PLUGIN_FILED.length) {
-    const done = h('ul', 'plugin-filed');
-    const text = (s) => ctx.text.fill(h('span'), s, null, new Set(), 'plugin-filed');  // a finding's text: `x` is a code span
-    PLUGIN_FILED.forEach((f) => {
-      const li = h('li', f.url ? null : 'warn-note'), a = h('a', null, f.url || '');  // no url: a Dismiss's warning
-      if (/^https:\/\/github\.com\/[^\s?#]+\/issues\/\d+$/.test(f.url)) { a.href = f.url; a.target = '_blank'; a.rel = 'noopener'; }
-      if (f.url) li.append('Filed "', text(f.title), '" as ', a, f.warn ? '. ' : '');
-      if (f.warn) li.append(text(f.warn));
-      done.append(li);
+  const visible = entries.map((b) => {
+    const allNotes = validNotes(b), notes = allNotes.filter((n) => !PLUGIN_DISMISSED.has(key(n)));
+    const removed = allNotes.length - notes.length;
+    const leftCount = Math.max(0, (b.count || 0) - removed);
+    const filed = PLUGIN_FILED.filter((f) => f.file === b.file);
+    return { b, notes, leftCount, filed };
+  }).filter((x) => x.leftCount > 0 || x.filed.length > 0);
+  return visible.map(({ b, notes, leftCount, filed }) => {
+    const of = visible.length > 1 && Array.isArray(b.projects) && b.projects.length ? ` (${b.projects.join(', ')})` : '';
+    const hasWarn = filed.some((f) => f.warn), filedCount = filed.filter((f) => f.url).length;
+    const chip = leftCount > 0 ? ctx.chip(`${leftCount} noted`, 'warn')
+      : ctx.chip(filedCount ? `${filedCount} filed` : 'Warning', hasWarn ? 'warn' : 'ok');
+    const detail = leftCount > 0 ? [`${leftCount} plugin ${leftCount === 1 ? 'problem' : 'problems'} noted`] : [];
+    const box = h('div', 'plugin-problems'), ul = h('ul', 'rows');
+    notes.forEach((n) => {
+      const li = h('li', 'row'), head = h('div', 'row-main'), meta = h('p', 'row-meta'), k = key(n);
+      li.dataset.key = k;
+      head.append(h('span', 'title', n.text));
+      meta.append(h('span', null, n.at ? ctx.when(n.at) : 'time not noted'), h('span', null, n.card && n.card !== '-' ? `card ${n.card}` : 'no card'));
+      const off = h('button', 'btn btn-quiet', 'Dismiss');
+      off.type = 'button'; off.dataset.act = 'plugin-dismiss';
+      off.addEventListener('click', () => {
+        off.disabled = true;
+        PLUGIN_FAILED.delete(k);
+        ctx.post('plugin-dismiss', { file: n.file, line: n.line })
+          .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), () => [false, 'the Board did not answer'])
+          .then(([ok, said]) => {
+            if (ok) PLUGIN_DISMISSED.add(k); else if (/^dismissed here, but /.test(said)) { PLUGIN_DISMISSED.add(k); PLUGIN_FILED.push({ file: n.file, fileUrl: b.url, projects: Array.isArray(b.projects) ? b.projects : [], warn: `D${said.slice(1).replace(/\.$/, '')}.` }); } else PLUGIN_FAILED.set(k, `Not dismissed: ${said.replace(/\.$/, '')}.`);
+            ctx.redraw();  // "dismissed here, but <why>": the note leaves the list, so the filed list keeps the build machine's error
+          });
+      });
+      const file = h('button', 'btn btn-quiet', 'File on GitHub');
+      file.type = 'button'; file.dataset.act = 'plugin-file-open'; file.disabled = PLUGIN_PREVIEW.has(k);
+      file.addEventListener('click', () => {
+        file.disabled = true;
+        PLUGIN_FAILED.delete(k);
+        ctx.post('plugin-preview', { file: n.file, line: n.line })
+          .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), () => [false, 'the Board did not answer'])
+          .then(([ok, said]) => {
+            let got = null;
+            try { got = ok ? JSON.parse(said) : null; } catch { said = 'the Board sent no issue to preview'; }
+            if (got && typeof got.title === 'string' && typeof got.body === 'string' && typeof got.repo === 'string') {
+              const title = h('input', 'plugin-title'), body = h('textarea', 'plugin-body');
+              title.type = 'text'; title.value = got.title; body.rows = 8; body.value = got.body;
+              PLUGIN_PREVIEW.set(k, { id: PLUGIN_PREVIEW_IDS.next(), title, body, repo: got.repo, busy: false, error: null, hits: [], hitBase: null, accepted: new Set() });
+            } else PLUGIN_FAILED.set(k, `Not filed: ${(got ? 'the Board sent no issue to preview' : said).replace(/\.$/, '')}.`);
+            ctx.redraw();
+          });
+      });
+      // A note that names the issue it was filed as (conveyor/foreman/filed-note.ere) gets no File on GitHub: it is filed already.
+      if (/(\s|[,;])filed as\s+(([A-Za-z0-9][A-Za-z0-9._-]*\/)?conveyor-belt\s*)?#[1-9][0-9]*([^0-9A-Za-z].*)? · evidence: /i.test(n.line)) li.append(head, meta, off);
+      else li.append(head, meta, file, off);
+      if (PLUGIN_FAILED.has(k)) li.append(h('p', 'warn-note', PLUGIN_FAILED.get(k)));
+      if (PLUGIN_PREVIEW.has(k)) li.append(pluginPreview(n, k, b, ctx));
+      ul.append(li);
     });
-    pane.append(done);
-  }
-  return pane;
+    if (notes.length) {
+      box.append(h('p', 'row-meta', 'The Foreman noted these problems in Conveyor. File on GitHub shows the issue first, and files it only when you click File the issue. Dismiss removes a note from its file. It does not file an issue.'), ul);
+    }
+    if (filed.length) {
+      const done = h('ul', 'plugin-filed');
+      const text = (s) => ctx.text.fill(h('span'), s, null, new Set(), 'plugin-filed');  // a finding's text: `x` is a code span
+      filed.forEach((f) => {
+        const li = h('li', f.url ? null : 'warn-note'), a = h('a', null, f.url || '');  // no url: a Dismiss's warning
+        if (/^https:\/\/github\.com\/[^\s?#]+\/issues\/\d+$/.test(f.url)) { a.href = f.url; a.target = '_blank'; a.rel = 'noopener'; }
+        if (f.url) li.append('Filed "', text(f.title), '" as ', a, f.warn ? '. ' : '');
+        if (f.warn) li.append(text(f.warn));
+        done.append(li);
+      });
+      box.append(done);
+    }
+    const path = h('p', 'row-meta plugin-file-path'), link = h('a', null, b.file);
+    if (typeof b.url === 'string' && b.url) { link.href = b.url; link.target = '_blank'; link.rel = 'noopener'; }
+    path.append(link);
+    box.append(path);
+    return { label: `Plugin problems${of}`, chip, detail, box, alwaysShow: leftCount === 0 };
+  });
 }
 // A row's place: 0 a fault (its chip bad), 1 a warning, 2 fine (ok, quiet, or no chip).
 function healthRank(dd) {
@@ -918,83 +942,4 @@ function healthError(text, ctx) {
   const line = /\s/.test(head) && head.length < HEALTH_LINE ? `${head[0].toUpperCase()}${head.slice(1)}.`
     : first.length > HEALTH_LINE ? `${first.slice(0, HEALTH_LINE - 1)}…` : first;
   return { line, raw };
-}
-// data.js is built only on a change, so the stream's age comes from alive.js (ctx.feed().heardAt: when the Board's live
-// feed last heard from the host, which beats every 10 s; alive.js is written and read every 15 s): a stream not heard
-// from for STREAM_EXPIRE_MS is one whose feed or host has stopped, whatever its last word said.
-const STREAM_EXPIRE_MS = 90000;
-// The last heard time alive.js gave this page: when alive.js drops an expired heartbeat, the age still counts from it,
-// not from data.js's heardAt, the time of the last content line, while that is older; a later one data.js publishes wins.
-// seen: when this page first read it, by this page's clock.
-const STREAM_HEARD = { at: null, seen: 0 };
-// The later of two ISO times; one that is not a time gives way to the other.
-const laterOf = (a, b) => (Date.parse(a) >= Date.parse(b) || Number.isNaN(Date.parse(b)) ? a || b : b);
-// Each rebuilding snapshot ("<repo> <keptAt>"): the host's time its lag was written (at: keptAt + lag, in ms), and when
-// this page first read that write (seen, by this page's clock).
-const REBUILD_SEEN = new Map();
-// How far behind a rebuilding snapshot x of stream.rebuilding is, in seconds: the host's time now less keptAt, so it ages
-// between two writes of stream.json; with no keptAt, it is the lag as written.
-function lagOf(x) {
-  const kept = typeof x.keptAt === 'string' ? Date.parse(x.keptAt) : NaN;
-  if (Number.isNaN(kept)) return x.lag;
-  // The host's time now: the latest host time this page read (the lag's write, keptAt + lag, or the last heartbeat
-  // alive.js gave), plus this page's time since it read it. Host times are taken only from the host, so a page clock
-  // that is off from the host's adds nothing, and a heartbeat after the write counts the time before the page read it.
-  const k = `${x.repo} ${x.keptAt}`, written = kept + x.lag * 1000, was = REBUILD_SEEN.get(k);
-  const seen = was && was.at >= written ? was : { at: written, seen: Date.now() };
-  for (const o of REBUILD_SEEN.keys()) if (o.startsWith(`${x.repo} `) && o !== k) REBUILD_SEEN.delete(o);
-  REBUILD_SEEN.set(k, seen);
-  const beat = Date.parse(STREAM_HEARD.at), ref = beat > seen.at ? { at: beat, seen: STREAM_HEARD.seen } : seen;
-  return (ref.at + Math.max(0, Date.now() - ref.seen) - kept) / 1000;
-}
-// The Data row's chip and detail, drawn into dd: Live while Conveyor's stream is live, alive.js says the host was heard
-// from in time, and this page's own feed is open; otherwise its age, counting each second: from when the host was last
-// heard from (alive.js, or the last time it gave, else data.js's stream with no live feed running), or, with the stream
-// up and this page reading data.js every 15 s, from when data.js was published. Its age carries its next step.
-function dataRow(dd, s, ctx) {
-  const h = ctx.h;
-  const f = typeof ctx.feed === 'function' ? ctx.feed() : { open: false, updatedAt: null, heardAt: null };
-  const heardAt = typeof f.heardAt === 'string' ? f.heardAt : null, heard = heardAt === null ? NaN : Date.parse(heardAt);
-  const lastAt = typeof f.lastHeardAt === 'string' ? f.lastHeardAt : null, lastMs = lastAt === null ? NaN : Date.parse(lastAt);
-  if (!Number.isNaN(lastMs) && !(Date.parse(STREAM_HEARD.at) >= lastMs)) Object.assign(STREAM_HEARD, { at: lastAt, seen: typeof f.lastHeardSeen === 'number' ? f.lastHeardSeen : Date.now() });
-  if (!Number.isNaN(heard) && !(Date.parse(STREAM_HEARD.at) >= heard)) Object.assign(STREAM_HEARD, { at: heardAt, seen: Date.now() });
-  const until = Number.isNaN(heard) ? 0 : heard + STREAM_EXPIRE_MS, live = !!s.live && Date.now() <= until;
-  dd.stream = s;
-  dd.dataset.heardAt = `${heardAt || ''}|${lastAt || ''}`;  // tick() draws the row again when alive.js brings another time
-  delete dd.dataset.liveUntil;
-  // A record whose host's snapshot is rebuilding past its time limit (dashboard_stream.py stream.rebuilding): its
-  // counts come live, the rest is as old as the kept snapshot. Said when it is more than a minute behind. The list
-  // holds only records whose own stream is up, so another record's feed that is down does not hide it; a stream.json
-  // past its time is not read for it. How far behind it is: lagOf.
-  const behind = Date.now() > until ? [] : (Array.isArray(s.rebuilding) ? s.rebuilding : [])
-    .filter((x) => x && typeof x.repo === 'string' && typeof x.lag === 'number' && lagOf(x) > 60)
-    .map((x) => { const el = h('span', 'detail fact-row'); el.append( // as parts (ctx.text): its state a warning chip, how far behind a measure
-      h('span', null, `the ${x.repo} snapshot`), ctx.chip('rebuilding', 'warn'), ctx.text.measure('Behind', `${Math.floor(lagOf(x) / 60)}m`), h('span', null, 'counts are live')); return el; });
-  if (live && f.open) {
-    dd.dataset.liveUntil = String(until);
-    dd.replaceChildren(ctx.chip('Live', 'ok'), h('span', 'detail', 'each change as it happens'), ...behind, ...(dd.restart ? [dd.restart] : []));
-    return;
-  }
-  if (live || behind.length) dd.dataset.liveUntil = String(until); // a rebuilding note, live or not, goes when Live would
-  const from = live ? (typeof f.updatedAt === 'number' ? new Date(f.updatedAt).toISOString() : null) : heardAt || laterOf(STREAM_HEARD.at, s.heardAt);
-  const c = ctx.chip(healthAge(from, ctx), 'warn');
-  if (typeof from === 'string') c.lastChild.dataset.ageFrom = from;
-  // The stream's own error is one line from the host: its sentence, and the raw line under "Raw error" (healthError).
-  const e = live || s.live ? null : healthError(s.error, ctx);
-  // The build machine is named only when one is set up (ctx.machine, #112).
-  const remote = ctx.machine === 'the build machine';
-  const why = live ? `this page asks ${remote ? 'the build machine' : 'the Board'} for news every 15 s`
-    : s.live ? 'the live feed stopped' : e ? e.line : 'the live stream is down';
-  const next = live ? 'Reload the page to open its live feed again.'
-    : `Reload the page. If the data stays old, ${remote ? 'make sure that the build machine is on. Then press' : 'press'} Restart the Board's feed.`;
-  ctx.tip(c, next);
-  const raw = e ? ctx.output(e.raw, null, 'Raw error', dd.querySelector(':scope > details.output')) : null;
-  dd.replaceChildren(c, h('span', 'detail', healthWaits(why, ctx)), ...behind, ...(dd.restart ? [dd.restart] : []), ...(raw ? [raw] : []));
-}
-// "N s old" (minutes and hours past two minutes); "Age unknown" with no time to count from.
-function healthAge(iso, ctx) {
-  const t = typeof iso === 'string' ? Date.parse(iso) : NaN;
-  if (Number.isNaN(t)) return 'Age unknown';
-  const sec = Math.max(0, Math.floor((Date.now() - t) / 1000));
-  return sec < 120 ? `${sec} s old` : `${ctx.dur(sec)} old`;
 }

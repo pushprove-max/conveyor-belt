@@ -70,14 +70,7 @@ _su_state_build() { # <state> <kind> <step> <from_ver> <from_commit> <target_ver
 }
 
 _su_state_write() { # <json>
-  local tmp=''
-  mkdir -p "$MACH" || return 1
-  tmp=$(mktemp "$SU_STATE.XXXXXX") || return 1
-  if printf '%s\n' "$1" > "$tmp" && mv -f "$tmp" "$SU_STATE"; then
-    return 0
-  fi
-  rm -f "$tmp"
-  return 1
+  p_write_atomic "$SU_STATE" state "$1"
 }
 
 _su_history_append() { # <json>

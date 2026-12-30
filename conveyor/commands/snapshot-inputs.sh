@@ -27,11 +27,20 @@
 # snapwanted runs before install.sh loads the update cache reader.
 . "$HERE/lib/selfupdate.sh" || exit 1
 KEPTMAP=$KEPT.map KEPTRUNS=$KEPT.runs KEPTREAD=$KEPT.records
-snapinputs() {
-  local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe mp='' me='' own=() rw='' fault='' swd=()
-  local f=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/declined.jsonl" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUESREAD" "$CARDS" "$M"
+# The roots and match patterns snapinputs() passes to find. Keep both in one place so the watch test checks every
+# input snapinputs() reads.
+snapinputlist() {
+  local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe
+  SNAP_INPUTS=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/declined.jsonl" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUESREAD" "$CARDS" "$M"
     "$(_su_cache_path)" "$DEFAULT_VERSION"
     "$ST/record.error" "$DISPATCHLOG" "$HOST" "${STATE%/*}/suiteruns.jsonl" "${STATE%/*}/flaky.json" "${STATE%/*}/release.hold" "$ta" "$M/project.json" "$CARDS/release/run.json" "$GHLIMIT" "$sw")
+  SNAP_MATCHES=("$CARDS/*.answered" "$sw/runs.jsonl" "$sw/board.json" "$M/test-map.json" "$M/test-map.run.json" "$M/test-map.build.json" "$M/project.json" "$CARDS/release/run.json")
+}
+snapinputs() {
+  local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe mp='' me='' own=() rw='' fault='' swd=() p match=()
+  local SNAP_INPUTS=() SNAP_MATCHES=()
+  snapinputlist
+  local f=("${SNAP_INPUTS[@]}")
   { { read -r mp && { read -r me || :; }; } < "$KEPTMAP"; } 2>/dev/null
   if [ -n "$mp" ]; then
     case $me in
@@ -46,8 +55,8 @@ snapinputs() {
     1) [ -e "$sw/runs.jsonl" ] || return 0; swd=(! -path "$sw") ;;
     0) [ ! -e "$sw/runs.jsonl" ] || return 0; swd=(! -path "$sw") ;;
   esac
-  [ -n "$(find "${f[@]}" -maxdepth 1 \( ! -path "$CARDS" ! -path "$CARDS/*" ! -path "$M/*" ! -path "$ta" ! -path "$ta/neverloads*" ! -path "$sw/*" "${swd[@]}" -o -path "$CARDS/*.answered" \
-    -o -path "$sw/runs.jsonl" -o -path "$sw/board.json" -o -path "$M/test-map.json" -o -path "$M/test-map.run.json" -o -path "$M/test-map.build.json" -o -path "$M/project.json" -o -path "$CARDS/release/run.json" "${own[@]}" \) \
+  for p in "${SNAP_MATCHES[@]}"; do match+=(-o -path "$p"); done
+  [ -n "$(find "${f[@]}" -maxdepth 1 \( ! -path "$CARDS" ! -path "$CARDS/*" ! -path "$M/*" ! -path "$ta" ! -path "$ta/neverloads*" ! -path "$sw/*" "${swd[@]}" "${match[@]}" "${own[@]}" \) \
     -newer "$KEPT" -print -quit 2>/dev/null)" ]
 }
 snapresting() {

@@ -10,6 +10,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/mainred.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredproof.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/restored.sh"
 
 # Bug it catches: the brief let a session rename a case and leave the proof with no result for its old name.
 t_redbriefnames() {
@@ -308,14 +309,6 @@ t_shotsfixround() {
     || fail "began fix (exit $RC) kept the run count of the build or removed .shots.d: $(cat "$FXWT.shots.d/count" "$T/$CASE/run.out" 2>&1)"
 }
 
-# The gates around cardtest's project check.
-checkfix_in() {
-  fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" sprompt="Build it." br="" parsecheck="" tmain="" away="" go=end
-    mergeparse() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; locked() { :; }
-    began() { :; }; hiddenbegin() { :; }; redbrief() { :; }; checkedgate() { :; }
-    '"$1"
-}
-
 # A build or review fix used to spend a full check before Test. The landing repair must still see the mockup.
 t_checkfixshots() {
   ckpt after_build
@@ -346,25 +339,6 @@ t_checkfixtestfile() {
   [ "$RC" = 0 ] && grep -qx 'go=next' "$T/$CASE/run.out" && grep -qF 'lint: a.sh:1 bad' "$STUB/seen" \
     && ! grep -qe 'PASS: an earlier run' -e 'the old testlog' "$STUB/seen" \
     || fail "the check fix session (exit $RC) saw no checks' failure in <worktree>.test, or the earlier run's: $(cat "$STUB/seen" "$T/$CASE/run.out" 2>&1)"
-}
-
-# Prime the cache. The Test step must use its cached verdict and reason.
-checktimeout() {
-  ckpt after_build
-  tune --arg c 'echo "$CONVEYOR_LOAD_FACTOR" >> "$STUB/runs"
-    '"$1"'
-    echo "FAIL x: timed out after 30 seconds"
-    exit 1' '.test.checkCommand = $c' || fail "could not set the project check"
-  fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" sprompt="Build it." br="" parsecheck="" tmain="" docpass="" mk=""
-    export CONVEYOR_LOAD_FACTOR=5
-    treecheck "$wt"
-    settle() { :; }; mergeparse() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }
-    orderfix() { :; }; giveway() { :; }; began() { :; }; hiddenbegin() { :; }; redbrief() { :; }; checkedgate() { :; }
-    session() { echo "$3" >> "$STUB/sessions"; echo "{}"; }
-    mainredhold() { return 9; }; testedhere() { return 1; }; tests() { :; }; zerobounce() { :; }; tested() { :; }
-    hiddentest() { :; }; mutstep() { :; }; cardland() { touch "$STUB/land"; }
-    cardlanding'
-  [ "$RC" = 0 ] || fail "the Test step stopped ($RC): $(cat "$T/$CASE/run.out")"
 }
 
 # A timeout followed by a pass spent a fix session and lost the flaky case on the Test line.
@@ -424,7 +398,7 @@ t_foremanprocessrules() {
   [ "$RC" = 0 ] || fail "Foreman card rules: $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches: only the filing shims got guard rules, leaving Python gate edits with records rules alone.
+# Bug it catches: only the filing shims got guard rules, leaving files.jq and Python gate edits without guards.md.
 t_filingguardrules() {
   setup '[]'
   tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
@@ -435,7 +409,10 @@ t_filingguardrules() {
       expected=$(cat "$MAIN/.conveyor/rules/$rule.md") && [ -n "$expected" ] &&
         [[ $rules == *"$expected"* ]] || { echo "$file did not receive $rule"; exit 1; }
     done
-  done'
+  done
+  expected=$(cat "$MAIN/.conveyor/rules/guards.md") && [ -n "$expected" ] &&
+    rules=$(cardrules "{\"title\":\"conveyor/foreman/files.jq\"}") &&
+    [[ $rules == *"$expected"* ]] || { echo "conveyor/foreman/files.jq did not receive guards"; exit 1; }'
   [ "$RC" = 0 ] || fail "filing card rules: $(cat "$T/$CASE/run.out")"
 }
 
@@ -488,6 +465,25 @@ t_boardterminalrules() {
         { echo "$path did not receive board-terminal.md"; exit 1; }
     done'
   [ "$RC" = 0 ] || fail "Board terminal card rules: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: cards editing usage limit readers got no limit-readings area rule.
+t_limitreadingsrules() {
+  setup '[]'
+  tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
+    ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the limit reader area rules"
+  fx_in 'expected=$(cat "$MAIN/.conveyor/rules/limit-readings.md") && [ -n "$expected" ] || exit 1
+    for path in .claude/scripts/dashboard_limit.py .claude/scripts/dashboard_limit_pricing.py \
+      .claude/scripts/dashboard_limit_probes.py .claude/scripts/dashboard_limit_requests.py \
+      .claude/scripts/dashboard_limit_usage.py; do
+      rules=$(cardrules "{\"title\":\"Edit $path\"}") && [[ $rules == *"$expected"* ]] ||
+        { echo "$path did not receive limit-readings.md"; exit 1; }
+    done
+    snap=$(cardrules "{\"title\":\"Edit conveyor/pylib/snapshot/panels_hist.py\"}") &&
+      state=$(cat "$MAIN/.conveyor/rules/records-state.md") &&
+      [[ $snap == *"$state"* && $snap != *"$expected"* ]] ||
+      { echo "panels_hist.py did not keep records-state.md without limit-readings.md"; exit 1; }'
+  [ "$RC" = 0 ] || fail "Limit reader card rules: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: cardrulestail() (lib/prompts.sh) matched a glob cut after its leading folders to a path that names no

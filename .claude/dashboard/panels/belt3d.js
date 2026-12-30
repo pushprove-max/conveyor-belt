@@ -42,10 +42,11 @@
   // landed today can have a new card) are two cards. An issue in the queue has no card yet and is known by its project
   // and issue; a card's `from` is that key, so a queued issue that is picked up glides from its bay to its lane.
   const keyOf = (c) => (c.card ? `${c.repo}:${c.card}` : `${c.repo}#${c.issue}`);
-  function sixOf(track, at, kind) {
+  function sixOf(track, at, kind, card, prev) {
     const t = track && Array.isArray(track.steps) && track.steps.length === 6 ? track.steps : null;
     if (t && t.every((s, i) => s && s.name === NAMES[i] && STATES.includes(s.state))) return t.map((s) => ({ name: s.name, state: s.state, ready: s.ready === true, sec: num(s.sec) ? s.sec : null, n: num(s.n) ? s.n : null, replyFix: str(s.replyFix), lintFix: str(s.lintFix) }));
-    return NAMES.map((name, i) => ({ name, state: i < at ? 'done' : i === at ? (kind === 'blocked' ? 'failed' : kind === 'run' ? 'now' : 'todo') : 'todo', sec: null, n: null }));
+    const nowState = kind === 'blocked' ? 'failed' : kind === 'run' ? 'now' : 'todo';
+    return NAMES.map((name, i) => ({ name, state: window.DASH_APP.stepState(i, at, card, nowState, prev), sec: null, n: null }));
   }
   const counted = (o, a, b) => (o && num(o[a]) && num(o[b]) && o[b] > 0 ? o : null);
   // Where each recorded step is drawn among the six (the track's records, conveyor/jq/track.jq): the set-up and the
@@ -91,7 +92,7 @@
       const at = t && num(t.at) && t.at >= 0 && t.at < 6 ? t.at : window.DASH_APP.stepAt(x.step) ?? (x.landed === true ? 5 : 0);
       // The card it waits on by its issue, or a main-red fix card (issue 0) by its name (a string, said as it is).
       const w = x.waitsOn && typeof x.waitsOn === 'object' && num(x.waitsOn.issue) ? str(x.waitsOn.name) || x.waitsOn.issue : null;
-      const steps = sixOf(t, at, 'run'), seq = trail(t, at);
+      const steps = sixOf(t, at, 'run', x, x.card ? view.byKey.get(keyOf(x))?.steps : null), seq = trail(t, at);
       const preparingTest = at === 3 && steps[at].ready;
       add(Object.assign(base(x, 'run'), { at, steps, since: preparingTest ? NaN : Date.parse((t && t.since) || x.stepAt),
         tests: preparingTest ? null : counted(t && t.tests, 'done', 'of'), files: preparingTest ? null : counted(t && t.files, 'run', 'of'),
@@ -102,7 +103,7 @@
       const failed = six.map((s) => s && s.state).lastIndexOf('failed'), ran = six.map((s) => s && s.state).filter((s) => s && s !== 'todo').length;
       const at = failed >= 0 ? failed : t && num(t.at) && t.at >= 0 && t.at < 6 ? t.at : Math.min(5, Math.max(0, ran - 1));
       // A card waiting for the owner's yes failed no step: with no track, none is drawn failed.
-      add(Object.assign(base(x, 'blocked'), { at, steps: sixOf(t, at, x.kind === 'waiting' ? 'held' : 'blocked'), since: Date.parse(x.since), tests: counted(t && t.tests, 'done', 'of'), files: null,
+      add(Object.assign(base(x, 'blocked'), { at, steps: sixOf(t, at, x.kind === 'waiting' ? 'held' : 'blocked', x, x.card ? view.byKey.get(keyOf(x))?.steps : null), since: Date.parse(x.since), tests: counted(t && t.tests, 'done', 'of'), files: null,
         reason: str(x.reason) || 'no reason given', yes: x.kind === 'waiting' }));
     });
     const q = d.queue && typeof d.queue === 'object' ? d.queue : {};
@@ -113,7 +114,7 @@
     // A held issue stays in Held whatever it depends on; what it waits on is said on it there.
     arr(q.held).forEach((x) => add(Object.assign(base(x, 'held'), { at: -1, steps: sixOf(null, -1, 'held'), since: NaN, waitsFor: (Array.isArray(x.waitsFor) ? x.waitsFor : []).filter(dep) })));
     // A landed card's six steps are its track's, with their times: a step it skipped is skipped, a push still to go is todo.
-    landed.forEach((x) => add(Object.assign(base(x, 'landed'), { at: 6, steps: sixOf(x.track && typeof x.track === 'object' ? x.track : null, 6, 'landed'), since: Date.parse(x.time) })));
+    landed.forEach((x) => add(Object.assign(base(x, 'landed'), { at: 6, steps: sixOf(x.track && typeof x.track === 'object' ? x.track : null, 6, 'landed', x, x.card ? view.byKey.get(keyOf(x))?.steps : null), since: Date.parse(x.time) })));
     return cards;
   }
   const of = (kind) => view.cards.filter((c) => c.kind === kind);

@@ -236,6 +236,54 @@ class RequestCacheAndRows(unittest.TestCase):
             self.assertEqual(rows[0]["usedPct"], 68)
             self.assertEqual(rows[0]["error"], "HTTP 401")
 
+    def test_fresh_local_event_clears_old_kept_error_outside_429_backoff(self):
+        # Bug it catches (E1): choose_reading() carried an old kept error over a fresh local card rate_limit_event,
+        # so account_reading() and accounts() marked the fresh reading stale without calling usage() to clear it.
+        now = MIDWEEK_NOW
+        sig = limit._usage._email_sig("a@example.com")
+        body = lambda pct: {"seven_day": {"utilization": pct, "resets_at": limit.iso(now + limit.DAY)}}
+        old_timeout = {"at": now - 600, "next": now - 300, "body": body(20), "bodyAt": now - 1200,
+                       "error": "timeout", "emailSig": sig}
+        expired_429 = {"at": now - 600, "next": now - 1, "body": body(20), "bodyAt": now - 1200,
+                       "error": "rate limited (429); retry after 60 s", "emailSig": sig}
+        active_429 = {"at": now - 30, "next": now + 60, "body": body(20), "bodyAt": now - 1200,
+                      "error": "rate limited (429); retry after 60 s", "emailSig": sig}
+        fresh_ev = (body(55), now - 30)
+        stale_ev = (body(55), now - 600)
+        for label, kept, ev, shared, exp_err, exp_backoff, exp_fetch in (
+            ("timeout cleared by fresh event", old_timeout, fresh_ev, None, None, False, False),
+            ("expired 429 cleared by fresh event", expired_429, fresh_ev, None, None, False, False),
+            ("timeout kept on stale event", old_timeout, stale_ev, None, "timeout", False, True),
+            ("active 429 kept on fresh event", active_429, fresh_ev, None, active_429["error"], True, False),
+            ("shared 401 kept on fresh event", {}, fresh_ev, {"body": body(20), "bodyAt": now - 600, "error": "HTTP 401"},
+             "HTTP 401", False, False),
+        ):
+            with self.subTest(label):
+                got = limit.choose_reading(now, email_sig=sig, kept=kept, event=ev, shared=shared, deadline=kept)
+                self.assertEqual((got["source"], got["error"], got["inBackoff"], got["mayFetch"]),
+                                 ("event", exp_err, exp_backoff, exp_fetch), label)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            acct, cache = root / ".claude", root / "cache"
+            acct.mkdir()
+            cache.mkdir()
+            (root / ".claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "a@example.com"}}))
+            cpath, _ = limit.account_cache(str(cache), str(acct))
+            Path(cpath).write_text(json.dumps(old_timeout))
+            usage_fn = mock.Mock(side_effect=AssertionError("must not call usage() while card event is fresh"))
+            with mock.patch.dict(os.environ, {"HOME": tmp, "XDG_CONFIG_HOME": str(root / "xdg")}), \
+                    mock.patch.object(limit._probes, "card_rate_limit", return_value=fresh_ev), \
+                    mock.patch.object(limit._usage, "config_folders", return_value=[(str(acct), str(root / ".claude.json"))]), \
+                    mock.patch.object(limit._usage, "active_folder", return_value={"folder": str(acct), "email": "a@example.com"}), \
+                    mock.patch.object(limit._usage, "foreman_sessions", return_value=set()), \
+                    mock.patch.object(limit._usage, "collected_usage", return_value={}), \
+                    mock.patch.object(limit._usage, "usage", usage_fn):
+                ar = limit.account_reading(str(cache), str(acct), now)
+                rows = limit.accounts(str(cache), now)
+            self.assertEqual((ar["body"]["seven_day"]["utilization"], ar["bodyAt"], ar["error"]), (55, now - 30, None))
+            self.assertEqual((rows[0]["usedPct"], rows[0]["error"]), (55, None))
+            self.assertEqual(usage_fn.call_count, 0)
+
     def test_foreman_streams_survive_scratch_cleanup_without_recounting_agy_resumes(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sys, "path", sys.path.copy()):
             holders = limit._usage.project_states({}, tmp)

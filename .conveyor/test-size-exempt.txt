@@ -1,0 +1,9 @@
+conveyor/tests/cardspine.test.sh
+conveyor/tests/healsrejudge.test.sh
+conveyor/tests/lint.test.sh
+conveyor/tests/privacy.test.sh
+conveyor/tests/relfixprestart.test.sh
+conveyor/tests/reviewprompt.test.sh
+conveyor/tests/reviewrv.test.sh
+conveyor/tests/setuptracker.test.sh
+conveyor/tests/snapshot.test.sh

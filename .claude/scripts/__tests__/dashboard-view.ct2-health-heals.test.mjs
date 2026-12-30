@@ -56,7 +56,102 @@ function plugins(d) {
   health(d).records.push({ ...health(d).records[0], repo: 'widgetshop' });
   return d;
 }
-const noteRow = (w, text) => Array.from(panel(w, 'health').querySelectorAll('.plugin-problems li.row')).find((li) => li.textContent.includes(text));
+const noteRow = (w, text) => Array.from(panel(w, 'health').querySelectorAll('dl.checks .plugin-problems li.row')).find((li) => li.textContent.includes(text));
+const pluginCheckRow = (w, label = 'Plugin problems') => Array.from(panel(w, 'health').querySelectorAll('dl.checks')).find((dl) => dl.querySelector(`dt[data-check="${label}"]`));
+
+// Bug it catches (#4615): the Plugin problems Health Checks row showed only a count and file path while the notes,
+// help text, File on GitHub and Dismiss lived in a separate section at the bottom of the page.
+test('Plugin problems notes, buttons, help line and results live inside their Health Checks row with no separate section', async () => {
+  const d = full();
+  const line = '- 2026-11-09T12:00:00Z · card c1 · single sample problem';
+  health(d).pluginBugs = [{
+    repo: 'sample',
+    projects: ['sample'],
+    count: 1,
+    file: '$HOME/.conveyor/sample/plugin-bugs.md',
+    url: 'plugin-bugs/sample.md',
+    notes: [{ line, text: 'single sample problem', at: iso(T0), card: 'c1' }],
+  }];
+  const w = page(d);
+  const root = panel(w, 'health');
+  assert.equal(root.querySelector('section.plugin-problems'), null, 'no separate Plugin Problems section');
+  assert.doesNotMatch(root.textContent, /Plugin Problems \(/, 'no separate Plugin Problems heading');
+  const row = pluginCheckRow(w);
+  assert.ok(row, 'Plugin problems row exists in Health Checks');
+  assert.equal(row.closest('details.checks-fine'), null, 'warning row is outside the fine fold');
+  assert.equal(row.querySelectorAll('.plugin-problems li.row').length, 1, 'row holds the note');
+  assert.match(row.textContent, /single sample problem/);
+  assert.match(row.textContent, /File on GitHub shows the issue first/);
+  assert.ok(row.querySelector('[data-act="plugin-file-open"]'), 'File on GitHub button inside the row');
+  assert.ok(row.querySelector('[data-act="plugin-dismiss"]'), 'Dismiss button inside the row');
+  assert.equal(root.textContent.split('single sample problem').length - 1, 1, 'note text appears once on the page');
+  const pathLink = row.querySelector('.plugin-problems > .plugin-file-path:last-child a');
+  assert.ok(pathLink && pathLink.textContent === '$HOME/.conveyor/sample/plugin-bugs.md', 'file path link sits at the end of the row');
+  assert.equal(pathLink.getAttribute('href'), 'plugin-bugs/sample.md');
+
+  // Dismiss failure shows inside the row and sends the exact plugin-dismiss payload.
+  w.replies = { 'plugin-dismiss': { ok: false, status: 500, text: () => Promise.resolve('disk full') } };
+  row.querySelector('[data-act="plugin-dismiss"]').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.find((p) => p.url === 'plugin-dismiss').body, { file: '$HOME/.conveyor/sample/plugin-bugs.md', line });
+  assert.match(pluginCheckRow(w).textContent, /Not dismissed: disk full\./);
+
+  // Filing sends plugin-preview and plugin-file with the same payloads and keeps the result visible after the file leaves pluginBugs.
+  w.replies = {
+    'plugin-preview': { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ title: 'Fix problem', body: 'Body text', repo: 'example/conveyor-belt' })) },
+    'plugin-file': { ok: true, status: 200, text: () => Promise.resolve('https://github.com/example/conveyor-belt/issues/42') },
+  };
+  pluginCheckRow(w).querySelector('[data-act="plugin-file-open"]').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.find((p) => p.url === 'plugin-preview').body, { file: '$HOME/.conveyor/sample/plugin-bugs.md', line });
+  pluginCheckRow(w).querySelector('[data-act="plugin-file"]').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.posts.find((p) => p.url === 'plugin-file').body, { file: '$HOME/.conveyor/sample/plugin-bugs.md', line, title: 'Fix problem', body: 'Body text' });
+  const afterFile = pluginCheckRow(w);
+  assert.ok(afterFile, 'row stays visible with the filed result when no note is left');
+  assert.equal(afterFile.closest('details.checks-fine'), null, 'filed result stays outside the fine fold');
+  assert.match(afterFile.querySelector('.plugin-filed').textContent, /Filed "Fix problem" as https:\/\/github\.com\/example\/conveyor-belt\/issues\/42/);
+  // A subsequent snapshot removing the file from pluginBugs still keeps the filed result until reload.
+  const dAfter = full();
+  health(dAfter).pluginBugs = [];
+  next(w, dAfter);
+  const afterSnap = pluginCheckRow(w);
+  assert.ok(afterSnap, 'row stays visible after snapshot drops the empty file');
+  assert.equal(afterSnap.closest('details.checks-fine'), null, 'filed result still stays outside the fine fold after snapshot');
+  assert.equal(afterSnap.dataset.level, 'ok');
+  assert.match(afterSnap.querySelector('.plugin-filed').textContent, /issues\/42/);
+  assert.equal(afterSnap.querySelector('.plugin-file-path a').textContent, '$HOME/.conveyor/sample/plugin-bugs.md');
+
+  // Multi-project rows keep each project's notes and results separate; partial dismiss stays visible with warn level, clean dismiss drops the row.
+  const dTwo = plugins(two());
+  const wTwo = page(dTwo);
+  const sampleRow = pluginCheckRow(wTwo, 'Plugin problems (sample)');
+  const widgetRow = pluginCheckRow(wTwo, 'Plugin problems (widgetshop)');
+  assert.ok(sampleRow && widgetRow, 'each project has its own Health Checks row');
+  assert.match(sampleRow.textContent, /sample note/);
+  assert.doesNotMatch(sampleRow.textContent, /widgetshop note/);
+  assert.match(widgetRow.textContent, /widgetshop note/);
+  assert.doesNotMatch(widgetRow.textContent, /sample note/);
+  wTwo.replies = { 'plugin-dismiss': { ok: false, status: 502, text: () => Promise.resolve('dismissed here, but ssh failed') } };
+  sampleRow.querySelector('[data-act="plugin-dismiss"]').click();
+  await settle(); await settle();
+  const dTwoAfter = plugins(two());
+  health(dTwoAfter).pluginBugs = [health(dTwoAfter).pluginBugs[1]];
+  next(wTwo, dTwoAfter);
+  showAt(wTwo, 'widgetshop');
+  assert.equal(pluginCheckRow(wTwo, 'Plugin problems (sample)'), undefined, 'sample warning does not leak into widgetshop view');
+  assert.match(pluginCheckRow(wTwo).textContent, /widgetshop note/);
+  showAt(wTwo, 'sample');
+  const sampleWarn = pluginCheckRow(wTwo);
+  assert.ok(sampleWarn && sampleWarn.dataset.level === 'warn', 'partial dismiss keeps warn row visible on its own project');
+  assert.match(sampleWarn.querySelector('.plugin-filed').textContent, /Dismissed here, but ssh failed\./);
+  // Clean dismiss on widgetshop's only note drops its row when no filed result remains.
+  showAt(wTwo, 'widgetshop');
+  wTwo.replies = { 'plugin-dismiss': { ok: true, status: 200, text: () => Promise.resolve('ok') } };
+  pluginCheckRow(wTwo).querySelector('[data-act="plugin-dismiss"]').click();
+  await settle(); await settle();
+  assert.equal(pluginCheckRow(wTwo), undefined, 'cleanly dismissed last note removes the row');
+});
 
 // Bug it catches: the filed list read the title field again after the answer, so an edit made while the request was
 // out showed a title that was never filed.

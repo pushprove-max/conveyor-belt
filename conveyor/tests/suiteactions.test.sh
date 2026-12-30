@@ -7,147 +7,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
-sa_setup() {
-  setup '[]'
-  tune '.test.full = "bash .conveyor/test-full.sh"'
-  git -C "$R" remote set-url origin https://github.com/o/r.git 2>/dev/null \
-    || git -C "$R" remote add origin https://github.com/o/r.git
-  mkdir -p "$STUB/sa"
-  printf 'PUBLIC\n' > "$STUB/visibility"
-  cat > "$STUB/sa/config.json" <<'EOF'
-{
-  "default_branch": "main",
-  "private": false,
-  "permissions": {"push": true, "maintain": false, "admin": false},
-  "actions_enabled": true,
-  "scopes_header": "present",
-  "scopes": "repo, workflow",
-  "open_prs": [],
-  "branches": {"main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-  "files": {},
-  "runs": []
-}
-EOF
-  # stub: GitHub CLI stand-in serving JSON fixtures and recording every write without hitting the network
-  cat > "$STUB/gh" <<'EOF'
-#!/usr/bin/env bash
-set -uo pipefail
-SA="$STUB/sa"
-CFG="$SA/config.json"
-LOG="$SA/writes.jsonl"
-printf '%s\n' "$*" >> "$SA/calls.log"
-if [ "${1:-}" = repo ] && [ "${2:-}" = view ]; then
-  v=$(cat "$STUB/visibility" 2>/dev/null || echo PUBLIC)
-  printf '{"visibility":"%s"}\n' "$v"
-  exit 0
-fi
-if [ "${1:-}" = pr ] && [ "${2:-}" = create ]; then
-  body=$(cat)
-  jq -cn --arg cmd "pr create" --arg args "$*" --arg body "$body" '{cmd: $cmd, args: $args, body: $body}' >> "$LOG"
-  n=$(jq -r '(.open_prs | length) + 41' "$CFG")
-  url="https://github.com/o/r/pull/$n"
-  jq -c --argjson n "$n" --arg url "$url" \
-    '.open_prs += [{number: $n, html_url: $url, head: {ref: "conveyor/suite-workflow", repo: {full_name: "o/r"}}}]' \
-    "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
-  printf '%s\n' "$url"
-  exit 0
-fi
-if [ "${1:-}" = api ]; then
-  shift
-  inc=0
-  [ "${1:-}" != -i ] || { inc=1; shift; }
-  ep=$1; shift
-  method=GET
-  input=''
-  fields=()
-  while [ $# -gt 0 ]; do
-    case $1 in
-      -X|--method) method=$2; shift 2 ;;
-      --input)
-        if [ "$2" = - ]; then input=$(cat); else input=$(cat "$2"); fi
-        shift 2 ;;
-      -f|-F|--field|--raw-field) fields+=("$2"); shift 2 ;;
-      *) shift ;;
-    esac
-  done
-  if [ "$ep" = rate_limit ]; then
-    [ "$inc" = 0 ] || {
-      printf 'HTTP/2.0 200 OK\r\n'
-      if [ "$(jq -r .scopes_header "$CFG")" = present ]; then
-        printf 'X-OAuth-Scopes: %s\r\n' "$(jq -r .scopes "$CFG")"
-      fi
-      printf '\r\n'
-    }
-    printf '{"resources":{"core":{"remaining":4999,"reset":2000000000}}}\n'
-    exit 0
-  fi
-  if [ "$method" = GET ]; then
-    case $ep in
-      repos/o/r)
-        jq -c '{default_branch, private, permissions}' "$CFG"; exit 0 ;;
-      repos/o/r/actions/permissions)
-        jq -c '{enabled: .actions_enabled}' "$CFG"; exit 0 ;;
-      repos/o/r/pulls\?*)
-        perr=$(jq -r '.pulls_error // ""' "$CFG")
-        if [ -n "$perr" ]; then printf '%s\n' "$perr" >&2; exit 1; fi
-        jq -c '.open_prs' "$CFG"; exit 0 ;;
-      repos/o/r/git/ref/heads/*)
-        br=${ep#repos/o/r/git/ref/heads/}
-        sha=$(jq -r --arg b "$br" '.branches[$b] // ""' "$CFG")
-        if [ -n "$sha" ]; then
-          jq -cn --arg b "$br" --arg s "$sha" '{ref: ("refs/heads/" + $b), object: {sha: $s}}'
-          exit 0
-        fi
-        printf '{"message":"Not Found","status":"404"}\ngh: Not Found (HTTP 404)\n' >&2; exit 1 ;;
-      repos/o/r/contents/*)
-        rest=${ep#repos/o/r/contents/}
-        path=${rest%%\?*}
-        ref=${rest#*\?ref=}
-        ref=${ref//%2F/\/}
-        entry=$(jq -c --arg k "$ref:$path" '.files[$k] // empty' "$CFG")
-        if [ -n "$entry" ]; then printf '%s\n' "$entry"; exit 0; fi
-        printf '{"message":"Not Found","status":"404"}\ngh: Not Found (HTTP 404)\n' >&2; exit 1 ;;
-      repos/o/r/actions/workflows/conveyor-suite.yml/runs\?*)
-        jq -c '{workflow_runs: .runs}' "$CFG"; exit 0 ;;
-    esac
-  else
-    jq -cn --arg method "$method" --arg ep "$ep" --arg input "$input" --arg f "${fields[*]-}" \
-      '{method: $method, ep: $ep, input: $input, fields: $f}' >> "$LOG"
-    case $ep in
-      repos/o/r/git/refs)
-        ref=''; sha=''
-        for kv in "${fields[@]}"; do
-          case $kv in ref=*) ref=${kv#ref=} ;; sha=*) sha=${kv#sha=} ;; esac
-        done
-        br=${ref#refs/heads/}
-        jq -c --arg b "$br" --arg s "$sha" '.branches[$b] = $s' "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
-        jq -cn --arg r "$ref" --arg s "$sha" '{ref: $r, object: {sha: $s}}'
-        exit 0 ;;
-      repos/o/r/contents/*)
-        path=${ep#repos/o/r/contents/}
-        br=$(jq -r .branch <<<"$input")
-        content=$(jq -r .content <<<"$input")
-        jq -c --arg k "$br:$path" --arg c "$content" \
-          '.files[$k] = {sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", content: $c}' \
-          "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
-        printf '{"content":{"path":"%s"}}\n' "$path"
-        exit 0 ;;
-      repos/o/r/actions/workflows/conveyor-suite.yml/dispatches)
-        exit 0 ;;
-    esac
-  fi
-fi
-printf 'unexpected gh call: %s\n' "$*" >&2
-exit 2
-EOF
-  chmod +x "$STUB/gh"
-  [ "$(command -v gh)" = "$STUB/gh" ] || fail "gh on PATH is not the stub: $(command -v gh)"
-}
-
-sa_cfg() { # <jq filter> [jq args...]
-  local f=$1; shift
-  jq -c "$@" "$f" "$STUB/sa/config.json" > "$STUB/sa/config.json.new" && mv "$STUB/sa/config.json.new" "$STUB/sa/config.json"
-}
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/suiteactions.sh"
 
 # Bugs caught: wrong default machines count (not 12 from control-defaults.json); boundary 1 or 256 refused;
 # invalid machines (0, 257, -1, 1.5, abc, 01, missing value, unknown flag) accepted or mutating the record.
@@ -405,4 +265,325 @@ t_suitemachinepreset() {
   out=$(loop preset import "$imp" 2>&1) \
     && jq -e '.preset.set.suiteMachine == {kind: "actions", machines: 12} and .skipped == []' <<<"$out" >/dev/null \
     || fail "preset import did not fill actions default machines 12: $out"
+}
+
+# Bugs caught: 3-machine Actions run through release-prep not splitting longest-first with median for untimed files,
+# missing shard outputs/logs in run.json, wrong machine.run/url/done/running/failed fields, missing status post, or
+# running coverage map on GitHub Actions.
+t_suiteactionsgreen() {
+  sa_setup
+  git -C "$R" rm -qf a.test.sh 2>/dev/null || :
+  mkdir -p "$R/t" && tee "$R/t/a.test.sh" "$R/t/b.test.sh" "$R/t/c.test.sh" "$R/t/d.test.sh" <<<'echo ok' >/dev/null \
+    && git -C "$R" add t && git -C "$R" commit -qm "add four tests" || fail "commit failed"
+  tune '.coverageMap = {command: "echo map", file: "cov.json"}'
+  mkdir -p "$ST/release" && printf '# 1.0.0\n\n- Initial release.\n' > "$ST/release/1.0.0.md"
+  sa_ready_actions 3
+  # Last times: a=100, b=50, c=20, d=untimed (median 50). LPT across 3 machines -> [a], [b, c], [d].
+  jq -cn '{time:"t1",how:"release",sha:"0000",files:{"t/a.test.sh":{result:"ok",sec:10},"t/b.test.sh":{result:"ok",sec:50},"t/c.test.sh":{result:"ok",sec:20}}}' > "$ST/suiteruns.jsonl"
+  jq -cn '{time:"t2",how:"release",sha:"0001",files:{"t/a.test.sh":{result:"ok",sec:100}}}' >> "$ST/suiteruns.jsonl"
+  cat > "$STUB/sa/on_dispatch" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+CFG="$STUB/sa/config.json"
+SA="$STUB/sa"
+. "$SA/make_zip.sh"
+run_id=$(jq -r .inputs.run_id <<<"$1")
+lists=$(jq -r .inputs.lists <<<"$1")
+n=$(jq 'length' <<<"$lists")
+gh_id=$(jq -r .next_run_id "$CFG")
+jobs='[{"id":99,"name":"probe","status":"completed","conclusion":"skipped"}]'; arts='[]'
+for ((i = 0; i < n; i++)); do
+  b64=$(jq -r --argjson i "$i" '.[$i]' <<<"$lists")
+  files=$(printf '%s' "$b64" | base64 -d | gzip -dc)
+  fc=$(grep -c . <<<"$files")
+  wt=''; tl="TESTRUN files=$fc"$'\n'; oks=''
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    wt+="== $f"$'\n'"ok $f"$'\n'"-- ok $f"$'\n'
+    tl+="== $f"$'\n'"TESTRUN sec"$'\t'"$f"$'\t'"5"$'\t'"3"$'\n'"-- ok $f"$'\n'
+    oks+="${oks:+,}${f//\//:}"
+  done <<<"$files"
+  aid=$((gh_id * 10 + i))
+  sa_make_zip "$SA/artifacts/$aid.zip" 0 "$wt" "$tl" "$oks"
+  jobs=$(jq -c --argjson j "$((i + 1))" --arg n "suite ($i)" '. + [{id: $j, name: $n, status: "completed", conclusion: "success"}]' <<<"$jobs")
+  arts=$(jq -c --argjson id "$aid" --arg n "conveyor-suite-${run_id}-${i}" '. + [{id: $id, name: $n}]' <<<"$arts")
+done
+url="https://github.com/o/r/actions/runs/$gh_id"
+jq -c --arg r "$gh_id" --arg u "$url" --arg rid "$run_id" --argjson id "$gh_id" --argjson j "$jobs" --argjson a "$arts" '
+  .next_run_id = ($id + 1)
+  | .runs += [{id: $id, name: ("conveyor-suite " + $rid), display_title: ("conveyor-suite " + $rid), status: "completed", conclusion: "success", html_url: $u}]
+  | .run_details[$r] = {id: $id, status: "completed", conclusion: "success", html_url: $u}
+  | .jobs[$r] = $j | .artifacts[$r] = $a' "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
+EOF
+  chmod +x "$STUB/sa/on_dispatch"
+  local out rc=0 rj="$T/$CASE/cards/release/run.json"
+  mkdir -p "$T/$CASE/cards/release"
+  jq -cn --arg v "1.0.0" '{kind:"release",step:"release-prep",version:$v,since:"2026-12-30T00:00:00Z",ended:null,state:"running",sha:null,reasons:[]}' > "$rj"
+  out=$(CONVEYOR_ACTIONS_POLL_SEC=0 loop release-prep 1.0.0 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "release-prep on 3 GitHub Actions machines failed (rc=$rc): $out"
+  grep -q 'coverage map (cov.json) is not made on GitHub Actions' <<<"$out" \
+    || fail "expected coverage map skipped message: $out"
+  jq -e '.state == "passed" and .done == 4 and .failed == 0 and .files.done == 4 and .files.of == 4
+    and .machine.kind == "actions" and .machine.run == 101
+    and .machine.url == "https://github.com/o/r/actions/runs/101"
+    and .machine.machines == 3 and .machine.done == 3 and .machine.running == 0 and .machine.failed == 0' "$rj" >/dev/null \
+    || fail "unexpected release run.json: $(cat "$rj")"
+  # Verify LPT shard assignment: [t/a.test.sh], [t/b.test.sh, t/c.test.sh], [t/d.test.sh].
+  local shards
+  shards=$(jq -r '.inputs.lists' "$STUB/sa/dispatches.jsonl" | jq -r '.[]' | while IFS= read -r b; do printf '%s' "$b" | base64 -d | gzip -dc | paste -sd, -; done | paste -sd'|' -)
+  [ "$shards" = 't/a.test.sh|t/b.test.sh,t/c.test.sh|t/d.test.sh' ] \
+    || fail "unexpected LPT shard split: $shards"
+  jq -e '.state == "success" and (.description | contains("GitHub Actions"))' "$STUB/sa/statuses.jsonl" >/dev/null \
+    || fail "commit status not posted for GitHub Actions: $(cat "$STUB/sa/statuses.jsonl" 2>&1)"
+}
+
+# Bugs caught: a red file across shards not rerun alone in a second dispatch, or the record failing to name it.
+t_suiteactionsredalone() {
+  sa_setup
+  git -C "$R" rm -qf a.test.sh 2>/dev/null || :
+  mkdir -p "$R/t" && tee "$R/t/a.test.sh" "$R/t/b.test.sh" <<<'echo ok' >/dev/null \
+    && git -C "$R" add t && git -C "$R" commit -qm "add two tests" || fail "commit failed"
+  mkdir -p "$ST/release" && printf '# 1.0.0\n\n- Fix.\n' > "$ST/release/1.0.0.md"
+  sa_ready_actions 2
+  cat > "$STUB/sa/on_dispatch" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+CFG="$STUB/sa/config.json"
+SA="$STUB/sa"
+. "$SA/make_zip.sh"
+run_id=$(jq -r .inputs.run_id <<<"$1")
+lists=$(jq -r .inputs.lists <<<"$1")
+n=$(jq 'length' <<<"$lists")
+gh_id=$(jq -r .next_run_id "$CFG")
+jobs='[]'; arts='[]'; conc=success
+for ((i = 0; i < n; i++)); do
+  b64=$(jq -r --argjson i "$i" '.[$i]' <<<"$lists")
+  f=$(printf '%s' "$b64" | base64 -d | gzip -dc)
+  aid=$((gh_id * 10 + i))
+  if [ "$f" = t/b.test.sh ]; then
+    rc=1; conc=failure; jconc=failure
+    wt="== t/b.test.sh"$'\n'"FAIL [beta]: boom"$'\n'"-- FAIL t/b.test.sh"$'\n'
+    tl="TESTRUN files=1"$'\n'"== t/b.test.sh"$'\n'"-- FAIL t/b.test.sh"$'\n'
+    okc=''; failc='beta'
+  else
+    rc=0; jconc=success
+    wt="== $f"$'\n'"ok alpha"$'\n'"-- ok $f"$'\n'
+    tl="TESTRUN files=1"$'\n'"== $f"$'\n'"-- ok $f"$'\n'
+    okc='alpha'; failc=''
+  fi
+  sa_make_zip "$SA/artifacts/$aid.zip" "$rc" "$wt" "$tl" "$okc" "$failc"
+  jobs=$(jq -c --argjson j "$((i + 1))" --arg n "suite ($i)" --arg c "$jconc" '. + [{id: $j, name: $n, status: "completed", conclusion: $c}]' <<<"$jobs")
+  arts=$(jq -c --argjson id "$aid" --arg n "conveyor-suite-${run_id}-${i}" '. + [{id: $id, name: $n}]' <<<"$arts")
+done
+url="https://github.com/o/r/actions/runs/$gh_id"
+jq -c --arg r "$gh_id" --arg u "$url" --arg rid "$run_id" --arg c "$conc" --argjson id "$gh_id" --argjson j "$jobs" --argjson a "$arts" '
+  .next_run_id = ($id + 1)
+  | .runs += [{id: $id, name: ("conveyor-suite " + $rid), display_title: ("conveyor-suite " + $rid), status: "completed", conclusion: $c, html_url: $u}]
+  | .run_details[$r] = {id: $id, status: "completed", conclusion: $c, html_url: $u}
+  | .jobs[$r] = $j | .artifacts[$r] = $a' "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
+EOF
+  chmod +x "$STUB/sa/on_dispatch"
+  local out rc=0 rj="$T/$CASE/cards/release/run.json"
+  out=$(CONVEYOR_ACTIONS_POLL_SEC=0 loop release-prep 1.0.0 2>&1) || rc=$?
+  [ "$rc" = 1 ] || fail "expected red release-prep (rc=$rc): $out"
+  [ "$(wc -l < "$STUB/sa/dispatches.jsonl")" = 2 ] \
+    || fail "expected 2 dispatches (suite + rerun alone), got $(wc -l < "$STUB/sa/dispatches.jsonl")"
+  local rerun_files
+  rerun_files=$(sed -n '2p' "$STUB/sa/dispatches.jsonl" | jq -r '.inputs.lists' | jq -r '.[]' | base64 -d | gzip -dc)
+  [ "$rerun_files" = t/b.test.sh ] || fail "rerun dispatch did not send only t/b.test.sh: $rerun_files"
+  jq -e '.state == "failed" and (.files.failed == ["t/b.test.sh"]) and (.alone | length == 1) and (.alone[0].case == "t/b.test.sh: beta") and (.alone[0].verdict == "failed")' "$rj" >/dev/null \
+    || fail "run.json missing red rerun record: $(cat "$rj")"
+}
+
+# Bugs caught: a machine with no artifact passing the suite, omitting its files, or dispatching per-file reruns for it.
+t_suiteactionsnoartifact() {
+  sa_setup
+  git -C "$R" rm -qf a.test.sh 2>/dev/null || :
+  mkdir -p "$R/t" && tee "$R/t/a.test.sh" "$R/t/b.test.sh" <<<'echo ok' >/dev/null \
+    && git -C "$R" add t && git -C "$R" commit -qm "add two tests" || fail "commit failed"
+  mkdir -p "$ST/release" && printf '# 1.0.0\n\n- Fix.\n' > "$ST/release/1.0.0.md"
+  sa_ready_actions 2
+  cat > "$STUB/sa/on_dispatch" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+CFG="$STUB/sa/config.json"
+SA="$STUB/sa"
+. "$SA/make_zip.sh"
+run_id=$(jq -r .inputs.run_id <<<"$1")
+gh_id=$(jq -r .next_run_id "$CFG")
+sa_make_zip "$SA/artifacts/$((gh_id * 10)).zip" 0 $'== t/a.test.sh\n-- ok t/a.test.sh\n' $'TESTRUN files=1\n== t/a.test.sh\n-- ok t/a.test.sh\n' alpha
+url="https://github.com/o/r/actions/runs/$gh_id"
+jq -c --arg r "$gh_id" --arg u "$url" --arg rid "$run_id" --argjson id "$gh_id" --argjson aid "$((gh_id * 10))" '
+  .next_run_id = ($id + 1)
+  | .runs += [{id: $id, name: ("conveyor-suite " + $rid), display_title: ("conveyor-suite " + $rid), status: "completed", conclusion: "success", html_url: $u}]
+  | .run_details[$r] = {id: $id, status: "completed", conclusion: "success", html_url: $u}
+  | .jobs[$r] = [{id: 1, name: "suite (0)", status: "completed", conclusion: "success"}, {id: 2, name: "suite (1)", status: "completed", conclusion: "success"}]
+  | .artifacts[$r] = [{id: $aid, name: ("conveyor-suite-" + $rid + "-0")}]' "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
+EOF
+  chmod +x "$STUB/sa/on_dispatch"
+  local out rc=0 rj="$T/$CASE/cards/release/run.json"
+  out=$(CONVEYOR_ACTIONS_POLL_SEC=0 loop release-prep 1.0.0 2>&1) || rc=$?
+  [ "$rc" = 1 ] || fail "expected red release-prep when shard 1 has no artifact (rc=$rc): $out"
+  [ "$(wc -l < "$STUB/sa/dispatches.jsonl")" = 1 ] \
+    || fail "missing artifact must not dispatch reruns: $(wc -l < "$STUB/sa/dispatches.jsonl")"
+  grep -q 'machine 1 ended with no result.*t/b.test.sh' <<<"$out" \
+    || fail "output did not name missing shard 1 and t/b.test.sh: $out"
+  jq -e '.state == "failed" and (.files.failed == ["t/b.test.sh"]) and (.cases == ["t/b.test.sh"])' "$rj" >/dev/null \
+    || fail "run.json did not record missing artifact shard files: $(cat "$rj")"
+}
+
+# Bugs caught: reused whole pass still dispatching a workflow on GitHub; not-ready check or missing commit not ending
+# "not started"; 6 failed GitHub reads not ending and cancelling the run on GitHub; release-run stop not cancelling.
+t_suiteactionsguards() {
+  sa_setup
+  mkdir -p "$R/t" && printf 'echo ok\n' > "$R/t/a.test.sh" && git -C "$R" add t && git -C "$R" commit -qm "add test" || fail "commit failed"
+  mkdir -p "$ST/release" && printf '# 1.0.0\n\n- Notes.\n' > "$ST/release/1.0.0.md"
+  local sha rj="$T/$CASE/cards/release/run.json" out rc
+  sha=$(git -C "$R" rev-parse HEAD)
+
+  # 1. Reused whole pass dispatches nothing.
+  sa_ready_actions 3
+  jq -cn --arg s "$sha" '{sha: $s, time: "2026-12-30T00:00:00Z", by: "full test", machine: "actions", files: {"t/a.test.sh": "ok"}}' > "$ST/suites.jsonl"
+  rc=0; out=$(CONVEYOR_ACTIONS_POLL_SEC=0 loop release-prep 1.0.0 2>&1) || rc=$?
+  [ "$rc" = 0 ] && [ ! -s "$STUB/sa/dispatches.jsonl" ] \
+    || fail "reused whole pass failed or dispatched (rc=$rc): $out"
+  rm -f "$ST/suites.jsonl"
+
+  # 2. Not-ready check ends "not started" with reason.
+  sa_cfg '.actions_enabled = false'
+  rc=0; out=$(CONVEYOR_ACTIONS_POLL_SEC=0 loop release-prep 1.0.0 2>&1) || rc=$?
+  [ "$rc" = 1 ] && jq -e '.state == "not started" and (.machine.reason | contains("Actions enabled"))' "$rj" >/dev/null \
+    || fail "expected not started on disabled Actions (rc=$rc): $out $(cat "$rj")"
+
+  # 3. Commit missing on GitHub ends "not started" naming commit.
+  sa_ready_actions 3
+  sa_cfg '.commits = []'
+  rc=0; out=$(CONVEYOR_ACTIONS_POLL_SEC=0 loop release-prep 1.0.0 2>&1) || rc=$?
+  [ "$rc" = 1 ] && jq -e '.state == "not started" and (.machine.reason | contains("not on GitHub"))' "$rj" >/dev/null \
+    || fail "expected not started on missing commit (rc=$rc): $out $(cat "$rj")"
+
+  # 4. 6 consecutive failed GitHub reads cancel the run and end failed.
+  sa_ready_actions 1
+  sa_cfg '.read_failures = 6'
+  cat > "$STUB/sa/on_dispatch" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+CFG="$STUB/sa/config.json"
+run_id=$(jq -r .inputs.run_id <<<"$1")
+gh_id=$(jq -r .next_run_id "$CFG")
+url="https://github.com/o/r/actions/runs/$gh_id"
+jq -c --arg r "$gh_id" --arg u "$url" --arg rid "$run_id" --argjson id "$gh_id" '
+  .next_run_id = ($id + 1)
+  | .runs += [{id: $id, name: ("conveyor-suite " + $rid), display_title: ("conveyor-suite " + $rid), status: "in_progress", conclusion: null, html_url: $u}]
+  | .run_details[$r] = {id: $id, status: "in_progress", conclusion: null, html_url: $u}' "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
+EOF
+  chmod +x "$STUB/sa/on_dispatch"
+  rc=0; out=$(CONVEYOR_ACTIONS_POLL_SEC=0 loop release-prep 1.0.0 2>&1) || rc=$?
+  [ "$rc" = 1 ] && grep -q '6 failed reads in a row' <<<"$out" && grep -qxF '101' "$STUB/sa/cancels.log" \
+    || fail "expected cancel after 6 failed reads (rc=$rc): $out; cancels=$(cat "$STUB/sa/cancels.log" 2>&1)"
+
+  # 5. release-run stop cancels an in-flight GitHub Actions run through releasestop() -> hoststop().
+  local bg stop_id
+  rm -f "$STUB/sa/cancels.log" "$STUB/prep.out"
+  sa_cfg '.read_failures = 0'
+  ( CONVEYOR_ACTIONS_POLL_SEC=5 loop release-prep 1.0.0 > "$STUB/prep.out" 2>&1 ) & bg=$!
+  if ! wait_until 'jq -e ".state == \"running\" and (.machine.run | numbers)" "'"$rj"'" >/dev/null 2>&1' 'cat "$STUB/prep.out" 2>&1'; then
+    kill "$bg" 2>/dev/null; wait "$bg" 2>/dev/null || :
+    fail "release-prep did not record an in-flight GitHub Actions run id: $(cat "$rj" "$STUB/prep.out" 2>&1)"
+  fi
+  stop_id=$(jq -r .machine.run "$rj")
+  rc=0; out=$(loop release-run stop 2>&1) || rc=$?
+  wait "$bg" 2>/dev/null || :
+  [ "$rc" = 0 ] && grep -qxF "$stop_id" "$STUB/sa/cancels.log" && jq -e '.state == "stopped"' "$rj" >/dev/null \
+    || fail "release-run stop did not cancel GitHub Actions run $stop_id (rc=$rc): $out; cancels=$(cat "$STUB/sa/cancels.log" 2>&1); run=$(cat "$rj" 2>&1)"
+}
+
+# Bugs caught: E1 (sa_collect_files letting log-less bash .conveyor/test-full.sh pass on rerun or dispatching deleted/non-test
+# paths from CONVEYOR_SUITE_FILES), E3 (6 failed reads or testTimeout dropping unfinished shards from testlog),
+# E4 (/artifacts HTTP 503 failures never reaching 6), and E6 (live progress advancing when no new artifact arrived).
+t_suiteactionsedge() {
+  sa_setup
+  git -C "$R" rm -qf a.test.sh 2>/dev/null || :
+  mkdir -p "$R/t" && tee "$R/t/a.test.sh" "$R/t/b.test.sh" "$R/t/c.test.sh" <<<'echo ok' >/dev/null \
+    && git -C "$R" add t && git -C "$R" commit -qm "add three tests" || fail "commit failed"
+  sa_ready_actions 3
+  local wt="$T/$CASE/wt" sha out rc
+  sha=$(git -C "$R" rev-parse HEAD)
+  rm -rf "$wt" "$wt".*
+  git -C "$R" worktree add -q --detach "$wt" "$sha" || fail "worktree add failed"
+
+  # E1a: log-less suite failure in wt.rerun must fail without dispatching.
+  printf 'fail\tbash .conveyor/test-full.sh\n' > "$wt.rerun"
+  fx_in '. "$HERE/lib/suitehost.sh" && SH_KIND=actions SH_MACHINES=1 SH_NAME="GitHub Actions (1 machines)" && sa_tests "'"$wt"'" test.full alone'
+  [ "$RC" = 1 ] && [ ! -s "$STUB/sa/dispatches.jsonl" ] && grep -q 'bash .conveyor/test-full.sh' "$wt.test" \
+    || fail "E1a: log-less rerun did not fail without dispatch (rc=$RC): $(cat "$wt.test" 2>&1)"
+
+  # E1b: CONVEYOR_SUITE_FILES filters out deleted and non-test paths.
+  printf 'src/app.sh\nt/gone.test.sh\nt/a.test.sh\n' > "$wt.files"
+  cat > "$STUB/sa/on_dispatch" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+CFG="$STUB/sa/config.json"; SA="$STUB/sa"; . "$SA/make_zip.sh"
+run_id=$(jq -r .inputs.run_id <<<"$1"); gh_id=$(jq -r .next_run_id "$CFG")
+sa_make_zip "$SA/artifacts/$((gh_id * 10)).zip" 0 $'== t/a.test.sh\n-- ok t/a.test.sh\n' $'TESTRUN files=1\n== t/a.test.sh\n-- ok t/a.test.sh\n' a
+url="https://github.com/o/r/actions/runs/$gh_id"
+jq -c --arg r "$gh_id" --arg u "$url" --arg rid "$run_id" --argjson id "$gh_id" --argjson aid "$((gh_id * 10))" '
+  .next_run_id = ($id + 1) | .runs += [{id: $id, name: ("conveyor-suite " + $rid), display_title: ("conveyor-suite " + $rid), status: "completed", conclusion: "success", html_url: $u}]
+  | .run_details[$r] = {id: $id, status: "completed", conclusion: "success", html_url: $u}
+  | .jobs[$r] = [{id: 1, name: "suite (0)", status: "completed", conclusion: "success"}]
+  | .artifacts[$r] = [{id: $aid, name: ("conveyor-suite-" + $rid + "-0")}]' "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
+EOF
+  chmod +x "$STUB/sa/on_dispatch"
+  fx_in '. "$HERE/lib/suitehost.sh" && SH_KIND=actions SH_MACHINES=3 SH_NAME="GitHub Actions (3 machines)" && CONVEYOR_SUITE_FILES="'"$wt.files"'" CONVEYOR_ACTIONS_POLL_SEC=0 sa_tests "'"$wt"'" test.full'
+  [ "$RC" = 0 ] && [ "$(jq -r '.inputs.lists | fromjson | length' "$STUB/sa/dispatches.jsonl")" = 1 ] \
+    || fail "E1b: partial rerun dispatched wrong shards (rc=$RC): $(cat "$STUB/sa/dispatches.jsonl" "$wt.test" 2>&1)"
+
+  # E3 + E4 + E6: shard 0 ok, shard 1 fail, shard 2 still running (no artifact).
+  cat > "$STUB/sa/on_dispatch" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+CFG="$STUB/sa/config.json"; SA="$STUB/sa"; . "$SA/make_zip.sh"
+run_id=$(jq -r .inputs.run_id <<<"$1"); gh_id=$(jq -r .next_run_id "$CFG")
+sa_make_zip "$SA/artifacts/$((gh_id * 10)).zip" 0 $'== t/a.test.sh\n-- ok t/a.test.sh\n' $'TESTRUN files=1\n== t/a.test.sh\n-- ok t/a.test.sh\n' a
+sa_make_zip "$SA/artifacts/$((gh_id * 10 + 1)).zip" 1 $'== t/b.test.sh\n-- FAIL t/b.test.sh\n' $'TESTRUN files=1\n== t/b.test.sh\n-- FAIL t/b.test.sh\n' '' b
+url="https://github.com/o/r/actions/runs/$gh_id"
+jq -c --arg r "$gh_id" --arg u "$url" --arg rid "$run_id" --argjson id "$gh_id" --argjson a0 "$((gh_id * 10))" --argjson a1 "$((gh_id * 10 + 1))" '
+  .next_run_id = ($id + 1) | .runs += [{id: $id, name: ("conveyor-suite " + $rid), display_title: ("conveyor-suite " + $rid), status: "in_progress", conclusion: null, html_url: $u}]
+  | .run_details[$r] = {id: $id, status: "in_progress", conclusion: null, html_url: $u}
+  | .jobs[$r] = [{id: 1, name: "suite (0)", status: "completed", conclusion: "success"}, {id: 2, name: "suite (1)", status: "completed", conclusion: "failure"}, {id: 3, name: "suite (2)", status: "in_progress", conclusion: null}]
+  | .artifacts[$r] = [{id: $a0, name: ("conveyor-suite-" + $rid + "-0")}, {id: $a1, name: ("conveyor-suite-" + $rid + "-1")}]' "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
+EOF
+  rm -f "$STUB/sa/cancels.log" "$STUB/sa/live_progress.log"
+  sa_cfg '.artifacts_failures = 6 | .live_file = "" | .complete_after_art_poll = false'
+  fx_in '. "$HERE/lib/suitehost.sh" && SH_KIND=actions SH_MACHINES=3 SH_NAME="GitHub Actions (3 machines)" && CONVEYOR_ACTIONS_POLL_SEC=0 sa_tests "'"$wt"'" test.full && :; rc=$?; suitekeep "'"$wt"'" "'"$sha"'" "$rc" release-prep >/dev/null || :; exit "$rc"'
+  [ "$RC" = 1 ] && grep -q '6 failed reads in a row' "$wt.test" && grep -qxF '102' "$STUB/sa/cancels.log" \
+    || fail "E4: /artifacts 503 failures did not cancel after 6 reads (rc=$RC): $(cat "$wt.test" "$STUB/sa/cancels.log" 2>&1)"
+  jq -e --arg s "$sha" '.sha == $s and .files["t/c.test.sh"] == "fail"' "$ST/suites.jsonl" >/dev/null \
+    || fail "E3: unfinished shard t/c.test.sh missing from suites.jsonl: $(cat "$ST/suites.jsonl" 2>&1)"
+
+  # E3b: shards 0/1 done, shard 2 still running when testTimeout hits -> shard 2 marked fail in suites.jsonl, run cancelled.
+  rm -f "$STUB/sa/cancels.log" "$ST/suites.jsonl"
+  sa_cfg '.artifacts_failures = 0 | .complete_after_art_poll = false | .live_file = ""'
+  fx_in '. "$HERE/lib/suitehost.sh" && SH_KIND=actions SH_MACHINES=3 SH_NAME="GitHub Actions (3 machines)" && TEST_TIMEOUT=1 CONVEYOR_ACTIONS_POLL_SEC=1 sa_tests "'"$wt"'" test.full; rc=$?; suitekeep "'"$wt"'" "'"$sha"'" "$rc" release-prep >/dev/null || :; exit "$rc"'
+  [ "$RC" = 124 ] && grep -qxF '103' "$STUB/sa/cancels.log" && jq -e --arg s "$sha" '.sha == $s and .files["t/a.test.sh"] == "ok" and .files["t/b.test.sh"] == "fail" and .files["t/c.test.sh"] == "fail"' "$ST/suites.jsonl" >/dev/null \
+    || fail "E3b: testTimeout did not keep partial results with t/c.test.sh failed (rc=$RC): $(cat "$ST/suites.jsonl" "$wt.test" 2>&1)"
+
+  # E6: no new artifact keeps .live progress empty across polls.
+  cat > "$STUB/sa/on_dispatch" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+CFG="$STUB/sa/config.json"; run_id=$(jq -r .inputs.run_id <<<"$1"); gh_id=$(jq -r .next_run_id "$CFG")
+url="https://github.com/o/r/actions/runs/$gh_id"
+jq -c --arg r "$gh_id" --arg u "$url" --arg rid "$run_id" --argjson id "$gh_id" '
+  .next_run_id = ($id + 1) | .runs += [{id: $id, name: ("conveyor-suite " + $rid), display_title: ("conveyor-suite " + $rid), status: "in_progress", conclusion: null, html_url: $u}]
+  | .run_details[$r] = {id: $id, status: "in_progress", conclusion: null, html_url: $u}
+  | .jobs[$r] = [{id: 1, name: "suite (0)", status: "completed", conclusion: "success"}]
+  | .artifacts[$r] = []' "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
+EOF
+  sa_cfg '.artifacts_failures = 0 | .complete_after_art_poll = true | .live_file = $lf' --arg lf "$wt.live"
+  fx_in '. "$HERE/lib/suitehost.sh" && SH_KIND=actions SH_MACHINES=1 SH_NAME="GitHub Actions (1 machines)" && CONVEYOR_ACTIONS_POLL_SEC=0 sa_tests "'"$wt"'" test.full'
+  [ "$RC" = 1 ] && [ "$(jq -r .progress "$wt.live")" = "" ] \
+    || fail "E6: .live progress advanced without any new artifact (rc=$RC): $(cat "$wt.live" 2>&1)"
+  git -C "$R" worktree remove --force "$wt" 2>/dev/null || :
+  rm -rf "$wt" "$wt".*
 }
