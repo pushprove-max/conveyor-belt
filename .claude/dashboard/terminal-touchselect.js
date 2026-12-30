@@ -9,8 +9,15 @@
   const HANDLE_DOT_HALF = 7;
   const HANDLE_BOX_SIZE = 44;
   const COPY_GAP_PX = 8;
-  const FALLBACK_BTN_W = 54;
-  const FALLBACK_BTN_H = 26;
+  const FALLBACK_BTN_W = 196;
+  const FALLBACK_BTN_H = 42;
+  const INERTIA_FRICTION = 0.97;
+  const INERTIA_FRAME_MS = 1000 / 60;
+  const INERTIA_STOP_PX = 0.25;
+  const INERTIA_MAX_AGE_MS = 100;
+  const INERTIA_MAX_STEPS = 10;
+  const EDGE_SCROLL_ZONE_PX = 40;
+  const EDGE_SCROLL_INTERVAL_MS = 60;
 
   function idxToCell(idx, cols) {
     return { row: Math.floor(idx / cols), col: idx % cols };
@@ -122,6 +129,39 @@
     return active && typeof active.viewportY === 'number' ? active.viewportY : 0;
   }
 
+  function readBaseY(term) {
+    const active = term && term.buffer && term.buffer.active;
+    return active && typeof active.baseY === 'number' ? active.baseY : 0;
+  }
+
+  function isScrolledUp(term) {
+    const active = term && term.buffer && term.buffer.active;
+    if (!active || typeof active.viewportY !== 'number' || typeof active.baseY !== 'number') return false;
+    return active.viewportY < active.baseY;
+  }
+
+  function edgeScrollDelta(clientY, rectTop, rectBottom) {
+    if (clientY < rectTop + EDGE_SCROLL_ZONE_PX) return -1;
+    if (clientY > rectBottom - EDGE_SCROLL_ZONE_PX) return 1;
+    return 0;
+  }
+
+  function isMouseTracking(term) {
+    return Boolean(term && term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none');
+  }
+
+  function isNormalScrollable(state, term) {
+    if (!term || typeof term.scrollLines !== 'function') return false;
+    if (isMouseTracking(term) || state.altScreen) return false;
+    const active = term.buffer && term.buffer.active;
+    return !(active && active.type === 'alternate');
+  }
+
+  function nowMs(state) {
+    const perf = state.win && state.win.performance;
+    return perf && typeof perf.now === 'function' ? perf.now() : Date.now();
+  }
+
   function clampHandleCenter(raw, maxSize) {
     const upper = Math.max(HANDLE_DOT_HALF, maxSize - HANDLE_DOT_HALF);
     return Math.min(upper, Math.max(HANDLE_DOT_HALF, raw));
@@ -188,7 +228,7 @@
     const visBot = vpY + state.rows - 1;
     const startVis = ts.start.row >= visTop && ts.start.row <= visBot;
     const endVis = ts.end.row >= visTop && ts.end.row <= visBot;
-    if (!startVis && !endVis) {
+    if (ts.start.row > visBot || ts.end.row < visTop) {
       hideOverlay(ts);
       return;
     }
@@ -206,15 +246,17 @@
       frame.offY + (ts.end.row - vpY + 1) * frame.cell.height,
       frame.hostW, frame.hostH,
     );
-    ts.copyBtn.hidden = ts.dragging;
-    if (ts.dragging) return;
+    const hidePill = ts.dragging;
+    ts.pill.hidden = hidePill;
+    ts.copyBtn.hidden = hidePill;
+    if (hidePill) return;
     const firstRowTop = frame.offY + Math.max(0, ts.start.row - vpY) * frame.cell.height;
     const lastRowBottom = frame.offY + (Math.min(state.rows - 1, ts.end.row - vpY) + 1) * frame.cell.height;
-    const btnW = ts.copyBtn.offsetWidth || FALLBACK_BTN_W;
-    const btnH = ts.copyBtn.offsetHeight || FALLBACK_BTN_H;
+    const btnW = ts.pill.offsetWidth || FALLBACK_BTN_W;
+    const btnH = ts.pill.offsetHeight || FALLBACK_BTN_H;
     const pos = copyButtonPos(frame.hostW, frame.hostH, btnW, btnH, firstRowTop, lastRowBottom, copyCenterX(frame, state, ts.start, ts.end));
-    ts.copyBtn.style.left = `${pos.left}px`;
-    ts.copyBtn.style.top = `${pos.top}px`;
+    ts.pill.style.left = `${pos.left}px`;
+    ts.pill.style.top = `${pos.top}px`;
   }
 
   function hideOverlay(ts) {
@@ -222,16 +264,43 @@
     ts.layer.hidden = true;
     ts.startHandle.hidden = true;
     ts.endHandle.hidden = true;
+    ts.pill.hidden = true;
     ts.copyBtn.hidden = true;
   }
 
-  function clearOverlayState(ts) {
+  function stopEdgeScroll(ts, state) {
+    ts.edgeDir = 0;
+    if (ts.edgeTimer !== null && state && state.win && typeof state.win.clearInterval === 'function') {
+      state.win.clearInterval(ts.edgeTimer);
+    }
+    ts.edgeTimer = null;
+  }
+
+  function stopInertia(ts, state) {
+    if (ts.inertiaRaf !== null && state && state.win && typeof state.win.cancelAnimationFrame === 'function') {
+      state.win.cancelAnimationFrame(ts.inertiaRaf);
+    }
+    ts.inertiaRaf = null;
+    ts.inertiaVel = 0;
+    ts.inertiaCarry = 0;
+    ts.inertiaPrevAt = null;
+  }
+
+  function resetScrollSamples(ts) {
+    ts.lastMoveY = null;
+    ts.lastMoveAt = 0;
+    ts.velPxPerFrame = 0;
+  }
+
+  function clearOverlayState(ts, state) {
+    stopEdgeScroll(ts, state);
     ts.gen += 1;
     ts.active = false;
     ts.dragging = false;
     ts.dragEnd = null;
     ts.dragTouchId = null;
     ts.dragFixed = null;
+    ts.dragPoint = null;
     ts.start = null;
     ts.end = null;
     ts.wordStart = null;
@@ -259,14 +328,24 @@
     startHandle.dataset.handle = 'start';
     const endHandle = makeButton(doc, 'touch-sel-handle touch-sel-handle-end', 'Selection end handle', '');
     endHandle.dataset.handle = 'end';
+    const pill = doc.createElement('div');
+    pill.className = 'touch-sel-pill';
+    pill.setAttribute('role', 'toolbar');
+    pill.setAttribute('aria-label', 'Selection actions');
     const copyBtn = makeButton(doc, 'btn btn-primary touch-sel-copy', 'Copy selected text', 'Copy');
-    layer.append(startHandle, endHandle, copyBtn);
+    const selectAllBtn = makeButton(doc, 'touch-sel-btn touch-sel-select-all', 'Select all loaded buffer', 'Select All');
+    const cancelBtn = makeButton(doc, 'touch-sel-btn touch-sel-cancel', 'Cancel selection', 'Cancel');
+    pill.append(copyBtn, selectAllBtn, cancelBtn);
+    layer.append(startHandle, endHandle, pill);
     container.appendChild(layer);
     ts.layer = layer;
     ts.startHandle = startHandle;
     ts.endHandle = endHandle;
+    ts.pill = pill;
     ts.copyBtn = copyBtn;
-    ts.bindOverlay(startHandle, endHandle, copyBtn);
+    ts.selectAllBtn = selectAllBtn;
+    ts.cancelBtn = cancelBtn;
+    ts.bindOverlay(startHandle, endHandle, pill, copyBtn, selectAllBtn, cancelBtn);
   }
 
   function createTouchSelState(bindOverlay) {
@@ -279,6 +358,16 @@
       dragEnd: null,
       dragTouchId: null,
       dragFixed: null,
+      dragPoint: null,
+      edgeDir: 0,
+      edgeTimer: null,
+      inertiaRaf: null,
+      inertiaVel: 0,
+      inertiaCarry: 0,
+      inertiaPrevAt: null,
+      lastMoveY: null,
+      lastMoveAt: 0,
+      velPxPerFrame: 0,
       copying: false,
       preservingForNotice: false,
       start: null,
@@ -288,10 +377,126 @@
       layer: null,
       startHandle: null,
       endHandle: null,
+      pill: null,
       copyBtn: null,
+      selectAllBtn: null,
+      cancelBtn: null,
+      latestBtn: null,
       subs: [],
       bindOverlay,
     };
+  }
+
+  function latestHostFor(container) {
+    return (container && typeof container.closest === 'function' && container.closest('.pane')) || container;
+  }
+
+  function syncLatestBtn(ts, state, term, container) {
+    if (state.disposed || !isScrolledUp(term)) {
+      if (ts.latestBtn) ts.latestBtn.hidden = true;
+      return;
+    }
+    if (!ts.latestBtn) {
+      const btn = makeButton(state.doc, 'touch-latest-btn', 'Scroll to latest output', '↓ Latest');
+      helpersTrackLatest(ts, state, term, container, btn);
+      const host = latestHostFor(container);
+      if (host && typeof host.appendChild === 'function') host.appendChild(btn);
+      ts.latestBtn = btn;
+    }
+    ts.latestBtn.hidden = false;
+  }
+
+  function helpersTrackLatest(ts, state, term, container, btn) {
+    const h = ts.latestHelpers;
+    h.trackDomListener(state, btn, 'mousedown', stopMouseFocus, false);
+    h.trackDomListener(state, btn, 'touchstart', (ev) => ev.stopPropagation(), { passive: true });
+    h.trackDomListener(state, btn, 'touchend', (ev) => ev.stopPropagation(), { passive: true });
+    h.trackDomListener(state, btn, 'touchcancel', (ev) => ev.stopPropagation(), { passive: true });
+    h.trackDomListener(state, btn, 'click', (ev) => {
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      if (state.disposed) return;
+      stopInertia(ts, state);
+      if (typeof term.scrollToBottom === 'function') term.scrollToBottom();
+      else if (typeof term.scrollLines === 'function') term.scrollLines(readBaseY(term) - readViewportY(term));
+      syncLatestBtn(ts, state, term, container);
+      if (ts.active) positionOverlay(ts, state, term, container, h);
+    }, false);
+  }
+
+  function startInertia(ts, state, term, container, helpers) {
+    stopInertia(ts, state);
+    if (!state.win || typeof state.win.requestAnimationFrame !== 'function') return;
+    if (!isNormalScrollable(state, term)) return;
+    const metrics = helpers.readTouchMetrics(state);
+    if (!metrics || !(metrics.cell.height > 0)) return;
+    ts.inertiaVel = ts.velPxPerFrame;
+    ts.inertiaCarry = 0;
+    ts.inertiaPrevAt = null;
+    const cellH = metrics.cell.height;
+    const tick = (frameAt) => {
+      ts.inertiaRaf = null;
+      if (state.disposed || !isNormalScrollable(state, term)) { stopInertia(ts, state); return; }
+      const dtFrames = ts.inertiaPrevAt !== null && typeof frameAt === 'number'
+        ? Math.max(0.25, Math.min(4, (frameAt - ts.inertiaPrevAt) / INERTIA_FRAME_MS))
+        : 1;
+      if (typeof frameAt === 'number') ts.inertiaPrevAt = frameAt;
+      ts.inertiaVel *= Math.pow(INERTIA_FRICTION, dtFrames);
+      ts.inertiaCarry += ts.inertiaVel * dtFrames;
+      const rawSteps = Math.trunc(ts.inertiaCarry / cellH);
+      if (rawSteps !== 0) {
+        ts.inertiaCarry -= rawSteps * cellH;
+        const vpY = readViewportY(term);
+        const baseY = readBaseY(term);
+        if ((rawSteps > 0 && vpY <= 0) || (rawSteps < 0 && vpY >= baseY)) {
+          stopInertia(ts, state);
+          syncLatestBtn(ts, state, term, container);
+          return;
+        }
+        const steps = Math.min(INERTIA_MAX_STEPS, Math.abs(rawSteps));
+        term.scrollLines(rawSteps > 0 ? -steps : steps);
+        syncLatestBtn(ts, state, term, container);
+      }
+      if (Math.abs(ts.inertiaVel) < INERTIA_STOP_PX) { stopInertia(ts, state); return; }
+      ts.inertiaRaf = state.win.requestAnimationFrame(tick);
+    };
+    ts.inertiaRaf = state.win.requestAnimationFrame(tick);
+  }
+
+  function updateEdgeScroll(ts, state, term, container, helpers, point) {
+    const metrics = helpers.readTouchMetrics(state);
+    if (!metrics || !point) { stopEdgeScroll(ts, state); return; }
+    const rectBottom = typeof metrics.rect.bottom === 'number'
+      ? metrics.rect.bottom
+      : metrics.rect.top + metrics.rect.height;
+    const dir = edgeScrollDelta(point.clientY, metrics.rect.top, rectBottom);
+    ts.dragPoint = { clientX: point.clientX, clientY: point.clientY };
+    if (dir === 0 || !state.win || typeof state.win.setInterval !== 'function') {
+      stopEdgeScroll(ts, state);
+      return;
+    }
+    ts.edgeDir = dir;
+    if (ts.edgeTimer !== null) return;
+    ts.edgeTimer = state.win.setInterval(() => {
+      if (state.disposed || !ts.active || !ts.dragging || !ts.edgeDir) { stopEdgeScroll(ts, state); return; }
+      if (typeof term.scrollLines !== 'function') return;
+      const vpY = readViewportY(term);
+      const baseY = readBaseY(term);
+      if ((ts.edgeDir < 0 && vpY <= 0) || (ts.edgeDir > 0 && vpY >= baseY)) return;
+      term.scrollLines(ts.edgeDir);
+      const cur = ts.dragPoint ? helpers.touchCellAt(state, ts.dragPoint) : null;
+      if (cur) {
+        if (ts.dragTouchId !== null && ts.dragFixed) {
+          const next = swapHandleRange(ts.dragFixed, cur, ts.dragEnd, state.cols);
+          ts.dragEnd = next.dragging;
+          applySelection(ts, state, term, next.start, next.end);
+        } else if (ts.wordStart && ts.wordEnd) {
+          const next = extendWordRange(ts.wordStart, ts.wordEnd, cur, state.cols);
+          applySelection(ts, state, term, next.start, next.end);
+        }
+      }
+      positionOverlay(ts, state, term, container, helpers);
+      syncLatestBtn(ts, state, term, container);
+    }, EDGE_SCROLL_INTERVAL_MS);
   }
 
   function notifyHost(state, text, sticky) {
@@ -425,9 +630,19 @@
     if (ts.wordEnd) ts.wordEnd = shiftCell(ts.wordEnd, dRow);
   }
 
+  function handleSelectAllClick(ts, state, term, container, helpers, ev) {
+    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+    if (state.disposed || !ts.active) return;
+    const buffer = term && term.buffer && term.buffer.active;
+    const total = buffer && typeof buffer.length === 'number' ? buffer.length : 0;
+    if (total <= 0 || !(state.cols > 0)) return;
+    applySelection(ts, state, term, { row: 0, col: 0 }, { row: total - 1, col: state.cols - 1 });
+    positionOverlay(ts, state, term, container, helpers);
+  }
+
   function syncFromTerm(ts, state, term) {
     if (typeof term.hasSelection === 'function' && !term.hasSelection()) {
-      clearOverlayState(ts);
+      clearOverlayState(ts, state);
       return false;
     }
     const pos = positionFromSelection(term, state.cols);
@@ -470,6 +685,7 @@
       ts.dragEnd = next.dragging;
       applySelection(ts, state, term, next.start, next.end);
       positionOverlay(ts, state, term, container, helpers);
+      updateEdgeScroll(ts, state, term, container, helpers, t);
     };
     const onUp = (ev) => {
       if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
@@ -477,41 +693,49 @@
       endHandleDrag(ts, state, term, container, helpers);
     };
     helpers.trackDomListener(state, handle, 'mousedown', stopMouseFocus, false);
-    helpers.trackDomListener(state, handle, 'touchstart', onDown, { passive: false });
+    helpers.trackDomListener(state, handle, 'touchstart', (ev) => { stopInertia(ts, state); onDown(ev); }, { passive: false });
     helpers.trackDomListener(state, handle, 'touchmove', onMove, { passive: false });
     helpers.trackDomListener(state, handle, 'touchend', onUp, { passive: false });
     helpers.trackDomListener(state, handle, 'touchcancel', onUp, { passive: false });
   }
 
   function endHandleDrag(ts, state, term, container, helpers) {
+    stopEdgeScroll(ts, state);
     if (!ts.dragging) return;
     ts.dragging = false;
     ts.dragEnd = null;
     ts.dragTouchId = null;
     ts.dragFixed = null;
+    ts.dragPoint = null;
     if (ts.active) positionOverlay(ts, state, term, container, helpers);
   }
 
   function endHoldDrag(ts, state, term, container, helpers) {
+    stopEdgeScroll(ts, state);
     if (!ts.dragging || ts.dragTouchId !== null) return;
     ts.dragging = false;
+    ts.dragPoint = null;
     if (ts.active) positionOverlay(ts, state, term, container, helpers);
   }
 
   function installTermWatchers(ts, state, term, container, helpers) {
     const sync = () => {
-      if (state.disposed || !ts.active || ts.inSelect) return;
+      if (state.disposed) return;
+      syncLatestBtn(ts, state, term, container);
+      if (!ts.active || ts.inSelect) return;
       if (!syncFromTerm(ts, state, term)) return;
       positionOverlay(ts, state, term, container, helpers);
     };
-    for (const hook of ['onScroll', 'onRender', 'onSelectionChange']) {
+    for (const hook of ['onScroll', 'onRender', 'onSelectionChange', 'onWriteParsed']) {
       if (typeof term[hook] !== 'function') continue;
       const sub = term[hook](sync);
       if (sub && typeof sub.dispose === 'function') ts.subs.push(sub);
     }
+    syncLatestBtn(ts, state, term, container);
   }
 
   function startHoldSelection(ts, state, term, el, helpers, startX, startY) {
+    stopInertia(ts, state);
     const cell = helpers.touchCellAt(state, { clientX: startX, clientY: startY });
     if (!cell) return;
     const buffer = term && term.buffer && term.buffer.active;
@@ -553,6 +777,7 @@
         const next = extendWordRange(ts.wordStart, ts.wordEnd, cur, state.cols);
         applySelection(ts, state, term, next.start, next.end);
         positionOverlay(ts, state, term, el, helpers);
+        updateEdgeScroll(ts, state, term, el, helpers, t);
       }
       return;
     }
@@ -568,20 +793,37 @@
         return;
       }
       state.touch.scrolling = true;
+      ts.lastMoveY = state.touch.startY;
     }
     if (typeof ev.preventDefault === 'function') ev.preventDefault();
+    const now = nowMs(state);
+    if (ts.lastMoveY !== null && ts.lastMoveAt > 0) {
+      const dt = now - ts.lastMoveAt;
+      if (dt > 0 && dt <= INERTIA_MAX_AGE_MS) {
+        const inst = ((t.clientY - ts.lastMoveY) / dt) * INERTIA_FRAME_MS;
+        ts.velPxPerFrame = ts.velPxPerFrame === 0 ? inst : (ts.velPxPerFrame * 0.4 + inst * 0.6);
+      } else if (dt > INERTIA_MAX_AGE_MS) {
+        ts.velPxPerFrame = 0;
+      }
+    }
+    ts.lastMoveY = t.clientY;
+    ts.lastMoveAt = now;
     helpers.scrollByTouch(state, t);
+    syncLatestBtn(ts, state, term, el);
   }
 
   function bindTermTouchListeners(ts, state, term, el, helpers, clearAll) {
     const target = (term && term.element) || el;
     const onStart = (ev) => {
+      stopInertia(ts, state);
+      resetScrollSamples(ts);
       ts.panX = false;
       helpers.resetTouchState(state);
       endHoldDrag(ts, state, term, el, helpers);
       if (!ev || !ev.touches || ev.touches.length !== 1) return;
       const t = ev.touches[0];
       const { clientX: startX, clientY: startY, identifier } = t;
+      ts.lastMoveAt = nowMs(state);
       Object.assign(state.touch, { id: identifier, startX, startY, lastScrollY: startY, tapClear: ts.active });
       state.touch.timer = state.win.setTimeout(() => {
         state.touch.timer = null;
@@ -591,6 +833,8 @@
     const onEnd = (ev) => {
       const wasTapClear = state.touch.tapClear;
       const wasHold = state.touch.active;
+      const wasScrolling = state.touch.scrolling;
+      const wasPanX = ts.panX;
       ts.panX = false;
       helpers.resetTouchState(state);
       if (wasTapClear) {
@@ -599,9 +843,14 @@
       } else if (wasHold) {
         stopMouseFocus(ev);
         endHoldDrag(ts, state, term, el, helpers);
+      } else if (wasScrolling && !wasPanX && nowMs(state) - ts.lastMoveAt <= INERTIA_MAX_AGE_MS && Math.abs(ts.velPxPerFrame) >= INERTIA_STOP_PX) {
+        startInertia(ts, state, term, el, helpers);
       }
+      resetScrollSamples(ts);
     };
     const onCancel = () => {
+      stopInertia(ts, state);
+      resetScrollSamples(ts);
       ts.panX = false;
       helpers.resetTouchState(state);
       endHoldDrag(ts, state, term, el, helpers);
@@ -615,19 +864,25 @@
   function installTouchSelection(state, term, el, helpers) {
     const clearAll = () => {
       const had = ts.active;
-      clearOverlayState(ts);
+      clearOverlayState(ts, state);
       if (had && term && typeof term.clearSelection === 'function') term.clearSelection();
       return had;
     };
-    const ts = createTouchSelState((startHandle, endHandle, copyBtn) => {
+    const ts = createTouchSelState((startHandle, endHandle, pill, copyBtn, selectAllBtn, cancelBtn) => {
       bindHandleEvents(startHandle, 'start', ts, state, term, el, helpers);
       bindHandleEvents(endHandle, 'end', ts, state, term, el, helpers);
-      helpers.trackDomListener(state, copyBtn, 'mousedown', stopMouseFocus, false);
-      helpers.trackDomListener(state, copyBtn, 'touchstart', (ev) => ev.stopPropagation(), { passive: true });
-      helpers.trackDomListener(state, copyBtn, 'touchend', (ev) => ev.stopPropagation(), { passive: true });
-      helpers.trackDomListener(state, copyBtn, 'touchcancel', (ev) => ev.stopPropagation(), { passive: true });
+      helpers.trackDomListener(state, pill, 'mousedown', stopMouseFocus, false);
+      helpers.trackDomListener(state, pill, 'touchstart', (ev) => ev.stopPropagation(), { passive: true });
+      helpers.trackDomListener(state, pill, 'touchend', (ev) => ev.stopPropagation(), { passive: true });
+      helpers.trackDomListener(state, pill, 'touchcancel', (ev) => ev.stopPropagation(), { passive: true });
       helpers.trackDomListener(state, copyBtn, 'click', (ev) => handleCopyClick(ts, state, term, el, helpers, clearAll, ev), false);
+      helpers.trackDomListener(state, selectAllBtn, 'click', (ev) => handleSelectAllClick(ts, state, term, el, helpers, ev), false);
+      helpers.trackDomListener(state, cancelBtn, 'click', (ev) => {
+        if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        clearAll();
+      }, false);
     });
+    ts.latestHelpers = helpers;
     bindTermTouchListeners(ts, state, term, el, helpers, clearAll);
     installTermWatchers(ts, state, term, el, helpers);
     return {
@@ -635,17 +890,25 @@
       preserve: (fn) => preserveSelection(ts, fn),
       resize(colsChanged, prevRows, runResize) {
         resizeWithSelection(ts, state, term, el, helpers, clearAll, colsChanged, prevRows, runResize);
+        syncLatestBtn(ts, state, term, el);
       },
       dispose() {
-        clearOverlayState(ts);
+        stopInertia(ts, state);
+        stopEdgeScroll(ts, state);
+        clearOverlayState(ts, state);
         for (const sub of ts.subs.splice(0)) {
           if (sub && typeof sub.dispose === 'function') sub.dispose();
         }
         if (ts.layer && ts.layer.parentNode) ts.layer.parentNode.removeChild(ts.layer);
+        if (ts.latestBtn && ts.latestBtn.parentNode) ts.latestBtn.parentNode.removeChild(ts.latestBtn);
         ts.layer = null;
         ts.startHandle = null;
         ts.endHandle = null;
+        ts.pill = null;
         ts.copyBtn = null;
+        ts.selectAllBtn = null;
+        ts.cancelBtn = null;
+        ts.latestBtn = null;
       },
     };
   }
@@ -653,10 +916,14 @@
   window.DASH_TERM_TOUCHSELECT = Object.freeze({
     TOUCH_HOLD_MS,
     TOUCH_MOVE_CANCEL_PX,
+    INERTIA_FRICTION,
+    EDGE_SCROLL_ZONE_PX,
+    EDGE_SCROLL_INTERVAL_MS,
     wordRangeAt,
     extendWordRange,
     swapHandleRange,
     copyButtonPos,
+    edgeScrollDelta,
     selectCellRange,
     positionFromSelection,
     installTouchSelection,

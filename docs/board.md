@@ -396,8 +396,12 @@ shows the host name, **remote** or **local**.
   `tmux attach-session -f ignore-size`). Passive **Wide** keeps the desktop grid, lets you pan sideways, shows the
   column count in a strip above the terminal, and offers **Fit phone** to switch to **Fit** with one tap. Passive
   connections and hidden tabs do not send resize requests.
+- On phones and touch screens, touch scrolling on the normal screen coasts after you lift your finger and stops on your next touch. When you scroll above the bottom of the buffer, a **↓ Latest** button appears at the bottom right. Tap **↓ Latest** to jump back to the bottom without sending any keystrokes. When a program turns on mouse reporting, touch scrolling sends SGR wheel events only when DECSET `1006` is active and uses legacy X10 or VT200 wheel events otherwise.
+- Press and hold inside the terminal on a touch screen to select text and show handles with **Copy**, **Select All** and **Cancel**. **Select All** selects the loaded buffer. Drag a selection handle into the top or bottom 40 px edge zone to auto-scroll while you drag.
 - On phones and touch screens, the terminal keeps the on-screen keyboard closed by default so tapping tmux controls or
-  touch-bar keys does not open it. Select **KB** to open the on-screen keyboard and focus the terminal. Both the
+  touch-bar keys does not open it. Select **KB** to open the on-screen keyboard and focus the terminal. On an iPad or
+  tablet with a hardware keyboard, pressing a physical key unlocks terminal typing without tapping **KB**, while
+  touch-only taps keep the on-screen keyboard locked. Both the
   **Terminal** tab and standalone `/terminal` shrink to fit above the on-screen keyboard. Select **KB** again to close
   it. Opening **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns **KB** off. Closing the
   system keyboard also turns **KB** off so other buttons do not reopen it. On phones (700 pixels wide or less), the

@@ -278,6 +278,13 @@
     return false;
   }
 
+  function applySgrMouseParams(state, params, enable) {
+    for (let i = 0; i < params.length; i += 1) {
+      if (params[i] === 1006) state.sgrMouse = enable;
+      else if (enable && params[i] === 1016) state.sgrMouse = false;
+    }
+  }
+
   function shiftEnterSequence(state) {
     const stack = activeKittyStack(state);
     const kittyFlags = stack.length > 0 ? stack[stack.length - 1] : 0;
@@ -321,20 +328,24 @@
     }));
     add(parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
       if (hasAltScreenParam(params)) state.altScreen = true;
+      applySgrMouseParams(state, params, true);
       return false;
     }));
     add(parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => {
       if (hasAltScreenParam(params)) state.altScreen = false;
+      applySgrMouseParams(state, params, false);
       return false;
     }));
     add(parser.registerCsiHandler({ intermediates: '!', final: 'p' }, () => {
       resetActiveKeyboardModes(state);
+      state.sgrMouse = false;
       return false;
     }));
     if (typeof parser.registerEscHandler === 'function') {
       add(parser.registerEscHandler({ final: 'c' }, () => {
         resetActiveKeyboardModes(state);
         state.altScreen = false;
+        state.sgrMouse = false;
         return false;
       }));
     }
@@ -345,6 +356,7 @@
     state.mainKittyStack.length = 0;
     state.altKittyStack.length = 0;
     state.altScreen = false;
+    state.sgrMouse = false;
     state.modifyOtherKeys = 0;
     state.inPaste = false;
     state.pendingUserInput = false;

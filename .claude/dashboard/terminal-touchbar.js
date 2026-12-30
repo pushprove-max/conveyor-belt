@@ -11,6 +11,20 @@
   const MOD_NAMES = Object.freeze(['Ctrl', 'Alt']);
   const DIRECT_SEND_KEYS = Object.freeze(new Set(['CtrlC', 'CtrlD']));
   const VALID_SIZING_MODES = Object.freeze(new Set(['auto', 'fit', 'wide']));
+  const NON_UNLOCK_KEYS = Object.freeze(new Set([
+    'Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'NumLock', 'ScrollLock',
+    'Fn', 'FnLock', 'Dead', 'Unidentified', 'Process', 'Compose', 'OS',
+    'Tab', 'Escape',
+  ]));
+  const HW_SPECIAL_BYTES = Object.freeze({
+    Enter: '\r',
+    Backspace: '\x7f',
+    ArrowUp: '\x1b[A',
+    ArrowDown: '\x1b[B',
+    ArrowRight: '\x1b[C',
+    ArrowLeft: '\x1b[D',
+  });
+  const INTERACTIVE_OUTSIDE_SEL = 'button, a, summary, input, textarea, select, [role="button"], [role="tab"], [role="menuitem"]';
   const repeatByCtx = new WeakMap();
 
   function repeatRec(ctx) {
@@ -581,6 +595,54 @@
     }
   }
 
+  function isCtrlShiftLetter(ev) {
+    return Boolean(ev && ev.ctrlKey && ev.shiftKey && !ev.altKey && typeof ev.key === 'string' && /^[a-zA-Z]$/.test(ev.key));
+  }
+
+  function hardwareKeyBytes(ev, ctrlByteForChar) {
+    if (!ev || typeof ev.key !== 'string' || !ev.key) return null;
+    if (ev.ctrlKey && !ev.altKey && ev.key.length === 1) {
+      return isCtrlShiftLetter(ev) ? null : ctrlByteForChar(ev.key);
+    }
+    if (ev.altKey && !ev.ctrlKey && ev.key.length === 1) return '\x1b' + ev.key;
+    if (ev.ctrlKey || ev.altKey) return null;
+    if (Object.prototype.hasOwnProperty.call(HW_SPECIAL_BYTES, ev.key)) return HW_SPECIAL_BYTES[ev.key];
+    return ev.key.length === 1 ? ev.key : null;
+  }
+
+  function isInteractiveOutsidePanes(ctx, target) {
+    if (!target || (ctx.els.paneHost && ctx.els.paneHost.contains(target))) return false;
+    if (window.DASH_TERM_UI.isEditableOutsidePanes(ctx, target)) return true;
+    return Boolean(typeof target.closest === 'function' && target.closest(INTERACTIVE_OUTSIDE_SEL));
+  }
+
+  function shouldAutoUnlockOnKeydown(ctx, ev) {
+    const termUi = window.DASH_TERM_UI;
+    if (!ev || ev.defaultPrevented || ev.isComposing || ev.metaKey || isCtrlShiftLetter(ev)) return false;
+    if (!termUi.isTouchViewport(window) || ctx.ui.keyboardOpen) return false;
+    if (termUi.isInputBlocked(ctx) || ctx.state.railSheetOpen || ctx.ui.moreOpen) return false;
+    if (!termUi.isEntryConnected(termUi.activeEntryOf(ctx.state))) return false;
+    const key = typeof ev.key === 'string' ? ev.key : '';
+    if (!key || NON_UNLOCK_KEYS.has(key) || /^F\d{1,2}$/.test(key)) return false;
+    if (ctx.els.findBar && ctx.els.findBar.contains(ev.target)) return false;
+    if (isInteractiveOutsidePanes(ctx, ev.target)) return false;
+    return true;
+  }
+
+  function handleHardwareKeydown(ctx, ev, setKeyboardOpen) {
+    if (!shouldAutoUnlockOnKeydown(ctx, ev)) return false;
+    const termUi = window.DASH_TERM_UI;
+    const entry = termUi.activeEntryOf(ctx.state);
+    setKeyboardOpen(true);
+    ctx.actions.focusEntry(entry);
+    const data = hardwareKeyBytes(ev, termUi.ctrlByteForChar);
+    if (data !== null) {
+      ev.preventDefault();
+      ctx.actions.sendWsJson(entry, { type: 'userInput', data });
+    }
+    return true;
+  }
+
   function handleEscape(ctx) {
     if (!ctx.ui.moreOpen) return false;
     closeMoreSheet(ctx);
@@ -610,6 +672,9 @@
     resetTouchState,
     applyModifiers,
     handleModifierKeydown,
+    hardwareKeyBytes,
+    shouldAutoUnlockOnKeydown,
+    handleHardwareKeydown,
     handleTouchKeyClick,
     handleEscape,
     wireTouchBarEvents,

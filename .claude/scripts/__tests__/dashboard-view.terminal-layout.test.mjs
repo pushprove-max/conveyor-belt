@@ -3137,3 +3137,89 @@ test('touch Auto/Fit/Wide sizing selects passive Wide when desktop is attached, 
     page.close();
   }
 });
+
+// Bug it catches (#4503): iPad hardware keyboard users had to tap KB before typing because physical keydown
+// left inputMode locked to 'none', or auto-unlock fired on modifier/shortcut/button keys or broke touch-only lock.
+test('physical keydown on touch viewport unlocks typing and forwards first key while keeping touch-only lock intact', async () => {
+  const page = await bootVvPage({ width: 1024, innerHeight: 768 });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    w.matchMedia = (q) => ({
+      matches: q === '(pointer: coarse)',
+      media: q,
+      addEventListener() {},
+      removeEventListener() {},
+    });
+    doc.querySelector('#srail-list .sitem[data-session-id="s-vv"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // Touch-only state starts locked with 3-layer lock (inputMode === 'none').
+    const kbdBtn = doc.querySelector('.touch-key[data-touch-key="Keyboard"]');
+    assert.equal(adapters[0].inputMode, 'none');
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+
+    // Touch-only tap on pane keeps keyboard locked.
+    doc.getElementById('pane-host').click();
+    assert.equal(adapters[0].inputMode, 'none');
+
+    const sentInputs = () => sockets[0].sent.map((m) => JSON.parse(m)).filter((m) => m.type === 'userInput').map((m) => m.data);
+    const press = (key, opts = {}, target = doc.body) => {
+      const ev = new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...opts });
+      target.dispatchEvent(ev);
+      return ev;
+    };
+
+    // Modifiers, shortcuts (including Ctrl+Shift+C/V copy/paste), navigation/escape keys, and interactive buttons outside #panes must NOT unlock.
+    for (const [key, opts, target] of [
+      ['Shift', {}, doc.body],
+      ['Control', {}, doc.body],
+      ['Tab', {}, doc.body],
+      ['Escape', {}, doc.body],
+      ['F6', {}, doc.body],
+      ['k', { metaKey: true }, doc.body],
+      ['Enter', {}, doc.getElementById('btn-rail')],
+    ]) {
+      press(key, opts, target);
+      assert.equal(adapters[0].inputMode, 'none', `key ${key} must not unlock`);
+    }
+    for (const key of ['C', 'V']) {
+      const ev = press(key, { ctrlKey: true, shiftKey: true });
+      assert.equal(ev.defaultPrevented, false, `Ctrl+Shift+${key} must not be swallowed`);
+      assert.equal(adapters[0].inputMode, 'none', `Ctrl+Shift+${key} must not unlock`);
+      assert.equal(w.DASH_TERM_TOUCHBAR.hardwareKeyBytes({ ctrlKey: true, shiftKey: true, key }, w.DASH_TERM_UI.ctrlByteForChar), null);
+    }
+    assert.equal(w.DASH_TERM_TOUCHBAR.hardwareKeyBytes({ ctrlKey: true, shiftKey: true, key: '_' }, w.DASH_TERM_UI.ctrlByteForChar), '\x1f');
+    assert.deepEqual(sentInputs(), []);
+
+    // Modal open (Find bar input) must NOT unlock.
+    doc.getElementById('btn-find').click();
+    press('a', {}, doc.getElementById('find-input'));
+    assert.equal(adapters[0].inputMode, 'none');
+    doc.getElementById('btn-find-close').click();
+
+    // Physical keydown on a connected touch viewport unlocks without tapping KB and forwards the first key.
+    const evG = press('g');
+    assert.equal(evG.defaultPrevented, true);
+    assert.equal(adapters[0].inputMode, 'text');
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(sentInputs(), ['g']);
+
+    // Blur re-locks to 'none', then Ctrl+c unlocks and sends 0x03.
+    adapters[0].emitBlur();
+    assert.equal(adapters[0].inputMode, 'none');
+    press('c', { ctrlKey: true });
+    assert.equal(adapters[0].inputMode, 'text');
+    assert.deepEqual(sentInputs(), ['g', '\x03']);
+
+    // Enter also unlocks and sends CR.
+    adapters[0].emitBlur();
+    assert.equal(adapters[0].inputMode, 'none');
+    press('Enter');
+    assert.equal(adapters[0].inputMode, 'text');
+    assert.deepEqual(sentInputs(), ['g', '\x03', '\r']);
+  } finally {
+    page.close();
+  }
+});

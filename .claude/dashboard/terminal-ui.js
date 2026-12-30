@@ -888,6 +888,7 @@
       },
       applyCtrlModifier: (data) => window.DASH_TERM_TOUCHBAR.applyModifiers(ctx, data),
       handleCtrlKeydown: (ev) => window.DASH_TERM_TOUCHBAR.handleModifierKeydown(ctx, ev),
+      handleHardwareKeydown: (ev) => window.DASH_TERM_TOUCHBAR.handleHardwareKeydown(ctx, ev, (on) => setKeyboardOpen(ctx, on)),
       handleWsMessage: (entry, ev) => window.DASH_TERM_WS.handleWsMessage(ctx, entry, ev),
       openExitedSession: (entry) => window.DASH_TERM_WS.openExitedSession(ctx, entry),
       reconcileClosedSession: (entry) => window.DASH_TERM_WS.reconcileClosedSession(ctx, entry),

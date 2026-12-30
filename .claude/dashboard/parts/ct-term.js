@@ -352,6 +352,16 @@
     return touchCellFromMetrics(state, metrics, touch);
   }
 
+  function encodeMouseWheel(state, button, col, screenRow) {
+    if (state.sgrMouse) return `${ESC}[<${button};${col + 1};${screenRow + 1}M`;
+    const cb = button + 32;
+    const cx = col + 33;
+    const cy = screenRow + 33;
+    // Legacy X10/VT200 wheel travels as UTF-8 JSON userInput, so bytes > 127 would expand to two bytes.
+    if (cb > 127 || cx > 127 || cy > 127) return '';
+    return `${ESC}[M${String.fromCharCode(cb, cx, cy)}`;
+  }
+
   function scrollByTouch(state, touch) {
     const term = state.term;
     if (!term) return;
@@ -367,9 +377,10 @@
     const mouseTracking = Boolean(term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none');
     if (mouseTracking) {
       const cell = touchCellFromMetrics(state, metrics, touch);
-      const button = scrollUp ? 64 : 65;
-      const seq = `${ESC}[<${button};${cell.col + 1};${cell.screenRow + 1}M`;
-      for (let i = 0; i < steps; i += 1) notifySet(state.inputListeners, seq);
+      const seq = encodeMouseWheel(state, scrollUp ? 64 : 65, cell.col, cell.screenRow);
+      if (seq) {
+        for (let i = 0; i < steps; i += 1) notifySet(state.inputListeners, seq);
+      }
     } else if (typeof term.scrollLines === 'function') {
       const delta = scrollUp ? -1 : 1;
       for (let i = 0; i < steps; i += 1) term.scrollLines(delta);
@@ -515,6 +526,7 @@
     state.mainKittyStack.length = 0;
     state.altKittyStack.length = 0;
     state.altScreen = false;
+    state.sgrMouse = false;
     state.modifyOtherKeys = 0;
     state.pendingUserInput = false;
   }
@@ -861,7 +873,7 @@
       backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,
       pendingUserInput: false, inputMode: '',
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
-      osc52: null, mainKittyStack: [], altKittyStack: [], altScreen: false, modifyOtherKeys: 0,
+      osc52: null, mainKittyStack: [], altKittyStack: [], altScreen: false, sgrMouse: false, modifyOtherKeys: 0,
       touch: { timer: null, id: null, active: false, scrolling: false, tapClear: false, startX: 0, startY: 0, lastScrollY: 0 },
       touchSelect: null,
       queue: [], disposables: [], domListeners: [],

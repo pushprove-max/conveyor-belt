@@ -983,9 +983,9 @@ test('touch selection handles long-press, forward/backward drag with viewportY, 
   }
 });
 
-// Bug it catches (#3856): one-finger drag on a tmux session with mouse tracking sent no SGR wheel
-// sequences, shifted rows by viewportY, or exceeded 10 steps per touchmove event.
-test('touch drag with mouse tracking sends SGR wheel sequences with 1-based screen coordinates and caps steps at 10', async () => {
+// Bug it catches (#3856, #4503): one-finger drag on a mouse-tracking session sent SGR wheel without DECSET 1006,
+// failed to fall back to legacy X10/VT200 wheel, shifted rows by viewportY, or exceeded 10 steps per touchmove.
+test('touch drag with mouse tracking sends SGR wheel only with DECSET 1006 and falls back to legacy wheel otherwise', async () => {
   const env = makeEnv();
   try {
     const adapter = env.makeAdapter();
@@ -997,8 +997,20 @@ test('touch drag with mouse tracking sends SGR wheel sequences with 1-based scre
     term.modes.mouseTrackingMode = 'vt200';
     term.buffer.active.viewportY = 5;
 
-    // Rect is left=10, top=20, cell=8x16 -> x=26 is col 2 (1-based 3).
-    // Drag down 3 cell heights (52 -> 100): screenRow=(100-20)/16=5 (1-based 6, not shifted by viewportY=5).
+    // Without DECSET 1006, emit legacy X10/VT200 wheel: ESC [ M (btn+32) (col+33) (row+33).
+    dispatchTouch(env, term, 'touchstart', 26, 52);
+    const legacyDown = dispatchTouch(env, term, 'touchmove', 26, 100);
+    assert.equal(legacyDown.defaultPrevented, true);
+    assert.deepEqual(inputs, [`${ESC}[M` + String.fromCharCode(64 + 32, 2 + 33, 5 + 33)].flatMap((s) => [s, s, s]));
+    inputs.length = 0;
+    const legacyUp = dispatchTouch(env, term, 'touchmove', 26, 52);
+    assert.equal(legacyUp.defaultPrevented, true);
+    assert.deepEqual(inputs, [`${ESC}[M` + String.fromCharCode(65 + 32, 2 + 33, 2 + 33)].flatMap((s) => [s, s, s]));
+    dispatchTouch(env, term, 'touchend', 26, 52);
+
+    // Enable DECSET 1006 (SGR mouse) -> emits SGR wheel with 1-based screen coordinates.
+    inputs.length = 0;
+    term.triggerCsi('?', 'h', [1006]);
     dispatchTouch(env, term, 'touchstart', 26, 52);
     const down = dispatchTouch(env, term, 'touchmove', 26, 100);
     assert.equal(down.defaultPrevented, true);
@@ -1021,6 +1033,62 @@ test('touch drag with mouse tracking sends SGR wheel sequences with 1-based scre
     dispatchTouch(env, term, 'touchmove', 26, 52 + 16 * 16);
     assert.equal(inputs.length, 11);
     dispatchTouch(env, term, 'touchend', 26, 52 + 16 * 16);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4503): DECSET 1006 stayed stale after ?1006l, ?1016h, DECSTR, RIS, or resetTerminalModes,
+// or legacy X10/VT200 wheel emitted bytes > 127 that UTF-8 JSON userInput expands into two bytes (col >= 95).
+test('DECSET 1006 toggles and resets across mode changes and legacy wheel skips non-ASCII coordinates', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    await adapter.mount(env.host, { cols: 250, rows: 10 });
+    const term = env.terms[0];
+    term.modes.mouseTrackingMode = 'x10';
+
+    const dragOne = (x = 26) => {
+      inputs.length = 0;
+      dispatchTouch(env, term, 'touchstart', x, 52);
+      dispatchTouch(env, term, 'touchmove', x, 20);
+      dispatchTouch(env, term, 'touchend', x, 20);
+      return [...inputs];
+    };
+    const assertWheelPrefix = (x, prefix) => {
+      const got = dragOne(x);
+      assert.ok(got.length > 0, `expected non-empty wheel sequences starting with ${JSON.stringify(prefix)}`);
+      assert.ok(got.every((d) => d.startsWith(prefix)), `expected prefix ${JSON.stringify(prefix)}, got ${JSON.stringify(got)}`);
+    };
+
+    // Legacy col 94 (x = 10 + 94*8 = 762 -> cx = 127) stays ASCII and emits; col 95 (cx = 128) and col 225 (cx = 258) emit nothing.
+    assertWheelPrefix(762, `${ESC}[M`);
+    assert.deepEqual(dragOne(770), []);
+    assert.deepEqual(dragOne(1810), []);
+    // Combined ?1000;1006h enables SGR mouse (handles col > 94 cleanly).
+    term.triggerCsi('?', 'h', [1000, 1006]);
+    assertWheelPrefix(1810, `${ESC}[<65;226;`);
+    // ?1006l disables SGR mouse and falls back to legacy wheel.
+    term.triggerCsi('?', 'l', [1006]);
+    assertWheelPrefix(26, `${ESC}[M`);
+    // ?1016;1006h enables SGR (last wins); ?1016h disables cell SGR.
+    term.triggerCsi('?', 'h', [1016, 1006]);
+    assertWheelPrefix(26, `${ESC}[<65;`);
+    term.triggerCsi('?', 'h', [1016]);
+    assertWheelPrefix(26, `${ESC}[M`);
+    // DECSTR, RIS, and resetTerminalModes clear SGR mouse.
+    term.triggerCsi('?', 'h', [1006]);
+    term.triggerCsi(undefined, 'p', [], '!');
+    assertWheelPrefix(26, `${ESC}[M`);
+    term.triggerCsi('?', 'h', [1006]);
+    term.triggerEsc('c');
+    assertWheelPrefix(26, `${ESC}[M`);
+    term.triggerCsi('?', 'h', [1006]);
+    adapter.resetTerminalModes();
+    assertWheelPrefix(26, `${ESC}[M`);
     adapter.dispose();
   } finally {
     env.cleanup();
@@ -1948,7 +2016,13 @@ test('onBlur lifecycle cleans up on unsubscribe/dispose and touch scroll/selecti
     dispatchTouch(env, term, 'touchstart', 26, 52);
     dispatchTouch(env, term, 'touchmove', 26, 20);
     dispatchTouch(env, term, 'touchend', 26, 20);
-    assert.ok(inputs.some((d) => d.startsWith(`${ESC}[<65;`)), `expected mouse wheel report while locked, got ${JSON.stringify(inputs)}`);
+    assert.ok(inputs.some((d) => d.startsWith(`${ESC}[Ma`)), `expected legacy mouse wheel report while locked, got ${JSON.stringify(inputs)}`);
+    inputs.length = 0;
+    term.triggerCsi('?', 'h', [1006]);
+    dispatchTouch(env, term, 'touchstart', 26, 52);
+    dispatchTouch(env, term, 'touchmove', 26, 20);
+    dispatchTouch(env, term, 'touchend', 26, 20);
+    assert.ok(inputs.some((d) => d.startsWith(`${ESC}[<65;`)), `expected SGR mouse wheel report with DECSET 1006 while locked, got ${JSON.stringify(inputs)}`);
 
     dispatchTouch(env, term, 'touchstart', 26, 52);
     env.fireTimers();
