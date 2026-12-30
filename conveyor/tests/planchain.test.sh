@@ -3,7 +3,8 @@
 # timeout: 240
 # Engine cases: one plan taken through each `conveyor.sh plan` step, from its start to a preflight that passes, with a
 # stand-in at the place of the model alone. t_planchain runs the full real chain from scratch; non-chain cases copy
-# lock-serialized template checkpoints of real completed plan states (started, picked, choices_raw, choices_picked).
+# lock-serialized template checkpoints of real completed plan states (started, choices_raw, choices_picked,
+# mockup_stored, draft_ready).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -14,6 +15,8 @@
 # $STUB/pl-dispatch when present; pl_wait: waits for a turn's runner, which lives on after the command that started it;
 # pl_draft: a draft answer.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
+# pc_restore, pc_draft, pc_seed_draft: saved plan stage templates and draft seeding for non-chain cases.
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/planchain.sh"
 
 # <id>: the plan's entry in `plan list`.
 pc_list() { loop plan list | jq -c --arg id "$1" '.[] | select(.id == $id)'; }
@@ -74,50 +77,6 @@ pc_step_choices() {
 pc_pick_choices() {
   loop plan pick "$PCID" D-01 B > /dev/null && loop plan pick "$PCID" D-02 A > /dev/null || fail "plan pick failed"
 }
-# <dest>: save the current completed plan ($PCID and spend ledger, without locks or filing journals) into a template.
-pc_save() {
-  mkdir -p "$1/plans" && chmod 700 "$1/plans" \
-    && printf '%s\n' "$PCID" > "$1/id" \
-    && cp -a "$ST/plans/$PCID" "$1/plans/$PCID" \
-    && rm -rf "$1/plans/$PCID/lock" "$1/plans/$PCID/filing" \
-    && { [ ! -f "$ST/plans/spend.jsonl" ] || cp -a "$ST/plans/spend.jsonl" "$1/plans/spend.jsonl"; } \
-    && rm -rf "$1/_build" || fail "the plan checkpoint could not be kept"
-}
-# <started|picked|choices_raw|choices_picked>: copy a lock-serialized template checkpoint of a real completed plan
-# state into the current case's $ST/plans and set PCID.
-pc_restore() {
-  local ck=$1
-  [[ $ck =~ ^(started|picked|choices_raw|choices_picked)$ ]] || fail "pc_restore: unknown checkpoint '$ck'"
-  if [ ! -e "$FIXTURE.pc_$ck" ]; then
-    { flock 9 && template "pc_$ck" "pc_make_$ck" 9>&-; } 9>"$FIXTURE.pc_$ck.lock" || fail "the $ck checkpoint could not be made"
-  fi
-  { IFS= read -r PCID < "$FIXTURE.pc_$ck/id" && [ -n "$PCID" ]; } || fail "the $ck checkpoint has no plan id"
-  rm -rf "$ST/plans" && mkdir -p "$ST/plans" && chmod 700 "$ST/plans" \
-    && cp -a "$FIXTURE.pc_$ck/plans/." "$ST/plans/" \
-    || fail "the $ck checkpoint could not be copied"
-}
-# <dest> <checkpoint>: build a completed plan checkpoint in an isolated scratch case and save it into <dest>.
-pc_build() (
-  T=${1%/*} CASE=${1##*/}/_build
-  export XDG_CONFIG_HOME=$1/_build/config
-  unset GH_REPO CONVEYOR_NOW
-  case $2 in
-    started) pc_setup; pc_start ;;
-    picked) pl_setup_nohost; pf_bodies; pc_restore started
-      loop plan artifact "$PCID" mockup v1 "$T/$CASE/ui.html" > /dev/null \
-        && jq -cn '{id: "D-01", title: "Store", options: [{id: "A", name: "Files"}, {id: "B", name: "SQLite"}]}' > "$T/$CASE/d" \
-        && loop plan artifact "$PCID" decision D-01 "$T/$CASE/d" > /dev/null \
-        && loop plan pick "$PCID" D-01 A > /dev/null || fail "the decision and its pick could not be stored" ;;
-    choices_raw) pc_setup; pc_restore started; pc_step_choices ;;
-    choices_picked) pl_setup_nohost; pc_restore choices_raw; pc_pick_choices ;;
-    *) fail "pc_build: unknown checkpoint '$2'" ;;
-  esac
-  pc_save "$1"
-)
-pc_make_started() { pc_build "$1" started; }
-pc_make_picked() { pc_build "$1" picked; }
-pc_make_choices_raw() { pc_build "$1" choices_raw; }
-pc_make_choices_picked() { pc_build "$1" choices_picked; }
 # <pick: 1 to pick each decision, "" for none>: start, step and the picks. Sets PCID to the plan's id.
 pc_choices() {
   pc_start
@@ -201,8 +160,7 @@ t_planchaindraftrevise() {
   local d rev plan batch answer prompt out rc usage
   local -a seat=(--cli codex --model gpt-6.1-sol --effort)
   pc_setup
-  pc_restore choices_picked
-  loop plan artifact "$PCID" mockup v1 "$T/$CASE/ui.html" > /dev/null || fail "mockup v1 could not be stored"
+  pc_restore mockup_stored
   echo 'Keep the start button.' > "$STUB/pl-revision"
   loop plan draft "$PCID" "$STUB/pl-revision" || fail "first draft failed"
   pl_wait "$PCID" 'done'
@@ -251,13 +209,6 @@ t_planchaindraftnomock() {
   loop plan draft "$PCID" || fail "plan draft failed with v9bad beside v1"
   pl_wait "$PCID" 'done'
   [ "$(pl_rec "$PCID" .draftFrom.mockup)" = v1 ] || fail "draft did not use v1 beside v9bad"
-}
-# <body 2> <body 3>: restore the picked checkpoint and start the draft with the two children of PFB1.
-pc_draft() {
-  pc_restore picked
-  pf_batch_write "$@"
-  pl_draft "$(jq -c .issues "$T/$CASE/batch.json")"
-  loop plan draft "$PCID" || fail "plan draft failed"
 }
 # An unreadable terms file used to discard the paid draft and blame the plan folder.
 t_plandraftcheckerror() {
@@ -311,9 +262,7 @@ t_planitemnumbers() {
   pl_setup_nohost; pf_bodies
   printf '%s\n' '~~~' '- Example' '~~~' '- Umbrella of the plan stepper.' '## Not filed' '- Umbrella of the plan stepper.' \
     '## Work' '* Keep `A+B` intact!' '9. Draw "Start".' > "$T/$CASE/plan.md"
-  pc_draft "$PFB2" "$PFB3" '.issues[0].planItems=[1] | .issues[1].planItems=[3,2,3] | .issues[2].planItems=[3]'
-  # Only the detached runner can show what was saved when the turn ended.
-  pl_wait "$PCID" 'done'
+  pc_seed_draft '.issues[0].planItems=[1] | .issues[1].planItems=[3,2,3] | .issues[2].planItems=[3]'
   [ "$(pl_rec "$PCID" .draftPoints)" = '[]' ] && loop plan read-draft "$PCID" |
     jq -e --arg a "$PFB1" '.issues | .[0].body == $a and
       (.[1].body | endswith("## From the plan\n- Keep `A+B` intact!\n- Draw \"Start\".")) and
@@ -325,9 +274,7 @@ t_planitemnumbers() {
 t_planitemfence() {
   pl_setup_nohost; pf_bodies
   printf '%s\n' '<!-- note -->' >> "$T/$CASE/plan.md"
-  pc_draft "$PFB2" "$PFB3" '.issues[0].planItems=[1]'
-  # Only the detached runner records the turn outcome.
-  pl_wait "$PCID" 'done'
+  pc_seed_draft '.issues[0].planItems=[1]'
   jq -e 'any(.draftPoints[]; .kind == "fence")' "$ST/plans/$PCID/plan.json" >/dev/null &&
     loop plan read-draft "$PCID" | jq -e '.markdown | contains("<!-- note -->")' >/dev/null ||
     fail "the fence refusal lost the draft or its point"
@@ -348,9 +295,7 @@ t_planiteminvalid() {
   local rev
   pl_setup_nohost; pf_bodies
   printf '%s\n' '- Write the schema.' '- Add the reader.' > "$T/$CASE/plan.md"
-  pc_draft "$PFB2" "$PFB3" '.issues[0].planItems=1 | .issues[1].planItems=[1,3] | .issues[2].planItems=[2]'
-  # Only the detached runner records the turn outcome.
-  pl_wait "$PCID" 'done'
+  pc_seed_draft '.issues[0].planItems=1 | .issues[1].planItems=[1,3] | .issues[2].planItems=[2]'
   jq -e '[.draftPoints[] | select(.kind == "planItems") | .issue] == [1,2]' "$ST/plans/$PCID/plan.json" >/dev/null &&
     ! loop plan preflight "$PCID" || fail "invalid assignments did not block preflight"
   rev=$(pl_rec "$PCID" .planRev)
@@ -364,9 +309,7 @@ t_planitemsection() {
   local rev
   pl_setup_nohost; pf_bodies
   printf '%s\n' '- Write the schema.' '- Add the reader.' > "$T/$CASE/plan.md"
-  pc_draft "$PFB2" "$PFB3" '.issues[1].planItems=[1]'
-  # Only the detached runner records the turn outcome.
-  pl_wait "$PCID" 'done'
+  pc_seed_draft '.issues[1].planItems=[1]'
   rev=$(pl_rec "$PCID" .planRev)
   loop plan edit "$PCID" --rev "$rev" 2 2 &&
     loop plan read-draft "$PCID" | jq -e --arg b "$PFB2" \
@@ -376,13 +319,10 @@ t_planitemsection() {
 
 # Missing items used to cost another draft. Both choices must work on the saved turn.
 t_planitemchoices() {
-  local rev calls
+  local rev
   pl_setup_nohost; pf_bodies
   printf '%s\n' '- Keep the original.' '* Leave this out.' > "$T/$CASE/plan.md"
-  pc_draft "$PFB2" "$PFB3"
-  # The detached runner records the final state and the points together.
-  pl_wait "$PCID" 'done'
-  calls=$(<"$STUB/pl-args")
+  pc_seed_draft
   rev=$(pl_rec "$PCID" .planRev)
   jq -e '.draftPoints | map(.line) == [1,2] and all(.[]; .kind == "planItem" and
     (.text | startswith("This part of the plan is in no issue yet")))' "$ST/plans/$PCID/plan.json" >/dev/null &&
@@ -392,7 +332,7 @@ t_planitemchoices() {
     loop plan read-draft "$PCID" | jq -e '(.issues[1].body | endswith("## From the plan\n- Keep the original.")) and
       (.markdown | contains("## Not filed\n- Leave this out."))' >/dev/null &&
     [ "$(pl_rec "$PCID" .draftPoints)" = '[]' ] && loop plan preflight "$PCID" &&
-    [ "$calls" = "$(<"$STUB/pl-args")" ] || fail "could not place both items without a new run"
+    [ ! -e "$STUB/pl-args" ] || fail "could not place both items without a new run"
 }
 
 # Wrapped exclusions left loose lines behind and lost the end of the note.
@@ -400,9 +340,7 @@ t_plannotfiled() {
   local rev
   pl_setup_nohost; pf_bodies
   printf '%s\n' '## Not filed' '* Drop me.' '  Drop this too.' '- Dark mode, because the owner' '  said no.' >> "$T/$CASE/plan.md"
-  pc_draft "$PFB2" "$PFB3"
-  # The draft is saved by the detached runner after the command returns.
-  pl_wait "$PCID" 'done'
+  pc_seed_draft
   rev=$(pl_rec "$PCID" .planRev)
   [ "$(pl_rec "$PCID" '.draftPoints | map(.kind) | join(",")')" = notFiled,notFiled ] &&
     loop plan edit "$PCID" --rev "$rev" 10 remove &&
@@ -417,7 +355,7 @@ t_plannotfiled() {
 t_planstandalone() {
   local body out
   pl_setup_nohost; pf_bodies
-  pc_restore picked
+  pc_restore mockup_stored
   printf '%s\n' '# Plan' 'Approved mockup: ui.html' '- Draw the start button.' > "$T/$CASE/plan.md"
   body=${PFB3/written by part 2/written by #1}
   body=${body/## Done when/$'## Done when\n- The button has a label.\n- Enter starts the plan.'}
@@ -446,9 +384,9 @@ t_planchaindraftsize() {
 }
 # A retry of an unreadable draft still needs the failure reason in the prompt and talk.
 t_planchaindraftwhy() {
-  local w t
+  local w t r
   pl_setup_nohost; pf_bodies
-  pc_restore picked
+  pc_restore mockup_stored
   pl_draft '[]'
   loop plan draft "$PCID" || fail "plan draft failed"
   # The detached runner records the reader's refusal after the command returns.
@@ -457,7 +395,8 @@ t_planchaindraftwhy() {
   pl_draft "$(jq -cn --arg a "$PFB1" --arg b "$PFB2" --arg c "$PFB3" '[{title: "Plan stepper", body: $a}, {title: "Plan batch store", body: $b}, {title: "Start button", body: $c}]')"
   loop plan resume "$PCID" || fail "plan resume failed"
   pl_wait "$PCID" 'done'
-  t=$(jq -r 'select(.run == 3 and .role == "user") | .text' "$ST/plans/$PCID/messages.jsonl")
+  r=$(pl_rec "$PCID" .run)
+  t=$(jq -r --argjson r "$r" 'select(.run == $r and .role == "user") | .text' "$ST/plans/$PCID/messages.jsonl")
   [[ $t == "Your last draft failed this check: ${w%.}. Write the plan and its issues again so that this check passes."$'\n\nWrite the plan and its issues from the decisions'* ]] \
     || fail "the resumed draft's talk line did not give the failed run's reason before the draft's message: $t"
   grep -qF "Your last draft failed this check: ${w%.}." "$STUB/pl-prompt" || fail "the planner was not given the reason: $(cat "$STUB/pl-prompt")"
@@ -484,7 +423,7 @@ t_planchainform() {
   local -a bad=() says=() issue=(null 3 4 5 6)
   pl_setup_nohost; pf_bodies
   form=$(<"$SRC/lib/plan-issue-form.md") && [ "${#form}" -le 6000 ] || fail "the rules of form could not be read, or are over 6,000 characters: ${#form}"
-  pc_restore picked
+  pc_restore mockup_stored
   printf '%s\n' '<html>' '<body>' '<h1>Saved plans</h1>' '<button>Start</button>' '<p>a plan</p>' '</body></html>' > "$T/$CASE/ui.html" || fail "the mockup could not be written"
   loop plan artifact "$PCID" mockup v1 "$T/$CASE/ui.html" > /dev/null || fail "mockup v1 could not be stored"
   # The UI part's form lines are the file's own example, taken from it.
@@ -531,7 +470,7 @@ t_planchainmockpick() {
 t_planchainaccepted() {
   local had_now=${CONVEYOR_NOW+1} old_now=${CONVEYOR_NOW:-} last_ts
   pc_setup
-  pc_restore picked
+  pc_restore mockup_stored
   # Valid plan and batch artifacts without a setup-only draft turn (no draftOf, so planbatchfresh() is true).
   pf_batch_write "$PFB2" "$PFB3" '.mockup = "v1"'
   pf_put --id "$PCID" decision plan "$T/$CASE/plan.md" decision batch "$T/$CASE/batch.json"
@@ -577,7 +516,7 @@ t_planchainaccepted() {
 # A decision while the planner runs must not be credited to an answer that never saw it.
 t_planchainversions() {
   pc_setup
-  pc_restore picked
+  pc_restore mockup_stored
   PFID=$PCID pf_round '[{"id":"F1","severity":"P1","title":"One"},{"id":"F2","severity":"P2","title":"Two"}]'
   loop plan decide "$PCID" F1,F2 accept --round 1 > /dev/null || fail "accept both"
   mkfifo "$STUB/pl-gate" && loop plan draft "$PCID" || fail "start the gated draft"
@@ -595,4 +534,29 @@ t_planchainversions() {
   grep -qF '### Round 1, F1' "$STUB/pl-prompt" && ! grep -qF '### Round 1, F2' "$STUB/pl-prompt" &&
     pc_list "$PCID" | jq -e '.unappliedFindings == [] and [.incorporatedFindings[].decidedVersion] == [3,1]' > /dev/null \
     || fail "the next draft did not apply F1 alone and carry F2 forward"
+}
+# Changing one copy of a saved stage must not reach the next copy restored from it.
+t_planstageisolated() {
+  local ck d orig_rev orig_plan
+  pl_setup_nohost
+  for ck in choices_picked mockup_stored draft_ready; do
+    pc_restore "$ck"
+    d=$ST/plans/$PCID
+    orig_rev=$(pl_rec "$PCID" .planRev)
+    orig_plan=''
+    [ ! -f "$d/artifacts/decision/plan" ] || orig_plan=$(<"$d/artifacts/decision/plan")
+    # Overwrite files in place so a symlinked template file or directory would also be mutated.
+    jq '.planRev = 999 | .dirty = true' "$d/plan.json" > "$d/plan.json.tmp" \
+      && cat "$d/plan.json.tmp" > "$d/plan.json" && rm -f "$d/plan.json.tmp" \
+      && mkdir -p "$d/artifacts/decision" && echo 'corrupted' > "$d/artifacts/decision/plan" \
+      || fail "could not mutate copy of $ck"
+    pc_restore "$ck"
+    [ "$(jq -cr '[.planRev, (.dirty // false)]' "$d/plan.json")" = "[$orig_rev,false]" ] \
+      || fail "mutation leaked into next copy of $ck: $(pl_rec "$PCID" .)"
+    if [ -z "$orig_plan" ]; then
+      [ ! -e "$d/artifacts/decision/plan" ] || fail "mutation created decision/plan in next copy of $ck"
+    else
+      [ "$(<"$d/artifacts/decision/plan")" = "$orig_plan" ] || fail "mutation leaked into decision/plan of next copy of $ck"
+    fi
+  done
 }
