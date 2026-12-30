@@ -137,6 +137,15 @@
 .ci-link:hover { text-decoration: underline; }
 .board-push [data-push="merge"] .warn-note { flex-basis: 100%; width: 100%; margin: 0; font-size: var(--fs-xs); font-weight: 400; padding: 7px 10px;
   border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
+.ci-merge-warn { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 7px 10px;
+  padding: 9px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-2); font-size: 12.5px; }
+.ci-merge-warn[data-ci="red"] { border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); background: color-mix(in srgb, var(--bad-bg) 65%, var(--surface)); }
+.ci-merge-warn[data-ci="missing"], .ci-merge-warn[data-ci="unavailable"], .ci-merge-warn[data-ci="unknown"] {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn-bg) 55%, var(--surface)); }
+.ci-merge-detail { color: var(--muted); flex: 1 1 200px; min-width: 0; }
+.ci-merge-actions { margin-left: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ci-merge-actions .ci-link { margin-left: 0; }
+@media (max-width: 900px) { .ci-merge-actions { margin-left: 0; width: 100%; } }
 .board-push > .board-checkrun { margin-top: -14px; gap: 10px; }
 .board-checkrun .segbar { height: 12px; gap: 0; border-radius: 99px; }
 .board-checkrun .check-ok { background: var(--ok); }

@@ -156,6 +156,18 @@ class ChangeOnly(Base):
         put('issuesread.json', '{"readAt":"2026-11-01T00:00:05Z"}\n')
         self.assertNotEqual(s.github_files(), before, 'an empty list read again later was no change')
 
+    # Bug it catches: omitting ci from github_files() prevented the feed watcher from refreshing when remote check state changed.
+    def test_ci_feed_change_is_detected_by_github_files(self):
+        s = self.stream()
+        os.makedirs(s.github, exist_ok=True)
+        ci_path = os.path.join(s.github, 'ci')
+        with open(ci_path, 'w') as f:
+            f.write('{"mode":"on","state":"red","sha":"' + 'a' * 40 + '"}')
+        before = s.github_files()
+        with open(ci_path, 'w') as f:
+            f.write('{"mode":"on","state":"green","sha":"' + 'a' * 40 + '"}')
+        self.assertNotEqual(s.github_files(), before, 'ci feed state change was not detected')
+
 
 class Refresh(Base):
     # Bug it catches: the host read and sent the snapshot every 30 s with an empty belt; and a card in flight must

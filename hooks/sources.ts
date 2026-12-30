@@ -171,9 +171,11 @@ export type Landed = Card & Times & Priced & { closed: boolean; split: boolean; 
 // landing pull request of Land as pr (landingPrOf()), absent with none; prWait: how many cards wait in it (its card
 // count, never fewer than the cards prCardsOf() finds). Those cards are off the belt: the BUILD MATRIX has no row for them.
 // followups: the follow-up cards among its cards on the belt (followupsOf()), for its ON THE BELT head (projectHead()).
-export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number; followups?: number; testSkip?: boolean | null; landingPr?: number; prWait?: number;machinePaused?: boolean | null
+export type RemoteCi = { mode: 'on' | 'off' | 'unconfigured' | 'unknown'; sha?: string; names?: string[]; state?: string; reason?: string; url?: string; unpushed?: number | null }
+export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number; followups?: number; testSkip?: boolean | null; landingPr?: number; prWait?: number; machinePaused?: boolean | null
   mode?: 'run' | 'pause' | 'stop' | null; stays?: number
-  full?: { command: boolean; running: boolean; suiteStarts?: boolean } | null }
+  full?: { command: boolean; running: boolean; suiteStarts?: boolean } | null
+  remoteCi?: RemoteCi; repoUrl?: string }
 // machine: where a release's suite runs when that is not this machine ({kind: ssh or devbox, name, step: the step the run
 // is at (start, setup, checkout, run, map, results, done), given: a devbox's lease went back}), else null. coverage:
 // "running" while a release's run makes the coverage map after its suite; suiteResult: the suite's result (passed or
@@ -489,6 +491,23 @@ const pushOf =(repo: string, j: any): Push => {
 // merged time, with its card count (cards, a whole number, else 0) and the ids of the cards it carried from one closed
 // unmerged (carried: none given, from an older engine, is []), else null (none, or a shape not read: carried that is
 // not a list of ids).
+const CI_STATES = new Set(['green', 'pending', 'red', 'missing', 'unavailable', 'none', 'unknown'])
+// Validate remoteCi from a snapshot without defaulting missing or malformed payloads to green.
+const remoteCiOf = (j: any): RemoteCi => {
+  const raw = j && typeof j === 'object' && 'remoteCi' in j ? j.remoteCi : j?.health?.remoteCi
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { mode: 'unknown', state: 'unknown', reason: 'remote CI status is unavailable' }
+  const mode = raw.mode
+  if (mode === 'off' || mode === 'unconfigured') return { mode }
+  if (mode === 'unknown') return { mode: 'unknown', state: 'unknown', reason: one(raw.reason) || 'remote CI status is unavailable' }
+  if (mode !== 'on') return { mode: 'unknown', state: 'unknown', reason: 'remote CI feed has an unrecognized mode' }
+  const ok = typeof raw.state === 'string' && CI_STATES.has(raw.state)
+    && Array.isArray(raw.names) && raw.names.every((x: unknown) => typeof x === 'string')
+    && typeof raw.sha === 'string' && typeof raw.reason === 'string' && typeof raw.url === 'string'
+    && (raw.state !== 'green' || raw.sha !== '')
+  if (!ok) return { mode: 'on', state: 'unavailable', sha: one(raw.sha), names: [], reason: 'cached CI feed is malformed', url: '' }
+  return { mode: 'on', state: raw.state, sha: raw.sha, names: [...raw.names], reason: raw.reason, url: raw.url,
+    unpushed: typeof raw.unpushed === 'number' && Number.isInteger(raw.unpushed) && raw.unpushed >= 0 ? raw.unpushed : null }
+}
 const landingPrOf = (h: any): { number: number; cards: number; carried: string[] } | null => {
   const p = h?.landingPr
   const carried = p?.carried ?? []
@@ -515,10 +534,19 @@ const stays = (x: any): boolean => x?.landed === true || ['file', 'land'].includ
   || (!!x?.split && typeof x.split === 'object' && !Array.isArray(x.split) && [x.split.filed, x.split.cards].some(l => Array.isArray(l) && l.length > 0))
   || (x?.track?.grown ?? null) !== null
 
+const httpsRepo = (u: unknown): string | undefined => (typeof u === 'string' && /^https:\/\//.test(u) ? u : undefined)
+// Real snapshots omit top-level repoUrl: fall back to the feed wrapper's repoUrl, then health.landingPr.url.
+const repoUrlOf = (j: any, fallback?: string): string | undefined => {
+  const direct = httpsRepo(j?.repoUrl) ?? httpsRepo(fallback)
+  if (direct) return direct
+  const prUrl = httpsRepo(j?.health?.landingPr?.url)
+  const m = prUrl ? /^(https:\/\/[^/]+\/[^/]+\/[^/]+)\/pull\/\d+(?:[/?#].*)?$/.exec(prUrl) : null
+  return m?.[1]
+}
 // One record's snapshot. null: it is not the object `conveyor.sh snapshot` prints, so nothing of it is shown.
 // retried: the cards the live feed's last retried line of the host names (given back by a retry or a Hold: a snapshot
 // can come long after it), whose Foreman's note that ended.
-export const parseRecord = (repo: string, json: unknown, retried: string[] = []): Rec | null => {
+export const parseRecord = (repo: string, json: unknown, retried: string[] = [], fallbackRepoUrl?: string): Rec | null => {
   let j: any = json
   if (typeof json === 'string') try { j = JSON.parse(json) } catch { return null }
   const lists = [j?.needsYou?.waiting, j?.needsYou?.blocked, j?.belt, j?.landed]
@@ -545,6 +573,8 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
       ...(x.waitsOn === null || typeof x.waitsOn === 'string' ? { waitsOn: x.waitsOn } : {}), ...(x.push === true ? { push: true, ...(one(x.check) ? { check: one(x.check), ...(isObj(x.fix) && x.fix.state === 'landed' ? { fixLanded: one(x.fix.card) } : {}) } : {}) } : {}) }
   })
   const lp = landingPrOf(j.health), pr = lp && { ...lp, found: prCardsOf(j, lp) }
+  const remoteCi = remoteCiOf(j)
+  const repoUrl = repoUrlOf(j, fallbackRepoUrl)
   const follow = followupsOf(j, repo)
   return {
     // machinePaused: the machine's pause (health.machine, the same in every record): none set (null) is not paused, a
@@ -562,7 +592,8 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
       ...(j.recordsNow && typeof j.recordsNow === 'object' ? { behind: true, now: num(j.recordsNow.building), waiting: num(j.recordsNow.waitingCount) ?? num(j.health?.waitingCount) }
         : { behind: false, now: null, waiting: num(j.health?.waitingCount) }), cap: num(j.health?.builderCap),
       onBelt: j.belt.length, landing: j.belt.filter((x: any) => x?.offCap === true || x?.step === 'push' || x?.step === 'issue').length, followups: follow.belt,
-      testSkip: typeof j.testSkip === 'boolean' ? j.testSkip : null, ...(pr ? { landingPr: pr.number, prWait: Math.max(pr.cards, pr.found) } : {}) },
+      testSkip: typeof j.testSkip === 'boolean' ? j.testSkip : null, ...(pr ? { landingPr: pr.number, prWait: Math.max(pr.cards, pr.found) } : {}),
+      remoteCi, ...(repoUrl ? { repoUrl } : {}) },
     needs: [
       ...j.needsYou.waiting.map((x: any): Need => ({ ...card(x), ...timesOf(x), yes: true, text: one(x.sentence), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), ...shotsPart(x) })),
       ...blocked.filter((n: Need) => !n.foreman || n.foreman.ask),
@@ -672,7 +703,7 @@ export const boardOf = (f: Fetched | null, cut: string | null = null, kept: Feed
 // older Board, whose readAt over ssh is the host's date). live: whether this record's own stream is live (defaults to
 // stream.live when an older Board omits it).
 export type Beats = Record<string, { readAt: string; at: string }>
-type ProjectRead = { repo: string; json: unknown; retried?: string[]; readAt?: number | null; beat?: Beats[string]; live?: boolean }
+type ProjectRead = { repo: string; json: unknown; retried?: string[]; readAt?: number | null; beat?: Beats[string]; live?: boolean; repoUrl?: string }
 // A beat dates only the successful read it names, even if a newer feed arrived before the next draw.
 export const confirmedAt = (at: number, why: string, beat?: Beats[string]) =>
   !why && beat && time(beat.readAt) === at ? Math.max(at, time(beat.at) ?? at) : at
@@ -685,7 +716,7 @@ export const parseStream = (text: string): Feed | null => {
   if (!j.records.every((r: any) => r && typeof r === 'object' && typeof r.repo === 'string')) return null
   return { host: one(j.host), local: j.local === true, ssh: one(j.ssh), records: j.records.map((r: any) => ({ repo: r.repo, main: typeof r.main === 'string' ? r.main : '', json: r.snap, readAt: time(r.readAt), clocked: r.clocked === true,
     live: Object.hasOwn(r, 'live') ? r.live === true : j.stream.live === true,
-    beat: j.stream.beats?.[r.repo],
+    beat: j.stream.beats?.[r.repo], repoUrl: httpsRepo(r.repoUrl),
     retried: Array.isArray(r.retried) ? r.retried.flatMap((x: any) => (x && typeof x === 'object' && one(x.card) ? [one(x.card)] : [])) : [] })), live: j.stream.live === true, heardAt: time(j.stream.heardAt), error: one(j.stream.error),
     rebuilding: Array.isArray(j.stream.rebuilding) ? j.stream.rebuilding.flatMap((x: any) => (x && typeof x === 'object' && one(x.repo) && (num(x.lag) ?? -1) >= 0 ? [{ repo: one(x.repo), lag: x.lag as number }] : [])) : [] }
 }
@@ -770,7 +801,7 @@ export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: strin
 // every other record's carry its repo. With no own (this checkout is no record's), every card carries its name.
 const boardFrom = (name: string, records: ProjectRead[], own: string, kept: Feed | null = null, ownAt: OwnAt | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> => {
   const none = (why: string) => ({ snap: null, note: `${CANNOT} (${why})`, notes: [] as string[], host: name })
-  const read = records.map(r => ({ ...r, rec: parseRecord(own && r.repo === own ? '' : r.repo, r.json, r.retried) }))
+  const read = records.map(r => ({ ...r, rec: parseRecord(own && r.repo === own ? '' : r.repo, r.json, r.retried, r.repoUrl) }))
   const failed = read.filter(r => !r.rec)
   if (failed.length === read.length) return none(`${name} gave no snapshot`)
   const notes = failed.map(r => `units: the ${r.repo} snapshot cannot be read`)
@@ -779,7 +810,7 @@ const boardFrom = (name: string, records: ProjectRead[], own: string, kept: Feed
     const old = kept.records.find(x => x.repo === r.repo)
     if (!old) continue
     if (r.repo === own && old.main !== ownAt?.main) own = ''
-    const rec = parseRecord(r.repo === own ? '' : r.repo, old.json, old.retried)
+    const rec = parseRecord(r.repo === own ? '' : r.repo, old.json, old.retried, old.repoUrl)
     if (!rec) continue
     const from = feedFrom(kept, r.repo)
     for (const row of [...rec.needs, ...rec.pipeline]) row.from = from

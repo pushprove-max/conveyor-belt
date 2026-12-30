@@ -1883,3 +1883,67 @@ test('/pulse Weekly field renders Claude, Codex and Antigravity limits in order'
     w.close();
   }
 });
+
+// Bug it catches: Web Pulse omitted the compact remote check warning, View failed run link, or required-check note
+// beside Merge the pull request, failed to send merge-pr, or did not redraw when a new snapshot changed remoteCi.
+test('/pulse Actions tab and dock show remote check warning beside Merge PR, send merge-pr, and refresh in place', async () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    const doc = w.document, sha = 'a3f9c21000000000000000000000000000000001';
+    const runUrl = 'https://github.com/example/app/actions/runs/1002';
+    const posts = [];
+    let feed;
+    mockFeed(w, (s) => { feed = s; });
+    w.fetch = async (url, opts) => {
+      if (url === '/actions.json') return { ok: true, json: async () => JSON.parse(read('actions.json')) };
+      if (url === '/control') { posts.push(JSON.parse(opts.body)); return { ok: true, text: async () => 'ok' }; }
+      throw new Error(`unexpected fetch ${url}`);
+    };
+    startPulse(w);
+    await settle();
+    const data = full(Date.now());
+    const b = data.panels.board.data;
+    b.repoUrl = 'https://github.com/example/app';
+    b.landingPr = { number: 418, url: 'https://github.com/example/app/pull/418', cards: 2 };
+    b.remoteCi = { mode: 'on', sha, names: ['ci-gate'], state: 'red', reason: 'ci-gate failed', url: runUrl, checks: [], unpushed: 0 };
+    feed.emit('snapshot', data);
+    doc.querySelector('[data-tab="actions"]').click();
+    const warn = doc.querySelector('.ci-merge-warn');
+    assert.ok(warn, 'Actions tab must show remote check warning beside Merge PR');
+    assert.equal(warn.dataset.ci, 'red');
+    assert.match(warn.textContent, /Remote checks failed/);
+    assert.match(warn.textContent, /ci-gate failed on a3f9c21\./);
+    assert.match(warn.textContent, /GitHub blocks this only if the check is required there\./);
+    const link = warn.querySelector('a.ci-link');
+    assert.equal(link.textContent, 'View failed run');
+    assert.equal(link.getAttribute('href'), runUrl);
+    const mergeDock = doc.querySelector('#dock [data-act="merge-pr"]');
+    assert.equal(mergeDock.hidden, false);
+    assert.equal(mergeDock.disabled, false);
+    assert.match(mergeDock.title, /Remote checks failed/);
+
+    // Arm and confirm merge-pr from the Actions tab while checks are red.
+    const btn = warn.querySelector('button[data-act="merge-pr"]');
+    btn.click();
+    assert.equal(posts.length, 0);
+    assert.match(doc.querySelector('#notice').textContent, /Remote checks failed/);
+    assert.match(doc.querySelector('#notice').textContent, /GitHub blocks this only if the check is required there\./);
+    btn.click();
+    await settle();
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].action, 'merge-pr');
+    assert.deepEqual(posts[0].args, ['418']);
+
+    // Feed refresh red -> pending -> green updates the warning without reloading.
+    b.remoteCi = { ...b.remoteCi, state: 'pending', url: 'https://github.com/example/app/actions/runs/1003' };
+    feed.emit('panel', { id: 'board', rev: 2, part: data.panels.board });
+    assert.equal(doc.querySelector('.ci-merge-warn').dataset.ci, 'pending');
+    assert.equal(doc.querySelector('.ci-merge-warn a.ci-link').textContent, 'View run');
+    b.remoteCi = { ...b.remoteCi, state: 'green' };
+    feed.emit('panel', { id: 'board', rev: 3, part: data.panels.board });
+    assert.equal(doc.querySelector('.ci-merge-warn'), null);
+    assert.equal(mergeDock.title, '');
+  } finally {
+    w.close();
+  }
+});

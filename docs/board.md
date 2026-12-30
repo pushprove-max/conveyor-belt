@@ -81,12 +81,17 @@ project tag. You can undo Pause or resume a paused project and undo that.
 You cannot undo Resume on a stopped project. To push now, press **Push**
 twice within five seconds. When a landing pull request is open, **Merge PR #\<number\>** appears beside **Push**.
 To merge it, press that button, then **Confirm merge** within five seconds.
+When remote checks are not green, the button tooltip and the confirmation notice show the check status and the note
+"GitHub blocks this only if the check is required there."
 The pane reads `data.js` every 15 seconds if the live feed stops.
 
 On the actions tab, press **p** to pause or resume the selected project and **a** for all projects.
 Press **s** to stop. Check how many cards will return to the queue. If the count changes, confirm again.
 Press **l** to test and push, **n** to push now, **t** to run the full suite or **g** to merge the pull request.
 When a button asks you to confirm, press it again within five seconds. Press **u** while **Undo** shows.
+When remote checks are not green, the actions tab shows the compact check status chip, a run or commit checks link
+when available, and the note "GitHub blocks this only if the check is required there." beside **Merge the pull request**.
+Manual merge stays enabled.
 
 On **Needs**, choose a card to open or fold it. With focus on that card, press **a** to approve,
 **d** to decline, **r** to retry, **f** to fix, **h** to hold or **c** to close it.
@@ -2387,6 +2392,10 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   shows Blocked with no note, and keeps the Undo of the Hold. A landed or shut
   card leaves Needs you. When the Foreman session that wrote the note ends or loses the role, the note goes away
   within five minutes, and a card that is still blocked shows as Blocked again.
+- **Remote checks beside Merge PR.** When a push failure row has an open landing pull request and remote checks are not
+  green, Needs you shows the compact check status chip, the check name and short commit SHA, the note "GitHub blocks
+  this only if the check is required there.", and a **View failed run**, **View run**, or **Open commit checks** link
+  when available. **Merge PR #\<number\>** stays enabled and still merges the pull request when you click it.
 - **Inspect diff.** Blocked cards and visible-change approvals show a collapsed **Inspect diff** fold. Opening it
   shows the same source badge, file-change summary, truncation notice, and patch pane with **Copy diff** as the Card
   Inspector **Diff** tab. The Board reads the patch only when you open the fold, reads the latest patch each time you
@@ -3344,7 +3353,7 @@ for the capability comparison table.
 5. **Landing & push**
    - **Approvals & publishing**: **Approve visible changes**, **Auto-push landed cards**, **Send landed cards to** and
      **Merge pull request**.
-   - **Pre-push verification**: **Test before a push** and **Batch pushes after combined tests**.
+   - **Pre-push verification**: **Test before a push**, **Remote checks** and **Batch pushes after combined tests**.
 6. **Spend & limits**
    - **Usage & dollar guards**: **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude
      use reaches this percent. Beside it, the measure **Used** shows the use now, with a bar.
@@ -3526,12 +3535,21 @@ after combined tests** is on, the test files
 changed by its cards must pass first, when the pack can run one test file at a time ([Merge PR](configuration.md#merge-pr)).
 Beside the choices, the measure **Merged** shows the choice in force, such as "when Conveyor is idle".
 
-**Test before a push** is a switch per project. On, before each push Conveyor runs the test files changed by the
+**Test before a push** is a switch per project, with buttons **Test before push On** and **Test before push Off**. On, before each push Conveyor runs the test files changed by the
 landings since the last push and those that failed in that push. A file that fails holds the push. Off, a push runs no test first, and the tab says
 "off: a push runs no test first". While **Batch pushes after combined tests** is on, its tests still run before each
 push, and the tab says "off: Batch pushes after combined tests is On, so its tests still run before each push". The switch shows the pack's `push.check` (on in a new project) until you change it
 here. Your change goes in the control record and wins over the pack
 ([Which tests a card runs](configuration.md#which-tests-a-card-runs)).
+
+**Remote checks** appears below **Test before a push** when `.conveyor/project.json` configures `push.ci`. It lists
+each configured check name as a pill and shows a green protection chip when `.github/workflows/` is in
+`lint.policy`, or a warning chip noting it is missing from `lint.policy`. Setup offers to add `.github/workflows/` to `lint.policy` when it finds files there and `push.ci` is configured. An admin can switch
+**Remote checks On** or **Remote checks Off** to store a machine-local override in `control.json` without editing
+`.conveyor/project.json`. Non-admins see the switch disabled. When **Remote checks** is Off, idle merge and Release use
+local tests only on this machine. When **Remote checks** is On and a pushed commit's remote checks fail, Conveyor sends
+one Foreman wake for that repository and full commit SHA. It does not wake on pending, unavailable, or off states, and
+it does not repeat the wake for the same commit if checks move through pending or unavailable and fail again.
 
 **Batch pushes after combined tests** is a switch per project, Off by default. Off, Conveyor pushes each card when it
 lands. On, the cards that land wait until the combined run is due. Then Conveyor runs the tests on main, also when
@@ -4181,6 +4199,17 @@ pull request stays open, and GitHub's reason shows above the push buttons ([Merg
 When the GitHub limit of the account is used up, the reason starts with "GitHub's limit for this account is used up;
 it resets at HH:MM", in your Board time zone. Click **Merge the pull request** again after that time.
 
+When `.conveyor/project.json` sets `push.ci`, **Push & Checks** adds a compact **Remote checks** strip inside the
+**Landing PR** card, or in its own row for projects that push directly to `main`. Projects without `push.ci` show no
+strip. Older remote snapshots that omit remote check data show **Unknown**, never **Passed**. The strip shows the state
+chip (**Passed**, **Running**, **Failed**, **Missing**, **Unavailable**, **Off (local only)** or **No push yet**),
+the short commit SHA, and any landed commits not pushed yet. It links to **View run**, **View failed run**,
+**Open commit checks**, or **Change in Rules** when Remote checks is Off. A direct-main project with failed remote
+checks stays visible in the multi-project view. Manual **Merge the pull request** stays clickable in every state. When
+you arm it while remote checks are failed, running, missing or unavailable, an inline warning shows the commit SHA and
+notes that GitHub blocks the merge only if the check is required there. The Board updates the strip automatically when
+the feed refreshes.
+
 ## Release
 
 On Live Floor, **Release** shows one card for each project whose `main` has a `docs/releases/` folder.
@@ -4236,8 +4265,13 @@ Below the version box and any Diff Scan warnings, three numbered steps each have
    the passes of the other files, shows its mode. A full test run in progress shows here too. When **Release** is
    enabled (or waits on the coverage map after a passed suite), the step also says what it does: "Uses the suite that
    passed at <time> on <commit>", or "Runs the suite first (about N min)".
+   When `push.ci` is configured and **Remote checks** is On, Step 2 shows the **Remote checks** strip and stops before
+   running the local suite if remote checks failed on the pushed commit.
 3. **Release** shows what happens to the tag and the GitHub release. When the suite fails, the version box
-   holds the buttons to run the suite again or to release over the failure.
+   holds the buttons to run the suite again or to release over the failure. When `push.ci` is configured, Step 3 shows
+   the **Remote checks** strip for the candidate commit, including an identical-tree landing parent match on a merge
+   commit. Running or failed remote checks refuse the release with a run or commit checks link. **Release without
+   tests** skips both the local full suite and remote checks.
 
 Below the steps, **Open card** shows a fix card. Conveyor runs the suite again when the fixes have landed,
 their commits are on the branch it tests and no other card is open. With no fix card, click **Run full test suite**

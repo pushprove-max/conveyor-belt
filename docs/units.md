@@ -541,6 +541,9 @@ NEEDS YOU
   A stop while Conveyor drafts release notes leaves the last suite result in view.
   Push landed and Run full test suite show only when the project has a full test suite and no
   full run is going on. Then `[ Merge the pull request ]`, only while the rule Land as `pr` has an open pull request.
+  When remote checks are not green (or when an older remote engine omits the remote check status), the row adds the
+  check status, the note "GitHub blocks this only if the check is required there.", and a run or commit checks link
+  when available. `[ Merge the pull request ]` stays available.
   Then `release <version>` with `[ Release without tests ]`, while the project's last release run is not released,
   its version is higher than the newest tag and its release step does not run. It does not show while the ended run
   still holds the release lock as it cleans up.

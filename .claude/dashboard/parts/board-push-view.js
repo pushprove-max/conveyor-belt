@@ -126,22 +126,14 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
     });
     return a;
   }
-  const httpsUrl = (u) => (typeof u === 'string' && /^https:\/\//.test(u) ? u : '');
-  const sha7 = (s) => (typeof s === 'string' && /^[0-9a-f]{7,64}$/i.test(s) ? s.slice(0, 7) : '');
-  const ciNames = (ci) => (Array.isArray(ci.names) ? ci.names.filter((x) => typeof x === 'string' && x.trim()) : []);
+  const { httpsUrl, sha7, ciNames, commitChecksUrl: sharedCommitChecksUrl } = window.DASH_REMOTE_CI;
   const appendCodes = (el, list) => list.forEach((n, i) => { if (i) el.append(', '); el.append(h('code', null, n)); });
   function unpushedCount(d, ci) {
     const n = num(ci.unpushed);
     if (n !== null && n >= 0) return n;
     return Array.isArray(d.unpushed) ? d.unpushed.length : 0;
   }
-  function commitChecksUrl(d, ci) {
-    const direct = httpsUrl(ci.url);
-    if (direct) return direct;
-    const base = httpsUrl(d.repoUrl || d.url).replace(/\/+$/, '');
-    const sha = typeof ci.sha === 'string' && /^[0-9a-f]{7,64}$/i.test(ci.sha) ? ci.sha : '';
-    return base && sha ? `${base}/commit/${sha}` : '';
-  }
+  const commitChecksUrl = (d, ci) => sharedCommitChecksUrl(d.repoUrl || d.url, ci);
   function ciLink(label, href, onClick) {
     if (!href && !onClick) return null;
     const a = h('a', 'ci-link', label);
@@ -299,7 +291,7 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
     note.dataset.ciWarn = ci.state;
     note.append(MERGE_WARN_LEAD[ci.state]);
     if (s) note.append(' on ', h('code', null, s));
-    note.append('. You can still merge if GitHub allows it. GitHub blocks this only if the check is required there.');
+    note.append(`. You can still merge if GitHub allows it. ${window.DASH_REMOTE_CI.REQUIRED_NOTE}`);
     return note;
   }
   return { tiles, commit, progress, laneChip, redFiles, releaseLink, remoteCiStrip, mergeWarnNote, validLandingParent, releaseCiNote };

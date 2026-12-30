@@ -962,6 +962,16 @@ class SnapshotPanelsTest(unittest.TestCase):
         self.assertEqual(panels["board"]["data"]["remoteCi"], ci_red)
         self.assertEqual(panels["board"]["data"]["checkRuns"][0]["name"], "suite")
         self.assertEqual(panels["board"]["data"]["others"]["p1"]["remoteCi"]["state"], "unknown")
+        # Needs You push failures with an open landing PR carry normalized remoteCi (unknown for older SSH engine).
+        snap0["health"]["landingPr"] = {"number": 418, "url": "https://github.com/o/r/pull/418", "cards": 1}
+        snap0["needsYou"]["blocked"] = [{"card": "c-pf-0", "issue": 0, "push": True, "reason": "hook failed"}]
+        conv["records"][1]["snap"]["health"]["landingPr"] = {"number": 419, "url": "https://github.com/o/r2/pull/419", "cards": 1}
+        conv["records"][1]["snap"]["needsYou"]["blocked"] = [{"card": "c-pf-1", "issue": 0, "push": True, "reason": "hook failed"}]
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        panels = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt)))["panels"]
+        ny_push = {row["card"]: row for row in panels["needs"]["data"]["cards"]["blocked"] if row.get("push")}
+        self.assertEqual(ny_push["c-pf-0"]["remoteCi"], ci_red)
+        self.assertEqual(ny_push["c-pf-1"]["remoteCi"]["state"], "unknown")
         # Belt push rows carry remoteCi and control.pushCi separately from local checkRun.
         pushes = {row["repo"]: row for row in panels["belt"]["data"]["pushes"]}
         self.assertEqual(pushes["p0"]["remoteCi"], ci_red)

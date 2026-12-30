@@ -96,7 +96,7 @@ def _collect_live_needs(records):
         for x in snap_b:
             if nw_b is None or g(x, "push") is True or g(x, "card") in nw_b:
                 lp_num = g(r, "snap", "health", "landingPr", "number")
-                item = {**x, "landingPr": g(r, "snap", "health", "landingPr")} if g(x, "push") is True and lp_num else x
+                item = {**x, "landingPr": g(r, "snap", "health", "landingPr"), "remoteCi": _remote_ci_of(r)} if g(x, "push") is True and lp_num else x
                 blocked.append(_skips(_tag(item, r), r))
         if now is not None:
             sw_ids = {g(x, "card") for x in snap_w}

@@ -7,16 +7,21 @@
 // the pane's own, as the Board keeps its own.
 import { fmtSec } from './elements'
 import { stoppedOf } from './sources'
-import type { Need, Pipeline, Snap, Suite } from './sources'
+import type { Loop, Need, Pipeline, Snap, Suite } from './sources'
 // The Board's one source of when Release without tests is offered and for which version (skipOf()), and of a version
 // not above a release tag (notAbove()): it sets DASH_RELEASE_SKIP.
 import '../.claude/dashboard/parts/release-skip.js'
 // The shared first-sentence rule used by the Board's parts/app-track.js (firstSentence()): it sets DASH_SENTENCE.
 import '../.claude/dashboard/parts/app-sentence.js'
+// The shared remote check warning and link rules (ciWarning(), ciWarningText()): it sets DASH_REMOTE_CI.
+import '../.claude/dashboard/parts/remote-ci.js'
 const { skipOf, notAbove, VERSION } = (globalThis as unknown as { DASH_RELEASE_SKIP: {
   skipOf: (run: Suite | null, typed: string, tag: string) => { version: string; why: string } | null
   notAbove: (version: string, tag: string) => boolean; VERSION: RegExp } }).DASH_RELEASE_SKIP
 const { firstSentence } = (globalThis as unknown as { DASH_SENTENCE: { firstSentence: (s: string) => string } }).DASH_SENTENCE
+const { ciWarning, ciWarningText } = (globalThis as unknown as { DASH_REMOTE_CI: {
+  ciWarning: (ci: Loop['remoteCi'], repoUrl?: string) => { chip: string; text: string; note: string; linkLabel: string; url: string } | null
+  ciWarningText: (w: { chip: string; text: string; note: string; linkLabel: string; url: string } | null) => string } }).DASH_REMOTE_CI
 
 export type Def = { id: string; presses: 1 | 2; undo: string | null; key: string | null }
 // One button: its address (addr, unique in the tab), the action id and the arguments sent with it, the project it
@@ -174,7 +179,8 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
         ...(full ? [act('push-landed', 'full-test-push', own, 'Push landed', 'run the full suite, then push', 'Push landed started: the full suite runs, then the push.')] : []),
         act('push-now', 'push-now', own, 'Push now', 'push now, with no full suite run', 'Push now started.')] : [] },
       { addr: 'full-test', lead: 'full test suite', tail: result, acts: full ? [act('full-test', 'full-test', own, 'Run full test suite', 'run the full suite', 'The full test suite started.')] : [] },
-      ...(loop.landingPr ? [{ addr: 'merge', lead: `pull request #${loop.landingPr} · ${loop.prWait ?? 0}`, tail: '',
+      ...(loop.landingPr ? [{ addr: 'merge', lead: `pull request #${loop.landingPr} · ${loop.prWait ?? 0}`,
+        tail: ciWarningText(ciWarning(loop.remoteCi, loop.repoUrl)),
         // The button's address names the pull request, so a first press for one never arms Merge for the next.
         acts: [act(`merge-pr:${loop.landingPr}`, 'merge-pr', own, 'Merge the pull request', `merge pull request #${loop.landingPr}`, `Merge sent for pull request #${loop.landingPr}.`, [String(loop.landingPr)])] }] : []),
       // Release without tests (rel, above). The version is checked again where the act runs (control_cli.py, the
