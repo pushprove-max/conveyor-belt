@@ -829,6 +829,40 @@ class Full(unittest.TestCase):
         self.assertEqual(got["cost"], {"unpriced": [{"time": "b", "n": 2}, {"time": "a", "n": 1}, {"time": "a", "n": 3}], "replay": {"model": "m"}})
         self.assertEqual([got[k] for k in ("declined", "declinedRest", "reviewerRates", "selfheals", "prices", "standing", "pushCheck", "lintCommands")],
                          [[1], [2], "rr", "sh", "pr", ["asked-fix"], False, [{"run": "x", "files": ["*.sh"]}]])
+        self.assertEqual((got["packPushCi"], got["ciWorkflowProtected"], got["remoteCi"]["state"]), (None, False, "unknown"))
+
+    def test_ciparts_workflow_protection(self):
+        """Bug caught: ciWorkflowProtected misreported single-file specs, negated pathspecs, or unreadable packs as protected."""
+        with tempfile.TemporaryDirectory() as st:
+            for policy, want in (
+                ([".github/workflows"], True),
+                ([".github/workflows/"], True),
+                ([".github/workflows/**"], True),
+                ([".github/workflows/*"], True),
+                ([":(glob).github/workflows/**"], True),
+                ([":(glob).github/workflows/*"], False),
+                ([".github/workflows/**", ":(exclude).github/workflows/deploy.yml"], False),
+                ([".github/workflows", ":!*.yml"], False),
+                ([".github/workflows", ":/!.github/workflows"], False),
+                ([".github/workflows", ":^/.github/workflows"], False),
+                ([".github/workflows", ":(exclude,icase).GITHUB/workflows/ci.yml"], False),
+                ([".github/workflows", ":(exclude,glob)**/*.yml"], False),
+                ([".github/workflows", ":(exclude,glob).github/w*"], False),
+                ([".github/workflows", ":(literal,exclude).github/workflows"], False),
+                ([".github/workflows", ":!"], False),
+                ([".github/workflows", ":(exclude,attr:text)x"], False),
+                ([".github/workflows", ":(exclude,glob)*.yml"], True),
+                ([".github/workflows", ":!docs/**"], True),
+                ([".github/workflows", ":^foo"], True),
+                ([".github/workflows/ci.yml"], False),
+                ([":!.github/workflows"], False),
+                ([], False),
+            ):
+                f = F(st, pack={"push.ci": ["Gate"], "lint.policy": policy})
+                self.assertEqual(snaptail.ciparts(f), (["Gate"], want), policy)
+            bad = F(st, pack={})
+            with mock.patch.object(bad, "get", side_effect=snaptail.PackError("unreadable")):
+                self.assertEqual(snaptail.ciparts(bad), (None, False))
 
     def test_columns_for_moved(self):
         """Bug caught: the sight moved.json is dated by says nothing of what keeps an issue in Held: other (besides

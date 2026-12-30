@@ -34,6 +34,7 @@ class PushFeed(unittest.TestCase):
                     openissues() { echo '[]'; }
                     flakyreopened() { :; }
                     _tracker_type() { echo linear; }
+                    cifeedsync() { :; }
                     prsync() { exit 124; }
                     github "$2"
                 """, "bash", writer, command[-1]])
@@ -45,6 +46,27 @@ class PushFeed(unittest.TestCase):
             self.assertEqual(issues.read_text(), "[]\n")
             self.assertEqual(issues.stat().st_mtime, 100)
             self.assertIn("after the issue list was saved", send.call_args.kwargs["error"])
+
+    def test_ci_feed_change_triggers_refresh_and_identical_poll_stays_quiet(self):
+        """Bug caught: watch.py omitted 'ci' from github_files(), so remote CI state changes did not trigger a snapshot refresh."""
+        with tempfile.TemporaryDirectory() as root:
+            stream = watch.Stream(root, str(Path(root) / "cards"), root)
+            self.addCleanup(shutil.rmtree, stream.github)
+            ci_path = Path(stream.github) / "ci"
+            payload = {"mode": "on", "sha": "a" * 40, "names": ["Gate"], "state": "green",
+                       "reason": "all 1 check(s) passed", "url": "https://github.com/o/r/runs/1", "checks": [], "unpushed": 0}
+            ci_path.write_text(json.dumps(payload) + "\n")
+            with mock.patch.object(subprocess, "run") as run:
+                self.assertFalse(stream.read_github())
+                run.assert_called_once()
+
+            def flip_ci(_cmd, **_kw):
+                updated = {**payload, "state": "red", "reason": "Gate (ci: failure)"}
+                ci_path.write_text(json.dumps(updated) + "\n")
+                return mock.Mock(returncode=0)
+
+            with mock.patch.object(subprocess, "run", side_effect=flip_ci):
+                self.assertTrue(stream.read_github())
 
     def test_push_changes_reach_the_feed_within_five_seconds_without_a_build(self):
         folder = tempfile.TemporaryDirectory()

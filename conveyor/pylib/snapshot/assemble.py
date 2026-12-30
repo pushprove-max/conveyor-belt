@@ -240,7 +240,7 @@ def liveprojection(i, k):
              now if any(timerates.livestep(c, now) for c in i["all"][0] if c.get("live")) else None,
              sum((jqv.iso_epoch(r["time"]) or 0) >= now - 7 * 86400 for r in i["lim"]),
              sum(fromdate(r["time"]) + i["wait"] > now for r in i["pu"] if r.get("step") == "pushed"))
-    fields = ("repo", "landingPr", "unpushed", "pushError", "pushFails", "pushFailingSince", "loop", "state",
+    fields = ("repo", "landingPr", "remoteCi", "unpushed", "pushError", "pushFails", "pushFailingSince", "loop", "state",
               "engineStopped", "before", "guard", "trackerType", "room", "only", "nowMax", "blocked", "waiting")
     push = jqv.g(h, "pushing", "cards"), jqv.g(h, "pushing", "stale")
     key = k.revs.get("live"), clock, push, {**i, "hs": tuple(h.get(name) for name in fields)}

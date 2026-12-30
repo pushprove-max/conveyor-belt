@@ -185,6 +185,7 @@ snapask() { # <since> [nowait]
     # The landing pull request's state, as github() brings it: health skips prsync() under a feed (lib/views.sh), so a
     # Foreman polling snapshots with no Board would never see a merge on GitHub (t_prmergedsnap).
     prsync
+    cifeedsync "$SNAPGH" || exit 1
     hostclis due >/dev/null 2>&1 || :
     local c CTL_V; if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi
     [ "$(jq -r '(.guard // .guard5h)' <<<"$c" 2>/dev/null)" = null ] || guardread "$c" ask > /dev/null 2>&1 || :

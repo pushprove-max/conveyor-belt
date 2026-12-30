@@ -282,6 +282,18 @@ status_to_json() { # <snapshot json> <now epoch>
         belt: $belt,
         queue: $queue,
         unpushedCount: (if $h.pushing.unknown != null or $h.unpushed == null then null else ($h.unpushed | length) end),
+        remoteCi: (((.remoteCi | objects) // ($h.remoteCi | objects) // null) as $rci
+          | if $ctl != null and $ctl.pushCi == false then {mode: "off"}
+            elif $ctl != null and $ctl.pushCi == true and ($rci != null and ($rci.mode == "off" or $rci.mode == "unconfigured")) then
+              {mode: "unknown", state: "unknown",
+               reason: (if (has("packPushCi") and (.packPushCi == null or .packPushCi == []))
+                        then "control push-ci is on, but .conveyor/project.json sets no push.ci"
+                        else "remote CI status has not been collected yet" end)}
+            elif $ctl != null and $ctl.pushCi == null and ($rci != null and $rci.mode == "off") then
+              (if (has("packPushCi") and (.packPushCi == null or .packPushCi == []))
+               then {mode: "unconfigured"}
+               else {mode: "unknown", state: "unknown", reason: "remote CI status has not been collected yet"} end)
+            else $rci end),
         needsYou: {
           count: ($items | length),
           items: $items
@@ -325,6 +337,20 @@ status_format_text() { # <status json>
       ("queue: \(.queue.ready) ready, \(.queue.waiting) waiting, \(.queue.held) held"
         + (if .queue.openKnown then "" else " (open issues unknown)" end)
         + "; unpushed: \(.unpushedCount // "unknown")"),
+      (select(.remoteCi != null and .remoteCi.mode != "unconfigured")
+        | .remoteCi as $ci
+        | if $ci.mode == "off" then "remote ci: off (local only)"
+          elif $ci.mode == "unknown" then "remote ci: unknown" + (if ($ci.reason // "") != "" then " (\($ci.reason))" else "" end)
+          elif ($ci.sha // "") == "" then
+            if ($ci.state // "") == "none" and (($ci.reason // "") == "" or $ci.reason == "no push yet") then
+              "remote ci: none (no push yet)"
+            else "remote ci: \($ci.state // "unknown")" + (if ($ci.reason // "") != "" then ": \($ci.reason)" else "" end)
+            end
+          else "remote ci: \($ci.state // "unknown") on \($ci.sha | shortsha)"
+            + (if ($ci.reason // "") != "" then ": \($ci.reason)" else "" end)
+            + (if (($ci.unpushed | numbers) // 0) > 0 then " (\($ci.unpushed) unpushed)" else "" end)
+            + (if ($ci.url // "") != "" then " (\($ci.url))" else "" end)
+          end),
       ("belt: \(.belt | length) active"),
       (.belt[] | "  \(cardref) [\(.step // "?")] \(.elapsedSec | took) \(.model // "-") \(.title | gsub("\\s+"; " ") | .[0:60])"),
       ("needs you: \(.needsYou.count)"),

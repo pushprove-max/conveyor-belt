@@ -5,6 +5,7 @@ declinedRest, reviewerRates, selfheals, prices, standing, pushCheck, lintCommand
 testActions, tests and testMap (tests.py; tests.settings.survey, tests.suitePlan and tests.suiteNow: suite.py), bench
 (bench.py), and cost.unpriced's order, then HISTORY with historySum, metrics.steps, landedUsd and landedEstimate, and
 the cuts of landed, branches (lanekeys()) and pushedCards. The comments there say what each part means."""
+import fnmatch
 import glob
 import hashlib
 import os
@@ -12,7 +13,7 @@ import re
 import sys
 
 from .. import locks
-from . import procs
+from . import healthin, procs
 from .declined import declined, reviewerrates
 from .facts import PackError, lastline, readjson, readtext, writeatomic
 from .heals import healssnap
@@ -181,6 +182,108 @@ def packparts(f):
     return (None if sk == "" else sk), ({"true": True, "false": False}.get(pc)), lc
 
 
+def _exclude_hits_workflows(raw_spec):
+    """True when a git exclude pathspec can exclude any path inside .github/workflows (fail closed on unknown syntax)."""
+    spec = raw_spec.strip()
+    if not spec:
+        return False
+    is_exclude = False
+    is_glob = False
+    is_literal = False
+    rest = spec
+    if spec.startswith(":("):
+        if ")" not in spec:
+            return True
+        magic, rest = spec[2:].split(")", 1)
+        toks = [t.strip().lower() for t in magic.split(",") if t.strip()]
+        is_exclude = "exclude" in toks
+        if not is_exclude:
+            return False
+        if any(t not in ("exclude", "top", "glob", "literal", "icase") for t in toks):
+            return True
+        is_glob = "glob" in toks
+        is_literal = "literal" in toks
+    elif spec.startswith(":"):
+        i = 1
+        while i < len(spec) and spec[i] in "/!^":
+            i += 1
+        magic_short = spec[1:i]
+        is_exclude = "!" in magic_short or "^" in magic_short
+        if not is_exclude:
+            return False
+        rest = spec[i + 1:] if i < len(spec) and spec[i] == ":" else spec[i:]
+    else:
+        return False
+    p = rest.removeprefix("./").rstrip("/").lower()
+    if not p:
+        return True
+    if is_literal:
+        return p in (".github", ".github/workflows") or p.startswith(".github/workflows/")
+    if "\\" in p or ".." in p.split("/"):
+        return True
+    if is_glob and "**" not in p:
+        segs = p.split("/")
+        s0 = segs[0].replace("[^", "[!")
+        if not fnmatch.fnmatchcase(".github", s0):
+            return False
+        if len(segs) == 1:
+            return True
+        s1 = segs[1].replace("[^", "[!")
+        return fnmatch.fnmatchcase("workflows", s1)
+    lit = re.split(r"[*?[]", p, maxsplit=1)[0]
+    return ".github/workflows/".startswith(lit) or lit.startswith(".github/workflows/")
+
+
+def _workflow_protected(f):
+    """True only when lint.policy covers the .github/workflows folder with no exclusion touching it."""
+    try:
+        pol = f.get("lint.policy")
+    except PackError:
+        return False
+    if not isinstance(pol, list):
+        return False
+    covered = False
+    for raw in pol:
+        if not isinstance(raw, str):
+            continue
+        spec = raw.strip()
+        if not spec:
+            continue
+        if _exclude_hits_workflows(spec):
+            return False
+        if spec.startswith(":("):
+            if ")" not in spec:
+                continue
+            magic, rest = spec[2:].split(")", 1)
+            toks = [t.strip().lower() for t in magic.split(",") if t.strip()]
+            if "exclude" in toks:
+                continue
+            if not toks or any(t not in ("top", "glob") for t in toks):
+                continue
+            is_glob = "glob" in toks
+            spec = rest
+        elif spec.startswith(":"):
+            continue
+        else:
+            is_glob = False
+        spec = spec.removeprefix("./").rstrip("/")
+        if spec in (".github", ".github/workflows", ".github/**", ".github/workflows/**") or (
+            not is_glob and spec in (".github/*", ".github/workflows/*")
+        ):
+            covered = True
+    return covered
+
+
+def ciparts(f):
+    """(packPushCi, ciWorkflowProtected) of the pack: push.ci string list (or None) and lint.policy workflow cover."""
+    try:
+        pc = f.get("push.ci")
+    except PackError:
+        pc = None
+    pack_ci = list(pc) if isinstance(pc, list) and all(isinstance(x, str) for x in pc) else None
+    return pack_ci, _workflow_protected(f)
+
+
 def suitein(t, sp):
     """tests with its settings.survey, patternScan, suitePlan and suiteNow (sp's, with weeklyCardCost from t's cached
     _weeklyCardCost), as the shell puts them in: none in a tests of null, and none with no sp (_weeklyCardCost is
@@ -255,6 +358,8 @@ def full(f, r, dec, rr, sh, pr, mv, tp=None, sp=None):
     if not isinstance(un, list):
         raise JqError("cost.unpriced is no list")
     r["cost"]["unpriced"] = [x for grp in group_by(un, lambda x: g(x, "time"))[::-1] for x in grp]
+    r["packPushCi"], r["ciWorkflowProtected"] = ciparts(f)
+    r["remoteCi"] = healthin.normalize_remote_ci(g(r, "health", "remoteCi"))
     return r
 
 

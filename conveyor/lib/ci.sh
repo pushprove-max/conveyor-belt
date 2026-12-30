@@ -200,3 +200,78 @@ print("ok:GitHubForge")
     "use a GitHub/GHES remote, remove push.ci from .conveyor/project.json, or run conveyor.sh control push-ci off on this machine"
   return 1
 }
+
+_ci_write_feed() { # <dir> <json>
+  local d=$1 json=$2 tmp=$1/ci.new
+  printf '%s\n' "$json" > "$tmp" && mv -f "$tmp" "$d/ci" || { rm -f "$tmp"; return 1; }
+}
+
+_ci_unpushed() { # <sha>
+  local sha=$1 n=''
+  [ -n "$sha" ] && [ -n "${BRANCH:-}" ] || { printf 'null\n'; return 0; }
+  n=$(git -C "$MAIN" rev-list --count "refs/heads/$BRANCH" --not "$sha" 2>/dev/null) || n=''
+  [[ $n =~ ^[0-9]+$ ]] && printf '%s\n' "$n" || printf 'null\n'
+}
+
+_ci_feed_unavail() { # <dir> <sha> <names_json> <reason> <unpushed_json>
+  local json
+  json=$(jq -cn --arg s "$2" --argjson n "$3" --arg r "$4" --argjson u "$5" \
+    '{mode: "on", sha: $s, names: $n, state: "unavailable", reason: $r, url: "", checks: [], unpushed: $u}') || return 1
+  _ci_write_feed "$1" "$json"
+}
+
+# Write the timestamp-free remote CI feed file <dir>/ci atomically (never deleting it, so snapfed() keeps in-flight
+# snapshots). Keyed strictly to pushed(); off and unconfigured modes make zero CI API calls.
+cifeedsync() { # <dir>
+  local d=$1 ctlv='' names='' len=0 sha='' unp=null ci='' json=''
+  ctlv=$(cictl) || {
+    sha=$(pushed 2>/dev/null) || sha=''
+    unp=$(_ci_unpushed "$sha")
+    names=$(cipack 2>/dev/null) || names='[]'
+    _ci_feed_unavail "$d" "$sha" "$names" "cannot read control.pushCi; treating remote CI checks as unavailable" "$unp"
+    return
+  }
+  if [ "$ctlv" = false ]; then
+    _ci_write_feed "$d" '{"mode":"off"}'
+    return
+  fi
+  names=$(cipack) || {
+    sha=$(pushed 2>/dev/null) || sha=''
+    unp=$(_ci_unpushed "$sha")
+    _ci_feed_unavail "$d" "$sha" '[]' "cannot read push.ci from .conveyor/project.json; treating remote CI checks as unavailable" "$unp"
+    return
+  }
+  len=$(jq 'length' <<<"$names" 2>/dev/null) || {
+    sha=$(pushed 2>/dev/null) || sha=''
+    unp=$(_ci_unpushed "$sha")
+    _ci_feed_unavail "$d" "$sha" '[]' "cannot parse push.ci from .conveyor/project.json" "$unp"
+    return
+  }
+  if [ "$len" = 0 ]; then
+    if [ "$ctlv" = true ]; then
+      sha=$(pushed 2>/dev/null) || sha=''
+      unp=$(_ci_unpushed "$sha")
+      _ci_feed_unavail "$d" "$sha" '[]' "control push-ci is on, but .conveyor/project.json sets no push.ci" "$unp"
+      return
+    fi
+    _ci_write_feed "$d" '{"mode":"unconfigured"}'
+    return
+  fi
+  sha=$(pushed 2>/dev/null) || sha=''
+  if [ -z "$sha" ]; then
+    json=$(jq -cn --argjson n "$names" \
+      '{mode: "on", sha: "", names: $n, state: "none", reason: "no push yet", url: "", checks: [], unpushed: null}') || return 1
+    _ci_write_feed "$d" "$json"
+    return
+  fi
+  unp=$(_ci_unpushed "$sha")
+  ci=$(cicheck "$sha" "$names") || {
+    _ci_feed_unavail "$d" "$sha" "$names" "cannot check remote CI state" "$unp"
+    return
+  }
+  json=$(jq -cn --arg s "$sha" --argjson n "$names" --argjson ci "$ci" --argjson u "$unp" \
+    '{mode: "on", sha: (if ($ci.sha // "") != "" then $ci.sha else $s end), names: $n,
+      state: ($ci.state // "unavailable"), reason: ($ci.reason // ""), url: ($ci.url // ""),
+      checks: ($ci.checks // []), unpushed: $u}') || return 1
+  _ci_write_feed "$d" "$json"
+}

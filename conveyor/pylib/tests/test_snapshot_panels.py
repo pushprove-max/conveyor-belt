@@ -927,6 +927,42 @@ class SnapshotPanelsTest(unittest.TestCase):
             os.mkfifo(fifo)
             self.assertIsNone(snapshot_panels._read_regular_json(fifo, reject_symlink=True))
 
+    def test_remote_ci_projected_separately_and_missing_defaults_to_unknown(self):
+        """Bug caught: panels dropped remoteCi, mixed it into local checkRun/checkRuns, or omitted unknown fallback for older SSH engines."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        ci_red = {"mode": "on", "sha": "b" * 40, "names": ["Gate"], "state": "red",
+                  "reason": "Gate (ci: failure)", "url": "https://github.com/o/r/runs/9", "checks": [], "unpushed": 2}
+        local_cr = {"name": "suite", "done": 1, "all": 2, "counts": {"passed": 1, "failed": 0, "running": 1, "queued": 0, "reused": 0}}
+        snap0 = conv["records"][0]["snap"]
+        snap0["remoteCi"] = ci_red
+        snap0["packPushCi"] = ["Gate"]
+        snap0["ciWorkflowProtected"] = True
+        snap0["control"]["pushCi"] = True
+        snap0["checkRun"] = local_cr
+        # Record 1 simulates an older remote SSH engine omitting remoteCi completely.
+        conv["records"][1]["snap"].pop("remoteCi", None)
+        conv["records"][1]["snap"].get("health", {}).pop("remoteCi", None)
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        panels = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt)))["panels"]
+        # Board keeps local checkRuns separate from remoteCi.
+        self.assertEqual(panels["board"]["data"]["remoteCi"], ci_red)
+        self.assertEqual(panels["board"]["data"]["checkRuns"][0]["name"], "suite")
+        self.assertEqual(panels["board"]["data"]["others"]["p1"]["remoteCi"]["state"], "unknown")
+        # Belt push rows carry remoteCi and control.pushCi separately from local checkRun.
+        pushes = {row["repo"]: row for row in panels["belt"]["data"]["pushes"]}
+        self.assertEqual(pushes["p0"]["remoteCi"], ci_red)
+        self.assertEqual(pushes["p0"]["control"]["pushCi"], True)
+        self.assertEqual(pushes["p0"]["checkRun"]["name"], "suite")
+        self.assertEqual(pushes["p1"]["remoteCi"]["state"], "unknown")
+        # Release records carry remoteCi (unknown for older remote SSH engine).
+        rel = {row["repo"]: row for row in panels["release"]["data"]["records"]}
+        self.assertEqual(rel["p0"]["remoteCi"], ci_red)
+        self.assertEqual(rel["p1"]["remoteCi"]["state"], "unknown")
+        # Rules carry remoteCi, packPushCi, and ciWorkflowProtected.
+        rules = panels["rules"]["data"]
+        self.assertEqual((rules["remoteCi"], rules["packPushCi"], rules["ciWorkflowProtected"]), (ci_red, ["Gate"], True))
+        self.assertEqual(rules["others"]["p1"]["remoteCi"]["state"], "unknown")
+
 
 if __name__ == "__main__":
     unittest.main()

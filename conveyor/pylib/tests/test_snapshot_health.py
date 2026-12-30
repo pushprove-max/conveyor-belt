@@ -813,5 +813,52 @@ class RefreshMode(unittest.TestCase):
             self.assertEqual(snap2["health"]["landingMerged"]["cards"], [old_card])
 
 
+class RemoteCi(unittest.TestCase):
+    def test_remoteci_modes_and_fail_closed_validation(self):
+        """Bug caught: missing, malformed, or green-without-SHA CI feeds reported green, or stale ci files overrode control.pushCi or push.ci."""
+        with tempfile.TemporaryDirectory() as d:
+            gh_dir = os.path.join(d, "gh")
+            os.makedirs(gh_dir)
+            fake_f = mock.Mock(github=gh_dir)
+            ci_file = os.path.join(gh_dir, "ci")
+            good = {"mode": "on", "sha": "a" * 40, "names": ["Gate"], "state": "green",
+                    "reason": "ok", "url": "https://github.com/o/r/runs/1", "checks": [], "unpushed": 1}
+            # Missing feed with push.ci configured -> unknown (never green).
+            fake_f.get.return_value = ["Gate"]
+            self.assertEqual(healthin.remoteci(fake_f, {})["state"], "unknown")
+            # Missing feed with push.ci unset -> unconfigured; with pushCi false -> off; with pushCi true -> unknown.
+            fake_f.get.return_value = None
+            self.assertEqual(healthin.remoteci(fake_f, {}), {"mode": "unconfigured"})
+            self.assertEqual(healthin.remoteci(fake_f, {"pushCi": False}), {"mode": "off"})
+            self.assertEqual(healthin.remoteci(fake_f, {"pushCi": True})["state"], "unknown")
+            # control.pushCi and push.ci take precedence over a stale cached ci file.
+            with open(ci_file, "w", encoding="utf-8") as fh:
+                json.dump(good, fh)
+            fake_f.get.return_value = ["Gate"]
+            self.assertEqual(healthin.remoteci(fake_f, {}), good)
+            self.assertEqual(healthin.remoteci(fake_f, {"pushCi": False}), {"mode": "off"})
+            fake_f.get.return_value = None
+            self.assertEqual(healthin.remoteci(fake_f, {}), {"mode": "unconfigured"})
+            # Stale cached off/unconfigured file contradicts configured push.ci or control.pushCi true -> unknown.
+            fake_f.get.return_value = ["Gate"]
+            for stale in ({"mode": "off"}, {"mode": "unconfigured"}):
+                with open(ci_file, "w", encoding="utf-8") as fh:
+                    json.dump(stale, fh)
+                self.assertEqual(healthin.remoteci(fake_f, {})["state"], "unknown", stale)
+                self.assertEqual(healthin.remoteci(fake_f, {"pushCi": True})["state"], "unknown", stale)
+            # normalize_remote_ci still passes through off/unconfigured verbatim for remote snapshots.
+            self.assertEqual(healthin.normalize_remote_ci({"mode": "off"}), {"mode": "off"})
+            self.assertEqual(healthin.normalize_remote_ci({"mode": "unconfigured"}), {"mode": "unconfigured"})
+            # Corrupt JSON or green without sha -> unavailable, never green.
+            for bad in ("{not json", json.dumps({**good, "sha": ""}), json.dumps({**good, "state": "passed"}),
+                        json.dumps({**good, "unpushed": True})):
+                with open(ci_file, "w", encoding="utf-8") as fh:
+                    fh.write(bad)
+                got = healthin.remoteci(fake_f, {})
+                self.assertEqual(got["state"], "unavailable", bad)
+            self.assertEqual(healthin.normalize_remote_ci(None)["state"], "unknown")
+            self.assertEqual(healthin.normalize_remote_ci({"mode": "bogus"})["state"], "unknown")
+
+
 if __name__ == "__main__":
     unittest.main()

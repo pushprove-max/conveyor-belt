@@ -224,3 +224,54 @@ t_pushcidoctor() {
   [ "$rc" = 0 ] && grep -qF 'ok:push.ci is disabled on this machine' <<<"$out" \
     || fail "cidoctor still failed after control push-ci off (none): rc=$rc $out"
 }
+
+# Bug caught: github() and snapask() skipped CI feed outside _tracker_type==github, deleted $SNAPGH/ci on off/unconfigured,
+# wrote a polling timestamp breaking snapghsum(), or queried CI API when disabled or unconfigured.
+t_pushcifeeds() {
+  local feed=$T/$CASE/feed sha sum1 sum2
+  setup '[]'; pci_stubs
+  mkdir -p "$feed"
+  sha=$(git -C "$R" rev-parse HEAD)
+  printf '%s origin main\n' "$sha" > "$ST/pushed"
+  # 1. Unconfigured pack writes {mode: "unconfigured"} with zero CI API calls.
+  : > "$STUB/ci-calls"
+  CONVEYOR_GITHUB='' loop github "$feed" >/dev/null 2>&1 || fail "github() failed (unconfigured)"
+  [ "$(jq -c . "$feed/ci")" = '{"mode":"unconfigured"}' ] && [ ! -s "$STUB/ci-calls" ] \
+    || fail "github() unconfigured ci feed wrong or called API: $(cat "$feed/ci") calls=$(cat "$STUB/ci-calls")"
+  # 2. Enabled pack on a Linear tracker project still writes CI feed via BOTH github() and snapask().
+  tune '.tracker = {"type":"linear","team":"ENG"} | .push.ci = ["Gate"]'
+  pci_set "$sha" green https://github.com/o/r/runs/41
+  git -C "$R" commit -q --allow-empty -m 'unpushed local commit'
+  CONVEYOR_GITHUB='' loop github "$feed" >/dev/null 2>&1 || fail "github() failed (linear)"
+  jq -e --arg s "$sha" '
+    .mode == "on" and .sha == $s and .names == ["Gate"] and .state == "green"
+    and .unpushed == 1 and (has("checkedAt") | not) and (has("readAt") | not)
+  ' "$feed/ci" >/dev/null || fail "github() linear ci feed mismatch: $(cat "$feed/ci")"
+  # Snapghsum stays identical across an unchanged second poll.
+  sum1=$(GITHUB=$feed la_eng eval 'SNAPGH=$ST/snapgh; eval "$(sed -n "/^snapghsum()/,/^}/p" "$HERE/commands/snapshot.sh")"; snapghsum')
+  CONVEYOR_GITHUB='' loop github "$feed" >/dev/null 2>&1 || fail "github() second poll failed"
+  sum2=$(GITHUB=$feed la_eng eval 'SNAPGH=$ST/snapgh; eval "$(sed -n "/^snapghsum()/,/^}/p" "$HERE/commands/snapshot.sh")"; snapghsum')
+  [ -n "$sum1" ] && [ "$sum1" = "$sum2" ] || fail "unchanged ci poll changed snapghsum: $sum1 vs $sum2"
+  # snapask() through real `conveyor.sh snapshot --fresh` writes the same CI feed into $ST/snapgh/ci for Linear tracker.
+  : > "$STUB/ci-calls"
+  rm -rf "$ST/snapgh"
+  CONVEYOR_GITHUB='' loop snapshot --fresh >/dev/null 2>&1 || fail "snapshot --fresh failed (linear)"
+  [ -f "$ST/snapgh/ci" ] || fail "snapask() did not write \$SNAPGH/ci"
+  jq -e --arg s "$sha" '.mode == "on" and .sha == $s and .state == "green" and .unpushed == 1' "$ST/snapgh/ci" >/dev/null \
+    || fail "snapask() ci feed mismatch: $(cat "$ST/snapgh/ci")"
+  # Snapshots expose remoteCi, packPushCi, and ciWorkflowProtected separately from checkRun.
+  jq -e --arg s "$sha" '.remoteCi.mode == "on" and .remoteCi.sha == $s and .remoteCi.state == "green" and .packPushCi == ["Gate"] and .ciWorkflowProtected == false' \
+    "$ST/snapshot.json" >/dev/null || fail "snapshot.json remoteCi/packPushCi/ciWorkflowProtected mismatch"
+  # 3. Turning push-ci off replaces ci feed atomically with {mode: "off"} (never deletes) and makes zero API calls.
+  loop control push-ci off >/dev/null || fail "control push-ci off failed"
+  : > "$STUB/ci-calls"
+  CONVEYOR_GITHUB='' loop github "$feed" >/dev/null 2>&1 || fail "github() failed (off)"
+  [ -f "$feed/ci" ] && [ "$(jq -c . "$feed/ci")" = '{"mode":"off"}' ] && [ ! -s "$STUB/ci-calls" ] \
+    || fail "github() off did not write {mode:off} with zero API calls: $(cat "$feed/ci" 2>/dev/null) calls=$(cat "$STUB/ci-calls")"
+  # 4. Enabled with no pushed() yet writes state=none with zero API calls.
+  loop control push-ci on >/dev/null && rm -f "$ST/pushed"
+  : > "$STUB/ci-calls"
+  CONVEYOR_GITHUB='' loop github "$feed" >/dev/null 2>&1 || fail "github() failed (no push yet)"
+  [ "$(jq -r '.mode + ":" + .state' "$feed/ci")" = 'on:none' ] && [ ! -s "$STUB/ci-calls" ] \
+    || fail "no-push-yet ci feed wrong or called API: $(cat "$feed/ci") calls=$(cat "$STUB/ci-calls")"
+}

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 
+from . import healthin
 from .heals import _id_ok
 from .jqv import (
     add,
@@ -223,6 +224,12 @@ def _stays(c):
     return g(c, "track", "grown") is not None
 
 
+def _remote_ci_of(rec):
+    s = g(rec, "snap")
+    raw = s.get("remoteCi") if isinstance(s, dict) and "remoteCi" in s else g(s, "health", "remoteCi")
+    return healthin.normalize_remote_ci(raw)
+
+
 def _opt_field(obj, key, default=None):
     v = g(obj, key)
     return default if v is None else v
@@ -337,6 +344,7 @@ def _board_of(rec, host_name):
         "packPrMerge": g(s, "packPrMerge"),
         "releaseRun": rel_run,
         "landingPr": g(s, "health", "landingPr"),
+        "remoteCi": _remote_ci_of(rec),
         "ahead": g(s, "health", "ahead"),
         "pushing": g(s, "health", "pushing"),
         "pushLast": g(s, "health", "pushLast"),
@@ -413,6 +421,9 @@ def _rules_of(rec, host_name, sd0):
         "prices": prices_out,
         "standing": g(s, "standing"),
         "pushCheck": pc if isinstance(pc, bool) else None,
+        "remoteCi": _remote_ci_of(rec),
+        "packPushCi": ppc if isinstance(ppc := g(s, "packPushCi"), list) and all(isinstance(x, str) for x in ppc) else None,
+        "ciWorkflowProtected": g(s, "ciWorkflowProtected") is True,
         "lintCommands": lc if isinstance(lc, list) else None,
         "serena": ser if isinstance(ser, dict) else None,
         "open": _open_of(rec),

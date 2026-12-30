@@ -376,3 +376,71 @@ t_statusforced() {
   out_txt=$(loop status 2>"$err") || fail "status forced text failed: $(cat "$err")"
   grep -qF 'queue: 2 ready, 0 waiting, 0 held' <<<"$out_txt" || fail "forced text mismatch: $out_txt"
 }
+
+# Bug caught: conveyor status dropped cached remoteCi or invoked gh when printing CI state offline.
+t_statusremoteci() {
+  local sha out_json out_txt err=$T/$CASE/err rc
+  setup '[]'
+  st_no_gh
+  st_seed_issues '[]'
+  tune '.push.ci = ["Gate"]'
+  sha=$(git -C "$R" rev-parse HEAD) || fail "rev-parse failed"
+  # Cached red CI in snapgh/ci.
+  jq -cn --arg s "$sha" '{mode: "on", sha: $s, names: ["Gate"], state: "red",
+    reason: "Gate (ci: failure)", url: "https://github.com/o/r/runs/77", checks: [], unpushed: 1}' > "$ST/snapgh/ci"
+  : > "$err"
+  out_json=$(loop status --json 2>"$err"); rc=$?
+  [ "$rc" = 0 ] && [ -z "$(cat "$err")" ] || fail "status remoteCi json failed: rc=$rc err=$(cat "$err")"
+  [ ! -e "$T/$CASE/gh-calls" ] || fail "status called gh: $(cat "$T/$CASE/gh-calls")"
+  jq -e --arg s "$sha" '.remoteCi.mode == "on" and .remoteCi.sha == $s and .remoteCi.state == "red" and .remoteCi.unpushed == 1' \
+    <<<"$out_json" >/dev/null || fail "status --json remoteCi mismatch: $out_json"
+  out_txt=$(loop status 2>"$err") || fail "status remoteCi text failed: $(cat "$err")"
+  [ ! -e "$T/$CASE/gh-calls" ] || fail "status text called gh: $(cat "$T/$CASE/gh-calls")"
+  grep -qF "remote ci: red on ${sha:0:12}: Gate (ci: failure) (1 unpushed) (https://github.com/o/r/runs/77)" <<<"$out_txt" \
+    || fail "status text remote ci mismatch: $out_txt"
+  # Stale cached off feed with push.ci configured and pushCi unset reports unknown (never contradicts push.ci).
+  printf '%s\n' '{"mode":"off"}' > "$ST/snapgh/ci"
+  out_txt=$(loop status 2>"$err") || fail "status remoteCi stale off text failed: $(cat "$err")"
+  grep -qF 'remote ci: unknown' <<<"$out_txt" || fail "status text stale off mismatch: $out_txt"
+  # control push-ci off reports off (local only) even while cached ci feed holds red.
+  jq -cn --arg s "$sha" '{mode: "on", sha: $s, names: ["Gate"], state: "red",
+    reason: "Gate (ci: failure)", url: "https://github.com/o/r/runs/77", checks: [], unpushed: 1}' > "$ST/snapgh/ci"
+  loop control push-ci off >/dev/null || fail "control push-ci off failed"
+  out_txt=$(loop status 2>"$err") || fail "status remoteCi off text failed: $(cat "$err")"
+  grep -qF 'remote ci: off (local only)' <<<"$out_txt" || fail "status text off mismatch: $out_txt"
+  loop control push-ci default >/dev/null || fail "control push-ci default failed"
+  # Corrupt cached feed prints unavailable with its reason, never "(no push yet)" (E5).
+  printf '{not json\n' > "$ST/snapgh/ci"
+  out_txt=$(loop status 2>"$err") || fail "status remoteCi corrupt text failed: $(cat "$err")"
+  grep -qF 'remote ci: unavailable: cached CI feed is malformed' <<<"$out_txt" \
+    || fail "status text corrupt ci mismatch: $out_txt"
+  # Missing ci feed with push.ci configured reports unknown (never green).
+  rm -f "$ST/snapgh/ci"
+  out_json=$(loop status --json 2>"$err") || fail "status remoteCi missing failed: $(cat "$err")"
+  jq -e '.remoteCi.mode == "unknown" and .remoteCi.state == "unknown"' <<<"$out_json" >/dev/null \
+    || fail "status missing ci feed did not report unknown: $out_json"
+  # Saved snapshot with red remoteCi is immediately overridden when control.pushCi is toggled off (E3).
+  jq -cn --arg s "$sha" '{time: "2026-12-30T12:00:00Z", remoteCi: {mode: "on", sha: $s, names: ["Gate"], state: "red",
+    reason: "Gate (ci: failure)", url: "https://github.com/o/r/runs/77", checks: [], unpushed: 0}, packPushCi: ["Gate"]}' > "$ST/snapshot.json"
+  loop control push-ci off >/dev/null || fail "control push-ci off failed"
+  out_txt=$(loop status 2>"$err") || fail "status remoteCi live off override failed: $(cat "$err")"
+  grep -qF 'remote ci: off (local only)' <<<"$out_txt" || fail "status did not overlay live pushCi=false: $out_txt"
+  # Saved snapshot with off remoteCi is immediately overridden when control.pushCi is toggled on (E3).
+  jq -cn '{time: "2026-12-30T12:00:00Z", remoteCi: {mode: "off"}, packPushCi: ["Gate"]}' > "$ST/snapshot.json"
+  loop control push-ci on >/dev/null || fail "control push-ci on failed"
+  out_txt=$(loop status 2>"$err") || fail "status remoteCi live on override failed: $(cat "$err")"
+  grep -qF 'remote ci: unknown (remote CI status has not been collected yet)' <<<"$out_txt" \
+    || fail "status did not overlay live pushCi=true over stale off: $out_txt"
+  # Saved snapshot with packPushCi: null does not crash jq under push-ci on or default (E7).
+  jq -cn '{time: "2026-12-30T12:00:00Z", remoteCi: {mode: "unconfigured"}, packPushCi: null}' > "$ST/snapshot.json"
+  loop control push-ci on >/dev/null || fail "control push-ci on failed"
+  out_json=$(loop status --json 2>"$err") || fail "status remoteCi null packPushCi with push-ci on failed: $(cat "$err")"
+  jq -e '.remoteCi.mode == "unknown" and .remoteCi.state == "unknown" and (.remoteCi.reason | contains("sets no push.ci"))' \
+    <<<"$out_json" >/dev/null || fail "status null packPushCi push-ci on mismatch: $out_json"
+  jq -cn '{time: "2026-12-30T12:00:00Z", remoteCi: {mode: "off"}, packPushCi: null}' > "$ST/snapshot.json"
+  loop control push-ci default >/dev/null || fail "control push-ci default failed"
+  out_json=$(loop status --json 2>"$err") || fail "status remoteCi null packPushCi with push-ci default failed: $(cat "$err")"
+  jq -e '.remoteCi == {mode: "unconfigured"}' <<<"$out_json" >/dev/null \
+    || fail "status null packPushCi push-ci default mismatch: $out_json"
+  rm -f "$ST/snapshot.json"
+}

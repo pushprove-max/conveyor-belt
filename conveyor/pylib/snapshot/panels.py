@@ -71,6 +71,7 @@ from .panels_views import (
     _pause_until,
     _push_failed,
     _queue3,
+    _remote_ci_of,
     _rounds3,
     _rules_of,
     _slots,
@@ -277,8 +278,8 @@ def _panel_belt(records, cerr, belt, landed, behind):
             "unreachable": g(r, "unreachable") is True,
             "landed": details, "pushing": g(s, "health", "pushing"), "pushError": g(s, "health", "pushError"),
             "fullTest": g(s, "fullTest"),
-            "control": {key: g(s, "control", key) for key in ("rules", "landAs", "prMerge")},
-            "packLandAs": g(s, "packLandAs"), "packPrMerge": g(s, "packPrMerge"),
+            "control": {key: g(s, "control", key) for key in ("rules", "landAs", "prMerge", "pushCi")},
+            "packLandAs": g(s, "packLandAs"), "packPrMerge": g(s, "packPrMerge"), "remoteCi": _remote_ci_of(r),
             "landingMerged": g(s, "health", "landingMerged"),
             "repo": p, "lastPushAt": g(r, "lastPushAt"),
             "unpushed": None if unp is None else _few(
@@ -627,7 +628,7 @@ def _build_full_panels(conv, lim, dec, lanes, fm, kinds, sd0, upd, conv_upd, cli
             "data": {"records": [
                 {"repo": g(r, "repo"), "url": g(r, "repoUrl"), "release": g(r, "snap", "release"),
                  "suites": g(r, "snap", "suites"), "suiteMachine": g(r, "snap", "control", "suiteMachine"),
-                 "suiteMode": g(r, "snap", "control", "suiteMode")}
+                 "suiteMode": g(r, "snap", "control", "suiteMode"), "remoteCi": _remote_ci_of(r)}
                 for r in records
             ]},
         },
