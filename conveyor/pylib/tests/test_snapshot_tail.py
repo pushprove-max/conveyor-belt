@@ -903,9 +903,12 @@ class Lanes(unittest.TestCase):
             f = F(d, main=main, host=os.path.join(d, "host.json"), home=d, repo="example/ex", o={"branch": "main"})
             # Ordinary worktrees used to start git even with no lane marker in their config.
             run("config", "--worktree", "protocol.file.allow", "never", cwd=os.path.join(d, "w3"))
+            run("config", "protocol.allow", "never")
             with mock.patch.object(snaptail, "git", wraps=snaptail.git) as git_calls:
                 self.assertEqual(snaptail.lanekeys(f), [{"issue": 7, "title": "lane one"}, {"issue": 0, "title": "w2 change"}])
-            self.assertCountEqual([os.path.basename(c.args[0]) for c in git_calls.call_args_list if c.args[1] == "config"], ["w2", "w4"])
+            cfg_calls = [c.args for c in git_calls.call_args_list if c.args[1] == "config"]
+            self.assertCountEqual([os.path.basename(a[0]) for a in cfg_calls], ["w2", "w4"])
+            self.assertTrue(all("--file" in a and "--worktree" not in a for a in cfg_calls), cfg_calls)
             write(os.path.join(d, "host.json"), json.dumps({"lanesDir": "~/elsewhere"}))
             self.assertEqual(snaptail.lanekeys(f), [{"issue": 0, "title": "w2 change"}])
 

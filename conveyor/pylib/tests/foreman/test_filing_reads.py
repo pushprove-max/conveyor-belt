@@ -7,6 +7,8 @@ refusal when the checks stop on an error (filing.py _cause). Run by conveyor/uni
 # unit: conveyor/pylib/foreman/filing_donewhen.py
 # unit: conveyor/pylib/foreman/filing.py
 # unit: conveyor/pylib/foreman/filing_fast.py
+# unit: conveyor/pylib/foreman/start.py
+# unit: conveyor/pylib/foreman/common.py
 import io
 import json
 import os
@@ -25,6 +27,7 @@ from pylib.foreman import (
     filing_fast,
     main,
     run,
+    start,
 )
 
 GOOD = """## What happens now
@@ -373,6 +376,60 @@ class InProcess(unittest.TestCase):
                     got = filing_fast.fast_check(reasons.append)
                 self.assertIs(got, False, f"expected deny for {cmd!r}, got {got!r}")
                 self.assertTrue(reasons, f"missing deny reason for {cmd!r}")
+
+    def test_fast_lane_own_config(self):
+        """Bug caught (#4593): filing_fast.fast_lane_context() and start.fastlane() called git config --worktree,
+        opening sibling worktrees' HEAD files and reading shared config protocol.allow=never when
+        extensions.worktreeConfig was unset."""
+        with tempfile.TemporaryDirectory() as d:
+            repo, fast, card, bad = (os.path.join(d, n) for n in ("repo", "fast", "card", "bad"))
+            git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+
+            def grun(*a, cwd=repo):
+                subprocess.run([*git, "-C", cwd, *a], check=True, capture_output=True)
+
+            os.makedirs(repo)
+            grun("init", "-q", "-b", "main")
+            grun("commit", "-q", "--allow-empty", "-m", "init")
+            grun("worktree", "add", "-q", "-b", "fast-wt", fast)
+            grun("worktree", "add", "-q", "-b", "card-wt", card)
+            grun("worktree", "add", "-q", "-b", "bad-wt", bad)
+            bad_head = os.path.join(
+                subprocess.run(["git", "-C", bad, "rev-parse", "--path-format=absolute", "--git-dir"],
+                               check=True, capture_output=True, text=True).stdout.strip(),
+                "HEAD",
+            )
+            # Shared config alone (without extensions.worktreeConfig) must not mark any checkout as a fast lane.
+            grun("config", "protocol.allow", "never")
+            os.chmod(bad_head, 0o000)
+            try:
+                calls = []
+                real_out = common._out
+
+                def spy_out(argv, *a, **kw):
+                    calls.append(list(argv))
+                    return real_out(argv, *a, **kw)
+
+                with mock.patch.object(common, "_out", side_effect=spy_out), \
+                        mock.patch.dict(os.environ, {"CONVEYOR_LANE": ""}, clear=False), \
+                        mock.patch.object(run, "say", lambda _obj: None):
+                    for path in (repo, card):
+                        self.assertIsNone(filing_fast.fast_lane_context({"cwd": path}))
+                        with mock.patch.object(run, "VALS", [{"cwd": path, "source": "compact"}]):
+                            self.assertFalse(start.fastlane())
+                    grun("config", "extensions.worktreeConfig", "true")
+                    grun("config", "--worktree", "protocol.allow", "never", cwd=fast)
+                    ctx = filing_fast.fast_lane_context({"cwd": fast})
+                    self.assertIsNotNone(ctx)
+                    self.assertEqual(os.path.realpath(ctx[0]), os.path.realpath(repo))
+                    with mock.patch.object(run, "VALS", [{"cwd": fast, "source": "compact"}]):
+                        self.assertTrue(start.fastlane())
+                    self.assertIsNone(filing_fast.fast_lane_context({"cwd": card}))
+                    with mock.patch.object(run, "VALS", [{"cwd": card, "source": "compact"}]):
+                        self.assertFalse(start.fastlane())
+                self.assertFalse(any("--worktree" in c for c in calls), f"called git config --worktree: {calls}")
+            finally:
+                os.chmod(bad_head, 0o644)
 
 
 if __name__ == "__main__":

@@ -214,10 +214,12 @@ fi
 # it may name any repository's lane, not only one the hook knows, so the push after it is refused. A later absolute -C
 # names its folder whatever came before it, so that folder alone is checked.
 gs_lane() { # <folder>: it is in the fast lane
-  local g
+  local g gd
   g=$(git -C "$1" rev-parse --path-format=absolute --git-dir --git-common-dir 2>/dev/null) || return 1
-  [ "$(sed -n 1p <<<"$g")" != "$(sed -n 2p <<<"$g")" ] || return 1
-  [ "$(git -C "$1" config --worktree --get protocol.allow 2>/dev/null)" = never ] || [ "$(git -C "$1" symbolic-ref -q --short HEAD 2>/dev/null)" = fast-lane ]
+  gd=$(sed -n 1p <<<"$g")
+  [ "$gd" != "$(sed -n 2p <<<"$g")" ] || return 1
+  { [ -f "$gd/config.worktree" ] && [ "$(git -C "$1" config --file "$gd/config.worktree" --get protocol.allow 2>/dev/null)" = never ]; } \
+    || [ "$(git -C "$1" symbolic-ref -q --short HEAD 2>/dev/null)" = fast-lane ]
 }
 . "${BASH_SOURCE[0]%/*}/lib/cd-dir.sh" 2>/dev/null
 type gs_cd >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/cd-dir.sh, so it cannot screen this command. Restore it (git checkout conveyor/guards/lib/cd-dir.sh) and retry." >&2; exit 2; }

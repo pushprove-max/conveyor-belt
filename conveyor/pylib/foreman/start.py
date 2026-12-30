@@ -298,7 +298,7 @@ def fastlane():
     runs through the plugin's shim, which finds the project's engine at each call: this install's path could be pruned
     (lib/install.sh prune) while the session is open. The lane's line on where its code is: lanes/follow.sh."""
     d = run.field("cwd") or "."
-    if common._out(["git", "-C", d, "config", "--worktree", "--get", "protocol.allow"]) != "never":
+    if common.worktree_protocol_allow(d) != "never":
         return False
     at = ""
     if run.field("source") != "compact":

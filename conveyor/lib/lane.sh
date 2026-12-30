@@ -504,7 +504,7 @@ lanetips() {
   while IFS= read -r p && IFS= read -r h; do
     [ "$(cd "${p#worktree }" 2>/dev/null && pwd -P)" != "$MAIN" ] || continue
     { [ -n "$l" ] && [ "$(cd "${p#worktree }" 2>/dev/null && pwd -P)" = "$l" ]; } \
-      || [ "$(git -C "${p#worktree }" config --worktree --get protocol.allow 2>/dev/null)" = never ] && echo "${h#HEAD }"
+      || lanefastmain "${p#worktree }" >/dev/null && echo "${h#HEAD }"
   done < <(git worktree list --porcelain | grep -E '^(worktree|HEAD) ')
 }
 lanepath() {

@@ -7,6 +7,7 @@ lanefastmain() {
   top=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" && pwd -P) || return 1
   gd=$(git -C "$top" rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 1
   gc=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
-  [ "$gd" != "$gc" ] && [ "$(git -C "$top" config --worktree --get protocol.allow 2>/dev/null)" = never ] || return 1
+  [ "$gd" != "$gc" ] && [ -f "$gd/config.worktree" ] \
+    && [ "$(git -C "$top" config --file "$gd/config.worktree" --get protocol.allow 2>/dev/null)" = never ] || return 1
   printf '%s\n' "${gc%/.git}"
 }

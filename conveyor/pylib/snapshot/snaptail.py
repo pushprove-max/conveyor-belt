@@ -453,14 +453,16 @@ def git(path, *args):
     return r.stdout if r is not None and r.returncode == 0 else None
 
 
-def has_protocol_allow(path):
-    """Follow the worktree's .git link, whose directory name can differ from the checkout's."""
+def _worktree_config(path):
+    """Absolute path to a linked worktree's config.worktree without calling git, or None if missing."""
     link = readtext(os.path.join(path, ".git"))
     if not link or not link.startswith("gitdir: "):
-        return False
-    config = readtext(os.path.join(path, link[8:].rstrip("\n"), "config.worktree"))
-    if not config:
-        return False
+        return None
+    cfg = os.path.abspath(os.path.join(path, link[8:].rstrip("\n"), "config.worktree"))
+    return cfg if os.path.isfile(cfg) else None
+
+
+def _has_protocol_allow_text(config):
     protocol = False
     for line in config.splitlines():
         line = line.lstrip().lower()
@@ -469,6 +471,13 @@ def has_protocol_allow(path):
         if protocol and re.match(r"allow\s*=", line):
             return True
     return False
+
+
+def has_protocol_allow(path):
+    """Follow the worktree's .git link, whose directory name can differ from the checkout's."""
+    cfg = _worktree_config(path)
+    config = readtext(cfg) if cfg else None
+    return bool(config and _has_protocol_allow_text(config))
 
 
 def lanekeys(f):
@@ -484,9 +493,12 @@ def lanekeys(f):
         q = os.path.realpath(p) if os.path.isdir(p) else None
         if q is None or q == f.main:
             continue
-        if q != lane and (not has_protocol_allow(p) or
-                          (git(p, "config", "--worktree", "--get", "protocol.allow") or "").rstrip("\n") != "never"):
-            continue
+        if q != lane:
+            cfg = _worktree_config(p)
+            config = readtext(cfg) if cfg else None
+            if (not config or not _has_protocol_allow_text(config)
+                    or (git(p, "config", "--file", cfg, "--get", "protocol.allow") or "").rstrip("\n") != "never"):
+                continue
         t = (git(p, "log", "--reverse", "--format=%s", f"refs/heads/{br}..HEAD") or "").split("\n")[0]
         if not t:
             continue

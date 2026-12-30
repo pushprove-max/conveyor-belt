@@ -416,3 +416,100 @@ lanefast_web() {
   ! git -C "$lane" ls-remote "file://$up" >/dev/null 2>&1 || fail "the lane reads a transport that is not the network (file)"
   unset GIT_SSH GIT_SSH_VARIANT
 }
+
+# Check all five fast-lane shell readers against a fast-lane worktree and a card worktree.
+fl_own_check() {
+  local label=$1 fast=$2 card=$3 fast_sha=$4 card_sha=$5 plug=$6 out rc pair real_git
+  local -x XDG_DATA_HOME=$STUB/own-data CONVEYOR_TEST_SHM=$T/$CASE/shm
+  real_git=$(type -P git) || fail "$label: git not found"
+  local -x REAL_GIT=$real_git GIT_WT_LOG=$T/$CASE/git-wt.log PATH=$T/$CASE/git-spy:$PATH
+  rm -f "$GIT_WT_LOG"
+  # 1. lanefastmain()
+  out=$(bash -c '. "$1"; lanefastmain "$2"' _ "$SRC/foreman/lanefast.sh" "$fast") \
+    || fail "$label: lanefastmain missed fast lane"
+  [ "$out" = "$R" ] || fail "$label: lanefastmain printed '$out', expected '$R'"
+  ! bash -c '. "$1"; lanefastmain "$2"' _ "$SRC/foreman/lanefast.sh" "$card" >/dev/null \
+    || fail "$label: lanefastmain treated card worktree as fast lane"
+  # 2. shim.sh pack selection (fast lane reads main's pack; card keeps its own).
+  out=$(env -u CONVEYOR_LANE CONVEYOR_PROJECT_DIR=$fast bash "${SRC%/conveyor}/shim.sh" probe.sh 2>&1) \
+    || fail "$label: shim.sh in fast lane failed: $out"
+  [ "$out" = main ] || fail "$label: shim.sh in fast lane read '$out' pack, expected main"
+  out=$(env -u CONVEYOR_LANE CONVEYOR_PROJECT_DIR=$card bash "${SRC%/conveyor}/shim.sh" probe.sh 2>&1) \
+    || fail "$label: shim.sh in card worktree failed: $out"
+  [ "$out" = card ] || fail "$label: shim.sh in card worktree read '$out' pack, expected card"
+  # 3. git-safety.sh gs_lane (push refused in fast lane, allowed in card worktree).
+  rc=0; out=$(jq -cn --arg d "$fast" '{cwd:$d,tool_input:{command:"git push"}}' \
+    | bash "$SRC/guards/git-safety.sh" 2>&1) || rc=$?
+  [ "$rc" = 2 ] && [[ $out == *'never pushes'* ]] \
+    || fail "$label: git-safety.sh did not block push in fast lane (rc=$rc): $out"
+  rc=0; out=$(jq -cn --arg d "$card" '{cwd:$d,tool_input:{command:"git push"}}' \
+    | bash "$SRC/guards/git-safety.sh" 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "$label: git-safety.sh treated card worktree as fast lane (rc=$rc): $out"
+  # 4. hooks/interactive.sh run_shared_guards (when pack is absent: keep fast lane dir, fall back to main for card).
+  mv "$card/.conveyor/project.json" "$T/$CASE/card-proj.json" || fail "$label: move card project.json failed"
+  for pair in "$fast:$fast" "$card:$R"; do
+    rm -f "$T/$CASE/guard-dir"
+    out=$(jq -cn --arg d "${pair%%:*}" '{cwd:$d,session_id:"s1"}' | \
+      CONVEYOR_FOREMAN_DIR=$T/$CASE/fm bash -c 'hook=$(cat); . "$1"; run_shared_guards Bash "{\"tool_input\":{\"command\":\"echo ok\"}}"' _ "$plug/hooks/interactive.sh" 2>&1) \
+      || fail "$label: interactive.sh failed for ${pair%%:*}: $out"
+    [ "$(cat "$T/$CASE/guard-dir")" = "${pair#*:}" ] \
+      || fail "$label: interactive.sh gave CONVEYOR_PROJECT_DIR='$(cat "$T/$CASE/guard-dir")', expected '${pair#*:}'"
+  done
+  mv "$T/$CASE/card-proj.json" "$card/.conveyor/project.json" || fail "$label: restore card project.json failed"
+  # 5. lane.sh lanetips() includes moved/renamed fast lane and excludes card worktree.
+  fx_in 'lanetips'
+  [ "$RC" = 0 ] || fail "$label: lanetips failed: $(cat "$T/$CASE/run.out")"
+  grep -qxF "$fast_sha" "$T/$CASE/run.out" || fail "$label: lanetips missed fast lane $fast_sha: $(cat "$T/$CASE/run.out")"
+  ! grep -qxF "$card_sha" "$T/$CASE/run.out" || fail "$label: lanetips included card worktree $card_sha: $(cat "$T/$CASE/run.out")"
+  # git 2.53 swallows EACCES on another worktree's HEAD during `config --worktree`, so the spy catches the call itself.
+  [ ! -s "$GIT_WT_LOG" ] || fail "$label: called git config --worktree: $(cat "$GIT_WT_LOG")"
+}
+
+# Bug caught (#4593): git config --worktree --get protocol.allow opened every other worktree's HEAD, invalidating
+# Card Spine test cache passes when other cards moved; reading <git-dir>/config.worktree checks only its own config.
+t_lanefastownconfig() {
+  local fast card bad bad_gd fast_sha card_sha plug pin label pair
+  setup '[]'
+  fast=$T/$CASE/moved-lane card=$T/$CASE/card-wt bad=$T/$CASE/bad-wt plug=$T/$CASE/plug
+  git -C "$R" config extensions.worktreeConfig true || fail "worktreeConfig failed"
+  git -C "$R" worktree add -q -b renamed-lane "$fast" HEAD || fail "fast worktree add failed"
+  git -C "$fast" config --worktree protocol.allow never || fail "fast protocol.allow failed"
+  git -C "$fast" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m fast || fail "fast commit failed"
+  fast_sha=$(git -C "$fast" rev-parse HEAD)
+  git -C "$R" worktree add -q -b card-wt "$card" HEAD || fail "card worktree add failed"
+  git -C "$card" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m card || fail "card commit failed"
+  card_sha=$(git -C "$card" rev-parse HEAD)
+  git -C "$R" worktree add -q -b bad-wt "$bad" HEAD || fail "bad worktree add failed"
+  bad_gd=$(git -C "$bad" rev-parse --path-format=absolute --git-dir)
+  # Set distinct pins per checkout so shim.sh proves which pack it resolved.
+  tune --arg c 1111111111111111111111111111111111111111 '.plugin = {commit:$c}'
+  mkdir -p "$card/.conveyor"
+  jq -n --arg c 3333333333333333333333333333333333333333 '{plugin:{commit:$c}}' > "$card/.conveyor/project.json"
+  for pair in "1111111111111111111111111111111111111111:main" \
+              "3333333333333333333333333333333333333333:card"; do
+    IFS=: read -r pin label <<<"$pair"
+    mkdir -p "$STUB/own-data/conveyor/versions/$pin"
+    printf '#!/usr/bin/env bash\necho %s\n' "$label" > "$STUB/own-data/conveyor/versions/$pin/probe.sh"
+    chmod +x "$STUB/own-data/conveyor/versions/$pin/probe.sh"
+  done
+  # Minimal plugin copy for hooks/interactive.sh run_shared_guards recording CONVEYOR_PROJECT_DIR.
+  mkdir -p "$plug/hooks" "$plug/conveyor/opencode" "$T/$CASE/shm" "$T/$CASE/git-spy"
+  # Transparent pass-through spy: fails the test if any reader falls back to `git config --worktree`.
+  printf '#!/usr/bin/env bash\ncase " $* " in *" config --worktree "*) printf "%%s\\n" "$*" >> "$GIT_WT_LOG" ;; esac\nexec "$REAL_GIT" "$@"\n' > "$T/$CASE/git-spy/git"
+  chmod +x "$T/$CASE/git-spy/git"
+  cp "${SRC%/conveyor}/hooks/interactive.sh" "${SRC%/conveyor}/hooks/hooks.json" "$plug/hooks/"
+  cp -R "$SRC/foreman" "$plug/conveyor/foreman"
+  ln -s "$SRC/lib" "$plug/conveyor/lib"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$CONVEYOR_PROJECT_DIR" > %q\n' "$T/$CASE/guard-dir" > "$plug/conveyor/opencode/guard.sh"
+  # Remove project.json in fast so shim.sh must read main's pack and interactive.sh hits its fallback check.
+  rm -f "$fast/.conveyor/project.json"
+  # Unreadable HEAD on another worktree must not break any fast-lane check.
+  (
+    trap 'chmod 644 "$bad_gd/HEAD" 2>/dev/null || :' EXIT
+    chmod 000 "$bad_gd/HEAD" || fail "chmod 000 failed"
+    fl_own_check "unreadable-head" "$fast" "$card" "$fast_sha" "$card_sha" "$plug"
+    # Shared config protocol.allow=never alone must not turn card worktree into a fast lane.
+    git -C "$R" config protocol.allow never || fail "shared protocol.allow failed"
+    fl_own_check "shared-config" "$fast" "$card" "$fast_sha" "$card_sha" "$plug"
+  )
+}

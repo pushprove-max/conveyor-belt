@@ -59,7 +59,7 @@ emit_state() {
 # Exit 1 with the refusal reason on stdout when denied or a blocking guard fails; exit 0 when allowed (stdout carries
 # updatedInput JSON only when a guard rewrote tool_input).
 run_shared_guards() (
-  local tool=$1 payload=${2:-$hook} root hooks_file guard_sh dir settings err out rc
+  local tool=$1 payload=${2:-$hook} root hooks_file guard_sh dir gd settings err out rc
   case $tool in
     Bash | Edit | Write | MultiEdit) ;;
     *) return 0 ;;
@@ -88,7 +88,11 @@ run_shared_guards() (
         ( ${CONVEYOR_RESEARCH_CLI:-} == antigravity && ${CONVEYOR_PROJECT_DIR:-} -ef $dir ) ]]; then
     export CONVEYOR_LANE=research
   fi
-  if [ ! -f "$dir/.conveyor/project.json" ] && [ "$(git -C "$dir" config --worktree --get protocol.allow 2>/dev/null)" != never ]; then
+  if [ ! -f "$dir/.conveyor/project.json" ] && ! {
+    gd=$(git -C "$dir" rev-parse --path-format=absolute --git-dir 2>/dev/null) \
+      && [ -f "$gd/config.worktree" ] \
+      && [ "$(git -C "$dir" config --file "$gd/config.worktree" --get protocol.allow 2>/dev/null)" = never ]
+  }; then
     dir=$main
   fi
   settings=$(mktemp) || {
