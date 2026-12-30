@@ -506,6 +506,8 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             return self.reply(e.code, str(e))
         if action in ('revoke', 'remove'):
             _webpush.prune_removed(user=name, device=device if action == 'revoke' else None)
+        elif action in ('role', 'no-login-here', 'mfa-on', 'mfa-off', 'reset', 'password'):
+            _webpush.wake_sessions()
         audit(user, 'set-password' if action == 'password' else action, name, **({'role': role} if role else {}),
               **({'device': device} if device else {}), **({'on': body['on']} if action == 'no-login-here' else {}))
         print('dashboard: user %s %s by %s from %s' % (action, name, user, self.client_address[0]), file=sys.stderr, flush=True)

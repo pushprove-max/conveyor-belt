@@ -324,21 +324,31 @@ def _terminal_allowed(user, _auth, store, state):
     if not state['enabled']:
         return False
     if state['mode'] == 'local':
+        if user == _base.LOCAL:
+            return _auth.no_login_here(store)
         return _auth.role_of(store, user) == 'admin'
     if state['mode'] == 'admin-mfa':
         return user == state['owner']
     return False
 
 
-def has_terminal_subscribers():
-    subs = [
+def _terminal_pref_subscribers():
+    return [
         s for s in subscriptions()
         if (p := normalize_prefs(s.get('prefs')))['enabled'] and p['events']['terminal']
     ]
+
+
+def has_terminal_subscribers():
+    subs = _terminal_pref_subscribers()
     if not subs:
         return False
     _auth, store, state = _terminal_auth_context()
     return any(_terminal_allowed(s.get('user'), _auth, store, state) for s in subs)
+
+
+def wake_sessions():
+    PUSH_SERVICE.wake_sessions.set()
 
 
 def _wake_feed():
@@ -641,17 +651,19 @@ class PushService:
 
     def _run_sessions(self):
         while not self.stopped.is_set():
+            self.wake_sessions.clear()
+            if self.stopped.is_set():
+                return
             if not has_terminal_subscribers():
                 with self.lock:
                     self.prev_sessions = None
-                self.wake_sessions.wait()
-                self.wake_sessions.clear()
+                wait_sec = SESSION_POLL_SEC if _terminal_pref_subscribers() else None
+                self.wake_sessions.wait(timeout=wait_sec)
                 continue
             data = _read_sessions()
             if isinstance(data, dict) and isinstance(data.get('sessions'), list):
                 self.on_sessions(data['sessions'], host_error=data.get('hostError'))
             self.wake_sessions.wait(timeout=SESSION_POLL_SEC)
-            self.wake_sessions.clear()
 
 
 PUSH_SERVICE = PushService()

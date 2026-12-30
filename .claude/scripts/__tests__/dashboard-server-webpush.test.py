@@ -205,10 +205,13 @@ class WebPushServerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.auth_path = os.path.join(self.tmp.name, 'dashboard-auth.json')
+        self.audit_path = os.path.join(self.tmp.name, 'dashboard-audit.jsonl')
         self.term_policy_path = os.path.join(self.tmp.name, 'dashboard-term.json')
         self.patch_auth = mock.patch.object(ds, 'AUTH', self.auth_path)
+        self.patch_audit = mock.patch.object(ds, 'AUDIT', self.audit_path)
         self.patch_term_policy = mock.patch.object(ds, 'TERM_POLICY', self.term_policy_path)
         self.patch_auth.start()
+        self.patch_audit.start()
         self.patch_term_policy.start()
         with wp._STORE_LOCK:
             wp._STORE_CACHE[:] = [None, None, None]
@@ -234,6 +237,7 @@ class WebPushServerTest(unittest.TestCase):
         self.patch_http.stop()
         self.patch_svc.stop()
         self.patch_term_policy.stop()
+        self.patch_audit.stop()
         self.patch_auth.stop()
         with ds.STORE_LOCK:
             ds.STORE[:] = [None, None]
@@ -590,6 +594,184 @@ class WebPushServerTest(unittest.TestCase):
         ds.change_store(lambda store: store['users']['alice'].update({'role': 'member'}))
         _drain_service(self.svc)
         self.assertEqual(len(self.standin.requests), 0)
+
+    # Bug it catches (F1): _run_sessions() staying parked forever in wake_sessions.wait() after terminals are disabled or while a subscriber is a member, so policy re-enables (POST /api/terms/policy or CLI terminals) or role promotions (POST /users) never resume polling.
+    def test_session_poller_wakes_on_policy_and_role_changes(self):
+        class _RouteHandler(_FakeHandler):
+            def __init__(self, **kw):
+                super().__init__(**kw)
+                self.server = type('_Srv', (), {'server_address': ('127.0.0.1', 8443)})()
+
+            def authed(self, store=None):
+                return self.user
+
+            def this_device(self, store):
+                return True
+
+            def _term_read_json(self, _limit, _action, _user):
+                return self._body
+
+            def _term_audit(self, *args, **kwargs):
+                pass
+
+        # Give alice a usable password and live session for local terminal policy enrollment.
+        ds.change_store(lambda store: ds.set_hash(store, store['users']['alice'], 'correct horse battery'))
+        alice_rec = ds.read_store()['users']['alice']
+        sess_tok = 'tok-alice-policy'
+        self.enterContext(mock.patch.dict(ds.SESSIONS, {
+            ds.sha(sess_tok): {'user': 'alice', 'epoch': alice_rec['epoch'], 'device': None, 'exp': time.time() + 3600},
+        }))
+
+        def _make_wake_spy(svc):
+            timeouts = []
+            parked = threading.Event()
+            real_wait = svc.wake_sessions.wait
+
+            def spy_wait(timeout=None):
+                timeouts.append(timeout)
+                parked.set()
+                return real_wait(timeout=timeout)
+
+            return timeouts, parked, spy_wait
+
+        # Zero terminal subscribers still parks indefinitely (timeout=None).
+        svc_empty = wp.PushService()
+        timeouts_empty, parked_empty, spy_empty = _make_wake_spy(svc_empty)
+        with mock.patch.object(wp, 'PUSH_SERVICE', svc_empty), mock.patch.object(svc_empty.wake_sessions, 'wait', spy_empty):
+            t_empty = threading.Thread(target=svc_empty._run_sessions, daemon=True)
+            t_empty.start()
+            try:
+                self.assertTrue(parked_empty.wait(timeout=2.0))
+                self.assertEqual(timeouts_empty[0], None)
+            finally:
+                svc_empty.stop()
+                t_empty.join(timeout=2.0)
+
+        # Admin subscribes while terminals are off: poller must not call _read_sessions, must wait with finite
+        # timeout (for cross-process CLI updates), and must wake immediately on POST /api/terms/policy re-enable.
+        ds.write_term_policy({'mode': 'off', 'updatedAt': ds.stamp()})
+        self._subscribe(endpoint=APPLE_EP, user='alice', device='dev-a')
+        polled = threading.Event()
+        timeouts, parked, spy_wait = _make_wake_spy(self.svc)
+
+        def fake_read():
+            polled.set()
+            return {'sessions': [{'id': 'ct-re', 'label': 'Reenabled', 'agentState': 'working'}]}
+
+        with mock.patch.object(wp, '_read_sessions', fake_read), mock.patch.object(self.svc.wake_sessions, 'wait', spy_wait):
+            t = threading.Thread(target=self.svc._run_sessions, daemon=True)
+            t.start()
+            try:
+                self.assertTrue(parked.wait(timeout=2.0))
+                self.assertFalse(polled.is_set())
+                self.assertEqual(timeouts[-1], wp.SESSION_POLL_SEC)
+
+                # Re-enable via POST /api/terms/policy (Handler.terms_policy).
+                parked.clear()
+                h = _RouteHandler(
+                    user='alice',
+                    host='127.0.0.1:8443',
+                    origin='https://127.0.0.1:8443',
+                    body={'mode': 'local', 'owner': 'alice', 'origin': 'https://127.0.0.1:8443'},
+                )
+                h.headers['Cookie'] = f'pp_session={sess_tok}'
+                ds.Handler.terms_policy(h, 'alice', ds.read_store())
+                self.assertEqual(h.status, 200, h.reply_body)
+                self.assertTrue(polled.wait(timeout=2.0), 'poller did not wake after POST /api/terms/policy re-enable')
+                self.assertTrue(parked.wait(timeout=2.0))
+
+                # Disable again via POST /api/terms/policy, verify prev_sessions resets, then re-enable via enroll_terminals().
+                polled.clear()
+                parked.clear()
+                h_off = _RouteHandler(user='alice', host='127.0.0.1:8443', origin='https://127.0.0.1:8443', body={'mode': 'off'})
+                h_off.headers['Cookie'] = f'pp_session={sess_tok}'
+                ds.Handler.terms_policy(h_off, 'alice', ds.read_store())
+                self.assertEqual(h_off.status, 200, h_off.reply_body)
+                self.assertTrue(parked.wait(timeout=2.0))
+                self.assertIsNone(self.svc.prev_sessions)
+
+                ds.enroll_terminals('local', owner='alice')
+                self.assertTrue(polled.wait(timeout=2.0), 'poller did not wake after enroll_terminals() re-enable')
+            finally:
+                self.svc.stop()
+                t.join(timeout=2.0)
+
+        # Member subscribes in local mode: poller waits with finite timeout, then wakes immediately on POST /users role promotion.
+        wp.prune_removed(all_devices=True)
+        self._subscribe(endpoint=APPLE_EP_2, user='member', device='dev-m')
+        svc_role = wp.PushService()
+        polled_role = threading.Event()
+        timeouts_role, parked_role, spy_role = _make_wake_spy(svc_role)
+
+        def fake_read_role():
+            polled_role.set()
+            return {'sessions': [{'id': 'ct-role', 'label': 'Promoted', 'agentState': 'working'}]}
+
+        with (
+            mock.patch.object(wp, 'PUSH_SERVICE', svc_role),
+            mock.patch.object(wp, '_read_sessions', fake_read_role),
+            mock.patch.object(svc_role.wake_sessions, 'wait', spy_role),
+        ):
+            t_role = threading.Thread(target=svc_role._run_sessions, daemon=True)
+            t_role.start()
+            try:
+                self.assertTrue(parked_role.wait(timeout=2.0))
+                self.assertFalse(polled_role.is_set())
+                self.assertEqual(timeouts_role[-1], wp.SESSION_POLL_SEC)
+
+                h_role = _RouteHandler(user='alice', host='127.0.0.1:8443', origin='https://127.0.0.1:8443')
+                body = {'action': 'role', 'user': 'member', 'role': 'admin', 'as': {'user': 'alice', 'created': alice_rec['created']}}
+                ds.Handler._change_user(h_role, '/users', 'alice', 'role', body, 'member', 'admin', None)
+                self.assertEqual(h_role.status, 200, h_role.reply_body)
+                self.assertTrue(polled_role.wait(timeout=2.0), 'poller did not wake after POST /users role promotion')
+            finally:
+                svc_role.stop()
+                t_role.join(timeout=2.0)
+
+    # Bug it catches (F2): _terminal_allowed() treating LOCAL ('this device') as an admin in local mode after noLoginHere is turned off via POST /users, leaking waiting session details to the unauthenticated local subscription.
+    def test_local_subscription_blocked_after_no_login_here_disabled(self):
+        class _RouteHandler(_FakeHandler):
+            def authed(self, store=None):
+                return self.user
+
+        # Subscribe as LOCAL ('this device') while noLoginHere is on (default).
+        self._subscribe(endpoint=APPLE_EP, user=ds.LOCAL, device=None)
+        self.assertTrue(wp.has_terminal_subscribers())
+        self.svc.on_sessions([])
+        self.svc.on_sessions([{'id': 'ct-local-ok', 'label': 'Local', 'agentState': 'waiting'}])
+        _drain_service(self.svc)
+        self.assertEqual(len(self.standin.requests), 1)
+
+        # Queue a second waiting session alert before noLoginHere is turned off.
+        self.standin.requests.clear()
+        self.svc.on_sessions([{'id': 'ct-local-ok', 'label': 'Local', 'agentState': 'working'}])
+        self.svc.on_sessions([{'id': 'ct-local-queued', 'label': 'Queued', 'agentState': 'waiting', 'agentDetail': 'secret'}])
+        self.assertEqual(self.svc.queue.qsize(), 1)
+
+        # Admin turns off "No login on this device" via POST /users (Handler._change_user).
+        alice_created = ds.read_store()['users']['alice']['created']
+        h_off = _RouteHandler(user='alice')
+        body_off = {'action': 'no-login-here', 'on': False, 'as': {'user': 'alice', 'created': alice_created}}
+        ds.Handler._change_user(h_off, '/users', 'alice', 'no-login-here', body_off, ds.LOCAL, None, None)
+        self.assertEqual(h_off.status, 200, h_off.reply_body)
+
+        # Polling check, queued delivery, and new waiting transitions must all deny LOCAL now.
+        self.assertFalse(wp.has_terminal_subscribers())
+        _drain_service(self.svc)
+        self.assertEqual(len(self.standin.requests), 0)
+        self.svc.on_sessions([{'id': 'ct-local-secret', 'label': 'Secret', 'agentState': 'waiting', 'agentDetail': 'secret prompt'}])
+        self.assertEqual(self.svc.queue.qsize(), 0)
+        _drain_service(self.svc)
+        self.assertEqual(len(self.standin.requests), 0)
+
+        # Re-enabling noLoginHere restores LOCAL eligibility and wakes the session poller.
+        self.svc.wake_sessions.clear()
+        h_on = _RouteHandler(user='alice')
+        body_on = {'action': 'no-login-here', 'on': True, 'as': {'user': 'alice', 'created': alice_created}}
+        ds.Handler._change_user(h_on, '/users', 'alice', 'no-login-here', body_on, ds.LOCAL, None, None)
+        self.assertEqual(h_on.status, 200, h_on.reply_body)
+        self.assertTrue(wp.has_terminal_subscribers())
+        self.assertTrue(self.svc.wake_sessions.is_set())
 
     # Bug it catches: Feed.run() staying asleep with zero open pages even when a device holds a push subscription.
     def test_feed_wakes_and_processes_snapshot_for_push_subscriber_without_pages(self):
