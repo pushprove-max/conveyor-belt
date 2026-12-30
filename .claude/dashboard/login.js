@@ -3,7 +3,7 @@
 // 202), the code from their authenticator app or a recovery code, on the same page. A refused step shows the
 // server's answer as text in the alert line and puts the focus back on the field to correct. Light or dark follows
 // the system, as the Board does by default. On the Board's own machine with no login needed, it goes to the Board,
-// except when ?next= opens /terminal, where it stays on the form to start a named session.
+// except when ?next= opens a terminal page (/terminal, or / and /index.html with tab=terminal), where it stays on the form to start a named session.
 // The password can be shown; the device name is asked for only once Trust this device is ticked, and a trusted device
 // left unnamed is named from its browser and system ("Safari on iPhone"), so a user's devices can be told apart. The
 // code step takes the app's code on the number keypad, or, through "Use a recovery code", a recovery code on the
@@ -135,10 +135,13 @@
     DASH_FOCUS.focusInto(byId('login-code-input'));
   });
   // A browser the server already lets in (GET /me names a user: a trusted device, a live session, or "this device"
-  // on the machine the Board runs on) goes straight to the Board. For /terminal, stay on the form so a
-  // pp_device-only or loopback browser can start a fresh pp_session without revoking pp_device.
-  const targetPath = (() => { try { return new URL(back(), window.location.origin).pathname; } catch { return '/'; } })();
-  const forTerminal = targetPath === '/terminal' || targetPath === '/terminal/' || targetPath === '/terminal.html';
+  // on the machine the Board runs on) goes straight to the Board. For /terminal (or / and /index.html with
+  // tab=terminal), stay on the form so a pp_device-only or loopback browser can start a fresh pp_session without
+  // revoking pp_device.
+  const target = (() => { try { return new URL(back(), window.location.origin); } catch { return null; } })();
+  const targetPath = target ? target.pathname : '/';
+  const forTerminal = targetPath === '/terminal' || targetPath === '/terminal/' || targetPath === '/terminal.html'
+    || ((targetPath === '/' || targetPath === '/index.html') && target.searchParams.get('tab') === 'terminal');
   if (!forTerminal) {
     window.fetch('/me').then((r) => (r.ok ? r.json() : null)).then((me) => { if (me && me.user) window.location.replace(back()); }, () => {});
   }

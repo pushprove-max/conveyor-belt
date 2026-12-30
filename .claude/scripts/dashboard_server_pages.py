@@ -242,7 +242,7 @@ def _login_for_terminal(query):
     if any(ord(c) < 32 or ord(c) == 127 for c in nxt):
         return False
     target = parse.urlsplit(nxt)
-    return not target.scheme and not target.netloc and target.path in TERMINAL_PATHS
+    return not target.scheme and not target.netloc and (target.path in TERMINAL_PATHS or (target.path in ('/', '/index.html') and parse.parse_qs(target.query, keep_blank_values=True).get('tab', [''])[0] == 'terminal'))
 
 
 class Pages:
@@ -446,7 +446,7 @@ class Pages:
         if self.public() and path == '/setup':
             return self.own_text('/setup', 'text/html; charset=utf-8', _base.SETUP_PAGE)
         if path in LOGIN_PATHS and self.authed() not in (None, _base.LOCAL):
-            # A live session (or a trusted device not re-authenticating for /terminal) needs no login.
+            # A live session (or a trusted device not re-authenticating for a terminal page) needs no login.
             jar = _auth.own_cookies(self.headers.get('Cookie', ''))
             live = _term_grants._term_live_caller_session(jar, _auth.read_store(), time.time())[0] is not None
             if live or not _login_for_terminal(asked.query):

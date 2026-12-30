@@ -496,8 +496,9 @@ class TerminalUnlockAndGrants(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 403)
 
     def test_pp_device_only_login_for_terminal_renders_signin_and_keeps_device(self):
-        # Bug: when pp_session expires while pp_device is valid, /login?next=/terminal redirected to / instead of
-        # rendering a fresh session sign-in, trapping the user into logging out and revoking pp_device.
+        # Bug: when pp_session expires while pp_device is valid, /login?next=/terminal (or / and /index.html with
+        # tab=terminal) redirected to / instead of rendering a fresh session sign-in, trapping the user into logging
+        # out and revoking pp_device.
         secret, _, _ = enable_mfa('max')
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['admin-mfa', '--owner', 'max', '--origin', REMOTE_ORIGIN]))
         r, jar = dh.login(trust=True, label='laptop', password=PW, user='max')
@@ -512,15 +513,25 @@ class TerminalUnlockAndGrants(unittest.TestCase):
         dev_only = jar.only('pp_device')
         expired_both = dh.Jar({'pp_session': jar['pp_session'], 'pp_device': jar['pp_device']})
         for path in ('/login?next=%2Fterminal', '/login?next=%2Fterminal%3Fpulse%3D1',
-                     '/login?next=%2Fterminal%2F', '/login?next=%2Fterminal.html'):
+                     '/login?next=%2Fterminal%2F', '/login?next=%2Fterminal.html',
+                     '/login?next=%2F%3Ftab%3Dterminal%26session%3Dct-1',
+                     '/login?next=%2Findex.html%3Ftab%3Dterminal%26session%3Dct-1'):
             for j, label in ((dev_only, 'pp_device only'), (expired_both, 'expired pp_session + pp_device')):
                 res = dh.get(path, j)
                 self.assertEqual(res.status, 200, f'{path} with {label} must render login page')
                 self.assertIn(b'login-password', res.body)
 
         # Non-terminal /login and off-origin next values still redirect to / when pp_device is valid.
-        for path in ('/login', '/login?next=%2F', '/login?next=%2F%2Fevil.example.com%2Fterminal',
-                     '/login?next=https%3A%2F%2Fevil.example.com%2Fterminal', '/login?next=%2F%5Cterminal'):
+        for path in ('/login', '/login?next=%2F',
+                     '/login?next=%2F%3Ftab%3Dlive%26session%3Dct-1',
+                     '/login?next=%2Findex.html%3Ftab%3Dboard',
+                     '/login?next=%2F%3Ftab%3D%26tab%3Dterminal',
+                     '/login?next=%2F%2Fevil.example.com%2Fterminal',
+                     '/login?next=%2F%2Fevil.example.com%2F%3Ftab%3Dterminal',
+                     '/login?next=https%3A%2F%2Fevil.example.com%2Fterminal',
+                     '/login?next=https%3A%2F%2Fevil.example.com%2F%3Ftab%3Dterminal',
+                     '/login?next=%2F%5Cterminal',
+                     '/login?next=%2F%5C%3Ftab%3Dterminal'):
             res = dh.get(path, dev_only)
             self.assertEqual((res.status, res.headers.get('Location')), (302, '/'), path)
 
@@ -535,10 +546,13 @@ class TerminalUnlockAndGrants(unittest.TestCase):
         self.assertEqual(dh.device_id('laptop'), dev_id, 're-auth must keep existing pp_device without revoking it')
         self.assertEqual(fresh_jar.get('pp_device'), dev_only['pp_device'],
                          'untrusted re-auth must keep the browser pp_device cookie')
-        # With a live pp_session, /login?next=/terminal still redirects to /.
+        # With a live pp_session, /login?next=... for terminal pages still redirects to /.
         with mock.patch.object(ds.time, 'time', return_value=t_reauth + 1):
-            res_live = dh.get('/login?next=%2Fterminal', fresh_jar)
-        self.assertEqual((res_live.status, res_live.headers.get('Location')), (302, '/'))
+            for path in ('/login?next=%2Fterminal',
+                         '/login?next=%2F%3Ftab%3Dterminal%26session%3Dct-1',
+                         '/login?next=%2Findex.html%3Ftab%3Dterminal%26session%3Dct-1'):
+                res_live = dh.get(path, fresh_jar)
+                self.assertEqual((res_live.status, res_live.headers.get('Location')), (302, '/'), path)
         # Fresh session can unlock admin-mfa terminals.
         c_term, t_term = next_totp('max', secret, now=t_reauth + 60)
         unlocked = ds.term_unlock(origin=REMOTE_ORIGIN, host=REMOTE_HOST, cookies=fresh_jar.header(),

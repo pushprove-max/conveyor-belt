@@ -157,3 +157,91 @@ test('login page for /terminal does not auto-redirect when /me succeeds', async 
     assert.deepEqual([meCalls, moved], [0, []], url);
   }
 });
+
+function mountLogin(url, fetchImpl) {
+  const dom = new JSDOM(read('login.html'), { url, runScripts: 'outside-only' }).window;
+  const moved = [];
+  let meCalls = 0;
+  dom.fetch = (reqUrl, opt) => {
+    if (!opt && reqUrl === '/me') meCalls += 1;
+    return fetchImpl(reqUrl, opt);
+  };
+  dom.DASH_FOCUS = { focusInto() {}, focusQuiet() {} };
+  const u = new URL(url);
+  const loc = { origin: u.origin, hostname: u.hostname, search: u.search, hash: u.hash, assign: (p) => moved.push(p), replace: (p) => moved.push(p) };
+  dom.loginWindow = new Proxy(dom, { get: (t, k) => (k === 'location' ? loc : Reflect.get(t, k)) });
+  dom.eval(`(function (window) {\n${read('login.js')}\n}(loginWindow));`);
+  return { dom, moved, getMeCalls: () => meCalls };
+}
+
+// Bug it catches (#4621): pp_device-only /login?next=/?tab=terminal&session=ct-1 fetched /me and auto-redirected
+// instead of staying on the login form and returning to the requested Board session after sign-in.
+test('login page for /?tab=terminal&session=ct-1 stays on form and returns after sign-in', async () => {
+  const url = 'https://studio.example.com/login?next=%2F%3Ftab%3Dterminal%26session%3Dct-1';
+  const { dom, moved, getMeCalls } = mountLogin(url, (_reqUrl, opt) => (
+    opt ? Promise.resolve(new Response('ok', { status: 200 }))
+      : Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ user: 'max' }) })
+  ));
+  try {
+    await settle();
+    assert.deepEqual([getMeCalls(), moved], [0, []], 'must stay on login form when /me succeeds');
+    dom.document.getElementById('login-user').value = 'max';
+    dom.document.getElementById('login-secret').value = 'example password';
+    dom.document.getElementById('login-password').dispatchEvent(new dom.Event('submit', { cancelable: true }));
+    await settle();
+    assert.deepEqual(moved, ['/?tab=terminal&session=ct-1'], 'must return to the requested Board URL after sign-in');
+  } finally {
+    dom.close();
+  }
+});
+
+// Bug it catches (#4621): pp_device-only /login?next=/index.html?tab=terminal&session=ct-1 fetched /me and
+// auto-redirected instead of staying on the login form and returning to the requested Board session after sign-in.
+test('login page for /index.html?tab=terminal&session=ct-1 stays on form and returns after sign-in', async () => {
+  const url = 'https://studio.example.com/login?next=%2Findex.html%3Ftab%3Dterminal%26session%3Dct-1';
+  const { dom, moved, getMeCalls } = mountLogin(url, (_reqUrl, opt) => (
+    opt ? Promise.resolve(new Response('ok', { status: 200 }))
+      : Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ user: 'max' }) })
+  ));
+  try {
+    await settle();
+    assert.deepEqual([getMeCalls(), moved], [0, []], 'must stay on login form when /me succeeds');
+    dom.document.getElementById('login-user').value = 'max';
+    dom.document.getElementById('login-secret').value = 'example password';
+    dom.document.getElementById('login-password').dispatchEvent(new dom.Event('submit', { cancelable: true }));
+    await settle();
+    assert.deepEqual(moved, ['/index.html?tab=terminal&session=ct-1'], 'must return to the requested Board URL after sign-in');
+  } finally {
+    dom.close();
+  }
+});
+
+// Bug it catches (#4621): matching tab=terminal too broadly would disable auto-redirect for non-terminal Board links
+// on trusted devices.
+test('login page for /?tab=live&session=ct-1 still auto-redirects when /me succeeds', async () => {
+  const url = 'https://studio.example.com/login?next=%2F%3Ftab%3Dlive%26session%3Dct-1';
+  const { dom, moved, getMeCalls } = mountLogin(url, () => (
+    Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ user: 'max' }) })
+  ));
+  try {
+    await settle();
+    assert.deepEqual([getMeCalls(), moved], [1, ['/?tab=live&session=ct-1']]);
+  } finally {
+    dom.close();
+  }
+});
+
+// Bug it catches (#4621): URLSearchParams.get('tab') reads the first tab value, so /?tab=&tab=terminal is not a
+// terminal tab and must still auto-redirect (matching Python keep_blank_values=True).
+test('login page for /?tab=&tab=terminal still auto-redirects when /me succeeds', async () => {
+  const url = 'https://studio.example.com/login?next=%2F%3Ftab%3D%26tab%3Dterminal';
+  const { dom, moved, getMeCalls } = mountLogin(url, () => (
+    Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ user: 'max' }) })
+  ));
+  try {
+    await settle();
+    assert.deepEqual([getMeCalls(), moved], [1, ['/?tab=&tab=terminal']]);
+  } finally {
+    dom.close();
+  }
+});
