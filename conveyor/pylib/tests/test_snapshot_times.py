@@ -8,6 +8,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_times.py."""
 # unit: conveyor/pylib/snapshot/procs.py
 # unit: conveyor/pylib/snapshot/facts.py
 # unit: conveyor/pylib/watch.py
+# unit: conveyor/pylib/watchsnap.py
 import contextlib
 import errno
 import fcntl

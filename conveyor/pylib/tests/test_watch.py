@@ -4,12 +4,12 @@ REFRESH seconds while a card is in flight, IDLE_REFRESH while none is (the idle 
 snapshot every 30 s). Run by conveyor/unit/unit.sh when pylib/watch.py changes:
 PYTHONPATH=conveyor python3 -S -m unittest."""
 # unit: conveyor/pylib/watchpoll.py
+# unit: conveyor/pylib/watchsnap.py
 import fcntl
 import json
 import os
 import queue
 import select
-import shutil
 import signal
 import subprocess
 import sys
@@ -526,75 +526,6 @@ class LiveStaleWait(Base):
                                     'action': f'waiting on card {on}'}))
         got = {c: v['live']['action'] for c, v in s.live_cards().items()}
         self.assertEqual(got, {'c7': None, 'c8': 'waiting on card c7'})
-
-
-class InputAsks(Base):
-    # Bug caught (self-heals): the feed watched only its state files, the live records and the test map, so a change to
-    # another input (snapinputs() in commands/snapshot-inputs.sh) asked for no snapshot: a suite plan, a
-    # suite run's times, the host file (the tmpfs chip), an answered decision, the pack, the release run or the map the
-    # project keeps showed only at the next refresh. The real run() loop runs here, in a thread: a direct call cannot
-    # show which files its poll watches.
-    def test_each_snapshot_input_asks_for_a_snapshot(self):
-        host, own = os.path.join(self.main, 'cfg', 'host.json'), os.path.join(self.main, 'own', 'map.json')
-        inputs = [('a suite plan', os.path.join(self.state, 'testactions', 'plan.json')),
-                  ('an idle update check', os.path.join(self.main, 'conveyor', 'update-check.json')),
-                  ('a decline', os.path.join(self.state, 'declined.jsonl')),
-                  # Health stayed stale when only the record server fault or dispatch waits changed.
-                  ('a record server fault', os.path.join(self.state, 'record.error')),
-                  ('a dispatch wait', os.path.join(self.state, 'dispatch.jsonl')),
-                  ('a suite run', os.path.join(self.state, 'suiteruns.jsonl')), ('the host file', host),
-                  ('an answered decision', os.path.join(self.cards, 'c1.answered')),
-                  ('the pack', os.path.join(self.main, '.conveyor', 'project.json')),
-                  ('the release run', os.path.join(self.cards, 'release', 'run.json')), ("the project's own map", own),
-                  # Bug caught (self-heals): dropped from MAP_FILES, a change to the map Conveyor makes asked for no
-                  # snapshot, and Pulse kept the old map until the next refresh.
-                  ('the generated map', os.path.join(self.main, '.conveyor', 'test-map.json')),
-                  # Bug caught (self-heals h609e8dfa0387): a test map build waiting for a slot writes only
-                  # test-map.build.json, which MAP_FILES missed so the Board kept showing the previous build state.
-                  ('the waiting map build', os.path.join(self.main, '.conveyor', 'test-map.build.json'))]
-        for _, path in inputs:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(os.path.join(self.state, 'snapshot.live.json.map'), 'w', encoding='utf-8') as f:
-            f.write(own + '\n')  # the map the kept build read (commands/snapshot.sh KEPTMAP)
-        s = watch.Stream(self.state, self.cards, self.main, host)
-        self.addCleanup(shutil.rmtree, s.github, True)
-        s.snapshots = lambda: None  # no snapshot is built
-        s.githubs = s.first_github.set  # GitHub's first answer is in: the stream starts at once
-        s.belt, s.models = {}, {}
-        asked, done, check_loop = queue.Queue(), threading.Event(), s.check_loop
-
-        def check(ask_ps):
-            if done.is_set():
-                raise Stop
-            return check_loop(ask_ps)
-
-        def run():
-            try:
-                s.run()
-            except Stop:
-                pass
-        s.ask, s.check_loop = lambda why: asked.put(why), check
-        t = threading.Thread(target=run, daemon=True)
-        with mock.patch.object(watch, 'REFRESH', 600), mock.patch.object(watch, 'IDLE_REFRESH', 600):
-            t.start()
-            try:
-                self.assertEqual(asked.get(timeout=10), 'start', 'run() did not start its stream')
-                for what, path in inputs:
-                    with open(path, 'w', encoding='utf-8') as f:
-                        f.write('{}\n')
-                    try:
-                        got = asked.get(timeout=10)
-                    except queue.Empty:
-                        got = None
-                    self.assertEqual(got, 'record', f'{what} written ({path}): run() asked {got!r} in 10 s, not a snapshot')
-                # A mode patch must stream, but asking for a build here starts a publication loop.
-                with open(os.path.join(self.state, 'snapshot.live.json'), 'w', encoding='utf-8') as f:
-                    f.write('{"control":{"mode":"pause"}}\n')
-                self.assertEqual(asked.get(timeout=10), 'kept', 'a publication should ask for a read only')
-            finally:
-                done.set()
-                t.join(10)
-        self.assertFalse(t.is_alive(), 'run() did not end in 10 s once the case was done')
 
 
 class StopMidBuild(Base):

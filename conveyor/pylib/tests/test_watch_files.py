@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Kept files and timeouts of the live snapshot writer."""
 # unit: conveyor/pylib/watch.py
+# unit: conveyor/pylib/watchsnap.py
 # unit: conveyor/pylib/snapshot/cleanup.py
 import contextlib
 import io
@@ -109,7 +110,8 @@ class PushFeed(unittest.TestCase):
             if clock == 110:
                 pr.write_text(json.dumps({"number": 42, "merged": "2026-12-28T12:00:00Z"}))
 
-        with mock.patch.object(watch, "time", monotonic=lambda: clock, time=lambda: clock, sleep=advance), \
+        with mock.patch.dict(os.environ, XDG_CACHE_HOME=folder.name, XDG_DATA_HOME=folder.name), \
+                mock.patch.object(watch, "time", monotonic=lambda: clock, time=lambda: clock, sleep=advance), \
                 mock.patch.object(watch.threading, "Thread"), mock.patch.object(watch, "run_snapshot", read), \
                 mock.patch.object(watch.Out, "send", send), self.assertRaises(StopIteration):
             stream.run()
