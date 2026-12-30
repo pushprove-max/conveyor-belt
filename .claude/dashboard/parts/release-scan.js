@@ -426,13 +426,13 @@
     size: 'full',
     tab: 'tests',
     part,
-    projects: 'each',  // a row for each project that releases with Conveyor, as the Release panel has
+    projects: true,  // filtered by Show (shownData, app-tabs.js); all releasing projects when Show is at all projects
     rows: 'all',
     // Never empty to the Board: render() draws the empty state under the nightly chip, as it draws the rows.
     isEmpty: () => false,
     empty() {},  // the Board asks for one, and calls it only when isEmpty() is true: never
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the diff scan', message)); },
-    // The heading's count: the warnings of every project's scan together, none when no scan found one. No count is
+    // The heading's count: the warnings of the shown projects' scans together, none when no scan found one. No count is
     // not a pass: a scan that failed or did not run adds 0, and its row says why.
     count: (d) => { const n = scanTotal(releasing(d)); return n ? warnings(n) : null; },
     // The Tests part's head notices (the nightly run's chip, the Release Tier's line) head the view, as they head each
@@ -456,7 +456,10 @@
     // with both Tests panels collapsed before their first part, no Tests draw or tick did it, and the normal colour stayed.
     tick() { heads(head.chips); },
   });
-  const noScan = (ctx) => ctx.state('empty', 'No project releases with Conveyor, so no diff scan runs.');
+  const noScan = (ctx) => {
+    const one = ctx.only();
+    return ctx.state('empty', one ? `${one} does not release with Conveyor.` : 'No project releases with Conveyor, so no diff scan runs.');
+  };
   // The Diff Scan's head notices: chips() builds them from the Tests part (headChips(), parts/tests-suite.js), said is
   // their words and links as drawn (a link names the project whose rule it opens, so a change of project with the same
   // words draws again), ctx the panel's.

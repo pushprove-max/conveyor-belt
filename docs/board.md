@@ -1319,7 +1319,8 @@ Board shortcuts. A badge on a destination counts what to look at there:
   In a background tab, it checks only if you turn on **Agent waiting for input** under **Browser notifications**.
 - **Live Floor**: the projects that are not running, and one more while the machine is paused.
 - **Tests**: the active tracked test files that are flaky or slower than usual.
-- **Self-heals**: the entries on its list.
+- **Self-heals**: the entries on its list for the project that **Show** picks, or for all projects when **Show** is at
+  **All projects**.
 - **Telemetry**: the Health checks that show a fault or a warning. The badge is red. These checks do not go into
   **Needs you**.
 - **Rules**: what the Rules panels say needs you.
@@ -3494,7 +3495,8 @@ downloads the preset file, and **Copy the command** copies the `conveyor.sh pres
 an account and the machine of the release suite: read it before you share it. **Used by** names the projects that use
 the preset.
 
-**Presets on this machine**, under the list, shows each project on this machine and the preset that it uses.
+**Presets on this machine**, under the list, shows each project on this machine (or only the project that **Show**
+picks) and the preset that it uses.
 **Rule Drift** shows how many rules differ from the preset version that the project applied. A project
 with no preset shows **Custom rules**. Choose a preset in the menu of a project and press **Change preset**. This
 applies that preset to that project with none of its rows cleared, and with its own **Undo**. As with **Apply**, the
@@ -3937,13 +3939,15 @@ it resets at HH:MM", in your Board time zone. Click **Merge the pull request** a
 ## Release
 
 On Live Floor, **Release** shows one card for each project whose `main` has a `docs/releases/` folder.
-Each button acts on its own project. When no project releases
+With **Show** at one project, it shows only that project, or says "<project> does not release with Conveyor." when that
+project does not release. Each button acts on its own project. When **Show** is at **All projects** and no project releases
 with Conveyor, the panel says "No project releases with Conveyor."
 
 The answer in the version box clears when a run starts or ends.
 
 An address that ends with `#release-notes` opens the Release panel. The release
-notes link in `/pulse` has this address. With `?notes=<version>` in the address, the version field of the project that
+notes link in `/pulse` has this address. When `?notesOf=` names a project that **Show** excludes, opening the link
+sets **Show** to that project. With `?notes=<version>` in the address, the version field of the project that
 `?notesOf=` names shows that version, while its notes draft is in the state folder. With no `?notesOf=`, each project
 with that draft shows it. The other projects show their next version. The page then goes to the notes of the project
 that `?notesOf=` names (for that version, or for its next version when that draft is gone). With no `?notesOf=`, it goes
@@ -5097,12 +5101,13 @@ test files", and no tiles and no plan. Run the whole suite, or wait for the next
 ### Diff Scan
 
 The Diff Scan panel, in the **Diff Scan** view of the Tests tab, shows the last diff scan of `release-prep` for each project that releases with
-Conveyor ([Release](#release)). A row names the project, the tag and the commit of the scan, when `release-prep`
+Conveyor ([Release](#release)). With **Show** at one project, it shows only that project, or says "<project> does not release with Conveyor." when that
+project does not release. A row names the project, the tag and the commit of the scan, when `release-prep`
 started and how many warnings the scan found. Under that, cards show the warnings in `items` of `release/run.json`
 (at most 20). The record keeps any further warnings in `more`. Each card shows the kind, pattern, file and line,
 and what the scan found. When a warning has a severity, the cards show it or a dash for one with none. When the project is on GitHub,
 the file and line is a link to that line in the commit of the scan. When the scan found more warnings than the table lists, the last line says how many it does not list.
-The **Diff Scan** page heading shows the total number of warnings across all projects.
+The **Diff Scan** page heading shows the total number of warnings for the projects shown.
 If the project has a Card Spine, the Release Tier notice appears below the heading.
 If no scan found a warning, the heading shows no number. Read each row to see if its scan ran.
 

@@ -946,9 +946,9 @@
     return true;
   }
   // The count and the attention of the tab, read at each feed event: counted again only for another part's data or
-  // another set of entries moved or dropped here (S.gone, which is small). Kept for each data object: the panel's count
-  // reads the copy cut to the project Show picks (shownData, parts/app-tabs.js) and the tab's mark the whole part, so
-  // one must not put out the other's. Before heals is loaded on a cut snapshot, reads healsSummary (parts/heals-cards.js).
+  // another set of entries moved or dropped here (S.gone, which is small). Both read the copy cut to the project Show
+  // picks (shownData, parts/app-tabs.js); kept per data object so a direct whole-part call and a project copy do not
+  // evict each other. Before heals is loaded on a cut snapshot, reads healsSummary (parts/heals-cards.js).
   const countFor = new WeakMap();
   function healsCount(d) {
     if (!d || typeof d !== 'object') return 0;

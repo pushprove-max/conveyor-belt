@@ -32,6 +32,10 @@
     if (!mod || (only && mod.tab !== only)) return null;
     const l = app.layouts[mod.tab];
     if (l) l.collapsed = l.collapsed.filter((id) => id !== mod.id);
+    if (mod.anchor === 'release-notes') {
+      const of = param('notesOf'), cur = param('project'), known = repoNames();
+      if (of && cur && cur !== of && (!known.length || known.includes(of))) params({ project: of, repo: of });
+    }
     return mod.tab;
   }
   // set: params() of this address alone (an ask for the tab opened), never of the one it was opened from.
@@ -765,7 +769,7 @@
     return Array.from(modules).reduce((n, [id, mod]) => {
       const p = mod.part || id, part = app.last.panels[p];
       if (mod.tab !== t || (keep && !keep(id)) || typeof mod.attention !== 'function' || !part || !part.data || typeof part.data !== 'object' || lacks(p)) return n;
-      try { const k = Number(mod.attention(part.data)); return n + (Number.isFinite(k) && k > 0 ? k : 0); } catch { return n; }
+      try { const k = Number(mod.attention(shownData(mod, part.data))); return n + (Number.isFinite(k) && k > 0 ? k : 0); } catch { return n; }
     }, 0);
   }
   // A tab whose count is not of things that need the owner: what its count is of, for the tab's spoken name.
