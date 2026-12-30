@@ -732,6 +732,10 @@ zy_preload() {
 }
 [ -z "$zy_pd" ] || [ ! -L "$zy_s.preload" ] || rm -f "$zy_s.preload"
 zy_preload || { unset -f zy_preload zy_preload_ok zy_preload_rm zy_preload_split 2>/dev/null || :; zy_preload_src='' zy_preload_dir=''; }
+# Load shared Zygote helpers once after zy_preload so zy_pf holds only engine functions.
+zy_bash=$(type -P bash) zy_py=$(type -P python3) zy_src=$zy_e
+# shellcheck source=zygcall.sh
+. "${BASH_SOURCE[0]%/*}/zygcall.sh" --lib
 
 zygote_serve "$zy_s" "$zy_o" ZYG_REQ "$zy_p" "$zy_r"; zy_v=$?
 if [ "$zy_v" != 0 ]; then
@@ -754,7 +758,26 @@ read -r zy_h < "$ZYG_REQ" 2>/dev/null || :
 if { [ "$zy_h" != '# zyg:fx' ] && [ "$zy_h" != '# zyg:loop' ]; } || [ -z "$zy_preload_src" ]; then
   [ "${#zy_pf[@]}" = 0 ] || unset -f "${zy_pf[@]}" 2>/dev/null || :
 fi
-unset zy_s zy_o zy_r zy_d zy_p zy_v zy_e zy_h zy_pd zy_preload_src zy_preload_dir zy_pf
+# Intercept engine child calls to `bash "$HERE/conveyor.sh" <cmd>` in Zygote calls when allowed by ZYG_LOOP, zyg_ok,
+# and no custom bash sits earlier on PATH; unset the helpers for other hand-written requests so declare -F matches bash.
+if [ "$zy_h" = '# zyg:fx' ] || [ "$zy_h" = '# zyg:loop' ] || [ "$zy_h" = '# zyg:full' ]; then
+  ZYG_SRC=$zy_src ZYG_PY=$zy_py ZYG_BASH=$zy_bash
+  bash() {
+    if [ "$#" -ge 2 ] && [ "$1" = "${ZYG_SRC:-}/conveyor.sh" ] \
+      && [[ $2 =~ ^[a-z0-9-]+$ ]] && [[ ${ZYG_LOOP-} == *" $2 "* ]] \
+      && [ -n "${ZYG_BASH:-}" ] && [ "$(type -P bash)" = "$ZYG_BASH" ] \
+      && zyg_ok; then
+      shift
+      zyg_send 1 "$ZYG_SRC" "$@"
+      return
+    fi
+    command bash "$@"
+  }
+else
+  unset -f zyg_up zyg_ok zyg_stdb zyg_end zyg_ticks zyg_load_pf zyg_send zyg_loop zyg_fx 2>/dev/null || :
+  unset ZYG_LOOP ZYG_PF ZYG_PF_SOCK
+fi
+unset zy_s zy_o zy_r zy_d zy_p zy_v zy_e zy_h zy_pd zy_preload_src zy_preload_dir zy_pf zy_bash zy_py zy_src
 # shellcheck disable=SC1090 # the call's file, written by its caller (tests/lib.sh loop() and fx_in())
 . "$ZYG_REQ"
 exit
