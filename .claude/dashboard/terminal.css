@@ -2,6 +2,8 @@
 /* Standalone full-viewport /terminal workspace stylesheet matching the approved mockup. */
 :root {
   color-scheme: dark;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   --chrome-bg: #11151d;
   --chrome-2: #171c27;
   --chrome-3: #1e2534;

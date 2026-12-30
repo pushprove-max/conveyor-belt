@@ -2369,3 +2369,42 @@ test('Display font size reaches 8 px, persists on reload, scales Chat via --chat
   assert.ok(diagSrcIdx >= 0, 'diagram source base rule must stay fixed');
   assert.doesNotMatch(css.slice(diagSrcIdx, css.indexOf('}', diagSrcIdx)), /--chat-font-scale/);
 });
+
+// Bug it catches (#4569): without text-size-adjust: 100% on the root, iOS Safari inflates some text blocks
+// (paragraphs) more than others (lists) in Chat, on the Board, and on Pulse.
+// Stylesheet text check: jsdom has no mobile text-inflation engine and drops vendor-prefixed properties.
+test('terminal.css, ct-base.css, and units.css set -webkit-text-size-adjust and text-size-adjust to 100% on :root', () => {
+  const rootProps = (raw) => {
+    const css = raw.replace(/\/\*[\s\S]*?\*\//g, '');
+    const out = new Map();
+    let depth = 0, i = 0;
+    while (i < css.length) {
+      const open = css.indexOf('{', i);
+      const close = css.indexOf('}', i);
+      if (close !== -1 && (open === -1 || close < open)) {
+        depth = Math.max(0, depth - 1);
+        i = close + 1;
+        continue;
+      }
+      if (open === -1) break;
+      const sel = css.slice(i, open).trim();
+      const end = css.indexOf('}', open + 1);
+      if (depth === 0 && sel === ':root' && end !== -1) {
+        for (const decl of css.slice(open + 1, end).split(';')) {
+          const idx = decl.indexOf(':');
+          if (idx > 0) out.set(decl.slice(0, idx).trim().toLowerCase(), decl.slice(idx + 1).trim());
+        }
+        i = end + 1;
+        continue;
+      }
+      depth += 1;
+      i = open + 1;
+    }
+    return out;
+  };
+  for (const file of ['terminal.css', 'ct-base.css', 'units.css']) {
+    const props = rootProps(readDash(file));
+    assert.equal(props.get('-webkit-text-size-adjust'), '100%', `${file} :root must set -webkit-text-size-adjust: 100%`);
+    assert.equal(props.get('text-size-adjust'), '100%', `${file} :root must set text-size-adjust: 100%`);
+  }
+});
