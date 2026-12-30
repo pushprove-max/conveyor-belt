@@ -510,7 +510,7 @@
     left.append(label, say(h('p', 'ct-muted'), 'A connection from `127.0.0.1` or `::1` (the machine the Board runs on) opens the Board with no login. It is on by default.'));
     right.append(app.chip(on ? 'ON' : 'OFF', on ? 'ok' : 'warn'), sw);
     head.append(left, right);
-    return card(null, head, lockout(on), h('p', 'ct-muted acc-when acc-rule', 'Turn it off when a tunnel or a proxy on the same machine serves the Board: its requests come from a loopback address.'));
+    return card(null, head, lockout(on), h('p', 'ct-muted acc-when acc-rule', 'Proxied HTTP requests with forwarding or Tailscale headers never count as this device. Turn it off when a raw TCP forward on the same machine serves the Board: it adds no headers, so its requests still come from a loopback address.'));
   }
   function lockout(on) {
     const tone = on ? (st.armed ? 'bad' : 'warn') : 'ok', v = h('div', `acc-verdict ${tone}`);

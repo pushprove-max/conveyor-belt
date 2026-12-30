@@ -845,6 +845,71 @@ class TerminalUnlockAndGrants(unittest.TestCase):
         finally:
             ds.SCRYPT = orig_params
 
+    def test_proxied_spoofed_localhost_refused_on_terms_unlock_and_ws_ticket(self):
+        # Bug (#4634): a proxied request connecting from loopback with spoofed Host: localhost:<port> bypasses login
+        # on /api/terms, /api/terms/unlock, /api/terms/ticket, and /ws/term, or reuses a direct loopback WS ticket.
+        dh.edit_store(lambda st: st.update(noLoginHere=True))
+        local_host = f'localhost:{PORT}'
+        local_origin = f'https://{local_host}'
+        ws_headers = [
+            ('Host', local_host), ('Origin', local_origin), ('Connection', 'Upgrade'), ('Upgrade', 'websocket'),
+            ('Sec-WebSocket-Version', '13'), ('Sec-WebSocket-Key', 'dGhlIHNhbXBsZSBub25jZQ=='),
+        ]
+        # Direct loopback without proxy headers still succeeds on /api/terms, unlock, and ticket issuance.
+        with mock.patch.object(ds, 'term_list_sessions', return_value=[]):
+            r_direct = dh.call('GET', '/api/terms', headers=[('Host', local_host)], client='127.0.0.1')
+        self.assertEqual(r_direct.status, 200, repr(r_direct))
+        self.assertEqual(r_direct.json()['unlocked'], True)
+        r_direct_unlock = dh.call('POST', '/api/terms/unlock', {}, dh.page(origin=local_origin, host=local_host),
+                                  client='127.0.0.1')
+        self.assertEqual((r_direct_unlock.status, r_direct_unlock.json()['unlocked']), (200, True))
+        r_direct_ticket = dh.call('POST', '/api/terms/ticket', {'sessionId': 'term-1'},
+                                  dh.page(origin=local_origin, host=local_host), client='127.0.0.1')
+        self.assertEqual(r_direct_ticket.status, 200)
+        ticket = r_direct_ticket.json()['ticket']
+
+        # Proxied requests with spoofed Host: localhost:<port> are refused across /api/terms, unlock, ticket, and /ws/term.
+        for extra in (
+            [('X-Forwarded-Host', 'board.example.ts.net')],
+            [('X-Forwarded-For', '100.64.0.1')],
+            [('Tailscale-User-Login', 'alice@example.com')],
+        ):
+            r_get = dh.call('GET', '/api/terms', headers=[('Host', local_host), *extra], client='127.0.0.1')
+            self.assertEqual(r_get.status, 401, f'GET /api/terms {extra!r}: {r_get!r}')
+            r_un = dh.call('POST', '/api/terms/unlock', {}, dh.page(origin=local_origin, host=local_host) + extra,
+                           client='127.0.0.1')
+            self.assertEqual(r_un.status, 401, f'POST /api/terms/unlock {extra!r}: {r_un!r}')
+            r_tk = dh.call('POST', '/api/terms/ticket', {'sessionId': 'term-1'},
+                           dh.page(origin=local_origin, host=local_host) + extra, client='127.0.0.1')
+            self.assertEqual(r_tk.status, 401, f'POST /api/terms/ticket {extra!r}: {r_tk!r}')
+            r_ws = dh.call('GET', '/ws/term/term-1',
+                           headers=ws_headers + [('Sec-WebSocket-Protocol', f'conveyor-term-v1.{ticket}'), *extra],
+                           client='127.0.0.1')
+            self.assertEqual(r_ws.status, 401, f'GET /ws/term/term-1 {extra!r}: {r_ws!r}')
+
+        # Even with a valid admin session cookie, a ticket issued on direct loopback cannot be consumed on a proxied
+        # request because Handler.parse_request() strips client_address[0] to the proxied/sentinel IP.
+        _, admin_jar = dh.login(password=PW, user='max')
+        r_tk_adm = dh.call('POST', '/api/terms/ticket', {'sessionId': 'term-1'},
+                           dh.page(origin=local_origin, host=local_host), jar=admin_jar, client='127.0.0.1')
+        self.assertEqual(r_tk_adm.status, 200)
+        adm_ticket = r_tk_adm.json()['ticket']
+        self.assertIsNone(ds.term_consume_ticket(
+            adm_ticket, session_id='term-1', origin=local_origin,
+            peer_ip=ds.proxied_peer_ip('127.0.0.1', {'X-Forwarded-For': '100.64.0.1'}),
+            host=local_host, server_port=PORT, cookies=admin_jar.header(),
+        ))
+        self.assertIsNone(ds.term_consume_ticket(
+            adm_ticket, session_id='term-1', origin=local_origin,
+            peer_ip=ds.proxied_peer_ip('127.0.0.1', {'X-Forwarded-Host': 'board.example.ts.net'}),
+            host=local_host, server_port=PORT, cookies=admin_jar.header(),
+        ))
+        # Direct loopback still consumes the ticket cleanly.
+        self.assertIsNotNone(ds.term_consume_ticket(
+            adm_ticket, session_id='term-1', origin=local_origin, peer_ip='127.0.0.1',
+            host=local_host, server_port=PORT, cookies=admin_jar.header(),
+        ))
+
 
 if __name__ == '__main__':
     unittest.main()

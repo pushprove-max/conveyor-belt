@@ -772,9 +772,11 @@ the Board opens at the address that sent you to the login page, such as a link t
 
 **No login on this device** is on by default. The Board opened on the machine it runs on then needs no login, and acts
 as an admin named "this device". This device is a connection from a loopback address (`127.0.0.0/8` or `::1`, as the
-server's socket sees it) to `localhost` or a loopback address on the Board's port. No header, such as
-`X-Forwarded-For`, counts. Every other device logs in. Turn the switch off when a tunnel or a proxy on the same machine
-serves the Board, because its requests come from a loopback address. An admin sets the switch in **Account &
+server's socket sees it) to `localhost` or a loopback address on the Board's port, with no forwarding or `Tailscale-*`
+headers. Proxied HTTP requests with those headers never count as this device, and requests with
+`Tailscale-Funnel-Request` are refused with `403`. Every other device logs in. Turn the switch off when a raw TCP forward
+on the same machine serves the Board, because it adds no headers and its requests still come from a loopback address.
+An admin sets the switch in **Account &
 Security**, on its **No login on this device** tab.
 
 ## Tabs and panels

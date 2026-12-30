@@ -108,6 +108,23 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
     # reply so has a Content-Length; the /events stream, which has none, says Connection: close and closes.
     protocol_version = 'HTTP/1.1'
 
+    def parse_request(self):
+        # Save the raw socket peer once per connection so HTTP/1.1 keep-alive resets client_address on every request.
+        if not hasattr(self, '_raw_peer'):
+            self._raw_peer = self.client_address
+        self.client_address = self._raw_peer
+        if not super().parse_request():
+            return False
+        if _auth.is_funnel_request(self.headers):
+            self.close_connection = True
+            self.reply(403, 'Tailscale Funnel requests are refused.', {'Connection': 'close'})
+            return False
+        if self.client_address:
+            ip = _auth.proxied_peer_ip(self.client_address[0], self.headers)
+            if ip != self.client_address[0]:
+                self.client_address = (ip, *self.client_address[1:])
+        return True
+
     def control(self, machine=False):
         """POST /control: one checked action, run on the Conveyor host over ssh; the reply is the host's answer.
         Same checks and order as /answer. POST /machine (machine): the pause or resume of the whole machine, or its
