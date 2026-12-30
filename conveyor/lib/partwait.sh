@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
+[ -n "${DWUNMETJQ:-}" ] || . "${BASH_SOURCE[0]%/*}/dwunmet.sh" || return 1 # DWUNMETJQ
 # A card with no GitHub issue (a split part, say) whose `Depends on:` line names a sibling card of the record of such
 # cards (TACARDS, lib/testaction.sh) that ended shut or closed with no landed line (#1891). The pick (testpick()) waits
 # on a dependency until it lands (TADONE), and a shut card never writes a landed line, so the wait had no end and no
@@ -92,8 +93,11 @@ CARDENDS='def cardendsof($l): [$l[] | select(.step | IN("landed", "closed", "blo
 # retry() refuses both.
 tcfirst() { # <the record's cards json> <the card lines read, one a line> <keep: a json list, or null>
   local f e c candidates lines br k
-  f=$(printf '%s\n%s\n' "$1" "$2" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" --arg asks "$ASKSOWNER" --arg need "$NEEDSOWNER" --arg usd "$USDSTOPAT" --argjson keep "$3" "$CARDENDS"'input | fromjson as $r | cardends as $end
-    | $r[] | select(.card != null and ((.was // []) - (.depBlocks // [])) == []) | select($keep == null or ([.id, .card] | any(IN($keep[])))) | $end[.card] | select(. != null and .step == "blocked" and .waitsOn == null and ((.reason // "") | startswith($yes) or startswith($lintyes) or (sub("^[a-z-]+: "; "") | startswith($asks) or startswith($need) or startswith($usd)) | not)) | .card') || return 1
+  f=$(printf '%s\n%s\n' "$1" "$2" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" --arg asks "$ASKSOWNER" --arg need "$NEEDSOWNER" --arg usd "$USDSTOPAT" --argjson keep "$3" "$CARDENDS$DWUNMETJQ"'input | fromjson as $r | [inputs | fromjson? | objects] as $all | cardendsof($all) as $end
+    | $r[] | select(.card != null and ((.was // []) - (.depBlocks // [])) == []) | select($keep == null or ([.id, .card] | any(IN($keep[])))) | .card as $c | $end[$c]
+    | select(. != null and .step == "blocked" and .waitsOn == null and ((.reason // "") | startswith($yes) or startswith($lintyes) or (sub("^[a-z-]+: "; "") | startswith($asks) or startswith($need) or startswith($usd)) | not))
+    | ([$all[] | select(.card == $c and .step == "fix" and (.doneWhen.failed | type) == "array")] | last // null) as $dw
+    | select((dwunmetids(.reason; $dw) | length) == 0) | .card') || return 1
   [ -n "$f" ] || return 0
   # shellcheck disable=SC2086 # f: card ids, one a line, with no space
   candidates=$(jq -Rc --args 'fromjson? | objects | select(.card | IN($ARGS.positional[]))' $f <<<"$2") || return 1
@@ -501,11 +505,12 @@ partdone() { # <card id> [moved]
 # its lines do not read. Its callers change the entry under TACARDS.lock, which a pick holds too: partamendon() and
 # carddecideon() (lib/testcardact.sh).
 tcfixed() { # <card> [lines]
-  { if [ $# -ge 2 ]; then printf '%s\n' "$2"; else cardall "$1"; fi; } | jq -rs --arg c "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'map(select(.card == $c)) as $l
+  { if [ $# -ge 2 ]; then printf '%s\n' "$2"; else cardall "$1"; fi; } | jq -rs --arg c "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --arg accept "${ACCEPT_UNMET:-}" 'map(select(.card == $c)) as $l
     | ([$l[] | select(.step | IN("landed", "pushed", "closed", "blocked"))] | last) as $end
     | if $l == [] then ""
       elif any($l[]; .step | IN("landed", "pushed")) then "has landed"
-      elif $end == null then "is in flight (its last step is \($l[-1].step)): stop it with `conveyor.sh shut \($c)` first"
+      elif $end == null and $accept == "" then "is in flight (its last step is \($l[-1].step)): stop it with `conveyor.sh shut \($c)` first"
+      elif $end == null then ""
       elif $end.step == "closed" and ($end.reason // "" | IN($shut, $own, $eng) | not) then "was closed as already done on main"
       else "" end'
 }

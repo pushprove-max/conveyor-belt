@@ -440,7 +440,7 @@ pretest() {
   local fc red mainreason='' timed=1
   go=end; [ -z "${pretested:-}" ] || { go=''; return 0; }; pretested=1 # card() sets pretested; a test that calls cardreview() alone may not
   # With the rule Skip the Test step on (testskip(), lib/testrun.sh) no test runs here either: on to the review, with no test line.
-  if testskip "$c" || [ -n "$fin" ] || [ -z "$(owntests "$wt")" ] || redmain || ! packget test.fileCommand fc || [ -z "$fc" ]; then tmain=''; go=''; return 0; fi # tmain: a fit of an earlier run of these tests (cardfailed(): settle() gave next) is not the Test step's either
+  if testskip "$c" || [ -n "$fin" ] || { [ -z "${dwtest:-}" ] && [ -z "$(owntests "$wt")" ]; } || redmain || ! packget test.fileCommand fc || [ -z "$fc" ]; then tmain=''; go=''; return 0; fi # tmain: a fit of an earlier run of these tests (cardfailed(): settle() gave next) is not the Test step's either
   while :; do
     # A fit onto main that moved (cardfailed(): settle()) may merge files that no longer parse: they are checked
     # before the tests run there, as cardtest() checks them; the fix session after a fail is a fix round with no review.
@@ -451,7 +451,7 @@ pretest() {
     [ "$sx" = 0 ] || { tmain=''; go=''; return 0; }
     began "$c" "$n" test '{"before":"review"}' # its start line marked too: the Board draws the run before the reviews, not as the Test step (track.jq)
     sec=$SECONDS; stepwait start; own=1; ran=1; repaired=''; TEST_REFUSED=''; rm -f "$wt.stop"; red=''
-    tests "$wt" '' pretest; rc=$?; sec=$((SECONDS - sec)); stepwait end
+    tests "$wt" '' "$([ -n "${dwtest:-}" ] || echo pretest)"; rc=$?; sec=$((SECONDS - sec)); stepwait end
     [ -z "$red" ] || { tmain=''; go=''; return 0; } # main went red while it waited for its test slot (pretestok()): no test ran, on to the review
     [ ! -s "$wt.stop" ] || { block "$c" "$n" "$wt" "test: $(<"$wt.stop")"; return; }
     voidrun "$wt" "$rc" > /dev/null || voids=0

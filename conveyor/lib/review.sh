@@ -30,9 +30,9 @@ reusable() { # <card> <patch> <main> <seen> <tree>
   stdb ask lastreview "$1" 2>/dev/null | jq -ce --arg p "$2" --arg m "$3" --arg s "$4" --arg t "$5" 'select(.patch == $p and .main == $m and .seen == $s and (.tree // "") == $t and (.result | IN("GO", "NO-GO")) and ([.judge | objects | .accepted[]? | objects | select(.round1 == true)] == []))
       | {reused: .time} + ({model, effort} | del(.[] | nulls)) + (if (.usage | type) == "object" then {usage: (.usage | map_values(0))} else {} end)' 2>/dev/null
 }
-reviewactive() { # <issue json>
+reviewactive() { # <issue json> [<card id>]
   local -a DWGONE
-  dwgoneargs "$1" || return 1
+  dwgoneargs "$1" "${2:-${c:-}}" || return 1
   jq -ce "${DWGONE[@]}" "$DWITEMS"'(.body // "") as $b | dwtexts | [range(1; length + 1)] - dwgone($b) - dwaccepted($b) - dwfullsuite' <<<"$1"
 }
 HOLDSJQ='def holds($re): [.[] | select(test($re)) | capture("DONE-WHEN: D(?<n>[1-9][0-9]*) holds").n | tonumber] | unique;'

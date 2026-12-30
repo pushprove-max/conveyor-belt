@@ -107,6 +107,7 @@ trailerview() { # <worktree>
 . "${BASH_SOURCE[0]%/*}/setgone.sh" || return 1 # setgone() and setnamed(), the pack settings docdrift() finds removed and the page lines naming one
 . "${BASH_SOURCE[0]%/*}/dwgone.sh" || return 1 # withdrawnpart(): owner, mutation, and Conveyor-owned full-suite withdrawals
 . "${BASH_SOURCE[0]%/*}/dwopen.sh" || return 1 # cardarch(), the archive's lines cardlines() reads
+[ -n "${DWUNMETJQ:-}" ] || . "${BASH_SOURCE[0]%/*}/dwunmet.sh" || return 1 # dwblockwhy(), dwunmetkept()
 DWITEMS="$DWINLINE$DWSECT$DWLINE$DWFULLSUITE"'def dwtexts: (.body // "") as $b
     | dwbullets($b) | if . == [] then $b | dwinline else . end;
   def mutitem: test("\\bmut(ants?|ations?)\\b"; "i")
@@ -175,7 +176,7 @@ dwform() { # <worktree> <issue json> <reply file>
   # No change: the reply is an ALREADY-DONE one line, and the engine checks no form (donewhen()).
   git -C "$1" diff --cached --quiet 2>/dev/null && return 0
   m=$(addedmarks "$1") || return 1
-  dwgoneargs "$2" || return 1
+  dwgoneargs "$2" "${1##*/}" || return 1
   jq -r --rawfile r "$3" --slurpfile m <(printf '%s\n' "$m") --arg wt "$1" "${DWGONE[@]}" "$DONEWHEN | .failed[]" <<<"$2"
 }
 # The open-work markers the staged change (the index in use) adds, as [<file>, <marker>] pairs in a JSON list.
@@ -352,7 +353,7 @@ donewhen() { # <worktree> <issue json> [<the reply, in place of the last session
   rm -f "$1.donewhen"
   git -C "$1" add -A 2>/dev/null && { [ "${4:-}" = any ] || ! git -C "$1" diff --cached --quiet 2>/dev/null; } || return 0
   m=$(addedmarks "$1") || { echo "addedmarks: exit $?" >&2; return 1; }
-  dwgoneargs "$2" || { echo "dwgoneargs: exit $?" >&2; return 1; }
+  dwgoneargs "$2" "${c:-${1##*/}}" || { echo "dwgoneargs: exit $?" >&2; return 1; }
   # The issue and the reply come on stdin and in a file: either can be more than one argument can hold.
   # The reply is read as lastreply() reads it for the fix session (a Claude result, a Codex agent_message, OpenCode text).
   k=$(jq -c --rawfile r <(if [ $# -gt 2 ]; then printf '%s\n' "$3"; else lastreply "$1.out" whole; fi) \
@@ -589,7 +590,7 @@ dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <s
   ownerwait "$1" "$2" "$3" fix "$5" "$4" || return 1
   [ "$tried" = "${ownertried:-}" ] || return 0
   [ -z "$k" ] || [ "$(jq '.failed | length' <<<"$k")" = 0 ] \
-    || { block "$1" "$2" "$3" "the Done-when check failed again after its one fix session: $(jq -r '.failed | join("; ")' <<<"$k")"; return 1; }
+    || { block "$1" "$2" "$3" "$(dwblockwhy "$1" "the Done-when check failed again after its one fix session" "$k")"; return 1; }
 }
 
 # The findings of a review at each level, as its record line holds them: counted over the whole review, of which

@@ -43,7 +43,7 @@ dwagain() { # <card> <issue> <worktree> <issue json> <tree before> <reply> <the 
   record "$1" "$2" fix ok "$(dwfields "$1" "$3" fix "$k" '. + {reason: $r} + (if $k == null then {} else {doneWhen: $k, doneWhenItems: $i, doneLines: $d} end)' \
     --arg r "$8" <<<"$7")"
   [ -z "$k" ] || [ "$(jq '.failed | length' <<<"$k")" = 0 ] \
-    || { block "$1" "$2" "$3" "the Done-when check failed after a fix session: $(jq -r '.failed | join("; ")' <<<"$k")"; return 1; }
+    || { block "$1" "$2" "$3" "$(dwblockwhy "$1" "the Done-when check failed after a fix session" "$k")"; return 1; }
 }
 # The Done-when evidence the last review read (<worktree>.donewhen, checked() before that review), held by a review fix
 # (cardfix(), lib/card.sh) before its session: a key line of what the evidence rests on (<tree>, the fix's own tree

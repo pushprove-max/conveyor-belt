@@ -2026,6 +2026,13 @@ the card first runs one review of the kept patch, with no build session. This is
 text is the text that review read. When the issue text has changed outside the approval lines too, the card runs one
 session and then a review.
 
+A card with no GitHub issue that blocks only because Done-when items are not met does not get an automatic retry. It
+goes straight to Needs you with the open items and the `conveyor.sh decide <card id> --accept-unmet <items>` command
+that accepts them. Once you accept every open item, a retry runs no build session: it starts at the tests on the kept
+patch and runs one review after them. If another item stays open, a new Done-when item was added, or the kept patch no
+longer applies cleanly to main, one session runs instead. A Done-when block that also has a missing item line,
+placeholder evidence, or an unnamed `TODO` or `[VERIFY]` mark keeps its normal retry.
+
 A case that fails again runs on main. When it fails there too, Conveyor checks whether main or the machine is at
 fault. A file in which the test runner found no tests (jest's "No tests found", for example) does not run on main.
 Its failure stays with the card as a selection error, and no "Main is red" card opens for it. Main is at fault only when an input of the case's test file changed since its last recorded pass, and a

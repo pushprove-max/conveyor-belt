@@ -47,10 +47,12 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 names || exit 1
+ACCEPT_UNMET=''
 if [[ $1 == decide && ${3:-} == --accept-unmet ]]; then
   [[ ( $# == 4 || $# == 5 ) && $4 =~ ^D[1-9][0-9]*(,D[1-9][0-9]*)*$ && ${5:-} != *[$'\r\n']* ]] \
     || { echo "usage: conveyor.sh decide <card id> --accept-unmet D<n>[,D<n>...] [<reason>]" >&2; exit 2; }
   [ -z "${CONVEYOR_DECIDEBY:-}" ] || { echo "conveyor: only the owner can accept unmet items" >&2; exit 2; }
+  ACCEPT_UNMET=1
   set -- decide "$2" "Accepted not met: ${4//,/, }${5:+ — $5}"
 fi
 case $1 in
@@ -67,7 +69,10 @@ case $1 in
   card) shift; cardnew "$@" ;;
   cardissue) shift; cardissue "$@" ;;
   cardyes) shift; cardyes "$@" ;;
-  decide) shift; decideanswer "$@"; r=$?; [ "$r" = 3 ] || exit "$r"; carddecide "$@" ;;
+  decide) shift; if [ -n "$ACCEPT_UNMET" ] && [ ! -e "$(askkept "$1")" ]; then
+      [ -z "${CONVEYOR_CARDRUN:-}" ] || { echo "conveyor: decide runs in card $(printf '%q' "$CONVEYOR_CARDRUN")'s own process (CONVEYOR_CARDRUN): a card answers no decision; nothing changed" >&2; exit 2; }
+      carddecide "$@"
+    else decideanswer "$@"; r=$?; [ "$r" = 3 ] || exit "$r"; carddecide "$@"; fi ;;
   mutate) shift; mutate "$@" ;;
   skip-tests) shift; skiptests "$@" ;;
   *)
