@@ -515,6 +515,149 @@ class TerminalChatBgTests(unittest.TestCase):
             ('task-notification', 'Background command failed (exit code 2)', 'subcheck: exit code 2\nFAIL'),
         )
 
+    def test_4663_agy_hooks_bg_notices_and_helper_labels(self):
+        # Bug (#4663 D5-D7): Antigravity injected SessionStart/Stop hooks exposed wrapper lines,
+        # long-running background notices and empty/unknown <session id>/task-<N> notes rendered
+        # as agent messages, and helper reports showed raw session UUIDs instead of 'Message from a helper'.
+        from dashboard_server_term_chat_step import (
+            parse_agy_bg_message,
+            parse_agy_system_message,
+        )
+
+        sid = '1423f9ad-1111-2222-3333-444455556666'
+        tid_run = f'{sid}/task-55'
+        tid_empty = f'{sid}/task-54'
+        tid_fail = f'{sid}/task-56'
+
+        # D5: injected SessionStart hooks are hidden; Stop hooks use existing hook presentation without wrapper.
+        ss_raw = (
+            'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n'
+            '<SYSTEM_MESSAGE>\n'
+            'The following system message was injected by a SessionStart hook:\n'
+            'Lane startup instructions.\n'
+            '</SYSTEM_MESSAGE>'
+        )
+        self.assertIsNone(parse_agy_system_message(ss_raw))
+        self.assertIsNone(parse_agy_system_message('The following system message was injected by a SessionStart:startup hook:\nInit'))
+        self.assertIsNone(parse_agy_system_message('The following system message was injected by a SessionStart hook:'))
+        self.assertIsNone(parse_agy_system_message('SessionStart hook: Init'))
+        self.assertIsNone(parse_agy_system_message('The following system message was injected by a Stop hook:\n'))
+
+        stop_raw = (
+            'The following system message was injected by a Stop hook:\n'
+            'Fix the failing test. Keep the diff small.'
+        )
+        self.assertEqual(
+            parse_agy_system_message(stop_raw, session_repo='conveyor-belt'),
+            ('hook', 'Stop hook asked for a change: Fix the failing test.', 'Fix the failing test. Keep the diff small.'),
+        )
+        self.assertEqual(
+            parse_agy_system_message(
+                'The following system message was injected by a Stop hook: Conveyor: conveyor-belt: idle',
+                session_repo='conveyor-belt',
+            ),
+            ('hook', 'Conveyor: idle', 'Conveyor: conveyor-belt: idle'),
+        )
+
+        # D6: still-running notices (with or without command text, or with failure/stop words inside command)
+        # return None from both parsers so they neither show a box nor alter the running step.
+        run_notes = [
+            (f'[Message] timestamp=2026-12-30T10:05:00Z sender={tid_run} priority=MESSAGE_PRIORITY_HIGH '
+             f'content=Background command is still running after 300s: export FOO=1; grep "exit code 1 killed failed" log'),
+            (f'[Message] timestamp=2026-12-30T10:05:00Z sender={tid_run} priority=MESSAGE_PRIORITY_HIGH '
+             f'content=Background command is still running after 300s:'),
+            'Background command is still running after 300s',
+            (f'[Message] timestamp=2026-12-30T10:05:00Z sender={tid_run} priority=MESSAGE_PRIORITY_HIGH '
+             f'content=Background command is still running after 60s\nmake build'),
+        ]
+        for note in run_notes:
+            self.assertIsNone(parse_agy_bg_message(note), note)
+            self.assertIsNone(parse_agy_system_message(note), note)
+
+        # D6: empty and unrecognized notes from <session id>/task-<N> show no box.
+        quiet_task_notes = [
+            (f'[Message] timestamp=2026-12-30T10:06:00Z sender={tid_empty} priority=MESSAGE_PRIORITY_HIGH content=', None),
+            (f'[Message] timestamp=2026-12-30T10:06:00Z sender={tid_empty} priority=MESSAGE_PRIORITY_HIGH', None),
+            (f'[Message] timestamp=2026-12-30T10:06:00Z sender={tid_empty} priority=MESSAGE_PRIORITY_HIGH content=heartbeat ok', None),
+            ('heartbeat ok', tid_empty),
+            ('', tid_empty),
+            (f'Message from {tid_empty}: heartbeat ok', None),
+        ]
+        for note, snd in quiet_task_notes:
+            self.assertIsNone(parse_agy_bg_message(note, sender=snd), note)
+            self.assertIsNone(parse_agy_system_message(note, sender=snd), note)
+
+        # D6: failed notes from <session id>/task-<N> still show as failed background commands (even without exit code).
+        fail_no_code = (
+            f'[Message] timestamp=2026-12-30T10:07:00Z sender={tid_fail} priority=MESSAGE_PRIORITY_HIGH '
+            f'content=Background command failed: disk full (subcheck: exit code 0)'
+        )
+        self.assertIsNotNone(parse_agy_bg_message(fail_no_code))
+        self.assertIsNone(parse_agy_bg_message(fail_no_code)['exit_code'])
+        self.assertEqual(
+            parse_agy_system_message(fail_no_code),
+            ('task-notification', 'Background command failed', 'Background command failed: disk full (subcheck: exit code 0)'),
+        )
+
+        # D7: real helper reports with a session UUID are titled 'Message from a helper'; named senders keep their name.
+        self.assertEqual(
+            parse_agy_system_message(
+                f'[Message] timestamp=2026-12-30T10:08:00Z sender={sid} priority=MESSAGE_PRIORITY_HIGH content=Found 2 matches'
+            ),
+            ('agent-message', 'Message from a helper', 'Found 2 matches'),
+        )
+        self.assertEqual(
+            parse_agy_system_message('Found 2 matches', sender=sid.upper()),
+            ('agent-message', 'Message from a helper', 'Found 2 matches'),
+        )
+        self.assertEqual(
+            parse_agy_system_message(f'Message from {sid}: Found 2 matches'),
+            ('agent-message', 'Message from a helper', 'Found 2 matches'),
+        )
+        self.assertEqual(
+            parse_agy_system_message(
+                '[Message] timestamp=2026-12-30T10:08:00Z sender=Reviewer priority=MESSAGE_PRIORITY_HIGH content=LGTM'
+            ),
+            ('agent-message', 'Message from Reviewer', 'LGTM'),
+        )
+
+        # End-to-end _normalize_antigravity check: running step keeps its status, rev, ts, and timing;
+        # SessionStart/still-running/empty task notes emit no meta box; Stop hook, failed task, and helper emit expected events.
+        recs = [
+            {'step_index': 1, 'type': 'SYSTEM_MESSAGE', 'created_at': '2026-12-30T10:00:00Z', 'content': ss_raw},
+            {'step_index': 2, 'type': 'PLANNER_RESPONSE', 'created_at': '2026-12-30T10:00:01Z',
+             'tool_calls': [{'id': 'c-long', 'name': 'run_command', 'args': {'CommandLine': json.dumps('sleep 600')}}]},
+            {'step_index': 3, 'type': 'GENERIC', 'status': 'RUNNING', 'created_at': '2026-12-30T10:00:02Z',
+             'content': f'Created At: 2026-12-30T10:00:01Z\nCompleted At: 2026-12-30T10:00:02Z\nCommand is still running in the background. Task id: "{tid_run}"\n'},
+            {'step_index': 4, 'type': 'SYSTEM_MESSAGE', 'created_at': '2026-12-30T10:05:02Z', 'sender': tid_run,
+             'content': run_notes[0]},
+            {'step_index': 5, 'type': 'SYSTEM_MESSAGE', 'created_at': '2026-12-30T10:05:10Z', 'sender': tid_empty,
+             'content': quiet_task_notes[0][0]},
+            {'step_index': 6, 'type': 'SYSTEM_MESSAGE', 'created_at': '2026-12-30T10:05:20Z', 'sender': tid_fail,
+             'content': f'[Message] timestamp=2026-12-30T10:05:20Z sender={tid_fail} priority=MESSAGE_PRIORITY_HIGH content=Task id "{tid_fail}" finished with result: boom Command exited with code 2.'},
+            {'step_index': 7, 'type': 'SYSTEM_MESSAGE', 'created_at': '2026-12-30T10:05:30Z', 'sender': sid,
+             'content': f'[Message] timestamp=2026-12-30T10:05:30Z sender={sid} priority=MESSAGE_PRIORITY_HIGH content=Helper report'},
+            {'step_index': 8, 'type': 'SYSTEM_MESSAGE', 'created_at': '2026-12-30T10:05:40Z', 'content': stop_raw},
+        ]
+        evs = ds._term_chat_norm._normalize_antigravity(_raw(recs), [], session_repo='conveyor-belt')
+        long_step = next(e for e in evs if e.get('callId') == 'c-long')
+        self.assertEqual(
+            (long_step['status'], long_step['rev'], long_step['ts'], long_step['durationSec']),
+            ('ok', 2, '2026-12-30T10:00:01Z', 1.0),
+        )
+        metas = [e for e in evs if e['kind'] == 'meta']
+        self.assertEqual(
+            [(m['metaType'], m['text'], m.get('detail')) for m in metas],
+            [
+                ('task-notification', 'Background command failed (exit code 2)', 'boom'),
+                ('agent-message', 'Message from a helper', 'Helper report'),
+                ('hook', 'Stop hook asked for a change: Fix the failing test.', 'Fix the failing test. Keep the diff small.'),
+            ],
+        )
+        blob = json.dumps(metas)
+        for bad in (sid, tid_run, tid_empty, tid_fail, 'injected by a'):
+            self.assertNotIn(bad, blob)
+
 
 if __name__ == '__main__':
     unittest.main()

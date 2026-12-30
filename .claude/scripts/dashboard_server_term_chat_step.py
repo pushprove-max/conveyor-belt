@@ -5,6 +5,15 @@ import json
 import re
 from datetime import UTC, datetime
 
+from dashboard_server_term_chat_hook import (
+    _AGY_HOOK_INJECT_RE,
+    _AGY_HOOK_RE,
+    _HOOK_BLOCK_FRAME_RE,
+    _HOOK_SUFFIX_RE,
+    _XML_TAG_RE,
+    parse_hook_feedback,
+)
+
 STEP_KINDS = frozenset({'run', 'read', 'edit', 'search', 'agent', 'other'})
 COMPACTED_TEXT = 'Conversation shortened'
 
@@ -132,8 +141,22 @@ _AGY_SYS_PREAMBLE_RE = re.compile(
 )
 _AGY_SYS_TAG_RE = re.compile(r'</?SYSTEM_MESSAGE\b[^>]*>', re.IGNORECASE)
 _AGY_MSG_HEAD_RE = re.compile(r'^\[Message\]\s+', re.IGNORECASE)
-_AGY_MSG_KV_RE = re.compile(r'^(timestamp|sender|priority)=(\S+)\s+', re.IGNORECASE)
+_AGY_MSG_KV_RE = re.compile(r'^(timestamp|sender|priority)=(\S+)(?:\s+|$)', re.IGNORECASE)
 _AGY_TASK_SENDER_RE = re.compile(r'(?:^|/)task-\d+$', re.IGNORECASE)
+_AGY_SESSION_ID_RE = re.compile(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+    re.IGNORECASE,
+)
+_AGY_BG_RUNNING_RE = re.compile(
+    r'^background\s+(?:command|task)\s+(?:is\s+)?still\s+running'
+    r'(?:\s+after\s+\d+(?:\.\d+)?\s*(?:ms|s|sec|secs|seconds?|m|min|mins|minutes?))?'
+    r'(?:\s*[:\-\r\n][\s\S]*|\s*\.?\s*)$',
+    re.IGNORECASE,
+)
+_AGY_TASK_FAIL_RE = re.compile(
+    r'(?:^(?:error|failed)\b|\b(?:background\s+(?:command|task)|command|task)\s+(?:has\s+)?(?:failed|crashed|errored)\b)',
+    re.IGNORECASE,
+)
 _AGY_TASK_RES_RE = re.compile(
     r'^Task\s+id\s+(?:"([^"]+)"|\'([^\']+)\'|(\S+))\s+'
     r'(?:was\s+)?(finished|completed|failed|exited|ended|stopped|killed|cancelled|canceled|terminated)'
@@ -151,11 +174,6 @@ _AGY_AGENT_MSG_RE = re.compile(
     r'^\[?\s*Message from\s+([^\]\r\n:]+?)\s*\]?\s*(?::\s*([\s\S]*)|\r?\n([\s\S]*)|$)',
     re.IGNORECASE,
 )
-_HOOK_NAME_RE = r'[A-Za-z][A-Za-z0-9 _-]{0,40}?(?::[A-Za-z0-9_.-]{1,40})*'
-_AGY_HOOK_RE = re.compile(
-    rf'^(?:Hook\s+([A-Za-z0-9 _.-]{{1,40}}?)|({_HOOK_NAME_RE}\s*hook(?:\s+feedback)?))\s*(?::\s*([\s\S]*)|\r?\n([\s\S]*)|$)',
-    re.IGNORECASE,
-)
 _TASK_NOTIF_WHOLE_RE = re.compile(r'^<task-notification\b[^>]*>((?:(?!<task-notification\b)[\s\S])*)</task-notification>$', re.IGNORECASE)
 _TASK_NOTIF_SEARCH_RE = re.compile(
     r'<task-notification\b[^>]*>(?:(?!<task-notification\b)[\s\S])*</task-notification>',
@@ -166,15 +184,6 @@ _TASK_TAG_BODIES = {
     name: re.compile(rf'<{name}\b[^>]*>([\s\S]*?)</{name}>', re.IGNORECASE)
     for name in ('task-id', 'tool-use-id', 'status', 'summary', 'result')
 }
-_HOOK_HEAD_RE = re.compile(rf'^({_HOOK_NAME_RE}\s*hook(?:\s+feedback)?)\s*(?::\s*([\s\S]*)|\n([\s\S]*))?$', re.IGNORECASE)
-_HOOK_BLOCK_FRAME_RE = re.compile(
-    rf'^(?:({_HOOK_NAME_RE})\s+)?hook\s+blocking\s+error\s+from\s+command\s+(?:"[^"]*"|\'[^\']*\')\s*:\s*',
-    re.IGNORECASE,
-)
-_HOOK_SUFFIX_RE = re.compile(r'\s*hook(?:\s+feedback)?$', re.IGNORECASE)
-_CONVEYOR_PREFIX_RE = re.compile(r'^Conveyor:\s*', re.IGNORECASE)
-_FIRST_SENT_RE = re.compile(r'(?<=\S)[.!?](?=\s|$)')
-_XML_TAG_RE = re.compile(r'</?[A-Za-z][A-Za-z0-9_:-]*(?:\s[^<>]*)?>')
 _CODEX_STARTUP_TAGS = (
     'permissions instructions', 'multi_agent_role', 'collaboration_mode',
     'skills_instructions', 'environment_context', 'user_instructions',
@@ -538,7 +547,20 @@ def _parse_agy_msg_envelope(text):
     if rest.lower().startswith('content='):
         env['content'] = rest[len('content='):].strip()
         return env
+    if not rest and env['sender']:
+        return env
     return None
+
+
+def _clean_agy_sender(raw_sender):
+    return ' '.join(_XML_TAG_RE.sub('', str(raw_sender or '')).split())
+
+
+def _agy_sender_ev(clean_sender, body):
+    if _AGY_TASK_SENDER_RE.search(clean_sender):
+        return None
+    label = 'a helper' if _AGY_SESSION_ID_RE.fullmatch(clean_sender) else clean_sender
+    return 'agent-message', f'Message from {label}', body
 
 
 def parse_agy_bg_message(raw, *, sender=None):
@@ -552,6 +574,8 @@ def parse_agy_bg_message(raw, *, sender=None):
     msg_ts = _iso_ts(env['ts']) if env else None
     msg_sender = (env['sender'] if env and env['sender'] else (str(sender).strip() if sender else ''))
     content = env['content'] if env else cleaned
+    if _AGY_BG_RUNNING_RE.match(content):
+        return None
     tm = _AGY_TASK_RES_RE.fullmatch(content)
     if tm:
         task_id = (tm.group(1) or tm.group(2) or tm.group(3) or '').strip()
@@ -586,13 +610,15 @@ def parse_agy_bg_message(raw, *, sender=None):
             'duration_sec': _extract_bg_duration(rest),
         }
     if msg_sender and _AGY_TASK_SENDER_RE.search(msg_sender):
-        code = _extract_bg_exit_code(content)
-        if code is not None or _BG_STOP_WORD_RE.search(content):
+        is_fail = bool(_AGY_TASK_FAIL_RE.search(content))
+        raw_status = 'failed' if is_fail else ''
+        code = _extract_bg_exit_code(content, raw_status=raw_status)
+        if code is not None or is_fail or _BG_STOP_WORD_RE.search(content):
             return {
                 'task_id': msg_sender,
                 'tool_use_id': '',
                 'exit_code': code,
-                'raw_status': '',
+                'raw_status': raw_status,
                 'raw_text': content,
                 'output': _strip_bg_output(content, msg_sender),
                 'ts': msg_ts,
@@ -714,92 +740,6 @@ def apply_bg_completion(events, by_id, bg_tasks, stopped_tasks, origins, start, 
     return ev
 
 
-def first_sentence(text, max_len=140):
-    line = ''
-    for raw in str(text or '').splitlines():
-        s = ' '.join(raw.split())
-        if s:
-            line = s
-            break
-    if not line:
-        return ''
-    m = _FIRST_SENT_RE.search(line)
-    sent = line[:m.end()].strip() if m else line
-    return sent[:max_len].rstrip()
-
-
-def strip_hook_blocking_frame(text):
-    """Strip Claude Code's '<Name> hook blocking error from command "...":' frame and return (name, cleaned)."""
-    found_name = ''
-    out_lines = []
-    for raw in str(text or '').replace('\r\n', '\n').splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        m = _HOOK_BLOCK_FRAME_RE.match(line)
-        if m:
-            if not found_name and m.group(1):
-                found_name = m.group(1).strip()
-            line = line[m.end():].strip()
-        if line:
-            out_lines.append(line)
-    return found_name, '\n'.join(out_lines)
-
-
-def format_conveyor_wake(text, session_repo=None):
-    """Format a Conveyor wake summary line, omitting session_repo when it matches."""
-    lines = [ln.strip() for ln in str(text or '').replace('\r\n', '\n').splitlines() if ln.strip()]
-    if not lines:
-        return 'Conveyor'
-    first = _CONVEYOR_PREFIX_RE.sub('', lines[0], count=1).strip()
-    if not first:
-        return 'Conveyor'
-    repo = str(session_repo or '').strip()
-    repo_low = repo.lower()
-    parts = []
-    for seg in first.split(' | '):
-        s = seg.strip()
-        if repo_low and s.lower().startswith(repo_low + ': '):
-            s = s[len(repo) + 2:].strip()
-        if s:
-            parts.append(s)
-    return f"Conveyor: {' | '.join(parts)}" if parts else 'Conveyor'
-
-
-def parse_hook_feedback(raw, *, hook_name=None, session_repo=None):
-    """Parse hook feedback into (headline, detail, hook_name, hook_kind) with blocking frames removed."""
-    clean = _XML_TAG_RE.sub('', str(raw or '')).replace('\r\n', '\n').strip()
-    if not clean:
-        return None
-    name = str(hook_name or '').strip()
-    body = clean
-    if not name:
-        m = _HOOK_HEAD_RE.fullmatch(clean)
-        if m:
-            name = _HOOK_SUFFIX_RE.sub('', m.group(1).strip()).strip()
-            body = (m.group(2) if m.group(2) is not None else (m.group(3) or '')).strip()
-    frame_name, stripped_body = strip_hook_blocking_frame(body)
-    if frame_name and not name:
-        name = _HOOK_SUFFIX_RE.sub('', frame_name).strip()
-    detail = stripped_body
-    if not detail:
-        if not name:
-            return None
-        headline = 'Stop hook asked for a change' if name.lower() == 'stop' else f'{name} hook'
-        return headline, '', name, 'hook'
-    if _CONVEYOR_PREFIX_RE.match(detail):
-        headline = format_conveyor_wake(detail, session_repo=session_repo)
-        return headline, detail, name or 'Stop', 'conveyor'
-    sent = first_sentence(detail)
-    if name.lower() == 'stop':
-        headline = f'Stop hook asked for a change: {sent}' if sent else 'Stop hook asked for a change'
-        return headline, detail, 'Stop', 'hook'
-    if name:
-        headline = f'{name} hook: {sent}' if sent else f'{name} hook'
-        return headline, detail, name, 'hook'
-    return sent or detail.splitlines()[0], detail, '', 'hook'
-
-
 def compacted_meta(eid, ts, detail='', *, rev=1):
     ev = {
         'id': eid, 'kind': 'meta', 'rev': rev, 'role': 'system',
@@ -899,26 +839,38 @@ def parse_agy_system_message(raw, *, sender=None, session_repo=None):
             return None
         return 'task-notification', bg_command_line(st, code), bg['output']
     env = _parse_agy_msg_envelope(cleaned)
-    if env and env['sender']:
-        clean_sender = ' '.join(_XML_TAG_RE.sub('', env['sender']).split())
+    if env:
+        if _AGY_BG_RUNNING_RE.match(env['content']):
+            return None
+        clean_sender = _clean_agy_sender(env['sender'])
         if clean_sender:
-            return 'agent-message', f'Message from {clean_sender}', env['content']
-    if sender:
-        clean_sender = ' '.join(_XML_TAG_RE.sub('', str(sender)).split())
-        if clean_sender:
-            return 'agent-message', f'Message from {clean_sender}', cleaned
+            return _agy_sender_ev(clean_sender, env['content'])
+    if _AGY_BG_RUNNING_RE.match(cleaned):
+        return None
+    clean_sender = _clean_agy_sender(sender)
+    if clean_sender:
+        return _agy_sender_ev(clean_sender, cleaned)
     am = _AGY_AGENT_MSG_RE.fullmatch(cleaned)
     if am:
-        name = ' '.join(am.group(1).split())
-        if name:
-            raw_body = am.group(2) if am.group(2) is not None else (am.group(3) or '')
-            return 'agent-message', f'Message from {name}', raw_body.strip()
+        clean_name = _clean_agy_sender(am.group(1))
+        if clean_name:
+            return _agy_sender_ev(clean_name, (am.group(2) if am.group(2) is not None else (am.group(3) or '')).strip())
+    ihm = _AGY_HOOK_INJECT_RE.fullmatch(cleaned)
+    if ihm:
+        norm_name = _HOOK_SUFFIX_RE.sub('', ' '.join(ihm.group(1).split())).strip()
+        if norm_name.split(':', 1)[0].strip().lower() == 'sessionstart':
+            return None
+        raw_body = ihm.group(2) if ihm.group(2) is not None else (ihm.group(3) or '')
+        parsed = parse_hook_feedback(raw_body, hook_name=norm_name, session_repo=session_repo)
+        return ('hook', parsed[0], parsed[1]) if parsed is not None else None
     hm = _AGY_HOOK_RE.fullmatch(cleaned)
     if hm:
         name = ' '.join((hm.group(1) or hm.group(2) or '').split())
         if name:
             raw_body = hm.group(3) if hm.group(3) is not None else (hm.group(4) or '')
             norm_name = _HOOK_SUFFIX_RE.sub('', name).strip()
+            if norm_name.split(':', 1)[0].strip().lower() == 'sessionstart':
+                return None
             parsed = parse_hook_feedback(raw_body, hook_name=norm_name, session_repo=session_repo)
             if parsed is None:
                 return None

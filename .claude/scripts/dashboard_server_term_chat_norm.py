@@ -613,6 +613,7 @@ def remote_script(*, max_media_bytes=None):
     here = os.path.dirname(os.path.abspath(__file__))
     order = (
         'dashboard_server_term_chat_media',
+        'dashboard_server_term_chat_hook',
         'dashboard_server_term_chat_step',
         'dashboard_server_term_chat_msg',
         'dashboard_server_term_chat_claude',
