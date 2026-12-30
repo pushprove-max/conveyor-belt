@@ -1125,14 +1125,14 @@ date.
 | `--permission-mode bypassPermissions` | `lib/session.sh`: `builder()` | 2.1.334 | 2026-12-02: the call ran a shell command with no prompt |
 | `--permission-mode acceptEdits` | `lib/testaction.sh`: `tarun()`, for a debugger | 2.1.334 | 2026-12-02: the call wrote a file with no prompt |
 | `--permission-mode default` | `lib/review.sh`: `reviewtools()`, for `claudereview()` and `judgecall()`; `lib/testaction.sh`: `tarun()`; `lib/control.sh`: `claudebare()`, for `askmodel()`, `startcheck()` and `routecall()` | 2.1.334 | 2026-12-02: the help does not list `default`, but the calls with it ran |
-| `--tools` (`Read,Grep,Glob` for `reviewtools()` and `tarun()`, with `Bash` when `reviewtools()` finds ast-grep, and `Bash,Edit,Write` for a debugger) | `lib/review.sh`: `reviewtools()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
-| `--allowedTools` (`Bash(cb-ast:*)`) | `lib/review.sh`: `reviewtools()` | 2.1.334 | 2026-12-02 |
+| `--tools` (`Read,Grep,Glob` for `reviewtools()`, `Read,Grep,Glob,Bash` for `tarun()`, with `Bash` when `reviewtools()` finds ast-grep, and `Bash,Edit,Write` for a debugger) | `lib/review.sh`: `reviewtools()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
+| `--allowedTools` (`Bash(cb-ast:*)`) | `lib/review.sh`: `reviewtools()`; `lib/tasess.sh`: `tasess()` | 2.1.334 | 2026-12-02 |
 | `--disallowedTools` (`BUILDNOTOOLS`; `CLAUDENOTOOLS` for a call with no tools) | `lib/session.sh`: `builder()`; `lib/control.sh`: `claudebare()` | 2.1.334 | 2026-12-02 |
 | `--setting-sources ""` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()`, `pylib/snapshot/hostcli.py` `_claude()` | 2.1.334 | 2026-12-02 |
 | `--strict-mcp-config` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()`, `_claude()` | 2.1.334 | 2026-12-02 |
 | `--settings` (the card's settings file; `{}` in the call's folder for a call with no tools) | `lib/control.sh`: `claudeargs()`, for `builder()`, `askmodel()`, `startcheck()` and `routecall()` | 2.1.334 | 2026-12-02: the call ran the `PreToolUse` hook of the settings file |
 | `--settings` (a debugger's sandbox, from `tadebugbox()`) | `lib/testaction.sh`: `tarun()` | none | not shown: on 2.1.334 the sandbox could not start on the check machine (`apply-seccomp` was refused), so the debugger's shell command stopped before it ran |
-| `--add-dir` | `lib/review.sh`: `claudereview()`, `judgecall()` | 2.1.334 | 2026-12-02: the calls read a file in the added folder |
+| `--add-dir` | `lib/review.sh`: `claudereview()`, `judgecall()`; `lib/tasess.sh`: `tasess()` | 2.1.334 | 2026-12-02: the calls read a file in the added folder |
 | `--no-session-persistence` | `startcheck()`, `routecall()`, `askmodel()`, `claudereview()`, `judgecall()`, `tarun()`, `lib/planexec.sh`: `planexec()` | 2.1.334 | 2026-12-02 |
 | `--output-format stream-json` with `--verbose` | `builder()`, `claudereview()`, `judgecall()`, `routecall()`, `tarun()`, `_claude()` | 2.1.334 | 2026-12-02 |
 | `-p --input-format stream-json`, an `initialize` control request on stdin, `response.response.models[].resolvedModel` in the matching `control_response` | `pylib/snapshot/hostcli.py` `_claude()` reads the model IDs without starting a turn | 2.1.357 | 2026-12-23 |
@@ -3420,11 +3420,14 @@ The session is given the file; its recorded times, from the test lines of the ca
 `slow`); the cards that ran it; its entries on the flaky-test record; and its 5 newest failed test steps, each with
 its verdict (card, main, slow, flaky, or none on record), its card, its failing cases and the end of the step's output. It may read the repo: it runs in a copy of
 main as it is at the ask (a worktree under the cards folder, removed when the session ends), whose files it cannot
-write. It may not write to the repo, file an issue or change state: a Claude session has only Read, Grep and Glob, a
-Codex one its read-only sandbox, an OpenCode one the review's read-only agent, an Antigravity one only the tools that
-read, list and search its worktree and a screened search command (`rg`, `grep`, `find`, `ls`, `cb-ast run`, read-only
-`git`) in the `agy` sandbox, and the `gh` first on its PATH refuses
-every call. The command returns the action's id once the session has started, or once it is queued.
+write. It may not write to the repo, file an issue or change state. Each non-debug session can read git history and
+read-only copies of `selfheals.jsonl` and `declined.jsonl` in a read-only folder beside its worktree, removed when the
+session ends. A Claude session gets `Bash` in permission mode `default` with no git allow rule (and `cb-ast` when
+ast-grep is installed), a Codex one its read-only sandbox, an OpenCode one the read-only guard plugin with the same
+screened search and read-only `git` commands, an Antigravity one only the tools that read, list and search its worktree
+and a screened search command (`rg`, `grep`, `find`, `ls`, `cb-ast run`, read-only `git`) in the `agy` sandbox.
+`GH_TOKEN` and the other GitHub tokens stay unset, and the `gh` first on its PATH refuses every call. The command returns
+the action's id once the session has started, or once it is queued.
 
 At most 3 test actions run at once: sessions and runs by hand (`testaction run`, below) together. The command takes
 each ask. When 3 actions run, it keeps the new ask as `queued`. The oldest ask that can run starts next.

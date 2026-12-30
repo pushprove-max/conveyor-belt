@@ -11,6 +11,7 @@
 // one of Claude's is refused, as is any call that goes to guard.sh when the guards cannot run (a settings file
 // unguarded() cannot read sends the call to guard.sh, which refuses it).
 import { abs, laneTool, patchcalls, screen, unguarded } from "../screen.mjs"
+import { decide } from "../../agy/guard.mjs"
 
 // OpenCode 2.x's tools by Claude's name for them, each with the input a Claude hook reads (a path made absolute from
 // the worktree). patch (2.x's apply_patch, the same patch text) is screened file by file below (patchcalls,
@@ -26,6 +27,16 @@ const TOOLS = {
   websearch: ["WebSearch", (a) => ({ query: a.query })],
 }
 
+// Tool mapping for --readonly mode (test-action scans via ocrun() ro-shell), delegated to agy/guard.mjs decide().
+// Pass raw paths so decide()'s lead() walks symlinks before collapsing .. segments.
+const ROTOOLS = {
+  shell: ["run_command", (a, d) => ({ CommandLine: a.command, Cwd: typeof a.workdir === "string" && a.workdir !== "" ? a.workdir : d })],
+  read: ["read_file", (a) => ({ Path: typeof a.path === "string" && a.path !== "" ? a.path : "" })],
+  grep: ["grep_search", (a) => ({ Query: a.pattern, SearchPath: a.path || "." })],
+  glob: ["find_by_name", (a) => ({ Pattern: a.pattern, SearchDirectory: a.path || "." })],
+  list: ["list_dir", (a) => ({ DirectoryPath: a.path || "." })],
+}
+
 // The hook of one call: OpenCode 2.x gives {tool, sessionID, input, ...} and runs the call with the input left in it.
 // The worktree is the one the engine names (CONVEYOR_PROJECT_DIR or CLAUDE_PROJECT_DIR), else OpenCode's folder.
 function before(call, topLevel) {
@@ -34,6 +45,14 @@ function before(call, topLevel) {
   const settings = process.env.CONVEYOR_GUARD_SETTINGS
   if (!settings) throw new Error("conveyor: no guard settings file is named (CONVEYOR_GUARD_SETTINGS), so no guard can run: refused")
   const input = (call && call.input) || {}
+  if (settings === "--readonly") {
+    const rmap = Object.hasOwn(ROTOOLS, tool) && ROTOOLS[tool]
+    const name = rmap ? rmap[0] : tool
+    const args = rmap ? rmap[1](input, dir) : input
+    const ans = decide("--readonly", dir, () => JSON.stringify({ toolCall: { name, args } }))
+    if (ans && ans.decision === "deny") throw new Error(ans.reason)
+    return
+  }
   if (tool === "patch") {
     // Every file of the patch is screened; one refused refuses the patch, and a rewrite cannot be put back into it.
     for (const [t, i] of patchcalls(input.patchText, dir))

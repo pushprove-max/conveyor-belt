@@ -9,8 +9,10 @@
 # each time as the Board that asked shows it (tawhen()), and the window of the rise in its time and the commits in it that changed
 # the file or a file linked to it too (tachanges()). It reads a copy of main as it is at the ask, a worktree of
 # that commit whose files it cannot write ($CARDS/testactions/<id>, removed when it ends), and finds a gh that refuses
-# every call first on its PATH; a Claude session has only Read, Grep and Glob, a Codex one its read-only sandbox, an
-# OpenCode one the review's read-only agent (ocrun()) and an agy one the read-only guard hook (agyready(), lib/agy.sh). The ask returns once the session has started, or is queued
+# every call first on its PATH; a Claude session has Read, Grep, Glob and Bash (read-only, no git allow rule, cb-ast when
+# installed), a Codex one its read-only sandbox, an OpenCode one ocrun()'s screened read-only shell (ro-shell), and an agy
+# one the read-only guard hook (agyready(), lib/agy.sh), each with read-only copies of selfheals.jsonl and declined.jsonl
+# in <worktree>.rv (tasess()). The ask returns once the session has started, or is queued
 # behind TAMAX running actions (taqueue()).
 # Each action keeps, in $TESTACTS: <id>.json, its record: {id, action, file, project, commit (main's commit at the
 # ask, the one it reads; a suite plan's, main's commit at its start: spcommit(), lib/suiteplan.sh), start (the ask while it is queued, then its start), end (null while it runs), state (queued,
@@ -93,7 +95,7 @@ taverdict() { # <text file>
   v=$(grep -v '^[[:space:]]*$' "$1" | tail -n 1 | sed -nE "s/^[[:space:]*\`_>-]*VERDICT:[[:space:]*\`_]*($TAVERDICTS)([^[:alpha:]].*)?$/\1/Ip")
   jq -cn --arg v "${v,,}" 'if $v == "" then "no verdict" else $v end'
 }
-TAEXPLAIN="Explain the slowdown of one test file of this project. From its recorded times below, find when it became slower, which card's change made it slower, and what in that change is the cause. The window of the rise, from its last run at its usual time to its first slower run, and every commit in that window that changed the test file, a file the test map links to it or a file the map shares with most tests, each with its card, changed files and diff, are in the facts below; you have no git. Weigh every commit in that window: do not blame a card only because its run was the first slower one. Read the repository as you need. Change nothing: do not write or edit a file, do not file an issue, do not change any state."
+TAEXPLAIN="Explain the slowdown of one test file of this project. From its recorded times below, find when it became slower, which card's change made it slower, and what in that change is the cause. The window of the rise, from its last run at its usual time to its first slower run, and every commit in that window that changed the test file, a file the test map links to it or a file the map shares with most tests, each with its card, changed files and diff, are in the facts below. Weigh every commit in that window: do not blame a card only because its run was the first slower one. Read the repository as you need. Change nothing: do not write or edit a file, do not file an issue, do not change any state."
 # `conveyor.sh testissue <test file> <title> <body>`: the Board's File an issue about one test file (an Optimize issue,
 # "Optimize the test file <file>", or a Rewrite as a direct check issue, "Rewrite the test file <file> as direct
 # checks", each checked by speedproof.sh optproof(), or a speed-up; the owner read and edited the title and body), filed through the GitHub write path with the pack's
@@ -742,7 +744,7 @@ tachanges() { # <file> <facts> <worktree> [<hours>]
 # A TERM (tastop()) ends the session: its CLI's process group is told to end, and killed 10 s later if it has not.
 tarun() { # <the record> <worktree> <prompt>
   # shellcheck disable=SC2034 # tools, pm, sb, box: read by tasess()
-  local r=$1 wt=$2 f stopped='' rc=0 t0=$EPOCHSECONDS state v=null why=null hv='{}' k acct cli model effort id me=$BASHPID keep='' how lim=$TESTACTION_TIMEOUT tools=Read,Grep,Glob pm=default sb=read-only box=() bx
+  local r=$1 wt=$2 f stopped='' rc=0 t0=$EPOCHSECONDS state v=null why=null hv='{}' k acct cli model effort id me=$BASHPID keep='' how lim=$TESTACTION_TIMEOUT tools=Read,Grep,Glob,Bash pm=default sb=read-only box=() bx
   trap 'stopped=1' TERM
   jqget "$r" id id cli cli model model effort effort action how || return 1
   [ "$how" != debug ] || { lim=$TADEBUGLIMIT tools=Read,Grep,Glob,Bash,Edit,Write pm=acceptEdits sb=workspace-write; [ "$cli" != claude ] || { bx=$(tadebugbox) || { tadrop "$wt"; tafail "$id" "the sandbox of the debugger could not be set: no Git folder of $MAIN"; return 1; }; box=(--settings "$bx"); }; }
