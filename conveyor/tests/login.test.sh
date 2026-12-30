@@ -293,3 +293,195 @@ PY
   [ "$rc" = 1 ] && [[ $out == *"must not be inside"* ]] \
     || fail "protected codex home inside HOSTDIR was not rejected: rc=$rc out=$out"
 }
+
+# Bug caught: broker failed outside git, broke one-worker lock, leaked stderr URLs/prompt/codes,
+# touched Codex auth.json on cancel, ignored Antigravity service env or VALIDATION_REQUIRED,
+# or left OpenCode PTY children / OSC52 sequences behind.
+t_loginbroker() {
+  local LG_NOGIT LG_HOME LG_XDG LG_BIN host mach state out rc jid jid2
+  lg_setup_iso
+  host=$LG_XDG/conveyor/host.json
+  mach=$LG_XDG/conveyor/machine
+  state=$mach/login.json
+
+  # 1. Claude fake CLI: prints decoy URL to stderr, shortened URL to stdout, reads pasted code once, writes .claude.json.
+  # stub: simulates Claude OAuth stdout URL + one-time pasted code without network or real credentials.
+  cat > "$LG_BIN/claude" <<'PY'
+#!/usr/bin/env python3
+import json, os, sys
+sys.stderr.write("https://claude.ai/oauth/authorize?client_id=x&redirect_uri=http://localhost:9999/cb\n")
+sys.stderr.flush()
+sys.stdout.write("https://claude.ai/oauth/authorize?s=shortOpaque99\n")
+sys.stdout.flush()
+code = sys.stdin.readline().strip()
+if code != "canary-one-time":
+    sys.exit(3)
+cfg = os.environ.get("CLAUDE_CONFIG_DIR", os.path.join(os.environ["HOME"], ".claude"))
+os.makedirs(cfg, mode=0o700, exist_ok=True)
+with open(os.path.join(cfg, ".claude.json"), "w", encoding="utf-8") as f:
+    json.dump({"oauthAccount": {"emailAddress": "claude-new@example.com"}}, f)
+PY
+  chmod +x "$LG_BIN/claude"
+  # 2. Codex fake CLI: verifies empty stage, prints device URL + code, sleeps until cancelled.
+  # stub: verifies credential-empty CODEX_HOME staging and clean SIGTERM exit on cancel.
+  cat > "$LG_BIN/codex" <<'PY'
+#!/usr/bin/env python3
+import os, sys, time
+home = os.environ.get("CODEX_HOME", "")
+if not home or os.listdir(home):
+    sys.stderr.write("STAGE_NOT_EMPTY\n")
+    sys.exit(9)
+print("Open https://auth.openai.com/codex/device\nEnter your one-time code: WXYZ-1234", flush=True)
+time.sleep(30)
+PY
+  chmod +x "$LG_BIN/codex"
+  # 3. Antigravity fake CLI: checks service env and emits VALIDATION_REQUIRED with challenge URL.
+  # stub: checks service unit env propagation and VALIDATION_REQUIRED challenge handling.
+  cat > "$LG_BIN/agy" <<'PY'
+#!/usr/bin/env python3
+import os, sys
+if os.environ.get("DBUS_SESSION_BUS_ADDRESS") != "unix:path=/run/user/777/bus":
+    sys.stderr.write("WRONG_BUS\n")
+    sys.exit(5)
+print("VALIDATION_REQUIRED https://accounts.google.com/v3/signin/continue?sarp=1&scc=1&continue=https%3A%2F%2Fantigravity.google%2F", flush=True)
+sys.exit(1)
+PY
+  chmod +x "$LG_BIN/agy"
+  # 4. OpenCode fake CLI: emits OSC52 + marker and waits for interrupt/EOF.
+  # stub: verifies fixed-command PTY helper strips OSC52 and kills process group on close.
+  cat > "$LG_BIN/opencode" <<'PY'
+#!/usr/bin/env python3
+import sys, time
+if sys.argv[1:] != ["--standalone", "auth", "login"]:
+    sys.exit(8)
+sys.stdout.write("\x1b]52;c;c2VjcmV0\x07PTY_READY\n")
+sys.stdout.flush()
+time.sleep(30)
+PY
+  chmod +x "$LG_BIN/opencode"
+
+  # Claude start + single-worker lock + code + completion + registration (no accountOrder edit).
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login start claude --intent add --account work --json); rc=$?
+  [ "$rc" = 0 ] || fail "login start claude failed: rc=$rc out=$out"
+  jid=$(jq -r '.jobId' <<<"$out")
+  local st='' WAIT_CEILING=10
+  wait_until "st=\$(cd '$LG_NOGIT' && env -u CONVEYOR_MAIN HOME='$LG_HOME' XDG_CONFIG_HOME='$LG_XDG' PATH='$LG_BIN:$PATH' bash '$SRC/conveyor.sh' login status --job '$jid' --json); jq -e '.job.phase == \"waiting\"' <<<\"\$st\" >/dev/null" \
+    "echo \"\$st\"" || fail "claude did not reach waiting"
+  st=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login status --job "$jid" --json)
+  jq -e '.job.phase == "waiting" and .job.prompt.url == "https://claude.ai/oauth/authorize?s=shortOpaque99"' <<<"$st" >/dev/null \
+    || fail "claude did not reach waiting with stdout URL: $st"
+  # Second concurrent start must be refused (worker_busy).
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login start codex --intent add --account second --json); rc=$?
+  [ "$rc" = 4 ] && jq -e '.error == "worker_busy"' <<<"$out" >/dev/null \
+    || fail "concurrent start was not refused: rc=$rc out=$out"
+  # Send valid pasted code once via stdin.
+  printf 'canary-one-time\n' | (cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login code --job "$jid" --json) >/dev/null || fail "login code failed"
+  wait_until "st=\$(cd '$LG_NOGIT' && env -u CONVEYOR_MAIN HOME='$LG_HOME' XDG_CONFIG_HOME='$LG_XDG' PATH='$LG_BIN:$PATH' bash '$SRC/conveyor.sh' login status --job '$jid' --json); jq -e '.job.phase == \"succeeded\"' <<<\"\$st\" >/dev/null" \
+    "echo \"\$st\"" || fail "claude did not succeed"
+  st=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login status --job "$jid" --json)
+  jq -e '.job.phase == "succeeded" and .job.prompt == null' <<<"$st" >/dev/null \
+    && ! grep -q 'canary-one-time' "$state" \
+    && jq -e '.accounts == [{name: "work", configDir: "~/.claude-work"}]' "$host" >/dev/null \
+    || fail "claude completion/erasure/registration failed: st=$st host=$(cat "$host" 2>/dev/null)"
+
+  # Codex re-auth cancel leaves existing auth.json untouched.
+  mkdir -p -m 700 "$LG_HOME/.codex-cx"
+  printf '{"tokens":{"account_id":"orig-acct"}}\n' > "$LG_HOME/.codex-cx/auth.json"
+  jq '. + {codexAccounts: [{name: "cx", home: "~/.codex-cx"}]}' "$host" > "$host.tmp" && mv "$host.tmp" "$host"
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login start codex --intent reauth --account cx --json); rc=$?
+  [ "$rc" = 0 ] || fail "login start codex failed: rc=$rc out=$out"
+  jid=$(jq -r '.jobId' <<<"$out")
+  wait_until "st=\$(cd '$LG_NOGIT' && env -u CONVEYOR_MAIN HOME='$LG_HOME' XDG_CONFIG_HOME='$LG_XDG' PATH='$LG_BIN:$PATH' bash '$SRC/conveyor.sh' login status --job '$jid' --json); jq -e '.job.phase == \"waiting\"' <<<\"\$st\" >/dev/null" \
+    "echo \"\$st\"" || fail "codex did not reach waiting"
+  st=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login status --job "$jid" --json)
+  jq -e '.job.prompt.url == "https://auth.openai.com/codex/device" and .job.prompt.code == "WXYZ-1234"' <<<"$st" >/dev/null \
+    || fail "codex prompt wrong: $st"
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login cancel --job "$jid" --json); rc=$?
+  [ "$rc" = 0 ] && jq -e '.job.phase == "cancelled" and .job.prompt == null' <<<"$out" >/dev/null \
+    && grep -q '"orig-acct"' "$LG_HOME/.codex-cx/auth.json" \
+    || fail "codex cancel failed or altered auth.json: rc=$rc out=$out"
+
+  # Antigravity uses loop service unit env and returns verification_required + validated URL.
+  mkdir -p "$LG_XDG/systemd/user"
+  printf '[Service]\nEnvironment="DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/777/bus"\n' > "$LG_XDG/systemd/user/conveyor-machine.service"
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" DBUS_SESSION_BUS_ADDRESS="wrong" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login start antigravity --intent reauth --json); rc=$?
+  [ "$rc" = 0 ] || fail "login start agy failed: rc=$rc out=$out"
+  jid=$(jq -r '.jobId' <<<"$out")
+  wait_until "st=\$(cd '$LG_NOGIT' && env -u CONVEYOR_MAIN HOME='$LG_HOME' XDG_CONFIG_HOME='$LG_XDG' PATH='$LG_BIN:$PATH' bash '$SRC/conveyor.sh' login status --job '$jid' --json); jq -e '.job.phase == \"failed\"' <<<\"\$st\" >/dev/null" \
+    "echo \"\$st\"" || fail "agy did not reach failed verification_required"
+  st=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login status --job "$jid" --json)
+  jq -e '.job.error == "verification_required" and (.job.verificationUrl | startswith("https://accounts.google.com/v3/signin/continue?")) and .job.prompt == null' <<<"$st" >/dev/null \
+    || fail "agy verification_required failed: $st"
+
+  # OpenCode fixed-command PTY helper strips OSC52 and cancels cleanly.
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login start opencode --intent reauth --json); rc=$?
+  [ "$rc" = 0 ] || fail "login start opencode failed: rc=$rc out=$out"
+  jid2=$(jq -r '.jobId' <<<"$out")
+  local pty_out
+  pty_out=$(python3 - "$LG_NOGIT" "$LG_HOME" "$LG_XDG" "$LG_BIN:$PATH" "$SRC/conveyor.sh" "$jid2" <<'PY'
+import os, subprocess, sys, time
+nogit, home, xdg, path, cs, jid = sys.argv[1:7]
+env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=xdg, PATH=path)
+env.pop("CONVEYOR_MAIN", None)
+p = subprocess.Popen(["bash", cs, "login", "pty", "--job", jid], cwd=nogit, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+buf = b""
+end = time.monotonic() + 8.0
+while time.monotonic() < end and b"PTY_READY" not in buf:
+    chunk = p.stdout.read1(4096) if hasattr(p.stdout, "read1") else p.stdout.read(64)
+    if not chunk:
+        break
+    buf += chunk
+p.stdin.close()
+p.wait(timeout=8)
+sys.stdout.buffer.write(buf)
+PY
+)
+  [[ $pty_out == *PTY_READY* ]] && [[ $pty_out != *"c2VjcmV0"* ]] \
+    || fail "opencode PTY helper failed or leaked OSC52: $pty_out"
+}
+
+# Bug caught: account list/remove failed outside git, exposed emails, allowed removing default or referenced accounts,
+# or deleted credential directories on disk.
+t_loginaccount() {
+  local LG_NOGIT LG_HOME LG_XDG LG_BIN host proj out rc
+  lg_setup_iso
+  host=$LG_XDG/conveyor/host.json
+  proj=$T/$CASE/proj
+  mkdir -p "$proj/conveyor/state" "$LG_HOME/.claude-work"
+  printf '{"oauthAccount":{"emailAddress":"secret-addr@example.com"}}\n' > "$LG_HOME/.claude-work/.claude.json"
+  jq -n --arg p "$proj" '{records:[{repo:"demo",main:$p}],accounts:[{name:"work",configDir:"~/.claude-work"}],keep:1}' > "$host"
+  jq -n '{accountOrder:{claude:["work"]}}' > "$proj/conveyor/state/control.json"
+  # list omits emails
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" account list --json); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *"secret-addr@example.com"* ]] && jq -e '.ok == true and (.accounts.claude | map(.name) == ["default","work"])' <<<"$out" >/dev/null \
+    || fail "account list failed: rc=$rc out=$out"
+  # remove default refused
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" account remove claude default --json); rc=$?
+  [ "$rc" = 2 ] && jq -e '.error == "reserved_name"' <<<"$out" >/dev/null \
+    || fail "account remove default was not refused: rc=$rc out=$out"
+  # remove referenced account refused listing affected project
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" account remove claude work --json); rc=$?
+  [ "$rc" = 1 ] && jq -e '.error == "account_in_use" and .affectedProjects == ["demo"]' <<<"$out" >/dev/null \
+    || fail "account remove referenced account was not refused: rc=$rc out=$out"
+  # clear reference, removal succeeds and preserves credential directory
+  printf '{}\n' > "$proj/conveyor/state/control.json"
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" account remove claude work --json); rc=$?
+  [ "$rc" = 0 ] && jq -e '.ok == true and .removed == true and .preservedCredentials == true' <<<"$out" >/dev/null \
+    && [ -d "$LG_HOME/.claude-work" ] && jq -e '.accounts == [] and .keep == 1' "$host" >/dev/null \
+    || fail "account remove failed or deleted creds: rc=$rc out=$out"
+}

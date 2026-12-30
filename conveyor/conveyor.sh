@@ -3,7 +3,7 @@
 # Conveyor: one issue = one card. Pick, build in a fresh worktree, review, land, record.
 # The state is in the state folder (`conveyor.sh state-dir`), its files and its database as state.py's header says;
 # `conveyor.sh snapshot` reads it out for the Board.
-# Usage: the command table below (`version`, `login`, `help`, `completion`, `tracker`, and `project` run before initialization); `conveyor.sh`
+# Usage: the command table below (`version`, `login`, `account`, `help`, `completion`, `tracker`, and `project` run before initialization); `conveyor.sh`
 # with no command prints grouped help, and with one no entry holds prints the usage line.
 # The rules are in README.md beside this script: the review rule, a landing conflict, an issue already fixed, the
 # changed tests, a visible change, the push, land-branch, a blocked card's kept work, the marks, the live record, the
@@ -75,6 +75,10 @@ case ${1:-} in
   login)
     # shellcheck source=commands/login.sh
     . "$HERE/commands/login.sh"
+    exit ;;
+  account)
+    # shellcheck source=commands/account.sh
+    . "$HERE/commands/account.sh"
     exit ;;
   help | -h | --help)
     # shellcheck source=commands/help.sh
@@ -179,7 +183,7 @@ unset ASKRESUME ASKSEAT
 # The command table, one line a command: `cmd <command> <its script under commands/> <its part of the usage message>`
 # (- for a command the message leaves out). The line of the command given runs its script, in this shell, with this
 # script's arguments; with a command no line names, the usage message is built from the lines, in order.
-# `version`, `login`, `help`, `completion`, `tracker`, and `project` are dispatched before initialization above; each keeps a `cmd` line for usage and closure.sh.
+# `version`, `login`, `account`, `help`, `completion`, `tracker`, and `project` are dispatched before initialization above; each keeps a `cmd` line for usage and closure.sh.
 CMD_RUN=; CMD_USAGE=
 cmd() { [ "$3" = - ] || CMD_USAGE+=${CMD_USAGE:+ | }$3; [ "$1" != "${CMD_ARG-}" ] || CMD_RUN=$2; }
 CMD_ARG=${1:-}
@@ -274,7 +278,8 @@ cmd testmap testmap.sh 'testmap [build | update | stop]'
 cmd pitfalls pitfalls.sh 'pitfalls'
 cmd plan plan.sh 'plan start --cli <cli> --model <model> --effort <effort> [--issue <n>] [--usd <dollars>] <message file | -> | plan step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file | -> | plan mockup <id> [--rev <planRev>] <message file | -> | plan draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->] | plan recover <id> [--rev <planRev>] | plan resend <id> [--rev <planRev>] | plan repair <id> [--rev <planRev> [-]] | plan update-issue <id> --rev <planRev> | plan read-draft <id> | plan edit <id> --rev <planRev> (- | <line> <issue | leave | remove | note>) | plan rename <id> --rev <planRev> - [--description <text>] | plan copy <id> --rev <planRev> - | plan move <id> --to <project> --rev <planRev> | plan resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] | plan stop <id> [--rev <planRev>] [<run> | --round <n>] | plan pick <id> <decision> <option | none> [--rev <planRev>] | plan budget <id> <dollars> [--rev <planRev>] | plan list [--all] | plan shots add <id> <name> <file> | plan shots list <id> | plan shots remove <id> <shotId> | plan archive|unarchive|purge <id> --rev <planRev> | plan delete <id> --rev <planRev> | plan restore <id> --rev <planRev> | plan artifact <id> decision|mockup <name> <file | -> | plan review <id> [--rev <planRev>] --seat <cli>,<model>,<effort>,<lens>... [--judge <cli>,<model>,<effort>] | plan decide <id> <findings> accept|defer|decline|open [<reason file | ->] [--round <n> [--decided <counts>]] | plan gate <id> | plan preflight <id> [--rev <planRev>] | plan file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed] [--queue]'
 cmd version version.sh 'version'
-cmd login login.sh 'login'
+cmd login login.sh 'login <claude|codex|opencode|agy|gh> [--account <name>] | login start <claude|codex|opencode|antigravity> [--intent add|reauth] [--account <name>] [--json] | login status [--job <id>] [--json] | login code --job <id> [--json] | login cancel [--job <id>] [--json] | login pty --job <id> [--cols <n>] [--rows <n>]'
+cmd account account.sh 'account list [--json] | account remove <claude|codex|opencode|antigravity> <name> [--json]'
 cmd help help.sh 'help [<command>]'
 cmd completion completion.sh 'completion <bash|zsh>'
 cmd tuning tuning.sh 'tuning --json'

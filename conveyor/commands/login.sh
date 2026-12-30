@@ -1,10 +1,32 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh login <claude|codex|opencode|agy|gh> [--account <name>]`: start a CLI's native interactive sign-in with
-# inherited stdio. Sourced by conveyor.sh before lib/paths.sh, handoff checks, and lib/records.sh so it works outside
+# inherited stdio.
+# `conveyor.sh login start|status|code|cancel|pty`: host-side sign-in broker and OpenCode PTY helper.
+# Sourced by conveyor.sh before lib/paths.sh, handoff checks, and lib/records.sh so it works outside
 # any Git checkout without creating a state folder.
+
+case ${2:-} in
+  start|status|code|cancel|_worker)
+    # shellcheck source=../lib/pymod.sh
+    . "$HERE/lib/pymod.sh"
+    shift
+    pymod_run login pylib.login_worker "$@"
+    exit $? ;;
+  pty)
+    # shellcheck source=../lib/pymod.sh
+    . "$HERE/lib/pymod.sh"
+    shift 2
+    pymod_run login pylib.login_pty "$@"
+    exit $? ;;
+esac
 
 login_usage() {
   echo "usage: conveyor.sh login <claude|codex|opencode|agy|gh> [--account <name>]" >&2
+  echo "       conveyor.sh login start <claude|codex|opencode|antigravity> [--intent add|reauth] [--account <name>] [--json]" >&2
+  echo "       conveyor.sh login status [--job <id>] [--json]" >&2
+  echo "       conveyor.sh login code --job <id> [--json]" >&2
+  echo "       conveyor.sh login cancel [--job <id>] [--json]" >&2
+  echo "       conveyor.sh login pty --job <id> [--cols <n>] [--rows <n>]" >&2
 }
 
 login_acctdir() { # <host.json path> <account name>
@@ -163,50 +185,15 @@ login_codex_register() { # <host.json path> <account name> <target dir>
 import sys
 if sys.path[:1] == [""]:
     del sys.path[0]
-import fcntl, json, os
 
-from pylib import nofollow, tables
-from pylib.control import routes
-from pylib.control.jq import Fails
+from pylib.login_accounts import register_codex_account
+from pylib.login_common import LoginError
 
-host, name, target = sys.argv[1], sys.argv[2], sys.argv[3]
-target = target.rstrip("/") or "/"
-home = os.environ.get("HOME", "")
-data = os.environ.get("XDG_DATA_HOME") or (os.path.join(home, ".local/share") if home else "")
-data_dir = os.path.join(data, "conveyor") if data else ""
-st = os.environ.get("ST", "")
-protected = routes.codex_protected(host, data_dir, st)
-display = f"~/.codex-{name}" if home and target == os.path.join(home, f".codex-{name}") else target
-parent = os.path.dirname(host) or "."
-fname = os.path.basename(host)
-os.makedirs(parent, exist_ok=True)
-dir_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
 try:
-    lock_fd = os.open(".host.json.lock", os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600, dir_fd=dir_fd)
-    try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX)
-        doc = {}
-        mode = 0o600
-        if os.path.exists(host):
-            mode = os.stat(host).st_mode & 0o777
-            doc = routes.readjson(host)
-        entries = routes.codex_validate(doc, home, protected)
-        for n, _ in entries:
-            if n.lower() == name.lower():
-                if n != name:
-                    print(f"conveyor: Codex account '{name}' duplicates existing '{n}' (case-insensitive) in {host}", file=sys.stderr)
-                    sys.exit(1)
-                sys.exit(0)
-        items = list(doc.get("codexAccounts") or [])
-        items.append({"name": name, "home": display})
-        doc["codexAccounts"] = items
-        routes.codex_validate(doc, home, protected)
-        body = (json.dumps(doc, indent=2) + "\n").encode("utf-8")
-        nofollow.replace_atomic(dir_fd, fname, body, sync=tables.flushed, prefix=".host.json.", mode=mode, check_existing=True, label="host file")
-    finally:
-        os.close(lock_fd)
-finally:
-    os.close(dir_fd)
+    register_codex_account(sys.argv[1], sys.argv[2], sys.argv[3])
+except LoginError as exc:
+    print(f"conveyor: {exc.message}", file=sys.stderr)
+    sys.exit(exc.exit_code)
 PY
 }
 

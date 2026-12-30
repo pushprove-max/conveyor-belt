@@ -105,7 +105,8 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [help]='Show grouped command summary or help for one command'
     [completion]='Print bash or zsh shell completion script'
     [version]='Print Conveyor'\''s version and commit'
-    [login]='Sign in to claude, codex, opencode, agy, or gh'
+    [login]='Sign in to claude, codex, opencode, agy, or gh, or run the sign-in broker'
+    [account]='List or safely remove host CLI accounts'
     [setup]='Configure a project pack, desktop app, or pack commits'
     [doctor]='Check project setup, tools, and configuration'
     [install]='Install a Conveyor commit into the version store'
@@ -152,7 +153,7 @@ help_summary() {
   help_print_group 'Board & diagnostics' \
     board check cards health status snapshot history diag clis state-dir product pushable why work perf bench shots term
   help_print_group 'Setup & login' \
-    help version completion login setup doctor install take self-update install-service tracker project
+    help version completion login account setup doctor install take self-update install-service tracker project
   local -a extra=()
   for name in "${HELP_ORDER[@]}"; do
     [ -n "${HELP_SEEN[$name]+x}" ] || extra+=("$name")
