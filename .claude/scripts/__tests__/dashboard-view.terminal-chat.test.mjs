@@ -2408,3 +2408,502 @@ test('terminal.css, ct-base.css, and units.css set -webkit-text-size-adjust and 
     assert.equal(props.get('text-size-adjust'), '100%', `${file} :root must set text-size-adjust: 100%`);
   }
 });
+
+// Bug it catches (#4567 D1): Send waited for the server and transcript poll before showing a bubble,
+// locked the composer while sending, duplicated bubbles on arrival, or matched an older identical message.
+test('Send shows a dimmed bubble before the server replies, polls every 0.5 s (max 20), and swaps in place without duplicates', async () => {
+  let timers;
+  let resolveSend;
+  let sendCount = 0;
+  let pollN = 0;
+  let transcriptEvents = [{ id: 'u0', kind: 'user', rev: 1, text: 'ok' }];
+  let emitNext = [];
+  const sessions = [sessionRow({ id: 'ct-opt', cli: 'claude', label: 'opt', agentState: 'idle' })];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [() => {
+        pollN += 1;
+        if (pollN === 1) return jsonResp({ source: 'claude', paneId: '%1', cursor: 'c1', reset: false, events: transcriptEvents });
+        const out = emitNext;
+        emitNext = [];
+        return jsonResp({ source: 'claude', paneId: '%1', cursor: `c${pollN}`, reset: false, events: out });
+      }],
+      onSend: () => {
+        sendCount += 1;
+        return new Promise((res) => { resolveSend = res; });
+      },
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      timers = installFakeTimers(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-opt"]').click();
+    await settle();
+    await settle();
+
+    // Send "ok" (same text as prior u0) with a staged attachment while server reply is deferred.
+    const input = doc.querySelector('.chat-input');
+    input.value = 'ok';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+
+    // Pending bubble appears immediately before server answers; composer is cleared and still enabled.
+    assert.equal(sendCount, 1);
+    assert.equal(input.value, '', 'composer must clear immediately on Send');
+    assert.equal(input.disabled, false, 'composer must stay writable while send is in flight');
+    let bubbles = [...doc.querySelectorAll('.chat-ububble')];
+    assert.equal(bubbles.length, 2, 'prior u0 plus new pending bubble');
+    assert.equal(bubbles[1].classList.contains('chat-ububble-pending'), true);
+    assert.equal(bubbles[1].getAttribute('aria-busy'), 'true');
+    assert.match(bubbles[1].textContent, /ok/);
+
+    // Server accepts send -> fast polling starts at 500 ms until message arrives.
+    resolveSend(jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%1' }));
+    await settle();
+    await settle();
+
+    // Poll with empty events keeps pending bubble and schedules 500 ms polls (capped at 20).
+    let fastPolls = 0;
+    for (let i = 0; i < 24; i += 1) {
+      const pending = timers.timers.find((t) => !t.cleared && !t.ran);
+      if (!pending) break;
+      if (pending.ms === 500) fastPolls += 1;
+      timers.flush(pending.ms);
+      await settle();
+      await settle();
+    }
+    assert.equal(fastPolls, 20, 'fast polling must cap at 20 polls (10 s) when message does not arrive');
+    const lastTimer = [...timers.timers].reverse().find((t) => !t.cleared && !t.ran);
+    assert.equal(lastTimer.ms, 5000, 'after 20 fast polls, normal idle poll pace must resume');
+
+    // Now the matching message arrives with CLI wrappers; it replaces the pending bubble with never two.
+    emitNext = [{ id: 'u1', kind: 'user', rev: 1, text: '<system-reminder>meta</system-reminder>\nok' }];
+    timers.flush(5000);
+    await settle();
+    await settle();
+    bubbles = [...doc.querySelectorAll('.chat-ububble')];
+    assert.equal(bubbles.length, 2, 'real u1 must replace pending bubble with never two');
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0);
+    assert.equal(bubbles[1].dataset.evId, 'u1');
+
+    // E1: Sending "ok" twice before either reaches the transcript must keep the second pending bubble
+    // across an empty poll after the first matches u2, and keep fast polling active until u3 arrives.
+    const pendingResolvers = [];
+    const origFetch = w.fetch;
+    w.fetch = (url, init) => {
+      if (String(url).includes('/chat/send')) {
+        return new Promise((res) => { pendingResolvers.push(res); });
+      }
+      return origFetch(url, init);
+    };
+    try {
+      input.value = 'ok';
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      doc.querySelector('.chat-submit-btn').click();
+      input.value = 'ok';
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      doc.querySelector('.chat-submit-btn').click();
+      assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 2, 'both identical pending sends must appear');
+
+      pendingResolvers[0](jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%1' }));
+      await settle();
+      await settle();
+      pendingResolvers[1](jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%1' }));
+      await settle();
+      await settle();
+
+      // Poll 1 delivers u2 only: consumes u2 for the first pending send, leaving the second pending.
+      emitNext = [{ id: 'u2', kind: 'user', rev: 1, text: 'ok' }];
+      timers.flush(500);
+      await settle();
+      await settle();
+      assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'second pending send must remain after first matches u2');
+
+      // Poll 2 delivers empty events: u2 must not be reused for the second pending send.
+      timers.flush(500);
+      await settle();
+      await settle();
+      assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'second pending send must not reuse already-consumed u2');
+      const midTimer = [...timers.timers].reverse().find((t) => !t.cleared && !t.ran);
+      assert.equal(midTimer.ms, 500, 'fast polling must stay active while second pending send awaits u3');
+
+      // Poll 3 delivers u3: replaces the second pending bubble.
+      emitNext = [{ id: 'u3', kind: 'user', rev: 1, text: 'ok' }];
+      timers.flush(500);
+      await settle();
+      await settle();
+      assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'u3 must replace the second pending bubble');
+      assert.equal(doc.querySelectorAll('.chat-ububble').length, 4, 'transcript must show u0, u1, u2, u3 with no duplicates');
+    } finally {
+      w.fetch = origFetch;
+    }
+
+    // Check wrapper stripping helper directly for attachment paths and image markers.
+    const norm = w.DASH_TERM_CHAT_COMPOSER.normalizeUserTextForMatch;
+    assert.equal(
+      norm('<system-reminder>sys</system-reminder>\nhello\n/tmp/up/a.png\n[Image #1]', [{ path: '/tmp/up/a.png' }]),
+      'hello',
+    );
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4567 D2): failed send left a ghost pending bubble or dropped text/attachments
+// instead of restoring them ahead of any newly typed draft.
+test('failed Send removes the pending bubble, restores text before new draft and files, and shows error', async () => {
+  let rejectSend;
+  const sessions = [sessionRow({ id: 'ct-fail', cli: 'claude', label: 'fail', agentState: 'idle' })];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [{ source: 'claude', paneId: '%2', cursor: 'c1', reset: false, events: [] }],
+      onSend: () => new Promise((_res, rej) => { rejectSend = rej; }),
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+      w.DASH_TERM_UPLOAD = {
+        MAX_UPLOAD_FILES: 20,
+        stageChatFiles: async (_id, files, opts) => {
+          opts.onStage(files.map((f) => ({ path: `/tmp/up/${f.name}`, name: f.name, type: f.type, size: f.size })), [], false);
+        },
+      };
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-fail"]').click();
+    await settle();
+    await settle();
+
+    // Stage one file and send text.
+    const fileInput = doc.querySelector('.chat-attach-input');
+    Object.defineProperty(fileInput, 'files', { configurable: true, value: [new w.File(['x'], 'note.txt', { type: 'text/plain' })] });
+    fileInput.dispatchEvent(new w.Event('change'));
+    await settle();
+
+    const input = doc.querySelector('.chat-input');
+    input.value = 'First failed';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+
+    // Pending bubble shows with file card while request is in flight.
+    const pending = doc.querySelector('.chat-ububble-pending');
+    assert.ok(pending, 'pending bubble must appear immediately');
+    assert.match(pending.textContent, /note\.txt/);
+    assert.equal(doc.querySelectorAll('.chat-pill').length, 0, 'staged pill clears immediately on Send');
+
+    // User types new text while first send is still in flight.
+    input.value = 'Typed next';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+
+    // First send fails -> bubble goes, failed text goes before new draft on its own line, file pill returns.
+    rejectSend(new Error('pane disappeared'));
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'failed send must remove pending bubble');
+    assert.equal(input.value, 'First failed\nTyped next', 'failed text must precede newly typed text on its own line');
+    assert.equal(doc.querySelectorAll('.chat-pill').length, 1, 'failed attachment pill must return');
+    assert.match(doc.querySelector('.chat-comp-err').textContent, /pane disappeared/);
+    assert.equal(doc.querySelector('.chat-comp-err').hidden, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4567 D3): queue accepted only one item, skipped past an editing row,
+// lost order on failed Send now, or jumped ahead of waiting messages when idle.
+test('multi-message queue keeps 3 rows, sends one per ended turn in order, supports Send now on row 2 and failed restore', async () => {
+  const sent = [];
+  let failNext = false;
+  const sessions = [sessionRow({ id: 'ct-mq', cli: 'claude', label: 'mq', agentState: 'working' })];
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [{ source: 'claude', paneId: '%3', cursor: 'c1', reset: false, events: [] }],
+      onSend: (_url, body) => {
+        if (failNext) {
+          failNext = false;
+          return jsonResp({ ok: true, submitted: false, cancelled: false, reason: 'busy' });
+        }
+        sent.push(body.text);
+        return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%3' });
+      },
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc, adapters, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-mq"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const input = doc.querySelector('.chat-input');
+    const btn = doc.querySelector('.chat-submit-btn');
+    for (const msg of ['One', 'Two', 'Three']) {
+      input.value = msg;
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      assert.equal(btn.disabled, false, `Queue button must stay enabled for "${msg}"`);
+      btn.click();
+    }
+    let rows = [...doc.querySelectorAll('.chat-queue-row')];
+    assert.equal(rows.length, 3, 'all 3 queued messages must show as separate rows');
+    assert.deepEqual(rows.map((r) => r.querySelector('.chat-queue-text').textContent), ['Queued: One', 'Queued: Two', 'Queued: Three']);
+
+    // Send now on row 2 fails -> row 2 returns to index 1 (middle) with error banner.
+    failNext = true;
+    rows[1].querySelector('.chat-queue-send').click();
+    await settle();
+    await settle();
+    rows = [...doc.querySelectorAll('.chat-queue-row')];
+    assert.deepEqual(rows.map((r) => r.querySelector('.chat-queue-text').textContent), ['Queued: One', 'Queued: Two', 'Queued: Three']);
+    assert.equal(doc.querySelector('.chat-comp-err').hidden, false);
+    assert.match(doc.querySelector('.chat-comp-err').textContent, /busy/);
+
+    // Send now on row 2 succeeds -> sends "Two", leaving [One, Three].
+    rows[1].querySelector('.chat-queue-send').click();
+    await settle();
+    await settle();
+    assert.deepEqual(sent, ['Two']);
+    rows = [...doc.querySelectorAll('.chat-queue-row')];
+    assert.deepEqual(rows.map((r) => r.querySelector('.chat-queue-text').textContent), ['Queued: One', 'Queued: Three']);
+
+    // Add "Four" while working -> [One, Three, Four], then settle sends only "One".
+    input.value = 'Four';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    btn.click();
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    await settle();
+    assert.deepEqual(sent, ['Two', 'One']);
+    assert.deepEqual([...doc.querySelectorAll('.chat-queue-row')].map((r) => r.querySelector('.chat-queue-text').textContent), ['Queued: Three', 'Queued: Four']);
+
+    // While idle with messages waiting, a new message from the text box appends to the queue.
+    assert.equal(btn.textContent, 'Queue', 'idle composer with waiting rows must show Queue');
+    input.value = 'Five';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    btn.click();
+    assert.deepEqual(sent, ['Two', 'One'], 'new message while queue waits must not jump ahead');
+    assert.deepEqual([...doc.querySelectorAll('.chat-queue-row')].map((r) => r.querySelector('.chat-queue-text').textContent), ['Queued: Three', 'Queued: Four', 'Queued: Five']);
+
+    // Open row 0 ("Three") in Edit, next turn ends -> queue pauses at Three until Save.
+    adapters[0].emitProgramStatus({ state: 'working' });
+    await settle();
+    doc.querySelector('.chat-queue-row .chat-queue-edit').click();
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    assert.deepEqual(sent, ['Two', 'One'], 'editing head must pause the queue');
+    doc.querySelector('.chat-queue-save').click();
+    await settle();
+    await settle();
+    assert.deepEqual(sent, ['Two', 'One', 'Three'], 'saving paused head sends it once');
+
+    // Next two turns send Four, then Five, in order.
+    adapters[0].emitProgramStatus({ state: 'working' });
+    adapters[0].emitProgramStatus({ state: 'idle' });
+    await settle();
+    await settle();
+    assert.deepEqual(sent, ['Two', 'One', 'Three', 'Four']);
+    adapters[0].emitProgramStatus({ state: 'working' });
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    await settle();
+    assert.deepEqual(sent, ['Two', 'One', 'Three', 'Four', 'Five']);
+    assert.equal(doc.querySelector('.chat-queue').hidden, true);
+
+    // E2: removing a later row while head is open in Edit after settle must not clear wasWorking.
+    adapters[0].emitProgramStatus({ state: 'working' });
+    await settle();
+    for (const msg of ['Keep', 'Drop']) {
+      input.value = msg;
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      btn.click();
+    }
+    doc.querySelector('.chat-queue-row .chat-queue-edit').click();
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    [...doc.querySelectorAll('.chat-queue-row')][1].querySelector('.chat-queue-cancel').click();
+    doc.querySelector('.chat-queue-save').click();
+    await settle();
+    await settle();
+    assert.deepEqual(sent, ['Two', 'One', 'Three', 'Four', 'Five', 'Keep'], 'removing another row must not strand edited head after settle');
+    assert.equal(doc.querySelector('.chat-queue').hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4567 D4): queue Edit opened a 1-line box that hid the rest of a 6-line message
+// and lacked cursor-at-end, cap at 8 lines, and phone full-width 16px layout.
+test('queue Edit sizes a 6-line message to 6 lines, caps at 8, sets cursor at end, and styles phone layout', async () => {
+  const sixLines = ['Line 1', 'Line 2', 'Line 3', 'Line 4', 'Line 5', 'Line 6'].join('\n');
+  const sessions = [sessionRow({ id: 'ct-ed', cli: 'claude', label: 'ed', agentState: 'working' })];
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [{ source: 'claude', paneId: '%4', cursor: 'c1', reset: false, events: [] }],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-ed"]').click();
+    await settle();
+    await settle();
+
+    const input = doc.querySelector('.chat-input');
+    input.value = sixLines;
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+
+    const origGetCS = w.getComputedStyle.bind(w);
+    w.getComputedStyle = (el) => {
+      if (el.classList && el.classList.contains('chat-queue-input')) {
+        return {
+          lineHeight: '22px', fontSize: '16px', paddingTop: '4px', paddingBottom: '4px',
+          borderTopWidth: '1px', borderBottomWidth: '1px', boxSizing: 'border-box',
+        };
+      }
+      return origGetCS(el);
+    };
+    const origScrollH = Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, 'scrollHeight');
+    let mockedScrollH = 140; // 6 lines * 22px + 8px padding
+    Object.defineProperty(w.HTMLTextAreaElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get() {
+        return this.classList && this.classList.contains('chat-queue-input') ? mockedScrollH : (origScrollH ? origScrollH.get.call(this) : 0);
+      },
+    });
+    try {
+      doc.querySelector('.chat-queue-edit').click();
+      const editInput = doc.querySelector('.chat-queue-input');
+      assert.equal(editInput.value, sixLines);
+      assert.equal(editInput.style.height, '142px', '6-line message must expand to show all 6 lines (scrollHeight + borders)');
+      assert.equal(editInput.style.overflowY, 'hidden');
+      assert.equal(editInput.selectionStart, sixLines.length, 'cursor must start at the end');
+      assert.equal(editInput.selectionEnd, sixLines.length);
+      assert.equal(doc.querySelector('.chat-queue').classList.contains('is-editing'), true);
+
+      // Growing past 8 lines caps at 8 lines (8 * 22 + 10 = 186px) and scrolls inside.
+      mockedScrollH = 260;
+      editInput.value = Array.from({ length: 12 }, (_, i) => `Line ${i + 1}`).join('\n');
+      editInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+      assert.equal(editInput.style.height, '186px', 'edit box must cap at 8 lines');
+      assert.equal(editInput.style.overflowY, 'auto');
+    } finally {
+      if (origScrollH) Object.defineProperty(w.HTMLTextAreaElement.prototype, 'scrollHeight', origScrollH);
+    }
+
+    const css = readDash('terminal.css');
+    assert.match(css, /\.chat-queue\s*\{[^}]*overflow-y:\s*auto/);
+    assert.match(css, /\.chat-queue\.is-editing\s*\{[^}]*max-height:\s*45vh/);
+    assert.match(css, /@media\s*\(pointer:\s*coarse\),\s*\(max-width:\s*700px\)\s*\{[^@]*\.chat-queue-row\.is-editing\s*\{[^}]*flex-direction:\s*column/);
+    assert.match(css, /@media\s*\(pointer:\s*coarse\),\s*\(max-width:\s*700px\)\s*\{[^@]*\.chat-queue-input\s*\{[^}]*font-size:\s*16px/);
+    assert.match(css, /\.chat-ububble-pending\s*\{[^}]*opacity:\s*0\.65/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4567 D5): shrinking the stream from 700 px to 300 px (e.g. phone keyboard opening)
+// with a 1 px upward scroll event turned tailFollow off and left the conversation scrolled up when taller again.
+test('height changes keep tail-follow pinned even with a 1 px upward scroll event; user scroll up still detaches', async () => {
+  let roCb = null;
+  const sessions = [sessionRow({ id: 'ct-ht', cli: 'claude', label: 'ht', agentState: 'idle' })];
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [{ source: 'claude', paneId: '%6', cursor: 'c1', reset: false, events: [{ id: 'a1', kind: 'assistant', text: 'latest' }] }],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.ResizeObserver = class {
+        constructor(fn) { roCb = fn; }
+        observe() {}
+        disconnect() {}
+      };
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-ht"]').click();
+    await settle();
+    await settle();
+
+    const stream = doc.querySelector('.pane[data-session-id="ct-ht"] .chat-stream');
+    let ch = 700;
+    let sh = 2000;
+    let st = 1300;
+    Object.defineProperties(stream, {
+      clientHeight: { configurable: true, get: () => ch },
+      scrollHeight: { configurable: true, get: () => sh },
+      scrollTop: { configurable: true, get: () => st, set: (v) => { st = Math.max(0, Math.min(sh - ch, v)); } },
+    });
+
+    // Establish baseline at the end of a 700 px view.
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '1');
+    assert.equal(st, 1300);
+
+    // Keyboard opens: height drops 700 -> 300 and a scroll event arrives 1 px up (1299).
+    ch = 300;
+    st = 1299;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '1', '1 px upward scroll during height change must not turn tail-follow off');
+    assert.equal(st, 1700, 'stream must stay at the newest message after shrink');
+
+    // Keyboard closes: height grows 300 -> 700, ResizeObserver keeps it at the end.
+    ch = 700;
+    assert.ok(roCb, 'ResizeObserver must be attached to .chat-stream');
+    roCb();
+    assert.equal(stream.dataset.tailFollow, '1');
+    assert.equal(st, 1300, 'stream must stay at the newest message after growing back');
+
+    // E3: expanding a <details> fold grows scrollHeight without changing clientHeight;
+    // a user scroll up must detach tail-follow instead of snapping back to the bottom.
+    sh = 2500;
+    st = 1200;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '0', 'scrollHeight-only growth must not treat user scroll up as a resize');
+    assert.equal(st, 1200, 'scroll up after fold expansion must not snap back to bottom');
+
+    // While detached, scrollHeight-only growth must still let scrolling to the bottom re-attach tail-follow.
+    sh = 2900;
+    st = 2200;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '1', 'scrolling to bottom after scrollHeight change while detached must re-attach');
+
+    // Real user scroll up at constant height turns tail-follow off.
+    st = 500;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '0', 'user scroll up at constant height must detach tail-follow');
+    assert.equal(st, 500);
+
+    // Height changes while user is scrolled up must keep their place.
+    ch = 300;
+    roCb();
+    assert.equal(stream.dataset.tailFollow, '0');
+    assert.equal(st, 500, 'scrolled-up reader must keep their place on resize');
+  } finally {
+    page.close();
+  }
+});

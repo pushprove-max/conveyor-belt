@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pure rules and per-pane multiline composer, staged attachment pills, Stop/Queue controls,
-// and single-flight queued follow-up controller for the /terminal Chat overlay.
+// and multi-message queued follow-up controller for the /terminal Chat overlay.
 (() => {
   'use strict';
 
@@ -10,6 +10,90 @@
   const DESKTOP_FONT_PX = 12.5;
   const COARSE_FONT_PX = 16;
   const INPUT_LINE_HEIGHT_RATIO = 1.4;
+  const SYS_REMINDER_RE = /<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/gi;
+  const IMAGE_MARKER_RE = /[ \t]*(?:\[Image:\s*source:\s*[^\]]+?\]|\[Image\s*#\d+\])[ \t]*/gi;
+
+  function escapeRegExp(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function normalizeUserTextForMatch(raw, attachments) {
+    let text = String(raw || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    text = text.replace(SYS_REMINDER_RE, '');
+    text = text.replace(IMAGE_MARKER_RE, (m) => (/^[ \t]/.test(m) && /[ \t]$/.test(m) ? ' ' : ''));
+    if (Array.isArray(attachments) && attachments.length) {
+      const paths = attachments
+        .map((a) => (typeof a === 'string' ? a : (a && a.path)))
+        .filter((p) => typeof p === 'string' && p)
+        .sort((a, b) => b.length - a.length);
+      for (const p of paths) {
+        const quoted = `'${p.replaceAll("'", "'\\''")}'`;
+        text = text.replace(new RegExp(escapeRegExp(quoted), 'g'), '');
+        text = text.replace(new RegExp(escapeRegExp(p), 'g'), '');
+      }
+    }
+    return text.replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  function eventHasMedia(ev) {
+    if (!ev || typeof ev !== 'object') return false;
+    if ((Array.isArray(ev.images) && ev.images.length > 0)
+        || (Array.isArray(ev.attachments) && ev.attachments.length > 0)
+        || (Array.isArray(ev.files) && ev.files.length > 0)) return true;
+    const raw = typeof ev.text === 'string' ? ev.text : '';
+    IMAGE_MARKER_RE.lastIndex = 0;
+    return IMAGE_MARKER_RE.test(raw);
+  }
+
+  function userEventMatchesPending(ev, pending) {
+    if (!ev || ev.kind !== 'user' || !pending) return false;
+    const evText = normalizeUserTextForMatch(ev.text, pending.attachments);
+    const pText = normalizeUserTextForMatch(pending.text, pending.attachments);
+    if (pText) return evText === pText;
+    if (evText !== '') return false;
+    if (!pending.attachments.length) return true;
+    if (eventHasMedia(ev)) return true;
+    const raw = String(ev.text || '');
+    return pending.attachments.some((a) => a && a.path && raw.includes(a.path));
+  }
+
+  function reconcilePending(chat) {
+    if (!chat || !chat.pending.length) return false;
+    const usedIds = new Set();
+    let minIdx = 0;
+    const kept = [];
+    for (const p of chat.pending) {
+      let matchedIdx = -1;
+      for (let i = minIdx; i < chat.events.length; i += 1) {
+        const ev = chat.events[i];
+        if (!ev || ev.kind !== 'user') continue;
+        if (ev.id && (p.knownUserIds.has(ev.id) || usedIds.has(ev.id))) continue;
+        if (userEventMatchesPending(ev, p)) {
+          matchedIdx = i;
+          break;
+        }
+      }
+      if (matchedIdx >= 0) {
+        const matched = chat.events[matchedIdx];
+        if (matched.id) usedIds.add(matched.id);
+        minIdx = matchedIdx + 1;
+      } else {
+        kept.push(p);
+      }
+    }
+    if (usedIds.size) {
+      for (const p of kept) {
+        for (const id of usedIds) p.knownUserIds.add(id);
+      }
+    }
+    const changed = kept.length !== chat.pending.length;
+    chat.pending = kept;
+    if (!chat.pending.length) {
+      chat.fastPollUntil = 0;
+      chat.fastPollsLeft = 0;
+    }
+    return changed;
+  }
 
   function isCoarsePointerNow() {
     return Boolean(window.DASH_TERM_UI && typeof window.DASH_TERM_UI.isCoarsePointer === 'function'
@@ -134,10 +218,11 @@
       uploading: false,
       uploadSeq: 0,
       uploadAbort: null,
-      sending: false,
       sendingQueued: false,
       stopping: false,
-      queued: null,
+      sendChain: null,
+      queued: [],
+      queueSeq: 0,
       wasWorking: false,
       error: '',
       status: '',
@@ -156,12 +241,13 @@
   }
 
   function createTermChatComposer(deps) {
-    const { state, actions, sessionOf, isChatOpen, agentStateOf, openLightbox, onAfterSend, onBeforeSend, onInputResize } = deps;
+    const {
+      state, actions, sessionOf, isChatOpen, agentStateOf, openLightbox,
+      onSendStart, onSendAccepted, onSendFailed, onAfterSend, onInputResize,
+    } = deps;
 
-    function syncInputHeight(entry, dom) {
-      const targetDom = dom || (entry && entry.chat && entry.chat.composer && entry.chat.composer.dom);
-      if (!targetDom || !targetDom.input) return;
-      const input = targetDom.input;
+    function syncTextareaHeight(entry, input) {
+      if (!input) return;
       const prevH = input.style.height;
       const prevOv = input.style.overflowY;
       let next;
@@ -192,6 +278,17 @@
       }
     }
 
+    function syncInputHeight(entry, dom) {
+      const targetDom = dom || (entry && entry.chat && entry.chat.composer && entry.chat.composer.dom);
+      if (!targetDom) return;
+      if (targetDom.input) syncTextareaHeight(entry, targetDom.input);
+      if (targetDom.queueRows) {
+        for (const rec of targetDom.queueRows.values()) {
+          if (rec.editInput) syncTextareaHeight(entry, rec.editInput);
+        }
+      }
+    }
+
     function isSessionWritable(entry) {
       const session = sessionOf(entry.id);
       if (!entry || entry.disposed || state.tabs.get(entry.id) !== entry) return false;
@@ -208,7 +305,7 @@
 
       const queueEl = h(document, 'div', 'chat-queue');
       queueEl.hidden = true;
-      queueEl.setAttribute('aria-label', 'Queued follow-up');
+      queueEl.setAttribute('aria-label', 'Queued follow-ups');
 
       const comp = h(document, 'div', 'chat-comp');
       const errEl = h(document, 'div', 'tbanner bad chat-comp-err');
@@ -285,12 +382,8 @@
       c.dom = {
         queueEl, comp, errEl, statusEl, pillsEl, input, fileInput, attachBtn, stopBtn, submitBtn, passiveNote,
         pillNodes: new Map(),
-        queueMode: 'none',
-        queueEditInput: null,
-        queueLabelText: null,
-        queueEditBtn: null,
-        queueSendNowBtn: null,
-        queueCancelBtn: null,
+        queueRows: new Map(),
+        queueSig: '',
       };
       return c.dom;
     }
@@ -360,121 +453,174 @@
       }
     }
 
-    function exitQueueEdit(entry, nextText) {
+    function exitQueueEdit(entry, itemId, nextText) {
       const c = entry.chat.composer;
-      if (!c.queued) return;
-      c.queued = Object.assign({}, c.queued, {
-        text: nextText !== undefined ? nextText : c.queued.text,
+      const idx = c.queued.findIndex((q) => q.id === itemId);
+      if (idx < 0) return;
+      const cur = c.queued[idx];
+      c.queued[idx] = Object.assign({}, cur, {
+        text: nextText !== undefined ? nextText : cur.text,
         editing: false,
       });
       c.error = '';
       syncAgentState(entry);
     }
 
-    function saveQueueEdit(entry, editInput) {
+    function saveQueueEdit(entry, itemId, editInput) {
       const c = entry.chat.composer;
-      if (!c.queued) return;
+      const cur = c.queued.find((q) => q.id === itemId);
+      if (!cur) return;
       const nextText = editInput.value;
-      if (!canSubmitDraft({ text: nextText, attachments: c.queued.attachments, uploading: false })) {
+      if (!canSubmitDraft({ text: nextText, attachments: cur.attachments, uploading: false })) {
         c.error = 'Queued follow-up cannot be empty. Cancel it instead.';
         render(entry);
         return;
       }
-      exitQueueEdit(entry, nextText);
+      exitQueueEdit(entry, itemId, nextText);
     }
 
     function renderQueue(entry, dom) {
       const c = entry.chat.composer;
-      const q = c.queued;
-      dom.queueEl.hidden = !q;
-      if (!q) {
-        if (dom.queueMode !== 'none') {
+      const list = c.queued;
+      const rows = dom.queueRows;
+      dom.queueEl.hidden = !list.length;
+      const anyEditing = list.some((q) => q.editing);
+      dom.queueEl.classList.toggle('is-editing', anyEditing);
+      const nextSig = list.map((q) => `${q.id}:${q.editing ? 1 : 0}`).join(',');
+      const layoutChanged = nextSig !== dom.queueSig;
+      dom.queueSig = nextSig;
+
+      if (!list.length) {
+        if (rows.size) {
           dom.queueEl.textContent = '';
-          dom.queueMode = 'none';
-          dom.queueEditInput = null;
-          dom.queueLabelText = null;
-          dom.queueEditBtn = null;
-          dom.queueSendNowBtn = null;
-          dom.queueCancelBtn = null;
+          rows.clear();
         }
+        if (layoutChanged && typeof onInputResize === 'function') onInputResize(entry);
         return;
       }
-      if (q.editing) {
-        if (dom.queueMode !== 'edit') {
-          dom.queueEl.textContent = '';
-          dom.queueLabelText = null;
-          dom.queueEditBtn = null;
-          dom.queueSendNowBtn = null;
-          dom.queueCancelBtn = null;
-          const editInput = h(document, 'textarea', 'chat-queue-input');
-          editInput.rows = 1;
-          editInput.value = q.text;
-          editInput.setAttribute('aria-label', 'Edit queued follow-up');
-          applyChatInputAttrs(editInput);
-          editInput.addEventListener('keydown', (ev) => {
-            if (ev.key === 'Escape' && !ev.isComposing && ev.keyCode !== 229) {
-              ev.preventDefault();
-              ev.stopPropagation();
-              exitQueueEdit(entry);
-            } else if (composerKeyAction(ev, { coarse: isCoarsePointerNow() }) === 'submit') {
-              ev.preventDefault();
-              ev.stopPropagation();
-              saveQueueEdit(entry, editInput);
-            }
-          });
+
+      const activeIds = new Set(list.map((q) => q.id));
+      for (const [id, rec] of rows.entries()) {
+        if (!activeIds.has(id)) {
+          rec.rowEl.remove();
+          rows.delete(id);
+        }
+      }
+
+      const coarse = isCoarsePointerNow();
+      const writable = isSessionWritable(entry);
+      const toFocus = [];
+
+      for (let i = 0; i < list.length; i += 1) {
+        const q = list[i];
+        let rec = rows.get(q.id);
+        if (!rec) {
+          const rowEl = h(document, 'div', 'chat-queue-row');
+          rowEl.dataset.queueId = String(q.id);
+          rec = { rowEl, mode: 'none', editInput: null, labelText: null, editBtn: null, sendNowBtn: null, cancelBtn: null };
+          rows.set(q.id, rec);
+        }
+        const current = dom.queueEl.children[i] || null;
+        if (current !== rec.rowEl) dom.queueEl.insertBefore(rec.rowEl, current);
+
+        if (q.editing) {
+          rec.rowEl.classList.add('is-editing');
+          if (rec.mode !== 'edit') {
+            rec.rowEl.textContent = '';
+            rec.labelText = null;
+            rec.editBtn = null;
+            rec.sendNowBtn = null;
+            rec.cancelBtn = null;
+            const editInput = h(document, 'textarea', 'chat-queue-input');
+            editInput.rows = 1;
+            editInput.value = q.text;
+            editInput.setAttribute('aria-label', 'Edit queued follow-up');
+            if (coarse) editInput.setAttribute('enterkeyhint', 'enter');
+            applyChatInputAttrs(editInput);
+            editInput.addEventListener('input', () => syncTextareaHeight(entry, editInput));
+            editInput.addEventListener('keydown', (ev) => {
+              if (ev.key === 'Escape' && !ev.isComposing && ev.keyCode !== 229) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                exitQueueEdit(entry, q.id);
+              } else if (composerKeyAction(ev, { coarse: isCoarsePointerNow() }) === 'submit') {
+                ev.preventDefault();
+                ev.stopPropagation();
+                saveQueueEdit(entry, q.id, editInput);
+              }
+            });
+            const acts = h(document, 'span', 'chat-queue-acts');
+            const saveBtn = h(document, 'button', 'tbtn btn-pri chat-queue-save', 'Save');
+            saveBtn.type = 'button';
+            saveBtn.addEventListener('click', () => saveQueueEdit(entry, q.id, editInput));
+            const cancelBtn = h(document, 'button', 'tbtn chat-queue-edit-cancel', 'Cancel');
+            cancelBtn.type = 'button';
+            cancelBtn.addEventListener('click', () => exitQueueEdit(entry, q.id));
+            acts.append(saveBtn, cancelBtn);
+            rec.rowEl.append(editInput, acts);
+            rec.editInput = editInput;
+            rec.mode = 'edit';
+            syncTextareaHeight(entry, editInput);
+            toFocus.push(editInput);
+          } else if (rec.editInput) {
+            if (coarse) rec.editInput.setAttribute('enterkeyhint', 'enter');
+            else rec.editInput.removeAttribute('enterkeyhint');
+            syncTextareaHeight(entry, rec.editInput);
+          }
+          continue;
+        }
+
+        rec.rowEl.classList.remove('is-editing');
+        if (rec.mode !== 'view') {
+          rec.rowEl.textContent = '';
+          rec.editInput = null;
+          const label = h(document, 'span', 'chat-queue-text');
+          const labelText = document.createTextNode('');
+          label.append(h(document, 'strong', '', 'Queued: '), labelText);
           const acts = h(document, 'span', 'chat-queue-acts');
-          const saveBtn = h(document, 'button', 'tbtn btn-pri chat-queue-save', 'Save');
-          saveBtn.type = 'button';
-          saveBtn.addEventListener('click', () => saveQueueEdit(entry, editInput));
-          const cancelBtn = h(document, 'button', 'tbtn chat-queue-edit-cancel', 'Cancel');
+          const editBtn = h(document, 'button', 'tbtn chat-queue-edit', 'Edit');
+          editBtn.type = 'button';
+          editBtn.addEventListener('click', () => {
+            const idx = c.queued.findIndex((item) => item.id === q.id);
+            if (idx < 0) return;
+            c.queued[idx] = Object.assign({}, c.queued[idx], { editing: true });
+            render(entry);
+          });
+          const sendNowBtn = h(document, 'button', 'tbtn chat-queue-send', 'Send now');
+          sendNowBtn.type = 'button';
+          sendNowBtn.addEventListener('click', () => dispatchQueued(entry, q.id));
+          const cancelBtn = h(document, 'button', 'tbtn chat-queue-cancel', '×');
           cancelBtn.type = 'button';
-          cancelBtn.addEventListener('click', () => exitQueueEdit(entry));
-          acts.append(saveBtn, cancelBtn);
-          dom.queueEl.append(editInput, acts);
-          dom.queueEditInput = editInput;
-          dom.queueMode = 'edit';
-          if (typeof actions.focusQuiet === 'function') actions.focusQuiet(editInput);
+          cancelBtn.setAttribute('aria-label', 'Cancel queued follow-up');
+          cancelBtn.addEventListener('click', () => {
+            const idx = c.queued.findIndex((item) => item.id === q.id);
+            if (idx >= 0) c.queued.splice(idx, 1);
+            if (!c.queued.length) c.wasWorking = isWorkingState(agentStateOf(entry));
+            c.error = '';
+            render(entry);
+          });
+          acts.append(editBtn, sendNowBtn, cancelBtn);
+          rec.rowEl.append(label, acts);
+          rec.labelText = labelText;
+          rec.editBtn = editBtn;
+          rec.sendNowBtn = sendNowBtn;
+          rec.cancelBtn = cancelBtn;
+          rec.mode = 'view';
         }
-        return;
+        rec.labelText.textContent = queueSummaryText(q);
+        rec.editBtn.disabled = c.sendingQueued;
+        rec.sendNowBtn.disabled = c.sendingQueued || !writable;
+        rec.cancelBtn.disabled = c.sendingQueued;
       }
-      if (dom.queueMode !== 'view') {
-        dom.queueEl.textContent = '';
-        dom.queueEditInput = null;
-        const label = h(document, 'span', 'chat-queue-text');
-        const labelText = document.createTextNode('');
-        label.append(h(document, 'strong', '', 'Queued: '), labelText);
-        const acts = h(document, 'span', 'chat-queue-acts');
-        const editBtn = h(document, 'button', 'tbtn chat-queue-edit', 'Edit');
-        editBtn.type = 'button';
-        editBtn.addEventListener('click', () => {
-          if (!c.queued) return;
-          c.queued = Object.assign({}, c.queued, { editing: true });
-          render(entry);
-        });
-        const sendNowBtn = h(document, 'button', 'tbtn chat-queue-send', 'Send now');
-        sendNowBtn.type = 'button';
-        sendNowBtn.addEventListener('click', () => dispatchQueued(entry));
-        const cancelBtn = h(document, 'button', 'tbtn chat-queue-cancel', '×');
-        cancelBtn.type = 'button';
-        cancelBtn.setAttribute('aria-label', 'Cancel queued follow-up');
-        cancelBtn.addEventListener('click', () => {
-          c.queued = null;
-          c.wasWorking = isWorkingState(agentStateOf(entry));
-          c.error = '';
-          render(entry);
-        });
-        acts.append(editBtn, sendNowBtn, cancelBtn);
-        dom.queueEl.append(label, acts);
-        dom.queueLabelText = labelText;
-        dom.queueEditBtn = editBtn;
-        dom.queueSendNowBtn = sendNowBtn;
-        dom.queueCancelBtn = cancelBtn;
-        dom.queueMode = 'view';
+
+      for (const el of toFocus) {
+        if (typeof actions.focusQuiet === 'function') actions.focusQuiet(el);
+        if (typeof el.setSelectionRange === 'function') {
+          const end = el.value.length;
+          el.setSelectionRange(end, end);
+        }
       }
-      dom.queueLabelText.textContent = queueSummaryText(q);
-      dom.queueEditBtn.disabled = c.sendingQueued;
-      dom.queueSendNowBtn.disabled = c.sendingQueued || !isSessionWritable(entry);
-      dom.queueCancelBtn.disabled = c.sendingQueued;
+      if (layoutChanged && typeof onInputResize === 'function') onInputResize(entry);
     }
 
     function render(entry) {
@@ -500,8 +646,8 @@
       dom.input.placeholder = phone
         ? `Message ${name}`
         : `Message ${name}… Enter sends · Shift+Enter newline`;
-      dom.input.disabled = !writable || c.sending;
-      syncInputHeight(entry, dom);
+      dom.input.disabled = !writable;
+      syncTextareaHeight(entry, dom.input);
 
       dom.attachBtn.textContent = phone ? '+ Photo / File' : '+ Attach';
       dom.attachBtn.disabled = !writable || c.uploading;
@@ -510,11 +656,11 @@
       dom.stopBtn.hidden = !working;
       dom.stopBtn.disabled = !writable || c.stopping;
 
-      const hasQueued = Boolean(c.queued);
-      dom.submitBtn.textContent = working ? 'Queue' : 'Send';
+      const shouldQueue = working || c.queued.length > 0;
+      dom.submitBtn.textContent = shouldQueue ? 'Queue' : 'Send';
       const canSubmit = canSubmitDraft({ text: c.draftText, attachments: c.attachments, uploading: c.uploading });
-      dom.submitBtn.disabled = !writable || c.sending || !canSubmit || (working && hasQueued);
-      dom.submitBtn.title = working && hasQueued ? 'Edit, send now, or cancel the queued follow-up first.' : '';
+      dom.submitBtn.disabled = !writable || !canSubmit;
+      dom.submitBtn.title = '';
 
       dom.passiveNote.hidden = !(phone && entry.passive);
 
@@ -608,92 +754,109 @@
       return actions.postJson(`/api/terms/${encodeURIComponent(entry.id)}/chat/send`, body);
     }
 
+    function enqueueSend(entry, item, label) {
+      const c = entry.chat.composer;
+      const run = async () => {
+        let res;
+        try {
+          res = await sendPayload(entry, item);
+        } catch (err) {
+          return { ok: false, error: err && err.message ? err.message : `Could not send ${label}.` };
+        }
+        if (!res || res.submitted === false || res.cancelled) {
+          const why = res && res.reason ? ` (${res.reason})` : '';
+          return {
+            ok: false,
+            error: res && res.cancelled
+              ? `${label[0].toUpperCase()}${label.slice(1)} was cancelled before submit${why}.`
+              : `${label[0].toUpperCase()}${label.slice(1)} was not submitted${why}.`,
+          };
+        }
+        return { ok: true, res };
+      };
+      const next = c.sendChain ? c.sendChain.then(run, run) : run();
+      const tail = next.then(() => {}, () => {});
+      c.sendChain = tail;
+      tail.then(() => { if (c.sendChain === tail) c.sendChain = null; });
+      return next;
+    }
+
+    function restoreFailedDraft(c, item) {
+      if (item.text) {
+        c.draftText = c.draftText ? `${item.text}\n${c.draftText}` : item.text;
+      }
+      if (Array.isArray(item.attachments) && item.attachments.length) {
+        const seen = new Set(c.attachments.map((a) => a.path));
+        const prepend = item.attachments.filter((a) => a && a.path && !seen.has(a.path));
+        if (prepend.length) c.attachments = prepend.concat(c.attachments);
+      }
+    }
+
     async function submitDraft(entry) {
       const c = entry.chat.composer;
-      if (!isSessionWritable(entry) || c.sending) return;
+      if (!isSessionWritable(entry)) return;
       if (!canSubmitDraft({ text: c.draftText, attachments: c.attachments, uploading: c.uploading })) return;
       const working = isWorkingState(agentStateOf(entry));
-      if (working) {
-        if (c.queued) {
-          c.error = 'A follow-up is already queued. Edit, send now, or cancel it first.';
-          render(entry);
-          return;
-        }
-        c.queued = { text: c.draftText, attachments: c.attachments.slice(), editing: false };
+      if (working || c.queued.length > 0) {
+        c.queueSeq += 1;
+        c.queued.push({
+          id: c.queueSeq,
+          text: c.draftText,
+          attachments: c.attachments.slice(),
+          editing: false,
+        });
         c.draftText = '';
         c.attachments = [];
         c.error = '';
-        c.wasWorking = true;
+        if (working) c.wasWorking = true;
         render(entry);
         return;
       }
       const item = { text: c.draftText, attachments: c.attachments.slice() };
-      c.sending = true;
-      c.error = '';
-      render(entry);
-      let res;
-      try {
-        res = await sendPayload(entry, item);
-      } catch (err) {
-        if (entry.disposed) return;
-        c.sending = false;
-        c.error = err && err.message ? err.message : 'Could not send message.';
-        render(entry);
-        return;
-      }
-      if (entry.disposed) return;
-      c.sending = false;
-      if (!res || res.submitted === false || res.cancelled) {
-        const why = res && res.reason ? ` (${res.reason})` : '';
-        c.error = res && res.cancelled
-          ? `Message was cancelled before submit${why}.`
-          : `Message was not submitted${why}.`;
-        render(entry);
-        return;
-      }
       c.draftText = '';
       c.attachments = [];
       c.error = '';
-      if (typeof onBeforeSend === 'function') onBeforeSend(entry);
+      const pendingId = typeof onSendStart === 'function' ? onSendStart(entry, item) : null;
       render(entry);
-      if (typeof onAfterSend === 'function') onAfterSend(entry);
+      const outcome = await enqueueSend(entry, item, 'message');
+      if (entry.disposed) return;
+      if (!outcome.ok) {
+        if (typeof onSendFailed === 'function') onSendFailed(entry, pendingId);
+        restoreFailedDraft(c, item);
+        c.error = outcome.error;
+        render(entry);
+        return;
+      }
+      if (typeof onSendAccepted === 'function') onSendAccepted(entry, pendingId);
+      render(entry);
     }
 
-    async function dispatchQueued(entry) {
+    async function dispatchQueued(entry, itemId) {
       const c = entry.chat.composer;
       // Atomic single-flight claim: prevents duplicate send from concurrent polls, settle hooks, or double-click.
-      if (!c.queued || c.sendingQueued || c.queued.editing || !isSessionWritable(entry)) return;
-      const item = c.queued;
-      c.queued = null;
+      if (!c.queued.length || c.sendingQueued || !isSessionWritable(entry)) return;
+      const idx = itemId !== undefined ? c.queued.findIndex((q) => q.id === itemId) : 0;
+      if (idx < 0) return;
+      const item = c.queued[idx];
+      if (item.editing) return;
+      c.queued.splice(idx, 1);
       c.sendingQueued = true;
       c.error = '';
+      const pendingId = typeof onSendStart === 'function' ? onSendStart(entry, item) : null;
       render(entry);
-      let res;
-      try {
-        res = await sendPayload(entry, item);
-      } catch (err) {
-        if (entry.disposed) return;
-        c.sendingQueued = false;
-        if (!c.queued) c.queued = item;
-        c.error = err && err.message ? err.message : 'Could not send queued follow-up.';
-        render(entry);
-        return;
-      }
+      const outcome = await enqueueSend(entry, item, 'queued follow-up');
       if (entry.disposed) return;
       c.sendingQueued = false;
-      if (!res || res.submitted === false || res.cancelled) {
-        if (!c.queued) c.queued = item;
-        const why = res && res.reason ? ` (${res.reason})` : '';
-        c.error = res && res.cancelled
-          ? `Queued follow-up was cancelled before submit${why}.`
-          : `Queued follow-up was not submitted${why}.`;
+      if (!outcome.ok) {
+        if (typeof onSendFailed === 'function') onSendFailed(entry, pendingId);
+        c.queued.splice(Math.min(idx, c.queued.length), 0, item);
+        c.error = outcome.error;
         render(entry);
         return;
       }
       c.error = '';
-      if (typeof onBeforeSend === 'function') onBeforeSend(entry);
+      if (typeof onSendAccepted === 'function') onSendAccepted(entry, pendingId);
       render(entry);
-      if (typeof onAfterSend === 'function') onAfterSend(entry);
     }
 
     async function stopActive(entry) {
@@ -725,13 +888,14 @@
       const working = isWorkingState(st);
       const canSettleSend = c.wasWorking && isSettledState(st)
         && entry.status !== 'disconnected' && entry.status !== 'error' && entry.status !== 'connecting';
-      if (canSettleSend && c.queued && !c.queued.editing && !c.sendingQueued && !c.sending && isSessionWritable(entry)) {
+      const head = c.queued[0] || null;
+      if (canSettleSend && head && !head.editing && !c.sendingQueued && isSessionWritable(entry)) {
         c.wasWorking = false;
-        dispatchQueued(entry);
+        dispatchQueued(entry, head.id);
         return;
       }
       if (working) c.wasWorking = true;
-      else if (st !== 'waiting' && !(c.queued && !c.sendingQueued)) c.wasWorking = false;
+      else if (st !== 'waiting' && !(c.queued.length > 0 && !c.sendingQueued)) c.wasWorking = false;
       if (isChatOpen(entry) || c.dom) render(entry);
     }
 
@@ -752,11 +916,13 @@
     function handleEscape(entry) {
       const c = entry && entry.chat && entry.chat.composer;
       if (!c || !isChatOpen(entry)) return false;
-      if (c.queued && c.queued.editing) {
-        exitQueueEdit(entry);
+      const dom = c.dom;
+      const editingItem = c.queued.find((q) => q.editing && dom && dom.queueRows && dom.queueRows.get(q.id)?.editInput === document.activeElement)
+        || c.queued.find((q) => q.editing);
+      if (editingItem) {
+        exitQueueEdit(entry, editingItem.id);
         return true;
       }
-      const dom = c.dom;
       if (dom && document.activeElement === dom.input && isWorkingState(agentStateOf(entry)) && isSessionWritable(entry)) {
         stopActive(entry);
         return true;
@@ -787,6 +953,9 @@
     canSubmitDraft,
     buildSendBody,
     normalizeClipboardFiles,
+    normalizeUserTextForMatch,
+    userEventMatchesPending,
+    reconcilePending,
     createComposerState,
     createTermChatComposer,
   });

@@ -436,11 +436,20 @@ shows the host name, **remote** or **local**.
   paste. Chat stages attachments as removable pills (with whole previews up to 96 px high for images and videos) and
   sends your text and paths together through `/api/terms/<id>/chat/send`. Uploads in **Terminal** mode still paste
   paths directly into the prompt.
+- On **Send**, your message appears at once at the end of the conversation in a dimmer bubble with its files, and the text
+  box clears right away so you can keep typing. The page checks for the message every 0.5 seconds for up to 10 seconds
+  until the transcript has it, then replaces the dimmer bubble with the transcript message. If the send fails, the
+  bubble disappears, your text and files return to the text box (before any new text you typed, on their own lines), and
+  the error line shows.
 - While the agent works, the composer swaps **Send** for **Queue** and shows **Stop** on touch screens or
   **Stop (Esc)** on desktop (which sends
-  `POST /api/terms/<id>/chat/stop`). One follow-up message can be queued at a time; use **Edit** (**Save** or
-  **Cancel**), **Send now** to steer immediately, or **×** to remove it. A queued follow-up sends once automatically
-  when the agent settles to idle or done.
+  `POST /api/terms/<id>/chat/stop`). You can queue more than one follow-up message; each row shows in order with
+  **Edit** (**Save** or **Cancel**), **Send now** to send that row right away, and **×** to remove it. With more than
+  three rows, the queue scrolls inside. **Edit** grows with the text up to 8 lines (then scrolls inside) and puts the
+  cursor at the end; on a phone it uses full width with 16 px text and **Save** and **Cancel** below it. When the agent
+  settles to idle or done, the first queued message sends once automatically; a message open in **Edit** pauses the
+  queue there until **Save** or **Cancel**. While messages wait and the agent is idle, new messages from the text box
+  join the end of the queue so the order holds. If a queued send fails, the message returns to its place with the error.
 - When an agent asks for tool permission, poses a question, or opens a non-Claude Foreman picker, Chat docks a card
   directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional
@@ -454,8 +463,10 @@ shows the host name, **remote** or **local**.
   `409` on stale or duplicate replies without sending keys. Prompts without structured choices show a compact notice
   instead. Every card and notice includes **Answer in Terminal →** to switch that pane to the live terminal and focus
   it in one tap.
-- Chat keeps each pane scrolled to the bottom across streaming updates and image loads. Scrolling up detaches
-  tail-follow and shows a floating **↓ Latest** button; select **↓ Latest** or scroll back down to resume following.
+- Chat keeps each pane scrolled to the bottom across streaming updates, image loads, and height changes such as the
+  phone keyboard, composer, queue, or screen rotation. Scrolling up detaches
+  tail-follow and shows a floating **↓ Latest** button; a scrolled-up reader keeps their place when the height changes.
+  Select **↓ Latest** or scroll back down to resume following.
 - Chat opens with the newest 200 events. Scrolling within one screen of the top loads the previous 200 events while
   keeping the top visible message in place. That quiet line says `Loading older messages` while a page loads, `Could not
   load older messages` with **Try again** if a load fails, and `Start of the session` at the start.

@@ -6,6 +6,9 @@
 
   const POLL_WORKING_MS = 1500;
   const POLL_IDLE_MS = 5000;
+  const POLL_AFTER_SEND_MS = 500;
+  const POLL_AFTER_SEND_WINDOW_MS = 10000;
+  const POLL_AFTER_SEND_MAX = 20;
   const TAIL_THRESHOLD_PX = 24;
 
   function isNearBottom(stream) {
@@ -186,6 +189,10 @@
     }
 
     function pollIntervalFor(entry) {
+      const chat = entry && entry.chat;
+      if (chat && chat.pending.length > 0 && chat.fastPollsLeft > 0 && Date.now() < chat.fastPollUntil) {
+        return POLL_AFTER_SEND_MS;
+      }
       return agentStateOf(entry) === 'working' ? POLL_WORKING_MS : POLL_IDLE_MS;
     }
 
@@ -196,12 +203,19 @@
       if (chat.latestBtn) chat.latestBtn.hidden = chat.tailFollow;
     }
 
+    function recordStreamMetrics(chat) {
+      if (!chat || !chat.stream) return;
+      chat.lastScrollTop = chat.stream.scrollTop;
+      chat.lastClientHeight = chat.stream.clientHeight;
+      chat.lastScrollHeight = chat.stream.scrollHeight;
+    }
+
     function scrollToBottom(entry) {
       const chat = entry && entry.chat;
       if (!chat || !chat.stream) return;
       chat.programmaticScroll = true;
       chat.stream.scrollTop = chat.stream.scrollHeight;
-      chat.lastScrollTop = chat.stream.scrollTop;
+      recordStreamMetrics(chat);
       chat.programmaticScroll = false;
       syncTailFollowUi(entry);
     }
@@ -210,12 +224,23 @@
       const chat = entry && entry.chat;
       if (!chat || !chat.stream || chat.programmaticScroll) return;
       const st = chat.stream.scrollTop;
+      const ch = chat.stream.clientHeight;
+      const sizeChanged = chat.lastClientHeight > 0 && ch !== chat.lastClientHeight;
+      if (sizeChanged) {
+        if (chat.tailFollow) {
+          scrollToBottom(entry);
+          return;
+        }
+        recordStreamMetrics(chat);
+        syncTailFollowUi(entry);
+        return;
+      }
       if (isNearBottom(chat.stream)) {
         chat.tailFollow = true;
       } else if (st < chat.lastScrollTop) {
         chat.tailFollow = false;
       }
-      chat.lastScrollTop = st;
+      recordStreamMetrics(chat);
       syncTailFollowUi(entry);
       if (chat.loadedOnce && chat.hasMore && chat.beforeCursor && !chat.olderLoading && !chat.olderError
           && st <= chat.stream.clientHeight) {
@@ -244,6 +269,51 @@
       onAfterReply: (entry) => refreshSoon(entry),
     }) : null;
 
+    function addPendingMessage(entry, item) {
+      const chat = ensureChatDom(entry);
+      if (!chat) return null;
+      chat.pendingSeq += 1;
+      const id = `pending:${chat.pendingSeq}`;
+      const knownUserIds = new Set();
+      for (const ev of chat.events) {
+        if (ev && ev.kind === 'user' && ev.id) knownUserIds.add(ev.id);
+      }
+      const atts = Array.isArray(item.attachments) ? item.attachments.slice() : [];
+      chat.pending.push({
+        id,
+        kind: 'user',
+        pending: true,
+        text: typeof item.text === 'string' ? item.text : '',
+        attachments: atts,
+        knownUserIds,
+        sig: `${atts.map((a) => (a && a.path) || '').join(',')}|${(item.text || '').length}`,
+      });
+      chat.tailFollow = true;
+      renderChat(entry);
+      return id;
+    }
+
+    function removePendingMessage(entry, pendingId) {
+      const chat = entry && entry.chat;
+      if (!chat || !pendingId) return;
+      const idx = chat.pending.findIndex((p) => p.id === pendingId);
+      if (idx < 0) return;
+      chat.pending.splice(idx, 1);
+      if (!chat.pending.length) {
+        chat.fastPollUntil = 0;
+        chat.fastPollsLeft = 0;
+      }
+      renderChat(entry);
+    }
+
+    function startAfterSendPolling(entry) {
+      const chat = entry && entry.chat;
+      if (!chat) return;
+      chat.fastPollUntil = Date.now() + POLL_AFTER_SEND_WINDOW_MS;
+      chat.fastPollsLeft = POLL_AFTER_SEND_MAX;
+      refreshSoon(entry);
+    }
+
     const composerApi = window.DASH_TERM_CHAT_COMPOSER;
     const composer = composerApi ? composerApi.createTermChatComposer({
       state,
@@ -252,12 +322,9 @@
       isChatOpen,
       agentStateOf,
       openLightbox,
-      onBeforeSend: (entry) => {
-        if (entry && entry.chat) {
-          entry.chat.tailFollow = true;
-          scrollToBottom(entry);
-        }
-      },
+      onSendStart: (entry, item) => addPendingMessage(entry, item),
+      onSendAccepted: (entry) => startAfterSendPolling(entry),
+      onSendFailed: (entry, pendingId) => removePendingMessage(entry, pendingId),
       onAfterSend: (entry) => refreshSoon(entry),
       onInputResize: (entry) => {
         if (entry && entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
@@ -298,6 +365,10 @@
         stream,
         latestBtn,
         events: [],
+        pending: [],
+        pendingSeq: 0,
+        fastPollUntil: 0,
+        fastPollsLeft: 0,
         cursor: null,
         hasMore: null,
         beforeCursor: null,
@@ -313,13 +384,30 @@
         loadedOnce: false,
         tailFollow: true,
         lastScrollTop: 0,
+        lastClientHeight: 0,
+        lastScrollHeight: 0,
         programmaticScroll: false,
+        resizeObserver: null,
         openFolds: new Set(),
         promptState: promptDock ? promptDock.createPromptState() : null,
         composer: composer ? composer.createComposerState() : null,
       };
       syncTailFollowUi(entry);
       stream.addEventListener('scroll', () => onStreamScroll(entry), { passive: true });
+      if (typeof window.ResizeObserver === 'function') {
+        const ro = new window.ResizeObserver(() => {
+          const chat = entry.chat;
+          if (!chat || chat.stream !== stream) return;
+          const ch = stream.clientHeight;
+          const sh = stream.scrollHeight;
+          if (ch <= 0) return;
+          if (ch === chat.lastClientHeight && sh === chat.lastScrollHeight) return;
+          if (chat.tailFollow) scrollToBottom(entry);
+          else recordStreamMetrics(chat);
+        });
+        ro.observe(stream);
+        entry.chat.resizeObserver = ro;
+      }
       stream._chatOnDiagramLoad = () => {
         if (entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
       };
@@ -390,7 +478,7 @@
       const openKeys = collectOpenFolds(chat);
       const prevScrollTop = chat.stream.scrollTop;
       const anchor = opts.anchor || null;
-      if (!chat.events.length) {
+      if (!chat.events.length && !chat.pending.length) {
         chat.stream.textContent = '';
         chat.stream.append(chatRunApi().buildEmptyEl(
           document, chat, () => setEntryMode(entry.id, 'terminal', { forceFocus: true }),
@@ -399,11 +487,23 @@
         return;
       }
       const statusEl = pageStatusElFor(entry);
-      const frag = window.DASH_TERM_CHAT_MD.renderEventGroups(document, chat.events, {
+      const mdOpts = {
         sessionId: entry.id,
         onOpenLightbox: openLightbox,
         openKeys,
-      });
+      };
+      const frag = chat.events.length
+        ? window.DASH_TERM_CHAT_MD.renderEventGroups(document, chat.events, mdOpts)
+        : document.createDocumentFragment();
+      for (const p of chat.pending) {
+        const el = window.DASH_TERM_CHAT_MD.renderUserBubble(document, p, mdOpts);
+        el.classList.add('chat-ububble-pending');
+        el.dataset.pendingId = p.id;
+        el.dataset.groupKey = `up:${p.id}`;
+        el.dataset.groupSig = `p:${p.id}:${p.sig}`;
+        el.setAttribute('aria-busy', 'true');
+        frag.append(el);
+      }
       const drawApi = window.DASH_TERM_CHAT_DRAW;
       if (drawApi && typeof drawApi.reconcileStream === 'function') {
         const curStatus = chat.stream.querySelector('.chat-page-status');
@@ -423,7 +523,7 @@
         chat.programmaticScroll = true;
         if (anchor) chatRunApi().restoreScrollAnchor(chat.stream, anchor);
         else chat.stream.scrollTop = prevScrollTop;
-        chat.lastScrollTop = chat.stream.scrollTop;
+        recordStreamMetrics(chat);
         chat.programmaticScroll = false;
         syncTailFollowUi(entry);
       }
@@ -458,6 +558,7 @@
       const chat = entry.chat;
       if (chat.pollTimer !== null) window.clearTimeout(chat.pollTimer);
       const delay = pollIntervalFor(entry);
+      if (delay === POLL_AFTER_SEND_MS && chat.fastPollsLeft > 0) chat.fastPollsLeft -= 1;
       chat.pollTimer = window.setTimeout(() => {
         chat.pollTimer = null;
         if (canPoll(entry)) pollOnce(entry);
@@ -514,6 +615,13 @@
             return { loaded: true, error: false, reset: true, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor };
           }
           const anchor = chatRunApi().captureScrollAnchor(chat.stream);
+          if (Array.isArray(data.events) && chat.pending.length) {
+            for (const ev of data.events) {
+              if (ev && ev.kind === 'user' && ev.id) {
+                for (const p of chat.pending) p.knownUserIds.add(ev.id);
+              }
+            }
+          }
           chat.events = mergeChatEvents(data.events, chat.events, false);
           chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : false;
           chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
@@ -584,8 +692,12 @@
           chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : null;
           chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
         }
-        const changed = isReset || (Array.isArray(data.events) && data.events.length > 0) || !chat.events.length;
         chat.events = nextEvents;
+        const pendingRemoved = composerApi && typeof composerApi.reconcilePending === 'function'
+          ? composerApi.reconcilePending(chat)
+          : false;
+        const changed = isReset || pendingRemoved || (Array.isArray(data.events) && data.events.length > 0)
+          || (!chat.events.length && !chat.pending.length);
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
         if (changed) renderChat(entry);
         if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) {
@@ -730,9 +842,10 @@
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     const onViewportResize = () => {
-      if (!composer) return;
       for (const entry of state.tabs.values()) {
-        if (isChatOpen(entry)) composer.syncInputHeight(entry);
+        if (!isChatOpen(entry)) continue;
+        if (composer) composer.syncInputHeight(entry);
+        if (entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
       }
     };
     const syncAfterFontSize = () => {
@@ -756,6 +869,10 @@
       },
       disposeEntry: (entry) => {
         stopPolling(entry);
+        if (entry.chat && entry.chat.resizeObserver) {
+          entry.chat.resizeObserver.disconnect();
+          entry.chat.resizeObserver = null;
+        }
         if (composer) composer.cancelUploads(entry, false);
       },
       syncEntrySurface,
@@ -817,6 +934,9 @@
   window.DASH_TERM_CHAT = Object.freeze({
     POLL_WORKING_MS,
     POLL_IDLE_MS,
+    POLL_AFTER_SEND_MS,
+    POLL_AFTER_SEND_WINDOW_MS,
+    POLL_AFTER_SEND_MAX,
     TAIL_THRESHOLD_PX,
     isNearBottom,
     isChatSupported,
