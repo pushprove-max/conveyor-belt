@@ -174,8 +174,13 @@ if share_casefile "$f"; then
 fi
 # The output, one line behind: the last line is held, and testtime.sh's line, at its end (after output with no last
 # newline too), goes to the log.
+# shellcheck source=conveyor/lib/portable.sh
+declare -F p_liveawk > /dev/null || . "${BASH_SOURCE[0]%/*}/../conveyor/lib/portable.sh" \
+  || { echo "test-file: ${BASH_SOURCE[0]%/*}/../conveyor/lib/portable.sh could not be read; nothing run" >&2; exit 2; }
+liveawk=(); read -r -a liveawk < <(p_liveawk) && [ "${#liveawk[@]}" -gt 0 ] \
+  || { echo "test-file: p_liveawk could not choose an awk command; nothing run" >&2; exit 2; }
 share_run "test-file: $f" "$tmp/f" bash conveyor/tools/testtime.sh "$f" -- "${cmd[@]}" \
-  | awk -v k="TESTRUN sec\t$f\t" -v l="$CONVEYOR_TEST_LOG/test-file.log" 'NR > 1 { print p; fflush() } { p = $0 }
+  | "${liveawk[@]}" -v k="TESTRUN sec\t$f\t" -v l="$CONVEYOR_TEST_LOG/test-file.log" 'NR > 1 { print p; fflush() } { p = $0 }
     END { if (NR == 0) exit; i = index(p, k)
       if (i && substr(p, i + length(k)) ~ /^[0-9]+\.[0-9]\t[0-9]+\.[0-9]$/) { if (i > 1) print substr(p, 1, i - 1); print substr(p, i) >> l } else print p }'
 st=${PIPESTATUS[0]}

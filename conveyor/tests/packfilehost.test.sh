@@ -492,3 +492,28 @@ t_packfilehelper() {
     && [ -e "$T/$CASE/ran_other" ] && [[ $out != *'nothing to run'* ]] \
     || fail "test-file.sh exempted t/helpers/other.sh outside conveyor/tests/helpers/: $out"
 }
+
+# Bug (#4538): test-file.sh piped testtime.sh through plain awk (mawk on Ubuntu), which buffered 4096 bytes of input so
+# completed `-- ok` lines stayed hidden while a file ran on. Runs the real test-file.sh over a FIFO because only the
+# real pipe through awk exposes input block buffering. A second line follows `-- ok` because the filter intentionally
+# holds one line behind to strip testtime.sh's trailing `TESTRUN sec` line.
+t_packfilelive() {
+  local d=$T/$CASE out=$T/$CASE/out hold=$T/$CASE/hold line seen=0 log='' p rc
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh conveyor/tools/testtime.sh
+  mkdir -p "$d/log" "$R/t" "$XDG_CONFIG_HOME/conveyor" && printf '{"testTmpMB": 1}\n' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    && mkfifo "$out" "$hold" && exec 4<>"$hold" || fail "could not prepare live file fixture"
+  printf '%s\n' 'echo "== t/live.test.sh"' 'echo "-- ok t/live.test.sh"' 'echo "waiting"' "read -r _ < '$hold'" > "$R/t/live.test.sh"
+  (cd "$R" && CONVEYOR_TEST_LOG=$d/log bash .conveyor/test-file.sh t/live.test.sh) > "$out" 2>&1 &
+  p=$!
+  exec 3<"$out"
+  while IFS= read -r -t 5 line <&3; do
+    log+=$line$'\n'
+    [ "$line" != '-- ok t/live.test.sh' ] || { seen=1; break; }
+  done
+  echo go >&4
+  while IFS= read -r line <&3; do log+=$line$'\n'; done
+  exec 3<&- 4>&-
+  wait "$p"; rc=$?
+  [ "$seen" = 1 ] && [ "$rc" = 0 ] || fail "test-file.sh output did not hold '-- ok t/live.test.sh' before the file went on (seen=$seen rc=$rc): $log"
+}

@@ -641,6 +641,15 @@ p_commit_order() { # <target> <running> <versions_dir> [<plugin_root>] [<fetch_s
   echo unknown-order
 }
 
+# The awk command that reads a live pipe line by line: `awk -W interactive` where awk is mawk, else `awk`.
+# mawk buffers a pipe in 4096-byte blocks unless -W interactive is given, so fflush() alone does not pass lines on.
+p_liveawk() {
+  case $(LC_ALL=C awk -W version </dev/null 2>&1) in
+    mawk*) printf '%s\n' 'awk -W interactive' ;;
+    *) printf '%s\n' awk ;;
+  esac
+}
+
 # Reads self-update-history.jsonl and prints "failed-before" or "cancelled-before" when the last completed entry for
 # <target_commit> was an automatic attempt that ended failed or cancelled. Prints nothing when absent, cleared by a
 # manual attempt or done entry, or for another target. Returns 1 on a symlink, non-regular file, or invalid JSONL.

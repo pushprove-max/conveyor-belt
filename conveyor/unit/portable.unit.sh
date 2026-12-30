@@ -190,3 +190,19 @@ u_fstype() {
   chmod +x "$d/bin/findmnt"
   got=$(PATH=$d/bin:$PATH P_OS=Linux P_HOSTROOT='' p_fstype "$d/win/missing") && [ "$got" = drvfs ] || fail "findmnt stub got '$got'"
 }
+
+# Bug (#4538): on Ubuntu awk is mawk, which buffers a pipe in 4096-byte blocks unless -W interactive is given, so live
+# test progress stood still until ~20 files finished. p_liveawk returns `awk -W interactive` for mawk (using the awk it
+# probed so restricted PATHs without `mawk` still work) and `awk` for gawk or BSD awk, and closes stdin when probing.
+u_liveawk() {
+  local got
+  d=$(mktemp -d) || fail "no folder"; trap 'rm -rf "$d"' EXIT
+  mkdir -p "$d/mawk" "$d/gawk" "$d/bsd" || fail "fixture failed"
+  printf '#!/bin/sh\nIFS= read -r _ && exit 9\necho "mawk 1.3.4 20260129"\n' > "$d/mawk/awk"
+  printf '#!/bin/sh\necho "GNU Awk 5.3.0"\n' > "$d/gawk/awk"
+  printf '#!/bin/sh\necho "awk: unknown option -W ignored" >&2\nexit 0\n' > "$d/bsd/awk"
+  chmod +x "$d/mawk/awk" "$d/gawk/awk" "$d/bsd/awk"
+  got=$(printf 'blocked\n' | PATH=$d/mawk p_liveawk) && [ "$got" = 'awk -W interactive' ] || fail "mawk stub got '$got'"
+  got=$(PATH=$d/gawk:$PATH p_liveawk) && [ "$got" = awk ] || fail "gawk stub got '$got'"
+  got=$(PATH=$d/bsd:$PATH p_liveawk) && [ "$got" = awk ] || fail "bsd awk stub got '$got'"
+}

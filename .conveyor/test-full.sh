@@ -115,6 +115,10 @@ YIELD=${CONVEYOR_TEST_YIELD:-}; unset CONVEYOR_TEST_YIELD
 # was killed. In a TMPDIR that is under /tmp it makes the folder there, and share_run removes it with the TMPDIR.
 # shellcheck source=.conveyor/test-share.sh
 . "${BASH_SOURCE[0]%/*}/test-share.sh" || { echo "test-full: ${BASH_SOURCE[0]%/*}/test-share.sh could not be read; nothing run" >&2; exit 2; }
+# shellcheck source=conveyor/lib/portable.sh
+. "${BASH_SOURCE[0]%/*}/../conveyor/lib/portable.sh" || { echo "test-full: ${BASH_SOURCE[0]%/*}/../conveyor/lib/portable.sh could not be read; nothing run" >&2; exit 2; }
+LIVEAWK=(); read -r -a LIVEAWK < <(p_liveawk) && [ "${#LIVEAWK[@]}" -gt 0 ] \
+  || { echo "test-full: p_liveawk could not choose an awk command; nothing run" >&2; exit 2; }
 rc=0
 tmp=$(mktemp -d "$(share_tmpbase)/tmp.XXXXXXXXXX") || exit 1
 share_init "$tmp" > "$tmp/share.why" || { echo "test-full: $(cat "$tmp/share.why"); nothing run" >&2; rm -rf "$tmp"; exit 2; }
@@ -316,7 +320,7 @@ runone() { # <test file> <n>
     # The awk ignores a TERM (the run's stop) and ends with its input, so what the file prints on that TERM is kept.
     ef=2; [ -z "$OUTKB" ] || ef=1
     { [ -z "$ct" ] || export CONVEYOR_TEST_TIMES=$ct; share_run "test-full: $t" "$tmp/$2.tmp" "${c[@]}"; } < /dev/null 2>&"$ef" \
-      | { [ -z "$OUTKB" ] || ulimit -f "$OUTKB"; trap '' TERM; awk -v f="$t" '
+      | { [ -z "$OUTKB" ] || ulimit -f "$OUTKB"; trap '' TERM; "${LIVEAWK[@]}" -v f="$t" '
           /^TESTRUN skip\t/ && !index($0, "TESTRUN skip\t" f "\t") { next }
           !/^(TESTRUN (cases|files)=|TESTRUN sec\t|-- (ok|FAIL|notrun) )/ { print; fflush() }'; }
     st=${PIPESTATUS[0]} a=${PIPESTATUS[1]}; e=${EPOCHREALTIME/,/.}; times >> "$tt"
@@ -355,7 +359,7 @@ PFRT='conveyor/conveyor.test.sh --per-file-report' PFR=()
 ownlines() {
   local o=$1; shift
   trap '' TERM
-  awk -v fs=" $* " -v o="$o" '/^TESTRUN (cases|files)=/ { next }
+  "${LIVEAWK[@]}" -v fs=" $* " -v o="$o" '/^TESTRUN (cases|files)=/ { next }
     /^== / && current == "" && index(fs, " " substr($0, 4) " ") { current = substr($0, 4) }
     /^TESTRUN skip\t/ && (current == "" || !index($0, "TESTRUN skip\t" current "\t")) { next }
     $0 == "-- ok " current || $0 == "-- FAIL " current || index($0, "conveyor: " current " timed out:") == 1 { current = "" }
