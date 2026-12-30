@@ -437,15 +437,18 @@
       return { key, title, tone, n: c ? own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0) : null, groups: own };
     }).filter((s) => s.groups.length);
   }
-  // The destinations that fold the Action Dock away on entry (Plan: its workspace takes the page's width).
-  const DOCK_FOLDS = new Set(['plan']);
+  // The destinations that fold the Action Dock away on entry (Plan: its workspace takes the page's width;
+  // Terminal: the dock opens there only when asked).
+  const DOCK_FOLDS = new Set(['plan', 'terminal']);
   // The dock after a move to destination to: dock is {open, kept, at} (at: the destination it was last set for; kept:
   // whether it was open on the entry to a folding destination, else null). The entry closes it and keeps its state, a
-  // move out puts that state back, and every other move leaves it as it is, so n still shows or hides it there.
+  // move out puts that state back, moving between two folding destinations closes it while keeping the saved state,
+  // and every other move leaves it as it is, so n still shows or hides it there.
   function dockMove(dock, to) {
     const from = DOCK_FOLDS.has(dock.at), into = DOCK_FOLDS.has(to);
     if (!from && into) return { open: false, kept: dock.open, at: to };
     if (from && !into) return { open: typeof dock.kept === 'boolean' ? dock.kept : dock.open, kept: null, at: to };
+    if (from && into && dock.at !== to) return { open: false, kept: dock.kept, at: to };
     return { open: dock.open, kept: dock.kept, at: to };
   }
   // The artifacts a plan record of GET api/plans (`conveyor.sh plan list`) shows saved: plan, for a record with its id;

@@ -174,6 +174,9 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
         # devbox: an admin's choice. Check the box only reads what the saved machine has, so a member may press it.
         if action == 'suite-machine' and not _auth.is_admin(user):
             return 'only an admin changes where the release suite runs'
+        # Adding or merging the GitHub Actions release suite workflow writes to GitHub: an admin's.
+        if action in ('suite-workflow-add', 'suite-workflow-merge') and not _auth.is_admin(user):
+            return 'only an admin adds or merges the release suite workflow pull request'
         # Turning remote checks on, off, or back to default changes merge and release gates: an admin's.
         if action == 'push-ci' and not _auth.is_admin(user):
             return 'only an admin changes remote checks'
@@ -310,16 +313,17 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
         # So is a Diff Scan filing's (release-scan file: the card filed and the warnings it left out, then its hold, lib/heals.sh).
         # So is Order first's release --plain, and its Undo's hold --released: the engine's line, which names the issues
         # it released or held, then the record (post(), parts/rules-moves.js).
+        # So is suite-workflow-show (the full workflow YAML preview).
         whole = (action == 'bench' and (args[:1] in (['diff'], ['run']) or args[:2] == ['arms', 'check'])) or (action == 'tests-reset' and args[:1] == ['apply']) \
-            or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file', 'release-scan-file') or _patterns.is_audit_file_action(action) \
+            or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file', 'release-scan-file', 'suite-workflow-show') or _patterns.is_audit_file_action(action) \
             or (action == 'release' and args[:1] == ['--plain']) or (action == 'hold' and args[:1] == ['--released'])
         answer = run.stdout.strip() if results is None and whole and run.stdout.strip() else said
         if results is None and self._merged_after(action, run):
             answer = '\n'.join([said] + run.stderr.strip().splitlines())
         # The batch sheet's card count (heals batch|docs <area> --count <id>...) changes nothing and is asked each time the
         # sheet draws new entries: it is no ruling, so it writes no row. Nor is a preset's preview (preset diff <id>),
-        # asked when a preset is picked, before any Apply. Nor is a read of the record (record).
-        if (action == 'heals' and args[:1] in (['batch'], ['docs']) and args[2:3] == ['--count']) or (action == 'preset' and args[:1] == ['diff']) or action == 'record':
+        # asked when a preset is picked, before any Apply. Nor is a read of the record (record). Nor is suite-workflow-show.
+        if (action == 'heals' and args[:1] in (['batch'], ['docs']) and args[2:3] == ['--count']) or (action == 'preset' and args[:1] == ['diff']) or action in ('record', 'suite-workflow-show'):
             return self.reply(200, answer)
         # When the host's answer was in, by this machine's clock in whole seconds rounded up. The collector on
         # this machine stamps a snapshot (updatedAt) before it reads the host, and each record the live feed's

@@ -60,12 +60,13 @@
     document.documentElement.dataset.ctSub = cur.sub || '';
     return { tab, ids, on };
   }
-  function apply(openParams) {
+  function apply(openParams, auto = false) {
     const { tab, ids, on } = markView();
     term.syncTermView(openParams);
     app.pruneStale(null);
     if (cur.sub) last[cur.dest] = cur.sub;
-    const requestedOpen = dock.at === null && app.param('dock') === 'open';
+    // Keep ?dock=open across the initial auto-open redirect to Terminal (e.g. Web Push jumps) unless the user acted.
+    const requestedOpen = (dock.at === null || (auto && !userMoved && dock.open)) && app.param('dock') === 'open';
     Object.assign(dock, CT.dockMove(dock, cur.dest));
     if (requestedOpen) dock.open = true;
     else if (dock.open && fullScreenDock()) showDock(false);
@@ -168,7 +169,7 @@
     jumping = true;
     try { base.setTab(d[2], false); } finally { jumping = false; }
     viewChanged(was);
-    apply(openParams);
+    apply(openParams, auto);
     const v = subOf(cur.dest, cur.sub);
     draw();
     if (!auto && cur.dest === 'terminal') term.focusTermFrame();
@@ -697,8 +698,8 @@
   // ---- the Needs you Action Dock (the mockup's: M7350-7425) ----
   // The dock holds the Needs you panel (CT.DOCKED) on every view, beside the panels of the view, under its own head:
   // its count, Expand (1080px at most: ct-shell.css) and Close. It starts closed on phones unless ?dock=open. Close, the Needs you
-  // pill, the Needs you tile and n hide and show it, and a jump to the panel (app.goTo) shows it; Plan folds it away and
-  // a move out of Plan restores it on wider screens, while at 720px or less apply() keeps it closed (CT.dockMove, apply()). Its filters show the panel's groups of one kind
+  // pill, the Needs you tile and n hide and show it, and a jump to the panel (app.goTo) shows it; Plan and Terminal fold it away and
+  // a move out restores it on wider screens, while at 720px or less apply() keeps it closed (CT.dockMove, apply()). Its filters show the panel's groups of one kind
   // (CT.dockShows), under the mockup's sections (CT.dockSections); the panel draws its groups, rows and answers as on index.html.
   const dock = { open: true, wide: false, filter: 'all', kept: null, at: null };
   const FOOT_PART = 'board';  // the part DASH_APP.cardFoot reads (panels/board.js)

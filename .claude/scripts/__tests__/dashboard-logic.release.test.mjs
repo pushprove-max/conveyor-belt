@@ -8,10 +8,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const g = { DASH_APP: { panel: (mod) => { if (!g.mod) g.mod = mod; }, use: () => ({ diffPanel: () => ({}) }) } };
+const parts = new Map();
+const g = { DASH_APP: { panel: (mod) => { if (!g.mod) g.mod = mod; }, part: (k, make) => { parts.set(k, make()); }, use: (k) => parts.get(k) || { diffPanel: () => ({}) } } };
 g.window = g;
 vm.createContext(g);
-for (const f of ['parts/release-skip.js', 'panels/release.js']) vm.runInContext(readFileSync(new URL(`../../dashboard/${f}`, import.meta.url), 'utf8'), g);
+for (const f of ['parts/release-actions.js', 'parts/release-skip.js', 'panels/release.js']) vm.runInContext(readFileSync(new URL(`../../dashboard/${f}`, import.meta.url), 'utf8'), g);
 const { stateOf, waitsOf, stepMore, machineSaid } = g.mod.rules;
 
 test('Failed tests: relnotes logs leaked into notes and file totals counted flaky reruns twice', () => {

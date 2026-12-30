@@ -143,6 +143,7 @@
   // The suite machine, by its kind's name on the Rules tab, with its size and box, or its ssh target and folder.
   function machineSaid(v) {
     const m = v && typeof v === 'object' ? v : { kind: 'local' }, name = nameIn(SUITE_KINDS, m.kind), str = (x) => (typeof x === 'string' && x ? x : null);
+    if (m.kind === 'actions') return `${name} (${Number.isInteger(m.machines) ? m.machines : 12} machines)`;
     if (m.kind === 'devbox') return [name, str(m.size), str(m.box) ? `box ${m.box}` : null].filter(Boolean).join(', ');
     if (m.kind === 'ssh') return `${name}: ${str(m.target) || 'no address'}${str(m.dir) ? ` in ${m.dir}` : ''}`;
     return m.kind === 'local' ? name : JSON.stringify(v);

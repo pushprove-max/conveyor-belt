@@ -197,7 +197,7 @@ test('Update now and Rollback now require 2 clicks via ctx.twice() and stay disa
   assert.match(updNow.textContent, /Click again/);
   updNow.click();
   await settle();
-  assert.deepEqual(posts[0], { url: 'api/update/apply', body: { target: SHA_NEW, mode: 'now' } });
+  assert.deepEqual(posts[0], { url: 'api/update/apply', body: { mode: 'now' } });
 
   // 2-click Rollback now on Versions tab inline confirmation box.
   w.DASH_APP.update.openModal('versions');
@@ -419,4 +419,52 @@ test('Update modal redraws relative ages when clock advances on unchanged snapsh
   await settle();
   assert.match(modal.querySelector('.upd-pin-banner').textContent, /1 h 02 min ago/, 'pin banner relative time refreshes');
   assert.match(modal.querySelector('.upd-ver-arrow').parentElement.textContent, /Published 2 h 00 min ago/, 'hero published age refreshes');
+});
+
+// Bug it catches (#4624 E1): Update buttons (apply-idle, retry, draining apply-now, shell apply-now) sent cached
+// cu.latest.commit as target instead of omitting target so self-update apply fetches the newest commit first.
+test('Update buttons omit cached latest.commit target on api/update/apply', async () => {
+  const { w, posts } = mountPage('?tab=overview&view=active', baseCu(), 'admin');
+  await settle();
+  w.DASH_APP.update.openModal('overview');
+  await settle();
+  const modal = w.document.getElementById('update-modal');
+  modal.querySelector('button[data-act="update-apply-idle"]').click();
+  await settle();
+  assert.deepEqual(posts[0], { url: 'api/update/apply', body: { mode: 'idle' } });
+
+  // Shell action handler apply-now omits cached target.
+  w.DASH_APP.update.act('apply-now', baseCu(), null);
+  await settle();
+  assert.deepEqual(posts[1], { url: 'api/update/apply', body: { mode: 'now' } });
+
+  // Blocked Retry update button omits cached target.
+  const blockedD = full();
+  const blockedCu = baseCu({
+    worker: { state: 'blocked', kind: 'update', step: 2, target: { version: '1.62.0', commit: SHA_NEW }, error: 'precheck failed' },
+  });
+  blockedD.panels.machine.data.conveyorUpdate = blockedCu;
+  blockedD.panels.health.data.conveyorUpdate = blockedCu;
+  next(w, blockedD);
+  w.DASH_APP.update.openModal('overview');
+  await settle();
+  modal.querySelector('button[data-act="update-retry"]').click();
+  await settle();
+  assert.deepEqual(posts[2], { url: 'api/update/apply', body: { mode: 'idle' } });
+
+  // Draining Update now (2 clicks) omits cached target.
+  const drainingD = full();
+  const drainingCu = baseCu({
+    worker: { state: 'draining', kind: 'update', step: 3, target: { version: '1.62.0', commit: SHA_NEW }, busyCards: ['#412'] },
+  });
+  drainingD.panels.machine.data.conveyorUpdate = drainingCu;
+  drainingD.panels.health.data.conveyorUpdate = drainingCu;
+  next(w, drainingD);
+  w.DASH_APP.update.openModal('overview');
+  await settle();
+  const drainNow = modal.querySelector('button[data-act="update-apply-now"]');
+  drainNow.click();
+  drainNow.click();
+  await settle();
+  assert.deepEqual(posts[3], { url: 'api/update/apply', body: { mode: 'now' } });
 });

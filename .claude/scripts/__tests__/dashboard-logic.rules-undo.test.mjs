@@ -144,4 +144,6 @@ test('guessed suite-machine: reads size, idleStop and dir defaults from S.d.suit
     { kind: 'devbox', size: '8x16', idleStop: '30m' });
   assert.deepEqual(plain(guessed(c, 'suite-machine', ['devbox', '--box', 'hand-made'])[0].suiteMachine),
     { kind: 'devbox', size: '8x16', idleStop: '30m', box: 'hand-made' });
+  assert.deepEqual(plain(guessed(c, 'suite-machine', ['actions', '--machines', '8'])[0].suiteMachine),
+    { kind: 'actions', machines: 8 });
 });

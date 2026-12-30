@@ -45,12 +45,14 @@
     host.append(frame);
   }
 
-  function setKeyboardOpenClass(open) {
-    document.documentElement.classList.toggle('term-kbd-open', Boolean(open));
+  function setKeyboardOpenClass(ctx, open) {
+    const next = Boolean(open);
+    ctx.kbdOpen = next;
+    document.documentElement.classList.toggle('term-kbd-open', next);
   }
 
   function postKeyboardClosed(ctx) {
-    setKeyboardOpenClass(false);
+    setKeyboardOpenClass(ctx, false);
     const frame = ctx.byId('term-frame');
     if (frame && frame.contentWindow && typeof frame.contentWindow.postMessage === 'function') {
       frame.contentWindow.postMessage({ type: 'conveyor-term-keyboard-closed' }, window.location.origin);
@@ -73,6 +75,7 @@
       topVar: '--ct-term-vv-top',
       pinClass: 'term-vv-pin',
       isKeyboardOpen: () => true,
+      canKeepOffset: (m) => ctx.kbdOpen || m.innerH - m.vvH >= window.DASH_TERM_VIEWPORT.KEYBOARD_SHRINK_MIN_PX,
       onKeyboardDismissed: () => postKeyboardClosed(ctx),
     });
   }
@@ -81,11 +84,12 @@
     const isTerm = ctx.getCur().dest === 'terminal' && ctx.state.on;
     const waitTerm = ctx.CT.termWaiting(ctx.known, ctx.getUserMoved(), ctx.getCur().dest, ctx.getAutoOpenTerm());
     if (isTerm) ensureTermFrame(ctx, openParams);
-    else setKeyboardOpenClass(false);
+    else setKeyboardOpenClass(ctx, false);
     ctx.app().setHidden(ctx.byId('term-view'), !isTerm);
     const strip = ctx.byId('kpi-strip'), wasHidden = strip.hidden;
     ctx.app().setHidden(strip, isTerm || waitTerm);
-    ctx.app().setHidden(ctx.byId('workspace'), isTerm || waitTerm);
+    ctx.app().setHidden(ctx.byId('main-col'), isTerm || waitTerm);
+    ctx.app().setHidden(ctx.byId('workspace'), !isTerm && waitTerm);
     // Once fitted, the figures can take less than the available room. Only refit here on reveal.
     if (wasHidden && !strip.hidden) ctx.app().refit(true);
     syncVvWatch(ctx, isTerm);
@@ -118,7 +122,7 @@
     } else if (!on) {
       ctx.setAutoOpenTerm(false);
       if (explicitOff) {
-        setKeyboardOpenClass(false);
+        setKeyboardOpenClass(ctx, false);
         ctx.byId('term-frame')?.remove();
       }
       if (cur.dest === 'terminal') ctx.go('live', null, false, true);
@@ -187,7 +191,7 @@
       const data = ev.data;
       if (!frame || ev.origin !== window.location.origin || ev.source !== frame.contentWindow || !data || typeof data !== 'object') return;
       if (data.type === 'conveyor-term-keyboard-state' && typeof data.open === 'boolean') {
-        setKeyboardOpenClass(data.open && ctx.getCur().dest === 'terminal');
+        setKeyboardOpenClass(ctx, data.open && ctx.getCur().dest === 'terminal');
         return;
       }
       if (data.type !== 'conveyor-term-agent-state' || !Array.isArray(data.attached) ||
@@ -202,7 +206,7 @@
   }
 
   function create(deps) {
-    const ctx = { ...deps, state: { on: false, count: 0, waitingCount: 0 }, loading: false, known: false, lastAt: null, vvWatcher: null };
+    const ctx = { ...deps, state: { on: false, count: 0, waitingCount: 0 }, loading: false, known: false, lastAt: null, vvWatcher: null, kbdOpen: false };
     return {
       isOn: () => ctx.state.on === true,
       isKnown: () => ctx.known,

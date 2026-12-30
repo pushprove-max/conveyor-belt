@@ -15,6 +15,7 @@ import subprocess
 import dashboard_server_base as _base
 import dashboard_server_push as _push
 import dashboard_server_ssh as _ssh
+import dashboard_server_suite as _suite
 from dashboard_server_base import (
     ACCOUNT,
     ANSWER_KEYS,
@@ -42,7 +43,6 @@ from dashboard_server_base import (
     said_ok,
 )
 from dashboard_server_close import _close_script
-from dashboard_server_suite import setup_at_ok, suite_dir_ok, suite_word
 
 
 def seat_args_ok(rest, clear):
@@ -203,24 +203,7 @@ def _loop_ok(a, v):
 
 
 def _suite_ok(a, v):
-    n = len(v)
-    if a == 'atonce':  # the test files a parallel release suite runs at once
-        return n == 1 and v[0].isascii() and v[0].isdigit() and v[0][0] != '0' and len(v[0]) <= 3
-    if a == 'suite-mode':  # how a release's suite runs its test files when the press names no mode
-        return v in (['serial'], ['parallel'])
-    if a == 'suite-machine':  # where a release's suite runs, as `control suite-machine` takes it (the host checks again)
-        if v == ['local'] or v == ['devbox']:
-            return True
-        if v[:1] == ['devbox'] and n % 2 == 1 and n > 1:
-            # --size <size> (such as 4x8), --box <a devbox the account has> and --setup-at <time> (the Board's Undo putting the
-            # box's set-up time back), each once; the host checks the rest
-            o = v[1::2]
-            ok = {'--size': lambda x: suite_word(x, '', '._-', 20), '--box': lambda x: suite_word(x, '', '._-', 128), '--setup-at': setup_at_ok}
-            return len(set(o)) == len(o) and all(k in ok and ok[k](x) for k, x in zip(o, v[2::2])) and ('--setup-at' not in o or '--size' in o)
-        # An ssh target is user@host or a host, never one ssh reads as an option: it does not start with a dash.
-        return v[:1] == ['ssh'] and n in (2, 4) and suite_word(v[1], '._', '._@-', 128) and (n == 2 or (v[2] == '--dir' and suite_dir_ok(v[3])))
-    if a == 'suite-machine-check':
-        return v in ([], ['--no-create'])
+    return _suite.suite_ok(a, v)
 
 
 def _seat_ok(a, v):
@@ -370,7 +353,7 @@ def _release_ok(a, v):
         # (ASKED_AT is the base part's too.)
         if n == 2 and v[0] == 'stop' and _base.ASKED_AT.fullmatch(v[1]) is not None:
             return True
-        return (n == 1 and version.fullmatch(v[0]) is not None) or (n == 2 and v[0] in ('prep', 'anyway', 'skip', 'stop') and version.fullmatch(v[1]) is not None)
+        return (n == 1 and version.fullmatch(v[0]) is not None) or (n == 2 and v[0] in ('prep', 'anyway', 'skip', 'stop', 'fixcards') and version.fullmatch(v[1]) is not None)
 
 
 def _settings_ok(a, v):
@@ -526,7 +509,7 @@ def test_settings_ok(v):
     if n == 2 and w in ('slow-mark-clear', 'cpu-time'):
         return TEST_FILE.fullmatch(v[1]) is not None
     if n == 2 and w == 'history-start':
-        return v[1] == 'clear' or setup_at_ok(v[1])  # the command checks the date itself
+        return v[1] == 'clear' or _suite.setup_at_ok(v[1])  # the command checks the date itself
     return False
 
 
@@ -711,7 +694,7 @@ done'''
     if action in ('preset', 'part', 'spine', 'tests-reset', 'suite-plan', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan', 'pattern-scan-file', 'pattern-scan-dismiss', 'release-scan-dismiss', 'release-scan-keep', 'release-scan-file') or _patterns.is_audit_action(action):  # preset_script(), part_script() or suite_plan_script(), the base part's, pattern_scan_script(), the patterns part's (Diff Scan and code audit too), spine_script(), the spine part's, or tests_reset_script(), the tests reset part's, imported from those modules; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
         script_map = {'preset': _base.preset_script, 'part': _base.part_script, 'spine': _spine.spine_script, 'tests-reset': _testsreset.tests_reset_script}
         return script_map[action](args, ('CONVEYOR_PRESET_MEMBER=1 ' if action == 'preset' and not (user and _auth.is_admin(user)) else '') + conv) if action in script_map else (_base.suite_plan_script if action.startswith('suite-plan') else _patterns.pattern_scan_script)(action, args, conv, record or main, main)
-    script = _run_script(action, args, conv, user)
+    script = _run_script(action, args, conv, user, main, record)
     if script is not None:
         return script
     script = _test_script(action, args, conv, record or main, user)
@@ -724,8 +707,10 @@ done'''
     return f'{conv} control' if action == 'record' else _base.card_act_script(conv, action, args[0]) if action in _base.CARD_ACTS else f'{conv} control {" ".join(q(x) for x in [action] + args)}' + ('' if action == 'depends' or action == 'card' and args[1:2] == ['pick'] else f' && {conv} control')
 
 
-def _run_script(action, args, conv, user):
+def _run_script(action, args, conv, user, main='', record=''):
     q = shlex.quote
+    if action in ('suite-workflow-show', 'suite-workflow-add', 'suite-workflow-merge'):
+        return _suite.suite_workflow_script(action, args, conv, main, record)
     if action == 'suite-machine-check':
         # The check's JSON line is the answer. It exits 1 when a need is missing, which is the answer too; with no
         # output (the rule cannot be read) the command's own error is the answer.

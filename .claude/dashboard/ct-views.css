@@ -225,6 +225,8 @@
 .release-steps .section-head { order: -2; justify-content: space-between; font-weight: 700; font-size: 13.5px; }
 .release-steps .row-meta { margin: 0; }
 .release-steps .segbar { height: 6px; gap: 0; border-radius: 99px; }
+.release-progress { height: 6px; border-radius: 99px; background: var(--border); overflow: hidden; width: 100%; }
+.release-progress > i { display: block; height: 100%; }
 .release-steps > .row > .segbar { order: -1; }
 .release-steps .release-cases { margin-block: 0; font-size: var(--fs-xs); }
 .release-steps [data-figure="suite-mode"] { font-weight: 700; }

@@ -512,6 +512,9 @@ class Updates:
             return
         if not remote:
             return
+        if action == 'apply' and data['target'] is None and any(
+                line.startswith('conveyor: engine is up to date') for line in (run.stdout or '').splitlines()):
+            return
 
         # Two-machine SSH order: verify remote servicecheck() before installing and renewing the local Board.
         wait_script = _remote_wait_and_check_script(run_main, data['target'])

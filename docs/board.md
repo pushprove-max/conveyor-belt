@@ -3338,9 +3338,21 @@ for the capability comparison table.
      slots, the row says the suite runs at the slots ([Releases](releases.md#a-release-from-the-board)). On a devbox
      or a Linux box, the row says the suite machine's slots cap it. **Release suite mode** is how a release runs its
      test files when its press asks no other: **One by one** (the default) or **In parallel**. **Release suite runs
-     on** is the machine a release's full suite runs on: **This machine** (the default), **Namespace Devbox** or
-     **Linux box over ssh**. Card test steps stay on the build machine. A click on a choice saves it, and Undo puts
-     the last one back. Only an admin changes it, because the release commit goes to that machine. On a devbox the row
+     on** is a drop-down menu that picks the machine a release's full suite runs on: **This machine** (the default),
+     **GitHub Actions**, **Namespace Devbox** or **Linux box over ssh**. Card test steps stay on the build machine. A
+     change saves at once, and Undo puts the last one back. Only an admin changes it, because the release commit goes
+     to that machine. With **GitHub Actions** chosen, three rows show below it:
+     - **GitHub machines at once**: a stepper that sets how many GitHub machines split the test files, longest first.
+       Standard Linux machines are free for a public repository; a private one uses its Actions minutes.
+     - **Workflow file**: the status of `.github/workflows/conveyor-suite.yml` on the default branch. It shows **Not in
+       this project** with **Add the file**, **Update ready** with **Update the file** when the file is older than the
+       template, **In pull request #n** with **Merge #n** (admin only, second click; merges only the pull request that
+       `workflow add` opened), or **On main**. **Add the file** and **Update the file** open a dialog with the file
+       from `suite-machine workflow show`. Confirming runs `suite-machine workflow add`. **Cancel** changes nothing.
+     - **GitHub connection**: chips for **Actions on** (or **Actions off**), **Login ready** (or **Login missing**),
+       and **Test job passed** (or **Test job running**, or **Test job failed** with **Open job**), beside **Check
+       now**. The Board runs a read-only check when it shows GitHub Actions, and **Check now** runs the full check.
+     On a devbox the row
      shows the Namespace login, the box to use, the size with its CPUs, what happens after a run, the box (its tag, or
      the devbox you named, and when a run last set it up, or "set-up time not kept" until a run has) and its tools.
      **Use** lists the devboxes of your account, which the check reads, and **A new box for Conveyor**. Pick a box you
@@ -4318,12 +4330,17 @@ machine, and **In parallel** does not say that the belt is slower.
 The choice that matches the rule **Release suite mode** (Rules tab, **Testing & checks**) is pressed already and says "The rule's
 choice". A suite that starts with no mode given uses the rule's mode.
 
-When the project's rule sends the suite to another machine (a Namespace Devbox or a Linux box over ssh; see
+When the project's rule sends the suite to another machine (GitHub Actions, a Namespace Devbox or a Linux box over ssh; see
 [Where the suite runs](releases.md#where-the-suite-runs)), the question also asks "On which machine?". The two choices
 are **This machine** (the belt is slower meanwhile) and the machine of the rule, with "the rule's choice" and, when the
 newest run was on that machine, when it ended. The rule's machine is the one chosen at first, and the chosen one shows
 in a frame. A click on **This machine** makes Conveyor add `--machine local` to the command, for that one run. With the
 rule on this machine, the question has no machine part.
+
+While a run goes on GitHub Actions, step 2 shows **GitHub Actions**, the commit and the time so far, the count of
+files done, a progress bar, chips for machines done, running and failed, **Open on GitHub** and **Stop**. After a
+GitHub Actions run fails, step 2 shows the commit, the duration, the failed file count, a red bar, each failed file
+with why it failed, **File fix cards** and **Open on GitHub**.
 
 While a run goes on a devbox or a box over ssh, step 2 shows a line with the machine, the box (the lease of a devbox,
 the address of an ssh box), the commit and when the run started. Under it are the steps of that machine, each a chip:

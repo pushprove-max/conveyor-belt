@@ -4,7 +4,7 @@
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { cssAt, read, full, withOpen, next, tick, cases, panel, iso, settle, deliver, advance, lostBody, makeFakeVisualViewport, TA } from './dashboard-view.helpers.mjs';
+import { cssAt, read, full, withOpen, next, tick, cases, panel, iso, settle, deliver, advance, lostBody, makeFakeRaf, makeFakeVisualViewport, TA } from './dashboard-view.helpers.mjs';
 import { v2, live, two, showAt, coreOf, key, $, V2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -48,7 +48,9 @@ test('Terminal tab is first before Live Floor, opens by default when enabled, an
   assert.equal(wOn.document.documentElement.dataset.ctDest, 'terminal');
   assert.equal($(wOn, '#term-view').hidden, false);
   assert.equal($(wOn, '#kpi-strip').hidden, true);
-  assert.equal($(wOn, '#workspace').hidden, true);
+  assert.equal($(wOn, '#workspace').hidden, false);
+  assert.equal($(wOn, '#main-col').hidden, true);
+  assert.equal($(wOn, '#action-dock').hidden, true);
 
   const frame = $(wOn, '#term-frame');
   assert.ok(frame, 'terminal iframe created on default open');
@@ -61,6 +63,7 @@ test('Terminal tab is first before Live Floor, opens by default when enabled, an
     $(wOn, `#${id}`).click();
     assert.equal($(wOn, '#term-view').hidden, true, `${id} hides #term-view`);
     assert.equal($(wOn, '#workspace').hidden, false, `${id} shows #workspace`);
+    assert.equal($(wOn, '#main-col').hidden, false, `${id} shows #main-col`);
     assert.equal($(wOn, '#term-frame'), frame, `${id} keeps #term-frame mounted`);
   }
   $(wOn, '#nav-terminal').click();
@@ -429,7 +432,7 @@ test('onKey ignores shortcuts while #term-frame holds focus on Terminal and work
   key(w, '2', frame);
   key(w, 'n', w.document.body);
   assert.equal(w.document.documentElement.dataset.ctDest, 'terminal', '1-9 ignored while iframe focused');
-  assert.equal($(w, '#action-dock').hidden, false, 'n ignored while iframe focused');
+  assert.equal($(w, '#action-dock').hidden, true, 'n ignored while iframe focused');
 
   w.dispatchEvent(new w.MessageEvent('message', {
     origin: w.location.origin,
@@ -875,6 +878,9 @@ test('index.html viewport meta, Terminal pin rules, and landscape safe-area casc
   assert.match(pinBlock, /right:\s*0;/);
   assert.match(pinBlock, /width:\s*100%;/);
   assert.match(pinBlock, /height:\s*var\(--ct-term-vvh,\s*100dvh\);/);
+  // Safe-area check: jsdom performs no layout or env() resolution, so verify .term-view bottom inset rule directly.
+  // Bug it catches (#4627): embedded Terminal omitted bottom safe area when unpinned or padded above the keyboard.
+  assert.match(sheet, /\.ct\[data-ct-dest="terminal"\]:not\(\.term-kbd-open\):not\(\.term-vv-pin\)\s+\.term-view\s*\{\s*padding-bottom:\s*env\(safe-area-inset-bottom\);\s*\}/);
   const dom = new JSDOM('<!doctype html><html><head><style></style></head><body></body></html>');
   try {
     const st = dom.window.document.querySelector('style');
@@ -1083,4 +1089,102 @@ test('embedded Terminal toggles term-kbd-open on trusted keyboard-state messages
   assert.equal(root.classList.contains('term-kbd-open'), false);
   send({ type: 'conveyor-term-keyboard-state', open: true });
   assert.equal(root.classList.contains('term-kbd-open'), false);
+});
+
+// Bug it catches (#4627 D3): the embedded Board Terminal tab kept a stale offset/old height after a turn with no
+// event, failed to re-measure on pageshow/visibilitychange, or lost the keyboard offset during a turn.
+test('embedded Terminal settles turns to top 0 without keyboard and keeps offset above keyboard until close', async () => {
+  const { w, vv, root, frame, posted, scrollCalls } = await bootTermVv();
+  const raf = makeFakeRaf(w);
+  const send = (data) => {
+    w.dispatchEvent(new w.MessageEvent('message', { data, origin: w.location.origin, source: frame.contentWindow }));
+  };
+
+  // Turn with no keyboard open: stale offset (24) and old height (390) settle to full height (844) with no event.
+  Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 844 });
+  Object.defineProperty(w, 'scrollY', { configurable: true, writable: true, value: 24 });
+  vv.height = 390;
+  vv.offsetTop = 24;
+  w.dispatchEvent(new w.Event('orientationchange'));
+  raf.step(16);
+  vv.height = 844;
+  vv.offsetTop = 24;
+  raf.advance(350);
+  assert.equal(raf.pending, 0);
+  assert.equal(root.classList.contains('term-vv-pin'), false);
+  assert.equal(root.style.getPropertyValue('--ct-term-vvh'), '');
+  assert.equal(root.style.getPropertyValue('--ct-term-vv-top'), '');
+  assert.deepEqual(scrollCalls, [[0, 0]]);
+
+  // Non-turn visualViewport events with no keyboard and stale offsetTop must stay unpinned.
+  vv.emit('scroll');
+  vv.emit('resize');
+  assert.equal(root.classList.contains('term-vv-pin'), false);
+  assert.equal(root.style.getPropertyValue('--ct-term-vvh'), '');
+  assert.equal(root.style.getPropertyValue('--ct-term-vv-top'), '');
+
+  // pageshow clears stale offset when unpinned and keyboard is closed.
+  scrollCalls.length = 0;
+  vv.height = 800;
+  vv.offsetTop = 18;
+  w.dispatchEvent(new w.Event('pageshow'));
+  assert.equal(root.classList.contains('term-vv-pin'), true);
+  assert.equal(root.style.getPropertyValue('--ct-term-vvh'), '800px');
+  assert.equal(root.style.getPropertyValue('--ct-term-vv-top'), '0px');
+  assert.deepEqual(scrollCalls, [[0, 0]]);
+
+  // Turn with keyboard open keeps offset and height above the keyboard, then restores and notifies on close.
+  posted.length = 0;
+  scrollCalls.length = 0;
+  send({ type: 'conveyor-term-keyboard-state', open: true });
+  assert.equal(root.classList.contains('term-kbd-open'), true);
+  Object.defineProperty(w, 'innerWidth', { configurable: true, writable: true, value: 390 });
+  Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 844 });
+  vv.height = 150;
+  vv.offsetTop = 10;
+  w.dispatchEvent(new w.Event('orientationchange'));
+  raf.step(16);
+  vv.height = 480;
+  vv.offsetTop = 24;
+  raf.advance(350);
+  assert.equal(raf.pending, 0);
+  assert.equal(root.classList.contains('term-vv-pin'), true);
+  assert.equal(root.style.getPropertyValue('--ct-term-vvh'), '480px');
+  assert.equal(root.style.getPropertyValue('--ct-term-vv-top'), '24px');
+
+  // Keyboard closes while hidden with stale offsetTop=24: returning via pageshow clears pin,
+  // dismisses term-kbd-open, scrolls to 0, and posts conveyor-term-keyboard-closed.
+  Object.defineProperty(w, 'scrollY', { configurable: true, writable: true, value: 24 });
+  vv.height = 844;
+  vv.offsetTop = 24;
+  w.dispatchEvent(new w.Event('pageshow'));
+  assert.equal(root.classList.contains('term-vv-pin'), false);
+  assert.equal(root.classList.contains('term-kbd-open'), false);
+  assert.equal(root.style.getPropertyValue('--ct-term-vvh'), '');
+  assert.equal(root.style.getPropertyValue('--ct-term-vv-top'), '');
+  assert.deepEqual(scrollCalls, [[0, 0]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [
+    { msg: { type: 'conveyor-term-keyboard-closed' }, origin: w.location.origin },
+  ]);
+
+  // Turn with keyboard open followed by keyboard close (offsetTop=0) on vv resize also restores and notifies.
+  posted.length = 0;
+  scrollCalls.length = 0;
+  send({ type: 'conveyor-term-keyboard-state', open: true });
+  vv.height = 480;
+  vv.offsetTop = 24;
+  vv.emit('resize');
+  assert.equal(root.classList.contains('term-vv-pin'), true);
+  Object.defineProperty(w, 'scrollY', { configurable: true, writable: true, value: 24 });
+  vv.height = 844;
+  vv.offsetTop = 0;
+  vv.emit('resize');
+  assert.equal(root.classList.contains('term-vv-pin'), false);
+  assert.equal(root.classList.contains('term-kbd-open'), false);
+  assert.equal(root.style.getPropertyValue('--ct-term-vvh'), '');
+  assert.equal(root.style.getPropertyValue('--ct-term-vv-top'), '');
+  assert.deepEqual(scrollCalls, [[0, 0]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [
+    { msg: { type: 'conveyor-term-keyboard-closed' }, origin: w.location.origin },
+  ]);
 });

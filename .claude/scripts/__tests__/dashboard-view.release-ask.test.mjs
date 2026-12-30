@@ -484,3 +484,80 @@ test('Show filter: every registered panel hides the excluded project unless allo
   assert.deepEqual(errors, [], `panels failed to render when Show=sample: ${JSON.stringify(errors)}`);
   assert.deepEqual(leaks, [], `panels leaked excluded project "widgetshop" when Show=sample: ${JSON.stringify(leaks)}`);
 });
+
+// Bug it catches (#4613): Release step 2 showed devbox/ssh step chips instead of the GitHub Actions progress bar,
+// machine-count chips, Open on GitHub link, Stop, and failed file list with File fix cards.
+test('Release: GitHub Actions run renders progress, machine chips, Open on GitHub, and File fix cards', async () => {
+  const d = full(), r = d.panels.release.data.records[0], T = '2026-12-30T10:00:00Z';
+  const RUN_URL = 'https://github.com/example/app/actions/runs/777';
+  Object.assign(r.release, { next: '1.24.0', drafts: ['1.24.0'], written: [] });
+  r.suiteMachine = { kind: 'actions', machines: 12 };
+  r.suites = [{
+    kind: 'release', step: 'release-prep', version: '1.24.0', since: T, ended: null,
+    sha: 'a3f9c21000000000000000000000000000000000',
+    suiteStarted: T,
+    files: { done: 512, of: 782 },
+    machine: { kind: 'actions', name: 'GitHub Actions (12 machines)', step: 'run', run: 777, url: RUN_URL, machines: 12, done: 7, running: 5, failed: 0 },
+  }];
+  const w = telemetryPage('release');
+  deliver(w, d);
+  const p = () => w.document.getElementById('panel-release');
+  assert.match(p().textContent, /GitHub Actions.*a3f9c21/);
+  assert.match(p().textContent, /512 of 782 files/);
+  assert.match(p().textContent, /7 machines done/);
+  assert.match(p().textContent, /5 running/);
+  assert.match(p().textContent, /0 failed/);
+  assert.equal(p().querySelector('.release-machine-steps'), null, 'no devbox/ssh step chips for GitHub Actions');
+  const openRun = [...p().querySelectorAll('a')].find((a) => a.textContent.trim() === 'Open on GitHub');
+  assert.equal(openRun && openRun.href, RUN_URL);
+  assert.ok(act(p(), 'release-stop'));
+
+  // Bug it catches (#4613 E6): during non-suite open release phases (tagging/publishing), step 2 must not say "running on".
+  const dTag = full(), rt = dTag.panels.release.data.records[0];
+  Object.assign(rt.release, { next: '1.24.0', drafts: ['1.24.0'], written: [] });
+  rt.suiteMachine = { kind: 'actions', machines: 12 };
+  rt.suites = [{
+    kind: 'release', step: 'release', version: '1.24.0', since: T, ended: null,
+    sha: 'a3f9c21000000000000000000000000000000000',
+    suiteResult: 'passed',
+    machine: { kind: 'actions', name: 'GitHub Actions (12 machines)', step: 'done', run: 777, url: RUN_URL, machines: 12, done: 12, running: 0, failed: 0 },
+  }];
+  next(w, dTag);
+  assert.doesNotMatch(p().querySelector('[data-step="full-suite"]').textContent, /GitHub Actions · running on/);
+  assert.match(p().querySelector('[data-step="full-suite"]').textContent, /Done/);
+
+  const dFail = full(), rf = dFail.panels.release.data.records[0];
+  Object.assign(rf.release, { next: '1.24.0', drafts: ['1.24.0'], written: [] });
+  rf.suiteMachine = { kind: 'actions', machines: 12 };
+  rf.suites = [{
+    kind: 'release', step: 'release-prep', version: '1.24.0', since: T, ended: '2026-12-30T10:11:00Z',
+    state: 'failed', sha: 'a3f9c21000000000000000000000000000000000',
+    files: { done: 782, of: 782, failed: ['tests/layout.test.mjs', 'tests/panes.test.py'] },
+    cases: ['tests/layout.test.mjs: one', 'tests/panes.test.py: two'],
+    timedout: ['tests/panes.test.py: two'],
+    alone: [
+      { case: 'tests/layout.test.mjs: one', verdict: 'failed', runs: ['failed'], line: 'bad layout' },
+      { case: 'tests/panes.test.py: two', verdict: 'failed', runs: ['failed'], line: 'Timed out' },
+    ],
+    machine: { kind: 'actions', name: 'GitHub Actions (12 machines)', step: 'done', run: 777, url: RUN_URL, machines: 12, done: 12, running: 0, failed: 2 },
+  }];
+  next(w, dFail);
+  assert.match(p().textContent, /2 of 782 files failed/);
+  assert.match(p().textContent, /tests\/layout\.test\.mjs failed again when it ran alone/);
+  // Bug it catches (#4613 E5): timed-out cases in run.timedout must display "timed out" in step 2.
+  assert.match(p().textContent, /tests\/panes\.test\.py timed out/);
+  assert.match(p().textContent, /Blocked: the suite failed on a3f9c21/);
+  const fix = act(p(), 'release-fixcards');
+  assert.ok(fix, 'File fix cards button renders');
+  fix.click(); fix.click();
+  await settle();
+  assert.deepEqual(w.posts.at(-1).body.args, ['fixcards', '1.24.0']);
+
+  // Bug it catches (#4613 E7): when an earlier waitsOf() condition blocks step 3 (e.g. coverage map running),
+  // actFail must not override Step 3's Blocked: text.
+  const dCov = clone(dFail);
+  dCov.panels.release.data.records[0].suites[0].coverage = 'running';
+  next(w, dCov);
+  assert.match(p().querySelector('[data-step="release"]').textContent, /Blocked: the run of 1\.24\.0 makes the coverage map/);
+  assert.doesNotMatch(p().querySelector('[data-step="release"]').textContent, /Blocked: the suite failed on/);
+});

@@ -487,6 +487,141 @@ class TerminalChatMediaTests(unittest.TestCase):
         self.assertEqual([im['path'] for im in by_id['q-dup-ref:0']['images']], ['/tmp/dup-ref.png'])
         self.assertEqual([im['path'] for im in by_id['q-txt-dup-ref:0']['images']], ['/tmp/dup-tref.png'])
 
+    def test_image_pairing_ignores_format_conversion_and_preserves_order(self):
+        # Bug (#4628 D1-D3): _merge_images matched refs and paths by file extension, so a PNG
+        # re-encoded by the CLI to JPEG showed twice in Chat.
+        jpeg_bytes = b'\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9'
+        jpeg_b64 = base64.b64encode(jpeg_bytes).decode('ascii')
+        tpath = self.tmp / 'projects' / 'p' / 'conv-1.jsonl'
+        _write_jsonl(tpath, [
+            # D1: queued_command with 1 JPEG block and 1 .png path (+ imagePasteIds).
+            {'type': 'attachment', 'uuid': 'q-jpg-png', 'timestamp': '2026-12-30T06:00:00Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
+                            'imagePasteIds': [114],
+                            'prompt': [
+                                {'type': 'text', 'text': 'Check converted pic'},
+                                {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': jpeg_b64}},
+                            ],
+                            'inlinedImagePaths': ['/tmp/shot-114.png']}},
+            # D2: normal user message with JPEG followed by [Image: source: ...] of a .png file.
+            {'type': 'user', 'uuid': 'u-norm-jpg', 'timestamp': '2026-12-30T06:00:01Z',
+             'message': {'content': [
+                 {'type': 'text', 'text': 'Normal msg'},
+                 {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': jpeg_b64}},
+             ]}},
+            {'type': 'user', 'uuid': 'u-norm-src', 'isMeta': True, 'timestamp': '2026-12-30T06:00:02Z',
+             'message': {'content': '[Image: source: /tmp/norm.png]'}},
+            # D3a: queued_command with 2 pictures, first converted to JPEG and second kept PNG.
+            {'type': 'attachment', 'uuid': 'q-two-mix', 'timestamp': '2026-12-30T06:00:03Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
+                            'imagePasteIds': [115, 116],
+                            'prompt': [
+                                {'type': 'text', 'text': 'Two queued'},
+                                {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': jpeg_b64}},
+                                {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': PNG_B64}},
+                            ],
+                            'inlinedImagePaths': ['/tmp/first.png', '/tmp/second.png']}},
+            # D3b: normal user message with 2 pictures (JPEG then PNG), paths in separate source records.
+            {'type': 'user', 'uuid': 'u-two-mix', 'timestamp': '2026-12-30T06:00:04Z',
+             'message': {'content': [
+                 {'type': 'text', 'text': 'Two normal'},
+                 {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': jpeg_b64}},
+                 {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': PNG_B64}},
+             ]}},
+            {'type': 'user', 'uuid': 'u-two-s1', 'isMeta': True, 'timestamp': '2026-12-30T06:00:05Z',
+             'message': {'content': '[Image: source: /tmp/alpha.png]'}},
+            {'type': 'user', 'uuid': 'u-two-s2', 'isMeta': True, 'timestamp': '2026-12-30T06:00:06Z',
+             'message': {'content': '[Image: source: /tmp/beta.png]'}},
+            # D3c: paths arrive before refs in the same record (text source lines + image blocks).
+            {'type': 'user', 'uuid': 'u-path-first', 'timestamp': '2026-12-30T06:00:07Z',
+             'message': {'content': [
+                 {'type': 'text', 'text': 'Path first\n[Image: source: /tmp/p1.png]\n[Image: source: /tmp/p2.png]'},
+                 {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': jpeg_b64}},
+                 {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': PNG_B64}},
+             ]}},
+            # Mismatched counts: 1 JPEG ref + 2 .png paths pairs index 0 and leaves path 1 once.
+            {'type': 'attachment', 'uuid': 'q-more-paths', 'timestamp': '2026-12-30T06:00:08Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
+                            'prompt': [
+                                {'type': 'text', 'text': 'Extra path'},
+                                {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': jpeg_b64}},
+                            ],
+                            'inlinedImagePaths': ['/tmp/pair0.png', '/tmp/extra1.png']}},
+            # Mismatched counts: 2 refs + 1 .png path pairs index 0 and leaves ref 1 once.
+            {'type': 'attachment', 'uuid': 'q-more-refs', 'timestamp': '2026-12-30T06:00:09Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
+                            'prompt': [
+                                {'type': 'text', 'text': 'Extra ref'},
+                                {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': jpeg_b64}},
+                                {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': PNG_B64}},
+                            ],
+                            'inlinedImagePaths': ['/tmp/only0.png']}},
+            # Two distinct PNGs both remain.
+            {'type': 'attachment', 'uuid': 'q-two-png', 'timestamp': '2026-12-30T06:00:10Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
+                            'prompt': [
+                                {'type': 'text', 'text': 'Two pngs'},
+                                {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': PNG_B64}},
+                                {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': PNG_B64}},
+                            ],
+                            'inlinedImagePaths': ['/tmp/same-a.png', '/tmp/same-b.png']}},
+        ])
+        meta = {'kind': 'lane-fast', 'cli': 'claude', 'agentSessionId': 'conv-1', 'transcriptPath': str(tpath)}
+        res = ds._term_chat_norm.read_chat_from_meta('ct-conv', meta, claude_roots=[str(self.tmp)])
+        evs = res['events']
+        self.assertEqual([e for e in evs if e.get('metaType') == 'image-ref'], [])
+        by_id = {e['id']: e for e in evs}
+
+        for eid, expected in (
+            ('q-jpg-png:0', [('image/jpeg', 'shot-114.png')]),
+            ('u-norm-jpg:0', [('image/jpeg', 'norm.png')]),
+            ('q-two-mix:0', [('image/jpeg', 'first.png'), ('image/png', 'second.png')]),
+            ('u-two-mix:0', [('image/jpeg', 'alpha.png'), ('image/png', 'beta.png')]),
+            ('u-path-first:0', [('image/jpeg', 'p1.png'), ('image/png', 'p2.png')]),
+            ('q-more-refs:0', [('image/jpeg', 'only0.png'), ('image/png', None)]),
+            ('q-two-png:0', [('image/png', 'same-a.png'), ('image/png', 'same-b.png')]),
+        ):
+            imgs = by_id[eid]['images']
+            self.assertEqual([(im.get('mime'), im.get('name')) for im in imgs], expected, eid)
+            for im in imgs:
+                self.assertIn('ref', im, eid)
+                self.assertNotIn('path', im, eid)
+
+        self.assertEqual(
+            ds._term_chat_norm.read_chat_media_from_meta(meta, by_id['q-jpg-png:0']['images'][0]['ref'],
+                                                         claude_roots=[str(self.tmp)]),
+            ('image/jpeg', jpeg_bytes),
+        )
+        mp_imgs = by_id['q-more-paths:0']['images']
+        self.assertEqual(len(mp_imgs), 2)
+        self.assertEqual((mp_imgs[0].get('mime'), mp_imgs[0].get('name')), ('image/jpeg', 'pair0.png'))
+        self.assertEqual(mp_imgs[1].get('path'), '/tmp/extra1.png')
+
+        # OpenCode and Antigravity go through the same shared _merge_images() helper.
+        import dashboard_server_term_chat_opencode as oc_mod
+        oc_ev = oc_mod._normalize_opencode_message(
+            'm-conv', 'user', 1000,
+            json.dumps({
+                'text': 'Look [Image: source: /tmp/oc.png]',
+                'files': [{'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': jpeg_b64}}],
+            }),
+            file_id='oc-s',
+        )
+        self.assertEqual([(im.get('mime'), im.get('name')) for im in oc_ev['images']], [('image/jpeg', 'oc.png')])
+        self.assertNotIn('path', oc_ev['images'][0])
+
+        agy_evs = ds._term_chat_norm._normalize_antigravity([
+            (0, json.dumps({
+                'step_index': 1, 'step_type': 'user_input',
+                'content': [
+                    {'type': 'text', 'text': 'Check [Image: source: /tmp/agy.png]'},
+                    {'inline_data': {'mime_type': 'image/jpeg', 'data': jpeg_b64}},
+                ],
+            }).encode('utf-8')),
+        ], [], file_id='agy-s')
+        self.assertEqual([(im.get('mime'), im.get('name')) for im in agy_evs[0]['images']], [('image/jpeg', 'agy.png')])
+        self.assertNotIn('path', agy_evs[0]['images'][0])
+
 
 if __name__ == '__main__':
     unittest.main()

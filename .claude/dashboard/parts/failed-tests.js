@@ -173,7 +173,7 @@
           judged.add(caseId);
           const output = stripJob(l, job);
           const caseTimed = timed || late.has(caseName) || late.has(caseId);
-          files.get(file).tests.push({ name: caseName, flaky, reran, issue, card, issueClosed, noFixWhy, reused,
+          files.get(file).tests.push({ name: caseName, flaky, reran, timedOut: caseTimed, issue, card, issueClosed, noFixWhy, reused,
             output, why: flaky && !l && !caseTimed ? '' : reason(l || (caseTimed ? 'Timed out' : ''), caseName, caseId, file, job, Boolean(output)) });
         }
         return;
@@ -181,7 +181,7 @@
       const line = lines[0] || '';
       const output = typeof c === 'object' && typeof c.output === 'string' && c.output.trim()
         ? c.output : stripJob(line, job);
-      files.get(file).tests.push({ name, flaky, reran, issue, card, issueClosed, noFixWhy, reused,
+      files.get(file).tests.push({ name, flaky, reran, timedOut: timed, issue, card, issueClosed, noFixWhy, reused,
         output, why: flaky && !line && !timed ? '' : reason(line || (timed ? 'Timed out' : ''), name, key, file, job, Boolean(output)) });
     }
     // suiteprog's progress marks can be bare case names, hashes or paths with colons.

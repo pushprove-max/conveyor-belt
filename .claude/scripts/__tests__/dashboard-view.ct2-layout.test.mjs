@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { css, lookCss, cssAt, T0, STORE, iso, clone, panel, saved, settle, deliver, next, later, P, CARD_METRICS, full, act, moreText, cases,
   trackOf, openEvery, TA } from './dashboard-view.helpers.mjs';
-import { v2, $, shown, coreOf, two, live, snap, resizeTo } from './dashboard-view.ct2-helpers.mjs';
+import { v2, $, shown, coreOf, two, live, snap, resizeTo, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // Preferences (#customize, drawn by app.js's drawCustomize), opened from the top bar. Bug it catches: Preferences never
@@ -1047,4 +1047,132 @@ test('at <=700px .top-nav includes trailing right-edge scroll clearance for the 
   assert.match(phone, /\.top-nav\s*\{[^}]*padding-right:\s*8px;/);
   assert.match(phone, /\.top-nav\s*\{[^}]*scroll-padding-inline:\s*8px;/);
   assert.match(phone, /\.top-nav::after\s*\{\s*content:\s*['"]['"];\s*flex:\s*0\s+0\s+6px;\s*\}/);
+});
+
+// Bug it catches (#4626): #action-dock sat inside a hidden #workspace on Terminal, so clicking Needs you toggled hidden off
+// #action-dock while its parent stayed display: none (0x0 px). Also ensures Needs you stays closed by default on Terminal,
+// keeps #term-frame mounted across open/close, sits inline beside #term-view above 1100px and overlays at <=1100px, and
+// restores Live Floor content and dock state when moving off Terminal and back.
+test('on Terminal Needs you stays closed until opened, opens with no hidden parent beside/over the terminal, and restores on tab switch', async () => {
+  const w = v2({
+    width: 1280,
+    query: '?tab=terminal',
+    before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [{ id: "ct-1" }] }) };',
+  });
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(1280);
+  w.document.head.append(style);
+  const d = full();
+  d.panels.needs.data.cards.blocked = [{ repo: 'sample', card: 'c4626', issue: 4626, title: 'Blocked card on Terminal', reason: 'test failed', since: '2026-12-30T19:00:00Z' }];
+  deliver(w, d);
+  await settle();
+  await settle();
+
+  const dock = $(w, '#action-dock'), termView = $(w, '#term-view'), mainCol = $(w, '#main-col'), ws = $(w, '#workspace');
+  const pill = $(w, '#pill-needs'), frame = $(w, '#term-frame');
+  assert.equal(w.document.querySelectorAll('#action-dock').length, 1, 'single #action-dock in the page');
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
+  assert.equal(ws.hidden, false, '#workspace is shown on Terminal');
+  assert.equal(termView.parentElement, ws, '#term-view shares #workspace flex row with #action-dock');
+  assert.equal(mainCol.hidden, true, '#main-col is hidden on Terminal');
+  assert.equal(termView.hidden, false, '#term-view is shown on Terminal');
+  assert.ok(frame, '#term-frame mounted on Terminal');
+  assert.equal(dock.hidden, true, 'Needs you does not open by itself on Terminal');
+  assert.equal(pill.getAttribute('aria-expanded'), 'false');
+
+  // Click Needs you: panel opens with cards, no ancestor is hidden or display: none, and #term-frame stays mounted.
+  pill.click();
+  assert.equal(dock.hidden, false, 'first click opens #action-dock');
+  assert.equal(pill.getAttribute('aria-expanded'), 'true');
+  assert.match(dock.textContent, /Blocked card on Terminal/, 'open dock renders its cards on Terminal');
+  for (let el = dock; el && el.nodeType === 1; el = el.parentElement) {
+    assert.equal(el.hidden, false, `${el.tagName}#${el.id || ''} ancestor is not hidden`);
+    assert.notEqual(w.getComputedStyle(el).display, 'none', `${el.tagName}#${el.id || ''} ancestor is not display: none`);
+  }
+  assert.equal($(w, '#term-frame'), frame, 'opening dock keeps #term-frame mounted');
+
+  // At 1280px, dock is inline sticky beside #term-view inside #workspace.
+  assert.equal(w.getComputedStyle(ws).display, 'flex');
+  assert.equal(w.getComputedStyle(ws).flex, '1 1 0%');
+  assert.equal(w.getComputedStyle(ws).minHeight, '0px');
+  assert.equal(w.getComputedStyle(ws).overflow, 'hidden');
+  assert.equal(w.getComputedStyle(termView).minWidth, '0px', '#term-view can shrink beside inline dock');
+  assert.equal(w.getComputedStyle(dock).position, 'sticky', 'dock is inline sticky at 1280px');
+  assert.equal(w.getComputedStyle(dock).maxHeight, '100%', 'inline dock caps height to #workspace on Terminal');
+
+  // At 1100px and 390px, dock is a fixed overlay over the terminal.
+  style.textContent = cssAt(1100);
+  assert.equal(w.getComputedStyle(dock).position, 'fixed', 'dock overlays terminal at 1100px');
+  style.textContent = cssAt(390);
+  assert.equal(w.getComputedStyle(dock).position, 'fixed', 'dock overlays terminal at 390px');
+  style.textContent = cssAt(1280);
+
+  // Second click hides it and keeps #term-frame mounted.
+  pill.click();
+  assert.equal(dock.hidden, true, 'second click hides #action-dock');
+  assert.equal(pill.getAttribute('aria-expanded'), 'false');
+  assert.equal($(w, '#term-frame'), frame, 'closing dock keeps #term-frame mounted');
+
+  // Key `n` toggles it on Terminal when focus is outside #term-frame, and goTo('needs') opens it.
+  key(w, 'n');
+  assert.equal(dock.hidden, false, 'key n opens dock on Terminal');
+  key(w, 'n');
+  assert.equal(dock.hidden, true, 'key n closes dock on Terminal');
+  coreOf(w).goTo('needs');
+  assert.equal(dock.hidden, false, 'goTo("needs") opens dock on Terminal');
+
+  // Move Terminal -> Live Floor -> Terminal: Live Floor shows content and restored dock; Terminal hides #main-col and folds dock again.
+  $(w, '#nav-live').click();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'live');
+  assert.equal(termView.hidden, true, 'Live Floor hides #term-view');
+  assert.equal(mainCol.hidden, false, 'Live Floor shows #main-col');
+  assert.equal(ws.hidden, false, 'Live Floor shows #workspace');
+  assert.equal(dock.hidden, false, 'Live Floor restores open dock');
+  assert.equal($(w, '#term-frame'), frame, 'switching to Live Floor keeps #term-frame mounted');
+
+  $(w, '#nav-terminal').click();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
+  assert.equal(termView.hidden, false, 'returning to Terminal shows #term-view');
+  assert.equal(mainCol.hidden, true, 'returning to Terminal hides #main-col');
+  assert.equal(ws.hidden, false, 'returning to Terminal keeps #workspace visible');
+  assert.equal(dock.hidden, true, 'returning to Terminal does not open dock by itself');
+  assert.equal($(w, '#term-frame'), frame, 'returning to Terminal keeps #term-frame mounted');
+});
+
+// Bug it catches (#4626 E1): /?dock=open (Needs you Web Push URL) consumed requestedOpen on the hidden initial 'live'
+// apply() while waiting for /api/terms, then Terminal auto-open folded #action-dock closed via DOCK_FOLDS.
+test('opening /?dock=open keeps Needs you open when Terminal auto-opens and folds on later manual entry', async () => {
+  const w = v2({
+    width: 390,
+    query: '?dock=open',
+    before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [{ id: "ct-1" }] }) };',
+  });
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(390);
+  w.document.head.append(style);
+  deliver(w, full());
+  await settle();
+  await settle();
+
+  const dock = $(w, '#action-dock'), termView = $(w, '#term-view'), mainCol = $(w, '#main-col'), ws = $(w, '#workspace');
+  const pill = $(w, '#pill-needs');
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
+  assert.equal(ws.hidden, false);
+  assert.equal(termView.hidden, false);
+  assert.equal(mainCol.hidden, true);
+  assert.equal(dock.hidden, false, '/?dock=open keeps #action-dock open after Terminal auto-opens');
+  assert.equal(pill.getAttribute('aria-expanded'), 'true');
+  for (let el = dock; el && el.nodeType === 1; el = el.parentElement) {
+    assert.equal(el.hidden, false, `${el.tagName}#${el.id || ''} ancestor is not hidden`);
+    assert.notEqual(w.getComputedStyle(el).display, 'none', `${el.tagName}#${el.id || ''} ancestor is not display: none`);
+  }
+
+  // Closing the dock, leaving Terminal, and manually re-entering folds it closed again.
+  $(w, '#dock-close-btn').click();
+  assert.equal(dock.hidden, true);
+  $(w, '#nav-live').click();
+  $(w, '#nav-terminal').click();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
+  assert.equal(dock.hidden, true, 'manual re-entry to Terminal folds #action-dock closed');
+  assert.equal(pill.getAttribute('aria-expanded'), 'false');
 });

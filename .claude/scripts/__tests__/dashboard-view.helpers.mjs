@@ -754,6 +754,32 @@ export function makeFakeVisualViewport(w, { height = 844, offsetTop = 0, scale =
   Object.defineProperty(w, 'visualViewport', { configurable: true, writable: true, value: vv });
   return vv;
 }
+// Stub requestAnimationFrame / cancelAnimationFrame with a manual monotonic clock for viewport settle tests.
+export function makeFakeRaf(w) {
+  let now = 0;
+  let nextId = 1;
+  const frames = new Map();
+  w.performance.now = () => now;
+  w.requestAnimationFrame = (fn) => {
+    const id = nextId++;
+    frames.set(id, fn);
+    return id;
+  };
+  w.cancelAnimationFrame = (id) => { frames.delete(id); };
+  return {
+    get pending() { return frames.size; },
+    step(ms = 16) {
+      now += ms;
+      const batch = [...frames.values()];
+      frames.clear();
+      for (const fn of batch) fn(now);
+    },
+    advance(totalMs, stepMs = 50) {
+      const target = now + totalMs;
+      while (now < target && frames.size > 0) this.step(Math.min(stepMs, target - now));
+    },
+  };
+}
 export function later(w) { for (const t of w.timeouts.splice(0)) t.fn(); }
 // advance(w, ms) moves the page's clock on ms and runs each timer due by then (its `at`), also one a timer sets, in
 // the order they fall due; a timer due later stays queued.
