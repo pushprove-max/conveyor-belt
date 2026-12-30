@@ -36,12 +36,17 @@ doctor_sample() {
   doctortpl; samplebase
   doctorpath "$DOCTORTPL/code"
 }
-doctordone() {
-  local e ro; doctortpl; codeenv; sampleenv; mkdir -p "$T/$CASE" && cp -a "$DOCTORTPL/." "$T/$CASE/" || fail "the set-up sample was not copied"
-  mapfile -d '' ro < <(find "$T/$CASE" ! -type l ! -perm -200 -print0); [ ${#ro[@]} = 0 ] || printf '%s\0' "${ro[@]}" | xargs -0 chmod u+w
-  e=$(printf '%s' "$DOCTORTPL" | sed 's/[][\.*^$#]/\\&/g')
-  grep -rlIZF --exclude-dir=objects -- "$DOCTORTPL" "$T/$CASE" | xargs -0 -r sed -i "s#$e#$T/$CASE#g" || fail "the copy's paths were not set"
+# Copy a template directory to <dst>, rewrite paths pointing to <tpl>, and keep read-only files read-only.
+doctor_copy_tpl() { # <tpl_dir> <dst_dir>
+  local tpl=$1 dst=$2 e ro
+  mkdir -p "$dst" && cp -a "$tpl/." "$dst/" || fail "the template was not copied"
+  mapfile -d '' ro < <(find "$dst" ! -type l ! -perm -200 -print0); [ ${#ro[@]} = 0 ] || printf '%s\0' "${ro[@]}" | xargs -0 chmod u+w
+  e=$(printf '%s' "$tpl" | sed 's/[][\.*^$#]/\\&/g')
+  grep -rlIZF --exclude-dir=objects -- "$tpl" "$dst" | xargs -0 -r sed -i "s#$e#$dst#g" || fail "the copy's paths were not set"
   [ ${#ro[@]} = 0 ] || printf '%s\0' "${ro[@]}" | xargs -0 chmod u-w || fail "the copy's read-only files were not kept so"
+}
+doctordone() {
+  doctortpl; codeenv; sampleenv; doctor_copy_tpl "$DOCTORTPL" "$T/$CASE"
   termsock || fail "the conveyor-term socket fixture was not made"
   doctorpath
 }
