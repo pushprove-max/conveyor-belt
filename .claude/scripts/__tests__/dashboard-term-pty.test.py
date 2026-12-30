@@ -141,8 +141,8 @@ class ConveyorPtyExecTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('tmux'), 'tmux required')
     def test_passive_spawn_uses_ignore_size_and_preserves_tmux_window_size(self):
-        # Bug (#4503): attaching a phone viewer with ?passive=1 resized the desktop tmux window
-        # instead of launching read-write `tmux attach-session -f ignore-size` without pre-attach TIOCSWINSZ.
+        # Bug (#4546 D1): attaching a passive viewer left its PTY at 80x24 instead of matching the tmux window
+        # plus status-line rows (135x46 for a 135x45 window with status on), or omitted -f ignore-size.
         sock_dir = tempfile.mkdtemp(dir='/tmp', prefix='ct-')
         self.addCleanup(shutil.rmtree, sock_dir, ignore_errors=True)
         sock = os.path.join(sock_dir, 't.sock')
@@ -150,18 +150,20 @@ class ConveyorPtyExecTests(unittest.TestCase):
         env = dict(os.environ)
         env.pop('TMUX', None)
         env['TERM'] = 'xterm-256color'
-        subprocess.run(['tmux', '-S', sock, 'new-session', '-d', '-s', sid, '-x', '128', '-y', '38', 'sleep 30'],
+        subprocess.run(['tmux', '-S', sock, 'new-session', '-d', '-s', sid, '-x', '135', '-y', '45', 'sleep 30'],
                        env=env, check=True)
-        subprocess.run(['tmux', '-N', '-S', sock, 'set-option', '-t', sid, 'status', 'off'],
+        subprocess.run(['tmux', '-N', '-S', sock, 'set-option', '-t', sid, 'status', 'on'],
                        env=env, check=True)
         self.addCleanup(lambda: subprocess.run(['tmux', '-N', '-S', sock, 'kill-server'],
                                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False))
-        # Attach a real 128x38 desktop client first so tmux has an active desktop viewer to protect.
+        # Attach a real 135x46 desktop client (45 window rows + 1 status line) via conveyor_pty_exec for SIGWINCH.
         desk_m, desk_s = os.openpty()
-        fcntl.ioctl(desk_m, termios.TIOCSWINSZ, struct.pack('HHHH', 38, 128, 0, 0))
+        fcntl.ioctl(desk_m, termios.TIOCSWINSZ, struct.pack('HHHH', 46, 135, 0, 0))
         desk_proc = subprocess.Popen(
-            ['tmux', '-N', '-S', sock, 'attach-session', '-t', f'={sid}'],
-            stdin=desk_s, stdout=desk_s, stderr=desk_s, start_new_session=True, env=env,
+            [sys.executable, PTY_EXEC, '--slave-fd', str(desk_s), '--',
+             'tmux', '-N', '-S', sock, 'attach-session', '-t', f'={sid}'],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            pass_fds=(desk_s,), close_fds=True, env=env,
         )
         os.close(desk_s)
         self.addCleanup(lambda: (ds._term_reap_attach(desk_proc), os.close(desk_m)))
@@ -170,37 +172,40 @@ class ConveyorPtyExecTests(unittest.TestCase):
             if subprocess.check_output(
                 ['tmux', '-N', '-S', sock, 'list-windows', '-t', f'={sid}', '-F', '#{window_width} #{window_height}'],
                 env=env, text=True,
-            ).strip() == '128 38':
+            ).strip() == '135 45':
                 break
             select.select([], [], [], 0.05)
 
         # Wrap the real tmux binary on our private socket so _term_spawn_attach exercises its real passive argv path.
         svc = os.path.join(dh.M, 'fake-svc.sh')
         dh.write(svc, f'#!/usr/bin/env bash\nshift\nexec tmux -N -S {sock} "$@"\n', mode=0o700)
+        with self.assertRaises(ValueError):
+            ds._term_spawn_attach(sid, passive=True)
         with mock.patch.object(ds, 'TERM_SERVICE_SCRIPT', svc), \
-                mock.patch.object(ds, '_term_set_winsize') as m_ws, \
+                mock.patch.object(ds, '_term_set_winsize', wraps=ds._term_set_winsize) as m_ws, \
                 mock.patch.object(ds.subprocess, 'Popen', wraps=subprocess.Popen) as m_popen:
-            master_fd, proc = ds._term_spawn_attach(sid, cols=42, rows=20, passive=True)
+            master_fd, proc = ds._term_spawn_attach(sid, cols=135, rows=46, passive=True)
         self.addCleanup(lambda: (ds._term_reap_attach(proc), os.close(master_fd)))
-        m_ws.assert_not_called()
+        m_ws.assert_called_once_with(master_fd, 135, 46)
         spawned_cmd = m_popen.call_args[0][0]
         self.assertIn('attach-session', spawned_cmd)
         self.assertIn('-f', spawned_cmd)
         self.assertIn('ignore-size', spawned_cmd)
         self.assertNotIn('-r', spawned_cmd)
 
-        # Wait until the passive client registers in tmux and verify flags + preserved 128x38 window size.
+        # Wait until the passive client registers in tmux and verify flags, 135x46 client size, and 135x45 window.
         deadline = time.monotonic() + 3.0
         clients = ''
         while time.monotonic() < deadline and 'ignore-size' not in clients:
             clients = subprocess.check_output(
-                ['tmux', '-N', '-S', sock, 'list-clients', '-F', '#{client_flags}'],
+                ['tmux', '-N', '-S', sock, 'list-clients', '-F', '#{client_width} #{client_height} #{client_flags}'],
                 env=env, text=True,
             ).strip()
             if 'ignore-size' not in clients:
                 select.select([], [], [], 0.05)
         passive_lines = [ln for ln in clients.splitlines() if 'ignore-size' in ln]
         self.assertEqual(len(passive_lines), 1, f'expected one ignore-size client, got: {clients!r}')
+        self.assertTrue(passive_lines[0].startswith('135 46 '), f'unexpected passive client size: {passive_lines[0]!r}')
         self.assertNotIn('read-only', passive_lines[0])
         # Even a subsequent TIOCSWINSZ on the passive PTY must not resize the desktop window.
         fcntl.ioctl(master_fd, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 46, 0, 0))
@@ -211,7 +216,7 @@ class ConveyorPtyExecTests(unittest.TestCase):
             ['tmux', '-N', '-S', sock, 'list-windows', '-t', f'={sid}', '-F', '#{window_width} #{window_height}'],
             env=env, text=True,
         ).strip()
-        self.assertEqual(dims, '128 38')
+        self.assertEqual(dims, '135 45')
 
 
 class TerminalPruneRouteTests(unittest.TestCase):

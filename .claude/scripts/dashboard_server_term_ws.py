@@ -11,6 +11,8 @@
 #   {"type": "userInput", "data": "<non-empty utf-8 str>"}  -> write PTY bytes
 # Server text JSON control frames:
 #   {"type": "pong"}                                        -> reply to ping
+#   {"type": "size", "cols": <1..500>, "rows": <1..200>}    -> passive tmux window size (with status rows)
+#   {"type": "error", "message": "<str>"}                   -> fatal attach error before close
 #   {"type": "exited", "exitStatus": <int|null>}            -> pane exited under remain-on-exit before WS close
 # Binary client frames carry raw PTY bytes (e.g. terminal replies).
 import errno
@@ -42,6 +44,7 @@ TERM_WS_STALL_TIMEOUT = 30.0      # detach after 30 s stalled at backpressure wa
 TERM_WS_RECHECK_INTERVAL = 5.0    # recheck exact grant and #{pane_dead} every 5 s
 TERM_WS_KEEPALIVE_INTERVAL = 30.0 # send server WS Ping keepalive every 30 s
 TERM_WS_DEAD_INITIAL_DELAY = 0.5  # short post-attach #{pane_dead} probe delay under remain-on-exit on
+TERM_WS_PASSIVE_SIZE_INTERVAL = 1.0  # poll interval for passive tmux window size sync
 TERM_WS_HANDSHAKE_TIMEOUT = 10.0  # blocking send timeout for HTTP 101 response
 TERM_WS_CLOSE_TIMEOUT = 2.0       # best-effort flush window when sending a WS close frame
 TERM_WS_MAX_WS_OUT = 512 * 1024   # cap queued outgoing WS bytes even before client stops ACKing
@@ -56,8 +59,10 @@ _TERM_DEAD_PROBES = {}  # session_id -> active pane_dead probe Thread
 
 
 def _term_spawn_attach(session_id, attach_argv=None, cols=None, rows=None, *, passive=False):
-    """Open a nonblocking PTY pair, optionally apply initial TIOCSWINSZ (skipped when passive), and launch
-    tmux attach-session (with -f ignore-size when passive) or an isolated ssh -tt attach argv via conveyor_pty_exec.py."""
+    """Open a nonblocking PTY pair, apply initial TIOCSWINSZ, and launch tmux attach-session (with
+    -f ignore-size when passive) or an isolated ssh -tt attach argv via conveyor_pty_exec.py."""
+    if passive and (cols is None or rows is None):
+        raise ValueError('passive attach requires tmux window size')
     master_fd, slave_fd = os.openpty()
     proc = None
     env = dict(os.environ)
@@ -71,7 +76,7 @@ def _term_spawn_attach(session_id, attach_argv=None, cols=None, rows=None, *, pa
     else:
         cmd = ['bash', _term.TERM_SERVICE_SCRIPT, 'tmux', 'attach-session', '-t', f'={session_id}']
     try:
-        if not passive and cols is not None and rows is not None:
+        if cols is not None and rows is not None:
             _term_ws_proto._term_set_winsize(master_fd, cols, rows)
         proc = subprocess.Popen(
             [sys.executable, TERM_PTY_EXEC, '--slave-fd', str(slave_fd), '--', *cmd],
@@ -121,7 +126,8 @@ class _TermWsPump:
     """Single-thread nonblocking SSLSocket + PTY DefaultSelector pump."""
 
     def __init__(self, sock, master_fd, ws, ws_events, ws_utils, *,
-                 cookies, peer_ip, host, server_port, origin, slot=None, session_id=None, passive=False):
+                 cookies, peer_ip, host, server_port, origin, slot=None, session_id=None,
+                 passive=False, pty_size=None, fatal_error=None):
         self.sock = sock
         self.master_fd = master_fd
         self.ws = ws
@@ -134,6 +140,8 @@ class _TermWsPump:
         self.origin = origin
         self.slot = slot
         self.passive = bool(passive)
+        self.pty_size = pty_size
+        self.fatal_error = fatal_error
         self.session_id = session_id if session_id is not None else (slot.session_id if slot is not None else None)
         self.wake_fd = -1
         self.chunk_size = TERM_WS_CHUNK_SIZE
@@ -171,6 +179,7 @@ class _TermWsPump:
         self._dead_probe_lock = threading.Lock()
         self._dead_probe_done = False
         self._dead_probe_status = None
+        self._dead_probe_size = None
         self._dead_probe_thread = None
         self.sock_mask = 0
         self.pty_mask = 0
@@ -507,64 +516,92 @@ class _TermWsPump:
             if self._queue_event(self.ws_events.BytesMessage(data=data)):
                 self.unacked_bytes += len(data)
 
-    def _apply_pane_dead(self, status, now):
+    def _dead_interval(self):
+        return TERM_WS_PASSIVE_SIZE_INTERVAL if self.passive else self.recheck_interval
+
+    def _queue_size_event(self, size):
+        payload = json.dumps({'type': 'size', 'cols': size[0], 'rows': size[1]}, separators=(',', ':'))
+        self._queue_event(self.ws_events.TextMessage(data=payload))
+
+    def _apply_pane_dead(self, status, now, size=None):
         if status is not None and status[0]:
             self._drain_pty_before_close()
             payload = json.dumps({'type': 'exited', 'exitStatus': status[1]}, separators=(',', ':'))
             self._queue_event(self.ws_events.TextMessage(data=payload))
             self._begin_close(1000, 'session exited', 'pane-dead')
             return
-        self.next_dead_check = now + self.recheck_interval
+        if self.passive and size is not None and size != self.pty_size and self.pty_open:
+            try:
+                _term_ws_proto._term_set_winsize(self.master_fd, size[0], size[1])
+            except OSError:
+                self._close_pty()
+                self._begin_close(1000, 'session detached', 'pty-error')
+                return
+            self.pty_size = size
+            self._queue_size_event(size)
+        self.next_dead_check = now + self._dead_interval()
+
+    def _probe_key(self):
+        return (self.session_id, 'passive') if self.passive else self.session_id
 
     def _run_dead_probe(self):
         status = None
+        size = None
         done = False
+        probe_key = self._probe_key()
         try:
-            status = _term.term_pane_dead_status(self.session_id)
+            if self.passive:
+                status, size = _term.term_passive_status(self.session_id)
+            else:
+                status = _term.term_pane_dead_status(self.session_id)
             done = True
         finally:
             with self._dead_probe_lock:
                 if done:
                     self._dead_probe_status = status
+                    self._dead_probe_size = size
                     self._dead_probe_done = True
             with _TERM_DEAD_PROBES_LOCK:
-                if _TERM_DEAD_PROBES.get(self.session_id) is threading.current_thread():
-                    del _TERM_DEAD_PROBES[self.session_id]
+                if _TERM_DEAD_PROBES.get(probe_key) is threading.current_thread():
+                    del _TERM_DEAD_PROBES[probe_key]
             if done and self.slot is not None:
                 self.slot.wake()
 
     def _check_pane_dead(self, now):
-        # Run pane_dead probes off the pump thread so subprocess/SSH timeouts never stall PTY I/O or a shutdown.
+        # Run pane_dead/passive-size probes off the pump thread so subprocess/SSH timeouts never stall PTY I/O.
         with self._dead_probe_lock:
             if self._dead_probe_done:
                 status = self._dead_probe_status
+                size = self._dead_probe_size
                 self._dead_probe_status = None
+                self._dead_probe_size = None
                 self._dead_probe_done = False
                 has_result = True
             else:
-                status = None
+                status = size = None
                 has_result = False
         if has_result:
-            self._apply_pane_dead(status, now)
+            self._apply_pane_dead(status, now, size=size)
             return
         if not self.session_id or self.next_dead_check is None or now < self.next_dead_check:
             return
-        # Allow at most one active probe thread per session_id across concurrent or reconnecting pumps.
+        probe_key = self._probe_key()
+        # Allow at most one active probe thread per session/mode across concurrent or reconnecting pumps.
         with _TERM_DEAD_PROBES_LOCK:
-            existing = _TERM_DEAD_PROBES.get(self.session_id)
+            existing = _TERM_DEAD_PROBES.get(probe_key)
             if existing is not None and existing.is_alive():
-                self.next_dead_check = now + self.recheck_interval
+                self.next_dead_check = now + self._dead_interval()
                 return
             thread = threading.Thread(target=self._run_dead_probe, name='term-ws-dead-probe', daemon=True)
-            _TERM_DEAD_PROBES[self.session_id] = thread
+            _TERM_DEAD_PROBES[probe_key] = thread
             self._dead_probe_thread = thread
             try:
                 thread.start()
             except BaseException:
-                _TERM_DEAD_PROBES.pop(self.session_id, None)
+                _TERM_DEAD_PROBES.pop(probe_key, None)
                 self._dead_probe_thread = None
                 raise
-        self.next_dead_check = now + self.recheck_interval
+        self.next_dead_check = now + self._dead_interval()
 
     def _check_timers(self, now):
         self._begin_shutdown_close()
@@ -614,9 +651,17 @@ class _TermWsPump:
             self._flush_ws()
 
     def _pump_start(self, initial_bytes):
+        if self.fatal_error:
+            payload = json.dumps({'type': 'error', 'message': self.fatal_error}, separators=(',', ':'))
+            self._queue_event(self.ws_events.TextMessage(data=payload))
+            self._begin_close(1011, 'window size unavailable', 'window-size-error')
+            self._opportunistic_flush()
+            return
+        if self.passive and self.pty_size is not None:
+            self._queue_size_event(self.pty_size)
         if initial_bytes:
             self._feed_ws_bytes(initial_bytes)
-            self._opportunistic_flush()
+        self._opportunistic_flush()
 
     def _dispatch_event(self, label, mask):
         if label == 'wake':
@@ -723,16 +768,48 @@ def _term_ws_enable_nodelay(conn):
         pass
 
 
+def _term_ws_reply_err(handler, user, target, session_id, status, reason, msg):
+    handler._term_audit('term-ws', user, target, result='refused', status=status, reason=reason, sessionId=session_id)
+    handler.reply(status, msg, {'Cache-Control': 'no-store'})
+
+
 def _term_ws_check_host_session(handler, user, target, session_id, *, passive=False):
     """Verify a remote build-host session exists over isolated SSH and return its ssh -tt attach argv, or None."""
     try:
         return (_term_host.term_host_check_session(session_id, passive=True)
                 if passive else _term_host.term_host_check_session(session_id))
     except _auth.Refused as e:
-        handler._term_audit('term-ws', user, target, result='refused', status=e.code,
-                            reason=_term._term_refusal_reason(e), sessionId=session_id)
-        handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
+        _term_ws_reply_err(handler, user, target, session_id, e.code, _term._term_refusal_reason(e), str(e))
         return None
+
+
+def _term_ws_check_passive_session(handler, user, target, session_id):
+    """Verify a passive target session exists and read its active window (cols, pty_rows).
+    Returns (ok, attach_argv, size_or_None, size_err_or_None)."""
+    if _term_host.term_is_remote_session_id(session_id):
+        try:
+            argv, size, err = _term_host.term_host_check_passive_session(session_id)
+            return True, argv, size, err
+        except _auth.Refused as e:
+            _term_ws_reply_err(handler, user, target, session_id, e.code, _term._term_refusal_reason(e), str(e))
+            return False, None, None, None
+    try:
+        chk = _term.term_tmux_run('has-session', '-t', f'={session_id}', ';',
+                                  'list-panes', '-s', '-t', f'={session_id}', '-F', _term.TERM_TMUX_PASSIVE_FMT)
+    except _auth.Refused as e:
+        _term_ws_reply_err(handler, user, target, session_id, e.code, _term._term_refusal_reason(e), str(e))
+        return False, None, None, None
+    if chk.returncode != 0:
+        if _term._term_tmux_matches(chk.stderr, _term._TERM_TMUX_ABSENT):
+            status, reason, msg = 503, 'service-unavailable', _term._TERM_SERVICE_ABSENT_MSG
+        elif _term._term_tmux_matches(chk.stderr, _term._TERM_TMUX_NOT_FOUND):
+            status, reason, msg = 404, 'not-found', f'terminal session not found: {session_id}'
+        else:
+            return True, None, None, 'Could not read terminal window size.'
+        _term_ws_reply_err(handler, user, target, session_id, status, reason, msg)
+        return False, None, None, None
+    _, size = _term._term_parse_passive_status(chk.stdout)
+    return (True, None, size, None) if size is not None else (True, None, None, 'Could not read terminal window size.')
 
 
 def _term_ws_check_session(handler, user, target, session_id, *, passive=False):
@@ -744,9 +821,7 @@ def _term_ws_check_session(handler, user, target, session_id, *, passive=False):
     try:
         chk = _term.term_tmux_run('has-session', '-t', f'={session_id}')
     except _auth.Refused as e:
-        handler._term_audit('term-ws', user, target, result='refused', status=e.code,
-                            reason=_term._term_refusal_reason(e), sessionId=session_id)
-        handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
+        _term_ws_reply_err(handler, user, target, session_id, e.code, _term._term_refusal_reason(e), str(e))
         return False, None
     if chk.returncode == 0:
         return True, None
@@ -756,8 +831,7 @@ def _term_ws_check_session(handler, user, target, session_id, *, passive=False):
         status, reason, msg = 404, 'not-found', f'terminal session not found: {session_id}'
     else:
         status, reason, msg = 502, 'tmux-failed', 'could not attach to terminal session'
-    handler._term_audit('term-ws', user, target, result='refused', status=status, reason=reason, sessionId=session_id)
-    handler.reply(status, msg, {'Cache-Control': 'no-store'})
+    _term_ws_reply_err(handler, user, target, session_id, status, reason, msg)
     return False, None
 
 
@@ -856,11 +930,15 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
     reason = 'error'
     consumed = False
     try:
-        ok, attach_argv = (
-            _term_ws_check_session(handler, user, ticket_rec['user'], session_id, passive=True)
-            if passive
-            else _term_ws_check_session(handler, user, ticket_rec['user'], session_id)
-        )
+        passive_size = size_err = None
+        if passive:
+            ok, attach_argv, passive_size, size_err = _term_ws_check_passive_session(
+                handler, user, ticket_rec['user'], session_id,
+            )
+            if ok and passive_size is not None:
+                cols, rows = passive_size
+        else:
+            ok, attach_argv = _term_ws_check_session(handler, user, ticket_rec['user'], session_id)
         if not ok:
             return None
         ws, ws_events, ws_utils, resp = _term_ws_proto._term_ws_accept(
@@ -901,10 +979,17 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
         if slot.shutdown.is_set():
             reason = _term_ws_pump(conn, -1, ws, ws_events, ws_utils, b'', slot=slot, passive=passive, **ctx)
             return None
+        if passive and passive_size is None:
+            handler._term_audit('term-ws', user, ticket_rec['user'], result='error',
+                                mode=ticket_rec['mode'], sessionId=session_id, reason='window-size-error')
+            reason = _term_ws_pump(conn, -1, ws, ws_events, ws_utils, b'', slot=slot, passive=True,
+                                   fatal_error=size_err, **ctx)
+            return None
         master_fd, proc = _term_spawn_attach(session_id, attach_argv=attach_argv, cols=cols, rows=rows, passive=passive)
         handler._term_audit('term-ws', user, ticket_rec['user'], result='ok',
                             mode=ticket_rec['mode'], sessionId=session_id)
-        reason = _term_ws_pump(conn, master_fd, ws, ws_events, ws_utils, initial_bytes, slot=slot, passive=passive, **ctx)
+        reason = _term_ws_pump(conn, master_fd, ws, ws_events, ws_utils, initial_bytes,
+                               slot=slot, passive=passive, pty_size=passive_size, **ctx)
         return None
     finally:
         if not consumed:

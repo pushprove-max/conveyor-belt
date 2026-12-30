@@ -8153,3 +8153,42 @@ test('phone rail rows omit .sitem-note across poll refreshes', async () => {
     page.close();
   }
 });
+
+// Bug it catches (#4546 E1): handleWsMessage called ctx.actions.setEntryError, which /terminal's termUi
+// ctx omits, throwing TypeError on an incoming error frame and leaving #banner-disc hidden.
+test('incoming WebSocket error frame displays #banner-disc on /terminal without reconnecting', async () => {
+  const sessions = [{ id: 's-err', cli: 'claude', label: 'err-s', cols: 135, rows: 45, attachedCount: 1 }];
+  let ticketCalls = 0;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] });
+      }
+      if (url === '/api/terms/ticket' && opts.method === 'POST') {
+        ticketCalls += 1;
+        return jsonResp({ ticket: `tok-err-${ticketCalls}` });
+      }
+      return jsonResp({});
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-err"]').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 1);
+    const ws = sockets[0];
+    ws.open();
+    ws.receive(JSON.stringify({ type: 'error', message: 'Could not read terminal window size.' }));
+    await settle();
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+    assert.equal(doc.getElementById('banner-disc').className, 'tbanner bad');
+    assert.match(doc.getElementById('banner-disc-text').textContent, /Could not read terminal window size\./);
+    ws.close(1011, 'window-size-error');
+    await settle();
+    assert.equal(ticketCalls, 1);
+    assert.equal(doc.getElementById('banner-disc').hidden, false);
+  } finally {
+    page.close();
+  }
+});

@@ -668,8 +668,9 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         c.close()
 
     def test_ws_passive_query_preserves_tmux_size_and_refuses_bad_shapes(self):
-        # Bug (#4503): passive=1 query accepted mixed resize dims, called TIOCSWINSZ, or let resize frames
-        # shrink the desktop tmux window.
+        # Bug (#4503, #4546 D1/D2): passive=1 query accepted mixed dims, started at 80x24 instead of
+        # 135x46 (135x45 window + status line), let client resize frames shrink the desktop, or failed
+        # to follow the desktop resizing to 120x40 (120x41 PTY + size frame).
         jar, sid = self._setup_local_session()
         tok = self._issue_ticket(jar, sid)
         with mock.patch.object(ds, '_term_spawn_attach', side_effect=AssertionError('must not spawn on bad passive')):
@@ -677,24 +678,26 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
                 c = self._connect(sid, tok, jar, query=q)
                 self.assertEqual(c.status, 400, f'expected 400 for query {q!r}, got {c.status}')
 
-        # First attach at desktop 117x43 via normal WS.
-        c_desk = self._connect(sid, tok, jar, query='?cols=117&rows=43')
+        # Attach desktop at 135x46 with status on so tmux window is 135x45 with 1 status row.
+        subprocess.run([REAL_TMUX, '-N', '-S', self.sock, 'set-option', '-t', f'={sid}:', 'status', 'on'],
+                       env=self.tmux_env, check=True)
+        c_desk = self._connect(sid, tok, jar, query='?cols=135&rows=46')
         self.assertEqual(c_desk.status, 101)
         self.addCleanup(c_desk.close)
         deadline = time.monotonic() + 3.0
-        while time.monotonic() < deadline and self._tmux_cmd(sid, '#{pane_width} #{pane_height}') != '117 43':
+        while time.monotonic() < deadline and self._tmux_cmd(sid, '#{window_width} #{window_height}') != '135 45':
             time.sleep(0.05)  # wait for desktop tmux client resize
-        self.assertEqual(self._tmux_cmd(sid, '#{pane_width} #{pane_height}'), '117 43')
+        self.assertEqual(self._tmux_cmd(sid, '#{window_width} #{window_height}'), '135 45')
 
-        # GET /api/terms reports numeric attachedCount=1 and desktop cols/rows.
         listed = [s for s in dh.get('/api/terms', jar).json()['sessions'] if s['id'] == sid]
         self.assertEqual(len(listed), 1)
-        self.assertEqual((listed[0]['attachedCount'], listed[0]['cols'], listed[0]['rows']), (1, 117, 43))
+        self.assertEqual((listed[0]['attachedCount'], listed[0]['cols'], listed[0]['rows']), (1, 135, 45))
 
-        # Attach passive phone WS with same ticket route: skips TIOCSWINSZ and ignores resize frames.
         tok2 = self._issue_ticket(jar, sid)
         spawned = threading.Event()
         orig_popen = ds.subprocess.Popen
+        orig_winsize = ds._term_set_winsize
+        winsizes = []
 
         def spy_popen(*args, **kwargs):
             try:
@@ -703,7 +706,12 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
                 if args and ds.TERM_PTY_EXEC in args[0]:
                     spawned.set()
 
-        with mock.patch.object(ds, '_term_set_winsize') as m_ws, \
+        def spy_winsize(fd, cols, rows):
+            winsizes.append((cols, rows))
+            return orig_winsize(fd, cols, rows)
+
+        with mock.patch.object(ds, 'TERM_WS_PASSIVE_SIZE_INTERVAL', 0.15), \
+                mock.patch.object(ds, '_term_set_winsize', side_effect=spy_winsize), \
                 mock.patch.object(ds.subprocess, 'Popen', side_effect=spy_popen):
             c_phone = self._connect(sid, tok2, jar, query='?passive=1')
             self.assertEqual(c_phone.status, 101)
@@ -712,13 +720,74 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
             c_phone.send_json({'type': 'resize', 'cols': 46, 'rows': 20})
             c_phone.send_json({'type': 'ping'})
             deadline = time.monotonic() + 5.0
-            saw_pong = False
-            while time.monotonic() < deadline and not saw_pong:
+            got_msgs = []
+            while time.monotonic() < deadline and not (
+                {'type': 'pong'} in got_msgs and {'type': 'size', 'cols': 135, 'rows': 46} in got_msgs
+            ):
                 ev = c_phone.pop_event(timeout=1.0)
-                saw_pong = isinstance(ev, ws_events.TextMessage) and json.loads(ev.data) == {'type': 'pong'}
-            self.assertTrue(saw_pong, 'expected pong reply on passive WS')
-        m_ws.assert_not_called()
-        self.assertEqual(self._tmux_cmd(sid, '#{pane_width} #{pane_height}'), '117 43')
+                if isinstance(ev, ws_events.TextMessage):
+                    got_msgs.append(json.loads(ev.data))
+            self.assertIn({'type': 'size', 'cols': 135, 'rows': 46}, got_msgs)
+            self.assertIn({'type': 'pong'}, got_msgs)
+            self.assertEqual(winsizes, [(135, 46)])
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                clients = subprocess.check_output(
+                    [REAL_TMUX, '-N', '-S', self.sock, 'list-clients', '-F',
+                     '#{client_width} #{client_height} #{client_flags}'],
+                    env=self.tmux_env, text=True,
+                ).strip()
+                if any('ignore-size' in ln and ln.startswith('135 46 ') for ln in clients.splitlines()):
+                    break
+                # Poll real tmux: no barrier exposes when tmux finishes applying the PTY's initial ignore-size winsize.
+                time.sleep(0.05)
+            self.assertIn('135 46 ', clients)
+            self.assertEqual(self._tmux_cmd(sid, '#{window_width} #{window_height}'), '135 45')
+
+            # Resize desktop to 120x40 (120x41 with status line) and verify passive PTY + size frame follow.
+            c_desk.send_json({'type': 'resize', 'cols': 120, 'rows': 41})
+            deadline = time.monotonic() + 5.0
+            saw_resized = False
+            while time.monotonic() < deadline and not saw_resized:
+                ev = c_phone.pop_event(timeout=1.0)
+                if isinstance(ev, ws_events.TextMessage) and json.loads(ev.data) == {'type': 'size', 'cols': 120, 'rows': 41}:
+                    saw_resized = True
+            self.assertTrue(saw_resized, 'passive WS did not receive updated 120x41 size frame')
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                clients = subprocess.check_output(
+                    [REAL_TMUX, '-N', '-S', self.sock, 'list-clients', '-F',
+                     '#{client_width} #{client_height} #{client_flags}'],
+                    env=self.tmux_env, text=True,
+                ).strip()
+                if any('ignore-size' in ln and ln.startswith('120 41 ') for ln in clients.splitlines()):
+                    break
+                # Poll real tmux: no barrier exposes when tmux finishes processing the passive PTY's async SIGWINCH resize.
+                time.sleep(0.05)
+            self.assertTrue(any('ignore-size' in ln and ln.startswith('120 41 ') for ln in clients.splitlines()),
+                            f'passive client did not resize to 120x41: {clients!r}')
+            self.assertEqual(self._tmux_cmd(sid, '#{window_width} #{window_height}'), '120 40')
+
+    def test_ws_passive_window_size_failure_reports_error_without_spawning(self):
+        # Bug (#4546): unreadable window size fell back to an 80x24 passive attach instead of
+        # refusing to spawn and reporting the failure over WS for the existing banner.
+        jar, sid = self._setup_local_session()
+        tok = self._issue_ticket(jar, sid)
+        bad_run = subprocess.CompletedProcess(['tmux'], 0, stdout='bogus\n', stderr='')
+        with mock.patch.object(ds, 'term_tmux_run', return_value=bad_run), \
+                mock.patch.object(ds, '_term_spawn_attach', side_effect=AssertionError('must not spawn on bad size')):
+            c = self._connect(sid, tok, jar, query='?passive=1')
+            self.assertEqual(c.status, 101)
+            evs = []
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline and not any(isinstance(e, ws_events.CloseConnection) for e in evs):
+                ev = c.pop_event(timeout=1.0)
+                if ev is not None:
+                    evs.append(ev)
+        texts = [json.loads(e.data) for e in evs if isinstance(e, ws_events.TextMessage)]
+        self.assertEqual(texts, [{'type': 'error', 'message': 'Could not read terminal window size.'}])
+        closes = [e for e in evs if isinstance(e, ws_events.CloseConnection)]
+        self.assertEqual(closes[0].code, 1011)
 
     def test_sigterm_sends_1012_and_keeps_tmux_alive(self):
         # Bug (#3764 slice 2): dashboard_server.py had no SIGTERM handler, killing active terminal WS

@@ -739,6 +739,12 @@ def term_host_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(
     )
 
 
+def _term_host_attach_argv(target, remote_sock, raw_sid, *, passive=False):
+    attach_args = (['attach-session', '-f', 'ignore-size', '-t', f'={raw_sid}']
+                   if passive else ['attach-session', '-t', f'={raw_sid}'])
+    return term_ssh_tmux_argv(target, remote_sock, attach_args, tty=True)
+
+
 def term_host_check_session(session_id, *, passive=False):
     """Verify remote session existence over isolated SSH and return the exact ssh -tt attach argv."""
     raw_sid = term_strip_remote_session_id(session_id)
@@ -748,9 +754,32 @@ def term_host_check_session(session_id, *, passive=False):
     remote_sock = term_host_socket_path(target)
     chk = term_tmux_host_run(target, remote_sock, ['has-session', '-t', f'={raw_sid}'])
     _term_host_check_rc(chk, session_id, target, f'could not attach to remote terminal session on {target}', cached_sock=remote_sock)
-    attach_args = (['attach-session', '-f', 'ignore-size', '-t', f'={raw_sid}']
-                   if passive else ['attach-session', '-t', f'={raw_sid}'])
-    return term_ssh_tmux_argv(target, remote_sock, attach_args, tty=True)
+    return _term_host_attach_argv(target, remote_sock, raw_sid, passive=passive)
+
+
+def term_host_check_passive_session(session_id):
+    """Verify remote session existence and read active window (cols, pty_rows) in one SSH call.
+    Returns (attach_argv, size_or_None, size_err_or_None); raises Refused on missing session, absent service, or SSH error."""
+    raw_sid = term_strip_remote_session_id(session_id)
+    if raw_sid is None:
+        raise _term_grants._term_refuse('invalid terminal session id', 400, 'bad-body')
+    _, target, _, _ = _term_require_remote_host()
+    remote_sock = term_host_socket_path(target)
+    chk = term_tmux_host_run(target, remote_sock, [
+        'has-session', '-t', f'={raw_sid}', ';',
+        'list-panes', '-s', '-t', f'={raw_sid}', '-F', _term.TERM_TMUX_PASSIVE_FMT,
+    ])
+    attach_argv = _term_host_attach_argv(target, remote_sock, raw_sid, passive=True)
+    err_msg = f'Could not read remote terminal window size on {target}.'
+    if chk.returncode != 0:
+        if (_term_host_sock_absent(chk.stderr) or _term_host_tmux_absent(chk.stderr)
+                or chk.returncode == 255 or _term._term_tmux_matches(chk.stderr, _term._TERM_TMUX_NOT_FOUND)):
+            _term_host_check_rc(chk, session_id, target, err_msg, cached_sock=remote_sock)
+        return attach_argv, None, err_msg
+    _, size = _term._term_parse_passive_status(chk.stdout)
+    if size is None:
+        return attach_argv, None, err_msg
+    return attach_argv, size, None
 
 
 def _term_host_sock_tmux_script(tmux_args):
@@ -772,11 +801,6 @@ def _term_host_split_probe_stdout(stdout):
     return sock_line, rest
 
 
-def _term_host_pane_dead_probe_script(raw_sid, fmt):
-    """Single POSIX script verifying the remote socket and running tmux list-panes -s for pane_dead."""
-    return _term_host_sock_tmux_script(['list-panes', '-s', '-t', f'={raw_sid}', '-F', fmt])
-
-
 def _term_host_probe_fail(target, *, invalidate_sock=None, error=None):
     now = time.monotonic()
     with _TERM_HOST_PROBE_LOCK:
@@ -788,15 +812,15 @@ def _term_host_probe_fail(target, *, invalidate_sock=None, error=None):
         _TERM_HOST_PROBE_BACKOFF[target] = (fails, now + delay, error)
 
 
-def _term_host_parse_probe_output(stdout, cached_sock):
-    """Parse pane_dead probe stdout, returning (parsed_status, sock_to_cache_or_None) or (None, None)."""
-    parse_dead = _term._term_parse_session_panes_dead
+def _term_host_parse_probe_output(stdout, cached_sock, parse_fn=None):
+    """Parse a panes probe stdout, returning (parsed_result, sock_to_cache_or_None) or (None, None)."""
+    parse = _term._term_parse_session_panes_dead if parse_fn is None else parse_fn
     if cached_sock is not None:
-        return parse_dead(stdout), None
+        return parse(stdout), None
     sock_line, dead_out = _term_host_split_probe_stdout(stdout)
     if sock_line is None:
         return None, None
-    parsed = parse_dead(dead_out)
+    parsed = parse(dead_out)
     if parsed is None:
         return None, None
     return parsed, sock_line
@@ -816,10 +840,8 @@ def _term_host_probe_record_error(run, session_id, target, cached_sock):
             _term_host_probe_fail(target, invalidate_sock=bad_sock, error=e)
 
 
-def term_host_pane_dead_status(session_id):
-    """Best-effort #{pane_dead}/#{pane_dead_status} probe for a remote session over a single SSH poll.
-    Caches remote_sock per target (invalidating only on socket-absent errors) and backs off on failures.
-    Returns (is_dead, exit_status_or_None), or None when the remote host cannot be probed."""
+def _term_host_run_panes_probe(session_id, fmt, parse_fn):
+    """Run a single `list-panes -s` SSH poll probe with socket caching and failure backoff."""
     raw_sid = term_strip_remote_session_id(session_id)
     if raw_sid is None:
         return None
@@ -832,7 +854,6 @@ def term_host_pane_dead_status(session_id):
         if backoff is not None and time.monotonic() < backoff[1]:
             return None
         cached_sock = _TERM_HOST_SOCK_CACHE.get(target)
-    fmt = _term.TERM_TMUX_DEAD_FMT
     try:
         if cached_sock is not None:
             run = term_tmux_host_run(
@@ -841,7 +862,7 @@ def term_host_pane_dead_status(session_id):
                 timeout=TERM_SSH_TIMEOUT,
             )
         else:
-            argv = term_ssh_argv(target, _term_host_pane_dead_probe_script(raw_sid, fmt), poll=True)
+            argv = term_ssh_argv(target, _term_host_sock_tmux_script(['list-panes', '-s', '-t', f'={raw_sid}', '-F', fmt]), poll=True)
             run = _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term pane_dead probe')
     except _auth.Refused as e:
         _term_host_probe_fail(target, error=e)
@@ -849,7 +870,7 @@ def term_host_pane_dead_status(session_id):
     if run.returncode != 0:
         _term_host_probe_record_error(run, session_id, target, cached_sock)
         return None
-    parsed, new_sock = _term_host_parse_probe_output(run.stdout, cached_sock)
+    parsed, new_sock = _term_host_parse_probe_output(run.stdout, cached_sock, parse_fn)
     if parsed is None:
         _term_host_probe_fail(target, error=_TERM_HOST_PROBE_ONLY)
         return None
@@ -858,3 +879,25 @@ def term_host_pane_dead_status(session_id):
             _TERM_HOST_SOCK_CACHE[target] = new_sock
         _TERM_HOST_PROBE_BACKOFF.pop(target, None)
     return parsed
+
+
+def term_host_pane_dead_status(session_id):
+    """Best-effort #{pane_dead}/#{pane_dead_status} probe for a remote session over a single SSH poll.
+    Caches remote_sock per target (invalidating only on socket-absent errors) and backs off on failures.
+    Returns (is_dead, exit_status_or_None), or None when the remote host cannot be probed."""
+    return _term_host_run_panes_probe(session_id, _term.TERM_TMUX_DEAD_FMT, _term._term_parse_session_panes_dead)
+
+
+def term_host_passive_status(session_id):
+    """Best-effort pane-dead and active window (cols, pty_rows) probe over the shared SSH poll connection."""
+    def _parse(stdout):
+        dead, size = _term._term_parse_passive_status(stdout)
+        return None if (dead is None and size is None) else (dead, size)
+
+    res = _term_host_run_panes_probe(session_id, _term.TERM_TMUX_PASSIVE_FMT, _parse)
+    if res is None:
+        return None, None
+    dead, size = res
+    if dead is not None and size is None:
+        print(f'dashboard: could not parse remote window size for {session_id}', file=sys.stderr, flush=True)
+    return dead, size

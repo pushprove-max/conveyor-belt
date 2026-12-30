@@ -362,3 +362,54 @@ test('attachWsEvents calls adapter.beginAttach on WebSocket open', () => {
   listeners.get('open')();
   assert.equal(attachCalls, 2);
 });
+
+// Bug it catches (#4546 D2): passive browser grid ignored server size frames, failed to refresh
+// stale cells on resize, accepted malformed size/error frames, or allowed the close handler to
+// overwrite a fatal size error and trigger a reconnect loop.
+test('handleWsMessage applies passive size updates with refresh, ignores size when active, and stops on fatal error frames', () => {
+  const h = createHarness();
+  assert.deepEqual(h.termWs.parseWsControlMessage('{"type":"size","cols":120,"rows":41}'), { type: 'size', cols: 120, rows: 41 });
+  assert.equal(h.termWs.parseWsControlMessage('{"type":"size","cols":0,"rows":41}'), null);
+  assert.equal(h.termWs.parseWsControlMessage('{"type":"size","cols":120,"rows":201}'), null);
+  assert.equal(h.termWs.parseWsControlMessage('{"type":"size","cols":120,"rows":41,"x":1}'), null);
+  assert.deepEqual(h.termWs.parseWsControlMessage('{"type":"error","message":"Bad size"}'), { type: 'error', message: 'Bad size' });
+  assert.equal(h.termWs.parseWsControlMessage('{"type":"error","message":"   "}'), null);
+  assert.equal(h.termWs.parseWsControlMessage('{"type":"error","message":"x","extra":1}'), null);
+
+  const calls = [];
+  let chromeRenders = 0;
+  h.entry.passive = false;
+  h.entry.cols = 135;
+  h.entry.rows = 46;
+  h.entry.adapter.resize = (c, r) => { calls.push(['resize', c, r]); return { cols: c, rows: r }; };
+  h.entry.adapter.refresh = () => { calls.push(['refresh']); };
+  h.ctx.actions.renderChrome = () => { chromeRenders += 1; };
+
+  // Non-passive entry ignores server size frames.
+  h.termWs.handleWsMessage(h.ctx, h.entry, { data: '{"type":"size","cols":120,"rows":41}' });
+  assert.deepEqual(calls, []);
+  assert.equal(chromeRenders, 0);
+
+  // Passive entry resizes, refreshes to clear stale cells, and redraws chrome when dims change.
+  h.entry.passive = true;
+  h.termWs.handleWsMessage(h.ctx, h.entry, { data: '{"type":"size","cols":120,"rows":41}' });
+  assert.deepEqual([h.entry.cols, h.entry.rows], [120, 41]);
+  assert.deepEqual(calls, [['resize', 120, 41], ['refresh']]);
+  assert.equal(chromeRenders, 1);
+
+  // Fatal error frame closes the socket before close fires so status stays error and no reconnect runs.
+  const listeners = new Map();
+  let reconciled = false;
+  h.ws.addEventListener = (type, fn) => listeners.set(type, fn);
+  h.ctx.actions.reconcileClosedSession = () => { reconciled = true; };
+  h.ctx.actions.clearExternalNotice = () => {};
+  h.termWs.attachWsEvents(h.ctx, h.entry, h.ws);
+  h.termWs.handleWsMessage(h.ctx, h.entry, { data: '{"type":"error","message":"Could not read terminal window size."}' });
+  assert.equal(h.ws.closed, true);
+  assert.equal(h.entry.ws, null);
+  assert.equal(h.entry.status, 'error');
+  assert.equal(h.entry.errorMessage, 'Could not read terminal window size.');
+  listeners.get('close')({ code: 1011 });
+  assert.equal(h.entry.status, 'error');
+  assert.equal(reconciled, false);
+});

@@ -912,6 +912,7 @@
       onProgramStatusChange: (cb) => addListener(state, state.programStatusListeners, cb),
       onBlur: (cb) => addListener(state, state.blurListeners, cb),
       resize: (cols, rows) => resizeAdapter(state, cols, rows),
+      refresh: () => { if (!state.disposed && state.term?.refresh) state.term.refresh(0, Math.max(0, state.rows - 1)); },
       fit: () => fitAdapter(state),
       setTheme: (theme) => setThemeAdapter(state, theme),
       setFontSize: (size) => setFontSizeAdapter(state, size),

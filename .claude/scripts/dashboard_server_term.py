@@ -56,6 +56,7 @@ TERM_TMUX_LIST_FMT = (
 )
 TERM_TMUX_PANES_FMT = '#{session_name}\t#{pane_dead}'
 TERM_TMUX_DEAD_FMT = '#{pane_dead}\t#{pane_dead_status}\t#{window_active}\t#{pane_active}'
+TERM_TMUX_PASSIVE_FMT = TERM_TMUX_DEAD_FMT + '\t#{window_width}\t#{window_height}\t#{status}'
 
 # Serializes local session creation and kill against the conveyor-term tmux server.
 TERM_LOCAL_SESSIONS_LOCK = threading.Lock()
@@ -381,6 +382,27 @@ def _term_parse_session_panes_dead(stdout):
     return True, active[0]
 
 
+def _term_parse_passive_status(stdout):
+    """Parse TERM_TMUX_PASSIVE_FMT lines from `list-panes -s` into (dead_status, window_size).
+    Reuses _term_parse_session_panes_dead and _term_parse_window_size; returns (None, None) on bad shape."""
+    if not stdout or stdout.endswith('\r'):
+        return None, None
+    dead_lines = []
+    active_size = None
+    for line in stdout.splitlines():
+        parts = line.split('\t')
+        if len(parts) != 7:
+            return None, None
+        dead_lines.append('\t'.join(parts[:4]))
+        if parts[2] == '1' and parts[3] == '1':
+            active_size = '\t'.join(parts[4:7])
+    dead = _term_parse_session_panes_dead('\n'.join(dead_lines))
+    if dead is None:
+        return None, None
+    size = _term_ws._term_ws_proto._term_parse_window_size(active_size)
+    return dead, size
+
+
 def term_pane_dead_status(session_id):
     """Check #{pane_dead} and #{pane_dead_status} across all panes of a local or remote session.
     Returns (True, active_exit_status_or_None) when all panes are dead, (False, None) when any pane is alive,
@@ -394,6 +416,23 @@ def term_pane_dead_status(session_id):
     if run.returncode != 0:
         return None
     return _term_parse_session_panes_dead(run.stdout)
+
+
+def term_passive_status(session_id):
+    """Check pane-dead state and active window (cols, pty_rows) including status rows for a passive view.
+    Returns (dead_status_or_None, size_or_None)."""
+    if _term_host.term_is_remote_session_id(session_id):
+        return _term_host.term_host_passive_status(session_id)
+    try:
+        run = term_tmux_run('list-panes', '-s', '-t', f'={session_id}', '-F', TERM_TMUX_PASSIVE_FMT, timeout=2)
+    except _auth.Refused:
+        return None, None
+    if run.returncode != 0:
+        return None, None
+    dead, size = _term_parse_passive_status(run.stdout)
+    if dead is not None and size is None:
+        print(f'dashboard: could not parse window size for {session_id}', file=sys.stderr, flush=True)
+    return dead, size
 
 
 def _term_refusal_reason(err):

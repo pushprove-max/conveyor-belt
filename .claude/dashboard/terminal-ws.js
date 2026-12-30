@@ -206,6 +206,16 @@
     if (msg.type === 'pong') {
       return Object.keys(msg).every((k) => k === 'type') ? { type: 'pong' } : null;
     }
+    if (msg.type === 'size') {
+      if (!Object.keys(msg).every((k) => k === 'type' || k === 'cols' || k === 'rows')) return null;
+      if (!Number.isInteger(msg.cols) || msg.cols < WS_MIN_COLS || msg.cols > WS_MAX_COLS) return null;
+      if (!Number.isInteger(msg.rows) || msg.rows < WS_MIN_ROWS || msg.rows > WS_MAX_ROWS) return null;
+      return { type: 'size', cols: msg.cols, rows: msg.rows };
+    }
+    if (msg.type === 'error') {
+      if (!Object.keys(msg).every((k) => k === 'type' || k === 'message')) return null;
+      return typeof msg.message === 'string' && msg.message.trim() ? { type: 'error', message: msg.message } : null;
+    }
     if (msg.type !== 'exited') return null;
     if (!Object.keys(msg).every((k) => k === 'type' || k === 'exitStatus')) return null;
     const rawStatus = msg.exitStatus;
@@ -219,6 +229,22 @@
       if (!msg) return;
       if (msg.type === 'pong') {
         clearProbeTimer(entry);
+        return;
+      }
+      if (msg.type === 'size') {
+        if (!entry.passive) return;
+        const prevCols = entry.cols;
+        const prevRows = entry.rows;
+        if (!applyDesktopGrid(entry, { cols: msg.cols, rows: msg.rows })) return;
+        if (entry.adapter && typeof entry.adapter.refresh === 'function') entry.adapter.refresh();
+        if (entry.cols !== prevCols || entry.rows !== prevRows) ctx.actions.renderChrome();
+        return;
+      }
+      if (msg.type === 'error') {
+        closeEntryWs(entry);
+        window.DASH_TERM_UI.clearEntryTouchSelection(entry);
+        window.DASH_TERM_STATE.setEntryStatus(entry, 'error', msg.message);
+        ctx.actions.renderChrome();
         return;
       }
       entry.exitStatus = msg.exitStatus;

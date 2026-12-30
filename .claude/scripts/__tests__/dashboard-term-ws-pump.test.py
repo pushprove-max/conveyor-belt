@@ -203,19 +203,22 @@ class TermWsPumpUnitTests(unittest.TestCase):
             ds._term_spawn_attach('ct-0123456789ab', attach_argv=['true'], cols=90, rows=30)
         self.assertEqual(order, [('ws', (10, 90, 30)), ('popen',)])
 
-        # Bug (#4503): passive=1 query parsing accepted mixed dims/extras or passed TIOCSWINSZ / omitted -f ignore-size.
+        # Bug (#4503, #4546): passive=1 query accepted mixed dims/extras, omitted -f ignore-size,
+        # skipped initial tmux TIOCSWINSZ, or allowed client resize frames to mutate the passive PTY.
         self.assertEqual(ds._term_parse_ws_query(''), (None, None, False))
         self.assertEqual(ds._term_parse_ws_query('passive=1'), (None, None, True))
         self.assertEqual(ds._term_parse_ws_query('cols=80&rows=24'), (80, 24, False))
         for bad in ('passive=0', 'passive=true', 'passive=1&cols=80&rows=24', 'passive=1&passive=1', 'passive=1&x=1'):
             self.assertIsNone(ds._term_parse_ws_query(bad), f'expected None for {bad!r}')
+        with self.assertRaises(ValueError):
+            ds._term_spawn_attach('ct-0123456789ab', passive=True)
         with mock.patch.object(ds.os, 'openpty', return_value=(10, 11)), \
                 mock.patch.object(ds.os, 'close'), \
                 mock.patch.object(ds.os, 'set_blocking'), \
                 mock.patch.object(ds, '_term_set_winsize') as m_ws_p, \
                 mock.patch.object(ds.subprocess, 'Popen', return_value=fake_proc) as m_popen_p:
-            ds._term_spawn_attach('ct-0123456789ab', cols=46, rows=20, passive=True)
-        m_ws_p.assert_not_called()
+            ds._term_spawn_attach('ct-0123456789ab', cols=135, rows=46, passive=True)
+        m_ws_p.assert_called_once_with(10, 135, 46)
         argv = m_popen_p.call_args[0][0]
         self.assertEqual(argv[-5:], ['attach-session', '-f', 'ignore-size', '-t', '=ct-0123456789ab'])
         pump, _, _, _ = self._new_pump('ct-0123456789ab')
@@ -596,6 +599,62 @@ class TermWsPumpUnitTests(unittest.TestCase):
                 cli_ws2.receive_data(bytes(pump2.ws_out))
                 evs2 = list(cli_ws2.events())
                 self.assertEqual([(type(e), e.code) for e in evs2], [(ws_events.CloseConnection, 1000)])
+
+    def test_passive_window_size_parser_sync_and_fatal_error(self):
+        # Bug (#4546 D1/D2): passive window-size parsing missed status rows or accepted bad shapes,
+        # pump failed to emit initial/updated size frames or call TIOCSWINSZ on resize, or failed to
+        # emit an error frame and close when initial size could not be read.
+        self.assertEqual(ds._term_parse_window_size('135\t45\ton\n'), (135, 46))
+        self.assertEqual(ds._term_parse_window_size('135\t45\t1\n'), (135, 46))
+        self.assertEqual(ds._term_parse_window_size('135\t45\t2\n'), (135, 47))
+        self.assertEqual(ds._term_parse_window_size('135\t45\toff\n'), (135, 45))
+        self.assertEqual(ds._term_parse_window_size('135\t45\t0\n'), (135, 45))
+        for bad in ('', '135\t45\n', '135\t45\ton\nextra\n', '0\t45\ton\n', '135\t0\ton\n',
+                    '135\t45\t6\n', '135\t45\tweird\n', '501\t45\ton\n', '135\t200\ton\n'):
+            self.assertIsNone(ds._term_parse_window_size(bad), f'expected None for {bad!r}')
+
+        panes_out = '0\t\t1\t0\t90\t30\ton\n0\t\t1\t1\t135\t45\t2\n0\t\t0\t1\t80\t24\t2\n'
+        self.assertEqual(ds._term_parse_passive_status(panes_out), ((False, None), (135, 47)))
+        self.assertEqual(ds._term_parse_passive_status('0\t\t1\t1\t135\t45\tbad\n'), ((False, None), None))
+        self.assertEqual(ds._term_parse_passive_status('0\t\t1\t1\t135\t45\n'), (None, None))
+
+        class _CapSock:
+            def __init__(self):
+                self.sent = bytearray()
+
+            def send(self, buf):
+                self.sent.extend(buf)
+                return len(buf)
+
+        cap_sock = _CapSock()
+        pump, _, cli_ws, _ = self._new_pump('ct-passivesz01', sock=cap_sock)
+        pump.passive = True
+        pump.pty_size = (135, 46)
+        pump._pump_start(b'')
+        first_bytes = bytes(cap_sock.sent) + bytes(pump.ws_out)
+        cap_sock.sent.clear()
+        pump.ws_out.clear()
+        with mock.patch.object(ds, '_term_set_winsize') as m_ws:
+            pump._apply_pane_dead((False, None), time.monotonic(), size=(120, 41))
+        m_ws.assert_called_once_with(pump.master_fd, 120, 41)
+        self.assertEqual(pump.pty_size, (120, 41))
+        cli_ws.receive_data(first_bytes + bytes(pump.ws_out))
+        msgs = [json.loads(e.data) for e in cli_ws.events() if isinstance(e, ws_events.TextMessage)]
+        self.assertEqual(msgs, [
+            {'type': 'size', 'cols': 135, 'rows': 46},
+            {'type': 'size', 'cols': 120, 'rows': 41},
+        ])
+
+        err_sock = _CapSock()
+        err_pump, _, err_cli_ws, _ = self._new_pump('ct-passivesz02', sock=err_sock)
+        err_pump.passive = True
+        err_pump.pty_open = False
+        err_pump.fatal_error = 'Could not read terminal window size.'
+        err_pump._pump_start(b'')
+        err_cli_ws.receive_data(bytes(err_sock.sent) + bytes(err_pump.ws_out))
+        evs = list(err_cli_ws.events())
+        self.assertEqual(json.loads(evs[0].data), {'type': 'error', 'message': 'Could not read terminal window size.'})
+        self.assertEqual((type(evs[1]), evs[1].code), (ws_events.CloseConnection, 1011))
 
 
 if __name__ == '__main__':

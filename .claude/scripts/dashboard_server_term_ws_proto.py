@@ -103,6 +103,36 @@ def _term_set_winsize(master_fd, cols, rows):
     fcntl.ioctl(master_fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
 
 
+def _term_parse_window_size(stdout):
+    """Strictly parse `#{window_width}\\t#{window_height}\\t#{status}` into (cols, pty_rows)
+    including the session's status-line rows. Returns None on any unexpected or out-of-range shape."""
+    line = (stdout or '').rstrip('\r\n')
+    if not line or '\n' in line or '\r' in line:
+        return None
+    parts = line.split('\t')
+    if len(parts) != 3:
+        return None
+    raw_w, raw_h, raw_status = parts
+    if not (raw_w.isascii() and raw_w.isdigit() and raw_h.isascii() and raw_h.isdigit()):
+        return None
+    cols, win_rows = int(raw_w), int(raw_h)
+    if cols <= 0 or win_rows <= 0:
+        return None
+    if raw_status in ('off', '0'):
+        status_rows = 0
+    elif raw_status in ('on', '1'):
+        status_rows = 1
+    elif raw_status.isascii() and raw_status.isdigit() and int(raw_status) <= 5:
+        status_rows = int(raw_status)
+    else:
+        return None
+    rows = win_rows + status_rows
+    if not (TERM_WS_MIN_COLS <= cols <= TERM_WS_MAX_COLS
+            and TERM_WS_MIN_ROWS <= rows <= TERM_WS_MAX_ROWS):
+        return None
+    return cols, rows
+
+
 def _term_is_int(val):
     return isinstance(val, int) and not isinstance(val, bool)
 
