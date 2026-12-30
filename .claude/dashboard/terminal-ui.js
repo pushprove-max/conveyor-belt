@@ -234,6 +234,7 @@
       btnHistoryMore: byId('btn-history-more'),
       btnHistoryClose: byId('btn-history-close'),
       historyNote: byId('history-note'),
+      historyNoteBody: byId('history-note-body'),
       historyError: byId('history-error'),
       historyBody: byId('history-body'),
       btnSbarAttach: byId('btn-sbar-attach'),
@@ -254,43 +255,6 @@
       return { text: '', isMultiline: false };
     }
     return { text, isMultiline: /[\r\n]/.test(text) };
-  }
-
-  function splitLineMatches(line, lowerQuery, qLen) {
-    const lower = line.toLowerCase();
-    const parts = [];
-    let pos = 0;
-    let idx = lower.indexOf(lowerQuery, pos);
-    if (idx === -1) return null;
-    while (idx !== -1) {
-      if (idx > pos) parts.push({ text: line.slice(pos, idx), match: false });
-      parts.push({ text: line.slice(idx, idx + qLen), match: true });
-      pos = idx + qLen;
-      idx = lower.indexOf(lowerQuery, pos);
-    }
-    if (pos < line.length) parts.push({ text: line.slice(pos), match: false });
-    return parts;
-  }
-
-  function filterHistoryLines(lines, query) {
-    if (!Array.isArray(lines) || lines.length === 0) return [];
-    const q = typeof query === 'string' ? query.trim().toLowerCase() : '';
-    const out = [];
-    for (const raw of lines) {
-      const text = typeof raw === 'string' ? raw : String(raw);
-      if (!q) {
-        out.push({ text, parts: [{ text, match: false }] });
-        continue;
-      }
-      const parts = splitLineMatches(text, q, q.length);
-      if (parts) out.push({ text, parts });
-    }
-    return out;
-  }
-
-  function formatHistoryTitle(lineCount) {
-    const n = lineCount === HISTORY_MAX_LINES ? HISTORY_MAX_LINES : HISTORY_DEFAULT_LINES;
-    return `History · Last ${n.toLocaleString('en-US')} lines`;
   }
 
   function exitedBannerText(exitStatus) {
@@ -320,52 +284,6 @@
 
   function endHeading(sessionLabel) {
     return `End ${sessionLabel}?`;
-  }
-
-  function renderHistoryBody(container, emptyText, lines, query) {
-    container.textContent = '';
-    const rows = filterHistoryLines(lines, query);
-    if (rows.length === 0) {
-      const msg = document.createElement('div');
-      msg.className = 'history-empty';
-      const trimmed = (query || '').trim();
-      msg.textContent = trimmed ? `No lines match "${trimmed}".` : emptyText;
-      container.appendChild(msg);
-      return;
-    }
-    const frag = document.createDocumentFragment();
-    rows.forEach((row, i) => {
-      if (i > 0) frag.appendChild(document.createTextNode('\n'));
-      for (const part of row.parts) {
-        if (part.match) {
-          const span = document.createElement('span');
-          span.className = 'hl';
-          span.textContent = part.text;
-          frag.appendChild(span);
-        } else {
-          frag.appendChild(document.createTextNode(part.text));
-        }
-      }
-    });
-    container.appendChild(frag);
-  }
-
-  function renderHistoryEmptyAlt(container, onOpenChat) {
-    container.textContent = '';
-    const msg = document.createElement('div');
-    msg.className = 'history-empty history-empty-alt';
-    const text = document.createElement('div');
-    text.textContent = 'This program keeps its own history';
-    msg.appendChild(text);
-    if (onOpenChat) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn history-open-chat';
-      btn.textContent = 'Open Chat';
-      btn.addEventListener('click', onOpenChat);
-      msg.appendChild(btn);
-    }
-    container.appendChild(msg);
   }
 
   function activeSessionOf(state) {
@@ -532,95 +450,6 @@
     syncBanners(ctx);
   }
 
-  function drawHistory(ctx, emptyOverride) {
-    const { els, ui, actions } = ctx;
-    actions.setText(els.historyTitle, formatHistoryTitle(ui.historyLineCount));
-    const isMax = ui.historyLineCount >= HISTORY_MAX_LINES;
-    els.btnHistoryMore.disabled = isMax || !ui.historyLoaded;
-    actions.setText(els.btnHistoryMore, isMax ? '10,000 lines loaded' : 'Load 10,000 lines');
-    if (ui.historyLoaded && !ui.historyLines.length && ui.historyAlternateOn) {
-      const sid = ui.historySessionId;
-      const session = ctx.state.sessions.find((s) => s.id === sid) || null;
-      const canChat = Boolean(session && session.chatSupported === true && typeof actions.openChat === 'function');
-      renderHistoryEmptyAlt(els.historyBody, canChat ? () => { closeHistory(ctx, false); actions.openChat(sid); } : null);
-      return;
-    }
-    const emptyMsg = typeof emptyOverride === 'string'
-      ? emptyOverride
-      : (ui.historyLoaded ? 'No scrollback lines recorded yet.' : 'Loading terminal history…');
-    renderHistoryBody(els.historyBody, emptyMsg, ui.historyLines, els.historySearch.value);
-  }
-
-  function closeHistory(ctx, restoreFocus) {
-    const { els, ui, state, actions } = ctx;
-    if (!ui.historyOpen && els.historyOv.hidden) return;
-    ui.historyOpen = false;
-    ui.historySessionId = null;
-    ui.historyLineCount = HISTORY_DEFAULT_LINES;
-    ui.historyLines = [];
-    ui.historyLoaded = false;
-    ui.historyAlternateOn = false;
-    ui.historySeq += 1;
-    els.historyOv.hidden = true;
-    els.historyNote.hidden = true;
-    els.historyNote.open = false;
-    actions.setErr(els.historyError, '');
-    actions.syncPanesInert();
-    syncToolbar(ctx);
-    if (!restoreFocus) return;
-    const entry = activeEntryOf(state);
-    if (entry && entry.adapter && shouldFocusTerminal(ctx)) actions.focusEntry(entry);
-    else actions.focusQuiet(els.btnHistory);
-  }
-
-  async function fetchHistory(ctx, sessionId, lineCount) {
-    const { els, ui, state, actions } = ctx;
-    const seq = (ui.historySeq += 1);
-    ui.historySessionId = sessionId;
-    ui.historyLoaded = false;
-    ui.historyAlternateOn = false;
-    els.historyNote.hidden = true;
-    els.historyNote.open = false;
-    actions.setErr(els.historyError, '');
-    drawHistory(ctx);
-    let data;
-    try {
-      data = await actions.fetchJson(`/api/terms/${encodeURIComponent(sessionId)}/history?lines=${lineCount}`);
-    } catch (err) {
-      if (seq !== ui.historySeq || !ui.historyOpen || state.activeId !== sessionId) return;
-      ui.historyLoaded = true;
-      els.historyNote.hidden = true;
-      els.historyNote.open = false;
-      actions.setErr(els.historyError, err && err.message ? err.message : 'Could not load terminal history.');
-      drawHistory(ctx, '');
-      return;
-    }
-    if (seq !== ui.historySeq || !ui.historyOpen || state.activeId !== sessionId) return;
-    ui.historyLineCount = lineCount;
-    ui.historyLines = Array.isArray(data && data.lines) ? data.lines : [];
-    ui.historyLoaded = true;
-    const altOn = Boolean(data && data.alternateOn);
-    ui.historyAlternateOn = altOn;
-    els.historyNote.hidden = !altOn;
-    els.historyNote.open = altOn;
-    drawHistory(ctx);
-  }
-
-  function openHistory(ctx) {
-    const { els, ui, state, actions } = ctx;
-    const session = activeSessionOf(state);
-    if (!state.unlocked || !session) return;
-    clearTouchSelection(ctx);
-    if (els.sendkeyMenu.open) setSendkeyOpen(els, false);
-    if (typeof actions.closeMenus === 'function') actions.closeMenus();
-    ui.historyOpen = true;
-    els.historyOv.hidden = false;
-    actions.syncPanesInert();
-    syncToolbar(ctx);
-    actions.focusQuiet(els.historySearch);
-    fetchHistory(ctx, session.id, HISTORY_DEFAULT_LINES);
-  }
-
   function handleSendkeyClick(ctx, ev) {
     const btn = ev.target && ev.target.closest ? ev.target.closest('.sendkey-btn') : null;
     if (!btn || btn.disabled) return;
@@ -690,7 +519,7 @@
       ui.endSessionId = null;
       actions.setModalState(els.modalEnd, false);
     }
-    if (state.activeId === sid || ui.historySessionId === sid) closeHistory(ctx, false);
+    if (state.activeId === sid || ui.historySessionId === sid) window.DASH_TERM_HISTORY.closeHistory(ctx, false);
     if (notFound && targetEntry && state.activeId === sid) {
       if (!targetEntry.disposed && state.tabs.get(sid) === targetEntry) {
         window.DASH_TERM_STATE.setEntryStatus(targetEntry, 'ended');
@@ -748,24 +577,12 @@
     }
     if (window.DASH_TERM_TOUCHBAR.handleEscape(ctx)) return true;
     if (ctx.ui.historyOpen) {
-      closeHistory(ctx, true);
+      window.DASH_TERM_HISTORY.closeHistory(ctx, true);
       return true;
     }
     if (typeof ctx.actions.handleExtraEscape === 'function' && ctx.actions.handleExtraEscape()) return true;
     if (window.DASH_TERM_FIND.handleEscape(ctx)) return true;
     return false;
-  }
-
-  function wireHistoryEvents(ctx) {
-    const { els, ui } = ctx;
-    els.btnHistory.addEventListener('click', () => openHistory(ctx));
-    els.btnHistoryClose.addEventListener('click', () => closeHistory(ctx, true));
-    els.btnHistoryMore.addEventListener('click', () => {
-      if (ui.historySessionId && ui.historyLineCount < HISTORY_MAX_LINES) {
-        fetchHistory(ctx, ui.historySessionId, HISTORY_MAX_LINES);
-      }
-    });
-    els.historySearch.addEventListener('input', () => drawHistory(ctx));
   }
 
   function wireControlEvents(ctx) {
@@ -787,7 +604,7 @@
     els.panes.addEventListener('paste', (ev) => window.DASH_TERM_PASTE.handlePasteEvent(ctx, ev), true);
     window.DASH_TERM_TOUCHBAR.wireTouchBarEvents(ctx, {
       toggleKeyboard: (entry) => toggleKeyboard(ctx, entry),
-      openHistory: () => openHistory(ctx),
+      openHistory: () => window.DASH_TERM_HISTORY.openHistory(ctx),
     });
     if (typeof window.matchMedia === 'function') {
       const mq = window.matchMedia('(pointer: coarse)');
@@ -855,7 +672,7 @@
     els.btnBannerClose.addEventListener('click', () => {
       const entry = activeEntryOf(state);
       if (!entry) return;
-      closeHistory(ctx, false);
+      window.DASH_TERM_HISTORY.closeHistory(ctx, false);
       actions.removeSession(entry.id);
     });
   }
@@ -869,6 +686,11 @@
       historySeq: 0,
       historyLoaded: false,
       historyAlternateOn: false,
+      historyMode: 'lines',
+      historyEvents: [],
+      historyHasMore: false,
+      historyBeforeCursor: null,
+      historyOlderLoading: false,
       searchOpen: false,
       searchSessionId: null,
       searchMode: null,
@@ -903,10 +725,11 @@
     };
     ctx.actions = Object.assign({}, deps.actions, {
       syncTouchBar: () => syncTouchBar(ctx),
+      syncToolbar: () => syncToolbar(ctx),
     });
     window.DASH_TERM_FIND.wireFindEvents(ctx);
     window.DASH_TERM_PASTEBOX.wirePasteBoxEvents(ctx);
-    wireHistoryEvents(ctx);
+    window.DASH_TERM_HISTORY.wireHistoryEvents(ctx);
     wireControlEvents(ctx);
     wireLifecycleEvents(ctx);
     return {
@@ -914,7 +737,7 @@
       syncTouchBar: () => syncTouchBar(ctx),
       syncFindUi: () => window.DASH_TERM_FIND.syncFindUi(ctx),
       onChatRender: (entry) => window.DASH_TERM_FIND.onChatRender(ctx, entry),
-      closeHistory: (restoreFocus) => closeHistory(ctx, restoreFocus),
+      closeHistory: (restoreFocus) => window.DASH_TERM_HISTORY.closeHistory(ctx, restoreFocus),
       clearModalState: (modalEl) => clearModalState(ctx, modalEl),
       openEndModal: (sessionId) => openEndModal(ctx, sessionId),
       handleEscape: () => handleEscape(ctx),
@@ -986,8 +809,8 @@
     setCtrlArmed,
     setSendkeyOpen,
     splitPasteLines,
-    filterHistoryLines,
-    formatHistoryTitle,
+    filterHistoryLines: (lines, query) => window.DASH_TERM_HISTORY.filterHistoryLines(lines, query),
+    formatHistoryTitle: (lineCount) => window.DASH_TERM_HISTORY.formatHistoryTitle(lineCount),
     effectiveBannerInfo,
     exitedBannerText,
     bannerKindForStatus,

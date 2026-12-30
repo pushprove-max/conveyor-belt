@@ -12,6 +12,7 @@ const STATUS_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-status.js
 const CT_TERM_SRC = ['ct-term-links.js', 'ct-term-prefs.js', 'ct-term-webgl.js', 'ct-term-queue.js', 'ct-term.js'].map((file) =>
   readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8')).join('\n');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
+const TERMINAL_HISTORY_SRC = readFileSync(new URL('../../dashboard/terminal-history.js', import.meta.url), 'utf8');
 const TERMINAL_TOUCHBAR_SRC = readFileSync(new URL('../../dashboard/terminal-touchbar.js', import.meta.url), 'utf8');
 const TERMINAL_UPLOAD_SRC = readFileSync(new URL('../../dashboard/terminal-upload.js', import.meta.url), 'utf8');
 const TERMINAL_PASTE_SRC = readFileSync(new URL('../../dashboard/terminal-paste.js', import.meta.url), 'utf8');
@@ -450,6 +451,7 @@ test('Copy button success/refusal, tap dismiss, scroll tracking, and clearing tr
     vm.runInNewContext(TERMINAL_UPLOAD_SRC, { window: env.window, document: env.doc });
     vm.runInNewContext(TERMINAL_PASTEBOX_SRC, { window: env.window, document: env.doc });
     vm.runInNewContext(TERMINAL_FIND_SRC, { window: env.window, document: env.doc });
+    vm.runInNewContext(TERMINAL_HISTORY_SRC, { window: env.window, document: env.doc });
     vm.runInNewContext(TERMINAL_STATE_SRC, { window: env.window, document: env.doc });
     vm.runInNewContext(TERMINAL_WS_SRC, { window: env.window, document: env.doc });
     const makeBtn = () => {
@@ -492,6 +494,7 @@ test('Copy button success/refusal, tap dismiss, scroll tracking, and clearing tr
       historyTitle: {},
       historySearch: makeBtn(),
       historyNote: { hidden: true, open: false },
+      historyNoteBody: {},
       historyError: { hidden: true },
       historyBody: { textContent: '', appendChild() {} },
       btnSbarAttach: makeBtn(),

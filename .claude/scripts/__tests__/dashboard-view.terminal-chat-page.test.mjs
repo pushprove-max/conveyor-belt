@@ -685,14 +685,24 @@ test('Chat Find Search older messages pages one at a time until match or start, 
   }
 });
 
-// Bug it catches (#4552 D6): History with alternateOn true and no scrollback lines showed a dead empty
-// message with no way to open Chat; non-chat sessions must not offer a broken Open Chat button.
-test('History with alternateOn true and no lines shows Open Chat for chat sessions, hides it for shells, and preserves recorded lines', async () => {
+// Bug it catches (#4591): History was empty on alternate-screen CLIs with Chat (e.g. Claude Code),
+// leaving search and Load 10,000 lines non-functional, and failed to hide those controls for non-chat programs.
+test('History shows plain-text conversation with Load earlier for alternate-screen chat sessions, hides controls without Chat, and preserves scrollback', async () => {
   const sessions = [
-    sessionRow({ id: 'ct-chat', label: 'chat session', chatSupported: true }),
+    sessionRow({ id: 'ct-chat', cli: 'claude', label: 'chat session', chatSupported: true }),
     sessionRow({ id: 'ct-shell', kind: 'shell-local', cli: 'shell', label: 'shell session', chatSupported: false }),
-    sessionRow({ id: 'ct-lines', label: 'lines session', chatSupported: true }),
+    sessionRow({ id: 'ct-lines', cli: 'claude', label: 'lines session', chatSupported: true }),
   ];
+  let olderCalls = 0;
+  const tailEvents = [
+    { id: 'e2', kind: 'user', rev: 1, role: 'user', ts: '2026-12-30T14:31:00Z', text: 'check <img src=x onerror=alert(1)>' },
+    { id: 'e3', kind: 'assistant', rev: 1, role: 'assistant', ts: '2026-12-30T14:32:00Z', text: 'newest reply' },
+    { id: 't1', kind: 'tool', rev: 2, role: 'assistant', ts: '2026-12-30T14:32:10Z', tool: 'Bash', label: 'ls', input: { command: 'ls -1' }, output: 'alpha.txt' },
+  ];
+  const olderEvents = [
+    { id: 'e1', kind: 'user', rev: 1, role: 'user', ts: '2026-12-30T14:00:00Z', text: 'older needleword question' },
+  ];
+  const chatCalls = [];
   const page = await bootTerminalPage({
     width: 1280,
     url: 'http://127.0.0.1:8787/terminal?session=ct-chat&view=terminal',
@@ -708,54 +718,126 @@ test('History with alternateOn true and no lines shows Open Chat for chat sessio
       if (u === '/api/terms/ct-lines/history?lines=2000') {
         return jsonResp({ lines: ['recorded line one'], historySize: 1, alternateOn: true });
       }
-      if (u.includes('/chat?')) {
-        return jsonResp({ source: 'claude', cursor: 'c1', reset: false, hasMore: false, beforeCursor: null, events: makeEvents(0, 1) });
+      if (u.startsWith('/api/terms/ct-chat/chat?')) {
+        chatCalls.push(u);
+        if (u.endsWith('tail=1')) {
+          return jsonResp({ source: 'claude', cursor: 'c2', reset: false, hasMore: true, beforeCursor: 'cur-1', events: tailEvents });
+        }
+        if (u.endsWith('before=cur-1')) {
+          olderCalls += 1;
+          if (olderCalls === 1) return jsonResp('chat-temp-fail', 502);
+          return jsonResp({ source: 'claude', cursor: 'c2', reset: false, hasMore: false, beforeCursor: null, events: olderEvents });
+        }
       }
       return jsonResp({}, 404);
     },
   });
   try {
-    const { doc } = page;
+    const { doc, w } = page;
     await settle();
     await settle();
     const body = doc.getElementById('history-body');
+    const title = doc.getElementById('history-title');
+    const note = doc.getElementById('history-note');
+    const noteBody = doc.getElementById('history-note-body');
+    const search = doc.getElementById('history-search');
+    const moreBtn = doc.getElementById('btn-history-more');
+    const errBox = doc.getElementById('history-error');
 
-    // Chat session with alternateOn true and no lines -> shows text and Open Chat button.
+    // Chat session with alternateOn true and no lines -> shows conversation as plain text with Load earlier.
+    let fakeScrollHeight = 400;
+    Object.defineProperty(body, 'scrollHeight', { configurable: true, get: () => fakeScrollHeight });
     doc.getElementById('btn-history').click();
     await settle();
-    assert.match(body.textContent, /This program keeps its own history/);
-    const openChatBtn = body.querySelector('.history-open-chat');
-    assert.ok(openChatBtn, 'Open Chat button must appear for chat-supported session');
-    assert.equal(openChatBtn.textContent, 'Open Chat');
-
-    // Clicking Open Chat closes History and opens Chat for ct-chat.
-    openChatBtn.click();
     await settle();
-    await settle();
-    assert.equal(doc.getElementById('history-ov').hidden, true);
-    assert.equal(doc.getElementById('pane-host').hasAttribute('inert'), false);
-    const chatPane = doc.querySelector('.pane[data-session-id="ct-chat"]');
-    assert.ok(chatPane.classList.contains('is-chat-open'));
-    assert.equal(chatPane.querySelectorAll('[data-ev-id]').length, 1);
+    assert.equal(title.textContent, 'History · Conversation');
+    assert.equal(note.hidden, false);
+    assert.equal(note.open, true);
+    assert.equal(noteBody.textContent, 'This CLI keeps no terminal lines, so History shows the conversation.');
+    assert.equal(search.hidden, false);
+    assert.equal(moreBtn.hidden, false);
+    assert.equal(moreBtn.textContent, 'Load earlier');
+    assert.equal(moreBtn.disabled, false);
+    assert.equal(body.scrollTop, 400);
+    assert.equal(body.querySelectorAll('img').length, 0);
+    assert.match(body.textContent, /<img src=x onerror=alert\(1\)>/);
+    assert.match(body.textContent, /Bash: ls -1\nalpha\.txt/);
+    assert.ok(body.textContent.indexOf('check <img') < body.textContent.indexOf('newest reply'));
+    assert.ok(body.textContent.indexOf('newest reply') < body.textContent.indexOf('Bash: ls -1'));
 
-    // Non-chat shell with alternateOn true and no lines -> shows text without Open Chat.
+    // Failed Load earlier keeps loaded conversation messages and leaves the button enabled for retry.
+    body.scrollTop = 120;
+    // Bug it catches (E2): typing in search or clicking Load earlier reopened the collapsed notice.
+    note.open = false;
+    moreBtn.click();
+    await settle();
+    assert.equal(note.open, false);
+    assert.equal(errBox.hidden, false);
+    assert.match(errBox.textContent, /chat-temp-fail/);
+    assert.match(body.textContent, /newest reply/);
+    assert.equal(moreBtn.disabled, false);
+    assert.equal(moreBtn.textContent, 'Load earlier');
+    assert.equal(body.scrollTop, 120);
+
+    // Retry Load earlier prepends older messages, preserves scroll position, disables when hasMore is false,
+    // keeps the collapsed notice closed, and search highlights older words.
+    const origAppendChild = body.appendChild.bind(body);
+    body.appendChild = (node) => {
+      if (node && String(node.textContent || '').includes('older needleword question')) fakeScrollHeight = 650;
+      return origAppendChild(node);
+    };
+    moreBtn.click();
+    await settle();
+    body.appendChild = origAppendChild;
+    assert.equal(note.open, false);
+    assert.equal(errBox.hidden, true);
+    assert.equal(moreBtn.disabled, true);
+    assert.equal(body.scrollTop, 370);
+    assert.ok(body.textContent.indexOf('older needleword question') < body.textContent.indexOf('check <img'));
+    search.value = 'needleword';
+    search.dispatchEvent(new w.Event('input'));
+    assert.equal(note.open, false);
+    assert.equal(body.querySelectorAll('span.hl').length, 1);
+    assert.equal(body.querySelector('span.hl').textContent, 'needleword');
+    search.value = '';
+    search.dispatchEvent(new w.Event('input'));
+    doc.getElementById('btn-history-close').click();
+
+    // Non-chat shell with alternateOn true and no lines -> shows text and hides search and load button.
     doc.querySelector('#srail-list .sitem[data-session-id="ct-shell"]').click();
     await settle();
     await settle();
     doc.getElementById('btn-history').click();
     await settle();
-    assert.match(body.textContent, /This program keeps its own history/);
-    assert.equal(body.querySelector('.history-open-chat'), null);
+    assert.equal(body.textContent, 'This program keeps its own history');
+    assert.equal(search.hidden, true);
+    assert.equal(moreBtn.hidden, true);
+    assert.equal(note.hidden, true);
     doc.getElementById('btn-history-close').click();
 
-    // Session with recorded lines and alternateOn true -> still renders those lines.
+    // Session with recorded lines and alternateOn true -> still renders scrollback lines and restores controls.
+    const chatCallsBeforeLines = chatCalls.length;
     doc.querySelector('#srail-list .sitem[data-session-id="ct-lines"]').click();
     await settle();
     await settle();
     doc.getElementById('btn-history').click();
     await settle();
+    assert.equal(title.textContent, 'History · Last 2,000 lines');
+    assert.equal(search.hidden, false);
+    assert.equal(moreBtn.hidden, false);
+    assert.equal(moreBtn.textContent, 'Load 10,000 lines');
+    assert.equal(note.hidden, false);
+    assert.equal(note.open, true);
+    assert.match(noteBody.textContent, /alternate screen/i);
     assert.match(body.textContent, /recorded line one/);
     assert.doesNotMatch(body.textContent, /This program keeps its own history/);
+    assert.equal(chatCalls.length, chatCallsBeforeLines);
+    // Bug it catches (E2): typing in scrollback search reopened the collapsed alternate-screen notice.
+    note.open = false;
+    search.value = 'recorded';
+    search.dispatchEvent(new w.Event('input'));
+    assert.equal(note.open, false);
+    assert.equal(body.querySelectorAll('span.hl').length, 1);
   } finally {
     page.close();
   }
