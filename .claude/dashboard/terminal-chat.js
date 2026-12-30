@@ -347,6 +347,7 @@
       onSendFailed: (entry, pendingId) => removePendingMessage(entry, pendingId),
       onAgentTurnState: (entry, st, healthy) => markPendingTurnState(entry, st, healthy),
       onAfterSend: (entry) => refreshSoon(entry),
+      onQueueChange: (entry) => { if (typeof actions.onChatStatusChange === 'function') actions.onChatStatusChange(entry); },
       onInputResize: (entry) => {
         if (entry && entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
       },
@@ -388,6 +389,7 @@
         events: [],
         pending: [],
         pendingSeq: 0,
+        usage: null,
         sendWorking: null,
         fastPollUntil: 0,
         fastPollsLeft: 0,
@@ -625,11 +627,13 @@
             if (chat.composer && typeof data.paneId === 'string' && data.paneId) chat.composer.paneId = data.paneId;
             if (chat.openFolds) chat.openFolds.clear();
             chat.events = Array.isArray(data.events) ? data.events.slice() : [];
+            chat.usage = data.usage && typeof data.usage === 'object' ? data.usage : null;
             if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
             chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : null;
             chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
             chat.tailFollow = true;
             renderChat(entry);
+            if (typeof actions.onChatStatusChange === 'function') actions.onChatStatusChange(entry);
             if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) promptDock.applyPrompt(entry, data.prompt);
             clearSendWorkingIfNewer(entry);
             if (composer) composer.syncAgentState(entry);
@@ -687,11 +691,13 @@
           chat.errBanner.hidden = false;
         }
         renderChat(entry);
+        if (typeof actions.onChatStatusChange === 'function') actions.onChatStatusChange(entry);
         if (kind !== 'chat-unsupported') scheduleNextPoll(entry);
         return;
       }
       if (seq !== chat.pollSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return;
       if (!state.unlocked || state.unloading) { chat.pollInFlight = false; return; }
+      const prevErr = !chat.errBanner.hidden || chat.emptyReason === 'chat-unsupported';
       chat.loadedOnce = true;
       chat.emptyReason = null;
       chat.errBanner.hidden = true;
@@ -701,6 +707,9 @@
           chat.composer.paneId = data.paneId;
         }
         const isReset = Boolean(data.reset);
+        const prevUsage = chat.usage;
+        if (data.usage && typeof data.usage === 'object') chat.usage = data.usage;
+        else if (isReset) chat.usage = null;
         const nextEvents = mergeChatEvents(chat.events, data.events, isReset);
         if (isReset || !hadCursor) {
           if (isReset) {
@@ -724,6 +733,7 @@
           || (Array.isArray(data.events) && data.events.length > 0) || (!chat.events.length && !chat.pending.length);
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
         if (changed) renderChat(entry);
+        if (isReset || prevErr || prevUsage !== chat.usage) actions.onChatStatusChange?.(entry);
         if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) {
           promptDock.applyPrompt(entry, data.prompt);
         }
@@ -806,6 +816,7 @@
       syncToggles();
       if (typeof actions.syncTouchBar === 'function') actions.syncTouchBar();
       if (changed && typeof actions.onChatModeChange === 'function') actions.onChatModeChange(entry);
+      if (changed && typeof actions.onChatStatusChange === 'function') actions.onChatStatusChange(entry);
       if (next === 'terminal' && changed) {
         if (typeof actions.fitAndResize === 'function') actions.fitAndResize(entry);
         if (!state.openModal && state.activeId === id) {
@@ -896,6 +907,7 @@
       disposeEntry: (entry) => {
         stopPolling(entry);
         clearSendWorking(entry);
+        window.DASH_TERM_CHAT_STATUS?.onDispose(entry);
         if (entry.chat && entry.chat.resizeObserver) {
           entry.chat.resizeObserver.disconnect();
           entry.chat.resizeObserver = null;
@@ -933,6 +945,10 @@
           olderError: Boolean(chat.olderError),
           loadedOnce: Boolean(chat.loadedOnce),
         };
+      },
+      getStatusInfo: (id) => {
+        const entry = state.tabs.get(id);
+        return entry ? (window.DASH_TERM_CHAT_STATUS?.readChatInfo(entry, state, entry.status) || null) : null;
       },
       loadOlderPage: (id) => {
         const entry = state.tabs.get(id);

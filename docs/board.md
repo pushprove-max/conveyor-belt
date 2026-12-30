@@ -478,8 +478,14 @@ shows the host name, **remote** or **local**.
   visible height above the keyboard), scrolls inside after that, and returns to its first height after you send or clear
   the text. On desktop, press `Enter` outside IME composition to send, or `Shift+Enter` to add a line break. On touch
   screens, `Enter` starts a new line and **Send** sends. `Ctrl+Enter` and `Cmd+Enter` always send. On phones, Chat
-  uses the system keyboard directly, shows `View only size: your desktop keeps its own size`, and hides the terminal
-  touch bar until you select **Term**.
+  uses the system keyboard directly and hides the terminal touch bar until you select **Term**.
+- In Chat mode, the bottom status line replaces the terminal size and `xterm.js` readout. The left side shows the status
+  dot and state word (`Done`, `Working`, `Waiting`, `Disconnected`, `Exited`, or `Ready`), the current note or
+  relative age (with a live elapsed timer while the agent works), and a queued message count when follow-ups wait. The
+  right side shows the model (or CLI name) and effort, the permission mode chip, a context meter when usage data is
+  present (amber from 65% and red from 80%), the transcript sync state (`Live` or `Paused`), and **End**. On screens
+  960 px wide or less, the permission mode chip and token totals hide. On screens 720 px wide or less, the effort and
+  sync chip also hide. The terminal passive resize note stays hidden in Chat mode.
 - Attach files with **+ Attach** (**+ Photo / File** on phones), drag-and-drop onto the Chat pane, or clipboard image
   paste. Chat stages attachments as removable pills (with whole previews up to 96 px high for images and videos) and
   sends them through `/api/terms/<id>/chat/send`. Each picture path is pasted by itself with a trailing space

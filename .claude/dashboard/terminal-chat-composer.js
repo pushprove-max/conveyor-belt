@@ -148,6 +148,7 @@
       error: '',
       status: '',
       paneId: null,
+      lastQueuedCount: 0,
       dom: null,
     };
   }
@@ -164,7 +165,7 @@
   function createTermChatComposer(deps) {
     const {
       state, actions, sessionOf, isChatOpen, agentStateOf, isSendWorking, openLightbox,
-      onSendStart, onSendAccepted, onSendFailed, onAfterSend, onInputResize, onAgentTurnState,
+      onSendStart, onSendAccepted, onSendFailed, onAfterSend, onInputResize, onAgentTurnState, onQueueChange,
     } = deps;
 
     function isEffectivelyWorking(entry) {
@@ -587,10 +588,14 @@
       dom.submitBtn.disabled = !writable || !canSubmit;
       dom.submitBtn.title = '';
 
-      dom.passiveNote.hidden = !(phone && entry.passive);
+      dom.passiveNote.hidden = true;
 
       renderPills(entry, dom);
       renderQueue(entry, dom);
+      if (c.lastQueuedCount !== c.queued.length) {
+        c.lastQueuedCount = c.queued.length;
+        if (typeof onQueueChange === 'function') onQueueChange(entry);
+      }
     }
 
     function openAttach(entry) {
