@@ -245,6 +245,71 @@ def _backoff_applies(kept, email_sig):
     return kept_sig is None or kept_sig == email_sig
 
 
+def _valid_reading(reading, email_sig, *, require_sig=False):
+    """Return (body, body_at) when `reading` has a dict body, numeric timestamp, and matches `email_sig`."""
+    if isinstance(reading, tuple) and len(reading) == 2:
+        body, at = reading
+        return (body, at) if isinstance(body, dict) and _num(at) else (None, None)
+    if not isinstance(reading, dict):
+        return None, None
+    if require_sig:
+        if not _kept_body_same_login(reading, email_sig):
+            return None, None
+    elif "emailSig" in reading and reading["emailSig"] != email_sig:
+        return None, None
+    body, at = reading.get("body"), reading.get("bodyAt")
+    return (body, at) if isinstance(body, dict) and _num(at) else (None, None)
+
+
+def _is_fresh(body_at, now):
+    return body_at is not None and -60 <= now - body_at < ACCOUNT_TTL
+
+
+def choose_reading(now, *, email_sig=None, kept=None, event=None, shared=None, host=None, deadline=None):
+    """Choose the newest valid reading of one login without reading files or sending requests.
+
+    Returns {body, bodyAt, source, error, fresh, inBackoff, next, mayFetch}.
+    """
+    kept_rec = kept if isinstance(kept, dict) else {}
+    shared_rec = shared if isinstance(shared, dict) else {}
+    deadline_rec = deadline if isinstance(deadline, dict) else {}
+    # Tie-break order matches existing callers: shared > event > kept > host.
+    best_source = best_body = best_at = None
+    for name, raw, require_sig in (
+        ("host", host, False),
+        ("kept", kept_rec, True),
+        ("event", event, False),
+        ("shared", shared_rec, False),
+    ):
+        body, at = _valid_reading(raw, email_sig, require_sig=require_sig)
+        if body is not None and (best_at is None or at >= best_at):
+            best_source, best_body, best_at = name, body, at
+    in_429 = _backoff_applies(deadline_rec, email_sig) and in_backoff(deadline_rec, now)
+    fresh = _is_fresh(best_at, now)
+    shared_ok = "emailSig" not in shared_rec or shared_rec["emailSig"] == email_sig
+    # Drop old kept errors on a fresh local card event (outside 429 backoff); keep real local errors over other newer
+    # readings and drop "not read yet" when any source supplied a reading.
+    keep_kept_err = not (best_source == "event" and fresh and not in_429)
+    local_err = None
+    if shared_ok and isinstance(shared_rec.get("error"), str) and shared_rec["error"]:
+        local_err = shared_rec["error"]
+    elif keep_kept_err and _backoff_applies(kept_rec, email_sig) and isinstance(kept_rec.get("error"), str) and kept_rec["error"]:
+        local_err = kept_rec["error"]
+    elif in_429:
+        local_err = deadline_rec["error"]
+    error = None if best_body is not None and local_err == "not read yet" else local_err
+    return {
+        "body": best_body,
+        "bodyAt": best_at,
+        "source": best_source,
+        "error": error,
+        "fresh": fresh,
+        "inBackoff": in_429,
+        "next": deadline_rec.get("next") if in_429 else None,
+        "mayFetch": not fresh and not in_429,
+    }
+
+
 def fetch(folder=None, cache_dir=None):
     import dashboard_limit_probes as _probes
 
@@ -254,15 +319,10 @@ def fetch(folder=None, cache_dir=None):
     email_sig = _email_sig(account.get("email"))
     now = time.time()
     cache, kept = account_cache(cache_dir, account["folder"]) if cache_dir else (None, {})
-    ev_body, ev_at = _probes.card_rate_limit(account["folder"], now, email=account.get("email"))
-    kept_same = _kept_body_same_login(kept, email_sig)
-    kept_body = kept.get("body") if kept_same and isinstance(kept.get("body"), dict) else None
-    kept_at = kept.get("bodyAt") if kept_body is not None and isinstance(kept.get("bodyAt"), (int, float)) else 0
-    if ev_body is not None and -60 <= now - ev_at < ACCOUNT_TTL:
-        if kept_body is not None and kept_at > ev_at:
-            json.dump({**kept_body, "account": account, "readAt": iso_precise(kept_at)}, sys.stdout)
-        else:
-            json.dump({**ev_body, "account": account, "readAt": iso_precise(ev_at)}, sys.stdout)
+    ev = _probes.card_rate_limit(account["folder"], now, email=account.get("email"))
+    picked = choose_reading(now, email_sig=email_sig, kept=kept, event=ev, deadline=kept if cache_dir else None)
+    if picked["fresh"]:
+        json.dump({**picked["body"], "account": account, "readAt": iso_precise(picked["bodyAt"])}, sys.stdout)
         return 0
     # With a cache folder (dashboard.sh's), the account's 429 deadline is the one accounts() keeps for it
     # (account_reading()), whichever of the two was refused: dashboard.sh drops its own deadline on a switch, so an
@@ -270,11 +330,11 @@ def fetch(folder=None, cache_dir=None):
     # its kept `next`, one with no (or a malformed) Retry-After too (note() keeps ACCOUNT_TTL for it). Any other failed
     # read (a network error, no login token) is not: it says nothing of the endpoint's wait, and honoured it kept the
     # guard's fresh read after a card lands, and the Foreman's watcher's polls, from asking once the cause was gone.
-    if cache_dir and _backoff_applies(kept, email_sig) and in_backoff(kept, now):
-        err = re.sub(r"; retry after [0-9]+ s$", "", kept["error"])
+    if cache_dir and picked["inBackoff"]:
+        err = re.sub(r"; retry after [0-9]+ s$", "", picked["error"])
         # Rounded down, never to 0 (dashboard.sh reads 0 as no wait named): cached() adds it to NOW, the whole
         # second the collect began in, so the kept retry-at is never past the deadline's own second.
-        print(f"{err}; retry after {max(1, math.floor(kept['next'] - now))} s", file=sys.stderr)
+        print(f"{err}; retry after {max(1, math.floor(picked['next'] - now))} s", file=sys.stderr)
         return 1
     body, why = usage(account["folder"])
     if cache_dir:
@@ -579,32 +639,26 @@ def accounts(cache_dir, now, usage_file=None):
     except OSError:
         common = ""
     sids = foreman_sessions(host, os.path.dirname(common) if common else os.path.dirname(os.path.dirname(here)))
+    import dashboard_limit_probes as _probes
+
     # The folder fetch() reads (active_folder() over config_folders(), as `dashboard_limit.py account` names it).
     shared = active_folder()["folder"] if usage_file else None
     readings = collected_usage().get("claude", {})
     out = []
     for folder, _ in found:
         email = account_email(metadata(folder))
+        email_sig = _email_sig(email)
         host = readings.get(email)
+        ev = _probes.card_rate_limit(folder, now, email=email)
         if folder == shared:
-            kept = shared_reading(usage_file, folder)
-        elif host and now - host["bodyAt"] < ACCOUNT_TTL:
-            _, kept = account_cache(cache_dir, folder)
+            picked = choose_reading(now, email_sig=email_sig, shared=shared_reading(usage_file, folder), event=ev, host=host)
         else:
-            kept = account_reading(cache_dir, folder, now)
-        if folder == shared or (host and now - host["bodyAt"] < ACCOUNT_TTL):
-            import dashboard_limit_probes as _probes
-
-            ev_body, ev_at = _probes.card_rate_limit(folder, now, email=email)
-            if ev_body is not None and ev_at > (kept.get("bodyAt") or 0):
-                local_err = kept.get("error")
-                kept = {**kept, "body": ev_body, "bodyAt": ev_at,
-                        "error": local_err if local_err and local_err != "not read yet" else None}
-        if host and host["bodyAt"] > (kept.get("bodyAt") or 0):
-            # A newer reading from the build machine must not hide this machine's login/refresh error (e.g. HTTP 401).
-            local_err = kept.get("error")
-            kept = {**host, "error": local_err} if local_err and local_err != "not read yet" else host
-        body = kept.get("body") if isinstance(kept.get("body"), dict) else {}
+            _, kept = account_cache(cache_dir, folder)
+            picked = choose_reading(now, email_sig=email_sig, kept=kept, event=ev, host=host, deadline=kept)
+            if picked["mayFetch"]:
+                kept = account_reading(cache_dir, folder, now)
+                picked = choose_reading(now, email_sig=email_sig, kept=kept, event=ev, host=host, deadline=kept)
+        body = picked["body"] or {}
         seven, five = body.get("seven_day") or {}, body.get("five_hour") or {}
         num = lambda v: v if isinstance(v, (int, float)) else None
         # A profile folder is <root>/<name>/home: its name is the profile's.
@@ -616,8 +670,8 @@ def accounts(cache_dir, now, usage_file=None):
                     "foreman": any(glob.glob(os.path.join(glob.escape(folder), "projects", "*", sid + ".jsonl")) for sid in sids),
                     "usedPct": num(seven.get("utilization")), "resetsAt": seven.get("resets_at") if isinstance(seven.get("resets_at"), str) else None,
                     "fiveHourPct": num(five.get("utilization")),
-                    "readAt": iso_precise(kept["bodyAt"]) if body and isinstance(kept.get("bodyAt"), (int, float)) else None,
-                    "error": kept.get("error")})
+                    "readAt": iso_precise(picked["bodyAt"]) if body and _num(picked["bodyAt"]) else None,
+                    "error": picked["error"]})
     return out
 
 
@@ -653,23 +707,21 @@ def account_reading(cache_dir, folder, now):
     email = account_email(metadata(folder))
     email_sig = _email_sig(email)
     cache, kept = account_cache(cache_dir, folder)
-    ev_body, ev_at = _probes.card_rate_limit(folder, now, email=email)
-    kept_same = _kept_body_same_login(kept, email_sig)
-    kept_body = kept.get("body") if kept_same and isinstance(kept.get("body"), dict) else None
-    kept_at = kept.get("bodyAt") if kept_body is not None and isinstance(kept.get("bodyAt"), (int, float)) else 0
-    if ev_body is not None and -60 <= now - ev_at < ACCOUNT_TTL:
-        if kept_body is not None and kept_at > ev_at:
-            return kept
-        return {"at": now, "next": ev_at + ACCOUNT_TTL, "body": ev_body, "bodyAt": ev_at, "error": None}
-    if (kept_same or (_backoff_applies(kept, email_sig) and in_backoff(kept, now))) \
-            and isinstance(kept.get("next"), (int, float)) and now < kept["next"]:
-        if ev_body is not None and ev_at > kept_at:
-            return {**kept, "body": ev_body, "bodyAt": ev_at}
-        return kept if kept_same else {**kept, "body": None, "bodyAt": None}
+    ev = _probes.card_rate_limit(folder, now, email=email)
+    picked = choose_reading(now, email_sig=email_sig, kept=kept, event=ev, deadline=kept)
+    if not picked["mayFetch"]:
+        if picked["body"] is not None:
+            if picked["source"] == "kept":
+                return kept
+            if picked["inBackoff"]:
+                return {**kept, "body": picked["body"], "bodyAt": picked["bodyAt"], "error": picked["error"]}
+            return {"at": now, "next": picked["bodyAt"] + ACCOUNT_TTL,
+                    "body": picked["body"], "bodyAt": picked["bodyAt"], "error": picked["error"]}
+        return {**kept, "body": None, "bodyAt": None, "error": picked["error"]}
     new = note(cache, kept, now, *usage(folder), email_sig=email_sig)
-    new_at = new.get("bodyAt") if isinstance(new.get("bodyAt"), (int, float)) else 0
-    if ev_body is not None and ev_at > new_at:
-        return {**new, "body": ev_body, "bodyAt": ev_at}
+    after = choose_reading(now, email_sig=email_sig, kept=new, event=ev, deadline=new)
+    if after["source"] == "event":
+        return {**new, "body": after["body"], "bodyAt": after["bodyAt"], "error": after["error"]}
     return new
 
 
