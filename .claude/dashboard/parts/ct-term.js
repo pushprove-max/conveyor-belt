@@ -396,6 +396,7 @@
       const seq = encodeMouseWheel(state, scrollUp ? 64 : 65, cell.col, cell.screenRow);
       if (seq) {
         for (let i = 0; i < steps; i += 1) notifySet(state.inputListeners, seq);
+        if (scrollUp && typeof state.deps.onMouseScrollUp === 'function') state.deps.onMouseScrollUp();
       }
     } else if (typeof term.scrollLines === 'function') {
       const delta = scrollUp ? -1 : 1;
@@ -434,6 +435,8 @@
       findTouchById,
       trackDomListener,
       onLatest: () => notifySet(state.latestListeners),
+      onExitCopyMode: () => state.deps.onExitCopyMode?.(),
+      canCopyModeWrite: () => Boolean(state.deps.canWrite?.()),
     });
   }
 
@@ -899,7 +902,7 @@
       searchAddon: null, searchResultsSub: null, imageAddon: null, ligaturesAddon: null, LigaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null, copyOnSelect: false, getLinkAtEvent: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,
-      pendingUserInput: false, inputMode: '', followPaused: false,
+      pendingUserInput: false, inputMode: '', followPaused: false, copyMode: false,
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
       osc52: null, mainKittyStack: [], altKittyStack: [], altScreen: false, sgrMouse: false, modifyOtherKeys: 0,
       touch: { timer: null, id: null, active: false, scrolling: false, tapClear: false, startX: 0, startY: 0, lastScrollY: 0 },
@@ -934,6 +937,7 @@
       getCursorMetrics: () => readCursorMetrics(state),
       scrollToBottom: () => { if (!state.disposed && state.term?.scrollToBottom) state.term.scrollToBottom(); },
       setFollowPaused: (paused) => { state.followPaused = Boolean(paused); state.touchSelect?.syncLatest?.(); },
+      setCopyMode: (on) => { state.copyMode = Boolean(on); state.touchSelect?.syncLatest?.(); },
       resize: (cols, rows) => resizeAdapter(state, cols, rows),
       refresh: () => { if (!state.disposed && state.term?.refresh) state.term.refresh(0, Math.max(0, state.rows - 1)); },
       fit: () => fitAdapter(state),

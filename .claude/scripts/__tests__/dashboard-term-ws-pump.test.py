@@ -656,6 +656,135 @@ class TermWsPumpUnitTests(unittest.TestCase):
         self.assertEqual(json.loads(evs[0].data), {'type': 'error', 'message': 'Could not read terminal window size.'})
         self.assertEqual((type(evs[1]), evs[1].code), (ws_events.CloseConnection, 1011))
 
+    def test_copy_mode_control_allowlist_idle_tracking_stop_and_grant(self):
+        # Bug (#4550 slice 1): idle WS made copy-mode calls, tracking kept polling after copy mode ended
+        # or mouse-mode programs showed ↓ Latest, or revoked grants bypassed _require_grant on exitCopyMode.
+        self.assertEqual(ds._term_parse_control_msg('{"type":"copyModeTrack"}'), ('copyModeTrack', None))
+        self.assertEqual(ds._term_parse_control_msg('{"type":"exitCopyMode"}'), ('exitCopyMode', None))
+        for bad in ('{"type":"copyModeTrack","extra":1}', '{"type":"exitCopyMode","x":true}'):
+            self.assertEqual(ds._term_parse_control_msg(bad)[0], None)
+
+        self.assertEqual(ds._term_parse_copy_mode_status('copy-mode\t0\n'), (True, False))
+        self.assertEqual(ds._term_parse_copy_mode_status('\t1\n'), (False, True))
+        self.assertEqual(ds._term_parse_copy_mode_status('tree-mode\t0\n'), (False, False))
+        for bad_out in ('', 'copy-mode\n', 'copy-mode\t2\n', 'copy-mode\t0\nextra\n'):
+            self.assertIsNone(ds._term_parse_copy_mode_status(bad_out), f'expected None for {bad_out!r}')
+
+        def drain_msgs(pump, cli_ws):
+            raw = bytes(pump.ws_out)
+            pump.ws_out.clear()
+            if not raw:
+                return []
+            cli_ws.receive_data(raw)
+            return [json.loads(e.data) for e in cli_ws.events() if isinstance(e, ws_events.TextMessage)]
+
+        # 1. Idle pump makes zero copy-mode calls.
+        sid = 'ct-copymode001'
+        pump, _, cli_ws, _ = self._new_pump(sid)
+        with mock.patch.object(pump, '_grant_ok', return_value=True), \
+                mock.patch.object(ds._term, 'term_copy_mode_status', side_effect=AssertionError('idle call')):
+            pump._check_timers(time.monotonic() + 10.0)
+        self.assertIsNone(pump.next_copy_check)
+
+        # 2. Revoked grant closes 1008 on both copyModeTrack and exitCopyMode without touching tmux.
+        for frame in ('{"type":"copyModeTrack"}', '{"type":"exitCopyMode"}'):
+            gp, _, gws, _ = self._new_pump(sid)
+            with mock.patch.object(gp, '_grant_ok', return_value=False), \
+                    mock.patch.object(ds._term, 'term_exit_copy_mode', side_effect=AssertionError('no tmux')), \
+                    mock.patch.object(ds._term, 'term_copy_mode_status', side_effect=AssertionError('no tmux')):
+                gp._handle_control(frame)
+            self.assertTrue(gp.closing)
+            self.assertEqual(gp.close_reason, 'grant-revoked')
+            gws.receive_data(bytes(gp.ws_out))
+            self.assertEqual(next(iter(gws.events())).code, 1008)
+
+        # 3. Swipe enters copy mode -> emits true; leaving by another means -> emits false and stops tracking.
+        with mock.patch.object(pump, '_grant_ok', return_value=True):
+            pump._handle_control('{"type":"copyModeTrack"}')
+        self.assertTrue(pump._copy_track_active)
+        self.assertIsNotNone(pump.next_copy_check)
+        pump._apply_copy_probe((True, False), False, 1.0)
+        self.assertEqual(drain_msgs(pump, cli_ws), [{'type': 'copyMode', 'inMode': True}])
+        self.assertTrue(pump._copy_track_active)
+        pump._apply_copy_probe((False, False), False, 1.5)
+        self.assertEqual(drain_msgs(pump, cli_ws), [{'type': 'copyMode', 'inMode': False}])
+        self.assertFalse(pump._copy_track_active)
+        self.assertIsNone(pump.next_copy_check)
+
+        # 4. Program with mouse_any_flag=1 stops tracking immediately with no copyMode:true frame.
+        pump._start_copy_mode_track(2.0)
+        pump._apply_copy_probe((False, True), False, 2.2)
+        self.assertEqual(drain_msgs(pump, cli_ws), [])
+        self.assertFalse(pump._copy_track_active)
+        self.assertIsNone(pump.next_copy_check)
+
+        # 5. exitCopyMode bumps generation so a stale in-flight read probe cannot resurrect copyMode:true.
+        pump._apply_copy_probe((True, False), False, 3.0)
+        self.assertEqual(drain_msgs(pump, cli_ws), [{'type': 'copyMode', 'inMode': True}])
+        stale_gen = pump._copy_probe_gen
+        released = threading.Event()
+        with mock.patch.object(pump, '_grant_ok', return_value=True), \
+                mock.patch.object(ds._term, 'term_exit_copy_mode', side_effect=lambda _: (released.set(), (False, False))[1]):
+            pump._handle_control('{"type":"exitCopyMode"}')
+            self.assertTrue(released.wait(timeout=2.0))
+            pump._copy_exit_thread.join(timeout=2.0)
+        with mock.patch.object(ds._term, 'term_copy_mode_status', return_value=(True, False)) as m_stale:
+            pump._run_copy_probe(stale_gen, False)
+        m_stale.assert_called_once_with(sid)
+        pump._check_copy_mode(3.1)
+        self.assertEqual(drain_msgs(pump, cli_ws), [{'type': 'copyMode', 'inMode': False}])
+        self.assertFalse(pump._copy_mode)
+        self.assertFalse(pump._copy_track_active)
+        self.assertIsNone(pump.next_copy_check)
+
+    def test_large_user_input_paste_and_8kib_control_caps(self):
+        # Bug (#3756 D5): 8 KiB text cap closed large userInput pastes with 1009; resize/ack/ping stay capped at 8 KiB.
+        sid = 'ct-0123456789ab'
+        for payload, want_len in (('a' * ds.TERM_WS_MAX_PTY_IN, ds.TERM_WS_MAX_PTY_IN),
+                                  ('\x1b' * ds.TERM_WS_MAX_PTY_IN, ds.TERM_WS_MAX_PTY_IN)):
+            pump, _, cli_ws, _ = self._new_pump(sid)
+            with mock.patch.object(pump, '_grant_ok', return_value=True):
+                pump._feed_ws_bytes(cli_ws.send(ws_events.TextMessage(
+                    data=json.dumps({'type': 'userInput', 'data': payload}))))
+            self.assertFalse(pump.closing)
+            self.assertEqual(len(pump.pty_in), want_len)
+
+        # Decoded userInput over TERM_WS_MAX_PTY_IN closes 1013 (overflow), not 1009.
+        pump, _, cli_ws, _ = self._new_pump(sid)
+        with mock.patch.object(pump, '_grant_ok', return_value=True):
+            pump._feed_ws_bytes(cli_ws.send(ws_events.TextMessage(
+                data=json.dumps({'type': 'userInput', 'data': 'b' * (ds.TERM_WS_MAX_PTY_IN + 1)}))))
+        self.assertTrue(pump.closing)
+        self.assertEqual(pump.close_reason, 'input-overflow')
+        cli_ws.receive_data(bytes(pump.ws_out))
+        self.assertEqual(next(iter(cli_ws.events())).code, 1013)
+
+        pad = ' ' * (ds.TERM_WS_MAX_CONTROL_MSG + 1)
+        for bad in (json.dumps({'type': 'resize', 'cols': 80, 'rows': 24}) + pad,
+                    json.dumps({'type': 'ack', 'bytes': 16}) + pad,
+                    json.dumps({'type': 'ping'}) + pad,
+                    'x' * (ds.TERM_WS_MAX_CONTROL_MSG + 1),
+                    json.dumps({'type': 'userInput', 'data': 'z' * (ds.TERM_WS_MAX_PTY_IN * 6 + 100)})):
+            pump, _, cli_ws, _ = self._new_pump(sid)
+            pump._feed_ws_bytes(cli_ws.send(ws_events.TextMessage(data=bad)))
+            self.assertTrue(pump.closing)
+            self.assertEqual(pump.close_reason, 'control-too-large')
+            cli_ws.receive_data(bytes(pump.ws_out))
+            self.assertEqual(next(iter(cli_ws.events())).code, 1009)
+
+    def test_binary_frame_runs_immediate_grant_check(self):
+        # Bug (#3756): BytesMessage skipped immediate _grant_ok(), queueing PTY input after grant revocation.
+        sid = 'ct-0123456789ab'
+        pump, _, cli_ws, _ = self._new_pump(sid)
+        with mock.patch.object(pump, '_grant_ok', return_value=False) as m_grant:
+            pump._feed_ws_bytes(cli_ws.send(ws_events.BytesMessage(data=b'secret-input')))
+        m_grant.assert_called_once()
+        self.assertTrue(pump.closing)
+        self.assertEqual(pump.close_reason, 'grant-revoked')
+        self.assertEqual(bytes(pump.pty_in), b'')
+        cli_ws.receive_data(bytes(pump.ws_out))
+        self.assertEqual(next(iter(cli_ws.events())).code, 1008)
+
 
 if __name__ == '__main__':
     unittest.main()

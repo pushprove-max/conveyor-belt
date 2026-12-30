@@ -158,6 +158,14 @@ def _term_parse_ping(msg):
     return ('ping', None) if set(msg) == {'type'} else (None, 'invalid-ping')
 
 
+def _term_parse_copy_mode_track(msg):
+    return ('copyModeTrack', None) if set(msg) == {'type'} else (None, 'invalid-copy-mode-track')
+
+
+def _term_parse_exit_copy_mode(msg):
+    return ('exitCopyMode', None) if set(msg) == {'type'} else (None, 'invalid-exit-copy-mode')
+
+
 def _term_parse_user_input(msg):
     if set(msg) != {'type', 'data'} or not isinstance(msg['data'], str) or not msg['data']:
         return None, 'invalid-input'
@@ -171,6 +179,8 @@ _TERM_CTRL_PARSERS = {
     'resize': _term_parse_resize,
     'ack': _term_parse_ack,
     'ping': _term_parse_ping,
+    'copyModeTrack': _term_parse_copy_mode_track,
+    'exitCopyMode': _term_parse_exit_copy_mode,
     'userInput': _term_parse_user_input,
 }
 

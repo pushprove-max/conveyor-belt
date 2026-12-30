@@ -12,7 +12,7 @@ import dashboard_server_term as _term
 import dashboard_server_term_file as _file
 import dashboard_server_term_grants as _grants
 import dashboard_server_term_host as _host
-import dashboard_server_term_ws as _ws
+import dashboard_server_term_ws_attach as _ws_attach
 import dashboard_term_state as _core
 from dashboard_term_state import (
     _sanitize_agent_text,
@@ -82,7 +82,7 @@ def _term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=Tru
         reuse_panes_fn=term_reuse_panes,
         state_fn=term_agent_state,
         stamp_fn=_auth.stamp,
-        kill_pg_fn=_ws._term_kill_attach_pg,
+        kill_pg_fn=_ws_attach._term_kill_attach_pg,
         on_cleanup=on_cleanup,
         time_fn=time.time,
         monotonic_fn=time.monotonic,

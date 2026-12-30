@@ -147,6 +147,33 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         m_pump.assert_called_once()
         self.assertIn('ops@buildbox.example.com', m_pump.call_args.kwargs['fatal_error'])
 
+    def test_remote_copy_mode_status_and_exit_reuse_poll_mux(self):
+        # Bug (#4550 slice 1): remote copy-mode status/exit skipped the cached socket or poll mux, or failed to
+        # detect and cancel tmux copy mode on a remote build-host session.
+        remote_sock, env = self._start_remote_tmux()
+        base = self._short_dir('rmc.')
+        log_path = os.path.join(base, 'ssh.jsonl')
+        mode_file = os.path.join(base, 'mode')
+        remote_cwd = os.path.join(base, 'repo')
+        os.makedirs(remote_cwd)
+        self._install_ssh_stub(log_path, remote_sock, mode_file)
+        host_json = {
+            'host': 'buildbox',
+            'ssh': 'ops@buildbox.example.com',
+            'main': remote_cwd,
+            'records': [{'repo': 'api', 'main': remote_cwd}],
+        }
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps(host_json))
+        sid = f'{ds.TERM_HOST_SESSION_PREFIX}ct-remp01'
+        self.assertEqual(ds.term_copy_mode_status(sid), (False, False))
+        subprocess.run([REAL_TMUX, '-N', '-S', remote_sock, 'copy-mode', '-t', '=ct-remp01:'], env=env, check=True)
+        before = len(dh.lines(log_path))
+        self.assertEqual(ds.term_copy_mode_status(sid), (True, False))
+        poll_entry = json.loads(dh.lines(log_path)[before])
+        self.assertTrue(any(o.startswith('ControlMaster=') and o != 'ControlMaster=no' for o in poll_entry['opts']))
+        self.assertEqual(ds.term_exit_copy_mode(sid), (False, False))
+        self.assertEqual(ds.term_copy_mode_status(sid), (False, False))
+
 
 if __name__ == '__main__':
     unittest.main()

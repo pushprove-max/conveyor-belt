@@ -1168,3 +1168,60 @@ test('Wide pane allows native vertical pan when overflowing and shows ↓ Latest
     env.cleanup();
   }
 });
+
+// Bug it catches (#4550 slice 1): tmux copy mode failed to show ↓ Latest on writable views, showed it on
+// non-writable views, failed to call onExitCopyMode on tap, or triggered copy-mode tracking on swipe down.
+test('copyMode shows ↓ Latest only when writable, calls onExitCopyMode on tap, and tracks only swipe up', async () => {
+  const env = makeScrollEnv({ lineCount: 20, cols: 20, termRows: 10, viewportY: 10 });
+  try {
+    let writable = true;
+    let trackHits = 0;
+    let exitHits = 0;
+    const adapter = env.makeAdapter({
+      canWrite: () => writable,
+      onMouseScrollUp: () => { trackHits += 1; },
+      onExitCopyMode: () => { exitHits += 1; },
+    });
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    await adapter.mount(env.host, { cols: 20, rows: 10 });
+    const term = env.terms[0];
+    env.wireTerm(term);
+    term.modes.mouseTrackingMode = 'any';
+
+    // Swipe up (finger moves down) emits wheel-up and fires onMouseScrollUp; swipe down does not.
+    const start = cellXY(2, 2);
+    dispatchTouch(env.window, term.element, 'touchstart', start.x, start.y);
+    dispatchTouch(env.window, term.element, 'touchmove', start.x, start.y + 40);
+    dispatchTouch(env.window, term.element, 'touchend', start.x, start.y + 40);
+    assert.equal(trackHits, 1);
+    assert.ok(inputs.length > 0);
+    dispatchTouch(env.window, term.element, 'touchstart', start.x, start.y + 40);
+    dispatchTouch(env.window, term.element, 'touchmove', start.x, start.y);
+    dispatchTouch(env.window, term.element, 'touchend', start.x, start.y);
+    assert.equal(trackHits, 1);
+
+    // Non-writable view hides ↓ Latest even when copyMode is true.
+    writable = false;
+    adapter.setCopyMode(true);
+    assert.equal(env.latestBtn(), null);
+
+    // Writable view shows ↓ Latest; clicking calls onExitCopyMode and hides button.
+    writable = true;
+    adapter.setCopyMode(true);
+    const btn = env.latestBtn();
+    assert.ok(btn && btn.hidden === false);
+    btn.click();
+    assert.equal(exitHits, 1);
+    assert.equal(btn.hidden, true);
+
+    // External copy-mode exit hides the button.
+    adapter.setCopyMode(true);
+    assert.equal(btn.hidden, false);
+    adapter.setCopyMode(false);
+    assert.equal(btn.hidden, true);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});

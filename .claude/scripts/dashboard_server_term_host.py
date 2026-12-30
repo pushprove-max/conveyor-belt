@@ -367,10 +367,10 @@ def term_host_socket_path(target, timeout=TERM_SSH_TIMEOUT):
         return _TERM_HOST_SOCK_CACHE.setdefault(target, sock)
 
 
-def term_tmux_host_run(target, remote_sock, tmux_args, timeout=TERM_SSH_TIMEOUT):
-    """Share the poll connection for session and pane lists only."""
-    poll = tmux_args[0] in ('list-sessions', 'list-panes')
-    argv = term_ssh_tmux_argv(target, remote_sock, tmux_args, poll=poll)
+def term_tmux_host_run(target, remote_sock, tmux_args, timeout=TERM_SSH_TIMEOUT, *, poll=None):
+    """Run tmux over SSH against remote_sock. Defaults to sharing the poll mux for session/pane lists only."""
+    use_poll = (tmux_args[0] in ('list-sessions', 'list-panes')) if poll is None else bool(poll)
+    argv = term_ssh_tmux_argv(target, remote_sock, tmux_args, poll=use_poll)
     return _term_run_isolated_ssh(argv, timeout, 'remote conveyor-term tmux')
 
 
@@ -845,8 +845,8 @@ def _term_host_probe_record_error(run, session_id, target, cached_sock):
             _term_host_probe_fail(target, invalidate_sock=bad_sock, error=e)
 
 
-def _term_host_run_panes_probe(session_id, fmt, parse_fn):
-    """Run a single `list-panes -s` SSH poll probe with socket caching and failure backoff."""
+def _term_host_run_tmux_probe(session_id, build_args, parse_fn, *, poll=True):
+    """Run a single tmux SSH probe with socket caching and failure backoff."""
     raw_sid = term_strip_remote_session_id(session_id)
     if raw_sid is None:
         return None
@@ -854,6 +854,7 @@ def _term_host_run_panes_probe(session_id, fmt, parse_fn):
         _, target, _, _ = _term_require_remote_host()
     except _auth.Refused:
         return None
+    tmux_args = build_args(raw_sid)
     with _TERM_HOST_PROBE_LOCK:
         backoff = _TERM_HOST_PROBE_BACKOFF.get(target)
         if backoff is not None and time.monotonic() < backoff[1]:
@@ -861,13 +862,9 @@ def _term_host_run_panes_probe(session_id, fmt, parse_fn):
         cached_sock = _TERM_HOST_SOCK_CACHE.get(target)
     try:
         if cached_sock is not None:
-            run = term_tmux_host_run(
-                target, cached_sock,
-                ['list-panes', '-s', '-t', f'={raw_sid}', '-F', fmt],
-                timeout=TERM_SSH_TIMEOUT,
-            )
+            run = term_tmux_host_run(target, cached_sock, tmux_args, timeout=TERM_SSH_TIMEOUT, poll=poll)
         else:
-            argv = term_ssh_argv(target, _term_host_sock_tmux_script(['list-panes', '-s', '-t', f'={raw_sid}', '-F', fmt]), poll=True)
+            argv = term_ssh_argv(target, _term_host_sock_tmux_script(tmux_args), poll=poll)
             run = _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term pane_dead probe')
     except _auth.Refused as e:
         _term_host_probe_fail(target, error=e)
@@ -884,6 +881,15 @@ def _term_host_run_panes_probe(session_id, fmt, parse_fn):
             _TERM_HOST_SOCK_CACHE[target] = new_sock
         _TERM_HOST_PROBE_BACKOFF.pop(target, None)
     return parsed
+
+
+def _term_host_run_panes_probe(session_id, fmt, parse_fn):
+    """Run a single `list-panes -s` SSH poll probe with socket caching and failure backoff."""
+    return _term_host_run_tmux_probe(
+        session_id,
+        lambda raw_sid: ['list-panes', '-s', '-t', f'={raw_sid}', '-F', fmt],
+        parse_fn,
+    )
 
 
 def term_host_pane_dead_status(session_id):
@@ -906,3 +912,22 @@ def term_host_passive_status(session_id):
     if dead is not None and size is None:
         print(f'dashboard: could not parse remote window size for {session_id}', file=sys.stderr, flush=True)
     return dead, size
+
+
+def term_host_copy_mode_status(session_id):
+    """Best-effort active-pane copy-mode and mouse-reporting probe over the shared SSH poll connection."""
+    return _term_host_run_tmux_probe(
+        session_id,
+        lambda raw_sid: ['display-message', '-p', '-t', f'={raw_sid}:', _term.TERM_TMUX_COPY_MODE_FMT],
+        _term._term_parse_copy_mode_status,
+    )
+
+
+def term_host_exit_copy_mode(session_id):
+    """Cancel tmux copy mode (if active) on a remote session and return (in_copy_mode, mouse_any) or None."""
+    return _term_host_run_tmux_probe(
+        session_id,
+        _term._term_copy_mode_exit_args,
+        _term._term_parse_copy_mode_status,
+        poll=False,
+    )

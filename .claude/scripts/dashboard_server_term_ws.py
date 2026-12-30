@@ -8,9 +8,12 @@
 #   {"type": "resize", "cols": <1..500>, "rows": <1..200>}  -> TIOCSWINSZ ioctl
 #   {"type": "ack", "bytes": <int > 0>}                     -> release backpressure credit
 #   {"type": "ping"}                                        -> reply {"type": "pong"}
+#   {"type": "copyModeTrack"}                               -> start swipe-triggered copy-mode tracking
+#   {"type": "exitCopyMode"}                                -> cancel tmux copy mode on the active pane
 #   {"type": "userInput", "data": "<non-empty utf-8 str>"}  -> write PTY bytes
 # Server text JSON control frames:
 #   {"type": "pong"}                                        -> reply to ping
+#   {"type": "copyMode", "inMode": <bool>}                  -> copy-mode state during swipe-triggered tracking
 #   {"type": "size", "cols": <1..500>, "rows": <1..200>}    -> passive tmux window size (with status rows)
 #   {"type": "error", "message": "<str>"}                   -> fatal attach error before close
 #   {"type": "exited", "exitStatus": <int|null>}            -> pane exited under remain-on-exit before WS close
@@ -19,23 +22,24 @@ import errno
 import json
 import os
 import selectors
-import signal
 import socket
 import ssl
-import subprocess
 import sys
 import threading
 import time
 import urllib.parse
 
 import dashboard_server_auth as _auth
-import dashboard_server_base as _base
 import dashboard_server_term as _term
 import dashboard_server_term_grants as _term_grants
-import dashboard_server_term_host as _term_host
 import dashboard_server_term_ws_attach as _term_ws_attach
 import dashboard_server_term_ws_proto as _term_ws_proto
-from dashboard_term_state import term_kill_pg as _term_kill_pg
+from dashboard_server_term_ws_attach import (
+    _term_reap_attach,
+    _term_spawn_attach,
+    _term_ws_check_passive_session,
+    _term_ws_check_session,
+)
 
 TERM_WS_CHUNK_SIZE = 16 * 1024    # 16 KiB binary WS frame chunks for PTY output
 TERM_WS_HIGH_WATER = 256 * 1024   # pause PTY reads when unacked output reaches 256 KiB
@@ -45,6 +49,9 @@ TERM_WS_RECHECK_INTERVAL = 5.0    # recheck exact grant and #{pane_dead} every 5
 TERM_WS_KEEPALIVE_INTERVAL = 30.0 # send server WS Ping keepalive every 30 s
 TERM_WS_DEAD_INITIAL_DELAY = 0.5  # short post-attach #{pane_dead} probe delay under remain-on-exit on
 TERM_WS_PASSIVE_SIZE_INTERVAL = 1.0  # poll interval for passive tmux window size sync
+TERM_WS_COPY_MODE_INITIAL_DELAY = 0.15  # short wait after swipe-up so tmux handles wheel bytes first
+TERM_WS_COPY_MODE_INTERVAL = 0.5  # poll interval while tracking tmux copy mode after a swipe
+TERM_WS_COPY_MODE_GRACE = 1.0     # retry window after swipe-up before assuming copy mode did not start
 TERM_WS_HANDSHAKE_TIMEOUT = 10.0  # blocking send timeout for HTTP 101 response
 TERM_WS_CLOSE_TIMEOUT = 2.0       # best-effort flush window when sending a WS close frame
 TERM_WS_MAX_WS_OUT = 512 * 1024   # cap queued outgoing WS bytes even before client stops ACKing
@@ -52,74 +59,9 @@ TERM_WS_MAX_PTY_IN = 256 * 1024   # cap queued incoming PTY bytes
 TERM_WS_MAX_CONTROL_MSG = 8192    # cap incoming non-userInput text JSON control message bytes
 TERM_WS_MAX_INPUT_MSG = TERM_WS_MAX_PTY_IN * 6 + 64  # cap JSON-escaped userInput frame bytes (worst-case \u00XX)
 TERM_WS_DRAIN_MAX = 16            # cap TLS pending() and pre-close PTY drain reads per turn so timers/writes stay fair
-TERM_PTY_EXEC = os.path.join(_base.HERE, 'conveyor_pty_exec.py')
 
 _TERM_DEAD_PROBES_LOCK = threading.Lock()
 _TERM_DEAD_PROBES = {}  # session_id -> active pane_dead probe Thread
-
-
-def _term_spawn_attach(session_id, attach_argv=None, cols=None, rows=None, *, passive=False):
-    """Open a nonblocking PTY pair, apply initial TIOCSWINSZ, and launch tmux attach-session (with
-    -f ignore-size when passive) or an isolated ssh -tt attach argv via conveyor_pty_exec.py."""
-    if passive and (cols is None or rows is None):
-        raise ValueError('passive attach requires tmux window size')
-    master_fd, slave_fd = os.openpty()
-    proc = None
-    env = dict(os.environ)
-    env.pop('TMUX', None)
-    if not env.get('TERM') or env.get('TERM') == 'dumb':
-        env['TERM'] = 'xterm-256color'
-    if attach_argv is not None:
-        cmd = attach_argv
-    elif passive:
-        cmd = ['bash', _term.TERM_SERVICE_SCRIPT, 'tmux', 'attach-session', '-f', 'ignore-size', '-t', f'={session_id}']
-    else:
-        cmd = ['bash', _term.TERM_SERVICE_SCRIPT, 'tmux', 'attach-session', '-t', f'={session_id}']
-    try:
-        if cols is not None and rows is not None:
-            _term_ws_proto._term_set_winsize(master_fd, cols, rows)
-        proc = subprocess.Popen(
-            [sys.executable, TERM_PTY_EXEC, '--slave-fd', str(slave_fd), '--', *cmd],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            pass_fds=(slave_fd,), close_fds=True, env=env,
-        )
-        os.close(slave_fd)
-        slave_fd = -1
-        os.set_blocking(master_fd, False)
-        return master_fd, proc
-    except BaseException:
-        if slave_fd >= 0:
-            try:
-                os.close(slave_fd)
-            except OSError:
-                pass
-        try:
-            os.close(master_fd)
-        except OSError:
-            pass
-        if proc is not None:
-            _term_reap_attach(proc)
-        raise
-
-
-def _term_kill_attach_pg(proc, sig):
-    _term_kill_pg(proc, sig)
-
-
-def _term_reap_attach(proc):
-    """Terminate and reap ONLY the attach child's process group (leaving the conveyor-term tmux server alive)."""
-    if proc is None:
-        return
-    if proc.poll() is None:
-        _term_kill_attach_pg(proc, signal.SIGTERM)
-        try:
-            proc.wait(timeout=1.0)
-        except subprocess.TimeoutExpired:
-            _term_kill_attach_pg(proc, signal.SIGKILL)
-            try:
-                proc.wait(timeout=1.0)
-            except subprocess.TimeoutExpired:
-                pass
 
 
 class _TermWsPump:
@@ -181,6 +123,17 @@ class _TermWsPump:
         self._dead_probe_status = None
         self._dead_probe_size = None
         self._dead_probe_thread = None
+        self._copy_track_active = False
+        self._copy_mode = False
+        self._copy_track_grace_until = 0.0
+        self.next_copy_check = None
+        self._copy_probe_lock = threading.Lock()
+        self._copy_probe_gen = 0
+        self._copy_probe_done = False
+        self._copy_probe_result = None
+        self._copy_probe_is_exit = False
+        self._copy_probe_thread = None
+        self._copy_exit_thread = None
         self.sock_mask = 0
         self.pty_mask = 0
 
@@ -290,6 +243,10 @@ class _TermWsPump:
         elif self._require_grant():
             if kind == 'ping':
                 self._queue_event(self.ws_events.TextMessage(data='{"type":"pong"}'), capped=True)
+            elif kind == 'copyModeTrack':
+                self._start_copy_mode_track(time.monotonic())
+            elif kind == 'exitCopyMode':
+                self._request_exit_copy_mode()
             else:
                 self._queue_pty_input(val)
 
@@ -611,11 +568,112 @@ class _TermWsPump:
             self.next_recheck = now + self.recheck_interval
         if not self.closing:
             self._check_pane_dead(now)
+        if not self.closing:
+            self._check_copy_mode(now)
         if not self.closing and self.stall_since is not None and now - self.stall_since >= self.stall_timeout:
             self._begin_close(1013, 'output stalled', 'backpressure-stall')
         if not self.closing and now >= self.next_keepalive:
             self.next_keepalive = now + self.keepalive_interval
             self._queue_event(self.ws_events.Ping(payload=b''), capped=True)
+
+    def _queue_copy_mode(self, in_mode):
+        payload = json.dumps({'type': 'copyMode', 'inMode': bool(in_mode)}, separators=(',', ':'))
+        self._queue_event(self.ws_events.TextMessage(data=payload), capped=True)
+
+    def _start_copy_mode_track(self, now):
+        if not self.session_id or not self.pty_open or self.closing:
+            return
+        self._copy_track_active = True
+        self._copy_track_grace_until = now + TERM_WS_COPY_MODE_GRACE
+        if self.next_copy_check is None:
+            self.next_copy_check = now + TERM_WS_COPY_MODE_INITIAL_DELAY
+
+    def _request_exit_copy_mode(self):
+        if not self.session_id or not self.pty_open or self.closing:
+            return
+        with self._copy_probe_lock:
+            if self._copy_exit_thread is not None and self._copy_exit_thread.is_alive():
+                return
+            self._copy_probe_gen += 1
+            self._copy_probe_done = False
+            gen = self._copy_probe_gen
+        self._spawn_copy_probe(gen, is_exit=True)
+
+    def _run_copy_probe(self, gen, is_exit):
+        result = None
+        try:
+            result = (_term.term_exit_copy_mode(self.session_id)
+                      if is_exit else _term.term_copy_mode_status(self.session_id))
+        finally:
+            with self._copy_probe_lock:
+                if gen == self._copy_probe_gen:
+                    self._copy_probe_result = result
+                    self._copy_probe_is_exit = is_exit
+                    self._copy_probe_done = True
+            if self.slot is not None:
+                self.slot.wake()
+
+    def _spawn_copy_probe(self, gen, *, is_exit):
+        name = 'term-ws-copy-exit' if is_exit else 'term-ws-copy-probe'
+        thread = threading.Thread(target=self._run_copy_probe, args=(gen, is_exit), name=name, daemon=True)
+        if is_exit:
+            self._copy_exit_thread = thread
+        else:
+            self._copy_probe_thread = thread
+        thread.start()
+
+    def _apply_copy_probe(self, result, is_exit, now):
+        if result is None:
+            if is_exit:
+                print(f'dashboard: could not exit copy mode for {self.session_id}', file=sys.stderr, flush=True)
+            self._copy_track_active = False
+            self.next_copy_check = None
+            return
+        in_mode, mouse_any = result
+        if in_mode:
+            if not self._copy_mode:
+                self._copy_mode = True
+                self._queue_copy_mode(True)
+            self._copy_track_active = True
+            self.next_copy_check = now + TERM_WS_COPY_MODE_INTERVAL
+        elif is_exit:
+            self._copy_mode = False
+            self._copy_track_active = False
+            self.next_copy_check = None
+            self._queue_copy_mode(False)
+        elif mouse_any or self._copy_mode or now >= self._copy_track_grace_until:
+            if self._copy_mode:
+                self._copy_mode = False
+                self._queue_copy_mode(False)
+            self._copy_track_active = False
+            self.next_copy_check = None
+        else:
+            self.next_copy_check = now + TERM_WS_COPY_MODE_INTERVAL
+
+    def _check_copy_mode(self, now):
+        with self._copy_probe_lock:
+            if self._copy_probe_done:
+                result = self._copy_probe_result
+                is_exit = self._copy_probe_is_exit
+                self._copy_probe_done = False
+                self._copy_probe_result = None
+                has_result = True
+            else:
+                result = is_exit = None
+                has_result = False
+        if has_result:
+            self._apply_copy_probe(result, is_exit, now)
+            return
+        if not self._copy_track_active or not self.session_id or self.next_copy_check is None or now < self.next_copy_check:
+            return
+        if ((self._copy_probe_thread is not None and self._copy_probe_thread.is_alive())
+                or (self._copy_exit_thread is not None and self._copy_exit_thread.is_alive())):
+            self.next_copy_check = now + TERM_WS_COPY_MODE_INTERVAL
+            return
+        with self._copy_probe_lock:
+            gen = self._copy_probe_gen
+        self._spawn_copy_probe(gen, is_exit=False)
+        self.next_copy_check = now + TERM_WS_COPY_MODE_INTERVAL
 
     def _select_timeout(self):
         if self._pending_ready():
@@ -624,6 +682,8 @@ class _TermWsPump:
         wake = self.close_deadline if self.closing else min(self.next_recheck, self.next_keepalive)
         if not self.closing and self.next_dead_check is not None:
             wake = min(wake, self.next_dead_check)
+        if not self.closing and self.next_copy_check is not None:
+            wake = min(wake, self.next_copy_check)
         if not self.closing and self.stall_since is not None:
             wake = min(wake, self.stall_since + self.stall_timeout)
         return max(0.0, wake - now)
@@ -766,73 +826,6 @@ def _term_ws_enable_nodelay(conn):
         conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     except OSError:
         pass
-
-
-def _term_ws_reply_err(handler, user, target, session_id, status, reason, msg):
-    handler._term_audit('term-ws', user, target, result='refused', status=status, reason=reason, sessionId=session_id)
-    handler.reply(status, msg, {'Cache-Control': 'no-store'})
-
-
-def _term_ws_check_host_session(handler, user, target, session_id, *, passive=False):
-    """Verify a remote build-host session exists over isolated SSH and return its ssh -tt attach argv, or None."""
-    try:
-        return (_term_host.term_host_check_session(session_id, passive=True)
-                if passive else _term_host.term_host_check_session(session_id))
-    except _auth.Refused as e:
-        _term_ws_reply_err(handler, user, target, session_id, e.code, _term._term_refusal_reason(e), str(e))
-        return None
-
-
-def _term_ws_check_passive_session(handler, user, target, session_id):
-    """Verify a passive target session exists and read its active window (cols, pty_rows).
-    Returns (ok, attach_argv, size_or_None, size_err_or_None)."""
-    if _term_host.term_is_remote_session_id(session_id):
-        try:
-            argv, size, err = _term_host.term_host_check_passive_session(session_id)
-            return True, argv, size, err
-        except _auth.Refused as e:
-            _term_ws_reply_err(handler, user, target, session_id, e.code, _term._term_refusal_reason(e), str(e))
-            return False, None, None, None
-    try:
-        chk = _term.term_tmux_run('has-session', '-t', f'={session_id}', ';',
-                                  'list-panes', '-s', '-t', f'={session_id}', '-F', _term.TERM_TMUX_PASSIVE_FMT)
-    except _auth.Refused as e:
-        _term_ws_reply_err(handler, user, target, session_id, e.code, _term._term_refusal_reason(e), str(e))
-        return False, None, None, None
-    if chk.returncode != 0:
-        if _term._term_tmux_matches(chk.stderr, _term._TERM_TMUX_ABSENT):
-            status, reason, msg = 503, 'service-unavailable', _term._TERM_SERVICE_ABSENT_MSG
-        elif _term._term_tmux_matches(chk.stderr, _term._TERM_TMUX_NOT_FOUND):
-            status, reason, msg = 404, 'not-found', f'terminal session not found: {session_id}'
-        else:
-            return True, None, None, 'Could not read terminal window size.'
-        _term_ws_reply_err(handler, user, target, session_id, status, reason, msg)
-        return False, None, None, None
-    _, size = _term._term_parse_passive_status(chk.stdout)
-    return (True, None, size, None) if size is not None else (True, None, None, 'Could not read terminal window size.')
-
-
-def _term_ws_check_session(handler, user, target, session_id, *, passive=False):
-    """Verify the target tmux session exists (locally or on the remote build host) before sending HTTP 101.
-    Returns (True, attach_argv_or_None) when ready, or (False, None) after sending an error reply."""
-    if _term_host.term_is_remote_session_id(session_id):
-        attach_argv = _term_ws_check_host_session(handler, user, target, session_id, passive=passive)
-        return (attach_argv is not None, attach_argv)
-    try:
-        chk = _term.term_tmux_run('has-session', '-t', f'={session_id}')
-    except _auth.Refused as e:
-        _term_ws_reply_err(handler, user, target, session_id, e.code, _term._term_refusal_reason(e), str(e))
-        return False, None
-    if chk.returncode == 0:
-        return True, None
-    if _term._term_tmux_matches(chk.stderr, _term._TERM_TMUX_ABSENT):
-        status, reason, msg = 503, 'service-unavailable', _term._TERM_SERVICE_ABSENT_MSG
-    elif _term._term_tmux_matches(chk.stderr, _term._TERM_TMUX_NOT_FOUND):
-        status, reason, msg = 404, 'not-found', f'terminal session not found: {session_id}'
-    else:
-        status, reason, msg = 502, 'tmux-failed', 'could not attach to terminal session'
-    _term_ws_reply_err(handler, user, target, session_id, status, reason, msg)
-    return False, None
 
 
 def _term_parse_ws_query(query):

@@ -391,8 +391,18 @@
     return (container && typeof container.closest === 'function' && container.closest('.pane')) || container;
   }
 
+  function canWriteCopyMode(h) {
+    return Boolean(h && typeof h.canCopyModeWrite === 'function' && h.canCopyModeWrite());
+  }
+
+  function latestVisible(state, term, h) {
+    if (state.disposed) return false;
+    if (state.copyMode && canWriteCopyMode(h)) return true;
+    return isScrolledUp(term) || Boolean(state.followPaused);
+  }
+
   function syncLatestBtn(ts, state, term, container) {
-    if (state.disposed || (!isScrolledUp(term) && !state.followPaused)) {
+    if (!latestVisible(state, term, ts.latestHelpers)) {
       if (ts.latestBtn) ts.latestBtn.hidden = true;
       return;
     }
@@ -417,6 +427,10 @@
       if (state.disposed) return;
       stopInertia(ts, state);
       state.followPaused = false;
+      if (state.copyMode && canWriteCopyMode(h)) {
+        state.copyMode = false;
+        if (typeof h.onExitCopyMode === 'function') h.onExitCopyMode();
+      }
       if (typeof term.scrollToBottom === 'function') term.scrollToBottom();
       else if (typeof term.scrollLines === 'function') term.scrollLines(readBaseY(term) - readViewportY(term));
       if (typeof h.onLatest === 'function') h.onLatest();

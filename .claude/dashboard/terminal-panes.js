@@ -79,7 +79,7 @@
         adapter: null, mountPromise: null, connectPromise: null, disposed: false,
         ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null, titleUnsub: null, progress: null, progressUnsub: null, programStatusUnsub: null, blurUnsub: null,
         cursorUnsub: null, scrollUnsub: null, latestUnsub: null, onUserKey: null,
-        followPaused: false, expectedScrollTop: null, expectedScrollLeft: null, programmaticTermScroll: false,
+        followPaused: false, copyMode: false, expectedScrollTop: null, expectedScrollLeft: null, programmaticTermScroll: false,
         exitOutputLoaded: false, hasOutput: false, exitStatus: null, programStatus: null, programDoneAt: '', liveTitle: '', connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
         lastCloseCode: null, probeTimer: null, passive: null, fitCols: null,
         pendingAckBytes: 0, ackTimer: null, viewMode: 'terminal', chat: null, paneToggle: null,
@@ -148,6 +148,17 @@
       try { adapter.dispose(); } catch { /* disposing failed or superseded adapter */ }
     }
 
+    function isEntryWritable(entry) {
+      const session = state.sessions.find((s) => s.id === entry.id);
+      return Boolean(
+        state.unlocked && !state.unloading && !entry.disposed
+        && state.tabs.get(entry.id) === entry
+        && entry.status === 'connected'
+        && window.DASH_TERM_UI.isEntryConnected(entry)
+        && session && !session.dead,
+      );
+    }
+
     function startMount(entry) {
       entry.errorMessage = '';
       if (!window.CT_TERM || typeof window.CT_TERM.createTermAdapter !== 'function') {
@@ -162,6 +173,15 @@
         doc: document,
         sessionId: entry.id,
         sessionHost: session && session.host,
+        canWrite: () => isEntryWritable(entry),
+        onMouseScrollUp: () => {
+          if (entry.id !== state.activeId || entry.copyMode || !isEntryWritable(entry)) return;
+          window.DASH_TERM_WS.sendWsJson(entry, { type: 'copyModeTrack' });
+        },
+        onExitCopyMode: () => {
+          if (!isEntryWritable(entry)) return;
+          window.DASH_TERM_WS.sendWsJson(entry, { type: 'exitCopyMode' });
+        },
         onPasteShortcut: (ev) => termUi.handlePasteShortcut(ev),
         onCopySelection: (t) => window.DASH_TERM_PASTE.writeClipboardText(t),
         onNotice: (text, sticky) => { if (entry.id === state.activeId) actions.showNotice(text, null, Boolean(sticky)); },

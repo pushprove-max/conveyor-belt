@@ -248,6 +248,34 @@ test('clearPendingAck, openExitedSession, and reconcileClosedSession clear pendi
   assert.equal(h3.sent.length, 0);
 });
 
+// Bug it catches (#4550 slice 1): parseWsControlMessage dropped or accepted malformed copyMode frames,
+// handleWsMessage failed to update adapter copyMode, or closeEntryWs left copyMode stuck true after disconnect.
+test('copyMode control frames validate strictly, update the adapter, and clear on close', () => {
+  const h = createHarness();
+  assert.deepEqual(h.termWs.parseWsControlMessage('{"type":"copyMode","inMode":true}'), { type: 'copyMode', inMode: true });
+  assert.deepEqual(h.termWs.parseWsControlMessage('{"type":"copyMode","inMode":false}'), { type: 'copyMode', inMode: false });
+  for (const bad of [
+    '{"type":"copyMode"}',
+    '{"type":"copyMode","inMode":1}',
+    '{"type":"copyMode","inMode":"true"}',
+    '{"type":"copyMode","inMode":true,"extra":1}',
+  ]) {
+    assert.equal(h.termWs.parseWsControlMessage(bad), null, `expected null for ${bad}`);
+  }
+  const seen = [];
+  h.entry.adapter.setCopyMode = (on) => seen.push(on);
+  h.termWs.handleWsMessage(h.ctx, h.entry, { data: '{"type":"copyMode","inMode":true}' });
+  assert.equal(h.entry.copyMode, true);
+  assert.deepEqual(seen, [true]);
+  h.termWs.handleWsMessage(h.ctx, h.entry, { data: '{"type":"copyMode","inMode":false}' });
+  assert.equal(h.entry.copyMode, false);
+  assert.deepEqual(seen, [true, false]);
+  h.termWs.handleWsMessage(h.ctx, h.entry, { data: '{"type":"copyMode","inMode":true}' });
+  h.termWs.closeEntryWs(h.entry);
+  assert.equal(h.entry.copyMode, false);
+  assert.deepEqual(seen, [true, false, true, false]);
+});
+
 // Bug it catches (#4501, D1; #4503): wsUrlForSession omitted pre-attach dimensions, failed to clamp out-of-range
 // sizes to server bounds (1..500 x 1..200), omitted ?passive=1 when passive, or appended dims when invalid.
 test('wsUrlForSession appends clamped cols and rows, sets passive=1 when passive, and omits query when invalid', () => {

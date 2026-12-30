@@ -11,6 +11,7 @@ Direct _TermWsPump unit tests live in dashboard-term-ws-pump.test.py."""
 import json
 import os
 import selectors
+import shlex
 import shutil
 import signal
 import socket
@@ -886,59 +887,91 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         self.assertLess(elapsed, 2.0, f'_shutdown_server exceeded 2 s budget with stalled client: {elapsed:.3f}s')
         self.assertTrue(self._tmux_has(sid), 'shutdown must leave tmux session alive')
 
+    def test_ws_copy_mode_track_exit_and_program_mouse_mode(self):
+        # Bug (#4550 slice 1): swipe entering real tmux copy mode failed to report copyMode:true or
+        # cancel cleanly on exitCopyMode, or program mouse mode showed copyMode:true instead of receiving wheel.
+        jar, sid = self._setup_local_session()
+        tok = self._issue_ticket(jar, sid)
+        subprocess.run([REAL_TMUX, '-N', '-S', self.sock, 'set-option', '-g', 'mouse', 'on'],
+                       env=self.tmux_env, check=True)
+        calls = []
+        mouse_probed = threading.Event()
+        wait_after = [None]
+        orig_status = ds._term.term_copy_mode_status
 
-class TermWsPumpUnitTests(unittest.TestCase):
-    def _new_pump(self, sid, sock=None):
-        return twh.make_pump(self, sid, ws_proto=WS_PROTO, ticket_prefix=TICKET_PREFIX,
-                             wsproto_mod=wsproto, ws_events=ws_events, ws_utils=ws_utils, sock=sock)
+        def spy_status(target_sid):
+            res = orig_status(target_sid)
+            calls.append(res)
+            if wait_after[0] is not None and len(calls) > wait_after[0]:
+                mouse_probed.set()
+            return res
 
-    def test_large_user_input_paste_and_8kib_control_caps(self):
-        # Bug (#3756 D5): 8 KiB text cap closed large userInput pastes with 1009; resize/ack/ping stay capped at 8 KiB.
-        sid = 'ct-0123456789ab'
-        for payload, want_len in (('a' * ds.TERM_WS_MAX_PTY_IN, ds.TERM_WS_MAX_PTY_IN),
-                                  ('\x1b' * ds.TERM_WS_MAX_PTY_IN, ds.TERM_WS_MAX_PTY_IN)):
-            pump, _, cli_ws, _ = self._new_pump(sid)
-            with mock.patch.object(pump, '_grant_ok', return_value=True):
-                pump._feed_ws_bytes(cli_ws.send(ws_events.TextMessage(
-                    data=json.dumps({'type': 'userInput', 'data': payload}))))
-            self.assertFalse(pump.closing)
-            self.assertEqual(len(pump.pty_in), want_len)
+        def next_json(client, timeout=3.0):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                ev = client.pop_event(timeout=max(0.05, deadline - time.monotonic()))
+                if isinstance(ev, ws_events.TextMessage):
+                    return json.loads(ev.data)
+            raise AssertionError('timed out waiting for JSON text frame')
 
-        # Decoded userInput over TERM_WS_MAX_PTY_IN closes 1013 (overflow), not 1009.
-        pump, _, cli_ws, _ = self._new_pump(sid)
-        with mock.patch.object(pump, '_grant_ok', return_value=True):
-            pump._feed_ws_bytes(cli_ws.send(ws_events.TextMessage(
-                data=json.dumps({'type': 'userInput', 'data': 'b' * (ds.TERM_WS_MAX_PTY_IN + 1)}))))
-        self.assertTrue(pump.closing)
-        self.assertEqual(pump.close_reason, 'input-overflow')
-        cli_ws.receive_data(bytes(pump.ws_out))
-        self.assertEqual(next(iter(cli_ws.events())).code, 1013)
+        with mock.patch.object(ds._term, 'term_copy_mode_status', side_effect=spy_status):
+            c = self._connect(sid, tok, jar, query='?cols=80&rows=24')
+            self.assertEqual(c.status, 101)
+            self.addCleanup(c.close)
+            c.send_json({'type': 'ping'})
+            self.assertEqual(next_json(c), {'type': 'pong'})
+            self.assertEqual(calls, [])
 
-        pad = ' ' * (ds.TERM_WS_MAX_CONTROL_MSG + 1)
-        for bad in (json.dumps({'type': 'resize', 'cols': 80, 'rows': 24}) + pad,
-                    json.dumps({'type': 'ack', 'bytes': 16}) + pad,
-                    json.dumps({'type': 'ping'}) + pad,
-                    'x' * (ds.TERM_WS_MAX_CONTROL_MSG + 1),
-                    json.dumps({'type': 'userInput', 'data': 'z' * (ds.TERM_WS_MAX_PTY_IN * 6 + 100)})):
-            pump, _, cli_ws, _ = self._new_pump(sid)
-            pump._feed_ws_bytes(cli_ws.send(ws_events.TextMessage(data=bad)))
-            self.assertTrue(pump.closing)
-            self.assertEqual(pump.close_reason, 'control-too-large')
-            cli_ws.receive_data(bytes(pump.ws_out))
-            self.assertEqual(next(iter(cli_ws.events())).code, 1009)
+            # Fill scrollback, enter copy mode via tmux wheel-up, and confirm copyMode:true -> exitCopyMode -> false.
+            subprocess.run([REAL_TMUX, '-N', '-S', self.sock, 'send-keys', '-t', f'={sid}:',
+                            'for i in $(seq 1 60); do echo line_$i; done', 'Enter'], env=self.tmux_env, check=True)
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline and int(self._tmux_cmd(sid, '#{history_size}') or '0') < 20:
+                time.sleep(0.05)  # poll real tmux until shell prints scrollback lines
+            c.send_json({'type': 'userInput', 'data': '\x1b[<64;10;10M'})
+            c.send_json({'type': 'copyModeTrack'})
+            self.assertEqual(next_json(c), {'type': 'copyMode', 'inMode': True})
+            self.assertEqual(self._tmux_cmd(sid, '#{pane_mode}'), 'copy-mode')
 
-    def test_binary_frame_runs_immediate_grant_check(self):
-        # Bug (#3756): BytesMessage skipped immediate _grant_ok(), queueing PTY input after grant revocation.
-        sid = 'ct-0123456789ab'
-        pump, _, cli_ws, _ = self._new_pump(sid)
-        with mock.patch.object(pump, '_grant_ok', return_value=False) as m_grant:
-            pump._feed_ws_bytes(cli_ws.send(ws_events.BytesMessage(data=b'secret-input')))
-        m_grant.assert_called_once()
-        self.assertTrue(pump.closing)
-        self.assertEqual(pump.close_reason, 'grant-revoked')
-        self.assertEqual(bytes(pump.pty_in), b'')
-        cli_ws.receive_data(bytes(pump.ws_out))
-        self.assertEqual(next(iter(cli_ws.events())).code, 1008)
+            c.send_json({'type': 'exitCopyMode'})
+            self.assertEqual(next_json(c), {'type': 'copyMode', 'inMode': False})
+            self.assertEqual(self._tmux_cmd(sid, '#{pane_mode}'), '')
+
+            # Enable program mouse reporting, send wheel-up + copyModeTrack: wheel reaches program, no copyMode:true.
+            out_file = os.path.join(self.sock + '.wheel')
+            stop_file = os.path.join(self.sock + '.stop')
+            script_file = os.path.join(self.sock + '.py')
+            self.addCleanup(lambda: [os.unlink(p) for p in (out_file, stop_file, script_file) if os.path.exists(p)])
+            with open(script_file, 'w', encoding='utf-8') as f:
+                f.write(
+                    'import os, sys, termios, time, tty\n'
+                    'fd = 0; o = termios.tcgetattr(fd); tty.setraw(fd)\n'
+                    'sys.stdout.write("\\x1b[?1000h\\x1b[?1006h"); sys.stdout.flush()\n'
+                    f'open({out_file!r}, "wb").write(sys.stdin.buffer.read(12))\n'
+                    f'while not os.path.exists({stop_file!r}): time.sleep(0.02)\n'
+                    'termios.tcsetattr(fd, termios.TCSADRAIN, o)\n'
+                    'sys.stdout.write("\\x1b[?1000l\\x1b[?1006l"); sys.stdout.flush()\n'
+                )
+            c.send_json({'type': 'userInput', 'data': f'python3 {shlex.quote(script_file)}\r'})
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline and self._tmux_cmd(sid, '#{mouse_any_flag}') != '1':
+                time.sleep(0.05)  # poll real tmux until python enables DECSET 1000/1006
+            self.assertEqual(self._tmux_cmd(sid, '#{mouse_any_flag}'), '1')
+            before_calls = len(calls)
+            wait_after[0] = before_calls
+            c.send_json({'type': 'userInput', 'data': '\x1b[<64;10;10M'})
+            c.send_json({'type': 'copyModeTrack'})
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline and not (os.path.exists(out_file) and os.path.getsize(out_file) >= 12):
+                time.sleep(0.05)  # poll until raw reader writes captured wheel bytes
+            with open(out_file, 'rb') as f:
+                self.assertEqual(f.read(), b'\x1b[<64;10;10M')
+            self.assertTrue(mouse_probed.wait(timeout=3.0), 'copy-mode probe did not run after swipe under mouse mode')
+            with open(stop_file, 'w', encoding='utf-8'):
+                pass
+            c.send_json({'type': 'ping'})
+            self.assertEqual(next_json(c), {'type': 'pong'})
+            self.assertEqual(calls[before_calls:], [(False, True)])
 
 
 if __name__ == '__main__':
