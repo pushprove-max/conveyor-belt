@@ -1239,13 +1239,13 @@ A review after a fix gets the findings that the fix was told to fix and the find
 `cannot happen` or `fixed`. It says for each earlier finding whether the fix holds. It raises one of those declined
 findings again only with a new, concrete reason.
 
-A Claude fix session for review findings or for failed tests continues the card's last Claude session
-(`claude --resume`) for up to 30 minutes after it ends, even if the prompt cache has expired. With the rule Fix session at `fresh`
+A Claude or Antigravity fix session for review findings or for failed tests continues the card's last session
+(`claude --resume` or `agy --conversation`) for up to 30 minutes after it ends, even if the prompt cache has expired. With the rule Fix session at `fresh`
 (`fixSession` in [the control record](configuration.md)), such a fix never continues a session, at any effort: it
 starts a new session with the whole brief. Conveyor skips Claude keep-warm requests for cards that start
 with Fix session at `fresh`. If you switch to `fresh` during a card, Conveyor stops sending new requests.
 Claude keep-warm requests and extra P2 rounds still require a session that ended at most 280 seconds ago.
-OpenCode and Antigravity fixes have the same 280-second limit.
+OpenCode fixes have the same 280-second limit.
 When the API refuses a continued Claude or Codex fix, Conveyor can retry it on the same session.
 A Codex fix can continue a thread that ended up to 1,800 seconds ago by default. Set the limit in the pack's
 `tunables.codexResumeAge`. The session must have run on the same CLI, model and account as the fix and had a context
@@ -1256,6 +1256,8 @@ when the card's brief changed since that session got it (new rules, or a new
 issue text for a main-red card), or when Conveyor cannot tell (OpenCode and `agy`). A continued fix for failed tests gets the same
 brief as a new session. Its line in the card's steps shows `resumedFix: true`. The line of each fix for review
 findings or failed tests shows `fixSession`: `resume`, `fresh`, or `lost` when no session was there to continue.
+When `fixSession` is `lost`, `fixResumeMiss` names why: `missing`, `agent`, `model`, `account`, `age`, `ctx`,
+`compacted`, `tools`, or `empty-reply`.
 A fix session for a mechanical check continues the card's last session in the same way, on the builder's seat, with
 either value of Fix session. These
 are the fixes for the project's checks, lint, the persisted-contract check, a change with no linked test,
@@ -1373,7 +1375,10 @@ reasons above ends the loop at that review. The reason is
 At `reviewsmax`, Conveyor stops fixing P2 and P3 findings. After a GO or with only minor findings,
 the card goes to its tests and lands. Conveyor groups open minor findings into follow-ups and releases them
 unless a filing rule holds them or sends them to the self-heals list.
-It fixes open P0 and P1 findings and reviews each fix until none remain. A later change, such as
+It fixes open P0 and P1 findings and reviews each fix until none remain, except when two
+consecutive rounds past `reviewsmax` keep making no P0 or P1 progress on the files those fixes
+changed (`sameClass: true`). Then Conveyor blocks the card with its patch and findings kept
+(`repeat`) and never lands it. A later change, such as
 a test fix, lint fix or merge, still gets the review it needs.
 The dollar limits (`cardusd` and `issueusd`) still apply. A serious fix that does not hold blocks
 the card for its automatic retry. A failed test that a fix did not repair, a request for your yes
@@ -1427,8 +1432,9 @@ next card from it. `conveyor.sh retry <issue> --fresh` takes the blocked card.
 
 The judge's cost is a step of its own. Each review that the judge reads leaves a `judge` step in the card's steps, right
 before the review, with the judge's model, effort, seconds and usage. A judge that fails leaves it with the result
-`failed` and the reason. A review leaves no `judge` step if it has no findings, reuses the last review or
-skips the judge because of a P0 or P1 finding.
+`failed` and the reason. A review leaves no `judge` step if it has no findings, reuses the last review,
+skips the judge because of a P0 or P1 finding, or skips it for a P3-only review with `p3fix` off (when no
+Done-when hold is missing and no finding has an always-accepted tag, a list-routing tag or a docs path).
 
 A fix session gets each finding with its `E<n>` ID. When the review finds a finding again after a fix round for it, its
 earlier fix did not hold. The session is then told one more rule: do not make the same guess narrower. It must record the fact where it is
@@ -1511,7 +1517,7 @@ whatever kind the judge gives it.
   P3 goes to the self-heals list. With the rule `rules.p2followups` set to `batch` ([Configuration](configuration.md))
   and no P0 or P1 finding to file (a finding with no level counts as P1), each open `harm` P2 or P3 finding that would
   be filed unheld goes to the self-heals list with no follow-up card (a finding of a retry by `review-land` keeps its
-  own path). With
+  own path). When `rules.harmbatch` is off, those entries wait for a manual batch and Conveyor prints a warning. With
   `rules.p2followups` set to `hold`, Conveyor files those follow-ups held instead of queued. A finding parked on the
   self-heals list in any of these cases keeps the kind `harm` on the list: the Self-heals page shows it under the Real
   bugs chip. A P2 or P3 of these with the mark `[cleanup]` (below) goes on the list as `cleanup`.
@@ -2023,6 +2029,13 @@ staff will see` has changed since that review, the card is built from nothing. I
 the card first runs one review of the kept patch, with no build session. This is so only when the rest of the issue
 text is the text that review read. When the issue text has changed outside the approval lines too, the card runs one
 session and then a review.
+
+A card with no GitHub issue that blocks only because Done-when items are not met does not get an automatic retry. It
+goes straight to Needs you with the open items and the `conveyor.sh decide <card id> --accept-unmet <items>` command
+that accepts them. Once you accept every open item, a retry runs no build session: it starts at the tests on the kept
+patch and runs one review after them. If another item stays open, a new Done-when item was added, or the kept patch no
+longer applies cleanly to main, one session runs instead. A Done-when block that also has a missing item line,
+placeholder evidence, or an unnamed `TODO` or `[VERIFY]` mark keeps its normal retry.
 
 A case that fails again runs on main. When it fails there too, Conveyor checks whether main or the machine is at
 fault. A file in which the test runner found no tests (jest's "No tests found", for example) does not run on main.

@@ -6,6 +6,7 @@
 
   const MAX_OSC52_BYTES = 64 * 1024;
   const MAX_OSC52_B64_LEN = Math.ceil(MAX_OSC52_BYTES / 3) * 4;
+  const ATTACH_SUPPRESS_MS = 1000;
   const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
   function decodeOsc52Base64(b64, win) {
@@ -21,29 +22,87 @@
     }
   }
 
-  function handleOsc52Payload(win, data) {
+  function decodeOsc52Payload(win, data) {
     const sep = data.indexOf(';');
-    if (sep < 0) return;
+    if (sep < 0) return null;
     const sel = data.slice(0, sep);
-    if (sel && (!sel.includes('c') || !/^[cps0-7]+$/.test(sel))) return;
+    if (sel && (!sel.includes('c') || !/^[cps0-7]+$/.test(sel))) return null;
     const b64 = data.slice(sep + 1).replace(/[\r\n]/g, '');
-    if (b64 === '?') return;
-    const text = decodeOsc52Base64(b64, win);
-    if (text === null) return;
-    try {
-      win.navigator.clipboard?.writeText?.(text)?.catch(() => {});
-    } catch {
-      // Clipboard permission failures must not interrupt terminal output.
-    }
+    if (b64 === '?') return null;
+    return decodeOsc52Base64(b64, win);
   }
 
   function installOsc52(term, win) {
     if (typeof term.parser?.registerOscHandler !== 'function') return null;
-    return term.parser.registerOscHandler(52, (data) => {
-      handleOsc52Payload(win, data);
+    let pendingText = null;
+    let hasPending = false;
+    let flushScheduled = false;
+    let suppressed = false;
+    let suppressTimer = null;
+    let disposed = false;
+
+    const clearPending = () => {
+      pendingText = null;
+      hasPending = false;
+    };
+
+    const clearSuppressTimer = () => {
+      if (suppressTimer !== null) {
+        win.clearTimeout(suppressTimer);
+        suppressTimer = null;
+      }
+    };
+
+    const flush = () => {
+      flushScheduled = false;
+      if (disposed || suppressed || !hasPending) {
+        clearPending();
+        return;
+      }
+      const text = pendingText;
+      clearPending();
+      try {
+        win.navigator.clipboard?.writeText?.(text)?.catch(() => {});
+      } catch {
+        // Clipboard permission failures must not interrupt terminal output.
+      }
+    };
+
+    const suppress = () => {
+      if (disposed) return;
+      suppressed = true;
+      clearPending();
+      clearSuppressTimer();
+      suppressTimer = win.setTimeout(() => {
+        suppressTimer = null;
+        suppressed = false;
+      }, ATTACH_SUPPRESS_MS);
+    };
+
+    const sub = term.parser.registerOscHandler(52, (data) => {
+      if (disposed) return true;
+      const text = decodeOsc52Payload(win, data);
+      if (text === null || suppressed) return true;
+      pendingText = text;
+      hasPending = true;
+      if (!flushScheduled) {
+        flushScheduled = true;
+        win.queueMicrotask(flush);
+      }
       return true;
     });
+
+    return {
+      suppress,
+      dispose() {
+        disposed = true;
+        suppressed = false;
+        clearPending();
+        clearSuppressTimer();
+        if (sub && typeof sub.dispose === 'function') sub.dispose();
+      },
+    };
   }
 
-  window.CT_TERM_OSC52 = Object.freeze({ MAX_OSC52_BYTES, installOsc52 });
+  window.CT_TERM_OSC52 = Object.freeze({ MAX_OSC52_BYTES, ATTACH_SUPPRESS_MS, installOsc52 });
 })();

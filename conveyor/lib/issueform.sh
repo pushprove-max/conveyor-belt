@@ -162,6 +162,17 @@ DWFULLSUITE='def normcmd: gsub("^\\s+|\\s+$"; "") | gsub("\\s+"; " ") | sub("^(?
         | $m != null and ($m.cmd | fullsuitecmd($cmds))
       end;
   def dwfullsuite: ($ARGS.named.fullcmds // []) as $cmds | [range(length) as $i | select(.[$i] | fullsuiteitem($cmds)) | $i + 1];'
+# Default capture widths of conveyor.sh shots (SHOTS_WIDTHS in commands/shots.sh), shared by prompt constants so
+# planners and UI briefs do not drift from the default capture set.
+# shellcheck disable=SC2034 # read by lib/slices.sh, lib/suiteplan.sh and lib/mockup.sh
+DWSHOTWIDTHS='1280px, 660px, 390px'
+# Shared Done-when verifiability rule for planners (SPLITASKDONE in lib/slices.sh, SPASK in lib/suiteplan.sh).
+# shellcheck disable=SC2034 # read by lib/slices.sh and lib/suiteplan.sh
+DWSANDBOXRULE="Do not write Done-when items that require host-only or sandbox-blocked runners (such as \`systemd-run --user\` or full-suite chains that cannot run in the card sandbox). For UI checks, \`conveyor.sh shots\` captures only $DWSHOTWIDTHS; do not require uncaptured viewport widths unless the issue explicitly defines a custom check command."
+# Shared sandbox-blocked-runner reporting rule for builders (header() and DWFIX in lib/prompts.sh).
+# shellcheck disable=SC2034 # read by lib/prompts.sh
+DWSANDBOXBLOCK='If only the sandbox blocks the runner (such as `systemd-run --user`) and Conveyor will run that test outside it, inspect the changed code and test assertions.
+If they support the test-passing item, report `D<n> met: [likely] <test file:case> (sandbox blocked runner, pending Conveyor Test)`. Actual failures and unmet requirements stay `not met`.'
 # Full-suite certification commands from the project pack (test.full, test.main, test.wholeCommands, and test.command
 # when distinct from test.changed and test.checkCommand), normalized as a JSON array for DWFULLSUITE. Fails with
 # packget's diagnostic on stderr when the pack cannot be read.
@@ -486,3 +497,7 @@ planreuse() { # <worktree>
   [ -n "$body" ] || return 0
   printf '%s\n%s' "$REUSEREVIEW" "$body"
 }
+# Exact path this file was last loaded from: sibling libraries skip re-sourcing within the same engine directory
+# while still reloading from a new engine directory during switchcode()/codeload().
+# shellcheck disable=SC2034 # read by lib/prompts.sh, lib/mockup.sh and lib/slices.sh
+ISSUEFORM_SRC=${BASH_SOURCE[0]}

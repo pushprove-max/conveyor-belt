@@ -75,6 +75,31 @@ t_suiterunspoolskips() {
     || fail "the suite dropped a pool count or kept a nested count: $(tail -c 500 "$out")"
 }
 
+# Bug (#4538): ownlines() piped the pool through plain awk (mawk on Ubuntu), which buffered 4096 bytes of input so the
+# suite's output held no `-- ok` line while the pool waited after finishing its first file. Runs the real test-full.sh
+# over a FIFO with two files (so fileeach keeps the pool open until b.test.sh ends) because only the real pipe through
+# awk exposes input block buffering.
+t_suiterunspoollive() {
+  local d=$T/$CASE out=$T/$CASE/out hold=$T/$CASE/hold line seen=0 log='' p rc
+  setup '[]'
+  ftengine "$R" && touch "$R/b.test.sh" && git -C "$R" add b.test.sh \
+    && mkfifo "$out" "$hold" && exec 4<>"$hold" || fail "could not prepare live pool fixture"
+  printf '%s\n' 'while read -r f; do' '  echo "== $f"' '  echo "-- ok $f"' \
+    "  if [ \"\$f\" = a.test.sh ]; then read -r _ < '$hold'; fi" 'done' > "$R/pool.sh"
+  (cd "$R" && CONVEYOR_SUITE_POOL='bash pool.sh' CONVEYOR_SUITE_POOLFILES='*.test.sh' bash .conveyor/test-full.sh) > "$out" 2>&1 &
+  p=$!
+  exec 3<"$out"
+  while IFS= read -r -t 5 line <&3; do
+    log+=$line$'\n'
+    [ "$line" != '-- ok a.test.sh' ] || { seen=1; break; }
+  done
+  echo go >&4
+  while IFS= read -r line <&3; do log+=$line$'\n'; done
+  exec 3<&- 4>&-
+  wait "$p"; rc=$?
+  [ "$seen" = 1 ] && [ "$rc" = 0 ] || fail "suite output did not hold '-- ok a.test.sh' before pool went on (seen=$seen rc=$rc): $log"
+}
+
 # SRKEYS: the fields of a line, sorted, as #3062's Design names them.
 SRKEYS='["atOnce","done","failed","flaky","kind","machine","mode","red","redFiltered","sec","sha","started","state","time","version"]'
 

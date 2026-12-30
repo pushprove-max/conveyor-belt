@@ -271,9 +271,12 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   it changes nothing and exits 2.
   The Foreman runs it as `foreman.sh ask <project> decide <card id> <decision>`.
 - `conveyor.sh decide <card id> --accept-unmet D2,D4 [<reason>]` records that you accept those Done-when items
-  as not met. For one item, use `--accept-unmet D2`. Give the card back with `retry`. The build and review
-  skip those items. You can also choose an option or write a decision that says `Leave D2 not met` or,
-  on a follow-up, `F2 stays not met`. The other items still need evidence.
+  as not met. For one item, use `--accept-unmet D2`. Give a blocked card back with `retry`. It also works on a card
+  in flight: the acceptance holds from the next Done-when check, so you do not have to stop the card first. When a
+  card blocked only because Done-when items are not met and you have accepted each open item, `retry` skips the build
+  session, runs the tests on the kept patch, and then runs one review. If another item stays open, or the kept patch
+  no longer applies to main, one session runs instead. You can also choose an option or write a decision that says
+  `Leave D2 not met` or, on a follow-up, `F2 stays not met`. The other items still need evidence.
 - `conveyor.sh decide <card id> <option number> [--asked <time>]` answers a card that waits for your decision: its
   build session asked a question with 2 to 4 options, and `conveyor.sh foreman status` shows the card as "waits for your decision". The
   card's `decision` line in the card records holds the question and the options, in order from 1. The same build session
@@ -299,7 +302,9 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   If the give-back fails, it restores the previous limit unless at least one slice went back. In that case it
   keeps the new limit and names the slices it could not give back. You can also raise the limit while a card or
   slice is in the queue or on the belt, including a slice with its own GitHub issue. If none is blocked,
-  the command saves the limit and says that it gave no card back. The value is a whole number of dollars
+  the command saves the limit and says that it gave no card back. After an issue or its split slices land, raising
+  the root issue's limit also keeps the raise and gives back any local review follow-up stopped at the dollar limit
+  (or leaves queued, running or otherwise blocked follow-ups in place). The value is a whole number of dollars
   from 1 to 100000. It replaces `cardusd` and
   `issueusd` for that issue: each card of the issue, and all of its cards together, can spend up to it. The raise stays
   until you give the issue a new value with `--usd`. `retry` refuses a value at or below what the cards of the issue
@@ -731,7 +736,10 @@ Tests:
   the profile. Only an `OPTIMIZE` verdict gets a second read. Neither session changes the files or queues a card.
   If `worktree.setup` fails before profiling starts, the plan records the command and its error.
   `testaction optimize stop <id>` stops a running or queued plan.
-  `testaction optimize-bulk <file>...` plans up to 5 files by recent total CPU time, one at a time.
+  `testaction optimize-bulk <file>...` plans up to 5 files by recent total CPU time, one at a time. It skips calling
+  a model when the measured file CPU time is under 1.5 CPU s and the file has no shared-helper lever across multiple
+  test files, recording `KEEP` with `outcome` `too-fast`. Explicit `testaction optimize <file>` requests, `null`
+  CPU times and multi-file helpers still run normally.
   `testaction suite-plan [--target <minutes>]` asks the Tests seat, in a read-only session, for a plan that makes
   the whole test suite run in the target time: settings to change and cards in waves.
   `testaction suite-plan stop <id>` stops a suite plan. `testaction stop <id>` does not stop one.
@@ -806,10 +814,13 @@ Tests:
   `Could not verify`. A match for the finding's pair ID gives `Still present`. If the scan finishes without
   errors and finds no match, it gives `Verified` even if the same function has another fallback.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
-- `optimize-plan build <id>` queues one Optimize card from a plan at the current commit of main. Read
+- `optimize-plan build <id>` queues one Optimize card from a plan whose target and permitted helper blobs still
+  match main (or whose commit matches main for older records with no `blobs`). Read
   `testactions/<id>.json` in the state folder first. If either model says `KEEP`, the record gives the reason.
-  At the same commit, another request for the file returns the same plan ID for `KEEP` or an unbuilt `OPTIMIZE` plan.
-  If main has moved, run `testaction optimize <file>` again.
+  While those blobs still match main, another request for the file returns the same plan ID for `KEEP` or an unbuilt
+  `OPTIMIZE` plan (except that an explicit `testaction optimize <file>` does not reuse a bulk `too-fast` skip).
+  A request for a file with a queued or running Optimize action skips queueing a duplicate and returns that ID.
+  If the target or a permitted helper changed on main, run `testaction optimize <file>` again.
 - `suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a suite plan that
   ended done, all of them or the numbers you give, in wave order. Each card gets a `Depends on:` line for each card
   that it needs. `--edit` files card `<n>` with the title and body you give in place of the plan's own
@@ -932,6 +943,25 @@ Tests:
     note. To add the browser, run `npx playwright install chromium`.
 
   The pictures and the run count go when the card ends.
+- `term` lists, reads, messages, and waits on managed `conveyor-term` sessions. Every call uses the `conveyor-term`
+  socket checks (mode `0700`, owner match, non-symlink, `-N`, and no inherited `TMUX`) and matches exact session IDs
+  (`=<id>`). It rejects unknown or duplicate flags with exit 2.
+  - `term list [--json]` prints the managed sessions on `conveyor-term`. With `--json`, it prints a JSON array whose
+    entries hold `id`, `repo`, `kind`, `cli`, `label`, `state`, `detail`, `note`, `paneCount`, `dead`, and
+    `attachedCount`. State and multi-pane waiting aggregation match the Board's live terminal status. With no
+    sessions, a running server exits 0 and prints `[]` with `--json` or nothing without it. A missing or unsafe socket
+    exits non-zero.
+  - `term read <id> [--lines <N>] [--pane <pane-id>]` prints recent plain-text output from the active pane (or the
+    named pane `%<digits>` of that session) with wrapped lines joined (`capture-pane -p -J`). `--lines` defaults to
+    200 and accepts 1 to 10,000. It does not attach a client.
+  - `term send <id> --text <string> [--enter] [--interrupt] [--pane <pane-id>]` sends literal text
+    (`send-keys -l --`), optional `C-c` (`--interrupt`), and optional `Enter` (`--enter`) to a live pane. It escapes
+    a trailing `;` so tmux sends it as literal text. When the target pane is dead, it prints an error and exits 1.
+    At least one of non-empty `--text`, `--enter`, or `--interrupt` is required.
+  - `term wait <id> --for <idle|waiting|done|exit> [--timeout <seconds>]` polls the session state every 1 second
+    until it matches. `--timeout` defaults to 300 seconds and accepts 1 to 86,400. It exits 0 when the state matches
+    (or when the session is dead or absent for `--for exit`), 124 on timeout, and 1 if the session exits or disappears
+    before matching `idle`, `waiting`, or `done`.
 - `cardissue <card id>` is the Board's File on GitHub on a landed card with no GitHub issue. It files an issue with
   the card's title and text, closes it with a comment that names the commit, and prints its address.
 - `cardyes <card id> <line>` is the Board's Approve or Decline on a card with no GitHub issue that waits for your yes

@@ -156,14 +156,6 @@
     return Array.isArray(list) ? list.filter((m) => typeof m === 'string' && m) : [];
   }
 
-  function canStartFreshForeman(state, session) {
-    return Boolean(
-      state && state.unlocked && session && session.kind === 'foreman'
-      && typeof session.repo === 'string' && session.repo
-      && isValidAgentCli(session.cli),
-    );
-  }
-
   function isShellCli(cli) {
     return cli === 'shell-local' || cli === 'shell-host';
   }
@@ -857,38 +849,6 @@
     await actions.activateSession(session.id);
   }
 
-  async function startFreshForeman(ctx, startingFreshIds, session) {
-    const { state, actions } = ctx;
-    if (!canStartFreshForeman(state, session)) return;
-    const key = session.id || session.repo;
-    if (startingFreshIds.has(key)) return;
-    startingFreshIds.add(key);
-    actions.renderChrome();
-    let created;
-    try {
-      created = await actions.postJson('/api/terms', {
-        kind: 'foreman',
-        repo: session.repo,
-        cli: session.cli,
-        new: true,
-      });
-    } catch (err) {
-      startingFreshIds.delete(key);
-      actions.renderChrome();
-      actions.showNotice(err && err.message ? err.message : 'Could not start fresh Foreman.');
-      return;
-    }
-    startingFreshIds.delete(key);
-    if (!created || !created.id) {
-      actions.renderChrome();
-      actions.showNotice('Server returned no terminal session.');
-      return;
-    }
-    if (!state.sessions.some((s) => s.id === created.id)) state.sessions.push(created);
-    markForemanManaged(state, created);
-    await actions.activateSession(created.id);
-  }
-
   function runResearchSetup(ctx, captured) {
     return researchSetupMod().runResearchSetup(ctx, captured, (ok, isDirty) => {
       syncCliOptions(ctx);
@@ -936,15 +896,11 @@
       state: deps.state,
       actions: deps.actions,
     };
-    const startingFreshIds = new Set();
     return {
       openUnlockModal: () => openUnlockModal(ctx),
       openNewModal: (openSpec) => openNewModal(ctx, openSpec),
       openTakeoverModal: (fm) => openTakeoverModal(ctx, fm),
       handleTakeoverSubmit: (ev) => handleTakeoverSubmit(ctx, ev),
-      canStartFreshForeman: (session) => canStartFreshForeman(ctx.state, session),
-      isStartingFresh: (session) => Boolean(session && startingFreshIds.has(session.id || session.repo)),
-      startFreshForeman: (session) => startFreshForeman(ctx, startingFreshIds, session),
       loadMe: () => loadMe(ctx),
       openPolicy: () => openPolicy(ctx),
       openPolicyModal: () => openPolicyModal(ctx),
@@ -967,7 +923,9 @@
     buildNewPayload,
     buildResearchSetupPayload,
     researchDirtySummary,
-    canStartFreshForeman,
+    isValidAgentCli,
+    supportsYoloMode,
+    markForemanManaged,
     choiceSummaryFor,
     isResearchSetupEligible,
     policyMfaBlockReason,

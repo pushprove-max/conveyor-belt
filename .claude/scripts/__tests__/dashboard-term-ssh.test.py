@@ -410,6 +410,8 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
                              env=env, capture_output=True, text=True, check=False)
         self.assertEqual(chk.returncode, 0, 'SSH disconnect must leave the remote conveyor-term tmux session alive')
         self.assertEqual(ds.term_host_check_session(s1['id']), attach_argv)
+        want_p = f'exec "$t" {shlex.join(["-N", "-S", remote_sock, "attach-session", "-f", "ignore-size", "-t", f"={raw_sid}"])}'
+        self.assertTrue(ds.term_host_check_session(s1['id'], passive=True)[-1].endswith(want_p))
 
         # Remote SSH failure (exit 255) surfaces as hostError on GET /api/terms and logs to stderr.
         dh.write(mode_file, 'fail255')

@@ -42,6 +42,8 @@ from dashboard_server_base import (
     TLS,
     USER,
 )
+from dashboard_term_state import term_stamp as _term_stamp
+from dashboard_term_state import term_stamp_time as _term_stamp_time
 
 
 def sha(token):
@@ -121,10 +123,7 @@ def change_store(fn):
 
 def stamp_time(text):
     """The seconds of a stamp(), or None for anything else."""
-    try:
-        return datetime.datetime.strptime(text, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone(datetime.timedelta(0))).timestamp()  # Python 3.9+; ruff 0.17 enables UP017 by default
-    except (ValueError, TypeError):
-        return None
+    return _term_stamp_time(text)
 
 
 def device_ok(device, now):
@@ -156,7 +155,7 @@ def devices_of(user):
 
 
 def stamp(t=None):
-    return datetime.datetime.fromtimestamp(time.time() if t is None else t, datetime.timezone(datetime.timedelta(0))).strftime('%Y-%m-%dT%H:%M:%SZ')  # Python 3.9+; ruff 0.17 enables UP017 by default
+    return _term_stamp(t)
 
 
 def password_ok(store, user, password):

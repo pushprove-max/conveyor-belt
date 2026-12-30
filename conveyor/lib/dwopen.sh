@@ -90,7 +90,8 @@ cardrecords() { # <card>
     | map(sort_by(.value.retriedAt == null) | .[0]) | sort_by(.value.time, .key)[].value'
 }
 # The unmet items across card <card>'s Done-when checks, as a JSON list (DWOPEN; [] when every item is met or there is
-# no check), less those the rule Skip the Test step meets for card <card> (DWRULED); with ruled, each item the rule
+# no check), less those the rule Skip the Test step meets for card <card> (DWRULED) and, when <issue json> is given,
+# those the owner has accepted as not met (dwaccepted(), lib/donewhen.sh); with ruled, each item the rule
 # meets, met by the session's line or not, so the closing comment names them all (dwkept()). A retry that lands, or tests, a kept patch with no build has no check of its own: the check of the card
 # whose patch it carries counts, and so on back up the chain (DWFROM, at most 20 cards). A card's lines are those of
 # the archive (cardarch() above, from the month of its id, as cardlines() in lib/donewhen.sh reads them:
@@ -99,8 +100,9 @@ cardrecords() { # <card>
 # lib/records.sh), then those of the retried file, where retry() (lib/issues.sh) moved the lines of the card whose
 # patch a retry carries. The retried file is read last: a move between the reads shows a line twice, never loses it.
 # Prints why and fails when its lines cannot be read, or the chain is longer or goes round.
-dwopen() { # <card> [ruled]
-  local l o c=$1 f seen=" $1 " i own='' r tc tm tk
+dwopen() { # <card> [ruled] [<issue json>]
+  local l o c=$1 f seen=" $1 " i own='' r tc tm tk acc='[]'
+  local -a DWGONE
   for ((i = 0; i < 20; i++)); do
     l=$({ cardarch "$c" && cardall "$c" && stdb ask retriedcard "$c"; } | jq -Rc --arg c "$c" 'fromjson? | objects | select(.card == $c)') || { echo "the lines of card $c could not be read, so the Done-when check of card $1 is not known"; return 1; }
     [ "$i" != 0 ] || own=$l # the test line is the landing card's own, not that of the card whose patch it carries
@@ -110,7 +112,14 @@ dwopen() { # <card> [ruled]
       packget test.changed tc test.command tm test.checkCommand tk || { echo "the project pack's test commands could not be read, so the Done-when check of card $1 is not known"; return 1; }
       r=$(jq -cs --slurpfile l <(printf '%s\n' "$own") --arg on "$TESTSKIPON" '$ARGS.positional as $p | [$p[] | select(. != "")] as $c | '"$DWRULED" --args "$tc" "$tm" "$tk" <<<"$l" 2>&1) \
         || { echo "the test line or the Done-when items of card $1 could not be read, so its Done-when check is not known: ${r:0:400}"; return 1; }
-      if [ "${2:-}" = ruled ]; then printf '%s\n' "$r"; else jq -c --argjson r "$r" '. - $r' <<<"$o"; fi; return 0
+      if [ "${2:-}" = ruled ]; then printf '%s\n' "$r"; return 0; fi
+      if [ -n "${3:-}" ] && [ "$o" != '[]' ]; then
+        dwgoneargs "$3" "$1" || { echo "the owner decisions of card $1 could not be read, so its Done-when check is not known"; return 1; }
+        acc=$(jq -c "${DWGONE[@]}" "$DWITEM$DWITEMS"'(.body // "") as $b | dwtexts as $t | ($t | dwaccepted($b)) as $a
+          | [range(0; $t | length) | select(IN($a[]; . + 1)) | {n: (. + 1), text: $t[.]} | item]' <<<"$3" 2>&1) \
+          || { echo "the accepted Done-when items of card $1 could not be read: ${acc:0:400}"; return 1; }
+      fi
+      jq -c --argjson r "$r" --argjson a "$acc" '. - $r - $a' <<<"$o"; return 0
     fi
     [[ $seen != *" $f "* ]] || { echo "card $c carries the kept patch of card $f, which is already in the chain of card $1, so its Done-when check is not known"; return 1; }
     seen+="$f "; c=$f

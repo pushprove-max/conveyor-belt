@@ -5,9 +5,7 @@
   'use strict';
 
   function isMacPlatform(win) {
-    const nav = win && win.navigator;
-    const plat = (nav && ((nav.userAgentData && nav.userAgentData.platform) || nav.platform || nav.userAgent)) || '';
-    return /mac|iphone|ipad|ipod/i.test(String(plat));
+    return window.CT_TERM_PREFS.isMacPlatform(win);
   }
 
   function isFindShortcut(ev, isMac) {
@@ -16,6 +14,48 @@
     if (key !== 'f') return false;
     if (ev.ctrlKey && ev.shiftKey && !ev.altKey && !ev.metaKey) return true;
     return Boolean(isMac && ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey);
+  }
+
+  function findNextPrevDir(ev, isMac) {
+    if (!ev || ev.type !== 'keydown' || ev.isComposing) return null;
+    if (ev.key === 'F3' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+      return ev.shiftKey ? 'prev' : 'next';
+    }
+    const key = typeof ev.key === 'string' ? ev.key.toLowerCase() : '';
+    if (isMac && key === 'g' && ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+      return ev.shiftKey ? 'prev' : 'next';
+    }
+    return null;
+  }
+
+  function formatFindStatus(ev) {
+    if (!ev || typeof ev.resultCount !== 'number' || ev.resultCount <= 0) {
+      return { text: 'No matches', isErr: false };
+    }
+    if (ev.resultIndex === -1) {
+      return { text: '1000+', isErr: false };
+    }
+    return { text: `${ev.resultIndex + 1} / ${ev.resultCount}`, isErr: false };
+  }
+
+  function disposeResultsSub(ui) {
+    const sub = ui.searchResultsUnsub;
+    ui.searchResultsUnsub = null;
+    if (typeof sub === 'function') sub();
+  }
+
+  function bindResultsSub(ctx, entry) {
+    disposeResultsSub(ctx.ui);
+    if (!entry || !entry.adapter || typeof entry.adapter.onSearchResults !== 'function') return;
+    const boundId = entry.id;
+    ctx.ui.searchResultsUnsub = entry.adapter.onSearchResults((ev) => {
+      if (!ctx.ui.searchOpen || ctx.ui.searchSessionId !== boundId) return;
+      if (entry.disposed || ctx.state.tabs.get(boundId) !== entry) return;
+      if (!ctx.ui.searchQuery || ctx.ui.searchInvalidRegex) return;
+      ctx.ui.searchResultReceived = true;
+      const status = formatFindStatus(ev);
+      setStatus(ctx, status.text, status.isErr);
+    });
   }
 
   function isValidRegex(query) {
@@ -62,12 +102,15 @@
     const adapter = activeAdapter(ctx);
     const query = clampQuery(ui.searchQuery);
     ui.searchQuery = query;
+    ui.searchInvalidRegex = false;
+    ui.searchResultReceived = false;
     if (!adapter || !query) {
       if (adapter) adapter.clearSearch();
       setStatus(ctx, '', false);
       return false;
     }
     if (ui.searchRegex && !isValidRegex(query)) {
+      ui.searchInvalidRegex = true;
       adapter.clearSearch();
       setStatus(ctx, 'Invalid regex', true);
       return false;
@@ -76,7 +119,9 @@
     const found = dir === 'prev'
       ? adapter.findPrevious(query, opts)
       : adapter.findNext(query, opts);
-    setStatus(ctx, found ? '' : 'No matches', false);
+    if (!ui.searchResultReceived) {
+      setStatus(ctx, found ? '' : 'No matches', false);
+    }
     return Boolean(found);
   }
 
@@ -91,8 +136,11 @@
   function closeSearch(ctx, restoreFocus) {
     const { els, ui, state, actions } = ctx;
     const prevId = ui.searchSessionId;
+    disposeResultsSub(ui);
     if (!ui.searchOpen && els.findBar.hidden) return;
     ui.searchOpen = false;
+    ui.searchInvalidRegex = false;
+    ui.searchResultReceived = false;
     window.DASH_TERM_UPLOAD.syncUpload(ctx);
     ui.searchSessionId = null;
     els.findBar.hidden = true;
@@ -128,10 +176,12 @@
     if (!state.unlocked || !termUi.activeSessionOf(state) || !entry || termUi.isInputBlocked(ctx)) return;
     termUi.clearEntryTouchSelection(entry);
     if (els.sendkeyMenu.open) termUi.setSendkeyOpen(els, false);
-    termUi.setCtrlArmed(ctx, false);
+    if (typeof actions.closeMenus === 'function') actions.closeMenus();
+    window.DASH_TERM_TOUCHBAR.clearAllModifiers(ctx);
     ui.searchOpen = true;
     window.DASH_TERM_UPLOAD.syncUpload(ctx);
     ui.searchSessionId = entry.id;
+    bindResultsSub(ctx, entry);
     els.findBar.hidden = false;
     els.findInput.value = ui.searchQuery;
     syncFindUi(ctx);
@@ -140,7 +190,23 @@
   }
 
   function handleShortcut(ctx, ev) {
-    if (!isFindShortcut(ev, isMacPlatform(window))) return false;
+    const isMac = isMacPlatform(window);
+    const dir = findNextPrevDir(ev, isMac);
+    if (dir) {
+      if (window.DASH_TERM_UI.isInputBlocked(ctx)) return false;
+      const active = document.activeElement;
+      const inPane = Boolean(active && ctx.els.paneHost.contains(active));
+      const inFind = Boolean(active && ctx.els.findBar.contains(active));
+      if (!inPane && !inFind) return false;
+      const entry = window.DASH_TERM_UI.activeEntryOf(ctx.state);
+      if (!ctx.state.unlocked || !entry || !entry.adapter) return false;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (!ctx.ui.searchOpen) openSearch(ctx);
+      if (ctx.ui.searchQuery) runSearch(ctx, dir, false);
+      return true;
+    }
+    if (!isFindShortcut(ev, isMac)) return false;
     if (window.DASH_TERM_UI.isInputBlocked(ctx)) return false;
     const active = document.activeElement;
     const inPane = Boolean(active && ctx.els.paneHost.contains(active));
@@ -192,7 +258,10 @@
 
   window.DASH_TERM_FIND = Object.freeze({
     isMacPlatform,
+    findNextPrevDir,
+    formatFindStatus,
     syncFindUi,
+    openSearch,
     handleShortcut,
     handleEscape,
     wireFindEvents,

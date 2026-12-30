@@ -7,26 +7,54 @@
   const PROGRAM_STATUS_STATES = new Set(['idle', 'working', 'done', 'blocked', 'error']);
   const PROGRAM_STATUS_KINDS = new Set(['permission', 'question', 'auth']);
   const PROGRAM_STATUS_LABEL_MAX = 40;
+  const PROGRAM_STATUS_NOTE_MAX = 80;
 
-  // Strip control, bidi override/isolate, zero-width, and BOM formatting chars from untrusted OSC 7501 text.
+  // Strip ANSI OSC/CSI sequences without control-character regexes (lint no-control-regex).
+  function stripAnsi(raw) {
+    let out = '';
+    for (let i = 0; i < raw.length; i += 1) {
+      if (raw.charCodeAt(i) !== 0x1b) { out += raw[i]; continue; }
+      const next = raw[i + 1];
+      if (next === ']') {
+        i += 2;
+        while (i < raw.length) {
+          const c = raw.charCodeAt(i);
+          if (c === 0x07) break;
+          if (c === 0x1b && raw[i + 1] === '\\') { i += 1; break; }
+          i += 1;
+        }
+      } else if (next === '[') {
+        i += 2;
+        while (i < raw.length) {
+          const c = raw.charCodeAt(i);
+          if (c >= 0x40 && c <= 0x7e) break;
+          i += 1;
+        }
+      }
+    }
+    return out;
+  }
+
+  // Strip ANSI, control, bidi override/isolate, zero-width, and BOM formatting chars from untrusted text.
   function isUnsafeStatusChar(code) {
     return code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x061c
       || (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e)
       || (code >= 0x2060 && code <= 0x206f) || code === 0xfeff;
   }
 
-  function sanitizeProgramLabel(raw) {
+  function sanitizeProgramLabel(raw, maxLen = PROGRAM_STATUS_LABEL_MAX) {
     if (typeof raw !== 'string') return '';
+    const noAnsi = raw.indexOf('\x1b') === -1 ? raw : stripAnsi(raw);
     let stripped = '';
-    for (let i = 0; i < raw.length; i += 1) {
-      const code = raw.charCodeAt(i);
+    for (let i = 0; i < noAnsi.length; i += 1) {
+      const code = noAnsi.charCodeAt(i);
       if (code === 0x09 || code === 0x0a || code === 0x0d) stripped += ' ';
-      else if (!isUnsafeStatusChar(code)) stripped += raw[i];
+      else if (!isUnsafeStatusChar(code)) stripped += noAnsi[i];
     }
     const cleaned = stripped.replace(/\s+/g, ' ').trim();
     if (!cleaned) return '';
     const chars = Array.from(cleaned);
-    return chars.length > PROGRAM_STATUS_LABEL_MAX ? chars.slice(0, PROGRAM_STATUS_LABEL_MAX).join('') : cleaned;
+    return chars.length > maxLen ? chars.slice(0, maxLen).join('') : cleaned;
   }
 
   function normalizeProgramStatus(records, clampInt) {
@@ -54,14 +82,32 @@
 
   function resolveSessionAgentStatus(session, entry, effStatus) {
     if (session.dead || (effStatus !== 'idle' && effStatus !== 'connected')) return null;
+    const paneCount = Number.isInteger(session.paneCount) && session.paneCount > 1 ? session.paneCount : 0;
+    const paneIndex = Number.isInteger(session.agentPaneIndex) && session.agentPaneIndex > 0 ? session.agentPaneIndex : 0;
+    const note = sanitizeProgramLabel(session.agentNote, PROGRAM_STATUS_NOTE_MAX);
     const live = effStatus === 'connected' && entry && entry.programStatus;
     if (live && PROGRAM_STATUS_STATES.has(live.state)) {
-      const state = live.state === 'blocked' ? 'waiting' : live.state === 'done' ? 'idle' : live.state;
-      return { ...live, state };
+      const state = live.state === 'blocked' ? 'waiting' : live.state;
+      const out = { ...live, state };
+      if (paneCount) out.paneCount = paneCount;
+      if (paneIndex) out.paneIndex = paneIndex;
+      if (note) out.note = note;
+      if (state === 'done') {
+        const doneAt = entry.programDoneAt || session.agentDoneAt || '';
+        if (doneAt) out.doneAt = doneAt;
+      }
+      return out;
     }
     const state = session.agentState;
-    if (!['idle', 'working', 'waiting'].includes(state)) return null;
-    return { state, label: sanitizeProgramLabel(session.agentDetail) };
+    if (!['idle', 'working', 'done', 'waiting'].includes(state)) return null;
+    const out = { state, label: sanitizeProgramLabel(session.agentDetail) };
+    if (state === 'done' && typeof session.agentDoneAt === 'string' && session.agentDoneAt) {
+      out.doneAt = session.agentDoneAt;
+    }
+    if (note) out.note = note;
+    if (paneCount) out.paneCount = paneCount;
+    if (paneIndex) out.paneIndex = paneIndex;
+    return out;
   }
 
   function sessionActivity(sessions, tabs) {
@@ -92,5 +138,6 @@
     sessionActivity,
     normalizeProgramStatus,
     resolveSessionAgentStatus,
+    sanitizeProgramLabel,
   });
 })();

@@ -531,7 +531,7 @@ retryagain() { # <issue | card id> [fresh]
   # retry() refused for no card and said nothing changed.
   [ "$aw" != back ] || [ -z "${2:-}" ] || { echo "conveyor: card $ab of issue #$1 was given back already, so --fresh has no card to give back; nothing changed: retry it without --fresh, which releases its hold" >&2; return 1; }
   # A stop or a partial give-back must leave the new limit for the next pick.
-  local oldusd USDONLY=''
+  local oldusd USDONLY='' USDONLYMSG='' fuback=''
   [ -z "$USDRAISE" ] || usdcheck "$USDISSUE" "$USDRAISE" || return 1
   [ "$aw" != back ] || { issuesdrop "[$1]" retry && saidback "$1" "$ab"; } || return 1
   if [ -n "$USDRAISE" ]; then
@@ -539,6 +539,15 @@ retryagain() { # <issue | card id> [fresh]
       || { echo "conveyor: could not save the dollar limit of issue #$USDISSUE in the control record" >&2; return 1; }
   fi
   u=1; [ -n "$OWNERLAND" ] || [[ ! $1 =~ ^[0-9]+$ ]] || { umbrellaback "$@"; u=$?; }
+  if [ "$u" = 1 ] && [ -n "$USDRAISE" ] && [[ $1 =~ ^[0-9]+$ ]] && [ "$aw" != back ]; then
+    local _el _ee
+    _el=$(stdb ask issue cards "$1" && endedrecs | jq -c --argjson n "$1" 'select(.issue == $n)') || _el=''
+    _ee=$(retryends '.issue == $n' --argjson n "$1" <<<"$_el" 2>/dev/null) || _ee=''
+    if [ "$_ee" = landed ]; then
+      usdfulocal "$USDISSUE"; _ee=$?
+      if [ "$_ee" != 1 ]; then u=$_ee; fuback=1; fi
+    fi
+  fi
   # A card given back already (aw back) has no line to move: its hold alone is released below. Bug: retry() refused it
   # as a held issue with no card, so the hold stayed for good.
   if [ "$aw" = back ]; then echo "conveyor: card $ab of issue #$1 was given back already; its old lines are in $RETRIED"
@@ -551,7 +560,7 @@ retryagain() { # <issue | card id> [fresh]
     [ -z "$c" ] || CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" reopen "$c" >/dev/null \
       || echo "conveyor: decision $c could not be reopened; reopen it with \`decision.sh reopen $c\`" >&2; return 1; fi
   [ -z "$USDRAISE" ] || echo "conveyor: the dollar limit of issue #$USDISSUE is \$$USDRAISE (raised for this issue): each of its cards, and all of them together, may spend up to it"
-  [ -z "$USDONLY" ] || { echo "conveyor: no card was given back. A card of issue #$1 is in the queue or on the belt"; return 0; }
+  [ -z "$USDONLY" ] || { echo "conveyor: no card was given back. ${USDONLYMSG:-A card of issue #$1 is in the queue or on the belt}"; return 0; }
   # A card given back of an issue not held can be picked now: the retry wakes the loop (wakeloop(), lib/control.sh),
   # its lines written. A held one wakes it only when its hold is released below (control()). Bug: the loop slept on.
   # A card with no GitHub issue held by its card id (retryheld()) wakes nothing either.
@@ -560,7 +569,8 @@ retryagain() { # <issue | card id> [fresh]
   # on main or has its current card shut by the owner (not a slice cut from a grown slice: umbrellas()), and
   # umbrellas() then closes and releases it (splitrefuse(), lib/control.sh, refuses the release). Bug: the retry gave
   # the slices back, then failed on that refusal of the umbrella's release.
-  [ "$u" != 0 ] || { echo "conveyor: #$1 stays held by its split until each of its slices lands, is done on main or has its current card shut by you (a slice cut from a grown slice must land)"; return 0; }
+  [ "$u" != 0 ] || [ -n "$fuback" ] || { echo "conveyor: #$1 stays held by its split until each of its slices lands, is done on main or has its current card shut by you (a slice cut from a grown slice must land)"; return 0; }
+  [ -z "$fuback" ] || { echo "conveyor: issue #$1 stays held; the review follow-up was given back"; return 0; }
   # A retry by the Foreman, by review-retry (the watcher's and needsretry()'s), by legacy review-land or by auto
   # decide's answer to a decision (decision, needsask()) gives the card back and leaves the hold: only the owner's retry
   # releases an issue the owner held, dated in released as the owner's (control()). Bug: they released the hold, so
@@ -596,8 +606,7 @@ PICKGONE='pick: its process was gone after its pick, before its first step, and 
 # blocked a stuck card, then said nothing changed; then so did one whose worker wrote its .spent after the first check.
 if [ -n "$USDRAISE" ]; then
   # Retry the requested issue, but check and raise the limit its sessions read.
-  USDISSUE=$({ endedrecs && stdb ask lines cards -- lines retried; } | jq -rn --arg repo "$REPO" --argjson n "$2" '
-    reduce (inputs | '"$USDSPLIT"' | select(any(.[.step].filed[]?; . == $n))) as $s ($n; $s.issue)') \
+  USDISSUE=$(splitroot "$2") \
     || { echo "conveyor: could not read the split records for issue #$2; nothing changed" >&2; exit 1; }
   usdcheck "$USDISSUE" "$USDRAISE" || exit 1
 fi

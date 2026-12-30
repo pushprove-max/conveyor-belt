@@ -88,6 +88,10 @@ reset_log
 out=$(run_agy PreToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$d,transcriptPath:"",toolCall:{name:"ask_question",id:"q1",args:{questions:[]}}}')")
 eq "$out" '{"decision":"allow"}' "PreToolUse ask_question reply"
 expect_state PreToolUse-ask_question waiting question
+# Complete q1 before invoking run_command (active prompts block bare working updates).
+reset_log
+run_agy PostToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$d,transcriptPath:"",toolCall:{name:"ask_question",id:"q1",args:{questions:[]}},toolResponse:"ok"}')" >/dev/null
+expect_state PostToolUse-ask_question working ''
 
 # Bug caught (#4015 D3): run_command goes through run_shared_guards() on hooks/hooks.json; without excluding
 # hooks/term-state.sh, guard.sh also invokes term-state.sh claude PreToolUse and writes state twice.
@@ -124,7 +128,7 @@ expect_state PostToolUse working ''
 reset_log
 out=$(run_agy Stop "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$d,transcriptPath:"",terminationReason:"NO_TOOL_CALL",continuationActive:false}')")
 eq "$out" '{"decision":""}' "Stop pass reply"
-expect_state Stop-pass idle ''
+expect_state Stop-pass done ''
 
 reset_log
 out=$(run_agy Stop "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$d,transcriptPath:"",terminationReason:"USER_CANCELED",continuationActive:false}')")
@@ -154,7 +158,7 @@ expect_state Stop-continue working ''
 reset_log
 out=$(stop_with_native '')
 eq "$out" '{"decision":""}' "Stop foreman pass reply"
-expect_state Stop-foreman-pass idle ''
+expect_state Stop-foreman-pass done ''
 rm -f "$T/fd/session"
 
 # Bug caught (#4015 D1): subagent hooks (parentConversationId, rootConversationId != conversationId, or
@@ -214,5 +218,45 @@ for ps_line in '1 pts/1 /bin/agy -p ""' '1 pts/1 agy --print ""'; do
     assert_parent_unchanged "headless-$ev-$ps_line"
   done
 done
+
+# Bug caught (#4513): agy-hook.sh must bind @conveyor_agent_transcript and clear stale bindings on SessionStart replacement.
+reset_log
+rm -rf "$T/opts"
+out=$(run_agy SessionStart "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-1",cwd:$d,transcriptPath:"/tmp/agy/brain/agy-1.jsonl"}')")
+jq -e 'type == "object"' <<<"$out" >/dev/null || fail "SessionStart with transcriptPath stdout not JSON: $out"
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/agy/brain/agy-1.jsonl" "agy SessionStart binds transcript"
+stop_waiter
+rm -f "$T/fd/session"
+reset_log
+out=$(run_agy SessionStart "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-2",cwd:$d,transcriptPath:""}')")
+jq -e 'type == "object"' <<<"$out" >/dev/null || fail "SessionStart replacement stdout not JSON: $out"
+eq "$(opt_get @conveyor_agent_transcript)" "" "agy SessionStart replacement clears stale transcript"
+stop_waiter
+rm -f "$T/fd/session"
+
+# Bug caught (#4515 slice 1): agy-hook.sh must publish ask_question as structured prompt JSON,
+# protect replacement prompts from late PostToolUse events, and clear on matching PostToolUse, PreInvocation(0), or Stop.
+reset_log
+rm -rf "$T/opts"
+run_agy SessionStart "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-p",cwd:$d,transcriptPath:""}')" >/dev/null
+run_agy PreToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-p",cwd:$d,transcriptPath:"",toolCall:{name:"ask_question",id:"q1",args:{questions:[{question:"Deploy?",options:["Yes","No"],is_multi_select:false}]}}}')" >/dev/null
+qp1=$(opt_get @conveyor_agent_prompt)
+jq -e '.id == "agy:q1" and .rev == 1 and .kind == "question" and .cli == "antigravity" and .body == "Deploy?" and (.choices | length) == 2 and .allowOther == true' <<<"$qp1" >/dev/null || fail "bad agy prompt q1: $qp1"
+run_agy PreToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-p",cwd:$d,transcriptPath:"",toolCall:{name:"ask_question",id:"q2",args:{questions:[{header:"Scope",question:"Which?",options:[{label:"A",description:"opt A"},{label:"B",description:"opt B"}],is_multi_select:true}]}}}')" >/dev/null
+qp2=$(opt_get @conveyor_agent_prompt)
+jq -e '.id == "agy:q2" and .rev == 2 and .title == "Scope" and .multiSelect == true' <<<"$qp2" >/dev/null || fail "bad agy prompt q2: $qp2"
+run_agy PostToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-p",cwd:$d,transcriptPath:"",toolCall:{name:"ask_question",id:"q1",args:{questions:[]}},toolResponse:"Yes"}')" >/dev/null
+eq "$(opt_get @conveyor_agent_prompt)" "$qp2" "late PostToolUse q1 preserved q2"
+run_agy PostToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-p",cwd:$d,transcriptPath:"",toolCall:{name:"ask_question",id:"q2",args:{questions:[]}},toolResponse:"A"}')" >/dev/null
+eq "$(opt_get @conveyor_agent_prompt)" "" "matching PostToolUse q2 cleared prompt"
+eq "$(opt_get @conveyor_agent_prompt_rev)" "2" "rev stayed monotonic after clear"
+run_agy PreToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-p",cwd:$d,transcriptPath:"",toolCall:{name:"ask_question",id:"q3",args:{questions:[{question:"Continue?",options:["Go"]}]}}}')" >/dev/null
+run_agy PreInvocation "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-p",cwd:$d,transcriptPath:"",invocationNum:0,lastUserInput:"stop"}')" >/dev/null
+eq "$(opt_get @conveyor_agent_prompt)" "" "PreInvocation(0) cleared prompt"
+run_agy PreToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-p",cwd:$d,transcriptPath:"",toolCall:{name:"ask_question",id:"q4",args:{questions:[{question:"Retry?",options:["Go"]}]}}}')" >/dev/null
+run_agy Stop "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-p",cwd:$d,transcriptPath:"",terminationReason:"NO_TOOL_CALL",continuationActive:false}')" >/dev/null
+eq "$(opt_get @conveyor_agent_prompt)" "" "Stop cleared prompt"
+stop_waiter
+rm -f "$T/fd/session"
 
 echo "ok"

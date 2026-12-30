@@ -236,7 +236,8 @@ cxlastpurge() { # <worktree>
 }
 # The session id a fix on <agent> (claude by default, opencode, codex or antigravity), <model> and <account folder> resumes: the one
 # <worktree>.claudelast names when that session ran on the same agent (a record with no agent is a Claude one), model
-# and account folder, within the age limit, with no known compaction and context under FIXRESUMECTX. An interrupted
+# and account folder, within the age limit (1800s on the launch path for claude and antigravity without .p2warm,
+# CODEX_RESUME_AGE for codex, FIXRESUMEAGE otherwise), with no known compaction and context under FIXRESUMECTX. An interrupted
 # fix can outlast the cache or lack a context count before its first request ends. Otherwise a missing count gives
 # nothing, and the fix starts fresh (a missing file, one that is not one JSON object, an id that is not of letters,
 # digits and dashes, or for OpenCode and agy not of OCIDRE's form). With <tools> given (session1(), lib/session.sh,
@@ -245,11 +246,21 @@ cxlastpurge() { # <worktree>
 # If the static rules change, a resume would reuse the old system prompt. A record
 # with no such fields, or a <tools> that is not one JSON object, starts fresh. With no <tools> (fixcanresume(), which
 # asks before the fix's serenaargs() runs) they are not read.
+_fixresume_age() { # <worktree> <agent> [launch]; sets caller's local age
+  age=$FIXRESUMEAGE
+  if [ "${3:-}" = launch ] && [ ! -e "$1.p2warm" ]; then
+    case "${2:-claude}" in claude|antigravity) age=1800 ;; esac
+  fi
+  [ "${2:-claude}" != codex ] || age=$CODEX_RESUME_AGE
+}
+_fixresume_tl() { # [<tools>]; sets caller's local tl
+  tl=null
+  [ $# -lt 1 ] || tl=$(jq -ce 'objects | select(keys == ["disallowed", "mcp", "proxyNow", "route", "sysRulesHash"])' <<<"$1" 2>/dev/null) || tl=false
+}
 fixresume() { # <worktree> <model> <account folder> [agent: claude (the default), opencode, codex or antigravity] [<tools>] [interrupted fix] [launch]
-  local tl=null age=$FIXRESUMEAGE
-  if [ "${4:-claude}" = claude ] && [ "${7:-}" = launch ] && [ ! -e "$1.p2warm" ]; then age=1800; fi
-  [ "${4:-claude}" != codex ] || age=$CODEX_RESUME_AGE
-  [ $# -lt 5 ] || tl=$(jq -ce 'objects | select(keys == ["disallowed", "mcp", "proxyNow", "route", "sysRulesHash"])' <<<"$5" 2>/dev/null) || tl=false
+  local tl=null age
+  _fixresume_age "$1" "${4:-claude}" "${7:-}"
+  [ "${4:-claude}" != claude ] || [ $# -lt 5 ] || _fixresume_tl "$5"
   jq -rs --arg m "$2" --arg a "$3" --arg ag "${4:-claude}" --arg ore "$OCIDRE" --argjson now "$EPOCHSECONDS" --argjson age "$age" --arg retry "${6:-}" --argjson cx "$FIXRESUMECTX" --argjson tl "$tl" \
     'select(length == 1) | .[0] | objects
       | select((.agent // "claude") == $ag and ($ag == "claude" or $ag == "opencode" or $ag == "codex" or $ag == "antigravity")
@@ -257,6 +268,30 @@ fixresume() { # <worktree> <model> <account folder> [agent: claude (the default)
         and (.end | type) == "number" and ($retry != "" or $now - .end <= $age) and .compacted != true
         and (((.ctx | type) == "number" and .ctx < $cx) or ($retry != "" and has("ctx") and .ctx == null))
         and ($ag != "claude" or $tl == null or (has("mcp") and has("route") and {disallowed, mcp, proxyNow, route, sysRulesHash} == $tl))) | .id' "$1.claudelast" 2>/dev/null
+}
+# Why fixresume() returned empty for the same arguments (only called on a cold fallback, never on the happy path):
+# missing, agent, model, account, age, compacted, ctx or tools.
+fixresumemiss() { # <worktree> <model> <account folder> [agent] [<tools>] [interrupted fix] [launch]
+  [ -s "$1.claudelast" ] || { echo missing; return 0; }
+  local tl=null age why
+  _fixresume_age "$1" "${4:-claude}" "${7:-}"
+  [ "${4:-claude}" != claude ] || [ $# -lt 5 ] || _fixresume_tl "$5"
+  why=$(jq -rs --arg m "$2" --arg a "$3" --arg ag "${4:-claude}" --arg ore "$OCIDRE" --argjson now "$EPOCHSECONDS" --argjson age "$age" --arg retry "${6:-}" --argjson cx "$FIXRESUMECTX" --argjson tl "$tl" \
+    'if length != 1 or (.[0] | type) != "object" then "missing"
+      else .[0]
+        | if ($ag == "claude" or $ag == "opencode" or $ag == "codex" or $ag == "antigravity") | not then "agent"
+          elif (.agent // "claude") != $ag then "agent"
+          elif (.id | type) != "string" or ((.id | test(if $ag == "opencode" or $ag == "antigravity" then $ore else "^[0-9A-Za-z-]+$" end)) | not) then "missing"
+          elif .model != $m then "model"
+          elif .account != $a then "account"
+          elif (.end | type) != "number" then "missing"
+          elif $retry == "" and $now - .end > $age then "age"
+          elif .compacted == true then "compacted"
+          elif (((.ctx | type) == "number" and .ctx < $cx) or ($retry != "" and has("ctx") and .ctx == null)) | not then "ctx"
+          elif $ag == "claude" and $tl != null and ((has("mcp") and has("route") and {disallowed, mcp, proxyNow, route, sysRulesHash} == $tl) | not) then "tools"
+          else "missing" end
+      end' "$1.claudelast" 2>/dev/null)
+  printf '%s\n' "${why:-missing}"
 }
 # The tools and route of a Claude session that starts now, one JSON object: disallowed (the --disallowedTools builder()
 # gives it, BUILDNOTOOLS with SERENA_NO), mcp (the MCP config of its --mcp-config, the Serena serenaargs() gave it, in

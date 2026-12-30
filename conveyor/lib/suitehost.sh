@@ -64,11 +64,12 @@ printf "slots\t%s\n" "$(eval "${SLOTS_SRC-$(cat)}" > /dev/null 2>&1 && slot_pool
 # mask's output took the run's umask, so a mode 0600 log's copy could be 0644.
 HOSTRUN='N=$4 P=$5
 if [ -z "$N" ]; then bash -c "$1" > ../wt.test 2>&1 < /dev/null; r=$?
-else L=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-log.XXXXXXXX") && printf "%s\n" "$L" > ../wt.logdir || { echo "conveyor: the suite log folder could not be made on $3" > ../wt.test; echo 1 > ../wt.rc; exit 1; }
+else eval "$6" && read -r -a A < <(p_liveawk) && [ "${#A[@]}" -gt 0 ] || { echo "conveyor: p_liveawk could not choose an awk command on $3" > ../wt.test; echo 1 > ../wt.rc; exit 1; }
+  L=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-log.XXXXXXXX") && printf "%s\n" "$L" > ../wt.logdir || { echo "conveyor: the suite log folder could not be made on $3" > ../wt.test; echo 1 > ../wt.rc; exit 1; }
   trap "rm -rf \"\$L\"; exit 143" TERM; export CONVEYOR_TEST_LOG=$L
   logs() ( umask 077 && touch ../wt.logs.new && find "$L" -type f $([ "${1:-}" = all ] || [ ! -e ../wt.logs ] || echo "-newer ../wt.logs") -print0 | while IFS= read -r -d "" f; do g=../wt.testlog/${f#"$L"/}; mkdir -p "${g%/*}" && { awk -v names="$N" "$P" "$f" > "$g.conveyor-mask"; [ $? -le 1 ]; } && mv -f "$g.conveyor-mask" "$g" || rm -f "$g.conveyor-mask"; done; mv -f ../wt.logs.new ../wt.logs )
   ( while sleep 5; do logs; done ) & m=$!
-  bash -c "$1" < /dev/null 2>&1 | awk -v names="$N" -v live=1 "$P" > ../wt.test; r=${PIPESTATUS[0]}
+  bash -c "$1" < /dev/null 2>&1 | "${A[@]}" -v names="$N" -v live=1 "$P" > ../wt.test; r=${PIPESTATUS[0]}
   kill "$m" 2> /dev/null; wait "$m" 2> /dev/null; logs all; rm -rf "$L"; find ../wt.testlog -name "*.conveyor-mask" -delete; trap - TERM; fi
 [ "$SECONDS" -lt "$2" ] || { r=124; echo "conveyor: the suite ran past its time limit, $2 s (testTimeout), on $3" >> ../wt.test; }
 echo "$r" > ../wt.rc'
@@ -389,7 +390,7 @@ hostcheckout() { # <command name> <worktree> <commit>
 hosttests() { # <worktree> <field> [alone]
   [ "$SH_STEP" = run ] || hoststep run
   [ "$SH_KIND" != local ] || { tests "$@"; return; }
-  local cmd e i=0 rc at pr='' mark=0 changed now out t0 lim=${TEST_TIMEOUT:-} via='' rs='' pe st ra='' gk
+  local cmd e i=0 rc at pr='' mark=0 changed now out t0 lim=${TEST_TIMEOUT:-} via='' rs='' pe st ra='' gk la
   [[ $lim =~ ^[1-9][0-9]*$ ]] || lim=3600
   [ "$SH_KIND" != ssh ] || via=' over ssh'
   packget "$2" cmd test.passEnv pe || return 1
@@ -416,7 +417,7 @@ hosttests() { # <worktree> <field> [alone]
   # ssh`'s, never a file), and the run is told the names and the mask.
   st="$SH_D"'; cd "$D/wt" && export '"$e"' || exit 1
       S=$(command -v setsid || :); nohup $S bash -c '"$(hostq "$HOSTRUN")"' _ '"$(hostq "$cmd") $(hostq "$lim") $(hostq "$SH_NAME")"
-  [ -z "$SH_PASS" ] || { ra=" $(hostq "$SH_PASS") $(hostq "$HOSTMASK")"
+  [ -z "$SH_PASS" ] || { la=$(declare -f p_liveawk) || return 1; ra=" $(hostq "$SH_PASS") $(hostq "$HOSTMASK") $(hostq "$la")"
     st='while IFS= read -r -d "" cn && IFS= read -r -d "" cv; do [[ $cn =~ ^[A-Z_][A-Z0-9_]*$ ]] && export "$cn=$cv" || exit 1; done; unset cn cv; '"$st"; }
   st+="$ra"' > /dev/null 2>&1 < /dev/null & echo $! > ../wt.pid'
   if ! out=$({ tar -C "$1.send" -cf - . | hostin "$SH_D"'; cd "$D/wt" && '"$rs"'cd .. && rm -rf wt.test wt.testlog wt.rc wt.pid wt.logdir wt.logs in && mkdir wt.testlog in && : > wt.test && tar -xf - -C in' 60 \

@@ -55,6 +55,8 @@ test('WebGL skips a coarse primary pointer but still loads with a mouse on a tou
       w.eval(read('parts/ct-term-osc52.js'));
       w.eval(read('parts/ct-term-search.js'));
       w.eval(read('parts/ct-term-links.js'));
+      w.eval(read('parts/ct-term-prefs.js'));
+      w.eval(read('parts/ct-term-webgl.js'));
       w.eval(read('parts/ct-term.js'));
     },
   });
@@ -69,6 +71,62 @@ test('WebGL skips a coarse primary pointer but still loads with a mouse on a tou
     await settle();
     await settle();
     assert.equal(activations, 1);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4504): switching desktop tabs failed to notify the adapter of visibility changes,
+// preventing idle WebGL disposal and reveal reattachment, or closed the WebSocket when recycling WebGL.
+test('switching desktop tabs recycles hidden WebGL after 30 s and reattaches on reveal without closing WebSocket', async () => {
+  let timers;
+  let activations = 0;
+  let disposals = 0;
+  const page = await bootLayoutPage({
+    sessions: ['first', 'second'].map(id => ({ id, kind: 'shell-local', label: id })),
+    setup(w) {
+      timers = installFakeTimers(w);
+      w.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+      w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+      w.requestAnimationFrame = () => 1;
+      w.cancelAnimationFrame = () => {};
+      w.eval(read('vendor/xterm/xterm.js'));
+      w.WebglAddon = { WebglAddon: class {
+        activate() { activations += 1; }
+        dispose() { disposals += 1; }
+      } };
+      w.eval(read('parts/ct-term-osc52.js'));
+      w.eval(read('parts/ct-term-search.js'));
+      w.eval(read('parts/ct-term-links.js'));
+      w.eval(read('parts/ct-term-prefs.js'));
+      w.eval(read('parts/ct-term-webgl.js'));
+      w.eval(read('parts/ct-term.js'));
+    },
+  });
+  try {
+    page.doc.querySelector('#srail-list [data-session-id="first"]').click();
+    await settle();
+    await settle();
+    page.sockets[0].open();
+    assert.equal(activations, 1);
+    assert.equal(disposals, 0);
+
+    page.doc.querySelector('#srail-list [data-session-id="second"]').click();
+    await settle();
+    await settle();
+    assert.equal(activations, 2);
+    assert.equal(disposals, 0);
+
+    timers.flush(30_000);
+    assert.equal(disposals, 1, 'hidden first tab must release WebGL after 30 s');
+    assert.equal(page.sockets[0].readyState, 1, 'WebSocket must stay open after WebGL disposal');
+
+    page.doc.querySelector('#srail-list [data-session-id="first"]').click();
+    await settle();
+    await settle();
+    assert.equal(activations, 3, 'revealing first tab must reattach WebGL');
+    assert.equal(page.sockets[0].readyState, 1);
+    assert.equal(page.sockets.length, 2, 'reveal must not reopen a new WebSocket');
   } finally {
     page.close();
   }
@@ -599,30 +657,37 @@ test('phone viewport collapses rail into toggleable sheet and touch keys emit AN
     const sent = () => sockets[0].sent.map((x) => JSON.parse(x));
     const start = sockets[0].sent.length;
 
-    // Bug it catches (#3837): Enter must appear immediately after the Right (→) button in the touch key row.
+    // Fixed 7x2 touch bar order: Row 1 (KB, Esc, Ctrl, ^C, Tab, Paste, More), Row 2 (←, ↓, ↑, →, ⌫, Upload, Enter).
     const touchBtns = [...doc.querySelectorAll('#touch-bar .touch-key')];
-    const rightIdx = touchBtns.indexOf(keyBtn('Right'));
-    assert.ok(rightIdx >= 0);
-    assert.equal(touchBtns[rightIdx + 1], keyBtn('Enter'));
+    assert.deepEqual(
+      touchBtns.map((b) => b.dataset.touchKey),
+      ['Keyboard', 'Esc', 'Ctrl', 'CtrlC', 'Tab', 'Paste', 'More', 'Left', 'Down', 'Up', 'Right', 'Backspace', 'Upload', 'Enter'],
+    );
+    assert.equal(keyBtn('Keyboard').textContent.trim(), 'KB');
+    assert.equal(keyBtn('CtrlC').textContent.trim(), '^C');
+    assert.equal(keyBtn('Backspace').textContent.trim(), '⌫');
     assert.equal(keyBtn('Right').textContent.trim(), '→');
     assert.equal(keyBtn('Enter').textContent.trim(), 'Enter');
 
-    // Bug it catches (#3837): tapping Enter on a connected session must send '\r' as userInput.
-    // Esc, Tab, the four arrow keys, and Enter emit standard bytes as userInput JSON frames.
+    // Esc, Tab, CtrlC, arrows, Backspace, and Enter emit standard bytes as userInput JSON frames.
     keyBtn('Esc').click();
     keyBtn('Tab').click();
+    keyBtn('CtrlC').click();
     keyBtn('Up').click();
     keyBtn('Down').click();
     keyBtn('Left').click();
     keyBtn('Right').click();
+    keyBtn('Backspace').click();
     keyBtn('Enter').click();
     assert.deepEqual(sent().slice(start), [
       { type: 'userInput', data: '\x1b' },
       { type: 'userInput', data: '\t' },
+      { type: 'userInput', data: '\x03' },
       { type: 'userInput', data: '\x1b[A' },
       { type: 'userInput', data: '\x1b[B' },
       { type: 'userInput', data: '\x1b[D' },
       { type: 'userInput', data: '\x1b[C' },
+      { type: 'userInput', data: '\x7f' },
       { type: 'userInput', data: '\r' },
     ]);
 
@@ -635,7 +700,7 @@ test('phone viewport collapses rail into toggleable sheet and touch keys emit AN
     assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(ctrlBtn.classList.contains('on'), false);
     adapters[0].emitInput('c');
-    assert.deepEqual(sent().slice(start + 7), [
+    assert.deepEqual(sent().slice(start + 9), [
       { type: 'userInput', data: '\x03' },
       { type: 'userInput', data: 'c' },
     ]);
@@ -793,7 +858,7 @@ test('terminal.css hides Split below 1100px, makes rail toggleable at 701-820px,
   assert.doesNotMatch(btnRailTag, /\bhide-phone\b/);
   assert.doesNotMatch(wide, /\.btn-split\s*\{\s*display:\s*none;/);
   assert.match(mid, /\.btn-split\s*\{\s*display:\s*none;/);
-  assert.match(wide, /\.shell-app\.split-mode\s+\.srail\s*\{\s*display:\s*none;/);
+  assert.doesNotMatch(wide, /\.shell-app\.split-mode\s+\.srail\s*\{\s*display:\s*none;/);
   assert.match(tablet, /\.srail\s*\{[^}]*display:\s*none;/);
   assert.match(abovePhone, /\.srail\s*\{[^}]*display:\s*none;/);
   assert.match(cssAt(820, sheet), /\.srail\s*\{[^}]*display:\s*none;/);
@@ -802,9 +867,9 @@ test('terminal.css hides Split below 1100px, makes rail toggleable at 701-820px,
   assert.match(cssAt(820, sheet), /\.shell-app\.rail-sheet-open\s+\.srail\s*\{\s*display:\s*flex;/);
   assert.match(tablet, /\.btn-rail\s*\{\s*display:\s*inline-flex;/);
   assert.doesNotMatch(tabletWide, /\.shell-app\.rail-sheet-open\s+\.srail\s*\{\s*display:\s*flex;/);
-  assert.match(phone, /\.touch-bar\s*\{[^}]*display:\s*flex;/);
+  assert.match(phone, /\.touch-bar\s*\{[^}]*display:\s*grid;/);
   assert.match(phone, /\.shell-app\.rail-sheet-open\s+\.srail\s*\{\s*display:\s*flex;/);
-  assert.doesNotMatch(abovePhone, /\.touch-bar\s*\{[^}]*display:\s*flex;/);
+  assert.doesNotMatch(abovePhone, /\.touch-bar\s*\{[^}]*display:\s*(?:flex|grid);/);
   assert.doesNotMatch(sheet, /\.touch-bar\s*\{[^}]*position:\s*sticky;/);
 });
 
@@ -877,18 +942,10 @@ test('terminal mounts with active CSS theme and responsive fontSize, syncs on th
     await settle();
 
     assert.equal(adapters.length, 1);
-    assert.deepEqual(JSON.parse(JSON.stringify(adapters[0].mountOpts.terminalOptions)), {
-      fontSize: 12,
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      theme: {
-        background: '#0b0e14',
-        foreground: '#e6ebf4',
-        cursor: '#e6ebf4',
-        cursorAccent: '#0b0e14',
-        selectionBackground: '#e6ebf4',
-        selectionForeground: '#0b0e14',
-      },
-    });
+    const mountOpts = JSON.parse(JSON.stringify(adapters[0].mountOpts.terminalOptions));
+    assert.equal(mountOpts.fontSize, 12);
+    assert.equal(mountOpts.fontFamily, 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace');
+    assert.deepEqual(mountOpts.theme, JSON.parse(JSON.stringify(w.CT_TERM_PREFS.buildTheme('', '', 'dark'))));
     assert.ok(adapters[0].fitCalls >= 1, 'adapter refits immediately after mount even before WS open');
 
     // Board theme toggle via conveyor-board-layout-2 storage event updates data-theme and pushes light CSS tokens.
@@ -896,14 +953,10 @@ test('terminal mounts with active CSS theme and responsive fontSize, syncs on th
     w.dispatchEvent(new w.StorageEvent('storage', { key: 'conveyor-board-layout-2', storageArea: w.localStorage }));
     await settle();
     assert.equal(doc.documentElement.dataset.theme, 'light');
-    assert.deepEqual(JSON.parse(JSON.stringify(adapters[0].themeCalls.at(-1))), {
-      background: '#fbfcfe',
-      foreground: '#171c26',
-      cursor: '#171c26',
-      cursorAccent: '#fbfcfe',
-      selectionBackground: '#171c26',
-      selectionForeground: '#fbfcfe',
-    });
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(adapters[0].themeCalls.at(-1))),
+      JSON.parse(JSON.stringify(w.CT_TERM_PREFS.buildTheme('', '', 'light'))),
+    );
 
     // Resizing from phone (390px) to desktop (1280px) switches fontSize to 15 and refits.
     const fitsBefore = adapters[0].fitCalls;
@@ -2250,6 +2303,1014 @@ test('paste box shows missing-clipboard reason and ignores stale rejections afte
     staleAfterLock(makeDeniedError());
     await settle();
     assert.equal(modal.hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4504 D3): divider pointer drag flooded tmux with SIGWINCH instead of coalescing layout
+// updates per animation frame and sending one resize per affected WebSocket on release; or arrow/Home/dblclick
+// failed to update split ratio and persist under conveyor-terminal-prefs-1.
+test('split divider coalesces drag via rAF, sends one resize on release, and supports arrow keys, Home, and dblclick', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'foreman', cli: 'claude', repo: 'api', label: 'Foreman · api' },
+    { id: 's-2', kind: 'lane-research', cli: 'codex', repo: 'web', label: 'Research · web' },
+  ];
+  let fitDelta = 0;
+  const page = await bootLayoutPage({
+    width: 1280,
+    sessions,
+    setup(w) {
+      const base = w.CT_TERM;
+      w.CT_TERM = {
+        ...base,
+        createTermAdapter(deps) {
+          const ad = base.createTermAdapter(deps);
+          const origFit = ad.fit.bind(ad);
+          ad.fit = () => {
+            origFit();
+            return { cols: 120 + fitDelta, rows: 36 };
+          };
+          return ad;
+        },
+      };
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    const rafQueue = [];
+    let rafSeq = 1;
+    w.requestAnimationFrame = (cb) => {
+      const id = rafSeq++;
+      rafQueue.push({ id, cb, cancelled: false });
+      return id;
+    };
+    w.cancelAnimationFrame = (id) => {
+      const rec = rafQueue.find((r) => r.id === id);
+      if (rec) rec.cancelled = true;
+    };
+    const flushRaf = () => {
+      const batch = rafQueue.splice(0, rafQueue.length);
+      for (const r of batch) if (!r.cancelled) r.cb(0);
+    };
+
+    const paneHost = doc.getElementById('pane-host');
+    paneHost.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 600, width: 1000, height: 600 });
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    doc.getElementById('btn-split').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+
+    const divider = doc.getElementById('split-divider');
+    assert.equal(divider.hidden, false);
+    assert.equal(divider.getAttribute('role'), 'separator');
+    assert.equal(divider.getAttribute('aria-orientation'), 'vertical');
+    assert.equal(divider.getAttribute('aria-valuenow'), '50');
+
+    const countResizes = (ws) => ws.sent.filter((m) => typeof m === 'string' && m.includes('"type":"resize"')).length;
+    const r0Before = countResizes(sockets[0]);
+    const r1Before = countResizes(sockets[1]);
+    const f0Before = adapters[0].fitCalls;
+    const f1Before = adapters[1].fitCalls;
+
+    // Three pointermove events schedule only one rAF and send zero resizes before pointerup.
+    divider.dispatchEvent(new w.MouseEvent('pointerdown', { button: 0, clientX: 500, clientY: 100, bubbles: true, cancelable: true }));
+    fitDelta = 5;
+    w.dispatchEvent(new w.MouseEvent('pointermove', { clientX: 550, clientY: 100, bubbles: true }));
+    w.dispatchEvent(new w.MouseEvent('pointermove', { clientX: 600, clientY: 100, bubbles: true }));
+    w.dispatchEvent(new w.MouseEvent('pointermove', { clientX: 650, clientY: 100, bubbles: true }));
+    assert.equal(rafQueue.length, 1);
+    assert.equal(adapters[0].fitCalls, f0Before);
+    assert.equal(adapters[1].fitCalls, f1Before);
+    assert.equal(countResizes(sockets[0]), r0Before);
+    assert.equal(countResizes(sockets[1]), r1Before);
+
+    // Flushing rAF updates flex CSS vars and aria-valuenow without fitting or sending resize.
+    flushRaf();
+    assert.equal(paneHost.style.getPropertyValue('--split-ratio'), '65');
+    assert.equal(paneHost.style.getPropertyValue('--split-rest'), '35');
+    assert.equal(divider.getAttribute('aria-valuenow'), '65');
+    assert.equal(doc.getElementById('sbar-split-hint').textContent, '65% / 35% · Double-click divider to equalize');
+    assert.equal(countResizes(sockets[0]), r0Before);
+    assert.equal(countResizes(sockets[1]), r1Before);
+
+    // Release triggers exactly one fit and one resize per affected WebSocket.
+    w.dispatchEvent(new w.MouseEvent('pointerup', { clientX: 650, clientY: 100, bubbles: true }));
+    assert.equal(adapters[0].fitCalls, f0Before + 1);
+    assert.equal(adapters[1].fitCalls, f1Before + 1);
+    assert.equal(countResizes(sockets[0]), r0Before + 1);
+    assert.equal(countResizes(sockets[1]), r1Before + 1);
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).splitRatio, 65);
+
+    // ArrowRight moves +5%, ArrowLeft moves -5%, Home and double-click reset to 50%.
+    divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '70');
+    divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '65');
+    divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '50');
+    divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '55');
+    divider.dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '50');
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).splitRatio, 50);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4504 D3): Rows/Cols toggle failed to switch layout/aria-orientation/arrow axis or
+// Display prefs write wiped splitOrientation/splitRatio in conveyor-terminal-prefs-1.
+test('Rows/Cols toggles stacked vs side-by-side layout and persists alongside Display prefs', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'foreman', cli: 'claude', repo: 'api', label: 'Foreman · api' },
+    { id: 's-2', kind: 'lane-research', cli: 'codex', repo: 'web', label: 'Research · web' },
+  ];
+  const page = await bootLayoutPage({
+    width: 1280,
+    sessions,
+    setup(w) {
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ fontSize: 16, splitRatio: 60, splitOrientation: 'horizontal' }));
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    doc.getElementById('btn-split').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+
+    const shell = doc.getElementById('term-shell');
+    const divider = doc.getElementById('split-divider');
+    const pane1 = doc.querySelector('.pane[data-session-id="s-1"]');
+    const orientBtn = pane1.querySelector('.pane-act-orient');
+    assert.equal(orientBtn.textContent, 'Rows ⇅');
+    assert.equal(shell.classList.contains('split-vertical'), false);
+    assert.equal(divider.getAttribute('aria-orientation'), 'vertical');
+    assert.equal(divider.getAttribute('aria-valuenow'), '60');
+
+    orientBtn.click();
+    assert.equal(orientBtn.textContent, 'Cols ⇄');
+    assert.equal(shell.classList.contains('split-vertical'), true);
+    assert.equal(divider.getAttribute('aria-orientation'), 'horizontal');
+
+    // In vertical (stacked) mode, ArrowDown moves +5% and ArrowUp moves -5%.
+    divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '65');
+    divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '60');
+
+    // Updating a Display pref must preserve splitRatio and splitOrientation.
+    doc.getElementById('btn-display').click();
+    doc.getElementById('btn-display-font-inc').click();
+    const saved = JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1'));
+    assert.equal(saved.fontSize, 17);
+    assert.equal(saved.splitRatio, 60);
+    assert.equal(saved.splitOrientation, 'vertical');
+
+    orientBtn.click();
+    assert.equal(orientBtn.textContent, 'Rows ⇅');
+    assert.equal(shell.classList.contains('split-vertical'), false);
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).splitOrientation, 'horizontal');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4504 D3): Zoom tore down split mode or hid the wrong pane; Replace/Remove killed the
+// former session instead of leaving it running; or #btn-rail exited split mode instead of reopening the rail.
+test('split mode collapses rail by default, toggles rail without exiting split, zooms/restores, and replaces/removes panes non-destructively', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'foreman', cli: 'claude', repo: 'api', label: 'Foreman · api' },
+    { id: 's-2', kind: 'lane-research', cli: 'codex', repo: 'web', label: 'Research · web' },
+    { id: 's-3', kind: 'shell-local', repo: 'ops', label: 'ops shell' },
+  ];
+  const page = await bootLayoutPage({ width: 1280, sessions });
+  try {
+    const { w, doc, sockets, adapters, calls } = page;
+    const style = doc.createElement('style');
+    style.textContent = read('terminal.css');
+    doc.head.append(style);
+    const shell = doc.getElementById('term-shell');
+    const railBtn = doc.getElementById('btn-rail');
+    const divider = doc.getElementById('split-divider');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(shell.classList.contains('rail-collapsed'), false);
+
+    doc.getElementById('btn-split').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+
+    // Rail starts collapsed on split entry; #btn-rail reopens it while keeping split active.
+    assert.equal(shell.classList.contains('split-mode'), true);
+    assert.equal(shell.classList.contains('rail-collapsed'), true);
+    assert.equal(railBtn.getAttribute('aria-expanded'), 'false');
+    railBtn.click();
+    assert.equal(shell.classList.contains('split-mode'), true);
+    assert.equal(shell.classList.contains('rail-collapsed'), false);
+    assert.equal(railBtn.getAttribute('aria-expanded'), 'true');
+    railBtn.click();
+    assert.equal(shell.classList.contains('split-mode'), true);
+    assert.equal(shell.classList.contains('rail-collapsed'), true);
+
+    // Zoom hides the sibling pane and divider while preserving split-mode; Restore shows both.
+    const pane1 = doc.querySelector('.pane[data-session-id="s-1"]');
+    const pane2 = doc.querySelector('.pane[data-session-id="s-2"]');
+    const zoom2 = pane2.querySelector('.pane-act-zoom');
+    zoom2.click();
+    assert.equal(shell.classList.contains('split-mode'), true);
+    assert.equal(shell.classList.contains('split-zoomed'), true);
+    assert.equal(pane1.hidden, true);
+    assert.equal(pane2.hidden, false);
+    assert.equal(divider.hidden, true);
+    assert.equal(zoom2.textContent, 'Restore');
+    assert.equal(zoom2.getAttribute('aria-pressed'), 'true');
+    assert.ok(pane2.classList.contains('pane-focused'));
+
+    // E2 regression: clicking the hidden sibling split pane in the tab bar or rail clears zoom
+    // so the active pane is visible, receives typed input, and keeps toolbar/replace state aligned.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').click();
+    assert.equal(shell.classList.contains('split-zoomed'), false);
+    assert.equal(pane1.hidden, false);
+    assert.equal(pane2.hidden, false);
+    assert.equal(divider.hidden, false);
+    assert.equal(zoom2.textContent, 'Zoom');
+    assert.ok(pane1.classList.contains('pane-focused'));
+    const s0Before = sockets[0].sent.length;
+    const s1Before = sockets[1].sent.length;
+    adapters[0].emitInput('echo one\r');
+    adapters[1].emitInput('blocked\r');
+    assert.deepEqual(JSON.parse(sockets[0].sent[s0Before]), { type: 'userInput', data: 'echo one\r' });
+    assert.equal(sockets[1].sent.length, s1Before);
+
+    // Zoom s-2 again and verify clicking s-1 in the session rail also clears zoom.
+    zoom2.click();
+    assert.equal(shell.classList.contains('split-zoomed'), true);
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"] .sitem-sel').click();
+    assert.equal(shell.classList.contains('split-zoomed'), false);
+    assert.equal(pane1.hidden, false);
+    assert.equal(pane2.hidden, false);
+    assert.equal(divider.hidden, false);
+    assert.ok(pane1.classList.contains('pane-focused'));
+
+    zoom2.click();
+    zoom2.click();
+    assert.equal(shell.classList.contains('split-zoomed'), false);
+    assert.equal(pane1.hidden, false);
+    assert.equal(pane2.hidden, false);
+    assert.equal(divider.hidden, false);
+    assert.equal(zoom2.textContent, 'Zoom');
+
+    // Pane menu Replace session… swaps s-2 with s-3 and never calls kill.
+    pane2.querySelector('.pane-act-menu').click();
+    const menu = doc.getElementById('pane-menu');
+    assert.equal(menu.hidden, false);
+    // E1 regression: .pane-menu must override .term-pop so #panes-relative offsets use position: absolute.
+    assert.equal(w.getComputedStyle(menu).position, 'absolute');
+    assert.equal(w.getComputedStyle(menu).zIndex, '24');
+    doc.getElementById('pane-menu-replace').click();
+    const replaceItems = [...menu.querySelectorAll('button[data-replace-session-id]')];
+    assert.deepEqual(replaceItems.map((b) => b.dataset.replaceSessionId), ['s-3']);
+    replaceItems[0].click();
+    await settle();
+    await settle();
+    assert.equal(shell.classList.contains('split-mode'), true);
+    const pane3 = doc.querySelector('.pane[data-session-id="s-3"]');
+    assert.equal(pane1.hidden, false);
+    assert.equal(pane3.hidden, false);
+    assert.equal(pane2.hidden, true);
+    assert.equal(sockets[0].readyState, 1);
+    assert.equal(sockets[1].readyState, 3);
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-2"]'));
+
+    // Pane menu Remove from split exits split while leaving s-3 running in the rail and never calling kill.
+    pane3.querySelector('.pane-act-menu').click();
+    doc.getElementById('pane-menu-remove').click();
+    await settle();
+    assert.equal(shell.classList.contains('split-mode'), false);
+    assert.equal(pane1.hidden, false);
+    assert.equal(pane3.hidden, true);
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-3"]'));
+    assert.equal(calls.some((c) => c.url === '/api/terms/kill'), false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4503 D1): touch bar regresses to horizontal scrolling, <44px targets, or misses 7x2 grid layout.
+test('terminal.css configures .touch-bar as a fixed 7x2 grid with >=44px targets and zero horizontal overflow', () => {
+  const sheet = read('terminal.css');
+  const phone = cssAt(390, sheet);
+  assert.match(phone, /\.touch-bar\s*\{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\);/);
+  assert.match(phone, /\.touch-bar\s*\{[^}]*overflow-x:\s*hidden;/);
+  assert.match(phone, /\.touch-key\s*\{[^}]*min-height:\s*44px;/);
+  assert.match(phone, /\.mod-strip\s*\{[^}]*display:\s*flex;/);
+});
+
+// Bug it catches (#4503 D2, D3): More sheet raised the soft keyboard, omitted controls, lost Alt/Ctrl badges on close,
+// or failed to arm/lock/clear sticky Ctrl and Alt on double-tap, badge dismiss, session switch, and disconnect.
+test('More sheet opens without soft keyboard, wires all 9 controls, and keeps sticky Ctrl/Alt badges across close', async () => {
+  const sessions = [
+    { id: 's-m1', kind: 'shell-local', repo: 'api', label: 'api shell', attachCommand: "tmux attach -t '=s-m1'" },
+    { id: 's-m2', kind: 'shell-local', repo: 'web', label: 'web shell', attachCommand: "tmux attach -t '=s-m2'" },
+  ];
+  const writes = [];
+  const page = await bootTerminalPage({
+    width: 390,
+    clipboard: { writeText: async (text) => { writes.push(text); } },
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (target === '/api/terms/ticket' && method === 'POST') {
+        const { sessionId } = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${sessionId}`, sessionId, expiresIn: 15 });
+      }
+      if (target.endsWith('/history?lines=2000') && method === 'GET') {
+        return jsonResp({ lines: ['hist-1'], alternateOn: false });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-m1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const moreBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="More"]');
+    const ctrlBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Ctrl"]');
+    const sheet = doc.getElementById('touch-more-sheet');
+    const modStrip = doc.getElementById('touch-mod-strip');
+    const moreKey = (id) => sheet.querySelector(`.touch-more-btn[data-touch-key="${id}"]`);
+    const sent = () => sockets[0].sent.map((x) => JSON.parse(x)).filter((m) => m.type === 'userInput').map((m) => m.data);
+
+    // Opening More must not focus textarea or raise the soft keyboard.
+    const focusBefore = adapters[0].focusCalls;
+    moreBtn.click();
+    assert.equal(sheet.hidden, false);
+    assert.equal(moreBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(adapters[0].inputMode, 'none');
+    assert.equal(adapters[0].focusCalls, focusBefore);
+    assert.deepEqual(
+      [...sheet.querySelectorAll('.touch-more-btn[data-touch-key]')].map((b) => b.dataset.touchKey),
+      ['Alt', 'ShiftTab', 'CtrlD', 'Copy', 'Find', 'History', 'Display', 'Reset', 'Attach'],
+    );
+
+    // Alt arms on 1 tap, locks on 2nd tap within 400ms, and its badge remains visible after closing More.
+    const origNow = w.Date.now;
+    let fakeNow = 1000;
+    w.Date.now = () => fakeNow;
+    try {
+      moreKey('Alt').click();
+      assert.equal(moreKey('Alt').classList.contains('armed'), true);
+      assert.equal(modStrip.hidden, false);
+      assert.match(modStrip.textContent, /Alt · armed/);
+      fakeNow = 1250;
+      moreKey('Alt').click();
+      assert.equal(moreKey('Alt').classList.contains('locked'), true);
+      assert.match(modStrip.textContent, /Alt · locked/);
+      doc.getElementById('touch-more-done').click();
+      assert.equal(sheet.hidden, true);
+      assert.equal(modStrip.hidden, false);
+      assert.match(modStrip.textContent, /Alt · locked/);
+      assert.equal(adapters[0].focusCalls, focusBefore);
+
+      // Locked Alt prefixes repeated characters until badge dismiss clears it.
+      adapters[0].emitInput('f');
+      adapters[0].emitInput('b');
+      assert.deepEqual(sent().slice(-2), ['\x1bf', '\x1bb']);
+      modStrip.querySelector('[data-mod-clear="Alt"]').click();
+      assert.equal(modStrip.hidden, true);
+
+      // Ctrl: arm, wait >400ms -> tap clears; arm + double-tap <=400ms -> lock; tap when locked -> clear.
+      fakeNow = 2000;
+      ctrlBtn.click();
+      assert.equal(ctrlBtn.classList.contains('armed'), true);
+      fakeNow = 2500;
+      ctrlBtn.click();
+      assert.equal(ctrlBtn.classList.contains('on'), false);
+      assert.equal(modStrip.hidden, true);
+
+      fakeNow = 3000;
+      ctrlBtn.click();
+      fakeNow = 3300;
+      ctrlBtn.click();
+      assert.equal(ctrlBtn.classList.contains('locked'), true);
+      adapters[0].emitInput('c');
+      adapters[0].emitInput('d');
+      assert.deepEqual(sent().slice(-2), ['\x03', '\x04']);
+      assert.equal(ctrlBtn.classList.contains('locked'), true);
+      ctrlBtn.click();
+      assert.equal(ctrlBtn.classList.contains('on'), false);
+      assert.equal(modStrip.hidden, true);
+
+      // Verify remaining More controls: ShiftTab, CtrlD, Copy, Find, History, Display, Reset, Attach.
+      moreBtn.click();
+      moreKey('ShiftTab').click();
+      assert.equal(sheet.hidden, true);
+      moreBtn.click();
+      moreKey('CtrlD').click();
+      assert.deepEqual(sent().slice(-2), ['\x1b[Z', '\x04']);
+
+      adapters[0].selectedText = 'picked';
+      moreBtn.click();
+      moreKey('Copy').click();
+      await settle();
+      assert.equal(writes.at(-1), 'picked');
+
+      moreBtn.click();
+      moreKey('Attach').click();
+      await settle();
+      assert.equal(writes.at(-1), "tmux attach -t '=s-m1'");
+
+      moreBtn.click();
+      moreKey('Reset').click();
+      assert.equal(adapters[0].resetModesCalls, 1);
+
+      moreBtn.click();
+      moreKey('Display').click();
+      assert.equal(doc.getElementById('display-popover').hidden, false);
+      doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      assert.equal(doc.getElementById('display-popover').hidden, true);
+
+      moreBtn.click();
+      moreKey('Find').click();
+      assert.equal(doc.getElementById('find-bar').hidden, false);
+      doc.getElementById('btn-find-close').click();
+
+      moreBtn.click();
+      moreKey('History').click();
+      await settle();
+      assert.equal(doc.getElementById('history-ov').hidden, false);
+      doc.getElementById('btn-history-close').click();
+
+      // Session switch clears armed/locked modifiers.
+      fakeNow = 4000;
+      ctrlBtn.click();
+      assert.equal(modStrip.hidden, false);
+      doc.getElementById('term-next').click();
+      await settle();
+      await settle();
+      sockets[1].open();
+      assert.equal(modStrip.hidden, true);
+      assert.equal(ctrlBtn.classList.contains('on'), false);
+
+      // Disconnect clears armed/locked modifiers.
+      fakeNow = 5000;
+      ctrlBtn.click();
+      fakeNow = 5200;
+      ctrlBtn.click();
+      assert.equal(modStrip.hidden, false);
+      doc.getElementById('btn-sbar-disconnect').click();
+      assert.equal(modStrip.hidden, true);
+      assert.equal(ctrlBtn.classList.contains('on'), false);
+    } finally {
+      w.Date.now = origNow;
+    }
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4503 D4): arrows/Backspace failed to repeat at 400ms/45ms or leaked timers after >8px move,
+// pointerup, pointercancel, blur, or opening More.
+test('arrows and Backspace repeat after 400ms every 45ms and cancel cleanly on slop, release, cancel, blur, or More open', async () => {
+  const sessions = [{ id: 's-rep', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const page = await bootLayoutPage({ width: 390, sessions });
+  try {
+    const { w, doc, sockets } = page;
+    const timers = installFakeTimers(w);
+    const origSetInterval = w.setInterval;
+    const origClearInterval = w.clearInterval;
+    const intervals = [];
+    let nextIntId = 1000;
+    w.setInterval = (fn, ms) => {
+      const rec = { id: nextIntId++, fn, ms, cleared: false };
+      intervals.push(rec);
+      return rec.id;
+    };
+    w.clearInterval = (id) => {
+      const rec = intervals.find((t) => t.id === id);
+      if (rec) rec.cleared = true;
+    };
+    const fireTimeout = (ms) => {
+      const active = [...timers.timers].filter((t) => !t.cleared && t.ms === ms);
+      for (const t of active) {
+        t.cleared = true;
+        t.fn();
+      }
+    };
+    const fireInterval = () => {
+      for (const rec of [...intervals]) {
+        if (!rec.cleared) rec.fn();
+      }
+    };
+    const mkPointer = (type, extra = {}) => new w.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...extra });
+    try {
+      doc.querySelector('#srail-list .sitem[data-session-id="s-rep"]').click();
+      await settle();
+      await settle();
+      sockets[0].open();
+
+      const keyBtn = (id) => doc.querySelector(`.touch-key[data-touch-key="${id}"]`);
+      const sent = () => sockets[0].sent.map((x) => JSON.parse(x)).filter((m) => m.type === 'userInput').map((m) => m.data);
+
+      // Hold Backspace: 400ms delay, 45ms repeat, cancels on pointerup, trailing click suppressed.
+      const bs = keyBtn('Backspace');
+      bs.dispatchEvent(mkPointer('pointerdown', { clientX: 10, clientY: 10 }));
+      assert.equal(sent().length, 0);
+      fireTimeout(400);
+      assert.deepEqual(sent(), ['\x7f']);
+      assert.equal(intervals.at(-1).ms, 45);
+      fireInterval();
+      fireInterval();
+      assert.deepEqual(sent(), ['\x7f', '\x7f', '\x7f']);
+      w.dispatchEvent(mkPointer('pointerup', { clientX: 10, clientY: 10 }));
+      fireInterval();
+      assert.equal(sent().length, 3);
+      bs.click();
+      assert.equal(sent().length, 3, 'trailing click after hold-repeat must be suppressed');
+
+      // Movement beyond 8px cancels pending repeat.
+      const left = keyBtn('Left');
+      left.dispatchEvent(mkPointer('pointerdown', { clientX: 10, clientY: 10 }));
+      w.dispatchEvent(mkPointer('pointermove', { clientX: 19, clientY: 10 }));
+      fireTimeout(400);
+      assert.equal(sent().length, 3);
+
+      // pointercancel cancels pending repeat.
+      left.dispatchEvent(mkPointer('pointerdown', { clientX: 10, clientY: 10 }));
+      w.dispatchEvent(mkPointer('pointercancel'));
+      fireTimeout(400);
+      assert.equal(sent().length, 3);
+
+      // window blur cancels active repeat.
+      const right = keyBtn('Right');
+      right.dispatchEvent(mkPointer('pointerdown', { clientX: 10, clientY: 10 }));
+      fireTimeout(400);
+      assert.equal(sent().length, 4);
+      w.dispatchEvent(new w.Event('blur'));
+      fireInterval();
+      assert.equal(sent().length, 4);
+
+      // Opening More cancels active repeat.
+      const up = keyBtn('Up');
+      up.dispatchEvent(mkPointer('pointerdown', { clientX: 10, clientY: 10 }));
+      fireTimeout(400);
+      assert.equal(sent().length, 5);
+      keyBtn('More').click();
+      fireInterval();
+      assert.equal(sent().length, 5);
+
+      // Subsequent normal tap after repeat still works.
+      doc.getElementById('touch-more-done').click();
+      bs.click();
+      assert.equal(sent().length, 6);
+    } finally {
+      w.setInterval = origSetInterval;
+      w.clearInterval = origClearInterval;
+    }
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (E1): mousedown on #touch-more-sheet, #touch-mod-badges, or #touch-more-backdrop blurred
+// term.textarea while keyboardOpen was true, closing the soft keyboard before click ran.
+test('More sheet, modifier badges, and backdrop prevent mousedown blur while keyboardOpen is true', async () => {
+  const sessions = [{ id: 's-md1', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const page = await bootLayoutPage({ width: 390, sessions });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-md1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const kbdBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Keyboard"]');
+    const moreBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="More"]');
+    const sheet = doc.getElementById('touch-more-sheet');
+    const backdrop = doc.getElementById('touch-more-backdrop');
+    const doneBtn = doc.getElementById('touch-more-done');
+    const moreKey = (id) => sheet.querySelector(`.touch-more-btn[data-touch-key="${id}"]`);
+    const fireMouseDown = (el) => {
+      const ev = new w.MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+
+    const origNow = w.Date.now;
+    let fakeNow = 1000;
+    w.Date.now = () => fakeNow;
+    try {
+      // Open More and arm Alt to render a modifier badge.
+      moreBtn.click();
+      moreKey('Alt').click();
+      const badge = doc.querySelector('#touch-mod-badges [data-mod-clear="Alt"]');
+      assert.ok(badge);
+
+      // With keyboardOpen=false, mousedown is not prevented.
+      assert.equal(fireMouseDown(moreKey('Alt')), false);
+      assert.equal(fireMouseDown(moreKey('ShiftTab')), false);
+      assert.equal(fireMouseDown(moreKey('CtrlD')), false);
+      assert.equal(fireMouseDown(doneBtn), false);
+      assert.equal(fireMouseDown(badge), false);
+      assert.equal(fireMouseDown(backdrop), false);
+
+      // With keyboardOpen=true, enabled sheet buttons, badges, and backdrop prevent default;
+      // sheet background and disabled buttons do not.
+      kbdBtn.click();
+      assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+      assert.equal(adapters[0].inputMode, 'text');
+      assert.equal(fireMouseDown(moreKey('Alt')), true);
+      assert.equal(fireMouseDown(moreKey('ShiftTab')), true);
+      assert.equal(fireMouseDown(moreKey('CtrlD')), true);
+      assert.equal(fireMouseDown(doneBtn), true);
+      assert.equal(fireMouseDown(badge), true);
+      assert.equal(fireMouseDown(backdrop), true);
+      assert.equal(fireMouseDown(sheet), false);
+      moreKey('ShiftTab').disabled = true;
+      assert.equal(fireMouseDown(moreKey('ShiftTab')), false);
+      moreKey('ShiftTab').disabled = false;
+
+      // Clicking Alt (locks within 400ms) and dismissing the badge after prevented mousedown
+      // keeps keyboardOpen true and focuses the terminal entry on Alt.
+      fakeNow = 1200;
+      const focusBefore = adapters[0].focusCalls;
+      moreKey('Alt').click();
+      assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+      assert.equal(adapters[0].inputMode, 'text');
+      assert.equal(adapters[0].focusCalls > focusBefore, true);
+      const activeBadge = doc.querySelector('#touch-mod-badges [data-mod-clear="Alt"]');
+      assert.ok(activeBadge);
+      activeBadge.click();
+      assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+      assert.equal(adapters[0].inputMode, 'text');
+    } finally {
+      w.Date.now = origNow;
+    }
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4503): Auto sizing on touch viewports failed to choose Fit for attachedCount===0
+// and passive Wide (?passive=1) for attachedCount>0, Wide failed to show col count / Fit phone /
+// preserve desktop grid, More sizing selector failed to persist conveyor-terminal-prefs-1, or
+// passive/hidden states emitted resize frames.
+test('touch Auto/Fit/Wide sizing selects passive Wide when desktop is attached, persists prefs, and gates resizes', async () => {
+  const sessions = [
+    { id: 'solo', kind: 'shell-local', repo: 'api', label: 'solo', attachedCount: 0, cols: 80, rows: 24 },
+    { id: 'desk', kind: 'shell-local', repo: 'api', label: 'desk', attachedCount: 2, cols: 128, rows: 38 },
+  ];
+  const adapters = [];
+  const customTerm = {
+    createTermAdapter() {
+      const rec = {
+        inputMode: '',
+        fitCalls: 0,
+        focusCalls: 0,
+        dims: { cols: 80, rows: 24 },
+      };
+      adapters.push(rec);
+      return {
+        renderer: 'dom',
+        async mount(_el, opts) {
+          if (opts && opts.cols && opts.rows) rec.dims = { cols: opts.cols, rows: opts.rows };
+          if (opts && typeof opts.inputMode === 'string') rec.inputMode = opts.inputMode;
+          return { ...rec.dims };
+        },
+        setInputMode(mode) { rec.inputMode = mode; return true; },
+        blur() { return true; },
+        setTheme() {},
+        setFontSize() {},
+        remeasureFont() { return true; },
+        write(_b, done) { if (done) done(); return true; },
+        onUserInput() { return () => {}; },
+        onTermReply() { return () => {}; },
+        onProgressChange() { return () => {}; },
+        onProgramStatusChange() { return () => {}; },
+        onBlur() { return () => {}; },
+        resize(c, r) { rec.dims = { cols: c, rows: r }; return { cols: c, rows: r }; },
+        fit() { rec.fitCalls += 1; return { cols: 46, rows: 30 }; },
+        focusQuiet() { rec.focusCalls += 1; },
+        dispose() {},
+      };
+    },
+  };
+  let hidden = false;
+  const page = await bootTerminalPage({
+    width: 390,
+    termAdapter: customTerm,
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${body.sessionId}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup(w) {
+      Object.defineProperty(w.document, 'hidden', { get: () => hidden });
+      Object.defineProperty(w.document, 'visibilityState', { get: () => (hidden ? 'hidden' : 'visible') });
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    const wideStrip = doc.getElementById('wide-strip');
+    const wideCols = doc.getElementById('wide-strip-cols');
+    const fitPhoneBtn = doc.getElementById('btn-wide-fit');
+    const segBtn = (mode) => doc.querySelector(`#touch-sizing-seg [data-sizing="${mode}"]`);
+    const sbarDims = doc.getElementById('sbar-dims');
+
+    // Solo session (attachedCount=0) opens in Fit mode under Auto.
+    doc.querySelector('#srail-list [data-session-id="solo"]').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 1);
+    assert.equal(sockets[0].url, 'wss://localhost:8443/ws/term/solo?cols=46&rows=30');
+    sockets[0].open();
+    assert.equal(wideStrip.hidden, true);
+    assert.equal(sbarDims.textContent, '46×30');
+    assert.deepEqual(sockets[0].sent.map((m) => JSON.parse(m)), [{ type: 'resize', cols: 46, rows: 30 }]);
+
+    // Desktop-active session (attachedCount=2) opens in passive Wide mode preserving 128x38.
+    doc.querySelector('#srail-list [data-session-id="desk"]').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 2);
+    assert.equal(sockets[1].url, 'wss://localhost:8443/ws/term/desk?passive=1');
+    sockets[1].open();
+    assert.equal(wideStrip.hidden, false);
+    assert.equal(wideCols.textContent, 'Wide · 128 cols');
+    assert.equal(doc.querySelector('.pane[data-session-id="desk"]').classList.contains('is-wide'), true);
+    assert.equal(sbarDims.textContent, 'Wide · 128×38 (passive)');
+    assert.deepEqual(sockets[1].sent, [], 'passive connection must send no resize frames');
+    assert.equal(adapters[1].fitCalls, 0, 'passive Wide must not fit to phone width');
+
+    // One-tap Fit phone persists mobileSizing='fit', hides Wide strip, and reconnects non-passive.
+    fitPhoneBtn.click();
+    await settle();
+    await settle();
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).mobileSizing, 'fit');
+    assert.equal(wideStrip.hidden, true);
+    assert.equal(sockets.length, 3);
+    assert.equal(sockets[2].url, 'wss://localhost:8443/ws/term/desk?cols=46&rows=30');
+    assert.equal(doc.getElementById('touch-bar').querySelector('[data-touch-key="Keyboard"]').getAttribute('aria-pressed'), 'false');
+
+    // More sizing selector persists Wide and Auto without raising keyboard; switching back to Wide restores
+    // the desktop grid on the adapter, Wide strip, and status bar (E3).
+    doc.getElementById('touch-bar').querySelector('[data-touch-key="More"]').click();
+    assert.equal(segBtn('fit').classList.contains('active'), true);
+    segBtn('wide').click();
+    await settle();
+    await settle();
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).mobileSizing, 'wide');
+    assert.equal(segBtn('wide').classList.contains('active'), true);
+    assert.equal(wideStrip.hidden, false);
+    assert.equal(wideCols.textContent, 'Wide · 128 cols');
+    assert.equal(sbarDims.textContent, 'Wide · 128×38 (passive)');
+    assert.deepEqual(adapters[1].dims, { cols: 128, rows: 38 });
+    assert.equal(sockets.length, 4);
+    assert.equal(sockets[3].url, 'wss://localhost:8443/ws/term/desk?passive=1');
+    segBtn('auto').click();
+    await settle();
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).mobileSizing, 'auto');
+    assert.equal(segBtn('auto').classList.contains('active'), true);
+
+    // E4: Changing sizing while a desktop-active tab is in the background updates it so switching back
+    // reconnects passively at the desktop grid instead of shrinking the tmux window.
+    segBtn('fit').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.at(-1).url, 'wss://localhost:8443/ws/term/desk?cols=46&rows=30');
+    const deskFitWs = sockets.at(-1);
+    doc.querySelector('#srail-list [data-session-id="solo"]').click();
+    await settle();
+    await settle();
+    segBtn('auto').click();
+    await settle();
+    await settle();
+    assert.equal(deskFitWs.readyState, 3, 'background desktop-active Fit socket must close when switching to Auto');
+    const beforeReturn = sockets.length;
+    doc.querySelector('#srail-list [data-session-id="desk"]').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, beforeReturn + 1);
+    assert.equal(sockets.at(-1).url, 'wss://localhost:8443/ws/term/desk?passive=1');
+    sockets.at(-1).open();
+    assert.equal(wideStrip.hidden, false);
+    assert.equal(wideCols.textContent, 'Wide · 128 cols');
+    assert.equal(sbarDims.textContent, 'Wide · 128×38 (passive)');
+    assert.deepEqual(adapters[1].dims, { cols: 128, rows: 38 });
+    assert.deepEqual(sockets.at(-1).sent, [], 'reactivated passive tab must send no resize frames');
+
+    // Hidden document sends no resize frames even on a non-passive Fit session.
+    hidden = true;
+    doc.querySelector('#srail-list [data-session-id="solo"]').click();
+    await settle();
+    const sentBefore = sockets[0].sent.length;
+    w.dispatchEvent(new w.Event('resize'));
+    await settle();
+    assert.equal(sockets[0].sent.length, sentBefore);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4503): iPad hardware keyboard users had to tap KB before typing because physical keydown
+// left inputMode locked to 'none', or auto-unlock fired on modifier/shortcut/button keys or broke touch-only lock.
+test('physical keydown on touch viewport unlocks typing and forwards first key while keeping touch-only lock intact', async () => {
+  const page = await bootVvPage({ width: 1024, innerHeight: 768 });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    w.matchMedia = (q) => ({
+      matches: q === '(pointer: coarse)',
+      media: q,
+      addEventListener() {},
+      removeEventListener() {},
+    });
+    doc.querySelector('#srail-list .sitem[data-session-id="s-vv"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // Touch-only state starts locked with 3-layer lock (inputMode === 'none').
+    const kbdBtn = doc.querySelector('.touch-key[data-touch-key="Keyboard"]');
+    assert.equal(adapters[0].inputMode, 'none');
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+
+    // Touch-only tap on pane keeps keyboard locked.
+    doc.getElementById('pane-host').click();
+    assert.equal(adapters[0].inputMode, 'none');
+
+    const sentInputs = () => sockets[0].sent.map((m) => JSON.parse(m)).filter((m) => m.type === 'userInput').map((m) => m.data);
+    const press = (key, opts = {}, target = doc.body) => {
+      const ev = new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...opts });
+      target.dispatchEvent(ev);
+      return ev;
+    };
+
+    // Modifiers, shortcuts (including Ctrl+Shift+C/V copy/paste), navigation/escape keys, and interactive buttons outside #panes must NOT unlock.
+    for (const [key, opts, target] of [
+      ['Shift', {}, doc.body],
+      ['Control', {}, doc.body],
+      ['Tab', {}, doc.body],
+      ['Escape', {}, doc.body],
+      ['F6', {}, doc.body],
+      ['k', { metaKey: true }, doc.body],
+      ['Enter', {}, doc.getElementById('btn-rail')],
+    ]) {
+      press(key, opts, target);
+      assert.equal(adapters[0].inputMode, 'none', `key ${key} must not unlock`);
+    }
+    for (const key of ['C', 'V']) {
+      const ev = press(key, { ctrlKey: true, shiftKey: true });
+      assert.equal(ev.defaultPrevented, false, `Ctrl+Shift+${key} must not be swallowed`);
+      assert.equal(adapters[0].inputMode, 'none', `Ctrl+Shift+${key} must not unlock`);
+      assert.equal(w.DASH_TERM_TOUCHBAR.hardwareKeyBytes({ ctrlKey: true, shiftKey: true, key }, w.DASH_TERM_UI.ctrlByteForChar), null);
+    }
+    assert.equal(w.DASH_TERM_TOUCHBAR.hardwareKeyBytes({ ctrlKey: true, shiftKey: true, key: '_' }, w.DASH_TERM_UI.ctrlByteForChar), '\x1f');
+    assert.deepEqual(sentInputs(), []);
+
+    // Modal open (Find bar input) must NOT unlock.
+    doc.getElementById('btn-find').click();
+    press('a', {}, doc.getElementById('find-input'));
+    assert.equal(adapters[0].inputMode, 'none');
+    doc.getElementById('btn-find-close').click();
+
+    // Physical keydown on a connected touch viewport unlocks without tapping KB and forwards the first key.
+    const evG = press('g');
+    assert.equal(evG.defaultPrevented, true);
+    assert.equal(adapters[0].inputMode, 'text');
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(sentInputs(), ['g']);
+
+    // Blur re-locks to 'none', then Ctrl+c unlocks and sends 0x03.
+    adapters[0].emitBlur();
+    assert.equal(adapters[0].inputMode, 'none');
+    press('c', { ctrlKey: true });
+    assert.equal(adapters[0].inputMode, 'text');
+    assert.deepEqual(sentInputs(), ['g', '\x03']);
+
+    // Enter also unlocks and sends CR.
+    adapters[0].emitBlur();
+    assert.equal(adapters[0].inputMode, 'none');
+    press('Enter');
+    assert.equal(adapters[0].inputMode, 'text');
+    assert.deepEqual(sentInputs(), ['g', '\x03', '\r']);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4503 F1): gating fitAndResize() on document.hidden without refitting on visibilitychange
+// left a non-passive terminal opened in a background tab or resized while hidden stuck at stale dimensions.
+test('visibilitychange refits visible non-passive terminals opened or resized while hidden without resizing passive ones', async () => {
+  const sessions = [
+    { id: 'bg', kind: 'shell-local', repo: 'api', label: 'bg', attachedCount: 0, cols: 80, rows: 24 },
+    { id: 'desk', kind: 'shell-local', repo: 'api', label: 'desk', attachedCount: 2, cols: 128, rows: 38 },
+  ];
+  const adapters = [];
+  const baseFactory = makeFakeTermAdapter(adapters);
+  let fitDims = { cols: 120, rows: 36 };
+  const termAdapter = {
+    ...baseFactory,
+    createTermAdapter(deps) {
+      const ad = baseFactory.createTermAdapter(deps);
+      const origFit = ad.fit.bind(ad);
+      ad.fit = () => { origFit(); return { ...fitDims }; };
+      return ad;
+    },
+  };
+  let hidden = true;
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal?session=bg',
+    width: 1280,
+    termAdapter,
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${body.sessionId}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup(w) {
+      Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => hidden });
+      Object.defineProperty(w.document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    const timers = installFakeTimers(w);
+    const resizeFrames = (ws) => ws.sent.map((m) => JSON.parse(m)).filter((m) => m.type === 'resize');
+    const setHidden = (next) => {
+      hidden = next;
+      doc.dispatchEvent(new w.Event('visibilitychange'));
+    };
+
+    // Opened in a background tab: no fit and no resize while hidden.
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 1);
+    sockets[0].open();
+    assert.equal(adapters[0].fitCalls, 0);
+    assert.deepEqual(resizeFrames(sockets[0]), []);
+
+    // Switching to the tab fits and sends the real viewport size.
+    setHidden(false);
+    assert.equal(adapters[0].fitCalls, 1);
+    assert.deepEqual(resizeFrames(sockets[0]), [{ type: 'resize', cols: 120, rows: 36 }]);
+
+    // Resizing while hidden skips fitting; returning to the tab sends the new size.
+    setHidden(true);
+    fitDims = { cols: 90, rows: 28 };
+    resizeWindow(w, 960, timers);
+    assert.equal(adapters[0].fitCalls, 1);
+    assert.deepEqual(resizeFrames(sockets[0]), [{ type: 'resize', cols: 120, rows: 36 }]);
+    setHidden(false);
+    assert.equal(adapters[0].fitCalls, 2);
+    assert.deepEqual(resizeFrames(sockets[0]), [
+      { type: 'resize', cols: 120, rows: 36 },
+      { type: 'resize', cols: 90, rows: 28 },
+    ]);
+
+    // Passive Wide session on a touch viewport must still not fit or resize on visibilitychange.
+    setViewportWidth(w, 390);
+    doc.querySelector('#srail-list [data-session-id="desk"]').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 2);
+    assert.equal(sockets[1].url, 'wss://localhost:8443/ws/term/desk?passive=1');
+    sockets[1].open();
+    setHidden(true);
+    setHidden(false);
+    assert.equal(adapters[1].fitCalls, 0);
+    assert.deepEqual(resizeFrames(sockets[1]), []);
   } finally {
     page.close();
   }

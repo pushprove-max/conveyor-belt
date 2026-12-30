@@ -110,7 +110,7 @@ test('Kind pill: switching Show through an empty project and back clears the pre
 });
 
 // Bug it catches (#3549): opening a non-Self-heals tab against a summary-capable server eagerly fetched tab=heals on
-// startup instead of reading healsSummary, or mixed up whole-host tab counts and project-filtered panel counts, or
+// startup instead of reading healsSummary, or mixed up whole-host mod.attention() and project-filtered badge/panel counts, or
 // failed to fetch heals on navigation and count locally dropped entries once loaded.
 test('Summary badge: non-Self-heals tab uses healsSummary with zero eager fetch, fetches on navigation, keeps host vs project counts', async () => {
   const d = two();
@@ -121,7 +121,7 @@ test('Summary badge: non-Self-heals tab uses healsSummary with zero eager fetch,
   await settle();
   const badge = w.document.querySelector('#nav-selfheals .nav-badge');
   assert.equal(badge.hidden, false, 'Self-heals badge is shown from healsSummary');
-  assert.equal(badge.textContent, '4', 'Self-heals tab badge shows whole-host active count even when filtered to widgetshop');
+  assert.equal(badge.textContent, '1', 'Self-heals tab badge shows active count for the project picked by Show');
   assert.deepEqual((w.partAsks || []).filter((u) => u.includes('tab=heals')), [], 'no eager tab=heals fetch on non-Self-heals tab');
   const app = coreOf(w), mod = app.modules.get('selfheals');
   assert.equal(mod.attention(app.last.panels.declined.data), 4, 'whole-host attention reads summary active count');
@@ -132,7 +132,7 @@ test('Summary badge: non-Self-heals tab uses healsSummary with zero eager fetch,
   await settle(); await settle();
   assert.deepEqual((w.partAsks || []).filter((u) => u.includes('tab=heals')), ['part?repo=widgetshop&tab=heals'], 'opening Self-heals fetches heals');
   assert.equal(w.document.querySelector('#page-title + .panel-count').textContent, '1', 'page heading shows widgetshop filtered count');
-  assert.equal(badge.textContent, '4', 'nav badge stays whole-host count after heals load');
+  assert.equal(badge.textContent, '1', 'nav badge stays widgetshop count after heals load');
   w.document.querySelector('#subribbon [data-sub="entries"]').click();
   await settle();
   assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-entries .sh-row .sh-at'), (c) => c.textContent), ['src/b1.js:4']);

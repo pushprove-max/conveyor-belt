@@ -8,12 +8,17 @@
   const FOREMAN_NOTICE = 'This Foreman cannot read uploaded files.';
   const SAFE_PATH_RE = /^[A-Za-z0-9/._+-]+$/;
 
+  function validateUploadPath(path) {
+    if (typeof path !== 'string' || !path.startsWith('/') || /[\p{Cc}\u2028\u2029]/u.test(path)) {
+      throw new Error('The server returned an invalid file path.');
+    }
+    return path;
+  }
+
   function formatUploadPaths(paths) {
     if (!paths.length) return '';
     return paths.map(path => {
-      if (typeof path !== 'string' || !path.startsWith('/') || /[\p{Cc}\u2028\u2029]/u.test(path)) {
-        throw new Error('The server returned an invalid file path.');
-      }
+      validateUploadPath(path);
       return SAFE_PATH_RE.test(path) ? path : "'" + path.replaceAll("'", "'\\''") + "'";
     }).join(' ') + ' ';
   }
@@ -106,11 +111,14 @@
     if (pending && (canInsert || !window.DASH_TERM_UI.isEntryConnected(entry))) show(ctx, 'warn', pending.text, true);
     else if (!els.uploadInsert.hidden) resetUpload(ctx);
     const session = window.DASH_TERM_UI.activeSessionOf(state);
+    const chatMode = Boolean(entry && entry.viewMode === 'chat' && typeof ctx.actions.openChatAttach === 'function');
+    const chatCanAttach = Boolean(chatMode && state.unlocked && !state.unloading && session && !session.dead &&
+      !ui.searchOpen && !window.DASH_TERM_UI.isInputBlocked(ctx));
     const disabled = Boolean(ui.upload?.busy || pending) || !canInsert;
-    for (const button of [els.btnUpload, els.touchUpload]) {
-      button.disabled = disabled;
-      button.title = session && !supportedSession(session) ? FOREMAN_NOTICE : 'Upload files';
-    }
+    els.btnUpload.disabled = chatMode ? !chatCanAttach : disabled;
+    els.btnUpload.title = chatMode ? 'Attach files' : (session && !supportedSession(session) ? FOREMAN_NOTICE : 'Upload files');
+    els.touchUpload.disabled = disabled;
+    els.touchUpload.title = session && !supportedSession(session) ? FOREMAN_NOTICE : 'Upload files';
   }
 
   function show(ctx, kind, text, insert = false) {
@@ -142,12 +150,22 @@
   }
 
   function openFilePicker(ctx) {
+    const entry = window.DASH_TERM_UI.activeEntryOf(ctx.state);
+    if (entry && entry.viewMode === 'chat' && typeof ctx.actions.openChatAttach === 'function') {
+      ctx.actions.openChatAttach(entry.id);
+      return;
+    }
     if (beginUpload(ctx)) ctx.els.uploadInput.click();
   }
 
-  function finishUpload(ctx, batch, paths, warnings, stopped) {
+  function finishBatch(ctx, batch, rawPaths, warnings, stopped) {
+    if (batch.mode === 'stage') {
+      if (typeof batch.onStage === 'function') batch.onStage(rawPaths, warnings, stopped);
+      return;
+    }
     let success = '';
     const paste = canPaste(ctx, batch);
+    const paths = rawPaths.map(path => formatUploadPaths([path]));
     if (stopped || !paste) warnings.push('Upload stopped.');
     else if (paths.length) {
       if (batch.adapter.paste(paths.join(''))) {
@@ -162,6 +180,52 @@
     } else show(ctx, warnings.length ? 'warn' : 'ok', text);
   }
 
+  async function stageChatFiles(targetId, files, opts = {}) {
+    const { signal, fetchJson, isAlive, onProgress, onStage } = opts;
+    if (!files.length) return;
+    if (files.length > MAX_UPLOAD_FILES) {
+      if (typeof onStage === 'function') onStage([], ['Select up to ' + MAX_UPLOAD_FILES + ' files at a time.'], false);
+      return;
+    }
+    const items = [];
+    const warnings = [];
+    let stopped = false;
+    for (const [index, file] of files.entries()) {
+      if (!file.size || file.size > MAX_UPLOAD_BYTES) {
+        warnings.push(file.name + (file.size ? ' exceeds 25 MiB.' : ' is empty.'));
+        continue;
+      }
+      if (typeof onProgress === 'function') {
+        onProgress('Uploading ' + (index + 1) + ' of ' + files.length + ': ' + file.name + '…');
+      }
+      try {
+        const data = await fetchJson('/api/terms/' + encodeURIComponent(targetId) + '/upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
+          body: file,
+          signal,
+        });
+        if (typeof isAlive === 'function' && !isAlive()) return;
+        items.push({
+          path: validateUploadPath(data?.path),
+          name: file.name,
+          type: file.type || '',
+          size: file.size || 0,
+        });
+      } catch (err) {
+        if (typeof isAlive === 'function' && !isAlive()) return;
+        warnings.push(file.name + ': ' + err.message);
+        stopped = [401, 403, 404, 409].includes(err.status);
+      }
+      if (stopped || (typeof isAlive === 'function' && !isAlive())) {
+        const remaining = files.slice(index + 1);
+        if (remaining.length) warnings.push('Not sent: ' + remaining.map(item => item.name).join(', '));
+        break;
+      }
+    }
+    finishBatch(null, { mode: 'stage', onStage }, items, warnings, stopped);
+  }
+
   async function uploadFiles(ctx, files, batch = beginUpload(ctx)) {
     if (!batch) return;
     if (files.length > MAX_UPLOAD_FILES) {
@@ -169,6 +233,7 @@
       ctx.ui.upload = null;
       return;
     }
+    const rawPaths = [];
     const paths = [];
     batch.paths = paths;
     batch.busy = true;
@@ -191,7 +256,9 @@
             signal: batch.controller.signal,
           });
           if (!ownsUpload(ctx, batch)) return;
-          paths.push(formatUploadPaths([data?.path]));
+          const raw = validateUploadPath(data?.path);
+          rawPaths.push(raw);
+          paths.push(formatUploadPaths([raw]));
         } catch (err) {
           if (!ownsUpload(ctx, batch)) return;
           warnings.push(file.name + ': ' + err.message);
@@ -203,7 +270,7 @@
           break;
         }
       }
-      finishUpload(ctx, batch, paths, warnings, stopped);
+      finishBatch(ctx, batch, rawPaths, warnings, stopped);
     } finally {
       if (ctx.ui.upload?.seq === batch.seq) {
         ctx.ui.upload = null;
@@ -219,8 +286,15 @@
     if (!pane && (state.splitIds || target !== els.panes)) return;
     const id = pane ? pane.dataset.sessionId : state.activeId;
     const entry = state.tabs.get(id);
-    if (!available(ctx, entry) || entry.pane.hidden || entry.pendingUpload || (pane && pane !== entry.pane)) return;
-    return state.sessions.find(s => s.id === id);
+    const session = state.sessions.find(s => s.id === id);
+    if (!entry || entry.pane.hidden || entry.disposed || (pane && pane !== entry.pane)) return;
+    if (entry.viewMode === 'chat' && typeof ctx.actions.stageChatFiles === 'function') {
+      const term = window.DASH_TERM_UI;
+      if (!state.unlocked || state.unloading || document.hidden || ui.searchOpen || term.isInputBlocked(ctx) || !session || session.dead) return;
+      return session;
+    }
+    if (!available(ctx, entry) || entry.pendingUpload) return;
+    return session;
   }
 
   function wireDropEvents(ctx) {
@@ -240,13 +314,16 @@
       const session = dropTarget(ctx, ev.target);
       if (!session) return;
       const { id } = session;
-      if (!supportedSession(session)) {
+      const entry = state.tabs.get(id);
+      const chatDrop = Boolean(entry && entry.viewMode === 'chat' && typeof actions.stageChatFiles === 'function');
+      if (!chatDrop && !supportedSession(session)) {
         if (ev.type === 'drop') refuse(id, FOREMAN_NOTICE);
         return;
       }
       if (ev.type === 'dragover') {
         overlay.dataset.sessionId = id;
-        overlay.textContent = 'Drop files into ' + window.DASH_TERM_UI.sessionNameWithSubtitle(session) +
+        overlay.textContent = (chatDrop ? 'Drop files to attach to ' : 'Drop files into ') +
+          window.DASH_TERM_UI.sessionNameWithSubtitle(session) +
           ' · ' + (session.host || window.DASH_TERM_CHROME.railSectionTag([session]));
         overlay.hidden = false;
         return;
@@ -257,8 +334,11 @@
       }
       const files = Array.from(data.files);
       if (!files.length) return;
-      const entry = state.tabs.get(id);
       if (state.splitIds) actions.focusSplitPane(id);
+      if (chatDrop) {
+        actions.stageChatFiles(id, files);
+        return;
+      }
       if (state.activeId === id && state.tabs.get(id) === entry) uploadFiles(ctx, files);
     }
     document.addEventListener('dragover', handle, true);
@@ -310,7 +390,7 @@
   }
 
   window.DASH_TERM_UPLOAD = Object.freeze({
-    MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES, SAFE_PATH_RE, FOREMAN_NOTICE, formatUploadPaths, supportedSession, ownsUpload,
-    collectUploadEls, syncUpload, resetUpload, openFilePicker, uploadFiles, wireUploadEvents,
+    MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES, SAFE_PATH_RE, FOREMAN_NOTICE, validateUploadPath, formatUploadPaths, supportedSession, ownsUpload,
+    collectUploadEls, syncUpload, resetUpload, openFilePicker, finishBatch, stageChatFiles, uploadFiles, wireUploadEvents,
   });
 })();

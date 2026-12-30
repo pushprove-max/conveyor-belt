@@ -91,3 +91,34 @@ t_hostinstop() {
   [[ $f == "$b/tmp/"* ]] || fail "devbox upload was not given a file of the temp folder $b/tmp: $(cat "$T/$CASE/run.out")"
   [ -z "$(ls -A "$b/tmp")" ] || fail "hostin() ended by relreap() during devbox upload left its input file in the temp folder: $(ls -A "$b/tmp")"
 }
+
+# Bug (#4538): HOSTRUN masked a remote suite's live output through plain awk (mawk on Ubuntu), which buffered 4096 bytes
+# so wt.test held no `-- ok` line while the suite waited after finishing its first file. Runs hosttests() with a
+# test.passEnv value set so HOSTRUN takes the masked pipe branch.
+t_hostmasklive() {
+  local b=$T/$CASE/box w=$T/$CASE/wt secret='s3cr3tvalue'
+  setup '[]'
+  mkdir -p "$b/d/wt" "$b/tmp" && mkfifo "$b/hold" && exec 4<>"$b/hold" || fail "cannot make the box fixture"
+  tune --arg c "echo '== a.test.sh'; echo '-- ok a.test.sh $secret'; read -r _ < $(printf %q "$b/hold")" \
+    '.test.full = $c | .test.passEnv = ["MY_SECRET"]'
+  # shellcheck disable=SC2016 # expanded by fx_in
+  B=$b W=$w TMPDIR=$b/tmp MY_SECRET=$secret fx_in '. "$HERE/tests/wait.sh" && . "$HERE/lib/suitehost.sh" || exit 9
+    SH_KIND=ssh SH_NAME=box SH_STEP=run SH_D="D=$(hostq "$B/d")" HOSTPOLL=10
+    polled=0
+    hostssh() {
+      if [ "$polled" = 0 ] && [ -d "$B/d/in" ] && [ -s "$B/d/wt.pid" ]; then
+        polled=1
+        local seen=0
+        # Bounded wait on the live wt.test file written by the background HOSTRUN pipe before releasing hold.
+        WAIT_CEILING=5 wait_until "grep -qxF -- \"-- ok a.test.sh ***\" \"$B/d/wt.test\" 2>/dev/null" 2>/dev/null && seen=1
+        echo "$seen" > "$B/seen"
+        echo go >&4
+      fi
+      bash -c "$1"
+    }
+    hosttests "$W" test.full'
+  exec 4>&-
+  [ "$RC" = 0 ] && [ "$(cat "$b/seen" 2>/dev/null)" = 1 ] \
+    && grep -qxF -- '-- ok a.test.sh ***' "$w.test" && ! grep -qF "$secret" "$w.test" \
+    || fail "HOSTRUN did not flush masked '-- ok a.test.sh ***' before hold was released (rc=$RC seen=$(cat "$b/seen" 2>/dev/null)): $(cat "$w.test" "$T/$CASE/run.out" 2>&1)"
+}

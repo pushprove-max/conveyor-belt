@@ -117,14 +117,14 @@ if [ "$(id -u)" -eq 0 ]; then
   [ ! -e "$T/spy.log" ] || fail "foreign-owned socket was allowed: $(cat "$T/spy.log")"
 fi
 
-# Bug caught: set must write all three @conveyor_agent_* options in ONE tmux -N -S "$sock" call targeting -t "$TMUX_PANE".
+# Bug caught: set must write pane-scoped (-p) @conveyor_agent_* options in ONE tmux -N -S "$sock" call targeting -t "$TMUX_PANE".
 reset_logs
 CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM -u CONVEYOR_TERM_SOCKET TMUX="$ct_sock,42,0" TMUX_PANE=%9 \
   bash "$script" set waiting "question"
 calls=$(grep -c '^CALL$' "$T/tmux.log")
 eq "$calls" "1" "set runs exactly one tmux call"
 log=$(cat "$T/tmux.log")
-want=$'CALL\nTMUX=<unset>\nARG:-N\nARG:-S\nARG:'"$ct_sock"$'\nARG:set-option\nARG:-t\nARG:%9\nARG:@conveyor_agent_state\nARG:waiting\nARG:;\nARG:set-option\nARG:-t\nARG:%9\nARG:@conveyor_agent_detail\nARG:question\nARG:;\nARG:set-option\nARG:-t\nARG:%9\nARG:@conveyor_agent_at\n'
+want=$'CALL\nTMUX=<unset>\nARG:-N\nARG:-S\nARG:'"$ct_sock"$'\nARG:set-option\nARG:-p\nARG:-t\nARG:%9\nARG:@conveyor_agent_state\nARG:waiting\nARG:;\nARG:set-option\nARG:-p\nARG:-t\nARG:%9\nARG:@conveyor_agent_detail\nARG:question\nARG:;\nARG:set-option\nARG:-p\nARG:-t\nARG:%9\nARG:@conveyor_agent_at\n'
 [[ $log == "$want"* ]] || fail "unexpected tmux argv for set: $log"
 at=$(sed -n 's/^ARG:\([0-9][0-9]*\)$/\1/p' "$T/tmux.log" | tail -n 1)
 [[ $at =~ ^[0-9]{10,}$ ]] || fail "missing epoch timestamp in @conveyor_agent_at: $log"
@@ -197,7 +197,7 @@ for bad_d in "unknown" "perm" "PERMISSION" "permission " $'permission\n' $' \x07
   eq "$got_detail" "" "non-allowlisted detail written as empty"
 done
 
-# Bug caught: clear must unset all three options in one tmux call.
+# Bug caught: clear must unset all eight pane-scoped activity options in one tmux call.
 reset_logs
 CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%4 \
   bash "$script" clear >/dev/null 2>&1 || true
@@ -205,8 +205,8 @@ CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMU
 CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%4 \
   bash "$script" set clear
 eq "$(grep -c '^CALL$' "$T/tmux.log")" "1" "set clear runs exactly one tmux call"
-want_clear=$'CALL\nTMUX=<unset>\nARG:-N\nARG:-S\nARG:'"$ct_sock"$'\nARG:set-option\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_state\nARG:;\nARG:set-option\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_detail\nARG:;\nARG:set-option\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_at\nARG:;\nARG:set-option\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_session\nEND'
-eq "$(cat "$T/tmux.log")" "$want_clear" "set clear unsets all four options"
+want_clear=$'CALL\nTMUX=<unset>\nARG:-N\nARG:-S\nARG:'"$ct_sock"$'\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_state\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_detail\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_at\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_session\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_done_at\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_note\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_transcript\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_prompt\nEND'
+eq "$(cat "$T/tmux.log")" "$want_clear" "set clear unsets all eight pane-scoped activity options"
 
 # Bug caught: tmux failure must exit 0 with stdout and stderr suppressed.
 out=$(CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux-fail" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 \
@@ -254,6 +254,20 @@ claude_expect Notification '{"notification_type":"elicitation_dialog"}' waiting 
 claude_expect Notification '{"notification_type":"idle_prompt"}' idle ''
 claude_expect Notification '{"notification_type":"other"}' '' ''
 claude_expect Stop '{}' idle ''
+# Bug caught (#4505): Stop after working must write done and @conveyor_agent_done_at, and note must strip ANSI/bidi/control and cap at 80 bytes.
+reset_logs
+reset_opts
+CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
+  bash "$script" claude PreToolUse <<<"$(jq -cn --arg cmd $'\x1b[31mgit\u202e push\norigin main \u200b'"$(printf 'x%.0s' {1..90})" '{session_id:"s-done",tool_name:"Bash",tool_input:{command:$cmd}}')"
+eq "$(opt_get @conveyor_agent_state)" "working" "PreToolUse sets working"
+got_note=$(opt_get @conveyor_agent_note)
+[[ $got_note == "Bash: git push origin main "* ]] || fail "unexpected sanitized note: [$got_note]"
+[ "$(LC_ALL=C printf '%s' "$got_note" | wc -c)" -le 80 ] || fail "note exceeded 80 bytes: [$got_note]"
+reset_logs
+CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
+  bash "$script" claude Stop <<<'{"session_id":"s-done"}'
+eq "$(opt_get @conveyor_agent_state)" "done" "Stop after working sets done"
+[[ $(opt_get @conveyor_agent_done_at) =~ ^[0-9]{10,}$ ]] || fail "Stop after working missing @conveyor_agent_done_at"
 claude_expect SessionStart '{"agent_id":null,"parent_session_id":""}' idle ''
 claude_expect PreToolUse '{"tool_name":"AskUserQuestion","agent_id":"sub-1"}' '' ''
 claude_expect Stop '{"parent_session_id":"parent-1"}' '' ''
@@ -426,6 +440,15 @@ run_ts claude SessionStart <<<'{"session_id":"new-top"}'
 eq "$(opt_get @conveyor_agent_state)" "idle" "new top-level SessionStart writes idle"
 eq "$(opt_get @conveyor_agent_session)" "new-top" "new top-level SessionStart updates owner"
 
+# Bug caught (#4505 E5): trailing ';' in a hook note must be escaped so tmux does not split the batched set-option call.
+for raw_semi in ';' 'a;'; do
+  reset_logs
+  CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
+    bash "$script" set --note "$raw_semi" working
+  got_note=$(awk '/^ARG:@conveyor_agent_note$/{getline; sub(/^ARG:/,""); print}' "$T/tmux.log")
+  eq "$got_note" "${raw_semi%';'}\;" "escaped trailing semicolon for note '$raw_semi'"
+done
+
 # Bug caught: hooks/hooks.json must register term-state.sh claude <event> with timeout 5 on all 8 events
 # without disturbing positional Bash PreToolUse guards checked by conveyor/pylib/foreman/actions.py.
 hooks_json=$(cd "${BASH_SOURCE[0]%/*}" && pwd)/hooks.json
@@ -446,5 +469,135 @@ jq -e '
     "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/guards/dependency-addition-guard.sh"
   ]
 ' "$hooks_json" >/dev/null || fail "hooks/hooks.json PreToolUse Bash guard order changed"
+
+# Bug caught (#4513): @conveyor_agent_transcript must be written under owner checks, reject unsafe paths,
+# clear on SessionStart replacement, and Foreman bind/unbind must survive set clear without leaking stale transcripts.
+reset_logs
+reset_opts
+run_ts claude SessionStart <<<'{"session_id":"tr-1","transcript_path":"/tmp/claude/projects/p/tr-1.jsonl"}'
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/claude/projects/p/tr-1.jsonl" "claude SessionStart records transcript"
+run_ts claude PreToolUse <<<'{"session_id":"other-1","tool_name":"Bash","transcript_path":"/tmp/evil.jsonl"}'
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/claude/projects/p/tr-1.jsonl" "non-owner cannot overwrite transcript"
+run_ts claude PreToolUse <<<'{"session_id":"sub-1","agent_id":"a-1","tool_name":"Bash","transcript_path":"/tmp/sub.jsonl"}'
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/claude/projects/p/tr-1.jsonl" "subagent cannot overwrite transcript"
+run_ts claude PreToolUse <<<'{"session_id":"tr-1","tool_name":"Bash","transcript_path":"relative/bad.jsonl"}'
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/claude/projects/p/tr-1.jsonl" "relative transcript ignored"
+run_ts claude SessionStart <<<'{"session_id":"tr-2"}'
+eq "$(opt_get @conveyor_agent_transcript)" "" "SessionStart replacement clears stale transcript"
+run_ts claude SessionStart <<<'{"session_id":"tr-2","transcript_path":"/tmp/claude/projects/p/tr-2.jsonl"}'
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/claude/projects/p/tr-2.jsonl" "tr-2 records transcript"
+run_ts bind --session fm-codex-1 --cli codex --foreman-dir /tmp/foreman-dir
+eq "$(opt_get @conveyor_foreman_dir)" "/tmp/foreman-dir" "bind sets @conveyor_foreman_dir"
+eq "$(opt_get @conveyor_foreman_cli)" "codex" "bind sets @conveyor_foreman_cli"
+eq "$(opt_get @conveyor_foreman_session)" "fm-codex-1" "bind sets @conveyor_foreman_session"
+eq "$(opt_get @conveyor_agent_session)" "fm-codex-1" "bind sets @conveyor_agent_session"
+eq "$(opt_get @conveyor_agent_transcript)" "" "bind clears stale @conveyor_agent_transcript"
+run_ts unbind --session fm-other-2
+eq "$(opt_get @conveyor_foreman_dir)" "/tmp/foreman-dir" "mismatched unbind leaves @conveyor_foreman_dir"
+eq "$(opt_get @conveyor_agent_session)" "fm-codex-1" "mismatched unbind leaves @conveyor_agent_session"
+run_ts set clear
+eq "$(opt_get @conveyor_foreman_dir)" "/tmp/foreman-dir" "set clear preserves @conveyor_foreman_dir"
+eq "$(opt_get @conveyor_foreman_cli)" "codex" "set clear preserves @conveyor_foreman_cli"
+run_ts bind --session fm-codex-1 --cli codex --foreman-dir /tmp/foreman-dir
+run_ts unbind --session fm-codex-1
+eq "$(opt_get @conveyor_foreman_dir)" "" "matching unbind clears @conveyor_foreman_dir"
+eq "$(opt_get @conveyor_foreman_cli)" "" "matching unbind clears @conveyor_foreman_cli"
+eq "$(opt_get @conveyor_foreman_session)" "" "matching unbind clears @conveyor_foreman_session"
+eq "$(opt_get @conveyor_agent_session)" "" "matching unbind clears @conveyor_agent_session"
+# Bug caught (#4513 E6): unbind must not clobber a newer @conveyor_agent_session written by another session.
+run_ts bind --session fm-codex-2 --cli codex --foreman-dir /tmp/foreman-dir
+run_ts claude SessionStart <<<'{"session_id":"new-owner"}'
+run_ts unbind --session fm-codex-2
+eq "$(opt_get @conveyor_foreman_session)" "" "unbind clears @conveyor_foreman_session"
+eq "$(opt_get @conveyor_agent_session)" "new-owner" "unbind preserves newer @conveyor_agent_session"
+
+# Bug caught (#4515 slice 1): Claude prompts must publish canonical JSON with monotonic rev,
+# block late clears from earlier prompt IDs/revs/bare working events, respect owner isolation,
+# allow Notification --if-empty-prompt only when empty, and clear on matching completion/Stop/UserPromptSubmit/clear.
+reset_logs
+reset_opts
+run_ts claude SessionStart <<<'{"session_id":"p-owner"}'
+run_ts claude PermissionRequest <<<'{"session_id":"p-owner","tool_use_id":"tu-1","tool_name":"Bash","tool_input":{"command":"\u001b[31mgit status\u202e"}}'
+p1=$(opt_get @conveyor_agent_prompt)
+jq -e '.id == "claude:tu-1" and .rev == 1 and .kind == "permission" and .cli == "claude" and .title == "Bash" and .command == "git status" and (.choices | length) == 3 and .multiSelect == false and .allowOther == false' <<<"$p1" >/dev/null || fail "bad claude permission prompt: $p1"
+eq "$(opt_get @conveyor_agent_prompt_rev)" "1" "first prompt rev is 1"
+# Notification must not overwrite an existing structured prompt or bump rev.
+run_ts claude Notification <<<'{"session_id":"p-owner","notification_type":"permission_prompt","message":"fallback"}'
+eq "$(opt_get @conveyor_agent_prompt)" "$p1" "notification preserved structured prompt"
+eq "$(opt_get @conveyor_agent_prompt_rev)" "1" "notification did not bump rev"
+# Foreign session cannot overwrite or clear the active prompt.
+run_ts claude PermissionRequest <<<'{"session_id":"other","tool_use_id":"tu-x","tool_name":"Bash","tool_input":{"command":"evil"}}'
+run_ts claude PostToolUse <<<'{"session_id":"other","tool_use_id":"tu-1","tool_name":"Bash"}'
+eq "$(opt_get @conveyor_agent_prompt)" "$p1" "foreign session could not touch prompt"
+# Bare working event (without clear flag) must not clear an active prompt.
+run_ts set --session p-owner working
+eq "$(opt_get @conveyor_agent_prompt)" "$p1" "bare working preserved active prompt"
+eq "$(opt_get @conveyor_agent_state)" "waiting" "bare working preserved waiting state"
+# Replacement AskUserQuestion bumps rev to 2; late PostToolUse for tu-1 must NOT clear tu-2.
+run_ts claude PreToolUse <<<'{"session_id":"p-owner","tool_use_id":"tu-2","tool_name":"AskUserQuestion","tool_input":{"questions":[{"header":"Mode","question":"Pick one?","options":[{"label":"Fast","description":"Quick"},{"label":"Full","description":"Thorough"}],"multiSelect":false}]}}'
+p2=$(opt_get @conveyor_agent_prompt)
+jq -e '.id == "claude:tu-2" and .rev == 2 and .kind == "question" and .cli == "claude" and .title == "Mode" and .body == "Pick one?" and (.choices | length) == 2 and .allowOther == true' <<<"$p2" >/dev/null || fail "bad claude question prompt: $p2"
+eq "$(opt_get @conveyor_agent_prompt_rev)" "2" "replacement prompt bumped rev to 2"
+run_ts claude PostToolUse <<<'{"session_id":"p-owner","tool_use_id":"tu-1","tool_name":"Bash"}'
+eq "$(opt_get @conveyor_agent_prompt)" "$p2" "late PostToolUse for tu-1 preserved tu-2"
+eq "$(opt_get @conveyor_agent_state)" "waiting" "late PostToolUse preserved waiting state"
+# Stale --prompt-rev must not clear a same-ID replacement prompt.
+run_ts set --session p-owner --clear-prompt claude:tu-2 --prompt-rev 1 working
+eq "$(opt_get @conveyor_agent_prompt)" "$p2" "stale rev clear preserved tu-2"
+# Matching PostToolUse clears tu-2 and leaves @conveyor_agent_prompt_rev monotonic.
+run_ts claude PostToolUse <<<'{"session_id":"p-owner","tool_use_id":"tu-2","tool_name":"AskUserQuestion"}'
+eq "$(opt_get @conveyor_agent_prompt)" "" "matching PostToolUse cleared tu-2"
+eq "$(opt_get @conveyor_agent_state)" "working" "matching PostToolUse restored working"
+eq "$(opt_get @conveyor_agent_prompt_rev)" "2" "clear preserved monotonic rev"
+# ID-less PermissionRequest uses auto-generated id and clears only on matching tool+command.
+run_ts claude PermissionRequest <<<'{"session_id":"p-owner","tool_name":"Bash","tool_input":{"command":"ls"}}'
+p3=$(opt_get @conveyor_agent_prompt)
+jq -e '.id == "claude-perm-3" and .rev == 3 and .command == "ls"' <<<"$p3" >/dev/null || fail "bad id-less prompt: $p3"
+run_ts claude PostToolUse <<<'{"session_id":"p-owner","tool_name":"Bash","tool_input":{"command":"pwd"}}'
+eq "$(opt_get @conveyor_agent_prompt)" "$p3" "mismatched command preserved id-less prompt"
+run_ts claude PostToolUse <<<'{"session_id":"p-owner","tool_name":"Bash","tool_input":{"command":"ls"}}'
+eq "$(opt_get @conveyor_agent_prompt)" "" "matching tool+command cleared id-less prompt"
+# Stop, UserPromptSubmit, SessionStart, and set clear all unset prompt while keeping rev monotonic.
+run_ts claude PermissionRequest <<<'{"session_id":"p-owner","tool_use_id":"tu-4","tool_name":"Bash","tool_input":{"command":"echo 1"}}'
+eq "$(opt_get @conveyor_agent_prompt_rev)" "4" "rev incremented to 4"
+run_ts claude Stop <<<'{"session_id":"p-owner"}'
+eq "$(opt_get @conveyor_agent_prompt)" "" "Stop cleared prompt"
+eq "$(opt_get @conveyor_agent_prompt_rev)" "4" "Stop kept monotonic rev"
+run_ts claude PermissionRequest <<<'{"session_id":"p-owner","tool_use_id":"tu-5","tool_name":"Bash","tool_input":{"command":"echo 2"}}'
+run_ts claude UserPromptSubmit <<<'{"session_id":"p-owner"}'
+eq "$(opt_get @conveyor_agent_prompt)" "" "UserPromptSubmit cleared prompt"
+run_ts claude PermissionRequest <<<'{"session_id":"p-owner","tool_use_id":"tu-6","tool_name":"Bash","tool_input":{"command":"echo 3"}}'
+run_ts set --session p-owner clear
+eq "$(opt_get @conveyor_agent_prompt)" "" "clear unset prompt"
+eq "$(opt_get @conveyor_agent_prompt_rev)" "6" "clear kept monotonic rev"
+# Notification when empty creates ambiguous prompt with empty choices.
+run_ts claude SessionStart <<<'{"session_id":"p-owner"}'
+run_ts claude Notification <<<'{"session_id":"p-owner","notification_type":"elicitation_dialog","message":"Need input"}'
+p7=$(opt_get @conveyor_agent_prompt)
+jq -e '.id == "claude-ask-7" and .rev == 7 and .kind == "question" and .choices == [] and .body == "Need input"' <<<"$p7" >/dev/null || fail "bad notification prompt: $p7"
+# Bug caught (E2): PostToolUse with tool_use_id must clear an auto-ID PermissionRequest or Notification fallback prompt
+# when matching, without letting a late PostToolUse with a different tool_use_id clear an explicit-ID replacement.
+run_ts claude PostToolUse <<<'{"session_id":"p-owner","tool_use_id":"toolu_b1","tool_name":"Bash","tool_input":{"command":"ls"}}'
+eq "$(opt_get @conveyor_agent_prompt)" "$p7" "unrelated Bash PostToolUse preserved elicitation_dialog prompt"
+run_ts claude PostToolUse <<<'{"session_id":"p-owner","tool_use_id":"toolu_q1","tool_name":"AskUserQuestion"}'
+eq "$(opt_get @conveyor_agent_prompt)" "" "AskUserQuestion PostToolUse with tool_use_id cleared elicitation_dialog prompt"
+eq "$(opt_get @conveyor_agent_state)" "working" "elicitation_dialog clear restored working"
+run_ts claude PermissionRequest <<<'{"session_id":"p-owner","tool_name":"Bash","tool_input":{"command":"ls"}}'
+p8=$(opt_get @conveyor_agent_prompt)
+jq -e '.id == "claude-perm-8" and .rev == 8 and .command == "ls"' <<<"$p8" >/dev/null || fail "bad auto-id perm prompt: $p8"
+run_ts claude PostToolUse <<<'{"session_id":"p-owner","tool_use_id":"toolu_1","tool_name":"Bash","tool_input":{"command":"pwd"}}'
+eq "$(opt_get @conveyor_agent_prompt)" "$p8" "mismatched command with tool_use_id preserved auto-id perm prompt"
+run_ts claude PostToolUse <<<'{"session_id":"p-owner","tool_use_id":"toolu_1","tool_name":"Bash","tool_input":{"command":"ls"}}'
+eq "$(opt_get @conveyor_agent_prompt)" "" "matching PostToolUse with tool_use_id cleared auto-id perm prompt"
+eq "$(opt_get @conveyor_agent_state)" "working" "auto-id perm clear restored working"
+run_ts claude PermissionRequest <<<'{"session_id":"p-owner","tool_use_id":"tu-9","tool_name":"Bash","tool_input":{"command":"ls"}}'
+p9=$(opt_get @conveyor_agent_prompt)
+run_ts claude PostToolUse <<<'{"session_id":"p-owner","tool_use_id":"toolu_old","tool_name":"Bash","tool_input":{"command":"ls"}}'
+eq "$(opt_get @conveyor_agent_prompt)" "$p9" "late PostToolUse with different tool_use_id preserved explicit-id prompt"
+run_ts claude Stop <<<'{"session_id":"p-owner"}'
+run_ts claude Notification <<<'{"session_id":"p-owner","notification_type":"permission_prompt","message":"Approve?"}'
+run_ts claude PostToolUse <<<'{"session_id":"p-owner","tool_use_id":"toolu_2","tool_name":"Bash","tool_input":{"command":"ls"}}'
+eq "$(opt_get @conveyor_agent_prompt)" "" "Bash PostToolUse with tool_use_id cleared permission_prompt notification"
+eq "$(opt_get @conveyor_agent_state)" "working" "permission_prompt clear restored working"
 
 echo "ok"

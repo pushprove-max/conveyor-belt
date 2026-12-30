@@ -99,7 +99,10 @@ If Conveyor cannot find a light model, set the seat with the command above.
   At `reviewsmax`, Conveyor stops fixing P2 and P3 findings. After a GO or with only minor findings,
   the card goes to its tests and lands. Conveyor groups open minor findings into follow-ups and releases them
   unless a filing rule holds them or sends them to the self-heals list.
-  It fixes open P0 and P1 findings and reviews each fix until none remain. A later change, such as
+  It fixes open P0 and P1 findings and reviews each fix until none remain, except when two
+  consecutive rounds past `reviewsmax` keep making no P0 or P1 progress on the files those fixes
+  changed (`sameClass: true`). Then Conveyor blocks the card with its patch and findings kept
+  (`repeat`) and never lands it. A later change, such as
   a test fix, lint fix or merge, still gets the review it needs.
   The dollar limits (`cardusd` and `issueusd`) still apply. A serious fix that does not hold blocks
   the card for its automatic retry. A failed test that a fix did not repair, a request for your yes
@@ -661,7 +664,9 @@ in `declined.jsonl` of the state folder: its time, card, issue, the finding, who
 keeps its one line, which takes the later kind and reason. A line
 the reviewer itself starts with `DECLINED:` is a finding. When a review has a finding that starts with `[P0]` to `[P3]`,
 Conveyor marks each plain opening line above the first one as `NOTE:` so it stays in the record and does not count as a
-finding. Conveyor keeps `No [P0]-[P3] findings.` as a note on a line of its own. The line can name a Done-when item,
+finding. On a `VERDICT: GO` review with no findings, Conveyor also marks an unambiguous empty no-defect summary line
+(such as `I found no defects in this change.`) as `NOTE:`; lines that report missing verification or caveats stay findings.
+Conveyor keeps `No [P0]-[P3] findings.` as a note on a line of its own. The line can name a Done-when item,
 as in `No [P0]-[P3] findings on D4.` The note that a check command needs no test file must also stand alone.
 A line the reviewer itself starts with `NOTE:` is a finding. Conveyor ignores a line that starts with `Status:` or
 `STATUS:` unless it contains `[`. The review's record line holds each finding, the judge's
@@ -887,8 +892,9 @@ to `guardSec` once, even if several issues wait. Time between samples while the 
 A Claude fix session for review findings or failed tests continues the card's last Claude session (`claude --resume`) only when both
 ran on the same account and model; an OpenCode fix session continues the card's last OpenCode session
 (`opencode run --session <id>`), and an Antigravity one the card's last `agy` conversation (`agy --conversation <id>`),
-only when both ran on the same model. For each, the last session must have ended 280
-seconds ago or less, with a context under 120,000 tokens. Otherwise the fix starts a new session. A continued fix for review findings gets only
+only when both ran on the same model. A Claude or Antigravity fix session may continue for up to 30 minutes after the
+last session ended; OpenCode fixes, Claude keep-warm pings and extra P2 rounds must have ended 280 seconds ago or less.
+Each also requires a context under 120,000 tokens. Otherwise the fix starts a new session. A continued fix for review findings gets only
 its own part of the prompt: What the review will check (when on), the earlier attempts at the issue, the fix
 instructions and the findings. It does not get the card's
 brief again. It gets the whole prompt when the last session compacted its context at any time, when the card's brief changed since
@@ -1481,7 +1487,7 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   as a session that stalled before a retry, the time of the try with none is in neither of the two. A Claude step with
   no API time from any try is all `aiWait`), `tests` (test runs, less their wait for a slot), `gitWorktree` (the
   worktree and its links, and the push; a push of several cards counts once) and `slotLockWait` (the time test and
-  lint steps waited for a slot, and the other waits that a step line names, less the judge's).
+  lint steps waited for a slot, and the other waits that a step line names, less the judge's and the push checks').
 - `pressure.memory` appears when the host has used at least 90% of RAM and at least 0.25 GB of swap
   for 10 minutes (`level` is `warning`) or an hour (`critical`). Conveyor checks the raw samples even before
   the range starts. A gap over 180 seconds breaks the run. The latest sample must be at most 5 minutes old.
@@ -3466,20 +3472,26 @@ slowest cases first when the runner reports case times. Otherwise it marks the p
 The Tests seat reads the profile and the code. It can say `KEEP`, `INCONCLUSIVE` or `OPTIMIZE`. Only `OPTIMIZE`
 gets a second read. A model from another family, when set, checks for weaker tests, deadlocks and simpler changes.
 It gives objections and says `APPROVE`, `REVISE` or `KEEP`. Both sessions are read-only. Either model can say
-`KEEP`. The record gives the reason in `slowOnPurpose`. Another request at that commit returns the same ID.
+`KEEP`. The record gives the reason in `slowOnPurpose`. Each finished plan stores the git blob hashes of the target
+file and its permitted helpers in `blobs`. Another request returns the same ID while those blobs still match main
+(or at the same commit for older records with no `blobs`), and a request for a file that already has a queued or
+running plan returns that action's ID without starting a duplicate.
 
-Read `testactions/<id>.json` in the state folder. Check the commit (`sha`), profile, cause, proposed changes,
+Read `testactions/<id>.json` in the state folder. Check the commit (`sha`), `blobs`, profile, cause, proposed changes,
 permitted helpers, expected savings, checks to keep and objections. Use `conveyor.sh testaction optimize stop <id>`
 to stop a plan in the queue or while it runs.
 
 The command `conveyor.sh testaction optimize-bulk <file>...` ranks files by total CPU time over the last
-7 days. It prints cached KEEP IDs and starts up to 5 new plans. Files with the same known helper as the
-cause at that commit share one place. The command names the files it skips. Only one plan
+7 days. It prints cached KEEP IDs and starts up to 5 new plans. When a bulk profile measures under 1.5 CPU s and
+the file has no shared-helper lever across multiple test files, the plan ends as `KEEP` with `outcome` `too-fast`
+without calling a model. Files with a `null` CPU time, explicit single-file requests and multi-file helpers still
+run normally. Files with the same known helper as the
+cause at the matching blobs share one place. The command names the files it skips. Only one plan
 runs at a time. It takes one of the 3 test action slots. Planning files no issues or cards.
 
 `conveyor.sh optimize-plan build <id>` queues one Optimize card with the plan. For `REVISE`, the builder must
-address the objections. The rule `testissues` controls whether the card has a GitHub issue. If main has moved,
-ask for a new plan. On the Board, **Optimize** and **Bulk Optimize** ask for plans. **Build** runs
+address the objections. The rule `testissues` controls whether the card has a GitHub issue. If the target file or
+any permitted helper has changed on main (or main moved for an older record with no `blobs`), ask for a new plan. On the Board, **Optimize** and **Bulk Optimize** ask for plans. **Build** runs
 this command. **Keep** closes the plan until you open it again. **Mark slow on purpose** lets you
 edit and save the reason. The CPU rules then leave the file out. The Board shows the paired proof
 with separate CPU, case and wall clock times, including a result of `inconclusive`.

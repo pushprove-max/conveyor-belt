@@ -147,3 +147,165 @@ t_h25usdissue() {
     && jq -es 'any(.[]; .card == "c2" and .step == "blocked" and (.reason | contains("stopped at the dollar limit of issue #5: its cards spent $11 of $10")))' "$ST/cards.jsonl" > /dev/null \
     || fail "usdstop() did not count c1's judge charge toward issue #5's \$10 limit (sessions $(wc -l < "$STUB/sessions" 2>/dev/null || echo 0)): $(cat "$T/$CASE/run.out") $(tail -n 3 "$ST/cards.jsonl")"
 }
+
+# Issue #4533 D1/D2. Bug it catches: local review-followup cards (including depth-2 follow-ups of follow-ups and
+# follow-ups of split slices) lacked parent/rootIssue on their picked line, escaped their root issue's issueusd and
+# usdraise in spent()/usdstop()/usdcheck(), or failed to raise the root limit after root/slices landed; also verifies
+# tcparent() on retried .was[] entries and standalone issue 0 isolation.
+t_h25furootline() {
+  local f1 f1r f2 s0 out fu1iss
+  setup '[]'
+  loop control rules followupissues=off cardusd=off issueusd=25 > /dev/null || fail "rules setup"
+  # Root #5 ($3) closed as split into GitHub slice #7 ($4), which landed.
+  jq -cn --arg repo "${R##*/}" '{card:"c1-5",issue:5,step:"split",time:"2026-11-01T00:00:00Z",tokens:{claude:0,codex:0},result:"split",sha:"",reason:"",repo:$repo,split:{mode:"on",hash:"h",size:{doneWhen:4,files:5,areas:1,chars:100},verdict:"split",why:"two parts",filed:[7]}}' >> "$ST/cards.jsonl"
+  jq -cn --arg repo "${R##*/}" '{card:"c1-5",issue:5,step:"closed",time:"2026-11-01T00:01:00Z",tokens:{claude:0,codex:0},result:"closed",sha:"",reason:"split into slices",repo:$repo}' >> "$ST/cards.jsonl"
+  usdline c1-5 5 build 3
+  usdline c1-7 7 build 4
+  jq -cn --arg repo "${R##*/}" '{card:"c1-7",issue:7,step:"landed",time:"2026-11-01T00:02:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"abc",reason:"",repo:$repo,product:true}' >> "$ST/cards.jsonl"
+  mkdir -p "$ST/testactions"
+  jq -cn '{cards: [
+    {id:"c20261201T000001-x-0",card:null,title:"fu1",body:"Fix f1.",label:"Review follow-up of #7",parent:7},
+    {id:"c20261201T000003-x-0",card:null,title:"solo",body:"Solo test.",file:"t.test.sh"}
+  ]}' > "$ST/testactions/cards.json"
+  # Pick depth-1 follow-up via tctake() and verify parent=7, rootIssue=5.
+  fx_in 'rec=$(jq -ce ".cards" "$TACARDS"); exec {lock}>>"$TACARDS.lock"; tctake "$rec" 0 followup "$lock"'
+  f1=$(jq -r '.cards[0].card' "$ST/testactions/cards.json")
+  jq -se --arg c "$f1" 'any(.[]; .card == $c and .step == "picked" and .parent == 7 and .rootIssue == 5)' "$ST/cards.jsonl" > /dev/null \
+    || fail "depth-1 follow-up picked line missing parent=7/rootIssue=5: $(cat "$ST/cards.jsonl")"
+  usdline "$f1" 0 build 8
+  jq -cn --arg c "$f1" --arg repo "${R##*/}" '{card:$c,issue:0,step:"blocked",time:"2026-11-01T00:03:00Z",tokens:{claude:0,codex:0},result:"blocked",sha:"",reason:"build: stopped for retry",repo:$repo}' >> "$ST/cards.jsonl"
+  # Retry and re-pick f1 so f1 sits in .was[] while f1r is .card.
+  loop retry "$f1" > /dev/null || fail "retry $f1 failed"
+  fx_in 'rec=$(jq -ce ".cards" "$TACARDS"); exec {lock}>>"$TACARDS.lock"; tctake "$rec" 0 followup "$lock"'
+  f1r=$(jq -r '.cards[0].card' "$ST/testactions/cards.json")
+  jq -e --arg old "$f1" --arg cur "$f1r" '.cards[0].card == $cur and (.cards[0].was | index($old) != null)' "$ST/testactions/cards.json" > /dev/null \
+    || fail "f1 was not moved into .was[] on re-pick: $(cat "$ST/testactions/cards.json")"
+  # tcparent() finds f1 in .was[], and followups() keeps direct parent #7 while tctake() records root #5.
+  fx_in '[ "$(tcparent "'"$f1"'")" = 7 ]'
+  [ "$RC" = 0 ] || fail "tcparent() failed on retried .was[] entry $f1 (rc $RC): $(cat "$T/$CASE/run.out")"
+  printf '%s\n' '[P1] a.txt:1 depth-2 bug. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/fu1.review"
+  fu1iss=$(jq -cn '{number:0,title:"fu1",body:"Fix f1.\n\nReview follow-up of #7",labels:[{name:"review-followup"}]}')
+  fx_in 'followups "'"$f1"'" '"$(printf '%q' "$fu1iss")"' "$STUB/fu1.review"'
+  [ "$RC" = 0 ] || fail "followups() from depth-1 follow-up $f1 failed (rc $RC): $(cat "$T/$CASE/run.out")"
+  jq -e --arg c "$f1" '.cards[2].parent == 7 and .cards[2].label == "Review follow-up of #7" and (.cards[2].body | startswith("Follow-up to #7 (Conveyor card \($c))."))' "$ST/testactions/cards.json" > /dev/null \
+    || fail "followups() collapsed split slice parent #7 in TACARDS: $(cat "$ST/testactions/cards.json")"
+  fx_in 'rec=$(jq -ce ".cards" "$TACARDS"); exec {lock}>>"$TACARDS.lock"; tctake "$rec" 2 followup "$lock"'
+  [ "$RC" = 0 ] || fail "depth-2 follow-up pick failed (rc $RC): $(cat "$T/$CASE/run.out")"
+  f2=$(jq -r '.cards[2].card' "$ST/testactions/cards.json")
+  jq -se --arg c "$f2" 'any(.[]; .card == $c and .step == "picked" and .parent == 7 and .rootIssue == 5)' "$ST/cards.jsonl" > /dev/null \
+    || fail "depth-2 follow-up picked line missing parent=7/rootIssue=5: $(cat "$ST/cards.jsonl")"
+  # Trim f1's entry from TACARDS so f1 ($8, in retried.jsonl) must count via its picked line's rootIssue.
+  jq -c '.cards |= [.[] | select(.card != "'"$f1r"'")]' "$ST/testactions/cards.json" > "$ST/testactions/cards.json.new" && mv "$ST/testactions/cards.json.new" "$ST/testactions/cards.json"
+  # Pick standalone issue 0 card (no parent/rootIssue).
+  fx_in 'rec=$(jq -ce ".cards" "$TACARDS"); exec {lock}>>"$TACARDS.lock"; tctake "$rec" 0 test "$lock"'
+  s0=$(jq -r '.cards[0].card' "$ST/testactions/cards.json")
+  jq -se --arg c "$s0" 'any(.[]; .card == $c and .step == "picked" and (has("parent") | not) and (has("rootIssue") | not))' "$ST/cards.jsonl" > /dev/null \
+    || fail "standalone local card got parent/rootIssue: $(cat "$ST/cards.jsonl")"
+  # Standalone spent() stays issue: null.
+  fx_in 'spent "'"$s0"'" 0'
+  jq -e '.issue == null' <<<"$(tail -n 1 "$T/$CASE/run.out")" > /dev/null \
+    || fail "standalone card spent() got an issue total: $(cat "$T/$CASE/run.out")"
+  # Depth-2 follow-up spends $10 -> #5 ($3) + #7 ($4) + trimmed retried f1 ($8) + f2 ($10) = $25 -> blocked at issueusd=25.
+  usdline "$f2" 0 build 10
+  fx_in 'spent "'"$f2"'" 0'
+  jq -e '.card == 10 and .issue == 25' <<<"$(tail -n 1 "$T/$CASE/run.out")" > /dev/null \
+    || fail "spent() did not aggregate root + split slice + trimmed depth-1 + depth-2 follow-ups: $(cat "$T/$CASE/run.out")"
+  CARDS=$T/$CASE/cards; mkdir -p "$CARDS"
+  git -C "$R" worktree add -q --detach "$CARDS/$f2" refs/heads/main || fail "f2 worktree"
+  usdsession 0 "$f2" build
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = "step: 1" ] && [ ! -e "$STUB/sessions" ] \
+    && jq -es --arg c "$f2" 'any(.[]; .card == $c and .step == "blocked" and (.reason | contains("stopped at the dollar limit of issue #5: its cards spent $25 of $25")))' "$ST/cards.jsonl" > /dev/null \
+    || fail "usdstop() did not block depth-2 follow-up at root #5 issueusd: $(cat "$T/$CASE/run.out") $(tail -n 3 "$ST/cards.jsonl")"
+  # After root #5 closed as split and slice #7 landed, retry 5 --usd respects descendant spend and raises/gives back f2.
+  out=$(loop retry 5 --usd 25 2>&1) && fail "retry 5 --usd 25 ignored descendant follow-ups"
+  [[ $out == *'spent $25 already'* ]] || fail "wrong retry refusal: $out"
+  out=$(loop retry 5 --usd 30 2>&1) || fail "retry 5 --usd 30 failed after split slice landed: $out"
+  jq -e '.usdraise["5"] == 30' "$ST/control.json" > /dev/null || fail "retry 5 --usd 30 did not persist usdraise: $(cat "$ST/control.json")"
+  jq -se --arg c "$f2" 'any(.[]; .card == $c and .step == "blocked")' "$ST/retried.jsonl" > /dev/null \
+    || fail "retry 5 --usd 30 did not give back blocked follow-up $f2: $out"
+  fx_in 'usdstop "$T/$CASE/cards/'"$f2"'"'
+  [ "$RC" = 0 ] || fail "raised root #5 limit did not unblock depth-2 follow-up (rc $RC): $(cat "$T/$CASE/run.out")"
+  # Standalone card is unaffected by root #5's limit (checks cardusd only).
+  git -C "$R" worktree add -q --detach "$CARDS/$s0" refs/heads/main || fail "s0 worktree"
+  fx_in 'usdstop "$T/$CASE/cards/'"$s0"'"'
+  [ "$RC" = 0 ] || fail "standalone card hit root #5's issue limit (rc $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Issue #4533 E1/D2. Bug it catches: after a non-split root issue landed, retry <root> --usd rolled back the raise and
+# stranded its blocked local review-followup card; a landed issue with no unlanded follow-up must still refuse --usd.
+t_h25fuusdnonsplit() {
+  local f1 out
+  setup '[]'
+  loop control rules followupissues=off cardusd=off issueusd=25 > /dev/null || fail "rules setup"
+  usdline c1-5 5 build 10
+  jq -cn --arg repo "${R##*/}" '{card:"c1-5",issue:5,step:"landed",time:"2026-11-01T00:01:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"abc",reason:"",repo:$repo,product:true}' >> "$ST/cards.jsonl"
+  usdline c1-6 6 build 5
+  jq -cn --arg repo "${R##*/}" '{card:"c1-6",issue:6,step:"landed",time:"2026-11-01T00:01:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"def",reason:"",repo:$repo,product:true}' >> "$ST/cards.jsonl"
+  mkdir -p "$ST/testactions"
+  jq -cn '{cards: [{id:"c20261201T000011-x-0",card:null,title:"fu1",body:"Fix f1.",label:"Review follow-up of #5",parent:5}]}' > "$ST/testactions/cards.json"
+  fx_in 'rec=$(jq -ce ".cards" "$TACARDS"); exec {lock}>>"$TACARDS.lock"; tctake "$rec" 0 followup "$lock"'
+  f1=$(jq -r '.cards[0].card' "$ST/testactions/cards.json")
+  usdline "$f1" 0 build 15
+  CARDS=$T/$CASE/cards; mkdir -p "$CARDS"
+  git -C "$R" worktree add -q --detach "$CARDS/$f1" refs/heads/main || fail "f1 worktree"
+  usdsession 0 "$f1" build
+  out=$(loop retry 5 --usd 30 2>&1) || fail "retry 5 --usd 30 failed after non-split #5 landed: $out"
+  jq -e '.usdraise["5"] == 30' "$ST/control.json" > /dev/null || fail "usdraise 5 not saved: $(cat "$ST/control.json")"
+  jq -se --arg c "$f1" 'any(.[]; .card == $c and .step == "blocked")' "$ST/retried.jsonl" > /dev/null \
+    || fail "retry 5 --usd 30 did not give back $f1: $out"
+  fx_in 'usdstop "$T/$CASE/cards/'"$f1"'"'
+  [ "$RC" = 0 ] || fail "raised #5 limit did not unblock $f1 (rc $RC): $(cat "$T/$CASE/run.out")"
+  out=$(loop retry 6 --usd 30 2>&1) && fail "retry 6 --usd 30 succeeded with no unlanded follow-up: $out"
+  jq -e '(.usdraise["6"] // null) == null' "$ST/control.json" > /dev/null || fail "usdraise 6 was kept after refusal: $(cat "$ST/control.json")"
+}
+
+# Issue #4533 E2/E5. Bug it catches: healsharmone() resolved a depth-cap local follow-up card's parent with tcparent()
+# (losing the parent after the entry was trimmed from TACARDS) or usdroot() (collapsing a split slice's direct parent
+# #7 to umbrella #5) instead of usdparent().
+t_h25fucaptrim() {
+  local c=c20261201T000021-x-0 fnew
+  setup '[]'
+  loop control rules followupissues=off > /dev/null || fail "rules setup"
+  mkdir -p "$ST/testactions"
+  echo '{"cards":[]}' > "$ST/testactions/cards.json"
+  jq -cn --arg repo "${R##*/}" '{card:"c1-5",issue:5,step:"split",time:"2026-11-01T00:00:00Z",tokens:{claude:0,codex:0},result:"split",sha:"",reason:"",repo:$repo,split:{mode:"on",hash:"h",size:{doneWhen:4,files:5,areas:1,chars:100},verdict:"split",why:"two parts",filed:[7]}}' >> "$ST/cards.jsonl"
+  jq -cn --arg c "$c" --arg repo "${R##*/}" '{card:$c,issue:0,step:"picked",time:"2026-11-01T00:00:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"",reason:"",repo:$repo,noIssue:"Review follow-up of #7",parent:7,rootIssue:5}' >> "$ST/cards.jsonl"
+  fx_in 'names; noissue=1 harmcap="[P1] a.txt:1 cap bug" pm=public id=hcap1
+    e=$(jq -cn --arg c "'"$c"'" "{id:\"hcap1\",card:\$c,issue:0,finding:\"[P1] a.txt:1 cap bug\",why:\"at cap\",effect:\"harm\"}")
+    healsharmone "[]"'
+  [ "$RC" = 0 ] || fail "healsharmone() failed (rc $RC): $(cat "$T/$CASE/run.out")"
+  jq -e '.cards[0].parent == 7 and .cards[0].label == "Review follow-up of #7"' "$ST/testactions/cards.json" > /dev/null \
+    || fail "healsharmone() lost or collapsed parent #7 for trimmed depth-cap follow-up: $(cat "$ST/testactions/cards.json")"
+  fx_in 'rec=$(jq -ce ".cards" "$TACARDS"); exec {lock}>>"$TACARDS.lock"; tctake "$rec" 0 followup "$lock"'
+  fnew=$(jq -r '.cards[0].card' "$ST/testactions/cards.json")
+  jq -se --arg c "$fnew" 'any(.[]; .card == $c and .step == "picked" and .parent == 7 and .rootIssue == 5)' "$ST/cards.jsonl" > /dev/null \
+    || fail "picked depth-cap follow-up missing parent=7/rootIssue=5: $(cat "$ST/cards.jsonl")"
+}
+
+# Issue #4533 D3. Bug it catches: p2followups=batch with harmbatch=false silently stranded P2/P3 follow-ups on the
+# self-heals list with no warning. Also verifies default followupdepth stays 3.
+t_h25fup2batchwarn() {
+  local err
+  setup '[]'
+  [ "$(loop control | jq -r '.rules.followupdepth')" = 3 ] || fail "default followupdepth changed from 3"
+  err=$(loop control rules p2followups=batch 2>&1 >/dev/null) || fail "control rules p2followups=batch failed: $err"
+  [[ $err == *'rules.p2followups is batch while rules.harmbatch is off'* ]] \
+    || fail "setting p2followups=batch with harmbatch=false gave no warning: $err"
+  fx_in 'p2rule "[P2] a.txt:1 nit"'
+  [ "$RC" = 0 ] && grep -qx 'batch' "$T/$CASE/run.out" \
+    && grep -Fq 'rules.p2followups is batch while rules.harmbatch is off' "$T/$CASE/run.out" \
+    || fail "p2rule() did not return batch and warn with harmbatch=false: $(cat "$T/$CASE/run.out")"
+  fx_in 'p2rule "[P1] a.txt:1 bug"'
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] \
+    || fail "p2rule() warned or batched a P1 review: $(cat "$T/$CASE/run.out")"
+  err=$(loop control rules harmbatch=on 2>&1 >/dev/null) || fail "harmbatch=on failed: $err"
+  [ -z "$err" ] || fail "unexpected warning with harmbatch=on: $err"
+  err=$(loop control rules p2followups=batch 2>&1 >/dev/null) || fail "p2followups=batch with harmbatch=on failed: $err"
+  [ -z "$err" ] || fail "unexpected warning when harmbatch=on: $err"
+  fx_in 'p2rule "[P2] a.txt:1 nit"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = batch ] \
+    || fail "p2rule() warned when harmbatch=on: $(cat "$T/$CASE/run.out")"
+  err=$(loop control rules harmbatch=off 2>&1 >/dev/null) || fail "harmbatch=off failed: $err"
+  [[ $err == *'rules.p2followups is batch while rules.harmbatch is off'* ]] \
+    || fail "turning harmbatch=off with p2followups=batch gave no warning: $err"
+}

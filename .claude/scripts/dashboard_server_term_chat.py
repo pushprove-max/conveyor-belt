@@ -1,0 +1,201 @@
+# SPDX-License-Identifier: Apache-2.0
+# Part of dashboard_server.py: HTTP handler, query parser, local root resolution, and remote dispatch
+# for GET /api/terms/<id>/chat (normalization lives in dashboard_server_term_chat_norm.py).
+import json
+import os
+import sqlite3
+import sys
+import time
+import urllib.parse
+from pathlib import Path
+
+from dashboard_server_term_chat_norm import (
+    TERM_CHAT_CLIS,
+    TERM_CHAT_CURSOR_RE,
+    TERM_CHAT_HEAD_BYTES,
+    TERM_CHAT_MAX_BYTES,
+    TERM_CHAT_MAX_LINE_BYTES,
+    TERM_CHAT_OPENCODE_OVERLAP_MS,
+    TERM_CHAT_PANE_FMT,
+    TERM_CHAT_TAIL_EVENTS,
+    TERM_CHAT_TAIL_SEEK_BYTES,
+    _cap_chat_response,
+    _decode_cursor,
+    _encode_cursor,
+    _find_codex_rollout,
+    _normalize_antigravity,
+    _normalize_claude,
+    _normalize_codex,
+    _parse_pane_meta,
+    _read_foreman,
+    _read_jsonl_incremental,
+    _read_opencode,
+    _resolve_chat_source,
+    open_validated_regular,
+    read_chat_from_meta,
+)
+
+__all__ = [
+    'TERM_CHAT_CLIS', 'TERM_CHAT_CURSOR_RE', 'TERM_CHAT_HEAD_BYTES', 'TERM_CHAT_MAX_BYTES',
+    'TERM_CHAT_MAX_LINE_BYTES', 'TERM_CHAT_OPENCODE_OVERLAP_MS', 'TERM_CHAT_PANE_FMT',
+    'TERM_CHAT_TAIL_EVENTS', 'TERM_CHAT_TAIL_SEEK_BYTES', '_cap_chat_response', '_decode_cursor',
+    '_encode_cursor', '_normalize_antigravity', '_normalize_claude', '_normalize_codex',
+    '_parse_chat_query', '_parse_pane_meta', '_read_foreman', '_read_jsonl_incremental',
+    '_read_opencode', '_resolve_chat_source', 'open_validated_regular', 'read_chat_from_meta',
+    'term_capture_chat', 'term_chat_get',
+]
+
+
+def _parse_chat_query(query):
+    """Strict allowlist parser for GET /api/terms/<id>/chat?cursor=<tok>&tail=<0|1>."""
+    if not query:
+        return None, False, True
+    try:
+        q = urllib.parse.parse_qs(query, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        return None, False, False
+    if not set(q) <= {'cursor', 'tail'}:
+        return None, False, False
+    cursor, tail = None, False
+    if 'cursor' in q:
+        if len(q['cursor']) != 1 or not q['cursor'][0] or not TERM_CHAT_CURSOR_RE.fullmatch(q['cursor'][0]):
+            return None, False, False
+        cursor = q['cursor'][0]
+    if 'tail' in q:
+        if len(q['tail']) != 1 or q['tail'][0] not in ('0', '1'):
+            return None, False, False
+        tail = q['tail'][0] == '1'
+    return cursor, tail, True
+
+
+def _watch_idle_mod():
+    import dashboard_server_control as _control
+    conveyor_dir = os.path.join(_control.PLUGIN_ROOT, 'conveyor')
+    if conveyor_dir not in sys.path:
+        sys.path.insert(0, conveyor_dir)
+    from pylib.foreman import watch_idle
+    return watch_idle
+
+
+def _lane_run_mod():
+    import dashboard_lane_run
+    return dashboard_lane_run
+
+
+def _allowed_foreman_roots(*, remote=False):
+    import dashboard_server_term_foreman as _term_foreman
+    roots = []
+    try:
+        meta = _term_foreman._term_host_meta()
+    except ValueError:
+        return roots
+    for repo, main in meta['records']:
+        if not remote:
+            fdir = _term_foreman._term_local_foreman_dir(repo, main, meta)
+            if fdir:
+                roots.append(fdir)
+        roots.append(_term_foreman._term_foreman_dir_for(main, meta))
+    return list(dict.fromkeys(roots))
+
+
+def _local_resolve_foreman_dir(meta):
+    if meta.get('foremanDir'):
+        return meta['foremanDir']
+    repo = meta.get('repo')
+    if not repo:
+        return None
+    import dashboard_server_term_foreman as _term_foreman
+    try:
+        hmeta = _term_foreman._term_host_meta()
+    except ValueError:
+        return None
+    if repo not in hmeta['recordsMap']:
+        return None
+    primary = _term_foreman._term_group_for_repo(hmeta, repo)[0]
+    return _term_foreman._term_local_foreman_dir(primary, hmeta['recordsMap'][primary], hmeta)
+
+
+def term_capture_chat(session_id, *, cursor=None, tail=False):
+    """Read normalized chat transcript incrementally for a local or remote host-* terminal session."""
+    import dashboard_server_term as _term
+    import dashboard_server_term_grants as _term_grants
+    import dashboard_server_term_host as _term_host
+    import dashboard_server_term_prompt as _prompt
+    if _term_host.term_is_remote_session_id(session_id):
+        return _term_host.term_host_capture_chat(session_id, cursor=cursor, tail=tail)
+    run = _term.term_tmux_run(
+        'display-message', '-p', '-t', f'={session_id}:', TERM_CHAT_PANE_FMT,
+        ';', 'display-message', '-p', '-t', f'={session_id}:', _prompt.TERM_CHAT_PROMPT_META_FMT,
+    )
+    _term._term_check_tmux_rc(run, session_id, 'could not inspect terminal session')
+    lines = (run.stdout or '').splitlines()
+    meta = _parse_pane_meta(lines[0] if lines else '')
+    prompt_meta = _prompt.parse_prompt_meta(lines[1] if len(lines) > 1 else '')
+    refuse = _term_grants._term_refuse
+    if meta is None:
+        raise refuse(f'terminal session not found: {session_id}', 404, 'not-found')
+    source = _resolve_chat_source(meta)
+    if source is None:
+        raise refuse('chat transcript is not supported for this session', 400, 'chat-unsupported')
+    now = time.time()
+    screen = None
+    if meta.get('paneId') and _prompt.needs_prompt_screen(prompt_meta, meta, now):
+        cap = _term.term_tmux_run('capture-pane', '-p', '-J', '-t', meta['paneId'])
+        if cap.returncode == 0:
+            screen = cap.stdout
+    active_prompt = _prompt.resolve_active_prompt(prompt_meta, meta, screen=screen, now=now)
+    if active_prompt and meta.get('paneId'):
+        import dashboard_server_term_chat_io as _io
+        if _io.is_prompt_consumed(session_id, meta['paneId'], active_prompt['id'], active_prompt['rev']):
+            active_prompt = None
+    prompt_bytes = len(json.dumps({'prompt': active_prompt}, separators=(',', ':')).encode('utf-8'))
+    wi = _watch_idle_mod()
+    lane_run = _lane_run_mod()
+    claude_roots = [os.path.join(wi.config_dir(), 'projects')]
+    agy_roots = [str(f) for f in lane_run.antigravity_folders(Path.home(), now)]
+    foreman_roots = _allowed_foreman_roots()
+    if source == 'foreman' and not meta.get('foremanDir'):
+        meta = dict(meta, foremanDir=_local_resolve_foreman_dir(meta))
+    try:
+        res = read_chat_from_meta(
+            session_id, meta, cursor=cursor, tail=tail,
+            claude_roots=claude_roots, agy_roots=agy_roots, foreman_roots=foreman_roots,
+            claude_candidates_fn=lambda sid, cwd: wi.transcripts(sid, project_dir=cwd),
+            codex_find_fn=lambda root, sid: _find_codex_rollout(root, sid, lane_run.rollouts),
+            max_bytes=max(0, _term_host.TERM_HISTORY_MAX_BYTES - prompt_bytes),
+        )
+        res['prompt'] = active_prompt
+        return res
+    except FileNotFoundError as exc:
+        raise refuse(str(exc), 404, 'not-found') from None
+    except ValueError as exc:
+        msg = str(exc)
+        code = 403 if 'outside allowed roots' in msg or 'symlink' in msg or 'not a regular file' in msg else 400
+        reason = 'invalid-path' if code == 403 else 'bad-transcript'
+        raise refuse(msg, code, reason) from None
+    except sqlite3.Error as exc:
+        raise refuse(f'could not read OpenCode transcript database: {exc}', 502, 'transcript-failed') from None
+
+
+def term_chat_get(handler, user, store, session_id):
+    """GET /api/terms/<id>/chat?cursor=<tok>&tail=<0|1>: same auth/policy/grant/origin/audit as terms_history()."""
+    import dashboard_server_auth as _auth
+    import dashboard_server_term as _term
+    grant = handler._terms_check_read_auth('term-chat', user, store, session_id)
+    if grant is None:
+        return None
+    cursor, tail, ok = _parse_chat_query(urllib.parse.urlsplit(handler.path).query)
+    if not ok:
+        handler._term_audit('term-chat', user, grant['user'], result='refused', status=400,
+                            reason='bad-body', sessionId=session_id)
+        return handler.reply(400, 'invalid chat query parameters', {'Cache-Control': 'no-store'})
+    try:
+        res = term_capture_chat(session_id, cursor=cursor, tail=tail)
+    except _auth.Refused as e:
+        handler._term_audit('term-chat', user, grant['user'], result='refused', status=e.code,
+                            reason=_term._term_refusal_reason(e), sessionId=session_id)
+        return handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
+    handler._term_audit('term-chat', user, grant['user'], result='ok', mode=grant['mode'],
+                        sessionId=session_id, source=res['source'], events=len(res['events']),
+                        reset=res['reset'], truncated=res['truncated'])
+    return handler.json_reply(200, res, {'Cache-Control': 'no-store'})

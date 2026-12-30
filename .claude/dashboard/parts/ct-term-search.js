@@ -16,10 +16,25 @@
 
   function isLightTheme(state) {
     const theme = state.term && state.term.options && state.term.options.theme;
-    const bg = theme && typeof theme.background === 'string' ? theme.background.trim() : '';
-    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(bg);
-    if (!m) return false;
-    return 0.299 * parseInt(m[1], 16) + 0.587 * parseInt(m[2], 16) + 0.114 * parseInt(m[3], 16) > 128;
+    const bg = theme && typeof theme.background === 'string' ? theme.background : '';
+    return window.CT_TERM_PREFS.isLightColor(bg);
+  }
+
+  function attachSearchResults(state) {
+    disposeSearchResults(state);
+    if (state.disposed || !state.searchAddon || typeof state.searchAddon.onDidChangeResults !== 'function') return;
+    state.searchResultsSub = state.searchAddon.onDidChangeResults((ev) => {
+      if (state.disposed || !state.searchResultListeners) return;
+      const resultIndex = ev && Number.isInteger(ev.resultIndex) ? ev.resultIndex : -1;
+      const resultCount = ev && Number.isInteger(ev.resultCount) && ev.resultCount >= 0 ? ev.resultCount : 0;
+      for (const cb of state.searchResultListeners) cb({ resultIndex, resultCount });
+    });
+  }
+
+  function disposeSearchResults(state) {
+    const sub = state.searchResultsSub;
+    state.searchResultsSub = null;
+    if (sub && typeof sub.dispose === 'function') sub.dispose();
   }
 
   function clearSearchAdapter(state) {
@@ -54,6 +69,8 @@
 
   window.CT_TERM_SEARCH = Object.freeze({
     MAX_SEARCH_LEN,
+    attachSearchResults,
+    disposeSearchResults,
     clearSearchAdapter,
     runSearch,
   });

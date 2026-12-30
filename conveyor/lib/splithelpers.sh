@@ -271,18 +271,135 @@ growbeside() { # <card> <issue> <worktree>
 }
 # A filed slice shares its parent's budget for either kind of split (slicepart()).
 USDSPLIT='select(.repo == $repo and .result == "split" and (.step == "split" or .step == "grown"))'
-# The issue and its split parts, including previous attempts at a part. Review follow-ups also
-# have a parent, so match the split label as slicepart() does.
+# The root issue of <issue>, following any split or grown filed chain in this repository (with cycle protection).
+splitroot() { # <issue>
+  { endedrecs && stdb ask lines cards -- lines retried; } | jq -rn --arg repo "$REPO" --argjson n "$1" '
+    (reduce (inputs | '"$USDSPLIT"' | .issue as $p | .[.step].filed[]? | numbers | {k: tostring, p: $p}) as $e ({}; .[$e.k] = $e.p)) as $edges
+    | def walk($cur; $seen): ($edges[$cur | tostring] // 0) as $p
+      | if $p > 0 and (($seen | index($p)) | not) then walk($p; $seen + [$p]) else $cur end;
+    walk($n; [$n])'
+}
+# The direct parent issue of a local card (issue 0): a split part's (growpart()), or a review follow-up's (tcparent(),
+# else its picked line's parent when TACARDS no longer keeps the entry), without walking splitroot(). Prints 0 for a
+# standalone card with no parent issue.
+usdparent() { # <card>
+  local c=$1 n=''
+  n=$(growpart "$c") || return 1
+  if [ -z "$n" ]; then
+    declare -F tcparent >/dev/null || . "${BASH_SOURCE[0]%/*}/testaction.sh" || return 1
+    n=$(tcparent "$c")
+    if [[ ! ${n:-0} =~ ^[1-9][0-9]*$ ]]; then
+      n=$(stdb ask card "$c" -- retriedcard "$c" | jq -rs --arg c "$c" 'first(.[] | objects | select(.card == $c and .step == "picked") | .parent | numbers | select(. > 0)) // 0') || return 1
+    fi
+  fi
+  if [[ ${n:-0} =~ ^[1-9][0-9]*$ ]]; then echo "$n"; else echo 0; fi
+}
+# The root issue of a local card (issue 0): usdparent() walked through any split (splitroot()).
+# Prints 0 for a standalone card with no parent issue.
+usdroot() { # <card>
+  local n
+  n=$(usdparent "$1") || return 1
+  if [[ ${n:-0} =~ ^[1-9][0-9]*$ ]]; then splitroot "$n" || return 1; else echo 0; fi
+}
+# The {parent, rootIssue} fields for the picked line of a local review follow-up entry in TACARDS (or {} otherwise).
+fupickfields() { # <cards rec json> <index>
+  local rp root
+  rp=$(jq -r --argjson i "$2" '.[$i] | select((.label // "" | strings | startswith("Review follow-up of ")) and (.parent | type) == "number" and .parent > 0 and .parent == (.parent | floor)) | .parent' <<<"$1") || return 1
+  [ -n "$rp" ] || { echo '{}'; return 0; }
+  root=$(splitroot "$rp") || return 1
+  jq -cn --argjson p "$rp" --argjson r "$root" '{parent: $p, rootIssue: $r}'
+}
+# The issue, its split parts (to a fixed point), and its descendant local review follow-up cards (from TACARDS and
+# picked lines of issue 0 so entries trimmed from TACARDS still count), including previous attempts (.was[]).
 usdparts() { # <issue>
-  local cards='[]'
-  if [ -e "$TACARDS" ]; then
-    cards=$(jq -ce --argjson n "$1" '.cards | arrays | [.[] | select(.parent == $n and .label == "Split part of #\($n)")
+  local cards='[]' issues="[$1]" more='' new=''
+  local -a args=()
+  while :; do
+    mapfile -t args < <(jq -rn --argjson n "$issues" '$n | map("issue", "cards", tostring, "--", "issue", "retried", tostring, "--") | .[:-1][]') || return 1
+    # The split line still names a part whose queue entry is gone (partrestore()).
+    more=$({ endedrecs && stdb ask "${args[@]}"; } | jq -cn --argjson cur "$issues" --argjson cards "$cards" --arg repo "$REPO" '
+      [inputs | select(.issue | IN($cur[])) | '"$USDSPLIT"' | .[.step]] |
+      {cards: ($cards + [.[] | .cards[]? | strings] | unique), issues: ($cur + [.[] | .filed[]? | numbers] | unique)}') || return 1
+    cards=$(jq -c .cards <<<"$more") || return 1
+    new=$(jq -c .issues <<<"$more") || return 1
+    [ "$new" != "$issues" ] || break
+    issues=$new
+  done
+  if [ -e "${TACARDS:-}" ]; then
+    cards=$(jq -ce --argjson iss "$issues" --argjson cards "$cards" '.cards | arrays | $cards + [.[]
+      | select((.parent | numbers | IN($iss[])) and ((.label // "") == "Split part of #\(.parent)" or ((.label // "") | strings | startswith("Review follow-up of "))))
       | .id, .card, (.was // [])[] | strings] | unique' "$TACARDS") || return 1
   fi
-  # The split line still names a part whose queue entry is gone (partrestore()).
-  { endedrecs && stdb ask issue cards "$1" -- issue retried "$1"; } | jq -cn --argjson n "$1" --argjson cards "$cards" --arg repo "$REPO" '
-    [inputs | select(.issue == $n) | '"$USDSPLIT"' | .[.step]] |
-    {cards: ($cards + [.[] | .cards[]? | strings] | unique), issues: ([$n, (.[] | .filed[]? | numbers)] | unique)}'
+  cards=$({ endedrecs && stdb ask issue cards 0 -- issue retried 0; } | jq -cn --argjson iss "$issues" --argjson cards "$cards" --arg repo "$REPO" '
+    $cards + [inputs | objects | select(.issue == 0 and .step == "picked" and .repo == $repo and (((.rootIssue // .parent) | numbers) | IN($iss[]))) | .card | strings] | unique') || return 1
+  jq -cn --argjson c "$cards" --argjson i "$issues" '{cards: $c, issues: $i}'
+}
+# For `retry <issue> --usd <dollars>` once <issue> (or its split slices) has landed: finds unlanded, un-shut local
+# review follow-up cards of root <issue> (from TACARDS and live picked lines). Gives back any blocked at the dollar
+# limit (USDSTOPAT), or sets USDONLY=1 when only active/queued/other-blocked follow-ups exist. Exit 0 handled, 1 none,
+# 2 read or give-back failed, 3 partial give-back.
+usdfulocal() { # <root issue>
+  local n=$1 parts iss tac='[]' live rows ublocks=() oblocks=() active=0 rc=0 gave='' e c x
+  parts=$(usdparts "$n") && iss=$(jq -c .issues <<<"$parts") || { echo "conveyor: the follow-ups of #$n could not be read; nothing changed" >&2; return 2; }
+  if [ -e "${TACARDS:-/nonexistent}" ]; then
+    tac=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || { echo "conveyor: the record of the cards with no GitHub issue ($TACARDS) could not be read; nothing changed" >&2; return 2; }
+  fi
+  live=$({ endedrecs && echo && stdb ask lines cards; } | jq -Rc 'fromjson? | objects') || { echo "conveyor: the card records of #$n could not be read; nothing changed" >&2; return 2; }
+  rows=$(jq -rn --argjson iss "$iss" --slurpfile tac <(printf '%s' "$tac") --slurpfile live <(printf '%s\n' "$live") \
+    --arg repo "$REPO" --arg stop "$USDSTOPAT" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$CARDEND"'
+    ($tac[0] | map(select((.label // "" | strings | startswith("Review follow-up of ")) and (.parent | numbers | IN($iss[]))))) as $ft
+    | ($ft | map(.id, .card, (.was // [])[] | strings) | unique) as $fc
+    | ($live | map(select(.repo == $repo and .issue == 0 and .step == "picked" and ((.card | IN($fc[])) or ((.noIssue // "" | strings | startswith("Review follow-up of ")) and (((.rootIssue // .parent) | numbers) | IN($iss[]))))) | .card | strings) | unique) as $pc
+    | [
+        ($ft[] | ([.id, .card, (.was // [])[]] | map(strings) | unique) as $m
+          | select(any($live[]; (.card | IN($m[])) and '"$TADONE"') | not)
+          | select(all($live[]; (.card | IN($m[])) | not))
+          | "active"),
+        ($live | map(select(.card | IN($pc[]))) | group_by(.card)[]
+          | select(any(.[]; '"$TADONE"') | not)
+          | cardend as $end
+          | if $end == null then "active"
+            elif $end.step == "closed" then empty
+            elif ($end.waitsOn | type) == "string" then empty
+            elif ($end.reason // "" | tostring | startswith($own) or startswith($eng)) then empty
+            elif $end.step == "blocked" and ($end.reason | strings | (index(": ") // -2) as $i | .[$i + 2:] | startswith($stop)) then "usdblock\t\(.[0].card)"
+            elif $end.step == "blocked" then "blocked\t\(.[0].card)"
+            else empty end)
+      ] | unique | .[]') || { echo "conveyor: the follow-ups of #$n could not be read; nothing changed" >&2; return 2; }
+  [ -n "$rows" ] || return 1
+  while IFS=$'\t' read -r k c; do
+    case $k in
+      usdblock) ublocks+=("$c") ;;
+      blocked) oblocks+=("$c") ;;
+      active) active=1 ;;
+    esac
+  done <<<"$rows"
+  if [ ${#ublocks[@]} -gt 0 ]; then
+    e=$(mktemp) || { echo "conveyor: no temporary file for the follow-ups of #$n; nothing changed" >&2; return 2; }
+    for c in "${ublocks[@]}"; do
+      x=''
+      if { [ -n "${NODECISION:-}" ] || ownerdecided "$c" 2>"$e"; } && x=$(HELDSTAYS='' retry "$c" 2>"$e"); then
+        gave=1
+        echo "conveyor: review follow-up card $c of issue #$n is given back"; [ -z "$x" ] || printf '%s\n' "$x"; cat "$e" >&2
+      else
+        x=$(cat "$e"; printf '%s' "$x")
+        echo "conveyor: review follow-up card $c of issue #$n could not be given back: ${x//$'\n'/ }" >&2; rc=2
+      fi
+    done
+    rm -f "$e"
+    [ "$rc" = 0 ] || [ -z "$gave" ] || return 3
+    return "$rc"
+  fi
+  # shellcheck disable=SC2034 # read by retryagain() in commands/retry.sh
+  USDONLY=1
+  if [ ${#oblocks[@]} -gt 0 ]; then
+    # shellcheck disable=SC2034
+    USDONLYMSG="A review follow-up of issue #$n is blocked (retry it by card id: ${oblocks[*]})"
+  elif [ "$active" = 1 ]; then
+    # shellcheck disable=SC2034
+    USDONLYMSG="A review follow-up of issue #$n is in the queue or on the belt"
+  fi
+  return 0
 }
 usdlines() { # <parts json>
   local id

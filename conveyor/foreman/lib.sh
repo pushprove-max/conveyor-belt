@@ -347,9 +347,22 @@ ask() {
   [ "$k" = 0 ] || { ASKPARTS=$k askfiling "$1" "$cmd"; return; }
   case $3 in card | testissue) askfiling "$1" "$cmd"; return ;; esac
   # Any other command stopped at the limit says so (askfiling's words), so an empty answer is not taken for a full one.
-  local rc=0
-  askrun "$cmd" || rc=$?
-  case $rc in 124 | 137) echo "foreman: ${*:3:2} was stopped at its ${ASK_LIMIT:-45}-second limit" >&2 ;; esac
+  # land-branch waits for the landing to finish with no ask limit. Over ssh, only the local ssh ends at the limit.
+  local rc=0 target nolim=
+  target=$(host_ssh)
+  [ "$3" != land-branch ] || nolim=nolimit
+  ASK_HOST=$target askrun "$cmd" "$nolim" || rc=$?
+  if [ -z "$nolim" ]; then
+    case $rc in
+      124 | 137)
+        if [ -n "$target" ]; then
+          echo "foreman: the local ssh call for ${*:3:2} ended at its ${ASK_LIMIT:-45}-second limit; the remote command can still be running on $target. Check it with foreman.sh ask $1 health or ssh $target \"ps -ef | grep '[c]onveyor.sh'\"" >&2
+        else
+          echo "foreman: ${*:3:2} was stopped at its ${ASK_LIMIT:-45}-second limit" >&2
+        fi
+        ;;
+    esac
+  fi
   return "$rc"
 }
 # engine_at <main>: a shell command that goes to the record's main checkout and sets e to the engine ask runs there.
@@ -371,10 +384,13 @@ common.init()
 common_wake.renewnotes([line.split("\t", 1) for line in sys.argv[2].split("\n") if "\t" in line])
 ' "$FHERE/.." "$1"
 }
-askrun() { # <command>: run where the record is, stopped at the ask limit (exit 124, or 137 once killed)
-  local target
-  target=$(host_ssh)
-  if [ -n "$target" ]; then
+askrun() { # <command> [nolimit]: run where the record is, stopped at the ask limit (exit 124, or 137 once killed) unless nolimit
+  local target=${ASK_HOST-$(host_ssh)}
+  if [ "${2:-}" = nolimit ]; then
+    if [ -n "$target" ]; then
+      ssh -o BatchMode=yes -o ConnectTimeout=5 "$target" "$1" < "${ASK_IN:-/dev/null}"
+    else bash -c "$1" < "${ASK_IN:-/dev/null}"; fi
+  elif [ -n "$target" ]; then
     timeout -k 2 "${ASK_LIMIT:-45}" ssh -o BatchMode=yes -o ConnectTimeout=5 "$target" "$1" < "${ASK_IN:-/dev/null}"
   else timeout -k 2 "${ASK_LIMIT:-45}" bash -c "$1" < "${ASK_IN:-/dev/null}"; fi
 }

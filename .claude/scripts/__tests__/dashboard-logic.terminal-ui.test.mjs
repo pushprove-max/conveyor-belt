@@ -8,21 +8,36 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ui.js'), 'utf8');
+const PREFS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'parts', 'ct-term-prefs.js'), 'utf8');
 const CHROME_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-chrome.js'), 'utf8');
 const SETUP_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-research-setup.js'), 'utf8');
 const MODALS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-modals.js'), 'utf8');
 const WS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ws.js'), 'utf8');
 const STATE_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-state.js'), 'utf8');
 const PASTE_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-paste.js'), 'utf8');
+const SPLIT_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-split.js'), 'utf8');
+const EXITED_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-exited.js'), 'utf8');
+
+function loadExited() {
+  const window = {};
+  new Function('window', PREFS_SRC)(window);
+  new Function('window', SRC)(window);
+  new Function('window', SETUP_SRC)(window);
+  new Function('window', MODALS_SRC)(window);
+  new Function('window', EXITED_SRC)(window);
+  return window.DASH_TERM_EXITED;
+}
 
 function loadUi() {
   const window = {};
+  new Function('window', PREFS_SRC)(window);
   new Function('window', SRC)(window);
   return window.DASH_TERM_UI;
 }
 
 function loadChrome() {
   const window = {};
+  new Function('window', PREFS_SRC)(window);
   new Function('window', SRC)(window);
   new Function('window', CHROME_SRC)(window);
   return window.DASH_TERM_CHROME;
@@ -180,6 +195,10 @@ test('touch key maps, ctrlByteForChar, viewport thresholds, and pickSplitPair en
   assert.equal(ui.isRailSheetViewport(821), false);
   assert.equal(ui.touchBytesForKey('Esc'), '\x1b');
   assert.equal(ui.touchBytesForKey('Tab'), '\t');
+  assert.equal(ui.touchBytesForKey('CtrlC'), '\x03');
+  assert.equal(ui.touchBytesForKey('Backspace'), '\x7f');
+  assert.equal(ui.touchBytesForKey('ShiftTab'), '\x1b[Z');
+  assert.equal(ui.touchBytesForKey('CtrlD'), '\x04');
   assert.equal(ui.touchBytesForKey('Up'), '\x1b[A');
   assert.equal(ui.touchBytesForKey('Down'), '\x1b[B');
   assert.equal(ui.touchBytesForKey('Left'), '\x1b[D');
@@ -187,6 +206,7 @@ test('touch key maps, ctrlByteForChar, viewport thresholds, and pickSplitPair en
   // Bug it catches (#3837): Enter touch key must map to '\r'.
   assert.equal(ui.touchBytesForKey('Enter'), '\r');
   assert.equal(ui.touchBytesForKey('Ctrl'), null);
+  assert.equal(ui.touchBytesForKey('More'), null);
   assert.equal(ui.touchBytesForKey('toString'), null);
   assert.equal(ui.ctrlByteForChar('c'), '\x03');
   assert.equal(ui.ctrlByteForChar('C'), '\x03');
@@ -235,22 +255,26 @@ test('termFontSizeForWidth, buildTermTheme, and readTermTheme derive responsive 
   assert.equal(ui.termFontSizeForWidth(701), 15);
   assert.equal(ui.termFontSizeForWidth(700), 12);
   assert.equal(ui.termFontSizeForWidth(390), 12);
-  assert.deepEqual(ui.buildTermTheme('#0b0e14', '#e6ebf4'), {
-    background: '#0b0e14',
-    foreground: '#e6ebf4',
-    cursor: '#e6ebf4',
-    cursorAccent: '#0b0e14',
-    selectionBackground: '#e6ebf4',
-    selectionForeground: '#0b0e14',
-  });
-  assert.deepEqual(ui.buildTermTheme(' #fbfcfe ', ' #171c26 '), {
-    background: '#fbfcfe',
-    foreground: '#171c26',
-    cursor: '#171c26',
-    cursorAccent: '#fbfcfe',
-    selectionBackground: '#171c26',
-    selectionForeground: '#fbfcfe',
-  });
+  const darkTheme = ui.buildTermTheme('#0b0e14', '#e6ebf4');
+  assert.equal(darkTheme.background, '#0b0e14');
+  assert.equal(darkTheme.foreground, '#e6ebf4');
+  assert.equal(darkTheme.cursor, '#e6ebf4');
+  assert.equal(darkTheme.cursorAccent, '#0b0e14');
+  assert.equal(darkTheme.selectionBackground, '#e6ebf4');
+  assert.equal(darkTheme.selectionForeground, '#0b0e14');
+  assert.equal(darkTheme.yellow, '#f3c46c');
+  assert.equal(darkTheme.cyan, '#72d5e8');
+  assert.equal(darkTheme.green, '#74dfa3');
+  const lightTheme = ui.buildTermTheme(' #fbfcfe ', ' #171c26 ');
+  assert.equal(lightTheme.background, '#fbfcfe');
+  assert.equal(lightTheme.foreground, '#171c26');
+  assert.equal(lightTheme.cursor, '#171c26');
+  assert.equal(lightTheme.cursorAccent, '#fbfcfe');
+  assert.equal(lightTheme.selectionBackground, '#171c26');
+  assert.equal(lightTheme.selectionForeground, '#fbfcfe');
+  assert.equal(lightTheme.yellow, '#8a5a00');
+  assert.equal(lightTheme.cyan, '#0e7490');
+  assert.equal(lightTheme.green, '#067647');
   assert.equal(ui.buildTermTheme('', '#e6ebf4'), null);
   assert.equal(ui.buildTermTheme('#0b0e14', '   '), null);
   const fakeDoc = { documentElement: { tag: 'html' } };
@@ -266,14 +290,7 @@ test('termFontSizeForWidth, buildTermTheme, and readTermTheme derive responsive 
       };
     },
   };
-  assert.deepEqual(ui.readTermTheme(fakeDoc, fakeWin), {
-    background: '#0b0e14',
-    foreground: '#e6ebf4',
-    cursor: '#e6ebf4',
-    cursorAccent: '#0b0e14',
-    selectionBackground: '#e6ebf4',
-    selectionForeground: '#0b0e14',
-  });
+  assert.deepEqual(ui.readTermTheme(fakeDoc, fakeWin), darkTheme);
   assert.equal(ui.readTermTheme(fakeDoc, { getComputedStyle: () => ({ getPropertyValue: () => '' }) }), null);
 
   // readTermFontFamily prefers computed .gcanvas fontFamily, ignores unresolved var(), and falls back to --mono.
@@ -452,19 +469,77 @@ test('syncPolicyFields keeps policySubmit disabled and blocks second submit whil
   assert.equal(els.policyError.textContent, 'save failed');
 });
 
-// Bug it catches (#3776): /terminal offered no Start fresh eligibility rule for exited Foreman recovery.
-test('canStartFreshForeman allows only unlocked foreman sessions with a valid agent CLI and repo', () => {
-  const modals = loadModals();
+// Bug it catches (#4504): Start fresh only handled Foremen or sent forbidden fields (cli/mode on shells,
+// mode=yolo on non-Claude Foremen, or mode on shell-local Fast lanes).
+test('canStartFresh and buildStartFreshPayload cover foreman, lanes, local shells, and remote shells', () => {
+  const exited = loadExited();
   const unlocked = { unlocked: true };
   for (const cli of ['claude', 'codex', 'opencode', 'antigravity']) {
-    assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'foreman', repo: 'api', cli }), true);
+    assert.equal(exited.canStartFresh(unlocked, { kind: 'foreman', repo: 'api', cli }), true);
+    assert.deepEqual(
+      exited.buildStartFreshPayload({ kind: 'foreman', repo: 'api', cli, mode: 'auto' }),
+      { kind: 'foreman', repo: 'api', cli, new: true, mode: 'auto' },
+    );
   }
-  assert.equal(modals.canStartFreshForeman({ unlocked: false }, { kind: 'foreman', repo: 'api', cli: 'codex' }), false);
-  assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'shell-local', repo: 'api', cli: 'codex' }), false);
-  assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'foreman', repo: '', cli: 'codex' }), false);
-  assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'foreman', repo: 'api', cli: 'shell-local' }), false);
-  assert.equal(modals.canStartFreshForeman(unlocked, { kind: 'foreman', repo: 'api', cli: 'bash' }), false);
-  assert.equal(modals.canStartFreshForeman(unlocked, null), false);
+  assert.deepEqual(
+    exited.buildStartFreshPayload({ kind: 'foreman', repo: 'api', cli: 'claude', mode: 'yolo' }),
+    { kind: 'foreman', repo: 'api', cli: 'claude', new: true, mode: 'yolo' },
+  );
+  assert.deepEqual(
+    exited.buildStartFreshPayload({ kind: 'foreman', repo: 'api', cli: 'codex', mode: 'yolo' }),
+    { kind: 'foreman', repo: 'api', cli: 'codex', new: true },
+  );
+  assert.deepEqual(
+    exited.buildStartFreshPayload({ kind: 'lane-fast', repo: 'api', cli: 'codex', mode: 'yolo' }),
+    { kind: 'lane-fast', repo: 'api', cli: 'codex', mode: 'yolo' },
+  );
+  assert.deepEqual(
+    exited.buildStartFreshPayload({ kind: 'lane-fast', repo: 'api', cli: 'shell-local', mode: 'yolo' }),
+    { kind: 'lane-fast', repo: 'api', cli: 'shell-local' },
+  );
+  assert.deepEqual(
+    exited.buildStartFreshPayload({ kind: 'lane-research', repo: 'api', cli: 'claude', mode: 'auto' }),
+    { kind: 'lane-research', repo: 'api', cli: 'claude', mode: 'auto' },
+  );
+  assert.deepEqual(
+    exited.buildStartFreshPayload({ kind: 'shell-local', repo: 'api', cli: 'bash', mode: 'yolo' }),
+    { kind: 'shell-local', repo: 'api' },
+  );
+  assert.deepEqual(
+    exited.buildStartFreshPayload({ kind: 'shell-host', repo: 'api', cli: 'ssh', mode: 'yolo' }),
+    { kind: 'shell-host', repo: 'api' },
+  );
+  assert.equal(exited.canStartFresh({ unlocked: false }, { kind: 'foreman', repo: 'api', cli: 'codex' }), false);
+  assert.equal(exited.canStartFresh(unlocked, { kind: 'shell-local', repo: '' }), false);
+  assert.equal(exited.canStartFresh(unlocked, { kind: 'foreman', repo: 'api', cli: 'shell-local' }), false);
+  assert.equal(exited.canStartFresh(unlocked, { kind: 'lane-research', repo: 'api', cli: 'shell-local' }), false);
+  assert.equal(exited.canStartFresh(unlocked, { kind: 'external', repo: 'api', cli: 'claude' }), false);
+  assert.equal(exited.canStartFresh(unlocked, null), false);
+});
+
+// Bug it catches (#4504): Clear exited label/heading/exit status/skipped notice formatting regressed.
+test('terminal-exited pure helpers filter dead sessions and format Clear exited copy and prune notices', () => {
+  const exited = loadExited();
+  const list = [
+    { id: 's1', dead: true, exitStatus: 0 },
+    { id: 's2', dead: false, exitStatus: null },
+    { id: 's3', dead: true, exitStatus: null },
+  ];
+  assert.deepEqual(exited.deadSessions(list).map((s) => s.id), ['s1', 's3']);
+  assert.equal(exited.clearExitedLabel(2), 'Clear exited (2)');
+  assert.equal(exited.clearExitedHeading(1), 'Remove 1 exited session?');
+  assert.equal(exited.clearExitedHeading(2), 'Remove 2 exited sessions?');
+  assert.equal(exited.clearExitedExitText(list[0]), 'exit 0');
+  assert.equal(exited.clearExitedExitText(list[2]), 'exited');
+  assert.equal(exited.formatPruneNotice({ killed: ['s1'], skipped: [] }), '');
+  assert.equal(
+    exited.formatPruneNotice({ killed: ['s1'], skipped: [{ sessionId: 's3', reason: 'live' }] }),
+    'Cleared 1 exited session; kept 1 (live).',
+  );
+  assert.equal(
+    exited.formatPruneNotice({ killed: [], skipped: [{ sessionId: 's1', reason: 'mixed' }, { sessionId: 's3', reason: 'live' }] }),
+    'No exited sessions removed; kept 2 (mixed, live).',
+  );
 });
 
 // Bug it catches (#3780 slice 2): remote-only repos left shell-local enabled/selected and offered
@@ -844,4 +919,110 @@ test('Research lane setup helpers handle default, registered, exception, and con
     title: 'Choose a new Research lane folder',
     desc: 'Leaves /srv/old-wt untouched, registers a new folder beside fresh, and saves your choice on this machine. Commits nothing to fresh.',
   });
+});
+
+// Bug it catches (#4502): Shift+Insert failed to trigger clipboard paste, or CT_TERM_PREFS accepted
+// out-of-range font sizes or invalid enum values.
+test('pasteShortcutAction handles Shift+Insert and CT_TERM_PREFS clamps and validates prefs', () => {
+  const window = {};
+  new Function('window', PREFS_SRC)(window);
+  new Function('window', PASTE_SRC)(window);
+  const paste = window.DASH_TERM_PASTE;
+  const prefs = window.CT_TERM_PREFS;
+  assert.equal(paste.pasteShortcutAction({ type: 'keydown', key: 'Insert', shiftKey: true }, false), 'clipboard');
+  assert.equal(paste.pasteShortcutAction({ type: 'keydown', key: 'Insert', shiftKey: true }, true), 'clipboard');
+  assert.equal(paste.pasteShortcutAction({ type: 'keydown', key: 'Insert', ctrlKey: true, shiftKey: true }, false), null);
+  assert.equal(prefs.clampFontSize(8), 11);
+  assert.equal(prefs.clampFontSize(30), 22);
+  assert.equal(prefs.clampFontSize(16.4), 16);
+  assert.equal(prefs.clampFontSize('bad'), null);
+  assert.deepEqual(prefs.normalizePrefs({
+    palette: 'neon',
+    fontSize: 99,
+    contrast: 'ultra',
+    cursorStyle: 'triangle',
+    cursorBlink: 'yes',
+    ligatures: 1,
+    copyOnSelect: 'true',
+    macOptionIsMeta: 1,
+    splitRatio: 99,
+    splitOrientation: 'diagonal',
+    mobileSizing: 'giant',
+  }), {
+    palette: 'follow',
+    fontSize: 22,
+    contrast: 'standard',
+    cursorStyle: 'block',
+    cursorBlink: true,
+    ligatures: false,
+    copyOnSelect: false,
+    macOptionIsMeta: false,
+    splitRatio: 80,
+    splitOrientation: 'horizontal',
+    mobileSizing: 'auto',
+    viewMode: 'terminal',
+    chatByCli: {},
+  });
+  assert.equal(prefs.normalizePrefs({ mobileSizing: 'wide' }).mobileSizing, 'wide');
+  assert.equal(prefs.normalizePrefs({ mobileSizing: 'fit' }).mobileSizing, 'fit');
+  // splitRatio clamps numeric values into [20, 80] and rounds to integer percent.
+  assert.equal(prefs.clampSplitRatio(5), 20);
+  assert.equal(prefs.clampSplitRatio(95), 80);
+  assert.equal(prefs.clampSplitRatio(57.6), 58);
+  assert.equal(prefs.clampSplitRatio('bad'), 50);
+  assert.equal(prefs.normalizePrefs({ splitRatio: 62, splitOrientation: 'vertical' }).splitRatio, 62);
+  assert.equal(prefs.normalizePrefs({ splitRatio: 62, splitOrientation: 'vertical' }).splitOrientation, 'vertical');
+});
+
+// Bug it catches (#4504): split divider key/drag math, orientation labels, or replace candidate filtering
+// regressed (wrong axis arrows, out-of-range ratios, divide-by-zero on empty rects, or offering active panes).
+test('terminal-split pure helpers handle orientation keys, clamped drags, status hint, and replace filtering', () => {
+  const window = {};
+  new Function('window', PREFS_SRC)(window);
+  new Function('window', SPLIT_SRC)(window);
+  const split = window.DASH_TERM_SPLIT;
+  assert.equal(split.orientationLabel('horizontal'), 'Rows ⇅');
+  assert.equal(split.orientationLabel('vertical'), 'Cols ⇄');
+  assert.equal(split.splitDividerKeyRatio('ArrowLeft', 50, 'horizontal'), 45);
+  assert.equal(split.splitDividerKeyRatio('ArrowRight', 78, 'horizontal'), 80);
+  assert.equal(split.splitDividerKeyRatio('ArrowUp', 50, 'horizontal'), null);
+  assert.equal(split.splitDividerKeyRatio('ArrowUp', 50, 'vertical'), 45);
+  assert.equal(split.splitDividerKeyRatio('ArrowDown', 22, 'vertical'), 27);
+  assert.equal(split.splitDividerKeyRatio('ArrowLeft', 50, 'vertical'), null);
+  assert.equal(split.splitDividerKeyRatio('Home', 70, 'horizontal'), 50);
+  assert.equal(split.splitDividerKeyRatio('Home', 30, 'vertical'), 50);
+  assert.equal(split.computeDragRatio({ startRatio: 50, startX: 500, startY: 0, clientX: 600, clientY: 0, width: 1000, height: 600, orientation: 'horizontal' }), 60);
+  assert.equal(split.computeDragRatio({ startRatio: 50, startX: 0, startY: 300, clientX: 0, clientY: 600, width: 1000, height: 600, orientation: 'vertical' }), 80);
+  assert.equal(split.computeDragRatio({ startRatio: 50, startX: 0, startY: 0, clientX: 100, clientY: 100, width: 0, height: 0, orientation: 'horizontal' }), null);
+  assert.equal(split.splitStatusHint(58, false), '58% / 42% · Double-click divider to equalize');
+  assert.equal(split.splitStatusHint(58, true), '');
+  assert.deepEqual(
+    split.replaceCandidates([{ id: 'a' }, { id: 'b' }, { id: 'c' }], ['a', 'c']).map((s) => s.id),
+    ['b'],
+  );
+});
+
+// Bug it catches (#4503): Auto sizing ignored attachedCount, passive mode sent resize frames,
+// or wsUrlForSession omitted ?passive=1 when passive=true.
+test('terminal-ws sizing helpers map Auto/Fit/Wide, gate hidden/passive resizes, and build ?passive=1 URLs', () => {
+  const ws = loadWs();
+  const loc = { protocol: 'https:', host: 'board.example.com:8443' };
+  assert.equal(ws.wsUrlForSession('s1', loc, { passive: true, cols: 120, rows: 36 }), 'wss://board.example.com:8443/ws/term/s1?passive=1');
+  assert.equal(ws.wsUrlForSession('s1', loc, { passive: false, cols: 46, rows: 30 }), 'wss://board.example.com:8443/ws/term/s1?cols=46&rows=30');
+  assert.equal(ws.sessionAttachedCount({ attachedCount: 2 }), 2);
+  assert.equal(ws.sessionAttachedCount({ attachedCount: -1 }), 0);
+  assert.equal(ws.sessionAttachedCount({}), 0);
+  assert.equal(ws.isPassiveForSession(false, 'wide', { attachedCount: 2 }), false);
+  assert.equal(ws.isPassiveForSession(true, 'auto', { attachedCount: 0 }), false);
+  assert.equal(ws.isPassiveForSession(true, 'auto', { attachedCount: 1 }), true);
+  assert.equal(ws.isPassiveForSession(true, 'fit', { attachedCount: 3 }), false);
+  assert.equal(ws.isPassiveForSession(true, 'wide', { attachedCount: 0 }), true);
+  // Bug (#4514 slice 1): Chat overlay on mobile must attach passively even with Fit sizing or 0 other viewers.
+  assert.equal(ws.isPassiveForSession(true, 'fit', { attachedCount: 0 }, true), true);
+  assert.equal(ws.isPassiveForSession(true, 'auto', { attachedCount: 0 }, true), true);
+  assert.equal(ws.isPassiveForSession(false, 'fit', { attachedCount: 0 }, true), false);
+  assert.equal(ws.canSendResize({ passive: false }, { hidden: false, visibilityState: 'visible' }), true);
+  assert.equal(ws.canSendResize({ passive: true }, { hidden: false, visibilityState: 'visible' }), false);
+  assert.equal(ws.canSendResize({ passive: false }, { hidden: true, visibilityState: 'hidden' }), false);
+  assert.equal(ws.canSendResize({ passive: false }, { hidden: false, visibilityState: 'hidden' }), false);
 });

@@ -9,7 +9,7 @@ import { JSDOM } from 'jsdom';
 const TERM_OSC52_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-osc52.js', import.meta.url), 'utf8');
 const TERM_SEARCH_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-search.js', import.meta.url), 'utf8');
 const STATUS_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-status.js', import.meta.url), 'utf8');
-const SRC = ['ct-term-links.js', 'ct-term.js'].map((file) =>
+const SRC = ['ct-term-links.js', 'ct-term-prefs.js', 'ct-term-webgl.js', 'ct-term.js'].map((file) =>
   readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8')).join('\n');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
 const TERMINAL_FIND_SRC = readFileSync(new URL('../../dashboard/terminal-find.js', import.meta.url), 'utf8');
@@ -36,7 +36,7 @@ test('agent status rejects stale activity on faults and uses OSC only while conn
   const session = { agentState: 'waiting', agentDetail: 'ask\u202e\nnow' };
   const entry = { programStatus: { state: 'done' } };
   assert.deepEqual(plain(resolve(session, entry, 'idle')), { state: 'waiting', label: 'ask now' });
-  assert.equal(resolve(session, entry, 'connected').state, 'idle');
+  assert.equal(resolve(session, entry, 'connected').state, 'done');
   entry.programStatus = { state: 'error' };
   assert.equal(resolve(session, entry, 'connected').state, 'error');
   for (const status of ['ended', 'exited', 'error', 'connecting', 'disconnected']) {
@@ -152,6 +152,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
       this.userInputListeners = new Set();
       this.titleListeners = new Set();
       this.csiHandlers = [];
+      this.escHandlers = [];
       this.oscHandlers = new Map();
       this.dataSubDisposed = false;
       this.titleSubDisposed = false;
@@ -198,6 +199,11 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
           this.csiHandlers.push(entry);
           return { dispose: () => { entry.disposed = true; } };
         },
+        registerEscHandler: (id, cb) => {
+          const entry = { id, cb, disposed: false };
+          this.escHandlers.push(entry);
+          return { dispose: () => { entry.disposed = true; } };
+        },
       };
       this.onData = (cb) => {
         this.dataListeners.add(cb);
@@ -214,9 +220,16 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
       };
       this.emitTitle = (t) => { for (const cb of this.titleListeners) cb(t); };
       this.triggerOsc = (ident, data) => this.oscHandlers.get(ident)?.(data);
-      this.triggerCsi = (prefix, final, params) => {
+      this.triggerCsi = (prefix, final, params, intermediates) => {
         for (const h of this.csiHandlers) {
-          if (!h.disposed && h.id.prefix === prefix && h.id.final === final) h.cb(params);
+          if (!h.disposed && h.id.prefix === prefix && h.id.intermediates === intermediates && h.id.final === final) {
+            h.cb(params);
+          }
+        }
+      };
+      this.triggerEsc = (final) => {
+        for (const h of this.escHandlers) {
+          if (!h.disposed && h.id.final === final) h.cb();
         }
       };
       terms.push(this);
@@ -635,20 +648,20 @@ test('tmux cut OSC 8 links in older messages open beyond the first letter withou
     assert.deepEqual(click(4, 5), []);
 
     // Plain paths were inert without OSC 8, and must not take over URLs or non-files.
-    const route = path => [`/api/terms/ct-abc123/file?path=${encodeURIComponent(path)}`];
+    const route = (path, line) => [`/api/terms/ct-abc123/file?path=${encodeURIComponent(path)}${line ? `&line=${line}#L${line}` : ''}`];
     await write(`${ESC}[7;1Hreports/a.md /x/a.ts:12-20 (./b/c.html).\r\nand/or 12/26 https://example.com/reports/a.md`);
     assert.deepEqual(opened, []);
     assert.deepEqual(click(5, 6), route('reports/a.md'));
-    assert.deepEqual(click(25, 6), route('/x/a.ts'));
+    assert.deepEqual(click(25, 6), route('/x/a.ts', 12));
     assert.deepEqual(click(30, 6), route('./b/c.html'));
     assert.deepEqual(click(38, 6), []);
     assert.deepEqual(click(2, 7), []);
     assert.deepEqual(click(9, 7), []);
     assert.deepEqual(click(40, 7), ['https://example.com/reports/a.md']);
     await write(`${ESC}[9;78H../notes/a.md#L12 ~/x/y.js:12`);
-    assert.deepEqual(click(78, 8), route('../notes/a.md'));
-    assert.deepEqual(click(13, 9), route('../notes/a.md'));
-    assert.deepEqual(click(25, 9), route('~/x/y.js'));
+    assert.deepEqual(click(78, 8), route('../notes/a.md', 12));
+    assert.deepEqual(click(13, 9), route('../notes/a.md', 12));
+    assert.deepEqual(click(25, 9), route('~/x/y.js', 12));
 
     // Interior punctuation used to turn a path or a URL tail into a different file.
     const address = 'https://github.com/o/r/blob/main/app/(shop)/cart/page.tsx';
@@ -659,8 +672,8 @@ test('tmux cut OSC 8 links in older messages open beyond the first letter withou
 
     // A compiler column or grep text after the line number used to hide the path.
     await write('\r\nsrc/a.ts:12:5 src/a.ts:12:import x');
-    assert.deepEqual(click(4, 12), route('src/a.ts'));
-    assert.deepEqual(click(18, 12), route('src/a.ts'));
+    assert.deepEqual(click(4, 12), route('src/a.ts', 12));
+    assert.deepEqual(click(18, 12), route('src/a.ts', 12));
 
     // A wrapper can span words or several files. Each click must send just its own path.
     const lines = [
@@ -671,7 +684,7 @@ test('tmux cut OSC 8 links in older messages open beyond the first letter withou
     await write(`\r\n${lines.join('\r\n')}`);
     for (const [i, line] of lines.entries()) {
       for (const path of ['reports/a.md', 'reports/b.md', 'src/a.ts', 'a/b.md', 'c/d.md', 'one,two/a.test.ts']) {
-        if (line.includes(path)) assert.deepEqual(click(line.indexOf(path) + 2, 13 + i), route(path), line);
+        if (line.includes(path)) assert.deepEqual(click(line.indexOf(path) + 2, 13 + i), route(path, path === 'src/a.ts' ? 12 : null), line);
       }
     }
 
@@ -684,7 +697,7 @@ test('tmux cut OSC 8 links in older messages open beyond the first letter withou
     // Trailing punctuation hid both bare files and files with line numbers.
     await write('\r\nReading reports/a.md... src/a.ts:12... app/[...slug,rest]/page.tsx');
     assert.deepEqual(click(12, 23), route('reports/a.md'));
-    assert.deepEqual(click(34, 23), route('src/a.ts'));
+    assert.deepEqual(click(34, 23), route('src/a.ts', 12));
     assert.deepEqual(click(50, 23), route('app/[...slug,rest]/page.tsx'));
 
     // Quotes inside JSON and possessives hid links. An apostrophe inside a name must survive.
@@ -927,6 +940,7 @@ test('touch selection handles long-press, forward/backward drag with viewportY, 
   try {
     const adapter = env.makeAdapter();
     await adapter.mount(env.host, { cols: 20, rows: 10 });
+    env.fireTimers();
     const term = env.terms[0];
     term.buffer.active.viewportY = 5;
 
@@ -969,21 +983,34 @@ test('touch selection handles long-press, forward/backward drag with viewportY, 
   }
 });
 
-// Bug it catches (#3856): one-finger drag on a tmux session with mouse tracking sent no SGR wheel
-// sequences, shifted rows by viewportY, or exceeded 10 steps per touchmove event.
-test('touch drag with mouse tracking sends SGR wheel sequences with 1-based screen coordinates and caps steps at 10', async () => {
+// Bug it catches (#3856, #4503): one-finger drag on a mouse-tracking session sent SGR wheel without DECSET 1006,
+// failed to fall back to legacy X10/VT200 wheel, shifted rows by viewportY, or exceeded 10 steps per touchmove.
+test('touch drag with mouse tracking sends SGR wheel only with DECSET 1006 and falls back to legacy wheel otherwise', async () => {
   const env = makeEnv();
   try {
     const adapter = env.makeAdapter();
     const inputs = [];
     adapter.onUserInput((d) => inputs.push(d));
     await adapter.mount(env.host, { cols: 20, rows: 10 });
+    env.fireTimers();
     const term = env.terms[0];
     term.modes.mouseTrackingMode = 'vt200';
     term.buffer.active.viewportY = 5;
 
-    // Rect is left=10, top=20, cell=8x16 -> x=26 is col 2 (1-based 3).
-    // Drag down 3 cell heights (52 -> 100): screenRow=(100-20)/16=5 (1-based 6, not shifted by viewportY=5).
+    // Without DECSET 1006, emit legacy X10/VT200 wheel: ESC [ M (btn+32) (col+33) (row+33).
+    dispatchTouch(env, term, 'touchstart', 26, 52);
+    const legacyDown = dispatchTouch(env, term, 'touchmove', 26, 100);
+    assert.equal(legacyDown.defaultPrevented, true);
+    assert.deepEqual(inputs, [`${ESC}[M` + String.fromCharCode(64 + 32, 2 + 33, 5 + 33)].flatMap((s) => [s, s, s]));
+    inputs.length = 0;
+    const legacyUp = dispatchTouch(env, term, 'touchmove', 26, 52);
+    assert.equal(legacyUp.defaultPrevented, true);
+    assert.deepEqual(inputs, [`${ESC}[M` + String.fromCharCode(65 + 32, 2 + 33, 2 + 33)].flatMap((s) => [s, s, s]));
+    dispatchTouch(env, term, 'touchend', 26, 52);
+
+    // Enable DECSET 1006 (SGR mouse) -> emits SGR wheel with 1-based screen coordinates.
+    inputs.length = 0;
+    term.triggerCsi('?', 'h', [1006]);
     dispatchTouch(env, term, 'touchstart', 26, 52);
     const down = dispatchTouch(env, term, 'touchmove', 26, 100);
     assert.equal(down.defaultPrevented, true);
@@ -1006,6 +1033,62 @@ test('touch drag with mouse tracking sends SGR wheel sequences with 1-based scre
     dispatchTouch(env, term, 'touchmove', 26, 52 + 16 * 16);
     assert.equal(inputs.length, 11);
     dispatchTouch(env, term, 'touchend', 26, 52 + 16 * 16);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4503): DECSET 1006 stayed stale after ?1006l, ?1016h, DECSTR, RIS, or resetTerminalModes,
+// or legacy X10/VT200 wheel emitted bytes > 127 that UTF-8 JSON userInput expands into two bytes (col >= 95).
+test('DECSET 1006 toggles and resets across mode changes and legacy wheel skips non-ASCII coordinates', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    await adapter.mount(env.host, { cols: 250, rows: 10 });
+    const term = env.terms[0];
+    term.modes.mouseTrackingMode = 'x10';
+
+    const dragOne = (x = 26) => {
+      inputs.length = 0;
+      dispatchTouch(env, term, 'touchstart', x, 52);
+      dispatchTouch(env, term, 'touchmove', x, 20);
+      dispatchTouch(env, term, 'touchend', x, 20);
+      return [...inputs];
+    };
+    const assertWheelPrefix = (x, prefix) => {
+      const got = dragOne(x);
+      assert.ok(got.length > 0, `expected non-empty wheel sequences starting with ${JSON.stringify(prefix)}`);
+      assert.ok(got.every((d) => d.startsWith(prefix)), `expected prefix ${JSON.stringify(prefix)}, got ${JSON.stringify(got)}`);
+    };
+
+    // Legacy col 94 (x = 10 + 94*8 = 762 -> cx = 127) stays ASCII and emits; col 95 (cx = 128) and col 225 (cx = 258) emit nothing.
+    assertWheelPrefix(762, `${ESC}[M`);
+    assert.deepEqual(dragOne(770), []);
+    assert.deepEqual(dragOne(1810), []);
+    // Combined ?1000;1006h enables SGR mouse (handles col > 94 cleanly).
+    term.triggerCsi('?', 'h', [1000, 1006]);
+    assertWheelPrefix(1810, `${ESC}[<65;226;`);
+    // ?1006l disables SGR mouse and falls back to legacy wheel.
+    term.triggerCsi('?', 'l', [1006]);
+    assertWheelPrefix(26, `${ESC}[M`);
+    // ?1016;1006h enables SGR (last wins); ?1016h disables cell SGR.
+    term.triggerCsi('?', 'h', [1016, 1006]);
+    assertWheelPrefix(26, `${ESC}[<65;`);
+    term.triggerCsi('?', 'h', [1016]);
+    assertWheelPrefix(26, `${ESC}[M`);
+    // DECSTR, RIS, and resetTerminalModes clear SGR mouse.
+    term.triggerCsi('?', 'h', [1006]);
+    term.triggerCsi(undefined, 'p', [], '!');
+    assertWheelPrefix(26, `${ESC}[M`);
+    term.triggerCsi('?', 'h', [1006]);
+    term.triggerEsc('c');
+    assertWheelPrefix(26, `${ESC}[M`);
+    term.triggerCsi('?', 'h', [1006]);
+    adapter.resetTerminalModes();
+    assertWheelPrefix(26, `${ESC}[M`);
     adapter.dispose();
   } finally {
     env.cleanup();
@@ -1377,28 +1460,33 @@ test('OSC 52 allows wrapped base64 and empty clears while rejecting read queries
     const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 
     const send = (data) => assert.equal(term.triggerOsc(52, data), true);
+    const sendFlush = async (data) => {
+      send(data);
+      await Promise.resolve();
+    };
+    env.fireTimers();
     const accesses = env.getClipboardAccesses();
-    send('c;?');
-    send(';?');
+    await sendFlush('c;?');
+    await sendFlush(';?');
     assert.equal(env.getClipboardAccesses(), accesses, 'queries must not access navigator.clipboard');
 
     const utf8Text = 'café “quote”';
     const wrapped = b64('hello wrapped world').match(/.{1,8}/g).join('\r\n');
     const big = 'A'.repeat(env.CT.MAX_OSC52_BYTES);
-    send('c;' + b64('hello'));
-    send('c;' + wrapped);
-    send('c;');
-    send(';' + b64('from-tmux'));
-    send('pc;' + b64('both'));
-    send('c;' + b64(utf8Text));
-    send('c;' + b64(big));
+    await sendFlush('c;' + b64('hello'));
+    await sendFlush('c;' + wrapped);
+    await sendFlush('c;');
+    await sendFlush(';' + b64('from-tmux'));
+    await sendFlush('pc;' + b64('both'));
+    await sendFlush('c;' + b64(utf8Text));
+    await sendFlush('c;' + b64(big));
 
-    for (const sel of ['p', 's', '0', 'c8', 'cx']) send(sel + ';' + b64('invalid selection'));
-    send('c');
-    send('c;not!base64');
-    send('c;abc');
-    send('c;' + Buffer.from([0xff, 0xfe]).toString('base64'));
-    send('c;' + b64(big + 'B'));
+    for (const sel of ['p', 's', '0', 'c8', 'cx']) await sendFlush(sel + ';' + b64('invalid selection'));
+    await sendFlush('c');
+    await sendFlush('c;not!base64');
+    await sendFlush('c;abc');
+    await sendFlush('c;' + Buffer.from([0xff, 0xfe]).toString('base64'));
+    await sendFlush('c;' + b64(big + 'B'));
 
     assert.deepEqual(env.clipboardWrites, ['hello', 'hello wrapped world', '', 'from-tmux', 'both', utf8Text, big]);
     assert.equal(env.getClipboardReads(), 0, 'OSC 52 query must never read navigator.clipboard');
@@ -1406,9 +1494,9 @@ test('OSC 52 allows wrapped base64 and empty clears while rejecting read queries
     assert.deepEqual(replies, [], 'OSC 52 query must never reply to the PTY');
 
     env.setClipboard(undefined);
-    send('c;' + b64('no-clip'));
+    await sendFlush('c;' + b64('no-clip'));
     env.setClipboard({ writeText: () => Promise.reject(new Error('denied')) });
-    send('c;' + b64('denied'));
+    await sendFlush('c;' + b64('denied'));
     await new Promise((r) => setImmediate(r));
     adapter.dispose();
     assert.equal(term.triggerOsc(52, 'c;'), undefined, 'disposed terminal must release its OSC handler');
@@ -1928,7 +2016,13 @@ test('onBlur lifecycle cleans up on unsubscribe/dispose and touch scroll/selecti
     dispatchTouch(env, term, 'touchstart', 26, 52);
     dispatchTouch(env, term, 'touchmove', 26, 20);
     dispatchTouch(env, term, 'touchend', 26, 20);
-    assert.ok(inputs.some((d) => d.startsWith(`${ESC}[<65;`)), `expected mouse wheel report while locked, got ${JSON.stringify(inputs)}`);
+    assert.ok(inputs.some((d) => d.startsWith(`${ESC}[Ma`)), `expected legacy mouse wheel report while locked, got ${JSON.stringify(inputs)}`);
+    inputs.length = 0;
+    term.triggerCsi('?', 'h', [1006]);
+    dispatchTouch(env, term, 'touchstart', 26, 52);
+    dispatchTouch(env, term, 'touchmove', 26, 20);
+    dispatchTouch(env, term, 'touchend', 26, 20);
+    assert.ok(inputs.some((d) => d.startsWith(`${ESC}[<65;`)), `expected SGR mouse wheel report with DECSET 1006 while locked, got ${JSON.stringify(inputs)}`);
 
     dispatchTouch(env, term, 'touchstart', 26, 52);
     env.fireTimers();
@@ -2095,6 +2189,213 @@ test('WebglAddon onContextLoss disposes addon and listener once and does not dou
     assert.equal(webgls[0].disposeCalls, 1);
     assert.equal(webgls.length, 1);
     assert.equal(env.terms[0].disposed, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+function makeSpyWebglClass(instances, opts = {}) {
+  return class SpyWebglAddon {
+    constructor() {
+      this.id = instances.length;
+      this.activated = false;
+      this.disposeCalls = 0;
+      this.subDisposed = 0;
+      this.lossListeners = new Set();
+      this.fireLoss = null;
+      instances.push(this);
+      if (opts.shouldThrow && opts.shouldThrow(this.id)) throw new Error('webgl retry failed');
+    }
+    onContextLoss(cb) {
+      this.lossListeners.add(cb);
+      this.fireLoss = cb;
+      return { dispose: () => { this.subDisposed += 1; this.lossListeners.delete(cb); } };
+    }
+    activate(t) {
+      this.activated = Boolean(t);
+      if (opts.throwOnActivate && opts.throwOnActivate(this.id)) throw new Error('webgl activate failed');
+    }
+    dispose() { this.disposeCalls += 1; }
+  };
+}
+
+function fireByDelay(env, ms) {
+  let count = 0;
+  for (const [id, entry] of Array.from(env.timers.entries())) {
+    if (entry.ms === ms) {
+      env.timers.delete(id);
+      entry.fn();
+      count += 1;
+    }
+  }
+  return count;
+}
+
+// Bug it catches (#4504): hidden desktop tabs kept WebGL contexts past 30 s, failed to cancel eviction
+// on early reveal, or lost scrollback / failed to reattach WebGL when revealed or on visibilitychange.
+test('hidden desktop tab disposes WebGL after 30 s, cancels on early reveal, and reattaches preserving terminal', async () => {
+  const env = makeEnv();
+  try {
+    const webgls = [];
+    const WebglAddon = makeSpyWebglClass(webgls);
+    const adapter = env.makeAdapter({ WebglAddon });
+    await adapter.mount(env.host);
+    fireByDelay(env, 1000); // Drain OSC 52 attach suppression timer so remaining timers are WebGL only.
+    const term = env.terms[0];
+    adapter.write('keep scrollback');
+    assert.equal(adapter.renderer, 'webgl');
+
+    adapter.setVisible(false);
+    assert.equal(webgls[0].disposeCalls, 0);
+    assert.deepEqual([...env.timers.values()].map((t) => t.ms), [30_000]);
+
+    // Revealing before 30 s cancels the idle timer and keeps the existing context alive.
+    adapter.setVisible(true);
+    assert.equal(env.timers.size, 0);
+    assert.equal(webgls.length, 1);
+
+    // Hiding for 30 s disposes WebGL without disposing the terminal or clearing scrollback.
+    adapter.setVisible(false);
+    assert.equal(fireByDelay(env, 30_000), 1);
+    assert.equal(adapter.renderer, 'dom');
+    assert.equal(webgls[0].disposeCalls, 1);
+    assert.equal(webgls[0].subDisposed, 1);
+    assert.equal(term.disposed, false);
+    assert.equal(term.writes.length, 1);
+
+    // Revealing reattaches a fresh WebGL addon on the same terminal instance.
+    adapter.setVisible(true);
+    assert.equal(adapter.renderer, 'webgl');
+    assert.equal(webgls.length, 2);
+    assert.equal(env.terms.length, 1);
+
+    // Document visibilitychange hidden -> 30 s -> visible follows the same recycle cycle.
+    env.setVisibility('hidden');
+    assert.equal(fireByDelay(env, 30_000), 1);
+    assert.equal(adapter.renderer, 'dom');
+    assert.equal(webgls[1].disposeCalls, 1);
+    env.setVisibility('visible');
+    assert.equal(adapter.renderer, 'webgl');
+    assert.equal(webgls.length, 3);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4504): opening more than 4 desktop tabs did not evict the least recently used hidden
+// WebGL context first, or evicted a visible tab / stale recency order after a reveal.
+test('LRU eviction releases the least recently used hidden WebGL context above 4 and spares visible tabs', async () => {
+  const env = makeEnv();
+  try {
+    const webgls = [];
+    const WebglAddon = makeSpyWebglClass(webgls);
+    const tabs = [];
+    for (let i = 0; i < 4; i += 1) {
+      const a = env.makeAdapter({ WebglAddon });
+      await a.mount(env.host);
+      a.setVisible(false);
+      tabs.push(a);
+    }
+    assert.equal(tabs.filter((a) => a.renderer === 'webgl').length, 4);
+
+    // Refresh tab 0 then return to tab 3 so tab 1 becomes the least recently used hidden context.
+    // Switching the browser tab hidden and visible within 30 s must not scramble hidden LRU order.
+    tabs[0].setVisible(true);
+    tabs[3].setVisible(true);
+    tabs[0].setVisible(false);
+    env.setVisibility('hidden');
+    env.setVisibility('visible');
+
+    const tab4 = env.makeAdapter({ WebglAddon });
+    await tab4.mount(env.host);
+    tabs.push(tab4);
+    assert.equal(tabs[1].renderer, 'dom', 'oldest hidden tab 1 must be evicted first');
+    assert.equal(tabs[0].renderer, 'webgl', 'recently revealed tab 0 must stay warm');
+    assert.equal(tabs[2].renderer, 'webgl');
+    assert.equal(tabs[3].renderer, 'webgl');
+    assert.equal(tabs[4].renderer, 'webgl');
+
+    // Revealing tab 1 reattaches it by evicting the next LRU hidden tab (tab 2), never visible tab 4.
+    tabs[1].setVisible(true);
+    assert.equal(tabs[1].renderer, 'webgl');
+    assert.equal(tabs[2].renderer, 'dom');
+    assert.equal(tabs[4].renderer, 'webgl');
+
+    // Coarse-pointer (webgl: false) never constructs WebglAddon even when revealed.
+    const coarse = env.makeAdapter({ WebglAddon });
+    const beforeCount = webgls.length;
+    await coarse.mount(env.host, { webgl: false });
+    coarse.setVisible(false);
+    coarse.setVisible(true);
+    assert.equal(coarse.renderer, 'dom');
+    assert.equal(webgls.length, beforeCount);
+
+    for (const a of tabs) a.dispose();
+    coarse.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4504): onContextLoss retried immediately or more than once, or failed to fall back
+// permanently to DOM when the retry threw or the replacement context was lost.
+test('onContextLoss retries once after 100 ms and latches DOM on retry throw or second loss', async () => {
+  const env = makeEnv();
+  try {
+    // Case 1: retry succeeds after 100 ms, then a second loss latches DOM permanently.
+    const webgls = [];
+    const a1 = env.makeAdapter({ WebglAddon: makeSpyWebglClass(webgls) });
+    await a1.mount(env.host);
+    fireByDelay(env, 1000); // Drain OSC 52 attach suppression timer so remaining timers are WebGL only.
+    webgls[0].fireLoss();
+    assert.equal(a1.renderer, 'dom');
+    assert.equal(webgls.length, 1);
+    assert.deepEqual([...env.timers.values()].map((t) => t.ms), [100]);
+    assert.equal(fireByDelay(env, 100), 1);
+    assert.equal(a1.renderer, 'webgl');
+    assert.equal(webgls.length, 2);
+
+    webgls[1].fireLoss();
+    assert.equal(a1.renderer, 'dom');
+    assert.equal(env.timers.size, 0, 'second loss must not schedule another retry');
+    a1.setVisible(false);
+    a1.setVisible(true);
+    assert.equal(a1.renderer, 'dom', 'latched DOM fallback must persist across reveal');
+    assert.equal(webgls.length, 2);
+    a1.dispose();
+
+    // Case 2: retry constructor throws -> latched DOM fallback persists across reveal.
+    const failWebgls = [];
+    const a2 = env.makeAdapter({ WebglAddon: makeSpyWebglClass(failWebgls, { shouldThrow: (id) => id === 1 }) });
+    await a2.mount(env.host);
+    failWebgls[0].fireLoss();
+    assert.equal(fireByDelay(env, 100), 1);
+    assert.equal(a2.renderer, 'dom');
+    assert.equal(failWebgls.length, 2);
+    a2.setVisible(false);
+    a2.setVisible(true);
+    assert.equal(a2.renderer, 'dom');
+    assert.equal(failWebgls.length, 2);
+    a2.dispose();
+
+    // Case 3: context loss while hidden does not attach until revealed, then spends the one retry.
+    const hidWebgls = [];
+    const a3 = env.makeAdapter({ WebglAddon: makeSpyWebglClass(hidWebgls) });
+    await a3.mount(env.host);
+    fireByDelay(env, 1000); // Drain OSC 52 attach suppression timer so remaining timers are WebGL only.
+    a3.setVisible(false);
+    hidWebgls[0].fireLoss();
+    assert.equal(fireByDelay(env, 100), 1);
+    assert.equal(a3.renderer, 'dom', 'must not attach WebGL while hidden');
+    assert.equal(hidWebgls.length, 1);
+    a3.setVisible(true);
+    assert.equal(a3.renderer, 'webgl');
+    assert.equal(hidWebgls.length, 2);
+    hidWebgls[1].fireLoss();
+    assert.equal(a3.renderer, 'dom');
+    assert.equal(env.timers.size, 0);
+    a3.dispose();
   } finally {
     env.cleanup();
   }
@@ -2982,6 +3283,534 @@ test('real vendored xterm.js keeps touch selection and overlay when preserveTouc
     assert.equal(host.querySelector('.touch-sel-copy').hidden, false);
 
     adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4501): vendored xterm.js _reflowSmaller lacked a h>=0 guard in its circular-buffer
+// insertion loop, so narrowing a full scrollback buffer wrapped negative indices and overwrote the active prompt.
+test('real vendored xterm.js reflow guard prevents negative buffer indices and preserves the active prompt', async () => {
+  const env = makeRealXtermEnv();
+  const { window, host } = env;
+  try {
+    const term = new window.Terminal({ cols: 40, rows: 4, scrollback: 2 });
+    term.open(host);
+    const lines = term._core._bufferService.buffer.lines;
+    const origSet = lines.set.bind(lines);
+    const negIndices = [];
+    lines.set = (idx, val) => {
+      if (idx < 0) negIndices.push(idx);
+      return origSet(idx, val);
+    };
+    const payload = `roll\r\n${'A'.repeat(24)}\r\nx0\r\nx1\r\nx2\r\nx3\r\nPROMPT>`;
+    await new Promise((resolve) => { term.write(payload, resolve); });
+    const promptBefore = term.buffer.active
+      .getLine(term.buffer.active.baseY + term.buffer.active.cursorY)
+      .translateToString(true);
+    assert.equal(promptBefore, 'PROMPT>');
+    assert.equal(lines.length, lines.maxLength);
+    assert.ok(lines._startIndex > 0, 'scrollback must have rolled over so negative indices wrap into the buffer');
+
+    term.resize(8, 4);
+
+    const promptAfter = term.buffer.active
+      .getLine(term.buffer.active.baseY + term.buffer.active.cursorY)
+      .translateToString(true);
+    assert.deepEqual(negIndices, [], 'reflow must not call lines.set with a negative index');
+    assert.equal(promptAfter, 'PROMPT>', 'active prompt must not be overwritten during narrow reflow');
+    term.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4502): SearchAddon onDidChangeResults events were dropped or leaked on dispose,
+// hiding live match counts from the Find strip.
+test('onSearchResults forwards SearchAddon result counts and disposes cleanly on unmount', async () => {
+  const env = makeEnv();
+  try {
+    let emitted = null;
+    let disposed = false;
+    class FakeSearchAddon {
+      activate() {}
+      dispose() {}
+      clearDecorations() {}
+      onDidChangeResults(cb) {
+        emitted = cb;
+        return { dispose() { disposed = true; } };
+      }
+      findNext() { emitted({ resultIndex: 2, resultCount: 12 }); return true; }
+      findPrevious() { emitted({ resultIndex: 1, resultCount: 12 }); return true; }
+    }
+    const adapter = env.makeAdapter({ SearchAddon: FakeSearchAddon });
+    await adapter.mount(env.host);
+    const seen = [];
+    const unsub = adapter.onSearchResults((ev) => seen.push(plain(ev)));
+    adapter.findNext('foo', {});
+    adapter.findPrevious('foo', {});
+    assert.deepEqual(seen, [
+      { resultIndex: 2, resultCount: 12 },
+      { resultIndex: 1, resultCount: 12 },
+    ]);
+    unsub();
+    adapter.findNext('foo', {});
+    assert.equal(seen.length, 2);
+    adapter.dispose();
+    assert.equal(disposed, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4502): desktop editing chords (Cmd+Backspace/Delete/Left/Right/Up/Down,
+// Ctrl+Enter, Ctrl+Shift+C) failed to emit expected sequences, scroll actions, or copy selection.
+test('installCustomKeys handles macOS and Linux editing chords including Kitty Cmd+Left/Right', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    const sent = [];
+    const copied = [];
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    let topCalls = 0;
+    let bottomCalls = 0;
+    term.scrollToTop = () => { topCalls += 1; };
+    term.scrollToBottom = () => { bottomCalls += 1; };
+    term.getSelection = () => 'picked';
+    adapter.onUserInput((d) => sent.push(d));
+    Object.defineProperty(env.window.navigator, 'platform', { configurable: true, value: 'MacIntel' });
+    // Re-mount on MacIntel with onCopySelection wired.
+    adapter.dispose();
+    const macAdapter = env.makeAdapter({ onCopySelection: (t) => copied.push(t) });
+    await macAdapter.mount(env.host);
+    const macTerm = env.terms[1];
+    macTerm.scrollToTop = () => { topCalls += 1; };
+    macTerm.scrollToBottom = () => { bottomCalls += 1; };
+    macTerm.getSelection = () => 'picked';
+    macAdapter.onUserInput((d) => sent.push(d));
+
+    const fire = (ev) => macTerm.customKeyHandler(Object.assign({ type: 'keydown', preventDefault() {} }, ev));
+    assert.equal(fire({ key: 'Backspace', metaKey: true }), false);
+    assert.equal(fire({ key: 'Delete', metaKey: true }), false);
+    assert.equal(fire({ key: 'ArrowLeft', metaKey: true }), false);
+    assert.equal(fire({ key: 'ArrowRight', metaKey: true }), false);
+    assert.equal(fire({ key: 'ArrowUp', metaKey: true }), false);
+    assert.equal(fire({ key: 'ArrowDown', metaKey: true }), false);
+    assert.equal(fire({ key: 'Enter', ctrlKey: true }), false);
+    assert.equal(fire({ key: 'C', ctrlKey: true, shiftKey: true }), false);
+    assert.deepEqual(sent, ['\x15', '\x0b', '\x01', '\x05', `${ESC}[13;5u`]);
+    assert.equal(topCalls, 1);
+    assert.equal(bottomCalls, 1);
+    assert.deepEqual(copied, ['picked']);
+
+    // Enable Kitty keyboard flags via CSI >1u and verify Cmd+Left/Right emit CSI H / CSI F.
+    sent.length = 0;
+    macTerm.triggerCsi('>', 'u', [1]);
+    fire({ key: 'ArrowLeft', metaKey: true });
+    fire({ key: 'ArrowRight', metaKey: true });
+    assert.deepEqual(sent, [`${ESC}[H`, `${ESC}[F`]);
+
+    // Reset terminal modes clears Kitty flags, modifyOtherKeys, and writes local reset seq only.
+    sent.length = 0;
+    const writesBefore = macTerm.writes.length;
+    assert.equal(macAdapter.resetTerminalModes(), true);
+    assert.deepEqual(sent, []);
+    assert.equal(macTerm.writes.length, writesBefore + 1);
+    const rawReset = macTerm.writes.at(-1);
+    const resetText = typeof rawReset === 'string' ? rawReset : new TextDecoder().decode(rawReset);
+    assert.match(resetText, /\x1b\[\?1000l.*\x1b\[\?1049l.*\x1b\[\?2004l.*\x1b\[\?2026l.*\x1b\[=0;1u\x1b\[>4;0m/);
+    fire({ key: 'ArrowLeft', metaKey: true });
+    assert.deepEqual(sent, ['\x01']);
+
+    macAdapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4502): getRecentContext failed to join soft-wrapped rows or exceeded the 800-row cap.
+test('getRecentContext joins soft-wrapped rows and caps output to requested row count', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const rows = [
+      { text: 'older line', isWrapped: false },
+      { text: 'first ', isWrapped: false },
+      { text: 'part', isWrapped: true },
+      { text: 'next line', isWrapped: false },
+    ];
+    term.buffer = {
+      active: {
+        length: rows.length,
+        getLine: (i) => ({
+          isWrapped: rows[i].isWrapped,
+          translateToString: (trim) => (trim ? rows[i].text.trimEnd() : rows[i].text),
+        }),
+      },
+    };
+    assert.equal(adapter.getRecentContext(3), 'first part\nnext line');
+    assert.equal(adapter.getRecentContext(800), 'older line\nfirst part\nnext line');
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4502): applyPrefs failed to update cursor, contrast, option-as-meta, fontSize, palette,
+// copyOnSelect, or live LigaturesAddon toggle.
+test('applyPrefs updates mounted adapter options and toggles LigaturesAddon live', async () => {
+  const env = makeEnv();
+  try {
+    let ligCount = 0;
+    let ligDisposed = 0;
+    class FakeLigaturesAddon {
+      constructor() { ligCount += 1; }
+      activate() {}
+      dispose() { ligDisposed += 1; }
+    }
+    const adapter = env.makeAdapter({ LigaturesAddon: FakeLigaturesAddon });
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    adapter.applyPrefs({
+      palette: 'light',
+      fontSize: 18,
+      contrast: 'enhanced',
+      cursorStyle: 'bar',
+      cursorBlink: false,
+      ligatures: true,
+      copyOnSelect: true,
+      macOptionIsMeta: true,
+    });
+    assert.equal(term.options.fontSize, 18);
+    assert.equal(term.options.minimumContrastRatio, 4.5);
+    assert.equal(term.options.cursorStyle, 'bar');
+    assert.equal(term.options.cursorBlink, false);
+    assert.equal(term.options.macOptionIsMeta, true);
+    assert.equal(term.options.theme.background, '#fbfcfe');
+    assert.equal(term.options.theme.yellow, '#8a5a00');
+    assert.equal(ligCount, 1);
+    assert.equal(ligDisposed, 0);
+
+    adapter.applyPrefs({ ligatures: false });
+    assert.equal(ligDisposed, 1);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4502): filePaths dropped line numbers on :line, :line-end, #L<line>, and (line,col).
+test('CT_TERM_LINKS.filePaths extracts positive line numbers from all supported suffixes', () => {
+  const window = {};
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/ct-term-links.js', import.meta.url), 'utf8'), { window });
+  const pick = (token) => [...window.CT_TERM_LINKS.filePaths(token)].map((m) => ({ filePath: m.filePath, line: m.line }));
+  assert.deepEqual(pick('.claude/dashboard/terminal.js:42'), [{ filePath: '.claude/dashboard/terminal.js', line: 42 }]);
+  assert.deepEqual(pick('/x/a.ts:12-20'), [{ filePath: '/x/a.ts', line: 12 }]);
+  assert.deepEqual(pick('../notes/a.md#L15'), [{ filePath: '../notes/a.md', line: 15 }]);
+  assert.deepEqual(pick('src/a.ts(7,3)'), [{ filePath: 'src/a.ts', line: 7 }]);
+  assert.deepEqual(pick('src/a.ts:0'), [{ filePath: 'src/a.ts', line: null }]);
+  assert.deepEqual(pick('reports/a.md'), [{ filePath: 'reports/a.md', line: null }]);
+});
+
+// Bug it catches (#4501): burst OSC 52 frames wrote synchronously instead of coalescing per microtask
+// to the latest valid payload, or dropped empty clears / let trailing invalid frames overwrite it.
+test('OSC 52 coalesces same-microtask frames to latest valid payload and preserves empty clears', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    env.fireTimers();
+    const term = env.terms[0];
+    const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+
+    term.triggerOsc(52, 'c;' + b64('first'));
+    term.triggerOsc(52, 'c;' + b64('second'));
+    term.triggerOsc(52, 'c;not!base64');
+    term.triggerOsc(52, 'c;?');
+    assert.deepEqual(env.clipboardWrites, [], 'writes must be deferred until the microtask flushes');
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, ['second']);
+
+    term.triggerOsc(52, 'c;' + b64('clear-me'));
+    term.triggerOsc(52, 'c;');
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, ['second', '']);
+
+    term.triggerOsc(52, 'c;' + b64('after-dispose'));
+    adapter.dispose();
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, ['second', ''], 'dispose must cancel any queued microtask write');
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4501): initial attach and reconnect redraws clobbered the clipboard with OSC 52,
+// or suppression leaked timers or swallowed repeated intentional copies after settling.
+test('OSC 52 suppresses initial attach and reconnect redraws while allowing repeated copies after settling', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+
+    term.triggerOsc(52, 'c;' + b64('initial-redraw'));
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, [], 'initial attach must suppress OSC 52 writes');
+
+    env.fireTimers();
+    term.triggerOsc(52, 'c;' + b64('settled-copy'));
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, ['settled-copy']);
+
+    term.triggerOsc(52, 'c;' + b64('pre-reconnect-queued'));
+    adapter.beginAttach();
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, ['settled-copy'], 'beginAttach must cancel unflushed pre-reconnect writes');
+
+    term.triggerOsc(52, 'c;' + b64('reconnect-redraw'));
+    adapter.beginAttach();
+    assert.equal(env.timers.size, 1, 'repeated beginAttach must replace the active suppression timer');
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, ['settled-copy'], 'reconnect redraw must suppress OSC 52 writes');
+
+    env.fireTimers();
+    term.triggerOsc(52, 'c;' + b64('repeat-me'));
+    await Promise.resolve();
+    term.triggerOsc(52, 'c;' + b64('repeat-me'));
+    await Promise.resolve();
+    assert.deepEqual(env.clipboardWrites, ['settled-copy', 'repeat-me', 'repeat-me']);
+
+    adapter.beginAttach();
+    assert.equal(env.timers.size, 1);
+    adapter.dispose();
+    assert.equal(env.timers.size, 0, 'dispose must clear any active OSC 52 suppression timer');
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4501): a single shared Kitty stack let alternate-screen TUIs corrupt main-screen
+// Shift+Enter encoding across DEC private modes 47/1047/1049, RIS (ESC c), and DECSTR (CSI ! p).
+test('Kitty keyboard stacks are isolated per screen across ?47/?1047/?1049 and cleared on RIS and DECSTR', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    const shiftEnter = () => {
+      inputs.length = 0;
+      term.customKeyHandler({
+        type: 'keydown', key: 'Enter',
+        shiftKey: true, ctrlKey: false, altKey: false, metaKey: false, isComposing: false,
+        preventDefault() {},
+      });
+      return inputs[0];
+    };
+
+    // Main starts legacy; alt pushes Kitty flags; exiting via ?1049l, RIS, or DECSTR restores legacy.
+    assert.equal(shiftEnter(), `${ESC}\r`);
+    for (const exit of [
+      () => term.triggerCsi('?', 'l', [1049]),
+      () => term.triggerEsc('c'),
+      () => term.triggerCsi(undefined, 'p', [], '!'),
+    ]) {
+      term.triggerCsi('?', 'h', [1049]);
+      term.triggerCsi('>', 'u', [1]);
+      assert.equal(shiftEnter(), `${ESC}[13;2u`);
+      exit();
+      assert.equal(shiftEnter(), `${ESC}\r`);
+    }
+    term.triggerCsi('?', 'l', [1049]);
+
+    // Main pushes Kitty flag 1; ?47, ?1047, and ?1049 each switch to the separate alt stack.
+    term.triggerCsi('>', 'u', [1]);
+    assert.equal(shiftEnter(), `${ESC}[13;2u`);
+    for (const mode of [47, 1047, 1049]) {
+      term.triggerCsi('?', 'h', [mode]);
+      assert.equal(shiftEnter(), `${ESC}\r`, `entering ?${mode}h must expose empty alt stack`);
+      term.triggerCsi('?', 'l', [1]);
+      assert.equal(shiftEnter(), `${ESC}\r`, 'non-alt DEC private mode ?1l must not leave alt screen');
+      term.triggerCsi('?', 'l', [mode]);
+      assert.equal(shiftEnter(), `${ESC}[13;2u`, `exiting ?${mode}l must restore main stack`);
+    }
+
+    // Multi-param ?1;1049h enters alt; DECSTR clears active alt stack and modifyOtherKeys without wiping main.
+    term.triggerCsi('?', 'h', [1, 1049]);
+    term.triggerCsi('>', 'u', [2]);
+    term.triggerCsi('>', 'm', [4, 2]);
+    assert.equal(shiftEnter(), `${ESC}[13;2u`);
+    term.triggerCsi(undefined, 'p', [], '!');
+    assert.equal(shiftEnter(), `${ESC}\r`, 'DECSTR must clear active alt Kitty stack and modifyOtherKeys');
+    term.triggerCsi('?', 'l', [1049]);
+    assert.equal(shiftEnter(), `${ESC}[13;2u`, 'main Kitty stack must survive alt-screen DECSTR');
+
+    // RIS from alt clears alt stack and modifyOtherKeys and restores the main screen stack.
+    term.triggerCsi('?', 'h', [1049]);
+    term.triggerCsi('>', 'u', [4]);
+    term.triggerCsi('>', 'm', [4, 2]);
+    assert.equal(shiftEnter(), `${ESC}[13;2u`);
+    term.triggerEsc('c');
+    assert.equal(shiftEnter(), `${ESC}[13;2u`, 'RIS from alt must restore main Kitty stack');
+    term.triggerCsi('?', 'h', [1049]);
+    assert.equal(shiftEnter(), `${ESC}\r`, 'RIS must have cleared alt stack and modifyOtherKeys');
+    term.triggerCsi('?', 'l', [1049]);
+
+    // RIS on main clears main stack and modifyOtherKeys.
+    term.triggerCsi('>', 'm', [4, 2]);
+    term.triggerEsc('c');
+    assert.equal(shiftEnter(), `${ESC}\r`);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4501): custom parser handlers for ?1049, DECSTR, or RIS returning true would block
+// vendored xterm.js built-in buffer switching or reset behavior.
+test('real vendored xterm.js runs built-in ?1049, DECSTR, and RIS alongside per-screen Kitty tracking', async () => {
+  const env = makeRealXtermEnv();
+  const { window, host } = env;
+  try {
+    let realTerm = null;
+    class CapturingTerminal extends window.Terminal {
+      constructor(opts) { super(opts); realTerm = this; }
+    }
+    const adapter = window.CT_TERM.createTermAdapter({
+      win: window, doc: window.document, Terminal: CapturingTerminal,
+    });
+    await adapter.mount(host, { cols: 40, rows: 10 });
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    const writeSeq = (seq) => new Promise((resolve) => { adapter.write(seq, resolve); });
+    const shiftEnter = () => {
+      inputs.length = 0;
+      const ev = new window.KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, cancelable: true });
+      host.querySelector('textarea').dispatchEvent(ev);
+      return inputs[0];
+    };
+
+    // Main pushes Kitty flag 1; ?1049h enters alt (empty stack); DECSTR clears alt stack without leaving alt.
+    await writeSeq(`${ESC}[>1u${ESC}[?1049h`);
+    assert.equal(realTerm.buffer.active.type, 'alternate', '?1049h handler must return false so xterm switches buffer');
+    assert.equal(shiftEnter(), `${ESC}\r`);
+    await writeSeq(`${ESC}[>2u${ESC}[!p`);
+    assert.equal(realTerm.buffer.active.type, 'alternate', 'DECSTR must stay on alternate buffer');
+    assert.equal(shiftEnter(), `${ESC}\r`);
+    await writeSeq(`${ESC}[?1049l`);
+    assert.equal(realTerm.buffer.active.type, 'normal', '?1049l handler must return false so xterm restores normal buffer');
+    assert.equal(shiftEnter(), `${ESC}[13;2u`);
+
+    // RIS from alt clears alt stack and restores main Kitty stack.
+    await writeSeq(`${ESC}[?1049h${ESC}[>2u`);
+    assert.equal(realTerm.buffer.active.type, 'alternate');
+    assert.equal(shiftEnter(), `${ESC}[13;2u`);
+    await writeSeq(`${ESC}c`);
+    assert.equal(realTerm.buffer.active.type, 'normal', 'RIS handler must return false so xterm runs fullReset');
+    assert.equal(shiftEnter(), `${ESC}[13;2u`);
+
+    // Re-entering alt confirms RIS cleared the alt stack; RIS on main clears the main stack.
+    await writeSeq(`${ESC}[?1049h`);
+    assert.equal(realTerm.buffer.active.type, 'alternate');
+    assert.equal(shiftEnter(), `${ESC}\r`);
+    await writeSeq(`${ESC}[?1049l${ESC}c`);
+    assert.equal(realTerm.buffer.active.type, 'normal');
+    assert.equal(shiftEnter(), `${ESC}\r`);
+
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4505): resolveSessionAgentStatus collapsed done to idle and dropped note/doneAt/paneCount metadata.
+test('CT_TERM_STATUS preserves done state, sanitizes 80-char action notes, and keeps multi-pane fields', () => {
+  const window = {};
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/ct-term-status.js', import.meta.url), 'utf8'), { window });
+  const S = window.CT_TERM_STATUS;
+  const fromHook = plain(S.resolveSessionAgentStatus({
+    id: 's1',
+    dead: false,
+    agentState: 'done',
+    agentDoneAt: '2026-12-29T10:00:00Z',
+    agentNote: '\u001b[32mBash:\u202e npm test ' + 'x'.repeat(90),
+    paneCount: 3,
+    agentPaneIndex: 2,
+  }, null, 'idle'));
+  assert.equal(fromHook.state, 'done');
+  assert.equal(fromHook.doneAt, '2026-12-29T10:00:00Z');
+  assert.equal(fromHook.paneCount, 3);
+  assert.equal(fromHook.paneIndex, 2);
+  assert.ok(fromHook.note.startsWith('Bash: npm test '));
+  assert.equal(fromHook.note.length, 80);
+  const fromLive = plain(S.resolveSessionAgentStatus(
+    { id: 's2', dead: false, agentState: 'idle' },
+    { programStatus: { state: 'done', label: 'turn finished' }, programDoneAt: '2026-12-29T10:01:00Z' },
+    'connected',
+  ));
+  assert.equal(fromLive.state, 'done');
+  assert.equal(fromLive.doneAt, '2026-12-29T10:01:00Z');
+});
+
+// Bug it catches (#4514 slice 1): covering a pane with Chat either kept WebGL attached or reused
+// hiddenPaused so write() ACK callbacks stalled, and viewMode/chatByCli prefs were stripped on write.
+test('setSurfaceHidden parks WebGL immediately without stalling write callbacks and view prefs persist', async () => {
+  const env = makeEnv();
+  try {
+    const webgls = [];
+    const WebglAddon = makeSpyWebglClass(webgls);
+    const adapter = env.makeAdapter({ WebglAddon });
+    await adapter.mount(env.host);
+    assert.equal(adapter.renderer, 'webgl');
+
+    adapter.setSurfaceHidden(true);
+    assert.equal(adapter.renderer, 'dom', 'Chat cover immediately parks WebGL');
+    assert.equal(webgls[0].disposeCalls, 1);
+
+    let acked = 0;
+    const term = env.terms[0];
+    adapter.write('output while chat is open', () => { acked += 1; });
+    assert.equal(term.writes.length, 1, 'xterm parsing continues while Chat covers pane');
+    assert.equal(acked, 1, 'write callback fires immediately so ACK draining never stalls');
+
+    adapter.setSurfaceHidden(false);
+    assert.equal(adapter.renderer, 'webgl', 'switching back restores WebGL immediately');
+    assert.equal(webgls.length, 2);
+
+    const store = new Map();
+    const fakeWin = {
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => { store.set(k, String(v)); },
+      },
+    };
+    const prefsApi = env.window.CT_TERM_PREFS;
+    const saved = prefsApi.writePrefs(fakeWin, {
+      viewMode: 'chat',
+      chatByCli: { claude: 'chat', codex: 'terminal', bogus: 'chat', opencode: 'nope' },
+    });
+    assert.equal(saved.viewMode, 'chat');
+    assert.deepEqual(plain(saved.chatByCli), { claude: 'chat', codex: 'terminal' });
+    assert.equal(prefsApi.readPrefs(fakeWin).viewMode, 'chat');
+    assert.deepEqual(plain(prefsApi.readPrefs(fakeWin).chatByCli), { claude: 'chat', codex: 'terminal' });
+    adapter.dispose();
+
+    // Bug E7: mounting directly with surfaceHidden: true must never allocate (or evict) a WebGL context.
+    const hiddenWebgls = [];
+    const hiddenAdapter = env.makeAdapter({ WebglAddon: makeSpyWebglClass(hiddenWebgls) });
+    await hiddenAdapter.mount(env.host, { webgl: true, visible: true, surfaceHidden: true });
+    assert.equal(hiddenAdapter.renderer, 'dom');
+    assert.equal(hiddenWebgls.length, 0, 'mount with surfaceHidden must skip initial WebGL allocation');
+    hiddenAdapter.setSurfaceHidden(false);
+    assert.equal(hiddenAdapter.renderer, 'webgl');
+    assert.equal(hiddenWebgls.length, 1, 'revealing from Chat attaches WebGL once');
+    hiddenAdapter.dispose();
   } finally {
     env.cleanup();
   }

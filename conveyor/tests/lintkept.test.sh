@@ -51,21 +51,30 @@ t_linttooltime() {
   lintcmds '[{"files":["*.c"],"run":"$L {files}","fix":"printf \"BAD\\ngood\\n\" > {files}"}]'
   lintwt a.c BAD
   echo BAD >> "$W/a.c"
-  # Keep the old finding so both checks run on base. Give each check 1 s and 2 s wait,
-  # and the fix 7 s and 11 s wait, without depending on the host clock.
+  # Keep the old finding so both checks run on base. Give each lint run 2 s wait,
+  # each check/base command 1 s, and the fix 7 s and 11 s wait, without depending on the host clock.
   # shellcheck disable=SC2016 # expanded in fx_in
-  FXWT=$W fx_in 'eval "timedcall() $(declare -f lintcall | sed 1d)"
-    lintcall() {
+  FXWT=$W fx_in 'eval "timedtake() $(declare -f lintslottake | sed 1d)"
+    eval "timedinvoke() $(declare -f lintinvoke | sed 1d)"
+    lintslottake() {
+      local had=${lintslotheld:-} status=0
+      timedtake "$@" || status=$?
+      if [ -n "$had" ]; then LINT_WAIT=0
+      elif [ "${FUNCNAME[1]}" = lintcall ]; then LINT_WAIT=11
+      else LINT_WAIT=2; fi
+      return "$status"
+    }
+    lintinvoke() {
       local status=0
-      timedcall "$@" || status=$?
-      if [[ $3 == printf* ]]; then LINT_SEC=7 LINT_WAIT=11
-      else LINT_SEC=1 LINT_WAIT=2; fi
+      timedinvoke "$@" || status=$?
+      if [[ $3 == printf* ]]; then LINT_SEC=7
+      else LINT_SEC=1; fi
       return "$status"
     }
     checkedgate() { return 0; }
     git -C "$FXWT" add a.c && lintgate c7 7 "$FXWT" "{}" prompt br'
-  [ "$RC" = 2 ] && [ "$(st 'select(.step == "lint" and .result == "pass") | [.lint.commands[0].sec, .slotWait] | @tsv')" = $'11\t19' ] ||
-    fail "expected 11 seconds of lint and 19 seconds of slot wait: $(st 'select(.step == "lint")'); $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 2 ] && [ "$(st 'select(.step == "lint" and .result == "pass") | [.lint.commands[0].sec, .slotWait] | @tsv')" = $'11\t15' ] ||
+    fail "expected 11 seconds of lint and 15 seconds of slot wait: $(st 'select(.step == "lint")'); $(cat "$T/$CASE/run.out")"
 }
 
 # A session got both findings or the original code after a partial correction.

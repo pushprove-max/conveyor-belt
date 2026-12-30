@@ -656,7 +656,7 @@ ARCHLESS='def archless($a): ($a | map("\(.card)\t\(.step)\t\(.time)") | INDEX(.)
 reviewjudge() { # <card> <issue> <fields json> [soft|hollow]
   local j r l of=review
   [ "${4:-}" != hollow ] || of=hollow
-  j=$(jq -c --arg of "$of" '.judge | objects | select(.model | strings | . != "") | {of: $of} + with_entries(select(.key | IN("model", "effort", "sec", "tokens", "usage", "cacheFirst", "stats", "unread", "judgedAt", "cli"))) + (if has("sec") and (.unread | type) != "string" and (.usage | type) != "object" then {unread: "the judge'"'"'s answer holds no token usage"} else {} end) + (if .failed then {reason: (.failed | tostring)} else {} end)' <<<"$3" 2>/dev/null)
+  j=$(jq -c --arg of "$of" '.judge | objects | select(.model | strings | . != "") | {of: $of} + with_entries(select(.key | IN("model", "effort", "sec", "tokens", "usage", "cacheFirst", "stats", "unread", "alsoUsed", "judgedAt", "cli"))) + (if has("sec") and (.unread | type) != "string" and (.usage | type) != "object" then {unread: "the judge'"'"'s answer holds no token usage"} else {} end) + (if .failed then {reason: (.failed | tostring)} else {} end)' <<<"$3" 2>/dev/null)
   [ -n "$j" ] || return 0
   r=$(jq -r 'if .reason then "failed" else "ok" end' <<<"$j")
   if [ "${4:-}" = soft ]; then
@@ -670,6 +670,7 @@ SPENTSTEPS='def judge($t; $paired):
   $paired.stats.approvals as $a
   | (if $a.parts then $a else .stats.approvals // $a end) as $checks
   | {step: "judge", model, usage, tokens, time: $t} + (if (.unread | type) == "string" then {unread} else {} end)
+    + (if (.alsoUsed | type) == "array" and (.alsoUsed | length) > 0 then {alsoUsed} else {} end)
     + (if $checks then {stats: {approvals: $checks}} else {} end);
   reduce (.[] | objects) as $x ({j: {}, out: []}; ($x.card | tostring) as $c | .j[$c] as $p
   | ($x.step == "review" and ($x.judge | type) == "object" and ($x.judge | has("sec"))) as $pair
@@ -694,10 +695,11 @@ cardsteps() { # <card>: the card's steps spent() counts, one JSON array (with SP
   local c; c=$(stdb ask card "$1" 2>/dev/null) && pyview steps <<<"$c${SPENTMORE:+$'\n'$SPENTMORE}"
 }
 spent() { # <card> <issue>
-  local c i='' l
+  local c i='' l n=${2:-0}
   c=$(cardsteps "$1") && c=$(stepsusd <<<"$c") || c=null
-  if [[ ${2:-0} =~ ^[1-9][0-9]*$ ]]; then
-    l=$(usdparts "$2") && l=$(usdlines "$l") || return 1
+  [[ $n =~ ^[1-9][0-9]*$ ]] || { n=$(usdroot "$1") || return 1; n=${n:-0}; }
+  if [[ $n =~ ^[1-9][0-9]*$ ]]; then
+    l=$(usdparts "$n") && l=$(usdlines "$l") || return 1
     i=$(pyview issue "$REPO" <<<"$l${SPENTMORE:+$'\n'$SPENTMORE}" | stepsusd)
   fi
   jq -cn --argjson c "$c" --argjson i "${i:-null}" 'def cent: if . == null then null else (. * 100 | round) / 100 end; {card: ($c | cent), issue: ($i | cent)}'
@@ -708,7 +710,7 @@ spent() { # <card> <issue>
 # not start: this prints why, the issue's limit first, and fails, and the caller blocks the card, which keeps its patch. A
 # running session is never ended by the engine, so a card can pass a limit by one step; a Claude build is capped by its
 # CLI (builder(), lib/session.sh). A total with no price (a step whose model has
-# none) is not checked: the session starts and the loop log says so. Issue 0 has no issue limit except for split parts. An issue the owner
+# none) is not checked: the session starts and the loop log says so. Issue 0 has no issue limit except for split parts and local review follow-ups. An issue the owner
 # raised the limit of (`retry <issue> --usd <dollars>`: the control record's usdraise."<issue>", which usdraise(),
 # commands/retry.sh, writes) has that one value in place of both rules, for each card of it and for all of them together.
 # USDBASE, set by each call, is the smaller of what is left under each limit that is on: the card limit less what the
@@ -743,7 +745,7 @@ usdstop() { # <worktree>
   USDBASE='' USDLEFT=''
   [[ $n =~ ^[0-9]+$ ]] || n=0
   if [ "$n" = 0 ]; then
-    n=$(growpart "$c") || { echo "could not read the split parent of card $c"; return 1; }
+    n=$(usdroot "$c") || { echo "could not read the parent issue of card $c"; return 1; }
     n=${n:-0}
   fi
   ctlread 2>/dev/null && read -r cl il r <<<"$(jq -r --arg n "$n" '[.rules.cardusd // 0, .rules.issueusd // 0, (.usdraise // {} | .[$n] // 0)] | @tsv' <<<"$CTL_V" 2>/dev/null)" \

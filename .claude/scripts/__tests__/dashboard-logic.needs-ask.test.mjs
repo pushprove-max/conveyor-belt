@@ -23,11 +23,10 @@ test('A kept conflict can retry without raising the old review limit', () => {
 test('A covered card alone must not leave the Needs you tile or Overview at zero', () => {
   let tile, panel;
   const window = { DASH_APP: {
-    needActions: {},
     head: ({ tiles }) => { tile = tiles.find((t) => t.key === 'needs'); },
     panel: (mod) => { panel = mod; },
   } };
-  for (const file of ['head', 'panels/needs']) {
+  for (const file of ['parts/needs-actions', 'head', 'panels/needs']) {
     vm.runInNewContext(readFileSync(new URL(`../../dashboard/${file}.js`, import.meta.url), 'utf8'), { window });
   }
   const needs = { cards: { waiting: [], blocked: [] }, entries: { heldCards: [], covered: [{ card: 'cQ', repo: 'a' }] } };

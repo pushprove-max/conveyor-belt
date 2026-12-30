@@ -42,7 +42,7 @@ def line(step, result="ok", **kw):
 
 # One whole line of each record kind the record check checks, each with the fields that kind carries.
 GOOD = [
-    line("picked", repo="r", lane=2, cardKind="issue", lockSec=0.012, serverSec=0.14, dependsOn=[6, "o/r#2", "c20261101T000000-r-7"], entry="e", noIssue="Split part", testFile="t.test.sh", tip="a" * 40,
+    line("picked", repo="r", lane=2, cardKind="issue", lockSec=0.012, serverSec=0.14, dependsOn=[6, "o/r#2", "c20261101T000000-r-7"], entry="e", noIssue="Split part", testFile="t.test.sh", tip="a" * 40, parent=7, rootIssue=5,
          queueReadAt="2026-01-01T00:00:00Z", overlap="partial coverage", overlapAhead="used", beyond="control now", now=True, pick={
              "by": "auto", "choice": {"model": "m", "effort": None}, "group": "g", "mode": "on", "judged": True,
              "seats": {"reviewer": {"model": "m", "effort": "high"}},
@@ -80,7 +80,7 @@ GOOD = [
     line("blocked", "blocked", hidden={"commit": "a" * 40, "patchId": None, "files": [{"path": "t/h.test.sh", "rc": 1, "seconds": 2}], "pass": False, "seen": True}),
     line("start", of="build", answerAt=ANSWER),
     line("build", willcheckLockSec=1.25, willcheckSec=2.5, buildPrompt="lean"),
-    line("fix", willcheckSec=1, fixSession="fresh"),
+    line("fix", willcheckSec=1, fixSession="lost", fixResumeMiss="age"),
     line("start", of="test", before="review"),
     line("test", "fail", reused=False, brokeMain="c0", skipped="owner", checks=True, ended="failed", before="review",
          refused="refused full run: x", wait=1, slotWait=None, run=2, slotsFree=0, carried=[], partial=[], ran=["a"],
@@ -216,12 +216,12 @@ TAKEN = {f"{s} {f}" for s, fs in {
     "blocked": "-class -retriedAt -retriedWhy -speedcheck -waitsOn -hidden",
     "build": "-buildPrompt -mutationResumes -willcheckLockSec -willcheckSec -wontfix",
     "filed": "-asked -followups -outside",
-    "fix": "-fixSession -willcheckSec",
+    "fix": "-fixResumeMiss -fixSession -willcheckSec",
     "grown": "-grown.after -grown.answer -grown.cards -grown.core -grown.filed -grown.slices -grown.withdrawn",
     "landed": "-diff -rollout -testedits -waitSec -passedOn",
     "lint": "-lint.gate",
     "odd": "firstTry judge kept leftover of product stats title usage",
-    "picked": "-beyond -cardKind -dependsOn -entry -lane -lockSec -noIssue -now -overlap -overlapAhead -pick -pick.asked -pick.judged -pick.seats -queueReadAt -serverSec -repo -testFile -tip",
+    "picked": "-beyond -cardKind -dependsOn -entry -lane -lockSec -noIssue -now -overlap -overlapAhead -parent -pick -pick.asked -pick.judged -pick.seats -queueReadAt -rootIssue -serverSec -repo -testFile -tip",
     "pushed": "-check -flaky -kind -log -pr",
     "rebase": "-port",
     "review": "-alsoUsed -alsoUsed.stats -answers -bookSec -cacheFirst -counts -diag -diag.cli -diag.compactions -diag.serviceTier"
@@ -244,14 +244,14 @@ ONECLI = (" -tokens.claude", " -tokens.codex")
 # as schema.py and the line the engine writes have it for those added since (buildPrompt); it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust", "judgeSkipped",
            "scope", "portDiff", "caseTotal", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits", "healsFix", "now", "codexCorrection",
-           "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "offService", "filing", "ownerLand", "zeroTests", "landedDiffers", "batchChecks", "passedOn", "fixSession", "buildPrompt", "hidden", "timedOut", "releaseNotes", "notesMissing"}
+           "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "parent", "rootIssue", "offService", "filing", "ownerLand", "zeroTests", "landedDiffers", "batchChecks", "passedOn", "fixSession", "fixResumeMiss", "buildPrompt", "hidden", "timedOut", "releaseNotes", "notesMissing", "carriedSec"}
 FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "asked", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "now", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "healsFix", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
-            "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "url", "offService", "excerpt", "fitKind", "filing", "ownerLand", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden",
-            "timedOut", "passedOn", "batchChecks", "releaseNotes", "judgeSkipped", "notesMissing", "codexCorrection"}
+            "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "url", "parent", "rootIssue", "offService", "excerpt", "fitKind", "filing", "ownerLand", "zeroTests", "landedDiffers", "fixSession", "fixResumeMiss", "buildPrompt", "hidden",
+            "timedOut", "passedOn", "batchChecks", "releaseNotes", "judgeSkipped", "notesMissing", "codexCorrection", "carriedSec"}
 
 
 class Folder(unittest.TestCase):

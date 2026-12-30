@@ -278,3 +278,34 @@ test("a snapshot's plan/mockup serves each version's own source to a source read
     } finally { dom.window.close(); }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// Bug it catches: mockup-diff.mjs waited 30s for data.js removal even on non-Board pages (like terminal.html)
+// that read their snapshot solely through GET /api/* fetches.
+test('load resolves a non-Board page once its snapshot api fetches settle without data.js', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mockup-api-'));
+  try {
+    const snap = path.join(dir, 'snap.json');
+    fs.writeFileSync(snap, JSON.stringify({
+      panels: {},
+      api: {
+        'api/terms': { sessions: [{ id: 'ct-1' }] },
+        'api/terms/ct-1/chat': { prompt: { title: 'Bash' } },
+      },
+    }));
+    const { text, api } = snapshotOf(snap);
+    const page = path.join(dir, 'page.html');
+    fs.writeFileSync(page, `<button id="out">loading</button><script>
+      fetch('/api/terms').then(r => r.json()).then(d =>
+        fetch('/api/terms/' + d.sessions[0].id + '/chat?tail=1').then(r => r.json())
+      ).then(c => { document.getElementById('out').textContent = c.prompt.title; });
+    </script>`);
+    const dom = await load(page, text, 5000, api);
+    try {
+      assert.equal(dom.window.document.getElementById('out').textContent, 'Bash');
+    } finally { dom.window.close(); }
+    // A Board page (loads app.js) must still wait for data.js removal.
+    const board = path.join(dir, 'board.html');
+    fs.writeFileSync(board, '<script src="app.js"></script><script>fetch("/api/terms");</script>');
+    await assert.rejects(() => load(board, text, 150, api), /did not read data\.js/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

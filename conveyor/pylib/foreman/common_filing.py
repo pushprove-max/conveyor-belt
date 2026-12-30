@@ -115,15 +115,22 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     e = dict(os.environ, **(envs or {}))
     infile = e.get("ASK_IN") or None
     lim = _limit(limit if limit is not None else e.get("ASK_LIMIT") or "45")
+    target = None if e.get("CONVEYOR_FOREMAN_ASK") else (common.host_ssh() if host is None else host)
 
     def report(result):
         if result[0] in (124, 137) and err is common.INHERIT and not merge:
-            print(f"foreman: {args[0]} was stopped at its {lim}-second limit", file=sys.stderr)
+            if target:
+                print(f"foreman: the local ssh call for {args[0]} ended at its {lim}-second limit; "
+                      f"the remote command can still be running on {target}. "
+                      f"Check it with foreman.sh ask {repo} health or ssh {target} \"ps -ef | grep '[c]onveyor.sh'\"",
+                      file=sys.stderr)
+            else:
+                print(f"foreman: {args[0]} was stopped at its {lim}-second limit", file=sys.stderr)
         return result
 
     kw = {"merge": merge, "err": None if merge else err, "envs": envs, "infile": infile, "inherit": not capture}
     if e.get("CONVEYOR_FOREMAN_ASK") or not common.files_issue(args):
-        return report(common.ask(repo, main, *args, limit=lim, files=True, host=host, **kw))
+        return report(common.ask(repo, main, *args, limit=lim, files=True, host=target, **kw))
     if not isinstance(lim, int):
         print(f"foreman: ask: ASK_LIMIT {lim} is not a whole number of seconds", file=sys.stderr)
         return 1, ""
@@ -149,7 +156,7 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
             print(f"foreman: {note}", file=sys.stderr)
     cmd = common.ask_line(repo, main, args, e)
     if args[0] in ("parts", "planissues") and k == 0:  # no body: nothing is filed, so it runs as any other ask
-        return report(common.askrun(cmd, lim, err=common.INHERIT, infile=infile, inherit=True))
+        return report(common.askrun(cmd, lim, err=common.INHERIT, infile=infile, inherit=True, host=target))
     return askfiling(repo, cmd, lim, k, infile, plan, umbrella=umbrella, host=host), ""
 
 

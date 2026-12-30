@@ -21,6 +21,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # wherever that block is written; gonestop()): a stop of the machine or its service, not a fault of the engine (bug #2644). One writer at a time: a lock of its own, held through the filing, so two cards that
 # make the third block at once file one issue.
 . "${BASH_SOURCE[0]%/*}/ghremote.sh" || return 1 # ghparse(), which repeatown() reads both URLs with
+[ -n "${DROPNOTES:-}" ] || . "${BASH_SOURCE[0]%/*}/dwunmet.sh" || return 1 # DROPNOTES
 REPEAT_DAYS=30 REPEAT_CARDS=3 REPEAT_OPEN=3
 # 0 when <the first line of a blocked reason> is the block of a card whose process was gone (GONE, revive(),
 # lib/run.sh): that reason alone, or with block()'s note (lib/push.sh) that its comment was not posted on the issue, a
@@ -43,9 +44,7 @@ gonestop() { # <the first line of a blocked reason>
 REPEATSIG='def norm: gsub("\\bc[0-9]{8}T[0-9]{6}(-[A-Za-z0-9_]+)*"; "N") | gsub("[^[:space:]]*/[^[:space:]]*"; "N")
   | gsub("\\b(?=[a-f]*[0-9])[0-9a-f]{7,40}\\b"; "N") | gsub("#[0-9]+"; "N") | gsub("[0-9]+"; "N")
   | gsub("[[:space:]]+"; " ") | ltrimstr(" ") | rtrimstr(" ");
-  def dropnotes: sub(" \\[evidence not moved to [^\\]]*(?:\\]|$)$"; "")
-  | sub(" \\[(?:this|the review\u0027s findings) (?:could not be posted on the issue\\]|not posted on the issue: .*)$"; "")
-  | sub(" \\[the (?:card\u0027s change|reviewed change from before the rebuild) could not be kept as a patch in [^\\]]*(?:\\]|$)$"; "");
+  '"$DROPNOTES"'
   def sessionfailed: test("session failed \\(exit [0-9]+[^)]*\\): ");
   def sig: (split("\n")[0] // "")
   | if startswith("the Done-when check failed again after its one fix session: ") then

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
+[ "${ISSUEFORM_SRC-}" = "${BASH_SOURCE[0]%/*}/issueform.sh" ] || . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # DWSANDBOXBLOCK
 . "$HERE/lib/packread.sh" || exit 1 # the pack's fields, checked against the schema (PACK; packok(), packget())
 . "$HERE/lib/areas.sh" && . "$HERE/lib/trust.sh" && . "$HERE/lib/spine.sh" && . "$HERE/lib/buildprompt.sh" || exit 1 # the pack's path-to-area map (AREAPATHS, which names() reads; areafor(), filearea()); the review's security check (TRUSTPATHS, which names() reads; trusted(), trustreview()); the Card Spine's test text (spinetext(), SPINE); the rule Build prompt and the card rules' end (buildlean(), leanargs(), cardrulesout())
 . "$HERE/lib/waittext.sh" || exit 1 # the header's wait text and per-test limit, and a claude session's in their place (WAITLOOP, RUNLOOP, waittext())
@@ -232,6 +233,7 @@ the Test step does not run the changed tests before the card lands.'; d=$'\nA Do
   printf '%s' "Make the change this issue asks for, in this worktree, and nothing beyond it.${l:+
 Dependencies are in place: each of these is linked from the main checkout: $l.}"'
 '"$(teststeponly || printf '%s' "Run only the tests your change touches, once, $RUNLOOP; $t ")$WAITLOOP$d"'
+'"$DWSANDBOXBLOCK"'
 Do not commit, push or deploy. If it needs a new dependency, stop and say so.
 If main already does all that the issue asks, each Done-when line and each test it asks for included, change nothing and end your reply with one line
 `ALREADY-DONE: <where it is fixed: file and what it does>`. Where main fixes the code but has no test or check that the issue asks for, add it: a reviewer holds that line to each thing the issue asks for. If the change needs the owner'"'"'s decision, change nothing and write one line `NEEDS-OWNER: <the decision>` just before your `## Done when` section.'
@@ -571,7 +573,8 @@ rollouts() { # <file> <prefix>
 # (judged()): it holds no verdict and causes no fix round, and it is filed as a follow-up when the card lands
 # (followups(), from <worktree>.outside). A `SELFHEALS:` line is a finding of a kind kept off the belt that the judge
 # wrote to the self-heals list or the docs list (judged()): it holds no verdict, causes no fix round and is never filed.
-# A `NOTE:` line is a plain opening line above the first marked finding (reviewnotes()): it holds no verdict, causes no
+# A `NOTE:` line is a plain opening line above the first marked finding, or an unambiguous empty no-defect summary on a
+# `VERDICT: GO` review with no findings (reviewnotes()): it holds no verdict, causes no
 # fix round and is never filed, and its words stay in the record. Only the engine writes these lines: a line the
 # reviewer starts so is a finding (review()).
 # The lines a review's record line (reason) and a blocked card's comment leave out: the NEW CARD, UNPROVEN,
@@ -604,8 +607,7 @@ DWFIX='# The Done-when check failed: fix these items, and end your reply with th
 Each item of the issue'"'"'s `## Done when` section (each bullet), or of its `Done when:` line (each part between `; `), needs a line `D<n> met: <evidence>` or `D<n> not met: <why>`, in order; a tag such as
 [uncertain] goes after the colon. Evidence names something checkable: a test (file and case name), a file and line, or a command and its result. Every TODO
 or [VERIFY] marker the change adds is named in the reply, on a line with its file.
-If only the sandbox blocks the runner (such as `systemd-run --user`) and Conveyor will run that test outside it, inspect the changed code and test assertions.
-If they support the test-passing item, report `D<n> met: [likely] <test file:case> (sandbox blocked runner, pending Conveyor Test)`. Actual failures and unmet requirements stay `not met`.'
+'"$DWSANDBOXBLOCK"
 # The project's checks (donewhen.sh treecheck(), the Test step): what the one fix session after they fail is told,
 # after the brief; their output follows it.
 # shellcheck disable=SC2034 # used in lib/testrun.sh and lib/card.sh

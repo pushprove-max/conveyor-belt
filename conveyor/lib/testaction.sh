@@ -24,6 +24,7 @@
 # queued one off, unstarted. `testaction debug <test file> <case> <debugger>...`: lib/testdebug.sh (tadebug()); `testaction suite-plan [--target <min>]`, a session about the whole suite: lib/suiteplan.sh (suiteplan()); `testaction pattern-scan [<flag> <value>]...`, a session about the bug classes of the git history: lib/patternscan.sh (patternscan()).
 # `conveyor.sh testaction run <test file>` is no session: it runs the file alone, now, on a test slot (tafile()).
 . "${BASH_SOURCE[0]%/*}/splithelpers.sh" || return 1 # splithelpers.sh: testpick() reads the slices a recovered filing handed on (GROWTO), as lib/slices.sh does not load with every command
+. "${BASH_SOURCE[0]%/*}/tasess.sh" || return 1 # tasess() and taspend()
 # shellcheck disable=SC2034 # used in lib/mutate.sh and lib/testfiles.sh
 MUTS=$TESTACTS/mutations # the mutation checks' records (lib/mutate.sh)
 TAVERDICTS='keep|speed up|split|merge|delete|stabilise|indirect'
@@ -351,12 +352,13 @@ testpick() { # <the open issues json> [the first ready issue] [entry index for c
   done <<<"$rows"; exec {lock}>&-
 }
 tctake() { # <the record's cards json> <index> <kind> <lock>
-  local rec=$1 i=$2 k=$3 lock=$4 card l
+  local rec=$1 i=$2 k=$3 lock=$4 card l fu
   roomwait 0 || { exec {lock}>&-; echo wait; return 0; }
+  fu=$(fupickfields "$rec" "$i") || { exec {lock}>&-; echo "conveyor: the root issue of the review follow-up could not be read; the card was not picked" >&2; return 1; }
   card=$(jq -r --argjson i "$i" '.[$i] | select(.card == null) | .id // empty' <<<"$rec")
   if [ -z "$card" ] || [ -n "$(stdb ask card "$card")" ] || [ "$(stdb ask hascard retried "$card")" = true ]; then card=$(tcfree "$rec"); fi
   jq -c --argjson i "$i" --arg c "$card" '{cards: (map(del(.pdeps, .punread)) | .[$i] |= ((if .card == null then . else .was = (.was // []) + [.card] end) | .card = $c))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
-    && l=$(line "$card" 0 picked ok "$(jq -c --argjson i "$i" --arg b "${BEYOND:-}" --arg k "$k" --argjson of "${LANEOF:-null}" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'.[$i] | {title, origin: cardorigin($fu)} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end) + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") \
+    && l=$(line "$card" 0 picked ok "$(jq -c --argjson i "$i" --arg b "${BEYOND:-}" --arg k "$k" --argjson of "${LANEOF:-null}" --arg fu "${FOLLOWUP:-}" --argjson fuf "$fu" "$CARDKIND"'.[$i] | {title, origin: cardorigin($fu)} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end) + (if $b == "" then {} else {beyond: $b} end) + (if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end) + $fuf' <<<"$rec")") \
     && nowpicked "$(jq -c --argjson i "$i" --arg c "$card" '.[$i] | [.id, .card, (.was // [])[], $c] | map(strings)' <<<"$rec")" "$card" "$l" \
     || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the Tests page's card about $(jq -r --argjson i "$i" '.[$i] | .file // .title' <<<"$rec") could not be picked" >&2; return 1; }
   exec {lock}>&-; echo "$card 0 false"
@@ -403,7 +405,7 @@ testcardwas() { # <card>
 # The issue a card with no GitHub issue follows up (its entry's parent: a review follow-up or a split part), 0 for any other card, one with no entry too
 # (bug: "Follow-up to # (", unread by snapshot/upnext/). A follow-up of such a card follows up that issue too, so its body names it, and its brief reads that issue's yes (inherit()).
 tcparent() { # <card>
-  [ -n "$1" ] && jq -r --arg c "$1" '(first(.cards[]? | select(.card == $c)) | .parent) // 0' "$TACARDS" 2>/dev/null || echo 0
+  [ -n "$1" ] && jq -r --arg c "$1" '(first(.cards[]? | select(.card == $c or any(.was[]?; . == $c))) | .parent) // 0' "$TACARDS" 2>/dev/null || echo 0
 }
 # `conveyor.sh cardissue <card id>`: the Board's File on GitHub on a landed card with no GitHub issue (testcard()).
 # It files an issue with the card's title and body through the GitHub write path, and closes it at once with a
@@ -473,16 +475,23 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
   taenqueue "$how" "$f" "$sha"
 }
 # Record the caller's resolved seat and revision before asking the shared queue.
-taenqueue() { # <action> <file> <sha> [challenger seat]
-  local how=$1 f=$2 sha=$3 id rec
+taenqueue() { # <action> <file> <sha> [challenger seat] [bulk]
+  local how=$1 f=$2 sha=$3 id rec bulk=${5:-false} lock='' dup=''
+  TAENQ_NEW=0
   id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n') || return
   mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; no session started" >&2; return 1; }
+  if [ "$how" = optimize ]; then
+    { exec {lock}>>"$TESTACTS/queue.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the test actions' queue could not be locked; nothing started" >&2; return 1; }
+    if dup=$(opactive "$f"); then exec {lock}>&-; echo "conveyor: skipped $f. Optimize action ${dup%% *} is already ${dup#* }" >&2; echo "${dup%% *}"; return 0; fi
+  fi
   rec=$(jq -cn --arg id "$id" --arg a "$how" --arg f "$f" --arg p "$REPO" --arg t "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson l "$TESTACTION_TIMEOUT" \
-    --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg z "${zone:-}" --arg hr "${hours:-}" --argjson challenger "${4:-null}" '{id: $id, action: $a, file: $f, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e, limit: $l, verdict: null}
-      + if $a == "optimize" then {sha:$h, challenger:$challenger}
+    --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg z "${zone:-}" --arg hr "${hours:-}" --argjson challenger "${4:-null}" --argjson bulk "$bulk" '{id: $id, action: $a, file: $f, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e, limit: $l, verdict: null}
+      + if $a == "optimize" then {sha:$h, challenger:$challenger} + (if $bulk then {bulk:true} else {} end)
         elif $a == "explain" then {zone: (if $z == "" then null else $z end), hours: $hr} else {} end') &&
     taput "$TESTACTS/$id.json" "$rec" \
-    || { echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
+    || { [ -z "$lock" ] || exec {lock}>&-; echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
+  [ -z "$lock" ] || exec {lock}>&-
+  TAENQ_NEW=1
   taask "$id"
 }
 # At most TAMAX test actions run at once (sessions and runs by hand alike). Each ask is kept first as queued, in its
@@ -726,59 +735,6 @@ tachanges() { # <file> <facts> <worktree> [<hours>]
   done < <([ ${#shas[@]} -eq 0 ] || printf '%s\n' "${shas[@]}" | jq -Rr --slurpfile l <(printf '%s' "$ld") "$w"'split(" ") as [$s, $t] | ([$l[0][] | select(.sha == $s)] | last) as $c
     | [$s, ($t | tonumber | when), ($c.card // "-"), ($c.issue // "none")] | @tsv')
   printf '%s\n' "$out"
-}
-# Run one bounded test-action CLI session in <wt> with <prompt>, streaming events to <ev>, text to <txt> (and
-# optionally also to <also>, for per-wave parsing), and stderr to <err>, under <lim> seconds with loginfallback()
-# retry and TERM-stop cleanup. Reads caller's how, tools, pm, sb, box (for debug) and stopped; sets rc.
-tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> [<also>]
-  local cli=$1 model=$2 effort=$3 acct=$4 wt=$5 prompt=$6 txt=$7 ev=$8 err=$9 lim=${10} also=${11:-}
-  local _how=${how:-} _tools=${tools:-Read,Grep,Glob} _pm=${pm:-default} _sb=${sb:-read-only} _box=() _restrict=() txq=() tp='' tx txp k px=''
-  if [ "$_how" = debug ]; then _box=("${box[@]}"); else _restrict=("${CLAUDE_RESTRICT[@]}"); fi
-  if [ "$cli" = antigravity ]; then txq=(jq --unbuffered -Rrn "$AGYANSWER"); else txq=(jq --unbuffered -Rrj "$TATEXT"); fi
-  rc=0
-  # A try whose login failed, with the proxy as the builder's fallback, runs again at once through the proxy
-  # (loginfallback()): its output is read once it is all written, so each try has its own writer.
-  while :; do
-    if [ -n "$also" ]; then
-      exec {tx}> >(tee -a "$ev" | "${txq[@]}" | tee -a "$also" >> "$txt"); txp=$!
-    else
-      exec {tx}> >(tee -a "$ev" | "${txq[@]}" >> "$txt"); txp=$!
-    fi
-    ( unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN; export PATH=$CARDS/testactions/bin:$PATH
-      [ -z "$px" ] || export PROXY_NOW=1
-      if [[ $_how == debug && $cli == @(antigravity|opencode) ]]; then
-        cd "$wt" && buildersandbox "$wt" debug && mkdir -p "$wt.briefs" && cardsettings "$wt.settings" || exit 1
-        export CLAUDE_PROJECT_DIR=$wt CONVEYOR_BRIEFS=$wt.briefs
-        if [ "$cli" = opencode ]; then
-          ocready "$wt" >&2 && ocexec "$wt" "$lim" "$model" "$effort"
-        else
-          agyready "$wt" >&2 && agyexec "$lim" "$model" "$effort" --dangerously-skip-permissions
-        fi
-        exit 1
-      fi
-      case $cli in
-        claude) d=$(acctenv "$acct") || { echo "$d" >&2; exit 1; }
-          cd "$wt" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$lim" claude -p --model "$model" --effort "$effort" --permission-mode "$_pm" \
-            --tools "$_tools" --setting-sources "" "${_box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${_restrict[@]}" ;;
-        codex) cd "$wt" && codexargs && codexsb "$_sb" sandbox && exec timeout --kill-after=30 "$lim" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' \
-          -c "model_auto_compact_token_limit=$CODEXCOMPACT" - ;; # the builder's auto-compact cap (lib/control.sh), as a session runs many turns
-        opencode) REVIEW_TIMEOUT=$lim ocrun "$wt" "$model" "$effort" ;;
-        antigravity) REVIEW_TIMEOUT=$lim agyro "$wt" "$model" "$effort" ;; # its read-only hooks file written before the worktree was made read-only (tastart())
-        *) echo "unsupported CLI ${cli:-none} for test action" >&2; exit 1 ;;
-      esac ) <<<"$prompt" 1>&"$tx" 2>> "$err" & tp=$!
-    [ -n "$stopped" ] || { wait "$tp"; rc=$?; }
-    if [ -n "$stopped" ]; then
-      # timeout runs in a process group of its own, with its CLI and all the CLI started. A TERM sent again (tastop())
-      # no longer cuts the wait short: the record says stopped only once the session has ended.
-      trap '' TERM
-      kill -TERM -- "-$tp" "$tp" 2>/dev/null
-      ( sleep 10; kill -KILL -- "-$tp" "$tp" ) > /dev/null 2>&1 & k=$!
-      wait "$tp" 2>/dev/null; kill "$k" 2>/dev/null; wait "$k" 2>/dev/null
-    fi
-    exec {tx}>&-; wait "$txp" 2>/dev/null
-    [ "$_how" != optimize ] && [ -z "$stopped" ] && [ -z "$px" ] && loginfallback "$rc" "$cli" "$ev" "$err" || break
-    px=1
-  done
 }
 # One action's session, in the background: its record written first (running, pid this process), its CLI run under
 # TESTACTION_TIMEOUT (TADEBUGLIMIT for a debugger) with its text going to <id>.txt as it comes, and its record

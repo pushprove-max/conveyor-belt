@@ -384,6 +384,7 @@ speedothers() { # <worktree> <exit> <file run>...
 # MAINSLACK: two runs of one file in the same step still differ a little (other cards can start or end between them), and stabilize and merge may leave the file as dear as main has it.
 MAINSLACK=1.10
 speedproof() { # <card> <worktree> <issue json> <test file> [<test file the change adds>...]
+  local spw=$SECONDS
   local mwt=$CARDS/mainrun/$1.speed f=$4 out='' rc='' sha before after='' why='' run=() l sa='' cpus='[]' over='' al='' alf='' lim='' tl='' cs='' cmd oth own v bw miss='' top='' mrg=() gone=() mi=() mb='' mbt='' ml='' who mc='' mw='' sm=''
   rm -f "$2.unfixed"
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
@@ -418,8 +419,8 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
     fi
     printf '%s\n' "$summary" > "$2.unfixed" || return 1
     record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof "$outcome" \
-      "$(jq -c --arg r "$summary" --arg f "$f" '
-        {reason:(if .outcome == "ok" and .reused == [] then "" else $r end),speed:(del(.reused) + {file:$f,into:$ARGS.positional,
+      "$(jq -c --arg r "$summary" --arg f "$f" --argjson sec "$((SECONDS - spw))" '
+        {sec:$sec,reason:(if .outcome == "ok" and .reused == [] then "" else $r end),speed:(del(.reused) + {file:$f,into:$ARGS.positional,
         fix:(if $ARGS.positional == [] then "sped up" else "split" end)})}' --args "${@:5}" <<<"$score")" || return 1
     [ "$outcome" = ok ]
     return
@@ -508,7 +509,7 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
       stabilised "$2" | sed 's/^/- /'; }
     [ -z "$rc" ] || { echo 'The end of that run'"'"'s output:'; echo '```'; printf '%s\n' "$tl"; echo '```'; }; } > "$2.unfixed"
   record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof "$(if [ -z "$why" ]; then echo ok; else echo fail; fi)" \
-    "$(jq -cn --arg r "$why" --arg f "$f" --arg b "$before" --arg a "$after" '{reason: $r, speed: {file: $f, before: ($b | tonumber? // null), after: ($a | tonumber? // null),
+    "$(jq -cn --arg r "$why" --arg f "$f" --arg b "$before" --arg a "$after" --argjson sec "$((SECONDS - spw))" '{sec: $sec, reason: $r, speed: {file: $f, before: ($b | tonumber? // null), after: ($a | tonumber? // null),
       fix: (if $ARGS.positional == [] then "sped up" else "split" end), into: $ARGS.positional}}' --args "${@:5}")"
   git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; rmdir "${mwt%/*}" 2>/dev/null # the folder, once no card's run is in it
   [ -z "$why" ]

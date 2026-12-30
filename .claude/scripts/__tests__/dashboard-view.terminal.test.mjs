@@ -90,7 +90,7 @@ test('unlock loads sessions, Start terminal opens tab, and WS stream renders at 
     assert.equal(tabs.length, 2);
     assert.ok(tabs[1].classList.contains('active'));
     assert.equal(sockets.length, 1);
-    assert.equal(sockets[0].url, 'wss://localhost:8443/ws/term/s-new');
+    assert.equal(sockets[0].url, 'wss://localhost:8443/ws/term/s-new?cols=120&rows=36');
     assert.deepEqual([...sockets[0].protocols], ['conveyor-term-v1', 'conveyor-ticket-tok-123']);
 
     // At end of ws open: connected state, resize sent, adapter focused, stream bytes rendered and acked.
@@ -426,7 +426,7 @@ test('History loads and filters scrollback while WS stays open, alternate_on not
     const { doc, calls, sockets, adapters, w } = page;
     const sendkeyMenu = doc.getElementById('sendkey-menu');
     const sendkeySummary = doc.getElementById('sendkey-summary');
-    assert.equal(sendkeySummary.textContent.trim(), 'Send key ▾');
+    assert.equal(sendkeySummary.textContent.trim(), 'Send key ▸');
 
     doc.querySelector('#srail-list .sitem').click();
     await settle();
@@ -2848,14 +2848,14 @@ test('rapid A-to-B tab switch cancels stale A connect before opening a WebSocket
     await settle();
     await settle();
     assert.equal(sockets.length, 1);
-    assert.match(sockets[0].url, /\/s-b$/);
+    assert.match(sockets[0].url, /\/s-b\?cols=120&rows=36$/);
 
     // Resolving stale A's ticket must not open a hidden WebSocket for A.
     resolveTicketA();
     await settle();
     await settle();
     assert.equal(sockets.length, 1);
-    assert.match(sockets[0].url, /\/s-b$/);
+    assert.match(sockets[0].url, /\/s-b\?cols=120&rows=36$/);
   } finally {
     page.close();
   }
@@ -2898,7 +2898,7 @@ test('split-mode switch closes the replaced pane WebSocket', async () => {
     assert.equal(sockets[0].readyState, 3);
     assert.equal(sockets[1].readyState, 1);
     assert.equal(sockets.length, 3);
-    assert.match(sockets[2].url, /\/s-3$/);
+    assert.match(sockets[2].url, /\/s-3\?cols=120&rows=36$/);
 
     // Switching back to s-1 must reconnect automatically instead of sticking on Disconnected.
     doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').click();
@@ -2906,7 +2906,7 @@ test('split-mode switch closes the replaced pane WebSocket', async () => {
     await settle();
     assert.equal(sockets[2].readyState, 3);
     assert.equal(sockets.length, 4);
-    assert.match(sockets[3].url, /\/s-1$/);
+    assert.match(sockets[3].url, /\/s-1\?cols=120&rows=36$/);
     assert.equal(doc.getElementById('banner-disc').hidden, true);
   } finally {
     page.close();
@@ -3840,7 +3840,7 @@ test('ending the active session reconnects a pane hidden during its split ticket
     doc.getElementById('end-confirm').click();
     await settle();
     assert.equal(requests, 2);
-    assert.match(sockets[1].url, /\/s-b$/);
+    assert.match(sockets[1].url, /\/s-b\?cols=120&rows=36$/);
     sockets[1].open();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
   } finally {
@@ -3910,7 +3910,7 @@ test('ending active tab B reconnects idle tab A promoted by removeSession', asyn
     await settle();
     assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-a"]').classList.contains('active'));
     assert.equal(sockets.length, 3);
-    assert.match(sockets[2].url, /\/s-a$/);
+    assert.match(sockets[2].url, /\/s-a\?cols=120&rows=36$/);
     sockets[2].open();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
   } finally {
@@ -3976,7 +3976,7 @@ test('pruning active tab B on focus reconnects idle tab A promoted by applyCapab
     await settle();
     assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-a"]').classList.contains('active'));
     assert.equal(sockets.length, 3);
-    assert.match(sockets[2].url, /\/s-a$/);
+    assert.match(sockets[2].url, /\/s-a\?cols=120&rows=36$/);
     sockets[2].open();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
   } finally {
@@ -3984,11 +3984,12 @@ test('pruning active tab B on focus reconnects idle tab A promoted by applyCapab
   }
 });
 
-// Bug it catches (#3776): an exited Foreman pane offered only End session with no way to relaunch with --new.
-test('exited Foreman banner shows Start fresh and posts new:true while keeping shell-local hidden', async () => {
+// Bug it catches (#3776, #4504): an exited Foreman pane offered only End session with no way to relaunch with --new,
+// or unknown external sessions exposed Start fresh.
+test('exited Foreman banner shows Start fresh and posts new:true while keeping external hidden', async () => {
   const sessions = [
     { id: 'fm-dead', kind: 'foreman', repo: 'api', cli: 'codex', label: 'api foreman (codex)', dead: true, exitStatus: 1 },
-    { id: 'sh-dead', kind: 'shell-local', repo: 'api', label: 'api shell', dead: true, exitStatus: 1 },
+    { id: 'ext-dead', kind: 'external', repo: 'api', label: 'external pane', dead: true, exitStatus: 1 },
   ];
   const created = { id: 'fm-fresh', kind: 'foreman', repo: 'api', cli: 'codex', label: 'api foreman (codex)', new: true };
   const posts = [];
@@ -4011,8 +4012,8 @@ test('exited Foreman banner shows Start fresh and posts new:true while keeping s
   });
   try {
     const { doc, sockets } = page;
-    // Non-Foreman exited session hides Start fresh.
-    doc.querySelector('#srail-list .sitem[data-session-id="sh-dead"]').click();
+    // Unknown external exited session hides Start fresh.
+    doc.querySelector('#srail-list .sitem[data-session-id="ext-dead"]').click();
     await settle();
     assert.equal(doc.getElementById('btn-banner-new').hidden, true);
     assert.equal(doc.getElementById('btn-banner-end').hidden, false);
@@ -4042,7 +4043,7 @@ test('exited Foreman banner shows Start fresh and posts new:true while keeping s
     await settle();
     await settle();
     assert.equal(sockets.length, 1);
-    assert.match(sockets[0].url, /\/fm-fresh$/);
+    assert.match(sockets[0].url, /\/fm-fresh\?cols=120&rows=36$/);
   } finally {
     page.close();
   }
@@ -4262,10 +4263,11 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
   });
   try {
     const { doc, sockets, adapters } = page;
-    const copyBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Copy"]');
+    const moreBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="More"]');
+    const copyBtn = doc.querySelector('#touch-more-sheet .touch-more-btn[data-touch-key="Copy"]');
     const ctrlBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Ctrl"]');
     const notice = doc.getElementById('term-notice');
-    assert.ok(copyBtn, 'expected Copy button in #touch-bar');
+    assert.ok(copyBtn, 'expected Copy button in #touch-more-sheet');
     assert.equal(copyBtn.disabled, true);
 
     doc.querySelector('#srail-list .sitem[data-session-id="s-m1"] .sitem-sel').click();
@@ -4275,6 +4277,7 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
     assert.equal(copyBtn.disabled, false);
 
     // Tapping Copy with empty selection shows guidance and skips clipboard write.
+    moreBtn.click();
     copyBtn.click();
     await settle();
     assert.deepEqual(writes, []);
@@ -4286,6 +4289,7 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
     ctrlBtn.click();
     assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'true');
     adapters[0].selectedText = 'hello from touch';
+    moreBtn.click();
     copyBtn.click();
     await settle();
     assert.deepEqual(writes, ['hello from touch']);
@@ -4296,6 +4300,7 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
     // Rejected clipboard write shows error notice.
     writeMode = 'reject';
     adapters[0].selectedText = 'denied text';
+    moreBtn.click();
     copyBtn.click();
     await settle();
     assert.equal(notice.textContent, 'Clipboard write is unavailable. Allow clipboard access and try again.');
@@ -4303,6 +4308,7 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
     // Stale async clipboard completion after switching tabs does not overwrite the new tab's notice.
     writeMode = 'pending';
     adapters[0].selectedText = 'stale text';
+    moreBtn.click();
     copyBtn.click();
     await settle();
     doc.getElementById('term-next').click();
@@ -4317,6 +4323,7 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
     // Missing clipboard API shows unavailable notice without throwing.
     Object.defineProperty(page.w.navigator, 'clipboard', { configurable: true, value: undefined });
     adapters[1].selectedText = 'no api text';
+    moreBtn.click();
     copyBtn.click();
     await settle();
     assert.equal(notice.textContent, 'Clipboard write is unavailable. Allow clipboard access and try again.');
@@ -6889,6 +6896,1236 @@ test('New terminal dirty Research lane folder shows branch and count, supports C
       kind: 'lane-research', repo: 'api', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium',
     }]);
     assert.equal(dirtyBox.hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4501, D1): initial and reconnecting non-passive sockets omitted or failed to clamp fitted
+// pane dims, sent duplicate resizes after open, or attached dims to passive URLs.
+test('initial and reconnecting WebSockets include clamped fitted cols/rows, reconcile once after open, and passive URLs omit dims', async () => {
+  const sessions = [{ id: 's-size', kind: 'shell-local', repo: 'api', label: 'size' }];
+  let nextDims = { cols: 640, rows: 250 };
+  let ticketSeq = 0;
+  let fakeTimers;
+  const customTerm = {
+    createTermAdapter() {
+      return {
+        renderer: 'dom',
+        async mount() { return { cols: 80, rows: 24 }; },
+        setInputMode() { return false; },
+        blur() { return false; },
+        setTheme() {},
+        setFontSize() {},
+        remeasureFont() { return true; },
+        write(_b, done) { if (done) done(); return true; },
+        onUserInput() { return () => {}; },
+        onTermReply() { return () => {}; },
+        onProgressChange() { return () => {}; },
+        onProgramStatusChange() { return () => {}; },
+        onBlur() { return () => {}; },
+        fit() { return { ...nextDims }; },
+        focusQuiet() {},
+        dispose() {},
+      };
+    },
+  };
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        ticketSeq += 1;
+        return jsonResp({ ticket: `tok-size-${ticketSeq}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    termAdapter: customTerm,
+    setup: (w) => { fakeTimers = installFakeTimers(w); },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    assert.equal(
+      w.DASH_TERM.wsUrlForSession('s-size', w.location, { passive: true, cols: 120, rows: 36 }),
+      'wss://localhost:8443/ws/term/s-size?passive=1',
+    );
+    doc.querySelector('#srail-list .sitem[data-session-id="s-size"]').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 1);
+    assert.equal(sockets[0].url, 'wss://localhost:8443/ws/term/s-size?cols=500&rows=200');
+    sockets[0].open();
+    assert.deepEqual(sockets[0].sent.map((m) => JSON.parse(m)), [{ type: 'resize', cols: 500, rows: 200 }]);
+
+    // Drop and reconnect after pane shrinks -> new URL carries fresh dims and reconciles once after open.
+    nextDims = { cols: 100, rows: 40 };
+    sockets[0].close(1006, 'drop');
+    await settle();
+    await settle();
+    fakeTimers.flush(1000);
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 2);
+    assert.equal(sockets[1].url, 'wss://localhost:8443/ws/term/s-size?cols=100&rows=40');
+    sockets[1].open();
+    assert.deepEqual(sockets[1].sent.map((m) => JSON.parse(m)), [{ type: 'resize', cols: 100, rows: 40 }]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4501, D2): wake/online failed to ping connected sessions, pong failed to cancel the 2 s
+// timeout, missing pong failed to reconnect, online left backoff timers sleeping, or disconnected keystrokes replayed.
+test('visibilitychange and online send ping, pong cancels 2 s timeout, missing pong reconnects, online wakes backoff, and keystrokes are not replayed', async () => {
+  const sessions = [{ id: 's-wake', kind: 'shell-local', repo: 'api', label: 'wake' }];
+  let ticketSeq = 0;
+  let fakeTimers;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        ticketSeq += 1;
+        return jsonResp({ ticket: `tok-wake-${ticketSeq}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      fakeTimers = installFakeTimers(w);
+      Object.defineProperty(w.document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-wake"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(sockets[0].sent.length, 1);
+
+    // visibilitychange -> visible sends ping; pong cancels the 2 s timeout.
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    assert.deepEqual(JSON.parse(sockets[0].sent[1]), { type: 'ping' });
+    sockets[0].receive('{"type":"pong"}');
+    fakeTimers.flush(2000);
+    assert.equal(sockets[0].readyState, 1);
+    assert.equal(sockets.length, 1);
+
+    // online sends ping; missing pong forces close and reconnect after 2 s with a fresh ticket.
+    w.dispatchEvent(new w.Event('online'));
+    assert.deepEqual(JSON.parse(sockets[0].sent[2]), { type: 'ping' });
+    const probeTimer = fakeTimers.timers.find((t) => !t.cleared && !t.ran && t.ms === 2000);
+    assert.ok(probeTimer, 'expected 2 s wake probe timer');
+    fakeTimers.flush(2000);
+    await settle();
+    await settle();
+    assert.equal(sockets[0].readyState, 3);
+    assert.equal(sockets.length, 2);
+    assert.deepEqual([...sockets[1].protocols], ['conveyor-term-v1', 'conveyor-ticket-tok-wake-2']);
+    sockets[1].open();
+
+    // Drop socket into backoff, type unconfirmed input, then online wakes reconnect immediately without replay.
+    sockets[1].close(1006, 'drop');
+    await settle();
+    await settle();
+    adapters[0].emitInput('do-not-replay\r');
+    const pendingBackoff = fakeTimers.timers.find((t) => !t.cleared && !t.ran && t.ms === 1000);
+    assert.ok(pendingBackoff, 'expected pending 1 s backoff timer');
+    w.dispatchEvent(new w.Event('online'));
+    assert.equal(pendingBackoff.cleared, true);
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 3);
+    assert.deepEqual([...sockets[2].protocols], ['conveyor-term-v1', 'conveyor-ticket-tok-wake-3']);
+    sockets[2].open();
+    assert.deepEqual(sockets[2].sent.map((m) => JSON.parse(m)), [{ type: 'resize', cols: 120, rows: 36 }]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4501, D2): close code 1012 waited the full 1 s backoff on first retry instead of ~250 ms
+// jitter, or stopped using exponential backoff on the second retry.
+test('close code 1012 retries after ~250 ms jitter and uses exponential backoff on subsequent retries', async () => {
+  const sessions = [{ id: 's-1012', kind: 'shell-local', repo: 'api', label: 'restart' }];
+  let ticketSeq = 0;
+  let fakeTimers;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        ticketSeq += 1;
+        if (ticketSeq === 2) return jsonResp('unavailable', 503);
+        return jsonResp({ ticket: `tok-1012-${ticketSeq}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      fakeTimers = installFakeTimers(w);
+      w.Math.random = () => 0.75;
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1012"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    sockets[0].close(1012, 'service restart');
+    await settle();
+    await settle();
+
+    const firstRetry = fakeTimers.timers.find((t) => !t.cleared && !t.ran);
+    assert.ok(firstRetry, 'expected first 1012 retry timer');
+    assert.equal(firstRetry.ms, 275);
+    assert.ok(firstRetry.ms >= 200 && firstRetry.ms <= 300);
+
+    // 2nd attempt hits 503 -> falls back to existing exponential backoff (2000 ms for attempt 2).
+    fakeTimers.flush(firstRetry.ms);
+    await settle();
+    await settle();
+    const secondRetry = fakeTimers.timers.find((t) => !t.cleared && !t.ran);
+    assert.ok(secondRetry, 'expected second exponential backoff timer');
+    assert.equal(secondRetry.ms, 2000);
+    fakeTimers.flush(2000);
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 2);
+    assert.deepEqual([...sockets[1].protocols], ['conveyor-term-v1', 'conveyor-ticket-tok-1012-3']);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4501, D2): transient initial ticket failures (network error, 502) stopped at error
+// instead of entering normal backoff, or 1008 allowed online to reconnect with a stale grant.
+test('initial ticket network error and 502 enter backoff while 1008 refuses reconnect even on online', async () => {
+  const sessions = [{ id: 's-tkt', kind: 'shell-local', repo: 'api', label: 'ticket' }];
+  let ticketSeq = 0;
+  let fakeTimers;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        ticketSeq += 1;
+        if (ticketSeq === 1) return Promise.reject(new TypeError('Failed to fetch'));
+        if (ticketSeq === 2) return jsonResp('bad gateway', 502);
+        return jsonResp({ ticket: `tok-tkt-${ticketSeq}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => { fakeTimers = installFakeTimers(w); },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-tkt"]').click();
+    await settle();
+    await settle();
+    // Initial network error enters normal 1 s backoff rather than halting at error.
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connecting…');
+    assert.equal(sockets.length, 0);
+    const t1 = fakeTimers.timers.find((t) => !t.cleared && !t.ran);
+    assert.equal(t1.ms, 1000);
+    fakeTimers.flush(1000);
+    await settle();
+    await settle();
+    // 502 retries with 2 s exponential backoff.
+    const t2 = fakeTimers.timers.find((t) => !t.cleared && !t.ran);
+    assert.equal(t2.ms, 2000);
+    fakeTimers.flush(2000);
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 1);
+    assert.deepEqual([...sockets[0].protocols], ['conveyor-term-v1', 'conveyor-ticket-tok-tkt-3']);
+    sockets[0].open();
+
+    // 1008 locks and refuses reconnect even after online fires.
+    sockets[0].close(1008, 'terminal grant invalid');
+    assert.equal(doc.getElementById('sbar-lock').textContent, 'Locked');
+    assert.equal(doc.getElementById('btn-unlock-reconnect').hidden, false);
+    w.dispatchEvent(new w.Event('online'));
+    fakeTimers.flush(8000);
+    await settle();
+    assert.equal(ticketSeq, 3);
+    assert.equal(sockets.length, 1);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (E1, #4501, D2): forceReconnectEntry painted a background connected tab as connecting
+// (.dot-warn) and bumped reconnectAttempts before connectSession cancelled it to idle without re-rendering,
+// leaving stale chrome and causing a later manual switch to retry non-transient 500 ticket errors.
+test('missed wake pong on a connected background tab closes it to idle without bumping reconnectAttempts', async () => {
+  const sessions = [
+    { id: 's-bg', kind: 'shell-local', repo: 'api', label: 'bg' },
+    { id: 's-fg', kind: 'shell-local', repo: 'api', label: 'fg' },
+  ];
+  const ticketCalls = [];
+  let failBgTicket = false;
+  let fakeTimers;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        ticketCalls.push(body.sessionId);
+        if (body.sessionId === 's-bg' && failBgTicket) return jsonResp('ticket boom', 500);
+        return jsonResp({ ticket: `tok-${body.sessionId}-${ticketCalls.length}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      fakeTimers = installFakeTimers(w);
+      Object.defineProperty(w.document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-bg"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    // Switch to s-fg in single-pane mode; s-bg stays connected in the background.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-fg"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    assert.equal(sockets[0].readyState, 1);
+
+    // Wake pings both tabs; only foreground s-fg replies with pong.
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    assert.deepEqual(JSON.parse(sockets[0].sent.at(-1)), { type: 'ping' });
+    assert.deepEqual(JSON.parse(sockets[1].sent.at(-1)), { type: 'ping' });
+    sockets[1].receive('{"type":"pong"}');
+
+    fakeTimers.flush(2000);
+    await settle();
+    await settle();
+
+    // Background tab closes cleanly to idle with no reconnect ticket or stale .dot-warn chrome.
+    assert.equal(sockets[0].readyState, 3);
+    assert.equal(sockets[1].readyState, 1);
+    assert.equal(sockets.length, 2);
+    assert.deepEqual(ticketCalls, ['s-bg', 's-fg']);
+    const bgRow = doc.querySelector('#srail-list .sitem[data-session-id="s-bg"]');
+    const bgTab = doc.querySelector('.gtab[data-session-id="s-bg"]');
+    assert.equal(bgRow.querySelector('.dot').className, 'dot dot-muted');
+    assert.equal(bgRow.querySelector('.sitem-sub').textContent, 'Login shell');
+    assert.equal(bgTab.querySelector('.dot').className, 'dot dot-muted');
+
+    // Switching back to s-bg treats a 500 ticket error as non-transient initial failure (no backoff retry).
+    failBgTicket = true;
+    bgRow.querySelector('.sitem-sel').click();
+    await settle();
+    await settle();
+    assert.deepEqual(ticketCalls, ['s-bg', 's-fg', 's-bg']);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Error');
+    const pendingRetry = fakeTimers.timers.find((t) => !t.cleared && !t.ran);
+    assert.equal(pendingRetry, undefined);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4502): Find strip covered row 1, ignored onDidChangeResults live match counts
+// (<n> / <total>, 1000+, No matches), or missed Cmd+G / F3 navigation and subscription cleanup.
+test('reserved Find strip shows live match counts, handles F3 and Cmd+G, and cleans up on close', async () => {
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({
+          mode: 'local',
+          enrolled: true,
+          unlocked: true,
+          sessions: [{ id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' }],
+          targets: [],
+        });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-1', sessionId: 's-1', expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    const findBar = doc.getElementById('find-bar');
+    const paneHost = doc.getElementById('pane-host');
+    const findInput = doc.getElementById('find-input');
+    const findStatus = doc.getElementById('find-status');
+    // Reserved strip appears before #pane-host in DOM order.
+    assert.ok(findBar.compareDocumentPosition(paneHost) & w.Node.DOCUMENT_POSITION_FOLLOWING);
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    doc.getElementById('btn-find').click();
+    assert.equal(findBar.hidden, false);
+    assert.equal(adapters[0].searchResultListeners, 1);
+    findInput.value = 'wsUrl';
+    findInput.dispatchEvent(new w.Event('input'));
+    adapters[0].emitSearchResults({ resultIndex: 2, resultCount: 12 });
+    assert.equal(findStatus.hidden, false);
+    assert.equal(findStatus.textContent, '3 / 12');
+
+    adapters[0].emitSearchResults({ resultIndex: -1, resultCount: 1000 });
+    assert.equal(findStatus.textContent, '1000+');
+
+    adapters[0].emitSearchResults({ resultIndex: -1, resultCount: 0 });
+    assert.equal(findStatus.textContent, 'No matches');
+
+    findInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'F3', bubbles: true, cancelable: true }));
+    assert.equal(adapters[0].findCalls.at(-1).dir, 'next');
+    findInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'F3', shiftKey: true, bubbles: true, cancelable: true }));
+    assert.equal(adapters[0].findCalls.at(-1).dir, 'prev');
+
+    doc.getElementById('btn-find-close').click();
+    assert.equal(adapters[0].searchResultListeners, 0);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4502): Display popover failed to persist prefs under conveyor-terminal-prefs-1,
+// failed to update mounted terminals live, or More menu hid primary 1-click toolbar buttons.
+test('Display popover persists prefs live, zooms with Cmd+=/-/0, and More holds secondary actions', async () => {
+  const saved = {};
+  const clipboard = { writeText: async (t) => { saved.clip = t; } };
+  const page = await bootTerminalPage({
+    width: 1280,
+    clipboard,
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({
+          mode: 'local',
+          enrolled: true,
+          unlocked: true,
+          sessions: [{ id: 's-disp', kind: 'shell-local', repo: 'api', label: 'api shell', attachCommand: 'tmux attach -t s-disp' }],
+          targets: [],
+        });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-d', sessionId: 's-disp', expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    // Primary buttons remain direct children of .tbar-right; secondary actions live inside #more-menu.
+    for (const id of ['btn-find', 'btn-upload', 'btn-history', 'btn-split', 'btn-display', 'btn-pulse']) {
+      assert.equal(doc.getElementById(id).parentElement.className, 'tbar-right');
+    }
+    const more = doc.getElementById('more-menu');
+    for (const id of ['sendkey-menu', 'btn-alerts', 'btn-more-copy-id', 'btn-more-copy-attach', 'btn-more-reset', 'btn-policy']) {
+      assert.ok(more.contains(doc.getElementById(id)), `${id} should be inside #more-menu`);
+    }
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-disp"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    doc.getElementById('btn-display').click();
+    assert.equal(doc.getElementById('display-popover').hidden, false);
+    doc.querySelector('#display-popover [data-palette="light"]').click();
+    doc.querySelector('#display-popover [data-contrast="enhanced"]').click();
+    doc.querySelector('#display-popover [data-cursor="bar"]').click();
+    doc.getElementById('btn-display-font-inc').click();
+    doc.getElementById('display-ligatures').checked = true;
+    doc.getElementById('display-ligatures').dispatchEvent(new w.Event('change'));
+    doc.getElementById('display-copy-select').checked = true;
+    doc.getElementById('display-copy-select').dispatchEvent(new w.Event('change'));
+    doc.getElementById('display-opt-meta').checked = true;
+    doc.getElementById('display-opt-meta').dispatchEvent(new w.Event('change'));
+
+    const stored = JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1'));
+    assert.deepEqual(stored, {
+      palette: 'light',
+      fontSize: 16,
+      contrast: 'enhanced',
+      cursorStyle: 'bar',
+      cursorBlink: true,
+      ligatures: true,
+      copyOnSelect: true,
+      macOptionIsMeta: true,
+      splitRatio: 50,
+      splitOrientation: 'horizontal',
+      mobileSizing: 'auto',
+      viewMode: 'terminal',
+      chatByCli: {},
+    });
+    assert.equal(adapters[0].prefsCalls.at(-1).cursorStyle, 'bar');
+    assert.equal(adapters[0].prefsCalls.at(-1).fontSize, 16);
+
+    // Cmd+= / Cmd+- / Cmd+0 inside #pane-host zoom and reset font size.
+    const termArea = doc.createElement('textarea');
+    adapters[0].el.appendChild(termArea);
+    termArea.focus();
+    termArea.dispatchEvent(new w.KeyboardEvent('keydown', { key: '=', metaKey: true, bubbles: true, cancelable: true }));
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).fontSize, 17);
+    termArea.dispatchEvent(new w.KeyboardEvent('keydown', { key: '-', metaKey: true, bubbles: true, cancelable: true }));
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).fontSize, 16);
+    termArea.dispatchEvent(new w.KeyboardEvent('keydown', { key: '0', metaKey: true, bubbles: true, cancelable: true }));
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).fontSize, null);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4502): right-click context menu blocked Shift+Right-click native menu, showed Copy link
+// when not over a link, or failed to invoke Copy context and Reset terminal.
+test('right-click context menu supports Copy link, Copy context, Reset terminal, and Shift+Right-click passthrough', async () => {
+  const clips = [];
+  const page = await bootTerminalPage({
+    width: 1280,
+    clipboard: { writeText: async (t) => { clips.push(t); } },
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({
+          mode: 'local',
+          enrolled: true,
+          unlocked: true,
+          sessions: [{ id: 's-ctx', kind: 'shell-local', repo: 'api', label: 'api shell', attachCommand: 'tmux attach -t s-ctx' }],
+          targets: [],
+        });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-c', sessionId: 's-ctx', expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-ctx"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const pane = doc.querySelector('#pane-host .pane');
+    const menu = doc.getElementById('term-ctx-menu');
+    const shiftCtx = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, shiftKey: true });
+    pane.dispatchEvent(shiftCtx);
+    assert.equal(shiftCtx.defaultPrevented, false);
+    assert.equal(menu.hidden, true);
+
+    adapters[0].recentContext = 'row 1\nrow 2';
+    adapters[0].linkAtEvent = null;
+    const plainCtx = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    pane.dispatchEvent(plainCtx);
+    assert.equal(plainCtx.defaultPrevented, true);
+    assert.equal(menu.hidden, false);
+    assert.equal(doc.getElementById('ctx-copy-link').hidden, true);
+    assert.equal(doc.getElementById('ctx-copy-sel').disabled, true);
+    doc.getElementById('ctx-copy-context').click();
+    await settle();
+    assert.equal(clips.at(-1), 'row 1\nrow 2');
+
+    adapters[0].linkAtEvent = { copyText: 'src/a.ts:42', href: '/api/terms/s-ctx/file?path=src%2Fa.ts&line=42#L42' };
+    pane.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    assert.equal(doc.getElementById('ctx-copy-link').hidden, false);
+    doc.getElementById('ctx-copy-link').click();
+    await settle();
+    assert.equal(clips.at(-1), 'src/a.ts:42');
+
+    pane.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    doc.getElementById('ctx-reset-term').click();
+    assert.equal(adapters[0].resetModesCalls, 1);
+
+    pane.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    doc.getElementById('ctx-clear-scroll').click();
+    assert.equal(adapters[0].clearScrollbackCalls, 1);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4502, E1): right-click Paste passed a partial ctx without setErr/setModalState/fetchJson
+// and threw TypeError when clipboard was unavailable/empty or held an image.
+test('right-click Paste opens paste box on empty clipboard and uploads images via real termUi ctx', async () => {
+  let clipMode = 'empty';
+  let imagePosts = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    clipboard: {
+      read: async () => {
+        if (clipMode === 'empty') return [];
+        const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
+        return [{ types: ['image/png'], getType: async () => blob }];
+      },
+    },
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({
+          mode: 'local',
+          enrolled: true,
+          unlocked: true,
+          sessions: [{ id: 's-pst', kind: 'shell-local', repo: 'api', label: 'api shell' }],
+          targets: [],
+        });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-p', sessionId: 's-pst', expiresIn: 15 });
+      }
+      if (url === '/api/terms/s-pst/image' && method === 'POST') {
+        imagePosts += 1;
+        return jsonResp({ path: '/tmp/clip.png' });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-pst"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const pane = doc.querySelector('#pane-host .pane');
+    pane.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    doc.getElementById('ctx-paste').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('modal-paste').hidden, false);
+    doc.getElementById('paste-cancel').click();
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
+
+    clipMode = 'image';
+    pane.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    doc.getElementById('ctx-paste').click();
+    await settle();
+    await settle();
+    assert.equal(imagePosts, 1);
+    assert.equal(adapters[0].pasteCalls.at(-1), '/tmp/clip.png ');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4502, E5/E6): selecting a key from More -> Send key left #more-menu open,
+// syncMoreMenu left Copy attach enabled after a 1008 lock, and late clipboard resolutions wrote stale notices.
+test('More Send key closes #more-menu and async copy suppresses notices after tab switch, close, or 1008 lock', async () => {
+  let pendingWrite;
+  const page = await bootTerminalPage({
+    width: 1280,
+    clipboard: {
+      writeText: () => new Promise((resolve) => { pendingWrite = resolve; }),
+    },
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({
+          mode: 'local',
+          enrolled: true,
+          unlocked: true,
+          sessions: [
+            { id: 's-a', kind: 'shell-local', repo: 'api', label: 'api A', attachCommand: 'tmux attach -t s-a' },
+            { id: 's-b', kind: 'shell-local', repo: 'api', label: 'api B', attachCommand: 'tmux attach -t s-b' },
+          ],
+          targets: [],
+        });
+      }
+      if (url === '/api/terms/kill' && method === 'POST') {
+        return jsonResp({ ok: true });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${body.sessionId}`, sessionId: body.sessionId, expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-a"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // E5: clicking a Send key chord closes both #sendkey-menu and #more-menu.
+    const more = doc.getElementById('more-menu');
+    const sendkey = doc.getElementById('sendkey-menu');
+    more.open = true;
+    sendkey.open = true;
+    doc.querySelector('.sendkey-btn[data-key="Ctrl+C"]').click();
+    assert.equal(sendkey.open, false);
+    assert.equal(more.open, false);
+
+    // E6: late resolution after tab switch writes no notice.
+    const notice = doc.getElementById('term-notice');
+    const noticeText = doc.getElementById('term-notice-text');
+    doc.getElementById('btn-more-copy-id').disabled = false;
+    doc.getElementById('btn-more-copy-id').click();
+    const resolveSwitch = pendingWrite;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-b"]').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    resolveSwitch();
+    await settle();
+    assert.equal(notice.hidden, true);
+    assert.equal(noticeText.textContent, '');
+
+    // E6: late resolution after closing the session via context menu writes no notice.
+    adapters[1].recentContext = 'closing output';
+    doc.querySelector('#pane-host .pane[data-session-id="s-b"]').dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    doc.getElementById('ctx-copy-context').click();
+    const resolveClose = pendingWrite;
+    doc.querySelector('#tab-list .gtab[data-session-id="s-b"] .gtab-close').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    await settle();
+    assert.equal(adapters[1].disposed, true);
+    resolveClose();
+    await settle();
+    assert.equal(notice.hidden, true);
+    assert.equal(noticeText.textContent, '');
+
+    // E6: late resolution after 1008 lock writes no notice and Copy attach is disabled.
+    doc.getElementById('btn-more-copy-attach').disabled = false;
+    doc.getElementById('btn-more-copy-attach').click();
+    const resolveLock = pendingWrite;
+    sockets[0].close(1008, 'terminal grant invalid');
+    await settle();
+    assert.equal(doc.getElementById('btn-more-copy-attach').disabled, true);
+    notice.hidden = true;
+    noticeText.textContent = '';
+    resolveLock();
+    await settle();
+    assert.equal(notice.hidden, true);
+    assert.equal(noticeText.textContent, '');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4504): Start fresh stayed hidden or posted the wrong payload for exited Foremen,
+// Fast lanes, Research lanes, local shells, or remote build-host shells.
+test('Start fresh launches replacements for exited Foreman, Fast lane, Research lane, local shell, and remote shell', async () => {
+  const sessions = [
+    { id: 's-fm', kind: 'foreman', repo: 'api', cli: 'claude', mode: 'yolo', label: 'api foreman (claude)', dead: true, exitStatus: 0 },
+    { id: 's-fast', kind: 'lane-fast', repo: 'api', cli: 'codex', mode: 'yolo', label: 'api fast lane (codex)', dead: true, exitStatus: 0 },
+    { id: 's-res', kind: 'lane-research', repo: 'api', cli: 'claude', mode: 'auto', label: 'api research lane (claude)', dead: true, exitStatus: 1 },
+    { id: 's-loc', kind: 'shell-local', repo: 'api', label: 'api shell', dead: true, exitStatus: 130 },
+    { id: 'host-ct-rem', kind: 'shell-host', repo: 'api', host: 'buildbox', label: 'api (buildbox shell)', dead: true, exitStatus: 2 },
+  ];
+  const expected = [
+    ['s-fm', { kind: 'foreman', repo: 'api', cli: 'claude', new: true, mode: 'yolo' }],
+    ['s-fast', { kind: 'lane-fast', repo: 'api', cli: 'codex', mode: 'yolo' }],
+    ['s-res', { kind: 'lane-research', repo: 'api', cli: 'claude', mode: 'auto' }],
+    ['s-loc', { kind: 'shell-local', repo: 'api' }],
+    ['host-ct-rem', { kind: 'shell-host', repo: 'api' }],
+  ];
+  const createdPayloads = [];
+  let seq = 0;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url.endsWith('/history?lines=2000') && method === 'GET') {
+        return jsonResp({ lines: ['done'], historySize: 0, alternateOn: false });
+      }
+      if (url === '/api/terms' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        createdPayloads.push(body);
+        seq += 1;
+        return jsonResp({ id: `s-new-${seq}`, ...body, label: `new ${seq}`, dead: false, exitStatus: null }, 201);
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok', expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc } = page;
+    for (const [sid] of expected) {
+      doc.querySelector(`#srail-list .sitem[data-session-id="${sid}"]`).click();
+      await settle();
+      await settle();
+      const btn = doc.getElementById('btn-banner-new');
+      assert.equal(btn.hidden, false, `Start fresh should be visible for ${sid}`);
+      assert.equal(btn.disabled, false, `Start fresh should be enabled for ${sid}`);
+      btn.click();
+      await settle();
+      await settle();
+    }
+    assert.deepEqual(createdPayloads, expected.map(([, p]) => p));
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4504): Clear exited stayed visible at 0 dead sessions, Cancel sent a request, Remove N
+// failed to post to /api/terms/prune and refresh, or skipped sessions were silently ignored.
+test('Clear exited hides at zero, confirms inline without sending on Cancel, posts prune, refreshes, and reports skipped', async () => {
+  let sessions = [
+    { id: 's-live', kind: 'shell-local', repo: 'api', label: 'api live', dead: false, exitStatus: null },
+  ];
+  const pruneCalls = [];
+  let getCount = 0;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        getCount += 1;
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/prune' && method === 'POST') {
+        pruneCalls.push(JSON.parse(opts.body));
+        sessions = [{ id: 's-live', kind: 'shell-local', repo: 'api', label: 'api live', dead: false, exitStatus: null }];
+        return jsonResp({ killed: ['s-d1'], skipped: [{ sessionId: 's-d2', reason: 'live' }] });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc } = page;
+    const trigger = doc.getElementById('btn-clear-exited');
+    const pop = doc.getElementById('clear-exited-pop');
+    assert.equal(trigger.hidden, true);
+    assert.equal(pop.hidden, true);
+
+    sessions = [
+      { id: 's-live', kind: 'shell-local', repo: 'api', label: 'api live', dead: false, exitStatus: null },
+      { id: 's-d1', kind: 'lane-fast', repo: 'api', cli: 'claude', label: 'api fast lane (claude)', dead: true, exitStatus: 0 },
+      { id: 's-d2', kind: 'shell-local', repo: 'api', label: 'api shell', dead: true, exitStatus: 130 },
+    ];
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    await settle();
+    assert.equal(trigger.hidden, false);
+    assert.equal(trigger.textContent, 'Clear exited (2)');
+    assert.equal(pop.hidden, true);
+
+    trigger.click();
+    assert.equal(pop.hidden, false);
+    assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+    assert.equal(doc.getElementById('clear-exited-title').textContent, 'Remove 2 exited sessions?');
+    assert.equal(doc.getElementById('btn-clear-exited-confirm').textContent, 'Remove 2');
+    const rows = [...doc.querySelectorAll('#clear-exited-list li')].map((li) => li.textContent);
+    assert.equal(rows.length, 2);
+    assert.match(rows[0], /exit 0$/);
+    assert.match(rows[1], /exit 130$/);
+
+    doc.getElementById('btn-clear-exited-cancel').click();
+    assert.equal(pop.hidden, true);
+    assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+    assert.equal(pruneCalls.length, 0);
+
+    trigger.click();
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(pop.hidden, true);
+    assert.equal(pruneCalls.length, 0);
+
+    trigger.click();
+    const getsBefore = getCount;
+    doc.getElementById('btn-clear-exited-confirm').click();
+    await settle();
+    await settle();
+    assert.deepEqual(pruneCalls, [{ sessionIds: ['s-d1', 's-d2'] }]);
+    assert.equal(pop.hidden, true);
+    assert.equal(getCount, getsBefore + 1);
+    assert.equal(trigger.hidden, true);
+    assert.match(doc.getElementById('term-notice-text').textContent, /Cleared 1 exited session; kept 1 \(live\)\./);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4505): done unread pip clearing while hidden/unfocused, missing pane badge/note,
+// notification leaking raw note, live OSC title overwriting label, or stale rename response mutating state.
+test('done unread pip, pane badge, sanitized note, live OSC title, and inline rename follow visibility and stale guards', async () => {
+  const sessions = [
+    {
+      id: 's-wait',
+      cli: 'claude',
+      label: 'foreman (claude)',
+      agentState: 'waiting',
+      agentDetail: 'permission',
+      agentNote: '\u202eBash: git push origin main',
+      paneCount: 3,
+      agentPaneIndex: 2,
+    },
+    {
+      id: 's-done',
+      cli: 'codex',
+      label: 'research (codex)',
+      agentState: 'done',
+      agentDoneAt: '2026-12-29T12:00:00Z',
+      agentNote: 'Verified terminal-ws.js',
+    },
+  ];
+  const notes = [];
+  let hidden = true;
+  let focused = false;
+  let renameDeferred = null;
+  let ticketSeq = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    setup: (w) => {
+      captureActivityTimer(w);
+      Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => hidden });
+      Object.defineProperty(w.document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+      w.document.hasFocus = () => focused;
+      w.Notification = class FakeNotification {
+        constructor(title, opts) { notes.push({ title, body: opts?.body || '' }); }
+        static permission = 'granted';
+      };
+      w.localStorage.setItem('conveyor-board-layout-2', JSON.stringify({ notify: { enabled: true, events: { needs: false, suite: false, idle: false, terminal: true } } }));
+    },
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map(s => ({ ...s })), targets: [], foremen: [] });
+      }
+      if (url === '/api/terms?state=1') return jsonResp({ sessions: sessions.map(s => ({ ...s })) });
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: `t-${++ticketSeq}` });
+      if (url === '/api/terms/rename') {
+        const body = JSON.parse(opts.body);
+        if (renameDeferred) return renameDeferred.promise;
+        const target = sessions.find(s => s.id === body.sessionId);
+        if (target) target.label = body.label;
+        return jsonResp({ sessionId: body.sessionId, label: body.label });
+      }
+      if (url === '/api/terms/lock') return jsonResp({ unlocked: false });
+      return jsonResp({});
+    },
+  });
+  try {
+    const { w, doc, adapters } = page;
+    // Multi-pane waiting badge and sanitized 1-line note appear on tab/rail; no bidi char rendered.
+    const waitTab = doc.querySelector('.gtab[data-session-id="s-wait"]');
+    const waitRow = doc.querySelector('.sitem[data-session-id="s-wait"]');
+    assert.equal(waitTab.querySelector('.pane-pill.warn').textContent, '3 panes');
+    assert.equal(waitRow.querySelector('.pane-pill.warn').textContent, '3 panes');
+    assert.equal(waitRow.querySelector('.sitem-note').textContent, 'Bash: git push origin main');
+    assert.match(waitRow.querySelector('.sitem-sub').textContent, /\(pane 2\/3\)/);
+
+    // Done renders Finished turn with lavender dot (never green dot-ok) and unread pip.
+    const doneRow = doc.querySelector('.sitem[data-session-id="s-done"]');
+    const doneTab = doc.querySelector('.gtab[data-session-id="s-done"]');
+    assert.ok(doneRow.querySelector('.dot-done'));
+    assert.equal(doneRow.querySelector('.dot-ok'), null);
+    assert.equal(doneRow.querySelector('.sitem-state').textContent, 'Finished turn');
+    assert.ok(doneRow.querySelector('.unread-pip'));
+    assert.ok(doneTab.querySelector('.unread-pip'));
+
+    // Opening while hidden/unfocused must NOT clear unread pip (even once WebSocket connects).
+    doneRow.querySelector('.sitem-sel').click();
+    await settle();
+    page.sockets[0].open();
+    await settle();
+    assert.ok(doc.querySelector('.sitem[data-session-id="s-done"] .unread-pip'));
+
+    // Becoming visible and focused clears the unread pip on the active session without clicking the tab again.
+    hidden = false;
+    focused = true;
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    assert.equal(doc.querySelector('.sitem[data-session-id="s-done"] .unread-pip'), null);
+    assert.equal(doc.querySelector('.gtab[data-session-id="s-done"] .unread-pip'), null);
+
+    // Bug it catches (#4505 E2): activityPoll transitioning the active, focused, visible session from working -> done
+    // must acknowledge it before refreshing markers so .unread-pip does not stick.
+    sessions[1] = { ...sessions[1], agentState: 'working', agentDoneAt: '' };
+    await w.activityTimer.fn();
+    sessions[1] = { ...sessions[1], agentState: 'done', agentDoneAt: '2026-12-29T13:00:00Z' };
+    await w.activityTimer.fn();
+    assert.equal(doc.querySelector('.sitem[data-session-id="s-done"] .unread-pip'), null);
+    assert.equal(doc.querySelector('.gtab[data-session-id="s-done"] .unread-pip'), null);
+
+    // Bug it catches (#4505 E2): visibilitychange while refreshOnReturn is throttled must still clear .unread-pip.
+    hidden = false;
+    focused = false;
+    sessions[1] = { ...sessions[1], agentState: 'done', agentDoneAt: '2026-12-29T14:00:00Z' };
+    await w.activityTimer.fn();
+    assert.ok(doc.querySelector('.sitem[data-session-id="s-done"] .unread-pip'));
+    hidden = true;
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    hidden = false;
+    focused = true;
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    await settle();
+    assert.equal(doc.querySelector('.sitem[data-session-id="s-done"] .unread-pip'), null);
+
+    // Bug it catches (#4505 E11): hidden 0x0 iframe viewport inside an inactive Board tab must not clear .unread-pip
+    // even while document.hidden is false and document.hasFocus() is true.
+    Object.defineProperty(w, 'innerWidth', { configurable: true, writable: true, value: 0 });
+    Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 0 });
+    sessions[1] = { ...sessions[1], agentState: 'done', agentDoneAt: '2026-12-29T15:00:00Z' };
+    await w.activityTimer.fn();
+    assert.ok(doc.querySelector('.sitem[data-session-id="s-done"] .unread-pip'));
+    Object.defineProperty(w, 'innerWidth', { configurable: true, writable: true, value: 1280 });
+    Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 800 });
+    w.dispatchEvent(new w.Event('focus'));
+    await settle();
+    assert.equal(doc.querySelector('.sitem[data-session-id="s-done"] .unread-pip'), null);
+
+    // onTitleChange shows secondary live title subtitle without overwriting manual label.
+    const adapter = adapters.at(-1);
+    adapter.emitTitle('gap-analysis');
+    await settle();
+    const tabLabel = () => doc.querySelector('.gtab[data-session-id="s-done"] .gtab-sel').children[1].textContent;
+    assert.equal(tabLabel(), 'research (codex)');
+    assert.match(doc.querySelector('.sitem[data-session-id="s-done"] .sitem-live-title').textContent, /Live title: gap-analysis/);
+
+    // Inline rename updates label on success, and ignores stale answer after close/cancel.
+    doc.getElementById('more-menu').open = true;
+    doc.getElementById('more-menu').dispatchEvent(new w.Event('toggle'));
+    doc.getElementById('btn-more-rename').click();
+    assert.equal(doc.getElementById('rename-popover').hidden, false);
+    doc.getElementById('rename-input').value = 'research (renamed)';
+    doc.getElementById('form-rename').dispatchEvent(new w.Event('submit', { cancelable: true }));
+    await settle();
+    assert.equal(tabLabel(), 'research (renamed)');
+    assert.match(doc.querySelector('.sitem[data-session-id="s-done"] .sitem-live-title').textContent, /gap-analysis/);
+
+    // Transitioning s-done -> waiting emits compact "<session> needs input (<detail>)" without leaking agentNote.
+    const nextPoll = [
+      sessions[0],
+      { ...sessions[1], agentState: 'waiting', agentDetail: 'question', agentNote: 'SECRET_CMD_TOKEN' },
+    ];
+    w.DASH_TERM_STATUS.syncActivity({
+      unlocked: true,
+      unloading: false,
+      activeId: 's-wait',
+      splitIds: null,
+      tabs: new Map(),
+      sessions: nextPoll,
+    });
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0].body, 'research (renamed) needs input (question)');
+    assert.doesNotMatch(notes[0].body, /SECRET_CMD_TOKEN/);
+
+    // Stale rename response after Cancel must not mutate label.
+    let resolveRename;
+    renameDeferred = { promise: new Promise(r => { resolveRename = r; }) };
+    doc.getElementById('btn-more-rename').click();
+    doc.getElementById('rename-input').value = 'stale-name';
+    doc.getElementById('form-rename').dispatchEvent(new w.Event('submit', { cancelable: true }));
+    doc.getElementById('rename-cancel').click();
+    resolveRename(jsonResp({ sessionId: 's-done', label: 'stale-name' }));
+    await settle();
+    assert.equal(tabLabel(), 'research (renamed)');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4505 E4): switching the rename popover to another split pane while a rename POST is in flight
+// let the first pane's settlement close or write its error into the second pane's dialog.
+test('split-pane rename invalidates an in-flight request when opening rename for another pane', async () => {
+  const sessions = [
+    { id: 's-p1', cli: 'claude', label: 'pane one' },
+    { id: 's-p2', cli: 'codex', label: 'pane two' },
+  ];
+  const pending = [];
+  let ticketSeq = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map(s => ({ ...s })), targets: [], foremen: [] });
+      }
+      if (url === '/api/terms?state=1') return jsonResp({ sessions: sessions.map(s => ({ ...s })) });
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: `t-${++ticketSeq}` });
+      if (url === '/api/terms/rename') {
+        return new Promise((resolve) => pending.push(resolve));
+      }
+      return jsonResp({});
+    },
+  });
+  try {
+    const { doc, w } = page;
+    doc.querySelector('.sitem[data-session-id="s-p1"] .sitem-sel').click();
+    await settle();
+    doc.getElementById('btn-split').click();
+    await settle();
+    assert.equal(doc.querySelector('.pane-menu-btn'), null);
+    const openRename = (id) => {
+      doc.querySelector(`.pane[data-session-id="${id}"] .pane-act-menu`).click();
+      doc.getElementById('pane-menu-rename').click();
+    };
+    const submitRename = (val) => {
+      doc.getElementById('rename-input').value = val;
+      doc.getElementById('form-rename').dispatchEvent(new w.Event('submit', { cancelable: true }));
+    };
+
+    // Success of pane 1 after opening pane 2 must not close pane 2's dialog or rename pane 1.
+    openRename('s-p1');
+    submitRename('pane one new');
+    openRename('s-p2');
+    assert.equal(doc.getElementById('rename-popover').hidden, false);
+    assert.equal(doc.getElementById('rename-input').value, 'pane two');
+    pending[0](jsonResp({ sessionId: 's-p1', label: 'pane one new' }));
+    await settle();
+    assert.equal(doc.getElementById('rename-popover').hidden, false);
+    assert.equal(doc.getElementById('rename-input').value, 'pane two');
+    assert.equal(doc.getElementById('rename-error').hidden, true);
+    assert.equal(doc.querySelector('.gtab[data-session-id="s-p1"] .gtab-sel').children[1].textContent, 'pane one');
+
+    // Error of pane 2 after reopening pane 1 must not show inside pane 1's dialog.
+    submitRename('pane two new');
+    openRename('s-p1');
+    pending[1](jsonResp({ error: 'boom' }, 500));
+    await settle();
+    assert.equal(doc.getElementById('rename-popover').hidden, false);
+    assert.equal(doc.getElementById('rename-error').hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4505 F3): clicking a split pane's .pane-act-menu stops pointerdown propagation so the
+// document outside-click handler never closes #rename-popover, and closeOtherMenus left it open covering
+// #pane-menu and intercepting the first Escape press.
+test('opening split pane menu closes rename popover so Escape closes the menu', async () => {
+  const sessions = [
+    { id: 's-m1', cli: 'claude', label: 'pane one' },
+    { id: 's-m2', cli: 'codex', label: 'pane two' },
+  ];
+  let ticketSeq = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map(s => ({ ...s })), targets: [], foremen: [] });
+      }
+      if (url === '/api/terms?state=1') return jsonResp({ sessions: sessions.map(s => ({ ...s })) });
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: `t-${++ticketSeq}` });
+      return jsonResp({});
+    },
+  });
+  try {
+    const { doc, w } = page;
+    doc.querySelector('.sitem[data-session-id="s-m1"] .sitem-sel').click();
+    await settle();
+    doc.getElementById('btn-split').click();
+    await settle();
+    const menuBtn1 = doc.querySelector('.pane[data-session-id="s-m1"] .pane-act-menu');
+    const menuBtn2 = doc.querySelector('.pane[data-session-id="s-m2"] .pane-act-menu');
+    menuBtn1.click();
+    doc.getElementById('pane-menu-rename').click();
+    assert.equal(doc.getElementById('rename-popover').hidden, false);
+
+    // Match real browser event order: pointerdown is stopped by terminal-split.js before click opens #pane-menu.
+    menuBtn2.dispatchEvent(new w.Event('pointerdown', { bubbles: true }));
+    menuBtn2.click();
+    assert.equal(doc.getElementById('rename-popover').hidden, true);
+    assert.equal(doc.getElementById('pane-menu').hidden, false);
+    assert.equal(doc.activeElement, doc.getElementById('pane-menu-rename'));
+
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(doc.getElementById('pane-menu').hidden, true);
+    assert.equal(doc.activeElement, menuBtn2);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4505 E11): zooming one split pane hid the other pane while state.splitIds still listed both,
+// so activityPoll cleared the hidden pane's finished-turn .unread-pip.
+test('split-pane zoom keeps unread pip on hidden pane until restored', async () => {
+  const sessions = [
+    { id: 's-z1', cli: 'claude', label: 'pane one', agentState: 'working', agentDoneAt: '' },
+    { id: 's-z2', cli: 'codex', label: 'pane two', agentState: 'working', agentDoneAt: '' },
+  ];
+  let ticketSeq = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    setup: (w) => {
+      captureActivityTimer(w);
+      Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 800 });
+      Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => false });
+      Object.defineProperty(w.document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      w.document.hasFocus = () => true;
+    },
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map(s => ({ ...s })), targets: [], foremen: [] });
+      }
+      if (url === '/api/terms?state=1') return jsonResp({ sessions: sessions.map(s => ({ ...s })) });
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: `t-${++ticketSeq}` });
+      return jsonResp({});
+    },
+  });
+  try {
+    const { doc, w } = page;
+    doc.querySelector('.sitem[data-session-id="s-z1"] .sitem-sel').click();
+    await settle();
+    doc.getElementById('btn-split').click();
+    await settle();
+    for (const s of page.sockets) s.open();
+    await settle();
+    doc.querySelector('.pane[data-session-id="s-z1"] .pane-act-zoom').click();
+    await settle();
+    assert.equal(doc.querySelector('.pane[data-session-id="s-z2"]').hidden, true);
+
+    // Zoomed pane clears on poll; hidden pane must keep its unread pip.
+    sessions[0] = { ...sessions[0], agentState: 'done', agentDoneAt: '2026-12-29T16:00:00Z' };
+    sessions[1] = { ...sessions[1], agentState: 'done', agentDoneAt: '2026-12-29T16:00:01Z' };
+    await w.activityTimer.fn();
+    assert.equal(doc.querySelector('.sitem[data-session-id="s-z1"] .unread-pip'), null);
+    assert.ok(doc.querySelector('.sitem[data-session-id="s-z2"] .unread-pip'));
+    assert.ok(doc.querySelector('.gtab[data-session-id="s-z2"] .unread-pip'));
+
+    // Restoring zoom makes pane 2 visible and clears its unread pip immediately.
+    doc.querySelector('.pane[data-session-id="s-z1"] .pane-act-zoom').click();
+    await settle();
+    assert.equal(doc.querySelector('.sitem[data-session-id="s-z2"] .unread-pip'), null);
+    assert.equal(doc.querySelector('.gtab[data-session-id="s-z2"] .unread-pip'), null);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4505 E7): phone rail poll refresh appended .sitem-note onto horizontal .sitem-sel rows.
+test('phone rail rows omit .sitem-note across poll refreshes', async () => {
+  const sessions = [{ id: 's-ph', cli: 'claude', label: 'phone-s', agentState: 'working', agentNote: 'Bash: ls' }];
+  const page = await bootTerminalPage({
+    width: 390,
+    setup: captureActivityTimer,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map(s => ({ ...s })), targets: [], foremen: [] });
+      }
+      if (url === '/api/terms?state=1') return jsonResp({ sessions: sessions.map(s => ({ ...s })) });
+      return jsonResp({});
+    },
+  });
+  try {
+    const { doc, w } = page;
+    sessions[0] = { ...sessions[0], agentState: 'waiting', agentDetail: 'permission', agentNote: 'Bash: git push' };
+    await w.activityTimer.fn();
+    const row = doc.querySelector('#srail-list .sitem[data-session-id="s-ph"]');
+    assert.ok(row);
+    assert.equal(row.querySelector('.sitem-note'), null);
+    assert.equal(row.querySelector('.pane-pill'), null);
+    assert.equal(row.querySelector('.unread-pip'), null);
   } finally {
     page.close();
   }

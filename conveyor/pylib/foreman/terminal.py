@@ -4,6 +4,7 @@ import json
 import os
 import re
 import select
+import subprocess
 import sys
 from contextlib import contextmanager
 from pathlib import Path
@@ -186,20 +187,102 @@ def _term_state(state, detail=""):
         common.report_term_state("clear")
 
 
-def _prompt(sid, ready):
-    if ready:
-        _health(sid)
-    _band()
-    with _term_state("idle"):
-        while ready:
-            inputs = select.select([sys.stdin, ready], [], [], 1)[0]
-            if not common.holds(sid):
-                return ""
-            if ready in inputs and _signal(ready):
-                return None
-            if sys.stdin in inputs:
+def _bind_term(sid, cli=None, foreman_dir=None):
+    """Record or clear pane-scoped Foreman identity on conveyor-term tmux."""
+    if not (os.environ.get("TMUX") and os.environ.get("TMUX_PANE")):
+        return
+    script = os.path.join(os.path.dirname(common.CODE), "hooks", "term-state.sh")
+    if cli and foreman_dir:
+        argv = ["bash", script, "bind", "--session", sid, "--cli", cli, "--foreman-dir", foreman_dir]
+    else:
+        argv = ["bash", script, "unbind", "--session", sid]
+    try:
+        subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=2, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+_PASTE_START = "\x1b[200~"
+_PASTE_END = "\x1b[201~"
+_BRACKET_PASTE_ON = "\x1b[?2004h"
+_BRACKET_PASTE_OFF = "\x1b[?2004l"
+
+
+def _is_tty(stream):
+    fn = getattr(stream, "isatty", None)
+    return bool(callable(fn) and fn())
+
+
+def _consume_paste_line(text, in_paste):
+    """Strip bracketed-paste markers while tracking whether a paste continues past this line."""
+    out = []
+    pos = 0
+    while pos < len(text):
+        if in_paste:
+            end = text.find(_PASTE_END, pos)
+            if end == -1:
+                out.append(text[pos:])
                 break
-        return input().strip()
+            out.append(text[pos:end])
+            pos = end + len(_PASTE_END)
+            in_paste = False
+        else:
+            start = text.find(_PASTE_START, pos)
+            if start == -1:
+                out.append(text[pos:])
+                break
+            out.append(text[pos:start])
+            pos = start + len(_PASTE_START)
+            in_paste = True
+    return "".join(out), in_paste
+
+
+def _read_owner_input():
+    """Read one owner turn, keeping bracketed multiline pastes together as a single string."""
+    lines = []
+    in_paste = False
+    while True:
+        try:
+            raw = input()
+        except EOFError:
+            if not lines:
+                raise
+            break
+        cleaned, in_paste = _consume_paste_line(raw.replace("\r\n", "\n").replace("\r", "\n"), in_paste)
+        lines.append(cleaned)
+        if not in_paste:
+            break
+    return "\n".join(lines).strip()
+
+
+def _prompt(sid, ready):
+    try:
+        if ready:
+            _health(sid)
+        _band()
+        is_tty = _is_tty(sys.stdin) and _is_tty(sys.stdout)
+        with _term_state("idle"):
+            if is_tty:
+                sys.stdout.write(_BRACKET_PASTE_ON)
+                sys.stdout.flush()
+            try:
+                while ready:
+                    inputs = select.select([sys.stdin, ready], [], [], 1)[0]
+                    if not common.holds(sid):
+                        return ""
+                    if ready in inputs and _signal(ready):
+                        return None
+                    if sys.stdin in inputs:
+                        break
+                return _read_owner_input()
+            finally:
+                if is_tty:
+                    sys.stdout.write(_BRACKET_PASTE_OFF)
+                    sys.stdout.flush()
+    except KeyboardInterrupt:
+        print("\nCancelled.", flush=True)
+        return ""
 
 
 class _Modes:
@@ -257,38 +340,46 @@ def _turns(driver, reader, record, checks, parts, resume, ready, modes):
     retry = False
     wakes = _Wakes(ready)
     while common.holds(sid):
-        line = None if resume or retry or (wakes.notified and not message) else message or _prompt(sid, ready)
-        message = None
-        if not common.holds(sid):
-            break
-        if line == "/foreman off":
-            return start.off(sid)
-        if line == "" or (line and modes.command(sid, line)):
+        try:
+            line = None if resume or retry or (wakes.notified and not message) else message or _prompt(sid, ready)
+            message = None
+            if not common.holds(sid):
+                break
+            if line == "/foreman off":
+                return start.off(sid)
+            if line == "" or (line and modes.command(sid, line)):
+                continue
+            if line == "/clear":
+                if common.locked(_save, record, None):
+                    return 1
+                context.terminal_text(checks)
+                continue
+            native = record["nativeId"]
+            if not resume:
+                parts = context.terminal_text(checks)
+            prompt = parts["state"] + "\n" + (line or "")
+            mode = "Away rules for this turn:\n" + modes.rules if modes.away else "Away mode is off."
+            # A paused turn can refuse the signal before history.begin calls batch. Retry after owner input.
+            wake = line is None and not resume
+            if wake:
+                wakes.notified = False
+                wakes.deferred = True
+            with _term_state("working"):
+                try:
+                    step.turn(driver, prompt, reader, native, None if native else lambda value: _save(record, value),
+                              rules=parts["start"] + "\n" + parts["rules"] + "\n" + mode, owner=line, resume=resume,
+                              wake=wakes.batch if wake else None, check=wakes.check)
+                except picker.Message as exc:
+                    message = str(exc)
+            retry = wakes.deferred and not wake and not message
+            resume = None
+        except KeyboardInterrupt:
+            print("\nTurn cancelled.", flush=True)
+            message = None
+            resume = None
+            retry = False
+            wakes.deferred = False
             continue
-        if line == "/clear":
-            if common.locked(_save, record, None):
-                return 1
-            context.terminal_text(checks)
-            continue
-        native = record["nativeId"]
-        if not resume:
-            parts = context.terminal_text(checks)
-        prompt = parts["state"] + "\n" + (line or "")
-        mode = "Away rules for this turn:\n" + modes.rules if modes.away else "Away mode is off."
-        # A paused turn can refuse the signal before history.begin calls batch. Retry after owner input.
-        wake = line is None and not resume
-        if wake:
-            wakes.notified = False
-            wakes.deferred = True
-        with _term_state("working"):
-            try:
-                step.turn(driver, prompt, reader, native, None if native else lambda value: _save(record, value),
-                          rules=parts["start"] + "\n" + parts["rules"] + "\n" + mode, owner=line, resume=resume,
-                          wake=wakes.batch if wake else None, check=wakes.check)
-            except picker.Message as exc:
-                message = str(exc)
-        retry = wakes.deferred and not wake and not message
-        resume = None
     common.locked(common_claim.told, sid)
     print("This terminal no longer holds the Foreman role.", file=sys.stderr)
     return 1
@@ -363,13 +454,16 @@ def launch(cli, path, new, model=None, effort=None):
         if native and driver.exists(native, client.profile(cli)) is not True:
             raise step.Pause("Conversation missing from this profile. Start again with --new.")
         with common_claim.terminal_claim(cli, mark) as sid:
+            _bind_term(sid, cli, common.FD)
             if native:
                 print("Resume", flush=True)
             try:
                 return _session(driver, reader, {"mark": sid, "cli": cli, "root": root, "nativeId": native})
             except _Reload as move:
                 _reload(cli, sid, move, model=model, effort=effort)
-    except EOFError:
+            finally:
+                _bind_term(sid)
+    except (EOFError, KeyboardInterrupt):
         return 0
     except (OSError, RuntimeError, ValueError, step.Pause) as exc:
         print(f"foreman: {exc}", file=sys.stderr)

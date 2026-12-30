@@ -29,18 +29,22 @@
     Object.fromEntries(SEND_KEYS.map((item) => [item.label, item.bytes])),
   );
   const TOUCH_KEYS = Object.freeze([
-    Object.freeze({ id: 'Keyboard', label: 'Keyboard', bytes: null }),
-    Object.freeze({ id: 'Upload', label: 'Upload', bytes: null }),
+    Object.freeze({ id: 'Keyboard', label: 'KB', bytes: null }),
     Object.freeze({ id: 'Esc', label: 'Esc', bytes: '\x1b' }),
     Object.freeze({ id: 'Ctrl', label: 'Ctrl', bytes: null }),
+    Object.freeze({ id: 'CtrlC', label: '^C', bytes: '\x03' }),
     Object.freeze({ id: 'Tab', label: 'Tab', bytes: '\t' }),
-    Object.freeze({ id: 'Up', label: '↑', bytes: '\x1b[A' }),
-    Object.freeze({ id: 'Down', label: '↓', bytes: '\x1b[B' }),
-    Object.freeze({ id: 'Left', label: '←', bytes: '\x1b[D' }),
-    Object.freeze({ id: 'Right', label: '→', bytes: '\x1b[C' }),
-    Object.freeze({ id: 'Enter', label: 'Enter', bytes: '\r' }),
-    Object.freeze({ id: 'Copy', label: 'Copy', bytes: null }),
     Object.freeze({ id: 'Paste', label: 'Paste', bytes: null }),
+    Object.freeze({ id: 'More', label: 'More', bytes: null }),
+    Object.freeze({ id: 'Left', label: '←', bytes: '\x1b[D' }),
+    Object.freeze({ id: 'Down', label: '↓', bytes: '\x1b[B' }),
+    Object.freeze({ id: 'Up', label: '↑', bytes: '\x1b[A' }),
+    Object.freeze({ id: 'Right', label: '→', bytes: '\x1b[C' }),
+    Object.freeze({ id: 'Backspace', label: '⌫', bytes: '\x7f' }),
+    Object.freeze({ id: 'Upload', label: 'Upload', bytes: null }),
+    Object.freeze({ id: 'Enter', label: 'Enter', bytes: '\r' }),
+    Object.freeze({ id: 'ShiftTab', label: '⇧Tab', bytes: '\x1b[Z' }),
+    Object.freeze({ id: 'CtrlD', label: 'Ctrl+D', bytes: '\x04' }),
   ]);
   const TOUCH_KEY_MAP = Object.freeze(
     Object.fromEntries(TOUCH_KEYS.filter((k) => k.bytes !== null).map((k) => [k.id, k.bytes])),
@@ -154,17 +158,7 @@
   }
 
   function buildTermTheme(bg, fg) {
-    const background = typeof bg === 'string' ? bg.trim() : '';
-    const foreground = typeof fg === 'string' ? fg.trim() : '';
-    if (!background || !foreground) return null;
-    return {
-      background,
-      foreground,
-      cursor: foreground,
-      cursorAccent: background,
-      selectionBackground: foreground,
-      selectionForeground: background,
-    };
+    return window.CT_TERM_PREFS.buildTheme(bg, fg);
   }
 
   function readTermTheme(doc, win) {
@@ -203,7 +197,16 @@
     return {
       btnSplit: byId('btn-split'),
       srailBackdrop: byId('srail-backdrop'),
+      touchModStrip: byId('touch-mod-strip'),
+      touchModBadges: byId('touch-mod-badges'),
       touchBar: byId('touch-bar'),
+      touchMoreBackdrop: byId('touch-more-backdrop'),
+      touchMoreSheet: byId('touch-more-sheet'),
+      touchMoreDone: byId('touch-more-done'),
+      touchSizingSeg: byId('touch-sizing-seg'),
+      wideStrip: byId('wide-strip'),
+      wideStripCols: byId('wide-strip-cols'),
+      btnWideFit: byId('btn-wide-fit'),
       btnFind: byId('btn-find'),
       findBar: byId('find-bar'),
       findInput: byId('find-input'),
@@ -395,7 +398,7 @@
       const canRetry = info.kind === 'disconnected' || info.kind === 'error';
       ctx.els.btnReconnect.hidden = !(canRetry && info.showReconnect);
       ctx.els.btnUnlockReconnect.hidden = !(canRetry && info.showUnlock);
-      const canFresh = info.kind === 'exited' && ctx.actions.canStartFreshForeman(session);
+      const canFresh = info.kind === 'exited' && ctx.actions.canStartFresh(session);
       ctx.els.btnBannerNew.hidden = !canFresh;
       ctx.els.btnBannerNew.disabled = !canFresh || ctx.actions.isStartingFresh(session);
       ctx.els.btnBannerEnd.hidden = info.kind !== 'exited';
@@ -422,6 +425,7 @@
   }
 
   function shouldFocusTerminal(ctx) {
+    if (ctx.actions && typeof ctx.actions.isActiveChatMode === 'function' && ctx.actions.isActiveChatMode()) return false;
     return !isTouchViewport(window) || ctx.ui.keyboardOpen;
   }
 
@@ -449,25 +453,23 @@
 
   function resetTouch(ctx) {
     clearTouchSelection(ctx);
-    const changed = ctx.ui.ctrlArmed || ctx.ui.keyboardOpen;
-    ctx.ui.ctrlArmed = false;
+    const touchChanged = window.DASH_TERM_TOUCHBAR.resetTouchState(ctx);
+    const changed = touchChanged || ctx.ui.keyboardOpen;
     ctx.ui.keyboardOpen = false;
     if (changed) syncTouchBar(ctx);
   }
 
   function setCtrlArmed(ctx, on) {
-    const next = Boolean(on);
-    if (ctx.ui.ctrlArmed === next) return;
-    ctx.ui.ctrlArmed = next;
-    syncTouchBar(ctx);
+    window.DASH_TERM_TOUCHBAR.setModState(ctx, 'Ctrl', on ? 'once' : 'off', 0);
   }
 
   function syncTouchBar(ctx) {
-    const { state, ui } = ctx;
+    const { els, state, ui } = ctx;
+    const chatOpen = Boolean(ctx.actions && typeof ctx.actions.isActiveChatMode === 'function' && ctx.actions.isActiveChatMode());
+    if (els.shell) els.shell.classList.toggle('active-chat-open', chatOpen);
     const connected = isEntryConnected(activeEntryOf(state));
-    const enabled = connected && !isInputBlocked(ctx);
-    if (isInputBlocked(ctx)) clearTouchSelection(ctx);
-    if (!enabled && ui.ctrlArmed) ui.ctrlArmed = false;
+    const enabled = connected && !isInputBlocked(ctx) && !chatOpen;
+    if (isInputBlocked(ctx) || chatOpen) clearTouchSelection(ctx);
     if ((!enabled || !isTouchViewport(window)) && ui.keyboardOpen) ui.keyboardOpen = false;
     window.DASH_TERM_TOUCHBAR.renderTouchBar(ctx, enabled);
     syncAllInputModes(ctx);
@@ -500,6 +502,7 @@
     els.btnSplit.setAttribute('aria-pressed', String(splitOn));
     syncTouchBar(ctx);
     window.DASH_TERM_FIND.syncFindUi(ctx);
+    if (typeof ctx.actions.syncMoreMenu === 'function') ctx.actions.syncMoreMenu();
     const hasAttach = Boolean(session && entry && typeof session.attachCommand === 'string' && session.attachCommand);
     els.btnSbarAttach.hidden = !hasAttach;
     els.btnSbarDisconnect.hidden = !connected;
@@ -577,6 +580,7 @@
     if (!state.unlocked || !session) return;
     clearTouchSelection(ctx);
     if (els.sendkeyMenu.open) setSendkeyOpen(els, false);
+    if (typeof actions.closeMenus === 'function') actions.closeMenus();
     ui.historyOpen = true;
     els.historyOv.hidden = false;
     actions.syncPanesInert();
@@ -593,70 +597,25 @@
     if (!bytes || !isEntryConnected(entry)) return;
     ctx.actions.sendWsJson(entry, { type: 'userInput', data: bytes });
     setSendkeyOpen(ctx.els, false);
+    if (typeof ctx.actions.closeMenus === 'function') ctx.actions.closeMenus();
     ctx.actions.focusEntry(entry);
   }
 
-  function handleTouchKeyClick(ctx, ev) {
-    const btn = ev.target && ev.target.closest ? ev.target.closest('.touch-key') : null;
-    if (!btn || btn.disabled) return;
-    const id = btn.dataset.touchKey;
-    const entry = activeEntryOf(ctx.state);
-    if (!isEntryConnected(entry)) return;
-    if (id === 'Keyboard') {
-      const next = !ctx.ui.keyboardOpen;
-      setKeyboardOpen(ctx, next);
-      if (next) ctx.actions.focusEntry(entry);
-      else if (entry.adapter && typeof entry.adapter.blur === 'function') entry.adapter.blur();
-      return;
-    }
-    if (id === 'Ctrl') {
-      setCtrlArmed(ctx, !ctx.ui.ctrlArmed);
-      ctx.actions.focusEntry(entry);
-      return;
-    }
-    setCtrlArmed(ctx, false);
-    if (id === 'Upload') return window.DASH_TERM_UPLOAD.openFilePicker(ctx);
-    if (id === 'Copy') {
-      window.DASH_TERM_PASTE.handleTouchCopy(ctx);
-      return;
-    }
-    if (id === 'Paste') {
-      window.DASH_TERM_PASTE.handleTouchPaste(ctx);
-      return;
-    }
-    const bytes = touchBytesForKey(id);
-    if (!bytes) return;
-    ctx.actions.sendWsJson(entry, { type: 'userInput', data: bytes });
-    ctx.actions.focusEntry(entry);
+  function toggleKeyboard(ctx, entry) {
+    const next = !ctx.ui.keyboardOpen;
+    setKeyboardOpen(ctx, next);
+    if (next) ctx.actions.focusEntry(entry);
+    else if (entry.adapter && typeof entry.adapter.blur === 'function') entry.adapter.blur();
   }
 
-  function applyCtrlModifier(ctx, data) {
-    if (!ctx.ui.ctrlArmed) return data;
-    setCtrlArmed(ctx, false);
-    const mapped = ctrlByteForChar(data);
-    return mapped !== null ? mapped : data;
+  function isChatTarget(target) {
+    return Boolean(target && typeof target.closest === 'function' && target.closest('.pane-chat'));
   }
 
   function isEditableOutsidePanes(ctx, target) {
-    if (!target || ctx.els.paneHost.contains(target)) return false;
+    if (!target || (ctx.els.paneHost.contains(target) && !isChatTarget(target))) return false;
     const tag = target.tagName ? target.tagName.toUpperCase() : '';
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
-  }
-
-  function handleCtrlKeydown(ctx, ev) {
-    if (!ctx.ui.ctrlArmed || isInputBlocked(ctx)) return false;
-    if (ev.ctrlKey || ev.altKey || ev.metaKey) return false;
-    if (isEditableOutsidePanes(ctx, ev.target)) return false;
-    if (ctx.els.findBar && ctx.els.findBar.contains(ev.target)) return false;
-    const mapped = ctrlByteForChar(ev.key);
-    if (mapped === null) return false;
-    const entry = activeEntryOf(ctx.state);
-    if (!isEntryConnected(entry)) return false;
-    ev.preventDefault();
-    ev.stopPropagation();
-    setCtrlArmed(ctx, false);
-    ctx.actions.sendWsJson(entry, { type: 'userInput', data: mapped });
-    return true;
   }
 
   function openEndModal(ctx, sessionId) {
@@ -755,10 +714,12 @@
       ctx.actions.focusQuiet(ctx.els.sendkeySummary);
       return true;
     }
+    if (window.DASH_TERM_TOUCHBAR.handleEscape(ctx)) return true;
     if (ctx.ui.historyOpen) {
       closeHistory(ctx, true);
       return true;
     }
+    if (typeof ctx.actions.handleExtraEscape === 'function' && ctx.actions.handleExtraEscape()) return true;
     if (window.DASH_TERM_FIND.handleEscape(ctx)) return true;
     return false;
   }
@@ -792,12 +753,10 @@
       if (els.sendkeyMenu.open && !els.sendkeyMenu.contains(ev.target)) setSendkeyOpen(els, false);
     });
     els.panes.addEventListener('paste', (ev) => window.DASH_TERM_PASTE.handlePasteEvent(ctx, ev), true);
-    els.touchBar.addEventListener('mousedown', (ev) => {
-      if (!ctx.ui.keyboardOpen) return;
-      const btn = ev.target && ev.target.closest ? ev.target.closest('.touch-key') : null;
-      if (btn && !btn.disabled) ev.preventDefault();
+    window.DASH_TERM_TOUCHBAR.wireTouchBarEvents(ctx, {
+      toggleKeyboard: (entry) => toggleKeyboard(ctx, entry),
+      openHistory: () => openHistory(ctx),
     });
-    els.touchBar.addEventListener('click', (ev) => handleTouchKeyClick(ctx, ev));
     if (typeof window.matchMedia === 'function') {
       const mq = window.matchMedia('(pointer: coarse)');
       if (mq && typeof mq.addEventListener === 'function') {
@@ -806,18 +765,6 @@
         window.addEventListener('pagehide', () => mq.removeEventListener('change', onPointerChange), { once: true });
       }
     }
-  }
-
-  async function handleCopyAttach(ctx) {
-    const { state, actions } = ctx;
-    const session = activeSessionOf(state);
-    const cmd = session && typeof session.attachCommand === 'string' ? session.attachCommand : '';
-    if (!cmd) return;
-    if (!(await window.DASH_TERM_PASTE.writeClipboardText(cmd))) {
-      actions.showNotice(`Clipboard write is unavailable. Attach command: ${cmd}`, null, true);
-      return;
-    }
-    actions.showNotice('Copied attach command. Run it in a native terminal to share this session.');
   }
 
   async function handleBannerEnd(ctx) {
@@ -854,7 +801,9 @@
 
   function wireLifecycleEvents(ctx) {
     const { els, state, actions } = ctx;
-    els.btnSbarAttach.addEventListener('click', () => handleCopyAttach(ctx));
+    els.btnSbarAttach.addEventListener('click', () => {
+      if (typeof actions.copyAttachCommand === 'function') actions.copyAttachCommand();
+    });
     els.btnSbarDisconnect.addEventListener('click', () => {
       const entry = activeEntryOf(state);
       if (entry) actions.disconnectEntry(entry);
@@ -869,7 +818,7 @@
       if (entry) actions.retryEntry(entry);
     });
     els.btnUnlockReconnect.addEventListener('click', actions.openUnlockModal);
-    els.btnBannerNew.addEventListener('click', () => actions.startFreshForeman(activeSessionOf(state)));
+    els.btnBannerNew.addEventListener('click', () => actions.startFresh(activeSessionOf(state)));
     els.btnBannerEnd.addEventListener('click', () => handleBannerEnd(ctx));
     els.btnBannerClose.addEventListener('click', () => {
       const entry = activeEntryOf(state);
@@ -892,10 +841,17 @@
       searchQuery: '',
       searchCase: false,
       searchRegex: false,
+      searchResultsUnsub: null,
+      searchInvalidRegex: false,
+      searchResultReceived: false,
       endSessionId: null,
       pasteSessionId: null,
       killingIds: new Set(),
-      ctrlArmed: false,
+      ctrlState: 'off',
+      ctrlTapAt: 0,
+      altState: 'off',
+      altTapAt: 0,
+      moreOpen: false,
       keyboardOpen: false,
     };
   }
@@ -904,9 +860,12 @@
     const ctx = {
       els: deps.els,
       state: deps.state,
-      actions: deps.actions,
+      actions: null,
       ui: initialUiState(),
     };
+    ctx.actions = Object.assign({}, deps.actions, {
+      syncTouchBar: () => syncTouchBar(ctx),
+    });
     window.DASH_TERM_FIND.wireFindEvents(ctx);
     window.DASH_TERM_PASTEBOX.wirePasteBoxEvents(ctx);
     wireHistoryEvents(ctx);
@@ -921,6 +880,7 @@
       handleEscape: () => handleEscape(ctx),
       handleFindShortcut: (ev) => window.DASH_TERM_FIND.handleShortcut(ctx, ev),
       handlePasteShortcut: (ev) => window.DASH_TERM_PASTE.handlePasteShortcut(ctx, ev),
+      pasteClipboard: () => window.DASH_TERM_PASTE.handleTouchPaste(ctx),
       isHistoryOpen: () => ctx.ui.historyOpen,
       isKeyboardOpen: () => ctx.ui.keyboardOpen,
       historySessionId: () => ctx.ui.historySessionId,
@@ -933,8 +893,9 @@
         window.DASH_TERM_UPLOAD.resetUpload(ctx);
         resetTouch(ctx);
       },
-      applyCtrlModifier: (data) => applyCtrlModifier(ctx, data),
-      handleCtrlKeydown: (ev) => handleCtrlKeydown(ctx, ev),
+      applyCtrlModifier: (data) => window.DASH_TERM_TOUCHBAR.applyModifiers(ctx, data),
+      handleCtrlKeydown: (ev) => window.DASH_TERM_TOUCHBAR.handleModifierKeydown(ctx, ev),
+      handleHardwareKeydown: (ev) => window.DASH_TERM_TOUCHBAR.handleHardwareKeydown(ctx, ev, (on) => setKeyboardOpen(ctx, on)),
       handleWsMessage: (entry, ev) => window.DASH_TERM_WS.handleWsMessage(ctx, entry, ev),
       openExitedSession: (entry) => window.DASH_TERM_WS.openExitedSession(ctx, entry),
       reconcileClosedSession: (entry) => window.DASH_TERM_WS.reconcileClosedSession(ctx, entry),
@@ -977,6 +938,7 @@
     activeEntryOf,
     isEntryConnected,
     isInputBlocked,
+    isChatTarget,
     clearEntryTouchSelection,
     clearTouchSelection,
     shouldFocusTerminal,

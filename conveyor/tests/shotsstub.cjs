@@ -65,6 +65,10 @@ srv.on('upgrade', (req, sock) => {
         || (refused === 'data' && !fetchOn.has(s) && /\.html$/.test(new URL(u).pathname))) {
         log({ data: await (await fetch(new URL('/data.js', u))).text() });
       }
+      if (refused === 'api' && !fetchOn.has(s) && /\.html$/.test(new URL(u).pathname)) {
+        const ra = await fetch(new URL('/api/terms?state=1', u)), rm = await fetch(new URL('/plan/mockup?source=1', u));
+        log({ apiStatus: ra.status, apiBody: await ra.text(), mockupApiStatus: rm.status });
+      }
       const r = await fetch(u); log({ fetched: u, status: r.status, csp: r.headers.get('content-security-policy'), body: await r.text() });
       const o = `${new URL(u).origin}/other.html`; const r2 = await fetch(o); log({ fetched: o, status: r2.status });
     }

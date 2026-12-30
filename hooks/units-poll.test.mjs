@@ -9,7 +9,7 @@ import { FEED, FETCH, MAIN, PATHS, ROOT, SNAP, T, feedOf, flush, load } from './
 import { fetchedOf } from './units-fetch-lines.mjs'
 
 const { OLD_MAP_FETCH, boardOf, paneParts, parseFetch, tableText } = await import('./sources.ts')
-const { plain } = await import('./elements.ts')
+const { cols, plain } = await import('./elements.ts')
 
 const MAP1 = { state: 'running', done: 1, of: 4, started: null }
 const MAP2 = { state: 'running', done: 3, of: 4, started: null }
@@ -454,4 +454,60 @@ test('capabilities are cached per (fetch path, mtimeMs) and re-queried when mtim
   await fire(5000)
   assert.equal(calls, 2, 'changed mtimeMs did not re-query capabilities')
   assert.ok(asked.includes('stamp'), 'updated capabilities did not enable stamp')
+})
+
+const headState = raw => ({ now: T, ...boardOf(parseFetch(raw)), limit: null, fast: { state: 'unread' }, research: { state: 'none' } })
+const bandLines = (s, w) => {
+  const rows = paneParts(s, w, 0).top
+  const a = rows.findIndex(l => /^─+$/.test(plain(l)))
+  const b = rows.findIndex((l, i) => i > a && /^─+$/.test(plain(l)))
+  return rows.slice(a + 1, b)
+}
+
+test('the count band shows TO MERGE bold between WAITING and NEEDS YOU and wraps whole counts at 90, 46 and 24 columns', () => {
+  // Bug: paneBoard() passed only 4 counts, dropping prWait when BUILD MATRIX hid it under 51 columns; countBand()
+  // also sliced into 2+2 lines, which would cut off the fifth count or misplace it.
+  const belt = [1, 2, 3].map(issue => ({ card: `c${issue}`, issue, step: 'build' }))
+  const s = headState(fetchedOf({ ...SNAP, belt, health: { loop: true, building: 3, builderCap: 4, landingPr: { number: 4541, merged: null, cards: 35, carried: [] } } }))
+  const wide = bandLines(s, 90)
+  assert.deepEqual(wide.map(plain), ['3 ON BELT · 0 READY · 0 WAITING · 35 TO MERGE · 0 NEEDS YOU'])
+  assert.equal(wide[0].find(seg => seg.t === '35 TO MERGE')?.b, true)
+  for (const w of [46, 24]) {
+    const lines = bandLines(s, w).map(plain)
+    assert.ok(lines.every(l => cols(l) <= w), `width ${w} overflowed: ${JSON.stringify(lines)}`)
+    assert.deepEqual(lines.flatMap(l => l.split(' · ')), ['3 ON BELT', '0 READY', '0 WAITING', '35 TO MERGE', '0 NEEDS YOU'])
+  }
+  assert.deepEqual(bandLines(s, 46).map(plain), ['3 ON BELT · 0 READY · 0 WAITING · 35 TO MERGE', '0 NEEDS YOU'])
+  assert.deepEqual(bandLines(s, 24).map(plain), ['3 ON BELT · 0 READY', '0 WAITING · 35 TO MERGE', '0 NEEDS YOU'])
+})
+
+test('the count band shows TO MERGE when the belt is empty or the loop is paused or stopped', () => {
+  // Bug: gating TO MERGE on belt cards or a running loop would hide cards waiting in an open landing PR.
+  const pr = { number: 4541, merged: null, cards: 35, carried: [] }
+  const empty = headState(fetchedOf({ ...SNAP, health: { loop: true, landingPr: pr } }))
+  const paused = headState(fetchedOf({ ...SNAP, control: { mode: 'pause' }, health: { loop: false, landingPr: pr } }))
+  const stopped = headState(fetchedOf({ ...SNAP, control: { mode: 'stop' }, health: { loop: false, landingPr: pr } }))
+  for (const [label, s] of [['empty', empty], ['paused', paused], ['stopped', stopped]]) {
+    assert.ok(bandLines(s, 90).map(plain).join('\n').includes('35 TO MERGE'), `${label} hid TO MERGE`)
+  }
+})
+
+test('the count band sums TO MERGE across projects', () => {
+  // Bug: reading only the first loop's prWait would undercount cards waiting across multiple projects.
+  const a = { ...SNAP, health: { loop: true, landingPr: { number: 10, merged: null, cards: 3, carried: [] } } }
+  const b = { ...SNAP, health: { loop: true, landingPr: { number: 20, merged: null, cards: 4, carried: [] } } }
+  const s = headState(`paths\t/r/ws\t/r/home\tbookstore\nfast\tnone\nhost\tbuildbox\tssh\t0\nbookstore\t${JSON.stringify(a)}\noven\t${JSON.stringify(b)}\n`)
+  assert.deepEqual(bandLines(s, 90).map(plain), ['0 ON BELT · 0 READY · 0 WAITING · 7 TO MERGE · 0 NEEDS YOU'])
+})
+
+test('the count band omits TO MERGE when no landing PR is open or its count is 0 and keeps the 2+2 wrap', () => {
+  // Bug: showing `0 TO MERGE` or changing the 4-count wrap would alter the band when nothing waits for merge.
+  const none = headState(fetchedOf({ ...SNAP, health: { loop: true, landingPr: null } }))
+  const zero = headState(fetchedOf({ ...SNAP, health: { loop: true, landingPr: { number: 10, merged: null, cards: 0, carried: [] } } }))
+  const merged = headState(fetchedOf({ ...SNAP, health: { loop: true, landingPr: { number: 10, merged: new Date(T).toISOString(), cards: 5, carried: [] } } }))
+  for (const s of [none, zero, merged]) {
+    const line = bandLines(s, 90).map(plain).join('\n')
+    assert.equal(line, '0 ON BELT · 0 READY · 0 WAITING · 0 NEEDS YOU')
+    assert.deepEqual(bandLines(s, 31).map(plain), ['0 ON BELT · 0 READY', '0 WAITING · 0 NEEDS YOU'])
+  }
 })

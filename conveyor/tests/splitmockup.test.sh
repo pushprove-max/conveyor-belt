@@ -14,13 +14,19 @@ t_splitmockup() {
     splitcards c1-7 "$j" "$(jq -Rsc --argjson n 3 --argjson limit 3 --argjson retry false "$SPLITREAD | .slices" "$STUB/answer")" 1'
   [ "$RC" = 0 ] && [ -s "$STUB/ref" ] && ! grep -qx "# Approved mockup" "$STUB/ref" \
     || fail "prose alone added mockup criteria (exit $RC): $(cat "$T/$CASE/run.out")"
+  # Bug it catches (#4529): SPLITASKDONE omitted the shared sandbox-blocked runner and shots capture-width rule.
+  grep -qF 'host-only or sandbox-blocked runners' "$STUB/ref" &&
+    grep -qF 'systemd-run --user' "$STUB/ref" &&
+    grep -qF '1280px, 660px, 390px' "$STUB/ref" &&
+    grep -qF 'uncaptured viewport widths' "$STUB/ref" || fail "split prompt lacks shared sandbox/viewport rule"
   jq -e '.cards | length == 2 and all(.[]; .body | contains("Mockup: stored (inherited from #7)") | not)' "$ST/testactions/cards.json" >/dev/null \
     || fail "local slices claimed a missing mockup"
   mkdir -p "$ST/mockups" && echo '<main>Cards</main>' > "$ST/mockups/7.html" || fail "store mockup"
   fx_in 'splitcheck c1-7 7'
   [ "$RC" = 1 ] && grep -qx '# Approved mockup' "$STUB/prompt" &&
     grep -q 'every UI slice.*visual parity.*doneWhen' "$STUB/prompt" &&
-    grep -q '<worktree>.mockup.html' "$STUB/prompt" || fail "missing UI parity rule: $(cat "$T/$CASE/run.out")"
+    grep -q '<worktree>.mockup.html' "$STUB/prompt" &&
+    grep -qF 'captures only 1280px, 660px, 390px; do not require uncaptured viewport widths' "$STUB/prompt" || fail "missing UI parity or capture-width rule: $(cat "$T/$CASE/run.out")"
   jq -se --arg p "$parity" 'length == 2 and all(.[]; .body | contains("Mockup: stored (inherited from #7)") and
     (split("## Done when\n")[1] | contains("- " + $p)))' "$STUB/filed" >/dev/null || fail "split lost the mockup or its parity item"
   fx_in 'cardmockup "$STUB/wt" "$(jq -sr ".[0].number" "$STUB/filed")" "$(head -1 "$STUB/filed")"'

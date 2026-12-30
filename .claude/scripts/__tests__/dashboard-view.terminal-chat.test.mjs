@@ -1,0 +1,1063 @@
+// SPDX-License-Identifier: Apache-2.0
+// jsdom tests for the live Chat transcript overlay, [Chat | Terminal] toggles, Cmd/Ctrl+Shift+J,
+// mobile passive attach, cursor polling, safe-DOM Markdown/diffs/diagrams, and inline images/lightbox.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { bootTerminalPage, jsonResp, installFakeTimers } from './dashboard-view.terminal-helpers.mjs';
+import { settle } from './dashboard-view.helpers.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const DASH = path.join(HERE, '..', '..', 'dashboard');
+const readDash = (rel) => fs.readFileSync(path.join(DASH, rel), 'utf8');
+
+function sessionRow(overrides = {}) {
+  return {
+    id: 'ct-001',
+    kind: 'lane-fast',
+    repo: 'demo-repo',
+    label: 'demo-repo (claude)',
+    cli: 'claude',
+    owner: 'owner',
+    attachedCount: 1,
+    cols: 120,
+    rows: 36,
+    dead: false,
+    chatSupported: true,
+    agentState: 'idle',
+    ...overrides,
+  };
+}
+
+function makeChatRouter({ sessions, chatReplies = [] }) {
+  let chatIdx = 0;
+  return (url, opts) => {
+    if (url === '/api/terms') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] });
+    }
+    if (url === '/api/terms/ticket' && opts?.method === 'POST') {
+      return jsonResp({ ticket: 'tk-1' });
+    }
+    if (String(url).includes('/chat?')) {
+      const reply = chatReplies[Math.min(chatIdx, chatReplies.length - 1)] || { source: 'claude', cursor: 'c1', reset: false, events: [] };
+      chatIdx += 1;
+      return typeof reply === 'function' ? reply(url) : jsonResp(reply);
+    }
+    return jsonResp({}, 404);
+  };
+}
+
+function loadLinksHelper(w) {
+  // Reuse the real CT_TERM link/URL helpers while keeping bootTerminalPage's fake adapter spy.
+  const fakeCT = w.CT_TERM;
+  for (const file of [
+    'parts/ct-term-osc52.js',
+    'parts/ct-term-search.js',
+    'parts/ct-term-status.js',
+    'parts/ct-term-links.js',
+    'parts/ct-term-prefs.js',
+    'parts/ct-term-webgl.js',
+    'parts/ct-term.js',
+  ]) {
+    w.eval(readDash(file));
+  }
+  const realCT = w.CT_TERM;
+  w.CT_TERM = Object.freeze({
+    ...realCT,
+    createTermAdapter: fakeCT.createTermAdapter,
+  });
+}
+
+// Bug it catches (#4514 slice 1): toggle leaked onto plain shells, hid on eligible CLIs/Foreman,
+// failed to toggle per pane in Split, or dropped the WebSocket/adapter across Cmd/Ctrl+Shift+J.
+test('toggle visibility by session eligibility, Split independence, Cmd/Ctrl+Shift+J, and reload persistence', async () => {
+  const sessions = [
+    sessionRow({ id: 'ct-claude', cli: 'claude', label: 'claude-s', chatSupported: true }),
+    sessionRow({ id: 'ct-codex', cli: 'codex', label: 'codex-s', chatSupported: true }),
+    sessionRow({ id: 'ct-open', cli: 'opencode', label: 'opencode-s', chatSupported: true }),
+    sessionRow({ id: 'ct-agy', cli: 'antigravity', label: 'agy-s', chatSupported: true }),
+    sessionRow({ id: 'ct-fm', kind: 'foreman', cli: 'codex', label: 'foreman-s', chatSupported: true }),
+    sessionRow({ id: 'ct-sh', kind: 'shell-local', cli: 'shell-local', label: 'plain shell', chatSupported: false }),
+  ];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({ sessions, chatReplies: [{ cursor: 'c1', reset: false, events: [] }] }),
+    setup: loadLinksHelper,
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    const toggle = doc.getElementById('view-toggle');
+    for (const sid of ['ct-claude', 'ct-codex', 'ct-open', 'ct-agy', 'ct-fm']) {
+      doc.querySelector(`#srail-list .sitem[data-session-id="${sid}"]`).click();
+      await settle();
+      await settle();
+      assert.equal(toggle.hidden, false, `eligible session ${sid} must show desktop Chat toggle`);
+    }
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-sh"]').click();
+    await settle();
+    assert.equal(toggle.hidden, true, 'plain shell must hide desktop Chat toggle');
+
+    // Back to Claude, toggle via Ctrl+Shift+J on Linux and verify WS + adapter stay mounted.
+    Object.defineProperty(w.navigator, 'platform', { configurable: true, value: 'Linux x86_64' });
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-claude"]').click();
+    await settle();
+    await settle();
+    const wsBefore = sockets[0];
+    const adapterBefore = adapters[0];
+    const closedBefore = wsBefore.closed;
+    w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'J', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    assert.equal(doc.querySelector('.pane[data-session-id="ct-claude"]').classList.contains('is-chat-open'), true);
+    assert.equal(sockets[0], wsBefore);
+    assert.equal(wsBefore.closed, closedBefore, 'WebSocket must not close on Chat toggle');
+    assert.equal(adapterBefore.disposed, false, 'adapter must not dispose on Chat toggle');
+    assert.deepEqual(adapterBefore.surfaceHiddenCalls.at(-1), true, 'WebGL surface parks on Chat open');
+    const saved = JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1'));
+    assert.equal(saved.viewMode, 'chat', 'device viewMode persists in localStorage');
+    assert.equal(saved.chatByCli.claude, 'chat');
+
+    // Split mode exposes per-pane toggles and lets pane 1 stay Chat while pane 2 stays Terminal.
+    doc.getElementById('btn-split').click();
+    await settle();
+    await settle();
+    assert.equal(toggle.hidden, true, 'toolbar toggle hides in Split mode');
+    const pane1 = doc.querySelector('.pane[data-session-id="ct-claude"]');
+    const pane2 = doc.querySelector('.pane[data-session-id="ct-codex"]');
+    assert.equal(pane1.querySelector('.pane-view-toggle').hidden, false);
+    assert.equal(pane2.querySelector('.pane-view-toggle').hidden, false);
+    pane2.querySelector('.pane-view-toggle button[data-view-mode="terminal"]').click();
+    await settle();
+    assert.equal(pane1.classList.contains('is-chat-open'), true);
+    assert.equal(pane2.classList.contains('is-chat-open'), false);
+  } finally {
+    page.close();
+  }
+
+  // Reload with persisted viewMode: 'chat' restores Chat automatically, including Board-embedded desktop.
+  const reloaded = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({ sessions: [sessions[0]], chatReplies: [{ cursor: 'c1', reset: false, events: [] }] }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      Object.defineProperty(w, 'self', { configurable: true, value: {} });
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+    },
+  });
+  try {
+    assert.equal(reloaded.doc.getElementById('term-shell').classList.contains('embedded'), true);
+    reloaded.doc.querySelector('#srail-list .sitem[data-session-id="ct-claude"]').click();
+    await settle();
+    await settle();
+    assert.equal(reloaded.doc.getElementById('view-toggle').hidden, false, 'embedded desktop shows Chat toggle');
+    assert.equal(reloaded.doc.querySelector('.pane[data-session-id="ct-claude"]').classList.contains('is-chat-open'), true);
+    // Bug E7: mounting in persisted Chat mode must pass surfaceHidden so WebGL is never allocated then disposed.
+    assert.equal(reloaded.adapters[0].mountOpts.surfaceHidden, true, 'persisted Chat mounts with surfaceHidden: true');
+  } finally {
+    reloaded.close();
+  }
+});
+
+// Bug it catches (#4514 slice 1): mobile Chat opened non-passively with Fit sizing and 0 viewers,
+// shrinking shared desktop tmux dimensions.
+test('mobile 390px Chat shows compact toggle, hides touch bar, and attaches passively with ?passive=1', async () => {
+  const session = sessionRow({ id: 'ct-mob', attachedCount: 0, cols: 120, rows: 36, chatSupported: true });
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events: [] }] }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ mobileSizing: 'fit', viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-mob"]').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('mobile-view-toggle').hidden, false);
+    assert.equal(doc.getElementById('view-toggle').hidden, true);
+    assert.equal(doc.getElementById('term-shell').classList.contains('active-chat-open'), true);
+    // Bug E4: passive wide-pan strip and .is-wide stay hidden in mobile Chat, and CSS hides .mod-strip.
+    assert.equal(doc.getElementById('wide-strip').hidden, true, 'wide-strip must stay hidden above mobile Chat');
+    assert.equal(doc.querySelector('.pane[data-session-id="ct-mob"]').classList.contains('is-wide'), false);
+    assert.match(readDash('terminal.css'), /\.shell-app\.active-chat-open\s+\.mod-strip\s*\{[^}]*display:\s*none/);
+    assert.doesNotMatch(readDash('terminal.css'), /\.touch-mod-strip/);
+    assert.ok(sockets.length >= 1);
+    assert.match(sockets[0].url, /\?passive=1$/, 'mobile Chat must attach passively even under Fit sizing');
+    const resizeMsgs = sockets[0].sent.filter((m) => typeof m === 'string' && m.includes('"type":"resize"'));
+    assert.equal(resizeMsgs.length, 0, 'mobile Chat must not send resize frames');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4514 slice 1): cursor polling ran while hidden, used wrong idle/working cadence,
+// failed to refresh immediately on visibility return, or failed to replace on reset: true.
+test('visible Chat polls by cursor (1.5s working / 5s idle), pauses when hidden, refreshes on return, and merges/resets', async () => {
+  const session = sessionRow({ id: 'ct-poll', agentState: 'working', chatSupported: true });
+  const replies = [
+    { cursor: 'c1', reset: false, events: [{ id: 't1', kind: 'tool', rev: 1, tool: 'read_file', input: { Path: 'a.js' }, status: 'pending' }] },
+    // Bug E2: incremental rev-2 tool completion omits tool/input (matching _merge_tool_event); merge must preserve rev-1 metadata.
+    { cursor: 'c2', reset: false, events: [{ id: 't1', kind: 'tool', rev: 2, tool: '', input: null, output: 'ok', status: 'ok' }] },
+    { cursor: 'c3', reset: true, events: [{ id: 'm1', kind: 'assistant', rev: 1, text: 'reset transcript' }] },
+  ];
+  let timers;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({ sessions: [session], chatReplies: replies }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      timers = installFakeTimers(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+    },
+  });
+  try {
+    const { w, doc, calls } = page;
+    const chatCalls = () => calls.filter((c) => String(c.url).includes('/chat?'));
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-poll"]').click();
+    await settle();
+    await settle();
+    assert.match(chatCalls()[0].url, /\/api\/terms\/ct-poll\/chat\?tail=1$/);
+    const workingTimer = timers.timers.find((t) => !t.cleared && !t.ran && t.ms === 1500);
+    assert.ok(workingTimer, 'working session must schedule ~1.5s poll');
+
+    // Fire 1.5s poll -> sends cursor=c1, merges rev 2 over rev 1.
+    workingTimer.ran = true;
+    workingTimer.fn();
+    await settle();
+    await settle();
+    assert.match(chatCalls()[1].url, /cursor=c1$/);
+    assert.equal(doc.querySelector('.chat-tool-status').textContent, 'ok');
+    assert.equal(doc.querySelector('.chat-tool-name').textContent, 'read_file', 'rev-2 merge must keep rev-1 tool name');
+    assert.equal(doc.querySelector('.chat-tool-target').textContent, 'a.js', 'rev-2 merge must keep rev-1 tool target');
+    assert.match(doc.querySelector('details.chat-tools summary').textContent, /Read 1 file/, 'rev-2 merge must keep summary category');
+
+    // Switch session idle -> schedules 5s poll (programStatus idle on connected socket).
+    session.agentState = 'idle';
+    page.sockets[0].open();
+    page.adapters[0].emitProgramStatus({ state: 'idle', label: 'done' });
+    Object.defineProperty(w.document, 'hidden', { configurable: true, value: true });
+    Object.defineProperty(w.document, 'visibilityState', { configurable: true, value: 'hidden' });
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    const countWhileHidden = chatCalls().length;
+    timers.flush(10000);
+    await settle();
+    assert.equal(chatCalls().length, countWhileHidden, 'hidden tab must not poll');
+
+    // Visibility return refreshes immediately and handles reset: true replacement.
+    Object.defineProperty(w.document, 'hidden', { configurable: true, value: false });
+    Object.defineProperty(w.document, 'visibilityState', { configurable: true, value: 'visible' });
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    await settle();
+    await settle();
+    assert.equal(chatCalls().length, countWhileHidden + 1, 'visibility return triggers immediate refresh');
+    assert.match(doc.querySelector('.chat-stream').textContent, /reset transcript/);
+    assert.equal(doc.querySelectorAll('.chat-tool-item').length, 0, 'reset: true replaces previous events');
+    assert.ok(timers.timers.some((t) => !t.cleared && !t.ran && t.ms === 5000), 'idle session must schedule ~5s poll');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4514 slice 1): XSS via HTML tags, unsafe javascript:/data: links, broken table scroll,
+// missing Copy code, unlinked path:line, unisolated Mermaid/termaid, or ungrouped/uncolored tool diffs.
+test('Chat renders safe DOM Markdown, tables, Copy code, links, isolated diagrams, thinking/tool diffs, images, and lightbox', async () => {
+  const copied = [];
+  const events = [
+    {
+      id: 'u1',
+      kind: 'user',
+      rev: 1,
+      text: "Check '/tmp/conveyor-term-uploads/ct-md/my shot.png'",
+    },
+    { id: 'th1', kind: 'thinking', rev: 1, durationSec: 5, text: 'Comparing transcript formats\nline two' },
+    { id: 'tl1', kind: 'tool', rev: 1, tool: 'read_file', input: { Path: 'src/a.js' }, status: 'ok' },
+    { id: 'tl2', kind: 'tool', rev: 1, tool: 'read_file', input: { Path: 'src/b.js' }, status: 'ok' },
+    {
+      id: 'tl3',
+      kind: 'tool',
+      rev: 1,
+      tool: 'edit_file',
+      input: { Path: 'src/a.js', Target: 'oldLine()', Replacement: 'newLine()\nextraLine()' },
+      status: 'ok',
+    },
+    // Bug E5: Codex apply_patch (raw string) and Claude MultiEdit (lowercase edits) must produce diffs and counts.
+    {
+      id: 'tl3b',
+      kind: 'tool',
+      rev: 1,
+      tool: 'apply_patch',
+      input: '*** Begin Patch\n*** Update File: src/p.js\n@@\n-before\n+after1\n+after2\n*** End Patch',
+      status: 'ok',
+    },
+    {
+      id: 'tl3c',
+      kind: 'tool',
+      rev: 1,
+      tool: 'MultiEdit',
+      input: { file_path: 'src/m.js', edits: [{ old_string: 'x', new_string: 'y' }, { old_string: 'p\nq', new_string: 'r' }] },
+      status: 'ok',
+    },
+    { id: 'tl4', kind: 'tool', rev: 1, tool: 'run_command', input: { CommandLine: 'npm test' }, output: 'ok', status: 'ok' },
+    {
+      id: 'a1',
+      kind: 'assistant',
+      rev: 1,
+      text: [
+        '## Summary',
+        'Literal HTML <script>alert(1)</script> and <img src=x onerror=alert(1)> stay text.',
+        'Links: [ok](https://example.com/docs) and [bad](javascript:alert(1)) and [data](data:text/html,hi) and src/a.js:42.',
+        // Bug E6: link labels containing file paths, inline-code paths, URLs, or image paths must not nest <a> or <button>.
+        'Nested: [src/a.js:42](src/a.js:42) and [`src/a.js:42`](src/a.js:42) and [https://example.com](https://example.com) and [docs/reconnect-bench.svg](https://example.com).',
+        '',
+        '- [x] Checked',
+        '- [ ] Pending',
+        '',
+        '| CLI | Source |',
+        '| --- | --- |',
+        '| Claude | jsonl |',
+        '',
+        '```javascript',
+        'console.log("hi");',
+        '```',
+        '',
+        '```diff',
+        '@@ -1,1 +1,1 @@',
+        '-old',
+        '+new',
+        '```',
+        '',
+        '```mermaid',
+        'graph LR; A-->B;',
+        '```',
+        '',
+        '```termaid',
+        'flowchart TD; X-->Y;',
+        '```',
+        '',
+        '![Chart](docs/reconnect-bench.svg)',
+      ].join('\n'),
+    },
+  ];
+  const session = sessionRow({ id: 'ct-md', chatSupported: true });
+  const page = await bootTerminalPage({
+    width: 1280,
+    clipboard: { writeText: async (t) => { copied.push(t); } },
+    fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-md"]').click();
+    await settle();
+    await settle();
+
+    const stream = doc.querySelector('.chat-stream');
+    // Safe DOM: no injected script or broken onerror img element.
+    assert.equal(stream.querySelectorAll('script').length, 0);
+    assert.equal(stream.querySelectorAll('img[onerror]').length, 0);
+    assert.match(stream.textContent, /<script>alert\(1\)<\/script>/);
+
+    // Links: http(s) safe, javascript:/data: NOT rendered as <a>, path:line opens file viewer.
+    const links = [...stream.querySelectorAll('a')];
+    assert.ok(links.some((a) => a.href === 'https://example.com/docs' && a.rel === 'noopener noreferrer'));
+    assert.ok(!links.some((a) => /^javascript:|^data:/i.test(a.getAttribute('href') || '')));
+    const fileLink = links.find((a) => a.textContent === 'src/a.js:42');
+    assert.ok(fileLink);
+    assert.equal(fileLink.getAttribute('href'), '/api/terms/ct-md/file?path=src%2Fa.js&line=42#L42');
+    assert.equal(stream.querySelectorAll('a a').length, 0, 'Markdown links must not nest <a> elements');
+    assert.equal(stream.querySelectorAll('a button').length, 0, 'Markdown links must not nest <button> elements');
+
+    // GFM table inside scroll wrapper.
+    assert.ok(stream.querySelector('.chat-table-wrap > table.chat-table'));
+
+    // Language-tagged fence + Copy code + colored diff fence.
+    const jsFence = stream.querySelector('.chat-code[data-lang="javascript"]');
+    assert.ok(jsFence);
+    const copyBtn = jsFence.querySelector('.chat-copy-btn');
+    copyBtn.click();
+    await settle();
+    assert.deepEqual(copied, ['console.log("hi");']);
+    assert.equal(copyBtn.textContent, 'Copied');
+    assert.ok(stream.querySelector('.chat-code[data-lang="diff"] .chat-diff-add'));
+    assert.ok(stream.querySelector('.chat-code[data-lang="diff"] .chat-diff-del'));
+
+    // Isolated Mermaid and termaid blocks.
+    assert.equal(stream.querySelector('.chat-diagram[data-diagram="mermaid"]').dataset.isolated, 'true');
+    assert.equal(stream.querySelector('.chat-diagram[data-diagram="termaid"]').dataset.isolated, 'true');
+
+    // Thinking fold and grouped consecutive tool runs with diff counts (edit_file + apply_patch + MultiEdit).
+    assert.match(stream.querySelector('details.chat-thinking summary').textContent, /Thought for 5s/);
+    const toolFold = stream.querySelector('details.chat-tools');
+    assert.match(toolFold.querySelector('summary').textContent, /Read 2 files · Edited 3 files · Ran 1 command/);
+    assert.match(toolFold.querySelector('.chat-diff-add').textContent, /\+6/);
+    assert.match(toolFold.querySelector('.chat-diff-del').textContent, /-5/);
+    assert.equal(toolFold.querySelectorAll('.chat-diff').length, 3, 'edit_file, apply_patch, and MultiEdit all render diffs');
+
+    // Inline uploaded image thumbnail in user bubble + agent-referenced image card.
+    const thumb = stream.querySelector('.chat-ububble .chat-thumb');
+    assert.ok(thumb);
+    assert.equal(
+      thumb.querySelector('img').getAttribute('src'),
+      '/api/terms/ct-md/file?path=%2Ftmp%2Fconveyor-term-uploads%2Fct-md%2Fmy%20shot.png',
+    );
+    const card = stream.querySelector('.chat-abubble .chat-img-card');
+    assert.ok(card);
+    assert.equal(
+      card.querySelector('img').getAttribute('src'),
+      '/api/terms/ct-md/file?path=docs%2Freconnect-bench.svg',
+    );
+
+    // Lightbox open and dismissal via Close, backdrop, and Escape.
+    const lb = doc.getElementById('chat-lightbox');
+    thumb.click();
+    assert.equal(lb.hidden, false);
+    assert.equal(doc.getElementById('chat-lightbox-img').getAttribute('src'), thumb.querySelector('img').getAttribute('src'));
+    doc.getElementById('chat-lightbox-close').click();
+    assert.equal(lb.hidden, true);
+    card.click();
+    assert.equal(lb.hidden, false);
+    lb.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    assert.equal(lb.hidden, true);
+    card.click();
+    assert.equal(lb.hidden, false);
+    w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(lb.hidden, true);
+
+    // Bug E3: Copy code must report 'Copy failed' when clipboard rejects or is unavailable.
+    Object.defineProperty(w.navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async () => { throw new Error('denied'); } },
+    });
+    copyBtn.disabled = false;
+    copyBtn.click();
+    await settle();
+    await settle();
+    assert.equal(copyBtn.textContent, 'Copy failed', 'rejected clipboard write must not report Copied');
+    Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: undefined });
+    copyBtn.click();
+    await settle();
+    await settle();
+    assert.equal(copyBtn.textContent, 'Copy failed', 'missing clipboard must not report Copied');
+  } finally {
+    page.close();
+  }
+});
+
+function makeInteractiveChatRouter({ sessions, chatReplies = [], onSend, onStop, onUpload }) {
+  let chatIdx = 0;
+  return (url, opts) => {
+    const sUrl = String(url);
+    if (sUrl === '/api/terms') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] });
+    }
+    if (sUrl === '/api/terms/ticket' && opts?.method === 'POST') {
+      return jsonResp({ ticket: 'tk-1' });
+    }
+    if (sUrl.includes('/chat/send') && opts?.method === 'POST') {
+      const body = opts.body ? JSON.parse(opts.body) : {};
+      return onSend ? onSend(sUrl, body) : jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%1' });
+    }
+    if (sUrl.includes('/chat/stop') && opts?.method === 'POST') {
+      const body = opts.body ? JSON.parse(opts.body) : {};
+      return onStop ? onStop(sUrl, body) : jsonResp({ ok: true, key: 'Escape', paneId: '%1' });
+    }
+    if (sUrl.endsWith('/upload') && opts?.method === 'POST') {
+      return onUpload ? onUpload(sUrl, opts) : jsonResp({ path: `/tmp/conveyor-term-uploads/ct-1/${decodeURIComponent(opts.headers['X-File-Name'])}` });
+    }
+    if (sUrl.includes('/chat?')) {
+      const reply = chatReplies[Math.min(chatIdx, chatReplies.length - 1)] || { source: 'claude', paneId: '%1', cursor: 'c1', reset: false, events: [] };
+      chatIdx += 1;
+      return typeof reply === 'function' ? reply(sUrl) : jsonResp(reply);
+    }
+    return jsonResp({}, 404);
+  };
+}
+
+// Bug it catches (#4514 slice 2): Enter sent during IME composition, Shift+Enter sent instead of
+// inserting newline, mobile Chat left the 7x2 touch bar visible, or typing/pasting in the composer
+// leaked into xterm behind the Chat cover.
+test('composer IME/Shift+Enter/Enter rules, 390px mobile touch bar hiding, and paste/focus isolation', async () => {
+  const sent = [];
+  const sessions = [sessionRow({ id: 'ct-comp', cli: 'claude', label: 'foreman (claude)', agentState: 'idle' })];
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [{ source: 'claude', paneId: '%7', cursor: 'c1', reset: false, events: [{ id: 'u1', kind: 'user', text: 'hi' }] }],
+      onSend: (url, body) => {
+        sent.push({ url, body });
+        return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%7' });
+      },
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+    },
+  });
+  try {
+    const { w, doc, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-comp"]').click();
+    await settle();
+    await settle();
+
+    const shell = doc.getElementById('term-shell');
+    const input = doc.querySelector('.chat-input');
+    assert.ok(input, 'composer textarea must render in Chat mode');
+    assert.equal(shell.classList.contains('active-chat-open'), true, 'mobile Chat hides terminal touch bar');
+    assert.equal(input.readOnly, false, 'mobile Chat uses native editable keyboard');
+    assert.equal(input.getAttribute('inputmode'), null, 'mobile Chat must not suppress OS keyboard');
+    assert.equal(doc.querySelector('.chat-attach-btn').textContent, '+ Photo / File');
+    assert.equal(doc.querySelector('.chat-passive-note').hidden, false, 'mobile passive note shows in Chat');
+
+    // Multiline text paste inside composer must NOT paste into xterm.
+    const pastesBefore = adapters[0].pasteCalls.length;
+    const textPaste = new w.Event('paste', { bubbles: true, cancelable: true });
+    textPaste.clipboardData = { files: [], items: [], getData: (t) => (t === 'text/plain' ? 'line1\nline2' : '') };
+    input.dispatchEvent(textPaste);
+    assert.equal(textPaste.defaultPrevented, false, 'plain text paste stays native in composer');
+    assert.equal(adapters[0].pasteCalls.length, pastesBefore, 'composer paste must not leak to terminal');
+
+    // IME isComposing and legacy keyCode 229 must not submit.
+    input.value = '日本語';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+    const ev229 = new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    Object.defineProperty(ev229, 'keyCode', { value: 229 });
+    input.dispatchEvent(ev229);
+    await settle();
+    assert.equal(sent.length, 0, 'IME composition Enter must not send');
+
+    // Shift+Enter must not submit.
+    const shiftEnter = new w.KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(shiftEnter);
+    await settle();
+    assert.equal(shiftEnter.defaultPrevented, false, 'Shift+Enter keeps native newline');
+    assert.equal(sent.length, 0);
+
+    // Plain Enter sends text + paneId and clears draft on success.
+    input.value = 'line1\nline2';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const enter = new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    input.dispatchEvent(enter);
+    await settle();
+    await settle();
+    assert.equal(enter.defaultPrevented, true);
+    assert.deepEqual(sent, [{ url: '/api/terms/ct-comp/chat/send', body: { text: 'line1\nline2', attachments: [], paneId: '%7' } }]);
+    assert.equal(input.value, '', 'draft clears after successful send');
+
+    // Flipping to Term restores the touch bar.
+    doc.querySelector('#mobile-view-toggle button[data-view-mode="terminal"]').click();
+    await settle();
+    assert.equal(shell.classList.contains('active-chat-open'), false, 'switching to Term restores touch bar');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4514 slice 2): Chat uploads pasted into tmux immediately instead of staging
+// removable pills with image thumbnails, dropped paths on send, broke Terminal immediate paste,
+// or swallowed failed/cancelled send responses by clearing the draft.
+test('file picker, drag-drop, and clipboard image staging submit together via /chat/send; Terminal still pastes immediately', async () => {
+  const sent = [];
+  let sendMode = 'fail';
+  const sessions = [
+    sessionRow({ id: 'ct-att', cli: 'claude', label: 'chat-s', agentState: 'idle' }),
+    sessionRow({ id: 'ct-term', cli: 'shell-local', kind: 'shell-local', label: 'shell-s', chatSupported: false }),
+  ];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [{ source: 'claude', paneId: '%3', cursor: 'c1', reset: false, events: [] }],
+      onUpload: (_url, opts) => jsonResp({ path: `/tmp/conveyor-term-uploads/ct-att/${decodeURIComponent(opts.headers['X-File-Name'])}` }),
+      onSend: (_url, body) => {
+        sent.push(body);
+        if (sendMode === 'fail') return jsonResp({ error: 'tmux busy' }, 409);
+        if (sendMode === 'cancel') return jsonResp({ ok: true, submitted: false, cancelled: true, reason: 'stopped' });
+        return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%3' });
+      },
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-att"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // 1. File picker stages a removable pill with an image thumbnail.
+    const fileInput = doc.querySelector('.chat-attach-input');
+    let clicked = false;
+    fileInput.click = () => { clicked = true; };
+    doc.querySelector('.chat-attach-btn').click();
+    assert.equal(clicked, true, '+ Attach opens the chat file picker');
+    const shotFile = new w.File(['pngdata'], 'screen shot.png', { type: 'image/png' });
+    Object.defineProperty(fileInput, 'files', { configurable: true, get: () => [shotFile] });
+    fileInput.dispatchEvent(new w.Event('change'));
+    await settle();
+    await settle();
+
+    // 2. Drag-and-drop onto Chat pane stages (never pastes to xterm).
+    const dropEv = new w.Event('drop', { bubbles: true, cancelable: true });
+    dropEv.dataTransfer = { types: ['Files'], files: [new w.File(['txt'], 'notes.txt', { type: 'text/plain' })], items: [] };
+    doc.querySelector('.pane[data-session-id="ct-att"] .chat-stream').dispatchEvent(dropEv);
+    await settle();
+    await settle();
+
+    // 3. Clipboard image paste inside composer stages with normalized name.
+    const input = doc.querySelector('.chat-input');
+    const imgBlob = new w.Blob(['img'], { type: 'image/png' });
+    const pasteEv = new w.Event('paste', { bubbles: true, cancelable: true });
+    pasteEv.clipboardData = { files: [imgBlob], items: [] };
+    input.dispatchEvent(pasteEv);
+    assert.equal(pasteEv.defaultPrevented, true);
+    await settle();
+    await settle();
+
+    assert.equal(adapters[0].pasteCalls.length, 0, 'Chat staging must never paste into tmux');
+    const pills = [...doc.querySelectorAll('.chat-pill')];
+    assert.equal(pills.length, 3, 'picker + drop + clipboard image all stage as pills');
+    assert.equal(
+      pills[0].querySelector('img.chat-pill-thumb').getAttribute('src'),
+      '/api/terms/ct-att/file?path=%2Ftmp%2Fconveyor-term-uploads%2Fct-att%2Fscreen%20shot.png',
+    );
+    assert.equal(pills[2].querySelector('.chat-pill-name').textContent, 'clipboard.png');
+
+    // Remove the middle pill (notes.txt).
+    pills[1].querySelector('.chat-pill-rm').click();
+    assert.equal(doc.querySelectorAll('.chat-pill').length, 2, 'removing a pill drops it from draft');
+
+    // Failed send keeps draft and attachments and shows inline error.
+    input.value = 'Check this shot';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('.chat-comp-err').hidden, false);
+    assert.match(doc.querySelector('.chat-comp-err').textContent, /tmux busy/);
+    assert.equal(input.value, 'Check this shot', 'failed send preserves draft');
+    assert.equal(doc.querySelectorAll('.chat-pill').length, 2, 'failed send preserves pills');
+
+    // Cancelled send reports cancelled reason and keeps draft.
+    sendMode = 'cancel';
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    await settle();
+    assert.match(doc.querySelector('.chat-comp-err').textContent, /cancelled/i);
+    assert.equal(input.value, 'Check this shot');
+
+    // Successful send submits text + raw unquoted paths together and clears draft/pills.
+    sendMode = 'ok';
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    await settle();
+    assert.deepEqual(sent.at(-1), {
+      text: 'Check this shot',
+      attachments: [
+        '/tmp/conveyor-term-uploads/ct-att/screen shot.png',
+        '/tmp/conveyor-term-uploads/ct-att/clipboard.png',
+      ],
+      paneId: '%3',
+    });
+    assert.equal(input.value, '');
+    assert.equal(doc.querySelectorAll('.chat-pill').length, 0);
+
+    // Terminal mode drop still pastes immediately.
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-term"]').click();
+    await settle();
+    sockets[1].open();
+    const termDrop = new w.Event('drop', { bubbles: true, cancelable: true });
+    termDrop.dataTransfer = { types: ['Files'], files: [new w.File(['ok'], 'term.txt', { type: 'text/plain' })], items: [] };
+    doc.querySelector('.pane[data-session-id="ct-term"] .gcanvas').dispatchEvent(termDrop);
+    await settle();
+    await settle();
+    assert.deepEqual(adapters[1].pasteCalls, ['/tmp/conveyor-term-uploads/ct-att/term.txt ']);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4514 slice 2): working state failed to swap Send->Queue and show Stop,
+// queue allowed duplicate auto-sends on settle, or auto-sent during waiting approval prompts.
+test('working state swaps to Queue + Stop, supports Edit/Cancel/Send now, and auto-sends once on settle', async () => {
+  const sent = [];
+  const stops = [];
+  const sessions = [sessionRow({ id: 'ct-q', cli: 'claude', label: 'q-s', agentState: 'working' })];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [{ source: 'claude', paneId: '%5', cursor: 'c1', reset: false, events: [] }],
+      onSend: (_url, body) => {
+        sent.push(body);
+        return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%5' });
+      },
+      onStop: (_url, body) => {
+        stops.push(body);
+        return jsonResp({ ok: true, key: 'Escape', paneId: '%5' });
+      },
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+    },
+  });
+  try {
+    const { doc, w, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-q"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // Queue + Stop visible while working.
+    assert.equal(doc.querySelector('.chat-submit-btn').textContent, 'Queue');
+    assert.equal(doc.querySelector('.chat-stop-btn').hidden, false);
+
+    // Stop posts to /chat/stop with paneId.
+    doc.querySelector('.chat-stop-btn').click();
+    await settle();
+    await settle();
+    assert.deepEqual(stops, [{ paneId: '%5' }]);
+
+    // Queue one follow-up.
+    const input = doc.querySelector('.chat-input');
+    input.value = 'First follow-up';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    assert.equal(doc.querySelector('.chat-queue').hidden, false);
+    assert.match(doc.querySelector('.chat-queue-text').textContent, /First follow-up/);
+    assert.equal(sent.length, 0, 'queuing while working must not send immediately');
+
+    // Edit -> Save updates queued follow-up.
+    doc.querySelector('.chat-queue-edit').click();
+    const editInput = doc.querySelector('.chat-queue-input');
+    assert.equal(editInput.value, 'First follow-up');
+    editInput.value = 'Edited follow-up';
+    doc.querySelector('.chat-queue-save').click();
+    assert.match(doc.querySelector('.chat-queue-text').textContent, /Edited follow-up/);
+
+    // Cancel clears the queued card.
+    doc.querySelector('.chat-queue-cancel').click();
+    assert.equal(doc.querySelector('.chat-queue').hidden, true);
+
+    // Queue again and steer immediately with Send now.
+    input.value = 'Steer now';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    doc.querySelector('.chat-queue-send').click();
+    await settle();
+    await settle();
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].text, 'Steer now');
+    assert.equal(doc.querySelector('.chat-queue').hidden, true);
+
+    // Queue again and transition working -> waiting (OSC 7501 'blocked'; must NOT send) -> done (auto-sends ONCE).
+    input.value = 'After settle';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    adapters[0].emitProgramStatus({ state: 'blocked' });
+    await settle();
+    assert.equal(doc.querySelector('.chat-stop-btn').hidden, true, 'blocked/waiting is no longer working');
+    assert.equal(sent.length, 1, 'must not auto-send during waiting approval prompt');
+    adapters[0].emitProgramStatus({ state: 'done' });
+    adapters[0].emitProgramStatus({ state: 'idle' });
+    await settle();
+    await settle();
+    assert.equal(sent.length, 2, 'queued follow-up sends exactly once on settle after waiting');
+    assert.equal(sent[1].text, 'After settle');
+    assert.equal(doc.querySelector('.chat-queue').hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4514 slice 2): streaming updates or image loads jumped away from bottom or
+// snapped back after explicit upward user scroll; Split panes shared tail-follow state.
+test('per-pane tail-follow stays pinned through streaming and image loads, detaches on upward scroll, resumes with ↓ Latest', async () => {
+  let timers;
+  let pollN = 0;
+  const sessions = [
+    sessionRow({ id: 'ct-t1', cli: 'claude', label: 't1', agentState: 'working' }),
+    sessionRow({ id: 'ct-t2', cli: 'codex', label: 't2', agentState: 'idle' }),
+  ];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [
+        () => {
+          pollN += 1;
+          if (pollN === 1) {
+            return jsonResp({ source: 'claude', paneId: '%1', cursor: 'c1', reset: false, events: [{ id: 'a1', kind: 'assistant', text: '![chart](docs/a.svg)' }] });
+          }
+          return jsonResp({ source: 'claude', paneId: '%1', cursor: `c${pollN}`, reset: false, events: [{ id: `a${pollN}`, kind: 'assistant', text: `chunk ${pollN}` }] });
+        },
+      ],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      timers = installFakeTimers(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat', codex: 'chat' } }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-t1"]').click();
+    await settle();
+    await settle();
+
+    const stream = doc.querySelector('.pane[data-session-id="ct-t1"] .chat-stream');
+    const latest = doc.querySelector('.pane[data-session-id="ct-t1"] .chat-latest-btn');
+    let sh = 600;
+    let st = 0;
+    Object.defineProperties(stream, {
+      scrollHeight: { configurable: true, get: () => sh },
+      clientHeight: { configurable: true, get: () => 200 },
+      scrollTop: { configurable: true, get: () => st, set: (v) => { st = v; } },
+    });
+
+    // Image load while pinned keeps stream anchored to new bottom.
+    sh = 900;
+    const img = stream.querySelector('img');
+    assert.ok(img, 'image element must exist for load check');
+    img.dispatchEvent(new w.Event('load', { bubbles: false }));
+    assert.equal(st, 900, 'non-bubbling img load keeps tail-follow pinned');
+    assert.equal(latest.hidden, true);
+
+    // Explicit upward scroll detaches and shows ↓ Latest.
+    st = 300;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(latest.hidden, false, 'upward scroll shows ↓ Latest pill');
+
+    // Streaming poll arrives while detached: must NOT jump back to bottom.
+    sh = 1200;
+    timers.flush(1500);
+    await settle();
+    await settle();
+    assert.equal(st, 300, 'detached pane must not jump on streaming update');
+    assert.equal(latest.hidden, false);
+
+    // Click ↓ Latest resumes tail-follow and jumps to bottom.
+    latest.click();
+    assert.equal(st, 1200, '↓ Latest jumps to bottom');
+    assert.equal(latest.hidden, true, '↓ Latest hides once pinned');
+
+    // Enter Split and verify second pane's ↓ Latest stays independent.
+    doc.getElementById('btn-split').click();
+    await settle();
+    await settle();
+    const latest2 = doc.querySelector('.pane[data-session-id="ct-t2"] .chat-latest-btn');
+    st = 400;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(latest.hidden, false, 'pane 1 detaches');
+    assert.equal(latest2.hidden, true, 'pane 2 remains pinned independently');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (E1/E2/E3): renderQueue() wiped unsaved edits and stole focus on polls/typing;
+// syncAgentState() sent queued follow-ups during reconnect or dropped wasWorking while editing, errored, or reconnecting;
+// capture-phase Escape ignored isComposing and sent /chat/stop or closed queue edit mode.
+test('queue edit survives polls/input, auto-sends after settle during edit or disconnect, and ignores IME Escape', async () => {
+  const sent = [];
+  const stops = [];
+  let timers;
+  const session = sessionRow({ id: 'ct-reg', cli: 'claude', label: 'reg-s', agentState: 'working' });
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions: [session],
+      chatReplies: [{ source: 'claude', paneId: '%9', cursor: 'c1', reset: false, events: [] }],
+      onSend: (_url, body) => {
+        sent.push(body);
+        return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%9' });
+      },
+      onStop: (_url, body) => {
+        stops.push(body);
+        return jsonResp({ ok: true, key: 'Escape', paneId: '%9' });
+      },
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      timers = installFakeTimers(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-reg"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // E3: IME Escape in working .chat-input must not post /chat/stop.
+    const input = doc.querySelector('.chat-input');
+    input.focus();
+    const imeEsc = new w.KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(imeEsc);
+    const imeEsc229 = new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    Object.defineProperty(imeEsc229, 'keyCode', { value: 229 });
+    input.dispatchEvent(imeEsc229);
+    await settle();
+    assert.equal(stops.length, 0, 'IME Escape in composer must not trigger /chat/stop');
+
+    // E1: Unsaved queue edit and focus survive composer input and 1.5s poll.
+    input.value = 'Queued note';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    doc.querySelector('.chat-queue-edit').click();
+    const editInput = doc.querySelector('.chat-queue-input');
+    editInput.value = 'Edited unsaved';
+    input.focus();
+    input.value = 'Next draft';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(doc.activeElement, input, 'typing in composer must not lose focus to queue edit');
+    timers.flush(1500);
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('.chat-queue-input'), editInput, 'poll must reuse queue edit input');
+    assert.equal(editInput.value, 'Edited unsaved', 'poll must not discard unsaved queue edit');
+
+    // E3: IME Escape in .chat-queue-input must not close edit mode.
+    editInput.focus();
+    editInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }));
+    assert.ok(doc.querySelector('.chat-queue-input'), 'IME Escape must keep queue edit open');
+
+    // E2 (edit mode): agent settles while editing, then Save auto-sends edited text once.
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    assert.equal(sent.length, 0, 'settled agent must wait while queue is in edit mode');
+    doc.querySelector('.chat-queue-save').click();
+    await settle();
+    await settle();
+    assert.equal(sent.length, 1, 'saving queue edit after settle must auto-send once');
+    assert.equal(sent[0].text, 'Edited unsaved');
+
+    // E2 (disconnect/error): queue while working, poll during WS error and 1006 reconnect, then reconnect -> sends once.
+    const chatPollCount = () => page.calls.filter((c) => String(c.url).includes('/chat?')).length;
+    const sbarState = doc.getElementById('sbar-state');
+    adapters[0].emitProgramStatus({ state: 'working' });
+    await settle();
+    input.value = 'After reconnect';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    sockets[0].dispatchEvent(new Event('error'));
+    assert.equal(sbarState.textContent, 'Error', 'WS error must move entry into error state');
+    const pollsBeforeError = chatPollCount();
+    timers.flush(5000);
+    await settle();
+    await settle();
+    assert.ok(chatPollCount() > pollsBeforeError, 'idle poll must run syncAgentState while errored');
+    assert.equal(sent.length, 1, 'must not auto-send while errored');
+    sockets[0].close(1006, 'drop');
+    assert.equal(sbarState.textContent, 'Reconnecting…', '1006 drop while unlocked must enter reconnecting state');
+    session.agentState = 'done';
+    await settle();
+    await settle();
+    const pollsBeforeDrop = chatPollCount();
+    timers.flush(5000);
+    await settle();
+    await settle();
+    assert.ok(chatPollCount() > pollsBeforeDrop, 'idle poll must run syncAgentState while reconnecting');
+    assert.ok(sockets[1], 'reconnect timer must open a replacement socket');
+    assert.equal(sockets[1].readyState, 0, 'replacement socket must still be connecting before open()');
+    assert.equal(sent.length, 1, 'must not auto-send while reconnecting before replacement socket opens');
+    sockets[1].open();
+    adapters[0].emitProgramStatus({ state: 'done' });
+    await settle();
+    await settle();
+    assert.equal(sent.length, 2, 'must auto-send once after reconnecting from transient drop');
+    assert.equal(sent[1].text, 'After reconnect');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (E4/E5): contextmenu intercepted right-clicks inside .pane-chat instead of leaving
+// the native menu; renderPills() recreated every img.chat-pill-thumb on keystrokes and 1.5s polls.
+test('Chat preserves native contextmenu and reuses attachment pill thumbnail nodes across renders', async () => {
+  let timers;
+  const sessions = [
+    sessionRow({ id: 'ct-ctx', cli: 'claude', label: 'ctx-s', agentState: 'working' }),
+    sessionRow({ id: 'ct-raw', cli: 'shell-local', kind: 'shell-local', label: 'raw-s', chatSupported: false }),
+  ];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [{ source: 'claude', paneId: '%2', cursor: 'c1', reset: false, events: [] }],
+      onUpload: (_url, opts) => jsonResp({ path: `/tmp/conveyor-term-uploads/ct-ctx/${decodeURIComponent(opts.headers['X-File-Name'])}` }),
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      timers = installFakeTimers(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-ctx"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // E4: right-click inside Chat composer leaves native contextmenu alone.
+    const input = doc.querySelector('.chat-input');
+    const chatMenuEv = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 });
+    input.dispatchEvent(chatMenuEv);
+    assert.equal(chatMenuEv.defaultPrevented, false, 'Chat contextmenu must not be prevented');
+    assert.equal(doc.getElementById('term-ctx-menu').hidden, true, 'terminal menu must stay hidden in Chat');
+
+    // E5: thumbnail img stays the exact same node across composer typing, 1.5s poll, and sibling removal.
+    const dropEv = new w.Event('drop', { bubbles: true, cancelable: true });
+    dropEv.dataTransfer = {
+      types: ['Files'],
+      files: [
+        new w.File(['a'], 'first.png', { type: 'image/png' }),
+        new w.File(['b'], 'second.png', { type: 'image/png' }),
+      ],
+      items: [],
+    };
+    doc.querySelector('.pane[data-session-id="ct-ctx"] .chat-stream').dispatchEvent(dropEv);
+    await settle();
+    await settle();
+    const secondImg = doc.querySelectorAll('img.chat-pill-thumb')[1];
+    assert.ok(secondImg, 'second attachment thumbnail must exist');
+    input.value = 'typing';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    timers.flush(1500);
+    await settle();
+    await settle();
+    assert.equal(doc.querySelectorAll('img.chat-pill-thumb')[1], secondImg, 'keystrokes and polls must not recreate pill img');
+    doc.querySelectorAll('.chat-pill-rm')[0].click();
+    assert.equal(doc.querySelectorAll('img.chat-pill-thumb').length, 1);
+    assert.equal(doc.querySelector('img.chat-pill-thumb'), secondImg, 'removing first pill keeps second pill img mounted');
+
+    // Terminal mode still opens the custom contextmenu.
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-raw"]').click();
+    await settle();
+    sockets[1].open();
+    const termMenuEv = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 });
+    doc.querySelector('.pane[data-session-id="ct-raw"] .gcanvas').dispatchEvent(termMenuEv);
+    assert.equal(termMenuEv.defaultPrevented, true, 'Terminal contextmenu opens custom menu');
+    assert.equal(doc.getElementById('term-ctx-menu').hidden, false);
+  } finally {
+    page.close();
+  }
+});

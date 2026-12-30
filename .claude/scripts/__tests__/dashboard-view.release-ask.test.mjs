@@ -3,8 +3,8 @@
 // the next one. The panel's rules that use no page: dashboard-logic.release.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, full, cases, act, settle, next, clone, cssAt } from './dashboard-view.helpers.mjs';
-import { telemetryPage } from './dashboard-view.ct2-helpers.mjs';
+import { deliver, full, cases, act, settle, next, clone, cssAt, iso, T0, panel } from './dashboard-view.helpers.mjs';
+import { telemetryPage, v2, showAt, shown, coreOf, flat, $, two } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -302,4 +302,185 @@ test('Release: an open Release reusing a passed suite marks Full suite done and 
   assert.ok(prog.querySelector('.fact-bar'), 'Test files measure must keep its progress bar');
   assert.equal(s2.querySelector('[data-figure="suite-mode"]')?.textContent, 'Runs its test files in parallel',
     'mode line must stay "Runs its test files" while the open Release reuses the suite');
+});
+
+// Two projects fixture for Show-filter checks across Release, Diff Scan, Presets, Self-heals and all registered panels.
+function twoProjectsData({ sampleReleases = true, widgetReleases = true } = {}) {
+  const d = two(), p = d.panels;
+  const withOther = (part) => {
+    const o = clone(part.data);
+    o.repo = 'widgetshop';
+    part.data.repos = ['sample', 'widgetshop'];
+    part.data.others = { widgetshop: o };
+    return o;
+  };
+  withOther(p.board);
+  p.rules.data.presets = { file: 'presets.json', unread: null, skipped: [], here: null, presets: [
+    { id: 'solo', name: 'Solo', from: null, version: 1, what: 'One card.', builtin: false, set: { cap: 1 } },
+    { id: 'bash', name: 'Bug bash', from: null, version: 1, what: 'Many cards.', builtin: false, set: { cap: 8 } },
+  ] };
+  const wRules = withOther(p.rules);
+  p.rules.data.control.preset = { id: 'solo', version: 1, set: { cap: 1 }, at: iso(T0) };
+  wRules.control.preset = { id: 'bash', version: 1, set: { cap: 8 }, at: iso(T0) };
+  withOther(p.tests);
+  withOther(p.bench);
+  p.machine.data.foremen = [
+    { role: 'foreman', projects: ['sample'], state: 'running', pid: 1 },
+    { role: 'foreman', projects: ['widgetshop'], state: 'running', pid: 2 },
+  ];
+  const sampleRel = p.release.data.records[0];
+  sampleRel.release.releases = sampleReleases;
+  sampleRel.release.patternWarnings = { sha: sampleRel.release.head, baseTag: 'v1.2.0', count: 1,
+    items: [{ kind: 'pattern', id: 'sample-warn', severity: 'P2', file: 'src/sample.js', line: 10, summary: 'sample warning' }] };
+  const widgetRel = clone(sampleRel);
+  widgetRel.repo = 'widgetshop';
+  widgetRel.url = 'https://github.com/example/widgetshop-app';
+  widgetRel.release.releases = widgetReleases;
+  widgetRel.release.patternWarnings = { sha: widgetRel.release.head, baseTag: 'v2.0.0', count: 1,
+    items: [{ kind: 'trap', id: 'widgetshop-warn', severity: 'P1', file: 'src/widgetshop.js', line: 20, summary: 'widgetshop warning' }] };
+  p.release.data.records.unshift(widgetRel);
+  p.needs.data.cards.blocked.push({ ...clone(p.needs.data.cards.blocked[0]), repo: 'widgetshop', card: 'cw-1', issue: 101, title: 'Widgetshop block' });
+  p.landed.data.cards.push({ ...clone(p.landed.data.cards[0]), repo: 'widgetshop', card: 'cw-4', issue: 104, title: 'Widgetshop landed' });
+  p.declined.data.lines.push({ ...clone(p.declined.data.lines[0]), repo: 'widgetshop', id: 'dw-1', card: 'cw-5', issue: 105 });
+  p.declined.data.heals = [
+    { repo: 'sample', entries: [{ id: 'hs1', repo: 'sample', kind: 'cleanup', area: 'ui', place: 'a.js:1', count: 1 }] },
+    { repo: 'widgetshop', entries: [
+      { id: 'hw1', repo: 'widgetshop', kind: 'cleanup', area: 'api', place: 'b.js:1', count: 1 },
+      { id: 'hw2', repo: 'widgetshop', kind: 'cleanup', area: 'api', place: 'b.js:2', count: 1 },
+    ] },
+  ];
+  p.declined.data.healsSummary = { active: 3, byRepo: { sample: 1, widgetshop: 2 } };
+  p.health.data.records.push({ ...clone(p.health.data.records[0]), repo: 'widgetshop' });
+  p.health.data.limits.push({ ...clone(p.health.data.limits[0]), repo: 'widgetshop' });
+  p.lanes.data.records.push({ ...clone(p.lanes.data.records[0]), repo: 'widgetshop' });
+  p.cost.data.cards.perCard.push({ ...clone(p.cost.data.cards.perCard[0]), repo: 'widgetshop', card: 'cw-6', issue: 106, title: 'Widgetshop cost' });
+  p.metrics.data.records.push({ ...clone(p.metrics.data.records[0]), repo: 'widgetshop' });
+  p.metrics.data.cards.push({ ...clone(p.metrics.data.cards[0]), repo: 'widgetshop', card: 'cw-7', issue: 107, title: 'Widgetshop metric' });
+  return d;
+}
+
+// Bug it catches (#4539): Release and Diff Scan kept projects: 'each', showing the excluded project when Show picked
+// one project, and showing the other project when the picked project did not release with Conveyor.
+test('Show filter: Release and Diff Scan show only the picked project, sort at All projects, and say when one does not release', () => {
+  const d = twoProjectsData();
+  const w = v2({ query: '?tab=overview&view=release' });
+  deliver(w, d);
+  // All projects: both projects are drawn, and psort=1 sorts them by project name.
+  assert.deepEqual(Array.from(panel(w, 'release').querySelectorAll('.release-record'), (el) => el.dataset.project), ['widgetshop', 'sample']);
+  coreOf(w).setProjectSort(true);
+  assert.deepEqual(Array.from(panel(w, 'release').querySelectorAll('.release-record'), (el) => el.dataset.project), ['sample', 'widgetshop']);
+  // Show at sample: no widgetshop text on Release or Diff Scan.
+  showAt(w, 'sample');
+  assert.doesNotMatch(panel(w, 'release').textContent, /widgetshop/i);
+  assert.match(panel(w, 'release').textContent, /sample/);
+  const scan = shown(w, 'release-diffscan');
+  assert.doesNotMatch(scan.textContent, /widgetshop/i);
+  assert.match(scan.textContent, /sample-warn/);
+  assert.equal(panel(w, 'release-diffscan').querySelector('.panel-count')?.textContent || $(w, '#page-title + .panel-count').textContent, '1 warning');
+  // Show at a project that does not release: exact sentence and no other project shown.
+  const dNoRel = twoProjectsData({ sampleReleases: false, widgetReleases: true });
+  next(w, dNoRel);
+  assert.match(flat(panel(w, 'release-diffscan')), /sample does not release with Conveyor\./);
+  assert.doesNotMatch(panel(w, 'release-diffscan').textContent, /widgetshop/i);
+  const rel = shown(w, 'release');
+  assert.match(flat(rel), /sample does not release with Conveyor\./);
+  assert.doesNotMatch(rel.textContent, /widgetshop/i);
+});
+
+// Bug it catches (#4539): #release-notes and Push & Checks release links left ?project= pointing at the excluded
+// project, so opening the target project's release notes showed the wrong project.
+test('Show filter: #release-notes and Push & Checks release link switch Show to the target project', async () => {
+  const d = twoProjectsData();
+  d.panels.release.data.records[0].release.drafts = ['2.1.0'];
+  d.panels.release.data.records[0].release.next = '2.1.0';
+  const w = v2({ query: '?tab=overview&view=release&project=sample&notesOf=widgetshop&notes=2.1.0#release-notes' });
+  w.notesBody = () => ({ text: 'Widget notes.', source: 'draft' });
+  deliver(w, d);
+  await settle(); await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('project'), 'widgetshop');
+  assert.ok(panel(w, 'release').querySelector('.release-record[data-project="widgetshop"] #release-notes'));
+  assert.doesNotMatch(panel(w, 'release').textContent, /sample-warn|\bsample\b/);
+
+  // Push & Checks releaseLink rewrites ?project= when Show excludes the link's repo.
+  const w2 = v2({ query: '?tab=overview&view=push&project=sample' });
+  deliver(w2, twoProjectsData());
+  const pushView = w2.DASH_APP.use('board-push-view', { S: { ctx: coreOf(w2) } });
+  const targetLink = pushView.releaseLink('widgetshop');
+  assert.equal(new URL(targetLink.href).searchParams.get('project'), 'widgetshop');
+  assert.equal(new URL(targetLink.href).searchParams.get('repo'), 'widgetshop');
+  targetLink.dispatchEvent(new w2.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+  assert.equal(new URL(w2.location.href).searchParams.get('project'), 'widgetshop');
+  assert.equal(new URL(w2.location.href).searchParams.get('view'), 'release');
+  assert.doesNotMatch(panel(w2, 'release').textContent, /sample-warn|\bsample\b/);
+});
+
+// Bug it catches (#4539): switching Show away from a project and back must keep its typed version, open changes fold
+// and focus (on the Scope trigger).
+test('Show filter: Release keeps typed version, open changes list and focus across filter changes', () => {
+  const d = twoProjectsData();
+  const w = v2({ query: '?tab=overview&view=release&project=sample' });
+  deliver(w, d);
+  const input = panel(w, 'release').querySelector('[data-field="version"]');
+  input.value = '1.9.9';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const fold = panel(w, 'release').querySelector('details.release-changes');
+  fold.open = true;
+  fold.dispatchEvent(new w.Event('toggle'));
+  showAt(w, 'widgetshop');
+  assert.doesNotMatch(panel(w, 'release').textContent, /sample/);
+  assert.equal(w.document.activeElement, $(w, '#pill-scope'));
+  showAt(w, 'sample');
+  assert.equal(panel(w, 'release').querySelector('[data-field="version"]').value, '1.9.9');
+  assert.equal(panel(w, 'release').querySelector('details.release-changes').open, true);
+  assert.equal(w.document.activeElement, $(w, '#pill-scope'));
+});
+
+// Bug it catches (#4539): Presets on this machine rendered rows for excluded projects, and the Self-heals nav badge
+// counted all projects instead of the project picked by Show.
+test('Show filter: Presets hides other project rows and Self-heals badge counts only the picked project', () => {
+  const d = twoProjectsData();
+  const w = v2({ query: '?tab=rules&view=presets' });
+  deliver(w, d);
+  assert.equal($(w, '#nav-selfheals .nav-badge').textContent, '3');
+  assert.deepEqual(Array.from(panel(w, 'rules-presets').querySelectorAll('.pre-projects tbody tr'), (tr) => tr.dataset.repo), ['sample', 'widgetshop']);
+  showAt(w, 'sample');
+  assert.equal($(w, '#nav-selfheals .nav-badge').textContent, '1');
+  assert.deepEqual(Array.from(panel(w, 'rules-presets').querySelectorAll('.pre-projects tbody tr'), (tr) => tr.dataset.repo), ['sample']);
+  assert.doesNotMatch(panel(w, 'rules-presets').textContent, /widgetshop/i);
+  assert.equal(panel(w, 'rules-presets').querySelector('.pre-card[data-preset="bash"] .pre-used').textContent, '1 other project');
+  showAt(w, 'widgetshop');
+  assert.equal($(w, '#nav-selfheals .nav-badge').textContent, '2');
+  assert.deepEqual(Array.from(panel(w, 'rules-presets').querySelectorAll('.pre-projects tbody tr'), (tr) => tr.dataset.repo), ['widgetshop']);
+  assert.equal(panel(w, 'rules-presets').querySelector('.pre-card[data-preset="solo"] .pre-used').textContent, '1 other project');
+  // Same with a cut snapshot holding healsSummary only (no heals list loaded yet).
+  const dCut = twoProjectsData();
+  delete dCut.panels.declined.data.heals;
+  next(w, dCut);
+  assert.equal($(w, '#nav-selfheals .nav-badge').textContent, '2');
+  showAt(w, 'sample');
+  assert.equal($(w, '#nav-selfheals .nav-badge').textContent, '1');
+  showAt(w, '');
+  assert.equal($(w, '#nav-selfheals .nav-badge').textContent, '3');
+});
+
+// Bug it catches (#4539): any registered panel that ignores Show (e.g. projects: 'each' on Release or Diff Scan) leaks
+// the excluded project's name when Show picks one project. Panels that show all projects on purpose are listed below.
+test('Show filter: every registered panel hides the excluded project unless allowlisted', () => {
+  const ALLOW_ALL_PROJECTS = new Map([
+    ['machine-all', 'All projects limits apply to the whole machine, not one project.'],
+    ['health', 'Health Status names projects that share one AI account.'],
+    ['plan', 'The Plan picker can select another project without changing the Board filter.'],
+  ]);
+  const d = twoProjectsData();
+  const w = v2({ query: '?tab=overview&view=active&project=sample' });
+  deliver(w, d);
+  const app = coreOf(w), errors = [], leaks = [];
+  for (const [id] of app.modules) {
+    if (ALLOW_ALL_PROJECTS.has(id)) continue;
+    const p = shown(w, id);
+    if (p.dataset.state === 'error') errors.push([id, p.textContent.slice(0, 160)]);
+    if (/widgetshop/i.test(p.textContent)) leaks.push([id, p.textContent.slice(0, 160)]);
+  }
+  assert.deepEqual(errors, [], `panels failed to render when Show=sample: ${JSON.stringify(errors)}`);
+  assert.deepEqual(leaks, [], `panels leaked excluded project "widgetshop" when Show=sample: ${JSON.stringify(leaks)}`);
 });

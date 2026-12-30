@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Write live agent activity state to conveyor-term tmux session options.
 # Usage:
-#   term-state.sh set [--session <id>] [--start] <idle|working|waiting|clear> [detail]
+#   term-state.sh set [--session <id>] [--start] [--stop] [--note <text>] <idle|working|done|waiting|clear> [detail]
 #   term-state.sh claude <event>   (reads Claude hook JSON on stdin)
 set -uo pipefail
 
@@ -32,9 +32,43 @@ resolve_tmux() {
   term_tmux_bin 2>/dev/null
 }
 
-read_owner() {
+read_opt() {
   env -u TMUX "$1" -N -S "$sock" \
-    show-option -t "$TMUX_PANE" -qv @conveyor_agent_session 2>/dev/null
+    show-option -p -t "$TMUX_PANE" -qv "$2" 2>/dev/null
+}
+
+read_owner() {
+  read_opt "$1" @conveyor_agent_session
+}
+
+sanitize_note_jq='
+  def clean_text($max):
+    if type != "string" then ""
+    else
+      gsub("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)"; "") |
+      gsub("\u001b\\[[0-?]*[ -/]*[@-~]"; "") |
+      gsub("[\t\r\n]+"; " ") |
+      gsub("[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]"; "") |
+      gsub("  +"; " ") |
+      sub("^ +"; "") | sub(" +$"; "") |
+      if utf8bytelength <= $max then .
+      else
+        reduce (explode[]) as $cp ({s:"", b:0, stop:false};
+          if .stop then .
+          else
+            ([$cp] | implode) as $c | ($c | utf8bytelength) as $cb |
+            if .b + $cb <= $max then {s:(.s + $c), b:(.b + $cb), stop:false}
+            else {s:.s, b:.b, stop:true} end
+          end) | .s | sub(" +$"; "")
+      end
+    end;
+  def clean_note: clean_text(80);
+'
+
+sanitize_note() {
+  local raw=${1:-}
+  [ -n "$raw" ] || return 0
+  jq -r "${sanitize_note_jq} clean_note" <<<"$(jq -Rn --arg v "$raw" '$v')" 2>/dev/null || true
 }
 
 # Reject headless -p/--print runs of Claude Code and Antigravity and `opencode run` (Codex checks itself in codex-hook.sh).
@@ -87,9 +121,111 @@ cli_interactive_session() {
   return 0
 }
 
+tmux_escape_semi() {
+  local v=$1
+  # tmux treats a trailing unescaped ';' in an argv token as a command separator.
+  case $v in
+    *';') printf '%s\\;' "${v%';'}" ;;
+    *) printf '%s' "$v" ;;
+  esac
+}
+
+valid_transcript_path() {
+  local p=$1
+  [ -n "$p" ] && [[ $p == /* ]] &&
+    [[ $p != */.. && $p != */../* && $p != *$'\n'* && $p != *$'\r'* && $p != *$'\t'* ]]
+}
+
+normalize_prompt_json() {
+  local raw=$1 rev=$2
+  [ -n "$raw" ] || return 1
+  jq -ce --argjson rev "$rev" "${sanitize_note_jq}"'
+    def auto_prefix:
+      (if .cli == "antigravity" then "agy" else .cli end) + "-" +
+      (if .kind == "permission" then "perm" elif .kind == "pick" then "pick" else "ask" end) + "-";
+    def clean_id:
+      if type == "string" and test("^[A-Za-z0-9._:-]{1,128}$") then . else "" end;
+    def clean_choice($idx):
+      if type == "string" then
+        (clean_text(200)) as $l |
+        if $l == "" then empty else {id: ($idx | tostring), label: $l, description: ""} end
+      elif type == "object" then
+        ((.label // "") | clean_text(200)) as $l |
+        if $l == "" then empty
+        else {
+          id: (if (.id | type) == "string" and (.id | test("^[A-Za-z0-9._:-]{1,64}$")) then .id else ($idx | tostring) end),
+          label: $l,
+          description: ((.description // "") | clean_text(200))
+        } end
+      else empty end;
+    select(type == "object") |
+    select((.kind // "") | IN("permission", "question", "pick")) |
+    select((.cli // "") | IN("claude", "codex", "opencode", "antigravity", "foreman")) |
+    (if ((.id // "") | clean_id) != "" then .id else auto_prefix + ($rev | tostring) end) as $pid |
+    (if .kind == "permission" then "Permission requested" elif .kind == "pick" then "Select an option" else "Question" end) as $dtitle |
+    {
+      id: $pid,
+      rev: $rev,
+      kind: .kind,
+      cli: .cli,
+      title: (if ((.title // "") | clean_text(120)) != "" then (.title | clean_text(120)) else $dtitle end),
+      command: ((.command // "") | clean_text(500)),
+      body: ((.body // "") | clean_text(800)),
+      choices: (if (.choices | type) == "array" then [(.choices[:12] | to_entries[]) | (.value | clean_choice(.key + 1))] else [] end),
+      multiSelect: (.multiSelect == true),
+      allowOther: (.allowOther == true)
+    } |
+    def fits: (tojson | utf8bytelength) <= 4096;
+    if fits then .
+    else
+      .body |= (if length > 200 then .[:200] else . end) |
+      if fits then .
+      else
+        .command |= (if length > 200 then .[:200] else . end) |
+        if fits then .
+        else
+          .choices |= map(.description = "") |
+          if fits then .
+          else .choices = [] end
+        end
+      end
+    end
+  ' <<<"$raw" 2>/dev/null
+}
+
+prompt_matches_clear() {
+  local cur=$1 clear_id=$2 clear_rev=$3 clear_kind=$4 clear_tool=$5 clear_cmd=$6
+  jq -e \
+    --arg id "$clear_id" \
+    --arg rev "$clear_rev" \
+    --arg kind "$clear_kind" \
+    --arg tool "$clear_tool" \
+    --arg cmd "$clear_cmd" '
+    select(type == "object") |
+    if $id != "" and $rev != "" then
+      (.id == $id) and ((.rev | tostring) == $rev)
+    elif $id != "" and .id == $id then
+      true
+    elif $rev == "" and $tool != "" and .cli == "claude" and
+         ((.id // "") | test("^claude-(perm|ask)-[0-9]+$")) and
+         (
+           (.title == $tool and ((.command // "") == "" or (.command // "") == $cmd)) or
+           (.choices == [] and .title == (if .kind == "permission" then "Permission requested" else "Question" end) and
+            ((.kind == "permission" and $tool != "AskUserQuestion") or (.kind == "question" and $tool == "AskUserQuestion")))
+         ) then
+      true
+    elif $id == "" and $kind != "" then
+      (($kind | split(":")) as [$c, $k] |
+       .cli == $c and .kind == $k and
+       ((.id // "") | test("^(opencode|agy|claude|foreman)-(perm|ask|pick)-[0-9]+$")))
+    else false end
+  ' <<<"$cur" >/dev/null 2>&1
+}
+
 write_state() {
-  local state=$1 detail=${2:-} sid=${3:-} is_start=${4:-0} check_owner=${5:-0}
-  local tmux_bin now owner='' write_owner=0
+  local state=$1 detail=${2:-} sid=${3:-} is_start=${4:-0} check_owner=${5:-0} note=${6:-} from_stop=${7:-0} transcript=${8:-}
+  local tmux_bin now owner='' cur_state='' cur_prompt='' cur_rev=0 next_rev=0 norm_prompt='' write_owner=0 done_at=''
+  local prompt_op=''
   case $detail in
     permission | question | auth) ;;
     *) detail='' ;;
@@ -106,22 +242,124 @@ write_state() {
       [ -z "$owner" ] && [ -n "$sid" ] && write_owner=1
     fi
   fi
+  if [ -n "$prompt_raw" ]; then
+    cur_prompt=$(read_opt "$tmux_bin" @conveyor_agent_prompt) || cur_prompt=''
+    if [ "$prompt_if_empty" = 1 ] && [ -n "$cur_prompt" ]; then
+      prompt_op=keep
+    else
+      cur_rev=$(read_opt "$tmux_bin" @conveyor_agent_prompt_rev) || cur_rev=0
+      [[ $cur_rev =~ ^[0-9]+$ ]] || cur_rev=0
+      next_rev=$((cur_rev + 1))
+      if norm_prompt=$(normalize_prompt_json "$prompt_raw" "$next_rev"); then
+        norm_prompt=$(tmux_escape_semi "$norm_prompt")
+        prompt_op=set
+      elif [ "$prompt_if_empty" = 1 ]; then
+        prompt_op=keep
+      fi
+    fi
+  elif [ "$is_start" = 1 ] || [ "$from_stop" = 1 ] || [ "$clear_prompt" = '*' ]; then
+    prompt_op=clear
+  elif [ -n "$clear_prompt" ] || [ -n "$clear_prompt_kind" ] || [ -n "$clear_prompt_tool" ]; then
+    cur_prompt=$(read_opt "$tmux_bin" @conveyor_agent_prompt) || cur_prompt=''
+    if [ -n "$cur_prompt" ]; then
+      if prompt_matches_clear "$cur_prompt" "$clear_prompt" "$prompt_rev" "$clear_prompt_kind" "$clear_prompt_tool" "$clear_prompt_cmd"; then
+        prompt_op=clear
+      else
+        # A late clear for an earlier prompt must not clear its replacement or clobber waiting state.
+        return 0
+      fi
+    fi
+  elif [ "$state" = working ]; then
+    cur_prompt=$(read_opt "$tmux_bin" @conveyor_agent_prompt) || cur_prompt=''
+    if [ -n "$cur_prompt" ]; then
+      return 0
+    fi
+  fi
+  if [ "$from_stop" = 1 ]; then
+    cur_state=$(read_opt "$tmux_bin" @conveyor_agent_state) || cur_state=''
+    if [ "$cur_state" = working ]; then
+      state=done
+    else
+      state=idle
+    fi
+  fi
   now=${EPOCHSECONDS:-$(date +%s 2>/dev/null)}
   [ -n "$now" ] || return 0
-  if [ "$write_owner" = 1 ]; then
-    env -u TMUX "$tmux_bin" -N -S "$sock" \
-      set-option -t "$TMUX_PANE" @conveyor_agent_state "$state" \; \
-      set-option -t "$TMUX_PANE" @conveyor_agent_detail "$detail" \; \
-      set-option -t "$TMUX_PANE" @conveyor_agent_at "$now" \; \
-      set-option -t "$TMUX_PANE" @conveyor_agent_session "$sid" \
-      >/dev/null 2>&1 || true
-  else
-    env -u TMUX "$tmux_bin" -N -S "$sock" \
-      set-option -t "$TMUX_PANE" @conveyor_agent_state "$state" \; \
-      set-option -t "$TMUX_PANE" @conveyor_agent_detail "$detail" \; \
-      set-option -t "$TMUX_PANE" @conveyor_agent_at "$now" \
-      >/dev/null 2>&1 || true
+  [ "$state" != done ] || done_at=$now
+  if [ -n "$note" ]; then
+    note=$(sanitize_note "$note")
+    note=$(tmux_escape_semi "$note")
   fi
+  if [ -n "$transcript" ]; then
+    if valid_transcript_path "$transcript"; then
+      transcript=$(tmux_escape_semi "$transcript")
+    else
+      transcript=''
+    fi
+  fi
+  local -a cmd=(
+    set-option -p -t "$TMUX_PANE" @conveyor_agent_state "$state" \;
+    set-option -p -t "$TMUX_PANE" @conveyor_agent_detail "$detail" \;
+    set-option -p -t "$TMUX_PANE" @conveyor_agent_at "$now" \;
+    set-option -p -t "$TMUX_PANE" @conveyor_agent_done_at "$done_at" \;
+    set-option -p -t "$TMUX_PANE" @conveyor_agent_note "$note"
+  )
+  if [ "$write_owner" = 1 ]; then
+    cmd+=( \; set-option -p -t "$TMUX_PANE" @conveyor_agent_session "$sid" )
+  fi
+  if [ -n "$transcript" ]; then
+    cmd+=( \; set-option -p -t "$TMUX_PANE" @conveyor_agent_transcript "$transcript" )
+  elif [ "$write_owner" = 1 ]; then
+    cmd+=( \; set-option -p -u -t "$TMUX_PANE" @conveyor_agent_transcript )
+  fi
+  case $prompt_op in
+    set)
+      cmd+=( \; set-option -p -t "$TMUX_PANE" @conveyor_agent_prompt "$norm_prompt"
+             \; set-option -p -t "$TMUX_PANE" @conveyor_agent_prompt_rev "$next_rev" )
+      ;;
+    clear)
+      cmd+=( \; set-option -p -u -t "$TMUX_PANE" @conveyor_agent_prompt )
+      ;;
+  esac
+  env -u TMUX "$tmux_bin" -N -S "$sock" "${cmd[@]}" >/dev/null 2>&1 || true
+}
+
+write_bind() {
+  local sid=$1 cli=$2 fdir=$3 tmux_bin
+  case $cli in
+    claude | codex | opencode | antigravity) ;;
+    *) return 0 ;;
+  esac
+  valid_transcript_path "$fdir" || return 0
+  tmux_bin=$(resolve_tmux) || return 0
+  fdir=$(tmux_escape_semi "$fdir")
+  env -u TMUX "$tmux_bin" -N -S "$sock" \
+    set-option -p -t "$TMUX_PANE" @conveyor_foreman_dir "$fdir" \; \
+    set-option -p -t "$TMUX_PANE" @conveyor_foreman_cli "$cli" \; \
+    set-option -p -t "$TMUX_PANE" @conveyor_foreman_session "$sid" \; \
+    set-option -p -t "$TMUX_PANE" @conveyor_agent_session "$sid" \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_transcript \
+    >/dev/null 2>&1 || true
+}
+
+write_unbind() {
+  local sid=$1 tmux_bin owner='' agent_owner=''
+  local -a cmd
+  tmux_bin=$(resolve_tmux) || return 0
+  owner=$(read_opt "$tmux_bin" @conveyor_foreman_session) || return 0
+  if [ -n "$sid" ] && [ -n "$owner" ] && [ "$owner" != "$sid" ]; then
+    return 0
+  fi
+  cmd=(
+    set-option -p -u -t "$TMUX_PANE" @conveyor_foreman_dir \;
+    set-option -p -u -t "$TMUX_PANE" @conveyor_foreman_cli \;
+    set-option -p -u -t "$TMUX_PANE" @conveyor_foreman_session
+  )
+  agent_owner=$(read_opt "$tmux_bin" @conveyor_agent_session) || agent_owner=''
+  if [ -z "$agent_owner" ] || { [ -n "$owner" ] && [ "$agent_owner" = "$owner" ]; } || { [ -n "$sid" ] && [ "$agent_owner" = "$sid" ]; }; then
+    cmd+=( \; set-option -p -u -t "$TMUX_PANE" @conveyor_agent_session )
+  fi
+  env -u TMUX "$tmux_bin" -N -S "$sock" "${cmd[@]}" >/dev/null 2>&1 || true
 }
 
 write_clear() {
@@ -134,31 +372,116 @@ write_clear() {
     fi
   fi
   env -u TMUX "$tmux_bin" -N -S "$sock" \
-    set-option -u -t "$TMUX_PANE" @conveyor_agent_state \; \
-    set-option -u -t "$TMUX_PANE" @conveyor_agent_detail \; \
-    set-option -u -t "$TMUX_PANE" @conveyor_agent_at \; \
-    set-option -u -t "$TMUX_PANE" @conveyor_agent_session \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_state \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_detail \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_at \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_session \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_done_at \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_note \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_transcript \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_prompt \
     >/dev/null 2>&1 || true
 }
 
 claude_mode() {
-  local event=$1 input parsed state='' detail='' sid='' is_start=0
+  local event=$1 input parsed state='' detail='' sid='' transcript='' note=''
+  local p_json='' p_clear='' p_tool='' p_cmd='' p_if_empty=0 is_start=0 from_stop=0
   input=$(cat 2>/dev/null) || return 0
   [ -n "$input" ] || return 0
   cli_interactive_session || return 0
-  parsed=$(jq -r --arg event "$event" '
+  parsed=$(jq -r --arg event "$event" "${sanitize_note_jq}"'
     def non_empty: if . == null or . == false or . == "" then false else (tostring | length > 0) end;
     def valid_sid:
       if . == null or . == "" then ""
       elif type == "string" and (test("[\t\r\n]") | not) then .
       else error("bad session_id") end;
+    def valid_transcript:
+      if type == "string" and startswith("/") and (test("[\t\r\n]") | not) then .
+      else "" end;
+    def valid_tuid:
+      if type == "string" and test("^[A-Za-z0-9._:-]{1,120}$") then . else "" end;
+    def basename: if type == "string" and length > 0 then (split("/") | last) else "" end;
+    def tool_note:
+      (.tool_name // "" | strings) as $t |
+      (if (.tool_input | type) == "object" then .tool_input else {} end) as $ti |
+      if $t == "AskUserQuestion" then
+        ((($ti.questions | arrays | first | objects | .header) // $ti.question // "") | strings) as $q |
+        if $q != "" then "Ask: \($q)" else "AskUserQuestion" end
+      elif $t == "Bash" then
+        (($ti.command // "") | strings) as $c |
+        if $c != "" then "Bash: \($c)" else "Bash" end
+      elif ($t == "Edit" or $t == "Write" or $t == "MultiEdit" or $t == "Read" or $t == "NotebookEdit") then
+        (($ti.file_path // $ti.notebook_path // $ti.path // "") | basename) as $f |
+        if $f != "" then "\($t): \($f)" else $t end
+      elif $t != "" then $t
+      else "" end;
+    def claude_prompt($tuid):
+      (.tool_name // "" | strings) as $t |
+      (if (.tool_input | type) == "object" then .tool_input else {} end) as $ti |
+      (if $tuid != "" then "claude:\($tuid)" else "" end) as $pid |
+      if $event == "PermissionRequest" then
+        (if $t == "Bash" then (($ti.command // "") | strings) else "" end) as $cmd |
+        (if $t == "Bash" then ""
+         elif ($t == "Edit" or $t == "Write" or $t == "MultiEdit" or $t == "Read" or $t == "NotebookEdit") then
+           (($ti.file_path // $ti.notebook_path // $ti.path // "") | strings)
+         else "" end) as $body |
+        {
+          id: $pid, kind: "permission", cli: "claude",
+          title: (if $t != "" then $t else "Permission requested" end),
+          command: $cmd, body: $body,
+          choices: (if $t != "" then [
+            {id:"allow_once", label:"Allow once", description:""},
+            {id:"allow_session", label:"Allow session", description:""},
+            {id:"deny", label:"Deny", description:""}
+          ] else [] end),
+          multiSelect: false, allowOther: false
+        } | tojson
+      elif $event == "PreToolUse" and $t == "AskUserQuestion" then
+        (if ($ti.questions | type) == "array" then $ti.questions else [] end) as $qs |
+        (if ($qs | length) > 0 and ($qs[0] | type) == "object" then $qs[0] else null end) as $q |
+        (if ($qs | length) == 1 and (($q.options // []) | type) == "array" then
+           [($q.options[:12] | to_entries[]) |
+             if (.value | type) == "object" then
+               {id: ((.key + 1) | tostring), label: (.value.label // ""), description: (.value.description // "")}
+             elif (.value | type) == "string" then
+               {id: ((.key + 1) | tostring), label: .value, description: ""}
+             else empty end]
+         else [] end) as $choices |
+        {
+          id: $pid, kind: "question", cli: "claude",
+          title: (if $q != null and (($q.header // "") | strings) != "" then $q.header else "Question" end),
+          command: "",
+          body: (if $q != null then (($q.question // "") | strings) else (($ti.question // "") | strings) end),
+          choices: $choices,
+          multiSelect: ($q != null and ($q.multiSelect == true or $q.multiple == true)),
+          allowOther: true
+        } | tojson
+      elif $event == "Notification" and ((.notification_type // "") | IN("permission_prompt", "elicitation_dialog")) then
+        {
+          id: "", kind: (if .notification_type == "permission_prompt" then "permission" else "question" end),
+          cli: "claude",
+          title: (if .notification_type == "permission_prompt" then "Permission requested" else "Question" end),
+          command: "",
+          body: ((.message // "") | strings),
+          choices: [], multiSelect: false, allowOther: false
+        } | tojson
+      else "" end;
     if type != "object" then empty
     elif (.agent_id | non_empty) or (.parent_session_id | non_empty) or ((.source // "") == "subagent") then empty
     else
+      (.tool_use_id | valid_tuid) as $tuid |
+      (.tool_name // "" | strings) as $t |
+      (if $event == "PermissionRequest" or ($event == "PreToolUse" and $t == "AskUserQuestion") then ""
+       elif $event == "UserPromptSubmit" or $event == "SessionStart" or $event == "Stop" then "*"
+       elif $event == "Notification" and (.notification_type // "") == "idle_prompt" then "*"
+       elif ($event == "PostToolUse" or $event == "PostToolUseFailure" or $event == "PreToolUse") and $tuid != "" then "claude:\($tuid)"
+       else "" end) as $clr |
+      (if ($event == "PostToolUse" or $event == "PostToolUseFailure") and $t != "" then $t else "" end) as $ctool |
+      (if $ctool == "Bash" and (.tool_input | type) == "object" then ((.tool_input.command // "") | clean_text(500)) else "" end) as $ccmd |
       (if $event == "SessionStart" or $event == "Stop" then ["idle", ""]
        elif $event == "UserPromptSubmit" or $event == "PostToolUse" or $event == "PostToolUseFailure" then ["working", ""]
        elif $event == "PreToolUse" then
-         if (.tool_name // "") == "AskUserQuestion" then ["waiting", "question"] else ["working", ""] end
+         if $t == "AskUserQuestion" then ["waiting", "question"] else ["working", ""] end
        elif $event == "PermissionRequest" then ["waiting", "permission"]
        elif $event == "Notification" then
          (.notification_type // "") as $nt |
@@ -167,20 +490,55 @@ claude_mode() {
          elif $nt == "idle_prompt" then ["idle", ""]
          else empty end
        else empty end) as [$s, $d] |
-      "\($s)\n\($d)\n\(.session_id | valid_sid)"
+      (if $event == "PreToolUse" or $event == "PostToolUse" or $event == "PostToolUseFailure" or $event == "PermissionRequest" then tool_note
+       elif $event == "Notification" and ((.notification_type // "") | IN("permission_prompt", "elicitation_dialog")) then ((.message // "") | strings)
+       elif $event == "Stop" then ((.last_assistant_message // "") | strings)
+       else "" end | clean_note) as $n |
+      (claude_prompt($tuid)) as $pj |
+      (if $event == "Notification" and ((.notification_type // "") | IN("permission_prompt", "elicitation_dialog")) then "1" else "0" end) as $ife |
+      "\($s)\n\($d)\n\(.session_id | valid_sid)\n\(.transcript_path | valid_transcript)\n\($n)\n\($pj)\n\($clr)\n\($ctool)\n\($ccmd)\n\($ife)"
     end
   ' <<<"$input" 2>/dev/null) || return 0
   [ -n "$parsed" ] || return 0
-  { IFS= read -r state; IFS= read -r detail; IFS= read -r sid; } <<<"$parsed"
+  {
+    IFS= read -r state
+    IFS= read -r detail
+    IFS= read -r sid
+    IFS= read -r transcript
+    IFS= read -r note
+    IFS= read -r p_json
+    IFS= read -r p_clear
+    IFS= read -r p_tool
+    IFS= read -r p_cmd
+    IFS= read -r p_if_empty || true
+  } <<<"$parsed"
   [ -n "$state" ] || return 0
   [ "$event" != SessionStart ] || is_start=1
-  write_state "$state" "${detail:-}" "$sid" "$is_start" 1
+  [ "$event" != Stop ] || from_stop=1
+  prompt_raw=$p_json
+  clear_prompt=$p_clear
+  clear_prompt_tool=$p_tool
+  clear_prompt_cmd=$p_cmd
+  prompt_if_empty=${p_if_empty:-0}
+  write_state "$state" "${detail:-}" "$sid" "$is_start" 1 "$note" "$from_stop" "$transcript"
 }
 
 sock=''
 guard_socket || exit 0
 sid=''
+note=''
+transcript=''
+prompt_raw=''
+prompt_if_empty=0
+clear_prompt=''
+clear_prompt_kind=''
+clear_prompt_tool=''
+clear_prompt_cmd=''
+prompt_rev=''
+foreman_cli=''
+foreman_dir=''
 is_start=0
+from_stop=0
 check_owner=0
 case ${1:-} in
   set)
@@ -197,6 +555,55 @@ case ${1:-} in
           is_start=1
           shift
           ;;
+        --stop)
+          from_stop=1
+          shift
+          ;;
+        --note)
+          [ $# -ge 2 ] || exit 0
+          note=$2
+          shift 2
+          ;;
+        --transcript)
+          [ $# -ge 2 ] || exit 0
+          transcript=$2
+          shift 2
+          ;;
+        --prompt)
+          [ $# -ge 2 ] || exit 0
+          prompt_raw=$2
+          shift 2
+          ;;
+        --if-empty-prompt)
+          prompt_if_empty=1
+          shift
+          ;;
+        --clear-prompt)
+          [ $# -ge 2 ] || exit 0
+          clear_prompt=$2
+          shift 2
+          ;;
+        --clear-prompt-kind)
+          [ $# -ge 2 ] || exit 0
+          clear_prompt_kind=$2
+          shift 2
+          ;;
+        --clear-prompt-tool)
+          [ $# -ge 2 ] || exit 0
+          clear_prompt_tool=$2
+          shift 2
+          ;;
+        --clear-prompt-cmd)
+          [ $# -ge 2 ] || exit 0
+          clear_prompt_cmd=$2
+          shift 2
+          ;;
+        --prompt-rev)
+          [ $# -ge 2 ] || exit 0
+          [[ $2 =~ ^[1-9][0-9]*$ ]] || exit 0
+          prompt_rev=$2
+          shift 2
+          ;;
         *) break ;;
       esac
     done
@@ -207,8 +614,48 @@ case ${1:-} in
     fi
     case ${1:-} in
       clear) write_clear "$sid" ;;
-      idle | working | waiting) write_state "$1" "${2:-}" "$sid" "$is_start" "$check_owner" ;;
+      idle | working | done | waiting) write_state "$1" "${2:-}" "$sid" "$is_start" "$check_owner" "$note" "$from_stop" "$transcript" ;;
     esac
+    ;;
+  bind)
+    shift
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --session)
+          [ $# -ge 2 ] || exit 0
+          sid=$2
+          shift 2
+          ;;
+        --cli)
+          [ $# -ge 2 ] || exit 0
+          foreman_cli=$2
+          shift 2
+          ;;
+        --foreman-dir)
+          [ $# -ge 2 ] || exit 0
+          foreman_dir=$2
+          shift 2
+          ;;
+        *) break ;;
+      esac
+    done
+    [ -n "$sid" ] && [[ $sid != *$'\n'* && $sid != *$'\r'* && $sid != *$'\t'* ]] || exit 0
+    write_bind "$sid" "$foreman_cli" "$foreman_dir"
+    ;;
+  unbind)
+    shift
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --session)
+          [ $# -ge 2 ] || exit 0
+          sid=$2
+          shift 2
+          ;;
+        *) break ;;
+      esac
+    done
+    [ -n "$sid" ] && [[ $sid != *$'\n'* && $sid != *$'\r'* && $sid != *$'\t'* ]] || exit 0
+    write_unbind "$sid"
     ;;
   claude)
     claude_mode "${2:-}"

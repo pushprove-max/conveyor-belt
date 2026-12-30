@@ -9,7 +9,7 @@ import { JSDOM } from 'jsdom';
 const TERM_OSC52_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-osc52.js', import.meta.url), 'utf8');
 const TERM_SEARCH_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-search.js', import.meta.url), 'utf8');
 const STATUS_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-status.js', import.meta.url), 'utf8');
-const CT_TERM_SRC = ['ct-term-links.js', 'ct-term.js'].map((file) =>
+const CT_TERM_SRC = ['ct-term-links.js', 'ct-term-prefs.js', 'ct-term-webgl.js', 'ct-term.js'].map((file) =>
   readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8')).join('\n');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
 const TERMINAL_TOUCHBAR_SRC = readFileSync(new URL('../../dashboard/terminal-touchbar.js', import.meta.url), 'utf8');
@@ -226,7 +226,11 @@ function makeEnv({ rows = ['git status --short  '], cols = 20, termRows = 10, vi
       layer: host.querySelector('.touch-sel-layer'),
       startHandle: host.querySelector('.touch-sel-handle-start'),
       endHandle: host.querySelector('.touch-sel-handle-end'),
+      pill: host.querySelector('.touch-sel-pill'),
       copyBtn: host.querySelector('.touch-sel-copy'),
+      selectAllBtn: host.querySelector('.touch-sel-select-all'),
+      cancelBtn: host.querySelector('.touch-sel-cancel'),
+      latestBtn: host.querySelector('.touch-latest-btn'),
     };
   }
 
@@ -518,7 +522,7 @@ test('Copy button success/refusal, tap dismiss, scroll tracking, and clearing tr
     const actions = {
       setText() {}, setErr() {}, focusQuiet() {}, focusEntry() {}, renderChrome() {}, fitAndResize() {}, fitVisibleEntries() {},
       syncPanesInert() {}, showNotice() {}, fetchJson: async () => ({ lines: [] }),
-      isPulseSheetOpen: () => false, canStartFreshForeman: () => false, isStartingFresh: () => false,
+      isPulseSheetOpen: () => false, canStartFresh: () => false, isStartingFresh: () => false,
     };
     const termUi = env.window.DASH_TERM_UI.createTermUi({ els, state, actions });
 
@@ -796,13 +800,334 @@ test('scrolling selection off screen keeps it clearable by session change and re
   }
 });
 
-// Bug it catches (#3947 E6): `.touch-sel-copy` had equal specificity before `.btn`, so normal button size overrode it.
-test('terminal.css keeps .btn.touch-sel-copy more specific than .btn for small Copy button sizing', () => {
+// Bug it catches (#4503, E2): handleTouchMove unconditionally called ev.preventDefault() and scrollByTouch()
+// on horizontal drags inside .pane.is-wide, blocking native horizontal touch panning in Wide mode.
+test('Wide pane lets horizontal touch drags pan natively while keeping vertical drags as terminal scroll', async () => {
+  const env = makeEnv({ rows: ['line 1', 'line 2', 'line 3'], cols: 20, termRows: 5 });
+  try {
+    const pane = env.window.document.createElement('section');
+    pane.className = 'pane is-wide';
+    env.host.parentNode.replaceChild(pane, env.host);
+    pane.appendChild(env.host);
+
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host, { cols: 20, rows: 5 });
+    const term = env.terms[0];
+    const start = cellXY(2, 2);
+
+    // Horizontal drag (dx = 40, dy = 0) locks to native horizontal pan: no preventDefault, no scrollLines.
+    dispatchTouch(env.window, term.element, 'touchstart', start.x, start.y);
+    const panMove = dispatchTouch(env.window, term.element, 'touchmove', start.x + 40, start.y);
+    const panDiag = dispatchTouch(env.window, term.element, 'touchmove', start.x + 60, start.y + 40);
+    assert.equal(panMove.defaultPrevented, false);
+    assert.equal(panDiag.defaultPrevented, false);
+    assert.equal(term.scrollLinesCalls.length, 0);
+    assert.equal(env.timers.size, 0);
+    dispatchTouch(env.window, term.element, 'touchend', start.x + 60, start.y + 40);
+
+    // Vertical drag (dx = 0, dy = 40) still prevents default and scrolls the terminal.
+    dispatchTouch(env.window, term.element, 'touchstart', start.x, start.y);
+    const vertMove = dispatchTouch(env.window, term.element, 'touchmove', start.x, start.y + 40);
+    assert.equal(vertMove.defaultPrevented, true);
+    assert.ok(term.scrollLinesCalls.length > 0);
+    dispatchTouch(env.window, term.element, 'touchend', start.x, start.y + 40);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3947 E6, #4503): selection pill or Copy button lacked specificity/sizing to match the mockup,
+// or .touch-latest-btn lacked hidden override/pinning styles.
+test('terminal.css styles .touch-sel-pill, .btn.touch-sel-copy, and .touch-latest-btn to match mockup', () => {
   // Stylesheet rule check: jsdom does not compute layout/cascade precedence against external terminal.css sizes reliably.
   const css = readFileSync(new URL('../../dashboard/terminal.css', import.meta.url), 'utf8');
-  const m = css.match(/\.btn\.touch-sel-copy\s*\{([^}]*)\}/);
-  assert.ok(m, 'expected .btn.touch-sel-copy rule to out-specific .btn');
-  assert.match(m[1], /min-height:\s*26px/);
-  assert.match(m[1], /padding:\s*3px 10px/);
-  assert.match(m[1], /font-size:\s*11\.5px/);
+  const pill = css.match(/\.touch-sel-pill\s*\{([^}]*)\}/);
+  assert.ok(pill, 'expected .touch-sel-pill rule');
+  assert.match(pill[1], /border-radius:\s*10px/);
+  assert.match(pill[1], /background:\s*var\(--chrome-2\)/);
+  assert.match(pill[1], /border:\s*1px solid var\(--accent\)/);
+  const btn = css.match(/\.touch-sel-btn,\s*\.btn\.touch-sel-copy\s*\{([^}]*)\}/);
+  assert.ok(btn, 'expected .touch-sel-btn, .btn.touch-sel-copy rule to out-specific .btn');
+  assert.match(btn[1], /height:\s*32px/);
+  assert.match(btn[1], /padding:\s*0 10px/);
+  assert.match(btn[1], /font:\s*600 11\.5px/);
+  const copyPri = [...css.matchAll(/\.btn\.touch-sel-copy\s*\{([^}]*)\}/g)].at(-1);
+  assert.ok(copyPri, 'expected .btn.touch-sel-copy primary accent rule');
+  assert.match(copyPri[1], /background:\s*var\(--accent\)/);
+  assert.match(copyPri[1], /color:\s*var\(--on-accent\)/);
+  const latest = css.match(/\.touch-latest-btn\s*\{([^}]*)\}/);
+  assert.ok(latest, 'expected .touch-latest-btn rule');
+  assert.match(latest[1], /right:\s*12px/);
+  assert.match(latest[1], /bottom:\s*12px/);
+  assert.match(latest[1], /border-radius:\s*99px/);
+});
+
+// Helper for scroll inertia, ↓ Latest, and edge auto-scroll tests with controllable clock, rAF, and intervals.
+function makeScrollEnv({ lineCount = 80, cols = 20, termRows = 10, viewportY = 40, wrapPane = false } = {}) {
+  const rows = Array.from({ length: lineCount }, (_, i) => `row-${String(i).padStart(2, '0')} text here`.padEnd(cols, ' ').slice(0, cols));
+  const env = makeEnv({ rows, cols, termRows, viewportY });
+  const { window } = env;
+  if (wrapPane) {
+    const pane = window.document.createElement('section');
+    pane.className = 'pane is-wide';
+    env.host.parentNode.replaceChild(pane, env.host);
+    pane.appendChild(env.host);
+  }
+  let now = 1000;
+  let nextRaf = 1;
+  const rafs = new Map();
+  let nextInt = 1;
+  const intervals = new Map();
+  Object.defineProperty(window, 'performance', { configurable: true, value: { now: () => now } });
+  window.requestAnimationFrame = (cb) => {
+    const id = nextRaf++;
+    rafs.set(id, cb);
+    return id;
+  };
+  window.cancelAnimationFrame = (id) => { rafs.delete(id); };
+  window.setInterval = (cb, ms) => {
+    const id = nextInt++;
+    intervals.set(id, { cb, ms });
+    return id;
+  };
+  window.clearInterval = (id) => { intervals.delete(id); };
+  const stepRaf = (dtMs = 1000 / 60) => {
+    now += dtMs;
+    const entries = [...rafs.entries()];
+    rafs.clear();
+    for (const [, cb] of entries) cb(now);
+  };
+  const stepInterval = (expectedMs) => {
+    for (const { cb, ms } of [...intervals.values()]) {
+      if (expectedMs === undefined || ms === expectedMs) cb();
+    }
+  };
+  const wireTerm = (term) => {
+    const baseY = Math.max(0, lineCount - termRows);
+    term.buffer.active.baseY = baseY;
+    term.buffer.active.type = 'normal';
+    term.scrollLines = (n) => {
+      term.scrollLinesCalls.push(n);
+      term.buffer.active.viewportY = Math.max(0, Math.min(baseY, term.buffer.active.viewportY + n));
+      term.emitScroll();
+    };
+    term.scrollToBottom = () => {
+      term.scrollToBottomCalls = (term.scrollToBottomCalls || 0) + 1;
+      term.buffer.active.viewportY = baseY;
+      term.emitScroll();
+    };
+  };
+  return {
+    ...env,
+    rafs,
+    intervals,
+    advanceTime: (ms) => { now += ms; },
+    stepRaf,
+    stepInterval,
+    wireTerm,
+    latestBtn: () => (wrapPane ? env.host.parentNode : env.host).querySelector('.touch-latest-btn'),
+  };
+}
+
+// Bug it catches (#4503): normal-buffer scrolling did not coast with ~0.97 friction, failed to stop on next
+// touchstart/dispose, ran on mouse-tracking or alt-screen buffers, or flung after a paused finger lift.
+test('normal-buffer touch scrolling coasts with 0.97 friction and stops on touchstart, mouse/alt mode, or paused lift', async () => {
+  const env = makeScrollEnv({ lineCount: 120, termRows: 10, viewportY: 60 });
+  try {
+    assert.equal(env.window.DASH_TERM_TOUCHSELECT.INERTIA_FRICTION, 0.97);
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host, { cols: 20, rows: 10 });
+    const term = env.terms[0];
+    env.wireTerm(term);
+
+    // Quick upward flick (finger moves down 60px in 16ms -> coasts toward earlier history).
+    dispatchTouch(env.window, term.element, 'touchstart', 20, 40);
+    env.advanceTime(16);
+    dispatchTouch(env.window, term.element, 'touchmove', 20, 100);
+    dispatchTouch(env.window, term.element, 'touchend', 20, 100);
+    assert.equal(env.rafs.size, 1, 'expected inertia rAF queued on flick');
+    const afterDrag = term.scrollLinesCalls.length;
+    env.stepRaf();
+    env.stepRaf();
+    assert.ok(term.scrollLinesCalls.length > afterDrag, 'expected inertia to keep scrolling');
+
+    // Next touchstart cancels active inertia immediately.
+    dispatchTouch(env.window, term.element, 'touchstart', 20, 50);
+    assert.equal(env.rafs.size, 0, 'expected touchstart to cancel inertia');
+    dispatchTouch(env.window, term.element, 'touchend', 20, 50);
+
+    // Paused lift (> 100ms idle before touchend) does not fling.
+    dispatchTouch(env.window, term.element, 'touchstart', 20, 40);
+    env.advanceTime(16);
+    dispatchTouch(env.window, term.element, 'touchmove', 20, 100);
+    env.advanceTime(150);
+    dispatchTouch(env.window, term.element, 'touchend', 20, 100);
+    assert.equal(env.rafs.size, 0, 'expected paused lift to skip inertia');
+
+    // Alt-screen and mouse-tracking buffers skip inertia.
+    term.buffer.active.type = 'alternate';
+    dispatchTouch(env.window, term.element, 'touchstart', 20, 40);
+    env.advanceTime(16);
+    dispatchTouch(env.window, term.element, 'touchmove', 20, 100);
+    dispatchTouch(env.window, term.element, 'touchend', 20, 100);
+    assert.equal(env.rafs.size, 0, 'expected alt screen to skip inertia');
+
+    term.buffer.active.type = 'normal';
+    term.modes.mouseTrackingMode = 'vt200';
+    dispatchTouch(env.window, term.element, 'touchstart', 20, 40);
+    env.advanceTime(16);
+    dispatchTouch(env.window, term.element, 'touchmove', 20, 100);
+    dispatchTouch(env.window, term.element, 'touchend', 20, 100);
+    assert.equal(env.rafs.size, 0, 'expected mouse-tracking mode to skip inertia');
+
+    // Dispose cancels any running inertia loop.
+    term.modes.mouseTrackingMode = 'none';
+    dispatchTouch(env.window, term.element, 'touchstart', 20, 40);
+    env.advanceTime(16);
+    dispatchTouch(env.window, term.element, 'touchmove', 20, 100);
+    dispatchTouch(env.window, term.element, 'touchend', 20, 100);
+    assert.equal(env.rafs.size, 1);
+    adapter.dispose();
+    assert.equal(env.rafs.size, 0);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4503): ↓ Latest appeared at the bottom, failed to jump to baseY without sending keystrokes,
+// focused the locked textarea, or mounted inside the horizontally scrolling .gcanvas in Wide mode.
+test('↓ Latest appears only when viewportY < baseY, mounts on .pane in Wide mode, and jumps without keystrokes', async () => {
+  const env = makeScrollEnv({ lineCount: 40, termRows: 10, viewportY: 30, wrapPane: true });
+  try {
+    const adapter = env.makeAdapter();
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    await adapter.mount(env.host, { cols: 20, rows: 10 });
+    const term = env.terms[0];
+    env.wireTerm(term);
+
+    // At bottom (30 === 30): hidden (not even created yet).
+    assert.equal(env.latestBtn(), null);
+
+    // Scroll up (20 < 30): appears on .pane (sibling of .gcanvas) so horizontal panning never hides it.
+    term.scrollLines(-10);
+    const btn = env.latestBtn();
+    assert.ok(btn, 'expected ↓ Latest button when scrolled up');
+    assert.equal(btn.parentNode, env.host.parentNode);
+    assert.equal(btn.hidden, false);
+    assert.equal(btn.textContent, '↓ Latest');
+
+    // Clicking stops propagation, does not focus textarea, scrolls to bottom, hides pill, sends no keystrokes.
+    btn.dispatchEvent(new env.window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    btn.click();
+    assert.equal(term.buffer.active.viewportY, 30);
+    assert.equal(term.scrollToBottomCalls, 1);
+    assert.equal(btn.hidden, true);
+    assert.equal(term.textareaFocusCalls, 0);
+    assert.deepEqual(inputs, []);
+    adapter.dispose();
+    assert.equal(env.latestBtn(), null);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4503): selection handles failed to auto-scroll every 60 ms in the 40 px top/bottom zones,
+// or failed to stop when leaving the zone, releasing, or disposing.
+test('selection handle drag auto-scrolls every 60 ms in 40 px edge zones and cleans up on exit/end/dispose', async () => {
+  const env = makeScrollEnv({ lineCount: 50, termRows: 10, viewportY: 20 });
+  try {
+    const ts = env.window.DASH_TERM_TOUCHSELECT;
+    assert.equal(ts.EDGE_SCROLL_ZONE_PX, 40);
+    assert.equal(ts.EDGE_SCROLL_INTERVAL_MS, 60);
+    assert.equal(ts.edgeScrollDelta(59, 20, 180), -1);
+    assert.equal(ts.edgeScrollDelta(60, 20, 180), 0);
+    assert.equal(ts.edgeScrollDelta(140, 20, 180), 0);
+    assert.equal(ts.edgeScrollDelta(141, 20, 180), 1);
+
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host, { cols: 20, rows: 10 });
+    const term = env.terms[0];
+    env.wireTerm(term);
+
+    const start = cellXY(4, 2);
+    dispatchTouch(env.window, term.element, 'touchstart', start.x, start.y);
+    env.fireTimers();
+    const ov = env.overlay();
+    assert.equal(ov.layer.hidden, false);
+
+    // Drag end handle into bottom 40 px zone (rect bottom = 20 + 160 = 180; y=170 -> +1).
+    dispatchTouch(env.window, ov.endHandle, 'touchstart', start.x + 20, start.y, 7);
+    dispatchTouch(env.window, ov.endHandle, 'touchmove', start.x + 20, 170, 7);
+    assert.equal(env.intervals.size, 1);
+    assert.equal([...env.intervals.values()][0].ms, 60);
+    const beforeTick = term.buffer.active.viewportY;
+    env.stepInterval(60);
+    env.stepInterval(60);
+    assert.equal(term.buffer.active.viewportY, beforeTick + 2);
+
+    // Moving back into the middle stops the interval.
+    dispatchTouch(env.window, ov.endHandle, 'touchmove', start.x + 20, 100, 7);
+    assert.equal(env.intervals.size, 0);
+
+    // Dragging into top 40 px zone (rect top = 20; y=30 -> -1) scrolls up.
+    dispatchTouch(env.window, ov.endHandle, 'touchmove', start.x + 20, 30, 7);
+    assert.equal(env.intervals.size, 1);
+    env.stepInterval(60);
+    assert.equal(term.buffer.active.viewportY, beforeTick + 1);
+
+    // Releasing handle clears the interval.
+    dispatchTouch(env.window, ov.endHandle, 'touchend', start.x + 20, 30, 7);
+    assert.equal(env.intervals.size, 0);
+
+    // Dispose while dragging also clears the interval.
+    dispatchTouch(env.window, ov.endHandle, 'touchstart', start.x + 20, 30, 8);
+    dispatchTouch(env.window, ov.endHandle, 'touchmove', start.x + 20, 170, 8);
+    assert.equal(env.intervals.size, 1);
+    adapter.dispose();
+    assert.equal(env.intervals.size, 0);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4503): selection pill missed Select All / Cancel actions, Select All failed to cover the
+// loaded buffer or hid the pill when scrolled to the middle, or Cancel left selection active.
+test('selection pill supports Copy, Select All for loaded buffer, and Cancel without sending input', async () => {
+  const env = makeScrollEnv({ lineCount: 30, cols: 20, termRows: 10, viewportY: 10 });
+  try {
+    const adapter = env.makeAdapter();
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    await adapter.mount(env.host, { cols: 20, rows: 10 });
+    const term = env.terms[0];
+    env.wireTerm(term);
+
+    const start = cellXY(4, 2);
+    dispatchTouch(env.window, term.element, 'touchstart', start.x, start.y);
+    env.fireTimers();
+    const ov = env.overlay();
+    assert.equal(ov.pill.getAttribute('role'), 'toolbar');
+    assert.equal(ov.selectAllBtn.textContent, 'Select All');
+    assert.equal(ov.cancelBtn.textContent, 'Cancel');
+
+    // Select All covers entire loaded buffer (30 rows * 20 cols = 600 cells) and stays visible mid-buffer.
+    ov.selectAllBtn.click();
+    const lastSel = term.selections.at(-1);
+    assert.deepEqual(plain(lastSel), { col: 0, row: 0, length: 600 });
+    assert.equal(ov.layer.hidden, false);
+    assert.equal(ov.pill.hidden, false);
+    assert.equal(ov.startHandle.hidden, true);
+    assert.equal(ov.endHandle.hidden, true);
+
+    // Cancel clears selection and hides overlay without sending any keystrokes.
+    ov.cancelBtn.click();
+    assert.equal(term.getSelection(), '');
+    assert.equal(ov.layer.hidden, true);
+    assert.deepEqual(inputs, []);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
 });

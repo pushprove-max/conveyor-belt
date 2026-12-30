@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
+declare -F usdparent >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/splithelpers.sh" || return 1 # usdparent()
 # The card of one entry moved up to harm (healsharmone(), for healsharm(), lib/heals.sh), and `heals harm --again`
 # (healsharmagain()): a dropped harm entry whose card did not land gets its card back in the queue, or a new one.
 # Sourced by lib/heals.sh.
@@ -42,11 +43,13 @@ healsharmone() { # <pipe>
         # Its label: a finding of a review at the follow-up depth cap (harmcap) was never on the list, so it is labelled
         # as fufile() labels a review follow-up of the same parent (revparent() and revlabel(), lib/followups.sh).
         lb="Self-heals moved up to harm"
+        local pi=''
         if [ -n "${harmcap:-}" ]; then
-          c=$(jq -r .card <<<"$e") && pn=$n && { [ "$pn" != 0 ] || pn=$(tcparent "$c"); } && pn=$(revparent "$c" "$pn") && lb=$(revlabel "$pn") \
+          c=$(jq -r .card <<<"$e") && pi=$n && { [ "$pi" != 0 ] || pi=$(usdparent "$c"); } && pn=$(revparent "$c" "$pi") && lb=$(revlabel "$pn") \
             || { echo "conveyor: the parent of entry $id could not be read; it is not filed" >&2; exit 1; }
+          [[ ${pi:-0} =~ ^[1-9][0-9]*$ ]] || pi=''
         fi
-        num=$(tcput "" "$(futitle "$g")" "$body" "${cost:+held}" "$lb" "$(jq -cn '$ARGS.positional' --args "$FOLLOWUP" ${t:+"$t"} ${mark:+"$mark"} ${a:+"$a"})") || exit 1
+        num=$(tcput "" "$(futitle "$g")" "$body" "${cost:+held}" "$lb" "$(jq -cn '$ARGS.positional' --args "$FOLLOWUP" ${t:+"$t"} ${mark:+"$mark"} ${a:+"$a"})" ${pi:+"$pi"}) || exit 1
       else
         out=$(gh_write issue create --title "$(futitle "$g")" --label "$FOLLOWUP" ${t:+--label "$t"} ${mark:+--label "$mark"} ${a:+--label "$a"} ${cost:+--label "$BUILT"} --body "$body" 2>&1) \
           && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] || { echo "conveyor: entry $id was not filed: ${out:0:400}" >&2; exit 1; }

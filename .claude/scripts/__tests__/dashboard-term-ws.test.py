@@ -667,6 +667,59 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         self.assertEqual(self._tmux_cmd(sid, '#{pane_width} #{pane_height}'), '117 43')
         c.close()
 
+    def test_ws_passive_query_preserves_tmux_size_and_refuses_bad_shapes(self):
+        # Bug (#4503): passive=1 query accepted mixed resize dims, called TIOCSWINSZ, or let resize frames
+        # shrink the desktop tmux window.
+        jar, sid = self._setup_local_session()
+        tok = self._issue_ticket(jar, sid)
+        with mock.patch.object(ds, '_term_spawn_attach', side_effect=AssertionError('must not spawn on bad passive')):
+            for q in ('?passive=0', '?passive=true', '?passive=1&cols=80&rows=24', '?passive=1&x=1'):
+                c = self._connect(sid, tok, jar, query=q)
+                self.assertEqual(c.status, 400, f'expected 400 for query {q!r}, got {c.status}')
+
+        # First attach at desktop 117x43 via normal WS.
+        c_desk = self._connect(sid, tok, jar, query='?cols=117&rows=43')
+        self.assertEqual(c_desk.status, 101)
+        self.addCleanup(c_desk.close)
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and self._tmux_cmd(sid, '#{pane_width} #{pane_height}') != '117 43':
+            time.sleep(0.05)  # wait for desktop tmux client resize
+        self.assertEqual(self._tmux_cmd(sid, '#{pane_width} #{pane_height}'), '117 43')
+
+        # GET /api/terms reports numeric attachedCount=1 and desktop cols/rows.
+        listed = [s for s in dh.get('/api/terms', jar).json()['sessions'] if s['id'] == sid]
+        self.assertEqual(len(listed), 1)
+        self.assertEqual((listed[0]['attachedCount'], listed[0]['cols'], listed[0]['rows']), (1, 117, 43))
+
+        # Attach passive phone WS with same ticket route: skips TIOCSWINSZ and ignores resize frames.
+        tok2 = self._issue_ticket(jar, sid)
+        spawned = threading.Event()
+        orig_popen = ds.subprocess.Popen
+
+        def spy_popen(*args, **kwargs):
+            try:
+                return orig_popen(*args, **kwargs)
+            finally:
+                if args and ds.TERM_PTY_EXEC in args[0]:
+                    spawned.set()
+
+        with mock.patch.object(ds, '_term_set_winsize') as m_ws, \
+                mock.patch.object(ds.subprocess, 'Popen', side_effect=spy_popen):
+            c_phone = self._connect(sid, tok2, jar, query='?passive=1')
+            self.assertEqual(c_phone.status, 101)
+            self.addCleanup(c_phone.close)
+            self.assertTrue(spawned.wait(timeout=5.0), 'timed out waiting for passive spawn')
+            c_phone.send_json({'type': 'resize', 'cols': 46, 'rows': 20})
+            c_phone.send_json({'type': 'ping'})
+            deadline = time.monotonic() + 5.0
+            saw_pong = False
+            while time.monotonic() < deadline and not saw_pong:
+                ev = c_phone.pop_event(timeout=1.0)
+                saw_pong = isinstance(ev, ws_events.TextMessage) and json.loads(ev.data) == {'type': 'pong'}
+            self.assertTrue(saw_pong, 'expected pong reply on passive WS')
+        m_ws.assert_not_called()
+        self.assertEqual(self._tmux_cmd(sid, '#{pane_width} #{pane_height}'), '117 43')
+
     def test_sigterm_sends_1012_and_keeps_tmux_alive(self):
         # Bug (#3764 slice 2): dashboard_server.py had no SIGTERM handler, killing active terminal WS
         # bridges abruptly instead of sending close code 1012 (Service Restart) and exiting within 2 s.

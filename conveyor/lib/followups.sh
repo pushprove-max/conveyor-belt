@@ -323,8 +323,11 @@ fushut() { # <issue>: unfile() closes it, once (its shut and n); fails when it i
 # The rule p2followups (control rules p2followups=queue|hold|batch) for a filing of <finding>...: hold or batch when it
 # is so and each finding is P2 or P3 (one that names no level is P1), else nothing: a filing with a P0 or P1 finding, or
 # a rule not read, files as queue does. followups() holds such follow-ups, or puts their findings on the self-heals list (P2BATCH) for a harm batch card (lib/healsharmbatch.sh).
-p2rule() { local r f; r=$(ctl 2>/dev/null | jq -r '.rules.p2followups // empty' 2>/dev/null) && [[ $r =~ ^(hold|batch)$ ]] || return 0
-  for f; do [[ $f =~ \[P([0-3])\] ]] && [[ ${BASH_REMATCH[1]} == [23] ]] || return 0; done; echo "$r"; }
+p2rule() { local r hb f
+  read -r r hb <<<"$(ctl 2>/dev/null | jq -r '[.rules.p2followups // "none", (.rules.harmbatch == true)] | @tsv' 2>/dev/null)" && [[ $r =~ ^(hold|batch)$ ]] || return 0
+  for f; do [[ $f =~ \[P([0-3])\] ]] && [[ ${BASH_REMATCH[1]} == [23] ]] || return 0; done
+  [ "$r" != batch ] || [ "$hb" = true ] || echo "conveyor: warning: $P2BATCHOFF" >&2
+  echo "$r"; }
 # Whether <finding> is marked [cleanup] (REVIEWT: its fix changes no behaviour), among the marks before its text. A
 # finding followups() parks on the self-heals list in place of a follow-up (FULOW, P2BATCH, PIPEHEAL, PIPERES; FUCAP:
 # healscap(), lib/heals.sh) is harm, or cleanup when it is a P2 or P3 marked so: a batch of cleanup findings alone then
@@ -384,7 +387,7 @@ followups() { # <card> <issue json> <review file>
   n=$(jq -r .number <<<"$2") && from=$(fromtext "$n") && mapfile -t more < <(jq -r '.milestone.title // empty | "--milestone", .' <<<"$2") || { echo "cannot read the parent issue's milestone"; return 1; } # its area label is each follow-up's fa (filearea(), below); from names the parent's author (fromtext(), lib/paths.sh)
   # Issue 0's parent is the issue its card follows up, if any (--only takes its follow-ups). pn names it in a follow-up card: #<issue>, else the branch,
   # else the card id (bug: "Review follow-up of #"); a follow-up issue keeps "Follow-up to #<n>" (#0 with no parent), the only form snapshot/upnext/ and snapshot.sh read.
-  [ "$n" != 0 ] || n=$(tcparent "$1"); pn=$(revparent "$1" "$n")
+  [ "$n" != 0 ] || { n=$(usdparent "$1") || { echo "cannot read the parent issue of card $1"; return 1; }; }; pn=$(revparent "$1" "$n")
   rm -f "${3%.review}.fulow"; f=$(commitout "$3") || { echo "a finding about the landed commit's message could not be written to $cof"; return 1; }; mapfile -t found < <(printf '%s' "$f")
   rm -f "$fc" "$ofc"; [ "$(ctl 2>/dev/null | jq -r '.rules.followupissues' 2>/dev/null)" != false ] || nocard=1; [ -n "$nocard" ] || pn="#$n"
   # A finding of the last review the judge sorted as a kind kept off the belt goes to its list (healsadd()), not to a

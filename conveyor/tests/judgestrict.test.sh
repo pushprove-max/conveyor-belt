@@ -382,3 +382,127 @@ t_wordingfallback() {
   [ "$(grep -cxF -- "$fb" <<<"$out")" = 1 ] \
     || fail "alternate Fallbacks line suppressed the standard Fallbacks rule: $out"
 }
+
+# Bug it catches (#4532 D1): empty no-defect prose on VERDICT: GO triggered judged() instead of being marked NOTE:,
+# while missing-verification text, caveat lines, spoofed NOTE: prefixes, and NO-GO prose must never be swallowed.
+t_emptygonotes() {
+  judging "[$(issue 7 2026-01-01)]"
+  local wt=$T/$CASE/cards/c7
+  mkdir -p "$T/$CASE/cards" && git -C "$R" worktree add -q --detach "$wt" && (cd "$wt" && . "$STUB/build") && git -C "$wt" add -A \
+    || fail "worktree c7 could not be made"
+  # 1. Empty GO summary -> NOTE: and judgecall skipped.
+  printf '%s\n' 'I found no defects in this change.' 'USER-VISIBLE: no' 'VERDICT: GO' > "$wt.review"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in 'reviewnotes "$T/$CASE/cards/c7.review" && judged c7 7 "$T/$CASE/cards/c7" "body of 7" "{}" > "$T/$CASE/out1"'
+  [ "$RC" = 0 ] && grep -qxF 'NOTE: I found no defects in this change.' "$wt.review" && [ ! -s "$STUB/judges" ] \
+    && [ "$(jq -r .judge "$T/$CASE/out1")" = null ] \
+    || fail "empty GO summary was not marked NOTE: or ran judgecall: rc=$RC $(cat "$wt.review" "$STUB/judges" "$T/$CASE/out1" 2>&1)"
+  # 2. Missing-verification prose on GO -> NOT marked NOTE:, reaches judgecall.
+  printf '%s\n' 'Could not verify whether tests pass.' 'USER-VISIBLE: no' 'VERDICT: GO' > "$wt.review"
+  printf '%s\n' 'F1 ACCEPT: harm: tests unverified. Cost to every card: none' > "$STUB/judge.1"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in 'reviewnotes "$T/$CASE/cards/c7.review" && judged c7 7 "$T/$CASE/cards/c7" "body of 7" "{}" > "$T/$CASE/out2"'
+  [ "$RC" = 0 ] && grep -qxF 'Could not verify whether tests pass.' "$wt.review" && [ "$(wc -l < "$STUB/judges")" = 1 ] \
+    || fail "missing-verification GO prose was swallowed or skipped judgecall: rc=$RC $(cat "$wt.review" "$T/$CASE/run.out" 2>&1)"
+  # 3. Compound caveat, spoofed NOTE:, and NO-GO summary must not be marked NOTE:.
+  printf '%s\n' 'No defects found, but checks were skipped.' 'USER-VISIBLE: no' 'VERDICT: GO' > "$wt.review"
+  fx_in 'reviewnotes "$T/$CASE/cards/c7.review"'
+  grep -qxF 'No defects found, but checks were skipped.' "$wt.review" \
+    || fail "caveat sentence on GO was marked NOTE: $(cat "$wt.review")"
+  printf '%s\n' 'NOTE: I found no defects in this change.' 'USER-VISIBLE: no' 'VERDICT: GO' > "$wt.review"
+  fx_in 'reviewnotes "$T/$CASE/cards/c7.review"'
+  grep -qxF 'I found no defects in this change.' "$wt.review" \
+    || fail "spoofed NOTE: prefix was not stripped: $(cat "$wt.review")"
+  printf '%s\n' 'I found no defects in this change.' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$wt.review"
+  fx_in 'reviewnotes "$T/$CASE/cards/c7.review"'
+  grep -qxF 'I found no defects in this change.' "$wt.review" \
+    || fail "summary line on NO-GO was marked NOTE: $(cat "$wt.review")"
+}
+
+# Bug it catches (#4532 D2): freshreview() ran judged() unconditionally even when p3fix=false on a plain P3-only
+# review with all holds present and no judgeAlways/routing tag or doc path; guarded cases must still run judged().
+t_p3onlyskip() {
+  judging "[$(issue 7 2026-01-01)]"
+  local wt=$T/$CASE/cards/c7
+  mkdir -p "$T/$CASE/cards" && git -C "$R" worktree add -q --detach "$wt" && (cd "$wt" && . "$STUB/build") && git -C "$wt" add -A \
+    || fail "worktree c7 could not be made"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in '
+    runfr() {
+      local label=$1 body=$2 act=${3:-[]}
+      rm -f "$T/$CASE/judged.called" "$FXWT.judge.hold" "$FXWT.firsttry"
+      c=c7 n=7 wt=$T/$CASE/cards/c7 br="" sprompt="" rprompt="" more="" rseen="" pretold="" rv=$REVIEWHEAD fin="" res="" last="" refix="" fixtree="" ftree="" issue="{\"body\":\"\"}" vmode=normal pass=1 active=$act
+      warmon() { :; }; warmoff() { :; }; redbrief() { :; }
+      reviewed() { printf "%s\n" "$body" > "$1.review"; echo "{}"; }
+      judged() { echo "$label" >> "$T/$CASE/judged.called"; echo "$5"; }
+      freshreview
+      if [ -e "$T/$CASE/judged.called" ]; then echo "$label:judged"; else echo "$label:skipped:$(verdict "$wt.review"):$(grep -c "^MINOR: " "$wt.review")"; fi
+    }
+    FXWT=$T/$CASE/cards/c7
+    runfr plain "$(printf "%s\n" "[P3] a.txt:2 minor naming nit" "DONE-WHEN: D1 holds" "USER-VISIBLE: no" "VERDICT: NO-GO")" "[1]"
+    runfr missing "$(printf "%s\n" "[P3] a.txt:2 minor naming nit" "USER-VISIBLE: no" "VERDICT: NO-GO")" "[1]"
+    runfr cleanup "$(printf "%s\n" "[P3][cleanup] a.txt:2 unused local" "USER-VISIBLE: no" "VERDICT: NO-GO")" "[]"
+    runfr docs "$(printf "%s\n" "[P3][docs] a.txt:2 stale note" "USER-VISIBLE: no" "VERDICT: NO-GO")" "[]"
+    runfr docpath "$(printf "%s\n" "[P3] docs/cards.md:3 stale line" "USER-VISIBLE: no" "VERDICT: NO-GO")" "[]"
+    runfr mixed "$(printf "%s\n" "[P2] a.txt:1 real bug" "[P3] a.txt:2 nit" "USER-VISIBLE: no" "VERDICT: NO-GO")" "[]"
+  '
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'plain:skipped:GO:1\nmissing:judged\ncleanup:judged\ndocs:judged\ndocpath:judged\nmixed:judged' ] \
+    || fail "p3fix=false freshreview skip/run matrix wrong (exit $RC): $(cat "$T/$CASE/run.out")"
+  # judgeAlways tag and rules.p3fix=true must also run judged().
+  loop control judge always mykind >/dev/null || fail "could not set judgeAlways mykind"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in '
+    runfr() {
+      local label=$1 body=$2
+      rm -f "$T/$CASE/judged.called" "$FXWT.judge.hold" "$FXWT.firsttry"
+      c=c7 n=7 wt=$T/$CASE/cards/c7 br="" sprompt="" rprompt="" more="" rseen="" pretold="" rv=$REVIEWHEAD fin="" res="" last="" refix="" fixtree="" ftree="" issue="{\"body\":\"\"}" vmode=normal pass=1 active="[]"
+      warmon() { :; }; warmoff() { :; }; redbrief() { :; }
+      reviewed() { printf "%s\n" "$body" > "$1.review"; echo "{}"; }
+      judged() { echo "$label" >> "$T/$CASE/judged.called"; echo "$5"; }
+      freshreview
+      if [ -e "$T/$CASE/judged.called" ]; then echo "$label:judged"; else echo "$label:skipped"; fi
+    }
+    FXWT=$T/$CASE/cards/c7
+    runfr always "$(printf "%s\n" "[P3][mykind] a.txt:2 tagged" "USER-VISIBLE: no" "VERDICT: NO-GO")"
+  '
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "always:judged" ] \
+    || fail "judgeAlways-tagged P3 skipped judged() (exit $RC): $(cat "$T/$CASE/run.out")"
+  loop control judge always >/dev/null || fail "could not clear judgeAlways"
+  loop control rules p3fix=on >/dev/null || fail "could not turn p3fix on"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in '
+    rm -f "$T/$CASE/judged.called" "$T/$CASE/cards/c7.judge.hold" "$T/$CASE/cards/c7.firsttry"
+    c=c7 n=7 wt=$T/$CASE/cards/c7 br="" sprompt="" rprompt="" more="" rseen="" pretold="" rv=$REVIEWHEAD fin="" res="" last="" refix="" fixtree="" ftree="" issue="{\"body\":\"\"}" vmode=normal pass=1 active="[]"
+    warmon() { :; }; warmoff() { :; }; redbrief() { :; }
+    reviewed() { printf "%s\n" "[P3] a.txt:2 minor naming nit" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"; echo "{}"; }
+    judged() { echo "p3on" >> "$T/$CASE/judged.called"; echo "$5"; }
+    freshreview
+    [ -e "$T/$CASE/judged.called" ]'
+  [ "$RC" = 0 ] || fail "rules.p3fix=true skipped judged() on P3-only review: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#4532 E1): when p3onlyskip() succeeded with jh empty (active='[]', attempt 2, or $wt.firsttry),
+# freshreview() called healsstood() before minor(), so healsnone() saw the P3 line as a leftover finding, deleted
+# the unfixed Self-heals entry, and skipped fixedheals() cleanup for a fixed entry on a changed file.
+t_p3onlyskipheals() {
+  judging "[$(issue 7 2026-01-01)]"
+  fx_wt : a.txt $'one\ntwo\n' b.txt $'old\n'
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in '
+    keep="[P3] a.txt:2 extra cost"
+    gone="[P3] b.txt:1 old drift"
+    for f in "$keep" "$gone"; do
+      jq -cn --arg f "$f" "{card: \"c7\", from: \"review\", finding: \$f}" >> "$SELFHEALS" && healstree "$FXWT" "$f" || exit 3
+    done
+    printf "fixed\n" > "$FXWT/b.txt" && git -C "$FXWT" add b.txt || exit 3
+    c=c7 n=7 wt=$FXWT br="" sprompt="" rprompt="" more="" rseen="" pretold="" rv=$REVIEWHEAD fin="" res="" last="" refix="" fixtree="" ftree="" issue="{\"body\":\"\"}" vmode=normal pass=2 active="[]"
+    warmon() { :; }; warmoff() { :; }; redbrief() { :; }
+    reviewed() { printf "%s\n" "[P3] a.txt:2 extra cost" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"; echo "{}"; }
+    judged() { echo "judged" > "$T/$CASE/judged.called"; echo "$5"; }
+    freshreview || exit 4
+    [ ! -e "$T/$CASE/judged.called" ] && [ ! -e "$FXWT.judge.hold" ] || exit 5
+    [ "$(verdict "$FXWT.review")" = GO ] && [ "$(grep -c "^MINOR: " "$FXWT.review")" = 1 ] || exit 6
+    jq -r .finding "$SELFHEALS"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[P3] a.txt:2 extra cost' ] \
+    || fail "p3onlyskip with jh empty did not keep unfixed Self-heals entry and drop fixed one (exit $RC): $(cat "$T/$CASE/run.out")"
+}

@@ -2454,15 +2454,23 @@ export const landedTable = (snap: Snap, w: number, all = false): Line[] => {
   ]
 }
 
-// The four counts on one line, joined by ' · '; where that is wider than the pane the dots lose their spaces, and where
-// that is still too wide the counts take two lines, so the last count (NEEDS YOU) is never the part cut off.
+// The counts on one line, joined by ' · '; where that is wider than the pane the dots lose their spaces. When that is
+// still too wide, four counts take two lines of two as before; more counts wrap between whole counts on as many lines
+// as needed so none is cut off.
 const countBand = (parts: Seg[], w: number): Line[] => {
   const join = (ps: Seg[], gap: string): Seg[] => ps.flatMap((p, k) => (k ? [{ t: gap, d: true }, p] : [p]))
   const fits = (l: Seg[]) => cols(plain(l)) <= w
   const wide = join(parts, ' · '), tight = join(parts, '·')
   if (fits(wide)) return [fitWidth(wide, w)]
   if (fits(tight)) return [fitWidth(tight, w)]
-  return [fitWidth(join(parts.slice(0, 2), ' · '), w), fitWidth(join(parts.slice(2), ' · '), w)]
+  if (parts.length === 4) return [fitWidth(join(parts.slice(0, 2), ' · '), w), fitWidth(join(parts.slice(2), ' · '), w)]
+  const rows: Seg[][] = []
+  for (const p of parts) {
+    const last = rows.at(-1)
+    if (last && fits(join([...last, p], ' · '))) last.push(p)
+    else rows.push([p])
+  }
+  return rows.map(r => fitWidth(join(r, ' · '), w))
 }
 
 // The head's per-hour figures (the metrics mockup): for each project with the snapshot's metrics.rates, the 24 hours'
@@ -2498,12 +2506,14 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
   const beside = withRates && cols(plain(head)) + cols(plain(withRates)) + 2 <= w ? withRates : null
   const lanes = lanesModel(s)
   const notes = notesOf(s), others = notes.filter(n => !REBUILDING.test(n))
+  const toMerge = snap.loops.reduce((sum, l) => sum + (l.prWait && l.landingPr ? l.prWait : 0), 0)
   const top = [
     spread(head, beside ?? spend, w),
     ...dayGap,
     ...(beside ? [] : rates.flatMap(p => wrapParts(p, w, ' '))),
     rule(w),
     ...countBand([{ t: `${snap.belt.length} ON BELT`, b: true }, { t: `${ready} READY`, b: true }, { t: `${counts.waiting} WAITING`, b: true },
+      ...(toMerge ? [{ t: `${toMerge} TO MERGE`, b: true }] : []),
       { t: `${snap.needs.length} NEEDS YOU`, b: true, ...(snap.needs.length ? { c: C.you } : {}) }], w),
     // The follow-ups figures, as /pulse gives them after its counts (followParts()), on lines of their own.
     ...wrapParts(followParts(snap), w, ''),

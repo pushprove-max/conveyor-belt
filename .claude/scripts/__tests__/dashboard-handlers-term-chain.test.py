@@ -157,7 +157,9 @@ class TerminalChainTests(unittest.TestCase):
         # Serve real /terminal, /pulse, and JS/CSS assets alongside published data.js.
         for name in ('terminal.html', 'terminal.css', 'terminal.js', 'terminal-state.js', 'terminal-ws.js', 'terminal-upload.js', 'terminal-paste.js', 'terminal-pastebox.js',
                      'terminal-find.js', 'terminal-touchbar.js', 'terminal-ui.js', 'terminal-status.js', 'terminal-chrome.js',
-                     'terminal-research-setup.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-viewport.js',
+                     'terminal-display.js', 'terminal-context.js',
+                     'terminal-research-setup.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-split.js', 'terminal-exited.js', 'terminal-viewport.js', 'terminal-panes.js',
+                     'terminal-chat-md.js', 'terminal-chat-prompt.js', 'terminal-chat-composer.js', 'terminal-chat.js',
                      'terminal-touchselect.js',
                      'focus.js', 'pulse.html', 'actions.json', 'icon.svg'):
             src = os.path.join(dh.VIEW, name)
@@ -169,6 +171,8 @@ class TerminalChainTests(unittest.TestCase):
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-status.js'), os.path.join(dh.OUT, 'parts', 'ct-term-status.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-notify-rules.js'), os.path.join(dh.OUT, 'parts', 'ct-notify-rules.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-links.js'), os.path.join(dh.OUT, 'parts', 'ct-term-links.js'))
+        shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-prefs.js'), os.path.join(dh.OUT, 'parts', 'ct-term-prefs.js'))
+        shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-webgl.js'), os.path.join(dh.OUT, 'parts', 'ct-term-webgl.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term.js'), os.path.join(dh.OUT, 'parts', 'ct-term.js'))
         dh.write(os.path.join(dh.OUT, 'data.js'), 'window.DASHBOARD_DATA = {"projects": []};\n')
 

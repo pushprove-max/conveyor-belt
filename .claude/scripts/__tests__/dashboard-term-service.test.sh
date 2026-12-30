@@ -495,9 +495,9 @@ case_config_socket_env_and_term_state() {
     IFS='|' read -r got_cts pane_id < <(timeout "$(loadlimit 10)" cat "$fifo") \
       || { fail "managed custom-socket pane did not finish"; return; }
     check_eq "$got_cts" "$custom_sock" "managed pane received CONVEYOR_TERM_SOCKET from config"
-    check_eq "$(env -u TMUX "$real_tmux" -N -S "$custom_sock" show-option -t "$pane_id" -qv @conveyor_agent_state)" \
+    check_eq "$(env -u TMUX "$real_tmux" -N -S "$custom_sock" show-option -p -t "$pane_id" -qv @conveyor_agent_state)" \
       "waiting" "term-state wrote waiting state on custom managed socket"
-    check_eq "$(env -u TMUX "$real_tmux" -N -S "$custom_sock" show-option -t "$pane_id" -qv @conveyor_agent_detail)" \
+    check_eq "$(env -u TMUX "$real_tmux" -N -S "$custom_sock" show-option -p -t "$pane_id" -qv @conveyor_agent_detail)" \
       "permission" "term-state wrote permission detail on custom managed socket"
     env -u TMUX "$real_tmux" -N -S "$custom_sock" kill-server >/dev/null 2>&1 || true
     ENSURE_TMUX_SOCK=''

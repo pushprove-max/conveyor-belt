@@ -30,7 +30,9 @@ lanes, it also checks the main checkout of a lane worktree recorded in `records[
 `records[].lanes.fast.worktree`.
 
 The header shows the cost and the work rate. The strip below it counts cards on the belt, ready,
-waiting, landed but not pushed, and in need of your help. Press **1** for **Board**, **2** for the actions tab,
+waiting, landed but not pushed, and in need of your help. In the Claude Code side pane
+([/pulse](units.md)), the count band also shows `TO MERGE` between `WAITING` and `NEEDS YOU` while
+cards wait in an open landing pull request. Press **1** for **Board**, **2** for the actions tab,
 **3** for **Belt**, **4** for **Needs** or **5** for **Landed**.
 To open or close the machine details, press **m** or choose **Machine** at the bottom of the pane.
 
@@ -113,6 +115,8 @@ hidden, and **Pop out ↗** opens the standalone page in a new tab with the acti
 - `/terminal?open=shell-host&repo=<repo>` preselects the remote build-host shell when that project has a remote build
   host configured.
 - `/terminal?pulse=1` opens the standalone terminal page with the Pulse dock open and without starting a shell.
+- `/terminal?session=<id>&view=chat` or `view=terminal` opens that session in **Chat** or **Terminal** mode without
+  changing the saved default.
 
 **Terminal** stays hidden when terminal mode is `off` or when `/api/terms` fails before you open it, and **Live Floor**
 then opens by default ([Standalone terminals](configuration.md#standalone-terminals)). A failed status refresh after
@@ -210,20 +214,42 @@ header. If a build-host shell session has no host name, those labels show `REMOT
 local and remote sessions, the rail header shows each label separated by a comma. On a phone, each shell row
 shows the host name, **remote** or **local**.
 
-- **Find** opens a live search bar over the active terminal (`@xterm/addon-search`). With focus in the terminal pane,
-  press `Ctrl+Shift+F` (or `Cmd+F` on macOS) to open it. Plain `Ctrl+F` passes through to the program inside the
-  terminal. Press `Enter` for the next match and `Shift+Enter` for the previous match. Select `Aa` to match case, or
-  `.*` to search by regular expression. The search bar limits queries to 500 characters. Invalid regular expressions
-  show **Invalid regex** without stopping the terminal. Press `Escape` or select **×** to close the bar and clear
-  highlights. Focus returns to the terminal, or to the **Find** button on phones and touch screens when **Keyboard** is
-  off.
+- **Find** opens a live search strip above the active terminal (`@xterm/addon-search`), so it never covers the first
+  row of output. With focus in the terminal pane, press `Ctrl+Shift+F` (or `Cmd+F` on macOS) to open it. Plain
+  `Ctrl+F` passes through to the program inside the terminal. The strip shows the active match count (for example,
+  `3 / 12`), **1000+** when the search hits the 1,000-match cap, or **No matches**. Press `Enter`, `F3`, or
+  `Cmd+G` (macOS) for the next match. Press `Shift+Enter`, `Shift+F3`, or `Shift+Cmd+G` (macOS) for the previous
+  match. Select `Aa` to match case, or `.*` to search by regular expression. The search bar limits queries to 500
+  characters. Invalid regular expressions show **Invalid regex** without stopping the terminal. Press `Escape` or
+  select **×** to close the strip and clear highlights. Focus returns to the terminal, or to the **Find** button on
+  phones and touch screens when **KB** is off.
+- **Display** opens a preferences popover stored in this browser under `conveyor-terminal-prefs-1`. Changes apply
+  live to open panes and stay after a reload.
+  - **Palette** picks **Follow Board**, **Light**, or **Dark**. Both **Light** and **Dark** use curated 16-color
+    ANSI palettes that keep yellow, cyan, and green legible.
+  - **Font size** steps from 11 px to 22 px with **−**, **+**, and **Reset** (default 15 px on desktop and 12 px on
+    phones). With focus in the terminal, press `Cmd+=`, `Cmd+-`, or `Cmd+0` to zoom in, zoom out, or reset.
+  - **Contrast** switches between **Standard** and **Enhanced** (`minimumContrastRatio` of `1` or `4.5`).
+  - **Cursor** picks **Block**, **Bar**, or **Underline**, with a **Blink** toggle.
+  - **Ligatures** turns `@xterm/addon-ligatures` on or off. **Copy on select** copies selected text when the selection
+    changes. **Option as Meta** maps macOS `Option` to `Meta` inside the terminal.
+- **More ▾** holds secondary actions so **Find**, **Upload**, **History**, **Split**, **Display**, and **Pulse**
+  (or **Pop out ↗** inside the Board) stay one click away. Open **More ▾** for **Send key**, **Alerts**, **Copy
+  session ID**, **Copy attach command**, **Rename session…**, **Reset terminal**, and **Policy**.
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
   server trims its start. The overlay does not show a notice for dropped text. When the active program uses the
   alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls.
-- **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`, `Ctrl+Z` or `Esc`. Use
-  `Ctrl+V` there to send a literal `^V`.
+- **Send key** (under **More ▾**) sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`,
+  `Ctrl+Z` or `Esc`. Use `Ctrl+V` there to send a literal `^V`.
+- Right-click inside a terminal pane to open the context menu. Hold `Shift` and right-click to open the browser's own
+  menu. Use the arrow keys, `Home`, `End`, `Enter`, and `Escape` to move through and close the menu. It offers
+  **Copy link / path** (only when you right-click a link), **Copy selection**, **Paste**, **Select All**, **Copy
+  context** (up to the last 800 rows with soft-wrapped lines joined), **Clear local scrollback**, **Reset terminal**,
+  **Copy session ID**, and **Copy attach command**. **Reset terminal** clears stuck mouse, alternate-screen,
+  bracketed-paste, synchronized-output, `modifyOtherKeys`, and Kitty keyboard modes inside the browser without
+  closing the tmux session.
 - Select **Upload** to send files to the active terminal on this machine or a build host. You can also drag files
   onto a connected pane. Check the session name and host before you drop them. In **Split**, the pane under the
   pointer becomes active and receives the files. Drops outside the workspace do nothing.
@@ -264,10 +290,12 @@ shows the host name, **remote** or **local**.
 - In a full-screen program that turns on mouse reporting (such as tmux with mouse on, vim or less), the mouse wheel
   sends wheel events to the program instead of arrow keys. When mouse reporting is off, the wheel sends Up or Down
   arrow keys.
-- Click a file path such as `reports/a.md` to open the file in a new tab. A relative path starts in the
-  current folder of the session's tmux pane. `~/` starts in your home folder on the session's machine.
-  The path must have a slash and a file extension, with no spaces. The Board ignores a line number
-  such as `:12`, `:12-20` or `#L12` at the end.
+- Hover over a link to see its destination and line number in a tooltip. Click a file path such as `reports/a.md` or
+  `src/a.ts:42` to open the file in a new tab right away. A relative path starts in the current folder of the
+  session's tmux pane. `~/` starts in your home folder on the session's machine. The path must have a slash and a file
+  extension, with no spaces. When a path ends with `:12`, `:12-20`, `#L12`, or `(12,5)`, the Board passes `line=12`
+  and `#L12` to the session file route. For UTF-8 text files, that route serves a sandboxed, line-numbered HTML view
+  that highlights and scrolls to that line. Without `line`, the route serves raw plain text.
 - A plain click opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Both OSC 8 and plain-text
   `file://` links open the file from that session's machine in a new tab through the Board when the host is empty,
   `localhost`, or the session's host name. Click any letter of a link, even in older messages
@@ -276,10 +304,17 @@ shows the host name, **remote** or **local**.
   while the program redraws it. Drag off the link to select text in tmux. To select
   text in the browser, hold `Shift` on Linux or Windows, or `Option` on macOS. The terminal ignores links with
   `javascript:`, `data:` or other schemes.
-- `Shift+Enter` sends a modified Enter sequence using legacy, `modifyOtherKeys` or Kitty keyboard protocol encoding
-  based on the mode the active program enables.
+- Standard editing chords work inside the terminal: `Shift+Enter` (legacy, `modifyOtherKeys`, or Kitty encoding),
+  `Ctrl+Enter` (`CSI 13;5u`), `Ctrl+Shift+C` (copy selection), and `Shift+Insert` (paste). On macOS, `Cmd+Backspace`
+  deletes to the start of the line, `Cmd+Delete` deletes to the end, `Cmd+Left` and `Cmd+Right` jump to the line
+  edges (using `CSI H` and `CSI F` when Kitty flags are active), and `Cmd+Up` and `Cmd+Down` scroll to the top or
+  bottom of scrollback.
 - When touch is the main way you point, the browser draws terminal text without WebGL. If a mouse is the main
-  pointer, the terminal uses WebGL when available, even on a laptop with a touch screen.
+  pointer, the terminal uses WebGL when available, even on a laptop with a touch screen. On desktop, a hidden tab
+  releases its WebGL renderer after 30 seconds, and when more than four desktop tabs hold WebGL contexts the least
+  recently used hidden contexts are released first. Revealing the tab reattaches WebGL without closing its connection
+  or clearing scrollback. If a WebGL context is lost, Conveyor retries once after 100 ms and falls back to the DOM
+  renderer if the retry fails or the replacement context is lost.
 - When you turn your phone, the terminal stays above the keyboard. It fits the screen 150 ms after the
   last size change.
 - If the terminal is visible and unlocked when you turn your phone, the Board checks the next 15 seconds.
@@ -295,7 +330,7 @@ shows the host name, **remote** or **local**.
   hides while you drag and returns when you lift your finger. Tap **Copy** beside the selection to copy it and clear
   the selection (if the clipboard refuses, a notice says so and the selection stays). Tap elsewhere on the terminal to
   clear the selection without sending input. Changing sessions, resizing, opening a modal, **Find**, **History**, or
-  ending the session also clears it. The **Copy** key in the touch bar copies the same selection.
+  ending the session also clears it. The **Copy** button in **More** on the touch bar copies the same selection.
 - Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
   ignores OSC 52 read queries (`?`), so it never reads your browser clipboard or replies to the pane. tmux uses
   `set-clipboard on` to allow plain program OSC 52 writes, so tmux answers `?` locally from its own top paste buffer.
@@ -304,9 +339,15 @@ shows the host name, **remote** or **local**.
   (red), paused uses the warning color (amber), and indeterminate progress uses a moving info bar (static with reduced
   motion). The bar clears when the program sends state `0`, the connection drops or the session exits.
 - The rail, tabs and split pane headers show agent activity, even for sessions you have yet to open.
-  A dim green dot means **Idle**, a blue ring means **Working** and an amber dot means **Waiting for input**.
-  The rail shows the CLI and its state below the session name. It highlights waiting sessions in amber.
+  A dim green dot means **Idle**, a blue ring means **Working**, a lavender dot means **Finished turn**, and an amber dot means **Waiting for input**.
+  When an agent finishes a turn after working, a small lavender unread dot appears on its tab and rail row.
+  It clears only while that session is open in a focused, visible window, never while hidden in an inactive tab.
+  The rail shows the CLI, its state, and a one-line action preview below the session name. It highlights waiting sessions in amber.
   Hover over the marker for details.
+  In a split tmux session with more than one live pane, tabs and rail rows show a **2 panes** (or **N panes**) badge.
+  If a background pane waits for input while the active pane is idle, the badge turns amber and the session reports **Waiting for input** with the pane position.
+  When a program sets a terminal title that differs from the session label, the rail, pane header, and tooltip show it as a secondary live title without replacing your label.
+  Use **Rename session…** in **More ▾** or the split pane **⋯** button to save a custom session label (1–64 characters).
   A Codex approval prompt shows **Waiting for input** after three quiet seconds.
   When Claude Code prints new output after approval, the session shows **Working**.
   On the Board, an amber **Terminal** badge shows how many agents need input. **Menu** shows the same count.
@@ -319,8 +360,7 @@ shows the host name, **remote** or **local**.
   If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
   If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
   Click **Alerts** and allow browser notifications to get an alert when a background session needs input.
-  In a separate `/terminal` tab, the alert shows the session label. On the Board, the alert also shows the reason,
-  such as **permission** or **question**, when the session reports one.
+  In a separate `/terminal` tab, the alert shows `<session> needs input` and the reason (`permission`, `question`, or `auth`) when reported, without command text. On the Board, the alert also shows the reason when the session reports one.
   If the connection drops and returns while the session still waits, you get no second alert for that wait.
   Click the alert to open that session. The Board and terminal tabs share this setting.
   If browser notifications were off, **Alerts** turns on only terminal alerts. Click **Alerts** again to turn them off.
@@ -330,21 +370,82 @@ shows the host name, **remote** or **local**.
 - When you resume OpenCode with `opencode --continue`, the first prompt sets the pane status to `working`,
   even if you used another CLI in that pane. A nested `opencode run` leaves the pane status alone,
   including when it uses the shared OpenCode service.
-- **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
-- On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
-  **Keyboard**, **Upload**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**.
-  Tap **Upload** to choose files without opening the keyboard. Tap **Paste** for text, images or other files.
-  If the browser blocks clipboard access or returns
-  no text or image, the **Paste text** dialog opens. It shows the reason and a **Paste here** field. Paste into the field
-  to send text or files at once, or enter text from the keyboard and select **Send to terminal**. If the session is
-  no longer active or connected, the dialog stays open with your text and shows an error. **Cancel**, **Close** and
-  Escape close the dialog without sending and clear the field. On those screens, the terminal keeps
-  the on-screen keyboard closed by default so tapping tmux controls or touch-bar keys does not open it. Select
-  **Keyboard** to open the on-screen keyboard and focus the terminal. Both the **Terminal** tab and standalone
-  `/terminal` shrink to fit above the on-screen keyboard. Select **Keyboard** again to close it. Opening
-  **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns **Keyboard** off. Closing the system
-  keyboard also turns **Keyboard** off so other buttons do not reopen it. On phones (700 pixels wide or
-  less), the terminal also uses smaller text. When embedded in the Board, the terminal bars are more compact.
+- **Chat ⇄ Terminal** switches any live Claude, Codex, OpenCode, Antigravity, or non-Claude Foreman session in place
+  between a formatted transcript and the raw terminal without restarting the CLI or closing the tmux connection.
+  Plain shells hide the toggle. On desktop, use the **[Chat | Terminal]** toggle in the toolbar (or in each pane header
+  during **Split**, so one pane can show Chat while the other shows Terminal). On phones (390 px), use the compact
+  **[Chat | Term]** pill in the header. Press `Cmd+Shift+J` on macOS or `Ctrl+Shift+J` on Linux and Windows to flip the
+  active pane. Conveyor saves your chosen view per device and per CLI in your browser.
+- While Chat covers a desktop pane, Conveyor pauses WebGL rendering and keeps output parsing active so the live session
+  stays connected. On phones, Chat attaches passively (`?passive=1`, using `tmux attach-session -f ignore-size`) so
+  opening Chat on a phone never shrinks a desktop tmux window.
+- Chat renders Markdown headings, emphasis, lists, checklists, blockquotes, horizontally scrollable GFM tables,
+  language-tagged fenced code blocks with **Copy code**, colored diffs, clickable `http(s):` and `path:line` links,
+  isolated Mermaid and `termaid` blocks, and collapsible thinking and tool/diff runs. Uploaded images appear as inline
+  thumbnails in your messages, and agent-referenced images appear as inline cards served through the session file
+  endpoint; select any image to open the zoom lightbox (close with **Close**, a backdrop click, or `Escape`).
+- The Chat composer is a native multiline text field. Press `Enter` outside IME composition to send, or `Shift+Enter`
+  to add a line break. On phones, Chat uses the system keyboard directly and hides the 7×2 terminal touch bar until you
+  select **Term**.
+- Attach files with **+ Attach** (**+ Photo / File** on phones), drag-and-drop onto the Chat pane, or clipboard image
+  paste. Chat stages attachments as removable pills (with thumbnails for images) and sends your text and paths together
+  through `/api/terms/<id>/chat/send`. Uploads in **Terminal** mode still paste paths directly into the prompt.
+- While the agent works, the composer swaps **Send** for **Queue** and shows **Stop (Esc)** (which sends
+  `POST /api/terms/<id>/chat/stop`). One follow-up message can be queued at a time; use **Edit** (**Save** or
+  **Cancel**), **Send now** to steer immediately, or **×** to remove it. A queued follow-up sends once automatically
+  when the agent settles to idle or done.
+- When an agent asks for tool permission, poses a question, or opens a non-Claude Foreman picker, Chat docks a card
+  directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
+  **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional
+  **Other** field with **Submit answer**; on desktop, keys `1`–`9` select an option while the composer is empty and
+  focus is not in another input field. Each button sends a semantic `POST /api/terms/<id>/chat/reply` with the prompt ID and
+  revision; the server checks the active pane under its per-pane lock, sends the CLI's key sequence (including choice
+  number plus `Enter` and `Tab` plus custom text plus `Enter` for the Foreman picker), consumes the prompt, and returns
+  `409` on stale or duplicate replies without sending keys. Prompts without structured choices show a compact notice
+  instead. Every card and notice includes **Answer in Terminal →** to switch that pane to the live terminal and focus
+  it in one tap.
+- Chat keeps each pane scrolled to the bottom across streaming updates and image loads. Scrolling up detaches
+  tail-follow and shows a floating **↓ Latest** button; select **↓ Latest** or scroll back down to resume following.
+- **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider. Drag the divider between the
+  panes to resize them; the terminal sends one resize when you release the pointer. Focus the divider and press arrow
+  keys to move it in 5% steps, or press `Home` or double-click the divider to reset to 50/50. Select **Rows ⇅** or
+  **Cols ⇄** in the first pane header to switch between side-by-side and stacked layouts; the ratio and layout persist
+  in your browser. Select **Zoom** on either pane header to expand that pane without leaving Split, and **Restore** to
+  show both panes again. Open the pane **⋯** menu to **Rename session…**, **Replace session…** or **Remove from split**;
+  the last two leave the former session running. Entering **Split** collapses the session rail, and **◧** toggles it open again without
+  closing **Split**.
+- On phones (700 pixels wide or less) and touch screens (coarse pointer), a fixed 7×2 touch bar above the status line
+  does not scroll horizontally. Row 1 has **KB**, **Esc**, **Ctrl**, **^C**, **Tab**, **Paste** and **More**. Row 2 has
+  the arrow keys (**←**, **↓**, **↑**, **→**), **⌫**, **Upload** and **Enter**. Tap **^C** to send `0x03` directly,
+  or tap **⌫** to send `0x7f` directly. Tap **Upload** to choose files without opening the keyboard. Tap **Paste**
+  for text, images or other files. If the browser blocks clipboard access or returns no text or image, the
+  **Paste text** dialog opens. It shows the reason and a **Paste here** field. Paste into the field to send text or
+  files at once, or enter text from the keyboard and select **Send to terminal**. If the session is no longer active
+  or connected, the dialog stays open with your text and shows an error. **Cancel**, **Close** and Escape close the
+  dialog without sending and clear the field.
+- Tap **More** on the touch bar to open **More Controls** without opening the on-screen keyboard. It provides **Alt**,
+  **⇧Tab**, **Ctrl+D**, **Copy**, **Find**, **History**, **Display**, **Reset** and **Attach cmd**. Tap **Ctrl** or
+  **Alt** once to arm it for the next key press. Tap it again within 400 ms to lock it, or tap a locked modifier to
+  clear it. A badge strip above the touch bar shows armed or locked modifiers, so **Alt** stays visible after you close
+  **More**. Tap a badge to clear that modifier. Switching sessions or disconnecting clears both modifiers. Press and
+  hold an arrow key or **⌫** to repeat it. Repeat starts after 400 ms and runs every 45 ms. Moving your finger more
+  than 8 px, releasing or canceling the touch, leaving the window, hiding the tab, or opening **More** cancels repeat.
+- **More Controls** also includes the **Auto**, **Fit**, and **Wide (Passive)** viewport sizing selector. The choice is
+  saved in your browser across reloads. Touch screens default to **Auto**: opening a session with no other viewer uses
+  **Fit** (phone width), and opening a session with an active desktop viewer uses passive **Wide** (`?passive=1`, using
+  `tmux attach-session -f ignore-size`). Passive **Wide** keeps the desktop grid, lets you pan sideways, shows the
+  column count in a strip above the terminal, and offers **Fit phone** to switch to **Fit** with one tap. Passive
+  connections and hidden tabs do not send resize requests.
+- On phones and touch screens, touch scrolling on the normal screen coasts after you lift your finger and stops on your next touch. When you scroll above the bottom of the buffer, a **↓ Latest** button appears at the bottom right. Tap **↓ Latest** to jump back to the bottom without sending any keystrokes. When a program turns on mouse reporting, touch scrolling sends SGR wheel events only when DECSET `1006` is active and uses legacy X10 or VT200 wheel events otherwise.
+- Press and hold inside the terminal on a touch screen to select text and show handles with **Copy**, **Select All** and **Cancel**. **Select All** selects the loaded buffer. Drag a selection handle into the top or bottom 40 px edge zone to auto-scroll while you drag.
+- On phones and touch screens, the terminal keeps the on-screen keyboard closed by default so tapping tmux controls or
+  touch-bar keys does not open it. Select **KB** to open the on-screen keyboard and focus the terminal. On an iPad or
+  tablet with a hardware keyboard, pressing a physical key unlocks terminal typing without tapping **KB**, while
+  touch-only taps keep the on-screen keyboard locked. Both the
+  **Terminal** tab and standalone `/terminal` shrink to fit above the on-screen keyboard. Select **KB** again to close
+  it. Opening **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns **KB** off. Closing the
+  system keyboard also turns **KB** off so other buttons do not reopen it. On phones (700 pixels wide or less), the
+  terminal also uses smaller text. When embedded in the Board, the terminal bars are more compact.
 - At 700 pixels wide or less, a switcher below the toolbar takes the place of the tabs. It shows the open project,
   the kind of terminal, the CLI, the state and the position in the list. An amber count shows how many other
   terminals need input. The arrows and desktop tabs follow the project order in the list.
@@ -371,9 +472,12 @@ shows the host name, **remote** or **local**.
   If the connection fails to open, the **Error.** banner shows the error and offers **Retry**.
 - Exited panes stay open in `conveyor-term` with their last output and exit code until you select **End session**. If a
   command exits while a terminal is open, the status updates to **Exited** (with the exit code when known) and shows the
-  **Session exited** banner. When terminals are unlocked, the banner for an exited Foreman pane also offers
-  **Start fresh** to start a new Foreman conversation (`--new`). In the left rail, exited sessions show an **exited**
-  badge. If a session is no longer
+  **Session exited** banner. When terminals are unlocked, the banner for an exited Foreman, Fast lane, Research lane,
+  local shell, or remote build-host shell also offers **Start fresh** to launch a replacement session with its stored
+  project, kind, CLI, and mode (with `--new` for a Foreman). In the left rail, exited sessions show an **exited**
+  badge. When at least one exited session is listed, the rail footer shows **Clear exited (N)**; select it to open an
+  inline confirmation list, then select **Remove N** to remove only sessions whose panes are all exited (live, mixed,
+  or restarted sessions are kept). If a session is no longer
   in `conveyor-term`, the banner reads **Session ended.** and offers **Close**.
 - Focusing or showing `/terminal` reloads the session list and closes tabs whose session is gone, including a tab
   showing the **Session ended.** banner.
@@ -402,7 +506,7 @@ inside the Board tab, the **Pulse** toggle stays hidden and a saved dock state d
 - If your Board session expires (`401`), the dock displays **Board session expired (401)** with a **Sign in again** link.
   Live terminal sessions stay connected.
 - Changing the light or dark theme updates the dock immediately. Closing Pulse removes the iframe and restores focus
-  to the active terminal, or to the **Pulse** button on phones and touch screens when **Keyboard** is off.
+  to the active terminal, or to the **Pulse** button on phones and touch screens when **KB** is off.
 
 ### Mermaid diagrams
 
@@ -1285,7 +1389,8 @@ Board shortcuts. A badge on a destination counts what to look at there:
   In a background tab, it checks only if you turn on **Agent waiting for input** under **Browser notifications**.
 - **Live Floor**: the projects that are not running, and one more while the machine is paused.
 - **Tests**: the active tracked test files that are flaky or slower than usual.
-- **Self-heals**: the entries on its list.
+- **Self-heals**: the entries on its list for the project that **Show** picks, or for all projects when **Show** is at
+  **All projects**.
 - **Telemetry**: the Health checks that show a fault or a warning. The badge is red. These checks do not go into
   **Needs you**.
 - **Rules**: what the Rules panels say needs you.
@@ -2871,7 +2976,10 @@ for the capability comparison table.
        At `reviewsmax`, Conveyor stops fixing P2 and P3 findings. After a GO or with only minor findings,
        the card goes to its tests and lands. Conveyor groups open minor findings into follow-ups and releases them
        unless a filing rule holds them or sends them to the self-heals list.
-       It fixes open P0 and P1 findings and reviews each fix until none remain. A later change, such as
+       It fixes open P0 and P1 findings and reviews each fix until none remain, except when two
+       consecutive rounds past `reviewsmax` keep making no P0 or P1 progress on the files those fixes
+       changed (`sameClass: true`). Then Conveyor blocks the card with its patch and findings kept
+       (`repeat`) and never lands it. A later change, such as
        a test fix, lint fix or merge, still gets the review it needs.
        The dollar limits (`cardusd` and `issueusd`) still apply. A serious fix that does not hold blocks
        the card for its automatic retry. A failed test that a fix did not repair, a request for your yes
@@ -3431,7 +3539,8 @@ the description. **All**, **Built-in** and **Saved** choose the kind, and each s
 A card shows the name and version, a **Built-in** or **Saved** chip, an **Active here** chip when this project uses the preset, all of
 the description, model chips in the colors of their programs, and up to 4 chips for rules such as "2 cards", "Start: Held", "Target:
 PR" or "$20/card". It also shows the changes of the preset against the rules now (**Same as now** when it has none)
-and **Used by**: the projects on this machine that use it. Click a card to pick the preset. A long list scrolls in its
+and **Used by**: the projects on this machine that use it. When **Show** picks one project, it leaves out the names of
+other projects and counts them (such as "1 other project"). Click a card to pick the preset. A long list scrolls in its
 place.
 
 A card of your preset also has **Delete**, and so has your preset on the right. A built-in preset has no **Delete**.
@@ -3454,10 +3563,11 @@ saved change and its **Undo**. After **Undo** succeeds, the line says what was u
 on this machine too, each with its own write and its own Undo. When you pick another project, or when a project joins
 or leaves the Board, the **Also apply to** box is clear again. **Edit** opens your preset in the editor. A built-in preset has **Duplicate to edit**, which opens a copy. **Export**
 downloads the preset file, and **Copy the command** copies the `conveyor.sh preset apply` command. The file can name
-an account and the machine of the release suite: read it before you share it. **Used by** names the projects that use
-the preset.
+an account and the machine of the release suite: read it before you share it. **Used by** lists the projects that use
+the preset, counting other projects when **Show** picks one.
 
-**Presets on this machine**, under the list, shows each project on this machine and the preset that it uses.
+**Presets on this machine**, under the list, shows each project on this machine (or only the project that **Show**
+picks) and the preset that it uses.
 **Rule Drift** shows how many rules differ from the preset version that the project applied. A project
 with no preset shows **Custom rules**. Choose a preset in the menu of a project and press **Change preset**. This
 applies that preset to that project with none of its rows cleared, and with its own **Undo**. As with **Apply**, the
@@ -3466,7 +3576,7 @@ installed. The row shows the new preset when the build machine answers. A later 
 refresh.
 
 The editor opens on the right, in place of the preset that you picked, and shows the rules under the same 7 groups. Each group name shows how many of its rules are in the preset. Click a group name to close or open its rules. In the editor, each rule shows its name and what it does, as on the Rules tab, with its own control and an **In preset** box. The control of a rule that is not in the preset is off: select **In preset** first. A line under the name shows the preset that it is
-a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
+a copy of, its version and the projects that use it (counting other projects when **Show** picks one). When you edit your preset, the title is "Edit preset: <name>",
 and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. If another
 save made a newer version since you opened the preset, the host refuses the stale draft, saves nothing and tells you to
 open the preset again. **Save** saves a new
@@ -3900,13 +4010,15 @@ it resets at HH:MM", in your Board time zone. Click **Merge the pull request** a
 ## Release
 
 On Live Floor, **Release** shows one card for each project whose `main` has a `docs/releases/` folder.
-Each button acts on its own project. When no project releases
+With **Show** at one project, it shows only that project, or says "<project> does not release with Conveyor." when that
+project does not release. Each button acts on its own project. When **Show** is at **All projects** and no project releases
 with Conveyor, the panel says "No project releases with Conveyor."
 
 The answer in the version box clears when a run starts or ends.
 
 An address that ends with `#release-notes` opens the Release panel. The release
-notes link in `/pulse` has this address. With `?notes=<version>` in the address, the version field of the project that
+notes link in `/pulse` has this address. When `?notesOf=` names a project that **Show** excludes, opening the link
+sets **Show** to that project. With `?notes=<version>` in the address, the version field of the project that
 `?notesOf=` names shows that version, while its notes draft is in the state folder. With no `?notesOf=`, each project
 with that draft shows it. The other projects show their next version. The page then goes to the notes of the project
 that `?notesOf=` names (for that version, or for its next version when that draft is gone). With no `?notesOf=`, it goes
@@ -5060,12 +5172,13 @@ test files", and no tiles and no plan. Run the whole suite, or wait for the next
 ### Diff Scan
 
 The Diff Scan panel, in the **Diff Scan** view of the Tests tab, shows the last diff scan of `release-prep` for each project that releases with
-Conveyor ([Release](#release)). A row names the project, the tag and the commit of the scan, when `release-prep`
+Conveyor ([Release](#release)). With **Show** at one project, it shows only that project, or says "<project> does not release with Conveyor." when that
+project does not release. A row names the project, the tag and the commit of the scan, when `release-prep`
 started and how many warnings the scan found. Under that, cards show the warnings in `items` of `release/run.json`
 (at most 20). The record keeps any further warnings in `more`. Each card shows the kind, pattern, file and line,
 and what the scan found. When a warning has a severity, the cards show it or a dash for one with none. When the project is on GitHub,
 the file and line is a link to that line in the commit of the scan. When the scan found more warnings than the table lists, the last line says how many it does not list.
-The **Diff Scan** page heading shows the total number of warnings across all projects.
+The **Diff Scan** page heading shows the total number of warnings for the projects shown.
 If the project has a Card Spine, the Release Tier notice appears below the heading.
 If no scan found a warning, the heading shows no number. Read each row to see if its scan ran.
 

@@ -254,6 +254,9 @@ if command -v taskset >/dev/null; then
   bp_check "board pool without taskset sets threads only" 3 none "$bpo/notask.got" "$bpo/notask.out"
   ! grep -q 'cores for the Board pool could not be read' "$bpo/notask.out" \
     || { echo "not ok - unexpected unreadable-cores line without taskset"; cat "$bpo/notask.out"; exit 1; }
+  # Bug (#4538 E1): p_liveawk returned `mawk -W interactive` after probing `awk`, dropping pool output on a PATH without `mawk`.
+  grep -qxF -- '-- ok .claude/scripts/__tests__/a.test.mjs' "$bpo/notask.out" \
+    || { echo "not ok - board pool without taskset dropped '-- ok' line"; cat "$bpo/notask.out"; exit 1; }
 else
   BP_OUT=$bpo/notask.got CONVEYOR_WORKER_THREADS=1 CONVEYOR_SUITE_MODE=parallel CONVEYOR_SUITE_AT_ONCE=2 \
     bash .conveyor/test-full.sh > "$bpo/notask.out" 2>&1 || { cat "$bpo/notask.out"; exit 1; }

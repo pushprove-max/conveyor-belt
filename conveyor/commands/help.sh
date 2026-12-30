@@ -101,6 +101,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [perf]='Print or sample performance metrics'
     [bench]='Run drift and SWE benchmarks'
     [shots]='Capture comparison screenshots of a mockup and page'
+    [term]='List, read, message, and wait on managed conveyor-term sessions'
     [help]='Show grouped command summary or help for one command'
     [completion]='Print bash or zsh shell completion script'
     [version]='Print Conveyor'\''s version and commit'
@@ -149,7 +150,7 @@ help_summary() {
   help_print_group 'Lanes & Foreman' \
     lane foreman gh-write
   help_print_group 'Board & diagnostics' \
-    board check cards health status snapshot history diag clis state-dir product pushable why work perf bench shots
+    board check cards health status snapshot history diag clis state-dir product pushable why work perf bench shots term
   help_print_group 'Setup & login' \
     help version completion login setup doctor install take self-update install-service tracker project
   local -a extra=()

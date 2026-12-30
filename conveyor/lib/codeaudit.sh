@@ -213,9 +213,9 @@ ca_merge() { # <merged json> <wave json> <wave number>
 # dossier and saving each wave before starting the next. Only the final wave may advance the watermark.
 ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file>...
   local r=$1 wt=$2 cov=$3 bdir=$4; shift 4
-  local id sha area cli model effort f lim=$TESTACTION_TIMEOUT acct t0=$EPOCHSECONDS state='done' why=null rc=0 rem i=0 bcount=$#
+  local id sha area cli model effort f lim=$TESTACTION_TIMEOUT acct t0=$EPOCHSECONDS state='done' why=null rc=0 rem i=0 bcount=$# how
   local bf bpath pids gone p wtxt wev wres next merged='{"findings":[],"cards":[],"skipped":[]}' hv='{}' me=$BASHPID ssotwh=true
-  jqget "$r" id id commit sha area area cli cli model model effort effort || { tadrop "$wt"; return 1; }
+  jqget "$r" id id action how commit sha area area cli cli model model effort effort || { tadrop "$wt"; return 1; }
   f=$TESTACTS/$id
   acct=$(ctlacct "$(ctl 2>/dev/null)"); [ "$cli" != claude ] || claudedyn
   for bf in "$@"; do
@@ -232,7 +232,7 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
     p=$(ca_prompt "$sha" "$area" "$gone" "$(cat "$bpath")")
     : > "$wtxt"; : > "$wev"
     { [ "$i" -eq 1 ] || printf '\n'; printf -- '--- %s audit wave %d/%d ---\n' "$CA_LABEL" "$i" "$bcount"; } >> "$f.txt"
-    tasess "$cli" "$model" "$effort" "$acct" "$wt" "$p" "$f.txt" "$wev" "$f.err" "$rem" "$wtxt"
+    TAOF="$how" tasess "$cli" "$model" "$effort" "$acct" "$wt" "$p" "$f.txt" "$wev" "$f.err" "$rem" "$wtxt"
     [ ! -s "$wev" ] || cat "$wev" >> "$f.events"
     if [ -n "$stopped" ]; then state=stopped; break
     elif [ "$rc" = 124 ] || { [ "$rc" = 137 ] && [ $((EPOCHSECONDS - t0)) -ge "$lim" ]; }; then state="timed out"; break

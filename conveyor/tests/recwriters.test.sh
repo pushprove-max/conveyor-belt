@@ -453,6 +453,9 @@ t_recother() {
   [ "$(st 'select(.step == "test") | .list | tojson')" = '{"mode":"changed","files":1,"by":"own","reasons":{"f.test.sh":"own"}}' ] || fail "the test line's list is not the card's own test file: $(st 'select(.step == "test")')"
   [ "$(st 'select(.step == "bugproof") | .speed | tojson')" = '{"file":"f.test.sh","before":10,"after":4,"fix":"sped up","into":[]}' ] \
     || fail "the bugproof line has no speed with both CPU numbers: $(st 'select(.step == "bugproof")')"
+  # Bug it catches (#4535): speedproof() omitted integer sec on its bugproof record.
+  jq -e 'select(.step == "bugproof") | .sec | (type == "number" and . == floor and . >= 0)' "$ST/cards.jsonl" >/dev/null \
+    || fail "the speedproof bugproof line has no integer sec: $(st 'select(.step == "bugproof")')"
   [ "$(st 'select(.step == "push") | [.result, .kind, .check] | join(" ")')" = 'fail check fast-checks' ] || fail "the push line has no kind and check: $(st 'select(.step == "push")')"
   recok "$ST/cards.jsonl" "the other writers"
 }

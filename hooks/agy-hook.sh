@@ -13,15 +13,72 @@ agy_is_top_level() {
     ((.rootConversationId // "") == "" or .rootConversationId == .conversationId)
   ' <<<"$input" >/dev/null
 }
+agy_emit_state() {
+  if [ -n "${agy_transcript:-}" ]; then
+    if [ "${1:-}" = --start ]; then
+      shift
+      emit_state --start --transcript "$agy_transcript" "$@"
+    else
+      emit_state --transcript "$agy_transcript" "$@"
+    fi
+  else
+    emit_state "$@"
+  fi
+}
 emit_state_top() {
   [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || return 0
   agy_is_top_level 2>/dev/null || return 0
-  emit_state "$@"
+  agy_emit_state "$@"
+}
+agy_tool_note() {
+  jq -r '
+    def basename: if type == "string" and length > 0 then (split("/") | last) else "" end;
+    (.tool_name // "" | strings) as $t |
+    (if (.tool_input | type) == "object" then .tool_input else {} end) as $ti |
+    (if $t == "ask_question" then
+      ((($ti.questions | arrays | first | objects | .header) // ($ti.questions | arrays | first | objects | .question) // "") | strings) as $q |
+      if $q != "" then "Ask: \($q)" else "Ask" end
+     elif $t == "Bash" then
+      (($ti.command // "") | strings) as $c | if $c != "" then "Bash: \($c)" else "Bash" end
+     elif ($t == "Edit" or $t == "Write" or $t == "MultiEdit" or $t == "Read") then
+      (($ti.file_path // $ti.path // "") | basename) as $f |
+      if $f != "" then "\($t): \($f)" else $t end
+     else $t end) | gsub("[\t\r\n]+"; " ")
+  ' <<<"$hook" 2>/dev/null || true
+}
+agy_question_prompt() {
+  jq -c '
+    def valid_tuid:
+      if type == "string" and test("^[A-Za-z0-9._:-]{1,120}$") then . else "" end;
+    (if (.tool_input | type) == "object" then .tool_input else {} end) as $ti |
+    (if ($ti.questions | type) == "array" then $ti.questions else [] end) as $qs |
+    (if ($qs | length) > 0 and ($qs[0] | type) == "object" then $qs[0] else null end) as $q |
+    (if ($qs | length) == 1 and (($q.options // []) | type) == "array" then
+       [($q.options[:12] | to_entries[]) |
+         if (.value | type) == "string" then
+           {id: ((.key + 1) | tostring), label: .value, description: ""}
+         elif (.value | type) == "object" then
+           {id: ((.key + 1) | tostring), label: (.value.label // ""), description: (.value.description // "")}
+         else empty end]
+     else [] end) as $choices |
+    (.tool_use_id | valid_tuid) as $tuid |
+    {
+      id: (if $tuid != "" then "agy:\($tuid)" else "" end),
+      kind: "question",
+      cli: "antigravity",
+      title: (if $q != null and (($q.header // "") | strings) != "" then $q.header else "Question" end),
+      command: "",
+      body: (if $q != null then (($q.question // "") | strings) else "" end),
+      choices: $choices,
+      multiSelect: ($q != null and ($q.is_multi_select == true or $q.multiSelect == true or $q.multi_select == true or $q.multiple == true)),
+      allowOther: true
+    }
+  ' <<<"$hook" 2>/dev/null || true
 }
 pass() {
   case $event in
     Stop)
-      [ "$agy_stop_idle" = 1 ] && emit_state idle
+      [ "$agy_stop_idle" = 1 ] && agy_emit_state --stop idle
       echo '{"decision":""}'
       ;;
     PreToolUse) echo '{"decision":"allow"}' ;;
@@ -67,6 +124,7 @@ hook=$(jq -c --arg event "$event" '
   (if (.error // .toolError) != null then {error:(.error // .toolError)} else {} end)
 ' <<<"$input") || pass
 [ -n "$hook" ] || pass
+agy_transcript=$(jq -r '.transcript_path // empty | strings | select(startswith("/") and (test("[\t\r\n]") | not))' <<<"$hook" 2>/dev/null) || agy_transcript=''
 export CONVEYOR_INTERACTIVE_CLI=agy
 . "${BASH_SOURCE[0]%/*}/interactive.sh"
 native_hook() {
@@ -119,12 +177,12 @@ with registry.with_suffix(".lock").open("a") as lock:
 PY
       fi
       same_process_holder && pass
-      emit_state --start idle
+      agy_emit_state --start idle
     elif jq -e '.invocationNum == 0' <<<"$input" >/dev/null; then
-      emit_state working
+      agy_emit_state --clear-prompt '*' working
       action=words
     else
-      emit_state working
+      agy_emit_state working
       foreman "$sid" && repair=$(native_hook reactive) && [ -n "$repair" ] || pass
       jq -cn --arg msg "$repair" '{injectSteps:[{systemMessage:{systemMessage:$msg}}]}'
       exit 0
@@ -134,11 +192,20 @@ PY
   PreToolUse | PostToolUse)
     filed_msg=''
     tool=$(jq -r '.tool_name // empty | strings' <<<"$hook")
+    note=''
+    if [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] && agy_is_top_level 2>/dev/null; then
+      note=$(agy_tool_note)
+    fi
     if [ "$event" = PreToolUse ]; then
       if [ "$tool" = ask_question ]; then
-        emit_state_top waiting question
+        prompt_args=()
+        if [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] && agy_is_top_level 2>/dev/null; then
+          pjson=$(agy_question_prompt)
+          [ -z "$pjson" ] || prompt_args=(--prompt "$pjson")
+        fi
+        if [ -n "$note" ]; then emit_state_top "${prompt_args[@]}" --note "$note" waiting question; else emit_state_top "${prompt_args[@]}" waiting question; fi
       else
-        emit_state_top working
+        if [ -n "$note" ]; then emit_state_top --note "$note" working; else emit_state_top working; fi
       fi
       case $tool in
         Bash)
@@ -178,7 +245,16 @@ PY
           ;;
       esac
     else
-      emit_state_top working
+      clear_args=()
+      if [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] && agy_is_top_level 2>/dev/null; then
+        tuid=$(jq -r '.tool_use_id // empty | strings | select(test("^[A-Za-z0-9._:-]{1,120}$"))' <<<"$hook" 2>/dev/null) || tuid=''
+        if [ -n "$tuid" ]; then
+          clear_args=(--clear-prompt "agy:$tuid")
+        elif [ "$tool" = ask_question ]; then
+          clear_args=(--clear-prompt-kind antigravity:question)
+        fi
+      fi
+      if [ -n "$note" ]; then emit_state_top "${clear_args[@]}" --note "$note" working; else emit_state_top "${clear_args[@]}" working; fi
       if [ "$tool" = Bash ] && jq -e '.tool_input.command | strings | length > 0' <<<"$hook" >/dev/null; then
         if ! resolved=$(bash_guard_payload PostToolUse); then
           filed_msg='The post-filing hold check failed. Check and hold any issues you filed in Conveyor.'
@@ -214,7 +290,7 @@ PY
     else
       foreman "$sid" && repair=$(native_hook) && [ -n "$repair" ] || pass
     fi
-    emit_state working
+    agy_emit_state --clear-prompt '*' working
     jq -cn --arg reason "$repair" '{decision:"continue",reason:$reason}'
     ;;
   *) pass ;;

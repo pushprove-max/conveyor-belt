@@ -976,13 +976,16 @@ any parts it filed so the Foreman does not file them again (or tells the Foreman
 again) and ends with the exit of the stop. `planissues` prints `foreman: the plan's filing ...` in the same way (and
 with `--umbrella` tells the Foreman to attach any missing children) and ends with the exit of the stop. Any other
 `foreman.sh ask` command stopped at its time limit ends with the exit of the stop (`124`, or `137` if killed) and prints
-a line on stderr naming the command and its time limit. The base time limit is the `ASK_LIMIT` environment value
+a line on stderr naming the command and its time limit. Over SSH, only the local SSH call stops at the limit and the
+remote command can still be running on the host, so the line says so, names the host, and shows how to check it
+(`foreman.sh ask <project> health` or `ssh <host> "ps -ef | grep '[c]onveyor.sh'"`). The base time limit is the
+`ASK_LIMIT` environment value
 (45 seconds by default). Filing
 asks (`card`, `testissue`, `parts <parent> --new` with bodies and `planissues` with bodies) require a whole number of
 seconds in `ASK_LIMIT` and add 120 seconds per issue (60 seconds to create the issue and 60 seconds to remove its built
 label). They also add 120 seconds per child attached to a parent: each part of `parts --new`, and each issue after the
-first of `planissues --umbrella` without `--check`. `release-run skip` runs with no time limit and waits for the release
-to finish.
+first of `planissues --umbrella` without `--check`. `release-run skip` and `land-branch` run with no time limit and wait
+for the command to finish.
 **Review follow-ups** and **Split parts** are
 for the cards that Conveyor files itself, so the Foreman does nothing for them; see
 [Cards with no GitHub issue](cards.md#cards-with-no-github-issue).

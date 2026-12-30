@@ -309,6 +309,13 @@
     const x = bk && bk.here && typeof bk.here === 'object' ? bk.here : null;
     return x && x.id === id && typeof x.note === 'string' && x.note ? x.note : 'no longer in the list'; };
   const usedBy = (id) => projects().filter(([, rec]) => rec && rec.preset && rec.preset.id === id).map(([r]) => r);
+  // Text for the projects that use a preset: with Show at one project, omit other projects' names while counting them.
+  function usedText(u, only, empty = 'no project') {
+    if (!only) return u.length ? u.join(', ') : empty;
+    const here = u.includes(only) ? [only] : [], rest = u.length - here.length;
+    if (rest > 0) here.push(plural(rest, 'other project', 'other projects'));
+    return here.length ? here.join(', ') : empty;
+  }
   // Delete of a preset of yours, on its card, its side and in the editor (at): a second click, asked with how many projects use it, sends it; it closes the preset if open.
   const deleteBtn = (p, at) => { const n = usedBy(p.id).length, repo = S.d.repo, b = guarded(`preset-delete:${at}:${p.id}`, 'final', 'Delete', `Click again to delete ${p.name}: ${n ? `${plural(n, 'project uses', 'projects use')} it` : 'no project uses it'}`,
     at === 'edit' ? 'preset-delete' : `preset-delete-${at}-${p.id}`, `Delete ${p.name}`, () => run([['preset', ['delete', p.id], () => { sent(`deleted the preset ${p.name}`, repo); }]], `deleted the preset ${p.name}`, () => { if (P.id === p.id) P.id = null; if (P.edit && P.edit.id === p.id) P.edit = null; }, null));
@@ -431,7 +438,8 @@
     const h = S.ctx.h, sec = h('section', 'pre-machine'), tbl = h('table', 'pre-table pre-projects'), thead = h('thead'), head = h('tr'), body = h('tbody'), all = ordered();
     ['Project', 'Preset in Force', 'Rule Drift', 'Change Preset'].forEach((t) => head.append(h('th', null, t)));
     thead.append(head); tbl.append(thead, body);
-    projects().forEach(([repo, rec]) => {
+    const only = S.ctx.only();
+    (only ? projects().filter(([r]) => r === only) : projects()).forEach(([repo, rec]) => {
       const tr = h('tr'), f = inForce(rec), cur = h('td'), ch = h('td', 'pre-change');
       tr.dataset.repo = repo;
       cur.append(!rec ? h('span', 'board-from', 'Not read') : f ? S.ctx.chip(named(f), 'info') : S.ctx.chip('Custom rules', 'quiet'));
@@ -539,7 +547,7 @@
       }
     }
     hl.append(...highlights(p.set).map((t) => S.ctx.chip(t, 'quiet')));
-    const used = h('span', u.length ? 'pre-used' : 'board-from pre-used', u.length ? u.join(', ') : 'no project'); used.title = `Used by ${used.textContent}`;
+    const used = h('span', u.length ? 'pre-used' : 'board-from pre-used', usedText(u, S.ctx.only())); used.title = `Used by ${used.textContent}`;
     foot.append(hl, h('span', 'board-label', 'Used by'), used);
     card.append(head, window.DASH_APP.text.fill(h('p', 'pre-sum'), p.what || '', null, new Set(), 'notes'), foot);
     return card;
@@ -631,7 +639,7 @@
   // Used by: the projects on this machine that have the preset applied.
   function usedLine(p) {
     const h = S.ctx.h, r = h('p', 'pre-usedby'), u = usedBy(p.id);
-    r.append(h('span', 'board-label', 'Used by'), ' ', u.length ? h('span', null, u.join(', ')) : h('span', 'board-from', 'no project on this machine'));
+    r.append(h('span', 'board-label', 'Used by'), ' ', u.length ? h('span', null, usedText(u, S.ctx.only())) : h('span', 'board-from', 'no project on this machine'));
     return r;
   }
   // The other projects first (Also apply to, with all), each its own write and Undo, then this one (skips), whose Undo the
@@ -801,7 +809,7 @@
   }
   // The editor's lines above its rows: where the draft is from, the form, what an import skipped and the settings kept with no row.
   function editNotes(e, src, used, form) {
-    const h = S.ctx.h, out = [h('p', 'board-from pre-source', [e.id ? null : 'not saved yet', src ? `copy of ${src.name}` : null, e.version ? `version ${e.version}` : null, used.length ? `used by ${used.join(', ')}` : null].filter(Boolean).join(' · ')), form];
+    const h = S.ctx.h, out = [h('p', 'board-from pre-source', [e.id ? null : 'not saved yet', src ? `copy of ${src.name}` : null, e.version ? `version ${e.version}` : null, used.length ? `used by ${usedText(used, S.ctx.only())}` : null].filter(Boolean).join(' · ')), form];
     if (P.skipped && P.skipped.length) out.push(h('p', 'warn-note', `Skipped in the file: ${P.skipped.map((s) => `${s.key}: ${s.why}`).join('; ')}`));
     out.push(h('p', 'rules-hint', 'Each rule is in the preset or not. A rule that is not in the preset stays as the project has it.'));
     const kept = flat(e.keep).map(([k]) => k);

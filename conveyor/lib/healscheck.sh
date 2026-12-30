@@ -244,7 +244,7 @@ healscheckstep() { # <name> <step> <entries>
     while [ -z "$HCSTOP" ] && [ ${#job[@]} -lt "$HEALSCHECKAT" ] && [ "$next" -lt "$g" ]; do
       sed -n "$((next * HEALSCHECKGROUP + 1)),$(((next + 1) * HEALSCHECKGROUP))p" "$e" > "$w/$name.$next.in" \
         && healscheckprompt "$w/$name.$next.in" > "$w/$name.$next.ask" || { HCWHY="the $name reader's prompt could not be written"; healscheckkill "${!job[@]}"; return 1; }
-      healsrun "$step" "$w/main" "$w/$name.$next" "$HEALSCHECKLIMIT" & job[$!]=$next; next=$((next + 1))
+      healsrun "$step" "$w/main" "$w/$name.$next" "$HEALSCHECKLIMIT" 0 "" "check.$name" & job[$!]=$next; next=$((next + 1))
     done
     if [ -z "$HCSTOP" ]; then
       [ ${#job[@]} -gt 0 ] || return 0
@@ -273,7 +273,7 @@ healscheckstep() { # <name> <step> <entries>
       end=true
     elif ! $ok; then
       rm -f "$w/$name.$k.use" || { healscheckkill "${!job[@]}"; return 1; }
-      again[$k]=1; healsrun "$step" "$w/main" "$w/$name.$k" "$HEALSCHECKLIMIT" "$HEALSCHECKAGAIN" & job[$!]=$k
+      again[$k]=1; healsrun "$step" "$w/main" "$w/$name.$k" "$HEALSCHECKLIMIT" "$HEALSCHECKAGAIN" "" "check.$name" & job[$!]=$k
     fi
     healscheckcost "$end" || { healscheckkill "${!job[@]}"; return 1; }
     $end || continue
@@ -338,8 +338,8 @@ healscheckkill() { [ $# = 0 ] || { trap '' TERM; kill -TERM "$@" 2>/dev/null; wa
 # is unknown (stepsusd(), lib/spend.sh), and <base>.err, its errors; <base>.out keeps the
 # CLI's own output. A TERM (healscheckkill()) is passed to the CLI, and the files are still left. Exits with the CLI's
 # exit (124: its timeout).
-healsrun() { # <step> <folder> <base> <seconds> [<delay> [write]]
-  local agent model effort d p='' term='' rc tools=Read,Grep,Glob pm=default sb=() restrict=()
+healsrun() { # <step> <folder> <base> <seconds> [<delay> [write [of]]]
+  local agent model effort d p='' term='' rc tools=Read,Grep,Glob pm=default sb=() restrict=() of=${7:-}
   exec > "$3.out" 2> "$3.err" < /dev/null
   [ -z "${HCLOCK:-}" ] || exec {HCLOCK}>&-
   [ -z "${HFLOCK:-}" ] || exec {HFLOCK}>&-
@@ -398,7 +398,10 @@ healsrun() { # <step> <folder> <base> <seconds> [<delay> [write]]
       jq -Rcn --arg m "$model" --argjson s 0 --arg now "$(clock)" "$OPENCODEREAD"' | {step: "judge", model, time: $now, cli: "opencode"}
         + (if .tokens != null then {usage, tokens} else {} end) + (if (.unread | type) == "string" then {unread} else {} end)' "$3.out" > "$3.use" ;;
   esac
-  healsspend "$(<"$3.use")" || exit 1
+  if [ -n "$of" ]; then
+    jq -c --arg of "$of" '. + {of: $of}' "$3.use" > "$3.use.tmp" && mv -f "$3.use.tmp" "$3.use" || exit 1
+  fi
+  healsspend "$(<"$3.use")" "$of" || exit 1
   [ ! -f "$3.ans" ] || grep -q '[^[:space:]]' "$3.ans" || rm -f "$3.ans" # an answer with no text is no answer
   exit "$rc"
 }

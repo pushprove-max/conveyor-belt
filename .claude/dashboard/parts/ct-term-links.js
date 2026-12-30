@@ -74,9 +74,12 @@
     for (const end of token.matchAll(boundaries)) {
       if (end[0].length > 1) continue;
       const value = token.slice(start, end.index).replace(/[.,:!?…]+$/, '');
-      const match = /^([^:]*\/[^/:]+\.[\p{L}\p{N}_-]+)(?::\d+(?:-\d+)?|#L\d+)?(?=$|:|\(\d+,\d+\)$)/u.exec(value);
+      const match = /^([^:]*\/[^/:]+\.[\p{L}\p{N}_-]+)(?::(\d+)(?:-\d+)?|#L(\d+))?(?=$|:|\((\d+),\d+\)$)/u.exec(value);
       if (match) {
-        yield { index: start, text: match[0], filePath: match[1] };
+        const rawLine = match[2] || match[3] || match[4] || '';
+        const parsedLine = rawLine ? parseInt(rawLine, 10) : 0;
+        const line = Number.isInteger(parsedLine) && parsedLine > 0 ? parsedLine : null;
+        yield { index: start, text: match[0], filePath: match[1], line };
       } else if (end.groups.internal) {
         // A separator inside an unfinished name belongs to that name.
         continue;
@@ -107,12 +110,12 @@
     const found = [];
     for (const token of text.matchAll(/\S+/g)) {
       if (/\0|(?:^|[^\w.])(?:https?|file):/i.test(token[0])) continue;
-      for (const { index, text, filePath } of filePaths(token[0])) {
+      for (const { index, text, filePath, line } of filePaths(token[0])) {
         const offset = token.index + index;
         const start = cells[offset];
         const end = cells[offset + text.length - 1];
         if (start.y <= row && end.y >= row) {
-          found.push({ text, filePath, range: { start, end }, activate: ev => activate(ev, filePath) });
+          found.push({ text, filePath, line, range: { start, end }, activate: ev => activate(ev, filePath, line) });
         }
       }
     }
@@ -129,18 +132,61 @@
     const link = links._currentLink?.link;
     if (!link || !links._lastBufferCell) return;
     const id = urlId(term, link.range.start);
-    return { text: link.text, filePath: link.filePath, id, start: link.range.start };
+    return { text: link.text, filePath: link.filePath, line: link.line || null, id, start: link.range.start };
   }
 
   function sameLink(term, link, current) {
-    if (!current || current.text !== link.text || current.filePath !== link.filePath) return false;
+    if (!current || current.text !== link.text || current.filePath !== link.filePath || current.line !== link.line) return false;
     if (link.id && current.id === link.id) return true;
     if (current.start.y === link.start.y) return current.start.x === link.start.x;
     // After a redraw, the new ID must span both rows if the pointer crossed a wrap.
     return link.id && current.id && current.id === urlId(term, link.start);
   }
 
-  function install(state, term, listen, openSafeLink, focusAdapter) {
+  function resolveLinkInfo(state, link, safeLinkUrl, terminalFileUrl) {
+    if (!link) return null;
+    if (link.filePath) {
+      const href = terminalFileUrl ? terminalFileUrl(state.sessionId, link.filePath, link.line) : null;
+      const dest = link.line ? `${link.filePath}:${link.line}` : link.filePath;
+      const hint = link.line ? `Click to open at line ${link.line} · Right-click to copy` : 'Click to open · Right-click to copy';
+      return { dest, copyText: dest, tip: `${dest} · ${hint}`, href };
+    }
+    const href = safeLinkUrl ? safeLinkUrl(link.text, state) : null;
+    if (!href) return null;
+    const dest = link.text;
+    return { dest, copyText: dest, tip: `${dest} · Click to open · Right-click to copy`, href };
+  }
+
+  function createTooltip(state) {
+    if (!state.doc || !state.doc.createElement) return null;
+    const el = state.doc.createElement('div');
+    el.className = 'term-link-tip';
+    el.setAttribute('role', 'tooltip');
+    el.hidden = true;
+    if (state.doc.body) state.doc.body.appendChild(el);
+    return el;
+  }
+
+  function showTooltip(tip, win, text, clientX, clientY) {
+    if (!tip) return;
+    tip.textContent = text;
+    tip.hidden = false;
+    const winW = (win && win.innerWidth) || 1280;
+    const winH = (win && win.innerHeight) || 720;
+    const rect = typeof tip.getBoundingClientRect === 'function' ? tip.getBoundingClientRect() : { width: 260, height: 24 };
+    const left = Math.max(8, Math.min(clientX + 12, winW - (rect.width || 260) - 8));
+    const top = clientY + 18 + (rect.height || 24) <= winH - 8
+      ? clientY + 18
+      : Math.max(8, clientY - (rect.height || 24) - 8);
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+  }
+
+  function hideTooltip(tip) {
+    if (tip && !tip.hidden) tip.hidden = true;
+  }
+
+  function install(state, term, listen, openSafeLink, focusAdapter, safeLinkUrl, terminalFileUrl) {
     const screen = term._core.screenElement;
     if (!screen) return;
     // xterm keeps the first overlapping range. Its service clears the list on disposal.
@@ -148,17 +194,42 @@
       provideLinks: (row, reply) => reply(cutLinks(term, row)),
     });
     term._core._linkProviderService.linkProviders.push({
-      provideLinks: (row, reply) => reply(fileLinks(term, row, (ev, path) => openSafeLink(state, ev, null, path))),
+      provideLinks: (row, reply) => reply(fileLinks(term, row, (ev, path, line) => openSafeLink(state, ev, null, path, line))),
     });
     const links = term._core._linkifier.value;
+    const tip = createTooltip(state);
     let held;
     let replay;
 
+    state.getLinkAtEvent = (ev) => {
+      if (state.disposed || !ev) return null;
+      return resolveLinkInfo(state, refresh(term, ev), safeLinkUrl, terminalFileUrl);
+    };
+
+    state.disposables.push({
+      dispose() {
+        state.getLinkAtEvent = null;
+        if (tip && tip.parentNode) tip.parentNode.removeChild(tip);
+      },
+    });
+
     state.disposables.push(term.onRender(() => {
-      if (!links._isMouseOut && links._lastMouseEvent) refresh(term, links._lastMouseEvent);
+      if (!links._isMouseOut && links._lastMouseEvent) {
+        const cur = refresh(term, links._lastMouseEvent);
+        if (!cur) hideTooltip(tip);
+      }
     }));
 
+    listen(state, screen, 'mousemove', (ev) => {
+      if (held || ev.buttons || ev.sourceCapabilities?.firesTouchEvents) { hideTooltip(tip); return; }
+      const info = resolveLinkInfo(state, refresh(term, ev), safeLinkUrl, terminalFileUrl);
+      if (info) showTooltip(tip, state.win, info.tip, Number(ev.clientX) || 0, Number(ev.clientY) || 0);
+      else hideTooltip(tip);
+    });
+    listen(state, screen, 'mouseleave', () => hideTooltip(tip));
+
     listen(state, screen, 'mousedown', (ev) => {
+      hideTooltip(tip);
       if (ev === replay || ev.button !== 0 || ev.sourceCapabilities?.firesTouchEvents) return;
       held = null;
       if (ev.shiftKey || term._core._selectionService.shouldForceSelection(ev)) return;
@@ -179,7 +250,7 @@
         ev.stopImmediatePropagation();
         if (ev.type === 'mouseup') {
           held = null;
-          openSafeLink(state, down, link.text, link.filePath);
+          openSafeLink(state, down, link.text, link.filePath, link.line);
         }
         return;
       }
@@ -192,8 +263,8 @@
     }
     listen(state, state.doc, 'mousemove', follow, true);
     listen(state, state.doc, 'mouseup', follow, true);
-    listen(state, state.win, 'blur', () => { held = null; });
+    listen(state, state.win, 'blur', () => { held = null; hideTooltip(tip); });
   }
 
-  window.CT_TERM_LINKS = { install };
+  window.CT_TERM_LINKS = { install, filePaths };
 })();

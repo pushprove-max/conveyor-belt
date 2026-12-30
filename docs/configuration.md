@@ -66,7 +66,10 @@ Some pack settings that this site names:
   At `reviewsmax`, Conveyor stops fixing P2 and P3 findings. After a GO or with only minor findings,
   the card goes to its tests and lands. Conveyor groups open minor findings into follow-ups and releases them
   unless a filing rule holds them or sends them to the self-heals list.
-  It fixes open P0 and P1 findings and reviews each fix until none remain. A later change, such as
+  It fixes open P0 and P1 findings and reviews each fix until none remain, except when two
+  consecutive rounds past `reviewsmax` keep making no P0 or P1 progress on the files those fixes
+  changed (`sameClass: true`). Then Conveyor blocks the card with its patch and findings kept
+  (`repeat`) and never lands it. A later change, such as
   a test fix, lint fix or merge, still gets the review it needs.
   The dollar limits (`cardusd` and `issueusd`) still apply. A serious fix that does not hold blocks
   the card for its automatic retry. A failed test that a fix did not repair, a request for your yes
@@ -1305,8 +1308,9 @@ the judge in their reviews, the split check and the fast
 resolver's call that merges conflicts with main (a `fit` line), at the list price of their models (the prices of [The Board](board.md#rules) and the pack's
 `prices`). The limits for a card, an issue and a day exclude Foreman, lane, plan and self-heal sessions.
 The card counts its own steps. The
-issue counts the steps of all its cards and split parts, also the cards that `conveyor.sh retry` took out of the
-records. Other cards with no issue have no issue limit.
+issue counts the steps of all its cards, split parts and local review follow-up cards (follow-ups of follow-ups too),
+also the cards that `conveyor.sh retry` took out of the records. Each local review follow-up card records its parent
+issue and root issue on its `picked` line. Other cards with no issue have no issue limit.
 
 At a limit, Conveyor does not start the session. It blocks the card and keeps its work as a patch. The issue limit is
 checked first. The reason names the limit and what was spent, for example `stopped at the dollar limit of the card: it
@@ -2432,7 +2436,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   findings ([Cards](cards.md)).
   `conveyor.sh control fix-session resume|fresh` sets it, as does Fix session on the Rules tab. Each fix line in the
   card records shows the value it ran with as `fixSession`: `resume`, `fresh`, or `lost` when no session was there to
-  resume. `conveyor.sh perf --range <range> --json` compares the values ([Commands](commands.md)),
+  resume (with `fixResumeMiss` naming why). `conveyor.sh perf --range <range> --json` compares the values ([Commands](commands.md)),
 - `buildPrompt`: the card rules each builder gets, `full` (all rules) or `lean` (short rules).
   A record without it reads as `full`. `conveyor.sh control build-prompt full|lean`
   sets it, as does Build prompt on the Rules tab ([The lean build start](cards.md#the-lean-build-start)),
@@ -2480,7 +2484,9 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   waits for your release. With `batch`, Conveyor files no follow-up: each finding goes on the self-heals list as a
   `harm` entry for a harm batch card. The entry gets the area of the file that the finding names (when `labels.areaPaths` is set and the finding names a
   file), else the parent issue's area. A finding with the mark `[cleanup]` goes on the list
-  as a `cleanup` entry, and a harm batch card takes it too. A review that has a P0 or P1 finding files its
+  as a `cleanup` entry, and a harm batch card takes it too. When `rules.harmbatch` is off, parked entries wait for a
+  manual batch: Conveyor warns when you set `p2followups=batch` with `harmbatch=off`, when you turn `harmbatch=off`
+  while `p2followups=batch`, and when a review parks findings under that pair. A review that has a P0 or P1 finding files its
   follow-ups as `queue` does, whatever the rule.
   `conveyor.sh control rules p2followups=queue|hold|batch` sets it
   ([Harm or self-heals](cards.md#harm-or-self-heals)).

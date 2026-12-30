@@ -7,10 +7,110 @@
   const ACK_FLUSH_DELAY_MS = 100;
   const WS_PROTO = 'conveyor-term-v1';
   const WS_TICKET_PREFIX = 'conveyor-ticket-';
+  // Mirror TERM_WS_MIN/MAX_COLS/ROWS in .claude/scripts/dashboard_server_term_ws_proto.py.
+  const WS_MIN_COLS = 1;
+  const WS_MAX_COLS = 500;
+  const WS_MIN_ROWS = 1;
+  const WS_MAX_ROWS = 200;
+  const WAKE_PING_TIMEOUT_MS = 2000;
+  const RECONNECT_1012_BASE_MS = 250;
+  const RECONNECT_1012_JITTER_MS = 100;
+  const TRANSIENT_TICKET_STATUSES = Object.freeze(new Set([502, 503, 504]));
 
-  function wsUrlForSession(sid, loc) {
+  function clampWsDim(raw, min, max) {
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return null;
+    const n = Math.trunc(Number(raw));
+    if (!Number.isFinite(n)) return null;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  function clampWsDims(cols, rows) {
+    const c = clampWsDim(cols, WS_MIN_COLS, WS_MAX_COLS);
+    const r = clampWsDim(rows, WS_MIN_ROWS, WS_MAX_ROWS);
+    if (c === null || r === null) return null;
+    return { cols: c, rows: r };
+  }
+
+  function wsUrlForSession(sid, loc, opts) {
     const proto = loc.protocol === 'http:' ? 'ws:' : 'wss:';
-    return `${proto}//${loc.host}/ws/term/${encodeURIComponent(sid)}`;
+    const base = `${proto}//${loc.host}/ws/term/${encodeURIComponent(sid)}`;
+    if (!opts) return base;
+    if (opts.passive) return `${base}?passive=1`;
+    const dims = clampWsDims(opts.cols, opts.rows);
+    if (!dims) return base;
+    return `${base}?cols=${dims.cols}&rows=${dims.rows}`;
+  }
+
+  function sessionAttachedCount(session) {
+    const raw = session && session.attachedCount;
+    return Number.isInteger(raw) && raw > 0 ? raw : 0;
+  }
+
+  function isPassiveForSession(touch, mobileSizing, session, chatCovered) {
+    if (!touch) return false;
+    if (chatCovered) return true;
+    if (mobileSizing === 'wide') return true;
+    if (mobileSizing === 'fit') return false;
+    return sessionAttachedCount(session) > 0;
+  }
+
+  function canSendResize(entry, doc) {
+    if (!entry || entry.passive) return false;
+    if (entry.viewMode === 'chat' && window.DASH_TERM_UI.isTouchViewport(window)) return false;
+    if (doc && (doc.hidden || doc.visibilityState === 'hidden')) return false;
+    return true;
+  }
+
+  function applyDesktopGrid(entry, session) {
+    if (!entry || !session || !Number.isInteger(session.cols) || session.cols <= 0
+        || !Number.isInteger(session.rows) || session.rows <= 0) return false;
+    const clamped = clampWsDims(session.cols, session.rows);
+    if (!clamped) return false;
+    entry.cols = clamped.cols;
+    entry.rows = clamped.rows;
+    if (entry.adapter && typeof entry.adapter.resize === 'function') {
+      const dims = entry.adapter.resize(clamped.cols, clamped.rows);
+      if (dims && Number.isInteger(dims.cols) && dims.cols > 0 && Number.isInteger(dims.rows) && dims.rows > 0) {
+        entry.cols = dims.cols;
+        entry.rows = dims.rows;
+      }
+    }
+    return true;
+  }
+
+  function initEntryPassive(ctx, entry) {
+    if (!entry) return false;
+    if (entry.passive === true || entry.passive === false) return entry.passive;
+    const touch = window.DASH_TERM_UI.isTouchViewport(window);
+    const prefs = window.CT_TERM_PREFS.readPrefs(window);
+    const session = ctx.state.sessions.find((s) => s.id === entry.id) || null;
+    const chatCovered = Boolean(entry.viewMode === 'chat'
+      || (ctx.actions && typeof ctx.actions.isEntryChatMode === 'function' && ctx.actions.isEntryChatMode(entry.id)));
+    entry.passive = isPassiveForSession(touch, prefs.mobileSizing, session, chatCovered);
+    if (entry.passive) applyDesktopGrid(entry, session);
+    return entry.passive;
+  }
+
+  function shouldRetryTicketError(err, reconnectAttempts) {
+    const status = err && err.status;
+    if (status === 401 || status === 403 || status === 404) return false;
+    if (Number(reconnectAttempts) > 0) return true;
+    return status === undefined || status === null || TRANSIENT_TICKET_STATUSES.has(status);
+  }
+
+  function reconnectDelayForAttempt(attempt, closeCode, rand = Math.random) {
+    if (closeCode === 1012 && Number(attempt) === 1) {
+      const r = Number(typeof rand === 'function' ? rand() : rand);
+      const unit = Number.isFinite(r) ? Math.min(1, Math.max(0, r)) : 0.5;
+      return Math.round(RECONNECT_1012_BASE_MS + (unit - 0.5) * RECONNECT_1012_JITTER_MS);
+    }
+    return window.DASH_TERM_UI.reconnectDelayMs(attempt);
+  }
+
+  function clearProbeTimer(entry) {
+    if (!entry || entry.probeTimer === null || entry.probeTimer === undefined) return;
+    window.clearTimeout(entry.probeTimer);
+    entry.probeTimer = null;
   }
 
   function cancelPendingConnect(entry) {
@@ -35,7 +135,7 @@
   }
 
   function clearReconnectTimer(entry) {
-    if (!entry || entry.reconnectTimer === null) return;
+    if (!entry || entry.reconnectTimer === null || entry.reconnectTimer === undefined) return;
     window.clearTimeout(entry.reconnectTimer);
     entry.reconnectTimer = null;
   }
@@ -52,6 +152,7 @@
   function closeEntryWs(entry) {
     if (!entry) return false;
     entry.progress = null;
+    clearProbeTimer(entry);
     clearPendingAck(entry);
     if (!entry.ws) return false;
     const ws = entry.ws;
@@ -101,7 +202,11 @@
     } catch {
       return null;
     }
-    if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.type !== 'exited') return null;
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return null;
+    if (msg.type === 'pong') {
+      return Object.keys(msg).every((k) => k === 'type') ? { type: 'pong' } : null;
+    }
+    if (msg.type !== 'exited') return null;
     if (!Object.keys(msg).every((k) => k === 'type' || k === 'exitStatus')) return null;
     const rawStatus = msg.exitStatus;
     if (rawStatus !== undefined && rawStatus !== null && !Number.isInteger(rawStatus)) return null;
@@ -112,6 +217,10 @@
     if (typeof ev.data === 'string') {
       const msg = parseWsControlMessage(ev.data);
       if (!msg) return;
+      if (msg.type === 'pong') {
+        clearProbeTimer(entry);
+        return;
+      }
       entry.exitStatus = msg.exitStatus;
       const session = ctx.state.sessions.find((s) => s.id === entry.id);
       if (session) {
@@ -198,16 +307,235 @@
     actions.scheduleReconnect(entry);
   }
 
+  function canContinueConnect(ctx, entry) {
+    const { state, actions } = ctx;
+    if (state.unloading || !state.unlocked || entry.ws || entry.status !== 'connecting') return false;
+    if (actions.isEntryVisible(entry)) return true;
+    cancelPendingConnect(entry);
+    actions.renderChrome();
+    return false;
+  }
+
+  function scheduleReconnect(ctx, entry) {
+    if (!canContinueConnect(ctx, entry)) return;
+    clearReconnectTimer(entry);
+    const delay = reconnectDelayForAttempt(entry.reconnectAttempts, entry.lastCloseCode);
+    entry.reconnectTimer = window.setTimeout(() => {
+      entry.reconnectTimer = null;
+      if (canContinueConnect(ctx, entry)) connectSession(ctx, entry);
+    }, delay);
+  }
+
+  function attachWsEvents(ctx, entry, ws) {
+    const { state, actions } = ctx;
+    const { setEntryStatus } = window.DASH_TERM_STATE;
+    ws.addEventListener('open', () => {
+      if (entry.ws !== ws) return;
+      entry.lastResize = null;
+      clearReconnectTimer(entry);
+      clearProbeTimer(entry);
+      setEntryStatus(entry, 'connected');
+      actions.clearExternalNotice(entry.id);
+      actions.renderChrome();
+      actions.fitAndResize(entry);
+      if (entry.adapter && typeof entry.adapter.beginAttach === 'function') entry.adapter.beginAttach();
+      if (!state.openModal && entry.id === state.activeId && entry.adapter) {
+        actions.focusEntry(entry);
+      }
+    });
+    ws.addEventListener('message', (ev) => {
+      if (entry.ws !== ws) return;
+      if (ev.data && typeof ev.data !== 'string' && actions.onBinaryBytes) {
+        actions.onBinaryBytes(ev.data.byteLength);
+      }
+      actions.handleWsMessage(entry, ev);
+    });
+    ws.addEventListener('close', (ev) => {
+      if (entry.ws !== ws) return;
+      entry.ws = null;
+      entry.progress = null;
+      entry.programStatus = null;
+      clearReconnectTimer(entry);
+      clearProbeTimer(entry);
+      clearPendingAck(entry);
+      if (state.unloading) return;
+      if (ev && ev.code === 1008) {
+        actions.lock();
+        setEntryStatus(entry, 'disconnected');
+        actions.clearExternalNotice(entry.id);
+        actions.renderChrome();
+        return;
+      }
+      entry.lastCloseCode = ev && Number.isInteger(ev.code) ? ev.code : null;
+      entry.reconnectAttempts += 1;
+      setEntryStatus(entry, state.unlocked ? 'connecting' : 'disconnected');
+      actions.clearExternalNotice(entry.id);
+      actions.renderChrome();
+      if (entry.status === 'connecting') actions.reconcileClosedSession(entry);
+    });
+    ws.addEventListener('error', () => {
+      if (entry.ws !== ws || state.unloading) return;
+      clearReconnectTimer(entry);
+      clearProbeTimer(entry);
+      actions.setEntryError(entry, 'Terminal WebSocket connection failed.');
+      actions.renderChrome();
+    });
+  }
+
+  async function runConnectSession(ctx, entry) {
+    const { actions } = ctx;
+    const seq = (entry.connectSeq += 1);
+    const current = () => seq === entry.connectSeq && canContinueConnect(ctx, entry);
+    window.DASH_TERM_STATE.setEntryStatus(entry, 'connecting');
+    if (!canContinueConnect(ctx, entry)) return;
+    actions.restoreLastingError();
+    actions.renderChrome();
+    let ticketData;
+    try {
+      ticketData = await actions.postJson('/api/terms/ticket', { sessionId: entry.id });
+    } catch (err) {
+      if (!current()) return;
+      if (shouldRetryTicketError(err, entry.reconnectAttempts)) {
+        entry.reconnectAttempts += 1;
+        scheduleReconnect(ctx, entry);
+        return;
+      }
+      actions.setEntryError(entry, err && err.message ? err.message : 'Could not open terminal ticket.');
+      actions.renderChrome();
+      return;
+    }
+    if (!current()) return;
+    if (!ticketData || !ticketData.ticket) {
+      actions.setEntryError(entry, 'Server returned no terminal ticket.');
+      actions.renderChrome();
+      return;
+    }
+    initEntryPassive(ctx, entry);
+    actions.fitAndResize(entry);
+    const wsOpts = entry.passive
+      ? { passive: true }
+      : (entry.adapter ? { cols: entry.cols, rows: entry.rows } : null);
+    const ws = new window.WebSocket(
+      wsUrlForSession(entry.id, window.location, wsOpts),
+      [WS_PROTO, WS_TICKET_PREFIX + ticketData.ticket],
+    );
+    ws.binaryType = 'arraybuffer';
+    entry.ws = ws;
+    attachWsEvents(ctx, entry, ws);
+  }
+
+  function connectSession(ctx, entry) {
+    if (entry.disposed || entry.ws) return Promise.resolve();
+    if (entry.connectPromise) return entry.connectPromise;
+    const promise = runConnectSession(ctx, entry).finally(() => {
+      if (entry.connectPromise === promise) entry.connectPromise = null;
+    });
+    entry.connectPromise = promise;
+    return promise;
+  }
+
+  function forceReconnectEntry(ctx, entry) {
+    const { state, actions } = ctx;
+    if (!entry || entry.disposed || state.unloading) return;
+    entry.progress = null;
+    entry.programStatus = null;
+    entry.lastCloseCode = null;
+    clearProbeTimer(entry);
+    clearPendingAck(entry);
+    clearReconnectTimer(entry);
+    closeEntryWs(entry);
+    actions.clearExternalNotice(entry.id);
+    if (!state.unlocked) {
+      cancelPendingConnect(entry);
+      window.DASH_TERM_STATE.setEntryStatus(entry, 'disconnected');
+      actions.renderChrome();
+      return;
+    }
+    if (!actions.isEntryVisible(entry)) {
+      cancelPendingConnect(entry);
+      window.DASH_TERM_STATE.setEntryStatus(entry, 'idle');
+      actions.renderChrome();
+      return;
+    }
+    entry.reconnectAttempts += 1;
+    window.DASH_TERM_STATE.setEntryStatus(entry, 'connecting');
+    actions.renderChrome();
+    connectSession(ctx, entry);
+  }
+
+  function sendWakePing(ctx, entry) {
+    if (!entry || entry.disposed || entry.status !== 'connected' || !entry.ws || entry.ws.readyState !== 1) return false;
+    const ws = entry.ws;
+    if (!ctx.actions.sendWsJson(entry, { type: 'ping' })) return false;
+    if (entry.probeTimer === null || entry.probeTimer === undefined) {
+      entry.probeTimer = window.setTimeout(() => {
+        entry.probeTimer = null;
+        if (entry.disposed || ctx.state.unloading || !ctx.state.unlocked || entry.ws !== ws) return;
+        forceReconnectEntry(ctx, entry);
+      }, WAKE_PING_TIMEOUT_MS);
+    }
+    return true;
+  }
+
+  function wakeSessions(ctx, opts) {
+    const { state } = ctx;
+    if (state.unloading || !state.unlocked) return;
+    const wakeBackoff = Boolean(opts && opts.wakeBackoff);
+    for (const entry of state.tabs.values()) {
+      if (!entry || entry.disposed) continue;
+      if (entry.status === 'connected' && entry.ws && entry.ws.readyState === 1) {
+        sendWakePing(ctx, entry);
+      } else if (wakeBackoff && entry.reconnectTimer !== null && entry.reconnectTimer !== undefined) {
+        clearReconnectTimer(entry);
+        if (canContinueConnect(ctx, entry)) connectSession(ctx, entry);
+      }
+    }
+  }
+
+  function watchWakeEvents(ctx) {
+    const onVisibility = () => {
+      if (window.document.visibilityState === 'visible' && !window.document.hidden) {
+        wakeSessions(ctx, { wakeBackoff: false });
+        if (!ctx.state.unloading && ctx.state.unlocked) ctx.actions.fitVisibleEntries();
+      }
+    };
+    const onOnline = () => {
+      wakeSessions(ctx, { wakeBackoff: true });
+    };
+    window.document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+    };
+  }
+
   window.DASH_TERM_WS = Object.freeze({
     ACK_FLUSH_BYTES,
     ACK_FLUSH_DELAY_MS,
     WS_PROTO,
     WS_TICKET_PREFIX,
+    WS_MIN_COLS,
+    WS_MAX_COLS,
+    WS_MIN_ROWS,
+    WS_MAX_ROWS,
+    WAKE_PING_TIMEOUT_MS,
+    RECONNECT_1012_BASE_MS,
+    RECONNECT_1012_JITTER_MS,
+    clampWsDims,
     wsUrlForSession,
+    sessionAttachedCount,
+    isPassiveForSession,
+    canSendResize,
+    applyDesktopGrid,
+    initEntryPassive,
+    shouldRetryTicketError,
+    reconnectDelayForAttempt,
     cancelPendingConnect,
     sendWsJson,
     sendWsBinary,
     clearReconnectTimer,
+    clearProbeTimer,
     clearPendingAck,
     closeEntryWs,
     loadExitOutput,
@@ -215,5 +543,14 @@
     handleWsMessage,
     openExitedSession,
     reconcileClosedSession,
+    canContinueConnect,
+    scheduleReconnect,
+    attachWsEvents,
+    runConnectSession,
+    connectSession,
+    forceReconnectEntry,
+    sendWakePing,
+    wakeSessions,
+    watchWakeEvents,
   });
 })();

@@ -920,10 +920,13 @@
     order: 12,
     closed: true,
     anchor: 'release-notes',  // the Pulse pane's link's #release-notes opens the panel at start (app-tabs.js, anchored())
-    projects: 'each',  // a row for each project that releases with Conveyor, whatever Show picks
+    projects: true,  // filtered by Show (shownData, app-tabs.js); all releasing projects when Show is at all projects
     rows: 'all',
     isEmpty: (d) => !releasing(d).length,
-    empty(el, ctx) { el.append(ctx.state('empty', 'No project releases with Conveyor.')); },
+    empty(el, ctx) {
+      const one = ctx.only();
+      el.append(ctx.state('empty', one ? `${one} does not release with Conveyor.` : 'No project releases with Conveyor.'));
+    },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the release state', message)); },
     render(el, d, ctx) {
       const ul = ctx.h('ul', 'rows');

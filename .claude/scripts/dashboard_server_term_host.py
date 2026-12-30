@@ -642,6 +642,7 @@ def term_create_host_shell(repo, owner):
         'host': host,
         'createdAt': created_at,
         'attached': 0,
+        'attachedCount': 0,
     }
     attach_cmd = term_host_attach_command(target, remote_sock, raw_sid)
     if attach_cmd:
@@ -662,6 +663,24 @@ def term_host_kill_session(session_id):
     _term_host_check_rc(run, session_id, target, f'could not end remote terminal session on {target}', cached_sock=remote_sock)
     _term_grants._term_drop_tickets_for_session(session_id)
     return {'killed': True, 'sessionId': session_id}
+
+
+def term_host_rename_session(session_id, label):
+    """Update @conveyor_label on a remote conveyor-term tmux session over isolated SSH."""
+    refuse = _term_grants._term_refuse
+    raw_sid = term_strip_remote_session_id(session_id)
+    if raw_sid is None:
+        raise refuse('invalid terminal session id', 400, 'bad-body')
+    _, target, _, _ = _term_require_remote_host()
+    remote_sock = term_host_socket_path(target)
+    with TERM_HOST_SESSIONS_LOCK:
+        run = term_tmux_host_run(
+            target, remote_sock,
+            ['has-session', '-t', f'={raw_sid}', ';',
+             'set-option', '-t', f'={raw_sid}:', '@conveyor_label', _state._tmux_escape_arg(label)],
+        )
+    _term_host_check_rc(run, session_id, target, f'could not rename remote terminal session on {target}', cached_sock=remote_sock)
+    return {'sessionId': session_id, 'label': label}
 
 
 def term_host_capture_history(session_id, line_count):
@@ -692,7 +711,35 @@ def term_host_capture_history(session_id, line_count):
     return result
 
 
-def term_host_check_session(session_id):
+def _term_host_chat_ops(session_id):
+    import dashboard_server_term_host_chat as _host_chat
+    return _host_chat._term_host_chat_ops(session_id)
+
+
+def term_host_capture_chat(session_id, *, cursor=None, tail=False):
+    import dashboard_server_term_host_chat as _host_chat
+    return _host_chat.term_host_capture_chat(session_id, cursor=cursor, tail=tail)
+
+
+def term_host_chat_send(session_id, actor, *, text='', attachments=(), pane_id=None):
+    import dashboard_server_term_host_chat as _host_chat
+    return _host_chat.term_host_chat_send(session_id, actor, text=text, attachments=attachments, pane_id=pane_id)
+
+
+def term_host_chat_stop(session_id, actor, *, pane_id=None):
+    import dashboard_server_term_host_chat as _host_chat
+    return _host_chat.term_host_chat_stop(session_id, actor, pane_id=pane_id)
+
+
+def term_host_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), text='', pane_id=None):
+    import dashboard_server_term_host_chat as _host_chat
+    return _host_chat.term_host_chat_reply(
+        session_id, actor, prompt_id=prompt_id, rev=rev, action=action,
+        choices=choices, text=text, pane_id=pane_id,
+    )
+
+
+def term_host_check_session(session_id, *, passive=False):
     """Verify remote session existence over isolated SSH and return the exact ssh -tt attach argv."""
     raw_sid = term_strip_remote_session_id(session_id)
     if raw_sid is None:
@@ -701,7 +748,9 @@ def term_host_check_session(session_id):
     remote_sock = term_host_socket_path(target)
     chk = term_tmux_host_run(target, remote_sock, ['has-session', '-t', f'={raw_sid}'])
     _term_host_check_rc(chk, session_id, target, f'could not attach to remote terminal session on {target}', cached_sock=remote_sock)
-    return term_ssh_tmux_argv(target, remote_sock, ['attach-session', '-t', f'={raw_sid}'], tty=True)
+    attach_args = (['attach-session', '-f', 'ignore-size', '-t', f'={raw_sid}']
+                   if passive else ['attach-session', '-t', f'={raw_sid}'])
+    return term_ssh_tmux_argv(target, remote_sock, attach_args, tty=True)
 
 
 def _term_host_sock_tmux_script(tmux_args):

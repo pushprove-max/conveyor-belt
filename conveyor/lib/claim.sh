@@ -871,7 +871,7 @@ landone() { # <the arguments of land()>
   x=$(jq -c --argjson d "$(diffsize "$3")" --argjson e "$(ending)" --argjson te "$(testedits "$3")" \
     '. + {diff: $d} + $e + if $te == [] then {} else {testedits: $te} end' <<<"$x") \
     || { echo "cannot read the card's diff"; return 1; }
-  o='[]'; [ "$2" = 0 ] || o=$(dwopen "$1") || { echo "$o; nothing was landed"; return 1; }
+  o='[]'; [ "$2" = 0 ] || o=$(dwopen "$1" "" "${issue:-}") || { echo "$o; nothing was landed"; return 1; }
   if [ "$o" != '[]' ]; then
     x=$(jq -c --argjson o "$o" '. + {notes: $o}' <<<"$x") \
       || { echo "cannot record the Done-when items for card $1; nothing was landed"; return 1; }

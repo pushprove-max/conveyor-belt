@@ -332,8 +332,9 @@ A word wider than the pane breaks between whole characters.
   rates shows no figures.
 - **The count band**, between two rules: `4 ON BELT · 0 READY · 5 WAITING · 0 NEEDS YOU`. `READY` counts the issues
   that the loop can pick now. An issue that waits for a release is not in this count. `WAITING` counts the issues that wait on another card.
-  When the line is wider than the pane, the dots lose their spaces. When it is still too wide, the band wraps to two
-  lines: `ON BELT` and `READY` on the first, `WAITING` and `NEEDS YOU` on the second. `NEEDS YOU` is not cut off.
+  While cards wait in an open landing pull request, their sum across all projects shows between `WAITING` and `NEEDS YOU` as `TO MERGE` (for example, `35 TO MERGE`). It shows while the belt runs, while it is empty and while it is stopped or paused. With zero cards or no open landing pull request, it does not show.
+  When the line is wider than the pane, the dots lose their spaces. When it is still too wide, four counts wrap to two
+  lines: `ON BELT` and `READY` on the first, `WAITING` and `NEEDS YOU` on the second. With `TO MERGE`, the band wraps between whole counts on as many lines as it needs. No count is cut off.
   With an open follow-up, the follow-ups figures of the `/pulse` head show on a line of their own under the band
   (`follow-ups 6 (2 on the belt · 2 queued · 1 held)`), and wrap between whole figures.
 - **The tabs**, under the count band: `Board`, the actions tab, `On the belt`, `Needs you` and `Landed`. The pane

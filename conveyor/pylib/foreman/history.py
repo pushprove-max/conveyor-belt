@@ -27,6 +27,9 @@ from . import (
 LIMIT = 16_777_216
 MAX_LINE_BYTES = 16_777_216
 MAX_FILE_BYTES = 32 * 1024 * 1024
+DISPLAY_NAME = "turns-display.jsonl"
+DISPLAY_LIMIT = 4 * 1024 * 1024
+DISPLAY_MAX_ROWS = 5000
 FIELDS = {"seq", "mark", "turn", "utc", "kind", "data"}
 SECRET = re.compile(files.PRIVATE.pattern + r"|authorization['\"]?\s*[:=]|\bsk-[\w-]+")
 PRIVATE_OUTPUT = re.compile(SECRET.pattern + r"|\b(?:reasoning|thinking|stdout|stderr)['\"]?\s*[:=]")
@@ -250,6 +253,49 @@ class History:
             elif row["kind"] == "result":
                 yield row, self.active[i - 1]["data"]
 
+    def _read_display_rows(self, dir_fd, name):
+        try:
+            fd = nofollow.open_regular(dir_fd, name, max_bytes=MAX_FILE_BYTES, label="turn display history")
+        except FileNotFoundError:
+            return []
+        rows = []
+        with os.fdopen(fd, "rb") as f:
+            for raw in f:
+                try:
+                    row = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    continue
+                if isinstance(row, dict) and type(row.get("seq")) is int and row["seq"] >= 1:
+                    rows.append(row)
+        return rows
+
+    def _save_display(self, dir_fd, source_name):
+        """Archive a bounded display copy across compaction, preserving seq, turn, and mark IDs."""
+        merged = {}
+        for filename in (DISPLAY_NAME, source_name):
+            for row in self._read_display_rows(dir_fd, filename):
+                seq = row["seq"]
+                data = row.get("data")
+                is_outstanding = isinstance(data, dict) and "outstanding" in data
+                prev = merged.get(seq)
+                if prev is None or (isinstance(prev.get("data"), dict) and "outstanding" in prev["data"] and not is_outstanding):
+                    merged[seq] = row
+        ordered = [merged[k] for k in sorted(merged)][-DISPLAY_MAX_ROWS:]
+        chunks = []
+        total = 0
+        for row in reversed(ordered):
+            try:
+                encoded = _line(row)
+            except (ValueError, TypeError, RecursionError):
+                continue
+            if total + len(encoded) > DISPLAY_LIMIT:
+                break
+            chunks.append(encoded)
+            total += len(encoded)
+        chunks.reverse()
+        nofollow.replace_atomic(dir_fd, DISPLAY_NAME, b"".join(chunks), sync=flushed,
+                                prefix=".turns-display-", check_existing=True, label="turn display history")
+
     def _compact(self):
         chunks = [_line(row) for row in sorted(self.keep.values(), key=lambda r: r["seq"])]
         chunks.append(_line(self.last))
@@ -257,6 +303,7 @@ class History:
         folder, name = os.path.split(self.path)
         try:
             with files._directory(folder) as dir_fd:
+                self._save_display(dir_fd, name)
                 nofollow.replace_atomic(dir_fd, name, data, sync=flushed, prefix=".turns-", check_existing=True, label="turn history")
         except (OSError, ValueError) as exc:
             raise step.Pause(f"Check {self.path}. {exc}") from exc

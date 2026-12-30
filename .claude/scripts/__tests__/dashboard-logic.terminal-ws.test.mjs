@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ws.js'), 'utf8');
 const STATE_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-state.js'), 'utf8');
+const UI_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ui.js'), 'utf8');
 
 function createHarness({ readyState = 1, startTimerId = 0, asyncWrite = false } = {}) {
   let nextTimerId = startTimerId;
@@ -21,7 +22,6 @@ function createHarness({ readyState = 1, startTimerId = 0, asyncWrite = false } 
     ArrayBuffer,
     Uint8Array,
     TextEncoder,
-    DASH_TERM_UI: { HISTORY_DEFAULT_LINES: 2000, clearEntryTouchSelection() {} },
     setTimeout(fn, ms) {
       const rec = { id: nextTimerId++, fn, ms, cleared: false, ran: false };
       timers.push(rec);
@@ -34,6 +34,11 @@ function createHarness({ readyState = 1, startTimerId = 0, asyncWrite = false } 
     },
   };
   new Function('window', STATE_SRC)(window);
+  new Function('window', UI_SRC)(window);
+  window.DASH_TERM_UI = Object.freeze({
+    ...window.DASH_TERM_UI,
+    clearEntryTouchSelection() {},
+  });
   new Function('window', WS_SRC)(window);
 
   const ws = {
@@ -67,7 +72,11 @@ function createHarness({ readyState = 1, startTimerId = 0, asyncWrite = false } 
     els: { bannerDisc: { hidden: true } },
     state: { unlocked: true, sessions: [{ id: 's-1', dead: false }], tabs: new Map([['s-1', entry]]) },
     actions: {
-      sendWsJson(target, payload) { sent.push({ entry: target, payload }); },
+      sendWsJson(target, payload) {
+        if (!target || !target.ws || target.ws.readyState !== 1) return false;
+        sent.push({ entry: target, payload });
+        return true;
+      },
       fetchJson: async () => ({ lines: [] }),
       showNotice(msg) { notices.push(msg); },
       renderChrome() {},
@@ -237,4 +246,119 @@ test('clearPendingAck, openExitedSession, and reconcileClosedSession clear pendi
   assert.deepEqual(h3.clearedIds, [5]);
   h3.flushTimers(100);
   assert.equal(h3.sent.length, 0);
+});
+
+// Bug it catches (#4501, D1; #4503): wsUrlForSession omitted pre-attach dimensions, failed to clamp out-of-range
+// sizes to server bounds (1..500 x 1..200), omitted ?passive=1 when passive, or appended dims when invalid.
+test('wsUrlForSession appends clamped cols and rows, sets passive=1 when passive, and omits query when invalid', () => {
+  const { termWs } = createHarness();
+  const httpsLoc = { protocol: 'https:', host: 'localhost:8443' };
+  const httpLoc = { protocol: 'http:', host: 'localhost:8080' };
+
+  assert.equal(termWs.wsUrlForSession('a/b', httpsLoc, { cols: 120, rows: 36 }), 'wss://localhost:8443/ws/term/a%2Fb?cols=120&rows=36');
+  assert.equal(termWs.wsUrlForSession('s-1', httpLoc, { cols: 80.9, rows: 24.7 }), 'ws://localhost:8080/ws/term/s-1?cols=80&rows=24');
+  assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { cols: 0, rows: 999 }), 'wss://localhost:8443/ws/term/s-1?cols=1&rows=200');
+  assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { cols: -10, rows: 250 }), 'wss://localhost:8443/ws/term/s-1?cols=1&rows=200');
+  assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { cols: 800, rows: -2 }), 'wss://localhost:8443/ws/term/s-1?cols=500&rows=1');
+  // Passive uses ?passive=1 and omits cols/rows; missing or invalid dims omit the query string.
+  assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { passive: true, cols: 120, rows: 36 }), 'wss://localhost:8443/ws/term/s-1?passive=1');
+  assert.equal(termWs.wsUrlForSession('s-1', httpsLoc), 'wss://localhost:8443/ws/term/s-1');
+  assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { cols: null, rows: 24 }), 'wss://localhost:8443/ws/term/s-1');
+  assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { cols: '', rows: 24 }), 'wss://localhost:8443/ws/term/s-1');
+  assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { cols: NaN, rows: 24 }), 'wss://localhost:8443/ws/term/s-1');
+  assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { cols: 80 }), 'wss://localhost:8443/ws/term/s-1');
+  assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { cols: true, rows: 24 }), 'wss://localhost:8443/ws/term/s-1');
+});
+
+// Bug it catches (#4501, D2): parseWsControlMessage dropped pong frames, accepted unexpected keys on pong,
+// or broke exited message parsing.
+test('parseWsControlMessage accepts exact pong and rejects extra fields while preserving exited parsing', () => {
+  const { termWs } = createHarness();
+  assert.deepEqual(termWs.parseWsControlMessage('{"type":"pong"}'), { type: 'pong' });
+  assert.equal(termWs.parseWsControlMessage('{"type":"pong","extra":1}'), null);
+  assert.equal(termWs.parseWsControlMessage('{"type":"ping"}'), null);
+  assert.deepEqual(termWs.parseWsControlMessage('{"type":"exited","exitStatus":0}'), { type: 'exited', exitStatus: 0 });
+  assert.deepEqual(termWs.parseWsControlMessage('{"type":"exited"}'), { type: 'exited', exitStatus: null });
+  assert.equal(termWs.parseWsControlMessage('not-json'), null);
+});
+
+// Bug it catches (#4501, D2): close code 1012 waited the full 1 s backoff on first retry or stopped using
+// exponential backoff on subsequent retries.
+test('reconnectDelayForAttempt jitters first 1012 retry around 250 ms and keeps exponential backoff otherwise', () => {
+  const { termWs } = createHarness();
+  assert.equal(termWs.reconnectDelayForAttempt(1, 1012, () => 0), 200);
+  assert.equal(termWs.reconnectDelayForAttempt(1, 1012, () => 0.5), 250);
+  assert.equal(termWs.reconnectDelayForAttempt(1, 1012, () => 1), 300);
+  assert.equal(termWs.reconnectDelayForAttempt(2, 1012, () => 0.5), 2000);
+  assert.equal(termWs.reconnectDelayForAttempt(3, 1012, () => 0.5), 4000);
+  assert.equal(termWs.reconnectDelayForAttempt(1, 1006, () => 0.5), 1000);
+  assert.equal(termWs.reconnectDelayForAttempt(1, null, () => 0.5), 1000);
+});
+
+// Bug it catches (#4501, D2): transient initial ticket failures (network error, 502, 503, 504) halted at
+// error instead of retrying, or non-transient/auth errors entered retry loops.
+test('shouldRetryTicketError retries transient initial ticket errors and stops on auth/not-found or non-transient initial errors', () => {
+  const { termWs } = createHarness();
+  assert.equal(termWs.shouldRetryTicketError(new TypeError('Failed to fetch'), 0), true);
+  assert.equal(termWs.shouldRetryTicketError({ status: 502 }, 0), true);
+  assert.equal(termWs.shouldRetryTicketError({ status: 503 }, 0), true);
+  assert.equal(termWs.shouldRetryTicketError({ status: 504 }, 0), true);
+  assert.equal(termWs.shouldRetryTicketError({ status: 400 }, 0), false);
+  assert.equal(termWs.shouldRetryTicketError({ status: 401 }, 0), false);
+  assert.equal(termWs.shouldRetryTicketError({ status: 403 }, 0), false);
+  assert.equal(termWs.shouldRetryTicketError({ status: 404 }, 0), false);
+  assert.equal(termWs.shouldRetryTicketError({ status: 500 }, 0), false);
+  assert.equal(termWs.shouldRetryTicketError({ status: 500 }, 1), true);
+  assert.equal(termWs.shouldRetryTicketError({ status: 401 }, 1), false);
+  assert.equal(termWs.shouldRetryTicketError({ status: 403 }, 1), false);
+  assert.equal(termWs.shouldRetryTicketError({ status: 404 }, 1), false);
+});
+
+// Bug it catches (#4501, D2): wake ping timeout treated timer id 0 as falsy, pushed back an active deadline
+// on repeated wakes, failed to cancel on pong, or leaked the timer across closeEntryWs.
+test('sendWakePing arms one 2 s timeout (including timer id 0), pong cancels it, and closeEntryWs clears it', () => {
+  const h = createHarness({ startTimerId: 0 });
+  h.entry.probeTimer = null;
+  assert.equal(h.termWs.WAKE_PING_TIMEOUT_MS, 2000);
+  assert.equal(h.termWs.sendWakePing(h.ctx, h.entry), true);
+  assert.deepEqual(h.sent.map((m) => m.payload), [{ type: 'ping' }]);
+  assert.equal(h.entry.probeTimer, 0);
+  assert.equal(h.timers.length, 1);
+  assert.equal(h.timers[0].ms, 2000);
+
+  // Second wake sends ping but keeps the original probe deadline.
+  assert.equal(h.termWs.sendWakePing(h.ctx, h.entry), true);
+  assert.equal(h.sent.length, 2);
+  assert.equal(h.timers.length, 1);
+
+  h.termWs.handleWsMessage(h.ctx, h.entry, { data: '{"type":"pong"}' });
+  assert.equal(h.entry.probeTimer, null);
+  assert.deepEqual(h.clearedIds, [0]);
+  h.flushTimers(2000);
+  assert.equal(h.ws.closed, false);
+
+  // Closing the socket clears any active probe timer.
+  assert.equal(h.termWs.sendWakePing(h.ctx, h.entry), true);
+  assert.equal(h.entry.probeTimer, 1);
+  h.termWs.closeEntryWs(h.entry);
+  assert.equal(h.entry.probeTimer, null);
+  assert.deepEqual(h.clearedIds, [0, 1]);
+});
+
+// Bug it catches (#4501, D4): reconnecting reuses the mounted adapter without remounting, so if
+// attachWsEvents did not call adapter.beginAttach() on open, reconnect redraw OSC 52 bursts would write.
+test('attachWsEvents calls adapter.beginAttach on WebSocket open', () => {
+  const h = createHarness();
+  let attachCalls = 0;
+  h.entry.adapter.beginAttach = () => { attachCalls += 1; };
+  h.ctx.actions.clearExternalNotice = () => {};
+  h.ctx.actions.focusEntry = () => {};
+  const listeners = new Map();
+  h.ws.addEventListener = (type, fn) => listeners.set(type, fn);
+  h.termWs.attachWsEvents(h.ctx, h.entry, h.ws);
+  listeners.get('open')();
+  assert.equal(attachCalls, 1);
+  // Second open (reconnect on the same adapter) triggers attach suppression again.
+  listeners.get('open')();
+  assert.equal(attachCalls, 2);
 });

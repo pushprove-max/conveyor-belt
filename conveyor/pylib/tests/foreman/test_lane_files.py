@@ -103,3 +103,12 @@ class LaneFiles(unittest.TestCase):
             req["clicks"] = ["Other"]
             lane_files.views(req, self.root)
             self.assertEqual(req["note"], "Views left: none")
+
+    def test_help_reports_shots_capture_widths(self):
+        # Bug it catches (#4529): research-file help omitted shots capture widths, inviting uncaptured viewport criteria.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            lane_files.main(["help"])
+        text = out.getvalue()
+        self.assertIn("`conveyor.sh shots` captures only 1280px, 660px, 390px", text)
+        self.assertIn("do not require uncaptured viewport widths unless the issue defines a custom check command.", text)

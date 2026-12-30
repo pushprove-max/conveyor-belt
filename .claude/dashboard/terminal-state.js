@@ -7,10 +7,10 @@
   const STATUS_RESETS = Object.freeze({
     idle: Object.freeze({ errorMessage: '', programStatus: null }),
     connecting: Object.freeze({ errorMessage: '', programStatus: null }),
-    connected: Object.freeze({ errorMessage: '', programStatus: null, reconnectAttempts: 0 }),
-    disconnected: Object.freeze({ errorMessage: '', programStatus: null, reconnectAttempts: 0 }),
-    exited: Object.freeze({ errorMessage: '', programStatus: null, reconnectAttempts: 0 }),
-    ended: Object.freeze({ errorMessage: '', programStatus: null, reconnectAttempts: 0 }),
+    connected: Object.freeze({ errorMessage: '', programStatus: null, reconnectAttempts: 0, lastCloseCode: null }),
+    disconnected: Object.freeze({ errorMessage: '', programStatus: null, reconnectAttempts: 0, lastCloseCode: null }),
+    exited: Object.freeze({ errorMessage: '', programStatus: null, reconnectAttempts: 0, lastCloseCode: null }),
+    ended: Object.freeze({ errorMessage: '', programStatus: null, reconnectAttempts: 0, lastCloseCode: null }),
     error: Object.freeze({ programStatus: null }),
   });
 
@@ -90,6 +90,8 @@
       efforts: {},
       activeId: null,
       splitIds: null,
+      splitZoomId: null,
+      railBeforeSplit: null,
       tabs: new Map(),
       railCollapsed: false,
       railSheetOpen: false,

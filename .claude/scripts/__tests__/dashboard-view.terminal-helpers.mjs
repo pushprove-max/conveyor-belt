@@ -39,9 +39,11 @@ export function makeFakeTermAdapter(adapters) {
     createTermAdapter(deps) {
       const inputCbs = new Set();
       const replyCbs = new Set();
+      const titleCbs = new Set();
       const progressCbs = new Set();
       const programStatusCbs = new Set();
       const blurCbs = new Set();
+      const searchResultCbs = new Set();
       const textarea = { kind: 'term-textarea', focus() {} };
       const rec = {
         textarea,
@@ -62,6 +64,12 @@ export function makeFakeTermAdapter(adapters) {
         findCalls: [],
         findResult: true,
         clearSearchCalls: 0,
+        prefsCalls: [],
+        selectAllCalls: 0,
+        clearScrollbackCalls: 0,
+        resetModesCalls: 0,
+        recentContext: '',
+        linkAtEvent: null,
         bracketedPaste: true,
         fitCalls: 0,
         focusCalls: 0,
@@ -69,10 +77,13 @@ export function makeFakeTermAdapter(adapters) {
         dims: { cols: 80, rows: 24 },
         emitInput: (data) => { for (const cb of inputCbs) cb(data); },
         emitReply: (data) => { for (const cb of replyCbs) cb(data); },
+        emitTitle: (title) => { for (const cb of titleCbs) cb(title); },
         emitProgress: (state) => { for (const cb of progressCbs) cb(state); },
         emitProgramStatus: (status) => { for (const cb of programStatusCbs) cb(status); },
         emitBlur: () => { for (const cb of [...blurCbs]) cb(); },
+        emitSearchResults: (ev) => { for (const cb of [...searchResultCbs]) cb(ev); },
         get blurListeners() { return blurCbs.size; },
+        get searchResultListeners() { return searchResultCbs.size; },
       };
       const adapter = {
         renderer: 'dom',
@@ -112,6 +123,7 @@ export function makeFakeTermAdapter(adapters) {
         },
         onUserInput(cb) { inputCbs.add(cb); return () => inputCbs.delete(cb); },
         onTermReply(cb) { replyCbs.add(cb); return () => replyCbs.delete(cb); },
+        onTitleChange(cb) { titleCbs.add(cb); return () => titleCbs.delete(cb); },
         onProgressChange(cb) { progressCbs.add(cb); return () => progressCbs.delete(cb); },
         onProgramStatusChange(cb) { programStatusCbs.add(cb); return () => programStatusCbs.delete(cb); },
         onBlur(cb) { blurCbs.add(cb); return () => blurCbs.delete(cb); },
@@ -132,6 +144,17 @@ export function makeFakeTermAdapter(adapters) {
           return typeof rec.findResult === 'function' ? Boolean(rec.findResult('prev', query, opts)) : Boolean(rec.findResult);
         },
         clearSearch() { rec.clearSearchCalls += 1; return true; },
+        onSearchResults(cb) { searchResultCbs.add(cb); return () => searchResultCbs.delete(cb); },
+        applyPrefs(prefs) { rec.prefsCalls.push(prefs ? { ...prefs } : prefs); return true; },
+        selectAll() { rec.selectAllCalls += 1; },
+        getRecentContext() { return rec.recentContext; },
+        clearScrollback() { rec.clearScrollbackCalls += 1; },
+        resetTerminalModes() { rec.resetModesCalls += 1; return true; },
+        getLinkAtEvent() { return rec.linkAtEvent; },
+        setSurfaceHidden(hidden) {
+          rec.surfaceHiddenCalls ||= [];
+          rec.surfaceHiddenCalls.push(Boolean(hidden));
+        },
         focusQuiet() { rec.focusCalls += 1; },
         dispose() { rec.disposed = true; },
       };
@@ -221,6 +244,7 @@ export async function bootTerminalPage({
     focusInto(el) { focusLog.push(el); origQuiet(el); },
   });
   w.eval(read('parts/ct-term-status.js'));
+  w.eval(read('parts/ct-term-prefs.js'));
   w.eval(read('parts/ct-notify-rules.js'));
   w.eval(read('terminal-state.js'));
   w.eval(read('terminal-ws.js'));
@@ -232,11 +256,20 @@ export async function bootTerminalPage({
   w.eval(read('terminal-ui.js'));
   w.eval(read('terminal-status.js'));
   w.eval(read('terminal-chrome.js'));
+  w.eval(read('terminal-display.js'));
+  w.eval(read('terminal-context.js'));
   w.eval(read('terminal-research-setup.js'));
   w.eval(read('terminal-modals.js'));
   w.eval(read('terminal-pulse.js'));
+  w.eval(read('terminal-split.js'));
+  w.eval(read('terminal-exited.js'));
   w.eval(read('terminal-viewport.js'));
+  w.eval(read('terminal-panes.js'));
   w.eval(read('terminal-touchselect.js'));
+  w.eval(read('terminal-chat-md.js'));
+  w.eval(read('terminal-chat-prompt.js'));
+  w.eval(read('terminal-chat-composer.js'));
+  w.eval(read('terminal-chat.js'));
   w.eval(read('terminal.js'));
   await settle();
   await settle();

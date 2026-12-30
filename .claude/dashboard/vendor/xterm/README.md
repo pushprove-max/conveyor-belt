@@ -35,7 +35,12 @@ another site, so the files it uses are kept here and served by the dashboard's o
   `@xterm/addon-program-status` (all by The xterm.js authors), and `@xterm/addon-ligatures` (including its
   `font-ligatures` fork) are also MIT-licensed. `addon-ligatures.js` also bundles `opentype.js` (MIT) and `lru-cache`
   (Blue Oak Model License 1.0.0); their notices are in `addon-ligatures.js.LICENSE.txt` beside this file.
-- `xterm.js` is `@xterm/xterm`'s `lib/xterm.js` UMD build, unmodified.
+- `xterm.js` is `@xterm/xterm`'s `lib/xterm.js` UMD build, patched once in `_reflowSmaller`:
+  the circular-buffer reflow insertion loop checks `&&h>=0`
+  (`for(let e=a.newLines.length-1;e>=0&&h>=0;e--)this.lines.set(h--,a.newLines[e]);`)
+  so narrowing a full scrollback buffer past the circular-buffer head cannot write to a negative
+  index or overwrite the active prompt. Re-apply this guard when updating `@xterm/xterm` if upstream
+  still omits it.
 - `xterm.css` is `@xterm/xterm`'s `css/xterm.css`, unmodified.
 - `addon-fit.js` is `@xterm/addon-fit`'s `lib/addon-fit.js` UMD build, unmodified.
 - `addon-web-links.js` is `@xterm/addon-web-links`'s `lib/addon-web-links.js` UMD build, unmodified.
@@ -74,4 +79,4 @@ here against its sha256.
 | addon-web-links.js | b74864125ef3889753b94e61eb4dabb99b2a27f920f0c9a7bd53cbe6d10f032a |
 | addon-webgl.js | b85f8d4b3e9756bebb757e3fe47134d70f03ea3d6b187624426d2e2b65dec06c |
 | xterm.css | 854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f227b48337e33293c6 |
-| xterm.js | 14903579ff54664cd72f8e8699e6961a6272c21863ec1c3b118cdc8af5d4a972 |
+| xterm.js | e53dec0be33d0e048c4474bf88d6895186e29ea05a7874b3acaede4f9ebd494e |

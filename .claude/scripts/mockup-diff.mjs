@@ -314,14 +314,14 @@ function exportParts(panels) {
 // A page given a snapshot is read at this address, as its host serves it (jsdom asks no interceptor for a file:
 // address, so a file: page would read the data.js on disk). The .invalid name is never asked of the network.
 const HOST = 'http://board.invalid/';
-// served(file, data, opts, at): sets opts to read page file at HOST: each file of the page's folder from disk, data.js
+// served(file, data, opts, at, api, requireData): sets opts to read page file at HOST: each file of the page's folder from disk, data.js
 // as data, any other address (outside the folder, another host) a 404; window.fetch, which jsdom lacks and the Board
 // reads its host with, answers a GET of a path of api (snapshotOf()'s, at HOST, any query) with its JSON (MOCKUP_KEY:
 // only a source=1 read, with the text of the version its sha256 names, or its one text, as text/plain; a digest it
 // lacks, or a read of the cleaned page, a 404), and any
-// other read or a write a 404. Returns a promise that ends once the page drew its data.js: the page draws it in the
-// load handler of that script, which removes the script first (app-feed.js).
-function served(file, data, opts, at, api = {}) {
+// other read or a write a 404. Returns a promise that ends once the page drew its data.js (the Board's load handler
+// removes that script, app-feed.js), or, for a non-Board page that reads no data.js, once its snapshot api GET burst settles.
+function served(file, data, opts, at, api = {}, requireData = true) {
   const dir = path.dirname(path.resolve(file));
   const reply = (body, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/javascript' } });
   opts.url = HOST + encodeURIComponent(path.basename(file)) + at;
@@ -336,8 +336,29 @@ function served(file, data, opts, at, api = {}) {
     return reply(fs.readFileSync(f));
   })] };
   let read = null;
+  let done = false;
+  let sawDataScript = false;
+  let apiHits = 0;
+  let pageLoaded = false;
+  let settleTimer = null;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+    read();
+  };
+  const scheduleApiFinish = () => {
+    if (done || requireData || sawDataScript || !pageLoaded || !apiHits) return;
+    if (settleTimer) clearTimeout(settleTimer);
+    settleTimer = setTimeout(finish, 50);
+  };
   const drawn = new Promise((res) => { read = res; });
+  const isDataScript = (n) => n.tagName === 'SCRIPT' && (n.getAttribute('src') || '').split(/[?#]/)[0] === 'data.js';
   opts.beforeParse = (win) => {
+    win.addEventListener('load', () => {
+      pageLoaded = true;
+      scheduleApiFinish();
+    });
     win.fetch = (url, opt) => {
       let u = null;
       try { u = new URL(String(url), win.location.href); } catch { /* an address that does not parse: a 404 */ }
@@ -350,6 +371,8 @@ function served(file, data, opts, at, api = {}) {
       if (!get || !Object.hasOwn(api, k) || !held) {
         return Promise.resolve({ ok: false, status: 404, url: '', json: () => Promise.resolve(null), text: () => Promise.resolve('') });
       }
+      apiHits += 1;
+      scheduleApiFinish();
       const body = one ? api[k] : plain ? api[k][sha] : JSON.stringify(api[k]);
       const headers = new Headers({ 'Content-Type': plain ? 'text/plain; charset=utf-8' : 'application/json' });
       if (k === 'api/plans') {
@@ -359,7 +382,14 @@ function served(file, data, opts, at, api = {}) {
       return Promise.resolve({ ok: true, status: 200, url: u.href, headers, json: () => Promise.resolve(JSON.parse(body)), text: () => Promise.resolve(body) });
     };
     new win.MutationObserver((recs) => {
-      if (recs.some((r) => Array.from(r.removedNodes).some((n) => n.tagName === 'SCRIPT' && (n.getAttribute('src') || '').split(/[?#]/)[0] === 'data.js'))) read();
+      if (recs.some((r) => Array.from(r.addedNodes).some(isDataScript))) {
+        sawDataScript = true;
+        if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+      }
+      if (recs.some((r) => Array.from(r.removedNodes).some(isDataScript))) {
+        sawDataScript = true;
+        finish();
+      }
     }).observe(win.document, { childList: true, subtree: true });
   };
   return drawn;
@@ -458,7 +488,7 @@ export async function load(arg, data = null, wait = DATA_WAIT_MS, api = {}) {
   const opts = { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: new VirtualConsole() };
   let drawn = null;
   if (data === null) Object.assign(opts, { url: pathToFileURL(path.resolve(file)).href + at, resources: localOnly() });
-  else drawn = served(file, data, opts, at, api);
+  else drawn = served(file, data, opts, at, api, boardPage(html));
   const dom = new JSDOM(html, opts);
   const w = dom.window;
   // The load event waits for the scripts a page adds while it starts too (the Board's boot.js adds its parts and panels).

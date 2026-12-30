@@ -239,16 +239,28 @@ pushgatehook() {
 # is the reason: the hook failed (the reason names the check, the word after its last "FAILED", and the hook's output
 # follows it), it ran past its time limit (PUSHLATE), or it could not run.
 PUSHLATE='its checks not finished'
+# Cache token file beside the worktree: "$wt.pushgate.ok", holding "<HEAD> <tree> <hook hash> <push.env hash>".
 pushgaterun() { # <card> <worktree>
-  local c=$1 wt=$2 p base head e=() u pf lim out rc k
+  local c=$1 wt=$2 p base tree hhash ehash key cache=$2.pushgate.ok head e=() u pf lim out rc k pgw=$SECONDS
   PUSH_WHY=''
+  PUSH_SEC=0
   p=$(pushgatehook) || return 0
   local tc
   packget test.command tc || { PUSH_WHY="push check: the test command could not be read"; return 1; }
   [ -n "$tc" ] || return 0
-  base=$(git -C "$wt" rev-parse -q --verify HEAD) && head=$(cd "$wt" && git commit-tree "$(git write-tree)" -p "$base" -m "conveyor push checks" 2>&1) \
-    || { PUSH_WHY="push check: the engine could not make the card's change a commit, so its push checks did not run and nothing landed: ${head:-}"; return 1; }
+  base=$(git -C "$wt" rev-parse -q --verify HEAD) && tree=$(git -C "$wt" write-tree) \
+    && hhash=$(git hash-object "$p") \
+    || { PUSH_WHY="push check: the engine could not read HEAD, the staged tree or hook $p, so its push checks did not run and nothing landed"; return 1; }
   pushenv e || { PUSH_WHY="push check: the pack's push.env could not be read, so the push checks did not run and nothing landed"; return 1; }
+  ehash=$( ( [ ${#e[@]} -eq 0 ] || printf '%s\0' "${e[@]}" ) | git hash-object --stdin) \
+    || { PUSH_WHY="push check: the engine could not hash push.env, so the push checks did not run and nothing landed"; return 1; }
+  key="$base $tree $hhash $ehash"
+  if [ -f "$cache" ] && [ ! -L "$cache" ] && cmp -s "$cache" <(printf '%s\n' "$key"); then
+    return 0
+  fi
+  rm -f "$cache"
+  head=$(git -C "$wt" commit-tree "$tree" -p "$base" -m "conveyor push checks" 2>&1) \
+    || { PUSH_WHY="push check: the engine could not make the card's change a commit, so its push checks did not run and nothing landed: ${head:-}"; return 1; }
   u=$(git -C "$MAIN" remote get-url "$REMOTE" 2>/dev/null) || u=$REMOTE
   slot_pool 2>/dev/null || { PUSH_WHY="push check: the test slots folder could not be made, so the push checks did not run and nothing landed"; return 1; }
   if [ -z "$SLOT_HOME" ]; then until slot_try || slot_wait; do pushgatelive "$wt" "$(slot_waiting)"; done; fi
@@ -258,7 +270,12 @@ pushgaterun() { # <card> <worktree>
     && exec env "${e[@]}" CONVEYOR_PUSH_GATE="$c" CONVEYOR_LOAD_FACTOR="$pf" timeout --kill-after=30 "$lim" "$p" "$REMOTE" "$u" <<<"HEAD $head refs/heads/$BRANCH $base"); rc=$?
   [ -n "$SLOT_HOME" ] || slot_free
   rm -f "$wt.live"
-  [ $rc != 0 ] || return 0
+  PUSH_SEC=$((SECONDS - pgw))
+  if [ $rc = 0 ]; then
+    printf '%s\n' "$key" > "$cache.tmp" && mv -f "$cache.tmp" "$cache" \
+      || { rm -f "$cache.tmp"; echo "conveyor: pushgate: could not write cache $cache" >&2; }
+    return 0
+  fi
   out=$(tail -c 4000 <<<"$out" | tr -d '\000')
   if [ $rc = 124 ] || [ $rc = 137 ]; then
     PUSH_WHY="push check: $PUSHLATE: main's pre-push hook ran past its time limit of ${lim}s on the card's change; nothing landed."$'\n'"$out"; return 1
@@ -277,5 +294,9 @@ pushgatelive() { # <worktree> <action> [<step>]
 # At the landing gate (cardtest(), lib/cardland.sh, after contractgate()). 0: on to land. 1: the card is blocked with
 # the reason (pushgaterun()), nothing landed.
 pushgate() { # <card> <issue> <worktree>
-  pushgaterun "$1" "$3" || { block "$1" "$2" "$3" "$PUSH_WHY"; return 1; }
+  local pw=$SECONDS rc=0
+  pushgaterun "$1" "$3" || rc=$?
+  PUSH_SEC=$((SECONDS - pw))
+  [ "$PUSH_SEC" -le 0 ] || waitnote "$1" pushgate "$PUSH_SEC" || :
+  [ "$rc" = 0 ] || { block "$1" "$2" "$3" "$PUSH_WHY"; return 1; }
 }

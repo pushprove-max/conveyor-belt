@@ -417,7 +417,7 @@ healsfixsession() { # <name> <folder> <out> [<file>: a step that changes files]
   [ -z "${4:-}" ] || cp -- "$2/$4" "$o.pre" || return 1
   HFSESSION=$o
   while :; do
-    healsrun "${HFSTEP[$1]}" "$2" "$o" "$HEALSFIXLIMIT" "$([ "$t" = 0 ] && echo 0 || echo "$HEALSCHECKAGAIN")" "${4:+write}" & HFCALL=$!
+    healsrun "${HFSTEP[$1]}" "$2" "$o" "$HEALSFIXLIMIT" "$([ "$t" = 0 ] && echo 0 || echo "$HEALSCHECKAGAIN")" "${4:+write}" "fix.$1" & HFCALL=$!
     wait "$HFCALL"; rc=$?; HFCALL=''
     [ ! -s "$o.use" ] || cat "$o.use" >> "$o.uses"
     [ "$rc" != 0 ] || [ ! -f "$o.ans" ] || { ok=true; break; }

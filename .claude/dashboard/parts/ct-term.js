@@ -25,11 +25,11 @@
   // (including inside Markdown parentheses) route through openSafeLink().
   const LINK_URL_REGEX = /(https?|HTTPS?|file|FILE):[/]{2}[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/;
   const TOUCH_SCROLL_MAX_STEPS = 10;
-  const MAX_KITTY_STACK = 16;
-  const PREFS_STORE_KEY = 'conveyor-terminal-prefs-1';
+  const TERM_PREFS = window.CT_TERM_PREFS;
   const TERM_OSC52 = window.CT_TERM_OSC52;
   const MAX_OSC52_BYTES = TERM_OSC52.MAX_OSC52_BYTES;
   const TERM_SEARCH = window.CT_TERM_SEARCH;
+  const TERM_WEBGL = window.CT_TERM_WEBGL;
   const MAX_SEARCH_LEN = TERM_SEARCH.MAX_SEARCH_LEN;
   const IMAGE_OPTIONS = Object.freeze({
     storageLimit: 64,
@@ -84,8 +84,10 @@
     return terminalFileUrl(sessionId, filePath);
   }
 
-  function terminalFileUrl(sessionId, filePath) {
-    return sessionId && `/api/terms/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(filePath)}`;
+  function terminalFileUrl(sessionId, filePath, line) {
+    if (!sessionId) return null;
+    const base = `/api/terms/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(filePath)}`;
+    return Number.isInteger(line) && line > 0 ? `${base}&line=${line}#L${line}` : base;
   }
 
   function safeLinkUrl(raw, state) {
@@ -99,12 +101,12 @@
     return parsed.href;
   }
 
-  function openSafeLink(state, ev, rawUri, filePath) {
+  function openSafeLink(state, ev, rawUri, filePath, line) {
     if (state.disposed || ev?.button > 0 || ev?.shiftKey) return;
     // Ignore xterm's own activation after dragging back onto a link.
     if (ev?.type === 'mouseup' && !ev.sourceCapabilities?.firesTouchEvents) return;
     if (state.term && typeof state.term.hasSelection === 'function' && state.term.hasSelection()) return;
-    const safeHref = filePath ? terminalFileUrl(state.sessionId, filePath) : safeLinkUrl(rawUri, state);
+    const safeHref = filePath ? terminalFileUrl(state.sessionId, filePath, line) : safeLinkUrl(rawUri, state);
     if (!safeHref) return;
     state.win.open(safeHref, '_blank', LINK_WINDOW_FEATURES);
   }
@@ -139,15 +141,13 @@
     };
   }
 
-  function readLigaturesPref(win) {
-    try {
-      const raw = win && win.localStorage && win.localStorage.getItem(PREFS_STORE_KEY);
-      if (!raw) return false;
-      const parsed = JSON.parse(raw);
-      return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.ligatures === true);
-    } catch {
-      return false;
-    }
+  function copyCurrentSelection(state) {
+    const text = getSelectionAdapter(state);
+    if (!text) return false;
+    if (typeof state.onCopySelection === 'function') { state.onCopySelection(text); return true; }
+    const clip = state.win && state.win.navigator && state.win.navigator.clipboard;
+    if (clip && typeof clip.writeText === 'function') { Promise.resolve(clip.writeText(text)).catch(() => {}); return true; }
+    return false;
   }
 
   function normalizeProgress(raw) {
@@ -169,7 +169,7 @@
   }
 
   function isRenderPaused(state) {
-    return state.manualPaused || state.hiddenPaused;
+    return state.manualPaused || state.hiddenPaused || state.surfaceHidden;
   }
 
   function settleChunk(state, entry) {
@@ -186,8 +186,8 @@
   function dispatchOneChunk(state) {
     const entry = state.queue.shift();
     if (!entry) return false;
-    // Browsers throttle write callbacks in hidden tabs; omit the callback while hidden so draining never stalls.
-    if (state.hiddenPaused) {
+    // Browsers throttle write callbacks in hidden tabs or covered Chat panes; omit the callback so draining never stalls.
+    if (state.hiddenPaused || state.surfaceHidden) {
       state.inWrite = true;
       try {
         state.term.write(entry.chunk);
@@ -253,7 +253,7 @@
   function syncPause(state) {
     if (state.disposed || !state.term) return;
     if (isRenderPaused(state)) {
-      if (state.hiddenPaused && state.inFlightEntries.size > 0) {
+      if ((state.hiddenPaused || state.surfaceHidden) && state.inFlightEntries.size > 0) {
         for (const entry of Array.from(state.inFlightEntries)) {
           settleChunk(state, entry);
         }
@@ -271,52 +271,26 @@
     notifySet(isUser ? state.inputListeners : state.replyListeners, data);
   }
 
-  function shiftEnterSequence(state) {
-    const kittyFlags = state.kittyStack.length > 0 ? state.kittyStack[state.kittyStack.length - 1] : 0;
-    if (kittyFlags > 0) return `${ESC}[13;2u`;
-    if (state.modifyOtherKeys >= 1) return `${ESC}[27;2;13~`;
-    return `${ESC}\r`;
-  }
-
-  function trackKeyboardModes(state, term) {
-    const parser = term && term.parser;
-    if (!parser || typeof parser.registerCsiHandler !== 'function') return;
-    const add = (sub) => { if (sub && typeof sub.dispose === 'function') state.disposables.push(sub); };
-    add(parser.registerCsiHandler({ prefix: '>', final: 'u' }, (params) => {
-      const flags = typeof params[0] === 'number' && params[0] >= 0 ? Math.floor(params[0]) : 0;
-      if (state.kittyStack.length >= MAX_KITTY_STACK) state.kittyStack.shift();
-      state.kittyStack.push(flags);
-      return true;
-    }));
-    add(parser.registerCsiHandler({ prefix: '<', final: 'u' }, (params) => {
-      const count = typeof params[0] === 'number' && params[0] > 0 ? Math.floor(params[0]) : 1;
-      for (let i = 0; i < count && state.kittyStack.length > 0; i += 1) state.kittyStack.pop();
-      return true;
-    }));
-    add(parser.registerCsiHandler({ prefix: '=', final: 'u' }, (params) => {
-      const flags = typeof params[0] === 'number' && params[0] >= 0 ? Math.floor(params[0]) : 0;
-      const mode = typeof params[1] === 'number' ? Math.floor(params[1]) : 1;
-      const cur = state.kittyStack.length > 0 ? state.kittyStack[state.kittyStack.length - 1] : 0;
-      const next = mode === 2 ? (cur | flags) : (mode === 3 ? (cur & ~flags) : flags);
-      if (state.kittyStack.length === 0) state.kittyStack.push(next);
-      else state.kittyStack[state.kittyStack.length - 1] = next;
-      return true;
-    }));
-    add(parser.registerCsiHandler({ prefix: '>', final: 'm' }, (params) => {
-      if (params[0] !== 4) return false;
-      const level = typeof params[1] === 'number' && params[1] >= 0 ? Math.min(2, Math.floor(params[1])) : 0;
-      state.modifyOtherKeys = level;
-      return true;
-    }));
-  }
-
   function installCustomKeys(state, term) {
     if (typeof term.attachCustomKeyEventHandler !== 'function') return;
+    const isMac = TERM_PREFS.isMacPlatform(state.win);
     term.attachCustomKeyEventHandler((ev) => {
       if (!ev || ev.type !== 'keydown') return true;
       if (ev.key === 'Enter' && ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.isComposing) {
         if (typeof ev.preventDefault === 'function') ev.preventDefault();
-        notifySet(state.inputListeners, shiftEnterSequence(state));
+        notifySet(state.inputListeners, TERM_PREFS.shiftEnterSequence(state));
+        return false;
+      }
+      const stack = TERM_PREFS.activeKittyStack(state);
+      const kittyFlags = stack.length > 0 ? stack[stack.length - 1] : 0;
+      const chord = TERM_PREFS.editingKeySequence(ev, kittyFlags, isMac);
+      if (chord) {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (chord.type === 'input') notifySet(state.inputListeners, chord.data);
+        else if (chord.type === 'scroll') {
+          if (chord.to === 'top' && typeof term.scrollToTop === 'function') term.scrollToTop();
+          else if (chord.to === 'bottom' && typeof term.scrollToBottom === 'function') term.scrollToBottom();
+        } else if (chord.type === 'copy') copyCurrentSelection(state);
         return false;
       }
       if (state.onPasteShortcut) return state.onPasteShortcut(ev);
@@ -378,6 +352,16 @@
     return touchCellFromMetrics(state, metrics, touch);
   }
 
+  function encodeMouseWheel(state, button, col, screenRow) {
+    if (state.sgrMouse) return `${ESC}[<${button};${col + 1};${screenRow + 1}M`;
+    const cb = button + 32;
+    const cx = col + 33;
+    const cy = screenRow + 33;
+    // Legacy X10/VT200 wheel travels as UTF-8 JSON userInput, so bytes > 127 would expand to two bytes.
+    if (cb > 127 || cx > 127 || cy > 127) return '';
+    return `${ESC}[M${String.fromCharCode(cb, cx, cy)}`;
+  }
+
   function scrollByTouch(state, touch) {
     const term = state.term;
     if (!term) return;
@@ -393,9 +377,10 @@
     const mouseTracking = Boolean(term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none');
     if (mouseTracking) {
       const cell = touchCellFromMetrics(state, metrics, touch);
-      const button = scrollUp ? 64 : 65;
-      const seq = `${ESC}[<${button};${cell.col + 1};${cell.screenRow + 1}M`;
-      for (let i = 0; i < steps; i += 1) notifySet(state.inputListeners, seq);
+      const seq = encodeMouseWheel(state, scrollUp ? 64 : 65, cell.col, cell.screenRow);
+      if (seq) {
+        for (let i = 0; i < steps; i += 1) notifySet(state.inputListeners, seq);
+      }
     } else if (typeof term.scrollLines === 'function') {
       const delta = scrollUp ? -1 : 1;
       for (let i = 0; i < steps; i += 1) term.scrollLines(delta);
@@ -436,8 +421,9 @@
   }
 
   function wireTerminal(state, term) {
-    trackKeyboardModes(state, term);
+    TERM_PREFS.trackKeyboardModes(state, term);
     const osc52 = TERM_OSC52.installOsc52(term, state.win);
+    state.osc52 = osc52;
     if (osc52) state.disposables.push(osc52);
     installCustomKeys(state, term);
     if (typeof term.paste === 'function') {
@@ -463,14 +449,21 @@
       });
       if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
     }
+    if (typeof term.onSelectionChange === 'function') {
+      const sub = term.onSelectionChange(() => {
+        if (!state.disposed && state.copyOnSelect) copyCurrentSelection(state);
+      });
+      if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
+    }
   }
 
-  function buildTermOptions(state, dims, opts, useLigatures) {
+  function buildTermOptions(state, dims, opts, prefs, useLigatures, hasStoredBlink) {
     const allowed = opts && opts.terminalOptions;
     const base = allowed && typeof allowed === 'object' ? Object.assign({}, allowed) : {};
     base.cursorBlink = typeof base.cursorBlink === 'boolean' ? base.cursorBlink : true;
     base.scrollback = SCROLLBACK_LINES;
     base.macOptionClickForcesSelection = true;
+    TERM_PREFS.applyPrefsToOptions(base, prefs, hasStoredBlink);
     base.cols = dims.cols;
     base.rows = dims.rows;
     if (useLigatures && typeof base.allowProposedApi !== 'boolean') {
@@ -489,17 +482,9 @@
     const onVisibility = () => {
       state.hiddenPaused = state.doc.visibilityState === 'hidden';
       syncPause(state);
+      TERM_WEBGL.syncVisibility(state);
     };
     trackDomListener(state, state.doc, 'visibilitychange', onVisibility);
-  }
-
-  function disposeWebgl(state) {
-    const sub = state.webglLossSub;
-    state.webglLossSub = null;
-    disposeOne(sub);
-    const addon = state.webglAddon;
-    state.webglAddon = null;
-    disposeOne(addon);
   }
 
   function disposeOne(obj) {
@@ -515,8 +500,9 @@
       }
     }
     for (const sub of state.disposables.splice(0)) disposeOne(sub);
-    disposeWebgl(state);
+    TERM_WEBGL.dispose(state);
     disposeOne(imageAddon);
+    TERM_SEARCH.disposeSearchResults(state);
     if (searchAddon && typeof searchAddon.clearDecorations === 'function') searchAddon.clearDecorations();
     disposeOne(searchAddon);
     disposeOne(ligaturesAddon);
@@ -536,7 +522,11 @@
     state.progressAddon = null;
     state.programStatusAddon = null;
     state.container = null;
-    state.kittyStack.length = 0;
+    state.osc52 = null;
+    state.mainKittyStack.length = 0;
+    state.altKittyStack.length = 0;
+    state.altScreen = false;
+    state.sgrMouse = false;
     state.modifyOtherKeys = 0;
     state.pendingUserInput = false;
   }
@@ -570,21 +560,6 @@
     } catch {
       disposeOne(candidate);
       return null;
-    }
-  }
-
-  function loadWebglAddon(state, term, WebglAddon) {
-    if (!WebglAddon) return;
-    try {
-      const addon = new WebglAddon();
-      state.webglAddon = addon;
-      if (typeof addon.onContextLoss === 'function') {
-        const sub = addon.onContextLoss(() => disposeWebgl(state));
-        if (sub && typeof sub.dispose === 'function') state.webglLossSub = sub;
-      }
-      loadAddon(term, addon);
-    } catch {
-      disposeWebgl(state);
     }
   }
 
@@ -651,6 +626,8 @@
     if (runtime.SearchAddon) {
       addons.searchAddon = new runtime.SearchAddon();
       loadAddon(term, addons.searchAddon);
+      state.searchAddon = addons.searchAddon;
+      TERM_SEARCH.attachSearchResults(state);
     }
     addons.imageAddon = loadImageAddon(runtime, term);
   }
@@ -661,8 +638,11 @@
     if (opts && typeof opts.onBackpressure === 'function') state.onBackpressure = opts.onBackpressure;
     const runtime = loadRuntime(state.deps, state.win);
     const dims = clampDims(opts && opts.cols, opts && opts.rows, DEFAULT_COLS, DEFAULT_ROWS);
-    const useLigatures = readLigaturesPref(state.win) && typeof runtime.LigaturesAddon === 'function';
-    const termOpts = buildTermOptions(state, dims, opts, useLigatures);
+    const { prefs, hasCursorBlink } = TERM_PREFS.readPrefsWithMeta(state.win);
+    state.LigaturesAddon = runtime.LigaturesAddon;
+    state.copyOnSelect = prefs.copyOnSelect;
+    const useLigatures = prefs.ligatures && typeof runtime.LigaturesAddon === 'function';
+    const termOpts = buildTermOptions(state, dims, opts, prefs, useLigatures, hasCursorBlink);
     if (runtime.Unicode11Addon || runtime.SearchAddon) termOpts.allowProposedApi = true;
     const term = new runtime.Terminal(termOpts);
     const addons = { fitAddon: null, webLinksAddon: null, unicode11Addon: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null, programStatusAddon: null };
@@ -671,13 +651,15 @@
       wireTerminal(state, term);
       state.touchSelect = mountTouchSelection(state, term, el);
       loadAddons(state, term, runtime, addons, useLigatures);
-      window.CT_TERM_LINKS.install(state, term, trackDomListener, openSafeLink, focusAdapter);
-      if (opts?.webgl !== false) loadWebglAddon(state, term, runtime.WebglAddon);
+      window.CT_TERM_LINKS.install(state, term, trackDomListener, openSafeLink, focusAdapter, safeLinkUrl, terminalFileUrl);
       state.term = term;
+      TERM_WEBGL.init(state, runtime.WebglAddon, opts, { loadAddon, disposeOne });
       trackDomListener(state, term.textarea, 'blur', () => { if (!state.disposed) notifySet(state.blurListeners); });
       if (opts && typeof opts.inputMode === 'string') applyInputMode(state, opts.inputMode);
       Object.assign(state, addons, { container: el, cols: dims.cols, rows: dims.rows, mounted: true });
       attachVisibility(state);
+      TERM_WEBGL.syncVisibility(state);
+      if (state.osc52) state.osc52.suppress();
       return dims;
     } catch (err) {
       cleanupMount(state, term, addons.fitAddon, addons.webLinksAddon, addons.unicode11Addon, addons.searchAddon, addons.imageAddon, addons.ligaturesAddon, addons.progressAddon, addons.programStatusAddon);
@@ -859,6 +841,7 @@
     state.progressListeners.clear();
     state.programStatusListeners.clear();
     state.blurListeners.clear();
+    state.searchResultListeners.clear();
     cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon, state.imageAddon, state.ligaturesAddon, state.progressAddon, state.programStatusAddon);
   }
 
@@ -879,17 +862,22 @@
       encode: deps && typeof deps.encode === 'function' ? deps.encode : null,
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
       onPasteShortcut: deps && typeof deps.onPasteShortcut === 'function' ? deps.onPasteShortcut : null,
+      onCopySelection: deps && typeof deps.onCopySelection === 'function' ? deps.onCopySelection : null,
       onNotice: deps && typeof deps.onNotice === 'function' ? deps.onNotice : null,
-      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null,
+      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null,
+      webglAddon: null, webglLossSub: null, webglCtor: null, webglHelpers: null,
+      webglEnabled: false, webglDisabled: false, webglRetried: false,
+      webglIdleTimer: null, webglRetryTimer: null, webglLastUsed: 0, paneVisible: true, surfaceHidden: false,
+      searchAddon: null, searchResultsSub: null, imageAddon: null, ligaturesAddon: null, LigaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null, copyOnSelect: false, getLinkAtEvent: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,
       pendingUserInput: false, inputMode: '',
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
-      kittyStack: [], modifyOtherKeys: 0,
+      osc52: null, mainKittyStack: [], altKittyStack: [], altScreen: false, sgrMouse: false, modifyOtherKeys: 0,
       touch: { timer: null, id: null, active: false, scrolling: false, tapClear: false, startX: 0, startY: 0, lastScrollY: 0 },
       touchSelect: null,
       queue: [], disposables: [], domListeners: [],
-      inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(), programStatusListeners: new Set(), blurListeners: new Set(),
+      inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(), programStatusListeners: new Set(), blurListeners: new Set(), searchResultListeners: new Set(),
     };
   }
 
@@ -916,6 +904,11 @@
       setTheme: (theme) => setThemeAdapter(state, theme),
       setFontSize: (size) => setFontSizeAdapter(state, size),
       setInputMode: (mode) => applyInputMode(state, mode),
+      setVisible: (visible) => TERM_WEBGL.setVisible(state, visible),
+      setSurfaceHidden: (hidden) => {
+        TERM_WEBGL.setSurfaceHidden(state, hidden);
+        syncPause(state);
+      },
       remeasureFont: () => remeasureFontAdapter(state),
       paste: (text) => pasteAdapter(state, text),
       getSelection: () => getSelectionAdapter(state),
@@ -924,6 +917,14 @@
       findNext: (query, opts) => TERM_SEARCH.runSearch(state, 'findNext', query, opts),
       findPrevious: (query, opts) => TERM_SEARCH.runSearch(state, 'findPrevious', query, opts),
       clearSearch: () => TERM_SEARCH.clearSearchAdapter(state),
+      onSearchResults: (cb) => addListener(state, state.searchResultListeners, cb),
+      applyPrefs: (prefs) => TERM_PREFS.applyPrefsLive(state, prefs, { tryLoadLigatures, disposeOne }),
+      selectAll: () => { if (!state.disposed && state.term?.selectAll) state.term.selectAll(); },
+      getRecentContext: (maxRows) => (state.disposed || !state.term ? '' : TERM_PREFS.getRecentContext(state.term, maxRows)),
+      clearScrollback: () => { if (!state.disposed && state.term?.clear) state.term.clear(); },
+      resetTerminalModes: () => TERM_PREFS.resetTerminalModes(state),
+      getLinkAtEvent: (ev) => (state.getLinkAtEvent ? state.getLinkAtEvent(ev) : null),
+      beginAttach: () => { if (!state.disposed && state.osc52) state.osc52.suppress(); },
       focus: () => focusAdapter(state),
       focusQuiet: () => focusAdapter(state),
       blur: () => blurAdapter(state),
@@ -935,6 +936,9 @@
 
   window.CT_TERM = Object.freeze({
     createTermAdapter,
+    terminalFileUrl,
+    safeLinkUrl,
+    hasControlChar,
     SCROLLBACK_LINES,
     CHUNK_BYTES,
     HIGH_WATER_BYTES,

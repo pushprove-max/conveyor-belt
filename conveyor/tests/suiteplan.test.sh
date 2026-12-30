@@ -417,8 +417,8 @@ t_spdwmovefileonly() {
     || fail "placeholder kept a test-files-pass requirement in ## Done when: $body"
 }
 
-# Bug it catches (#4518, #4526): SPASK omitted what a sandboxed build session can prove and did not forbid
-# Done-when items that ask for whole test files to pass.
+# Bug it catches (#4518, #4526, #4529): SPASK omitted what a sandboxed build session can prove, did not forbid
+# Done-when items that ask for whole test files to pass, or sandbox-blocked runners and uncaptured screenshot widths.
 t_sppromptproof() {
   local id=0000000000c1 out
   setup '[]'
@@ -435,6 +435,10 @@ t_sppromptproof() {
     && $out == *"SAVES"* \
     && $out == *'named test file, "the files" or "every file" passes'* \
     && $out == *"Test step proves that"* \
-    && $out == *"name the behavior and the case that checks it"* ]] \
-    || fail "suite-plan prompt lacks the build-session proof rule: $out"
+    && $out == *"name the behavior and the case that checks it"* \
+    && $out == *"host-only or sandbox-blocked runners"* \
+    && $out == *"systemd-run --user"* \
+    && $out == *"1280px, 660px, 390px"* \
+    && $out == *"uncaptured viewport widths"* ]] \
+    || fail "suite-plan prompt lacks the build-session proof or sandbox/viewport rule: $out"
 }

@@ -113,7 +113,10 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
     const a = h('a', 'board-push-item', 'Open the Release panel'), CT = window.CT_SHELL;
     a.dataset.figure = 'release-link'; if (!CT) { a.href = '#panel-release'; return a; }
     const u = new URL(CT.addressOf(window.location.href, 'live', 'release'));
-    if (typeof repo === 'string' && repo) u.searchParams.set('repo', repo);
+    if (typeof repo === 'string' && repo) {
+      u.searchParams.set('repo', repo);
+      if (u.searchParams.get('project') && u.searchParams.get('project') !== repo) u.searchParams.set('project', repo);
+    }
     a.href = u.toString();
     a.addEventListener('click', (e) => {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

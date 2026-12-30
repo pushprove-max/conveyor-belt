@@ -298,6 +298,8 @@ async function bootRealTerminal(origin, width = 1280) {
   w.eval(read('parts/ct-notify-rules.js'));
   w.eval(read('terminal-touchselect.js'));
   w.eval(read('parts/ct-term-links.js'));
+  w.eval(read('parts/ct-term-prefs.js'));
+  w.eval(read('parts/ct-term-webgl.js'));
   w.eval(read('parts/ct-term.js'));
   const realCT = w.CT_TERM;
   const fakeCore = makeXtermCoreFake(w.document, adapters);
@@ -305,7 +307,7 @@ async function bootRealTerminal(origin, width = 1280) {
     ...realCT,
     createTermAdapter: (deps) => realCT.createTermAdapter({ ...deps, ...fakeCore }),
   });
-  for (const name of ['terminal-state.js', 'terminal-ws.js', 'terminal-upload.js', 'terminal-paste.js', 'terminal-pastebox.js', 'terminal-find.js', 'terminal-touchbar.js', 'terminal-ui.js', 'terminal-status.js', 'terminal-chrome.js', 'terminal-research-setup.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-viewport.js', 'terminal.js']) {
+  for (const name of ['terminal-state.js', 'terminal-ws.js', 'terminal-upload.js', 'terminal-paste.js', 'terminal-pastebox.js', 'terminal-find.js', 'terminal-touchbar.js', 'terminal-ui.js', 'terminal-status.js', 'terminal-chrome.js', 'terminal-display.js', 'terminal-context.js', 'terminal-research-setup.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-split.js', 'terminal-exited.js', 'terminal-viewport.js', 'terminal-panes.js', 'terminal-chat-md.js', 'terminal-chat-prompt.js', 'terminal-chat-composer.js', 'terminal-chat.js', 'terminal.js']) {
     w.eval(read(name));
   }
   await waitForCondition(

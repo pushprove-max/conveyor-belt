@@ -649,6 +649,7 @@ class CardRecord(Shape):
     # When a test step waited for slots (testrec(), lib/testrun.sh): [from, to] pairs of epoch seconds.
     slotWaitAt: Annotated[list[Annotated[list[float], span]], nonempty] | None = ABSENT
     runEnd: float | None = ABSENT  # when a test step's runs ended, epoch seconds (testrec(), lib/testrun.sh)
+    carriedSec: Literal[True] = ABSENT  # main-red pass-through test line whose duration is on its preceding fail line
     run: float | None = ABSENT
     slotsFree: float | None = ABSENT
     selected: Annotated[Selected, ALT] = ABSENT
@@ -695,6 +696,8 @@ class CardRecord(Shape):
     overlapAhead: Annotated[str, nonempty] = ABSENT
     issue_key: Annotated[str, nonempty] = key("key", ABSENT)  # the picked line's: tracker issue key (e.g. ENG-42) when provided by the tracker
     url: str | None = ABSENT  # the picked line's: tracker issue URL (or null when offline/local) when provided by the tracker
+    parent: Annotated[float, lambda v: v >= 1 and whole(v)] = ABSENT  # the picked line's: a local review follow-up's parent issue (fupickfields(), lib/splithelpers.sh)
+    rootIssue: Annotated[float, lambda v: v >= 1 and whole(v)] = ABSENT  # the picked line's: a local review follow-up's root issue (splitroot(), lib/splithelpers.sh)
     reloadSec: Annotated[float, lambda v: v >= 0] = ABSENT
     answerAt: Annotated[dict, ALT, lambda v: set(v) == {"decided", "read", "kept"} and all(x is None or (isinstance(x, str) and date(x)) for x in v.values())] = ABSENT  # a build start line's times after a decision, null when not known (anstimes(), lib/decision.sh)
     bookSec: Annotated[float, lambda v: v >= 0] = ABSENT
@@ -734,6 +737,7 @@ class CardRecord(Shape):
     resumedEmpty: Annotated[bool, ALT] = ABSENT
     resumeLost: Annotated[bool, ALT] = ABSENT
     fixSession: Literal["resume", "fresh", "lost"] = ABSENT  # a review or test fix's session (session1(), lib/session.sh)
+    fixResumeMiss: Literal["missing", "agent", "model", "account", "age", "ctx", "compacted", "tools", "empty-reply"] = ABSENT  # why fixSession was lost (fixresumemiss(), lib/claudelast.sh)
     codexCorrection: CodexCorrection = ABSENT  # original counts and bounds from the historical correction
     buildPrompt: Literal["full", "lean"] = ABSENT  # the rule Build prompt a build session started with (session1())
     port: Literal[True] | None = ABSENT
@@ -798,13 +802,14 @@ def card_rules(r):
         all(g(k) is None or step == "picked" for k in ("tip", "testFile", "noIssue")),
         (g("reused") is None or isinstance(g("reused"), bool)) if step == "test" else g("reused") in (None, False) or isinstance(g("reused"), str),
         "waits" not in r or step != "start" or (of in ("test", "land") and g("waitFor") is None),  # HOLDSWAITS, lib/waits.sh
-        all(k not in r or step == "picked" for k in ("lockSec", "serverSec", "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "url")),
+        all(k not in r or step == "picked" for k in ("lockSec", "serverSec", "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "url", "parent", "rootIssue")),
         "reloadSec" not in r or step == "start", "answerAt" not in r or (step == "start" and of == "build"),
         "bookSec" not in r or step == "review",
         all(k not in r or step in ("build", "fix") for k in ("willcheckLockSec", "willcheckSec")),
         g("brokeMain") is None or step == "test",
         g("slotWaitAt") is None or step == "test",
         g("runEnd") is None or step == "test",
+        g("carriedSec") is None or step == "test",
         g("class") is None or step == "blocked",
         g("waitsOn") is None or step == "blocked",
         g("before") is None or step == "test" or (step == "start" and of in ("test", "lint")),

@@ -107,6 +107,7 @@ trailerview() { # <worktree>
 . "${BASH_SOURCE[0]%/*}/setgone.sh" || return 1 # setgone() and setnamed(), the pack settings docdrift() finds removed and the page lines naming one
 . "${BASH_SOURCE[0]%/*}/dwgone.sh" || return 1 # withdrawnpart(): owner, mutation, and Conveyor-owned full-suite withdrawals
 . "${BASH_SOURCE[0]%/*}/dwopen.sh" || return 1 # cardarch(), the archive's lines cardlines() reads
+[ -n "${DWUNMETJQ:-}" ] || . "${BASH_SOURCE[0]%/*}/dwunmet.sh" || return 1 # dwblockwhy(), dwunmetkept()
 DWITEMS="$DWINLINE$DWSECT$DWLINE$DWFULLSUITE"'def dwtexts: (.body // "") as $b
     | dwbullets($b) | if . == [] then $b | dwinline else . end;
   def mutitem: test("\\bmut(ants?|ations?)\\b"; "i")
@@ -175,7 +176,7 @@ dwform() { # <worktree> <issue json> <reply file>
   # No change: the reply is an ALREADY-DONE one line, and the engine checks no form (donewhen()).
   git -C "$1" diff --cached --quiet 2>/dev/null && return 0
   m=$(addedmarks "$1") || return 1
-  dwgoneargs "$2" || return 1
+  dwgoneargs "$2" "${1##*/}" || return 1
   jq -r --rawfile r "$3" --slurpfile m <(printf '%s\n' "$m") --arg wt "$1" "${DWGONE[@]}" "$DONEWHEN | .failed[]" <<<"$2"
 }
 # The open-work markers the staged change (the index in use) adds, as [<file>, <marker>] pairs in a JSON list.
@@ -352,7 +353,7 @@ donewhen() { # <worktree> <issue json> [<the reply, in place of the last session
   rm -f "$1.donewhen"
   git -C "$1" add -A 2>/dev/null && { [ "${4:-}" = any ] || ! git -C "$1" diff --cached --quiet 2>/dev/null; } || return 0
   m=$(addedmarks "$1") || { echo "addedmarks: exit $?" >&2; return 1; }
-  dwgoneargs "$2" || { echo "dwgoneargs: exit $?" >&2; return 1; }
+  dwgoneargs "$2" "${c:-${1##*/}}" || { echo "dwgoneargs: exit $?" >&2; return 1; }
   # The issue and the reply come on stdin and in a file: either can be more than one argument can hold.
   # The reply is read as lastreply() reads it for the fix session (a Claude result, a Codex agent_message, OpenCode text).
   k=$(jq -c --rawfile r <(if [ $# -gt 2 ]; then printf '%s\n' "$3"; else lastreply "$1.out" whole; fi) \
@@ -589,7 +590,7 @@ dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <s
   ownerwait "$1" "$2" "$3" fix "$5" "$4" || return 1
   [ "$tried" = "${ownertried:-}" ] || return 0
   [ -z "$k" ] || [ "$(jq '.failed | length' <<<"$k")" = 0 ] \
-    || { block "$1" "$2" "$3" "the Done-when check failed again after its one fix session: $(jq -r '.failed | join("; ")' <<<"$k")"; return 1; }
+    || { block "$1" "$2" "$3" "$(dwblockwhy "$1" "the Done-when check failed again after its one fix session" "$k")"; return 1; }
 }
 
 # The findings of a review at each level, as its record line holds them: counted over the whole review, of which
@@ -754,7 +755,7 @@ fixedheals() { # <card> <worktree> [file]
           else moveto($fs[$t]; $l; .p; (.n | tonumber)) == null end)]'
 }
 # The review beside the worktree as its fix session is told it (FIX): every line but deferred findings and the DECLINED, MINOR, OUTSIDE, SELFHEALS, NOTE and ROLLOUT
-# ones (a rollout action is no defect, rollouts(); a NOTE line is an opening line, reviewnotes()), each finding led by its id (<numbered() lines>).
+# ones (a rollout action is no defect, rollouts(); a NOTE line is a non-finding note, reviewnotes()), each finding led by its id (<numbered() lines>).
 fixlines() { # <worktree> <numbered() lines> [deferred findings]
   grep -Ev "^(DECLINED|MINOR|OUTSIDE|SELFHEALS|NOTE):|^ROLLOUT: $ROLLOUT" "$1.review" | jq -Rr --rawfile deferred <(printf '%s' "${3:-}") --slurpfile n <(printf '%s\n' "$2") '($n | map({key: .line, value: .id}) | from_entries) as $m
     | (sub("^\\s+"; "") | sub("\\s+$"; "")) as $t
@@ -784,6 +785,19 @@ sameclass() { # <worktree> <round>
     | ($ls | split("\n") | map(select(. != "")) + $fs | unique) as $all
     | (map(.at | sub(":[0-9]+$"; "") | select(. != "") | pathsof($all; .) | select(length == 1 and IN($fs[]; .[0]))) | length) as $in
     | $in >= 2 or severe >= $b'
+}
+# Whether fix round <round> made no P0/P1 progress on the files its diff changed: true when round <round> was told
+# at least one P0 or P1 finding in those files (findings.jsonl, excluding tracked rows) and the review beside the
+# worktree still holds at least as many harm P0 or P1 findings (findings() | harmonly()) on those files.
+sameclassp1() { # <worktree> <round>
+  [ -s "$1.rounds/findings.jsonl" ] && [[ ${2:-} =~ ^[0-9]+$ ]] && [ -f "$1.rounds/$2.diff" ] || { echo false; return 0; }
+  findings "$1.review" | harmonly "$1" | jq -rs --argjson r "$2" --slurpfile h "$1.rounds/findings.jsonl" --rawfile d "$1.rounds/$2.diff" --rawfile ls <(git -C "$1" ls-files) "$MOVEJQ"'
+    ($d | files | map(.old, .new) | map(select(. != null)) | unique) as $fs
+    | ($ls | split("\n") | map(select(. != "")) + $fs | unique) as $all
+    | def touched: map(select((.level == "P0" or .level == "P1") and (((.at // "") | sub(":[0-9]+$"; "")) as $p | $p != "" and (pathsof($all; $p) | length == 1 and IN($fs[]; .[0]))))) | length;
+    ([$h[] | select(.round == $r and (.tracked | not))] | touched) as $b
+    | touched as $c
+    | $b > 0 and $c >= $b'
 }
 # The review beside the worktree's answers on the findings fix rounds were told, for its record line, one JSON array:
 # {id, answer: its finding again (numbered()), or "holds" for its `EARLIER: E<n> holds` line, first: the round, location

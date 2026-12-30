@@ -1,0 +1,442 @@
+// SPDX-License-Identifier: Apache-2.0
+// Display preferences popover, More overflow menu, and font-zoom shortcuts for /terminal (#4502).
+(() => {
+  'use strict';
+
+  const PREFS = window.CT_TERM_PREFS;
+
+  function collectDisplayEls(byId) {
+    return {
+      btnDisplay: byId('btn-display'),
+      displayPopover: byId('display-popover'),
+      displayFontDec: byId('btn-display-font-dec'),
+      displayFontVal: byId('display-font-val'),
+      displayFontInc: byId('btn-display-font-inc'),
+      displayFontReset: byId('btn-display-font-reset'),
+      displayBlink: byId('display-blink'),
+      displayLigatures: byId('display-ligatures'),
+      displayCopySelect: byId('display-copy-select'),
+      displayOptMeta: byId('display-opt-meta'),
+      moreMenu: byId('more-menu'),
+      moreSummary: byId('more-summary'),
+      moreList: byId('more-list'),
+      btnMoreCopyId: byId('btn-more-copy-id'),
+      btnMoreCopyAttach: byId('btn-more-copy-attach'),
+      btnMoreRename: byId('btn-more-rename'),
+      btnMoreReset: byId('btn-more-reset'),
+      renamePopover: byId('rename-popover'),
+      formRename: byId('form-rename'),
+      renameInput: byId('rename-input'),
+      renameError: byId('rename-error'),
+      renameCancel: byId('rename-cancel'),
+      renameSave: byId('rename-save'),
+    };
+  }
+
+  function effectiveFontSize(prefs, width) {
+    return prefs.fontSize !== null
+      ? prefs.fontSize
+      : window.DASH_TERM_UI.termFontSizeForWidth(width);
+  }
+
+  function themeKeyOf(theme) {
+    return theme ? `${theme.background}|${theme.foreground}|${theme.yellow || ''}` : '';
+  }
+
+  function resolveTheme(prefs, doc, win) {
+    if (prefs.palette === 'light' || prefs.palette === 'dark') {
+      return PREFS.buildTheme('', '', prefs.palette);
+    }
+    return window.DASH_TERM_UI.readTermTheme(doc, win);
+  }
+
+  function resolveMountOptions(entry, doc, win) {
+    const prefs = PREFS.readPrefs(win);
+    const opts = { fontSize: effectiveFontSize(prefs, win.innerWidth) };
+    const fontFamily = window.DASH_TERM_UI.readTermFontFamily(doc, win, entry && entry.canvas);
+    if (fontFamily) opts.fontFamily = fontFamily;
+    const theme = resolveTheme(prefs, doc, win);
+    if (theme) opts.theme = theme;
+    if (entry) entry.themeKey = themeKeyOf(theme);
+    return opts;
+  }
+
+  function syncThemeForEntry(entry, doc, win, themeOverride) {
+    if (!entry || !entry.adapter || typeof entry.adapter.setTheme !== 'function') return;
+    const next = themeOverride !== undefined ? themeOverride : resolveTheme(PREFS.readPrefs(win), doc, win);
+    if (!next) return;
+    const key = themeKeyOf(next);
+    if (entry.themeKey === key) return;
+    entry.themeKey = key;
+    entry.adapter.setTheme(next);
+  }
+
+  function syncThemeForAll(tabs, doc, win) {
+    const theme = resolveTheme(PREFS.readPrefs(win), doc, win);
+    if (!theme) return;
+    for (const entry of tabs.values()) syncThemeForEntry(entry, doc, win, theme);
+  }
+
+  function syncFontSizeForAll(tabs, win) {
+    const size = effectiveFontSize(PREFS.readPrefs(win), win.innerWidth);
+    for (const entry of tabs.values()) {
+      if (entry.adapter && typeof entry.adapter.setFontSize === 'function') entry.adapter.setFontSize(size);
+    }
+  }
+
+  function setSegmented(container, attr, value) {
+    if (!container) return;
+    for (const btn of container.querySelectorAll(`[${attr}]`)) {
+      const active = btn.getAttribute(attr) === value;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+  }
+
+  function renderPopover(els, prefs, width) {
+    if (!els.displayPopover) return;
+    setSegmented(els.displayPopover, 'data-palette', prefs.palette);
+    setSegmented(els.displayPopover, 'data-contrast', prefs.contrast);
+    setSegmented(els.displayPopover, 'data-cursor', prefs.cursorStyle);
+    const size = effectiveFontSize(prefs, width);
+    if (els.displayFontVal) els.displayFontVal.textContent = `${size} px`;
+    if (els.displayFontDec) els.displayFontDec.disabled = size <= PREFS.FONT_SIZE_MIN;
+    if (els.displayFontInc) els.displayFontInc.disabled = size >= PREFS.FONT_SIZE_MAX;
+    if (els.displayFontReset) els.displayFontReset.disabled = prefs.fontSize === null;
+    if (els.displayBlink) els.displayBlink.checked = prefs.cursorBlink;
+    if (els.displayLigatures) els.displayLigatures.checked = prefs.ligatures;
+    if (els.displayCopySelect) els.displayCopySelect.checked = prefs.copyOnSelect;
+    if (els.displayOptMeta) els.displayOptMeta.checked = prefs.macOptionIsMeta;
+  }
+
+  function setMoreOpen(els, open) {
+    if (!els.moreMenu) return;
+    const next = Boolean(open);
+    if (els.moreMenu.open !== next) els.moreMenu.open = next;
+    if (els.moreSummary) els.moreSummary.setAttribute('aria-expanded', String(next));
+    if (!next && els.sendkeyMenu && els.sendkeyMenu.open) {
+      window.DASH_TERM_UI.setSendkeyOpen(els, false);
+    }
+  }
+
+  function setDisplayOpen(ctx, open, restoreFocus) {
+    const { els, state, actions } = ctx;
+    if (!els.displayPopover || !els.btnDisplay) return;
+    const next = Boolean(open);
+    if (next === !els.displayPopover.hidden) return;
+    if (next) setMoreOpen(els, false);
+    els.displayPopover.hidden = !next;
+    els.btnDisplay.classList.toggle('on', next);
+    els.btnDisplay.setAttribute('aria-expanded', String(next));
+    if (next) {
+      renderPopover(els, ctx.prefs, window.innerWidth);
+      const first = els.displayPopover.querySelector('button:not(:disabled), input:not(:disabled)');
+      if (first) actions.focusQuiet(first);
+    } else if (restoreFocus && !state.openModal) {
+      actions.focusQuiet(els.btnDisplay);
+    }
+  }
+
+  function applyPrefsToEntry(ctx, entry) {
+    if (!entry || !entry.adapter) return;
+    const theme = resolveTheme(ctx.prefs, document, window);
+    const size = effectiveFontSize(ctx.prefs, window.innerWidth);
+    const nextPrefs = Object.assign({}, ctx.prefs, { fontSize: size });
+    if (typeof entry.adapter.applyPrefs === 'function') {
+      entry.adapter.applyPrefs(nextPrefs);
+    } else {
+      if (typeof entry.adapter.setFontSize === 'function') entry.adapter.setFontSize(size);
+    }
+    if (theme && typeof entry.adapter.setTheme === 'function') {
+      const key = themeKeyOf(theme);
+      if (entry.themeKey !== key) {
+        entry.themeKey = key;
+        entry.adapter.setTheme(theme);
+      }
+    }
+  }
+
+  function updatePrefs(ctx, patch) {
+    const prevFont = effectiveFontSize(ctx.prefs, window.innerWidth);
+    ctx.prefs = PREFS.writePrefs(window, patch);
+    renderPopover(ctx.els, ctx.prefs, window.innerWidth);
+    const nextFont = effectiveFontSize(ctx.prefs, window.innerWidth);
+    for (const entry of ctx.state.tabs.values()) applyPrefsToEntry(ctx, entry);
+    if (nextFont !== prevFont) ctx.actions.fitVisibleEntries();
+  }
+
+  function zoomShortcutDelta(ev) {
+    if (!ev || ev.type !== 'keydown' || ev.isComposing) return null;
+    if (!ev.metaKey || ev.ctrlKey || ev.altKey) return null;
+    if (ev.key === '=' || ev.key === '+') return 1;
+    if (ev.key === '-' || ev.key === '_') return -1;
+    if (ev.key === '0' && !ev.shiftKey) return 0;
+    return null;
+  }
+
+  function handleZoomShortcut(ctx, ev) {
+    const delta = zoomShortcutDelta(ev);
+    if (delta === null) return false;
+    if (ctx.state.openModal || ctx.actions.isHistoryOpen() || ctx.actions.isPulseSheetOpen()) return false;
+    const active = document.activeElement;
+    if (!active || !ctx.els.paneHost.contains(active)) return false;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (delta === 0) {
+      updatePrefs(ctx, { fontSize: null });
+    } else {
+      const cur = effectiveFontSize(ctx.prefs, window.innerWidth);
+      updatePrefs(ctx, { fontSize: PREFS.clampFontSize(cur + delta) });
+    }
+    return true;
+  }
+
+  let copySeq = 0;
+
+  function isCopyTargetLive(state, targetId, targetEntry, seq) {
+    if (seq !== copySeq || !state.unlocked || state.unloading) return false;
+    if (state.activeId !== targetId) return false;
+    if (targetEntry && (targetEntry.disposed || state.tabs.get(targetId) !== targetEntry)) return false;
+    return Boolean(state.sessions && state.sessions.some((s) => s.id === targetId));
+  }
+
+  async function copyTextWithNotice(ctx, text, okMsg, failMsg, targetId) {
+    if (!text || !ctx.state.unlocked || ctx.state.unloading) return;
+    const sid = targetId || ctx.state.activeId;
+    if (!sid) return;
+    const targetEntry = ctx.state.tabs.get(sid) || null;
+    const seq = (copySeq += 1);
+    const ok = await window.DASH_TERM_PASTE.writeClipboardText(text);
+    if (!isCopyTargetLive(ctx.state, sid, targetEntry, seq)) return;
+    if (!ok) {
+      ctx.actions.showNotice(failMsg, null, true);
+      return;
+    }
+    ctx.actions.showNotice(okMsg);
+  }
+
+  function syncMoreMenu(ctx) {
+    const { els, state } = ctx;
+    const session = window.DASH_TERM_UI.activeSessionOf(state);
+    const entry = window.DASH_TERM_UI.activeEntryOf(state);
+    const hasSession = Boolean(state.unlocked && session);
+    const hasEntry = Boolean(state.unlocked && entry && entry.adapter);
+    const hasAttach = Boolean(state.unlocked && session && typeof session.attachCommand === 'string' && session.attachCommand);
+    if (els.btnMoreCopyId) els.btnMoreCopyId.disabled = !hasSession;
+    if (els.btnMoreCopyAttach) els.btnMoreCopyAttach.disabled = !hasAttach;
+    if (els.btnMoreRename) els.btnMoreRename.disabled = !hasSession;
+    if (els.btnMoreReset) els.btnMoreReset.disabled = !hasEntry;
+  }
+
+  function copySessionId(ctx) {
+    const session = window.DASH_TERM_UI.activeSessionOf(ctx.state);
+    if (!session || !session.id) return;
+    return copyTextWithNotice(
+      ctx,
+      session.id,
+      `Copied session ID: ${session.id}`,
+      `Clipboard write is unavailable. Session ID: ${session.id}`,
+      session.id,
+    );
+  }
+
+  function copyAttachCommand(ctx) {
+    const session = window.DASH_TERM_UI.activeSessionOf(ctx.state);
+    const cmd = session && typeof session.attachCommand === 'string' ? session.attachCommand : '';
+    if (!cmd) return;
+    return copyTextWithNotice(
+      ctx,
+      cmd,
+      'Copied attach command. Run it in a native terminal to share this session.',
+      `Clipboard write is unavailable. Attach command: ${cmd}`,
+      session.id,
+    );
+  }
+
+  function resetActiveTerminal(ctx) {
+    const entry = window.DASH_TERM_UI.activeEntryOf(ctx.state);
+    if (!entry || !entry.adapter || typeof entry.adapter.resetTerminalModes !== 'function') return;
+    entry.adapter.resetTerminalModes();
+    ctx.actions.showNotice('Reset local terminal modes. Session is still running.');
+    ctx.actions.focusEntry(entry);
+  }
+
+  function wirePopoverEvents(ctx) {
+    const { els } = ctx;
+    if (!els.btnDisplay || !els.displayPopover) return;
+    els.btnDisplay.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      setDisplayOpen(ctx, els.displayPopover.hidden, false);
+    });
+    els.displayPopover.addEventListener('click', (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+      if (!btn || btn.disabled) return;
+      if (btn.dataset.palette) updatePrefs(ctx, { palette: btn.dataset.palette });
+      else if (btn.dataset.contrast) updatePrefs(ctx, { contrast: btn.dataset.contrast });
+      else if (btn.dataset.cursor) updatePrefs(ctx, { cursorStyle: btn.dataset.cursor });
+    });
+    if (els.displayFontDec) {
+      els.displayFontDec.addEventListener('click', () => {
+        const cur = effectiveFontSize(ctx.prefs, window.innerWidth);
+        updatePrefs(ctx, { fontSize: PREFS.clampFontSize(cur - 1) });
+      });
+    }
+    if (els.displayFontInc) {
+      els.displayFontInc.addEventListener('click', () => {
+        const cur = effectiveFontSize(ctx.prefs, window.innerWidth);
+        updatePrefs(ctx, { fontSize: PREFS.clampFontSize(cur + 1) });
+      });
+    }
+    if (els.displayFontReset) {
+      els.displayFontReset.addEventListener('click', () => updatePrefs(ctx, { fontSize: null }));
+    }
+    if (els.displayBlink) {
+      els.displayBlink.addEventListener('change', () => updatePrefs(ctx, { cursorBlink: els.displayBlink.checked }));
+    }
+    if (els.displayLigatures) {
+      els.displayLigatures.addEventListener('change', () => updatePrefs(ctx, { ligatures: els.displayLigatures.checked }));
+    }
+    if (els.displayCopySelect) {
+      els.displayCopySelect.addEventListener('change', () => updatePrefs(ctx, { copyOnSelect: els.displayCopySelect.checked }));
+    }
+    if (els.displayOptMeta) {
+      els.displayOptMeta.addEventListener('change', () => updatePrefs(ctx, { macOptionIsMeta: els.displayOptMeta.checked }));
+    }
+  }
+
+  function wireMoreEvents(ctx) {
+    const { els } = ctx;
+    if (!els.moreMenu) return;
+    els.moreMenu.addEventListener('toggle', () => {
+      const open = Boolean(els.moreMenu.open);
+      if (els.moreSummary) els.moreSummary.setAttribute('aria-expanded', String(open));
+      if (open) {
+        setDisplayOpen(ctx, false, false);
+        syncMoreMenu(ctx);
+      } else if (els.sendkeyMenu && els.sendkeyMenu.open) {
+        window.DASH_TERM_UI.setSendkeyOpen(els, false);
+      }
+    });
+    if (els.btnMoreCopyId) {
+      els.btnMoreCopyId.addEventListener('click', () => { setMoreOpen(els, false); copySessionId(ctx); });
+    }
+    if (els.btnMoreCopyAttach) {
+      els.btnMoreCopyAttach.addEventListener('click', () => { setMoreOpen(els, false); copyAttachCommand(ctx); });
+    }
+    if (els.btnMoreRename) {
+      els.btnMoreRename.addEventListener('click', () => {
+        const session = window.DASH_TERM_UI.activeSessionOf(ctx.state);
+        setMoreOpen(els, false);
+        if (session && ctx.actions.openRename) ctx.actions.openRename(session.id, els.moreSummary);
+      });
+    }
+    if (els.btnMoreReset) {
+      els.btnMoreReset.addEventListener('click', () => { setMoreOpen(els, false); resetActiveTerminal(ctx); });
+    }
+    if (els.btnPolicy) {
+      els.btnPolicy.addEventListener('click', () => setMoreOpen(els, false));
+    }
+    if (els.btnAlerts) {
+      els.btnAlerts.addEventListener('click', () => setMoreOpen(els, false));
+    }
+  }
+
+  function createTermDisplay(deps) {
+    const ctx = {
+      els: deps.els,
+      state: deps.state,
+      actions: deps.actions,
+      prefs: PREFS.readPrefs(window),
+    };
+    renderPopover(ctx.els, ctx.prefs, window.innerWidth);
+    wirePopoverEvents(ctx);
+    wireMoreEvents(ctx);
+    document.addEventListener('click', (ev) => {
+      if (ctx.els.displayPopover && !ctx.els.displayPopover.hidden
+        && !ctx.els.displayPopover.contains(ev.target)
+        && !ctx.els.btnDisplay.contains(ev.target)) {
+        setDisplayOpen(ctx, false, false);
+      }
+      if (ctx.els.moreMenu && ctx.els.moreMenu.open && !ctx.els.moreMenu.contains(ev.target)) {
+        setMoreOpen(ctx.els, false);
+      }
+    });
+    return {
+      getPrefs: () => Object.assign({}, ctx.prefs),
+      effectiveFontSize: (width) => effectiveFontSize(ctx.prefs, width),
+      resolveTheme: (doc, win) => resolveTheme(ctx.prefs, doc, win),
+      syncMoreMenu: () => syncMoreMenu(ctx),
+      applyToEntry: (entry) => applyPrefsToEntry(ctx, entry),
+      handleZoomShortcut: (ev) => handleZoomShortcut(ctx, ev),
+      copySessionId: () => copySessionId(ctx),
+      copyAttachCommand: () => copyAttachCommand(ctx),
+      resetActiveTerminal: () => resetActiveTerminal(ctx),
+      openDisplay: () => setDisplayOpen(ctx, true, false),
+      closeMenus: () => {
+        setDisplayOpen(ctx, false, false);
+        setMoreOpen(ctx.els, false);
+      },
+      handleEscape: () => {
+        if (ctx.els.displayPopover && !ctx.els.displayPopover.hidden) {
+          setDisplayOpen(ctx, false, true);
+          return true;
+        }
+        if (ctx.els.moreMenu && ctx.els.moreMenu.open) {
+          setMoreOpen(ctx.els, false);
+          if (ctx.els.moreSummary) ctx.actions.focusQuiet(ctx.els.moreSummary);
+          return true;
+        }
+        return false;
+      },
+    };
+  }
+
+  function attachDesktop(deps) {
+    const display = createTermDisplay(deps);
+    const context = window.DASH_TERM_CONTEXT.createTermContextMenu({
+      els: deps.els,
+      state: deps.state,
+      actions: Object.assign({}, deps.actions, {
+        closeMenus: () => display.closeMenus(),
+        copySessionId: () => display.copySessionId(),
+        copyAttachCommand: () => display.copyAttachCommand(),
+        pasteClipboard: () => deps.actions.pasteClipboard(),
+      }),
+    });
+    return {
+      display,
+      context,
+      syncMoreMenu: () => display.syncMoreMenu(),
+      openDisplay: () => display.openDisplay(),
+      copyAttachCommand: () => display.copyAttachCommand(),
+      resetActiveTerminal: () => display.resetActiveTerminal(),
+      applyToEntry: (entry) => display.applyToEntry(entry),
+      handleZoomShortcut: (ev) => display.handleZoomShortcut(ev),
+      closeMenus: () => { display.closeMenus(); context.close(false); },
+      handleEscape: () => context.handleEscape() || display.handleEscape(),
+    };
+  }
+
+  function collectAllEls(byId) {
+    return Object.assign(
+      collectDisplayEls(byId),
+      window.DASH_TERM_CONTEXT.collectContextEls(byId),
+    );
+  }
+
+  window.DASH_TERM_DISPLAY = Object.freeze({
+    collectDisplayEls,
+    collectAllEls,
+    effectiveFontSize,
+    themeKeyOf,
+    resolveTheme,
+    resolveMountOptions,
+    syncThemeForEntry,
+    syncThemeForAll,
+    syncFontSizeForAll,
+    zoomShortcutDelta,
+    copyTextWithNotice,
+    createTermDisplay,
+    attachDesktop,
+  });
+})();
