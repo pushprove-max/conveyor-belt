@@ -196,7 +196,7 @@ spstopok() { # <id> <plan | other>
 # shape of the command; a record that is no suite plan, has not ended done or has no cards; a card number the plan lacks;
 # a card to file as an issue (rules.testissues on), or an edited card, whose text issueform() refuses (with the rule
 # off a saved card is filed as it is), named with its reason (no `## Done when` section with an item, a second
-# Done-when heading it refuses, such as one outside a fence, or a fenced line that changes the section's items, with its line; lib/issueform.sh: a record kept before spparse() left such cards out); a suite-plan card whose Done-when section asks for a measured time or CPU figure or for a note on an issue (spdwbad(), rules.testissues on or off), naming the item; a card that depends on a card neither chosen nor filed before, or, to be an issue, on
+# Done-when heading it refuses, such as one outside a fence, or a fenced line that changes the section's items, with its line; lib/issueform.sh: a record kept before spparse() left such cards out); a suite-plan card whose Done-when section asks for a measured time or CPU figure or for a note on an issue (spdwmove(), using spdwbad's patterns, rules.testissues on or off) is not refused: each such item moves to `## Measured by Conveyor` at the end of the card's text, and when every item moves one placeholder item stays; a card that depends on a card neither chosen nor filed before, or, to be an issue, on
 # one filed with no GitHub issue (an issue waits only on issues). One that cannot be filed stops the run there (exit 1);
 # the ones filed before it stay filed and in the record. `pattern-scan file` (psfile(), lib/patternscan.sh) files a
 # pattern scan's cards the same way, with spact set to pattern-scan: a card's wave is its tier's place in PSTIERS
@@ -265,43 +265,112 @@ spfileone() { # <title> <body> <area> <item desc> <plural: cards|batches> <stdou
     ref=#$ref
   fi
 }
-# Check a suite-plan card's Done-when bullets for items a sandboxed build session cannot prove: a measured time or CPU
-# figure, or a note on an issue. Prints each refused item (cut to 200 chars) with why, joined by "; ", and returns 2.
-# Reuses unfenced() and DWSECT's dwbullets(.) from lib/issueform.sh. Fails closed on unreadable Markdown or jq errors.
-spdwbad() { # <body>
-  local u hits
+# Patterns for suite-plan Done-when items a sandboxed build session cannot prove: a measured time or CPU figure, or a
+# note on an issue. Kept unchanged for spdwmove(); see issue #4522.
+SPDW='
+  def spdwtime:
+    # 1. Whole/full/test suite (or all tests) required to finish/run within a time bound or faster than before.
+    test("\\b(?:(?:(?:whole|full|entire|test)\\s+)?suite|suite\\s+(?:run|runtime|time)|all\\s+tests)\\b[^.;\\n]{0,40}\\b(?:(?:finish(?:es|ed)?|complet(?:e[ds]?|ing)|runs?|takes?|ends?|execut(?:e[ds]?|ing)|is|stays?|remains?)\\b[^.;\\n]{0,25}(?:\\s+(?:in\\s+)?(?:under|below|less\\s+than|at\\s+most|no\\s+more\\s+than|<=?|<)|\\s+(?:within|in))\\s*[0-9]+(?:\\.[0-9]+)?\\s*(?:ms|msecs?|milliseconds?|secs?|seconds?|mins?|minutes?|hrs?|hours?|s)\\b|takes?\\s+[0-9]+(?:\\.[0-9]+)?\\s*(?:ms|msecs?|milliseconds?|secs?|seconds?|mins?|minutes?|hrs?|hours?|s)\\b|(?:is\\s+)?(?:faster|slower)(?:\\s+than\\s+before)?\\b)"; "i")
+    # 2. Explicit imperative/request to measure, record, report, benchmark, capture, log, note, or compare a time/CPU metric.
+    or test("\\b(?:record|measure[ds]?|benchmark|capture|log|note|compare)\\b\\s+(?:(?:the|a|an|its|each|all|new|old|actual|measured|resulting|final|total|full|whole|suite|test|run|before\\s+and\\s+after)\\s+)*(?:cpu\\s+(?:seconds?|secs?|time|s\\b|figures?)|cpu-time|(?:wall|elapsed|run)\\s*-?\\s*(?:clock\\s+)?(?:time|seconds?|secs?)|execution\\s+time|suite\\s+time|timings?|duration|runtime|before\\s+and\\s+after|seconds?|secs?|minutes?|mins?)\\b"; "i")
+    or test("\\breport(?:s|ed|ing)?\\s+(?:(?:the|a|an|its|each|all|new|old|actual|measured|resulting|final|total|full|whole|suite|test|run|before\\s+and\\s+after)\\s+)*(?:cpu\\s+(?:seconds?|secs?|time|s\\b|figures?)|cpu-time|(?:wall|elapsed|run)\\s*-?\\s*(?:clock\\s+)?(?:time|seconds?|secs?)|execution\\s+time|suite\\s+time|timings?|duration|runtime|before\\s+and\\s+after)\\b"; "i")
+    # 3. Metric paired with a measured qualifier, before/after comparison, or drop/reduce/bound predicate.
+    or test("\\bmeasured\\s+(?:time|cpu|wall|runtime|duration|seconds?|secs?|minutes?|mins?|figures?)\\b"; "i")
+    or test("\\b(?:spends?|takes?)\\s+(?:less|fewer)\\s+(?:time|cpu|seconds?|secs?|minutes?|mins?)\\b"; "i")
+    or test("\\b(?:cpu\\s+(?:seconds?|secs?|time|s\\b|figures?)|cpu-time|(?:wall|elapsed|run)\\s*-?\\s*(?:clock\\s+)?(?:time|seconds?|secs?)|execution\\s+time|suite\\s+time|timings?|duration|runtime)\\b[^.;\\n]{0,40}\\b(?:drop(?:s|ped)?|reduc(?:e[ds]?|tion)|decreas(?:e[ds]?)|lower|less|fewer|under|below|within|at\\s+most|no\\s+more\\s+than|faster|slower|than\\s+before|before\\s+and\\s+after)\\b"; "i")
+    or test("\\b(?:drop(?:s|ped)?|reduc(?:e[ds]?|ing)|decreas(?:e[ds]?|ing)|cut(?:s|ting)?|lower(?:s|ed|ing)?|trim(?:s|med|ming)?|shave(?:s|d)?|before\\s+and\\s+after)\\b[^.;\\n]{0,40}\\b(?:cpu\\s+(?:seconds?|secs?|time|s\\b|figures?)|cpu-time|(?:wall|elapsed|run)\\s*-?\\s*(?:clock\\s+)?(?:time|seconds?|secs?)|execution\\s+time|suite\\s+time|timings?)\\b"; "i")
+    or test("\\b(?:record|measure[ds]?)\\b[^.;\\n]{0,60}\\b(?:before\\s+and\\s+after|duration|runtime|seconds?|secs?|minutes?|mins?)\\b"; "i");
+  def spdwissue:
+    test("\\b(?:(?:record|write|post|note|report|log|put|attach|document|add|leave|comment|update)\\b[^.;\\n]{0,80}\\b(?:in|to|on|into|onto)\\s+(?:(?:this|the|that)\\s+(?:github\\s+)?issue\\b|(?:github\\s+)?issue\\s+#?[0-9]+\\b|#[0-9]+\\b)|(?:comment|note)\\s+on\\s+(?:(?:this|the|that)\\s+(?:github\\s+)?issue\\b|(?:github\\s+)?issue\\s+#?[0-9]+\\b|#[0-9]+\\b)|update\\s+(?:(?:this|the|that)\\s+(?:github\\s+)?issue\\b|(?:github\\s+)?issue\\s+#?[0-9]+\\b|#[0-9]+\\b))"; "i");
+  def spdwbad: spdwtime or spdwissue;'
+SPDW_KEEP='The change does what the text above says, and its test files pass.'
+SPDW_HEAD='## Measured by Conveyor'
+SPDW_NOTE='The build session does not answer these items, because the engine compares the next whole suite run with the plan.'
+# Move suite-plan Done-when bullets matched by spdwbad (SPDW) from ## Done when to ## Measured by Conveyor at the end
+# of the body. Prints JSON {moved: <n>, body: "<text>"} (or {moved: 0} with nothing moved). Keeps SPDW_KEEP when every
+# item moves. Reuses unfenced() and DWSECT from lib/issueform.sh. Fails closed on unreadable Markdown or jq errors.
+spdwmove() { # <body>
+  local b u has mk
+  b=${1//$'\r\n'/$'\n'}; b=${b%$'\r'}
   # shellcheck disable=SC2059 # UNFENCED_WHY is the format, with one %s
-  u=$(unfenced 0 "" "$1" && printf x) || { printf "$UNFENCED_WHY"'\n' "$u"; return 2; }
+  u=$(unfenced 0 "" "$b" && printf x) || { printf "$UNFENCED_WHY"'\n' "$u"; return 2; }
   u=${u%x}
-  hits=$(printf '%s' "$u" | jq -Rsr "$DWSECT"'
-    def spdwtime:
-      # 1. Whole/full/test suite (or all tests) required to finish/run within a time bound or faster than before.
-      test("\\b(?:(?:(?:whole|full|entire|test)\\s+)?suite|suite\\s+(?:run|runtime|time)|all\\s+tests)\\b[^.;\\n]{0,40}\\b(?:(?:finish(?:es|ed)?|complet(?:e[ds]?|ing)|runs?|takes?|ends?|execut(?:e[ds]?|ing)|is|stays?|remains?)\\b[^.;\\n]{0,25}(?:\\s+(?:in\\s+)?(?:under|below|less\\s+than|at\\s+most|no\\s+more\\s+than|<=?|<)|\\s+(?:within|in))\\s*[0-9]+(?:\\.[0-9]+)?\\s*(?:ms|msecs?|milliseconds?|secs?|seconds?|mins?|minutes?|hrs?|hours?|s)\\b|takes?\\s+[0-9]+(?:\\.[0-9]+)?\\s*(?:ms|msecs?|milliseconds?|secs?|seconds?|mins?|minutes?|hrs?|hours?|s)\\b|(?:is\\s+)?(?:faster|slower)(?:\\s+than\\s+before)?\\b)"; "i")
-      # 2. Explicit imperative/request to measure, record, report, benchmark, capture, log, note, or compare a time/CPU metric.
-      or test("\\b(?:record|measure[ds]?|benchmark|capture|log|note|compare)\\b\\s+(?:(?:the|a|an|its|each|all|new|old|actual|measured|resulting|final|total|full|whole|suite|test|run|before\\s+and\\s+after)\\s+)*(?:cpu\\s+(?:seconds?|secs?|time|s\\b|figures?)|cpu-time|(?:wall|elapsed|run)\\s*-?\\s*(?:clock\\s+)?(?:time|seconds?|secs?)|execution\\s+time|suite\\s+time|timings?|duration|runtime|before\\s+and\\s+after|seconds?|secs?|minutes?|mins?)\\b"; "i")
-      or test("\\breport(?:s|ed|ing)?\\s+(?:(?:the|a|an|its|each|all|new|old|actual|measured|resulting|final|total|full|whole|suite|test|run|before\\s+and\\s+after)\\s+)*(?:cpu\\s+(?:seconds?|secs?|time|s\\b|figures?)|cpu-time|(?:wall|elapsed|run)\\s*-?\\s*(?:clock\\s+)?(?:time|seconds?|secs?)|execution\\s+time|suite\\s+time|timings?|duration|runtime|before\\s+and\\s+after)\\b"; "i")
-      # 3. Metric paired with a measured qualifier, before/after comparison, or drop/reduce/bound predicate.
-      or test("\\bmeasured\\s+(?:time|cpu|wall|runtime|duration|seconds?|secs?|minutes?|mins?|figures?)\\b"; "i")
-      or test("\\b(?:spends?|takes?)\\s+(?:less|fewer)\\s+(?:time|cpu|seconds?|secs?|minutes?|mins?)\\b"; "i")
-      or test("\\b(?:cpu\\s+(?:seconds?|secs?|time|s\\b|figures?)|cpu-time|(?:wall|elapsed|run)\\s*-?\\s*(?:clock\\s+)?(?:time|seconds?|secs?)|execution\\s+time|suite\\s+time|timings?|duration|runtime)\\b[^.;\\n]{0,40}\\b(?:drop(?:s|ped)?|reduc(?:e[ds]?|tion)|decreas(?:e[ds]?)|lower|less|fewer|under|below|within|at\\s+most|no\\s+more\\s+than|faster|slower|than\\s+before|before\\s+and\\s+after)\\b"; "i")
-      or test("\\b(?:drop(?:s|ped)?|reduc(?:e[ds]?|ing)|decreas(?:e[ds]?|ing)|cut(?:s|ting)?|lower(?:s|ed|ing)?|trim(?:s|med|ming)?|shave(?:s|d)?|before\\s+and\\s+after)\\b[^.;\\n]{0,40}\\b(?:cpu\\s+(?:seconds?|secs?|time|s\\b|figures?)|cpu-time|(?:wall|elapsed|run)\\s*-?\\s*(?:clock\\s+)?(?:time|seconds?|secs?)|execution\\s+time|suite\\s+time|timings?)\\b"; "i")
-      or test("\\b(?:record|measure[ds]?)\\b[^.;\\n]{0,60}\\b(?:before\\s+and\\s+after|duration|runtime|seconds?|secs?|minutes?|mins?)\\b"; "i");
-    def spdwissue:
-      test("\\b(?:(?:record|write|post|note|report|log|put|attach|document|add|leave|comment|update)\\b[^.;\\n]{0,80}\\b(?:in|to|on|into|onto)\\s+(?:(?:this|the|that)\\s+(?:github\\s+)?issue\\b|(?:github\\s+)?issue\\s+#?[0-9]+\\b|#[0-9]+\\b)|(?:comment|note)\\s+on\\s+(?:(?:this|the|that)\\s+(?:github\\s+)?issue\\b|(?:github\\s+)?issue\\s+#?[0-9]+\\b|#[0-9]+\\b)|update\\s+(?:(?:this|the|that)\\s+(?:github\\s+)?issue\\b|(?:github\\s+)?issue\\s+#?[0-9]+\\b|#[0-9]+\\b))"; "i");
-    def spwhy: [ (if spdwtime then "a measured time or CPU figure" else empty end),
-                 (if spdwissue then "a note on an issue" else empty end) ];
-    dwbullets(.) | map(. as $t | spwhy as $w | select($w != [])
-      | "\"\(if ($t | length) > 200 then $t[:200] + "..." else $t end)\" (asks for \($w | join(" and ")))")
-    | join("; ")') || { echo "the Done-when proof check could not read this body"; return 1; }
-  [ -z "$hits" ] || { printf '%s\n' "$hits"; return 2; }
+  has=$(printf '%s' "$u" | jq -Rsc "$DWSECT$SPDW"'dwbullets(.) | any(spdwbad)') \
+    || { echo "the Done-when proof check could not read this body"; return 1; }
+  [ "$has" = true ] || { echo '{"moved":0}'; return 0; }
+  # shellcheck disable=SC2059 # UNFENCED_WHY is the format, with one %s
+  mk=$(unfenced 0 "" "$b" 1 && printf x) || { printf "$UNFENCED_WHY"'\n' "$mk"; return 2; }
+  mk=${mk%x}
+  jq -nc --rawfile b <(printf '%s' "$b") --rawfile mk <(printf '%s' "$mk") \
+    --arg keep "$SPDW_KEEP" --arg head "$SPDW_HEAD" --arg note "$SPDW_NOTE" "$DWSECT$SPDW"'
+    ($b | split("\n")) as $rl
+    | ($mk | sub("\n$"; "") | split("\n")) as $ml
+    | def isf($i): (($ml[$i] // "") | test("^[\u0001\u0002]"));
+    (first(range($rl | length) | select((isf(.) | not) and ($rl[.] | dwhead))) // null) as $h
+    | if $h == null then {moved: 0} else
+        (first(range($h + 1; $rl | length) | select((isf(.) | not) and ($rl[.] | test("^#{1,2}\\s")))) // ($rl | length)) as $e
+        | (bulletpos([range($h + 1; $e) | if isf(.) then "" else $rl[.] end]) | map(.at += ($h + 1))) as $top
+        | [range($top | length) | select($top[.].t | spdwbad)] as $badidx
+        | if $badidx == [] then {moved: 0} else
+            ($top[0].i | length) as $min
+            | def openfence($j):
+                if ($ml[$j] // "") | startswith("\u0002") then
+                  ($rl[$j] | capture("^[ \\t]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \\t]+)*(?<f>`{3,}|~{3,})")) as $m
+                  | .inf = true | .fc = ($m.f[:1]) | .fn = ($m.f | length)
+                else . end;
+              def ext($j):
+                if (isf($j) | not) and ($rl[$j] | test("^#{1,6}\\s")) then .stop = true
+                elif ($rl[$j] | test("^\\s*$")) then .
+                elif (($rl[$j] | capture("^(?<i>\\s*)").i | length) > $min) then .end = ($j + 1) | openfence($j)
+                else .stop = true end;
+              def span($k):
+                $top[$k].at as $s
+                | (if ($k + 1) < ($top | length) then $top[$k + 1].at else $e end) as $lim
+                | reduce range($s + 1; $lim) as $j ({end: ($s + 1), stop: false, inf: false, fc: "", fn: 0};
+                    if .stop then .
+                    elif .inf then
+                      if ($ml[$j] // "") | startswith("\u0001") then .end = ($j + 1)
+                      elif .fc as $fc | .fn as $fn | (($ml[$j] // "") | test("^[\u0001\u0002]") | not) and ($rl[$j] | test("^[ \\t]*" + $fc + "{\($fn),}[ \\t]*$")) then
+                        .end = ($j + 1) | .inf = false | .fc = "" | .fn = 0
+                      else .inf = false | .fc = "" | .fn = 0 | ext($j) end
+                    else ext($j) end)
+                | {s: $s, e: .end};
+              def hasdash($lines): any($lines[]; . as $idx | (isf($idx) | not) and ($rl[$idx] | test("^[ \\t]*-[ \\t]+[^ \\t]")));
+              def isdropped($spans; $idx): any($spans[]; $idx >= .s and $idx < .e);
+              ([$badidx[] | span(.)]) as $spans
+              | ($spans | map({key: (.s | tostring), value: .}) | from_entries) as $drop
+              | (first(range($h + 1; $e) | select((isf(.) | not) and ($rl[.] | test("^[ \\t]*#+([ \\t]|$)")))) // $e) as $fe
+              | ($badidx | length == ($top | length)) as $allmoved
+              | (hasdash([range($h + 1; $fe)]) and (hasdash([range($h + 1; $fe) | select(isdropped($spans; .) | not)]) | not)) as $lostdash
+              | ($allmoved or $lostdash) as $needkeep
+              | ((first($spans[] | select(.s < $fe) | .s)) // $spans[0].s) as $keepat
+              | ([$spans[] | $rl[.s:.e][]]) as $mlines
+              | (reduce range($rl | length) as $i ({out: [], skip: 0, cut: false};
+                  if $i < .skip then .
+                  elif ($drop[$i | tostring] // null) != null then
+                    ($drop[$i | tostring]) as $sp
+                    | .skip = $sp.e
+                    | .cut = true
+                    | (if $needkeep and $i == $keepat then .out += [$top[0].i + "- " + $keep] | .cut = false else . end)
+                  elif .cut and ($rl[$i] | test("^\\s*$")) and ((.out | length) > 0 and (.out[-1] | test("^\\s*$"))) then
+                    .cut = false | .
+                  else
+                    .out += [$rl[$i]] | .cut = false
+                  end) | .out) as $rem
+              | ($rem | until(length == 0 or (.[-1] | test("\\S")); .[:-1])) as $trimmed
+              | {moved: ($badidx | length),
+                 body: (($trimmed | join("\n")) + "\n\n" + $head + "\n\n" + $note + "\n\n" + ($mlines | join("\n")))}
+          end
+      end' || { echo "the Done-when proof check could not read this body"; return 1; }
 }
-# Upfront issueform(), psprivate() and suite-plan proof check (spdwbad()) of todo[] before filing any card or batch
+# Upfront issueform(), psprivate() and suite-plan Done-when move (spdwmove()) of todo[] before filing any card or batch
 # (spfile()). With <all>=1 (audit --batch with 2+ cards), checks every selected card through issueform() and psprivate()
-# even when rules.testissues is off or unedited. For suite-plan, spdwbad() runs even when rules.testissues is off.
+# even when rules.testissues is off or unedited. For suite-plan, spdwmove() runs even when rules.testissues is off.
 spfilecheck() { # <all: 0|1>
-  local all=${1:-0} out='' u='' k a why n chk rc
+  local all=${1:-0} out='' u='' i k a why n chk rc mv m
   [ "$all" = 1 ] || [ "$act" = suite-plan ] || [ "$nocard" != true ] || [ "$ed" != '{}' ] || return 0
-  for k in "${todo[@]}"; do
+  for i in "${!todo[@]}"; do
+    k=${todo[$i]}
     a=$(jq -r --argjson k "$k" 'has($k.n | tostring)' <<<"$ed") \
       || { echo "conveyor: the edits of the $what $id do not read; nothing filed" >&2; return 1; }
     chk=1
@@ -318,13 +387,17 @@ spfilecheck() { # <all: 0|1>
       continue
     fi
     if [ "$act" = suite-plan ]; then
-      why=$(spdwbad "$(jq -r .body <<<"$k")"); rc=$?
-      [ "$rc" = 0 ] || [ "$rc" = 2 ] || { echo "conveyor: the text of card $n of the $what $id: $why; nothing filed" >&2; return 1; }
+      mv=$(spdwmove "$(jq -r .body <<<"$k")"); rc=$?
+      [ "$rc" = 0 ] || [ "$rc" = 2 ] || { echo "conveyor: the text of card $n of the $what $id: $mv; nothing filed" >&2; return 1; }
       if [ "$rc" = 2 ]; then
-        if [[ $why == "Not run: "* ]]; then
-          u+="${u:+; }the text of card $n of the $what $id: ${why#Not run: }" u=${u%.}
-        else
-          u+="${u:+; }the text of card $n of the $what $id has a ## Done when item a build session cannot prove: $why"
+        u+="${u:+; }the text of card $n of the $what $id: ${mv#Not run: }" u=${u%.}
+      else
+        m=$(jq -r .moved <<<"$mv") \
+          || { echo "conveyor: the text of card $n of the $what $id: could not read moved item count; nothing filed" >&2; return 1; }
+        if [ "$m" -gt 0 ]; then
+          todo[i]=$(printf '%s\n%s\n' "$k" "$mv" | jq -cs '.[0] + {body: .[1].body}') \
+            || { echo "conveyor: the text of card $n of the $what $id: could not rewrite body; nothing filed" >&2; return 1; }
+          moved_n[i]=$m
         fi
       fi
     fi
@@ -334,7 +407,7 @@ spfilecheck() { # <all: 0|1>
   [ -z "$out$u" ] || { echo "conveyor: $out${out:+${u:+; }}$u; nothing filed" >&2; return 2; }
 }
 spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]
-  local id='' sel='' ed='{}' held='' queued='' lvl='' batch='' isbatch=0 prio='' lbls='' qerr=0 f rec plan todo=() c k n w ref body rc a lock fm why nocard r=0 act=${spact:-suite-plan} what pslockfd=''
+  local id='' sel='' ed='{}' held='' queued='' lvl='' batch='' isbatch=0 prio='' lbls='' qerr=0 f rec plan todo=() moved_n=() moved=0 i c k n w ref body rc a lock fm why nocard r=0 act=${spact:-suite-plan} what pslockfd=''
   local priority=''
   what=${act/-/ }
   if [[ $act != suite-plan && $act != pattern-scan ]]; then
@@ -393,7 +466,8 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
   fi
   jq -r '.before[]' <<<"$plan"
   spfileopts "$c"
-  for k in "${todo[@]}"; do
+  for i in "${!todo[@]}"; do
+    k=${todo[$i]}
     n=$(jq -r .n <<<"$k") w=$(jq -r .wave <<<"$k")
     # A dismissal, closing or filing made while the cards before this one were filed stands too (pscardok()/ca_cardok(), under the store's lock).
     [ "$act" != pattern-scan ] || pscardok "$k" "$what $id" || { r=1; break; }
@@ -405,10 +479,12 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
       || { echo "conveyor: card $n of the $what $id: the record could not be read again; it and the cards after it were not filed" >&2; r=1; break; }
     a=''; [ "$nocard" = true ] || { a=$(filearea "" "$body") || a=''; }
     spfileone "$(jq -r .title <<<"$k")" "$body" "$a" "card $n of the $what $id" cards "Card $n, wave $w" || { r=1; break; }
+    moved=$((moved + ${moved_n[$i]:-0}))
     rec=$(jq -c --arg n "$n" --arg v "$ref" '.filed[$n] = $v' "$f") && taput "$f" "$rec" \
       || { echo "conveyor: card $n of the $what $id is filed as $ref, but the record could not keep it: the cards after it were not filed, and a run again files it twice" >&2; r=1; break; }
     spfilemark "$act" "$id" "$n" "$what" "$ref" "$k" || { r=1; break; }
   done
+  [ "$moved" -eq 0 ] || echo "Moved $moved $([ "$moved" = 1 ] && echo item || echo items) to $SPDW_HEAD"
   [ -z "$pslockfd" ] || exec {pslockfd}>&-
   exec {lock}>&-
   return "$((r ? r : qerr))"

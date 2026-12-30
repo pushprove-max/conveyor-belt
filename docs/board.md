@@ -4336,7 +4336,9 @@ text. **File N selected cards** files the cards that you checked, with your edit
 edited card has an empty title, a title of more than one line or empty text, the Board says so and sends nothing. The build
 machine checks all selected cards before it files any. If it refuses a card, it files none and shows the reason (for example,
 no `## Done when` section with an item, more than one `## Done when` heading with their line numbers, or a fenced code line
-inside `## Done when` that changes its items). A
+inside `## Done when` that changes its items). When a card's `## Done when` section asks for a measured time or CPU
+figure or for a note on an issue, the build machine moves that item to `## Measured by Conveyor` at the end of the
+card's text. When every item moves, one item stays in `## Done when`. A
 card filed before shows its issue or card, and you cannot check its checkbox. A checkbox or an edit changes nothing:
 only these two buttons change a setting or file a card. When all the filed cards have landed, the drawer shows the
 wall time and the CPU seconds of the newest full-suite run before the plan and of the newest one that tested a commit
