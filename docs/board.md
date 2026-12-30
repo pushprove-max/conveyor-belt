@@ -210,20 +210,42 @@ header. If a build-host shell session has no host name, those labels show `REMOT
 local and remote sessions, the rail header shows each label separated by a comma. On a phone, each shell row
 shows the host name, **remote** or **local**.
 
-- **Find** opens a live search bar over the active terminal (`@xterm/addon-search`). With focus in the terminal pane,
-  press `Ctrl+Shift+F` (or `Cmd+F` on macOS) to open it. Plain `Ctrl+F` passes through to the program inside the
-  terminal. Press `Enter` for the next match and `Shift+Enter` for the previous match. Select `Aa` to match case, or
-  `.*` to search by regular expression. The search bar limits queries to 500 characters. Invalid regular expressions
-  show **Invalid regex** without stopping the terminal. Press `Escape` or select **×** to close the bar and clear
-  highlights. Focus returns to the terminal, or to the **Find** button on phones and touch screens when **Keyboard** is
-  off.
+- **Find** opens a live search strip above the active terminal (`@xterm/addon-search`), so it never covers the first
+  row of output. With focus in the terminal pane, press `Ctrl+Shift+F` (or `Cmd+F` on macOS) to open it. Plain
+  `Ctrl+F` passes through to the program inside the terminal. The strip shows the active match count (for example,
+  `3 / 12`), **1000+** when the search hits the 1,000-match cap, or **No matches**. Press `Enter`, `F3`, or
+  `Cmd+G` (macOS) for the next match. Press `Shift+Enter`, `Shift+F3`, or `Shift+Cmd+G` (macOS) for the previous
+  match. Select `Aa` to match case, or `.*` to search by regular expression. The search bar limits queries to 500
+  characters. Invalid regular expressions show **Invalid regex** without stopping the terminal. Press `Escape` or
+  select **×** to close the strip and clear highlights. Focus returns to the terminal, or to the **Find** button on
+  phones and touch screens when **Keyboard** is off.
+- **Display** opens a preferences popover stored in this browser under `conveyor-terminal-prefs-1`. Changes apply
+  live to open panes and stay after a reload.
+  - **Palette** picks **Follow Board**, **Light**, or **Dark**. Both **Light** and **Dark** use curated 16-color
+    ANSI palettes that keep yellow, cyan, and green legible.
+  - **Font size** steps from 11 px to 22 px with **−**, **+**, and **Reset** (default 15 px on desktop and 12 px on
+    phones). With focus in the terminal, press `Cmd+=`, `Cmd+-`, or `Cmd+0` to zoom in, zoom out, or reset.
+  - **Contrast** switches between **Standard** and **Enhanced** (`minimumContrastRatio` of `1` or `4.5`).
+  - **Cursor** picks **Block**, **Bar**, or **Underline**, with a **Blink** toggle.
+  - **Ligatures** turns `@xterm/addon-ligatures` on or off. **Copy on select** copies selected text when the selection
+    changes. **Option as Meta** maps macOS `Option` to `Meta` inside the terminal.
+- **More ▾** holds secondary actions so **Find**, **Upload**, **History**, **Split**, **Display**, and **Pulse**
+  (or **Pop out ↗** inside the Board) stay one click away. Open **More ▾** for **Send key**, **Alerts**, **Copy
+  session ID**, **Copy attach command**, **Reset terminal**, and **Policy**.
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
   server trims its start. The overlay does not show a notice for dropped text. When the active program uses the
   alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls.
-- **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`, `Ctrl+Z` or `Esc`. Use
-  `Ctrl+V` there to send a literal `^V`.
+- **Send key** (under **More ▾**) sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`,
+  `Ctrl+Z` or `Esc`. Use `Ctrl+V` there to send a literal `^V`.
+- Right-click inside a terminal pane to open the context menu. Hold `Shift` and right-click to open the browser's own
+  menu. Use the arrow keys, `Home`, `End`, `Enter`, and `Escape` to move through and close the menu. It offers
+  **Copy link / path** (only when you right-click a link), **Copy selection**, **Paste**, **Select All**, **Copy
+  context** (up to the last 800 rows with soft-wrapped lines joined), **Clear local scrollback**, **Reset terminal**,
+  **Copy session ID**, and **Copy attach command**. **Reset terminal** clears stuck mouse, alternate-screen,
+  bracketed-paste, synchronized-output, `modifyOtherKeys`, and Kitty keyboard modes inside the browser without
+  closing the tmux session.
 - Select **Upload** to send files to the active terminal on this machine or a build host. You can also drag files
   onto a connected pane. Check the session name and host before you drop them. In **Split**, the pane under the
   pointer becomes active and receives the files. Drops outside the workspace do nothing.
@@ -264,10 +286,12 @@ shows the host name, **remote** or **local**.
 - In a full-screen program that turns on mouse reporting (such as tmux with mouse on, vim or less), the mouse wheel
   sends wheel events to the program instead of arrow keys. When mouse reporting is off, the wheel sends Up or Down
   arrow keys.
-- Click a file path such as `reports/a.md` to open the file in a new tab. A relative path starts in the
-  current folder of the session's tmux pane. `~/` starts in your home folder on the session's machine.
-  The path must have a slash and a file extension, with no spaces. The Board ignores a line number
-  such as `:12`, `:12-20` or `#L12` at the end.
+- Hover over a link to see its destination and line number in a tooltip. Click a file path such as `reports/a.md` or
+  `src/a.ts:42` to open the file in a new tab right away. A relative path starts in the current folder of the
+  session's tmux pane. `~/` starts in your home folder on the session's machine. The path must have a slash and a file
+  extension, with no spaces. When a path ends with `:12`, `:12-20`, `#L12`, or `(12,5)`, the Board passes `line=12`
+  and `#L12` to the session file route. For UTF-8 text files, that route serves a sandboxed, line-numbered HTML view
+  that highlights and scrolls to that line. Without `line`, the route serves raw plain text.
 - A plain click opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Both OSC 8 and plain-text
   `file://` links open the file from that session's machine in a new tab through the Board when the host is empty,
   `localhost`, or the session's host name. Click any letter of a link, even in older messages
@@ -276,8 +300,11 @@ shows the host name, **remote** or **local**.
   while the program redraws it. Drag off the link to select text in tmux. To select
   text in the browser, hold `Shift` on Linux or Windows, or `Option` on macOS. The terminal ignores links with
   `javascript:`, `data:` or other schemes.
-- `Shift+Enter` sends a modified Enter sequence using legacy, `modifyOtherKeys` or Kitty keyboard protocol encoding
-  based on the mode the active program enables.
+- Standard editing chords work inside the terminal: `Shift+Enter` (legacy, `modifyOtherKeys`, or Kitty encoding),
+  `Ctrl+Enter` (`CSI 13;5u`), `Ctrl+Shift+C` (copy selection), and `Shift+Insert` (paste). On macOS, `Cmd+Backspace`
+  deletes to the start of the line, `Cmd+Delete` deletes to the end, `Cmd+Left` and `Cmd+Right` jump to the line
+  edges (using `CSI H` and `CSI F` when Kitty flags are active), and `Cmd+Up` and `Cmd+Down` scroll to the top or
+  bottom of scrollback.
 - When touch is the main way you point, the browser draws terminal text without WebGL. If a mouse is the main
   pointer, the terminal uses WebGL when available, even on a laptop with a touch screen.
 - When you turn your phone, the terminal stays above the keyboard. It fits the screen 150 ms after the

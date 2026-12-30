@@ -277,6 +277,36 @@ class TerminalFileRoute(TmuxTestCase):
             self.assertEqual(r_new.status, 201, r_new.body)
             self.assertEqual(r_new.json()['host'], 'dev-box.example')
 
+    def test_file_route_line_param_renders_escaped_sandboxed_html_and_rejects_bad_line(self):
+        # Bug (#4502): ?line=<n> failed to render an HTML-escaped line-numbered view under TERM_FILE_SANDBOX_CSP,
+        # altered raw text/plain responses when line was omitted, or accepted invalid line numbers.
+        _, jar = dh.login()
+        sid = 'ct-file005'
+        ok_tmux = subprocess.CompletedProcess([], 0, '', '')
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ds, 'term_tmux_run', return_value=ok_tmux):
+            fp = os.path.join(d, 'sample.js')
+            with open(fp, 'wb') as f:
+                f.write(b'const a = 1;\n<script>alert(1)</script>\nconst c = 3;\n')
+            qpath = urllib.parse.quote(fp, safe='')
+            r_raw = dh.call('GET', f'/api/terms/{sid}/file?path={qpath}', b'', [('Host', H)], jar)
+            self.assertEqual(r_raw.status, 200)
+            self.assertEqual(r_raw.headers.get('Content-Type'), 'text/plain; charset=utf-8')
+            self.assertEqual(r_raw.body, b'const a = 1;\n<script>alert(1)</script>\nconst c = 3;\n')
+
+            r_html = dh.call('GET', f'/api/terms/{sid}/file?path={qpath}&line=2', b'', [('Host', H)], jar)
+            self.assertEqual(r_html.status, 200)
+            self.assertEqual(r_html.headers.get('Content-Type'), 'text/html; charset=utf-8')
+            self.assertEqual(r_html.headers.get('Content-Security-Policy'), WANT_CSP)
+            self.assertEqual(r_html.headers.get('Referrer-Policy'), 'no-referrer')
+            body = r_html.body.decode('utf-8')
+            self.assertIn('<span id="L2" class="ln hit">', body)
+            self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt;', body)
+            self.assertNotIn('<script>alert(1)</script>', body)
+
+            for bad in ('0', '-1', 'abc', '1&line=2', '99999999', '9' * 4301, '0' * 4301 + '1'):
+                r_bad = dh.call('GET', f'/api/terms/{sid}/file?path={qpath}&line={bad}', b'', [('Host', H)], jar)
+                self.assertEqual(r_bad.status, 400, bad[:24])
+
 
 if __name__ == '__main__':
     unittest.main()

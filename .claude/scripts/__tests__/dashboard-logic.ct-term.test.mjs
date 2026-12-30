@@ -9,7 +9,7 @@ import { JSDOM } from 'jsdom';
 const TERM_OSC52_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-osc52.js', import.meta.url), 'utf8');
 const TERM_SEARCH_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-search.js', import.meta.url), 'utf8');
 const STATUS_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-status.js', import.meta.url), 'utf8');
-const SRC = ['ct-term-links.js', 'ct-term.js'].map((file) =>
+const SRC = ['ct-term-links.js', 'ct-term-prefs.js', 'ct-term.js'].map((file) =>
   readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8')).join('\n');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
 const TERMINAL_FIND_SRC = readFileSync(new URL('../../dashboard/terminal-find.js', import.meta.url), 'utf8');
@@ -635,20 +635,20 @@ test('tmux cut OSC 8 links in older messages open beyond the first letter withou
     assert.deepEqual(click(4, 5), []);
 
     // Plain paths were inert without OSC 8, and must not take over URLs or non-files.
-    const route = path => [`/api/terms/ct-abc123/file?path=${encodeURIComponent(path)}`];
+    const route = (path, line) => [`/api/terms/ct-abc123/file?path=${encodeURIComponent(path)}${line ? `&line=${line}#L${line}` : ''}`];
     await write(`${ESC}[7;1Hreports/a.md /x/a.ts:12-20 (./b/c.html).\r\nand/or 12/26 https://example.com/reports/a.md`);
     assert.deepEqual(opened, []);
     assert.deepEqual(click(5, 6), route('reports/a.md'));
-    assert.deepEqual(click(25, 6), route('/x/a.ts'));
+    assert.deepEqual(click(25, 6), route('/x/a.ts', 12));
     assert.deepEqual(click(30, 6), route('./b/c.html'));
     assert.deepEqual(click(38, 6), []);
     assert.deepEqual(click(2, 7), []);
     assert.deepEqual(click(9, 7), []);
     assert.deepEqual(click(40, 7), ['https://example.com/reports/a.md']);
     await write(`${ESC}[9;78H../notes/a.md#L12 ~/x/y.js:12`);
-    assert.deepEqual(click(78, 8), route('../notes/a.md'));
-    assert.deepEqual(click(13, 9), route('../notes/a.md'));
-    assert.deepEqual(click(25, 9), route('~/x/y.js'));
+    assert.deepEqual(click(78, 8), route('../notes/a.md', 12));
+    assert.deepEqual(click(13, 9), route('../notes/a.md', 12));
+    assert.deepEqual(click(25, 9), route('~/x/y.js', 12));
 
     // Interior punctuation used to turn a path or a URL tail into a different file.
     const address = 'https://github.com/o/r/blob/main/app/(shop)/cart/page.tsx';
@@ -659,8 +659,8 @@ test('tmux cut OSC 8 links in older messages open beyond the first letter withou
 
     // A compiler column or grep text after the line number used to hide the path.
     await write('\r\nsrc/a.ts:12:5 src/a.ts:12:import x');
-    assert.deepEqual(click(4, 12), route('src/a.ts'));
-    assert.deepEqual(click(18, 12), route('src/a.ts'));
+    assert.deepEqual(click(4, 12), route('src/a.ts', 12));
+    assert.deepEqual(click(18, 12), route('src/a.ts', 12));
 
     // A wrapper can span words or several files. Each click must send just its own path.
     const lines = [
@@ -671,7 +671,7 @@ test('tmux cut OSC 8 links in older messages open beyond the first letter withou
     await write(`\r\n${lines.join('\r\n')}`);
     for (const [i, line] of lines.entries()) {
       for (const path of ['reports/a.md', 'reports/b.md', 'src/a.ts', 'a/b.md', 'c/d.md', 'one,two/a.test.ts']) {
-        if (line.includes(path)) assert.deepEqual(click(line.indexOf(path) + 2, 13 + i), route(path), line);
+        if (line.includes(path)) assert.deepEqual(click(line.indexOf(path) + 2, 13 + i), route(path, path === 'src/a.ts' ? 12 : null), line);
       }
     }
 
@@ -684,7 +684,7 @@ test('tmux cut OSC 8 links in older messages open beyond the first letter withou
     // Trailing punctuation hid both bare files and files with line numbers.
     await write('\r\nReading reports/a.md... src/a.ts:12... app/[...slug,rest]/page.tsx');
     assert.deepEqual(click(12, 23), route('reports/a.md'));
-    assert.deepEqual(click(34, 23), route('src/a.ts'));
+    assert.deepEqual(click(34, 23), route('src/a.ts', 12));
     assert.deepEqual(click(50, 23), route('app/[...slug,rest]/page.tsx'));
 
     // Quotes inside JSON and possessives hid links. An apostrophe inside a name must survive.
@@ -3022,4 +3022,194 @@ test('real vendored xterm.js reflow guard prevents negative buffer indices and p
   } finally {
     env.cleanup();
   }
+});
+
+// Bug it catches (#4502): SearchAddon onDidChangeResults events were dropped or leaked on dispose,
+// hiding live match counts from the Find strip.
+test('onSearchResults forwards SearchAddon result counts and disposes cleanly on unmount', async () => {
+  const env = makeEnv();
+  try {
+    let emitted = null;
+    let disposed = false;
+    class FakeSearchAddon {
+      activate() {}
+      dispose() {}
+      clearDecorations() {}
+      onDidChangeResults(cb) {
+        emitted = cb;
+        return { dispose() { disposed = true; } };
+      }
+      findNext() { emitted({ resultIndex: 2, resultCount: 12 }); return true; }
+      findPrevious() { emitted({ resultIndex: 1, resultCount: 12 }); return true; }
+    }
+    const adapter = env.makeAdapter({ SearchAddon: FakeSearchAddon });
+    await adapter.mount(env.host);
+    const seen = [];
+    const unsub = adapter.onSearchResults((ev) => seen.push(plain(ev)));
+    adapter.findNext('foo', {});
+    adapter.findPrevious('foo', {});
+    assert.deepEqual(seen, [
+      { resultIndex: 2, resultCount: 12 },
+      { resultIndex: 1, resultCount: 12 },
+    ]);
+    unsub();
+    adapter.findNext('foo', {});
+    assert.equal(seen.length, 2);
+    adapter.dispose();
+    assert.equal(disposed, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4502): desktop editing chords (Cmd+Backspace/Delete/Left/Right/Up/Down,
+// Ctrl+Enter, Ctrl+Shift+C) failed to emit expected sequences, scroll actions, or copy selection.
+test('installCustomKeys handles macOS and Linux editing chords including Kitty Cmd+Left/Right', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    const sent = [];
+    const copied = [];
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    let topCalls = 0;
+    let bottomCalls = 0;
+    term.scrollToTop = () => { topCalls += 1; };
+    term.scrollToBottom = () => { bottomCalls += 1; };
+    term.getSelection = () => 'picked';
+    adapter.onUserInput((d) => sent.push(d));
+    Object.defineProperty(env.window.navigator, 'platform', { configurable: true, value: 'MacIntel' });
+    // Re-mount on MacIntel with onCopySelection wired.
+    adapter.dispose();
+    const macAdapter = env.makeAdapter({ onCopySelection: (t) => copied.push(t) });
+    await macAdapter.mount(env.host);
+    const macTerm = env.terms[1];
+    macTerm.scrollToTop = () => { topCalls += 1; };
+    macTerm.scrollToBottom = () => { bottomCalls += 1; };
+    macTerm.getSelection = () => 'picked';
+    macAdapter.onUserInput((d) => sent.push(d));
+
+    const fire = (ev) => macTerm.customKeyHandler(Object.assign({ type: 'keydown', preventDefault() {} }, ev));
+    assert.equal(fire({ key: 'Backspace', metaKey: true }), false);
+    assert.equal(fire({ key: 'Delete', metaKey: true }), false);
+    assert.equal(fire({ key: 'ArrowLeft', metaKey: true }), false);
+    assert.equal(fire({ key: 'ArrowRight', metaKey: true }), false);
+    assert.equal(fire({ key: 'ArrowUp', metaKey: true }), false);
+    assert.equal(fire({ key: 'ArrowDown', metaKey: true }), false);
+    assert.equal(fire({ key: 'Enter', ctrlKey: true }), false);
+    assert.equal(fire({ key: 'C', ctrlKey: true, shiftKey: true }), false);
+    assert.deepEqual(sent, ['\x15', '\x0b', '\x01', '\x05', `${ESC}[13;5u`]);
+    assert.equal(topCalls, 1);
+    assert.equal(bottomCalls, 1);
+    assert.deepEqual(copied, ['picked']);
+
+    // Enable Kitty keyboard flags via CSI >1u and verify Cmd+Left/Right emit CSI H / CSI F.
+    sent.length = 0;
+    macTerm.triggerCsi('>', 'u', [1]);
+    fire({ key: 'ArrowLeft', metaKey: true });
+    fire({ key: 'ArrowRight', metaKey: true });
+    assert.deepEqual(sent, [`${ESC}[H`, `${ESC}[F`]);
+
+    // Reset terminal modes clears Kitty flags, modifyOtherKeys, and writes local reset seq only.
+    sent.length = 0;
+    const writesBefore = macTerm.writes.length;
+    assert.equal(macAdapter.resetTerminalModes(), true);
+    assert.deepEqual(sent, []);
+    assert.equal(macTerm.writes.length, writesBefore + 1);
+    const rawReset = macTerm.writes.at(-1);
+    const resetText = typeof rawReset === 'string' ? rawReset : new TextDecoder().decode(rawReset);
+    assert.match(resetText, /\x1b\[\?1000l.*\x1b\[\?1049l.*\x1b\[\?2004l.*\x1b\[\?2026l.*\x1b\[=0;1u\x1b\[>4;0m/);
+    fire({ key: 'ArrowLeft', metaKey: true });
+    assert.deepEqual(sent, ['\x01']);
+
+    macAdapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4502): getRecentContext failed to join soft-wrapped rows or exceeded the 800-row cap.
+test('getRecentContext joins soft-wrapped rows and caps output to requested row count', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    const rows = [
+      { text: 'older line', isWrapped: false },
+      { text: 'first ', isWrapped: false },
+      { text: 'part', isWrapped: true },
+      { text: 'next line', isWrapped: false },
+    ];
+    term.buffer = {
+      active: {
+        length: rows.length,
+        getLine: (i) => ({
+          isWrapped: rows[i].isWrapped,
+          translateToString: (trim) => (trim ? rows[i].text.trimEnd() : rows[i].text),
+        }),
+      },
+    };
+    assert.equal(adapter.getRecentContext(3), 'first part\nnext line');
+    assert.equal(adapter.getRecentContext(800), 'older line\nfirst part\nnext line');
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4502): applyPrefs failed to update cursor, contrast, option-as-meta, fontSize, palette,
+// copyOnSelect, or live LigaturesAddon toggle.
+test('applyPrefs updates mounted adapter options and toggles LigaturesAddon live', async () => {
+  const env = makeEnv();
+  try {
+    let ligCount = 0;
+    let ligDisposed = 0;
+    class FakeLigaturesAddon {
+      constructor() { ligCount += 1; }
+      activate() {}
+      dispose() { ligDisposed += 1; }
+    }
+    const adapter = env.makeAdapter({ LigaturesAddon: FakeLigaturesAddon });
+    await adapter.mount(env.host);
+    const term = env.terms[0];
+    adapter.applyPrefs({
+      palette: 'light',
+      fontSize: 18,
+      contrast: 'enhanced',
+      cursorStyle: 'bar',
+      cursorBlink: false,
+      ligatures: true,
+      copyOnSelect: true,
+      macOptionIsMeta: true,
+    });
+    assert.equal(term.options.fontSize, 18);
+    assert.equal(term.options.minimumContrastRatio, 4.5);
+    assert.equal(term.options.cursorStyle, 'bar');
+    assert.equal(term.options.cursorBlink, false);
+    assert.equal(term.options.macOptionIsMeta, true);
+    assert.equal(term.options.theme.background, '#fbfcfe');
+    assert.equal(term.options.theme.yellow, '#8a5a00');
+    assert.equal(ligCount, 1);
+    assert.equal(ligDisposed, 0);
+
+    adapter.applyPrefs({ ligatures: false });
+    assert.equal(ligDisposed, 1);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#4502): filePaths dropped line numbers on :line, :line-end, #L<line>, and (line,col).
+test('CT_TERM_LINKS.filePaths extracts positive line numbers from all supported suffixes', () => {
+  const window = {};
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/ct-term-links.js', import.meta.url), 'utf8'), { window });
+  const pick = (token) => [...window.CT_TERM_LINKS.filePaths(token)].map((m) => ({ filePath: m.filePath, line: m.line }));
+  assert.deepEqual(pick('.claude/dashboard/terminal.js:42'), [{ filePath: '.claude/dashboard/terminal.js', line: 42 }]);
+  assert.deepEqual(pick('/x/a.ts:12-20'), [{ filePath: '/x/a.ts', line: 12 }]);
+  assert.deepEqual(pick('../notes/a.md#L15'), [{ filePath: '../notes/a.md', line: 15 }]);
+  assert.deepEqual(pick('src/a.ts(7,3)'), [{ filePath: 'src/a.ts', line: 7 }]);
+  assert.deepEqual(pick('src/a.ts:0'), [{ filePath: 'src/a.ts', line: null }]);
+  assert.deepEqual(pick('reports/a.md'), [{ filePath: 'reports/a.md', line: null }]);
 });

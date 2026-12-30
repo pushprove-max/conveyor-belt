@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ui.js'), 'utf8');
+const PREFS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'parts', 'ct-term-prefs.js'), 'utf8');
 const CHROME_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-chrome.js'), 'utf8');
 const SETUP_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-research-setup.js'), 'utf8');
 const MODALS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-modals.js'), 'utf8');
@@ -17,12 +18,14 @@ const PASTE_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'term
 
 function loadUi() {
   const window = {};
+  new Function('window', PREFS_SRC)(window);
   new Function('window', SRC)(window);
   return window.DASH_TERM_UI;
 }
 
 function loadChrome() {
   const window = {};
+  new Function('window', PREFS_SRC)(window);
   new Function('window', SRC)(window);
   new Function('window', CHROME_SRC)(window);
   return window.DASH_TERM_CHROME;
@@ -235,22 +238,26 @@ test('termFontSizeForWidth, buildTermTheme, and readTermTheme derive responsive 
   assert.equal(ui.termFontSizeForWidth(701), 15);
   assert.equal(ui.termFontSizeForWidth(700), 12);
   assert.equal(ui.termFontSizeForWidth(390), 12);
-  assert.deepEqual(ui.buildTermTheme('#0b0e14', '#e6ebf4'), {
-    background: '#0b0e14',
-    foreground: '#e6ebf4',
-    cursor: '#e6ebf4',
-    cursorAccent: '#0b0e14',
-    selectionBackground: '#e6ebf4',
-    selectionForeground: '#0b0e14',
-  });
-  assert.deepEqual(ui.buildTermTheme(' #fbfcfe ', ' #171c26 '), {
-    background: '#fbfcfe',
-    foreground: '#171c26',
-    cursor: '#171c26',
-    cursorAccent: '#fbfcfe',
-    selectionBackground: '#171c26',
-    selectionForeground: '#fbfcfe',
-  });
+  const darkTheme = ui.buildTermTheme('#0b0e14', '#e6ebf4');
+  assert.equal(darkTheme.background, '#0b0e14');
+  assert.equal(darkTheme.foreground, '#e6ebf4');
+  assert.equal(darkTheme.cursor, '#e6ebf4');
+  assert.equal(darkTheme.cursorAccent, '#0b0e14');
+  assert.equal(darkTheme.selectionBackground, '#e6ebf4');
+  assert.equal(darkTheme.selectionForeground, '#0b0e14');
+  assert.equal(darkTheme.yellow, '#f3c46c');
+  assert.equal(darkTheme.cyan, '#72d5e8');
+  assert.equal(darkTheme.green, '#74dfa3');
+  const lightTheme = ui.buildTermTheme(' #fbfcfe ', ' #171c26 ');
+  assert.equal(lightTheme.background, '#fbfcfe');
+  assert.equal(lightTheme.foreground, '#171c26');
+  assert.equal(lightTheme.cursor, '#171c26');
+  assert.equal(lightTheme.cursorAccent, '#fbfcfe');
+  assert.equal(lightTheme.selectionBackground, '#171c26');
+  assert.equal(lightTheme.selectionForeground, '#fbfcfe');
+  assert.equal(lightTheme.yellow, '#8a5a00');
+  assert.equal(lightTheme.cyan, '#0e7490');
+  assert.equal(lightTheme.green, '#067647');
   assert.equal(ui.buildTermTheme('', '#e6ebf4'), null);
   assert.equal(ui.buildTermTheme('#0b0e14', '   '), null);
   const fakeDoc = { documentElement: { tag: 'html' } };
@@ -266,14 +273,7 @@ test('termFontSizeForWidth, buildTermTheme, and readTermTheme derive responsive 
       };
     },
   };
-  assert.deepEqual(ui.readTermTheme(fakeDoc, fakeWin), {
-    background: '#0b0e14',
-    foreground: '#e6ebf4',
-    cursor: '#e6ebf4',
-    cursorAccent: '#0b0e14',
-    selectionBackground: '#e6ebf4',
-    selectionForeground: '#0b0e14',
-  });
+  assert.deepEqual(ui.readTermTheme(fakeDoc, fakeWin), darkTheme);
   assert.equal(ui.readTermTheme(fakeDoc, { getComputedStyle: () => ({ getPropertyValue: () => '' }) }), null);
 
   // readTermFontFamily prefers computed .gcanvas fontFamily, ignores unresolved var(), and falls back to --mono.
@@ -843,5 +843,41 @@ test('Research lane setup helpers handle default, registered, exception, and con
   assert.deepEqual(modals.choiceSummaryFor(dirtyState, 'fresh', 'claude'), {
     title: 'Choose a new Research lane folder',
     desc: 'Leaves /srv/old-wt untouched, registers a new folder beside fresh, and saves your choice on this machine. Commits nothing to fresh.',
+  });
+});
+
+// Bug it catches (#4502): Shift+Insert failed to trigger clipboard paste, or CT_TERM_PREFS accepted
+// out-of-range font sizes or invalid enum values.
+test('pasteShortcutAction handles Shift+Insert and CT_TERM_PREFS clamps and validates prefs', () => {
+  const window = {};
+  new Function('window', PREFS_SRC)(window);
+  new Function('window', PASTE_SRC)(window);
+  const paste = window.DASH_TERM_PASTE;
+  const prefs = window.CT_TERM_PREFS;
+  assert.equal(paste.pasteShortcutAction({ type: 'keydown', key: 'Insert', shiftKey: true }, false), 'clipboard');
+  assert.equal(paste.pasteShortcutAction({ type: 'keydown', key: 'Insert', shiftKey: true }, true), 'clipboard');
+  assert.equal(paste.pasteShortcutAction({ type: 'keydown', key: 'Insert', ctrlKey: true, shiftKey: true }, false), null);
+  assert.equal(prefs.clampFontSize(8), 11);
+  assert.equal(prefs.clampFontSize(30), 22);
+  assert.equal(prefs.clampFontSize(16.4), 16);
+  assert.equal(prefs.clampFontSize('bad'), null);
+  assert.deepEqual(prefs.normalizePrefs({
+    palette: 'neon',
+    fontSize: 99,
+    contrast: 'ultra',
+    cursorStyle: 'triangle',
+    cursorBlink: 'yes',
+    ligatures: 1,
+    copyOnSelect: 'true',
+    macOptionIsMeta: 1,
+  }), {
+    palette: 'follow',
+    fontSize: 22,
+    contrast: 'standard',
+    cursorStyle: 'block',
+    cursorBlink: true,
+    ligatures: false,
+    copyOnSelect: false,
+    macOptionIsMeta: false,
   });
 });

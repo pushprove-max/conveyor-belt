@@ -55,6 +55,7 @@ test('WebGL skips a coarse primary pointer but still loads with a mouse on a tou
       w.eval(read('parts/ct-term-osc52.js'));
       w.eval(read('parts/ct-term-search.js'));
       w.eval(read('parts/ct-term-links.js'));
+      w.eval(read('parts/ct-term-prefs.js'));
       w.eval(read('parts/ct-term.js'));
     },
   });
@@ -877,18 +878,10 @@ test('terminal mounts with active CSS theme and responsive fontSize, syncs on th
     await settle();
 
     assert.equal(adapters.length, 1);
-    assert.deepEqual(JSON.parse(JSON.stringify(adapters[0].mountOpts.terminalOptions)), {
-      fontSize: 12,
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      theme: {
-        background: '#0b0e14',
-        foreground: '#e6ebf4',
-        cursor: '#e6ebf4',
-        cursorAccent: '#0b0e14',
-        selectionBackground: '#e6ebf4',
-        selectionForeground: '#0b0e14',
-      },
-    });
+    const mountOpts = JSON.parse(JSON.stringify(adapters[0].mountOpts.terminalOptions));
+    assert.equal(mountOpts.fontSize, 12);
+    assert.equal(mountOpts.fontFamily, 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace');
+    assert.deepEqual(mountOpts.theme, JSON.parse(JSON.stringify(w.CT_TERM_PREFS.buildTheme('', '', 'dark'))));
     assert.ok(adapters[0].fitCalls >= 1, 'adapter refits immediately after mount even before WS open');
 
     // Board theme toggle via conveyor-board-layout-2 storage event updates data-theme and pushes light CSS tokens.
@@ -896,14 +889,10 @@ test('terminal mounts with active CSS theme and responsive fontSize, syncs on th
     w.dispatchEvent(new w.StorageEvent('storage', { key: 'conveyor-board-layout-2', storageArea: w.localStorage }));
     await settle();
     assert.equal(doc.documentElement.dataset.theme, 'light');
-    assert.deepEqual(JSON.parse(JSON.stringify(adapters[0].themeCalls.at(-1))), {
-      background: '#fbfcfe',
-      foreground: '#171c26',
-      cursor: '#171c26',
-      cursorAccent: '#fbfcfe',
-      selectionBackground: '#171c26',
-      selectionForeground: '#fbfcfe',
-    });
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(adapters[0].themeCalls.at(-1))),
+      JSON.parse(JSON.stringify(w.CT_TERM_PREFS.buildTheme('', '', 'light'))),
+    );
 
     // Resizing from phone (390px) to desktop (1280px) switches fontSize to 15 and refits.
     const fitsBefore = adapters[0].fitCalls;

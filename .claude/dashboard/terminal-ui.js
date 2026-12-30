@@ -154,17 +154,7 @@
   }
 
   function buildTermTheme(bg, fg) {
-    const background = typeof bg === 'string' ? bg.trim() : '';
-    const foreground = typeof fg === 'string' ? fg.trim() : '';
-    if (!background || !foreground) return null;
-    return {
-      background,
-      foreground,
-      cursor: foreground,
-      cursorAccent: background,
-      selectionBackground: foreground,
-      selectionForeground: background,
-    };
+    return window.CT_TERM_PREFS.buildTheme(bg, fg);
   }
 
   function readTermTheme(doc, win) {
@@ -500,6 +490,7 @@
     els.btnSplit.setAttribute('aria-pressed', String(splitOn));
     syncTouchBar(ctx);
     window.DASH_TERM_FIND.syncFindUi(ctx);
+    if (typeof ctx.actions.syncMoreMenu === 'function') ctx.actions.syncMoreMenu();
     const hasAttach = Boolean(session && entry && typeof session.attachCommand === 'string' && session.attachCommand);
     els.btnSbarAttach.hidden = !hasAttach;
     els.btnSbarDisconnect.hidden = !connected;
@@ -577,6 +568,7 @@
     if (!state.unlocked || !session) return;
     clearTouchSelection(ctx);
     if (els.sendkeyMenu.open) setSendkeyOpen(els, false);
+    if (typeof actions.closeMenus === 'function') actions.closeMenus();
     ui.historyOpen = true;
     els.historyOv.hidden = false;
     actions.syncPanesInert();
@@ -593,6 +585,7 @@
     if (!bytes || !isEntryConnected(entry)) return;
     ctx.actions.sendWsJson(entry, { type: 'userInput', data: bytes });
     setSendkeyOpen(ctx.els, false);
+    if (typeof ctx.actions.closeMenus === 'function') ctx.actions.closeMenus();
     ctx.actions.focusEntry(entry);
   }
 
@@ -759,6 +752,7 @@
       closeHistory(ctx, true);
       return true;
     }
+    if (typeof ctx.actions.handleExtraEscape === 'function' && ctx.actions.handleExtraEscape()) return true;
     if (window.DASH_TERM_FIND.handleEscape(ctx)) return true;
     return false;
   }
@@ -892,6 +886,9 @@
       searchQuery: '',
       searchCase: false,
       searchRegex: false,
+      searchResultsUnsub: null,
+      searchInvalidRegex: false,
+      searchResultReceived: false,
       endSessionId: null,
       pasteSessionId: null,
       killingIds: new Set(),
@@ -921,6 +918,7 @@
       handleEscape: () => handleEscape(ctx),
       handleFindShortcut: (ev) => window.DASH_TERM_FIND.handleShortcut(ctx, ev),
       handlePasteShortcut: (ev) => window.DASH_TERM_PASTE.handlePasteShortcut(ctx, ev),
+      pasteClipboard: () => window.DASH_TERM_PASTE.handleTouchPaste(ctx),
       isHistoryOpen: () => ctx.ui.historyOpen,
       isKeyboardOpen: () => ctx.ui.keyboardOpen,
       historySessionId: () => ctx.ui.historySessionId,

@@ -25,6 +25,7 @@
       window.DASH_TERM_MODALS.collectPolicyEls(byId),
       window.DASH_TERM_MODALS.collectTakeoverEls(byId),
       window.DASH_TERM_PULSE.collectPulseEls(byId),
+      window.DASH_TERM_DISPLAY.collectAllEls(byId),
     );
   }
 
@@ -35,6 +36,7 @@
   let termChrome = null;
   let termModals = null;
   let termPulse = null;
+  let termDesktop = null;
   const { loadTerms, invalidate, lock, syncPolling } = window.DASH_TERM_STATUS.watchTerms(
     state, fetchJson, readTerms, rows => termChrome.updateActivity(rows), () => termChrome.syncNotice(),
   );
@@ -326,7 +328,7 @@
       return Promise.resolve(false);
     }
     const session = state.sessions.find((s) => s.id === entry.id);
-    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: document, sessionId: entry.id, sessionHost: session && session.host, onPasteShortcut: (ev) => termUi.handlePasteShortcut(ev), onNotice: (text, sticky) => { if (entry.id === state.activeId) showNotice(text, null, Boolean(sticky)); } });
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: document, sessionId: entry.id, sessionHost: session && session.host, onPasteShortcut: (ev) => termUi.handlePasteShortcut(ev), onCopySelection: (t) => window.DASH_TERM_PASTE.writeClipboardText(t), onNotice: (text, sticky) => { if (entry.id === state.activeId) showNotice(text, null, Boolean(sticky)); } });
     const promise = (async () => {
       let dims;
       try {
@@ -511,6 +513,7 @@
   }
 
   function closeAllTabs() {
+    if (termDesktop) termDesktop.closeMenus();
     state.railDrag = state.railSave = state.railPosting = null;
     document.getElementById('rail-result').textContent = '';
     switchActive(state, null, state.unloading ? 'unload' : 'lock', activeHooks());
@@ -710,25 +713,10 @@
     fitVisibleEntries();
   }
 
-  function handleRailKeydown(ev) {
-    if (ev.key === 'Escape') {
-      ev.preventDefault();
-      setRailSheetOpen(false);
-      return;
-    }
-    if (ev.key !== 'Tab') return;
-    const buttons = els.srail.querySelectorAll('button:enabled:not(#btn-rail-hide)');
-    const first = buttons[0];
-    const last = buttons[buttons.length - 1];
-    if (document.activeElement === (ev.shiftKey ? first : last)) {
-      ev.preventDefault();
-      focusQuiet(ev.shiftKey ? last : first);
-    }
-  }
-
   function handleKeydown(ev) {
-    if (state.railOpener && !state.openModal) return handleRailKeydown(ev);
+    if (state.railOpener && !state.openModal) return termChrome.handleRailKeydown(ev);
     if (termChrome.handleFocusEscape(ev)) return;
+    if (termDesktop && termDesktop.handleZoomShortcut(ev)) return;
     if (termUi && termUi.handleFindShortcut(ev)) return;
     if (termUi && termUi.handleCtrlKeydown(ev)) return;
     if (ev.key === 'Escape' && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
@@ -895,7 +883,14 @@
       isStartingFresh: (session) => termModals.isStartingFresh(session),
       startFreshForeman: (session) => termModals.startFreshForeman(session),
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
+      syncMoreMenu: () => { if (termDesktop) termDesktop.syncMoreMenu(); },
+      closeMenus: () => { if (termDesktop) termDesktop.closeMenus(); },
+      handleExtraEscape: () => Boolean(termDesktop && termDesktop.handleEscape()),
     },
+  });
+  termDesktop = window.DASH_TERM_DISPLAY.attachDesktop({
+    els, state,
+    actions: { setText, showNotice, focusQuiet, focusEntry, focusSplitPane, fitVisibleEntries, pasteClipboard: () => { if (termUi) termUi.pasteClipboard(); }, isHistoryOpen: () => Boolean(termUi && termUi.isHistoryOpen()), isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()), shouldFocusTerminal: () => (termUi ? termUi.shouldFocusTerminal() : !window.DASH_TERM_UI.isTouchViewport(window)) },
   });
   termPulse = window.DASH_TERM_PULSE.createTermPulse({
     els,

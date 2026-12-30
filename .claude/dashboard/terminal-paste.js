@@ -86,6 +86,7 @@
 
   function pasteShortcutAction(ev, isMac) {
     if (!ev || ev.type !== 'keydown' || ev.isComposing) return null;
+    if (ev.key === 'Insert' && ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey) return 'clipboard';
     if (!ev.ctrlKey || ev.altKey || ev.metaKey) return null;
     const key = typeof ev.key === 'string' ? ev.key.toLowerCase() : '';
     if (key !== 'v') return null;

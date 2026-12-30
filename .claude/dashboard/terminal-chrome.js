@@ -611,41 +611,20 @@
     }
   }
 
-  function themeKeyOf(theme) {
-    return theme ? `${theme.background}|${theme.foreground}` : '';
-  }
-
   function mountOptions(entry) {
-    const opts = { fontSize: window.DASH_TERM_UI.termFontSizeForWidth(window.innerWidth) };
-    const fontFamily = window.DASH_TERM_UI.readTermFontFamily(document, window, entry && entry.canvas);
-    if (fontFamily) opts.fontFamily = fontFamily;
-    const theme = window.DASH_TERM_UI.readTermTheme(document, window);
-    if (theme) opts.theme = theme;
-    if (entry) entry.themeKey = themeKeyOf(theme);
-    return opts;
+    return window.DASH_TERM_DISPLAY.resolveMountOptions(entry, document, window);
   }
 
   function syncAdapterTheme(entry, theme) {
-    if (!entry || !entry.adapter || typeof entry.adapter.setTheme !== 'function') return;
-    const next = theme !== undefined ? theme : window.DASH_TERM_UI.readTermTheme(document, window);
-    if (!next) return;
-    const key = themeKeyOf(next);
-    if (entry.themeKey === key) return;
-    entry.themeKey = key;
-    entry.adapter.setTheme(next);
+    window.DASH_TERM_DISPLAY.syncThemeForEntry(entry, document, window, theme);
   }
 
   function syncAdaptersTheme(ctx) {
-    const theme = window.DASH_TERM_UI.readTermTheme(document, window);
-    if (!theme) return;
-    for (const entry of ctx.state.tabs.values()) syncAdapterTheme(entry, theme);
+    window.DASH_TERM_DISPLAY.syncThemeForAll(ctx.state.tabs, document, window);
   }
 
   function syncAdaptersFontSize(ctx) {
-    const size = window.DASH_TERM_UI.termFontSizeForWidth(window.innerWidth);
-    for (const entry of ctx.state.tabs.values()) {
-      if (entry.adapter && typeof entry.adapter.setFontSize === 'function') entry.adapter.setFontSize(size);
-    }
+    window.DASH_TERM_DISPLAY.syncFontSizeForAll(ctx.state.tabs, window);
   }
 
   function watchTheme(ctx) {
@@ -909,6 +888,22 @@
     };
   }
 
+  function handleRailKeydown(ctx, ev) {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      ctx.actions.setRailSheetOpen(false);
+      return;
+    }
+    if (ev.key !== 'Tab') return;
+    const buttons = ctx.els.srail.querySelectorAll('button:enabled:not(#btn-rail-hide)');
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    if (document.activeElement === (ev.shiftKey ? first : last)) {
+      ev.preventDefault();
+      ctx.actions.focusQuiet(ev.shiftKey ? last : first);
+    }
+  }
+
   function handleFocusEscape(ctx, ev) {
     const { els, state, actions } = ctx;
     const kind = focusEscapeKey(ev);
@@ -964,6 +959,7 @@
       isVisible,
       restoreTermFocus: (fallbackEl) => restoreTermFocus(ctx, fallbackEl),
       handleParentMessage: (ev) => handleParentMessage(ctx, ev),
+      handleRailKeydown: (ev) => handleRailKeydown(ctx, ev),
       handleFocusEscape: (ev) => handleFocusEscape(ctx, ev),
     };
   }

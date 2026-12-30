@@ -26,7 +26,7 @@
   const LINK_URL_REGEX = /(https?|HTTPS?|file|FILE):[/]{2}[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/;
   const TOUCH_SCROLL_MAX_STEPS = 10;
   const MAX_KITTY_STACK = 16;
-  const PREFS_STORE_KEY = 'conveyor-terminal-prefs-1';
+  const TERM_PREFS = window.CT_TERM_PREFS;
   const TERM_OSC52 = window.CT_TERM_OSC52;
   const MAX_OSC52_BYTES = TERM_OSC52.MAX_OSC52_BYTES;
   const TERM_SEARCH = window.CT_TERM_SEARCH;
@@ -84,8 +84,10 @@
     return terminalFileUrl(sessionId, filePath);
   }
 
-  function terminalFileUrl(sessionId, filePath) {
-    return sessionId && `/api/terms/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(filePath)}`;
+  function terminalFileUrl(sessionId, filePath, line) {
+    if (!sessionId) return null;
+    const base = `/api/terms/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(filePath)}`;
+    return Number.isInteger(line) && line > 0 ? `${base}&line=${line}#L${line}` : base;
   }
 
   function safeLinkUrl(raw, state) {
@@ -99,12 +101,12 @@
     return parsed.href;
   }
 
-  function openSafeLink(state, ev, rawUri, filePath) {
+  function openSafeLink(state, ev, rawUri, filePath, line) {
     if (state.disposed || ev?.button > 0 || ev?.shiftKey) return;
     // Ignore xterm's own activation after dragging back onto a link.
     if (ev?.type === 'mouseup' && !ev.sourceCapabilities?.firesTouchEvents) return;
     if (state.term && typeof state.term.hasSelection === 'function' && state.term.hasSelection()) return;
-    const safeHref = filePath ? terminalFileUrl(state.sessionId, filePath) : safeLinkUrl(rawUri, state);
+    const safeHref = filePath ? terminalFileUrl(state.sessionId, filePath, line) : safeLinkUrl(rawUri, state);
     if (!safeHref) return;
     state.win.open(safeHref, '_blank', LINK_WINDOW_FEATURES);
   }
@@ -139,15 +141,13 @@
     };
   }
 
-  function readLigaturesPref(win) {
-    try {
-      const raw = win && win.localStorage && win.localStorage.getItem(PREFS_STORE_KEY);
-      if (!raw) return false;
-      const parsed = JSON.parse(raw);
-      return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.ligatures === true);
-    } catch {
-      return false;
-    }
+  function copyCurrentSelection(state) {
+    const text = getSelectionAdapter(state);
+    if (!text) return false;
+    if (typeof state.onCopySelection === 'function') { state.onCopySelection(text); return true; }
+    const clip = state.win && state.win.navigator && state.win.navigator.clipboard;
+    if (clip && typeof clip.writeText === 'function') { Promise.resolve(clip.writeText(text)).catch(() => {}); return true; }
+    return false;
   }
 
   function normalizeProgress(raw) {
@@ -312,11 +312,23 @@
 
   function installCustomKeys(state, term) {
     if (typeof term.attachCustomKeyEventHandler !== 'function') return;
+    const isMac = TERM_PREFS.isMacPlatform(state.win);
     term.attachCustomKeyEventHandler((ev) => {
       if (!ev || ev.type !== 'keydown') return true;
       if (ev.key === 'Enter' && ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.isComposing) {
         if (typeof ev.preventDefault === 'function') ev.preventDefault();
         notifySet(state.inputListeners, shiftEnterSequence(state));
+        return false;
+      }
+      const kittyFlags = state.kittyStack.length > 0 ? state.kittyStack[state.kittyStack.length - 1] : 0;
+      const chord = TERM_PREFS.editingKeySequence(ev, kittyFlags, isMac);
+      if (chord) {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (chord.type === 'input') notifySet(state.inputListeners, chord.data);
+        else if (chord.type === 'scroll') {
+          if (chord.to === 'top' && typeof term.scrollToTop === 'function') term.scrollToTop();
+          else if (chord.to === 'bottom' && typeof term.scrollToBottom === 'function') term.scrollToBottom();
+        } else if (chord.type === 'copy') copyCurrentSelection(state);
         return false;
       }
       if (state.onPasteShortcut) return state.onPasteShortcut(ev);
@@ -463,14 +475,21 @@
       });
       if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
     }
+    if (typeof term.onSelectionChange === 'function') {
+      const sub = term.onSelectionChange(() => {
+        if (!state.disposed && state.copyOnSelect) copyCurrentSelection(state);
+      });
+      if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
+    }
   }
 
-  function buildTermOptions(state, dims, opts, useLigatures) {
+  function buildTermOptions(state, dims, opts, prefs, useLigatures, hasStoredBlink) {
     const allowed = opts && opts.terminalOptions;
     const base = allowed && typeof allowed === 'object' ? Object.assign({}, allowed) : {};
     base.cursorBlink = typeof base.cursorBlink === 'boolean' ? base.cursorBlink : true;
     base.scrollback = SCROLLBACK_LINES;
     base.macOptionClickForcesSelection = true;
+    TERM_PREFS.applyPrefsToOptions(base, prefs, hasStoredBlink);
     base.cols = dims.cols;
     base.rows = dims.rows;
     if (useLigatures && typeof base.allowProposedApi !== 'boolean') {
@@ -517,6 +536,7 @@
     for (const sub of state.disposables.splice(0)) disposeOne(sub);
     disposeWebgl(state);
     disposeOne(imageAddon);
+    TERM_SEARCH.disposeSearchResults(state);
     if (searchAddon && typeof searchAddon.clearDecorations === 'function') searchAddon.clearDecorations();
     disposeOne(searchAddon);
     disposeOne(ligaturesAddon);
@@ -651,6 +671,8 @@
     if (runtime.SearchAddon) {
       addons.searchAddon = new runtime.SearchAddon();
       loadAddon(term, addons.searchAddon);
+      state.searchAddon = addons.searchAddon;
+      TERM_SEARCH.attachSearchResults(state);
     }
     addons.imageAddon = loadImageAddon(runtime, term);
   }
@@ -661,8 +683,11 @@
     if (opts && typeof opts.onBackpressure === 'function') state.onBackpressure = opts.onBackpressure;
     const runtime = loadRuntime(state.deps, state.win);
     const dims = clampDims(opts && opts.cols, opts && opts.rows, DEFAULT_COLS, DEFAULT_ROWS);
-    const useLigatures = readLigaturesPref(state.win) && typeof runtime.LigaturesAddon === 'function';
-    const termOpts = buildTermOptions(state, dims, opts, useLigatures);
+    const { prefs, hasCursorBlink } = TERM_PREFS.readPrefsWithMeta(state.win);
+    state.LigaturesAddon = runtime.LigaturesAddon;
+    state.copyOnSelect = prefs.copyOnSelect;
+    const useLigatures = prefs.ligatures && typeof runtime.LigaturesAddon === 'function';
+    const termOpts = buildTermOptions(state, dims, opts, prefs, useLigatures, hasCursorBlink);
     if (runtime.Unicode11Addon || runtime.SearchAddon) termOpts.allowProposedApi = true;
     const term = new runtime.Terminal(termOpts);
     const addons = { fitAddon: null, webLinksAddon: null, unicode11Addon: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null, programStatusAddon: null };
@@ -671,7 +696,7 @@
       wireTerminal(state, term);
       state.touchSelect = mountTouchSelection(state, term, el);
       loadAddons(state, term, runtime, addons, useLigatures);
-      window.CT_TERM_LINKS.install(state, term, trackDomListener, openSafeLink, focusAdapter);
+      window.CT_TERM_LINKS.install(state, term, trackDomListener, openSafeLink, focusAdapter, safeLinkUrl, terminalFileUrl);
       if (opts?.webgl !== false) loadWebglAddon(state, term, runtime.WebglAddon);
       state.term = term;
       trackDomListener(state, term.textarea, 'blur', () => { if (!state.disposed) notifySet(state.blurListeners); });
@@ -859,6 +884,7 @@
     state.progressListeners.clear();
     state.programStatusListeners.clear();
     state.blurListeners.clear();
+    state.searchResultListeners.clear();
     cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon, state.imageAddon, state.ligaturesAddon, state.progressAddon, state.programStatusAddon);
   }
 
@@ -879,8 +905,9 @@
       encode: deps && typeof deps.encode === 'function' ? deps.encode : null,
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
       onPasteShortcut: deps && typeof deps.onPasteShortcut === 'function' ? deps.onPasteShortcut : null,
+      onCopySelection: deps && typeof deps.onCopySelection === 'function' ? deps.onCopySelection : null,
       onNotice: deps && typeof deps.onNotice === 'function' ? deps.onNotice : null,
-      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null,
+      term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, searchResultsSub: null, imageAddon: null, ligaturesAddon: null, LigaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null, copyOnSelect: false, getLinkAtEvent: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,
       pendingUserInput: false, inputMode: '',
@@ -889,7 +916,7 @@
       touch: { timer: null, id: null, active: false, scrolling: false, tapClear: false, startX: 0, startY: 0, lastScrollY: 0 },
       touchSelect: null,
       queue: [], disposables: [], domListeners: [],
-      inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(), programStatusListeners: new Set(), blurListeners: new Set(),
+      inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(), programStatusListeners: new Set(), blurListeners: new Set(), searchResultListeners: new Set(),
     };
   }
 
@@ -924,6 +951,13 @@
       findNext: (query, opts) => TERM_SEARCH.runSearch(state, 'findNext', query, opts),
       findPrevious: (query, opts) => TERM_SEARCH.runSearch(state, 'findPrevious', query, opts),
       clearSearch: () => TERM_SEARCH.clearSearchAdapter(state),
+      onSearchResults: (cb) => addListener(state, state.searchResultListeners, cb),
+      applyPrefs: (prefs) => TERM_PREFS.applyPrefsLive(state, prefs, { tryLoadLigatures, disposeOne }),
+      selectAll: () => { if (!state.disposed && state.term?.selectAll) state.term.selectAll(); },
+      getRecentContext: (maxRows) => (state.disposed || !state.term ? '' : TERM_PREFS.getRecentContext(state.term, maxRows)),
+      clearScrollback: () => { if (!state.disposed && state.term?.clear) state.term.clear(); },
+      resetTerminalModes: () => TERM_PREFS.resetTerminalModes(state),
+      getLinkAtEvent: (ev) => (state.getLinkAtEvent ? state.getLinkAtEvent(ev) : null),
       focus: () => focusAdapter(state),
       focusQuiet: () => focusAdapter(state),
       blur: () => blurAdapter(state),

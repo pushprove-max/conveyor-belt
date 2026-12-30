@@ -27,6 +27,7 @@
 <script defer src="/parts/ct-notify-rules.js"></script>
 <script defer src="/terminal-touchselect.js"></script>
 <script defer src="/parts/ct-term-links.js"></script>
+<script defer src="/parts/ct-term-prefs.js"></script>
 <script defer src="/parts/ct-term.js"></script>
 <script defer src="/terminal-state.js"></script>
 <script defer src="/terminal-ws.js"></script>
@@ -38,6 +39,8 @@
 <script defer src="/terminal-ui.js"></script>
 <script defer src="/terminal-status.js"></script>
 <script defer src="/terminal-chrome.js"></script>
+<script defer src="/terminal-display.js"></script>
+<script defer src="/terminal-context.js"></script>
 <script defer src="/terminal-research-setup.js"></script>
 <script defer src="/terminal-modals.js"></script>
 <script defer src="/terminal-pulse.js"></script>
@@ -78,29 +81,40 @@
     </nav>
 
     <div class="tbar-right">
-      <button type="button" class="tbtn" id="btn-alerts" aria-pressed="false" title="Show browser alerts when a terminal needs input" hidden>Alerts</button>
       <button type="button" class="tbtn btn-find" id="btn-find" aria-controls="find-bar" aria-expanded="false" disabled>Find</button>
       <button type="button" class="tbtn btn-upload" id="btn-upload" disabled>Upload</button>
       <input type="file" id="term-upload-input" multiple hidden>
       <button type="button" class="tbtn btn-hist" id="btn-history" aria-pressed="false" disabled>History</button>
-      <details class="sendkey hide-phone" id="sendkey-menu">
-        <summary class="tbtn" id="sendkey-summary" aria-controls="sendkey-list" aria-expanded="false" aria-disabled="true">Send key ▾</summary>
-        <div class="sendkey-menu" id="sendkey-list">
-          <button type="button" class="sendkey-btn" data-key="Ctrl+W" disabled>Ctrl+W</button>
-          <button type="button" class="sendkey-btn" data-key="Ctrl+T" disabled>Ctrl+T</button>
-          <button type="button" class="sendkey-btn" data-key="Ctrl+N" disabled>Ctrl+N</button>
-          <button type="button" class="sendkey-btn" data-key="Ctrl+C" disabled>Ctrl+C</button>
-          <button type="button" class="sendkey-btn" data-key="Ctrl+D" disabled>Ctrl+D</button>
-          <button type="button" class="sendkey-btn" data-key="Ctrl+L" disabled>Ctrl+L</button>
-          <button type="button" class="sendkey-btn" data-key="Ctrl+V" disabled>Ctrl+V</button>
-          <button type="button" class="sendkey-btn" data-key="Ctrl+Z" disabled>Ctrl+Z</button>
-          <button type="button" class="sendkey-btn" data-key="Esc" disabled>Esc</button>
+      <button type="button" class="tbtn btn-split hide-phone" id="btn-split" aria-pressed="false" disabled>Split</button>
+      <button type="button" class="tbtn btn-display" id="btn-display" aria-controls="display-popover" aria-expanded="false">Display</button>
+      <details class="more-menu" id="more-menu">
+        <summary class="tbtn" id="more-summary" aria-controls="more-list" aria-expanded="false">More ▾</summary>
+        <div class="more-popover" id="more-list">
+          <details class="sendkey more-sub" id="sendkey-menu">
+            <summary class="mitem" id="sendkey-summary" aria-controls="sendkey-list" aria-expanded="false" aria-disabled="true"><span>Send key</span> <span>▸</span></summary>
+            <div class="sendkey-menu" id="sendkey-list">
+              <button type="button" class="sendkey-btn" data-key="Ctrl+W" disabled>Ctrl+W</button>
+              <button type="button" class="sendkey-btn" data-key="Ctrl+T" disabled>Ctrl+T</button>
+              <button type="button" class="sendkey-btn" data-key="Ctrl+N" disabled>Ctrl+N</button>
+              <button type="button" class="sendkey-btn" data-key="Ctrl+C" disabled>Ctrl+C</button>
+              <button type="button" class="sendkey-btn" data-key="Ctrl+D" disabled>Ctrl+D</button>
+              <button type="button" class="sendkey-btn" data-key="Ctrl+L" disabled>Ctrl+L</button>
+              <button type="button" class="sendkey-btn" data-key="Ctrl+V" disabled>Ctrl+V</button>
+              <button type="button" class="sendkey-btn" data-key="Ctrl+Z" disabled>Ctrl+Z</button>
+              <button type="button" class="sendkey-btn" data-key="Esc" disabled>Esc</button>
+            </div>
+          </details>
+          <button type="button" class="mitem" id="btn-alerts" aria-pressed="false" title="Show browser alerts when a terminal needs input" hidden><span>Alerts</span></button>
+          <div class="msep"></div>
+          <button type="button" class="mitem" id="btn-more-copy-id" disabled><span>Copy session ID</span></button>
+          <button type="button" class="mitem" id="btn-more-copy-attach" disabled><span>Copy attach command</span></button>
+          <button type="button" class="mitem" id="btn-more-reset" disabled><span>Reset terminal</span></button>
+          <div class="msep"></div>
+          <button type="button" class="mitem" id="btn-policy"><span>Policy</span></button>
         </div>
       </details>
-      <button type="button" class="tbtn btn-split hide-phone" id="btn-split" aria-pressed="false" disabled>Split</button>
       <button type="button" class="tbtn btn-pulse" id="btn-pulse" aria-controls="pulse-pane" aria-expanded="false" title="Toggle Pulse dock">Pulse</button>
       <a class="tbtn btn-popout" id="btn-popout" href="/terminal" target="_blank" rel="noopener" title="Open Terminal in a new tab" aria-label="Open Terminal in a new tab" hidden>Pop out ↗</a>
-      <button type="button" class="tbtn" id="btn-policy">Policy</button>
       <button type="button" class="tbtn" id="btn-lock-toggle">Unlock</button>
     </div>
   </header>
@@ -145,16 +159,57 @@
           <a class="btn" id="btn-empty-login" href="/login?next=%2Fterminal" hidden>Log in</a>
         </div>
       </div>
-      <div class="pane-host" id="pane-host" hidden></div>
       <div class="find-bar" id="find-bar" role="search" aria-label="Find in terminal" hidden>
         <input class="history-search find-input" id="find-input" type="search" placeholder="Find…" aria-label="Find in terminal" autocomplete="off" spellcheck="false">
+        <span class="find-status" id="find-status" role="status" aria-live="polite" hidden></span>
+        <button type="button" class="tbtn find-nav" id="btn-find-prev" aria-label="Previous match" title="Previous match (Shift+Enter, Shift+F3)">↑</button>
+        <button type="button" class="tbtn find-nav" id="btn-find-next" aria-label="Next match" title="Next match (Enter, F3)">↓</button>
         <button type="button" class="tbtn find-opt" id="btn-find-case" aria-pressed="false" title="Match case">Aa</button>
         <button type="button" class="tbtn find-opt" id="btn-find-regex" aria-pressed="false" title="Use regular expression">.*</button>
-        <button type="button" class="tbtn find-nav" id="btn-find-prev" aria-label="Previous match" title="Previous match (Shift+Enter)">↑</button>
-        <button type="button" class="tbtn find-nav" id="btn-find-next" aria-label="Next match" title="Next match (Enter)">↓</button>
-        <span class="find-status" id="find-status" role="status" aria-live="polite" hidden></span>
         <button type="button" class="tbtn find-close" id="btn-find-close" aria-label="Close find" title="Close (Esc)">×</button>
       </div>
+      <div class="pane-host" id="pane-host" hidden></div>
+      <section class="term-pop display-pop" id="display-popover" aria-label="Display preferences" hidden>
+        <h3>Display</h3>
+        <div class="pop-row">
+          <span>Palette</span>
+          <div class="seg" role="group" aria-label="Color palette">
+            <button type="button" data-palette="follow" aria-pressed="true">Follow Board</button>
+            <button type="button" data-palette="light" aria-pressed="false">Light</button>
+            <button type="button" data-palette="dark" aria-pressed="false">Dark</button>
+          </div>
+        </div>
+        <div class="pop-row">
+          <span>Font size (⌘±)</span>
+          <div class="font-stepper">
+            <button type="button" class="tbtn" id="btn-display-font-dec" aria-label="Decrease font size">−</button>
+            <span id="display-font-val">15 px</span>
+            <button type="button" class="tbtn" id="btn-display-font-inc" aria-label="Increase font size">+</button>
+            <button type="button" class="tbtn" id="btn-display-font-reset">Reset</button>
+          </div>
+        </div>
+        <div class="pop-row">
+          <span>Contrast</span>
+          <div class="seg" role="group" aria-label="Minimum contrast">
+            <button type="button" data-contrast="standard" aria-pressed="true">Standard</button>
+            <button type="button" data-contrast="enhanced" aria-pressed="false">Enhanced</button>
+          </div>
+        </div>
+        <div class="pop-row">
+          <span>Cursor</span>
+          <div class="seg" role="group" aria-label="Cursor shape">
+            <button type="button" data-cursor="block" aria-pressed="true">Block</button>
+            <button type="button" data-cursor="bar" aria-pressed="false">Bar</button>
+            <button type="button" data-cursor="underline" aria-pressed="false">Underline</button>
+          </div>
+        </div>
+        <div class="pop-row pop-checks">
+          <label><input type="checkbox" id="display-blink" checked> Blink</label>
+          <label><input type="checkbox" id="display-ligatures"> Ligatures</label>
+          <label><input type="checkbox" id="display-copy-select"> Copy on select</label>
+          <label><input type="checkbox" id="display-opt-meta"> Option as Meta</label>
+        </div>
+      </section>
       <section class="history-ov" id="history-ov" aria-label="Terminal history" hidden>
         <div class="history-head">
           <div class="history-head-group">
@@ -228,6 +283,23 @@
       <button type="button" class="sbar-act danger" id="btn-sbar-end" hidden>End</button>
     </div>
   </footer>
+</div>
+
+<div class="term-pop ctx-menu" id="term-ctx-menu" role="menu" aria-label="Terminal context menu" hidden>
+  <button type="button" class="mitem" role="menuitem" id="ctx-copy-link" hidden><span>Copy link / path</span><span class="mhint">link</span></button>
+  <div class="msep" id="ctx-copy-link-sep" hidden></div>
+  <button type="button" class="mitem" role="menuitem" id="ctx-copy-sel"><span>Copy selection</span><span class="mhint">⌘C</span></button>
+  <button type="button" class="mitem" role="menuitem" id="ctx-paste"><span>Paste</span><span class="mhint">⌘V</span></button>
+  <button type="button" class="mitem" role="menuitem" id="ctx-select-all"><span>Select All</span></button>
+  <button type="button" class="mitem" role="menuitem" id="ctx-copy-context"><span>Copy context</span><span class="mhint">800 rows</span></button>
+  <div class="msep"></div>
+  <button type="button" class="mitem" role="menuitem" id="ctx-clear-scroll"><span>Clear local scrollback</span></button>
+  <button type="button" class="mitem" role="menuitem" id="ctx-reset-term"><span>Reset terminal</span></button>
+  <div class="msep"></div>
+  <button type="button" class="mitem" role="menuitem" id="ctx-copy-id"><span>Copy session ID</span></button>
+  <button type="button" class="mitem" role="menuitem" id="ctx-copy-attach"><span>Copy attach command</span></button>
+  <div class="msep"></div>
+  <div class="ctx-hint">Shift + Right-click for browser menu</div>
 </div>
 
 <div class="ov-bg" id="modal-unlock" hidden>

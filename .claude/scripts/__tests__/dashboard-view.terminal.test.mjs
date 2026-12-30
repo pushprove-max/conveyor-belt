@@ -426,7 +426,7 @@ test('History loads and filters scrollback while WS stays open, alternate_on not
     const { doc, calls, sockets, adapters, w } = page;
     const sendkeyMenu = doc.getElementById('sendkey-menu');
     const sendkeySummary = doc.getElementById('sendkey-summary');
-    assert.equal(sendkeySummary.textContent.trim(), 'Send key ▾');
+    assert.equal(sendkeySummary.textContent.trim(), 'Send key ▸');
 
     doc.querySelector('#srail-list .sitem').click();
     await settle();
@@ -7229,6 +7229,381 @@ test('missed wake pong on a connected background tab closes it to idle without b
     assert.equal(doc.getElementById('sbar-state').textContent, 'Error');
     const pendingRetry = fakeTimers.timers.find((t) => !t.cleared && !t.ran);
     assert.equal(pendingRetry, undefined);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4502): Find strip covered row 1, ignored onDidChangeResults live match counts
+// (<n> / <total>, 1000+, No matches), or missed Cmd+G / F3 navigation and subscription cleanup.
+test('reserved Find strip shows live match counts, handles F3 and Cmd+G, and cleans up on close', async () => {
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({
+          mode: 'local',
+          enrolled: true,
+          unlocked: true,
+          sessions: [{ id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' }],
+          targets: [],
+        });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-1', sessionId: 's-1', expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    const findBar = doc.getElementById('find-bar');
+    const paneHost = doc.getElementById('pane-host');
+    const findInput = doc.getElementById('find-input');
+    const findStatus = doc.getElementById('find-status');
+    // Reserved strip appears before #pane-host in DOM order.
+    assert.ok(findBar.compareDocumentPosition(paneHost) & w.Node.DOCUMENT_POSITION_FOLLOWING);
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    doc.getElementById('btn-find').click();
+    assert.equal(findBar.hidden, false);
+    assert.equal(adapters[0].searchResultListeners, 1);
+    findInput.value = 'wsUrl';
+    findInput.dispatchEvent(new w.Event('input'));
+    adapters[0].emitSearchResults({ resultIndex: 2, resultCount: 12 });
+    assert.equal(findStatus.hidden, false);
+    assert.equal(findStatus.textContent, '3 / 12');
+
+    adapters[0].emitSearchResults({ resultIndex: -1, resultCount: 1000 });
+    assert.equal(findStatus.textContent, '1000+');
+
+    adapters[0].emitSearchResults({ resultIndex: -1, resultCount: 0 });
+    assert.equal(findStatus.textContent, 'No matches');
+
+    findInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'F3', bubbles: true, cancelable: true }));
+    assert.equal(adapters[0].findCalls.at(-1).dir, 'next');
+    findInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'F3', shiftKey: true, bubbles: true, cancelable: true }));
+    assert.equal(adapters[0].findCalls.at(-1).dir, 'prev');
+
+    doc.getElementById('btn-find-close').click();
+    assert.equal(adapters[0].searchResultListeners, 0);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4502): Display popover failed to persist prefs under conveyor-terminal-prefs-1,
+// failed to update mounted terminals live, or More menu hid primary 1-click toolbar buttons.
+test('Display popover persists prefs live, zooms with Cmd+=/-/0, and More holds secondary actions', async () => {
+  const saved = {};
+  const clipboard = { writeText: async (t) => { saved.clip = t; } };
+  const page = await bootTerminalPage({
+    width: 1280,
+    clipboard,
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({
+          mode: 'local',
+          enrolled: true,
+          unlocked: true,
+          sessions: [{ id: 's-disp', kind: 'shell-local', repo: 'api', label: 'api shell', attachCommand: 'tmux attach -t s-disp' }],
+          targets: [],
+        });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-d', sessionId: 's-disp', expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    // Primary buttons remain direct children of .tbar-right; secondary actions live inside #more-menu.
+    for (const id of ['btn-find', 'btn-upload', 'btn-history', 'btn-split', 'btn-display', 'btn-pulse']) {
+      assert.equal(doc.getElementById(id).parentElement.className, 'tbar-right');
+    }
+    const more = doc.getElementById('more-menu');
+    for (const id of ['sendkey-menu', 'btn-alerts', 'btn-more-copy-id', 'btn-more-copy-attach', 'btn-more-reset', 'btn-policy']) {
+      assert.ok(more.contains(doc.getElementById(id)), `${id} should be inside #more-menu`);
+    }
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-disp"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    doc.getElementById('btn-display').click();
+    assert.equal(doc.getElementById('display-popover').hidden, false);
+    doc.querySelector('#display-popover [data-palette="light"]').click();
+    doc.querySelector('#display-popover [data-contrast="enhanced"]').click();
+    doc.querySelector('#display-popover [data-cursor="bar"]').click();
+    doc.getElementById('btn-display-font-inc').click();
+    doc.getElementById('display-ligatures').checked = true;
+    doc.getElementById('display-ligatures').dispatchEvent(new w.Event('change'));
+    doc.getElementById('display-copy-select').checked = true;
+    doc.getElementById('display-copy-select').dispatchEvent(new w.Event('change'));
+    doc.getElementById('display-opt-meta').checked = true;
+    doc.getElementById('display-opt-meta').dispatchEvent(new w.Event('change'));
+
+    const stored = JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1'));
+    assert.deepEqual(stored, {
+      palette: 'light',
+      fontSize: 16,
+      contrast: 'enhanced',
+      cursorStyle: 'bar',
+      cursorBlink: true,
+      ligatures: true,
+      copyOnSelect: true,
+      macOptionIsMeta: true,
+    });
+    assert.equal(adapters[0].prefsCalls.at(-1).cursorStyle, 'bar');
+    assert.equal(adapters[0].prefsCalls.at(-1).fontSize, 16);
+
+    // Cmd+= / Cmd+- / Cmd+0 inside #pane-host zoom and reset font size.
+    const termArea = doc.createElement('textarea');
+    adapters[0].el.appendChild(termArea);
+    termArea.focus();
+    termArea.dispatchEvent(new w.KeyboardEvent('keydown', { key: '=', metaKey: true, bubbles: true, cancelable: true }));
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).fontSize, 17);
+    termArea.dispatchEvent(new w.KeyboardEvent('keydown', { key: '-', metaKey: true, bubbles: true, cancelable: true }));
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).fontSize, 16);
+    termArea.dispatchEvent(new w.KeyboardEvent('keydown', { key: '0', metaKey: true, bubbles: true, cancelable: true }));
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).fontSize, null);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4502): right-click context menu blocked Shift+Right-click native menu, showed Copy link
+// when not over a link, or failed to invoke Copy context and Reset terminal.
+test('right-click context menu supports Copy link, Copy context, Reset terminal, and Shift+Right-click passthrough', async () => {
+  const clips = [];
+  const page = await bootTerminalPage({
+    width: 1280,
+    clipboard: { writeText: async (t) => { clips.push(t); } },
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({
+          mode: 'local',
+          enrolled: true,
+          unlocked: true,
+          sessions: [{ id: 's-ctx', kind: 'shell-local', repo: 'api', label: 'api shell', attachCommand: 'tmux attach -t s-ctx' }],
+          targets: [],
+        });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-c', sessionId: 's-ctx', expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-ctx"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const pane = doc.querySelector('#pane-host .pane');
+    const menu = doc.getElementById('term-ctx-menu');
+    const shiftCtx = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, shiftKey: true });
+    pane.dispatchEvent(shiftCtx);
+    assert.equal(shiftCtx.defaultPrevented, false);
+    assert.equal(menu.hidden, true);
+
+    adapters[0].recentContext = 'row 1\nrow 2';
+    adapters[0].linkAtEvent = null;
+    const plainCtx = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    pane.dispatchEvent(plainCtx);
+    assert.equal(plainCtx.defaultPrevented, true);
+    assert.equal(menu.hidden, false);
+    assert.equal(doc.getElementById('ctx-copy-link').hidden, true);
+    assert.equal(doc.getElementById('ctx-copy-sel').disabled, true);
+    doc.getElementById('ctx-copy-context').click();
+    await settle();
+    assert.equal(clips.at(-1), 'row 1\nrow 2');
+
+    adapters[0].linkAtEvent = { copyText: 'src/a.ts:42', href: '/api/terms/s-ctx/file?path=src%2Fa.ts&line=42#L42' };
+    pane.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    assert.equal(doc.getElementById('ctx-copy-link').hidden, false);
+    doc.getElementById('ctx-copy-link').click();
+    await settle();
+    assert.equal(clips.at(-1), 'src/a.ts:42');
+
+    pane.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    doc.getElementById('ctx-reset-term').click();
+    assert.equal(adapters[0].resetModesCalls, 1);
+
+    pane.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    doc.getElementById('ctx-clear-scroll').click();
+    assert.equal(adapters[0].clearScrollbackCalls, 1);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4502, E1): right-click Paste passed a partial ctx without setErr/setModalState/fetchJson
+// and threw TypeError when clipboard was unavailable/empty or held an image.
+test('right-click Paste opens paste box on empty clipboard and uploads images via real termUi ctx', async () => {
+  let clipMode = 'empty';
+  let imagePosts = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    clipboard: {
+      read: async () => {
+        if (clipMode === 'empty') return [];
+        const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
+        return [{ types: ['image/png'], getType: async () => blob }];
+      },
+    },
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({
+          mode: 'local',
+          enrolled: true,
+          unlocked: true,
+          sessions: [{ id: 's-pst', kind: 'shell-local', repo: 'api', label: 'api shell' }],
+          targets: [],
+        });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-p', sessionId: 's-pst', expiresIn: 15 });
+      }
+      if (url === '/api/terms/s-pst/image' && method === 'POST') {
+        imagePosts += 1;
+        return jsonResp({ path: '/tmp/clip.png' });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-pst"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const pane = doc.querySelector('#pane-host .pane');
+    pane.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    doc.getElementById('ctx-paste').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('modal-paste').hidden, false);
+    doc.getElementById('paste-cancel').click();
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
+
+    clipMode = 'image';
+    pane.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    doc.getElementById('ctx-paste').click();
+    await settle();
+    await settle();
+    assert.equal(imagePosts, 1);
+    assert.equal(adapters[0].pasteCalls.at(-1), '/tmp/clip.png ');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4502, E5/E6): selecting a key from More -> Send key left #more-menu open,
+// syncMoreMenu left Copy attach enabled after a 1008 lock, and late clipboard resolutions wrote stale notices.
+test('More Send key closes #more-menu and async copy suppresses notices after tab switch, close, or 1008 lock', async () => {
+  let pendingWrite;
+  const page = await bootTerminalPage({
+    width: 1280,
+    clipboard: {
+      writeText: () => new Promise((resolve) => { pendingWrite = resolve; }),
+    },
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({
+          mode: 'local',
+          enrolled: true,
+          unlocked: true,
+          sessions: [
+            { id: 's-a', kind: 'shell-local', repo: 'api', label: 'api A', attachCommand: 'tmux attach -t s-a' },
+            { id: 's-b', kind: 'shell-local', repo: 'api', label: 'api B', attachCommand: 'tmux attach -t s-b' },
+          ],
+          targets: [],
+        });
+      }
+      if (url === '/api/terms/kill' && method === 'POST') {
+        return jsonResp({ ok: true });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${body.sessionId}`, sessionId: body.sessionId, expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-a"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // E5: clicking a Send key chord closes both #sendkey-menu and #more-menu.
+    const more = doc.getElementById('more-menu');
+    const sendkey = doc.getElementById('sendkey-menu');
+    more.open = true;
+    sendkey.open = true;
+    doc.querySelector('.sendkey-btn[data-key="Ctrl+C"]').click();
+    assert.equal(sendkey.open, false);
+    assert.equal(more.open, false);
+
+    // E6: late resolution after tab switch writes no notice.
+    const notice = doc.getElementById('term-notice');
+    const noticeText = doc.getElementById('term-notice-text');
+    doc.getElementById('btn-more-copy-id').disabled = false;
+    doc.getElementById('btn-more-copy-id').click();
+    const resolveSwitch = pendingWrite;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-b"]').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    resolveSwitch();
+    await settle();
+    assert.equal(notice.hidden, true);
+    assert.equal(noticeText.textContent, '');
+
+    // E6: late resolution after closing the session via context menu writes no notice.
+    adapters[1].recentContext = 'closing output';
+    doc.querySelector('#pane-host .pane[data-session-id="s-b"]').dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    doc.getElementById('ctx-copy-context').click();
+    const resolveClose = pendingWrite;
+    doc.querySelector('#tab-list .gtab[data-session-id="s-b"] .gtab-close').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    await settle();
+    assert.equal(adapters[1].disposed, true);
+    resolveClose();
+    await settle();
+    assert.equal(notice.hidden, true);
+    assert.equal(noticeText.textContent, '');
+
+    // E6: late resolution after 1008 lock writes no notice and Copy attach is disabled.
+    doc.getElementById('btn-more-copy-attach').disabled = false;
+    doc.getElementById('btn-more-copy-attach').click();
+    const resolveLock = pendingWrite;
+    sockets[0].close(1008, 'terminal grant invalid');
+    await settle();
+    assert.equal(doc.getElementById('btn-more-copy-attach').disabled, true);
+    notice.hidden = true;
+    noticeText.textContent = '';
+    resolveLock();
+    await settle();
+    assert.equal(notice.hidden, true);
+    assert.equal(noticeText.textContent, '');
   } finally {
     page.close();
   }

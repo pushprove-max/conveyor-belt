@@ -42,6 +42,7 @@ export function makeFakeTermAdapter(adapters) {
       const progressCbs = new Set();
       const programStatusCbs = new Set();
       const blurCbs = new Set();
+      const searchResultCbs = new Set();
       const textarea = { kind: 'term-textarea', focus() {} };
       const rec = {
         textarea,
@@ -62,6 +63,12 @@ export function makeFakeTermAdapter(adapters) {
         findCalls: [],
         findResult: true,
         clearSearchCalls: 0,
+        prefsCalls: [],
+        selectAllCalls: 0,
+        clearScrollbackCalls: 0,
+        resetModesCalls: 0,
+        recentContext: '',
+        linkAtEvent: null,
         bracketedPaste: true,
         fitCalls: 0,
         focusCalls: 0,
@@ -72,7 +79,9 @@ export function makeFakeTermAdapter(adapters) {
         emitProgress: (state) => { for (const cb of progressCbs) cb(state); },
         emitProgramStatus: (status) => { for (const cb of programStatusCbs) cb(status); },
         emitBlur: () => { for (const cb of [...blurCbs]) cb(); },
+        emitSearchResults: (ev) => { for (const cb of [...searchResultCbs]) cb(ev); },
         get blurListeners() { return blurCbs.size; },
+        get searchResultListeners() { return searchResultCbs.size; },
       };
       const adapter = {
         renderer: 'dom',
@@ -132,6 +141,13 @@ export function makeFakeTermAdapter(adapters) {
           return typeof rec.findResult === 'function' ? Boolean(rec.findResult('prev', query, opts)) : Boolean(rec.findResult);
         },
         clearSearch() { rec.clearSearchCalls += 1; return true; },
+        onSearchResults(cb) { searchResultCbs.add(cb); return () => searchResultCbs.delete(cb); },
+        applyPrefs(prefs) { rec.prefsCalls.push(prefs ? { ...prefs } : prefs); return true; },
+        selectAll() { rec.selectAllCalls += 1; },
+        getRecentContext() { return rec.recentContext; },
+        clearScrollback() { rec.clearScrollbackCalls += 1; },
+        resetTerminalModes() { rec.resetModesCalls += 1; return true; },
+        getLinkAtEvent() { return rec.linkAtEvent; },
         focusQuiet() { rec.focusCalls += 1; },
         dispose() { rec.disposed = true; },
       };
@@ -221,6 +237,7 @@ export async function bootTerminalPage({
     focusInto(el) { focusLog.push(el); origQuiet(el); },
   });
   w.eval(read('parts/ct-term-status.js'));
+  w.eval(read('parts/ct-term-prefs.js'));
   w.eval(read('parts/ct-notify-rules.js'));
   w.eval(read('terminal-state.js'));
   w.eval(read('terminal-ws.js'));
@@ -232,6 +249,8 @@ export async function bootTerminalPage({
   w.eval(read('terminal-ui.js'));
   w.eval(read('terminal-status.js'));
   w.eval(read('terminal-chrome.js'));
+  w.eval(read('terminal-display.js'));
+  w.eval(read('terminal-context.js'));
   w.eval(read('terminal-research-setup.js'));
   w.eval(read('terminal-modals.js'));
   w.eval(read('terminal-pulse.js'));

@@ -4,6 +4,7 @@
 import base64
 import binascii
 import errno
+import html
 import json
 import os
 import shlex
@@ -19,6 +20,7 @@ import dashboard_server_term_host as _term_host
 import dashboard_server_term_policy as _term_policy
 
 TERM_FILE_MAX_BYTES = 20 * 1024 * 1024  # 20 MiB file read limit
+TERM_FILE_MAX_LINE = 10_000_000
 TERM_FILE_SSH_TIMEOUT = 30
 TERM_FILE_SANDBOX_CSP = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
@@ -114,20 +116,64 @@ def term_is_file_path(path):
     return _term._term_subpath_session_id(path, '/file') is not None
 
 
-def _term_file_parse_path(query):
-    """Strict allowlist parser for GET /api/terms/<id>/file?path=<path>."""
+def _term_file_parse_query(query):
+    """Strict allowlist parser for GET /api/terms/<id>/file?path=<path>[&line=<n>]."""
     if not query:
-        return None
+        return None, None
     try:
         q = urllib.parse.parse_qs(query, keep_blank_values=True, strict_parsing=True)
     except ValueError:
-        return None
-    if set(q) != {'path'} or len(q['path']) != 1:
-        return None
+        return None, None
+    keys = set(q)
+    if keys not in ({'path'}, {'path', 'line'}) or len(q['path']) != 1:
+        return None, None
     raw = q['path'][0]
     if not raw or _base.CONTROL_CHAR.search(raw):
-        return None
-    return raw
+        return None, None
+    if 'line' not in q:
+        return raw, None
+    if len(q['line']) != 1:
+        return None, None
+    raw_line = q['line'][0]
+    if not raw_line or len(raw_line) > len(str(TERM_FILE_MAX_LINE)) or not (raw_line.isascii() and raw_line.isdigit()):
+        return None, None
+    line = int(raw_line)
+    if line < 1 or line > TERM_FILE_MAX_LINE:
+        return None, None
+    return raw, line
+
+
+def _term_file_render_line_html(real_path, text, target_line):
+    """Render a lightweight HTML-escaped line-numbered view highlighting target_line."""
+    title = html.escape(os.path.basename(real_path), quote=True)
+    lines = text.splitlines()
+    rows = []
+    for idx, line_text in enumerate(lines, 1):
+        cls = 'ln hit' if idx == target_line else 'ln'
+        esc = html.escape(line_text, quote=True)
+        rows.append(
+            f'<span id="L{idx}" class="{cls}">'
+            f'<a class="num" href="#L{idx}">{idx}</a>'
+            f'<span class="src">{esc}</span></span>'
+        )
+    doc = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f'<title>{title}:{target_line}</title>'
+        '<style>'
+        ':root{color-scheme:dark light;--bg:#0b0e14;--fg:#e6ebf4;--muted:#7c879d;--bar:#11151d;--border:#262f40;--hit:rgba(243,196,108,.22);--hit-num:#f3c46c}'
+        '@media (prefers-color-scheme:light){:root{--bg:#fbfcfe;--fg:#171c26;--muted:#525f75;--bar:#f2f5fa;--border:#d4dbe7;--hit:rgba(243,196,108,.35);--hit-num:#8a5a00}}'
+        '*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}'
+        'header{position:sticky;top:0;padding:6px 12px;background:var(--bar);border-bottom:1px solid var(--border);font-size:12px;color:var(--muted)}'
+        'main{padding:8px 0}.ln{display:flex;padding:0 12px;white-space:pre}'
+        '.ln.hit{background:var(--hit)}.num{flex:0 0 4.5em;padding-right:1em;text-align:right;color:var(--muted);text-decoration:none;user-select:none}'
+        '.ln.hit .num{color:var(--hit-num);font-weight:700}.src{flex:1 1 auto}'
+        '</style></head><body>'
+        f'<header>{title} · line {target_line}</header>'
+        f'<main>{"".join(rows)}</main>'
+        f'<script>const el=document.getElementById("L{target_line}");if(el)el.scrollIntoView({{block:"center"}});</script>'
+        '</body></html>'
+    )
+    return doc.encode('utf-8')
 
 
 def _term_file_map_os_error(err):
@@ -312,7 +358,7 @@ def term_file_get(handler, path):
     if not _term.TERM_SESSION_ID.fullmatch(session_id):
         return _term_file_reply_err(handler, user, 400, 'bad-body', 'invalid terminal session id',
                                     grant_user=grant['user'])
-    raw_path = _term_file_parse_path(urllib.parse.urlsplit(handler.path).query)
+    raw_path, target_line = _term_file_parse_query(urllib.parse.urlsplit(handler.path).query)
     if raw_path is None:
         return _term_file_reply_err(handler, user, 400, 'bad-body', 'invalid terminal file path',
                                     grant_user=grant['user'], session_id=session_id)
@@ -325,6 +371,15 @@ def term_file_get(handler, path):
     except _auth.Refused as e:
         return _term_file_reply_err(handler, user, e.code, _term._term_refusal_reason(e), str(e),
                                     grant_user=grant['user'], session_id=session_id)
+    if target_line is not None and ctype == 'text/plain; charset=utf-8':
+        try:
+            text = data.decode('utf-8')
+        except UnicodeDecodeError:
+            text = None
+        if text is not None:
+            data = _term_file_render_line_html(real_path, text, target_line)
+            ctype = 'text/html; charset=utf-8'
+            sandbox_csp = True
     headers = dict(_TERM_FILE_ERR_HEADERS)
     if sandbox_csp:
         headers['Content-Security-Policy'] = TERM_FILE_SANDBOX_CSP
