@@ -3971,3 +3971,93 @@ test('setSurfaceHidden parks WebGL immediately without stalling write callbacks 
     env.cleanup();
   }
 });
+
+// Bug it catches (#4546 D3/D4, E2): CT_TERM adapter did not expose cursor metrics, cursor/scroll/latest
+// listeners, or scrollToBottom, or left listeners registered after dispose().
+test('CT_TERM exposes cursor metrics, cursor/scroll listeners, and scrollToBottom and clears listeners on dispose', async () => {
+  const env = makeRealXtermEnv();
+  const { window, host } = env;
+  try {
+    let realTerm = null;
+    const hookSubs = [];
+    const hookCallbacks = [];
+    class CapturingTerminal extends window.Terminal {
+      constructor(opts) {
+        super(opts);
+        realTerm = this;
+        for (const hook of ['onCursorMove', 'onRender', 'onWriteParsed', 'onScroll']) {
+          const orig = this[hook];
+          if (typeof orig !== 'function') continue;
+          Object.defineProperty(this, hook, {
+            configurable: true,
+            value: (cb) => {
+              hookCallbacks.push(cb);
+              const sub = orig.call(this, cb);
+              const rec = { hook, disposed: false };
+              hookSubs.push(rec);
+              return { dispose: () => { rec.disposed = true; sub?.dispose?.(); } };
+            },
+          });
+        }
+      }
+    }
+    const adapter = window.CT_TERM.createTermAdapter({
+      win: window, doc: window.document, Terminal: CapturingTerminal,
+    });
+    await adapter.mount(host, { cols: 40, rows: 12 });
+    let cursorHits = 0;
+    let scrollHits = 0;
+    let latestHits = 0;
+    const cursorCb = () => { cursorHits += 1; };
+    const scrollCb = () => { scrollHits += 1; };
+    const latestCb = () => { latestHits += 1; };
+    const listenerSets = new Map();
+    const origAdd = window.Set.prototype.add;
+    window.Set.prototype.add = function patchedAdd(val) {
+      if (val === cursorCb || val === scrollCb || val === latestCb) listenerSets.set(val, this);
+      return origAdd.call(this, val);
+    };
+    try {
+      adapter.onCursorChange(cursorCb);
+      adapter.onScroll(scrollCb);
+      adapter.onLatest(latestCb);
+    } finally {
+      window.Set.prototype.add = origAdd;
+    }
+    assert.equal(listenerSets.size, 3, 'cursor, scroll, and latest listeners must register in their sets');
+
+    await new Promise((resolve) => { adapter.write('hello\r\nworld', resolve); });
+    const metrics = adapter.getCursorMetrics();
+    assert.equal(metrics.cols, 40);
+    assert.equal(metrics.rows, 12);
+    assert.equal(metrics.row, 1);
+    assert.equal(metrics.col, 5);
+    assert.ok(cursorHits > 0);
+
+    const extraLines = Array.from({ length: 20 }, (_, i) => `\r\nline ${i}`).join('');
+    await new Promise((resolve) => { adapter.write(extraLines, resolve); });
+    realTerm.scrollLines(-2);
+    assert.ok(scrollHits > 0, 'onScroll must fire when the terminal scrolls');
+
+    let scrolled = 0;
+    realTerm.scrollToBottom = () => { scrolled += 1; };
+    adapter.scrollToBottom();
+    assert.equal(scrolled, 1);
+
+    const cursorBeforeDispose = cursorHits;
+    const scrollBeforeDispose = scrollHits;
+    adapter.dispose();
+    assert.equal(adapter.getCursorMetrics(), null);
+    for (const [label, cb] of [['cursor', cursorCb], ['scroll', scrollCb], ['latest', latestCb]]) {
+      assert.equal(listenerSets.get(cb).size, 0, `${label} listener set must be cleared on dispose`);
+    }
+    const scrollSub = hookSubs.find((s) => s.hook === 'onScroll');
+    assert.ok(scrollSub && scrollSub.disposed, 'onScroll terminal subscription must be disposed');
+    for (const cb of hookCallbacks) cb();
+    assert.equal(cursorHits, cursorBeforeDispose);
+    assert.equal(scrollHits, scrollBeforeDispose);
+    assert.equal(latestHits, 0);
+  } finally {
+    env.cleanup();
+  }
+});

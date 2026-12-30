@@ -45,7 +45,12 @@
     host.append(frame);
   }
 
+  function setKeyboardOpenClass(open) {
+    document.documentElement.classList.toggle('term-kbd-open', Boolean(open));
+  }
+
   function postKeyboardClosed(ctx) {
+    setKeyboardOpenClass(false);
     const frame = ctx.byId('term-frame');
     if (frame && frame.contentWindow && typeof frame.contentWindow.postMessage === 'function') {
       frame.contentWindow.postMessage({ type: 'conveyor-term-keyboard-closed' }, window.location.origin);
@@ -76,6 +81,7 @@
     const isTerm = ctx.getCur().dest === 'terminal' && ctx.state.on;
     const waitTerm = ctx.CT.termWaiting(ctx.known, ctx.getUserMoved(), ctx.getCur().dest, ctx.getAutoOpenTerm());
     if (isTerm) ensureTermFrame(ctx, openParams);
+    else setKeyboardOpenClass(false);
     ctx.app().setHidden(ctx.byId('term-view'), !isTerm);
     const strip = ctx.byId('kpi-strip'), wasHidden = strip.hidden;
     ctx.app().setHidden(strip, isTerm || waitTerm);
@@ -111,7 +117,10 @@
       ctx.go('terminal', null, false, true);
     } else if (!on) {
       ctx.setAutoOpenTerm(false);
-      if (explicitOff) ctx.byId('term-frame')?.remove();
+      if (explicitOff) {
+        setKeyboardOpenClass(false);
+        ctx.byId('term-frame')?.remove();
+      }
       if (cur.dest === 'terminal') ctx.go('live', null, false, true);
       else if (wasWaiting) { syncTermView(ctx); ctx.app().arrangeSoon(); }
     } else if (wasWaiting || (cur.dest === 'terminal' && (!ctx.byId('term-frame') || ctx.byId('term-view').hidden))) {
@@ -176,8 +185,12 @@
     window.addEventListener('message', ev => {
       const frame = ctx.byId('term-frame');
       const data = ev.data;
-      if (!frame || ev.origin !== window.location.origin || ev.source !== frame.contentWindow ||
-          data?.type !== 'conveyor-term-agent-state' || !Array.isArray(data.attached) ||
+      if (!frame || ev.origin !== window.location.origin || ev.source !== frame.contentWindow || !data || typeof data !== 'object') return;
+      if (data.type === 'conveyor-term-keyboard-state' && typeof data.open === 'boolean') {
+        setKeyboardOpenClass(data.open && ctx.getCur().dest === 'terminal');
+        return;
+      }
+      if (data.type !== 'conveyor-term-agent-state' || !Array.isArray(data.attached) ||
           !data.attached.every(s => typeof s?.id === 'string' && s.id)) return;
       ctx.frameState = { attached: new Map(data.attached.map(s => [s.id, s])), activeSessionId: data.activeSessionId };
       drawTerminal(ctx, ctx.poll);

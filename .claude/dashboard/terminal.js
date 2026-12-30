@@ -754,6 +754,22 @@
       renderChrome,
       fitAndResize, forceReconnectEntry: (entry) => window.DASH_TERM_WS.forceReconnectEntry(wsCtx, entry),
       fitVisibleEntries,
+      onKeyboardChromeChange: (open, opts) => {
+        const entry = state.activeId ? state.tabs.get(state.activeId) : null;
+        if (open) {
+          if (entry) {
+            entry.followPaused = false;
+            entry.adapter?.setFollowPaused?.(false);
+          }
+          if (!(opts && opts.deferFit)) fitVisibleEntries();
+          if (entry) window.DASH_TERM_VIEWPORT.syncEntryCursor(entry, true, window);
+          return;
+        }
+        if (!(opts && opts.deferFit)) fitVisibleEntries();
+        for (const tab of state.tabs.values()) {
+          if (isEntryVisible(tab)) window.DASH_TERM_VIEWPORT.restoreEntryScroll(tab);
+        }
+      },
       syncPanesInert,
       openUnlockModal: () => termModals.openUnlockModal(),
       canStartFresh: (s) => termExited.canStartFresh(s),

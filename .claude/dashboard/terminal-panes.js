@@ -17,7 +17,13 @@
       if (!entry || !entry.adapter || !isEntryVisible(entry) || (entry.pane && entry.pane.hidden)) return;
       const termChat = actions.getTermChat && actions.getTermChat();
       if (termChat && termChat.isChatOpen(entry)) return;
-      if (window.DASH_TERM_UI.isHiddenViewport(window.innerWidth, window.innerHeight) || !window.DASH_TERM_WS.canSendResize(entry, document)) return;
+      if (window.DASH_TERM_UI.isHiddenViewport(window.innerWidth, window.innerHeight)) return;
+      const termUi = actions.getTermUi && actions.getTermUi();
+      const kbdOpen = Boolean(termUi && termUi.isKeyboardOpen());
+      if (!window.DASH_TERM_WS.canSendResize(entry, document)) {
+        if (entry.passive && kbdOpen) window.DASH_TERM_VIEWPORT.syncEntryCursor(entry, true, window);
+        return;
+      }
       counts.fits += 1;
       const dims = entry.adapter.fit();
       if (!dims || !dims.cols || !dims.rows) return;
@@ -35,6 +41,7 @@
       actions.updatePaneHead(entry);
       const termChrome = actions.getTermChrome();
       if (entry.id === state.activeId && termChrome) termChrome.renderStatusBar();
+      if (kbdOpen) window.DASH_TERM_VIEWPORT.syncEntryCursor(entry, true, window);
     }
 
     function fitVisibleEntries() {
@@ -71,10 +78,16 @@
         id: session.id, pane, headLeft, headRight, canvas,
         adapter: null, mountPromise: null, connectPromise: null, disposed: false,
         ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null, titleUnsub: null, progress: null, progressUnsub: null, programStatusUnsub: null, blurUnsub: null,
+        cursorUnsub: null, scrollUnsub: null, latestUnsub: null, onUserKey: null,
+        followPaused: false, expectedScrollTop: null, expectedScrollLeft: null, programmaticTermScroll: false,
         exitOutputLoaded: false, hasOutput: false, exitStatus: null, programStatus: null, programDoneAt: '', liveTitle: '', connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
         lastCloseCode: null, probeTimer: null, passive: null, fitCols: null,
         pendingAckBytes: 0, ackTimer: null, viewMode: 'terminal', chat: null, paneToggle: null,
       };
+      canvas.addEventListener('scroll', () => {
+        const termUi = actions.getTermUi && actions.getTermUi();
+        window.DASH_TERM_VIEWPORT.handleCanvasScroll(entry, Boolean(termUi && termUi.isKeyboardOpen()));
+      });
       state.tabs.set(session.id, entry);
       const termChat = actions.getTermChat && actions.getTermChat();
       if (termChat) termChat.initEntry(entry, session);
@@ -108,6 +121,25 @@
         const termUi = actions.getTermUi();
         if (termUi) termUi.handleTextareaBlur(entry.id);
       }) : null;
+      entry.cursorUnsub = typeof adapter.onCursorChange === 'function' ? adapter.onCursorChange(() => {
+        const termUi = actions.getTermUi();
+        if (termUi && termUi.isKeyboardOpen() && isEntryVisible(entry)) {
+          window.DASH_TERM_VIEWPORT.syncEntryCursor(entry, true, window);
+        }
+      }) : null;
+      entry.scrollUnsub = typeof adapter.onScroll === 'function' ? adapter.onScroll(() => {
+        const termUi = actions.getTermUi();
+        window.DASH_TERM_VIEWPORT.handleTermScroll(entry, Boolean(termUi && termUi.isKeyboardOpen()));
+      }) : null;
+      entry.latestUnsub = typeof adapter.onLatest === 'function' ? adapter.onLatest(() => {
+        const termUi = actions.getTermUi();
+        window.DASH_TERM_VIEWPORT.resumeCursorFollow(entry, Boolean(termUi && termUi.isKeyboardOpen()), window);
+      }) : null;
+      entry.onUserKey = () => {
+        const termUi = actions.getTermUi();
+        if (!termUi || !termUi.isKeyboardOpen()) return;
+        window.DASH_TERM_VIEWPORT.resumeCursorFollow(entry, true, window);
+      };
       termChrome.syncAdapterTheme(entry);
     }
 
@@ -194,6 +226,13 @@
       entry.titleUnsub = null;
       if (entry.blurUnsub) entry.blurUnsub();
       entry.blurUnsub = null;
+      if (entry.cursorUnsub) entry.cursorUnsub();
+      entry.cursorUnsub = null;
+      if (entry.scrollUnsub) entry.scrollUnsub();
+      entry.scrollUnsub = null;
+      if (entry.latestUnsub) entry.latestUnsub();
+      entry.latestUnsub = null;
+      entry.onUserKey = null;
       const adapter = entry.adapter;
       entry.adapter = null;
       safeDisposeAdapter(adapter);

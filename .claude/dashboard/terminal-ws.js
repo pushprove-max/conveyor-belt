@@ -125,6 +125,10 @@
     const ws = entry && entry.ws;
     if (!ws || ws.readyState !== 1) return false;
     ws.send(JSON.stringify(payload));
+    if (payload && payload.type === 'userInput' && typeof entry.onUserKey === 'function'
+        && !window.DASH_TERM_VIEWPORT?.isMouseWheelSeq?.(payload.data)) {
+      entry.onUserKey();
+    }
     return true;
   }
 
@@ -237,6 +241,9 @@
         const prevRows = entry.rows;
         if (!applyDesktopGrid(entry, { cols: msg.cols, rows: msg.rows })) return;
         if (entry.adapter && typeof entry.adapter.refresh === 'function') entry.adapter.refresh();
+        if (ctx.ui && ctx.ui.keyboardOpen && window.DASH_TERM_VIEWPORT?.syncEntryCursor) {
+          window.DASH_TERM_VIEWPORT.syncEntryCursor(entry, true, window);
+        }
         if (entry.cols !== prevCols || entry.rows !== prevRows) ctx.actions.renderChrome();
         return;
       }

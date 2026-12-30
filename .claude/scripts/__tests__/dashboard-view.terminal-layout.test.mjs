@@ -3400,3 +3400,226 @@ test('session tabs keep full title, scroll horizontally inside tab-list, and rev
     page.close();
   }
 });
+
+// Bug it catches (#4546 D3/D5): .pane.is-wide .gcanvas clipped vertical overflow with overflow-y: hidden,
+// .xterm stayed height: 100%, and keyboard-open did not hide #sbar or #wide-strip on touch screens.
+test('terminal.css allows vertical scroll in Wide panes and hides status/Wide bars while keyboard is open on touch', () => {
+  // Stylesheet check: jsdom performs no layout or media-query scrolling.
+  const css = read('terminal.css');
+  const wideCanvas = css.match(/\.pane\.is-wide\s+\.gcanvas\s*\{([^}]*)\}/)?.[1] || '';
+  assert.match(wideCanvas, /overflow-x:\s*auto;/);
+  assert.match(wideCanvas, /overflow-y:\s*auto;/);
+  assert.match(wideCanvas, /touch-action:\s*pan-x pan-y;/);
+  const wideXterm = css.match(/\.pane\.is-wide\s+\.gcanvas\s*>\s*\.xterm\s*\{([^}]*)\}/)?.[1] || '';
+  assert.match(wideXterm, /height:\s*max-content;/);
+  assert.match(wideXterm, /min-height:\s*100%;/);
+  const mediaMatch = css.match(/@media\s*\(pointer:\s*coarse\),\s*\(max-width:\s*700px\)\s*\{([^}]*\{[^}]*\}[^}]*)\}/)?.[1] || '';
+  assert.match(mediaMatch, /\.shell-app\.keyboard-open\s+\.sbar,\s*\.shell-app\.keyboard-open\s+\.wide-strip\s*\{\s*display:\s*none;\s*\}/);
+});
+
+// Bug it catches (#4546 D3/D4/D5): opening the keyboard in passive Wide left the cursor row clipped, sent no
+// parent tab-hide message, failed to follow row/column updates, let mouse wheel resume following, or failed
+// to restore #sbar/#wide-strip and scroll/refresh on close.
+test('passive Wide keeps cursor row/col in view during keyboard open, pauses on manual scroll, and restores on close', async () => {
+  const sessions = [
+    { id: 'desk', label: 'Desktop', kind: 'shell-local', cli: 'claude', active: true, dead: false, cols: 135, rows: 50, attachedCount: 2 },
+  ];
+  const posted = [];
+  const parentWin = { postMessage: (msg, origin) => posted.push({ msg, origin }) };
+  const adapters = [];
+  const baseFactory = makeFakeTermAdapter(adapters);
+  const page = await bootTerminalPage({
+    width: 390,
+    termAdapter: baseFactory,
+    fetchHandler(url, opts) {
+      const method = (opts.method || 'GET').toUpperCase();
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-desk' });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup(w) {
+      Object.defineProperty(w, 'self', { configurable: true, value: {} });
+      Object.defineProperty(w, 'parent', { configurable: true, value: parentWin });
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    const shell = doc.getElementById('term-shell');
+    const sbar = doc.getElementById('sbar');
+    const wideStrip = doc.getElementById('wide-strip');
+    const kbdBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Keyboard"]');
+    const resizeFrames = (ws) => ws.sent.map((m) => JSON.parse(m)).filter((m) => m.type === 'resize');
+
+    doc.querySelector('#srail-list [data-session-id="desk"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const ad = adapters[0];
+    const canvas = doc.querySelector('.pane[data-session-id="desk"] .gcanvas');
+    // 50 rows x 16px = 800px, 12 visible rows x 16px = 192px; 135 cols x 8px = 1080px, 390px wide.
+    Object.defineProperties(canvas, {
+      clientWidth: { configurable: true, value: 390 },
+      clientHeight: { configurable: true, value: 192 },
+      scrollWidth: { configurable: true, value: 1080 },
+      scrollHeight: { configurable: true, value: 800 },
+    });
+    ad.cellWidth = 8;
+    ad.cellHeight = 16;
+    ad.cursor = { col: 10, row: 48, viewportY: 0, baseY: 0 };
+    assert.equal(wideStrip.hidden, false);
+    assert.equal(sbar.hidden, false);
+
+    // Bug E1: with keyboard closed, key presses and non-wheel mouse events must not jump scrollTop or refresh.
+    canvas.scrollTop = 0;
+    const closedRefresh = ad.refreshCalls;
+    ad.emitInput('\x1b[A');
+    ad.emitInput('\x1b[<0;10;5M');
+    assert.equal(canvas.scrollTop, 0);
+    assert.equal(ad.refreshCalls, closedRefresh);
+
+    // Open keyboard: hides chrome, notifies parent, sends no resize, brings row 48 to bottom ((48+1)*16 - 192 = 592).
+    kbdBtn.click();
+    assert.equal(shell.classList.contains('keyboard-open'), true);
+    assert.equal(sbar.hidden, true);
+    assert.equal(wideStrip.hidden, true);
+    assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), { msg: { type: 'conveyor-term-keyboard-state', open: true }, origin: w.location.origin });
+    assert.equal(canvas.scrollTop, 592);
+    assert.equal(canvas.scrollLeft, 0);
+    assert.deepEqual(resizeFrames(sockets[0]), []);
+    assert.equal(ad.fitCalls, 0);
+
+    // Async scroll event matching programmatic scrollTop must NOT pause following.
+    canvas.dispatchEvent(new w.Event('scroll'));
+    assert.equal(ad.followPaused, false);
+
+    // Cursor moves to row 45 on redraw -> view moves to (45+1)*16 - 192 = 544.
+    ad.cursor.row = 45;
+    ad.emitCursorChange();
+    assert.equal(canvas.scrollTop, 544);
+
+    // Cursor column moves out of view (col 60 -> right = 61*8 = 488 > 390) -> pans scrollLeft to 98.
+    ad.cursor.col = 60;
+    ad.emitCursorChange();
+    assert.equal(canvas.scrollLeft, 98);
+
+    // Cursor column moves back left of viewport (col 2 -> left = 16 < 98) -> pans scrollLeft back to 16.
+    ad.cursor.col = 2;
+    ad.emitCursorChange();
+    assert.equal(canvas.scrollLeft, 16);
+
+    // Manual scroll pauses following: redraw moving cursor to row 48 leaves scrollTop at 120.
+    canvas.scrollTop = 120;
+    canvas.dispatchEvent(new w.Event('scroll'));
+    assert.equal(ad.followPaused, true);
+    ad.cursor.row = 48;
+    ad.emitCursorChange();
+    assert.equal(canvas.scrollTop, 120);
+
+    // Mouse wheel escape sequence as userInput must NOT resume following.
+    ad.emitInput('\x1b[<64;10;5M');
+    assert.equal(ad.followPaused, true);
+    assert.equal(canvas.scrollTop, 120);
+
+    // A real key press resumes following and returns to row 48 (592).
+    ad.emitInput('a');
+    assert.equal(ad.followPaused, false);
+    assert.equal(canvas.scrollTop, 592);
+
+    // Manual scroll + ↓ Latest resumes following and returns to cursor row 45 (544).
+    canvas.scrollTop = 80;
+    canvas.dispatchEvent(new w.Event('scroll'));
+    assert.equal(ad.followPaused, true);
+    ad.cursor.row = 45;
+    ad.emitCursorChange();
+    assert.equal(canvas.scrollTop, 80);
+    ad.emitLatest();
+    assert.equal(ad.followPaused, false);
+    assert.equal(canvas.scrollTop, 544);
+
+    // Closing keyboard restores #sbar and #wide-strip, notifies parent, puts last row at bottom (800-192=608), and refreshes.
+    const refreshBefore = ad.refreshCalls;
+    kbdBtn.click();
+    assert.equal(shell.classList.contains('keyboard-open'), false);
+    assert.equal(sbar.hidden, false);
+    assert.equal(wideStrip.hidden, false);
+    assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), { msg: { type: 'conveyor-term-keyboard-state', open: false }, origin: w.location.origin });
+    assert.equal(canvas.scrollTop, 608);
+    assert.ok(ad.refreshCalls > refreshBefore);
+    assert.deepEqual(resizeFrames(sockets[0]), []);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4546 D3/D5): Fit/Auto sessions scrolled up in scrollback did not jump to the cursor row
+// when opening the keyboard, or did not refit/refresh when closing it.
+test('Fit mode scrolls to bottom on keyboard open and refits and refreshes on keyboard close', async () => {
+  const sessions = [
+    { id: 'solo', label: 'Solo', kind: 'shell-local', cli: 'claude', active: true, dead: false, cols: 80, rows: 30, attachedCount: 0 },
+  ];
+  const adapters = [];
+  const baseFactory = makeFakeTermAdapter(adapters);
+  const page = await bootTerminalPage({
+    width: 390,
+    termAdapter: baseFactory,
+    fetchHandler(url, opts) {
+      const method = (opts.method || 'GET').toUpperCase();
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-solo' });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    const kbdBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Keyboard"]');
+    doc.querySelector('#srail-list [data-session-id="solo"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const ad = adapters[0];
+    ad.cursor = { col: 0, row: 11, viewportY: 5, baseY: 20 };
+    const fitBefore = ad.fitCalls;
+    const refreshBefore = ad.refreshCalls;
+
+    // Bug E1: with keyboard closed, non-wheel mouse events and key presses must not jump scrollback or refresh.
+    const closedSbCalls = ad.scrollToBottomCalls;
+    ad.emitInput('\x1b[<0;10;5M');
+    ad.emitInput('\x1b[A');
+    assert.equal(ad.cursor.viewportY, 5);
+    assert.equal(ad.scrollToBottomCalls, closedSbCalls);
+    assert.equal(ad.refreshCalls, refreshBefore);
+
+    kbdBtn.click();
+    assert.equal(doc.getElementById('sbar').hidden, true);
+    assert.ok(ad.fitCalls > fitBefore);
+    assert.ok(ad.scrollToBottomCalls >= 1);
+    assert.equal(ad.cursor.viewportY, 20);
+
+    // Manual scroll up in xterm scrollback pauses following until next key press.
+    ad.cursor.viewportY = 12;
+    ad.emitScroll();
+    assert.equal(ad.followPaused, true);
+    const sbCalls = ad.scrollToBottomCalls;
+    ad.emitCursorChange();
+    assert.equal(ad.scrollToBottomCalls, sbCalls);
+    ad.emitInput('x');
+    assert.equal(ad.followPaused, false);
+    assert.ok(ad.scrollToBottomCalls > sbCalls);
+
+    kbdBtn.click();
+    assert.equal(doc.getElementById('sbar').hidden, false);
+    assert.ok(ad.refreshCalls > refreshBefore);
+  } finally {
+    page.close();
+  }
+});

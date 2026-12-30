@@ -1033,13 +1033,15 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 }
 .pane.is-wide .gcanvas {
   overflow-x: auto;
-  overflow-y: hidden;
+  overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  touch-action: pan-x;
+  touch-action: pan-x pan-y;
 }
 .pane.is-wide .gcanvas > .xterm {
   width: max-content;
+  height: max-content;
   min-width: 100%;
+  min-height: 100%;
   touch-action: pan-x pan-y;
 }
 .pane.is-wide .gcanvas > .xterm .xterm-viewport {
@@ -1739,6 +1741,11 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   .mod-strip { display: flex; }
   .touch-bar { display: grid; }
   .tbanner-close { width: 32px; height: 32px; }
+}
+
+@media (pointer: coarse), (max-width: 700px) {
+  .shell-app.keyboard-open .sbar,
+  .shell-app.keyboard-open .wide-strip { display: none; }
 }
 
 @media (max-width: 700px) {

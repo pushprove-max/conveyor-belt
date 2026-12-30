@@ -1050,3 +1050,37 @@ test('embedded Terminal visualViewport pins, ignores pinch-zoom/zero height, res
   assert.equal(root.style.getPropertyValue('--ct-term-vvh'), '420px');
   assert.equal(root.style.getPropertyValue('--ct-term-vv-top'), '10px');
 });
+
+// Bug it catches (#4546 D5): the Board's page-tab row (.top-nav) stayed visible while the phone terminal
+// keyboard was open, or kept term-kbd-open stuck after untrusted messages, keyboard dismiss, or tab switch.
+test('embedded Terminal toggles term-kbd-open on trusted keyboard-state messages and clears it on close or tab switch', async () => {
+  const sheet = read('ct-shell.css');
+  assert.match(sheet, /@media\s*\(pointer:\s*coarse\),\s*\(max-width:\s*700px\)\s*\{(?:[^{}]|\{[^}]*\})*\.ct\[data-ct-dest="terminal"\]\.term-kbd-open\s+\.top-nav\s*\{\s*display:\s*none;\s*\}/);
+
+  const { w, vv, root, frame } = await bootTermVv();
+  const send = (data, origin = w.location.origin, source = frame.contentWindow) => {
+    w.dispatchEvent(new w.MessageEvent('message', { data, origin, source }));
+  };
+
+  send({ type: 'conveyor-term-keyboard-state', open: true }, 'https://evil.example', frame.contentWindow);
+  send({ type: 'conveyor-term-keyboard-state', open: true }, w.location.origin, {});
+  assert.equal(root.classList.contains('term-kbd-open'), false);
+
+  send({ type: 'conveyor-term-keyboard-state', open: true });
+  assert.equal(root.classList.contains('term-kbd-open'), true);
+
+  // Keyboard dismiss via visualViewport recovery clears term-kbd-open.
+  vv.height = 480;
+  vv.emit('resize');
+  vv.height = 844;
+  vv.emit('resize');
+  assert.equal(root.classList.contains('term-kbd-open'), false);
+
+  // Leaving Terminal clears term-kbd-open, and messages while away do not re-apply it.
+  send({ type: 'conveyor-term-keyboard-state', open: true });
+  assert.equal(root.classList.contains('term-kbd-open'), true);
+  $(w, '#nav-live').click();
+  assert.equal(root.classList.contains('term-kbd-open'), false);
+  send({ type: 'conveyor-term-keyboard-state', open: true });
+  assert.equal(root.classList.contains('term-kbd-open'), false);
+});

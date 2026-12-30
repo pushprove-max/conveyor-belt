@@ -472,6 +472,9 @@
     if (isInputBlocked(ctx) || chatOpen) clearTouchSelection(ctx);
     if ((!enabled || !isTouchViewport(window)) && ui.keyboardOpen) ui.keyboardOpen = false;
     window.DASH_TERM_TOUCHBAR.renderTouchBar(ctx, enabled);
+    if (window.DASH_TERM_VIEWPORT && typeof window.DASH_TERM_VIEWPORT.syncKeyboardChrome === 'function') {
+      window.DASH_TERM_VIEWPORT.syncKeyboardChrome(ctx);
+    }
     syncAllInputModes(ctx);
   }
 

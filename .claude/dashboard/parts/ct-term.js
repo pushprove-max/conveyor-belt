@@ -315,6 +315,22 @@
     return null;
   }
 
+  function readCursorMetrics(state) {
+    const active = state.term?.buffer?.active;
+    if (state.disposed || !active || typeof active.cursorY !== 'number' || typeof active.cursorX !== 'number') return null;
+    const cell = readCellSize(state.term);
+    return {
+      col: active.cursorX,
+      row: active.cursorY,
+      cols: state.cols,
+      rows: state.rows,
+      cellWidth: cell ? cell.width : null,
+      cellHeight: cell ? cell.height : null,
+      viewportY: typeof active.viewportY === 'number' ? active.viewportY : 0,
+      baseY: typeof active.baseY === 'number' ? active.baseY : 0,
+    };
+  }
+
   function clearTouchTimer(state) {
     if (state.touch.timer !== null) {
       state.win.clearTimeout(state.touch.timer);
@@ -417,6 +433,7 @@
       resetTouchState,
       findTouchById,
       trackDomListener,
+      onLatest: () => notifySet(state.latestListeners),
     });
   }
 
@@ -454,6 +471,11 @@
         if (!state.disposed && state.copyOnSelect) copyCurrentSelection(state);
       });
       if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
+    }
+    for (const [hook, set] of [['onCursorMove', state.cursorListeners], ['onRender', state.cursorListeners], ['onWriteParsed', state.cursorListeners], ['onScroll', state.scrollListeners]]) {
+      if (typeof term[hook] !== 'function') continue;
+      const s = term[hook](() => { if (!state.disposed) notifySet(set); });
+      if (s && typeof s.dispose === 'function') state.disposables.push(s);
     }
   }
 
@@ -847,13 +869,7 @@
     state.queue.length = 0;
     state.pendingBytes = 0;
     state.inFlightEntries.clear();
-    state.inputListeners.clear();
-    state.replyListeners.clear();
-    state.titleListeners.clear();
-    state.progressListeners.clear();
-    state.programStatusListeners.clear();
-    state.blurListeners.clear();
-    state.searchResultListeners.clear();
+    for (const s of [state.inputListeners, state.replyListeners, state.titleListeners, state.progressListeners, state.programStatusListeners, state.blurListeners, state.searchResultListeners, state.cursorListeners, state.scrollListeners, state.latestListeners]) s.clear();
     cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon, state.imageAddon, state.ligaturesAddon, state.progressAddon, state.programStatusAddon);
   }
 
@@ -883,13 +899,14 @@
       searchAddon: null, searchResultsSub: null, imageAddon: null, ligaturesAddon: null, LigaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null, copyOnSelect: false, getLinkAtEvent: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,
-      pendingUserInput: false, inputMode: '',
+      pendingUserInput: false, inputMode: '', followPaused: false,
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
       osc52: null, mainKittyStack: [], altKittyStack: [], altScreen: false, sgrMouse: false, modifyOtherKeys: 0,
       touch: { timer: null, id: null, active: false, scrolling: false, tapClear: false, startX: 0, startY: 0, lastScrollY: 0 },
       touchSelect: null,
       queue: [], disposables: [], domListeners: [],
       inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(), programStatusListeners: new Set(), blurListeners: new Set(), searchResultListeners: new Set(),
+      cursorListeners: new Set(), scrollListeners: new Set(), latestListeners: new Set(),
     };
   }
 
@@ -911,6 +928,12 @@
       onProgressChange: (cb) => addListener(state, state.progressListeners, cb),
       onProgramStatusChange: (cb) => addListener(state, state.programStatusListeners, cb),
       onBlur: (cb) => addListener(state, state.blurListeners, cb),
+      onCursorChange: (cb) => addListener(state, state.cursorListeners, cb),
+      onScroll: (cb) => addListener(state, state.scrollListeners, cb),
+      onLatest: (cb) => addListener(state, state.latestListeners, cb),
+      getCursorMetrics: () => readCursorMetrics(state),
+      scrollToBottom: () => { if (!state.disposed && state.term?.scrollToBottom) state.term.scrollToBottom(); },
+      setFollowPaused: (paused) => { state.followPaused = Boolean(paused); state.touchSelect?.syncLatest?.(); },
       resize: (cols, rows) => resizeAdapter(state, cols, rows),
       refresh: () => { if (!state.disposed && state.term?.refresh) state.term.refresh(0, Math.max(0, state.rows - 1)); },
       fit: () => fitAdapter(state),

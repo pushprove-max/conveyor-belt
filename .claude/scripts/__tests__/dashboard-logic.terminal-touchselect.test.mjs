@@ -1131,3 +1131,40 @@ test('selection pill supports Copy, Select All for loaded buffer, and Cancel wit
     env.cleanup();
   }
 });
+
+// Bug it catches (#4546 D3/D4): vertically overflowing Wide panes blocked native vertical touch panning,
+// and ↓ Latest stayed hidden while cursor following was paused by a manual scroll.
+test('Wide pane allows native vertical pan when overflowing and shows ↓ Latest while followPaused is set', async () => {
+  const env = makeScrollEnv({ lineCount: 50, cols: 20, termRows: 50, viewportY: 0, wrapPane: true });
+  try {
+    Object.defineProperties(env.host, {
+      clientHeight: { configurable: true, value: 192 },
+      scrollHeight: { configurable: true, value: 800 },
+    });
+    const adapter = env.makeAdapter();
+    let latestHits = 0;
+    adapter.onLatest(() => { latestHits += 1; });
+    await adapter.mount(env.host, { cols: 20, rows: 50 });
+    const term = env.terms[0];
+    env.wireTerm(term);
+    const start = cellXY(2, 2);
+
+    dispatchTouch(env.window, term.element, 'touchstart', start.x, start.y);
+    const vertMove = dispatchTouch(env.window, term.element, 'touchmove', start.x, start.y + 40);
+    assert.equal(vertMove.defaultPrevented, false);
+    assert.equal(term.scrollLinesCalls.length, 0);
+    dispatchTouch(env.window, term.element, 'touchend', start.x, start.y + 40);
+
+    // At viewportY === baseY === 0, pausing follow must reveal ↓ Latest and clicking it must clear and notify.
+    assert.equal(env.latestBtn(), null);
+    adapter.setFollowPaused(true);
+    const btn = env.latestBtn();
+    assert.ok(btn && btn.hidden === false);
+    btn.click();
+    assert.equal(latestHits, 1);
+    assert.equal(btn.hidden, true);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
