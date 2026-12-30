@@ -10,6 +10,7 @@
   const REPEATABLE_KEYS = Object.freeze(new Set(['Left', 'Down', 'Up', 'Right', 'Backspace']));
   const MOD_NAMES = Object.freeze(['Ctrl', 'Alt']);
   const DIRECT_SEND_KEYS = Object.freeze(new Set(['CtrlC', 'CtrlD']));
+  const VALID_SIZING_MODES = Object.freeze(new Set(['auto', 'fit', 'wide']));
   const repeatByCtx = new WeakMap();
 
   function repeatRec(ctx) {
@@ -118,6 +119,66 @@
     }
   }
 
+  function renderWideStrip(ctx) {
+    const { els, state } = ctx;
+    for (const entry of state.tabs.values()) {
+      if (entry && entry.pane && entry.pane.classList) {
+        entry.pane.classList.toggle('is-wide', Boolean(entry.passive));
+      }
+    }
+    if (!els.wideStrip) return;
+    const entry = window.DASH_TERM_UI.activeEntryOf(state);
+    const isWide = Boolean(entry && entry.passive);
+    els.wideStrip.hidden = !isWide;
+    if (isWide && els.wideStripCols) {
+      const cols = Number.isInteger(entry.cols) && entry.cols > 0 ? entry.cols : 80;
+      els.wideStripCols.textContent = `Wide · ${cols} cols`;
+    }
+  }
+
+  function renderSizingControls(ctx) {
+    const { els, state } = ctx;
+    if (!els.touchSizingSeg) return;
+    const mode = window.CT_TERM_PREFS.readPrefs(window).mobileSizing;
+    const entry = window.DASH_TERM_UI.activeEntryOf(state);
+    const fitCols = entry && Number.isInteger(entry.fitCols) && entry.fitCols > 0 ? entry.fitCols : null;
+    for (const btn of els.touchSizingSeg.querySelectorAll('[data-sizing]')) {
+      const val = btn.dataset.sizing;
+      const active = val === mode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+      if (val === 'fit') {
+        btn.textContent = fitCols !== null ? `Fit (${fitCols} cols)` : 'Fit';
+      }
+    }
+  }
+
+  function applyMobileSizing(ctx, nextMode) {
+    if (!VALID_SIZING_MODES.has(nextMode)) return false;
+    const prefs = window.CT_TERM_PREFS.writePrefs(window, { mobileSizing: nextMode });
+    const termUi = window.DASH_TERM_UI;
+    const termWs = window.DASH_TERM_WS;
+    const touch = termUi.isTouchViewport(window);
+    for (const entry of ctx.state.tabs.values()) {
+      if (!entry || entry.disposed) continue;
+      const session = ctx.state.sessions.find((s) => s.id === entry.id) || null;
+      const nextPassive = termWs.isPassiveForSession(touch, prefs.mobileSizing, session);
+      const changed = Boolean(entry.passive) !== nextPassive;
+      entry.passive = nextPassive;
+      if (!changed) continue;
+      entry.lastResize = null;
+      if (nextPassive) termWs.applyDesktopGrid(entry, session);
+      if (entry.ws || entry.status === 'connecting') {
+        if (typeof ctx.actions.forceReconnectEntry === 'function') ctx.actions.forceReconnectEntry(entry);
+      } else if (!nextPassive && typeof ctx.actions.fitAndResize === 'function') {
+        ctx.actions.fitAndResize(entry);
+      }
+    }
+    if (typeof ctx.actions.renderChrome === 'function') ctx.actions.renderChrome();
+    else ctx.actions.syncTouchBar();
+    return true;
+  }
+
   function renderMoreSheet(ctx, enabled) {
     const { els, state, ui } = ctx;
     if (!els.touchMoreSheet) return;
@@ -151,6 +212,7 @@
         btn.disabled = !canAttach;
       }
     }
+    renderSizingControls(ctx);
   }
 
   function renderTouchBar(ctx, enabled) {
@@ -173,6 +235,7 @@
         btn.setAttribute('aria-expanded', String(Boolean(ui.moreOpen)));
       }
     }
+    renderWideStrip(ctx);
     renderModStrip(ctx);
     renderMoreSheet(ctx, enabled);
     window.DASH_TERM_UPLOAD.syncUpload(ctx);
@@ -468,8 +531,23 @@
       });
     }
     if (els.touchMoreSheet) {
-      els.touchMoreSheet.addEventListener('mousedown', (ev) => preventBlurWhileKeyboardOpen(ctx, ev, '.touch-more-btn'));
+      els.touchMoreSheet.addEventListener('mousedown', (ev) => preventBlurWhileKeyboardOpen(ctx, ev, '.touch-more-btn, [data-sizing]'));
       els.touchMoreSheet.addEventListener('click', (ev) => handleMoreSheetClick(ctx, ev, handlers));
+    }
+    if (els.touchSizingSeg) {
+      els.touchSizingSeg.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const btn = ev.target && ev.target.closest ? ev.target.closest('[data-sizing]') : null;
+        if (!btn || btn.disabled) return;
+        applyMobileSizing(ctx, btn.dataset.sizing);
+      });
+    }
+    if (els.btnWideFit) {
+      els.btnWideFit.addEventListener('mousedown', (ev) => preventBlurWhileKeyboardOpen(ctx, ev, '#btn-wide-fit'));
+      els.btnWideFit.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        applyMobileSizing(ctx, 'fit');
+      });
     }
     const onMove = (ev) => {
       const rec = repeatByCtx.get(ctx);
@@ -519,6 +597,8 @@
     applyModifierBytes,
     exceedsRepeatSlop,
     renderTouchBar,
+    renderWideStrip,
+    applyMobileSizing,
     setModState,
     toggleModifier,
     clearModifier,

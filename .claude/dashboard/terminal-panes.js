@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: Apache-2.0
+// Pane DOM creation, xterm.js adapter mount/bind/dispose, visibility checks,
+// and fit/resize orchestration for the standalone /terminal page.
+(() => {
+  'use strict';
+
+  function createTermPanes(deps) {
+    const { els, state, counts, actions } = deps;
+
+    function isEntryVisible(entry) {
+      if (!entry || entry.disposed || state.tabs.get(entry.id) !== entry) return false;
+      if (state.splitIds) return state.splitZoomId ? entry.id === state.splitZoomId : state.splitIds.includes(entry.id);
+      return entry.id === state.activeId;
+    }
+
+    function fitAndResize(entry) {
+      if (!entry || !entry.adapter || !isEntryVisible(entry) || (entry.pane && entry.pane.hidden)) return;
+      if (window.DASH_TERM_UI.isHiddenViewport(window.innerWidth, window.innerHeight) || !window.DASH_TERM_WS.canSendResize(entry, document)) return;
+      counts.fits += 1;
+      const dims = entry.adapter.fit();
+      if (!dims || !dims.cols || !dims.rows) return;
+      const clamped = window.DASH_TERM_WS.clampWsDims(dims.cols, dims.rows);
+      if (!clamped) return;
+      entry.cols = entry.fitCols = clamped.cols;
+      entry.rows = clamped.rows;
+      if (!entry.lastResize || entry.lastResize.cols !== entry.cols || entry.lastResize.rows !== entry.rows) {
+        const resize = { type: 'resize', cols: entry.cols, rows: entry.rows };
+        if (window.DASH_TERM_WS.sendWsJson(entry, resize)) {
+          entry.lastResize = resize;
+          counts.resizes += 1;
+        }
+      }
+      actions.updatePaneHead(entry);
+      const termChrome = actions.getTermChrome();
+      if (entry.id === state.activeId && termChrome) termChrome.renderStatusBar();
+    }
+
+    function fitVisibleEntries() {
+      const ids = state.splitIds
+        ? (state.splitZoomId ? [state.splitZoomId] : state.splitIds)
+        : (state.activeId ? [state.activeId] : []);
+      for (const id of ids) fitAndResize(state.tabs.get(id));
+    }
+
+    function ensurePaneEntry(session) {
+      let entry = state.tabs.get(session.id);
+      if (entry) return entry;
+      const pane = document.createElement('section');
+      pane.className = 'pane';
+      pane.dataset.sessionId = session.id;
+      pane.hidden = true;
+      const head = document.createElement('div');
+      head.className = 'pane-head';
+      const headLeft = document.createElement('span');
+      const headRight = document.createElement('span');
+      headRight.className = 'pane-status';
+      head.append(headLeft, headRight);
+      const canvas = document.createElement('div');
+      canvas.className = 'gcanvas';
+      pane.append(head, canvas);
+      pane.addEventListener('pointerdown', () => actions.focusSplitPane(session.id));
+      pane.addEventListener('click', () => actions.focusSplitPane(session.id));
+      pane.addEventListener('focusin', (ev) => {
+        if (ev.target && ev.target.closest && ev.target.closest('.pane-acts')) return;
+        actions.focusSplitPane(session.id);
+      });
+      els.paneHost.appendChild(pane);
+      entry = {
+        id: session.id, pane, headLeft, headRight, canvas,
+        adapter: null, mountPromise: null, connectPromise: null, disposed: false,
+        ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null, titleUnsub: null, progress: null, progressUnsub: null, programStatusUnsub: null, blurUnsub: null,
+        exitOutputLoaded: false, hasOutput: false, exitStatus: null, programStatus: null, programDoneAt: '', liveTitle: '', connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
+        lastCloseCode: null, probeTimer: null, passive: null, fitCols: null,
+        pendingAckBytes: 0, ackTimer: null,
+      };
+      state.tabs.set(session.id, entry);
+      const termSplit = actions.getTermSplit();
+      if (termSplit) termSplit.ensurePaneControls(entry);
+      actions.updatePaneHead(entry);
+      return entry;
+    }
+
+    function bindMountedAdapter(entry, adapter, dims) {
+      const termChrome = actions.getTermChrome();
+      entry.adapter = adapter;
+      if (typeof adapter.setVisible === 'function') adapter.setVisible(isEntryVisible(entry));
+      entry.cols = dims.cols;
+      entry.rows = dims.rows;
+      entry.inputUnsub = adapter.onUserInput((data) => {
+        if (entry.id !== state.activeId) return;
+        const termUi = actions.getTermUi();
+        const out = termUi ? termUi.applyCtrlModifier(data) : data;
+        window.DASH_TERM_WS.sendWsJson(entry, { type: 'userInput', data: out });
+      });
+      entry.replyUnsub = adapter.onTermReply((data) => (
+        window.DASH_TERM_WS.sendWsBinary(entry, new window.TextEncoder().encode(data))
+      ));
+      entry.progressUnsub = adapter.onProgressChange((p) => termChrome.setEntryProgress(entry, p));
+      entry.programStatusUnsub = termChrome.bindProgramStatus(entry, adapter);
+      entry.titleUnsub = typeof adapter.onTitleChange === 'function' ? adapter.onTitleChange((t) => termChrome.setEntryTitle(entry, t)) : null;
+      entry.blurUnsub = typeof adapter.onBlur === 'function' ? adapter.onBlur(() => {
+        const termUi = actions.getTermUi();
+        if (termUi) termUi.handleTextareaBlur(entry.id);
+      }) : null;
+      termChrome.syncAdapterTheme(entry);
+    }
+
+    function safeDisposeAdapter(adapter) {
+      if (!adapter) return;
+      try { adapter.dispose(); } catch { /* disposing failed or superseded adapter */ }
+    }
+
+    function startMount(entry) {
+      entry.errorMessage = '';
+      if (!window.CT_TERM || typeof window.CT_TERM.createTermAdapter !== 'function') {
+        actions.setEntryError(entry, 'Terminal adapter failed to load.');
+        return Promise.resolve(false);
+      }
+      const termChrome = actions.getTermChrome();
+      const termUi = actions.getTermUi();
+      const session = state.sessions.find((s) => s.id === entry.id);
+      const adapter = window.CT_TERM.createTermAdapter({
+        win: window,
+        doc: document,
+        sessionId: entry.id,
+        sessionHost: session && session.host,
+        onPasteShortcut: (ev) => termUi.handlePasteShortcut(ev),
+        onCopySelection: (t) => window.DASH_TERM_PASTE.writeClipboardText(t),
+        onNotice: (text, sticky) => { if (entry.id === state.activeId) actions.showNotice(text, null, Boolean(sticky)); },
+      });
+      const promise = (async () => {
+        let dims;
+        try {
+          const isPassive = window.DASH_TERM_WS.initEntryPassive(actions.getWsCtx(), entry);
+          dims = await adapter.mount(entry.canvas, {
+            ...(isPassive ? { cols: entry.cols, rows: entry.rows } : {}),
+            webgl: !window.DASH_TERM_UI.isCoarsePointer(window),
+            visible: isEntryVisible(entry),
+            terminalOptions: termChrome.mountOptions(entry),
+            inputMode: termUi.desiredInputMode(entry.id),
+          });
+        } catch (err) {
+          safeDisposeAdapter(adapter);
+          if (entry.disposed) return false;
+          actions.setEntryError(entry, err && err.message ? err.message : 'Could not start terminal renderer.');
+          return false;
+        } finally {
+          if (entry.mountPromise === promise) entry.mountPromise = null;
+        }
+        if (entry.disposed || state.tabs.get(entry.id) !== entry) {
+          safeDisposeAdapter(adapter);
+          return false;
+        }
+        bindMountedAdapter(entry, adapter, dims);
+        return true;
+      })();
+      entry.mountPromise = promise;
+      return promise;
+    }
+
+    function ensureMounted(entry) {
+      if (entry.disposed) return Promise.resolve(false);
+      if (entry.adapter) return Promise.resolve(true);
+      if (entry.mountPromise) return entry.mountPromise;
+      return startMount(entry);
+    }
+
+    function disposeEntry(entry) {
+      Object.assign(entry, { disposed: true, pendingUpload: null });
+      window.DASH_TERM_WS.clearReconnectTimer(entry);
+      entry.connectSeq += 1;
+      entry.mountPromise = null;
+      entry.connectPromise = null;
+      window.DASH_TERM_WS.closeEntryWs(entry);
+      if (entry.inputUnsub) entry.inputUnsub();
+      entry.inputUnsub = null;
+      if (entry.replyUnsub) entry.replyUnsub();
+      entry.replyUnsub = null;
+      if (entry.progressUnsub) entry.progressUnsub();
+      entry.progressUnsub = null;
+      if (entry.programStatusUnsub) entry.programStatusUnsub();
+      entry.programStatusUnsub = null;
+      if (entry.titleUnsub) entry.titleUnsub();
+      entry.titleUnsub = null;
+      if (entry.blurUnsub) entry.blurUnsub();
+      entry.blurUnsub = null;
+      const adapter = entry.adapter;
+      entry.adapter = null;
+      safeDisposeAdapter(adapter);
+      if (entry.pane && entry.pane.parentNode) entry.pane.parentNode.removeChild(entry.pane);
+    }
+
+    return {
+      isEntryVisible,
+      fitAndResize,
+      fitVisibleEntries,
+      ensurePaneEntry,
+      ensureMounted,
+      disposeEntry,
+    };
+  }
+
+  window.DASH_TERM_PANES = Object.freeze({ createTermPanes });
+})();

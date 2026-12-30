@@ -203,6 +203,27 @@ class TermWsPumpUnitTests(unittest.TestCase):
             ds._term_spawn_attach('ct-0123456789ab', attach_argv=['true'], cols=90, rows=30)
         self.assertEqual(order, [('ws', (10, 90, 30)), ('popen',)])
 
+        # Bug (#4503): passive=1 query parsing accepted mixed dims/extras or passed TIOCSWINSZ / omitted -f ignore-size.
+        self.assertEqual(ds._term_parse_ws_query(''), (None, None, False))
+        self.assertEqual(ds._term_parse_ws_query('passive=1'), (None, None, True))
+        self.assertEqual(ds._term_parse_ws_query('cols=80&rows=24'), (80, 24, False))
+        for bad in ('passive=0', 'passive=true', 'passive=1&cols=80&rows=24', 'passive=1&passive=1', 'passive=1&x=1'):
+            self.assertIsNone(ds._term_parse_ws_query(bad), f'expected None for {bad!r}')
+        with mock.patch.object(ds.os, 'openpty', return_value=(10, 11)), \
+                mock.patch.object(ds.os, 'close'), \
+                mock.patch.object(ds.os, 'set_blocking'), \
+                mock.patch.object(ds, '_term_set_winsize') as m_ws_p, \
+                mock.patch.object(ds.subprocess, 'Popen', return_value=fake_proc) as m_popen_p:
+            ds._term_spawn_attach('ct-0123456789ab', cols=46, rows=20, passive=True)
+        m_ws_p.assert_not_called()
+        argv = m_popen_p.call_args[0][0]
+        self.assertEqual(argv[-5:], ['attach-session', '-f', 'ignore-size', '-t', '=ct-0123456789ab'])
+        pump, _, _, _ = self._new_pump('ct-0123456789ab')
+        pump.passive = True
+        with mock.patch.object(ds, '_term_set_winsize') as m_pump_ws:
+            pump._handle_control('{"type":"resize","cols":46,"rows":20}')
+        m_pump_ws.assert_not_called()
+
     def test_bytes_message_and_json_ping_enforce_grant(self):
         # Bug (#3762): binary BytesMessage frames and JSON ping bypassed _grant_ok(), letting revoked grants
         # inject PTY bytes or request pong replies.

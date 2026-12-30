@@ -642,6 +642,7 @@ def term_create_host_shell(repo, owner):
         'host': host,
         'createdAt': created_at,
         'attached': 0,
+        'attachedCount': 0,
     }
     attach_cmd = term_host_attach_command(target, remote_sock, raw_sid)
     if attach_cmd:
@@ -710,7 +711,7 @@ def term_host_capture_history(session_id, line_count):
     return result
 
 
-def term_host_check_session(session_id):
+def term_host_check_session(session_id, *, passive=False):
     """Verify remote session existence over isolated SSH and return the exact ssh -tt attach argv."""
     raw_sid = term_strip_remote_session_id(session_id)
     if raw_sid is None:
@@ -719,7 +720,9 @@ def term_host_check_session(session_id):
     remote_sock = term_host_socket_path(target)
     chk = term_tmux_host_run(target, remote_sock, ['has-session', '-t', f'={raw_sid}'])
     _term_host_check_rc(chk, session_id, target, f'could not attach to remote terminal session on {target}', cached_sock=remote_sock)
-    return term_ssh_tmux_argv(target, remote_sock, ['attach-session', '-t', f'={raw_sid}'], tty=True)
+    attach_args = (['attach-session', '-f', 'ignore-size', '-t', f'={raw_sid}']
+                   if passive else ['attach-session', '-t', f'={raw_sid}'])
+    return term_ssh_tmux_argv(target, remote_sock, attach_args, tty=True)
 
 
 def _term_host_sock_tmux_script(tmux_args):

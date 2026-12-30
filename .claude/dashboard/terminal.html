@@ -48,6 +48,7 @@
 <script defer src="/terminal-split.js"></script>
 <script defer src="/terminal-exited.js"></script>
 <script defer src="/terminal-viewport.js"></script>
+<script defer src="/terminal-panes.js"></script>
 <script defer src="/terminal.js"></script>
 </head>
 <body>
@@ -192,6 +193,10 @@
           </div>
         </form>
       </section>
+      <div class="wide-strip" id="wide-strip" role="status" hidden>
+        <span><strong id="wide-strip-cols">Wide · 80 cols</strong> (desktop active — passive pan)</span>
+        <button type="button" class="wide-fit-btn" id="btn-wide-fit">Fit phone</button>
+      </div>
       <div class="pane-host" id="pane-host" hidden>
         <div class="split-divider" id="split-divider" role="separator" aria-orientation="vertical" aria-label="Resize split panes" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50" tabindex="0" hidden><span></span></div>
       </div>
@@ -319,6 +324,12 @@
       <button type="button" class="touch-more-btn" data-touch-key="Reset" aria-label="Reset terminal" disabled>Reset</button>
       <button type="button" class="touch-more-btn" data-touch-key="Attach" aria-label="Copy attach command" disabled>Attach cmd</button>
     </div>
+    <div class="seg touch-sizing-seg" id="touch-sizing-seg" role="group" aria-label="Viewport sizing">
+      <button type="button" data-sizing="auto" class="active" aria-pressed="true">Auto</button>
+      <button type="button" data-sizing="fit" aria-pressed="false">Fit</button>
+      <button type="button" data-sizing="wide" aria-pressed="false">Wide (Passive)</button>
+    </div>
+    <p class="touch-more-hint">Auto fits phone width when solo and switches to passive Wide when a desktop viewer is attached.</p>
   </section>
 
   <footer class="sbar" id="sbar">

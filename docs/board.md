@@ -390,6 +390,12 @@ shows the host name, **remote** or **local**.
   **More**. Tap a badge to clear that modifier. Switching sessions or disconnecting clears both modifiers. Press and
   hold an arrow key or **⌫** to repeat it. Repeat starts after 400 ms and runs every 45 ms. Moving your finger more
   than 8 px, releasing or canceling the touch, leaving the window, hiding the tab, or opening **More** cancels repeat.
+- **More Controls** also includes the **Auto**, **Fit**, and **Wide (Passive)** viewport sizing selector. The choice is
+  saved in your browser across reloads. Touch screens default to **Auto**: opening a session with no other viewer uses
+  **Fit** (phone width), and opening a session with an active desktop viewer uses passive **Wide** (`?passive=1`, using
+  `tmux attach-session -f ignore-size`). Passive **Wide** keeps the desktop grid, lets you pan sideways, shows the
+  column count in a strip above the terminal, and offers **Fit phone** to switch to **Fit** with one tap. Passive
+  connections and hidden tabs do not send resize requests.
 - On phones and touch screens, the terminal keeps the on-screen keyboard closed by default so tapping tmux controls or
   touch-bar keys does not open it. Select **KB** to open the on-screen keyboard and focus the terminal. Both the
   **Terminal** tab and standalone `/terminal` shrink to fit above the on-screen keyboard. Select **KB** again to close

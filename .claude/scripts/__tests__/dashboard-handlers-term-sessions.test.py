@@ -162,8 +162,8 @@ class TerminalWsprotoAndSessions(TmuxTestCase):
         self.assertEqual((r1.status, r1.headers.get('Cache-Control')), (201, 'no-store'))
         s1 = r1.json()
         self.assertRegex(s1['id'], r'^ct-[0-9a-f]{12}$')
-        self.assertEqual((s1['kind'], s1['repo'], s1['label'], s1['owner'], s1['attached']),
-                         ('shell-local', 'project', 'project shell', 'max', 0))
+        self.assertEqual((s1['kind'], s1['repo'], s1['label'], s1['owner'], s1['attached'], s1['attachedCount']),
+                         ('shell-local', 'project', 'project shell', 'max', 0, 0))
 
         # Every tmux call passed through term_tmux() with -N -S <sock> and TMUX unset.
         tmux_lines = dh.lines(log)
@@ -556,9 +556,9 @@ class TerminalWsprotoAndSessions(TmuxTestCase):
 
     def test_slow_capture_keeps_hook_without_erasing_the_last_pane_result(self):
         jar, _, tmux = self._setup_sample_fixture()
-        tmux('new-session', '-d', '-s', 'slow', 'cat', ';',
-             'set-option', '-t', '=slow:', '@conveyor_agent_state', 'working', ';',
-             'set-option', '-t', '=slow:', '@conveyor_agent_at', '100')
+        self._start_cat_session(tmux, 'slow',
+                                'set-option', '-t', '=slow:', '@conveyor_agent_state', 'working', ';',
+                                'set-option', '-t', '=slow:', '@conveyor_agent_at', '100')
 
         def stall(proc, data=None, timeout=None):
             self.assertIn(b'capture-pane -p -J -t =slow:\n', data)

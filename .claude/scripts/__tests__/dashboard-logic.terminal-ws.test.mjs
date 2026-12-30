@@ -248,9 +248,9 @@ test('clearPendingAck, openExitedSession, and reconcileClosedSession clear pendi
   assert.equal(h3.sent.length, 0);
 });
 
-// Bug it catches (#4501, D1): wsUrlForSession omitted pre-attach dimensions, failed to clamp out-of-range
-// sizes to server bounds (1..500 x 1..200), or appended dimensions onto passive/invalid URLs.
-test('wsUrlForSession appends clamped cols and rows for non-passive connects and omits them when passive or invalid', () => {
+// Bug it catches (#4501, D1; #4503): wsUrlForSession omitted pre-attach dimensions, failed to clamp out-of-range
+// sizes to server bounds (1..500 x 1..200), omitted ?passive=1 when passive, or appended dims when invalid.
+test('wsUrlForSession appends clamped cols and rows, sets passive=1 when passive, and omits query when invalid', () => {
   const { termWs } = createHarness();
   const httpsLoc = { protocol: 'https:', host: 'localhost:8443' };
   const httpLoc = { protocol: 'http:', host: 'localhost:8080' };
@@ -260,8 +260,8 @@ test('wsUrlForSession appends clamped cols and rows for non-passive connects and
   assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { cols: 0, rows: 999 }), 'wss://localhost:8443/ws/term/s-1?cols=1&rows=200');
   assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { cols: -10, rows: 250 }), 'wss://localhost:8443/ws/term/s-1?cols=1&rows=200');
   assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { cols: 800, rows: -2 }), 'wss://localhost:8443/ws/term/s-1?cols=500&rows=1');
-  // Passive and missing/invalid dims omit the query string.
-  assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { passive: true, cols: 120, rows: 36 }), 'wss://localhost:8443/ws/term/s-1');
+  // Passive uses ?passive=1 and omits cols/rows; missing or invalid dims omit the query string.
+  assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { passive: true, cols: 120, rows: 36 }), 'wss://localhost:8443/ws/term/s-1?passive=1');
   assert.equal(termWs.wsUrlForSession('s-1', httpsLoc), 'wss://localhost:8443/ws/term/s-1');
   assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { cols: null, rows: 24 }), 'wss://localhost:8443/ws/term/s-1');
   assert.equal(termWs.wsUrlForSession('s-1', httpsLoc, { cols: '', rows: 24 }), 'wss://localhost:8443/ws/term/s-1');

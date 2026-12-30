@@ -47,7 +47,8 @@ TERM_TMUX_LIST_FMT = (
     '#{@conveyor_kind}\t#{@conveyor_repo}\t#{@conveyor_owner}\t#{@conveyor_label}\t#{@conveyor_cli}\t'
     '#{socket_path}\t#{pane_dead}\t#{pane_dead_status}\t#{@conveyor_mode}\t'
     '#{@conveyor_agent_state}\t#{@conveyor_agent_detail}\t#{@conveyor_agent_at}\t'
-    '#{pane_current_command}\t#{window_activity}\t#{@conveyor_agent_done_at}\t#{@conveyor_agent_note}'
+    '#{pane_current_command}\t#{window_activity}\t#{window_width}\t#{window_height}\t'
+    '#{@conveyor_agent_done_at}\t#{@conveyor_agent_note}'
 )
 TERM_TMUX_PANES_FMT = '#{session_name}\t#{pane_dead}'
 TERM_TMUX_PANES_STATE_FMT = (
@@ -139,13 +140,14 @@ def term_attach_command(sock_path, session_name, *, no_start=True):
 
 
 def _term_parse_session_line(line, *, panes=None):
-    parts = line.split('\t', 18)
-    parts += [''] * (19 - len(parts))
+    parts = line.split('\t', 20)
+    parts += [''] * (21 - len(parts))
     sid, created_s, attached_s, kind, repo, owner, label, cli, sock_path, pane_dead_s, dead_status_s, mode = parts[:12]
     if not sid:
         return None
     dead = pane_dead_s == '1'
     exit_status = int(dead_status_s) if dead and dead_status_s.isdigit() else None
+    attached = int(attached_s) if attached_s.isascii() and attached_s.isdigit() else 0
     item = {
         'id': sid,
         'kind': kind or 'external',
@@ -153,10 +155,15 @@ def _term_parse_session_line(line, *, panes=None):
         'label': label or sid,
         'owner': owner or None,
         'createdAt': _auth.stamp(int(created_s)) if created_s.isdigit() else None,
-        'attached': int(attached_s) if attached_s.isdigit() else 0,
+        'attached': attached,
+        'attachedCount': attached,
         'dead': dead,
         'exitStatus': exit_status,
     }
+    if parts[17].isascii() and parts[17].isdigit() and int(parts[17]) > 0:
+        item['cols'] = int(parts[17])
+    if parts[18].isascii() and parts[18].isdigit() and int(parts[18]) > 0:
+        item['rows'] = int(parts[18])
     if cli:
         item['cli'] = cli
     if mode:
@@ -165,7 +172,7 @@ def _term_parse_session_line(line, *, panes=None):
     key = (sid, created_s, *fields)
     if panes is not None and not dead:
         panes[key] = item
-    item.update(_term_state.term_agent_state(*fields, done_at=parts[17], note=parts[18]))
+    item.update(_term_state.term_agent_state(*fields, done_at=parts[19], note=parts[20]))
     attach_cmd = term_attach_command(sock_path, sid) if sock_path else None
     if attach_cmd:
         item['attachCommand'] = attach_cmd
@@ -278,6 +285,7 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
         'owner': owner,
         'createdAt': created_at,
         'attached': 0,
+        'attachedCount': 0,
     }
     session.update({'host': _term_file.term_local_host(), **extra})
     try:
@@ -421,10 +429,11 @@ def term_pane_dead_status(session_id):
     return _term_parse_session_panes_dead(run.stdout)
 
 
-def _term_ws_check_host_session(handler, user, target, session_id):
+def _term_ws_check_host_session(handler, user, target, session_id, *, passive=False):
     """Verify a remote build-host session exists over isolated SSH and return its ssh -tt attach argv, or None."""
     try:
-        return _term_host.term_host_check_session(session_id)
+        return (_term_host.term_host_check_session(session_id, passive=True)
+                if passive else _term_host.term_host_check_session(session_id))
     except _auth.Refused as e:
         handler._term_audit('term-ws', user, target, result='refused', status=e.code,
                             reason=_term_refusal_reason(e), sessionId=session_id)
@@ -432,11 +441,11 @@ def _term_ws_check_host_session(handler, user, target, session_id):
         return None
 
 
-def _term_ws_check_session(handler, user, target, session_id):
+def _term_ws_check_session(handler, user, target, session_id, *, passive=False):
     """Verify the target tmux session exists (locally or on the remote build host) before sending HTTP 101.
     Returns (True, attach_argv_or_None) when ready, or (False, None) after sending an error reply."""
     if _term_host.term_is_remote_session_id(session_id):
-        attach_argv = _term_ws_check_host_session(handler, user, target, session_id)
+        attach_argv = _term_ws_check_host_session(handler, user, target, session_id, passive=passive)
         return (attach_argv is not None, attach_argv)
     try:
         chk = term_tmux_run('has-session', '-t', f'={session_id}')
@@ -458,15 +467,17 @@ def _term_ws_check_session(handler, user, target, session_id):
     return False, None
 
 
-def _term_parse_ws_size(query):
-    """Strict allowlist parser for optional GET /ws/term/<id>?cols=<1..500>&rows=<1..200>.
-    Returns (cols, rows) when valid, (None, None) when query is empty, or None on any invalid input."""
+def _term_parse_ws_query(query):
+    """Strict allowlist parser for GET /ws/term/<id> query: empty, ?passive=1, or ?cols=<1..500>&rows=<1..200>.
+    Returns (cols, rows, passive) when valid, or None on any invalid input."""
     if not query:
-        return (None, None)
+        return (None, None, False)
     try:
         q = urllib.parse.parse_qs(query, keep_blank_values=True, strict_parsing=True)
     except ValueError:
         return None
+    if set(q) == {'passive'}:
+        return (None, None, True) if q['passive'] == ['1'] else None
     if set(q) != {'cols', 'rows'} or len(q['cols']) != 1 or len(q['rows']) != 1:
         return None
     raw_cols, raw_rows = q['cols'][0], q['rows'][0]
@@ -475,12 +486,18 @@ def _term_parse_ws_size(query):
     if len(raw_cols) > 10 or len(raw_rows) > 10:
         return None
     kind, val = _term_ws_proto._term_parse_resize({'type': 'resize', 'cols': int(raw_cols), 'rows': int(raw_rows)})
-    return val if kind == 'resize' else None
+    return (val[0], val[1], False) if kind == 'resize' else None
+
+
+def _term_parse_ws_size(query):
+    """Strict allowlist parser for optional GET /ws/term/<id>?cols=<1..500>&rows=<1..200>."""
+    parsed = _term_parse_ws_query(query)
+    return (parsed[0], parsed[1]) if parsed is not None and not parsed[2] else None
 
 
 def _term_ws_validate_upgrade(handler, path, user, store):
-    """Validate path, upgrade headers, optional size query, grant, subprotocol, and reserve the ticket.
-    Returns (session_id, ticket, ticket_rec, ctx, (cols, rows), hold) or None after sending an error reply."""
+    """Validate path, upgrade headers, optional size/passive query, grant, subprotocol, and reserve the ticket.
+    Returns (session_id, ticket, ticket_rec, ctx, (cols, rows, passive), hold) or None after sending an error reply."""
     prefix = '/ws/term/'
     session_id = path[len(prefix):] if path.startswith(prefix) else ''
     if not session_id or '/' in session_id:
@@ -495,10 +512,10 @@ def _term_ws_validate_upgrade(handler, path, user, store):
         handler._term_audit('term-ws', user, result='refused', status=400, reason='bad-upgrade', sessionId=session_id)
         handler.reply(400, 'invalid WebSocket upgrade headers', {'Cache-Control': 'no-store'})
         return None
-    size = _term_parse_ws_size(urllib.parse.urlsplit(handler.path).query)
+    size = _term_parse_ws_query(urllib.parse.urlsplit(handler.path).query)
     if size is None:
         handler._term_audit('term-ws', user, result='refused', status=400, reason='bad-body', sessionId=session_id)
-        handler.reply(400, 'cols must be 1..500 and rows must be 1..200', {'Cache-Control': 'no-store'})
+        handler.reply(400, 'query must be cols=1..500&rows=1..200 or passive=1', {'Cache-Control': 'no-store'})
         return None
     ctx = {
         'peer_ip': handler.client_address[0],

@@ -34,10 +34,57 @@
   function wsUrlForSession(sid, loc, opts) {
     const proto = loc.protocol === 'http:' ? 'ws:' : 'wss:';
     const base = `${proto}//${loc.host}/ws/term/${encodeURIComponent(sid)}`;
-    if (!opts || opts.passive) return base;
+    if (!opts) return base;
+    if (opts.passive) return `${base}?passive=1`;
     const dims = clampWsDims(opts.cols, opts.rows);
     if (!dims) return base;
     return `${base}?cols=${dims.cols}&rows=${dims.rows}`;
+  }
+
+  function sessionAttachedCount(session) {
+    const raw = session && session.attachedCount;
+    return Number.isInteger(raw) && raw > 0 ? raw : 0;
+  }
+
+  function isPassiveForSession(touch, mobileSizing, session) {
+    if (!touch) return false;
+    if (mobileSizing === 'wide') return true;
+    if (mobileSizing === 'fit') return false;
+    return sessionAttachedCount(session) > 0;
+  }
+
+  function canSendResize(entry, doc) {
+    if (!entry || entry.passive) return false;
+    if (doc && (doc.hidden || doc.visibilityState === 'hidden')) return false;
+    return true;
+  }
+
+  function applyDesktopGrid(entry, session) {
+    if (!entry || !session || !Number.isInteger(session.cols) || session.cols <= 0
+        || !Number.isInteger(session.rows) || session.rows <= 0) return false;
+    const clamped = clampWsDims(session.cols, session.rows);
+    if (!clamped) return false;
+    entry.cols = clamped.cols;
+    entry.rows = clamped.rows;
+    if (entry.adapter && typeof entry.adapter.resize === 'function') {
+      const dims = entry.adapter.resize(clamped.cols, clamped.rows);
+      if (dims && Number.isInteger(dims.cols) && dims.cols > 0 && Number.isInteger(dims.rows) && dims.rows > 0) {
+        entry.cols = dims.cols;
+        entry.rows = dims.rows;
+      }
+    }
+    return true;
+  }
+
+  function initEntryPassive(ctx, entry) {
+    if (!entry) return false;
+    if (entry.passive === true || entry.passive === false) return entry.passive;
+    const touch = window.DASH_TERM_UI.isTouchViewport(window);
+    const prefs = window.CT_TERM_PREFS.readPrefs(window);
+    const session = ctx.state.sessions.find((s) => s.id === entry.id) || null;
+    entry.passive = isPassiveForSession(touch, prefs.mobileSizing, session);
+    if (entry.passive) applyDesktopGrid(entry, session);
+    return entry.passive;
   }
 
   function shouldRetryTicketError(err, reconnectAttempts) {
@@ -359,10 +406,13 @@
       actions.renderChrome();
       return;
     }
+    initEntryPassive(ctx, entry);
     actions.fitAndResize(entry);
-    const dims = entry.adapter ? { cols: entry.cols, rows: entry.rows } : null;
+    const wsOpts = entry.passive
+      ? { passive: true }
+      : (entry.adapter ? { cols: entry.cols, rows: entry.rows } : null);
     const ws = new window.WebSocket(
-      wsUrlForSession(entry.id, window.location, dims),
+      wsUrlForSession(entry.id, window.location, wsOpts),
       [WS_PROTO, WS_TICKET_PREFIX + ticketData.ticket],
     );
     ws.binaryType = 'arraybuffer';
@@ -467,6 +517,11 @@
     RECONNECT_1012_JITTER_MS,
     clampWsDims,
     wsUrlForSession,
+    sessionAttachedCount,
+    isPassiveForSession,
+    canSendResize,
+    applyDesktopGrid,
+    initEntryPassive,
     shouldRetryTicketError,
     reconnectDelayForAttempt,
     cancelPendingConnect,

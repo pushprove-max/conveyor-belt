@@ -796,6 +796,43 @@ test('scrolling selection off screen keeps it clearable by session change and re
   }
 });
 
+// Bug it catches (#4503, E2): handleTouchMove unconditionally called ev.preventDefault() and scrollByTouch()
+// on horizontal drags inside .pane.is-wide, blocking native horizontal touch panning in Wide mode.
+test('Wide pane lets horizontal touch drags pan natively while keeping vertical drags as terminal scroll', async () => {
+  const env = makeEnv({ rows: ['line 1', 'line 2', 'line 3'], cols: 20, termRows: 5 });
+  try {
+    const pane = env.window.document.createElement('section');
+    pane.className = 'pane is-wide';
+    env.host.parentNode.replaceChild(pane, env.host);
+    pane.appendChild(env.host);
+
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host, { cols: 20, rows: 5 });
+    const term = env.terms[0];
+    const start = cellXY(2, 2);
+
+    // Horizontal drag (dx = 40, dy = 0) locks to native horizontal pan: no preventDefault, no scrollLines.
+    dispatchTouch(env.window, term.element, 'touchstart', start.x, start.y);
+    const panMove = dispatchTouch(env.window, term.element, 'touchmove', start.x + 40, start.y);
+    const panDiag = dispatchTouch(env.window, term.element, 'touchmove', start.x + 60, start.y + 40);
+    assert.equal(panMove.defaultPrevented, false);
+    assert.equal(panDiag.defaultPrevented, false);
+    assert.equal(term.scrollLinesCalls.length, 0);
+    assert.equal(env.timers.size, 0);
+    dispatchTouch(env.window, term.element, 'touchend', start.x + 60, start.y + 40);
+
+    // Vertical drag (dx = 0, dy = 40) still prevents default and scrolls the terminal.
+    dispatchTouch(env.window, term.element, 'touchstart', start.x, start.y);
+    const vertMove = dispatchTouch(env.window, term.element, 'touchmove', start.x, start.y + 40);
+    assert.equal(vertMove.defaultPrevented, true);
+    assert.ok(term.scrollLinesCalls.length > 0);
+    dispatchTouch(env.window, term.element, 'touchend', start.x, start.y + 40);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
 // Bug it catches (#3947 E6): `.touch-sel-copy` had equal specificity before `.btn`, so normal button size overrode it.
 test('terminal.css keeps .btn.touch-sel-copy more specific than .btn for small Copy button sizing', () => {
   // Stylesheet rule check: jsdom does not compute layout/cascade precedence against external terminal.css sizes reliably.

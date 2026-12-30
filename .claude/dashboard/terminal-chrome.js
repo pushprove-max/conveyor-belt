@@ -391,7 +391,7 @@
     els.sbarState.hidden = false;
     els.sbarState.className = 'chip ' + statusChipClass(effStatus, session, entry);
     actions.setText(els.sbarState, statusLabel(effStatus, session, entry));
-    actions.setText(els.sbarDims, entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—');
+    actions.setText(els.sbarDims, entry.cols && entry.rows ? (entry.passive ? `Wide · ${entry.cols}×${entry.rows} (passive)` : `${entry.cols}×${entry.rows}`) : '—');
   }
 
   function parseOpenParam(search) {

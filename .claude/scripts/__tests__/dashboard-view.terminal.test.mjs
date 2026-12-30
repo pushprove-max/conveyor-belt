@@ -6949,7 +6949,7 @@ test('initial and reconnecting WebSockets include clamped fitted cols/rows, reco
     const { w, doc, sockets } = page;
     assert.equal(
       w.DASH_TERM.wsUrlForSession('s-size', w.location, { passive: true, cols: 120, rows: 36 }),
-      'wss://localhost:8443/ws/term/s-size',
+      'wss://localhost:8443/ws/term/s-size?passive=1',
     );
     doc.querySelector('#srail-list .sitem[data-session-id="s-size"]').click();
     await settle();
@@ -7370,6 +7370,7 @@ test('Display popover persists prefs live, zooms with Cmd+=/-/0, and More holds 
       macOptionIsMeta: true,
       splitRatio: 50,
       splitOrientation: 'horizontal',
+      mobileSizing: 'auto',
     });
     assert.equal(adapters[0].prefsCalls.at(-1).cursorStyle, 'bar');
     assert.equal(adapters[0].prefsCalls.at(-1).fontSize, 16);

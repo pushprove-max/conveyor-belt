@@ -1,18 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 """Preexec-free PTY launcher helper tests (conveyor_pty_exec.py)."""
 import errno
+import fcntl
 import json
 import os
 import select
+import shutil
 import signal
+import struct
 import subprocess
 import sys
+import tempfile
+import termios
 import time
 import unittest
 from unittest import mock
 
 import dashboard_handlers as dh
-from dashboard_handlers import AU, PW, ds
+import dashboard_server as ds
+from dashboard_handlers import AU, PW
 
 PTY_EXEC = os.path.join(dh.SCRIPTS, 'conveyor_pty_exec.py')
 
@@ -132,6 +138,80 @@ class ConveyorPtyExecTests(unittest.TestCase):
         self.assertEqual(bad_notty.returncode, 2)
         self.assertIn('not a TTY', bad_notty.stderr)
         self.assertNotIn('Traceback', bad_notty.stderr)
+
+    @unittest.skipUnless(shutil.which('tmux'), 'tmux required')
+    def test_passive_spawn_uses_ignore_size_and_preserves_tmux_window_size(self):
+        # Bug (#4503): attaching a phone viewer with ?passive=1 resized the desktop tmux window
+        # instead of launching read-write `tmux attach-session -f ignore-size` without pre-attach TIOCSWINSZ.
+        sock_dir = tempfile.mkdtemp(dir='/tmp', prefix='ct-')
+        self.addCleanup(shutil.rmtree, sock_dir, ignore_errors=True)
+        sock = os.path.join(sock_dir, 't.sock')
+        sid = 'ct-passive01'
+        env = dict(os.environ)
+        env.pop('TMUX', None)
+        env['TERM'] = 'xterm-256color'
+        subprocess.run(['tmux', '-S', sock, 'new-session', '-d', '-s', sid, '-x', '128', '-y', '38', 'sleep 30'],
+                       env=env, check=True)
+        subprocess.run(['tmux', '-N', '-S', sock, 'set-option', '-t', sid, 'status', 'off'],
+                       env=env, check=True)
+        self.addCleanup(lambda: subprocess.run(['tmux', '-N', '-S', sock, 'kill-server'],
+                                               env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False))
+        # Attach a real 128x38 desktop client first so tmux has an active desktop viewer to protect.
+        desk_m, desk_s = os.openpty()
+        fcntl.ioctl(desk_m, termios.TIOCSWINSZ, struct.pack('HHHH', 38, 128, 0, 0))
+        desk_proc = subprocess.Popen(
+            ['tmux', '-N', '-S', sock, 'attach-session', '-t', f'={sid}'],
+            stdin=desk_s, stdout=desk_s, stderr=desk_s, start_new_session=True, env=env,
+        )
+        os.close(desk_s)
+        self.addCleanup(lambda: (ds._term_reap_attach(desk_proc), os.close(desk_m)))
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if subprocess.check_output(
+                ['tmux', '-N', '-S', sock, 'list-windows', '-t', f'={sid}', '-F', '#{window_width} #{window_height}'],
+                env=env, text=True,
+            ).strip() == '128 38':
+                break
+            select.select([], [], [], 0.05)
+
+        # Wrap the real tmux binary on our private socket so _term_spawn_attach exercises its real passive argv path.
+        svc = os.path.join(dh.M, 'fake-svc.sh')
+        dh.write(svc, f'#!/usr/bin/env bash\nshift\nexec tmux -N -S {sock} "$@"\n', mode=0o700)
+        with mock.patch.object(ds, 'TERM_SERVICE_SCRIPT', svc), \
+                mock.patch.object(ds, '_term_set_winsize') as m_ws, \
+                mock.patch.object(ds.subprocess, 'Popen', wraps=subprocess.Popen) as m_popen:
+            master_fd, proc = ds._term_spawn_attach(sid, cols=42, rows=20, passive=True)
+        self.addCleanup(lambda: (ds._term_reap_attach(proc), os.close(master_fd)))
+        m_ws.assert_not_called()
+        spawned_cmd = m_popen.call_args[0][0]
+        self.assertIn('attach-session', spawned_cmd)
+        self.assertIn('-f', spawned_cmd)
+        self.assertIn('ignore-size', spawned_cmd)
+        self.assertNotIn('-r', spawned_cmd)
+
+        # Wait until the passive client registers in tmux and verify flags + preserved 128x38 window size.
+        deadline = time.monotonic() + 3.0
+        clients = ''
+        while time.monotonic() < deadline and 'ignore-size' not in clients:
+            clients = subprocess.check_output(
+                ['tmux', '-N', '-S', sock, 'list-clients', '-F', '#{client_flags}'],
+                env=env, text=True,
+            ).strip()
+            if 'ignore-size' not in clients:
+                select.select([], [], [], 0.05)
+        passive_lines = [ln for ln in clients.splitlines() if 'ignore-size' in ln]
+        self.assertEqual(len(passive_lines), 1, f'expected one ignore-size client, got: {clients!r}')
+        self.assertNotIn('read-only', passive_lines[0])
+        # Even a subsequent TIOCSWINSZ on the passive PTY must not resize the desktop window.
+        fcntl.ioctl(master_fd, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 46, 0, 0))
+        deadline = time.monotonic() + 0.3
+        while time.monotonic() < deadline:
+            select.select([], [], [], 0.05)
+        dims = subprocess.check_output(
+            ['tmux', '-N', '-S', sock, 'list-windows', '-t', f'={sid}', '-F', '#{window_width} #{window_height}'],
+            env=env, text=True,
+        ).strip()
+        self.assertEqual(dims, '128 38')
 
 
 class TerminalPruneRouteTests(unittest.TestCase):

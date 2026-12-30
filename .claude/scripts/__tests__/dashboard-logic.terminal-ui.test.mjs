@@ -947,6 +947,7 @@ test('pasteShortcutAction handles Shift+Insert and CT_TERM_PREFS clamps and vali
     macOptionIsMeta: 1,
     splitRatio: 99,
     splitOrientation: 'diagonal',
+    mobileSizing: 'giant',
   }), {
     palette: 'follow',
     fontSize: 22,
@@ -958,7 +959,10 @@ test('pasteShortcutAction handles Shift+Insert and CT_TERM_PREFS clamps and vali
     macOptionIsMeta: false,
     splitRatio: 80,
     splitOrientation: 'horizontal',
+    mobileSizing: 'auto',
   });
+  assert.equal(prefs.normalizePrefs({ mobileSizing: 'wide' }).mobileSizing, 'wide');
+  assert.equal(prefs.normalizePrefs({ mobileSizing: 'fit' }).mobileSizing, 'fit');
   // splitRatio clamps numeric values into [20, 80] and rounds to integer percent.
   assert.equal(prefs.clampSplitRatio(5), 20);
   assert.equal(prefs.clampSplitRatio(95), 80);
@@ -994,4 +998,25 @@ test('terminal-split pure helpers handle orientation keys, clamped drags, status
     split.replaceCandidates([{ id: 'a' }, { id: 'b' }, { id: 'c' }], ['a', 'c']).map((s) => s.id),
     ['b'],
   );
+});
+
+// Bug it catches (#4503): Auto sizing ignored attachedCount, passive mode sent resize frames,
+// or wsUrlForSession omitted ?passive=1 when passive=true.
+test('terminal-ws sizing helpers map Auto/Fit/Wide, gate hidden/passive resizes, and build ?passive=1 URLs', () => {
+  const ws = loadWs();
+  const loc = { protocol: 'https:', host: 'board.example.com:8443' };
+  assert.equal(ws.wsUrlForSession('s1', loc, { passive: true, cols: 120, rows: 36 }), 'wss://board.example.com:8443/ws/term/s1?passive=1');
+  assert.equal(ws.wsUrlForSession('s1', loc, { passive: false, cols: 46, rows: 30 }), 'wss://board.example.com:8443/ws/term/s1?cols=46&rows=30');
+  assert.equal(ws.sessionAttachedCount({ attachedCount: 2 }), 2);
+  assert.equal(ws.sessionAttachedCount({ attachedCount: -1 }), 0);
+  assert.equal(ws.sessionAttachedCount({}), 0);
+  assert.equal(ws.isPassiveForSession(false, 'wide', { attachedCount: 2 }), false);
+  assert.equal(ws.isPassiveForSession(true, 'auto', { attachedCount: 0 }), false);
+  assert.equal(ws.isPassiveForSession(true, 'auto', { attachedCount: 1 }), true);
+  assert.equal(ws.isPassiveForSession(true, 'fit', { attachedCount: 3 }), false);
+  assert.equal(ws.isPassiveForSession(true, 'wide', { attachedCount: 0 }), true);
+  assert.equal(ws.canSendResize({ passive: false }, { hidden: false, visibilityState: 'visible' }), true);
+  assert.equal(ws.canSendResize({ passive: true }, { hidden: false, visibilityState: 'visible' }), false);
+  assert.equal(ws.canSendResize({ passive: false }, { hidden: true, visibilityState: 'hidden' }), false);
+  assert.equal(ws.canSendResize({ passive: false }, { hidden: false, visibilityState: 'hidden' }), false);
 });

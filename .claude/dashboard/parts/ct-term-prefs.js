@@ -17,6 +17,7 @@
   const VALID_CONTRAST = new Set(['standard', 'enhanced']);
   const VALID_CURSORS = new Set(['block', 'bar', 'underline']);
   const VALID_SPLIT_ORIENTATIONS = new Set(['horizontal', 'vertical']);
+  const VALID_MOBILE_SIZING = new Set(['auto', 'fit', 'wide']);
 
   const PALETTES = Object.freeze({
     dark: Object.freeze({
@@ -81,6 +82,7 @@
     macOptionIsMeta: false,
     splitRatio: SPLIT_RATIO_DEFAULT,
     splitOrientation: 'horizontal',
+    mobileSizing: 'auto',
   });
 
   function isMacPlatform(win) {
@@ -119,6 +121,7 @@
       macOptionIsMeta: obj.macOptionIsMeta === true,
       splitRatio: clampSplitRatio(obj.splitRatio),
       splitOrientation: VALID_SPLIT_ORIENTATIONS.has(obj.splitOrientation) ? obj.splitOrientation : DEFAULT_PREFS.splitOrientation,
+      mobileSizing: VALID_MOBILE_SIZING.has(obj.mobileSizing) ? obj.mobileSizing : DEFAULT_PREFS.mobileSizing,
     };
   }
 

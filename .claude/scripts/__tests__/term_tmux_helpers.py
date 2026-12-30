@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Isolated tmux server for Board session tests."""
 import os
+import select
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 import dashboard_handlers as dh
@@ -54,3 +56,16 @@ class TmuxTestCase(unittest.TestCase):
 
         self.addCleanup(cleanup)
         return sock_dir, sock, log, env
+
+    def _start_cat_session(self, tmux, name, *extra):
+        """Start a detached `cat -` session and wait for child exec so pane_current_command is stable."""
+        args = ['new-session', '-d', '-s', name, 'cat', '-']
+        if extra:
+            args.extend([';', *extra])
+        tmux(*args)
+        # Real tmux child exec cannot use a Python barrier; poll until pane_current_command settles at 'cat'.
+        deadline = time.monotonic() + 3.0
+        while tmux('display-message', '-p', '-t', f'={name}:', '#{pane_current_command}').stdout.strip() != 'cat':
+            if time.monotonic() >= deadline:
+                self.fail(f'timed out waiting for tmux session {name!r} pane command to become cat')
+            select.select([], [], [], 0.01)

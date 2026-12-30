@@ -52,20 +52,23 @@ _TERM_DEAD_PROBES_LOCK = threading.Lock()
 _TERM_DEAD_PROBES = {}  # session_id -> active pane_dead probe Thread
 
 
-def _term_spawn_attach(session_id, attach_argv=None, cols=None, rows=None):
-    """Open a nonblocking PTY pair, optionally apply initial TIOCSWINSZ, and launch tmux attach-session (or an
-    isolated ssh -tt attach argv) via conveyor_pty_exec.py (no preexec_fn)."""
+def _term_spawn_attach(session_id, attach_argv=None, cols=None, rows=None, *, passive=False):
+    """Open a nonblocking PTY pair, optionally apply initial TIOCSWINSZ (skipped when passive), and launch
+    tmux attach-session (with -f ignore-size when passive) or an isolated ssh -tt attach argv via conveyor_pty_exec.py."""
     master_fd, slave_fd = os.openpty()
     proc = None
     env = dict(os.environ)
     env.pop('TMUX', None)
     if not env.get('TERM') or env.get('TERM') == 'dumb':
         env['TERM'] = 'xterm-256color'
-    cmd = attach_argv if attach_argv is not None else [
-        'bash', _term.TERM_SERVICE_SCRIPT, 'tmux', 'attach-session', '-t', f'={session_id}',
-    ]
+    if attach_argv is not None:
+        cmd = attach_argv
+    elif passive:
+        cmd = ['bash', _term.TERM_SERVICE_SCRIPT, 'tmux', 'attach-session', '-f', 'ignore-size', '-t', f'={session_id}']
+    else:
+        cmd = ['bash', _term.TERM_SERVICE_SCRIPT, 'tmux', 'attach-session', '-t', f'={session_id}']
     try:
-        if cols is not None and rows is not None:
+        if not passive and cols is not None and rows is not None:
             _term_ws_proto._term_set_winsize(master_fd, cols, rows)
         proc = subprocess.Popen(
             [sys.executable, TERM_PTY_EXEC, '--slave-fd', str(slave_fd), '--', *cmd],
@@ -123,7 +126,7 @@ class _TermWsPump:
     """Single-thread nonblocking SSLSocket + PTY DefaultSelector pump."""
 
     def __init__(self, sock, master_fd, ws, ws_events, ws_utils, *,
-                 cookies, peer_ip, host, server_port, origin, slot=None, session_id=None):
+                 cookies, peer_ip, host, server_port, origin, slot=None, session_id=None, passive=False):
         self.sock = sock
         self.master_fd = master_fd
         self.ws = ws
@@ -135,6 +138,7 @@ class _TermWsPump:
         self.server_port = server_port
         self.origin = origin
         self.slot = slot
+        self.passive = bool(passive)
         self.session_id = session_id if session_id is not None else (slot.session_id if slot is not None else None)
         self.wake_fd = -1
         self.chunk_size = TERM_WS_CHUNK_SIZE
@@ -253,7 +257,7 @@ class _TermWsPump:
         self.pty_in.extend(raw)
 
     def _handle_resize(self, val):
-        if not self.pty_open:
+        if not self.pty_open or self.passive:
             return
         try:
             _term_ws_proto._term_set_winsize(self.master_fd, val[0], val[1])
@@ -729,7 +733,7 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
     validated = _term._term_ws_validate_upgrade(handler, path, user, store)
     if validated is None:
         return None
-    session_id, ticket, ticket_rec, ctx, (cols, rows), hold = validated
+    session_id, ticket, ticket_rec, ctx, (cols, rows, passive), hold = validated
 
     master_fd = -1
     proc = None
@@ -737,7 +741,11 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
     reason = 'error'
     consumed = False
     try:
-        ok, attach_argv = _term._term_ws_check_session(handler, user, ticket_rec['user'], session_id)
+        ok, attach_argv = (
+            _term._term_ws_check_session(handler, user, ticket_rec['user'], session_id, passive=True)
+            if passive
+            else _term._term_ws_check_session(handler, user, ticket_rec['user'], session_id)
+        )
         if not ok:
             return None
         ws, ws_events, ws_utils, resp = _term_ws_proto._term_ws_accept(
@@ -776,12 +784,12 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
         _term_ws_enable_nodelay(conn)
 
         if slot.shutdown.is_set():
-            reason = _term_ws_pump(conn, -1, ws, ws_events, ws_utils, b'', slot=slot, **ctx)
+            reason = _term_ws_pump(conn, -1, ws, ws_events, ws_utils, b'', slot=slot, passive=passive, **ctx)
             return None
-        master_fd, proc = _term_spawn_attach(session_id, attach_argv=attach_argv, cols=cols, rows=rows)
+        master_fd, proc = _term_spawn_attach(session_id, attach_argv=attach_argv, cols=cols, rows=rows, passive=passive)
         handler._term_audit('term-ws', user, ticket_rec['user'], result='ok',
                             mode=ticket_rec['mode'], sessionId=session_id)
-        reason = _term_ws_pump(conn, master_fd, ws, ws_events, ws_utils, initial_bytes, slot=slot, **ctx)
+        reason = _term_ws_pump(conn, master_fd, ws, ws_events, ws_utils, initial_bytes, slot=slot, passive=passive, **ctx)
         return None
     finally:
         if not consumed:

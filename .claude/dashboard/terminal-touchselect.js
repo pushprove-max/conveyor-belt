@@ -275,6 +275,7 @@
       active: false,
       inSelect: false,
       dragging: false,
+      panX: false,
       dragEnd: null,
       dragTouchId: null,
       dragFixed: null,
@@ -526,10 +527,16 @@
     positionOverlay(ts, state, term, el, helpers);
   }
 
+  function isWidePane(el) {
+    if (!el || typeof el.closest !== 'function') return false;
+    return Boolean(el.closest('.pane.is-wide'));
+  }
+
   function handleTouchMove(ts, state, term, el, helpers, ev) {
     if (state.touch.id === null || !ev) return;
     const t = helpers.findTouchById(ev.touches, state.touch.id);
     if (!t) {
+      ts.panX = false;
       helpers.resetTouchState(state);
       endHoldDrag(ts, state, term, el, helpers);
       return;
@@ -549,10 +556,17 @@
       }
       return;
     }
+    if (ts.panX) return;
     if (!state.touch.scrolling) {
-      if (Math.hypot(t.clientX - state.touch.startX, t.clientY - state.touch.startY) <= TOUCH_MOVE_CANCEL_PX) return;
+      const dx = t.clientX - state.touch.startX;
+      const dy = t.clientY - state.touch.startY;
+      if (Math.hypot(dx, dy) <= TOUCH_MOVE_CANCEL_PX) return;
       helpers.clearTouchTimer(state);
       state.touch.tapClear = false;
+      if (isWidePane(el) && Math.abs(dx) > Math.abs(dy)) {
+        ts.panX = true;
+        return;
+      }
       state.touch.scrolling = true;
     }
     if (typeof ev.preventDefault === 'function') ev.preventDefault();
@@ -562,6 +576,7 @@
   function bindTermTouchListeners(ts, state, term, el, helpers, clearAll) {
     const target = (term && term.element) || el;
     const onStart = (ev) => {
+      ts.panX = false;
       helpers.resetTouchState(state);
       endHoldDrag(ts, state, term, el, helpers);
       if (!ev || !ev.touches || ev.touches.length !== 1) return;
@@ -576,6 +591,7 @@
     const onEnd = (ev) => {
       const wasTapClear = state.touch.tapClear;
       const wasHold = state.touch.active;
+      ts.panX = false;
       helpers.resetTouchState(state);
       if (wasTapClear) {
         stopMouseFocus(ev);
@@ -586,6 +602,7 @@
       }
     };
     const onCancel = () => {
+      ts.panX = false;
       helpers.resetTouchState(state);
       endHoldDrag(ts, state, term, el, helpers);
     };

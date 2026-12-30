@@ -2970,3 +2970,170 @@ test('More sheet, modifier badges, and backdrop prevent mousedown blur while key
     page.close();
   }
 });
+
+// Bug it catches (#4503): Auto sizing on touch viewports failed to choose Fit for attachedCount===0
+// and passive Wide (?passive=1) for attachedCount>0, Wide failed to show col count / Fit phone /
+// preserve desktop grid, More sizing selector failed to persist conveyor-terminal-prefs-1, or
+// passive/hidden states emitted resize frames.
+test('touch Auto/Fit/Wide sizing selects passive Wide when desktop is attached, persists prefs, and gates resizes', async () => {
+  const sessions = [
+    { id: 'solo', kind: 'shell-local', repo: 'api', label: 'solo', attachedCount: 0, cols: 80, rows: 24 },
+    { id: 'desk', kind: 'shell-local', repo: 'api', label: 'desk', attachedCount: 2, cols: 128, rows: 38 },
+  ];
+  const adapters = [];
+  const customTerm = {
+    createTermAdapter() {
+      const rec = {
+        inputMode: '',
+        fitCalls: 0,
+        focusCalls: 0,
+        dims: { cols: 80, rows: 24 },
+      };
+      adapters.push(rec);
+      return {
+        renderer: 'dom',
+        async mount(_el, opts) {
+          if (opts && opts.cols && opts.rows) rec.dims = { cols: opts.cols, rows: opts.rows };
+          if (opts && typeof opts.inputMode === 'string') rec.inputMode = opts.inputMode;
+          return { ...rec.dims };
+        },
+        setInputMode(mode) { rec.inputMode = mode; return true; },
+        blur() { return true; },
+        setTheme() {},
+        setFontSize() {},
+        remeasureFont() { return true; },
+        write(_b, done) { if (done) done(); return true; },
+        onUserInput() { return () => {}; },
+        onTermReply() { return () => {}; },
+        onProgressChange() { return () => {}; },
+        onProgramStatusChange() { return () => {}; },
+        onBlur() { return () => {}; },
+        resize(c, r) { rec.dims = { cols: c, rows: r }; return { cols: c, rows: r }; },
+        fit() { rec.fitCalls += 1; return { cols: 46, rows: 30 }; },
+        focusQuiet() { rec.focusCalls += 1; },
+        dispose() {},
+      };
+    },
+  };
+  let hidden = false;
+  const page = await bootTerminalPage({
+    width: 390,
+    termAdapter: customTerm,
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${body.sessionId}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup(w) {
+      Object.defineProperty(w.document, 'hidden', { get: () => hidden });
+      Object.defineProperty(w.document, 'visibilityState', { get: () => (hidden ? 'hidden' : 'visible') });
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    const wideStrip = doc.getElementById('wide-strip');
+    const wideCols = doc.getElementById('wide-strip-cols');
+    const fitPhoneBtn = doc.getElementById('btn-wide-fit');
+    const segBtn = (mode) => doc.querySelector(`#touch-sizing-seg [data-sizing="${mode}"]`);
+    const sbarDims = doc.getElementById('sbar-dims');
+
+    // Solo session (attachedCount=0) opens in Fit mode under Auto.
+    doc.querySelector('#srail-list [data-session-id="solo"]').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 1);
+    assert.equal(sockets[0].url, 'wss://localhost:8443/ws/term/solo?cols=46&rows=30');
+    sockets[0].open();
+    assert.equal(wideStrip.hidden, true);
+    assert.equal(sbarDims.textContent, '46×30');
+    assert.deepEqual(sockets[0].sent.map((m) => JSON.parse(m)), [{ type: 'resize', cols: 46, rows: 30 }]);
+
+    // Desktop-active session (attachedCount=2) opens in passive Wide mode preserving 128x38.
+    doc.querySelector('#srail-list [data-session-id="desk"]').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 2);
+    assert.equal(sockets[1].url, 'wss://localhost:8443/ws/term/desk?passive=1');
+    sockets[1].open();
+    assert.equal(wideStrip.hidden, false);
+    assert.equal(wideCols.textContent, 'Wide · 128 cols');
+    assert.equal(doc.querySelector('.pane[data-session-id="desk"]').classList.contains('is-wide'), true);
+    assert.equal(sbarDims.textContent, 'Wide · 128×38 (passive)');
+    assert.deepEqual(sockets[1].sent, [], 'passive connection must send no resize frames');
+    assert.equal(adapters[1].fitCalls, 0, 'passive Wide must not fit to phone width');
+
+    // One-tap Fit phone persists mobileSizing='fit', hides Wide strip, and reconnects non-passive.
+    fitPhoneBtn.click();
+    await settle();
+    await settle();
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).mobileSizing, 'fit');
+    assert.equal(wideStrip.hidden, true);
+    assert.equal(sockets.length, 3);
+    assert.equal(sockets[2].url, 'wss://localhost:8443/ws/term/desk?cols=46&rows=30');
+    assert.equal(doc.getElementById('touch-bar').querySelector('[data-touch-key="Keyboard"]').getAttribute('aria-pressed'), 'false');
+
+    // More sizing selector persists Wide and Auto without raising keyboard; switching back to Wide restores
+    // the desktop grid on the adapter, Wide strip, and status bar (E3).
+    doc.getElementById('touch-bar').querySelector('[data-touch-key="More"]').click();
+    assert.equal(segBtn('fit').classList.contains('active'), true);
+    segBtn('wide').click();
+    await settle();
+    await settle();
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).mobileSizing, 'wide');
+    assert.equal(segBtn('wide').classList.contains('active'), true);
+    assert.equal(wideStrip.hidden, false);
+    assert.equal(wideCols.textContent, 'Wide · 128 cols');
+    assert.equal(sbarDims.textContent, 'Wide · 128×38 (passive)');
+    assert.deepEqual(adapters[1].dims, { cols: 128, rows: 38 });
+    assert.equal(sockets.length, 4);
+    assert.equal(sockets[3].url, 'wss://localhost:8443/ws/term/desk?passive=1');
+    segBtn('auto').click();
+    await settle();
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).mobileSizing, 'auto');
+    assert.equal(segBtn('auto').classList.contains('active'), true);
+
+    // E4: Changing sizing while a desktop-active tab is in the background updates it so switching back
+    // reconnects passively at the desktop grid instead of shrinking the tmux window.
+    segBtn('fit').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.at(-1).url, 'wss://localhost:8443/ws/term/desk?cols=46&rows=30');
+    const deskFitWs = sockets.at(-1);
+    doc.querySelector('#srail-list [data-session-id="solo"]').click();
+    await settle();
+    await settle();
+    segBtn('auto').click();
+    await settle();
+    await settle();
+    assert.equal(deskFitWs.readyState, 3, 'background desktop-active Fit socket must close when switching to Auto');
+    const beforeReturn = sockets.length;
+    doc.querySelector('#srail-list [data-session-id="desk"]').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, beforeReturn + 1);
+    assert.equal(sockets.at(-1).url, 'wss://localhost:8443/ws/term/desk?passive=1');
+    sockets.at(-1).open();
+    assert.equal(wideStrip.hidden, false);
+    assert.equal(wideCols.textContent, 'Wide · 128 cols');
+    assert.equal(sbarDims.textContent, 'Wide · 128×38 (passive)');
+    assert.deepEqual(adapters[1].dims, { cols: 128, rows: 38 });
+    assert.deepEqual(sockets.at(-1).sent, [], 'reactivated passive tab must send no resize frames');
+
+    // Hidden document sends no resize frames even on a non-passive Fit session.
+    hidden = true;
+    doc.querySelector('#srail-list [data-session-id="solo"]').click();
+    await settle();
+    const sentBefore = sockets[0].sent.length;
+    w.dispatchEvent(new w.Event('resize'));
+    await settle();
+    assert.equal(sockets[0].sent.length, sentBefore);
+  } finally {
+    page.close();
+  }
+});

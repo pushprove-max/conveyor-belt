@@ -989,6 +989,45 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 }
 .gcanvas > .xterm { width: 100%; height: 100%; touch-action: none; }
 .gcanvas > .xterm .xterm-viewport { background-color: var(--term-bg); }
+.wide-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  background: var(--info-bg);
+  color: var(--accent);
+  font: 11px/1.35 var(--font);
+  border-bottom: 1px solid var(--chrome-border);
+  flex-shrink: 0;
+}
+.wide-strip[hidden] { display: none; }
+.wide-fit-btn {
+  border: 1px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+  border-radius: 5px;
+  padding: 1px 6px;
+  font: 600 11px/1.35 var(--font);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  touch-action: manipulation;
+}
+.pane.is-wide .gcanvas {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+}
+.pane.is-wide .gcanvas > .xterm {
+  width: max-content;
+  min-width: 100%;
+  touch-action: pan-x pan-y;
+}
+.pane.is-wide .gcanvas > .xterm .xterm-viewport {
+  touch-action: pan-x pan-y;
+}
 .touch-sel-layer {
   position: absolute;
   inset: 0;
@@ -1292,7 +1331,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
-  margin: 6px 0 2px;
+  margin: 6px 0 10px;
 }
 .touch-more-btn {
   min-height: 42px;
@@ -1310,6 +1349,34 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .touch-more-btn.locked { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .touch-more-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .touch-more-done { min-height: 28px; padding: 0 10px; }
+.touch-sizing-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 2px;
+  background: var(--chrome-bg);
+  border: 1px solid var(--chrome-border);
+  border-radius: 8px;
+  padding: 2px;
+}
+.touch-sizing-seg button {
+  border: 0;
+  background: transparent;
+  color: var(--chrome-muted);
+  padding: 6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+.touch-sizing-seg button.active {
+  background: var(--info-bg);
+  color: var(--accent);
+}
+.touch-more-hint {
+  margin: 8px 0 0;
+  font-size: 11px;
+  color: var(--chrome-muted);
+}
 
 /* Slim 26px bottom status bar */
 .sbar {
