@@ -18,10 +18,20 @@
   const TASK = /^\[([ xX])\](?:[ \t]+|$)/;
   const SEP = /^ *\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/;
   const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
+  const VIDEO_EXT_RE = /\.(?:mp4|webm|mov)$/i;
+  const AUDIO_EXT_RE = /\.(?:mp3|m4a|wav|ogg)$/i;
+  const PDF_EXT_RE = /\.pdf$/i;
+  const DOC_EXT_RE = /\.(?:pdf|zip|tar|gz|tgz|7z|rar|dmg|pkg|bin|docx?|xlsx?|pptx?|csv)$/i;
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const MEDIA_ICONS = {
+    pdf: 'M4 2h6l3 3v9H4zM10 2v3h3M6 9h4M6 11.5h3',
+    video: 'M2.5 4h8v8h-8zM10.5 6.5l3-1.5v6l-3-1.5',
+    audio: 'M3 6.5h2.5L9 3.5v9L5.5 9.5H3zM11 6a2.5 2.5 0 0 1 0 4',
+    file: 'M4 2h6l3 3v9H4zM10 2v3h3',
+  };
   const DIAGRAM_LANGS = new Set(['mermaid', 'termaid']);
   const DIFF_LANGS = new Set(['diff', 'patch', 'udiff']);
   const IMAGE_REF_RE = /\[Image:\s*source:\s*([^\]]+?)\]/gi;
-  const IMAGE_MARK_RE = /\[Image\s*#\d+\]/gi;
   const RUN = window.DASH_TERM_CHAT_RUN;
   const INLINE_TOKEN_RE = new RegExp(
     `${CODE_SPAN.source}`
@@ -64,10 +74,73 @@
     return fileHref(sessionId, cleaned, null);
   }
 
-  function isImagePath(raw) {
+  function chatMediaHref(sessionId, ref) {
+    if (!sessionId || typeof ref !== 'string' || !ref.trim() || window.CT_TERM.hasControlChar(ref)) return null;
+    return `/api/terms/${encodeURIComponent(sessionId)}/chat/media?ref=${encodeURIComponent(ref.trim())}`;
+  }
+
+  function hasNoScheme(cleaned) {
+    return !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(cleaned);
+  }
+
+  function matchesLocalExt(raw, re) {
     if (typeof raw !== 'string') return false;
     const trimmed = raw.trim();
-    return Boolean(trimmed && !window.CT_TERM.hasControlChar(trimmed) && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && IMAGE_EXT_RE.test(trimmed));
+    return Boolean(trimmed && !window.CT_TERM.hasControlChar(trimmed) && hasNoScheme(trimmed) && re.test(trimmed));
+  }
+
+  function isImagePath(raw) {
+    return matchesLocalExt(raw, IMAGE_EXT_RE);
+  }
+
+  function isVideoPath(raw) {
+    return matchesLocalExt(raw, VIDEO_EXT_RE);
+  }
+
+  function isAudioPath(raw) {
+    return matchesLocalExt(raw, AUDIO_EXT_RE);
+  }
+
+  function isPdfPath(raw) {
+    return matchesLocalExt(raw, PDF_EXT_RE);
+  }
+
+  function mediaKindForPath(raw) {
+    if (isImagePath(raw)) return 'image';
+    if (isVideoPath(raw)) return 'video';
+    if (isAudioPath(raw)) return 'audio';
+    if (isPdfPath(raw)) return 'pdf';
+    if (matchesLocalExt(raw, DOC_EXT_RE)) return 'file';
+    return null;
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n < 0) return '';
+    if (n < 1024) return `${Math.round(n)} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KiB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
+  }
+
+  function normImgExt(mimeOrPath) {
+    const s = String(mimeOrPath || '').toLowerCase();
+    if (s.includes('png') || s.endsWith('.png')) return 'png';
+    if (s.includes('jpeg') || s.includes('jpg') || s.endsWith('.jpg') || s.endsWith('.jpeg')) return 'jpg';
+    if (s.includes('gif') || s.endsWith('.gif')) return 'gif';
+    if (s.includes('webp') || s.endsWith('.webp')) return 'webp';
+    if (s.endsWith('.svg')) return 'svg';
+    return '';
+  }
+
+  function kindSvg(doc, kind, cls) {
+    const svg = doc.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('aria-hidden', 'true');
+    if (cls) svg.setAttribute('class', cls);
+    const p = doc.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', MEDIA_ICONS[kind] || MEDIA_ICONS.file);
+    svg.append(p);
+    return svg;
   }
 
   function baseName(p) {
@@ -80,35 +153,114 @@
   }
 
   function extractUploadedImages(ev) {
-    const found = [];
-    const seen = new Set();
-    const push = (rawPath, alt) => {
-      if (!isImagePath(rawPath) || seen.has(rawPath)) return;
-      seen.add(rawPath);
-      found.push({ path: rawPath, alt: alt || baseName(rawPath) });
+    const refItems = [];
+    const pathItems = [];
+    const seenRef = new Set();
+    const seenPath = new Set();
+    const pushRef = (item) => {
+      if (!item || typeof item.ref !== 'string' || !item.ref.trim() || seenRef.has(item.ref)) return;
+      seenRef.add(item.ref);
+      refItems.push({
+        ref: item.ref,
+        mime: typeof item.mime === 'string' ? item.mime : '',
+        size: Number.isFinite(item.size) ? item.size : null,
+        name: typeof item.name === 'string' ? item.name : '',
+        alt: (typeof item.name === 'string' && item.name) ? item.name : 'Image',
+        tooLarge: Boolean(item.tooLarge),
+        ext: normImgExt(item.mime || item.name),
+      });
+    };
+    const pushPath = (rawPath, alt, size) => {
+      if (!isImagePath(rawPath) || seenPath.has(rawPath)) return;
+      seenPath.add(rawPath);
+      pathItems.push({
+        path: rawPath,
+        alt: alt || baseName(rawPath),
+        size: Number.isFinite(size) ? size : null,
+        ext: normImgExt(rawPath),
+      });
     };
     const arrays = [ev && ev.attachments, ev && ev.images];
     for (const arr of arrays) {
       if (!Array.isArray(arr)) continue;
       for (const item of arr) {
-        if (typeof item === 'string') push(item, '');
-        else if (item && typeof item === 'object' && typeof item.path === 'string') {
-          push(item.path, typeof item.name === 'string' ? item.name : '');
+        if (typeof item === 'string') pushPath(item, '', null);
+        else if (item && typeof item === 'object') {
+          if (typeof item.ref === 'string' && item.ref) pushRef(item);
+          else if (typeof item.path === 'string') {
+            pushPath(item.path, typeof item.name === 'string' ? item.name : '', item.size);
+          }
         }
       }
     }
     const text = typeof (ev && ev.text) === 'string' ? ev.text : '';
     for (const m of text.matchAll(IMAGE_REF_RE)) {
-      push(m[1].trim(), '');
+      pushPath(m[1].trim(), '', null);
     }
     for (const m of text.matchAll(QUOTED_ABS_PATH_RE)) {
       const p = unescapeSingleQuoted(m[1]);
-      if (isImagePath(p)) push(p, '');
+      if (isImagePath(p)) pushPath(p, '', null);
     }
     for (const m of text.matchAll(BARE_ABS_IMG_RE)) {
-      push(m[1], '');
+      pushPath(m[1], '', null);
     }
-    return found;
+    if (!refItems.length) return pathItems;
+    // Deduplicate path copies of a pasted picture already present as a transcript ref.
+    const usedPathIdx = new Set();
+    for (const r of refItems) {
+      if (r.name) {
+        const matchIdx = pathItems.findIndex((p, idx) => !usedPathIdx.has(idx) && p.alt === r.name);
+        if (matchIdx >= 0) usedPathIdx.add(matchIdx);
+      }
+    }
+    for (const r of refItems) {
+      if (r.name) continue;
+      const matchIdx = pathItems.findIndex((p, idx) => !usedPathIdx.has(idx) && (!r.ext || p.ext === r.ext));
+      if (matchIdx >= 0) {
+        usedPathIdx.add(matchIdx);
+        r.alt = pathItems[matchIdx].alt;
+      }
+    }
+    const out = refItems.slice();
+    for (let i = 0; i < pathItems.length; i += 1) {
+      if (!usedPathIdx.has(i)) out.push(pathItems[i]);
+    }
+    return out;
+  }
+
+  function dedupedImageSets(imgs) {
+    const paths = new Set();
+    const names = new Set();
+    for (const im of imgs) {
+      if (!im) continue;
+      if (im.path) paths.add(im.path);
+      if (im.ref && im.alt && im.alt !== 'Image') names.add(im.alt);
+    }
+    return { paths, names };
+  }
+
+  function shouldSkipImage(filePath, opts) {
+    if (!filePath) return false;
+    if (opts.skipImagePaths && opts.skipImagePaths.has(filePath)) return true;
+    if (opts.skipImageNames && opts.skipImageNames.has(baseName(filePath))) return true;
+    return false;
+  }
+
+  function extractAttachedFiles(ev) {
+    const out = [];
+    const seen = new Set();
+    for (const arr of [ev && ev.attachments, ev && ev.files]) {
+      if (!Array.isArray(arr)) continue;
+      for (const item of arr) {
+        const rawPath = typeof item === 'string' ? item : (item && typeof item === 'object' ? item.path : null);
+        if (!rawPath || typeof rawPath !== 'string' || !hasNoScheme(rawPath.trim()) || isImagePath(rawPath) || seen.has(rawPath)) continue;
+        seen.add(rawPath);
+        const name = (item && typeof item === 'object' && typeof item.name === 'string' && item.name) || baseName(rawPath);
+        const size = (item && typeof item === 'object' && Number.isFinite(item.size)) ? item.size : null;
+        out.push({ path: rawPath, name, size, kind: mediaKindForPath(rawPath) || 'file' });
+      }
+    }
+    return out;
   }
 
   function copyCodeText(btn, text) {
@@ -140,19 +292,55 @@
     attachImageRefs,
   } = RUN;
 
+  function tooLargeText(size) {
+    const sz = formatBytes(size);
+    return sz ? `Too large to show here (${sz})` : 'Too large to show here';
+  }
+
+  function probeTooLarge(src, onTooLarge, onOther) {
+    if (typeof window.fetch !== 'function') {
+      onOther();
+      return;
+    }
+    window.fetch(src, { method: 'GET', headers: { Range: 'bytes=0-0' }, credentials: 'same-origin' }).then(
+      (resp) => {
+        if (resp && resp.status === 413) {
+          const hdr = resp.headers && typeof resp.headers.get === 'function' ? resp.headers.get('X-File-Size') : null;
+          onTooLarge(hdr ? Number(hdr) : null);
+        } else {
+          onOther();
+        }
+      },
+      () => onOther(),
+    );
+  }
+
+  function resolveItemSrc(sessionId, item) {
+    if (!item) return null;
+    if (item.ref) return chatMediaHref(sessionId, item.ref);
+    if (item.path) return fileImageHref(sessionId, item.path);
+    return null;
+  }
+
   function buildImageCard(doc, opts) {
-    const { sessionId, path, alt, className, onOpenLightbox } = opts;
+    const { sessionId, path, ref, alt, size, tooLarge, className, onOpenLightbox, galleryItems, galleryIndex } = opts;
     const isThumb = className === 'chat-thumb';
-    const src = fileImageHref(sessionId, path);
-    const label = alt || baseName(path);
+    const label = alt || (path ? baseName(path) : 'Image');
+    if (tooLarge) {
+      const box = h(doc, 'div', `${className || 'chat-img-card'} is-broken`);
+      box.append(h(doc, 'span', 'chat-img-err', tooLargeText(size)));
+      return box;
+    }
+    const src = ref ? chatMediaHref(sessionId, ref) : fileImageHref(sessionId, path);
     if (!src) {
       return isThumb
         ? h(doc, 'span', 'chat-img-err', 'Picture not available')
-        : h(doc, 'span', null, `${label} (${path})`);
+        : h(doc, 'span', null, label);
     }
     const btn = h(doc, 'button', className || 'chat-img-card');
     btn.type = 'button';
-    btn.dataset.imagePath = path;
+    if (path) btn.dataset.imagePath = path;
+    if (ref) btn.dataset.imageRef = ref;
     btn.dataset.imageSrc = src;
     btn.setAttribute('aria-label', `Zoom image ${label}`);
 
@@ -160,6 +348,10 @@
     img.src = src;
     img.alt = label;
     img.loading = 'lazy';
+    img.decoding = 'async';
+    img.addEventListener('load', () => {
+      img.classList.add('is-loaded');
+    });
 
     const errNote = h(doc, 'span', 'chat-img-err');
     errNote.hidden = true;
@@ -169,6 +361,9 @@
       if (isThumb) btn.disabled = true;
       errNote.textContent = isThumb ? 'Picture not available' : `Could not load image: ${label}`;
       errNote.hidden = false;
+      probeTooLarge(src, (sz) => {
+        errNote.textContent = tooLargeText(sz || size);
+      }, () => {});
     });
 
     btn.append(img, errNote);
@@ -176,15 +371,89 @@
       const cap = h(doc, 'span', 'chat-img-cap');
       cap.append(
         h(doc, 'strong', null, label),
-        h(doc, 'span', 'chat-img-hint', 'Click to zoom ↗'),
+        h(doc, 'span', 'chat-img-hint', size ? `${formatBytes(size)} · Click to zoom ↗` : 'Click to zoom ↗'),
       );
       btn.append(cap);
     }
     btn.addEventListener('click', () => {
       if (btn.classList.contains('is-broken')) return;
-      if (typeof onOpenLightbox === 'function') onOpenLightbox({ src, alt: label, path, opener: btn });
+      if (typeof onOpenLightbox === 'function') {
+        const items = Array.isArray(galleryItems) && galleryItems.length ? galleryItems : [{ src, alt: label }];
+        const index = Number.isInteger(galleryIndex) ? galleryIndex : 0;
+        onOpenLightbox({ src, alt: label, path, opener: btn, items, index });
+      }
     });
     return btn;
+  }
+
+  function renderMediaPics(doc, items, opts = {}) {
+    const list = Array.isArray(items) ? items : [];
+    const pics = h(doc, 'div', list.length >= 2 ? 'chat-pics is-grid' : 'chat-pics');
+    const galleryItems = [];
+    const resolved = list.map((it) => {
+      const src = it && !it.tooLarge ? resolveItemSrc(opts.sessionId, it) : null;
+      const alt = (it && (it.alt || it.name || (it.path ? baseName(it.path) : ''))) || 'Image';
+      const gIdx = src ? galleryItems.length : -1;
+      if (src) galleryItems.push({ src, alt });
+      return { it, alt, gIdx };
+    });
+    for (const { it, alt, gIdx } of resolved) {
+      pics.append(buildImageCard(doc, {
+        sessionId: opts.sessionId,
+        path: it && it.path,
+        ref: it && it.ref,
+        alt,
+        size: it && it.size,
+        tooLarge: Boolean(it && it.tooLarge),
+        className: opts.className || 'chat-thumb',
+        onOpenLightbox: opts.onOpenLightbox,
+        galleryItems,
+        galleryIndex: gIdx >= 0 ? gIdx : 0,
+      }));
+    }
+    return pics;
+  }
+
+  function buildMediaCard(doc, opts) {
+    const { sessionId, path, name, size, kind } = opts;
+    const href = fileHref(sessionId, path, null);
+    const label = name || baseName(path);
+    const card = h(doc, 'div', `chat-img-card chat-media-card is-${kind}`);
+    const head = h(doc, 'div', 'chat-media-head');
+    head.append(kindSvg(doc, kind, 'chat-media-icon'));
+    const meta = h(doc, 'span', 'chat-media-meta');
+    meta.append(h(doc, 'strong', null, label));
+    const szText = formatBytes(size);
+    if (szText) meta.append(h(doc, 'span', 'chat-img-hint', szText));
+    head.append(meta);
+    if (href) {
+      const openLink = makeSafeLink(doc, href, 'Open', true);
+      openLink.className = 'chat-file-link chat-media-open';
+      head.append(openLink);
+    }
+    card.append(head);
+
+    if (href && (kind === 'video' || kind === 'audio')) {
+      const player = h(doc, kind, kind === 'video' ? 'chat-video' : 'chat-audio');
+      player.src = href;
+      player.controls = true;
+      player.autoplay = false;
+      player.removeAttribute('autoplay');
+      player.preload = 'metadata';
+      const errNote = h(doc, 'span', 'chat-img-err chat-media-err');
+      errNote.hidden = true;
+      player.addEventListener('error', () => {
+        player.hidden = true;
+        card.classList.add('is-broken');
+        errNote.textContent = `Could not load ${label}`;
+        errNote.hidden = false;
+        probeTooLarge(href, (sz) => {
+          errNote.textContent = tooLargeText(sz || size);
+        }, () => {});
+      });
+      card.append(player, errNote);
+    }
+    return card;
   }
 
   function makeSafeLink(doc, href, label, isFile) {
@@ -214,9 +483,12 @@
         const end = start + m.text.length;
         if (start > last) node.append(text.slice(last, start));
         const href = fileHref(opts.sessionId, m.filePath, m.line);
-        if (href && !isImagePath(m.filePath)) {
-          node.append(makeSafeLink(doc, href, m.text, true));
-        } else if (href && isImagePath(m.filePath) && opts.inlineImages !== false) {
+        const mkind = mediaKindForPath(m.filePath);
+        if (mkind === 'image' && shouldSkipImage(m.filePath, opts)) {
+          last = end;
+          continue;
+        }
+        if (href && mkind === 'image' && opts.inlineImages !== false) {
           node.append(buildImageCard(doc, {
             sessionId: opts.sessionId,
             path: m.filePath,
@@ -224,6 +496,15 @@
             className: 'chat-img-card',
             onOpenLightbox: opts.onOpenLightbox,
           }));
+        } else if (href && (mkind === 'video' || mkind === 'audio' || mkind === 'pdf' || mkind === 'file') && opts.inlineImages !== false) {
+          node.append(buildMediaCard(doc, {
+            sessionId: opts.sessionId,
+            path: m.filePath,
+            name: baseName(m.filePath),
+            kind: mkind,
+          }));
+        } else if (href) {
+          node.append(makeSafeLink(doc, href, m.text, true));
         } else {
           node.append(m.text);
         }
@@ -263,13 +544,25 @@
         const fm = !opts.insideLink && opts.sessionId ? singleFileMatch(codeText) : null;
         if (fm) {
           const href = fileHref(opts.sessionId, fm.filePath, fm.line);
-          if (href && isImagePath(fm.filePath) && opts.inlineImages !== false) {
-            node.append(buildImageCard(doc, {
+          const mkind = mediaKindForPath(fm.filePath);
+          if (href && mkind === 'image' && opts.inlineImages !== false) {
+            if (shouldSkipImage(fm.filePath, opts)) {
+              node.append(makeSafeLink(doc, href, h(doc, 'code', 'chat-inline-code', codeText), true));
+            } else {
+              node.append(buildImageCard(doc, {
+                sessionId: opts.sessionId,
+                path: fm.filePath,
+                alt: baseName(fm.filePath),
+                className: 'chat-img-card',
+                onOpenLightbox: opts.onOpenLightbox,
+              }));
+            }
+          } else if (href && (mkind === 'video' || mkind === 'audio' || mkind === 'pdf' || mkind === 'file') && opts.inlineImages !== false) {
+            node.append(buildMediaCard(doc, {
               sessionId: opts.sessionId,
               path: fm.filePath,
-              alt: baseName(fm.filePath),
-              className: 'chat-img-card',
-              onOpenLightbox: opts.onOpenLightbox,
+              name: baseName(fm.filePath),
+              kind: mkind,
             }));
           } else if (href) {
             node.append(makeSafeLink(doc, href, h(doc, 'code', 'chat-inline-code', codeText), true));
@@ -286,7 +579,9 @@
           node.append(alt || baseName(target));
         } else {
           const imgHref = fileImageHref(opts.sessionId, target);
-          if (imgHref) {
+          if (imgHref && shouldSkipImage(target.trim(), opts)) {
+            // Already rendered in .chat-pics above.
+          } else if (imgHref) {
             node.append(buildImageCard(doc, {
               sessionId: opts.sessionId,
               path: target,
@@ -315,7 +610,15 @@
           } else {
             const fm = opts.sessionId ? singleFileMatch(target) : null;
             const href = fm ? fileHref(opts.sessionId, fm.filePath, fm.line) : null;
-            if (href) {
+            const mkind = fm ? mediaKindForPath(fm.filePath) : null;
+            if (href && (mkind === 'video' || mkind === 'audio' || mkind === 'pdf' || mkind === 'file') && opts.inlineImages !== false) {
+              node.append(buildMediaCard(doc, {
+                sessionId: opts.sessionId,
+                path: fm.filePath,
+                name: (typeof label === 'string' && label.trim()) ? label : baseName(fm.filePath),
+                kind: mkind,
+              }));
+            } else if (href) {
               const a = makeSafeLink(doc, href, h(doc, 'span'), true);
               appendInline(doc, a.firstChild, label, innerOpts);
               node.append(a);
@@ -408,21 +711,38 @@
     return wrap;
   }
 
+  function cellAlign(sep) {
+    const t = String(sep || '').trim();
+    const left = t.startsWith(':');
+    const right = t.endsWith(':');
+    if (left && right) return 'center';
+    if (right) return 'right';
+    if (left) return 'left';
+    return '';
+  }
+
   function buildTableEl(doc, lines, i, opts) {
     const head = cells(lines[i]);
+    const aligns = cells(lines[i + 1]).map(cellAlign);
     const wrap = h(doc, 'div', 'chat-table-wrap');
     const table = h(doc, 'table', 'chat-table');
     const thead = h(doc, 'thead');
     const tbody = h(doc, 'tbody');
     const hr = h(doc, 'tr');
-    for (const c of head) hr.append(appendInline(doc, h(doc, 'th'), c, opts));
+    for (let k = 0; k < head.length; k += 1) {
+      const th = h(doc, 'th');
+      if (aligns[k]) { th.style.textAlign = aligns[k]; th.dataset.align = aligns[k]; }
+      hr.append(appendInline(doc, th, head[k], opts));
+    }
     thead.append(hr);
     let j = i + 2;
     while (j < lines.length && lines[j].trim() && lines[j].includes('|') && !opensBlock(lines, j)) {
       const row = cells(lines[j]);
       const tr = h(doc, 'tr');
       for (let k = 0; k < head.length; k += 1) {
-        tr.append(appendInline(doc, h(doc, 'td'), row[k] ?? '', opts));
+        const td = h(doc, 'td');
+        if (aligns[k]) { td.style.textAlign = aligns[k]; td.dataset.align = aligns[k]; }
+        tr.append(appendInline(doc, td, row[k] ?? '', opts));
       }
       tbody.append(tr);
       j += 1;
@@ -534,31 +854,45 @@
   function renderUserBubble(doc, ev, opts = {}) {
     const bubble = h(doc, 'article', 'chat-ububble');
     const imgs = extractUploadedImages(ev);
+    const files = extractAttachedFiles(ev);
     let text = String((ev && ev.text) || '');
     if (imgs.length) {
-      text = text.replace(IMAGE_REF_RE, '').replace(IMAGE_MARK_RE, '');
+      text = text.replace(/[ \t]*(?:\[Image:\s*source:\s*[^\]]+?\]|\[Image\s*#\d+\])[ \t]*/gi, (m) => (/^[ \t]/.test(m) && /[ \t]$/.test(m) ? ' ' : ''));
     }
-    text = text.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+    text = text.replace(/\n{3,}/g, '\n\n').trim();
     if (imgs.length) {
-      const pics = h(doc, 'div', 'chat-pics');
-      for (const img of imgs) {
-        pics.append(buildImageCard(doc, {
-          sessionId: opts.sessionId,
-          path: img.path,
-          alt: img.alt,
-          className: 'chat-thumb',
-          onOpenLightbox: opts.onOpenLightbox,
-        }));
-      }
-      bubble.append(pics);
+      bubble.append(renderMediaPics(doc, imgs, Object.assign({}, opts, { className: 'chat-thumb' })));
     }
-    if (text) bubble.append(h(doc, 'div', 'chat-utext', text));
+    for (const f of files) {
+      bubble.append(buildMediaCard(doc, {
+        sessionId: opts.sessionId,
+        path: f.path,
+        name: f.name,
+        size: f.size,
+        kind: f.kind,
+      }));
+    }
+    if (text) {
+      const body = h(doc, 'div', 'chat-utext');
+      const { paths: skipImagePaths, names: skipImageNames } = dedupedImageSets(imgs);
+      const mdOpts = (skipImagePaths.size || skipImageNames.size)
+        ? Object.assign({}, opts, { skipImagePaths, skipImageNames })
+        : opts;
+      body.append(renderMarkdown(doc, text, mdOpts));
+      bubble.append(body);
+    }
     return bubble;
   }
 
   function renderAssistantBubble(doc, ev, opts = {}) {
     const box = h(doc, 'article', 'chat-abubble');
-    box.append(renderMarkdown(doc, ev && ev.text, opts));
+    const imgs = Array.isArray(ev && ev.images) ? ev.images.filter((im) => im && im.ref) : [];
+    if (imgs.length) {
+      box.append(renderMediaPics(doc, imgs, Object.assign({}, opts, { className: 'chat-img-card' })));
+    }
+    if (String((ev && ev.text) || '').trim()) {
+      box.append(renderMarkdown(doc, ev && ev.text, opts));
+    }
     return box;
   }
 
@@ -589,7 +923,8 @@
         continue;
       }
       if (ev.kind === 'assistant') {
-        if (!String(ev.text || '').trim()) continue;
+        const hasImgs = Array.isArray(ev.images) && ev.images.length > 0;
+        if (!String(ev.text || '').trim() && !hasImgs) continue;
         flushRun();
         frag.append(renderAssistantBubble(doc, ev, opts));
         continue;
@@ -629,8 +964,15 @@
     safeHttpUrl,
     fileHref,
     fileImageHref,
+    chatMediaHref,
     isImagePath,
+    isVideoPath,
+    isAudioPath,
+    isPdfPath,
+    mediaKindForPath,
+    formatBytes,
     extractUploadedImages,
+    renderMediaPics,
     parseDiffLines,
     extractTextDiff,
     computeToolSummary,

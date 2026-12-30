@@ -2,15 +2,12 @@
 # Pure-stdlib transcript path validator, incremental JSONL/SQLite/Foreman reader,
 # and 5-source canonical event normalizer. Also executed over SSH stdin for host-* sessions.
 import base64
-import errno
 import glob
 import hashlib
-import heapq
 import json
 import os
 import re
 import sqlite3
-import stat
 import sys
 import time
 from contextlib import closing
@@ -21,16 +18,36 @@ if 'dashboard_server_term_chat_msg' not in sys.modules and '__file__' in globals
     _norm_dir = os.path.dirname(os.path.abspath(__file__))
     if _norm_dir not in sys.path:
         sys.path.insert(0, _norm_dir)
+from dashboard_server_term_chat_media import (
+    TERM_CHAT_MEDIA_MAX_BYTES,
+    extract_codex_output_images,
+    extract_content_image,
+    extract_opencode_part_images,
+    extract_tool_result_images,
+    read_jsonl_image_by_ref,
+    read_opencode_image_by_ref,
+    src_tag,
+    strip_oversized_image_data,
+)
 from dashboard_server_term_chat_msg import (
+    TERM_CHAT_MAX_BYTES,
     _append_user_text,
+    _attach_record_images,
+    _cap_chat_response,
+    _default_agy_roots,
+    _find_agy_transcript,
+    _find_codex_rollout,
+    _first_in_roots,
     _merge_tool_event,
     _meta_ev,
     _origin_kind,
+    _oversized_events,
     _prompt_ev,
+    _safe_session_id,
     _text_from_blocks,
+    open_validated_regular,
 )
 
-TERM_CHAT_MAX_BYTES = 4 * 1024 * 1024
 TERM_CHAT_MAX_LINE_BYTES = 1 * 1024 * 1024
 TERM_CHAT_TAIL_EVENTS = 200
 TERM_CHAT_TAIL_SEEK_BYTES = 512 * 1024
@@ -74,75 +91,6 @@ def _decode_cursor(token):
     if not isinstance(data, dict) or data.get('v') != 1 or not isinstance(data.get('s'), str):
         return None
     return data
-
-
-def _clean_path(path):
-    if not isinstance(path, str) or not path or not os.path.isabs(path):
-        return None
-    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in path):
-        return None
-    if '..' in path.split('/'):
-        return None
-    return path
-
-
-def _walk_nofollow_open(root_real, rel_path, *, max_bytes=None):
-    parts = [p for p in rel_path.split('/') if p and p != '.']
-    if not parts or any(p == '..' for p in parts):
-        raise ValueError(f'unsafe relative path: {rel_path!r}')
-    flags_dir = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0)
-    flags_nf = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
-    fds = []
-    try:
-        cur = os.open(root_real, flags_dir)
-        fds.append(cur)
-        for part in parts[:-1]:
-            cur = os.open(part, flags_nf | getattr(os, 'O_DIRECTORY', 0), dir_fd=cur)
-            fds.append(cur)
-        leaf = os.open(parts[-1], flags_nf, dir_fd=cur)
-        st = os.fstat(leaf)
-        if not stat.S_ISREG(st.st_mode):
-            os.close(leaf)
-            raise ValueError('transcript path is not a regular file')
-        if max_bytes is not None and st.st_size > max_bytes:
-            os.close(leaf)
-            raise ValueError('transcript file exceeds size limit')
-        return leaf, st
-    finally:
-        for fd in fds:
-            os.close(fd)
-
-
-def open_validated_regular(path, allowed_roots, *, max_bytes=None):
-    """Validate path sits under an allowed root by dirfd walk with O_NOFOLLOW and S_ISREG."""
-    clean = _clean_path(path)
-    if clean is None:
-        raise ValueError('invalid transcript path')
-    for root in allowed_roots:
-        if not isinstance(root, str) or not root or not os.path.isabs(root):
-            continue
-        try:
-            root_real = os.path.realpath(root)
-        except OSError:
-            continue
-        rel = None
-        for prefix in (root.rstrip('/') + '/', root_real.rstrip('/') + '/'):
-            if clean.startswith(prefix):
-                rel = clean[len(prefix):]
-                break
-        if not rel:
-            continue
-        try:
-            return _walk_nofollow_open(root_real, rel, max_bytes=max_bytes)
-        except OSError as exc:
-            if exc.errno == errno.ELOOP:
-                raise ValueError('transcript path cannot traverse a symlink') from exc
-            if exc.errno == errno.ENXIO:
-                raise ValueError('transcript path is not a regular file') from exc
-            if exc.errno == errno.ENOENT:
-                raise FileNotFoundError(clean) from exc
-            raise ValueError(f'cannot open transcript path: {exc.strerror}') from exc
-    raise ValueError('transcript path is outside allowed roots')
 
 
 def _read_head_hash(fd, length):
@@ -215,18 +163,21 @@ def _read_jsonl_incremental(path, allowed_roots, source, file_id, cursor_tok, ta
             reset = True
         if tail and offset == 0 and st.st_size > TERM_CHAT_TAIL_SEEK_BYTES:
             seek_pos = st.st_size - TERM_CHAT_TAIL_SEEK_BYTES
-            os.lseek(fd, seek_pos, os.SEEK_SET)
-            buf = b''
-            while True:
-                chunk = os.read(fd, 65536)
+            # Scan backward to the start of the line straddling seek_pos so a trailing
+            # oversized image record is not skipped on initial tail load.
+            scan_end = seek_pos
+            offset = 0
+            while scan_end > 0:
+                scan_start = max(0, scan_end - 65536)
+                os.lseek(fd, scan_start, os.SEEK_SET)
+                chunk = os.read(fd, scan_end - scan_start)
                 if not chunk:
-                    offset = st.st_size
                     break
-                nl = chunk.find(b'\n')
+                nl = chunk.rfind(b'\n')
                 if nl != -1:
-                    offset = seek_pos + len(buf) + nl + 1
+                    offset = scan_start + nl + 1
                     break
-                buf += chunk
+                scan_end = scan_start
             if header_check is not None:
                 header_check(fd)
         os.lseek(fd, offset, os.SEEK_SET)
@@ -253,16 +204,29 @@ def _read_jsonl_incremental(path, allowed_roots, source, file_id, cursor_tok, ta
                     idx = len(chunk)
                 else:
                     seg = chunk[idx:nl + 1]
+                    line_end = pos - (len(chunk) - (nl + 1))
                     if skipping:
-                        oversized.append((line_start, skip_len + len(seg)))
+                        full_len = skip_len + len(seg)
+                        stripped = strip_oversized_image_data(fd, line_start, line_end - 1, max_line_bytes)
+                        if stripped is not None:
+                            records.append((line_start, stripped))
+                        else:
+                            oversized.append((line_start, full_len))
+                        os.lseek(fd, pos, os.SEEK_SET)
                         skipping, skip_len = False, 0
                     elif len(pending) + len(seg) > max_line_bytes:
-                        oversized.append((line_start, len(pending) + len(seg)))
+                        full_len = len(pending) + len(seg)
+                        stripped = strip_oversized_image_data(fd, line_start, line_end - 1, max_line_bytes)
+                        if stripped is not None:
+                            records.append((line_start, stripped))
+                        else:
+                            oversized.append((line_start, full_len))
+                        os.lseek(fd, pos, os.SEEK_SET)
                         pending = b''
                     else:
                         records.append((line_start, pending + seg))
                         pending = b''
-                    line_start = pos - (len(chunk) - (nl + 1))
+                    line_start = line_end
                     idx = nl + 1
         new_hl = min(st.st_size, TERM_CHAT_HEAD_BYTES)
         new_cursor = _encode_cursor({
@@ -274,15 +238,8 @@ def _read_jsonl_incremental(path, allowed_roots, source, file_id, cursor_tok, ta
         os.close(fd)
 
 
-def _oversized_events(oversized):
-    return [{
-        'id': f'meta:oversized:{start}', 'kind': 'meta', 'rev': 1, 'role': 'system',
-        'ts': None, 'metaType': 'oversized', 'text': f'Skipped oversized record ({length} bytes).',
-    } for start, length in oversized]
-
-
-def _normalize_claude(records, oversized):
-    events, by_id = [], {}
+def _normalize_claude(records, oversized, *, file_id='', max_media_bytes=None):
+    events, by_id, tag = [], {}, src_tag('claude', file_id)
     for start, raw in records:
         try:
             rec = json.loads(raw.decode('utf-8'))
@@ -302,21 +259,27 @@ def _normalize_claude(records, oversized):
                 else:
                     events.append({'id': f'{uid}:0', 'kind': rtype, 'rev': 1, 'role': rtype, 'ts': ts, 'text': content})
             elif isinstance(content, list):
+                rec_imgs, target_ev = [], None
                 for idx, block in enumerate(content):
                     if not isinstance(block, dict):
                         continue
                     btype = block.get('type')
                     if btype == 'text':
                         if rtype == 'user':
-                            _append_user_text(events, f'{uid}:{idx}', ts, block.get('text', ''), origin_kind=okind, is_meta=is_meta)
+                            target_ev = _append_user_text(events, f'{uid}:{idx}', ts, block.get('text', ''), origin_kind=okind, is_meta=is_meta) or target_ev
                         else:
-                            events.append({'id': f'{uid}:{idx}', 'kind': rtype, 'rev': 1, 'role': rtype,
-                                           'ts': ts, 'text': block.get('text', '')})
+                            target_ev = {'id': f'{uid}:{idx}', 'kind': rtype, 'rev': 1, 'role': rtype, 'ts': ts, 'text': block.get('text', '')}
+                            events.append(target_ev)
+                    elif btype in ('image', 'input_image', 'image_url'):
+                        desc = extract_content_image(start, tag, idx, block, max_bytes=max_media_bytes)
+                        if desc:
+                            rec_imgs.append(desc)
                     elif rtype == 'user' and btype == 'tool_result':
                         call_id = block.get('tool_use_id') or f'{uid}:{idx}'
+                        t_imgs = extract_tool_result_images(start, tag, idx, block.get('content'), max_bytes=max_media_bytes)
                         _merge_tool_event(events, by_id, call_id, ts=ts,
                                           output=_text_from_blocks(block.get('content')),
-                                          is_error=bool(block.get('is_error')), rev=2)
+                                          is_error=bool(block.get('is_error')), rev=2, images=t_imgs)
                     elif rtype == 'assistant' and btype == 'thinking':
                         events.append({'id': f'{uid}:{idx}', 'kind': 'thinking', 'rev': 1, 'role': 'assistant',
                                        'ts': ts, 'text': block.get('thinking', '')})
@@ -328,6 +291,7 @@ def _normalize_claude(records, oversized):
                             events.append(_prompt_ev(call_id, ts, name, qtext, questions=qs))
                         else:
                             _merge_tool_event(events, by_id, call_id, ts=ts, tool=name, tool_input=tin, rev=1)
+                _attach_record_images(events, f'{uid}:img', ts, rtype, rec_imgs, target=target_ev)
         elif rtype in ('system', 'summary'):
             text = rec.get('summary') or rec.get('message') or rec.get('content') or ''
             if isinstance(text, dict):
@@ -339,8 +303,8 @@ def _normalize_claude(records, oversized):
     return events
 
 
-def _normalize_codex(records, oversized, expected_sid=None):
-    events, by_id, seen_text = [], {}, set()
+def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_media_bytes=None):
+    events, by_id, seen_text, tag = [], {}, set(), src_tag('codex', file_id)
     for start, raw in records:
         try:
             rec = json.loads(raw.decode('utf-8'))
@@ -367,37 +331,51 @@ def _normalize_codex(records, oversized, expected_sid=None):
             if ptype in mapping:
                 kind, role, field = mapping[ptype]
                 text = payload.get(field) or ''
+                ev_imgs = [d for i, im in enumerate(payload.get('images') or []) if isinstance(payload.get('images'), list)
+                           and (d := extract_content_image(start, tag, i, im, prefix='i', max_bytes=max_media_bytes))]
                 key = (kind, text.strip())
+                target_ev = None
                 if text and key not in seen_text:
                     seen_text.add(key)
                     if kind == 'user':
-                        _append_user_text(events, f'codex:u:{start}', ts, text,
-                                          origin_kind=_origin_kind(rec, payload),
-                                          is_meta=bool(payload.get('isMeta') or rec.get('isMeta')))
+                        target_ev = _append_user_text(events, f'codex:u:{start}', ts, text,
+                                                      origin_kind=_origin_kind(rec, payload),
+                                                      is_meta=bool(payload.get('isMeta') or rec.get('isMeta')))
                     else:
-                        events.append({'id': f'codex:{kind[0]}:{start}', 'kind': kind, 'rev': 1,
-                                       'role': role, 'ts': ts, 'text': text})
+                        target_ev = {'id': f'codex:{kind[0]}:{start}', 'kind': kind, 'rev': 1, 'role': role, 'ts': ts, 'text': text}
+                        events.append(target_ev)
+                if ev_imgs:
+                    _attach_record_images(events, f'codex:ui:{start}', ts, role, ev_imgs, target=target_ev)
         elif rtype == 'response_item':
             ptype = payload.get('type')
             if ptype == 'message':
                 role = payload.get('role')
-                text = _text_from_blocks(payload.get('content'))
+                raw_content = payload.get('content')
+                text = _text_from_blocks(raw_content)
+                c_imgs = [d for i, blk in enumerate(raw_content)
+                          if (d := extract_content_image(start, tag, i, blk, max_bytes=max_media_bytes))] if isinstance(raw_content, list) else []
                 kind = 'user' if role == 'user' else ('assistant' if role == 'assistant' else 'meta')
                 key = (kind, text.strip())
                 if kind in ('user', 'assistant') and text and key in seen_text:
+                    if c_imgs:
+                        _attach_record_images(events, payload.get('id') or f'codex:mi:{start}', ts, role or 'user', c_imgs)
                     continue
                 if kind in ('user', 'assistant') and text:
                     seen_text.add(key)
+                target_ev = None
                 if kind == 'user':
-                    _append_user_text(events, payload.get('id') or f'codex:m:{start}', ts, text,
-                                      origin_kind=_origin_kind(rec, payload),
-                                      is_meta=bool(payload.get('isMeta') or rec.get('isMeta')))
+                    target_ev = _append_user_text(events, payload.get('id') or f'codex:m:{start}', ts, text,
+                                                  origin_kind=_origin_kind(rec, payload),
+                                                  is_meta=bool(payload.get('isMeta') or rec.get('isMeta')))
                 elif kind == 'meta':
                     if text.strip():
                         events.append(_meta_ev(payload.get('id') or f'codex:m:{start}', ts, 'message', text, role=role or 'system'))
                 else:
-                    events.append({'id': payload.get('id') or f'codex:m:{start}', 'kind': kind, 'rev': 1,
-                                   'role': role or 'system', 'ts': ts, 'text': text})
+                    target_ev = {'id': payload.get('id') or f'codex:m:{start}', 'kind': kind, 'rev': 1,
+                                 'role': role or 'system', 'ts': ts, 'text': text}
+                    events.append(target_ev)
+                if c_imgs:
+                    _attach_record_images(events, payload.get('id') or f'codex:mi:{start}', ts, role or 'user', c_imgs, target=target_ev)
             elif ptype == 'reasoning':
                 text = _text_from_blocks(payload.get('summary') or payload.get('content'))
                 key = ('thinking', text.strip())
@@ -416,14 +394,16 @@ def _normalize_codex(records, oversized, expected_sid=None):
             elif ptype in ('function_call_output', 'custom_tool_call_output'):
                 call_id = payload.get('call_id') or f'call-{start}'
                 raw_out = payload.get('output')
-                out = raw_out if isinstance(raw_out, str) else json.dumps(raw_out, ensure_ascii=False)
+                out, out_imgs = extract_codex_output_images(start, tag, raw_out, max_bytes=max_media_bytes)
                 _merge_tool_event(events, by_id, call_id, ts=ts, output=out,
-                                  is_error=isinstance(raw_out, dict) and bool(raw_out.get('error')), rev=2)
+                                  is_error=isinstance(raw_out, dict) and bool(raw_out.get('error')),
+                                  rev=2, images=out_imgs)
     events.extend(_oversized_events(oversized))
     return events
 
 
-def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, call_id, part_updated, raw_data):
+def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, call_id, part_updated, raw_data,
+                            *, file_id='', max_media_bytes=None):
     try:
         data = json.loads(raw_data) if isinstance(raw_data, str) else (raw_data if isinstance(raw_data, dict) else {})
     except ValueError:
@@ -434,6 +414,7 @@ def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, c
     rev = int(max(part_updated or 0, msg_updated or 0) or 1)
     ts = _iso_ts(rev)
     role = 'user' if msg_type == 'user' else ('assistant' if msg_type == 'assistant' else 'system')
+    tag = src_tag('opencode', file_id)
     if part_type == 'text':
         raw_text = str(data.get('text') or '')
         if role == 'user':
@@ -441,6 +422,11 @@ def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, c
             return _append_user_text(tmp, bid, ts, raw_text, origin_kind=_origin_kind(data),
                                      is_meta=bool(data.get('isMeta') or data.get('synthetic')), rev=rev)
         return {'id': bid, 'kind': 'assistant', 'rev': rev, 'role': role, 'ts': ts, 'text': raw_text}
+    if part_type in ('file', 'image'):
+        imgs = extract_opencode_part_images(tag, msg_id, ordinal, part_type, data, max_bytes=max_media_bytes)
+        if imgs:
+            kind = 'user' if role == 'user' else 'assistant'
+            return {'id': bid, 'kind': kind, 'rev': rev, 'role': role, 'ts': ts, 'text': '', 'images': imgs}
     if part_type == 'reasoning':
         return {'id': bid, 'kind': 'thinking', 'rev': rev, 'role': 'assistant', 'ts': ts,
                 'text': str(data.get('text') or '')}
@@ -457,15 +443,19 @@ def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, c
         out = state.get('output') if 'output' in state else data.get('output')
         if out is not None and not isinstance(out, str):
             out = json.dumps(out, ensure_ascii=False)
-        return {'id': bid, 'kind': 'tool', 'rev': rev, 'role': 'assistant', 'ts': ts,
-                'callId': call_id or bid, 'tool': name, 'input': state.get('input', data.get('input')),
-                'output': out, 'isError': is_err, 'status': norm_st,
-                'text': out if isinstance(out, str) else name}
+        imgs = extract_opencode_part_images(tag, msg_id, ordinal, part_type, data, max_bytes=max_media_bytes)
+        ev = {'id': bid, 'kind': 'tool', 'rev': rev, 'role': 'assistant', 'ts': ts,
+              'callId': call_id or bid, 'tool': name, 'input': state.get('input', data.get('input')),
+              'output': out, 'isError': is_err, 'status': norm_st,
+              'text': out if isinstance(out, str) else name}
+        if imgs:
+            ev['images'] = imgs
+        return ev
     mtext = str(data.get('reason') or data.get('text') or '').strip()
     return _meta_ev(bid, ts, str(part_type or 'part'), mtext, role=role, rev=rev) if mtext else None
 
 
-def _read_opencode(db_path, allowed_roots, session_id, cursor_tok, tail):
+def _read_opencode(db_path, allowed_roots, session_id, cursor_tok, tail, *, max_media_bytes=None):
     fd, st = open_validated_regular(db_path, allowed_roots)
     os.close(fd)
     cur = _decode_cursor(cursor_tok)
@@ -510,7 +500,8 @@ def _read_opencode(db_path, allowed_roots, session_id, cursor_tok, tail):
     for m_id, m_type, _m_seq, m_upd, p_ord, p_type, call_id, p_upd, p_data in rows:
         ev_ts = max(int(p_upd or 0), int(m_upd or 0))
         row_max_ts = ev_ts if row_max_ts is None else max(row_max_ts, ev_ts)
-        ev = _normalize_opencode_row(m_id, m_type, m_upd, p_ord, p_type, call_id, p_upd, p_data)
+        ev = _normalize_opencode_row(m_id, m_type, m_upd, p_ord, p_type, call_id, p_upd, p_data,
+                                     file_id=session_id, max_media_bytes=max_media_bytes)
         if ev is None:
             continue
         bid = ev['id']
@@ -528,8 +519,8 @@ def _read_opencode(db_path, allowed_roots, session_id, cursor_tok, tail):
     return events, new_cursor, reset
 
 
-def _normalize_antigravity(records, oversized):
-    events, by_id = [], {}
+def _normalize_antigravity(records, oversized, *, file_id='', max_media_bytes=None):
+    events, by_id, tag = [], {}, src_tag('antigravity', file_id)
     for start, raw in records:
         try:
             rec = json.loads(raw.decode('utf-8'))
@@ -544,15 +535,20 @@ def _normalize_antigravity(records, oversized):
         stype = data.get('step_type') or rec.get('type') or rec.get('role')
         stype_low = stype.lower() if isinstance(stype, str) else stype
         if stype_low in ('user', 'user_input'):
-            text = _text_from_blocks(data.get('content') or data.get('message') or data.get('text') or data.get('lastUserInput'))
-            _append_user_text(events, f'agy:{sid_base}:0', ts, text, origin_kind=_origin_kind(rec, data),
-                              is_meta=bool(data.get('isMeta') or rec.get('isMeta')))
+            raw_c = data.get('content') or data.get('message') or data.get('text') or data.get('lastUserInput')
+            target_ev = _append_user_text(events, f'agy:{sid_base}:0', ts, _text_from_blocks(raw_c),
+                                          origin_kind=_origin_kind(rec, data),
+                                          is_meta=bool(data.get('isMeta') or rec.get('isMeta')))
+            u_imgs = [d for i, b in enumerate(raw_c) if (d := extract_content_image(start, tag, i, b, max_bytes=max_media_bytes))] if isinstance(raw_c, list) else []
+            u_imgs += [d for i, b in enumerate(data.get('images') or []) if isinstance(data.get('images'), list) and (d := extract_content_image(start, tag, i, b, prefix='i', max_bytes=max_media_bytes))]
+            _attach_record_images(events, f'agy:{sid_base}:img', ts, 'user', u_imgs, target=target_ev)
         elif stype_low in ('assistant', 'agent_response', 'planner_response') or ev_name == 'result':
             if data.get('thinking'):
                 events.append({'id': f'agy:{sid_base}:thinking', 'kind': 'thinking', 'rev': 1, 'role': 'assistant',
                                'ts': ts, 'text': _text_from_blocks(data.get('thinking'))})
             content = data['content'] if 'content' in data else (data.get('response') or data.get('text') or '')
             if isinstance(content, list):
+                a_imgs, target_ev = [], None
                 for idx, block in enumerate(content):
                     if not isinstance(block, dict):
                         continue
@@ -560,6 +556,10 @@ def _normalize_antigravity(records, oversized):
                     if btype == 'thinking':
                         events.append({'id': f'agy:{sid_base}:{idx}', 'kind': 'thinking', 'rev': 1, 'role': 'assistant',
                                        'ts': ts, 'text': str(block.get('thinking') or block.get('text') or '')})
+                    elif btype in ('image', 'input_image', 'image_url') or 'inline_data' in block or 'inlineData' in block:
+                        desc = extract_content_image(start, tag, idx, block, max_bytes=max_media_bytes)
+                        if desc:
+                            a_imgs.append(desc)
                     elif btype in ('tool_use', 'tool_call'):
                         cid, name, tin = block.get('id') or f'{sid_base}:{idx}', str(block.get('name') or ''), block.get('input') or block.get('args')
                         if name == 'ask_question':
@@ -568,11 +568,14 @@ def _normalize_antigravity(records, oversized):
                             _merge_tool_event(events, by_id, cid, ts=ts, tool=name, tool_input=tin, rev=1)
                     elif btype == 'tool_result':
                         cid = block.get('tool_use_id') or block.get('id') or f'{sid_base}:{idx}'
+                        t_imgs = extract_tool_result_images(start, tag, idx, block.get('content'), max_bytes=max_media_bytes)
                         _merge_tool_event(events, by_id, cid, ts=ts, output=_text_from_blocks(block.get('content')),
-                                          is_error=bool(block.get('is_error')), rev=2)
+                                          is_error=bool(block.get('is_error')), rev=2, images=t_imgs)
                     else:
-                        events.append({'id': f'agy:{sid_base}:{idx}', 'kind': 'assistant', 'rev': 1,
-                                       'role': 'assistant', 'ts': ts, 'text': str(block.get('text') or '')})
+                        target_ev = {'id': f'agy:{sid_base}:{idx}', 'kind': 'assistant', 'rev': 1,
+                                     'role': 'assistant', 'ts': ts, 'text': str(block.get('text') or '')}
+                        events.append(target_ev)
+                _attach_record_images(events, f'agy:{sid_base}:img', ts, 'assistant', a_imgs, target=target_ev)
             elif content or (not data.get('thinking') and not data.get('tool_calls')):
                 events.append({'id': f'agy:{sid_base}:0', 'kind': 'assistant', 'rev': 1, 'role': 'assistant',
                                'ts': ts, 'text': _text_from_blocks(content)})
@@ -601,10 +604,12 @@ def _normalize_antigravity(records, oversized):
         elif stype_low == 'tool_result' or 'toolResponse' in data or 'toolError' in data:
             cid = data.get('tool_use_id') or data.get('call_id') or data.get('id') or f'agy-call-{sid_base}'
             err = data.get('toolError') or data.get('error')
-            out = err if err is not None else data.get('toolResponse', data.get('output', data.get('content')))
-            if out is not None and not isinstance(out, str):
-                out = json.dumps(out, ensure_ascii=False)
-            _merge_tool_event(events, by_id, cid, ts=ts, output=out, is_error=bool(err), rev=2)
+            raw_out = data.get('toolResponse', data.get('output', data.get('content')))
+            if err is not None:
+                out, out_imgs = (err if isinstance(err, str) else json.dumps(err, ensure_ascii=False)), []
+            else:
+                out, out_imgs = extract_codex_output_images(start, tag, raw_out, max_bytes=max_media_bytes)
+            _merge_tool_event(events, by_id, cid, ts=ts, output=out, is_error=bool(err), rev=2, images=out_imgs)
         elif stype_low in ('system', 'system_message') or ev_name == 'init':
             mtext = _text_from_blocks(data.get('message') or data.get('text') or data.get('content') or '').strip()
             if mtext:
@@ -705,126 +710,6 @@ def _read_foreman(foreman_dir, allowed_roots, cursor_tok, tail):
     return events, _encode_cursor({'v': 1, 's': 'foreman', 'id': fdir_id, 'seq': max_seq}), reset
 
 
-def _truncate_single_event(ev, budget):
-    out = dict(ev)
-    for field in ('output', 'text'):
-        if isinstance(out.get(field), str):
-            raw = out[field]
-            lo, hi = 0, len(raw)
-            while lo < hi:
-                mid = (lo + hi + 1) // 2
-                cand = dict(out, **{field: raw[:mid]})
-                if len(json.dumps(cand, separators=(',', ':')).encode('utf-8')) <= budget:
-                    lo = mid
-                else:
-                    hi = mid - 1
-            out[field] = raw[:lo]
-            if len(json.dumps(out, separators=(',', ':')).encode('utf-8')) <= budget:
-                return out
-    return {'id': out.get('id', 'truncated'), 'kind': out.get('kind', 'meta'),
-            'rev': out.get('rev', 1), 'role': out.get('role', 'system'), 'ts': out.get('ts'), 'text': ''}
-
-
-def _cap_chat_response(envelope, events, max_bytes=TERM_CHAT_MAX_BYTES):
-    """Drop oldest events (or trim a single oversized event) so serialized JSON stays within max_bytes."""
-    dumps = json.dumps
-    base = dict(envelope, truncated=False, events=[])
-    full = dict(base, events=events)
-    if len(dumps(full, separators=(',', ':')).encode('utf-8')) <= max_bytes:
-        return full
-    base['truncated'] = True
-    budget = max(0, max_bytes - len(dumps(base, separators=(',', ':')).encode('utf-8')))
-    kept_rev, total = [], 0
-    for idx in range(len(events) - 1, -1, -1):
-        ev = events[idx]
-        cost = len(dumps(ev, separators=(',', ':')).encode('utf-8')) + (1 if kept_rev else 0)
-        if total + cost > budget:
-            if not kept_rev:
-                kept_rev.append(_truncate_single_event(ev, budget))
-            break
-        kept_rev.append(ev)
-        total += cost
-    kept_rev.reverse()
-    base['events'] = kept_rev
-    return base
-
-
-def _default_agy_roots(home, now):
-    state = Path(os.getenv('XDG_STATE_HOME') or os.path.join(home, '.local/state'))
-    folders = [Path(home) / '.gemini/antigravity-cli', Path(os.getenv('ANTIGRAVITY_APP_DATA_DIR', ''))]
-    try:
-        entries = json.loads((state / 'conveyor/agy-data-dirs.json').read_text(encoding='utf-8'))
-        if isinstance(entries, dict):
-            folders.extend(Path(p) for p, seen in entries.items() if type(seen) is int and now - 30 * 86400 <= seen <= now)
-    except (OSError, ValueError):
-        pass
-    return [str(f) for f in dict.fromkeys(folders) if f.is_absolute() and f.is_dir()]
-
-
-def _find_codex_rollout(root, session_id, rollout_iter=None):
-    if not session_id:
-        return None
-    if rollout_iter is None:
-        paths = []
-        for p in Path(root).glob('sessions/*/*/*/rollout-*.jsonl'):
-            try:
-                paths.append((p.stat().st_mtime, p))
-            except OSError:
-                continue
-    else:
-        paths = rollout_iter(Path(root))
-    sessions_root = str(Path(root) / 'sessions')
-    for _, p in heapq.nlargest(200, paths):
-        try:
-            fd, _ = open_validated_regular(str(p), [sessions_root])
-        except (OSError, ValueError):
-            continue
-        try:
-            with os.fdopen(fd, 'rb') as f:
-                meta = json.loads(f.readline().decode('utf-8'))
-            if isinstance(meta, dict) and meta.get('type') == 'session_meta':
-                payload = meta.get('payload')
-                if isinstance(payload, dict) and payload.get('id') == session_id:
-                    return str(p)
-        except (OSError, ValueError, UnicodeDecodeError):
-            continue
-    return None
-
-
-def _safe_session_id(session_id):
-    if not isinstance(session_id, str) or not session_id or session_id in ('.', '..'):
-        return False
-    if '/' in session_id or '\\' in session_id:
-        return False
-    return not any(ord(c) < 0x20 or ord(c) == 0x7F for c in session_id)
-
-
-def _first_in_roots(cands, roots):
-    for cand in cands:
-        try:
-            fd, _ = open_validated_regular(cand, roots)
-        except FileNotFoundError:
-            continue
-        os.close(fd)
-        return cand
-    return None
-
-
-def _find_agy_transcript(roots, session_id):
-    if not _safe_session_id(session_id):
-        return None
-    cands = [
-        cand
-        for root in roots
-        for cand in (
-            os.path.join(root, 'brain', session_id, '.system_generated', 'logs', 'transcript.jsonl'),
-            os.path.join(root, 'conversations', f'{session_id}.jsonl'),
-            os.path.join(root, f'{session_id}.jsonl'),
-        )
-    ]
-    return _first_in_roots(cands, roots)
-
-
 def _parse_pane_meta(stdout):
     lines = (stdout or '').splitlines()
     if not lines:
@@ -851,17 +736,9 @@ def _resolve_chat_source(meta):
     return None
 
 
-def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False,
-                        claude_roots=None, codex_root=None, opencode_root=None,
-                        agy_roots=None, foreman_roots=None, claude_candidates_fn=None,
-                        codex_find_fn=None, max_bytes=TERM_CHAT_MAX_BYTES):
-    """Read and normalize one session's transcript from validated pane metadata."""
-    source = _resolve_chat_source(meta)
-    if source is None:
-        raise ValueError('chat transcript is not supported for this session')
+def _resolve_transcript_target(source, meta, *, claude_roots=None, codex_root=None, opencode_root=None,
+                               agy_roots=None, claude_candidates_fn=None, codex_find_fn=None):
     home, agent_sid = os.path.expanduser('~'), meta.get('agentSessionId')
-    envelope = {'source': source, 'sessionId': session_id, 'paneId': meta.get('paneId'),
-                'agentSessionId': agent_sid, 'cursor': '', 'reset': False}
     if source == 'claude':
         roots = list(claude_roots) if claude_roots is not None else [
             os.path.join(os.environ.get('CLAUDE_CONFIG_DIR') or os.path.join(home, '.claude'), 'projects')]
@@ -880,30 +757,18 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False,
             tpath = _first_in_roots(cands, roots)
         if not tpath:
             raise FileNotFoundError('Claude transcript not found')
-        records, oversized, new_cur, reset = _read_jsonl_incremental(tpath, roots, 'claude', agent_sid or tpath, cursor, tail)
-        events = _normalize_claude(records, oversized)
-        if tail and cursor is None and len(events) > TERM_CHAT_TAIL_EVENTS:
-            events = events[-TERM_CHAT_TAIL_EVENTS:]
-        return _cap_chat_response(dict(envelope, cursor=new_cur, reset=reset), events, max_bytes=max_bytes)
+        return tpath, roots, agent_sid or tpath
     if source == 'codex':
         croot = Path(codex_root) if codex_root is not None else Path(os.environ.get('CODEX_HOME') or os.path.join(home, '.codex'))
         tpath = meta.get('transcriptPath') or (codex_find_fn(croot, agent_sid) if codex_find_fn else _find_codex_rollout(croot, agent_sid))
         if not tpath:
             raise FileNotFoundError('Codex rollout transcript not found')
-        records, oversized, new_cur, reset = _read_jsonl_incremental(
-            tpath, [str(croot / 'sessions')], 'codex', agent_sid or tpath, cursor, tail,
-            header_check=(lambda fd: _check_codex_session_meta(fd, agent_sid)) if agent_sid else None,
-        )
-        events = _normalize_codex(records, oversized, expected_sid=agent_sid)
-        if tail and cursor is None and len(events) > TERM_CHAT_TAIL_EVENTS:
-            events = events[-TERM_CHAT_TAIL_EVENTS:]
-        return _cap_chat_response(dict(envelope, cursor=new_cur, reset=reset), events, max_bytes=max_bytes)
+        return tpath, [str(croot / 'sessions')], agent_sid or tpath
     if source == 'opencode':
         if not agent_sid:
             raise FileNotFoundError('missing OpenCode session id')
         oroot = Path(opencode_root) if opencode_root is not None else Path(os.environ.get('XDG_DATA_HOME') or os.path.join(home, '.local/share')) / 'opencode'
-        events, new_cur, reset = _read_opencode(str(oroot / 'opencode.db'), [str(oroot)], agent_sid, cursor, tail)
-        return _cap_chat_response(dict(envelope, cursor=new_cur, reset=reset), events, max_bytes=max_bytes)
+        return str(oroot / 'opencode.db'), [str(oroot)], agent_sid
     if source == 'antigravity':
         roots = list(agy_roots) if agy_roots is not None else _default_agy_roots(home, time.time())
         tpath = meta.get('transcriptPath')
@@ -913,8 +778,47 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False,
             tpath = _find_agy_transcript(roots, agent_sid)
         if not tpath:
             raise FileNotFoundError('Antigravity transcript not found')
-        records, oversized, new_cur, reset = _read_jsonl_incremental(tpath, roots, 'antigravity', agent_sid or tpath, cursor, tail)
-        events = _normalize_antigravity(records, oversized)
+        return tpath, roots, agent_sid or tpath
+    return None, [], None
+
+
+def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False,
+                        claude_roots=None, codex_root=None, opencode_root=None,
+                        agy_roots=None, foreman_roots=None, claude_candidates_fn=None,
+                        codex_find_fn=None, max_bytes=TERM_CHAT_MAX_BYTES, max_media_bytes=None):
+    """Read and normalize one session's transcript from validated pane metadata."""
+    source = _resolve_chat_source(meta)
+    if source is None:
+        raise ValueError('chat transcript is not supported for this session')
+    agent_sid = meta.get('agentSessionId')
+    envelope = {'source': source, 'sessionId': session_id, 'paneId': meta.get('paneId'),
+                'agentSessionId': agent_sid, 'cursor': '', 'reset': False}
+    if source in ('claude', 'codex', 'opencode', 'antigravity'):
+        tpath, roots, file_id = _resolve_transcript_target(
+            source, meta, claude_roots=claude_roots, codex_root=codex_root, opencode_root=opencode_root,
+            agy_roots=agy_roots, claude_candidates_fn=claude_candidates_fn, codex_find_fn=codex_find_fn,
+        )
+    if source == 'claude':
+        records, oversized, new_cur, reset = _read_jsonl_incremental(tpath, roots, 'claude', file_id, cursor, tail)
+        events = _normalize_claude(records, oversized, file_id=file_id, max_media_bytes=max_media_bytes)
+        if tail and cursor is None and len(events) > TERM_CHAT_TAIL_EVENTS:
+            events = events[-TERM_CHAT_TAIL_EVENTS:]
+        return _cap_chat_response(dict(envelope, cursor=new_cur, reset=reset), events, max_bytes=max_bytes)
+    if source == 'codex':
+        records, oversized, new_cur, reset = _read_jsonl_incremental(
+            tpath, roots, 'codex', file_id, cursor, tail,
+            header_check=(lambda fd: _check_codex_session_meta(fd, agent_sid)) if agent_sid else None,
+        )
+        events = _normalize_codex(records, oversized, expected_sid=agent_sid, file_id=file_id, max_media_bytes=max_media_bytes)
+        if tail and cursor is None and len(events) > TERM_CHAT_TAIL_EVENTS:
+            events = events[-TERM_CHAT_TAIL_EVENTS:]
+        return _cap_chat_response(dict(envelope, cursor=new_cur, reset=reset), events, max_bytes=max_bytes)
+    if source == 'opencode':
+        events, new_cur, reset = _read_opencode(tpath, roots, agent_sid, cursor, tail, max_media_bytes=max_media_bytes)
+        return _cap_chat_response(dict(envelope, cursor=new_cur, reset=reset), events, max_bytes=max_bytes)
+    if source == 'antigravity':
+        records, oversized, new_cur, reset = _read_jsonl_incremental(tpath, roots, 'antigravity', file_id, cursor, tail)
+        events = _normalize_antigravity(records, oversized, file_id=file_id, max_media_bytes=max_media_bytes)
         if tail and cursor is None and len(events) > TERM_CHAT_TAIL_EVENTS:
             events = events[-TERM_CHAT_TAIL_EVENTS:]
         return _cap_chat_response(dict(envelope, cursor=new_cur, reset=reset), events, max_bytes=max_bytes)
@@ -927,18 +831,49 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False,
     return _cap_chat_response(dict(envelope, cursor=new_cur, reset=reset), events, max_bytes=max_bytes)
 
 
-def remote_script():
-    """Return a self-contained Python bundle (msg helpers + normalizer) for SSH stdin execution."""
+def read_chat_media_from_meta(meta, ref, *, claude_roots=None, codex_root=None, opencode_root=None,
+                              agy_roots=None, claude_candidates_fn=None, codex_find_fn=None,
+                              max_media_bytes=None):
+    """Read and decode a single transcript image block referenced by ref from meta's own session."""
+    source = _resolve_chat_source(meta)
+    if source not in ('claude', 'codex', 'opencode', 'antigravity'):
+        raise FileNotFoundError('image reference not found for this session')
+    tpath, roots, file_id = _resolve_transcript_target(
+        source, meta, claude_roots=claude_roots, codex_root=codex_root, opencode_root=opencode_root,
+        agy_roots=agy_roots, claude_candidates_fn=claude_candidates_fn, codex_find_fn=codex_find_fn,
+    )
+    if source == 'opencode':
+        fd, _ = open_validated_regular(tpath, roots)
+        os.close(fd)
+        uri = Path(os.path.realpath(tpath)).as_uri() + '?mode=ro'
+        with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as db:
+            return read_opencode_image_by_ref(db, meta['agentSessionId'], file_id, ref, max_bytes=max_media_bytes)
+    fd, st = open_validated_regular(tpath, roots)
+    try:
+        return read_jsonl_image_by_ref(fd, st, source, file_id, ref, max_bytes=max_media_bytes)
+    finally:
+        os.close(fd)
+
+
+def remote_script(*, max_media_bytes=None):
+    """Return a self-contained Python bundle (msg + media + normalizer) for SSH stdin execution."""
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, 'dashboard_server_term_chat_msg.py'), 'r', encoding='utf-8') as f:
         msg_src = f.read()
+    with open(os.path.join(here, 'dashboard_server_term_chat_media.py'), 'r', encoding='utf-8') as f:
+        media_src = f.read()
     with open(os.path.abspath(__file__), 'r', encoding='utf-8') as f:
         norm_src = f.read()
+    lim = TERM_CHAT_MEDIA_MAX_BYTES if max_media_bytes is None else int(max_media_bytes)
     return (
         'import sys, types\n'
         '_m = types.ModuleType("dashboard_server_term_chat_msg")\n'
         f'exec(compile({msg_src!r}, "dashboard_server_term_chat_msg.py", "exec"), _m.__dict__)\n'
         'sys.modules["dashboard_server_term_chat_msg"] = _m\n'
+        '_mm = types.ModuleType("dashboard_server_term_chat_media")\n'
+        f'exec(compile({media_src!r}, "dashboard_server_term_chat_media.py", "exec"), _mm.__dict__)\n'
+        f'_mm.TERM_CHAT_MEDIA_MAX_BYTES = {lim}\n'
+        'sys.modules["dashboard_server_term_chat_media"] = _mm\n'
         + norm_src
     )
 
@@ -947,14 +882,38 @@ def _remote_main():
     meta = _parse_pane_meta(sys.argv[1] if len(sys.argv) > 1 else '')
     opts = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
     if meta is None:
-        print(json.dumps({'error': 'not-found', 'message': 'terminal session not found'}))
+        if opts.get('action') == 'media':
+            print('ERR 404 terminal session not found')
+        else:
+            print(json.dumps({'error': 'not-found', 'message': 'terminal session not found'}))
+        return 0
+    max_media = opts.get('maxMediaBytes')
+    if opts.get('action') == 'media':
+        try:
+            mime, data = read_chat_media_from_meta(meta, opts.get('ref', ''), max_media_bytes=max_media)
+        except FileNotFoundError as exc:
+            print(f'ERR 404 {exc}')
+            return 0
+        except ValueError as exc:
+            msg = str(exc)
+            code = 413 if 'too large' in msg.lower() else (
+                403 if 'outside allowed roots' in msg or 'symlink' in msg or 'not a regular file' in msg else 400
+            )
+            print(f'ERR {code} {msg}')
+            return 0
+        except (sqlite3.Error, OSError) as exc:
+            print(f'ERR 500 {exc}')
+            return 0
+        print('OK ' + json.dumps({'mime': mime, 'size': len(data)}, separators=(',', ':')))
+        sys.stdout.write(base64.b64encode(data).decode('ascii'))
         return 0
     foreman_roots = opts.get('foremanRoots')
     if not isinstance(foreman_roots, list) or not all(isinstance(r, str) for r in foreman_roots):
         foreman_roots = []
     try:
         res = read_chat_from_meta(opts.get('sessionId', ''), meta, cursor=opts.get('cursor'),
-                                  tail=bool(opts.get('tail')), foreman_roots=foreman_roots)
+                                  tail=bool(opts.get('tail')), foreman_roots=foreman_roots,
+                                  max_media_bytes=max_media)
     except FileNotFoundError as exc:
         print(json.dumps({'error': 'not-found', 'message': str(exc)}))
         return 0

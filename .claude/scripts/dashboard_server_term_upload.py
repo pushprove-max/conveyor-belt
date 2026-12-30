@@ -27,7 +27,7 @@ import dashboard_server_term_host as _term_host
 import dashboard_server_term_image as _term_image
 import dashboard_server_tracker as _tracker
 
-TERM_UPLOAD_BODY = 25 * 1024 * 1024              # 25 MiB raw file upload limit
+TERM_UPLOAD_BODY = _base.TERM_MEDIA_MAX_BYTES     # 25 MiB raw file upload limit
 TERM_UPLOAD_MAX_AGE = 24 * 60 * 60               # delete uploads older than 24 hours
 TERM_UPLOAD_DIRNAME = 'conveyor-term-uploads'
 TERM_UPLOAD_SESSION_QUOTA = 500 * 1024 * 1024    # 500 MiB per-session quota
@@ -478,7 +478,7 @@ def _term_upload_receive(sid, name, user, local, root, length, digest, panes, se
             active.add(session)
     length = int(length)
     if length > TERM_UPLOAD_BODY:
-        raise refuse('File is too large.', 413, 'payload-too-large')
+        raise refuse('File is too large (max 25 MiB).', 413, 'payload-too-large')
     data = base64.b64decode(sys.stdin.buffer.read(), validate=True)
     if len(data) != length or hashlib.sha256(data).hexdigest() != digest:
         raise refuse('Upload failed the size or checksum check.', 502, 'transfer-failed')

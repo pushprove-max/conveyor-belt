@@ -76,9 +76,11 @@ def term_host_capture_chat(session_id, *, cursor=None, tail=False):
     remote_sock = _host.term_host_socket_path(target)
     pane_fmt = _term_chat_norm.TERM_CHAT_PANE_FMT
     prompt_fmt = _prompt.TERM_CHAT_PROMPT_META_FMT
+    import dashboard_server_base as _base
     foreman_roots = _term_chat._allowed_foreman_roots(remote=True)
     opts_json = json.dumps(
-        {'sessionId': session_id, 'cursor': cursor, 'tail': bool(tail), 'foremanRoots': foreman_roots},
+        {'sessionId': session_id, 'cursor': cursor, 'tail': bool(tail), 'foremanRoots': foreman_roots,
+         'maxMediaBytes': _base.TERM_MEDIA_MAX_BYTES},
         separators=(',', ':'),
     )
     q_sock = shlex.quote(remote_sock)
@@ -91,7 +93,7 @@ def term_host_capture_chat(session_id, *, cursor=None, tail=False):
         f'printf "\\n\\036\\n" && '
         f'printf "%s" "$scr" | python3 -IS -c {shlex.quote(_PROMPT_PACK_PY)} "$pmeta" "$meta"'
     )
-    script = _term_chat_norm.remote_script()
+    script = _term_chat_norm.remote_script(max_media_bytes=_base.TERM_MEDIA_MAX_BYTES)
     argv = _host.term_ssh_argv(target, remote_cmd, tty=False)
     run = _host._term_run_isolated_ssh(argv, _host.TERM_SSH_TIMEOUT, 'remote conveyor-term chat', stdin=script)
     _host._term_host_check_rc(run, session_id, target, 'could not read remote chat transcript', cached_sock=remote_sock)
@@ -126,6 +128,81 @@ def term_host_capture_chat(session_id, *, cursor=None, tail=False):
         active_prompt = None
     data['prompt'] = active_prompt
     return data
+
+
+def term_host_capture_chat_media(session_id, ref):
+    """Read one transcript image referenced by ref from a remote build-host session in one isolated SSH call."""
+    import base64
+    import binascii
+
+    import dashboard_server_base as _base
+    import dashboard_server_term_chat_media as _media
+    import dashboard_server_term_chat_norm as _term_chat_norm
+    import dashboard_server_term_file as _term_file
+    import dashboard_server_term_grants as _term_grants
+    import dashboard_server_term_host as _host
+    refuse = _term_grants._term_refuse
+    raw_sid = _host.term_strip_remote_session_id(session_id)
+    if raw_sid is None:
+        raise refuse('invalid terminal session id', 400, 'bad-body')
+    _, target, _, _ = _host._term_require_remote_host()
+    remote_sock = _host.term_host_socket_path(target)
+    lim = _base.TERM_MEDIA_MAX_BYTES
+    opts_json = json.dumps(
+        {'action': 'media', 'sessionId': session_id, 'ref': ref, 'maxMediaBytes': lim},
+        separators=(',', ':'),
+    )
+    q_sock = shlex.quote(remote_sock)
+    q_target = shlex.quote('=' + raw_sid + ':')
+    pane_fmt = _term_chat_norm.TERM_CHAT_PANE_FMT
+    remote_cmd = (
+        f'{_host._TERM_REMOTE_TMUX_RESOLVE} && '
+        f'meta=$("$t" -N -S {q_sock} display-message -p -t {q_target} {shlex.quote(pane_fmt)}) && '
+        f'python3 -IS - "$meta" {shlex.quote(opts_json)}'
+    )
+    script = _term_chat_norm.remote_script(max_media_bytes=lim)
+    argv = _host.term_ssh_argv(target, remote_cmd, tty=False)
+    run = _host._term_run_isolated_ssh(argv, _term_file.TERM_FILE_SSH_TIMEOUT, 'remote conveyor-term chat media', stdin=script)
+    _host._term_host_check_rc(run, session_id, target, 'could not read remote chat media', cached_sock=remote_sock)
+    out = run.stdout
+    if '\n' not in out:
+        raise refuse('unexpected remote media reply', 502, 'transcript-failed')
+    head, rest = out.split('\n', 1)
+    head = head.removesuffix('\r')
+    if head.startswith('ERR '):
+        parts = head.split(' ', 2)
+        if len(parts) != 3 or not (parts[1].isascii() and parts[1].isdigit()) or not parts[2] or rest:
+            raise refuse('unexpected remote media reply', 502, 'transcript-failed')
+        code = int(parts[1])
+        if code not in (400, 403, 404, 413, 500):
+            raise refuse('unexpected remote media reply', 502, 'transcript-failed')
+        msg = parts[2]
+        file_size = None
+        if code == 413 and '|' in msg:
+            m_msg, m_sz = msg.rsplit('|', 1)
+            if m_sz.isascii() and m_sz.isdigit():
+                msg, file_size = m_msg, int(m_sz)
+        reason = {403: 'invalid-path', 404: 'not-found', 413: 'file-too-large'}.get(code, 'transcript-failed')
+        exc = refuse(msg, code, reason)
+        if file_size is not None:
+            exc.file_size = file_size
+        raise exc
+    if not head.startswith('OK '):
+        raise refuse('unexpected remote media reply', 502, 'transcript-failed')
+    try:
+        meta = json.loads(head[3:])
+    except ValueError:
+        raise refuse('unexpected remote media reply', 502, 'transcript-failed') from None
+    mime = meta.get('mime') if isinstance(meta, dict) else None
+    if mime not in _media.TERM_CHAT_MEDIA_TYPES:
+        raise refuse('unexpected remote media reply', 502, 'transcript-failed')
+    try:
+        data = base64.b64decode(''.join(rest.split()).encode('ascii'), validate=True)
+    except (UnicodeEncodeError, binascii.Error, ValueError):
+        raise refuse('unexpected remote media reply', 502, 'transcript-failed') from None
+    if len(data) > lim:
+        raise _term_file._term_file_too_large(len(data))
+    return mime, data
 
 
 def _term_host_chat_ops(session_id):

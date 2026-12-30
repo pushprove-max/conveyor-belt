@@ -272,7 +272,7 @@ shows the host name, **remote** or **local**.
   it. On macOS, `Ctrl+V` reads from the clipboard (and asks for permission if needed), while `Cmd+V` uses the browser's
   native paste. `Ctrl+Shift+V` also reads from the clipboard. If the browser blocks clipboard access or returns
   no text or image, the **Paste text** dialog opens. It shows the reason and a **Paste here** field.
-- In a local session, paste one PNG, JPEG, GIF or WebP image up to 10 MiB. Conveyor saves it with mode `0600`
+- In a local session, paste one PNG, JPEG, GIF or WebP image up to 25 MiB. Conveyor saves it with mode `0600`
   under `conveyor-term-images/<session id>/` in the server's temporary folder. It pastes the path and a space
   into the prompt. Each image upload removes images older than 24 hours.
   If you paste a document, several files together or an image into a build host session, Conveyor sends the
@@ -381,22 +381,29 @@ shows the host name, **remote** or **local**.
 - While Chat covers a desktop pane, Conveyor pauses WebGL rendering and keeps output parsing active so the live session
   stays connected. On phones, Chat attaches passively (`?passive=1`, using `tmux attach-session -f ignore-size`) so
   opening Chat on a phone never shrinks a desktop tmux window.
-- Chat renders Markdown headings, emphasis, lists, checklists, blockquotes, horizontally scrollable GFM tables,
-  language-tagged fenced code blocks with **Copy code**, colored diffs, clickable `http(s):` and `path:line` links,
-  and isolated Mermaid and `termaid` blocks. Tool calls and thoughts with text between two messages fold into one
-  closed line (for example `Ran 4 commands, thought once`) with the failure count and elapsed time at the right; select
-  it to open slim step lines with descriptions, diffs, failures, and outputs. A running call shows below the run with a
-  spinner and elapsed time until its result folds in. Empty thoughts and empty system records show no row. Machine
-  messages (background task summaries and hook feedback) appear as a quiet line or a closed fold instead of a user
-  bubble. Attached pictures appear as thumbnails in your message bubble (or `Picture not available` with no path if the
-  file is gone), and agent-referenced images appear as inline cards served through the session file endpoint; select any
-  image to open the zoom lightbox (close with **Close**, a backdrop click, or `Escape`).
+- Chat renders Markdown headings, emphasis, lists, checklists, blockquotes, aligned and horizontally scrollable GFM
+  tables, language-tagged fenced code blocks with **Copy code**, colored diffs, clickable `http(s):` and `path:line`
+  links, and isolated Mermaid and `termaid` blocks for both your messages and the agent's. Tool calls and thoughts with
+  text between two messages fold into one closed line (for example `Ran 4 commands, thought once`) with the failure
+  count and elapsed time at the right; select it to open slim step lines with descriptions, diffs, failures, outputs,
+  and any pictures returned by a tool call (marked with a small picture icon on the step line). A running call shows
+  below the run with a spinner and elapsed time until its result folds in. Empty thoughts and empty system records show
+  no row. Machine messages (background task summaries and hook feedback) appear as a quiet line or a closed fold instead
+  of a user bubble. Single pictures show whole up to 480 × 360 px; two or more stand in a two-column grid up to 240 px
+  high. Pictures stored in the transcript load through `/api/terms/<id>/chat/media` so they keep showing after a
+  temporary file is gone, and messages that also name the file show it once. Video and sound files (MP4, WebM, MOV,
+  MP3, M4A, WAV, OGG) show a player with browser controls, no autoplay, and byte-range support; PDF and other files
+  show a card with kind icon, name, size, and **Open**. One 25 MiB limit applies to pasting, attaching, uploading,
+  showing files, and decoded transcript images; files over the limit show `Too large to show here` with their size.
+  Select any picture to open the zoom lightbox: tap again for real size with panning, pinch to zoom on a phone, use
+  arrows when a message has more than one picture, and close with **Close**, a backdrop click, or `Escape`.
 - The Chat composer is a native multiline text field. Press `Enter` outside IME composition to send, or `Shift+Enter`
   to add a line break. On phones, Chat uses the system keyboard directly and hides the terminal touch bar until you
   select **Term**.
 - Attach files with **+ Attach** (**+ Photo / File** on phones), drag-and-drop onto the Chat pane, or clipboard image
-  paste. Chat stages attachments as removable pills (with thumbnails for images) and sends your text and paths together
-  through `/api/terms/<id>/chat/send`. Uploads in **Terminal** mode still paste paths directly into the prompt.
+  paste. Chat stages attachments as removable pills (with whole previews up to 96 px high for images and videos) and
+  sends your text and paths together through `/api/terms/<id>/chat/send`. Uploads in **Terminal** mode still paste
+  paths directly into the prompt.
 - While the agent works, the composer swaps **Send** for **Queue** and shows **Stop (Esc)** (which sends
   `POST /api/terms/<id>/chat/stop`). One follow-up message can be queued at a time; use **Edit** (**Save** or
   **Cancel**), **Send now** to steer immediately, or **×** to remove it. A queued follow-up sends once automatically

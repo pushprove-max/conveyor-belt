@@ -941,7 +941,7 @@ class TerminalHttpRoutes(unittest.TestCase):
                 self.assertEqual(f.read(), png)
 
     def test_image_upload_refuses_oversize_wrong_type_remote_and_unauth(self):
-        # Bug (#3835, D4): POST /api/terms/<id>/image accepted >10 MiB bodies, non-image Content-Type, remote
+        # Bug (#3835, D4; #4549 D6): POST /api/terms/<id>/image accepted >25 MiB bodies, non-image Content-Type, remote
         # shell-host sessions, or unauthenticated/non-admin callers.
         self.assertIsNone(dh.cli_add('ana', PW2, admin=False))
         _, jar = dh.login()
@@ -956,6 +956,7 @@ class TerminalHttpRoutes(unittest.TestCase):
             self.assertEqual(self._post_image(local_sid, b'png', 'image/png', jar, origin=None).status, 403)
             r_big = self._post_image(local_sid, b'x' * (ds.TERM_IMAGE_BODY + 1), 'image/png', jar)
             self.assertEqual(r_big.status, 413)
+            self.assertIn('25 MiB', r_big.text)
             r_type = self._post_image(local_sid, b'hello', 'text/plain', jar)
             self.assertEqual(r_type.status, 415)
             r_host = self._post_image('host-ct-remote1', b'png', 'image/png', jar)

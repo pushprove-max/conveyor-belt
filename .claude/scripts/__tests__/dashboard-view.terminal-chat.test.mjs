@@ -1290,3 +1290,218 @@ test('Chat folds steps into one run, shows machine lines/folds, live spinner, op
     page.close();
   }
 });
+
+// Bug it catches (#4549 D1/D2/D5/D6/D7/D8/D9): transcript images didn't dedup against gone paths,
+// tool-result images didn't show in open step with picture sign, video/audio/PDF didn't render players/cards,
+// user bubbles showed raw Markdown, tables ignored separator alignment, and lightbox lacked arrows/zoom.
+test('Chat renders transcript/tool images, video/audio/PDF cards, formatted user bubbles, aligned tables, and lightbox gallery', async () => {
+  const ref1 = 'j:a1b2c3d4:0:c.0';
+  const ref2 = 'j:a1b2c3d4:120:t.0.1';
+  const ref3 = 'j:a1b2c3d4:240:c.0';
+  const events = [
+    {
+      id: 'u-md',
+      kind: 'user',
+      rev: 1,
+      text: 'Line one\nLine two\n\n- item a\n- item b\n\n```js\nconst x = 1;\n```\n\nhttps://example.com/ok\n<img onerror=alert(1) src=x> [Image: source: /gone/dup.png]',
+      images: [{ ref: ref1, mime: 'image/png', size: 1024 }],
+    },
+    {
+      id: 'u-grid',
+      kind: 'user',
+      rev: 1,
+      text: 'Two shots',
+      images: [
+        { ref: ref1, mime: 'image/png', size: 512 },
+        { ref: ref3, mime: 'image/jpeg', size: 2048 },
+      ],
+    },
+    {
+      id: 'u-big',
+      kind: 'user',
+      rev: 1,
+      text: 'Oversized pic',
+      images: [{ ref: 'j:a1b2c3d4:400:c.0', mime: 'image/png', size: 26 * 1024 * 1024, tooLarge: true }],
+    },
+    {
+      id: 't-pic',
+      kind: 'tool',
+      rev: 2,
+      tool: 'Read',
+      input: { file_path: '/tmp/shot.png' },
+      output: 'loaded',
+      status: 'ok',
+      images: [{ ref: ref2, mime: 'image/png', size: 2048 }],
+    },
+    {
+      id: 'a-media',
+      kind: 'assistant',
+      rev: 1,
+      text: [
+        'Clip: /tmp/demo.mp4',
+        'Audio: [voice](/tmp/note.mp3)',
+        'Doc: [spec](/tmp/spec.pdf)',
+        'Remote: ![ext](https://example.com/pic.png)',
+        'Remote vid: [vid](https://example.com/v.mp4)',
+        '',
+        '| Col L | Col R | Col C |',
+        '|:--|--:|:--:|',
+        '| a | 1 | c |',
+      ].join('\n'),
+    },
+  ];
+  const session = sessionRow({ id: 'ct-4549', chatSupported: true });
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-4549"]').click();
+    await settle();
+    await settle();
+
+    const stream = doc.querySelector('.chat-stream');
+    const bubbles = stream.querySelectorAll('.chat-ububble');
+
+    // D8: user bubble formats list, code block, https link, single line break, and keeps raw HTML as text.
+    assert.ok(bubbles[0].querySelector('.chat-list li'));
+    assert.ok(bubbles[0].querySelector('.chat-code[data-lang="js"]'));
+    assert.ok(bubbles[0].querySelector('a[href="https://example.com/ok"]'));
+    assert.equal(bubbles[0].querySelectorAll('img[onerror]').length, 0);
+    assert.match(bubbles[0].textContent, /<img onerror=alert\(1\) src=x>/);
+    assert.match(bubbles[0].querySelector('.chat-p').textContent, /Line one\nLine two/);
+
+    // D5: transcript ref + gone [Image: source: ...] dedups to exactly one picture served via /chat/media.
+    const u0Thumbs = bubbles[0].querySelectorAll('.chat-thumb');
+    assert.equal(u0Thumbs.length, 1);
+    assert.equal(u0Thumbs[0].querySelector('img').getAttribute('src'), `/api/terms/ct-4549/chat/media?ref=${encodeURIComponent(ref1)}`);
+
+    // Grid layout for 2+ pictures and lightbox gallery arrows + actual-size toggle.
+    assert.ok(bubbles[1].querySelector('.chat-pics.is-grid'));
+    const gThumbs = bubbles[1].querySelectorAll('.chat-thumb');
+    assert.equal(gThumbs.length, 2);
+    gThumbs[0].click();
+    const lb = doc.getElementById('chat-lightbox');
+    assert.equal(lb.hidden, false);
+    assert.equal(doc.getElementById('chat-lightbox-prev').hidden, false);
+    assert.equal(doc.getElementById('chat-lightbox-count').textContent, '1 / 2');
+    doc.getElementById('chat-lightbox-next').click();
+    assert.equal(doc.getElementById('chat-lightbox-count').textContent, '2 / 2');
+    assert.equal(doc.getElementById('chat-lightbox-img').getAttribute('src'), `/api/terms/ct-4549/chat/media?ref=${encodeURIComponent(ref3)}`);
+    doc.getElementById('chat-lightbox-img').click();
+    assert.ok(doc.getElementById('chat-lightbox-img').classList.contains('is-actual'));
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    assert.equal(doc.getElementById('chat-lightbox-count').textContent, '1 / 2');
+    assert.equal(doc.getElementById('chat-lightbox-img').classList.contains('is-actual'), false);
+    doc.getElementById('chat-lightbox-close').click();
+    assert.equal(lb.hidden, true);
+
+    // D6: tooLarge descriptor renders Too large to show here with size.
+    assert.match(bubbles[2].textContent, /Too large to show here \(26\.0 MiB\)/);
+
+    // D2: tool result picture appears inside the step with a picture sign on its summary.
+    const step = stream.querySelector('.chat-step');
+    assert.ok(step.querySelector('.chat-step-img-sign'));
+    const stepImg = step.querySelector('.chat-thumb img');
+    assert.ok(stepImg);
+    assert.equal(stepImg.getAttribute('src'), `/api/terms/ct-4549/chat/media?ref=${encodeURIComponent(ref2)}`);
+
+    // D7: MP4 and MP3 render <video controls> and <audio controls> without autoplay; PDF renders card with Open.
+    const video = stream.querySelector('video.chat-video');
+    assert.ok(video);
+    assert.equal(video.controls, true);
+    assert.equal(video.autoplay, false);
+    assert.equal(video.hasAttribute('autoplay'), false);
+    assert.equal(video.getAttribute('src'), '/api/terms/ct-4549/file?path=%2Ftmp%2Fdemo.mp4');
+
+    const audio = stream.querySelector('audio.chat-audio');
+    assert.ok(audio);
+    assert.equal(audio.controls, true);
+    assert.equal(audio.autoplay, false);
+    assert.equal(audio.getAttribute('src'), '/api/terms/ct-4549/file?path=%2Ftmp%2Fnote.mp3');
+
+    const pdfCard = stream.querySelector('.chat-media-card.is-pdf');
+    assert.ok(pdfCard);
+    assert.equal(pdfCard.querySelector('.chat-media-open').textContent, 'Open');
+    assert.equal(pdfCard.querySelector('.chat-media-open').getAttribute('href'), '/api/terms/ct-4549/file?path=%2Ftmp%2Fspec.pdf');
+
+    // External URLs stay safe links, never loaded in img/video/audio.
+    assert.ok(stream.querySelector('a[href="https://example.com/pic.png"]'));
+    assert.ok(stream.querySelector('a[href="https://example.com/v.mp4"]'));
+    assert.equal(stream.querySelectorAll('img[src^="https://"], video[src^="https://"], audio[src^="https://"]').length, 0);
+
+    // D9: table alignment from separator line |:--|--:|:--:|.
+    const ths = stream.querySelectorAll('.chat-table thead th');
+    const tds = stream.querySelectorAll('.chat-table tbody td');
+    assert.equal(ths[0].style.textAlign, 'left');
+    assert.equal(ths[1].style.textAlign, 'right');
+    assert.equal(ths[2].style.textAlign, 'center');
+    assert.equal(tds[1].style.textAlign, 'right');
+
+    // Bug (#4549 E4/E5/E6/E8/E9) regression checks.
+    const md = w.DASH_TERM_CHAT_MD;
+    // E4: bare local image path renders once; backticked and Markdown image paths do not duplicate transcript refs.
+    const bareBubble = md.renderUserBubble(doc, { id: 'u-bare', kind: 'user', text: 'Check /tmp/conveyor-term-images/ct-1/shot.png' }, { sessionId: 'ct-4549' });
+    assert.equal(bareBubble.querySelectorAll('.chat-thumb').length, 1);
+    assert.equal(bareBubble.querySelectorAll('.chat-img-card').length, 0);
+    const refDupBubble = md.renderUserBubble(doc, {
+      id: 'u-refdup',
+      kind: 'user',
+      text: 'See `/tmp/a/shot.png` and ![shot](/tmp/a/shot.png)',
+      images: [{ ref: ref1, mime: 'image/png', name: 'shot.png', size: 100 }],
+    }, { sessionId: 'ct-4549' });
+    assert.equal(refDupBubble.querySelectorAll('.chat-thumb').length, 1);
+    assert.equal(refDupBubble.querySelectorAll('.chat-img-card').length, 0);
+
+    // E5: renderUserBubble preserves indentation in fenced code blocks and nested lists.
+    const indentBubble = md.renderUserBubble(doc, {
+      id: 'u-indent',
+      kind: 'user',
+      text: '```python\ndef f():\n    return 1\n```\n\n- top\n  - nested',
+    }, { sessionId: 'ct-4549' });
+    assert.match(indentBubble.querySelector('.chat-code-pre code').textContent, /\n    return 1/);
+    assert.match(indentBubble.textContent, /nested/);
+
+    // E6: backticked local video, audio, PDF, and archive paths render players/cards.
+    const btMedia = md.renderAssistantBubble(doc, {
+      id: 'a-bt',
+      kind: 'assistant',
+      text: '`/tmp/demo.mp4` `/tmp/note.mp3` `/tmp/spec.pdf` `/tmp/pkg.zip`',
+    }, { sessionId: 'ct-4549' });
+    assert.ok(btMedia.querySelector('video.chat-video'));
+    assert.ok(btMedia.querySelector('audio.chat-audio'));
+    assert.ok(btMedia.querySelector('.chat-media-card.is-pdf'));
+    assert.ok(btMedia.querySelector('.chat-media-card.is-file'));
+
+    // E8: lightbox pan drag >3px clears panDrag on pointerup even when click does not fire on img.
+    gThumbs[0].click();
+    const lbImg = doc.getElementById('chat-lightbox-img');
+    const lbBody = doc.getElementById('chat-lightbox-body');
+    assert.equal(lbImg.draggable, false);
+    lbImg.click();
+    assert.equal(lbImg.classList.contains('is-actual'), true);
+    lbBody.scrollLeft = 10;
+    lbBody.scrollTop = 20;
+    const pEv = (type, x, y, extra = {}) => Object.assign(new w.Event(type, { bubbles: true }), { clientX: x, clientY: y, button: 0, ...extra });
+    lbBody.dispatchEvent(pEv('pointerdown', 100, 100));
+    lbBody.dispatchEvent(pEv('pointermove', 80, 70));
+    assert.equal(lbBody.scrollLeft, 30);
+    assert.equal(lbBody.scrollTop, 50);
+    doc.dispatchEvent(pEv('pointerup', 80, 70));
+    lbBody.dispatchEvent(pEv('pointermove', 40, 20));
+    assert.equal(lbBody.scrollLeft, 30, 'panDrag must not remain active after pointerup');
+    assert.equal(lbBody.scrollTop, 50, 'panDrag must not remain active after pointerup');
+    doc.getElementById('chat-lightbox-close').click();
+
+    // E9: assistant multi-image grid caps .chat-img-preview at 240px in terminal.css.
+    const css = readDash('terminal.css');
+    assert.match(css, /\.chat-pics\.is-grid\s+\.chat-thumb-img,\s*\.chat-pics\.is-grid\s+\.chat-img-preview\s*\{[^}]*max-height:\s*240px/);
+  } finally {
+    page.close();
+  }
+});

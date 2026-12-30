@@ -2,10 +2,16 @@
 # Pure-stdlib message/event shaping helpers for dashboard_server_term_chat_norm.py:
 # timestamps, block text extraction, tool pairing with durationSec, <system-reminder>
 # stripping, <task-notification> and hook feedback parsing, and [Image: source: ...] refs.
+import errno
+import heapq
 import json
 import os
 import re
+import stat
 from datetime import UTC, datetime
+from pathlib import Path
+
+TERM_CHAT_MAX_BYTES = 4 * 1024 * 1024
 
 _SYS_REMINDER_RE = re.compile(r'<system-reminder\b[^>]*>[\s\S]*?</system-reminder>', re.IGNORECASE)
 _IMAGE_REF_RE = re.compile(r'\[Image:\s*source:\s*([^\]]+?)\]')
@@ -48,19 +54,72 @@ def _text_from_blocks(content):
     return '' if content is None else str(content)
 
 
+def _img_ext_key(img):
+    s = str(img.get('mime') or img.get('name') or img.get('path') or '').lower()
+    if 'png' in s or s.endswith('.png'):
+        return 'png'
+    if 'jpeg' in s or 'jpg' in s or s.endswith(('.jpg', '.jpeg')):
+        return 'jpg'
+    if 'gif' in s or s.endswith('.gif'):
+        return 'gif'
+    if 'webp' in s or s.endswith('.webp'):
+        return 'webp'
+    return ''
+
+
+def _merge_images(target, images):
+    if not images:
+        return
+    cur = target.setdefault('images', [])
+    seen = {(img.get('ref'), img.get('path')) for img in cur if isinstance(img, dict)}
+    for img in images:
+        if not isinstance(img, dict):
+            continue
+        key = (img.get('ref'), img.get('path'))
+        if key in seen:
+            continue
+        if img.get('ref') and not img.get('path'):
+            ext = _img_ext_key(img)
+            match = next((i for i, prev in enumerate(cur)
+                          if isinstance(prev, dict) and prev.get('path') and not prev.get('ref')
+                          and ((img.get('name') and prev.get('name') == img.get('name'))
+                               or (not img.get('name') and ext and _img_ext_key(prev) == ext))), None)
+            if match is not None:
+                merged = dict(img)
+                if not merged.get('name') and cur[match].get('name'):
+                    merged['name'] = cur[match]['name']
+                cur[match] = merged
+                seen.add(key)
+                continue
+        elif img.get('path') and not img.get('ref'):
+            ext = _img_ext_key(img)
+            match = next((i for i, prev in enumerate(cur)
+                          if isinstance(prev, dict) and prev.get('ref') and not prev.get('name')
+                          and ext and _img_ext_key(prev) == ext), None)
+            if match is not None:
+                if img.get('name'):
+                    cur[match] = dict(cur[match], name=img['name'])
+                continue
+        seen.add(key)
+        cur.append(img)
+
+
 def _merge_tool_event(events, by_id, call_id, *, ts=None, tool=None, tool_input=None, output=None,
-                      is_error=False, status=None, ev_id=None, rev=None):
+                      is_error=False, status=None, ev_id=None, rev=None, images=None):
     bid = ev_id or f'tool:{call_id}'
     if bid in by_id:
         ev = by_id[bid]
-        if output is not None:
-            upd = {'output': output, 'isError': bool(is_error),
-                   'status': 'error' if is_error else (status or 'ok'),
-                   'rev': max(ev['rev'] + 1, rev or 2)}
+        if output is not None or images:
+            upd = {'rev': max(ev['rev'] + 1, rev or 2)}
+            if output is not None:
+                upd.update({'output': output, 'isError': bool(is_error),
+                            'status': 'error' if is_error else (status or 'ok')})
             t0, t1 = _iso_sec(ev.get('ts')), _iso_sec(ts)
             if t0 is not None and t1 is not None and t1 >= t0:
                 upd['durationSec'] = round(t1 - t0, 3)
             ev.update(upd)
+        if images:
+            _merge_images(ev, images)
         if tool and not ev.get('tool'):
             ev['tool'] = tool
         if tool_input is not None and ev.get('input') is None:
@@ -75,6 +134,8 @@ def _merge_tool_event(events, by_id, call_id, *, ts=None, tool=None, tool_input=
         'status': status or (('error' if is_error else 'ok') if output is not None else 'pending'),
         'text': output if isinstance(output, str) else (tool or ''),
     }
+    if images:
+        ev['images'] = list(images)
     by_id[bid] = ev
     events.append(ev)
     return ev
@@ -127,6 +188,32 @@ def _parse_hook_meta(raw):
     return (lines[0].rstrip(':') or lines[0]), '\n'.join(lines[1:])
 
 
+def _attach_record_images(events, eid, ts, role, images, *, target=None):
+    if not images:
+        return target
+    if target is not None and target.get('kind') in ('user', 'assistant'):
+        _merge_images(target, images)
+        return target
+    if role == 'user':
+        for prev in reversed(events):
+            if prev.get('kind') == 'user':
+                _merge_images(prev, images)
+                return prev
+            if prev.get('kind') != 'meta' or prev.get('metaType') not in ('image-ref', 'oversized'):
+                break
+        ev = {'id': eid, 'kind': 'user', 'rev': 1, 'role': 'user', 'ts': ts, 'text': '', 'images': list(images)}
+        if target is not None and target.get('kind') == 'meta' and target.get('metaType') == 'image-ref':
+            _merge_images(ev, target.get('images'))
+            try:
+                events.remove(target)
+            except ValueError:
+                pass
+    else:
+        ev = {'id': eid, 'kind': 'assistant', 'rev': 1, 'role': role, 'ts': ts, 'text': '', 'images': list(images)}
+    events.append(ev)
+    return ev
+
+
 def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=False, rev=1):
     refs = []
 
@@ -143,7 +230,7 @@ def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=Fa
     if img_objs and not text.strip():
         for prev in reversed(events):
             if prev.get('kind') == 'user':
-                prev.setdefault('images', []).extend(img_objs)
+                _merge_images(prev, img_objs)
                 return prev
             if prev.get('kind') != 'meta' or prev.get('metaType') not in ('image-ref', 'oversized'):
                 break
@@ -173,3 +260,199 @@ def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=Fa
         ev = _meta_ev(eid, ts, 'hook', parsed[0], parsed[1], rev=rev)
     events.append(ev)
     return ev
+
+
+def _clean_path(path):
+    if not isinstance(path, str) or not path or not os.path.isabs(path):
+        return None
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in path):
+        return None
+    if '..' in path.split('/'):
+        return None
+    return path
+
+
+def _walk_nofollow_open(root_real, rel_path, *, max_bytes=None):
+    parts = [p for p in rel_path.split('/') if p and p != '.']
+    if not parts or any(p == '..' for p in parts):
+        raise ValueError(f'unsafe relative path: {rel_path!r}')
+    flags_dir = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0)
+    flags_nf = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    fds = []
+    try:
+        cur = os.open(root_real, flags_dir)
+        fds.append(cur)
+        for part in parts[:-1]:
+            cur = os.open(part, flags_nf | getattr(os, 'O_DIRECTORY', 0), dir_fd=cur)
+            fds.append(cur)
+        leaf = os.open(parts[-1], flags_nf, dir_fd=cur)
+        st = os.fstat(leaf)
+        if not stat.S_ISREG(st.st_mode):
+            os.close(leaf)
+            raise ValueError('transcript path is not a regular file')
+        if max_bytes is not None and st.st_size > max_bytes:
+            os.close(leaf)
+            raise ValueError('transcript file exceeds size limit')
+        return leaf, st
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+def open_validated_regular(path, allowed_roots, *, max_bytes=None):
+    """Validate path sits under an allowed root by dirfd walk with O_NOFOLLOW and S_ISREG."""
+    clean = _clean_path(path)
+    if clean is None:
+        raise ValueError('invalid transcript path')
+    for root in allowed_roots:
+        if not isinstance(root, str) or not root or not os.path.isabs(root):
+            continue
+        try:
+            root_real = os.path.realpath(root)
+        except OSError:
+            continue
+        rel = None
+        for prefix in (root.rstrip('/') + '/', root_real.rstrip('/') + '/'):
+            if clean.startswith(prefix):
+                rel = clean[len(prefix):]
+                break
+        if not rel:
+            continue
+        try:
+            return _walk_nofollow_open(root_real, rel, max_bytes=max_bytes)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise ValueError('transcript path cannot traverse a symlink') from exc
+            if exc.errno == errno.ENXIO:
+                raise ValueError('transcript path is not a regular file') from exc
+            if exc.errno == errno.ENOENT:
+                raise FileNotFoundError(clean) from exc
+            raise ValueError(f'cannot open transcript path: {exc.strerror}') from exc
+    raise ValueError('transcript path is outside allowed roots')
+
+
+def _oversized_events(oversized):
+    return [{
+        'id': f'meta:oversized:{start}', 'kind': 'meta', 'rev': 1, 'role': 'system',
+        'ts': None, 'metaType': 'oversized', 'text': f'Skipped oversized record ({length} bytes).',
+    } for start, length in oversized]
+
+
+def _truncate_single_event(ev, budget):
+    out = dict(ev)
+    for field in ('output', 'text'):
+        if isinstance(out.get(field), str):
+            raw = out[field]
+            lo, hi = 0, len(raw)
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                cand = dict(out, **{field: raw[:mid]})
+                if len(json.dumps(cand, separators=(',', ':')).encode('utf-8')) <= budget:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            out[field] = raw[:lo]
+            if len(json.dumps(out, separators=(',', ':')).encode('utf-8')) <= budget:
+                return out
+    return {'id': out.get('id', 'truncated'), 'kind': out.get('kind', 'meta'),
+            'rev': out.get('rev', 1), 'role': out.get('role', 'system'), 'ts': out.get('ts'), 'text': ''}
+
+
+def _cap_chat_response(envelope, events, max_bytes=TERM_CHAT_MAX_BYTES):
+    """Drop oldest events (or trim a single oversized event) so serialized JSON stays within max_bytes."""
+    dumps = json.dumps
+    base = dict(envelope, truncated=False, events=[])
+    full = dict(base, events=events)
+    if len(dumps(full, separators=(',', ':')).encode('utf-8')) <= max_bytes:
+        return full
+    base['truncated'] = True
+    budget = max(0, max_bytes - len(dumps(base, separators=(',', ':')).encode('utf-8')))
+    kept_rev, total = [], 0
+    for idx in range(len(events) - 1, -1, -1):
+        ev = events[idx]
+        cost = len(dumps(ev, separators=(',', ':')).encode('utf-8')) + (1 if kept_rev else 0)
+        if total + cost > budget:
+            if not kept_rev:
+                kept_rev.append(_truncate_single_event(ev, budget))
+            break
+        kept_rev.append(ev)
+        total += cost
+    kept_rev.reverse()
+    base['events'] = kept_rev
+    return base
+
+
+def _default_agy_roots(home, now):
+    state = Path(os.getenv('XDG_STATE_HOME') or os.path.join(home, '.local/state'))
+    folders = [Path(home) / '.gemini/antigravity-cli', Path(os.getenv('ANTIGRAVITY_APP_DATA_DIR', ''))]
+    try:
+        entries = json.loads((state / 'conveyor/agy-data-dirs.json').read_text(encoding='utf-8'))
+        if isinstance(entries, dict):
+            folders.extend(Path(p) for p, seen in entries.items() if type(seen) is int and now - 30 * 86400 <= seen <= now)
+    except (OSError, ValueError):
+        pass
+    return [str(f) for f in dict.fromkeys(folders) if f.is_absolute() and f.is_dir()]
+
+
+def _find_codex_rollout(root, session_id, rollout_iter=None):
+    if not session_id:
+        return None
+    if rollout_iter is None:
+        paths = []
+        for p in Path(root).glob('sessions/*/*/*/rollout-*.jsonl'):
+            try:
+                paths.append((p.stat().st_mtime, p))
+            except OSError:
+                continue
+    else:
+        paths = rollout_iter(Path(root))
+    sessions_root = str(Path(root) / 'sessions')
+    for _, p in heapq.nlargest(200, paths):
+        try:
+            fd, _ = open_validated_regular(str(p), [sessions_root])
+        except (OSError, ValueError):
+            continue
+        try:
+            with os.fdopen(fd, 'rb') as f:
+                meta = json.loads(f.readline().decode('utf-8'))
+            if isinstance(meta, dict) and meta.get('type') == 'session_meta':
+                payload = meta.get('payload')
+                if isinstance(payload, dict) and payload.get('id') == session_id:
+                    return str(p)
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+    return None
+
+
+def _safe_session_id(session_id):
+    if not isinstance(session_id, str) or not session_id or session_id in ('.', '..'):
+        return False
+    if '/' in session_id or '\\' in session_id:
+        return False
+    return not any(ord(c) < 0x20 or ord(c) == 0x7F for c in session_id)
+
+
+def _first_in_roots(cands, roots):
+    for cand in cands:
+        try:
+            fd, _ = open_validated_regular(cand, roots)
+        except FileNotFoundError:
+            continue
+        os.close(fd)
+        return cand
+    return None
+
+
+def _find_agy_transcript(roots, session_id):
+    if not _safe_session_id(session_id):
+        return None
+    cands = [
+        cand
+        for root in roots
+        for cand in (
+            os.path.join(root, 'brain', session_id, '.system_generated', 'logs', 'transcript.jsonl'),
+            os.path.join(root, 'conversations', f'{session_id}.jsonl'),
+            os.path.join(root, f'{session_id}.jsonl'),
+        )
+    ]
+    return _first_in_roots(cands, roots)

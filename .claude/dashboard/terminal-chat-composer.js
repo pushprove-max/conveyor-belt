@@ -234,6 +234,8 @@
         if (!pill) {
           pill = h(document, 'span', 'chat-pill');
           const thumbUrl = att.thumbUrl || (md && typeof md.fileImageHref === 'function' ? md.fileImageHref(entry.id, att.path) : null);
+          const isVideo = Boolean(md && typeof md.isVideoPath === 'function' && md.isVideoPath(att.path));
+          const videoUrl = isVideo && md && typeof md.fileHref === 'function' ? md.fileHref(entry.id, att.path, null) : null;
           if (thumbUrl) {
             const thumbBtn = h(document, 'button', 'chat-pill-thumb-btn');
             thumbBtn.type = 'button';
@@ -244,6 +246,15 @@
             thumbBtn.append(img);
             thumbBtn.addEventListener('click', () => openLightbox({ src: thumbUrl, alt: att.name, opener: thumbBtn }));
             pill.append(thumbBtn);
+          } else if (videoUrl) {
+            const vid = h(document, 'video', 'chat-pill-thumb chat-pill-video');
+            vid.src = videoUrl;
+            vid.preload = 'metadata';
+            vid.muted = true;
+            vid.autoplay = false;
+            vid.removeAttribute('autoplay');
+            vid.setAttribute('aria-label', `Preview ${att.name}`);
+            pill.append(vid);
           }
           pill.append(h(document, 'span', 'chat-pill-name', att.name));
           const rm = h(document, 'button', 'chat-pill-rm', '×');

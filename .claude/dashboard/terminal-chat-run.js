@@ -13,6 +13,7 @@
     edit: 'M3 13l1-3 7-7 2 2-7 7z',
     read: 'M4 2h6l3 3v9H4zM10 2v3h3',
     think: 'M8 2a4 4 0 0 0-2 7v2h4V9a4 4 0 0 0-2-7zM6.5 14h3',
+    image: 'M2.5 3.5h11v9h-11zM5.5 6.5a1 1 0 1 0 0-0.01M3 11l3-3 2.5 2.5L11 8l2 3',
     more: 'M6 4l4 4-4 4',
     now: 'M8 2a6 6 0 1 1-6 6',
     other: 'M8 3v10M3 8h10',
@@ -278,12 +279,18 @@
     summary.append(h(doc, 'span', 'chat-step-label', stepLabel(ev)));
 
     const meta = h(doc, 'span', 'chat-step-meta');
+    const stepImgs = !isThinking && Array.isArray(ev.images) && ev.images.length ? ev.images : null;
+    if (stepImgs) {
+      const picSign = svgIcon(doc, 'image', 'chat-step-img-sign');
+      picSign.setAttribute('title', stepImgs.length === 1 ? 'Includes picture' : `Includes ${stepImgs.length} pictures`);
+      meta.append(picSign);
+    }
     const diff = isThinking ? null : extractTextDiff(ev);
     if (isPending) {
       const start = ev.ts ? Date.parse(ev.ts) : NaN;
       const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
       const elapsed = Number.isFinite(start) && nowMs >= start ? formatDuration((nowMs - start) / 1000) : '';
-      if (elapsed) meta.textContent = elapsed;
+      if (elapsed) meta.append(elapsed);
     } else if (isError) {
       meta.append(h(doc, 'span', 'chat-err', 'failed'));
     } else if (diff && (diff.added || diff.removed)) {
@@ -292,7 +299,7 @@
       if (diff.removed) meta.append(h(doc, 'span', 'chat-diff-del', `-${diff.removed}`));
     } else {
       const dur = formatDuration(ev.durationSec);
-      if (dur) meta.textContent = dur;
+      if (dur) meta.append(dur);
     }
     summary.append(meta);
     details.append(summary);
@@ -303,9 +310,19 @@
       details.append(buildDiffEl(doc, diff));
     } else if (typeof ev.output === 'string' && ev.output.trim()) {
       details.append(h(doc, 'pre', 'chat-tool-out', ev.output.slice(0, 4000)));
-    } else {
+    } else if (!stepImgs) {
       const tgt = toolTarget(ev);
       if (tgt) details.append(h(doc, 'pre', 'chat-tool-out', tgt));
+    }
+    if (stepImgs) {
+      const renderPics = opts.renderImages || (window.DASH_TERM_CHAT_MD && window.DASH_TERM_CHAT_MD.renderMediaPics);
+      if (typeof renderPics === 'function') {
+        details.append(renderPics(doc, stepImgs, {
+          sessionId: opts.sessionId,
+          onOpenLightbox: opts.onOpenLightbox,
+          className: 'chat-thumb',
+        }));
+      }
     }
     return details;
   }

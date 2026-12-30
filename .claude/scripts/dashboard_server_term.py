@@ -555,9 +555,11 @@ class Terms:
         return _term_ws.term_ws_serve(self, path, user, store, wsproto_mod)
 
     def terms_get(self, path):
-        """GET /api/terms, /api/terms/<id>/history, /api/terms/<id>/chat, and /api/terms/<id>/file."""
+        """GET /api/terms, /api/terms/<id>/history, /api/terms/<id>/chat, /api/terms/<id>/chat/media, and /api/terms/<id>/file."""
         if _term_file.term_is_file_path(path):
             return _term_file.term_file_get(self, path)
+        if _term_subpath_session_id(path, '/chat/media') is not None:
+            return _term_chat.term_chat_media_get(self, path)
         chat_sid = _term_subpath_session_id(path, '/chat')
         history_sid = _term_subpath_session_id(path, '/history')
         action = 'term-chat' if chat_sid is not None else ('term-history' if history_sid is not None else 'term-status')

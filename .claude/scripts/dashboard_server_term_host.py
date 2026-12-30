@@ -721,6 +721,11 @@ def term_host_capture_chat(session_id, *, cursor=None, tail=False):
     return _host_chat.term_host_capture_chat(session_id, cursor=cursor, tail=tail)
 
 
+def term_host_capture_chat_media(session_id, ref):
+    import dashboard_server_term_host_chat as _host_chat
+    return _host_chat.term_host_capture_chat_media(session_id, ref)
+
+
 def term_host_chat_send(session_id, actor, *, text='', attachments=(), pane_id=None):
     import dashboard_server_term_host_chat as _host_chat
     return _host_chat.term_host_chat_send(session_id, actor, text=text, attachments=attachments, pane_id=pane_id)

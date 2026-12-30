@@ -14,7 +14,7 @@ import dashboard_server_term as _term
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_host as _term_host
 
-TERM_IMAGE_BODY = 10 * 1024 * 1024  # 10 MiB raw image upload limit
+TERM_IMAGE_BODY = _base.TERM_MEDIA_MAX_BYTES  # 25 MiB raw image upload limit
 TERM_IMAGE_MAX_AGE = 24 * 60 * 60   # delete images older than 24 hours on each upload
 TERM_IMAGE_DIRNAME = 'conveyor-term-images'
 TERM_IMAGE_EXTS = {mime: ext for ext, mime in _base.SHOT_TYPES.items()}
@@ -128,7 +128,7 @@ def _term_image_read_meta(handler, user, session_id):
         return None
     length = int(raw_len)
     if length > TERM_IMAGE_BODY:
-        _term_image_refuse(handler, user, 413, 'payload-too-large', 'Image is too large (max 10 MiB).',
+        _term_image_refuse(handler, user, 413, 'payload-too-large', 'Image is too large (max 25 MiB).',
                            session_id=session_id, close_unread=True)
         return None
     if length == 0:
