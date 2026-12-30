@@ -5,7 +5,8 @@
 # pinned to the slot's core, as the worker that starts it is. It is sourced, not run as a script: bash then holds no
 # descriptor of this file, whose read offset each fork would share. It makes itself the subreaper of what it starts,
 # once; starts the slot's state daemon (pylib.state --daemon on <sock>.stdb, its pid in <sock>.stdb.pid); preloads the
-# engine's library functions once (into <sock>.preload) so fx_in and loop forks skip reading unchanged function-only
+# engine's library functions once (into $ZYG_PRELOAD_DIR, else <sock>.preload; symlinked at <sock>.preload when moved)
+# so fx_in and loop forks skip reading unchanged function-only
 # libraries and function bodies; writes 0 to <ready file> once it listens
 # (anything else: it did not start, and its error output says why); and serves zygote_call on <sock>
 # (tools/sh-accel/conveyor_builtins.c) until <owner pid>, the runner, has ended. <room> is room alone: a fork shows its
@@ -14,7 +15,8 @@
 # a new $RANDOM and SECONDS, it keeps the preloaded functions for `# zyg:fx` and `# zyg:loop` calls (unsetting them for
 # other calls so `declare -F` matches a fresh bash), sources the call's file (ZYG_REQ) and exits with what that
 # returns. A fork is a copy: nothing a call sets reaches this shell or the next call.
-zy_s=$1 zy_o=$2 zy_r=$3 zy_e=$4
+zy_s=$1 zy_o=$2 zy_r=$3 zy_e=$4 zy_pd=${ZYG_PRELOAD_DIR:-}
+unset ZYG_PRELOAD_DIR
 { type zygote_serve > /dev/null 2>&1 && subreaper; } \
   || { echo "zygote: the builtins are not loaded, or this shell could not be made the subreaper" >&2; echo 1 > "$zy_r"; exit 1; }
 # The daemon's first line says it listens. Its pipe stays open: a daemon that writes to its stdout later is not ended
@@ -33,7 +35,7 @@ zy_p=$!
 # stripped top-level code fails `bash -n` fall back to symlinks (loaded in full in each fork).
 zy_preload_src='' zy_preload_dir='' zy_pf=()
 zy_preload() {
-  local pd=$zy_s.preload info bs=() f v base=() rc=0
+  local pd=${zy_pd:-$zy_s.preload} info bs=() f v base=() rc=0
   local -A bset=()
   [ -f "$zy_e/conveyor.sh" ] && [ -f "$zy_e/commands/run.sh" ] && [ -d "$zy_e/lib" ] || return 0
   rm -rf "$pd" && mkdir -p "$pd/lib" "$pd/init/main" "$pd/init/cards" "$pd/init/home" "$pd/init/cfg" || return 1
@@ -615,12 +617,25 @@ PY
   for v in $(compgen -v); do
     [[ $v == zy_* || -n ${bset[$v]+x} ]] || unset "$v" 2>/dev/null || :
   done
+  if [ "$pd" != "$zy_s.preload" ]; then
+    ln -sfn "$pd" "$zy_s.preload" || { rm -rf "$pd"; return 1; }
+  fi
   zy_preload_src=$zy_e zy_preload_dir=$pd
 }
+[ -z "$zy_pd" ] || [ ! -L "$zy_s.preload" ] || rm -f "$zy_s.preload"
 zy_preload || { unset -f zy_preload 2>/dev/null || :; zy_preload_src='' zy_preload_dir='' zy_pf=(); }
 
 zygote_serve "$zy_s" "$zy_o" ZYG_REQ "$zy_p" "$zy_r"; zy_v=$?
-[ "$zy_v" = 0 ] || exit "$zy_v"
+if [ "$zy_v" != 0 ]; then
+  # On normal exit (owner died or stop signal: rc 3), clean up socket sidecars and an empty /tmp/zyg.* dir.
+  if [ "$zy_v" = 3 ]; then
+    if [ -L "$zy_s.preload" ]; then rm -f "$zy_s.preload"; else rm -rf "$zy_s.preload"; fi
+    rm -f "$zy_s.pid" "$zy_s.stdb" "$zy_s.stdb.pid" "$zy_s.ready" "$zy_s.log"
+    [ -z "$zy_pd" ] || rm -rf "$zy_pd"
+    case ${zy_s%/*} in /tmp/zyg.*) rmdir "${zy_s%/*}" 2>/dev/null || : ;; esac
+  fi
+  exit "$zy_v"
+fi
 # A call's fork, from here on.
 for zy_v in $(compgen -e); do unset "$zy_v"; done 2> /dev/null
 trap - EXIT INT TERM HUP QUIT
@@ -630,7 +645,7 @@ read -r zy_h < "$ZYG_REQ" 2>/dev/null || :
 if { [ "$zy_h" != '# zyg:fx' ] && [ "$zy_h" != '# zyg:loop' ]; } || [ -z "$zy_preload_src" ]; then
   [ "${#zy_pf[@]}" = 0 ] || unset -f "${zy_pf[@]}" 2>/dev/null || :
 fi
-unset zy_s zy_o zy_r zy_d zy_p zy_v zy_e zy_h zy_preload_src zy_preload_dir zy_pf
+unset zy_s zy_o zy_r zy_d zy_p zy_v zy_e zy_h zy_pd zy_preload_src zy_preload_dir zy_pf
 # shellcheck disable=SC1090 # the call's file, written by its caller (tests/lib.sh loop() and fx_in())
 . "$ZYG_REQ"
 exit
