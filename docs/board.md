@@ -30,7 +30,9 @@ lanes, it also checks the main checkout of a lane worktree recorded in `records[
 `records[].lanes.fast.worktree`.
 
 The header shows the cost and the work rate. The strip below it counts cards on the belt, ready,
-waiting, landed but not pushed, and in need of your help. Press **1** for **Board**, **2** for the actions tab,
+waiting, landed but not pushed, and in need of your help. In the Claude Code side pane
+([/pulse](units.md)), the count band also shows `TO MERGE` between `WAITING` and `NEEDS YOU` while
+cards wait in an open landing pull request. Press **1** for **Board**, **2** for the actions tab,
 **3** for **Belt**, **4** for **Needs** or **5** for **Landed**.
 To open or close the machine details, press **m** or choose **Machine** at the bottom of the pane.
 
