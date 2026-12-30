@@ -330,7 +330,7 @@ testrec() { # <worktree> <exit> <seconds>
 # ends it, <worktree>.wide) does not run again and fails with <worktree>.stop saying why. card() blocks a card whose
 # run left <worktree>.stop.
 tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alone|pretest|batch]
-  local prior='' manifest='' prekept='' TEST_LINKS=''
+  local prior='' manifest='' prekept='' TEST_LINKS='' cpw='' chkpass='' selection=''
   local cmd at rc r p='' b='' t='' f o l=() wn wb w=$SECONDS ws wa t0 ob mf mw off kp ko ka kc cw='' rl='' x RUNOFF='' TEST_DEPS='' TEST_BEFORE='' LISTNONE='' CAPNOTE='' TEST_CASES='' TEST_GIVEN=${TEST_GIVEN:-} TEST_FAST='' TEST_SUITE_CORES='' TEST_SUITE_ONE_CMD=''
   local TEST_STORED=''
   TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; TEST_REFUSED=''; TEST_FILES=''; TEST_OWNSKIP=''; TEST_NONE=''; rm -f "$1.testlist" "$1.stop" "$1.wide" "$1.noresult" "$1.zerocase"
@@ -351,7 +351,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   # A full suite run that runs each file through test.fileCommand (FULLCMD, scoped by fullcached(), lib/fullcache.sh) runs it for test.full, with no report.
   REPORT_ENV=(); REPORT_ARGS=''; if [ -z "${2:-}" ]; then reportask "$1" files; elif [ "$2" = test.full ] && [ -n "${FULLCMD:-}" ]; then cmd=$FULLCMD; elif [ "$2" = test.full ]; then reportask "$1"; [ -z "$REPORT_ARGS" ] || cmd="$cmd $REPORT_ARGS"; testsuitecores "${3:-}" "$1" || return 1; fi
   if [ -z "${2:-}" ] && [ "${3:-}" != alone ]; then # pretest: the card's own test files alone (OWNONLY: cardlist.sh listcmd()); the Test step keeps their passes
-    local selection=${3:-}
+    selection=${3:-}
     # Batch changes selection only. Pass reuse and owner skips need the normal Test step arguments.
     [ "$selection" != batch ] || set -- "$1"
     OWNONLY=${selection:+1} FAILSLEFT=$([ -n "$selection" ] || echo 1) MAINFROM=$mf listcmd "$1" "$REPORT_ARGS" "$selection" 2>"$1.test" || { [ ! -s "$1.stop" ] || cat "$1.stop" >> "$1.test"; return 1; }
@@ -368,9 +368,12 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
     b=$(git -C "$1" rev-parse -q --verify HEAD 2>/dev/null); for x in 1 2 3; do t=$(git -C "$1" write-tree 2>/dev/null) && break; [ $x = 3 ] || sleep 0.5; done # sleep: a tree that could not be read (write-tree failed under load, #788) is read again, twice at most; with none no list is kept (rerunlist())
   fi
   if [ "${3:-}" != alone ]; then testkeep "$@" || return 1; fi; [ "${3:-}" != pretest ] || keptfailsoff "$1" # no kept failure runs in place of its own cases (cardlist.sh)
-  if [ -n "$prekept" ] && [ -z "$TEST_FILES" ]; then
+  if [ -z "${2:-}${3:-}" ] && [ "$selection" != batch ] && [ -n "$TEST_FILES" ]; then checkspass "$1" || return 1; fi
+  if [ -n "$prekept$cpw" ] && [ -z "$TEST_FILES" ]; then
     TEST_WAIT=0; TEST_RUN=0
-    printf '%s\n' "$cw" > "$1.testlog/cache" && passlist "$1"
+    [ -z "$prekept$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"
+    [ -z "$cpw" ] || printf 'conveyor: passed in the checks: %s\n' "$(paste -sd ' ' - <<<"$chkpass")" > "$1.test"
+    passlist "$1"
     return
   fi
   # A card's list holds no suite runner, wherever it got it (#382): testlist.sh runnersoff() takes each off its list, and the
@@ -552,7 +555,7 @@ testagain() { # <worktree>
     rm -rf "$1.testlog"; if mkdir "$1.testlog" 2>"$1.test"; then
       # The first run's seconds go in the run again's live record (watch(): before), so the views still count them (#433).
       # So do the lines the changed-tests command logged as it chose the files (runfiles()), as it is not asked again.
-      checkskept "$1"; [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; [ -z "$rl" ] || printf '%s\n' "$rl" > "$1.testlog/runfiles"
+      checkskept "$1"; [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; [ -z "$rl" ] || printf '%s\n' "$rl" > "$1.testlog/runfiles"; [ -z "$cpw" ] || printf '%s\n' "$cpw" > "$1.testlog/checks-passed"
       # shellcheck disable=SC2034 # TEST_BEFORE is read by watch() in lib/session.sh
       TEST_BEFORE=$((SECONDS - w)); testonce "$1" "$cmd"; rc=$?; cardstore "$1" "$TEST_DEPS"; runnernote "$RUNOFF" >> "$1.test"; keptadd "$1" "$rc" "$b"
     else rc=1; fi
@@ -832,7 +835,7 @@ voidrun() { # <worktree> <exit>
   [ "$2" != 0 ] || return 1
   [ "$2" -le 128 ] || { echo "exit $2: the run was killed by a signal"; return 0; }
   [ ! -s "$1.zerocase" ] || return 1; [ ! -s "$1.noresult" ] || { cat "$1.noresult"; return 0; }
-  mapfile -t l < <(testlogs "$1" | grep -v '/cache$') # the loop's own file there is none of the runner's
+  mapfile -t l < <(testlogs "$1" | grep -vE '/(cache|checks-passed)$') # the loop's own files there are none of the runner's
   if [ "$2" = 124 ]; then
     f=$(testfails "$1.test" 124 | jq -r '.timeout.file // ([.files[].file | select(. != "")] | first) // empty' 2>/dev/null)
     [ -n "$f" ] && [ ${#l[@]} -gt 0 ] && grep -qxF -- "== $f" "${l[@]}" 2>/dev/null \

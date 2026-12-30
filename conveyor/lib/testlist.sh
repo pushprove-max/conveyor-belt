@@ -441,10 +441,12 @@ prekeep() { # <worktree>
 # <worktree>.keptat names, with the runs that passed it there (keptadd()): never a file of <worktree>.rerun the card
 # did not select, nor a commit set later (tested() after a rebuild of only documentation, with no run).
 passlist() { # <worktree>
-  local f cmd
-  if [ -n "$(testlogs "$1")" ]; then f=$(testfails "$1.test" 0) || return 1
+  local f cmd logs=()
+  mapfile -t logs < <(testlogs "$1")
+  if [ ${#logs[@]} != 0 ]; then f=$(testfails "$1.test" 0) || return 1
   else packget test.command cmd && f=$(jq -cn --arg c "$cmd" '{passed: [$c], passcases: [], okcases: []}') || return 1; fi
   { awk -F'\t' '$1 == "pass" {print $2} $1 == "ok" {print $2 "\t" $3}' "$1.rerun" 2>/dev/null
+    [ ${#logs[@]} = 0 ] || awk -F'\t' '$1 == "TESTRUN why" && $3 == "passed in the checks" {print $2}' "${logs[@]}" 2>/dev/null
     jq -r '((.passcases + .okcases)[] | .file as $f | .cases[] | "\($f)\t\([.] | @tsv)"), (.passed - [.passcases[].file])[]' <<<"$f"
   } | jq -cRn --slurpfile x <(testrec "$1" 0 0) --slurpfile k <(jq -c objects "$1.keptat" 2>/dev/null) '$x[0] as $x | [inputs | select(. != "")] | unique as $u | [$u[] | select(contains("\t") | not)] as $w
     | {units: [$u[] | select((contains("\t") | not) or (split("\t")[0] | IN($w[]) | not))],
