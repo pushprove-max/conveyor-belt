@@ -302,7 +302,9 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   If the give-back fails, it restores the previous limit unless at least one slice went back. In that case it
   keeps the new limit and names the slices it could not give back. You can also raise the limit while a card or
   slice is in the queue or on the belt, including a slice with its own GitHub issue. If none is blocked,
-  the command saves the limit and says that it gave no card back. The value is a whole number of dollars
+  the command saves the limit and says that it gave no card back. After an issue or its split slices land, raising
+  the root issue's limit also keeps the raise and gives back any local review follow-up stopped at the dollar limit
+  (or leaves queued, running or otherwise blocked follow-ups in place). The value is a whole number of dollars
   from 1 to 100000. It replaces `cardusd` and
   `issueusd` for that issue: each card of the issue, and all of its cards together, can spend up to it. The raise stays
   until you give the issue a new value with `--usd`. `retry` refuses a value at or below what the cards of the issue

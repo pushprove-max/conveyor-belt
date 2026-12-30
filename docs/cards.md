@@ -1517,7 +1517,7 @@ whatever kind the judge gives it.
   P3 goes to the self-heals list. With the rule `rules.p2followups` set to `batch` ([Configuration](configuration.md))
   and no P0 or P1 finding to file (a finding with no level counts as P1), each open `harm` P2 or P3 finding that would
   be filed unheld goes to the self-heals list with no follow-up card (a finding of a retry by `review-land` keeps its
-  own path). With
+  own path). When `rules.harmbatch` is off, those entries wait for a manual batch and Conveyor prints a warning. With
   `rules.p2followups` set to `hold`, Conveyor files those follow-ups held instead of queued. A finding parked on the
   self-heals list in any of these cases keeps the kind `harm` on the list: the Self-heals page shows it under the Real
   bugs chip. A P2 or P3 of these with the mark `[cleanup]` (below) goes on the list as `cleanup`.

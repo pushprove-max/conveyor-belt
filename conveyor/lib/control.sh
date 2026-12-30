@@ -2453,6 +2453,10 @@ control() { # [action [arguments]]
   if [[ $a =~ $CTLPY ]]; then new=$(ctlpy "$CONTROL" "$HOLDLOG" "$by" "$@") || return; else new=$(ctljq "$by" "$@") || return; fi
   # On disk, changed or not, as ctlput() syncs it (CTLSYNC).
   [ -z "${CTLSYNC:-}" ] || ! [[ $a =~ $CTLPY ]] || ctlsync || return 1
+  if [ "$a" = rules ] && [[ " $* " =~ \ (p2followups|harmbatch)= ]] \
+    && jq -e '.rules.p2followups == "batch" and .rules.harmbatch != true' <<<"$new" >/dev/null 2>&1; then
+    echo "conveyor: warning: $P2BATCHOFF" >&2
+  fi
   case $a in pause | resume | stop) snapmode ;; esac
   # A hold of a slice that a withdrawal held is no longer the withdrawal's (splitunnote()), but the withdrawal's own
   # (CONVEYOR_HOLDBY=withdrawal: splitfence(), lib/splithelpers.sh), nor unblock's before its retry is taken
@@ -2557,6 +2561,8 @@ ctljq() { # <by> [args]
 collabopen() {
   names && openissues number,authorAssociation 2>/dev/null | jq -ce --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'arrays | [.[] | select(ownstart($ow) | not) | .number]'
 }
+# p2followups=batch warning shared by control rules and p2rule() (lib/followups.sh).
+P2BATCHOFF="rules.p2followups is batch while rules.harmbatch is off; P2/P3 follow-ups parked on the self-heals list wait until harmbatch=on or a manual batch"
 # The actions control() has pylib.control make (pylib/control/, part 1 of its port to Python): it reads and checks the
 # record again, makes the change f makes, checks its test rules and writes it as ctljq() does, but its sync, which
 # control() makes (ctlsync()).

@@ -352,12 +352,13 @@ testpick() { # <the open issues json> [the first ready issue] [entry index for c
   done <<<"$rows"; exec {lock}>&-
 }
 tctake() { # <the record's cards json> <index> <kind> <lock>
-  local rec=$1 i=$2 k=$3 lock=$4 card l
+  local rec=$1 i=$2 k=$3 lock=$4 card l fu
   roomwait 0 || { exec {lock}>&-; echo wait; return 0; }
+  fu=$(fupickfields "$rec" "$i") || { exec {lock}>&-; echo "conveyor: the root issue of the review follow-up could not be read; the card was not picked" >&2; return 1; }
   card=$(jq -r --argjson i "$i" '.[$i] | select(.card == null) | .id // empty' <<<"$rec")
   if [ -z "$card" ] || [ -n "$(stdb ask card "$card")" ] || [ "$(stdb ask hascard retried "$card")" = true ]; then card=$(tcfree "$rec"); fi
   jq -c --argjson i "$i" --arg c "$card" '{cards: (map(del(.pdeps, .punread)) | .[$i] |= ((if .card == null then . else .was = (.was // []) + [.card] end) | .card = $c))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
-    && l=$(line "$card" 0 picked ok "$(jq -c --argjson i "$i" --arg b "${BEYOND:-}" --arg k "$k" --argjson of "${LANEOF:-null}" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'.[$i] | {title, origin: cardorigin($fu)} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end) + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") \
+    && l=$(line "$card" 0 picked ok "$(jq -c --argjson i "$i" --arg b "${BEYOND:-}" --arg k "$k" --argjson of "${LANEOF:-null}" --arg fu "${FOLLOWUP:-}" --argjson fuf "$fu" "$CARDKIND"'.[$i] | {title, origin: cardorigin($fu)} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end) + (if $b == "" then {} else {beyond: $b} end) + (if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end) + $fuf' <<<"$rec")") \
     && nowpicked "$(jq -c --argjson i "$i" --arg c "$card" '.[$i] | [.id, .card, (.was // [])[], $c] | map(strings)' <<<"$rec")" "$card" "$l" \
     || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the Tests page's card about $(jq -r --argjson i "$i" '.[$i] | .file // .title' <<<"$rec") could not be picked" >&2; return 1; }
   exec {lock}>&-; echo "$card 0 false"
@@ -404,7 +405,7 @@ testcardwas() { # <card>
 # The issue a card with no GitHub issue follows up (its entry's parent: a review follow-up or a split part), 0 for any other card, one with no entry too
 # (bug: "Follow-up to # (", unread by snapshot/upnext/). A follow-up of such a card follows up that issue too, so its body names it, and its brief reads that issue's yes (inherit()).
 tcparent() { # <card>
-  [ -n "$1" ] && jq -r --arg c "$1" '(first(.cards[]? | select(.card == $c)) | .parent) // 0' "$TACARDS" 2>/dev/null || echo 0
+  [ -n "$1" ] && jq -r --arg c "$1" '(first(.cards[]? | select(.card == $c or any(.was[]?; . == $c))) | .parent) // 0' "$TACARDS" 2>/dev/null || echo 0
 }
 # `conveyor.sh cardissue <card id>`: the Board's File on GitHub on a landed card with no GitHub issue (testcard()).
 # It files an issue with the card's title and body through the GitHub write path, and closes it at once with a

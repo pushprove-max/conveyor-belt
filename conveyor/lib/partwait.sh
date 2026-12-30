@@ -22,7 +22,7 @@ PARTNOTEAT='Scope: the Done when section below is the amend of '
 # card (its entry's id, else a new one, as testpick() picks, also kept in its depBlocks) with a picked line and one blocked line. Prints the cards
 # json with those cards set; when a part cannot be blocked, the cards json as it is then, and the part waits.
 partshut() { # <the record's cards json> <the card lines read, one a line>
-  local rec=$1 w i k why c l
+  local rec=$1 w i k why c l fu
   w=$(printf '%s\n%s\n' "$1" "$2" | jq -Rrn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS"'input | fromjson as $r | [inputs | fromjson? | objects] as $l
     | ($l | map(select('"$TADONE"') | .card) | INDEX(.)) as $landed | ($l | map(.card | strings) | INDEX(.)) as $have
     | ($l | map(select(.card | type == "string")) | group_by(.card) | map({key: .[0].card, value: last.step}) | from_entries) as $last
@@ -33,13 +33,14 @@ partshut() { # <the record's cards json> <the card lines read, one a line>
     || { echo "conveyor: the cards that wait on a shut sibling could not be read; they wait" >&2; printf '%s' "$rec"; return 0; }
   while IFS=$'\t' read -r i k why; do
     [ -n "$i" ] || continue
+    fu=$(fupickfields "$rec" "$i") || { echo "conveyor: the root issue of entry $i could not be read; it was not blocked" >&2; continue; }
     c=$(jq -r --argjson i "$i" '.[$i] | select(.card == null) | .id // empty' <<<"$rec")
     if [ -z "$c" ] || [ -n "$(stdb ask card "$c")" ] || [ "$(stdb ask hascard retried "$c")" = true ]; then c=$(tcfree "$rec"); fi
     # The record names the card first: a blocked line with no entry naming it would leave the part to be blocked again.
     l='.[$i] |= ((if .card == null then . else .was = (.was // []) + [.card] end) | .card = $c | .depBlocks = (.depBlocks // []) + [$c])'
     jq -c --argjson i "$i" --arg c "$c" "{cards: (.cards | $l)}" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
       && rec=$(jq -c --argjson i "$i" --arg c "$c" "$l" <<<"$rec") \
-      && l=$(line "$c" 0 picked ok "$(jq -c --argjson i "$i" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'.[$i] | {title, origin: cardorigin($fu)} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end)' <<<"$rec")") \
+      && l=$(line "$c" 0 picked ok "$(jq -c --argjson i "$i" --arg fu "${FOLLOWUP:-}" --argjson fuf "$fu" "$CARDKIND"'.[$i] | {title, origin: cardorigin($fu)} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end) + $fuf' <<<"$rec")") \
       && append "$l" && l=$(line "$c" 0 blocked ok "$(jq -cn --arg r "$why" --arg k "$k" '{reason: $r, waitsOn: $k}')") && append "$l" \
       && echo "conveyor: card $c $why" >&2 \
       || { rm -f "$TACARDS.new"; echo "conveyor: card $c waits on $k, which was shut without landing, but could not be blocked" >&2; }
@@ -663,7 +664,13 @@ umbrellaback() { # <issue> [fresh]
     if [ -n "${USDRAISE:-}" ]; then USDONLY=1; return 0; fi
     o=''
   fi
-  [ -n "$o" ] || { echo "conveyor: #$n is the umbrella of a split, and none of its slices is blocked, shut or gone from the queue: each landed, is done on main, waits in the queue or is on the belt; nothing changed" >&2; return 2; }
+  if [ -z "$o" ]; then
+    if [ -n "${USDRAISE:-}" ]; then
+      usdfulocal "${USDISSUE:-$n}"; f=$?
+      [ "$f" = 1 ] || return "$f"
+    fi
+    echo "conveyor: #$n is the umbrella of a split, and none of its slices is blocked, shut or gone from the queue: each landed, is done on main, waits in the queue or is on the belt; nothing changed" >&2; return 2
+  fi
   e=$(mktemp) || { echo "conveyor: no temporary file for the slices of #$n; nothing changed" >&2; return 2; }
   while IFS=$'\t' read -r i c how; do
     case $how in

@@ -1308,8 +1308,9 @@ the judge in their reviews, the split check and the fast
 resolver's call that merges conflicts with main (a `fit` line), at the list price of their models (the prices of [The Board](board.md#rules) and the pack's
 `prices`). The limits for a card, an issue and a day exclude Foreman, lane, plan and self-heal sessions.
 The card counts its own steps. The
-issue counts the steps of all its cards and split parts, also the cards that `conveyor.sh retry` took out of the
-records. Other cards with no issue have no issue limit.
+issue counts the steps of all its cards, split parts and local review follow-up cards (follow-ups of follow-ups too),
+also the cards that `conveyor.sh retry` took out of the records. Each local review follow-up card records its parent
+issue and root issue on its `picked` line. Other cards with no issue have no issue limit.
 
 At a limit, Conveyor does not start the session. It blocks the card and keeps its work as a patch. The issue limit is
 checked first. The reason names the limit and what was spent, for example `stopped at the dollar limit of the card: it
@@ -2483,7 +2484,9 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   waits for your release. With `batch`, Conveyor files no follow-up: each finding goes on the self-heals list as a
   `harm` entry for a harm batch card. The entry gets the area of the file that the finding names (when `labels.areaPaths` is set and the finding names a
   file), else the parent issue's area. A finding with the mark `[cleanup]` goes on the list
-  as a `cleanup` entry, and a harm batch card takes it too. A review that has a P0 or P1 finding files its
+  as a `cleanup` entry, and a harm batch card takes it too. When `rules.harmbatch` is off, parked entries wait for a
+  manual batch: Conveyor warns when you set `p2followups=batch` with `harmbatch=off`, when you turn `harmbatch=off`
+  while `p2followups=batch`, and when a review parks findings under that pair. A review that has a P0 or P1 finding files its
   follow-ups as `queue` does, whatever the rule.
   `conveyor.sh control rules p2followups=queue|hold|batch` sets it
   ([Harm or self-heals](cards.md#harm-or-self-heals)).
