@@ -444,7 +444,7 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 - **Test analysis and fixes.** On the Tests page, judge health, explain slowdowns, debug across models, run mutation checks, or file fix cards.
 - **Auto-filing test rules.** When you turn them on, file rate-limited issues for slow, waiting, flaky, or failing tests while skipping slow-on-purpose files. Setup leaves them off.
 - **Shared test slots.** Projects share one CPU-pinned slot pool with push priority, temp limits, and load-scaled timeouts.
-- **Test controls.** Fail fast on cards, run tests only in the Test step, skip Test, or test linked files before pushing.
+- **Test controls.** Fail fast on cards, run tests only in the Test step, skip Test, or test changed files before pushing.
 - **Live test progress.** Optional reporters for `node:test`, pytest, Vitest, and Jest stream live test counts.
 
 ### Building, linting and landing

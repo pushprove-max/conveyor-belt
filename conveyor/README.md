@@ -3325,7 +3325,8 @@ reads or spot checks). With `--no-cache`, they skip `suites.jsonl` reuse and run
   commands (`test.full` and `test.wholeCommands`, not `test.command` or `test.changed`) name (for example
   `.conveyor/test-full.sh`): the whole suite runs.
 
-Push anyway does not read the record: it pushes over the red run with no new run.
+Push anyway does not read the record: it pushes over the red run with no new suite run. When `pushbatch` is on or
+deferred checks are due, it still runs the batch checks and can be refused by them.
 
 Each whole-suite run whose tests ran, of a release (`release-prep`, or `release` when it runs the suite) or of Run full
 test suite and Push landed, adds one line to `suite-runs.jsonl` in the cards folder as it ends, or as it is stopped
