@@ -3915,7 +3915,7 @@ test('real vendored xterm.js with terminal-context sends zero bytes on right-cli
 });
 
 // Bug it catches (#4514 slice 1): covering a pane with Chat either kept WebGL attached or reused
-// hiddenPaused so write() ACK callbacks stalled, and viewMode/chatByCli prefs were stripped on write.
+// hiddenPaused so write() ACK callbacks stalled, and viewMode prefs were stripped on write while old chatByCli survived.
 test('setSurfaceHidden parks WebGL immediately without stalling write callbacks and view prefs persist', async () => {
   const env = makeEnv();
   try {
@@ -3947,14 +3947,17 @@ test('setSurfaceHidden parks WebGL immediately without stalling write callbacks 
       },
     };
     const prefsApi = env.window.CT_TERM_PREFS;
-    const saved = prefsApi.writePrefs(fakeWin, {
-      viewMode: 'chat',
-      chatByCli: { claude: 'chat', codex: 'terminal', bogus: 'chat', opencode: 'nope' },
-    });
+    fakeWin.localStorage.setItem(prefsApi.PREFS_STORE_KEY, JSON.stringify({
+      viewMode: 'terminal',
+      chatByCli: { claude: 'chat', codex: 'chat' },
+    }));
+    assert.equal(prefsApi.readPrefs(fakeWin).viewMode, 'terminal');
+    assert.equal('chatByCli' in prefsApi.readPrefs(fakeWin), false);
+    const saved = prefsApi.writePrefs(fakeWin, { viewMode: 'chat' });
     assert.equal(saved.viewMode, 'chat');
-    assert.deepEqual(plain(saved.chatByCli), { claude: 'chat', codex: 'terminal' });
+    assert.equal('chatByCli' in saved, false);
+    assert.equal('chatByCli' in JSON.parse(fakeWin.localStorage.getItem(prefsApi.PREFS_STORE_KEY)), false);
     assert.equal(prefsApi.readPrefs(fakeWin).viewMode, 'chat');
-    assert.deepEqual(plain(prefsApi.readPrefs(fakeWin).chatByCli), { claude: 'chat', codex: 'terminal' });
     adapter.dispose();
 
     // Bug E7: mounting directly with surfaceHidden: true must never allocate (or evict) a WebGL context.

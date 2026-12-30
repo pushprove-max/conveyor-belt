@@ -95,6 +95,7 @@
 
   function renderPopover(els, prefs, width) {
     if (!els.displayPopover) return;
+    setSegmented(els.displayPopover, 'data-default-view', prefs.viewMode);
     setSegmented(els.displayPopover, 'data-palette', prefs.palette);
     setSegmented(els.displayPopover, 'data-contrast', prefs.contrast);
     setSegmented(els.displayPopover, 'data-cursor', prefs.cursorStyle);
@@ -129,6 +130,7 @@
     els.btnDisplay.classList.toggle('on', next);
     els.btnDisplay.setAttribute('aria-expanded', String(next));
     if (next) {
+      ctx.prefs = PREFS.readPrefs(window);
       renderPopover(els, ctx.prefs, window.innerWidth);
       const first = els.displayPopover.querySelector('button:not(:disabled), input:not(:disabled)');
       if (first) actions.focusQuiet(first);
@@ -160,6 +162,7 @@
     const prevFont = effectiveFontSize(ctx.prefs, window.innerWidth);
     ctx.prefs = PREFS.writePrefs(window, patch);
     renderPopover(ctx.els, ctx.prefs, window.innerWidth);
+    if (patch && Object.keys(patch).length === 1 && 'viewMode' in patch) return;
     const nextFont = effectiveFontSize(ctx.prefs, window.innerWidth);
     for (const entry of ctx.state.tabs.values()) applyPrefsToEntry(ctx, entry);
     if (nextFont !== prevFont) ctx.actions.fitVisibleEntries();
@@ -271,7 +274,8 @@
     els.displayPopover.addEventListener('click', (ev) => {
       const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
       if (!btn || btn.disabled) return;
-      if (btn.dataset.palette) updatePrefs(ctx, { palette: btn.dataset.palette });
+      if (btn.dataset.defaultView) updatePrefs(ctx, { viewMode: btn.dataset.defaultView });
+      else if (btn.dataset.palette) updatePrefs(ctx, { palette: btn.dataset.palette });
       else if (btn.dataset.contrast) updatePrefs(ctx, { contrast: btn.dataset.contrast });
       else if (btn.dataset.cursor) updatePrefs(ctx, { cursorStyle: btn.dataset.cursor });
     });

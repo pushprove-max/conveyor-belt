@@ -7370,6 +7370,15 @@ test('Display popover persists prefs live, zooms with Cmd+=/-/0, and More holds 
 
     doc.getElementById('btn-display').click();
     assert.equal(doc.getElementById('display-popover').hidden, false);
+    const firstRow = doc.querySelector('#display-popover .pop-row');
+    assert.equal(firstRow.querySelector('span').textContent, 'Default view');
+    assert.equal(firstRow.querySelector('[data-default-view="terminal"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(firstRow.querySelector('[data-default-view="chat"]').getAttribute('aria-pressed'), 'false');
+    const prefsBefore = adapters[0].prefsCalls.length;
+    firstRow.querySelector('[data-default-view="chat"]').click();
+    assert.equal(firstRow.querySelector('[data-default-view="chat"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(firstRow.querySelector('[data-default-view="terminal"]').getAttribute('aria-pressed'), 'false');
+    assert.equal(adapters[0].prefsCalls.length, prefsBefore, 'changing Default view must not re-apply prefs to open adapters');
     doc.querySelector('#display-popover [data-palette="light"]').click();
     doc.querySelector('#display-popover [data-contrast="enhanced"]').click();
     doc.querySelector('#display-popover [data-cursor="bar"]').click();
@@ -7394,8 +7403,7 @@ test('Display popover persists prefs live, zooms with Cmd+=/-/0, and More holds 
       splitRatio: 50,
       splitOrientation: 'horizontal',
       mobileSizing: 'auto',
-      viewMode: 'terminal',
-      chatByCli: {},
+      viewMode: 'chat',
     });
     assert.equal(adapters[0].prefsCalls.at(-1).cursorStyle, 'bar');
     assert.equal(adapters[0].prefsCalls.at(-1).fontSize, 16);

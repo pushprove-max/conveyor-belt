@@ -476,10 +476,11 @@ test('resolveInitialMode honors ?view=chat and ?view=terminal without changing s
   try {
     const resolve = page.w.DASH_TERM_CHAT.resolveInitialMode;
     const s = sessionRow({ id: 'ct-v' });
-    assert.equal(resolve(s, { viewMode: 'terminal', chatByCli: {} }, '?session=ct-v&view=chat'), 'chat');
-    assert.equal(resolve(s, { viewMode: 'chat', chatByCli: { claude: 'chat' } }, '?session=ct-v&view=terminal'), 'terminal');
-    assert.equal(resolve(s, { viewMode: 'terminal', chatByCli: {} }, '?session=ct-v&view=other'), 'terminal');
-    assert.equal(resolve(sessionRow({ id: 'ct-v', chatSupported: false }), { viewMode: 'chat', chatByCli: {} }, '?view=chat'), 'terminal');
+    assert.equal(resolve(s, { viewMode: 'terminal' }, '?session=ct-v&view=chat'), 'chat');
+    assert.equal(resolve(s, { viewMode: 'chat' }, '?session=ct-v&view=terminal'), 'terminal');
+    assert.equal(resolve(s, { viewMode: 'terminal' }, '?session=ct-v&view=other'), 'terminal');
+    assert.equal(resolve(s, { viewMode: 'terminal', chatByCli: { claude: 'chat' } }, '?session=ct-v'), 'terminal');
+    assert.equal(resolve(sessionRow({ id: 'ct-v', chatSupported: false }), { viewMode: 'chat' }, '?view=chat'), 'terminal');
     assert.equal(page.w.localStorage.getItem('conveyor-terminal-prefs-1'), null);
   } finally {
     page.close();

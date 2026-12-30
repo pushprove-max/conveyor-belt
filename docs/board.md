@@ -225,6 +225,9 @@ shows the host name, **remote** or **local**.
   phones and touch screens when the on-screen keyboard is off.
 - **Display** opens a preferences popover stored in this browser under `conveyor-terminal-prefs-1`. Changes apply
   live to open panes and stay after a reload.
+  - **Default view** picks **Chat** or **Terminal** for sessions that open later in this browser, for every CLI.
+    With nothing saved, it is **Terminal**. Sessions with no Chat open in Terminal, and `?view=` in the address still
+    wins. Changing this choice does not switch open sessions.
   - **Palette** picks **Follow Board**, **Light**, or **Dark**. Both **Light** and **Dark** use curated 16-color
     ANSI palettes that keep yellow, cyan, and green legible.
   - **Font size** steps from 11 px to 22 px with **−**, **+**, and **Reset** (default 15 px on desktop and 12 px on
@@ -377,7 +380,8 @@ shows the host name, **remote** or **local**.
   Plain shells hide the toggle. On desktop, use the **[Chat | Terminal]** toggle in the toolbar (or in each pane header
   during **Split**, so one pane can show Chat while the other shows Terminal). On phones (390 px), use the compact
   **[Chat | Term]** pill in the header. Press `Cmd+Shift+J` on macOS or `Ctrl+Shift+J` on Linux and Windows to flip the
-  active pane. Conveyor saves your chosen view per device and per CLI in your browser.
+  active pane. A switch changes only that session until the page loads again. To pick the view sessions open in, set
+  **Default view** in **Display**.
 - While Chat covers a desktop pane, Conveyor pauses WebGL rendering and keeps output parsing active so the live session
   stays connected. On phones, Chat attaches passively (`?passive=1`, using `tmux attach-session -f ignore-size`) so
   opening Chat on a phone never shrinks a desktop tmux window.

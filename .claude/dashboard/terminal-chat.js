@@ -17,13 +17,6 @@
     return Boolean(session && session.chatSupported === true);
   }
 
-  function cliKeyFor(session) {
-    if (!session) return '';
-    if (session.kind === 'foreman' && session.cli && session.cli !== 'claude') return 'foreman';
-    const cli = typeof session.cli === 'string' ? session.cli.trim().toLowerCase() : '';
-    return cli || '';
-  }
-
   function parseViewParam(search) {
     const raw = (new URLSearchParams(search || '').get('view') || '').trim().toLowerCase();
     return raw === 'chat' || raw === 'terminal' ? raw : null;
@@ -34,10 +27,6 @@
     const view = parseViewParam(search);
     if (view) return view;
     const p = prefs || window.CT_TERM_PREFS.readPrefs(window);
-    const cli = cliKeyFor(session);
-    if (cli && p.chatByCli && Object.prototype.hasOwnProperty.call(p.chatByCli, cli)) {
-      return p.chatByCli[cli] === 'chat' ? 'chat' : 'terminal';
-    }
     return p.viewMode === 'chat' ? 'chat' : 'terminal';
   }
 
@@ -607,15 +596,6 @@
       const next = mode === 'chat' ? 'chat' : 'terminal';
       const changed = entry.viewMode !== next;
       entry.viewMode = next;
-      if (opts.persist !== false) {
-        const prefs = window.CT_TERM_PREFS.readPrefs(window);
-        const patch = { viewMode: next };
-        const cli = cliKeyFor(session);
-        if (cli) {
-          patch.chatByCli = Object.assign({}, prefs.chatByCli, { [cli]: next });
-        }
-        window.CT_TERM_PREFS.writePrefs(window, patch);
-      }
       syncEntrySurface(entry);
       syncToggles();
       if (typeof actions.syncTouchBar === 'function') actions.syncTouchBar();

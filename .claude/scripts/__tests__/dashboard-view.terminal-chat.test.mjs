@@ -114,9 +114,7 @@ test('toggle visibility by session eligibility, Split independence, Cmd/Ctrl+Shi
     assert.equal(wsBefore.closed, closedBefore, 'WebSocket must not close on Chat toggle');
     assert.equal(adapterBefore.disposed, false, 'adapter must not dispose on Chat toggle');
     assert.deepEqual(adapterBefore.surfaceHiddenCalls.at(-1), true, 'WebGL surface parks on Chat open');
-    const saved = JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1'));
-    assert.equal(saved.viewMode, 'chat', 'device viewMode persists in localStorage');
-    assert.equal(saved.chatByCli.claude, 'chat');
+    assert.equal(w.localStorage.getItem('conveyor-terminal-prefs-1'), null, 'Ctrl+Shift+J must not persist a default view');
 
     // Split mode exposes per-pane toggles and lets pane 1 stay Chat while pane 2 stays Terminal.
     doc.getElementById('btn-split').click();
@@ -131,6 +129,7 @@ test('toggle visibility by session eligibility, Split independence, Cmd/Ctrl+Shi
     await settle();
     assert.equal(pane1.classList.contains('is-chat-open'), true);
     assert.equal(pane2.classList.contains('is-chat-open'), false);
+    assert.equal(w.localStorage.getItem('conveyor-terminal-prefs-1'), null, 'pane toggle must not persist a default view');
   } finally {
     page.close();
   }
@@ -142,7 +141,7 @@ test('toggle visibility by session eligibility, Split independence, Cmd/Ctrl+Shi
     setup: (w) => {
       loadLinksHelper(w);
       Object.defineProperty(w, 'self', { configurable: true, value: {} });
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -168,7 +167,7 @@ test('mobile 390px Chat shows compact toggle, hides touch bar, and attaches pass
     fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events: [] }] }),
     setup: (w) => {
       loadLinksHelper(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ mobileSizing: 'fit', viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ mobileSizing: 'fit', viewMode: 'chat' }));
     },
   });
   try {
@@ -210,7 +209,7 @@ test('visible Chat polls by cursor (1.5s working / 5s idle), pauses when hidden,
     setup: (w) => {
       loadLinksHelper(w);
       timers = installFakeTimers(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -347,7 +346,7 @@ test('Chat renders safe DOM Markdown, tables, Copy code, links, isolated diagram
     fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] }),
     setup: (w) => {
       loadLinksHelper(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -501,7 +500,7 @@ test('composer IME/Shift+Enter/Enter rules, 390px mobile touch bar hiding, and p
     }),
     setup: (w) => {
       loadLinksHelper(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -598,7 +597,7 @@ test('file picker, drag-drop, and clipboard image staging submit together via /c
     }),
     setup: (w) => {
       loadLinksHelper(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -722,7 +721,7 @@ test('working state swaps to Queue + Stop, supports Edit/Cancel/Send now, and au
     }),
     setup: (w) => {
       loadLinksHelper(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -831,7 +830,7 @@ test('per-pane tail-follow stays pinned through streaming and image loads, detac
     setup: (w) => {
       loadLinksHelper(w);
       timers = installFakeTimers(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat', codex: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -915,7 +914,7 @@ test('queue edit survives polls/input, auto-sends after settle during edit or di
     setup: (w) => {
       loadLinksHelper(w);
       timers = installFakeTimers(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -1028,7 +1027,7 @@ test('Chat preserves native contextmenu and reuses attachment pill thumbnail nod
     setup: (w) => {
       loadLinksHelper(w);
       timers = installFakeTimers(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -1130,7 +1129,7 @@ test('Chat folds steps into one run, shows machine lines/folds, live spinner, op
     setup: (w) => {
       loadLinksHelper(w);
       timers = installFakeTimers(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -1356,7 +1355,7 @@ test('Chat renders transcript/tool images, video/audio/PDF cards, formatted user
     fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] }),
     setup: (w) => {
       loadLinksHelper(w);
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
   try {
@@ -1503,5 +1502,102 @@ test('Chat renders transcript/tool images, video/audio/PDF cards, formatted user
     assert.match(css, /\.chat-pics\.is-grid\s+\.chat-thumb-img,\s*\.chat-pics\.is-grid\s+\.chat-img-preview\s*\{[^}]*max-height:\s*240px/);
   } finally {
     page.close();
+  }
+});
+
+// Bug it catches (#4558): Display had no Default view control, switching Chat / Term overwrote the saved default,
+// changing the default risked switching open sessions, or a leftover chatByCli entry overrode viewMode.
+test('Display Default view sets saved viewMode without switching open sessions and Chat / Term leaves it unchanged', async () => {
+  const sessions = [
+    sessionRow({ id: 'ct-claude', cli: 'claude', label: 'claude-s', chatSupported: true }),
+    sessionRow({ id: 'ct-codex', cli: 'codex', label: 'codex-s', chatSupported: true }),
+    sessionRow({ id: 'ct-sh', kind: 'shell-local', cli: 'shell-local', label: 'plain shell', chatSupported: false }),
+  ];
+  const router = makeChatRouter({ sessions, chatReplies: [{ cursor: 'c1', reset: false, events: [] }] });
+  const page = await bootTerminalPage({ width: 1280, fetchHandler: router, setup: loadLinksHelper });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-claude"]').click();
+    await settle();
+    await settle();
+    const pane = doc.querySelector('.pane[data-session-id="ct-claude"]');
+    assert.equal(pane.classList.contains('is-chat-open'), false);
+
+    doc.getElementById('btn-display').click();
+    const btnChat = doc.querySelector('#display-popover [data-default-view="chat"]');
+    const btnTerm = doc.querySelector('#display-popover [data-default-view="terminal"]');
+    assert.equal(btnTerm.getAttribute('aria-pressed'), 'true');
+    assert.equal(btnChat.getAttribute('aria-pressed'), 'false');
+
+    btnChat.click();
+    assert.equal(btnChat.getAttribute('aria-pressed'), 'true');
+    assert.equal(btnTerm.getAttribute('aria-pressed'), 'false');
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).viewMode, 'chat');
+    assert.equal(pane.classList.contains('is-chat-open'), false, 'open session keeps its view when default changes');
+  } finally {
+    page.close();
+  }
+
+  // Reload with viewMode: 'chat': every chat-supported CLI opens in Chat, plain shell opens in Terminal,
+  // and switching with toolbar or mobile Chat / Term does not overwrite viewMode.
+  const reloaded = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: router,
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = reloaded;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-claude"]').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('.pane[data-session-id="ct-claude"]').classList.contains('is-chat-open'), true);
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-codex"]').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('.pane[data-session-id="ct-codex"]').classList.contains('is-chat-open'), true);
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-sh"]').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('.pane[data-session-id="ct-sh"]').classList.contains('is-chat-open'), false);
+
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-claude"]').click();
+    await settle();
+    await settle();
+    doc.querySelector('#view-toggle button[data-view-mode="terminal"]').click();
+    await settle();
+    assert.equal(doc.querySelector('.pane[data-session-id="ct-claude"]').classList.contains('is-chat-open'), false);
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).viewMode, 'chat');
+  } finally {
+    reloaded.close();
+  }
+
+  // Old saved chatByCli is ignored on open and in Display.
+  const legacy = await bootTerminalPage({
+    width: 390,
+    fetchHandler: router,
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'terminal', chatByCli: { claude: 'chat' } }));
+    },
+  });
+  try {
+    const { w, doc } = legacy;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-claude"]').click();
+    await settle();
+    await settle();
+    assert.equal(doc.querySelector('.pane[data-session-id="ct-claude"]').classList.contains('is-chat-open'), false);
+    doc.getElementById('btn-display').click();
+    assert.equal(doc.querySelector('#display-popover [data-default-view="terminal"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(doc.querySelector('#display-popover [data-default-view="chat"]').getAttribute('aria-pressed'), 'false');
+    // Mobile Chat / Term switches only this session without writing viewMode.
+    doc.querySelector('#mobile-view-toggle button[data-view-mode="chat"]').click();
+    await settle();
+    assert.equal(doc.querySelector('.pane[data-session-id="ct-claude"]').classList.contains('is-chat-open'), true);
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).viewMode, 'terminal');
+  } finally {
+    legacy.close();
   }
 });

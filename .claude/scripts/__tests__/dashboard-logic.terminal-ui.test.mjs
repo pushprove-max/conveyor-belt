@@ -961,7 +961,6 @@ test('pasteShortcutAction handles Shift+Insert and CT_TERM_PREFS clamps and vali
     splitOrientation: 'horizontal',
     mobileSizing: 'auto',
     viewMode: 'terminal',
-    chatByCli: {},
   });
   assert.equal(prefs.normalizePrefs({ mobileSizing: 'wide' }).mobileSizing, 'wide');
   assert.equal(prefs.normalizePrefs({ mobileSizing: 'fit' }).mobileSizing, 'fit');
