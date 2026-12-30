@@ -84,19 +84,6 @@ def _text_from_blocks(content):
     return '' if content is None else str(content)
 
 
-def _img_ext_key(img):
-    s = str(img.get('mime') or img.get('name') or img.get('path') or '').lower()
-    if 'png' in s or s.endswith('.png'):
-        return 'png'
-    if 'jpeg' in s or 'jpg' in s or s.endswith(('.jpg', '.jpeg')):
-        return 'jpg'
-    if 'gif' in s or s.endswith('.gif'):
-        return 'gif'
-    if 'webp' in s or s.endswith('.webp'):
-        return 'webp'
-    return ''
-
-
 def _merge_images(target, images):
     if not images:
         return
@@ -109,11 +96,9 @@ def _merge_images(target, images):
         if key in seen:
             continue
         if img.get('ref') and not img.get('path'):
-            ext = _img_ext_key(img)
             match = next((i for i, prev in enumerate(cur)
                           if isinstance(prev, dict) and prev.get('path') and not prev.get('ref')
-                          and ((img.get('name') and prev.get('name') == img.get('name'))
-                               or (not img.get('name') and ext and _img_ext_key(prev) == ext))), None)
+                          and (not img.get('name') or prev.get('name') == img.get('name'))), None)
             if match is not None:
                 merged = dict(img)
                 if not merged.get('name') and cur[match].get('name'):
@@ -122,10 +107,8 @@ def _merge_images(target, images):
                 seen.add(key)
                 continue
         elif img.get('path') and not img.get('ref'):
-            ext = _img_ext_key(img)
             match = next((i for i, prev in enumerate(cur)
-                          if isinstance(prev, dict) and prev.get('ref') and not prev.get('name')
-                          and ext and _img_ext_key(prev) == ext), None)
+                          if isinstance(prev, dict) and prev.get('ref') and not prev.get('name')), None)
             if match is not None:
                 if img.get('name'):
                     cur[match] = dict(cur[match], name=img['name'])

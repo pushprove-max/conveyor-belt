@@ -1229,3 +1229,54 @@ test('formatHookDisplay, formatLocalTimestamps, bgCommandLine, and History bg/ho
   assert.ok(merged[0].rev > ocStart.rev);
   assert.equal(run.mergeChatEvents(merged, [ocStart], false)[0].status, 'stopped');
 });
+
+// Bug it catches (#4628): client extractUploadedImages matched refs and paths by file extension,
+// so a converted JPEG ref + .png path showed twice in user bubbles (including pending) and History.
+test('extractUploadedImages pairs refs and paths by order even when MIME and extension differ', () => {
+  const window = { CT_TERM: { hasControlChar: (s) => /[\x00-\x1f\x7f]/.test(s) } };
+  new Function('window', CHAT_RUN_SRC)(window);
+  const extract = window.DASH_TERM_CHAT_RUN.extractUploadedImages;
+
+  const one = extract({
+    text: 'Check [Image: source: /tmp/shot-114.png]',
+    images: [{ ref: 'j:1', mime: 'image/jpeg', size: 120 }],
+  });
+  assert.equal(one.length, 1);
+  assert.equal(one[0].ref, 'j:1');
+  assert.equal(one[0].alt, 'shot-114.png');
+
+  const oneAtt = extract({
+    text: 'Check',
+    attachments: [{ path: '/tmp/up.png', name: 'up.png' }],
+    images: [{ ref: 'j:2', mime: 'image/jpeg', size: 120 }],
+  });
+  assert.equal(oneAtt.length, 1);
+  assert.equal(oneAtt[0].ref, 'j:2');
+  assert.equal(oneAtt[0].alt, 'up.png');
+
+  const two = extract({
+    text: 'Two',
+    attachments: ['/tmp/first.png', '/tmp/second.png'],
+    images: [
+      { ref: 'j:3', mime: 'image/jpeg', size: 120 },
+      { ref: 'j:4', mime: 'image/png', size: 120 },
+    ],
+  });
+  assert.deepEqual(two.map((i) => [i.ref, i.alt]), [['j:3', 'first.png'], ['j:4', 'second.png']]);
+
+  const mismatch = extract({
+    text: 'Extra path',
+    attachments: ['/tmp/pair0.png', '/tmp/extra1.png'],
+    images: [{ ref: 'j:5', mime: 'image/jpeg', size: 120 }],
+  });
+  assert.deepEqual(mismatch.map((i) => [i.ref || null, i.path || null, i.alt]), [
+    ['j:5', null, 'pair0.png'],
+    [null, '/tmp/extra1.png', 'extra1.png'],
+  ]);
+
+  const sameType = extract({
+    text: 'Pending two pngs',
+    attachments: ['/tmp/a.png', '/tmp/b.png'],
+  });
+  assert.deepEqual(sameType.map((i) => i.path), ['/tmp/a.png', '/tmp/b.png']);
+});

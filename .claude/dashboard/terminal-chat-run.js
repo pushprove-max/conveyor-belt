@@ -662,16 +662,6 @@
     return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
   }
 
-  function normImgExt(mimeOrPath) {
-    const s = String(mimeOrPath || '').toLowerCase();
-    if (s.includes('png') || s.endsWith('.png')) return 'png';
-    if (s.includes('jpeg') || s.includes('jpg') || s.endsWith('.jpg') || s.endsWith('.jpeg')) return 'jpg';
-    if (s.includes('gif') || s.endsWith('.gif')) return 'gif';
-    if (s.includes('webp') || s.endsWith('.webp')) return 'webp';
-    if (s.endsWith('.svg')) return 'svg';
-    return '';
-  }
-
   function kindSvg(doc, kind, cls) {
     const svg = doc.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 16 16');
@@ -707,7 +697,6 @@
         name: typeof item.name === 'string' ? item.name : '',
         alt: (typeof item.name === 'string' && item.name) ? item.name : 'Image',
         tooLarge: Boolean(item.tooLarge),
-        ext: normImgExt(item.mime || item.name),
       });
     };
     const pushPath = (rawPath, alt, size) => {
@@ -717,7 +706,6 @@
         path: rawPath,
         alt: alt || baseName(rawPath),
         size: Number.isFinite(size) ? size : null,
-        ext: normImgExt(rawPath),
       });
     };
     const arrays = [ev && ev.attachments, ev && ev.images];
@@ -755,7 +743,7 @@
     }
     for (const r of refItems) {
       if (r.name) continue;
-      const matchIdx = pathItems.findIndex((p, idx) => !usedPathIdx.has(idx) && (!r.ext || p.ext === r.ext));
+      const matchIdx = pathItems.findIndex((p, idx) => !usedPathIdx.has(idx));
       if (matchIdx >= 0) {
         usedPathIdx.add(matchIdx);
         r.alt = pathItems[matchIdx].alt;
