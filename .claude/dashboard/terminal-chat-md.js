@@ -20,11 +20,9 @@
   const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
   const DIAGRAM_LANGS = new Set(['mermaid', 'termaid']);
   const DIFF_LANGS = new Set(['diff', 'patch', 'udiff']);
-  const READ_TOOLS = new Set(['read', 'read_file', 'view_file', 'glob', 'grep', 'ls', 'list_dir', 'find_by_name', 'grep_search']);
-  const EDIT_TOOLS = new Set(['edit', 'write', 'multiedit', 'edit_file', 'write_file', 'replace_in_file', 'multi_replace_file_content', 'write_to_file', 'apply_patch']);
-  const RUN_TOOLS = new Set(['bash', 'shell', 'run_command', 'exec_command', 'act', 'request']);
-  const QUOTED_ABS_PATH_RE = /'((?:\/(?:[^']|'\\'')+))'/g;
-  const BARE_ABS_IMG_RE = /(?:^|[\s(])(\/[^\s"'<>()]+?\.(?:png|jpe?g|gif|webp|svg))(?=$|[\s),.;:!?])/gi;
+  const IMAGE_REF_RE = /\[Image:\s*source:\s*([^\]]+?)\]/gi;
+  const IMAGE_MARK_RE = /\[Image\s*#\d+\]/gi;
+  const RUN = window.DASH_TERM_CHAT_RUN;
   const INLINE_TOKEN_RE = new RegExp(
     `${CODE_SPAN.source}`
     + '|!\\[([^\\]\\n]*)\\]\\(([^)\\s]+)\\)'
@@ -44,6 +42,9 @@
     if (text !== undefined && text !== null) el.textContent = String(text);
     return el;
   }
+
+  const QUOTED_ABS_PATH_RE = /'((?:\/(?:[^']|'\\'')+))'/g;
+  const BARE_ABS_IMG_RE = /(?:^|[\s(])(\/[^\s"'<>()]+?\.(?:png|jpe?g|gif|webp|svg))(?=$|[\s),.;:!?])/gi;
 
   function safeHttpUrl(raw) {
     return window.CT_TERM.safeLinkUrl(raw, {});
@@ -97,6 +98,9 @@
       }
     }
     const text = typeof (ev && ev.text) === 'string' ? ev.text : '';
+    for (const m of text.matchAll(IMAGE_REF_RE)) {
+      push(m[1].trim(), '');
+    }
     for (const m of text.matchAll(QUOTED_ABS_PATH_RE)) {
       const p = unescapeSingleQuoted(m[1]);
       if (isImagePath(p)) push(p, '');
@@ -125,39 +129,26 @@
     );
   }
 
-  function parseDiffLines(text) {
-    const lines = String(text || '').split('\n');
-    let added = 0;
-    let removed = 0;
-    const out = [];
-    for (const line of lines) {
-      let kind = 'ctx';
-      if (line.startsWith('@@')) kind = 'hunk';
-      else if (line.startsWith('+') && !line.startsWith('+++')) { kind = 'add'; added += 1; }
-      else if (line.startsWith('-') && !line.startsWith('---')) { kind = 'del'; removed += 1; }
-      out.push({ kind, text: line });
-    }
-    return { lines: out, added, removed };
-  }
-
-  function buildDiffEl(doc, diffData) {
-    const box = h(doc, 'pre', 'chat-diff');
-    for (const item of diffData.lines) {
-      const cls = item.kind === 'add' ? 'chat-diff-add'
-        : item.kind === 'del' ? 'chat-diff-del'
-        : item.kind === 'hunk' ? 'chat-diff-hunk'
-        : 'chat-diff-ctx';
-      box.append(h(doc, 'div', cls, item.text));
-    }
-    return box;
-  }
+  const {
+    parseDiffLines,
+    buildDiffEl,
+    extractTextDiff,
+    computeToolSummary,
+    renderToolGroup,
+    renderThinking,
+    renderMeta,
+    attachImageRefs,
+  } = RUN;
 
   function buildImageCard(doc, opts) {
     const { sessionId, path, alt, className, onOpenLightbox } = opts;
+    const isThumb = className === 'chat-thumb';
     const src = fileImageHref(sessionId, path);
     const label = alt || baseName(path);
     if (!src) {
-      return h(doc, 'span', null, `${label} (${path})`);
+      return isThumb
+        ? h(doc, 'span', 'chat-img-err', 'Picture not available')
+        : h(doc, 'span', null, `${label} (${path})`);
     }
     const btn = h(doc, 'button', className || 'chat-img-card');
     btn.type = 'button';
@@ -165,28 +156,32 @@
     btn.dataset.imageSrc = src;
     btn.setAttribute('aria-label', `Zoom image ${label}`);
 
-    const img = h(doc, 'img', className === 'chat-thumb' ? 'chat-thumb-img' : 'chat-img-preview');
+    const img = h(doc, 'img', isThumb ? 'chat-thumb-img' : 'chat-img-preview');
     img.src = src;
     img.alt = label;
     img.loading = 'lazy';
-
-    const cap = h(doc, 'span', 'chat-img-cap');
-    cap.append(
-      h(doc, 'strong', null, label),
-      h(doc, 'span', 'chat-img-hint', className === 'chat-thumb' ? 'click to zoom' : 'Click to zoom ↗'),
-    );
 
     const errNote = h(doc, 'span', 'chat-img-err');
     errNote.hidden = true;
     img.addEventListener('error', () => {
       img.hidden = true;
       btn.classList.add('is-broken');
-      errNote.textContent = `Could not load image: ${label}`;
+      if (isThumb) btn.disabled = true;
+      errNote.textContent = isThumb ? 'Picture not available' : `Could not load image: ${label}`;
       errNote.hidden = false;
     });
 
-    btn.append(img, errNote, cap);
+    btn.append(img, errNote);
+    if (!isThumb) {
+      const cap = h(doc, 'span', 'chat-img-cap');
+      cap.append(
+        h(doc, 'strong', null, label),
+        h(doc, 'span', 'chat-img-hint', 'Click to zoom ↗'),
+      );
+      btn.append(cap);
+    }
     btn.addEventListener('click', () => {
+      if (btn.classList.contains('is-broken')) return;
       if (typeof onOpenLightbox === 'function') onOpenLightbox({ src, alt: label, path, opener: btn });
     });
     return btn;
@@ -536,188 +531,28 @@
     return root;
   }
 
-  function diffFromPair(oldText, newText) {
-    const oldLines = String(oldText || '').split('\n');
-    const newLines = String(newText || '').split('\n');
-    const out = [];
-    for (const l of oldLines) out.push({ kind: 'del', text: `- ${l}` });
-    for (const l of newLines) out.push({ kind: 'add', text: `+ ${l}` });
-    return { lines: out, added: newLines.length, removed: oldLines.length };
-  }
-
-  function hasPatchMarker(text) {
-    return /^\*\*\* (?:Begin Patch|(?:Update|Add|Delete) File:)/m.test(text);
-  }
-
-  function isPatchLike(text) {
-    return hasPatchMarker(text)
-      || /^@@ /m.test(text)
-      || (/^\+/m.test(text) && /^-/m.test(text));
-  }
-
-  function diffFromEditObj(obj) {
-    if (!obj || typeof obj !== 'object') return null;
-    if (typeof obj.old_string === 'string' && typeof obj.new_string === 'string') {
-      return diffFromPair(obj.old_string, obj.new_string);
-    }
-    if (typeof obj.old_str === 'string' && typeof obj.new_str === 'string') {
-      return diffFromPair(obj.old_str, obj.new_str);
-    }
-    if (typeof obj.Target === 'string' && typeof obj.Replacement === 'string') {
-      return diffFromPair(obj.Target, obj.Replacement);
-    }
-    return null;
-  }
-
-  function extractTextDiff(ev) {
-    const inp = ev && ev.input;
-    const isEditTool = classifyTool(ev && ev.tool) === 'edit';
-    if (typeof inp === 'string' && (hasPatchMarker(inp) || (isEditTool && isPatchLike(inp)))) {
-      const parsed = parseDiffLines(inp);
-      if (parsed.added || parsed.removed) return parsed;
-    }
-    if (inp && typeof inp === 'object') {
-      const single = diffFromEditObj(inp);
-      if (single) return single;
-      const editList = Array.isArray(inp.edits) && inp.edits.length ? inp.edits
-        : (Array.isArray(inp.Edits) && inp.Edits.length ? inp.Edits : null);
-      if (editList) {
-        const lines = [];
-        let added = 0;
-        let removed = 0;
-        for (const edit of editList) {
-          const d = diffFromEditObj(edit);
-          if (!d) continue;
-          lines.push(...d.lines);
-          added += d.added;
-          removed += d.removed;
-        }
-        if (lines.length) return { lines, added, removed };
-      }
-      if (typeof inp.patch === 'string' && inp.patch.trim()) return parseDiffLines(inp.patch);
-      if (typeof inp.diff === 'string' && inp.diff.trim()) return parseDiffLines(inp.diff);
-      const patchText = typeof inp.input === 'string' ? inp.input
-        : (typeof inp.command === 'string' ? inp.command : '');
-      if (patchText && (hasPatchMarker(patchText) || (isEditTool && isPatchLike(patchText)))) {
-        const parsed = parseDiffLines(patchText);
-        if (parsed.added || parsed.removed) return parsed;
-      }
-    }
-    const out = typeof (ev && ev.output) === 'string' ? ev.output : '';
-    if (out && (/^@@ /m.test(out) || (/^\+/m.test(out) && /^-/m.test(out)))) {
-      const parsed = parseDiffLines(out);
-      if (parsed.added || parsed.removed) return parsed;
-    }
-    return null;
-  }
-
-  function classifyTool(toolName) {
-    const low = String(toolName || '').trim().toLowerCase();
-    if (READ_TOOLS.has(low)) return 'read';
-    if (EDIT_TOOLS.has(low)) return 'edit';
-    if (RUN_TOOLS.has(low)) return 'run';
-    return 'other';
-  }
-
-  function toolTarget(ev) {
-    const inp = ev && ev.input;
-    if (typeof inp === 'string') return inp.slice(0, 120);
-    if (!inp || typeof inp !== 'object') return '';
-    return String(inp.file_path || inp.Path || inp.path || inp.CommandLine || inp.command || inp.cmd || inp.query || '').slice(0, 120);
-  }
-
-  function plural(n, word) {
-    return `${n} ${word}${n === 1 ? '' : 's'}`;
-  }
-
-  function computeToolSummary(events) {
-    let reads = 0;
-    let edits = 0;
-    let runs = 0;
-    let others = 0;
-    let added = 0;
-    let removed = 0;
-    for (const ev of events) {
-      const kind = classifyTool(ev.tool);
-      if (kind === 'read') reads += 1;
-      else if (kind === 'edit') edits += 1;
-      else if (kind === 'run') runs += 1;
-      else others += 1;
-      const d = extractTextDiff(ev);
-      if (d) { added += d.added; removed += d.removed; }
-    }
-    const parts = [];
-    if (reads) parts.push(`Read ${plural(reads, 'file')}`);
-    if (edits) parts.push(`Edited ${plural(edits, 'file')}`);
-    if (runs) parts.push(`Ran ${plural(runs, 'command')}`);
-    if (others) parts.push(`${plural(others, 'tool call')}`);
-    return { label: parts.join(' · ') || 'Tools', added, removed };
-  }
-
-  function renderToolGroup(doc, events, opts = {}) {
-    const summaryInfo = computeToolSummary(events);
-    const details = h(doc, 'details', 'chat-fold chat-tools');
-    const summary = h(doc, 'summary', 'chat-fold-sum');
-    summary.append(h(doc, 'span', 'chat-fold-label', summaryInfo.label));
-    if (summaryInfo.added || summaryInfo.removed) {
-      const stats = h(doc, 'span', 'chat-diff-stats');
-      stats.append(
-        h(doc, 'span', 'chat-diff-add', `+${summaryInfo.added}`),
-        ' ',
-        h(doc, 'span', 'chat-diff-del', `-${summaryInfo.removed}`),
-      );
-      summary.append(stats);
-    }
-    const body = h(doc, 'div', 'chat-fold-body');
-    for (const ev of events) {
-      const item = h(doc, 'div', 'chat-tool-item');
-      const head = h(doc, 'div', 'chat-tool-head');
-      head.append(h(doc, 'strong', 'chat-tool-name', ev.tool || 'tool'));
-      const tgt = toolTarget(ev);
-      if (tgt) head.append(h(doc, 'code', 'chat-tool-target', tgt));
-      const status = ev.status || (ev.isError ? 'error' : 'ok');
-      const chip = h(doc, 'span', `chip chat-tool-status ${status === 'error' ? 'chip-bad' : status === 'pending' ? 'chip-warn' : 'chip-ok'}`, status);
-      head.append(chip);
-      item.append(head);
-      const diff = extractTextDiff(ev);
-      if (diff) item.append(buildDiffEl(doc, diff));
-      else if (typeof ev.output === 'string' && ev.output.trim()) {
-        item.append(h(doc, 'pre', 'chat-tool-out', ev.output.slice(0, 4000)));
-      }
-      body.append(item);
-    }
-    details.append(summary, body);
-    if (opts.defaultOpen) details.open = true;
-    return details;
-  }
-
-  function renderThinking(doc, ev) {
-    const details = h(doc, 'details', 'chat-fold chat-thinking');
-    const text = String((ev && ev.text) || '');
-    const firstLine = text.split('\n').find((l) => l.trim()) || 'reasoning';
-    const preview = firstLine.trim().slice(0, 72);
-    const dur = ev && Number.isFinite(ev.durationSec) && ev.durationSec > 0 ? ` for ${Math.round(ev.durationSec)}s` : '';
-    const summary = h(doc, 'summary', 'chat-fold-sum', `Thought${dur} — ${preview}`);
-    const body = h(doc, 'div', 'chat-fold-body');
-    body.append(h(doc, 'pre', 'chat-thinking-text', text));
-    details.append(summary, body);
-    return details;
-  }
-
   function renderUserBubble(doc, ev, opts = {}) {
     const bubble = h(doc, 'article', 'chat-ububble');
-    const text = String((ev && ev.text) || '').trim();
-    if (text) bubble.append(h(doc, 'div', 'chat-utext', text));
     const imgs = extractUploadedImages(ev);
-    for (const img of imgs) {
-      bubble.append(buildImageCard(doc, {
-        sessionId: opts.sessionId,
-        path: img.path,
-        alt: img.alt,
-        className: 'chat-thumb',
-        onOpenLightbox: opts.onOpenLightbox,
-      }));
+    let text = String((ev && ev.text) || '');
+    if (imgs.length) {
+      text = text.replace(IMAGE_REF_RE, '').replace(IMAGE_MARK_RE, '');
     }
+    text = text.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+    if (imgs.length) {
+      const pics = h(doc, 'div', 'chat-pics');
+      for (const img of imgs) {
+        pics.append(buildImageCard(doc, {
+          sessionId: opts.sessionId,
+          path: img.path,
+          alt: img.alt,
+          className: 'chat-thumb',
+          onOpenLightbox: opts.onOpenLightbox,
+        }));
+      }
+      bubble.append(pics);
+    }
+    if (text) bubble.append(h(doc, 'div', 'chat-utext', text));
     return bubble;
   }
 
@@ -729,37 +564,48 @@
 
   function renderEventGroups(doc, events, opts = {}) {
     const frag = doc.createDocumentFragment();
-    const list = Array.isArray(events) ? events : [];
-    let i = 0;
-    while (i < list.length) {
-      const ev = list[i];
-      if (!ev || typeof ev !== 'object') { i += 1; continue; }
+    const list = attachImageRefs(Array.isArray(events) ? events : []);
+    let run = [];
+    const flushRun = () => {
+      if (!run.length) return;
+      frag.append(renderToolGroup(doc, run, opts));
+      run = [];
+    };
+    for (const ev of list) {
+      if (!ev || typeof ev !== 'object') continue;
       if (ev.kind === 'tool') {
-        const group = [];
-        while (i < list.length && list[i] && list[i].kind === 'tool') {
-          group.push(list[i]);
-          i += 1;
-        }
-        frag.append(renderToolGroup(doc, group, opts));
+        run.push(ev);
         continue;
       }
       if (ev.kind === 'thinking') {
-        frag.append(renderThinking(doc, ev));
-      } else if (ev.kind === 'user') {
-        frag.append(renderUserBubble(doc, ev, opts));
-      } else if (ev.kind === 'assistant') {
+        if (String(ev.text || '').trim()) run.push(ev);
+        continue;
+      }
+      if (ev.kind === 'meta') {
+        const metaEl = renderMeta(doc, ev, opts);
+        if (!metaEl) continue;
+        flushRun();
+        frag.append(metaEl);
+        continue;
+      }
+      if (ev.kind === 'assistant') {
+        if (!String(ev.text || '').trim()) continue;
+        flushRun();
         frag.append(renderAssistantBubble(doc, ev, opts));
+        continue;
+      }
+      flushRun();
+      if (ev.kind === 'user') {
+        frag.append(renderUserBubble(doc, ev, opts));
       } else if (ev.kind === 'prompt') {
         const fold = h(doc, 'details', 'chat-fold chat-prompt');
         fold.open = true;
         fold.append(h(doc, 'summary', 'chat-fold-sum', `Prompt · ${ev.tool || 'input'}`));
         fold.append(h(doc, 'div', 'chat-fold-body', String(ev.text || '')));
         frag.append(fold);
-      } else {
-        frag.append(h(doc, 'div', 'chat-meta', String(ev.text || ev.metaType || '')));
       }
-      i += 1;
     }
+    flushRun();
     return frag;
   }
 

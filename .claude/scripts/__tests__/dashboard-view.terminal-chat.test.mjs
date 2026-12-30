@@ -229,9 +229,8 @@ test('visible Chat polls by cursor (1.5s working / 5s idle), pauses when hidden,
     await settle();
     await settle();
     assert.match(chatCalls()[1].url, /cursor=c1$/);
-    assert.equal(doc.querySelector('.chat-tool-status').textContent, 'ok');
-    assert.equal(doc.querySelector('.chat-tool-name').textContent, 'read_file', 'rev-2 merge must keep rev-1 tool name');
-    assert.equal(doc.querySelector('.chat-tool-target').textContent, 'a.js', 'rev-2 merge must keep rev-1 tool target');
+    assert.equal(doc.querySelectorAll('.chat-step.is-now').length, 0, 'completed call leaves active row');
+    assert.equal(doc.querySelector('.chat-step .chat-step-label').textContent, 'Read a.js', 'rev-2 merge must keep rev-1 tool name and target');
     assert.match(doc.querySelector('details.chat-tools summary').textContent, /Read 1 file/, 'rev-2 merge must keep summary category');
 
     // Switch session idle -> schedules 5s poll (programStatus idle on connected socket).
@@ -391,12 +390,17 @@ test('Chat renders safe DOM Markdown, tables, Copy code, links, isolated diagram
     assert.equal(stream.querySelector('.chat-diagram[data-diagram="mermaid"]').dataset.isolated, 'true');
     assert.equal(stream.querySelector('.chat-diagram[data-diagram="termaid"]').dataset.isolated, 'true');
 
-    // Thinking fold and grouped consecutive tool runs with diff counts (edit_file + apply_patch + MultiEdit).
-    assert.match(stream.querySelector('details.chat-thinking summary').textContent, /Thought for 5s/);
+    // Single folded run combines thoughts with text and tools; diff steps show +6 / -5 counts.
     const toolFold = stream.querySelector('details.chat-tools');
-    assert.match(toolFold.querySelector('summary').textContent, /Read 2 files · Edited 3 files · Ran 1 command/);
-    assert.match(toolFold.querySelector('.chat-diff-add').textContent, /\+6/);
-    assert.match(toolFold.querySelector('.chat-diff-del').textContent, /-5/);
+    assert.match(toolFold.querySelector('summary').textContent, /Read 2 files, edited 3 files, ran 1 command, thought once/);
+    assert.equal(toolFold.querySelectorAll('.chat-step').length, 7, '6 tool calls + 1 non-empty thought in one run');
+    assert.match(toolFold.querySelector('.chat-thinking-text').textContent, /Comparing transcript formats/);
+    let totalAdd = 0;
+    let totalDel = 0;
+    for (const el of toolFold.querySelectorAll('.chat-step-meta .chat-diff-add')) totalAdd += Number(el.textContent.slice(1));
+    for (const el of toolFold.querySelectorAll('.chat-step-meta .chat-diff-del')) totalDel += Number(el.textContent.slice(1));
+    assert.equal(totalAdd, 6);
+    assert.equal(totalDel, 5);
     assert.equal(toolFold.querySelectorAll('.chat-diff').length, 3, 'edit_file, apply_patch, and MultiEdit all render diffs');
 
     // Inline uploaded image thumbnail in user bubble + agent-referenced image card.
@@ -1057,6 +1061,214 @@ test('Chat preserves native contextmenu and reuses attachment pill thumbnail nod
     doc.querySelector('.pane[data-session-id="ct-raw"] .gcanvas').dispatchEvent(termMenuEv);
     assert.equal(termMenuEv.defaultPrevented, true, 'Terminal contextmenu opens custom menu');
     assert.equal(doc.getElementById('term-ctx-menu').hidden, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4545, E1/E2/E3): machine messages showed as user bubbles, empty system/thought/assistant
+// rows broke runs, steps showed as separate boxes without descriptions/failures/spinner, open runs collapsed
+// and jumped on poll, split-poll tool results dropped durationSec, leading image-refs after tool/thinking
+// attached to the prior user bubble, and attached pictures leaked /var/ or [Image text.
+test('Chat folds steps into one run, shows machine lines/folds, live spinner, open-run persistence, and attached pictures', async () => {
+  const events1 = [
+    {
+      id: 'u1',
+      kind: 'user',
+      rev: 1,
+      text: 'The chat is broken [Image #1] [Image #2]',
+      images: [
+        { path: '/var/folders/a/shot1.png', name: 'shot1.png' },
+        { path: '/var/folders/a/shot2.png', name: 'shot2.png' },
+      ],
+    },
+    { id: 'u2', kind: 'user', rev: 1, text: 'Why did <task-notification> show up?' },
+    { id: 'm-empty', kind: 'meta', rev: 1, metaType: 'system', text: '' },
+    { id: 'a1', kind: 'assistant', rev: 1, text: 'Checking now.' },
+    { id: 'b1', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep a', description: 'Search tags' }, output: 'hit-1', status: 'ok', durationSec: 2 },
+    { id: 'b2', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep b', description: 'Check hooks' }, output: 'hit-2', status: 'ok', durationSec: 3 },
+    { id: 'th-empty', kind: 'thinking', rev: 1, text: '   ' },
+    { id: 'a-blank', kind: 'assistant', rev: 1, text: '\n\n' },
+    { id: 'b3', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep c', description: 'Inspect images' }, output: 'hit-3', status: 'ok', durationSec: 1 },
+    { id: 'b4', kind: 'tool', rev: 2, tool: 'Bash', input: { command: 'grep d', description: 'Verify fail' }, output: 'boom', isError: true, status: 'error', durationSec: 1 },
+    { id: 'b5', kind: 'tool', rev: 1, tool: 'Bash', input: { command: 'npm test', description: 'Run unit tests' }, status: 'pending', ts: '2026-12-30T05:00:00Z' },
+    { id: 'm-notif', kind: 'meta', rev: 1, metaType: 'task-notification', text: 'Background command "Prep" completed (exit code 0)' },
+    { id: 'm-hook', kind: 'meta', rev: 1, metaType: 'hook', text: 'Stop hook feedback', detail: 'Fix lint finding' },
+    { id: 'a2', kind: 'assistant', rev: 1, text: 'Done.' },
+  ];
+  const events2 = [
+    { id: 'b5', kind: 'tool', rev: 2, tool: '', input: null, output: 'passed', status: 'ok', ts: '2026-12-30T05:00:05Z' },
+  ];
+  let timers;
+  const session = sessionRow({ id: 'ct-4545', agentState: 'working', chatSupported: true });
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({
+      sessions: [session],
+      chatReplies: [
+        { cursor: 'c1', reset: false, events: events1 },
+        { cursor: 'c2', reset: false, events: events2 },
+      ],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      timers = installFakeTimers(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat', chatByCli: { claude: 'chat' } }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-4545"]').click();
+    await settle();
+    await settle();
+
+    const stream = doc.querySelector('.chat-stream');
+    // D9: one user bubble with two small pictures and no /var/ or [Image text; broken image shows Picture not available.
+    const bubbles = stream.querySelectorAll('.chat-ububble');
+    assert.equal(bubbles.length, 2, 'only typed user messages render as user bubbles');
+    assert.equal(bubbles[0].querySelectorAll('.chat-thumb').length, 2);
+    assert.doesNotMatch(bubbles[0].textContent, /\/var\/|\[Image/);
+    bubbles[0].querySelectorAll('.chat-thumb img')[1].dispatchEvent(new w.Event('error'));
+    assert.equal(bubbles[0].querySelectorAll('.chat-thumb .chat-img-err')[1].textContent, 'Picture not available');
+    assert.doesNotMatch(bubbles[0].textContent, /shot2\.png|\/var\//);
+
+    // D4: typed message quoting <task-notification> stays a user bubble.
+    assert.equal(bubbles[1].textContent, 'Why did <task-notification> show up?');
+
+    // D1, D2, D3: summary line with no tags, hook feedback closed fold, and no empty "system" row.
+    const metaLines = [...stream.querySelectorAll('.chat-meta')];
+    assert.equal(metaLines.length, 1);
+    assert.equal(metaLines[0].textContent, 'Background command "Prep" completed (exit code 0)');
+    assert.doesNotMatch(metaLines[0].textContent, /<|tid-|\/tmp\//);
+    const hookFold = stream.querySelector('details.chat-meta-fold');
+    assert.equal(hookFold.open, false);
+    assert.equal(hookFold.querySelector('summary').textContent, 'Stop hook feedback');
+    assert.equal(hookFold.querySelector('pre').textContent, 'Fix lint finding');
+
+    // D5, D6, D7, E2: one closed line for 4 Bash calls + empty thought and blank assistant skipped + 1 failed.
+    const runFolds = stream.querySelectorAll('details.chat-run-fold');
+    assert.equal(runFolds.length, 1, 'blank assistant text must not split the run');
+    const runFold = runFolds[0];
+    assert.equal(runFold.open, false);
+    assert.match(runFold.querySelector('.chat-run-label').textContent, /^Ran 4 commands$/);
+    assert.equal(runFold.querySelector('.chat-err').textContent, '1 failed');
+    assert.equal(stream.querySelectorAll('.chat-thinking-text').length, 0, 'empty thought renders no line');
+    assert.deepEqual(
+      [...stream.querySelectorAll('.chat-abubble')].map((b) => b.textContent.trim()),
+      ['Checking now.', 'Done.'],
+      'blank assistant text must not render an empty bubble',
+    );
+
+    // Open the run and verify 4 step descriptions + output inside.
+    runFold.open = true;
+    const steps = runFold.querySelectorAll('.chat-step');
+    assert.deepEqual(
+      [...steps].map((s) => s.querySelector('.chat-step-label').textContent),
+      ['Search tags', 'Check hooks', 'Inspect images', 'Verify fail'],
+    );
+    assert.equal(steps[0].querySelector('pre').textContent, 'hit-1');
+    assert.equal(steps[3].querySelector('.chat-err').textContent, 'failed');
+
+    // D8, E1: pending step shows below the run with spinner; when result arrives in a later poll without
+    // durationSec, mergeChatEvents preserves start ts and computes durationSec (5s -> 12s run total).
+    const activeStep = stream.querySelector('.chat-run > details.chat-step.is-now');
+    assert.ok(activeStep, 'pending call shows under the run');
+    assert.equal(activeStep.querySelector('.chat-step-label').textContent, 'Run unit tests');
+    let sh = 900;
+    let st = 250;
+    Object.defineProperties(stream, {
+      scrollHeight: { configurable: true, get: () => sh },
+      clientHeight: { configurable: true, get: () => 200 },
+      scrollTop: { configurable: true, get: () => st, set: (v) => { st = v; } },
+    });
+    st = 500;
+    stream.dispatchEvent(new w.Event('scroll'));
+    st = 200;
+    stream.dispatchEvent(new w.Event('scroll'));
+    sh = 1100;
+    timers.flush(1500);
+    await settle();
+    await settle();
+    assert.equal(stream.querySelectorAll('.chat-step.is-now').length, 0, 'spinner disappears once result arrives');
+    const updatedFold = stream.querySelector('details.chat-run-fold');
+    assert.equal(updatedFold.open, true, 'open run stays open across poll');
+    assert.match(updatedFold.querySelector('.chat-run-label').textContent, /^Ran 5 commands$/);
+    assert.equal(updatedFold.querySelector('.chat-run-time').textContent, '12s', 'split-poll tool duration adds to run total');
+    assert.equal(updatedFold.querySelectorAll('.chat-step')[4].querySelector('.chat-step-meta').textContent, '5s');
+    assert.equal(st, 200, 'detached scroll position does not jump on update');
+
+    // E1/E4 unit edge cases: preserve start ts & durationSec only on pending -> ok/error; ignore re-emits, partial pending output, unknown status, and clock skew.
+    const m = w.DASH_TERM_CHAT.mergeChatEvents;
+    const tStart = '2026-12-30T05:00:10Z';
+    const tEnd = '2026-12-30T05:00:14Z';
+    const mergedOk = m(
+      [{ id: 't1', kind: 'tool', rev: 1, status: 'pending', ts: tStart, tool: 'Bash', output: null }],
+      [{ id: 't1', kind: 'tool', rev: 2, status: 'ok', ts: tEnd, tool: '', output: 'ok' }],
+      false,
+    )[0];
+    assert.equal(mergedOk.ts, tStart);
+    assert.equal(mergedOk.durationSec, 4);
+    const mergedKeep = m([mergedOk], [{ id: 't1', kind: 'tool', rev: 3, status: 'ok', ts: '2026-12-30T05:00:20Z', durationSec: undefined, output: 'ok2' }], false)[0];
+    assert.equal(mergedKeep.durationSec, 4);
+    const mergedErr = m(
+      [{ id: 't2', kind: 'tool', rev: 1, status: 'pending', ts: tStart, tool: 'Bash', output: null }],
+      [{ id: 't2', kind: 'tool', rev: 2, status: 'error', ts: tEnd, isError: true, output: null }],
+      false,
+    )[0];
+    assert.equal(mergedErr.ts, tStart);
+    assert.equal(mergedErr.durationSec, 4);
+    const mergedSkew = m(
+      [{ id: 't3', kind: 'tool', rev: 1, status: 'pending', ts: tEnd, tool: 'Bash', output: null }],
+      [{ id: 't3', kind: 'tool', rev: 2, status: 'ok', ts: tStart, output: 'ok' }],
+      false,
+    )[0];
+    assert.equal(mergedSkew.durationSec, undefined);
+    const mergedPending = m(
+      [{ id: 't4', kind: 'tool', rev: 1, status: 'pending', ts: tStart, tool: 'Bash', output: null }],
+      [{ id: 't4', kind: 'tool', rev: 2, status: 'pending', ts: tEnd, output: 'partial' }],
+      false,
+    )[0];
+    assert.equal(mergedPending.durationSec, undefined);
+    // E4: re-emitting an already-completed OpenCode tool with newer msg time_updated must not invent durationSec.
+    const mergedReemit = m(
+      [{ id: 'm2:2', kind: 'tool', rev: 2200, status: 'ok', ts: '1970-01-01T00:00:02.200Z', tool: 'shell', output: 'ok' }],
+      [{ id: 'm2:2', kind: 'tool', rev: 32200, status: 'ok', ts: '1970-01-01T00:00:32.200Z', tool: 'shell', output: 'ok' }],
+      false,
+    )[0];
+    assert.equal(mergedReemit.ts, '1970-01-01T00:00:02.200Z');
+    assert.equal(mergedReemit.durationSec, undefined);
+    // Unknown non-terminal status must not compute durationSec either.
+    const mergedUnknown = m(
+      [{ id: 't5', kind: 'tool', rev: 1, status: 'pending', ts: tStart, tool: 'Bash', output: null }],
+      [{ id: 't5', kind: 'tool', rev: 2, status: 'running', ts: tEnd, output: 'partial' }],
+      false,
+    )[0];
+    assert.equal(mergedUnknown.durationSec, undefined);
+
+    // E3: tool or thinking without assistant text resets lastUserIdx so u2's leading image-ref stays with u2.
+    const attach = w.DASH_TERM_CHAT_RUN.attachImageRefs;
+    const imgRef = { id: 'ir', kind: 'meta', metaType: 'image-ref', images: [{ path: '/var/folders/b/u2.png', name: 'u2.png' }] };
+    for (const mid of [
+      { id: 'tl', kind: 'tool', tool: 'Bash', status: 'ok' },
+      { id: 'th', kind: 'thinking', text: 'checking' },
+      { id: 'th0', kind: 'thinking', text: '' },
+    ]) {
+      const out = attach([
+        { id: 'u1', kind: 'user', text: 'first' },
+        mid,
+        imgRef,
+        { id: 'u2', kind: 'user', text: 'second' },
+      ]);
+      const users = out.filter((ev) => ev.kind === 'user');
+      assert.equal(users[0].images, undefined, `${mid.kind} must prevent u2 image-ref from attaching to u1`);
+      assert.deepEqual(Array.from(users[1].images, (i) => i.path), ['/var/folders/b/u2.png'], `${mid.kind} must keep u2 image-ref for u2`);
+    }
+    const kept = attach([
+      { id: 'u1', kind: 'user', text: 'first' },
+      { id: 'ms', kind: 'meta', metaType: 'system', text: '' },
+      imgRef,
+    ]);
+    assert.deepEqual(Array.from(kept[0].images, (i) => i.path), ['/var/folders/b/u2.png'], 'empty system meta must not block trailing image-ref');
   } finally {
     page.close();
   }

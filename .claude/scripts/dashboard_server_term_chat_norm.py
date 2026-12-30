@@ -17,6 +17,19 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
+if 'dashboard_server_term_chat_msg' not in sys.modules and '__file__' in globals():
+    _norm_dir = os.path.dirname(os.path.abspath(__file__))
+    if _norm_dir not in sys.path:
+        sys.path.insert(0, _norm_dir)
+from dashboard_server_term_chat_msg import (
+    _append_user_text,
+    _merge_tool_event,
+    _meta_ev,
+    _origin_kind,
+    _prompt_ev,
+    _text_from_blocks,
+)
+
 TERM_CHAT_MAX_BYTES = 4 * 1024 * 1024
 TERM_CHAT_MAX_LINE_BYTES = 1 * 1024 * 1024
 TERM_CHAT_TAIL_EVENTS = 200
@@ -261,52 +274,6 @@ def _read_jsonl_incremental(path, allowed_roots, source, file_id, cursor_tok, ta
         os.close(fd)
 
 
-def _text_from_blocks(content):
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = []
-        for item in content:
-            if isinstance(item, str):
-                parts.append(item)
-            elif isinstance(item, dict):
-                t = item.get('text') or item.get('thinking')
-                if isinstance(t, str):
-                    parts.append(t)
-        return '\n'.join(parts)
-    if isinstance(content, dict):
-        return json.dumps(content, ensure_ascii=False)
-    return '' if content is None else str(content)
-
-
-def _merge_tool_event(events, by_id, call_id, *, ts=None, tool=None, tool_input=None, output=None,
-                      is_error=False, status=None, ev_id=None, rev=None):
-    bid = ev_id or f'tool:{call_id}'
-    if bid in by_id:
-        ev = by_id[bid]
-        if output is not None:
-            ev.update(output=output, isError=bool(is_error),
-                      status='error' if is_error else (status or 'ok'),
-                      rev=max(ev['rev'] + 1, rev or 2))
-        if tool and not ev.get('tool'):
-            ev['tool'] = tool
-        if tool_input is not None and ev.get('input') is None:
-            ev['input'] = tool_input
-        if ts and not ev.get('ts'):
-            ev['ts'] = ts
-        return ev
-    ev = {
-        'id': bid, 'kind': 'tool', 'rev': rev if rev is not None else (2 if output is not None else 1),
-        'role': 'assistant', 'ts': ts, 'callId': call_id, 'tool': tool or '',
-        'input': tool_input, 'output': output, 'isError': bool(is_error),
-        'status': status or (('error' if is_error else 'ok') if output is not None else 'pending'),
-        'text': output if isinstance(output, str) else (tool or ''),
-    }
-    by_id[bid] = ev
-    events.append(ev)
-    return ev
-
-
 def _oversized_events(oversized):
     return [{
         'id': f'meta:oversized:{start}', 'kind': 'meta', 'rev': 1, 'role': 'system',
@@ -325,19 +292,26 @@ def _normalize_claude(records, oversized):
             continue
         rtype, ts = rec.get('type'), _iso_ts(rec.get('timestamp'))
         uid = rec.get('uuid') or rec.get('id') or f'line-{start}'
+        okind, is_meta = _origin_kind(rec), bool(rec.get('isMeta'))
         if rtype in ('user', 'assistant'):
             msg = rec.get('message')
             content = msg.get('content') if isinstance(msg, dict) else rec.get('content')
             if isinstance(content, str):
-                events.append({'id': f'{uid}:0', 'kind': rtype, 'rev': 1, 'role': rtype, 'ts': ts, 'text': content})
+                if rtype == 'user':
+                    _append_user_text(events, f'{uid}:0', ts, content, origin_kind=okind, is_meta=is_meta)
+                else:
+                    events.append({'id': f'{uid}:0', 'kind': rtype, 'rev': 1, 'role': rtype, 'ts': ts, 'text': content})
             elif isinstance(content, list):
                 for idx, block in enumerate(content):
                     if not isinstance(block, dict):
                         continue
                     btype = block.get('type')
                     if btype == 'text':
-                        events.append({'id': f'{uid}:{idx}', 'kind': rtype, 'rev': 1, 'role': rtype,
-                                       'ts': ts, 'text': block.get('text', '')})
+                        if rtype == 'user':
+                            _append_user_text(events, f'{uid}:{idx}', ts, block.get('text', ''), origin_kind=okind, is_meta=is_meta)
+                        else:
+                            events.append({'id': f'{uid}:{idx}', 'kind': rtype, 'rev': 1, 'role': rtype,
+                                           'ts': ts, 'text': block.get('text', '')})
                     elif rtype == 'user' and btype == 'tool_result':
                         call_id = block.get('tool_use_id') or f'{uid}:{idx}'
                         _merge_tool_event(events, by_id, call_id, ts=ts,
@@ -351,16 +325,16 @@ def _normalize_claude(records, oversized):
                         if name == 'AskUserQuestion':
                             qs = tin.get('questions', []) if isinstance(tin, dict) else []
                             qtext = qs[0].get('question', '') if qs and isinstance(qs[0], dict) else _text_from_blocks(tin)
-                            events.append({'id': f'prompt:{call_id}', 'kind': 'prompt', 'rev': 1, 'role': 'assistant',
-                                           'ts': ts, 'promptId': call_id, 'tool': name, 'questions': qs, 'text': qtext})
+                            events.append(_prompt_ev(call_id, ts, name, qtext, questions=qs))
                         else:
                             _merge_tool_event(events, by_id, call_id, ts=ts, tool=name, tool_input=tin, rev=1)
         elif rtype in ('system', 'summary'):
             text = rec.get('summary') or rec.get('message') or rec.get('content') or ''
             if isinstance(text, dict):
                 text = _text_from_blocks(text.get('content'))
-            events.append({'id': f'{uid}:0', 'kind': 'meta', 'rev': 1, 'role': 'system',
-                           'ts': ts, 'metaType': rtype, 'text': str(text)})
+            text = str(text).strip()
+            if text:
+                events.append(_meta_ev(f'{uid}:0', ts, rtype, text))
     events.extend(_oversized_events(oversized))
     return events
 
@@ -380,8 +354,8 @@ def _normalize_codex(records, oversized, expected_sid=None):
             meta_id = payload.get('id')
             if expected_sid and meta_id and meta_id != expected_sid:
                 raise ValueError('codex rollout session id mismatch')
-            events.append({'id': f'meta:session:{meta_id or start}', 'kind': 'meta', 'rev': 1, 'role': 'system',
-                           'ts': ts, 'metaType': 'session_meta', 'text': str(meta_id or '')})
+            if meta_id:
+                events.append(_meta_ev(f'meta:session:{meta_id}', ts, 'session_meta', str(meta_id)))
         elif rtype == 'event_msg':
             ptype = payload.get('type')
             if ptype == 'task_started':
@@ -396,8 +370,13 @@ def _normalize_codex(records, oversized, expected_sid=None):
                 key = (kind, text.strip())
                 if text and key not in seen_text:
                     seen_text.add(key)
-                    events.append({'id': f'codex:{kind[0]}:{start}', 'kind': kind, 'rev': 1,
-                                   'role': role, 'ts': ts, 'text': text})
+                    if kind == 'user':
+                        _append_user_text(events, f'codex:u:{start}', ts, text,
+                                          origin_kind=_origin_kind(rec, payload),
+                                          is_meta=bool(payload.get('isMeta') or rec.get('isMeta')))
+                    else:
+                        events.append({'id': f'codex:{kind[0]}:{start}', 'kind': kind, 'rev': 1,
+                                       'role': role, 'ts': ts, 'text': text})
         elif rtype == 'response_item':
             ptype = payload.get('type')
             if ptype == 'message':
@@ -409,11 +388,16 @@ def _normalize_codex(records, oversized, expected_sid=None):
                     continue
                 if kind in ('user', 'assistant') and text:
                     seen_text.add(key)
-                ev = {'id': payload.get('id') or f'codex:m:{start}', 'kind': kind, 'rev': 1,
-                      'role': role or 'system', 'ts': ts, 'text': text}
-                if kind == 'meta':
-                    ev['metaType'] = 'message'
-                events.append(ev)
+                if kind == 'user':
+                    _append_user_text(events, payload.get('id') or f'codex:m:{start}', ts, text,
+                                      origin_kind=_origin_kind(rec, payload),
+                                      is_meta=bool(payload.get('isMeta') or rec.get('isMeta')))
+                elif kind == 'meta':
+                    if text.strip():
+                        events.append(_meta_ev(payload.get('id') or f'codex:m:{start}', ts, 'message', text, role=role or 'system'))
+                else:
+                    events.append({'id': payload.get('id') or f'codex:m:{start}', 'kind': kind, 'rev': 1,
+                                   'role': role or 'system', 'ts': ts, 'text': text})
             elif ptype == 'reasoning':
                 text = _text_from_blocks(payload.get('summary') or payload.get('content'))
                 key = ('thinking', text.strip())
@@ -426,8 +410,7 @@ def _normalize_codex(records, oversized, expected_sid=None):
                 name = payload.get('name') or ''
                 tin = payload.get('arguments') if ptype == 'function_call' else payload.get('input')
                 if name in ('request_user_input', 'ask_question', 'ask'):
-                    events.append({'id': f'prompt:{call_id}', 'kind': 'prompt', 'rev': 1, 'role': 'assistant',
-                                   'ts': ts, 'promptId': call_id, 'tool': name, 'text': str(tin or '')})
+                    events.append(_prompt_ev(call_id, ts, name, str(tin or '')))
                 else:
                     _merge_tool_event(events, by_id, call_id, ts=ts, tool=name, tool_input=tin, rev=1)
             elif ptype in ('function_call_output', 'custom_tool_call_output'):
@@ -452,8 +435,12 @@ def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, c
     ts = _iso_ts(rev)
     role = 'user' if msg_type == 'user' else ('assistant' if msg_type == 'assistant' else 'system')
     if part_type == 'text':
-        return {'id': bid, 'kind': 'user' if role == 'user' else 'assistant', 'rev': rev,
-                'role': role, 'ts': ts, 'text': str(data.get('text') or '')}
+        raw_text = str(data.get('text') or '')
+        if role == 'user':
+            tmp = []
+            return _append_user_text(tmp, bid, ts, raw_text, origin_kind=_origin_kind(data),
+                                     is_meta=bool(data.get('isMeta') or data.get('synthetic')), rev=rev)
+        return {'id': bid, 'kind': 'assistant', 'rev': rev, 'role': role, 'ts': ts, 'text': raw_text}
     if part_type == 'reasoning':
         return {'id': bid, 'kind': 'thinking', 'rev': rev, 'role': 'assistant', 'ts': ts,
                 'text': str(data.get('text') or '')}
@@ -474,8 +461,8 @@ def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, c
                 'callId': call_id or bid, 'tool': name, 'input': state.get('input', data.get('input')),
                 'output': out, 'isError': is_err, 'status': norm_st,
                 'text': out if isinstance(out, str) else name}
-    return {'id': bid, 'kind': 'meta', 'rev': rev, 'role': role, 'ts': ts,
-            'metaType': str(part_type or 'part'), 'text': str(data.get('reason') or data.get('text') or '')}
+    mtext = str(data.get('reason') or data.get('text') or '').strip()
+    return _meta_ev(bid, ts, str(part_type or 'part'), mtext, role=role, rev=rev) if mtext else None
 
 
 def _read_opencode(db_path, allowed_roots, session_id, cursor_tok, tail):
@@ -524,6 +511,8 @@ def _read_opencode(db_path, allowed_roots, session_id, cursor_tok, tail):
         ev_ts = max(int(p_upd or 0), int(m_upd or 0))
         row_max_ts = ev_ts if row_max_ts is None else max(row_max_ts, ev_ts)
         ev = _normalize_opencode_row(m_id, m_type, m_upd, p_ord, p_type, call_id, p_upd, p_data)
+        if ev is None:
+            continue
         bid = ev['id']
         if bid not in dedup:
             dedup[bid] = ev
@@ -556,7 +545,8 @@ def _normalize_antigravity(records, oversized):
         stype_low = stype.lower() if isinstance(stype, str) else stype
         if stype_low in ('user', 'user_input'):
             text = _text_from_blocks(data.get('content') or data.get('message') or data.get('text') or data.get('lastUserInput'))
-            events.append({'id': f'agy:{sid_base}:0', 'kind': 'user', 'rev': 1, 'role': 'user', 'ts': ts, 'text': text})
+            _append_user_text(events, f'agy:{sid_base}:0', ts, text, origin_kind=_origin_kind(rec, data),
+                              is_meta=bool(data.get('isMeta') or rec.get('isMeta')))
         elif stype_low in ('assistant', 'agent_response', 'planner_response') or ev_name == 'result':
             if data.get('thinking'):
                 events.append({'id': f'agy:{sid_base}:thinking', 'kind': 'thinking', 'rev': 1, 'role': 'assistant',
@@ -573,8 +563,7 @@ def _normalize_antigravity(records, oversized):
                     elif btype in ('tool_use', 'tool_call'):
                         cid, name, tin = block.get('id') or f'{sid_base}:{idx}', str(block.get('name') or ''), block.get('input') or block.get('args')
                         if name == 'ask_question':
-                            events.append({'id': f'prompt:{cid}', 'kind': 'prompt', 'rev': 1, 'role': 'assistant',
-                                           'ts': ts, 'promptId': cid, 'tool': name, 'text': _text_from_blocks(tin)})
+                            events.append(_prompt_ev(cid, ts, name, _text_from_blocks(tin)))
                         else:
                             _merge_tool_event(events, by_id, cid, ts=ts, tool=name, tool_input=tin, rev=1)
                     elif btype == 'tool_result':
@@ -595,8 +584,7 @@ def _normalize_antigravity(records, oversized):
                     cid, name = tc.get('id') or f'agy-call-{sid_base}-{idx}', str(tc.get('name') or '')
                     args = tc['args'] if 'args' in tc else (tc['arguments'] if 'arguments' in tc else tc.get('input'))
                     if name == 'ask_question':
-                        events.append({'id': f'prompt:{cid}', 'kind': 'prompt', 'rev': 1, 'role': 'assistant',
-                                       'ts': ts, 'promptId': cid, 'tool': name, 'input': args, 'text': _text_from_blocks(args)})
+                        events.append(_prompt_ev(cid, ts, name, _text_from_blocks(args), input=args))
                     else:
                         _merge_tool_event(events, by_id, cid, ts=ts, tool=name, tool_input=args, rev=1)
         elif stype_low == 'thinking':
@@ -607,8 +595,7 @@ def _normalize_antigravity(records, oversized):
             cid, name = tc.get('id') or f'agy-call-{sid_base}', str(tc.get('name') or '')
             args = tc['args'] if 'args' in tc else tc.get('input')
             if name == 'ask_question':
-                events.append({'id': f'prompt:{cid}', 'kind': 'prompt', 'rev': 1, 'role': 'assistant',
-                               'ts': ts, 'promptId': cid, 'tool': name, 'input': args, 'text': _text_from_blocks(args)})
+                events.append(_prompt_ev(cid, ts, name, _text_from_blocks(args), input=args))
             else:
                 _merge_tool_event(events, by_id, cid, ts=ts, tool=name, tool_input=args, rev=1)
         elif stype_low == 'tool_result' or 'toolResponse' in data or 'toolError' in data:
@@ -619,9 +606,9 @@ def _normalize_antigravity(records, oversized):
                 out = json.dumps(out, ensure_ascii=False)
             _merge_tool_event(events, by_id, cid, ts=ts, output=out, is_error=bool(err), rev=2)
         elif stype_low in ('system', 'system_message') or ev_name == 'init':
-            events.append({'id': f'agy:{sid_base}:0', 'kind': 'meta', 'rev': 1, 'role': 'system', 'ts': ts,
-                           'metaType': str(stype or ev_name),
-                           'text': _text_from_blocks(data.get('message') or data.get('text') or data.get('content') or '')})
+            mtext = _text_from_blocks(data.get('message') or data.get('text') or data.get('content') or '').strip()
+            if mtext:
+                events.append(_meta_ev(f'agy:{sid_base}:0', ts, str(stype or ev_name), mtext))
     events.extend(_oversized_events(oversized))
     return events
 
@@ -938,6 +925,22 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False,
         raise ValueError('transcript path is outside allowed roots')
     events, new_cur, reset = _read_foreman(fdir, list(foreman_roots), cursor, tail)
     return _cap_chat_response(dict(envelope, cursor=new_cur, reset=reset), events, max_bytes=max_bytes)
+
+
+def remote_script():
+    """Return a self-contained Python bundle (msg helpers + normalizer) for SSH stdin execution."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, 'dashboard_server_term_chat_msg.py'), 'r', encoding='utf-8') as f:
+        msg_src = f.read()
+    with open(os.path.abspath(__file__), 'r', encoding='utf-8') as f:
+        norm_src = f.read()
+    return (
+        'import sys, types\n'
+        '_m = types.ModuleType("dashboard_server_term_chat_msg")\n'
+        f'exec(compile({msg_src!r}, "dashboard_server_term_chat_msg.py", "exec"), _m.__dict__)\n'
+        'sys.modules["dashboard_server_term_chat_msg"] = _m\n'
+        + norm_src
+    )
 
 
 def _remote_main():

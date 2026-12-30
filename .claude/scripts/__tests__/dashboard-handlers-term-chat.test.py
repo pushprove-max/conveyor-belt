@@ -899,6 +899,84 @@ class TerminalChatTransportTests(unittest.TestCase):
         self.assertIn('set-option -p -u -t %3 @conveyor_agent_prompt', send_cmd)
         self.assertIn('pick:r1', send_cmd)
 
+    def test_machine_messages_empty_system_images_and_duration(self):
+        # Bug (#4545): task-notification/hook/image-ref records became user bubbles, empty system rows
+        # emitted "system", and tool durations were dropped.
+        notif = (
+            '<task-notification>\n<task-id>tid-9</task-id>\n<tool-use-id>tu-9</tool-use-id>\n'
+            '<output-file>/tmp/out-9.txt</output-file>\n<status>completed</status>\n'
+            '<summary>Background command "Run prep" completed (exit code 0)</summary>\n</task-notification>'
+        )
+        notif_extra = notif.replace('</task-notification>', '<result>All checks green</result>\n</task-notification>')
+        recs = [
+            {'type': 'system', 'subtype': 'stop_hook_summary', 'uuid': 's1'},
+            {'type': 'system', 'subtype': 'turn_duration', 'uuid': 's2'},
+            {'type': 'system', 'uuid': 's3', 'message': 'Real notice'},
+            {'type': 'user', 'uuid': 'u1', 'origin': {'kind': 'human'}, 'promptSource': 'typed',
+             'message': {'content': 'Why did <task-notification> appear?\n<system-reminder>hidden</system-reminder>'}},
+            {'type': 'user', 'uuid': 'u2', 'isMeta': True,
+             'message': {'content': '[Image: source: /var/folders/a/shot1.png]'}},
+            {'type': 'user', 'uuid': 'u3', 'isMeta': True,
+             'message': {'content': '[Image: source: /var/folders/a/shot2.png]'}},
+            {'type': 'user', 'uuid': 'u4', 'origin': {'kind': 'task-notification'}, 'promptSource': 'system',
+             'message': {'content': notif}},
+            {'type': 'user', 'uuid': 'u5', 'message': {'content': notif_extra}},
+            {'type': 'user', 'uuid': 'u6', 'isMeta': True,
+             'message': {'content': 'Stop hook feedback:\nFix the lint finding'}},
+            {'type': 'assistant', 'uuid': 'a1', 'timestamp': '2026-12-30T05:00:10Z',
+             'message': {'content': [{'type': 'tool_use', 'id': 'b1', 'name': 'Bash', 'input': {'command': 'ls'}}]}},
+            {'type': 'user', 'uuid': 'u7', 'isMeta': True, 'timestamp': '2026-12-30T05:00:14Z',
+             'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'b1', 'content': 'file.txt'}]}},
+        ]
+        raw = [(i, (json.dumps(r) + '\n').encode('utf-8')) for i, r in enumerate(recs)]
+        evs = ds._term_chat._normalize_claude(raw, [])
+        users = [e for e in evs if e['kind'] == 'user']
+        metas = [e for e in evs if e['kind'] == 'meta']
+        self.assertEqual(len(users), 1)
+        self.assertEqual(users[0]['text'], 'Why did <task-notification> appear?')
+        self.assertEqual([img['path'] for img in users[0]['images']],
+                         ['/var/folders/a/shot1.png', '/var/folders/a/shot2.png'])
+        self.assertEqual([m['text'] for m in metas], [
+            'Real notice',
+            'Background command "Run prep" completed (exit code 0)',
+            'Background command "Run prep" completed (exit code 0)',
+            'Stop hook feedback',
+        ])
+        for m in metas:
+            for bad in ('<', 'tid-9', 'tu-9', '/tmp/out-9.txt', 'stop_hook_summary', 'turn_duration'):
+                self.assertNotIn(bad, m['text'])
+        self.assertEqual(metas[1].get('detail'), None)
+        self.assertEqual(metas[2].get('detail'), 'All checks green')
+        self.assertEqual(metas[3].get('detail'), 'Fix the lint finding')
+        tool = next(e for e in evs if e['kind'] == 'tool')
+        self.assertEqual((tool['output'], tool['status'], tool['durationSec']), ('file.txt', 'ok', 4.0))
+
+        # Codex, OpenCode, and Antigravity share the same machine-message and empty-meta rules.
+        cdx = ds._term_chat._normalize_codex([
+            (0, json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'developer', 'content': ''}}).encode()),
+            (1, json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': notif}}).encode()),
+            (2, json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': 'Hi <system-reminder>x</system-reminder>'}}).encode()),
+        ], [])
+        self.assertEqual([(e['kind'], e['text']) for e in cdx], [
+            ('meta', 'Background command "Run prep" completed (exit code 0)'), ('user', 'Hi'),
+        ])
+        self.assertIsNone(ds._term_chat_norm._normalize_opencode_row('m1', 'assistant', 1, 0, 'step-finish', None, 1, '{}'))
+        oc = ds._term_chat_norm._normalize_opencode_row('m1', 'user', 1, 1, 'text', None, 1, json.dumps({'text': notif}))
+        self.assertEqual((oc['kind'], oc['metaType']), ('meta', 'task-notification'))
+        agy = ds._term_chat._normalize_antigravity([
+            (0, json.dumps({'step_type': 'system', 'message': ''}).encode()),
+            (1, json.dumps({'step_type': 'user_input', 'content': 'Check', 'isMeta': True}).encode()),
+            (2, json.dumps({'step_type': 'user_input', 'content': '[Image: source: /var/x.png]'}).encode()),
+        ], [])
+        self.assertEqual([(e['kind'], e['metaType']) for e in agy], [('meta', 'hook'), ('meta', 'image-ref')])
+
+        # remote_script() runs standalone via python3 -IS - (SSH stdin contract).
+        rem = subprocess.run(
+            [sys.executable, '-IS', '-', '', json.dumps({'sessionId': 'host-ct-1'})],
+            input=ds._term_chat_norm.remote_script(), capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(json.loads(rem.stdout)['error'], 'not-found')
+
 
 if __name__ == '__main__':
     unittest.main()

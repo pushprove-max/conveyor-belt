@@ -381,9 +381,14 @@ shows the host name, **remote** or **local**.
   opening Chat on a phone never shrinks a desktop tmux window.
 - Chat renders Markdown headings, emphasis, lists, checklists, blockquotes, horizontally scrollable GFM tables,
   language-tagged fenced code blocks with **Copy code**, colored diffs, clickable `http(s):` and `path:line` links,
-  isolated Mermaid and `termaid` blocks, and collapsible thinking and tool/diff runs. Uploaded images appear as inline
-  thumbnails in your messages, and agent-referenced images appear as inline cards served through the session file
-  endpoint; select any image to open the zoom lightbox (close with **Close**, a backdrop click, or `Escape`).
+  and isolated Mermaid and `termaid` blocks. Tool calls and thoughts with text between two messages fold into one
+  closed line (for example `Ran 4 commands, thought once`) with the failure count and elapsed time at the right; select
+  it to open slim step lines with descriptions, diffs, failures, and outputs. A running call shows below the run with a
+  spinner and elapsed time until its result folds in. Empty thoughts and empty system records show no row. Machine
+  messages (background task summaries and hook feedback) appear as a quiet line or a closed fold instead of a user
+  bubble. Attached pictures appear as thumbnails in your message bubble (or `Picture not available` with no path if the
+  file is gone), and agent-referenced images appear as inline cards served through the session file endpoint; select any
+  image to open the zoom lightbox (close with **Close**, a backdrop click, or `Escape`).
 - The Chat composer is a native multiline text field. Press `Enter` outside IME composition to send, or `Shift+Enter`
   to add a line break. On phones, Chat uses the system keyboard directly and hides the 7×2 terminal touch bar until you
   select **Term**.

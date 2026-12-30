@@ -64,14 +64,28 @@
         const nextRev = Number.isFinite(ev.rev) ? ev.rev : 0;
         if (nextRev >= prevRev) {
           if (ev.kind === 'tool' && prev.kind === 'tool') {
-            list[idx] = Object.assign({}, prev, ev, {
+            const startTs = prev.ts || ev.ts;
+            let durationSec = Number.isFinite(ev.durationSec) && ev.durationSec >= 0 ? ev.durationSec
+              : (Number.isFinite(prev.durationSec) && prev.durationSec >= 0 ? prev.durationSec : undefined);
+            const finishedNow = prev.status === 'pending' && (ev.status === 'ok' || ev.status === 'error');
+            if (durationSec === undefined && finishedNow && prev.ts && ev.ts) {
+              const t0 = Date.parse(prev.ts);
+              const t1 = Date.parse(ev.ts);
+              if (Number.isFinite(t0) && Number.isFinite(t1) && t1 >= t0) {
+                durationSec = Math.round(t1 - t0) / 1000;
+              }
+            }
+            const merged = Object.assign({}, prev, ev, {
               tool: ev.tool || prev.tool || '',
               input: ev.input !== null && ev.input !== undefined ? ev.input : prev.input,
               callId: ev.callId || prev.callId,
-              ts: ev.ts || prev.ts,
+              ts: startTs,
               output: ev.output !== null && ev.output !== undefined ? ev.output : prev.output,
               text: typeof ev.output === 'string' ? ev.output : (ev.text || prev.text || ''),
             });
+            if (durationSec !== undefined) merged.durationSec = durationSec;
+            else delete merged.durationSec;
+            list[idx] = merged;
           } else {
             list[idx] = ev;
           }
@@ -303,6 +317,7 @@
         tailFollow: true,
         lastScrollTop: 0,
         programmaticScroll: false,
+        openFolds: new Set(),
         promptState: promptDock ? promptDock.createPromptState() : null,
         composer: composer ? composer.createComposerState() : null,
       };
@@ -336,9 +351,21 @@
       return seg;
     }
 
+    function collectOpenFolds(chat) {
+      const keys = new Set();
+      for (const el of chat.stream.querySelectorAll('details[open]')) {
+        const key = el.dataset.runKey || el.dataset.stepId || el.dataset.foldKey;
+        if (key) keys.add(key);
+      }
+      chat.openFolds = keys;
+      return keys;
+    }
+
     function renderChat(entry) {
       const chat = ensureChatDom(entry);
       if (!chat) return;
+      const openKeys = collectOpenFolds(chat);
+      const prevScrollTop = chat.stream.scrollTop;
       chat.stream.textContent = '';
       if (!chat.events.length) {
         const empty = document.createElement('div');
@@ -350,10 +377,18 @@
       const frag = window.DASH_TERM_CHAT_MD.renderEventGroups(document, chat.events, {
         sessionId: entry.id,
         onOpenLightbox: openLightbox,
+        openKeys,
       });
       chat.stream.append(frag);
-      if (chat.tailFollow) scrollToBottom(entry);
-      else syncTailFollowUi(entry);
+      if (chat.tailFollow) {
+        scrollToBottom(entry);
+      } else {
+        chat.programmaticScroll = true;
+        chat.stream.scrollTop = prevScrollTop;
+        chat.lastScrollTop = chat.stream.scrollTop;
+        chat.programmaticScroll = false;
+        syncTailFollowUi(entry);
+      }
     }
 
     function stopPolling(entry) {
@@ -419,6 +454,7 @@
           chat.composer.paneId = data.paneId;
         }
         const nextEvents = mergeChatEvents(chat.events, data.events, Boolean(data.reset));
+        if (data.reset && chat.openFolds) chat.openFolds.clear();
         const changed = Boolean(data.reset) || (Array.isArray(data.events) && data.events.length > 0) || !chat.events.length;
         chat.events = nextEvents;
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;

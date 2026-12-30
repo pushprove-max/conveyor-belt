@@ -91,8 +91,7 @@ def term_host_capture_chat(session_id, *, cursor=None, tail=False):
         f'printf "\\n\\036\\n" && '
         f'printf "%s" "$scr" | python3 -IS -c {shlex.quote(_PROMPT_PACK_PY)} "$pmeta" "$meta"'
     )
-    with open(_term_chat_norm.__file__, 'r', encoding='utf-8') as f:
-        script = f.read()
+    script = _term_chat_norm.remote_script()
     argv = _host.term_ssh_argv(target, remote_cmd, tty=False)
     run = _host._term_run_isolated_ssh(argv, _host.TERM_SSH_TIMEOUT, 'remote conveyor-term chat', stdin=script)
     _host._term_host_check_rc(run, session_id, target, 'could not read remote chat transcript', cached_sock=remote_sock)
