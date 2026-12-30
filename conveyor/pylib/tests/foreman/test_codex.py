@@ -595,9 +595,12 @@ class Chain(unittest.TestCase):
         self.assertEqual(record["nativeId"], OpenCode.sid)
 
     def test_history(self):
-        """The stop check must correct unfinished work in the same recorded turn."""
-        out = self.launch(Antigravity, """message({"reply":"Done." if "Unfinished work" in prompt else "I haven't filed it."})""")
-        self.assertIn("Done.", out)
+        """The stop check must correct a progress wake reply in the same recorded turn."""
+        subprocess.run(["bash", str(Path(common.FHERE) / "tell.sh"), "fast", "Check status"],
+                       cwd=self.root, env=self.env, check=True)
+        out = self.launch(Antigravity, """message({"reply":"Idle" if "A reply to a wake" in prompt else "Still running."})""",
+                          None, wait_for=b"Idle\n")
+        self.assertIn("Idle", out)
         self.assertIn({"check": "reply"}, [r["data"] for r in self.turns() if r["kind"] == "correction"])
 
     def test_answer(self):

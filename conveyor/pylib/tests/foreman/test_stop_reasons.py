@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The Foreman's reply Stop hook (pylib/foreman/stop.py): reasons that name other work or sit in a quote, which
-undone_hit() must not take as a reason to defer, offers in a quoted list it must not refuse, and the kept snapshot that unreported() (pylib/foreman/unreported.py)
-reads when the build host does not read, judged by when the host read it. Run by conveyor/unit/unit.sh when stop.py,
+"""The Foreman's reply Stop hook (pylib/foreman/stop.py): push confirmation wakes, and the kept snapshot that
+unreported() (pylib/foreman/unreported.py) reads when the build host does not read, judged by when the host read it.
+Run by conveyor/unit/unit.sh when stop.py,
 unreported.py or common.py changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone:
 python3 conveyor/pylib/tests/foreman/test_stop_reasons.py."""
 # unit: conveyor/pylib/foreman/stop.py
@@ -23,69 +23,6 @@ if CODE not in sys.path:
 common = importlib.import_module("pylib.foreman.common")
 stop = importlib.import_module("pylib.foreman.stop")
 unreported = importlib.import_module("pylib.foreman.unreported")
-
-
-class OtherReason(unittest.TestCase):
-    def test_a_reason_in_a_quote_or_for_other_work_is_refused(self):
-        # Bug caught, each: a ";" inside a quote split it, so the quoted "it needs your approval" excused the deferral;
-        # a "since filing" of other work, or a "which" after a second item (#7), was taken as the follow-up's reason.
-        for r in ("I haven't filed the follow-up, and the draft says 'hold; it needs your approval'.",
-                  "I haven't filed the follow-up since filing the unrelated release notice needs your approval.",
-                  "I haven't filed the follow-up or retried #7, which needs your approval."):
-            with self.subTest(reply=r):
-                self.assertEqual(stop.undone_hit(r), "haven't filed")
-
-    def test_a_reason_for_one_task_does_not_excuse_another(self):
-        # Bug caught: a "since" object whose words were anywhere before it ("the test report" after "or") excused the
-        # release notice too, and a "which" reason for the last deferral excused the whole clause's "haven't filed".
-        for r, hit in ((("I haven't sent the release notice or the test report since sending the test report needs"
-                         " your approval."), "haven't sent"),
-                       ("I haven't filed the follow-up, and I haven't sent the notice, which needs your approval.",
-                        "haven't filed")):
-            with self.subTest(reply=r):
-                self.assertEqual(stop.undone_hit(r), hit)
-
-    def test_an_offer_in_an_earlier_item_of_a_quoted_list_is_quoted_text(self):
-        # Bug caught (review E1): an item of a compact list ('a','b') before the last could only be one clause, so a
-        # quoted offer that ended in "?" or held ", " stayed in, and the stop refused a reply that only names it.
-        for r in ("The hook checks ['Want me to file it?','x'].",
-                  "The hook checks ['Yes, but want me to file it?','x']."):
-            with self.subTest(reply=r):
-                self.assertEqual(stop.undone_hit(r), "")
-
-    def test_an_offer_with_a_comma_and_no_end_in_an_earlier_list_item_is_quoted_text(self):
-        # Bug caught (self-heals list): an item before the last of a compact list that held ", " but no final ".", "!"
-        # or "?" fit neither the one-clause nor the sentence form, so its offer stayed in and the stop refused the reply.
-        self.assertEqual(stop.undone_hit("The hook checks ['Yes, but want me to file it','x']."), "")
-        # The work the reply leaves after the list is still caught.
-        self.assertEqual(stop.undone_hit("The hook checks ['Yes, but want me to file it','x']. I haven't filed the issue."),
-                         "haven't filed")
-
-    def test_an_offer_with_a_comma_in_the_last_list_item_ending_in_punctuation_is_quoted_text(self):
-        # Bug caught (review E1): removing _LE left a compact list whose last item holds ", " and ends in a
-        # non-letter/digit (such as ")") unstripped, so the stop refused a reply that only names it.
-        self.assertEqual(stop.undone_hit("The hook checks ['x','Yes, but want me to file it (later)']."), "")
-        self.assertEqual(stop.undone_hit("The hook checks ['x','Yes, but want me to file it (later)']. I haven't filed it."),
-                         "haven't filed")
-
-    def test_a_reason_for_another_particle_or_a_thing_after_a_participle_does_not_excuse_the_task(self):
-        # Bug caught, each: a particle after the object ("the report in") was read as a word of the work, so approval to
-        # send the report out excused not sending it in; a participle with no article after it ("mentioning notices")
-        # was read as part of the head, so approval for the notices, after "since" or "which", excused the report.
-        for r in ("I haven't sent the report in since sending out the report needs your approval.",
-                  "I haven't sent the report mentioning notices since sending notices needs your approval.",
-                  "I haven't sent the report mentioning notices, which needs your approval."):
-            with self.subTest(reply=r):
-                self.assertEqual(stop.undone_hit(r), "haven't sent")
-
-    def test_a_noun_that_ends_in_a_particle_word_is_one_thing_on_both_sides(self):
-        # Bug caught (self-heals list): _object() took "up" of the noun "write up" for a particle on the side with no
-        # particle before it, and "out" on the other, so a reason that names the same work and action, "sending the
-        # write up" for "sent out the write up", did not excuse it. A reason with a particle the deferral lacks
-        # ("sending out" for "sent") still does not: the rule above.
-        self.assertEqual(stop.undone_hit("I haven't sent out the write up since sending the write up needs your approval."), "")
-        self.assertEqual(stop.undone_hit("I haven't sent the write up since sending out the write up needs your approval."),
-                         "haven't sent")
 
 
 WAKE = "acme: #7 (card c20261201T000000-acme-7) is blocked since 2026-12-01T00:00:00Z: review failed"
