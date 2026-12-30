@@ -163,9 +163,13 @@
 
   function createTermChatComposer(deps) {
     const {
-      state, actions, sessionOf, isChatOpen, agentStateOf, openLightbox,
+      state, actions, sessionOf, isChatOpen, agentStateOf, isSendWorking, openLightbox,
       onSendStart, onSendAccepted, onSendFailed, onAfterSend, onInputResize, onAgentTurnState,
     } = deps;
+
+    function isEffectivelyWorking(entry) {
+      return isWorkingState(agentStateOf(entry)) || Boolean(typeof isSendWorking === 'function' && isSendWorking(entry));
+    }
 
     function syncTextareaHeight(entry, input) {
       if (!input) return;
@@ -549,7 +553,7 @@
       if (!dom) return;
       const c = entry.chat.composer;
       const session = sessionOf(entry.id);
-      const working = isWorkingState(agentStateOf(entry));
+      const working = isEffectivelyWorking(entry);
       const writable = isSessionWritable(entry);
       const phone = Boolean(state.phoneLayout);
       const coarse = isCoarsePointerNow();
@@ -717,7 +721,8 @@
       const c = entry.chat.composer;
       if (!isSessionWritable(entry)) return;
       if (!canSubmitDraft({ text: c.draftText, attachments: c.attachments, uploading: c.uploading })) return;
-      const working = isWorkingState(agentStateOf(entry));
+      const realWorking = isWorkingState(agentStateOf(entry));
+      const working = realWorking || Boolean(typeof isSendWorking === 'function' && isSendWorking(entry));
       if (working || c.queued.length > 0) {
         c.queueSeq += 1;
         c.queued.push({
@@ -729,7 +734,7 @@
         c.draftText = '';
         c.attachments = [];
         c.error = '';
-        if (working) c.wasWorking = true;
+        if (realWorking) c.wasWorking = true;
         render(entry);
         return;
       }
@@ -807,9 +812,10 @@
       const c = entry.chat.composer;
       const st = agentStateOf(entry);
       const working = isWorkingState(st);
+      const sendWorking = Boolean(typeof isSendWorking === 'function' && isSendWorking(entry));
       const healthy = entry.status !== 'disconnected' && entry.status !== 'error' && entry.status !== 'connecting';
       if (typeof onAgentTurnState === 'function') onAgentTurnState(entry, st, healthy);
-      const canSettleSend = c.wasWorking && isSettledState(st) && healthy;
+      const canSettleSend = c.wasWorking && isSettledState(st) && !sendWorking && healthy;
       const head = c.queued[0] || null;
       if (canSettleSend && head && !head.editing && !c.sendingQueued && isSessionWritable(entry)) {
         c.wasWorking = false;
@@ -845,7 +851,7 @@
         exitQueueEdit(entry, editingItem.id);
         return true;
       }
-      if (dom && document.activeElement === dom.input && isWorkingState(agentStateOf(entry)) && isSessionWritable(entry)) {
+      if (dom && document.activeElement === dom.input && isEffectivelyWorking(entry) && isSessionWritable(entry)) {
         stopActive(entry);
         return true;
       }

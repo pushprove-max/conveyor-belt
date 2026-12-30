@@ -17,21 +17,8 @@
   const ITEM = /^( *)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
   const TASK = /^\[([ xX])\](?:[ \t]+|$)/;
   const SEP = /^ *\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/;
-  const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
-  const VIDEO_EXT_RE = /\.(?:mp4|webm|mov)$/i;
-  const AUDIO_EXT_RE = /\.(?:mp3|m4a|wav|ogg)$/i;
-  const PDF_EXT_RE = /\.pdf$/i;
-  const DOC_EXT_RE = /\.(?:pdf|zip|tar|gz|tgz|7z|rar|dmg|pkg|bin|docx?|xlsx?|pptx?|csv)$/i;
-  const SVG_NS = 'http://www.w3.org/2000/svg';
-  const MEDIA_ICONS = {
-    pdf: 'M4 2h6l3 3v9H4zM10 2v3h3M6 9h4M6 11.5h3',
-    video: 'M2.5 4h8v8h-8zM10.5 6.5l3-1.5v6l-3-1.5',
-    audio: 'M3 6.5h2.5L9 3.5v9L5.5 9.5H3zM11 6a2.5 2.5 0 0 1 0 4',
-    file: 'M4 2h6l3 3v9H4zM10 2v3h3',
-  };
   const DIAGRAM_LANGS = new Set(['mermaid', 'termaid']);
   const DIFF_LANGS = new Set(['diff', 'patch', 'udiff']);
-  const IMAGE_REF_RE = /\[Image:\s*source:\s*([^\]]+?)\]/gi;
   const RUN = window.DASH_TERM_CHAT_RUN;
   const DRAW = window.DASH_TERM_CHAT_DRAW;
   const INLINE_TOKEN_RE = new RegExp(
@@ -57,11 +44,26 @@
     return el;
   }
 
-  const QUOTED_ABS_PATH_RE = /'((?:\/(?:[^']|'\\'')+))'/g;
-  const BARE_ABS_IMG_RE = /(?:^|[\s(])(\/[^\s"'<>()]+?\.(?:png|jpe?g|gif|webp|svg))(?=$|[\s),.;:!?])/gi;
-
   function safeHttpUrl(raw) {
     return window.CT_TERM.safeLinkUrl(raw, {});
+  }
+
+  function safeFileLinkUrl(raw, opts) {
+    if (!opts.sessionId || typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!/^file:/i.test(trimmed)) return null;
+    return window.CT_TERM.safeLinkUrl(trimmed, { sessionId: opts.sessionId, sessionHost: opts.sessionHost });
+  }
+
+  function filePathFromHref(href) {
+    try {
+      const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+        ? window.location.origin
+        : 'https://localhost';
+      return new window.URL(href, origin).searchParams.get('path') || null;
+    } catch {
+      return null;
+    }
   }
 
   function fileHref(sessionId, filePath, line) {
@@ -81,190 +83,6 @@
   function chatMediaHref(sessionId, ref) {
     if (!sessionId || typeof ref !== 'string' || !ref.trim() || window.CT_TERM.hasControlChar(ref)) return null;
     return `/api/terms/${encodeURIComponent(sessionId)}/chat/media?ref=${encodeURIComponent(ref.trim())}`;
-  }
-
-  function hasNoScheme(cleaned) {
-    return !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(cleaned);
-  }
-
-  function matchesLocalExt(raw, re) {
-    if (typeof raw !== 'string') return false;
-    const trimmed = raw.trim();
-    return Boolean(trimmed && !window.CT_TERM.hasControlChar(trimmed) && hasNoScheme(trimmed) && re.test(trimmed));
-  }
-
-  function isImagePath(raw) {
-    return matchesLocalExt(raw, IMAGE_EXT_RE);
-  }
-
-  function isVideoPath(raw) {
-    return matchesLocalExt(raw, VIDEO_EXT_RE);
-  }
-
-  function isAudioPath(raw) {
-    return matchesLocalExt(raw, AUDIO_EXT_RE);
-  }
-
-  function isPdfPath(raw) {
-    return matchesLocalExt(raw, PDF_EXT_RE);
-  }
-
-  function mediaKindForPath(raw) {
-    if (isImagePath(raw)) return 'image';
-    if (isVideoPath(raw)) return 'video';
-    if (isAudioPath(raw)) return 'audio';
-    if (isPdfPath(raw)) return 'pdf';
-    if (matchesLocalExt(raw, DOC_EXT_RE)) return 'file';
-    return null;
-  }
-
-  function formatBytes(bytes) {
-    const n = Number(bytes);
-    if (!Number.isFinite(n) || n < 0) return '';
-    if (n < 1024) return `${Math.round(n)} B`;
-    if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KiB`;
-    return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
-  }
-
-  function normImgExt(mimeOrPath) {
-    const s = String(mimeOrPath || '').toLowerCase();
-    if (s.includes('png') || s.endsWith('.png')) return 'png';
-    if (s.includes('jpeg') || s.includes('jpg') || s.endsWith('.jpg') || s.endsWith('.jpeg')) return 'jpg';
-    if (s.includes('gif') || s.endsWith('.gif')) return 'gif';
-    if (s.includes('webp') || s.endsWith('.webp')) return 'webp';
-    if (s.endsWith('.svg')) return 'svg';
-    return '';
-  }
-
-  function kindSvg(doc, kind, cls) {
-    const svg = doc.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('aria-hidden', 'true');
-    if (cls) svg.setAttribute('class', cls);
-    const p = doc.createElementNS(SVG_NS, 'path');
-    p.setAttribute('d', MEDIA_ICONS[kind] || MEDIA_ICONS.file);
-    svg.append(p);
-    return svg;
-  }
-
-  function baseName(p) {
-    const parts = String(p || '').split('/');
-    return parts[parts.length - 1] || String(p || '');
-  }
-
-  function unescapeSingleQuoted(inner) {
-    return inner.replaceAll("'\\''", "'");
-  }
-
-  function extractUploadedImages(ev) {
-    const refItems = [];
-    const pathItems = [];
-    const seenRef = new Set();
-    const seenPath = new Set();
-    const pushRef = (item) => {
-      if (!item || typeof item.ref !== 'string' || !item.ref.trim() || seenRef.has(item.ref)) return;
-      seenRef.add(item.ref);
-      refItems.push({
-        ref: item.ref,
-        mime: typeof item.mime === 'string' ? item.mime : '',
-        size: Number.isFinite(item.size) ? item.size : null,
-        name: typeof item.name === 'string' ? item.name : '',
-        alt: (typeof item.name === 'string' && item.name) ? item.name : 'Image',
-        tooLarge: Boolean(item.tooLarge),
-        ext: normImgExt(item.mime || item.name),
-      });
-    };
-    const pushPath = (rawPath, alt, size) => {
-      if (!isImagePath(rawPath) || seenPath.has(rawPath)) return;
-      seenPath.add(rawPath);
-      pathItems.push({
-        path: rawPath,
-        alt: alt || baseName(rawPath),
-        size: Number.isFinite(size) ? size : null,
-        ext: normImgExt(rawPath),
-      });
-    };
-    const arrays = [ev && ev.attachments, ev && ev.images];
-    for (const arr of arrays) {
-      if (!Array.isArray(arr)) continue;
-      for (const item of arr) {
-        if (typeof item === 'string') pushPath(item, '', null);
-        else if (item && typeof item === 'object') {
-          if (typeof item.ref === 'string' && item.ref) pushRef(item);
-          else if (typeof item.path === 'string') {
-            pushPath(item.path, typeof item.name === 'string' ? item.name : '', item.size);
-          }
-        }
-      }
-    }
-    const text = typeof (ev && ev.text) === 'string' ? ev.text : '';
-    for (const m of text.matchAll(IMAGE_REF_RE)) {
-      pushPath(m[1].trim(), '', null);
-    }
-    for (const m of text.matchAll(QUOTED_ABS_PATH_RE)) {
-      const p = unescapeSingleQuoted(m[1]);
-      if (isImagePath(p)) pushPath(p, '', null);
-    }
-    for (const m of text.matchAll(BARE_ABS_IMG_RE)) {
-      pushPath(m[1], '', null);
-    }
-    if (!refItems.length) return pathItems;
-    // Deduplicate path copies of a pasted picture already present as a transcript ref.
-    const usedPathIdx = new Set();
-    for (const r of refItems) {
-      if (r.name) {
-        const matchIdx = pathItems.findIndex((p, idx) => !usedPathIdx.has(idx) && p.alt === r.name);
-        if (matchIdx >= 0) usedPathIdx.add(matchIdx);
-      }
-    }
-    for (const r of refItems) {
-      if (r.name) continue;
-      const matchIdx = pathItems.findIndex((p, idx) => !usedPathIdx.has(idx) && (!r.ext || p.ext === r.ext));
-      if (matchIdx >= 0) {
-        usedPathIdx.add(matchIdx);
-        r.alt = pathItems[matchIdx].alt;
-      }
-    }
-    const out = refItems.slice();
-    for (let i = 0; i < pathItems.length; i += 1) {
-      if (!usedPathIdx.has(i)) out.push(pathItems[i]);
-    }
-    return out;
-  }
-
-  function dedupedImageSets(imgs) {
-    const paths = new Set();
-    const names = new Set();
-    for (const im of imgs) {
-      if (!im) continue;
-      if (im.path) paths.add(im.path);
-      if (im.ref && im.alt && im.alt !== 'Image') names.add(im.alt);
-    }
-    return { paths, names };
-  }
-
-  function shouldSkipImage(filePath, opts) {
-    if (!filePath) return false;
-    if (opts.skipImagePaths && opts.skipImagePaths.has(filePath)) return true;
-    if (opts.skipImageNames && opts.skipImageNames.has(baseName(filePath))) return true;
-    return false;
-  }
-
-  function extractAttachedFiles(ev) {
-    const out = [];
-    const seen = new Set();
-    for (const arr of [ev && ev.attachments, ev && ev.files]) {
-      if (!Array.isArray(arr)) continue;
-      for (const item of arr) {
-        const rawPath = typeof item === 'string' ? item : (item && typeof item === 'object' ? item.path : null);
-        if (!rawPath || typeof rawPath !== 'string' || !hasNoScheme(rawPath.trim()) || isImagePath(rawPath) || seen.has(rawPath)) continue;
-        seen.add(rawPath);
-        const name = (item && typeof item === 'object' && typeof item.name === 'string' && item.name) || baseName(rawPath);
-        const size = (item && typeof item === 'object' && Number.isFinite(item.size)) ? item.size : null;
-        out.push({ path: rawPath, name, size, kind: mediaKindForPath(rawPath) || 'file' });
-      }
-    }
-    return out;
   }
 
   function copyCodeText(btn, text) {
@@ -294,6 +112,19 @@
     renderThinking,
     renderMeta,
     attachImageRefs,
+    IMAGE_EXT_RE,
+    isImagePath,
+    isVideoPath,
+    isAudioPath,
+    isPdfPath,
+    mediaKindForPath,
+    formatBytes,
+    kindSvg,
+    baseName,
+    extractUploadedImages,
+    dedupedImageSets,
+    shouldSkipImage,
+    extractAttachedFiles,
   } = RUN;
 
   function tooLargeText(size) {
@@ -622,14 +453,16 @@
             appendInline(doc, a.firstChild, label, innerOpts);
             node.append(a);
           } else {
-            const fm = opts.sessionId ? singleFileMatch(target) : null;
-            const href = fm ? fileHref(opts.sessionId, fm.filePath, fm.line) : null;
-            const mkind = fm ? mediaKindForPath(fm.filePath) : null;
+            const fileUrl = safeFileLinkUrl(target, opts);
+            const fm = !fileUrl && opts.sessionId ? singleFileMatch(target) : null;
+            const href = fileUrl || (fm ? fileHref(opts.sessionId, fm.filePath, fm.line) : null);
+            const filePath = fm ? fm.filePath : (fileUrl ? filePathFromHref(fileUrl) : null);
+            const mkind = filePath ? mediaKindForPath(filePath) : null;
             if (href && (mkind === 'video' || mkind === 'audio' || mkind === 'pdf' || mkind === 'file') && opts.inlineImages !== false) {
               node.append(buildMediaCard(doc, {
                 sessionId: opts.sessionId,
-                path: fm.filePath,
-                name: (typeof label === 'string' && label.trim()) ? label : baseName(fm.filePath),
+                path: filePath,
+                name: (typeof label === 'string' && label.trim()) ? label : baseName(filePath),
                 kind: mkind,
               }));
             } else if (href) {

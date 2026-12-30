@@ -613,3 +613,56 @@ test('question card and fold render safe links on their own line, escape HTML, s
     page.close();
   }
 });
+
+// Bug (#4575 D4 / E2): appendRichText() omitted sessionHost, so remote-host file://<host>/... links
+// in docked question bodies and choice descriptions fell back to plain text showing the raw address.
+test('docked question card renders remote-host file:// links using sessionHost without showing the address', async () => {
+  const prompt = {
+    id: 'claude:ask-remote',
+    rev: 1,
+    kind: 'question',
+    cli: 'claude',
+    title: 'Review',
+    command: '',
+    body: 'See [notes.txt](file://build-box/tmp/notes.txt)',
+    choices: [
+      { id: '1', label: 'Open', description: 'Check [spec.txt](file://build-box/tmp/spec.txt)' },
+      { id: '2', label: 'Skip', description: 'Ignore [bad.txt](file://other-box/tmp/bad.txt)' },
+    ],
+    multiSelect: false,
+    allowOther: false,
+  };
+  const { router } = makeRouter({
+    sessions: [sessionRow({ id: 'ct-remote', host: 'build-box' })],
+    getPrompt: () => prompt,
+  });
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: router,
+    setup: (w) => {
+      loadStatusAndLinks(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    await openChat(page, 'ct-remote');
+    const dock = page.doc.querySelector('.chat-prompt-dock');
+    const bodyLink = dock.querySelector('.chat-prompt-body a.chat-file-link[data-file-link="1"]');
+    assert.ok(bodyLink, 'question body must link matching remote-host file:// URL');
+    assert.equal(bodyLink.textContent, 'notes.txt');
+    assert.equal(bodyLink.getAttribute('href'), '/api/terms/ct-remote/file?path=%2Ftmp%2Fnotes.txt');
+    assert.equal(dock.querySelector('.chat-prompt-body').textContent.includes('file://'), false);
+
+    const opts = [...dock.querySelectorAll('.chat-prompt-opt')];
+    const descLink = opts[0].querySelector('.chat-prompt-opt-desc a.chat-file-link[data-file-link="1"]');
+    assert.ok(descLink, 'choice description must link matching remote-host file:// URL');
+    assert.equal(descLink.textContent, 'spec.txt');
+    assert.equal(descLink.getAttribute('href'), '/api/terms/ct-remote/file?path=%2Ftmp%2Fspec.txt');
+    assert.equal(opts[0].querySelector('.chat-prompt-opt-desc').textContent.includes('file://'), false);
+
+    assert.equal(opts[1].querySelector('.chat-prompt-opt-desc a'), null, 'non-matching host must remain plain text');
+    assert.match(opts[1].querySelector('.chat-prompt-opt-desc').textContent, /bad\.txt \(file:\/\/other-box\/tmp\/bad\.txt\)/);
+  } finally {
+    page.close();
+  }
+});

@@ -37,6 +37,7 @@
       entry.programDoneAt = '';
     }
     entry.programStatus = next;
+    entry.programStatusSeq = (entry.programStatusSeq || 0) + 1;
     window.DASH_TERM_STATUS.syncActivity(ctx.state);
     refreshMarkers(ctx, session, entry);
   }
@@ -166,18 +167,27 @@
     const { state } = ctx;
     const resolve = window.CT_TERM_STATUS.resolveSessionAgentStatus;
     const changed = [];
+    const stampChanged = [];
     for (const session of state.sessions) {
       const entry = state.tabs.get(session.id);
       const status = effectiveStatus(session, entry);
       const before = resolve(session, entry, status);
+      const beforeUpdatedAt = session.agentUpdatedAt;
+      const beforeDoneAt = session.agentDoneAt;
       const row = rows.get(session.id);
       for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentNote', 'agentPaneIndex', 'paneCount', 'agentSource']) {
         session[key] = row[key];
       }
       if (!sameProgramStatus(before, resolve(session, entry, status))) changed.push([session, entry]);
+      else if (entry && (beforeUpdatedAt !== session.agentUpdatedAt || beforeDoneAt !== session.agentDoneAt)) {
+        stampChanged.push(entry);
+      }
     }
     if (changed.length) window.DASH_TERM_STATUS.syncActivity(state);
     for (const [session, entry] of changed) refreshMarkers(ctx, session, entry);
+    if (typeof ctx.actions.onAgentStateChange === 'function') {
+      for (const entry of stampChanged) ctx.actions.onAgentStateChange(entry);
+    }
   }
 
   function setEntryProgress(ctx, entry, progress) {

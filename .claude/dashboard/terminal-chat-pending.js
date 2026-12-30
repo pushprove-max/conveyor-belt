@@ -182,7 +182,50 @@
     return true;
   }
 
+  const SEND_WORKING_WINDOW_MS = 10000;
+
+  function parseStateMs(iso) {
+    if (typeof iso !== 'string' || !iso) return NaN;
+    return Date.parse(iso);
+  }
+
+  function createSendWorking(nowMs, programStatusSeq, windowMs = SEND_WORKING_WINDOW_MS) {
+    const sentAt = Number.isFinite(nowMs) ? nowMs : 0;
+    const seq = Number.isFinite(programStatusSeq) ? programStatusSeq : 0;
+    return { sentAt, until: sentAt + windowMs, programStatusSeq: seq, timer: null };
+  }
+
+  function isSendWorkingActive(chat, nowMs) {
+    const sw = chat && chat.sendWorking;
+    if (!sw) return false;
+    const now = Number.isFinite(nowMs) ? nowMs : 0;
+    return now < sw.until;
+  }
+
+  function isStateNewerThanSend(sendWorking, session, entry) {
+    if (!sendWorking) return false;
+    const curSeq = entry && Number.isFinite(entry.programStatusSeq) ? entry.programStatusSeq : 0;
+    if (curSeq > sendWorking.programStatusSeq) return true;
+    const updatedMs = parseStateMs(session && session.agentUpdatedAt);
+    if (Number.isFinite(updatedMs) && updatedMs > sendWorking.sentAt) return true;
+    const doneMs = parseStateMs(session && session.agentDoneAt);
+    return Number.isFinite(doneMs) && doneMs > sendWorking.sentAt;
+  }
+
+  function clearSendWorkingState(chat, clearTimerFn) {
+    if (!chat || !chat.sendWorking) return false;
+    const timer = chat.sendWorking.timer;
+    chat.sendWorking = null;
+    if (timer !== null && typeof clearTimerFn === 'function') clearTimerFn(timer);
+    return true;
+  }
+
   window.DASH_TERM_CHAT_PENDING = Object.freeze({
+    SEND_WORKING_WINDOW_MS,
+    createSendWorking,
+    isSendWorkingActive,
+    isStateNewerThanSend,
+    clearSendWorkingState,
     normalizeUserTextForMatch,
     eventHasMedia,
     eventHasAttachmentPath,

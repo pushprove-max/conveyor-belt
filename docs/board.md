@@ -469,13 +469,17 @@ shows the host name, **remote** or **local**.
   the error line shows.
 - While the agent works, the composer swaps **Send** for **Queue** and shows **Stop** on touch screens or
   **Stop (Esc)** on desktop (which sends
-  `POST /api/terms/<id>/chat/stop`). You can queue more than one follow-up message; each row shows in order with
+  `POST /api/terms/<id>/chat/stop`). Right after a send is accepted, Chat treats the agent as working until the Board
+  reports a newer state, for up to 10 seconds, so **Queue** shows right away and a second message goes into the queue.
+  You can queue more than one follow-up message; each row shows in order with
   **Edit** (**Save** or **Cancel**), **Send now** to send that row right away, and **×** to remove it. With more than
   three rows, the queue scrolls inside. **Edit** grows with the text up to 8 lines (then scrolls inside) and puts the
   cursor at the end; on a phone it uses full width with 16 px text and **Save** and **Cancel** below it. When the agent
   settles to idle or done, the first queued message sends once automatically; a message open in **Edit** pauses the
   queue there until **Save** or **Cancel**. While messages wait and the agent is idle, new messages from the text box
   join the end of the queue so the order holds. If a queued send fails, the message returns to its place with the error.
+- A Markdown link to a `file://` address shows its label as a link to that file through the terminal file route, with
+  no address visible.
 - When an agent asks for tool permission, poses a question, or opens a non-Claude Foreman picker, Chat docks a card
   directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional

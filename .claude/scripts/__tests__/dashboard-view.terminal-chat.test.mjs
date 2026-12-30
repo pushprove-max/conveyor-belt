@@ -1716,6 +1716,11 @@ test('composer grows to 8 lines, caps at 40% visualViewport and scrolls, keeps t
     assert.equal(input.style.height, '', 'after send, box returns to first height');
     assert.equal(input.style.overflowY, 'hidden');
 
+    // Emit a newer idle state after the accepted send so Cmd+Enter sends instead of queuing.
+    page.sockets[0].open();
+    page.adapters[0].emitProgramStatus({ state: 'idle', label: 'done' });
+    await settle();
+
     // Desktop Enter sends and Shift+Enter does not; Ctrl+Enter and Cmd+Enter also send; Stop shows (Esc).
     assert.equal(input.getAttribute('enterkeyhint'), null);
     assert.equal(doc.querySelector('.chat-stop-btn').textContent, 'Stop (Esc)');
@@ -1804,6 +1809,11 @@ test('touch screen Enter inserts newline, Send/Ctrl+Enter/Cmd+Enter send, plain 
     await settle();
     assert.deepEqual(sent, [{ text: 'first\nsecond', attachments: [], paneId: '%8' }]);
 
+    // Emit a newer idle state (working -> idle) so Ctrl+Enter sends instead of queuing.
+    page.adapters[0].emitProgramStatus({ state: 'working', label: 'working' });
+    page.adapters[0].emitProgramStatus({ state: 'idle', label: 'done' });
+    await settle();
+
     // Ctrl+Enter sends on touch even with IME guard intact.
     input.value = 'ctrl\nmsg';
     input.dispatchEvent(new w.Event('input', { bubbles: true }));
@@ -1816,6 +1826,11 @@ test('touch screen Enter inserts newline, Send/Ctrl+Enter/Cmd+Enter send, plain 
     await settle();
     assert.equal(ctrlEnter.defaultPrevented, true);
     assert.deepEqual(sent[1], { text: 'ctrl\nmsg', attachments: [], paneId: '%8' });
+
+    // Emit a newer idle state (working -> idle) so Cmd+Enter sends instead of queuing.
+    page.adapters[0].emitProgramStatus({ state: 'working', label: 'working' });
+    page.adapters[0].emitProgramStatus({ state: 'idle', label: 'done' });
+    await settle();
 
     // Cmd+Enter also sends on touch.
     input.value = 'cmd\nmsg';
@@ -2478,7 +2493,9 @@ test('Send shows a dimmed bubble before the server replies, polls every 0.5 s (m
     // Poll with empty events keeps pending bubble and schedules 500 ms polls (capped at 20).
     let fastPolls = 0;
     for (let i = 0; i < 24; i += 1) {
-      const pending = timers.timers.find((t) => !t.cleared && !t.ran);
+      const pending = timers.timers
+        .filter((t) => !t.cleared && !t.ran)
+        .sort((a, b) => a.ms - b.ms)[0];
       if (!pending) break;
       if (pending.ms === 500) fastPolls += 1;
       timers.flush(pending.ms);
@@ -2488,6 +2505,11 @@ test('Send shows a dimmed bubble before the server replies, polls every 0.5 s (m
     assert.equal(fastPolls, 20, 'fast polling must cap at 20 polls (10 s) when message does not arrive');
     const lastTimer = [...timers.timers].reverse().find((t) => !t.cleared && !t.ran);
     assert.equal(lastTimer.ms, 5000, 'after 20 fast polls, normal idle poll pace must resume');
+
+    // In real time, 20 x 0.5 s fast polls plus 4 x 5 s idle polls exceeds the 10 s post-send working window.
+    for (const t of timers.timers) {
+      if (!t.cleared && !t.ran && t.ms === 10000) { t.ran = true; t.fn(); }
+    }
 
     // Now the matching message arrives with CLI wrappers; it replaces the pending bubble with never two.
     emitNext = [{ id: 'u1', kind: 'user', rev: 1, text: '<system-reminder>meta</system-reminder>\nok' }];
@@ -3523,6 +3545,321 @@ test('normalized multiline Claude transcript replaces matching pending sent bubb
     assert.equal(bubbles[0].dataset.evId, 'p1:0');
     assert.ok(bubbles[0].textContent.includes('line 1') && bubbles[0].textContent.includes('line 3'));
     assert.equal(bubbles[0].textContent.includes('pasted_content'), false, 'must not show pasted_content tags');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4575 D4): Markdown file:// links passed {} to safeLinkUrl so they fell through
+// to plain text showing the full file:// address instead of a link through the terminal file route.
+test('Markdown file:// links render label through terminal file route without showing the address', async () => {
+  const sessions = [sessionRow({ id: 'ct-file', cli: 'antigravity', label: 'agy', host: 'my-host.local', agentState: 'idle' })];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({
+      sessions,
+      chatReplies: [{
+        source: 'antigravity',
+        paneId: '%1',
+        cursor: 'c1',
+        reset: false,
+        events: [{
+          id: 'a1',
+          kind: 'assistant',
+          rev: 1,
+          text: 'See [notes.txt](file:///tmp/notes.txt) and [spec.pdf](file:///tmp/spec.pdf).\n\n| File |\n| --- |\n| [notes.txt](file:///tmp/notes.txt) |',
+        }],
+      }],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-file"]').click();
+    await settle();
+    await settle();
+    const stream = doc.querySelector('.chat-stream');
+    const links = [...stream.querySelectorAll('a.chat-file-link[data-file-link="1"]:not(.chat-media-open)')];
+    assert.equal(links.length, 2, 'paragraph and table cell must both render file links');
+    for (const a of links) {
+      assert.equal(a.textContent, 'notes.txt');
+      assert.equal(a.getAttribute('href'), '/api/terms/ct-file/file?path=%2Ftmp%2Fnotes.txt');
+    }
+    const pdfCard = stream.querySelector('.chat-media-card.is-pdf');
+    assert.ok(pdfCard, 'file:// PDF link must render a PDF media card');
+    assert.match(pdfCard.textContent, /spec\.pdf/);
+    assert.equal(pdfCard.querySelector('a.chat-media-open').getAttribute('href'), '/api/terms/ct-file/file?path=%2Ftmp%2Fspec.pdf');
+    assert.equal(stream.textContent.includes('file://'), false, 'visible text must not contain raw file:// address');
+
+    // Host check: matching sessionHost links; different host stays plain text.
+    const md = w.DASH_TERM_CHAT_MD;
+    const okHost = md.renderMarkdown(doc, '[notes.txt](file://my-host.local/tmp/notes.txt)', { sessionId: 'ct-file', sessionHost: 'my-host.local' });
+    const okLink = okHost.querySelector('a.chat-file-link[data-file-link="1"]');
+    assert.ok(okLink);
+    assert.equal(okLink.textContent, 'notes.txt');
+    assert.equal(okLink.getAttribute('href'), '/api/terms/ct-file/file?path=%2Ftmp%2Fnotes.txt');
+    assert.equal(okHost.textContent.includes('file://'), false);
+
+    const badHost = md.renderMarkdown(doc, '[notes.txt](file://other-host.local/tmp/notes.txt)', { sessionId: 'ct-file', sessionHost: 'my-host.local' });
+    assert.equal(badHost.querySelector('a'), null);
+    assert.match(badHost.textContent, /notes\.txt \(file:\/\/other-host\.local\/tmp\/notes\.txt\)/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4575 D5): after Send was accepted while agentState was still idle,
+// the button stayed Send until the next /api/terms?state=1 poll and a second message was sent immediately.
+test('accepted send immediately swaps Send to Queue and queues a second submission before the next state poll', async () => {
+  const sent = [];
+  let statePolls = 0;
+  let timers;
+  const sessions = [sessionRow({ id: 'ct-imm', cli: 'claude', label: 'imm', agentState: 'idle', agentUpdatedAt: '2026-12-30T14:00:05Z' })];
+  const baseRouter = makeInteractiveChatRouter({
+    sessions,
+    chatReplies: [{ source: 'claude', paneId: '%2', cursor: 'c1', reset: false, events: [] }],
+    onSend: (_url, body) => {
+      sent.push(body);
+      return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%2' });
+    },
+  });
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms?state=1') {
+        statePolls += 1;
+        return jsonResp({ unlocked: true, sessions });
+      }
+      return baseRouter(url, opts);
+    },
+    setup: (w) => {
+      loadLinksHelper(w);
+      timers = installFakeTimers(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-imm"]').click();
+    await settle();
+    await settle();
+    // Mark socket connected so entry.status === 'connected' (healthy === true), matching a live Chat tab.
+    page.sockets[0].open();
+    await settle();
+    const submitBtn = doc.querySelector('.chat-submit-btn');
+    const stopBtn = doc.querySelector('.chat-stop-btn');
+    const input = doc.querySelector('.chat-input');
+    assert.equal(submitBtn.textContent, 'Send');
+    assert.equal(stopBtn.hidden, true);
+    assert.equal(statePolls, 0);
+
+    input.value = 'first message';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    submitBtn.click();
+    await settle();
+    await settle();
+
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].text, 'first message');
+    assert.equal(statePolls, 0, 'no state poll has fired yet');
+    assert.equal(submitBtn.textContent, 'Queue', 'button must swap to Queue right after accepted send');
+    assert.equal(stopBtn.hidden, false, 'Stop button must show during temporary working state');
+
+    input.value = 'second message';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    submitBtn.click();
+    await settle();
+    await settle();
+
+    assert.equal(sent.length, 1, 'second submission before next state poll must enter the queue');
+    assert.equal(doc.querySelector('.chat-queue').hidden, false);
+    assert.match(doc.querySelector('.chat-queue-text').textContent, /second message/);
+
+    // Connected chat poll (500 ms) and Edit->Cancel must not auto-send the queued follow-up during sendWorking.
+    timers.flush(500);
+    await settle();
+    await settle();
+    assert.equal(sent.length, 1, '500 ms chat poll on a connected tab must not auto-send queued message');
+    doc.querySelector('.chat-queue-edit').click();
+    doc.querySelector('.chat-queue-edit-cancel').click();
+    await settle();
+    await settle();
+    assert.equal(sent.length, 1, 'exiting queue edit during sendWorking must not auto-send queued message');
+    assert.equal(doc.querySelector('.chat-queue').hidden, false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4575 D5): stale pre-send state cleared temporary working state, a newer Board state
+// with the same agentState failed to take precedence, or the 10 s expiry failed / falsely fired turn-end logic.
+test('temporary post-send working state ignores pre-send reports, yields to newer Board state, and expires at 10 seconds', async () => {
+  const sent = [];
+  let failSend = false;
+  let clock;
+  const startMs = Date.parse('2026-12-30T14:00:10.000Z');
+  let polledSession = sessionRow({
+    id: 'ct-clk',
+    cli: 'claude',
+    label: 'clk',
+    agentState: 'idle',
+    agentUpdatedAt: '2026-12-30T14:00:05Z',
+  });
+  const baseRouter = makeInteractiveChatRouter({
+    sessions: [polledSession],
+    chatReplies: [{ source: 'claude', paneId: '%3', cursor: 'c1', reset: false, events: [] }],
+    onSend: (_url, body) => {
+      if (failSend) return jsonResp({ ok: false, submitted: false, reason: 'busy' });
+      sent.push(body);
+      return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%3' });
+    },
+  });
+
+  function installFakeClock(w, initialMs) {
+    let now = initialMs;
+    let nextId = 1;
+    const tasks = [];
+    w.Date.now = () => now;
+    w.setTimeout = (fn, ms = 0) => {
+      const id = nextId++;
+      tasks.push({ id, fn, due: now + Number(ms), interval: 0, cleared: false });
+      return id;
+    };
+    w.clearTimeout = (id) => {
+      const rec = tasks.find((t) => t.id === id);
+      if (rec) rec.cleared = true;
+    };
+    w.setInterval = (fn, ms = 0) => {
+      const step = Math.max(1, Number(ms));
+      const id = nextId++;
+      tasks.push({ id, fn, due: now + step, interval: step, cleared: false });
+      return id;
+    };
+    w.clearInterval = (id) => {
+      const rec = tasks.find((t) => t.id === id);
+      if (rec) rec.cleared = true;
+    };
+    return {
+      get now() { return now; },
+      async advance(ms) {
+        const target = now + ms;
+        while (true) {
+          let earliest = null;
+          for (const t of tasks) {
+            if (t.cleared || t.due > target) continue;
+            if (!earliest || t.due < earliest.due) earliest = t;
+          }
+          if (!earliest) break;
+          now = earliest.due;
+          if (earliest.interval > 0) earliest.due += earliest.interval;
+          else earliest.cleared = true;
+          earliest.fn();
+          await settle();
+          await settle();
+        }
+        now = target;
+        await settle();
+        await settle();
+      },
+    };
+  }
+
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms?state=1') {
+        return jsonResp({ unlocked: true, sessions: [{ ...polledSession }] });
+      }
+      return baseRouter(url, opts);
+    },
+    setup: (w) => {
+      loadLinksHelper(w);
+      clock = installFakeClock(w, startMs);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-clk"]').click();
+    await settle();
+    await settle();
+    // Mark socket connected so entry.status === 'connected' (healthy === true), matching a live Chat tab.
+    page.sockets[0].open();
+    await settle();
+    const submitBtn = doc.querySelector('.chat-submit-btn');
+    const stopBtn = doc.querySelector('.chat-stop-btn');
+    const input = doc.querySelector('.chat-input');
+    const sendText = async (text) => {
+      input.value = text;
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      submitBtn.click();
+      await settle();
+      await settle();
+    };
+
+    // Advance 2s to 14:00:12.000Z so the 5s state polls (at :15Z and :20Z) both fall inside the 10s window.
+    await clock.advance(2000);
+    await sendText('one');
+    assert.equal(submitBtn.textContent, 'Queue');
+    assert.equal(stopBtn.hidden, false);
+
+    // State report from before the send (14:00:11Z) cannot clear temporary working state.
+    polledSession = { ...polledSession, agentState: 'idle', agentUpdatedAt: '2026-12-30T14:00:11Z' };
+    await clock.advance(3000); // 14:00:15Z poll
+    assert.equal(submitBtn.textContent, 'Queue', 'pre-send report must not clear working state');
+    assert.equal(stopBtn.hidden, false);
+
+    // Same-second report (14:00:12Z) also cannot prove it is newer than the send.
+    polledSession = { ...polledSession, agentState: 'idle', agentUpdatedAt: '2026-12-30T14:00:12Z' };
+    await clock.advance(5000); // 14:00:20Z poll
+    assert.equal(submitBtn.textContent, 'Queue', 'same-second report must not clear working state');
+    assert.equal(stopBtn.hidden, false);
+
+    // Wait remaining 2s to 14:00:22Z (10s after 'one'): temporary working state expires.
+    await clock.advance(2000);
+    assert.equal(stopBtn.hidden, true, 'temporary working state must expire after 10 seconds');
+    assert.equal(submitBtn.textContent, 'Send', 'button must revert to Send when temporary state expires');
+
+    // Send 'two' at 14:00:22Z, queue 'three', then deliver a newer idle report (14:00:23Z) at 14:00:25Z.
+    await sendText('two');
+    assert.equal(submitBtn.textContent, 'Queue');
+    assert.equal(stopBtn.hidden, false);
+    await sendText('three');
+    assert.equal(sent.length, 2);
+    polledSession = { ...polledSession, agentState: 'idle', agentUpdatedAt: '2026-12-30T14:00:23Z' };
+    await clock.advance(3000); // 14:00:25Z poll
+    assert.equal(stopBtn.hidden, true, 'newer idle Board state must clear temporary working state');
+    assert.equal(submitBtn.textContent, 'Queue', 'button stays Queue while a follow-up remains queued');
+    doc.querySelector('.chat-queue-cancel').click();
+    assert.equal(submitBtn.textContent, 'Send');
+
+    // Failed send must not activate temporary working state.
+    failSend = true;
+    await sendText('fail-me');
+    assert.equal(submitBtn.textContent, 'Send');
+    assert.equal(stopBtn.hidden, true);
+    failSend = false;
+
+    // Expiry check at 14:00:25Z: send 'four', queue 'five', keep reports stale; expires at exactly 10 s.
+    polledSession = { ...polledSession, agentState: 'idle', agentUpdatedAt: '2026-12-30T14:00:23Z' };
+    await sendText('four');
+    assert.equal(submitBtn.textContent, 'Queue');
+    assert.equal(stopBtn.hidden, false);
+    await sendText('five');
+    assert.equal(sent.length, 3);
+    await clock.advance(9999);
+    assert.equal(stopBtn.hidden, false, 'temporary working state must remain active at 9,999 ms');
+    await clock.advance(1);
+    assert.equal(stopBtn.hidden, true, 'temporary working state must expire at 10,000 ms');
+    assert.equal(sent.length, 3, 'expiry must not falsely trigger auto-send of queued follow-up');
+    await clock.advance(5000);
+    assert.equal(sent.length, 3, 'stale idle poll after 10 s expiry must not falsely auto-send queued follow-up');
+    assert.ok(doc.querySelector('.chat-ububble-pending'), 'expiry must not clear unmatched pending bubble');
+    doc.querySelector('.chat-queue-cancel').click();
+    assert.equal(submitBtn.textContent, 'Send', 'button reverts to Send after expiry with empty queue');
   } finally {
     page.close();
   }

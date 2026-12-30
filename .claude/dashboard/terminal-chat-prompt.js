@@ -33,8 +33,8 @@
     return chars.length > maxLen ? chars.slice(0, maxLen).join('') : joined;
   }
 
-  function appendRichText(parent, text, sessionId) {
-    parent.append(window.DASH_TERM_CHAT_MD.renderMarkdown(document, text, { sessionId, inlineImages: false }));
+  function appendRichText(parent, text, sessionId, sessionHost) {
+    parent.append(window.DASH_TERM_CHAT_MD.renderMarkdown(document, text, { sessionId, sessionHost, inlineImages: false }));
   }
 
   function normalizeClientPrompt(raw) {
@@ -290,7 +290,8 @@
       card.setAttribute('aria-label', 'Waiting for input in terminal');
       card.append(h(document, 'strong', 'chat-prompt-title', 'Waiting for input in TUI'));
       const bodyEl = h(document, 'div', 'chat-prompt-muted');
-      if (prompt.body) appendRichText(bodyEl, prompt.body, entry.id);
+      const session = sessionOf(entry.id);
+      if (prompt.body) appendRichText(bodyEl, prompt.body, entry.id, session && session.host);
       else bodyEl.textContent = 'This program opened a custom interactive menu.';
       card.append(bodyEl);
       const termBtn = makeTerminalBtn('tbtn btn-pri chat-prompt-term-btn is-full');
@@ -383,9 +384,11 @@
         head.append(h(document, 'span', 'chat-prompt-meta', prompt.multiSelect ? 'Select all that apply' : `Keys 1–${n} or tap`));
       }
       card.append(head);
+      const session = sessionOf(entry.id);
+      const sessionHost = session && session.host;
       if (prompt.body) {
         const bodyEl = h(document, 'div', 'chat-prompt-body');
-        appendRichText(bodyEl, prompt.body, entry.id);
+        appendRichText(bodyEl, prompt.body, entry.id, sessionHost);
         card.append(bodyEl);
       }
 
@@ -409,7 +412,7 @@
         if (c.description) {
           const desc = h(document, 'div', 'chat-prompt-opt-desc');
           desc.id = `chat-prompt-opt-desc-${(optDescSeq += 1)}`;
-          appendRichText(desc, c.description, entry.id);
+          appendRichText(desc, c.description, entry.id, sessionHost);
           btn.setAttribute('aria-describedby', desc.id);
           row.append(desc);
         }
