@@ -20,8 +20,31 @@ _STRIP_SENTINEL_RE = re.compile(r'^__cv_b64__:([0-9]+):([0-2])$')
 _B64_BYTES = frozenset(b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=')
 _WS_BYTES = frozenset(b' \t\r\n')
 _DATA_URI_HEAD_RE = re.compile(rb'^data:(image/(?:png|jpeg|jpg|gif|webp));base64,', re.IGNORECASE)
+_IMAGE_DIMS_LINE_RE = re.compile(r'^[ \t]*\[Image:[^\r\n\]]*\bMultiply coordinates by\b[^\r\n\]]*\][ \t]*$', re.IGNORECASE)
+_IMG_PATH_RE = re.compile(r'^(?:/|~/)|\.(?:png|jpe?g|gif|webp|svg)$', re.IGNORECASE)
 _STRIP_CHUNK = 64 * 1024
 _READ_IMG_LINE_CAP = 96 * 1024 * 1024
+
+
+def strip_image_dims_lines(text):
+    """Omit standalone CLI image dimension notices containing 'Multiply coordinates by'."""
+    if not isinstance(text, str) or 'multiply coordinates by' not in text.lower():
+        return text
+    lines = text.splitlines()
+    kept = [ln for ln in lines if not _IMAGE_DIMS_LINE_RE.match(ln)]
+    return text if len(kept) == len(lines) else re.sub(r'\n{3,}', '\n\n', '\n'.join(kept))
+
+
+def image_path_obj(raw):
+    """Validate and shape a local image path into {'path', 'name'}, or None if unsafe/invalid."""
+    if not isinstance(raw, str):
+        return None
+    p = raw.strip()
+    if not p or p.startswith('//') or '..' in p.split('/') or not _IMG_PATH_RE.search(p):
+        return None
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in p):
+        return None
+    return {'path': p, 'name': os.path.basename(p) or p}
 
 
 def _effective_max_bytes(max_bytes=None):
@@ -325,6 +348,9 @@ def _record_has_real_stripped_images(stripped_bytes):
     if isinstance(msg, dict):
         _consume_list(msg.get('content'), 'c')
     _consume_list(rec.get('content'), 'c')
+    att = rec.get('attachment')
+    if isinstance(att, dict) and att.get('type') == 'queued_command':
+        _consume_list(att.get('prompt'), 'c')
     payload = rec.get('payload')
     if isinstance(payload, dict):
         _consume_list(payload.get('content'), 'c')
@@ -535,8 +561,12 @@ def _select_jsonl_block(rec, source, sel):
     except ValueError:
         return None
     if source == 'claude':
-        msg = rec.get('message')
-        content = msg.get('content') if isinstance(msg, dict) else rec.get('content')
+        if rec.get('type') == 'attachment':
+            att = rec.get('attachment')
+            content = att.get('prompt') if isinstance(att, dict) and att.get('type') == 'queued_command' else None
+        else:
+            msg = rec.get('message')
+            content = msg.get('content') if isinstance(msg, dict) else rec.get('content')
         if not isinstance(content, list) or idxs[0] >= len(content):
             return None
         blk = content[idxs[0]]

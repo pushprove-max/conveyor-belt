@@ -29,6 +29,7 @@ from dashboard_server_term_chat_media import (
     src_tag,
     strip_oversized_image_data,
 )
+from dashboard_server_term_chat_media import image_path_obj as _image_path_obj
 from dashboard_server_term_chat_msg import (
     TERM_CHAT_MAX_BYTES,
     _append_user_text,
@@ -52,6 +53,7 @@ from dashboard_server_term_chat_msg import (
     _safe_session_id,
     _scan_jsonl_complete_eof,
     _text_from_blocks,
+    _tool_output_text,
     _touch_origin,
     _valid_file_cursor,
     open_validated_regular,
@@ -192,23 +194,48 @@ def _normalize_claude(records, oversized, *, file_id='', max_media_bytes=None, o
         rtype, ts = rec.get('type'), _iso_ts(rec.get('timestamp'))
         uid = rec.get('uuid') or rec.get('id') or f'line-{start}'
         okind, is_meta = _origin_kind(rec), bool(rec.get('isMeta'))
-        if rtype in ('user', 'assistant'):
+        is_queued, queued_human, inlined_imgs = False, False, []
+        if rtype == 'queue-operation':
+            continue
+        if rtype == 'attachment':
+            att = rec.get('attachment')
+            if not isinstance(att, dict) or att.get('type') != 'queued_command':
+                continue
+            rtype, content, is_queued = 'user', att.get('prompt'), True
+            okind = _origin_kind(rec, att)
+            is_meta = bool(att.get('isMeta') or rec.get('isMeta') or okind != 'human')
+            queued_human = not is_meta
+            if queued_human and isinstance(att.get('inlinedImagePaths'), list):
+                inlined_imgs = [im for p in att['inlinedImagePaths'] if (im := _image_path_obj(p))]
+        elif rtype in ('user', 'assistant'):
             msg = rec.get('message')
             content = msg.get('content') if isinstance(msg, dict) else rec.get('content')
+        if rtype in ('user', 'assistant'):
             if isinstance(content, str):
                 if rtype == 'user':
-                    _touch_origin(origins, _append_user_text(events, f'{uid}:0', ts, content, origin_kind=okind, is_meta=is_meta, source='claude'), start)
+                    target_ev = _touch_origin(origins, _append_user_text(events, f'{uid}:0', ts, content, origin_kind=okind,
+                                              is_meta=is_meta, source='claude', new_user=queued_human), start)
+                    if inlined_imgs:
+                        _touch_origin(origins, _attach_record_images(events, f'{uid}:img', ts, 'user', inlined_imgs,
+                                      target=target_ev, new_user=queued_human), start)
                 else:
                     events.append({'id': f'{uid}:0', 'kind': rtype, 'rev': 1, 'role': rtype, 'ts': ts, 'text': content})
             elif isinstance(content, list):
-                rec_imgs, target_ev = [], None
+                rec_imgs, target_ev, queued_texts, first_text_idx = [], None, [], None
                 for idx, block in enumerate(content):
                     if not isinstance(block, dict):
                         continue
                     btype = block.get('type')
                     if btype == 'text':
-                        if rtype == 'user':
-                            target_ev = _touch_origin(origins, _append_user_text(events, f'{uid}:{idx}', ts, block.get('text', ''), origin_kind=okind, is_meta=is_meta, source='claude'), start) or target_ev
+                        if queued_human:
+                            raw_t = block.get('text', '')
+                            if isinstance(raw_t, str) and raw_t.strip():
+                                if first_text_idx is None:
+                                    first_text_idx = idx
+                                queued_texts.append(raw_t)
+                        elif rtype == 'user':
+                            target_ev = _touch_origin(origins, _append_user_text(events, f'{uid}:{idx}', ts, block.get('text', ''),
+                                                      origin_kind=okind, is_meta=is_meta, source='claude'), start) or target_ev
                         else:
                             target_ev = {'id': f'{uid}:{idx}', 'kind': rtype, 'rev': 1, 'role': rtype, 'ts': ts, 'text': block.get('text', '')}
                             events.append(target_ev)
@@ -216,11 +243,11 @@ def _normalize_claude(records, oversized, *, file_id='', max_media_bytes=None, o
                         desc = extract_content_image(start, tag, idx, block, max_bytes=max_media_bytes)
                         if desc:
                             rec_imgs.append(desc)
-                    elif rtype == 'user' and btype == 'tool_result':
+                    elif rtype == 'user' and not is_queued and btype == 'tool_result':
                         call_id = block.get('tool_use_id') or f'{uid}:{idx}'
                         t_imgs = extract_tool_result_images(start, tag, idx, block.get('content'), max_bytes=max_media_bytes)
                         _touch_origin(origins, _merge_tool_event(events, by_id, call_id, ts=ts,
-                                          output=_text_from_blocks(block.get('content')),
+                                          output=_tool_output_text(block.get('content')),
                                           is_error=bool(block.get('is_error')), rev=2, images=t_imgs), start)
                     elif rtype == 'assistant' and btype == 'thinking':
                         events.append({'id': f'{uid}:{idx}', 'kind': 'thinking', 'rev': 1, 'role': 'assistant',
@@ -233,7 +260,15 @@ def _normalize_claude(records, oversized, *, file_id='', max_media_bytes=None, o
                             events.append(_prompt_ev(call_id, ts, name, qtext, questions=qs))
                         else:
                             _touch_origin(origins, _merge_tool_event(events, by_id, call_id, ts=ts, tool=name, tool_input=tin, rev=1), start)
-                _touch_origin(origins, _attach_record_images(events, f'{uid}:img', ts, rtype, rec_imgs, target=target_ev), start)
+                if queued_human and queued_texts:
+                    target_ev = _touch_origin(origins, _append_user_text(events, f'{uid}:{first_text_idx}', ts, '\n'.join(queued_texts),
+                                              origin_kind=okind, is_meta=is_meta, source='claude', new_user=True), start) or target_ev
+                if inlined_imgs:
+                    rec_imgs.extend(inlined_imgs)
+                _touch_origin(origins, _attach_record_images(events, f'{uid}:img', ts, rtype, rec_imgs,
+                              target=target_ev, new_user=queued_human), start)
+            elif inlined_imgs:
+                _touch_origin(origins, _attach_record_images(events, f'{uid}:img', ts, 'user', inlined_imgs, new_user=True), start)
         elif rtype in ('system', 'summary'):
             text = rec.get('summary') or rec.get('message') or rec.get('content') or ''
             if isinstance(text, dict):
@@ -247,7 +282,7 @@ def _normalize_claude(records, oversized, *, file_id='', max_media_bytes=None, o
 
 
 def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_media_bytes=None, origins=None):
-    events, by_id, seen_text, tag = [], {}, set(), src_tag('codex', file_id)
+    events, by_id, seen_ev, seen_ri, tag = [], {}, {}, {}, src_tag('codex', file_id)
     over_pairs = sorted(zip((s for s, _ in oversized), _oversized_events(oversized)), key=lambda x: x[0])
     over_idx = 0
     for start, raw in records:
@@ -269,7 +304,8 @@ def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_m
         elif rtype == 'event_msg':
             ptype = payload.get('type')
             if ptype == 'task_started':
-                seen_text.clear()
+                seen_ev.clear()
+                seen_ri.clear()
                 continue
             mapping = {'user_message': ('user', 'user', 'message'),
                        'agent_message': ('assistant', 'assistant', 'message'),
@@ -281,8 +317,10 @@ def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_m
                            and (d := extract_content_image(start, tag, i, im, prefix='i', max_bytes=max_media_bytes))]
                 key = (kind, text.strip())
                 target_ev = None
-                if text and key not in seen_text:
-                    seen_text.add(key)
+                if text and seen_ri.get(key, 0) > 0:
+                    seen_ri[key] -= 1
+                elif text:
+                    seen_ev[key] = seen_ev.get(key, 0) + 1
                     if kind == 'user':
                         target_ev = _touch_origin(origins, _append_user_text(events, f'codex:u:{start}', ts, text,
                                                       origin_kind=_origin_kind(rec, payload),
@@ -302,13 +340,14 @@ def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_m
                           if (d := extract_content_image(start, tag, i, blk, max_bytes=max_media_bytes))] if isinstance(raw_content, list) else []
                 kind = 'user' if role == 'user' else ('assistant' if role == 'assistant' else 'meta')
                 key = (kind, text.strip())
-                if kind in ('user', 'assistant') and text and key in seen_text:
+                if kind in ('user', 'assistant') and text and seen_ev.get(key, 0) > 0:
+                    seen_ev[key] -= 1
                     if c_imgs:
                         _touch_origin(origins, _attach_record_images(events, payload.get('id') or f'codex:mi:{start}', ts, role or 'user', c_imgs), start)
                         _mark_new_origins(events, origins, start)
                     continue
                 if kind in ('user', 'assistant') and text:
-                    seen_text.add(key)
+                    seen_ri[key] = seen_ri.get(key, 0) + 1
                 target_ev = None
                 if kind == 'user':
                     target_ev = _touch_origin(origins, _append_user_text(events, payload.get('id') or f'codex:m:{start}', ts, text,
@@ -326,8 +365,10 @@ def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_m
             elif ptype == 'reasoning':
                 text = _text_from_blocks(payload.get('summary') or payload.get('content'))
                 key = ('thinking', text.strip())
-                if text and key not in seen_text:
-                    seen_text.add(key)
+                if text and seen_ev.get(key, 0) > 0:
+                    seen_ev[key] -= 1
+                elif text:
+                    seen_ri[key] = seen_ri.get(key, 0) + 1
                     events.append({'id': payload.get('id') or f'codex:r:{start}', 'kind': 'thinking', 'rev': 1,
                                    'role': 'assistant', 'ts': ts, 'text': text})
             elif ptype in ('function_call', 'custom_tool_call'):
@@ -896,13 +937,13 @@ def remote_script(*, max_media_bytes=None):
     lim = TERM_CHAT_MEDIA_MAX_BYTES if max_media_bytes is None else int(max_media_bytes)
     return (
         'import sys, types\n'
-        '_m = types.ModuleType("dashboard_server_term_chat_msg")\n'
-        f'exec(compile({msg_src!r}, "dashboard_server_term_chat_msg.py", "exec"), _m.__dict__)\n'
-        'sys.modules["dashboard_server_term_chat_msg"] = _m\n'
         '_mm = types.ModuleType("dashboard_server_term_chat_media")\n'
         f'exec(compile({media_src!r}, "dashboard_server_term_chat_media.py", "exec"), _mm.__dict__)\n'
         f'_mm.TERM_CHAT_MEDIA_MAX_BYTES = {lim}\n'
         'sys.modules["dashboard_server_term_chat_media"] = _mm\n'
+        '_m = types.ModuleType("dashboard_server_term_chat_msg")\n'
+        f'exec(compile({msg_src!r}, "dashboard_server_term_chat_msg.py", "exec"), _m.__dict__)\n'
+        'sys.modules["dashboard_server_term_chat_msg"] = _m\n'
         + norm_src
     )
 

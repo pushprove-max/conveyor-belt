@@ -11,11 +11,15 @@ import stat
 from datetime import UTC, datetime
 from pathlib import Path
 
+from dashboard_server_term_chat_media import image_path_obj as _image_path_obj
+from dashboard_server_term_chat_media import (
+    strip_image_dims_lines as _strip_image_dims_lines,
+)
+
 TERM_CHAT_MAX_BYTES = 4 * 1024 * 1024
 
 _SYS_REMINDER_RE = re.compile(r'<system-reminder\b[^>]*>[\s\S]*?</system-reminder>', re.IGNORECASE)
 _IMAGE_REF_RE = re.compile(r'\[Image:\s*source:\s*([^\]]+?)\]')
-_IMG_PATH_RE = re.compile(r'^(?:/|~/)|\.(?:png|jpe?g|gif|webp|svg)$', re.IGNORECASE)
 # Synced with dashboard_server_term_file._TERM_FILE_TYPES (this file is bundled standalone over SSH).
 _TERM_IMG_EXTS = frozenset({'.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'})
 _TERM_FILE_EXTS = _TERM_IMG_EXTS | frozenset({
@@ -60,6 +64,21 @@ def _iso_sec(value):
         except ValueError:
             return None
     return None
+
+
+def _tool_output_text(content):
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            raw = item if isinstance(item, str) else (
+                item.get('text') or item.get('thinking') if isinstance(item, dict) else None
+            )
+            if isinstance(raw, str):
+                cleaned = _strip_image_dims_lines(raw)
+                if cleaned or not raw:
+                    parts.append(cleaned)
+        return '\n'.join(parts)
+    return _strip_image_dims_lines(_text_from_blocks(content))
 
 
 def _text_from_blocks(content):
@@ -125,6 +144,7 @@ def _merge_images(target, images):
             if match is not None:
                 if img.get('name'):
                     cur[match] = dict(cur[match], name=img['name'])
+                seen.add(key)
                 continue
         seen.add(key)
         cur.append(img)
@@ -214,20 +234,22 @@ def _parse_hook_meta(raw):
     return (lines[0].rstrip(':') or lines[0]), '\n'.join(lines[1:])
 
 
-def _attach_record_images(events, eid, ts, role, images, *, target=None):
+def _attach_record_images(events, eid, ts, role, images, *, target=None, new_user=False):
     if not images:
         return target
     if target is not None and target.get('kind') in ('user', 'assistant'):
         _merge_images(target, images)
         return target
     if role == 'user':
-        for prev in reversed(events):
-            if prev.get('kind') == 'user':
-                _merge_images(prev, images)
-                return prev
-            if prev.get('kind') != 'meta' or prev.get('metaType') not in ('image-ref', 'oversized'):
-                break
-        ev = {'id': eid, 'kind': 'user', 'rev': 1, 'role': 'user', 'ts': ts, 'text': '', 'images': list(images)}
+        if not new_user:
+            for prev in reversed(events):
+                if prev.get('kind') == 'user':
+                    _merge_images(prev, images)
+                    return prev
+                if prev.get('kind') != 'meta' or prev.get('metaType') not in ('image-ref', 'oversized'):
+                    break
+        ev = {'id': eid, 'kind': 'user', 'rev': 1, 'role': 'user', 'ts': ts, 'text': ''}
+        _merge_images(ev, images)
         if target is not None and target.get('kind') == 'meta' and target.get('metaType') == 'image-ref':
             _merge_images(ev, target.get('images'))
             try:
@@ -410,21 +432,25 @@ def _parse_claude_wrappers(text):
     return user_text, '\n'.join(out_parts)
 
 
-def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=False, rev=1, source=None):
-    refs = []
+def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=False, rev=1, source=None, new_user=False):
+    img_objs = []
 
     def _take_img(m):
-        p = m.group(1).strip()
-        if p and _IMG_PATH_RE.search(p) and not any(ord(c) < 0x20 or ord(c) == 0x7F for c in p):
-            refs.append(p)
+        obj = _image_path_obj(m.group(1))
+        if obj is not None:
+            img_objs.append(obj)
             return ''
         return m.group(0)
 
-    text = _IMAGE_REF_RE.sub(_take_img, raw_text)
-    img_objs = [{'path': p, 'name': os.path.basename(p) or p} for p in refs]
+    text = _IMAGE_REF_RE.sub(_take_img, _strip_image_dims_lines(raw_text))
     attach_objs = []
     is_machine = bool(is_meta) or (bool(origin_kind) and origin_kind != 'human')
     if img_objs and not text.strip():
+        if new_user and not is_machine:
+            ev = {'id': eid, 'kind': 'user', 'rev': rev, 'role': 'user', 'ts': ts, 'text': ''}
+            _merge_images(ev, img_objs)
+            events.append(ev)
+            return ev
         for prev in reversed(events):
             if prev.get('kind') == 'user':
                 _merge_images(prev, img_objs)
@@ -443,7 +469,7 @@ def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=Fa
             if user_text or img_objs:
                 user_ev = {'id': eid, 'kind': 'user', 'rev': rev, 'role': 'user', 'ts': ts, 'text': user_text}
                 if img_objs:
-                    user_ev['images'] = img_objs
+                    _merge_images(user_ev, img_objs)
                 events.append(user_ev)
             out_ev = None
             if out_text:
@@ -478,7 +504,7 @@ def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=Fa
         else:
             ev = {'id': eid, 'kind': 'user', 'rev': rev, 'role': 'user', 'ts': ts, 'text': clean}
             if img_objs:
-                ev['images'] = img_objs
+                _merge_images(ev, img_objs)
             if attach_objs:
                 ev['attachments'] = attach_objs
         events.append(ev)
