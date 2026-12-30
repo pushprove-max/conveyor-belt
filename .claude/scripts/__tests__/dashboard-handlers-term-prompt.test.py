@@ -456,6 +456,30 @@ class TerminalPromptLifecycleTests(unittest.TestCase):
         self.assertEqual(got.status, 200)
         self.assertIsNone(got.json()['prompt'])
 
+    def test_question_prompt_preserves_newlines_while_permission_strips_them(self):
+        # Bug (#4547): question body and choice descriptions must keep line breaks (for standalone URLs/Markdown)
+        # while ANSI/control/bidi chars are stripped and permission bodies/titles stay single-line.
+        q = tp.normalize_prompt(_prompt(
+            pid='claude:q-nl', rev=1, kind='question', cli='claude',
+            title='Line1\nLine2', command='',
+            body='Read:\r\n\x1b[31mhttps://example.com/a\x1b[0m\u202e\n\n\nPick one.',
+            choices=[
+                {'id': '1', 'label': 'Opt\nOne', 'description': 'See\nhttps://example.com/opt'},
+                {'id': '2', 'label': 'Opt Two', 'description': 'Plain'},
+            ],
+            allow_other=True,
+        ))
+        self.assertEqual(q['title'], 'Line1 Line2')
+        self.assertEqual(q['body'], 'Read:\nhttps://example.com/a\n\nPick one.')
+        self.assertEqual(q['choices'][0]['label'], 'Opt One')
+        self.assertEqual(q['choices'][0]['description'], 'See\nhttps://example.com/opt')
+
+        perm = tp.normalize_prompt(_prompt(
+            pid='claude:p-nl', rev=2, kind='permission', cli='claude',
+            title='Edit', command='', body='a\nb',
+        ))
+        self.assertEqual(perm['body'], 'a b')
+
 
 if __name__ == '__main__':
     unittest.main()

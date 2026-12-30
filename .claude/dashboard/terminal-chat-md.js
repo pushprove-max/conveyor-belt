@@ -600,8 +600,24 @@
       } else if (ev.kind === 'prompt') {
         const fold = h(doc, 'details', 'chat-fold chat-prompt');
         fold.open = true;
-        fold.append(h(doc, 'summary', 'chat-fold-sum', `Prompt · ${ev.tool || 'input'}`));
-        fold.append(h(doc, 'div', 'chat-fold-body', String(ev.text || '')));
+        const heading = ev.tool === 'AskUserQuestion' ? 'Question' : `Prompt · ${ev.tool || 'input'}`;
+        fold.append(h(doc, 'summary', 'chat-fold-sum', heading));
+        const body = h(doc, 'div', 'chat-fold-body');
+        body.append(renderMarkdown(doc, String(ev.text || ''), opts));
+        const ans = ev.promptId
+          ? list.find((other) => other && other !== ev && (
+            (other.kind === 'tool' && other.callId === ev.promptId && other.status !== 'pending'
+              && typeof other.output === 'string' && other.output.trim())
+            || (other.kind === 'meta' && other.metaType === 'pick'
+              && other.decisionId !== undefined && String(other.decisionId) === String(ev.promptId)
+              && String(other.text || '').trim())
+          ))
+          : null;
+        if (ans) {
+          const ansText = String(ans.kind === 'tool' ? ans.output : ans.text).trim();
+          body.append(h(doc, 'div', 'chat-prompt-answer', ansText));
+        }
+        fold.append(body);
         frag.append(fold);
       }
     }

@@ -403,7 +403,10 @@ shows the host name, **remote** or **local**.
   directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional
   **Other** field with **Submit answer**; on desktop, keys `1`–`9` select an option while the composer is empty and
-  focus is not in another input field. Each button sends a semantic `POST /api/terms/<id>/chat/reply` with the prompt ID and
+  focus is not in another input field. Question text and option descriptions show line breaks, Markdown, and clickable
+  `http(s):` links that open in a new tab; opening a link in an option description does not select the option. In the
+  conversation, a Claude question fold uses the heading `Question` and shows the chosen answer under the question once
+  you answer. Each button sends a semantic `POST /api/terms/<id>/chat/reply` with the prompt ID and
   revision; the server checks the active pane under its per-pane lock, sends the CLI's key sequence (including choice
   number plus `Enter` and `Tab` plus custom text plus `Enter` for the Foreman picker), consumes the prompt, and returns
   `409` on stale or duplicate replies without sending keys. Prompts without structured choices show a compact notice

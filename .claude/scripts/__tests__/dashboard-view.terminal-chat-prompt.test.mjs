@@ -216,7 +216,7 @@ test('question and Foreman picker cards support 1-9 empty-composer keys, multi-s
     input.dispatchEvent(new page.w.KeyboardEvent('keydown', { key: '2', bubbles: true, cancelable: true }));
     assert.equal(opts[0].classList.contains('sel'), true);
     assert.equal(opts[1].classList.contains('sel'), true);
-    assert.equal(opts[0].getAttribute('aria-checked'), 'true');
+    assert.equal(opts[0].querySelector('.chat-prompt-opt-hit').getAttribute('aria-checked'), 'true');
 
     other.value = 'custom note';
     other.dispatchEvent(new page.w.Event('input', { bubbles: true }));
@@ -481,6 +481,132 @@ test('resolveInitialMode honors ?view=chat and ?view=terminal without changing s
     assert.equal(resolve(s, { viewMode: 'terminal', chatByCli: {} }, '?session=ct-v&view=other'), 'terminal');
     assert.equal(resolve(sessionRow({ id: 'ct-v', chatSupported: false }), { viewMode: 'chat', chatByCli: {} }, '?view=chat'), 'terminal');
     assert.equal(page.w.localStorage.getItem('conveyor-terminal-prefs-1'), null);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug (#4547): AskUserQuestion cards must show both options with no Allow once button, render Markdown/line breaks/safe
+// links without raw HTML in both the Question fold and card, show the chosen answer in the fold, and keep clicking a
+// link inside an option description from selecting the option or sending an answer.
+test('question card and fold render safe links on their own line, escape HTML, show answer, and ignore link clicks', async () => {
+  const questionText = 'Read this:\nhttps://example.com/a\n<img onerror="alert(1)" src=x>';
+  const prompt = {
+    id: 'claude:ask-1',
+    rev: 1,
+    kind: 'question',
+    cli: 'claude',
+    title: 'Docs',
+    command: '',
+    body: questionText,
+    choices: [
+      { id: '1', label: 'Alpha', description: 'Details:\nhttps://example.com/opt\n```\necho hi\n```' },
+      { id: '2', label: 'Beta', description: 'Plain option' },
+    ],
+    multiSelect: false,
+    allowOther: true,
+  };
+  const events = [
+    { id: 'prompt:ask-1', kind: 'prompt', rev: 1, role: 'assistant', promptId: 'ask-1', tool: 'AskUserQuestion', text: questionText },
+    { id: 'tool:ask-1', kind: 'tool', rev: 2, role: 'assistant', callId: 'ask-1', tool: '', status: 'ok', output: 'User has answered your questions: Alpha' },
+    { id: 'prompt:ask-2', kind: 'prompt', rev: 1, role: 'assistant', promptId: 'ask-2', tool: 'AskUserQuestion', text: 'Pending?' },
+    { id: 'tool:ask-2', kind: 'tool', rev: 1, role: 'assistant', callId: 'ask-2', tool: 'AskUserQuestion', status: 'pending', output: null, text: 'AskUserQuestion' },
+  ];
+  const replies = [];
+  const router = (url, opts) => {
+    if (url === '/api/terms') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [sessionRow({ id: 'ct-q' })], targets: [], foremen: [] });
+    }
+    if (url === '/api/terms/ticket' && opts?.method === 'POST') {
+      return jsonResp({ ticket: 'tk-1' });
+    }
+    if (String(url).includes('/chat?')) {
+      return jsonResp({ source: 'claude', sessionId: 'ct-q', paneId: '%1', cursor: 'c1', reset: false, events, prompt });
+    }
+    if (String(url).endsWith('/chat/reply') && opts?.method === 'POST') {
+      replies.push(JSON.parse(opts.body));
+      return jsonResp({ ok: true, consumed: true });
+    }
+    return jsonResp({}, 404);
+  };
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: router,
+    setup: (w) => {
+      loadStatusAndLinks(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    await openChat(page, 'ct-q');
+    const doc = page.doc;
+
+    // Fold checks: heading is Question, link is on its own line, HTML is literal text, answer shows below question.
+    const folds = [...doc.querySelectorAll('.chat-fold.chat-prompt')];
+    assert.equal(folds.length, 2);
+    const fold = folds[0];
+    assert.equal(fold.querySelector('.chat-fold-sum').textContent, 'Question');
+    const foldLink = fold.querySelector('a.chat-link');
+    assert.ok(foldLink, 'fold must render safe link');
+    assert.equal(foldLink.getAttribute('href'), 'https://example.com/a');
+    assert.equal(foldLink.getAttribute('target'), '_blank');
+    assert.equal(foldLink.getAttribute('rel'), 'noopener noreferrer');
+    assert.equal(fold.querySelector('.chat-p').textContent, questionText);
+    assert.equal(fold.querySelector('img'), null, 'fold must not parse raw HTML');
+    assert.equal(fold.querySelector('.chat-prompt-answer').textContent, 'User has answered your questions: Alpha');
+    // Pending tool event must not show as an answer.
+    assert.equal(folds[1].querySelector('.chat-prompt-answer'), null);
+
+    // Card checks: both answers shown, no Allow once button, link on its own line, raw HTML rendered as text.
+    const dock = doc.querySelector('.chat-prompt-dock');
+    const labels = [...dock.querySelectorAll('button')].map((b) => b.textContent);
+    assert.equal(labels.some((t) => t.includes('Allow once')), false, 'question card must not show Allow once');
+    const opts = [...dock.querySelectorAll('.chat-prompt-opt')];
+    assert.equal(opts.length, 2);
+    assert.ok(opts[0].textContent.includes('Alpha'));
+    assert.ok(opts[1].textContent.includes('Beta'));
+    const cardBody = dock.querySelector('.chat-prompt-body');
+    const cardLink = cardBody.querySelector('a.chat-link');
+    assert.ok(cardLink, 'card must render safe link');
+    assert.equal(cardLink.getAttribute('href'), 'https://example.com/a');
+    assert.equal(cardLink.getAttribute('target'), '_blank');
+    assert.equal(cardLink.getAttribute('rel'), 'noopener noreferrer');
+    assert.equal(cardBody.querySelector('.chat-p').textContent, questionText);
+    assert.equal(cardBody.querySelector('img'), null, 'card must not parse raw HTML');
+
+    // Option description links and Copy code buttons must not sit inside a <button>, and clicking them must not select
+    // the option or send an answer.
+    const descLink = opts[0].querySelector('.chat-prompt-opt-desc a.chat-link');
+    assert.ok(descLink, 'option description must render safe link');
+    assert.equal(descLink.getAttribute('href'), 'https://example.com/opt');
+    assert.equal(descLink.closest('button'), null, 'option description link must not be nested inside a button');
+    descLink.click();
+    await settle();
+    assert.equal(opts[0].classList.contains('sel'), false, 'clicking link in description must not select option');
+    assert.equal(dock.querySelector('.chat-prompt-submit').disabled, true, 'submit must remain disabled');
+    assert.equal(replies.length, 0, 'clicking link must not send an answer');
+
+    const copyBtn = opts[0].querySelector('.chat-prompt-opt-desc .chat-copy-btn');
+    assert.ok(copyBtn, 'option description code block must render Copy code button');
+    assert.equal(copyBtn.parentElement.closest('button'), null, 'Copy code button must not be nested inside a button');
+    copyBtn.click();
+    await settle();
+    assert.equal(opts[0].classList.contains('sel'), false, 'clicking Copy code in description must not select option');
+    assert.equal(dock.querySelector('.chat-prompt-submit').disabled, true, 'submit must remain disabled');
+    assert.equal(replies.length, 0, 'clicking Copy code must not send an answer');
+
+    // Clicking the option text outside interactive controls still selects it without double-toggling.
+    opts[0].querySelector('.chat-prompt-opt-label').click();
+    await settle();
+    assert.equal(opts[0].classList.contains('sel'), true);
+    assert.equal(opts[0].querySelector('.chat-prompt-opt-hit').getAttribute('aria-pressed'), 'true');
+    assert.equal(dock.querySelector('.chat-prompt-submit').disabled, false);
+
+    // Clicking plain description text selects that option.
+    opts[1].querySelector('.chat-prompt-opt-desc .chat-p').click();
+    await settle();
+    assert.equal(opts[1].classList.contains('sel'), true);
+    assert.equal(opts[0].classList.contains('sel'), false);
   } finally {
     page.close();
   }
