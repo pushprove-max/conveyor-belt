@@ -37,6 +37,7 @@ from .jqv import (
     truth,
 )
 from .panels_hist import (
+    _codex_limit_summary,
     _health_limit,
     _issue_key,
     _landed_cards,
@@ -910,11 +911,7 @@ def limit_summary(doc):
             }
             for r in claude_rows
         ]
-    cx = hl.get("codex") if isinstance(hl, dict) else None
-    if isinstance(cx, dict) and (isnum(cx.get("usedPct")) or cx.get("readAt")):
-        out["codex"] = {k: cx.get(k) for k in ("usedPct", "resetsAt", "readAt", "fiveHour")}
-    elif _seat_uses_cli(doc, "codex"):
-        out["codex"] = {"usedPct": None, "resetsAt": None, "readAt": None, "fiveHour": None}
+    _codex_limit_summary(out, hl, _seat_uses_cli(doc, "codex"))
     ag = hl.get("antigravity") if isinstance(hl, dict) else None
     if isinstance(ag, dict):
         ag_non_gemini = _ag_uses_non_gemini(doc)

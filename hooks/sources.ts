@@ -870,13 +870,25 @@ export const parseLimit = (text: string): Limit | null => {
     } else if (pct !== null) {
       clis.push({ cli: 'claude', label: 'Claude', pct, resetsAt, readAt: time(l?.readAt), stale: l?.reading === 'stale' })
     }
-    if (j?.codex && typeof j.codex === 'object') {
-      const cxFive = j.codex.fiveHour && typeof j.codex.fiveHour === 'object' ? j.codex.fiveHour : null
+    const cxRows = Array.isArray(j?.codexAccounts)
+      ? j.codexAccounts.filter((c: unknown): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+      : []
+    const pushCodex = (c: Record<string, unknown>, label: string) => {
+      const cxFive = c.fiveHour && typeof c.fiveHour === 'object' ? c.fiveHour as Record<string, unknown> : null
+      const err = typeof c.error === 'string' && c.error ? c.error : null
       clis.push({
-        cli: 'codex', label: 'Codex', pct: num(j.codex.usedPct), resetsAt: time(j.codex.resetsAt),
+        cli: 'codex', label, pct: num(c.usedPct), resetsAt: time(c.resetsAt),
         fiveHourPct: num(cxFive?.usedPct), fiveHourResetsAt: time(cxFive?.end),
-        readAt: time(j.codex.readAt), stale: false,
+        readAt: time(c.readAt), stale: Boolean(err), error: err,
       })
+    }
+    if (cxRows.length) {
+      for (const c of cxRows) {
+        const acct = typeof c.account === 'string' && c.account ? c.account : null
+        pushCodex(c, cxRows.length > 1 && acct ? `Codex (${acct})` : 'Codex')
+      }
+    } else if (j?.codex && typeof j.codex === 'object') {
+      pushCodex(j.codex as Record<string, unknown>, 'Codex')
     }
     if (j?.antigravity && typeof j.antigravity === 'object') {
       type AgGroup = { name: string; usedPct?: unknown; resetsAt?: unknown; fiveHour?: { usedPct?: unknown; end?: unknown } | null }

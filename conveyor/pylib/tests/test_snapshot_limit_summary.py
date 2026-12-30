@@ -327,6 +327,41 @@ class LimitSummaryTest(unittest.TestCase):
             panels_hist.live_ag_groups([{"name": "G", "usedPct": 1.0, "resetsAt": "2027-01-15T08:00:02Z"}], now)
         self.assertEqual(calls, ["2027-01-15T08:00:01Z", "2027-01-15T08:00:02Z"])
 
+    def test_limit_summary_keeps_multiple_codex_accounts_and_error(self):
+        # Bug it catches (F5): limit_summary() emitted only four fields of hl["codex"], dropping the second Codex
+        # account and probe error from the published summary read by Pulse.
+        cx_a = {"account": "a@example.com", "usedPct": 35, "resetsAt": AT, "readAt": AT, "fiveHour": None, "error": "timeout"}
+        cx_b = {"account": "b@example.com", "usedPct": 42, "resetsAt": AT, "readAt": AT, "fiveHour": {"usedPct": 10, "end": AT}, "error": None}
+        doc = {"panels": {
+            "health": {"data": {"limit": {
+                "usedPct": 20, "resetsAt": AT, "readAt": AT, "reading": "fresh",
+                "codex": cx_a, "codexAccounts": [cx_a, cx_b],
+            }}},
+            "metrics": {"data": {"limitProjection": {"ptsPerHour": 1, "projectedPct": 25, "hoursToReset": 2}}},
+            "machine": {"data": {"projects": [{"repo": "p0", "models": {"reviewer": {"cli": "codex"}}}]}},
+            "board": {"data": {"repo": "p0", "modelSettings": {}}},
+        }}
+        summary = snapshot_panels.limit_summary(doc)
+        self.assertEqual(summary["codex"], {
+            "usedPct": 35, "resetsAt": AT, "readAt": AT, "fiveHour": None,
+            "account": "a@example.com", "error": "timeout",
+        })
+        self.assertEqual(summary["codexAccounts"], [
+            {"usedPct": 35, "resetsAt": AT, "readAt": AT, "fiveHour": None, "account": "a@example.com", "error": "timeout"},
+            {"usedPct": 42, "resetsAt": AT, "readAt": AT, "fiveHour": {"usedPct": 10, "end": AT}, "account": "b@example.com"},
+        ])
+        # Error-only Codex reading (no usedPct or readAt) is still published.
+        err_only = {"account": "a@example.com", "usedPct": None, "resetsAt": None, "readAt": None, "fiveHour": None, "error": "timeout"}
+        doc_err = {**doc, "panels": {**doc["panels"], "health": {"data": {"limit": {
+            "usedPct": 20, "resetsAt": AT, "readAt": AT, "reading": "fresh",
+            "codex": err_only, "codexAccounts": [err_only],
+        }}}}}
+        summary_err = snapshot_panels.limit_summary(doc_err)
+        self.assertEqual(summary_err["codex"]["error"], "timeout")
+        self.assertEqual(summary_err["codexAccounts"], [
+            {"usedPct": None, "resetsAt": None, "readAt": None, "fiveHour": None, "account": "a@example.com", "error": "timeout"},
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

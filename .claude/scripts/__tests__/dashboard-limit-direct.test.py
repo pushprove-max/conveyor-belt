@@ -758,6 +758,95 @@ for line in sys.stdin:
             self.assertEqual(usage_fn.call_count, 1)
             self.assertEqual(got_other["body"]["seven_day"]["utilization"], 25)
 
+    def test_account_reading_reuses_newer_cache_while_card_event_fresh(self):
+        # Bug it catches (F1): account_reading() called usage() while a card rate_limit_event was under 5 minutes old
+        # whenever a newer cached endpoint answer existed (kept_at > ev_at) and next had passed after a 429 retry wait.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            acct, cache = root / "claude-a", root / "cache"
+            acct.mkdir()
+            cache.mkdir()
+            (acct / ".claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "a@example.com"}}))
+            t0 = MIDWEEK_NOW
+            reset = t0 + limit.DAY
+            ev_body = {"seven_day": {"utilization": 51.0, "resets_at": limit.iso(reset)}}
+            kept_body = {"seven_day": {"utilization": 54.0, "resets_at": limit.iso(reset)}}
+            sig = limit._usage._email_sig("a@example.com")
+            cpath, _ = limit.account_cache(str(cache), str(acct))
+            Path(cpath).write_text(json.dumps({
+                "at": t0 + 15, "next": t0 + 75, "bodyAt": t0 + 10, "emailSig": sig,
+                "body": kept_body, "error": "rate limited (429); retry after 60 s",
+            }))
+            usage_fn = mock.Mock(side_effect=AssertionError("must not call Anthropic while card event is fresh"))
+            with mock.patch.object(limit._probes, "card_rate_limit", return_value=(ev_body, t0)), \
+                    mock.patch.object(limit._usage, "usage", usage_fn):
+                got = limit.account_reading(str(cache), str(acct), t0 + 80)
+            self.assertEqual(usage_fn.call_count, 0)
+            self.assertEqual((got["body"]["seven_day"]["utilization"], got["bodyAt"]), (54.0, t0 + 10))
+            # A corrupt non-dict cached body must fall back to the fresh card event instead of returning None.
+            Path(cpath).write_text(json.dumps({
+                "at": t0 + 15, "next": t0 + 75, "bodyAt": t0 + 10, "emailSig": sig,
+                "body": None, "error": "rate limited (429); retry after 60 s",
+            }))
+            with mock.patch.object(limit._probes, "card_rate_limit", return_value=(ev_body, t0)), \
+                    mock.patch.object(limit._usage, "usage", usage_fn):
+                got_ev = limit.account_reading(str(cache), str(acct), t0 + 80)
+            self.assertEqual((got_ev["body"]["seven_day"]["utilization"], got_ev["bodyAt"]), (51.0, t0))
+
+    def test_codex_cred_store_absent_key_in_config_toml(self):
+        # Bug it catches (F2): _codex_cred_store() returned None when config.toml existed without
+        # cli_auth_credentials_store, making codex_subscription() return None and _codex_needs_account_check() True.
+        with tempfile.TemporaryDirectory() as tmp:
+            codex_home = Path(tmp) / "codex"
+            sessions = codex_home / "sessions"
+            sessions.mkdir(parents=True)
+            (codex_home / "config.toml").write_text('model = "gpt-5"\n')
+            self.assertEqual(limit._requests._codex_cred_store(str(codex_home)), "absent")
+            self.assertIs(limit.codex_subscription(str(sessions)), False)
+            self.assertIs(limit._requests._codex_needs_account_check(str(codex_home), None), False)
+            # Non-string cli_auth_credentials_store remains unknown (None).
+            (codex_home / "config.toml").write_text("cli_auth_credentials_store = 123\n")
+            self.assertIsNone(limit._requests._codex_cred_store(str(codex_home)))
+            self.assertIsNone(limit.codex_subscription(str(sessions)))
+            self.assertIs(limit._requests._codex_needs_account_check(str(codex_home), None), True)
+
+    def test_codex_probe_cache_ttl_starts_at_probe_start(self):
+        # Bug it catches (F4): _codex_cached_read() stored collect start time (now) instead of when the probe started,
+        # letting a second caller start another Codex probe less than 5 minutes after the first probe started.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sessions, cache = root / "codex" / "sessions", root / "cache"
+            sessions.mkdir(parents=True)
+            t0 = MIDWEEK_NOW
+            stub = _write_codex_rpc_stub(
+                root / "codex-ttl.py",
+                {"result": {"account": {"email": "a@example.com"}}},
+                {"result": {"accountId": "id-a", "rateLimits": {
+                    "primary": {"usedPercent": 35, "windowDurationMins": 10080, "resetsAt": t0 + limit.DAY},
+                }}},
+            )
+            wall = [t0 + 10.0]
+            env = {"XDG_DATA_HOME": tmp, "CONVEYOR_CODEX_REVIEW_HOME": str(root / "review")}
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(limit._probes.time, "time", side_effect=lambda: wall[0]):
+                limit.codex(str(sessions), t0, cache_dir=str(cache), binary=stub)
+                wall[0] = t0 + 300.0
+                limit.codex(str(sessions), t0 + 300, cache_dir=str(cache), binary=stub)
+                self.assertEqual(len((root / "codex-ttl.py.count").read_text().splitlines()), 1)
+                wall[0] = t0 + 310.0
+                limit.codex(str(sessions), t0 + 310, cache_dir=str(cache), binary=stub)
+                self.assertEqual(len((root / "codex-ttl.py.count").read_text().splitlines()), 2)
+            # Failed probe entries also measure TTL from probe start, not collect start.
+            fail_cache = root / "fail-cache"
+            fail_stub = _write_codex_rpc_stub(root / "codex-ttl-fail.py", {"result": {}}, {"error": "boom"})
+            wall[0] = t0 + 10.0
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(limit._probes.time, "time", side_effect=lambda: wall[0]):
+                limit.codex(str(sessions), t0, cache_dir=str(fail_cache), binary=fail_stub)
+                wall[0] = t0 + 300.0
+                limit.codex(str(sessions), t0 + 300, cache_dir=str(fail_cache), binary=fail_stub)
+                self.assertEqual(len((root / "codex-ttl-fail.py.count").read_text().splitlines()), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

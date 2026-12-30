@@ -598,6 +598,33 @@ def _health_limit(lim_obj, nowt):
     return out
 
 
+def _codex_row_present(cx):
+    return isinstance(cx, dict) and (isnum(cx.get("usedPct")) or cx.get("readAt") or (isinstance(cx.get("error"), str) and cx["error"]))
+
+
+def _codex_summary_row(cx):
+    row = {k: cx.get(k) for k in ("usedPct", "resetsAt", "readAt", "fiveHour")}
+    if isinstance(cx.get("account"), str) and cx["account"]:
+        row["account"] = cx["account"]
+    if isinstance(cx.get("error"), str) and cx["error"]:
+        row["error"] = cx["error"]
+    return row
+
+
+def _codex_limit_summary(out, hl, has_seat):
+    cx = hl.get("codex") if isinstance(hl, dict) else None
+    cx_accts = hl.get("codexAccounts") if isinstance(hl, dict) else None
+    rows = [_codex_summary_row(r) for r in cx_accts if _codex_row_present(r)] if isinstance(cx_accts, list) else []
+    if rows:
+        out["codexAccounts"] = rows
+    if _codex_row_present(cx):
+        out["codex"] = _codex_summary_row(cx)
+    elif rows:
+        out["codex"] = dict(rows[0])
+    elif has_seat:
+        out["codex"] = {"usedPct": None, "resetsAt": None, "readAt": None, "fiveHour": None}
+
+
 def _limit_history(lim_obj, nowt):
     if not isinstance(lim_obj, dict):
         return None

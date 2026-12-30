@@ -117,6 +117,15 @@ class Poll(unittest.TestCase):
         self.usage("seven_day", 20)
         self.assertTrue(watch_idle.poll())
 
+    def test_fractional_limit_jsonl_timestamp_without_reset_pauses_keepalive(self):
+        # Bug it catches (F3): cached_usage() read limit.jsonl time with cardruns.epoch(), which rejected fractional
+        # ISO-8601 timestamps written from Claude rate_limit_event lines, skipping quota_pause() when resetsAt was None.
+        self.write(common.HOSTF, json.dumps({"accounts": [{"name": "mine", "configDir": "~/cfg"}],
+                                            "foreman": {"keepaliveMaxPct": 90}}))
+        ts = time.strftime("%Y-%m-%dT%H:%M:%S.26Z", time.gmtime(NOW - 120))
+        self.write(self.t + "/limit.jsonl", json.dumps({"account": "mine", "pct": 95, "resetsAt": None, "time": ts}) + "\n")
+        self.paused("seven_day", 95, 90)
+
     def test_missing_weekly_reset_uses_body_age_even_after_failed_refresh(self):
         self.write(common.HOSTF, '{"foreman":{"keepaliveMaxPct":true}}')
         self.usage("seven_day", 91, reset=False)

@@ -655,8 +655,11 @@ def account_reading(cache_dir, folder, now):
     cache, kept = account_cache(cache_dir, folder)
     ev_body, ev_at = _probes.card_rate_limit(folder, now, email=email)
     kept_same = _kept_body_same_login(kept, email_sig)
-    kept_at = kept.get("bodyAt") if kept_same and isinstance(kept.get("bodyAt"), (int, float)) else 0
-    if ev_body is not None and -60 <= now - ev_at < ACCOUNT_TTL and ev_at >= kept_at:
+    kept_body = kept.get("body") if kept_same and isinstance(kept.get("body"), dict) else None
+    kept_at = kept.get("bodyAt") if kept_body is not None and isinstance(kept.get("bodyAt"), (int, float)) else 0
+    if ev_body is not None and -60 <= now - ev_at < ACCOUNT_TTL:
+        if kept_body is not None and kept_at > ev_at:
+            return kept
         return {"at": now, "next": ev_at + ACCOUNT_TTL, "body": ev_body, "bodyAt": ev_at, "error": None}
     if (kept_same or (_backoff_applies(kept, email_sig) and in_backoff(kept, now))) \
             and isinstance(kept.get("next"), (int, float)) and now < kept["next"]:

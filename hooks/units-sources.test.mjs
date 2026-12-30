@@ -608,3 +608,26 @@ test('Machine details draws one Weekly meter per CLI without clipping at 40 colu
   assert.equal(plain(spread([], val20, 18)), '▰'.repeat(10) + ' 100% (…')
   assert.deepEqual(spread([], null, 22), [])
 })
+
+test('parseLimit and headerModel keep multiple Codex accounts and probe errors', () => {
+  // Bug it catches (F5): parseLimit ignored j.codexAccounts and dropped Codex probe errors from Pulse.
+  const limit = parseLimit(JSON.stringify({
+    limit: { usedPct: 20, resetsAt: ago(-1440), readAt: ago(1), reading: 'fresh' },
+    codex: { usedPct: 35, resetsAt: ago(-1440), readAt: ago(2), fiveHour: null, account: 'a@example.com', error: 'timeout' },
+    codexAccounts: [
+      { usedPct: 35, resetsAt: ago(-1440), readAt: ago(2), fiveHour: null, account: 'a@example.com', error: 'timeout' },
+      { usedPct: 42, resetsAt: ago(-1440), readAt: ago(1), fiveHour: null, account: 'b@example.com' },
+    ],
+  }))
+  const s = { ...state({}), limit }
+  const wide = text(headerModel(s, s.snap, 120))
+  assert.match(wide, /Codex \(a@example\.com\) 35% \(old\)/)
+  assert.match(wide, /Codex \(b@example\.com\) 42%/)
+  const detail = paneParts(s, 60, 0, true).rest.map(plain).join('\n')
+  assert.match(detail, /timeout/)
+  const errOnly = parseLimit(JSON.stringify({
+    codex: { usedPct: null, resetsAt: null, readAt: null, fiveHour: null, error: 'timeout' },
+  }))
+  assert.equal(errOnly.clis[0].error, 'timeout')
+  assert.equal(errOnly.clis[0].stale, true)
+})

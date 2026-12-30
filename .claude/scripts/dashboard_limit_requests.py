@@ -279,7 +279,9 @@ def _codex_cred_store(codex_home):
         return "absent"
     except (ImportError, OSError, ValueError):
         return None
-    store = cfg.get("cli_auth_credentials_store")
+    if "cli_auth_credentials_store" not in cfg:
+        return "absent"
+    store = cfg["cli_auth_credentials_store"]
     return store if isinstance(store, str) else None
 
 
@@ -349,6 +351,7 @@ def _codex_cached_read(cache_dir, codex_home, now, *, binary=_UNSET):
         if check_keyring and _probes.ag_fresh(kept, now) and not kept.get("error") and isinstance(kept.get("account"), str):
             cached_acct = (kept["account"], kept.get("accountId"))
         same_auth = auth_sig is not None and kept.get("authSig") == auth_sig
+        started_at = _probes.time.time()
         payload, reason = _probes.codex_app_server(codex_bin, codex_home, CODEX_TIMEOUT, cached_account=cached_acct)
         if payload is not None and payload.get("matched"):
             return {**_probes.live_codex_entry(kept, now), "_sameAuth": True}
@@ -360,7 +363,7 @@ def _codex_cached_read(cache_dir, codex_home, now, *, binary=_UNSET):
                 payload, reason = None, f"invalid output: {e}"
         if payload is not None:
             entry = {
-                "at": now, "authSig": auth_sig, "readAt": _usage.iso(answered_at),
+                "at": started_at, "authSig": auth_sig, "readAt": _usage.iso(answered_at),
                 "account": payload["account"], "accountId": payload["accountId"],
                 "week": {"usedPct": week[0], "resetsAt": _usage.iso(week[1])} if week else None,
                 "fiveHour": {"usedPct": five[0], "end": _usage.iso(five[1])} if five else None,
@@ -370,7 +373,7 @@ def _codex_cached_read(cache_dir, codex_home, now, *, binary=_UNSET):
         else:
             prev = kept if same_auth else {}
             entry = {
-                "at": now, "authSig": auth_sig,
+                "at": started_at, "authSig": auth_sig,
                 "readAt": prev.get("readAt") if isinstance(prev.get("readAt"), str) else None,
                 "account": prev.get("account") if isinstance(prev.get("account"), str) else None,
                 "accountId": prev.get("accountId") if isinstance(prev.get("accountId"), str) else None,
