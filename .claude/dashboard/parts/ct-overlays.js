@@ -180,6 +180,67 @@
     window.setTimeout(() => { if (el.isConnected) el.remove(); }, duration);
     return el;
   }
+  // Persistent/updatable toast for ACT_FEEDBACK (parts/act-feedback.js): updates count/bar in place when tone matches.
+  function actionToast(opts) {
+    const stack = byId('toast-stack'), h = env.app.h;
+    if (!stack) return null;
+    const tone = opts.tone || 'ok';
+    const reuse = opts.el && opts.el.isConnected && opts.el.dataset.afTone === tone && tone === 'run';
+    let el = reuse ? opts.el : (opts.el && opts.el.isConnected ? opts.el : h('div'));
+    if (reuse) {
+      const b = el.querySelector('b'), s = el.querySelector('small'), bar = el.querySelector('.mk-bar > i');
+      if (b) b.textContent = opts.title || '';
+      if (s) { s.replaceChildren(); env.app.fill(s, opts.detail || '', null, new Set(), 'notes'); }
+      if (bar && typeof opts.pct === 'number' && Number.isFinite(opts.pct)) {
+        bar.style.width = `${Math.max(0, Math.min(100, opts.pct))}%`;
+      }
+      return el;
+    }
+    el.className = `toast ${tone}`;
+    el.dataset.afTone = tone;
+    el.setAttribute('role', tone === 'bad' ? 'alert' : 'status');
+    el.replaceChildren();
+    if (tone === 'run') {
+      const ring = h('i', 'af-ring');
+      ring.setAttribute('aria-hidden', 'true');
+      el.append(ring);
+    }
+    const body = h('span', 'af-t');
+    body.append(h('b', null, opts.title || ''));
+    if (opts.detail) { const s = h('small'); env.app.fill(s, opts.detail, null, new Set(), 'notes'); body.append(s); }
+    if (typeof opts.pct === 'number' && Number.isFinite(opts.pct)) {
+      const bar = h('span', 'mk-bar'), fill = h('i');
+      fill.style.width = `${Math.max(0, Math.min(100, opts.pct))}%`;
+      bar.append(fill);
+      body.append(bar);
+    }
+    el.append(body);
+    if (typeof opts.show === 'function') {
+      const b = h('button', 'btn btn-quiet', 'Show');
+      b.type = 'button';
+      b.addEventListener('click', () => opts.show());
+      el.append(b);
+    }
+    if (opts.action && typeof opts.action.run === 'function') {
+      const b = h('button', 'btn btn-quiet', opts.action.label || 'Open');
+      b.type = 'button';
+      b.addEventListener('click', () => { b.disabled = true; el.remove(); opts.action.run(); });
+      el.append(b);
+    }
+    if (opts.closeable) {
+      const x = h('button', 'btn btn-quiet', '✕');
+      x.type = 'button';
+      x.setAttribute('aria-label', 'Close');
+      x.addEventListener('click', () => { el.remove(); if (typeof opts.onClose === 'function') opts.onClose(); });
+      el.append(x);
+    }
+    if (!el.isConnected) stack.append(el);
+    if (el._afTimer) { window.clearTimeout(el._afTimer); el._afTimer = null; }
+    if (typeof opts.duration === 'number' && opts.duration > 0) {
+      el._afTimer = window.setTimeout(() => { el._afTimer = null; if (el.isConnected) el.remove(); }, opts.duration);
+    }
+    return el;
+  }
 
   // ---- the command palette ----
   // hits: the entries found; at: the one marked; all: every entry, read as the palette opens.
@@ -356,5 +417,11 @@
     list.addEventListener('click', (e) => { const b = e.target.closest('[data-cmd]'); if (b) run(hits[Number(b.dataset.cmd)]); });
     list.addEventListener('mouseover', (e) => { const b = e.target.closest('[data-cmd]'); if (b && Number(b.dataset.cmd) !== at) mark(Number(b.dataset.cmd)); });
   }
-  window.CT_OVERLAYS = { start, popover, follow, back, dialog, close, shows, keys, palette, toast, focusQueuedCard, kind: () => { const s = current(); return s ? s.kind : null; } };
+  window.CT_OVERLAYS = { start, popover, follow, back, dialog, close, shows, keys, palette, toast, actionToast,
+    go: (dest, sub) => env?.go?.(dest, sub),
+    currentRepo: () => env?.app?.projectOnly?.() || env?.app?.param?.('repo') || env?.app?.partData?.('tests')?.repo || '',
+    setProject: (repo) => env?.app?.setProject?.(repo),
+    refreshTests: (repo) => env?.app?.askTests?.(repo),
+    issueLink: (item, repo) => env?.app?.issueLink?.(item, repo),
+    focusQueuedCard, kind: () => { const s = current(); return s ? s.kind : null; } };
 })();

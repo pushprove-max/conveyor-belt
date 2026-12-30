@@ -71,7 +71,16 @@
     if (S.busy) { S.answers = { what, kind, lines: [], left, note: WAIT }; draw(); return; }
     const waves = items.length > FILES_MAX ? window.DASH_APP.use('heals-cards').wavesOf(items, FILES_MAX) : [items];
     if (mutate) waves.reverse();  // Each mutate ask prepends its files to the queue.
-    const repo = S.d.repo;
+    const repo = S.d.repo, focus = mutate ? `bulk-mutate:${repo}` : `bulk-${args(waves[0])[0]}:${repo}`;
+    const fbKey = `tests:${repo}:${focus}`;
+    const af = window.ACT_FEEDBACK;
+    const ctrl = af ? af.start({
+      key: fbKey, focus, repo, page: 'Tests', dest: 'tests', sub: document.documentElement?.dataset?.ctSub || 'explorer',
+      running: mutate ? 'Queuing' : 'Starting',
+      done: (n) => `${n} ${n === 1 ? 'file' : 'files'} ${mutate ? 'queued' : 'started'}`,
+      items: waves.length > 1 ? items.map((f) => f.file) : [], itemNoun: ['file', 'files'], hasRows: false,
+      onDraw: () => draw(),
+    }) : null;
     const a = S.answers = { what, kind, pending: true, lines: [], left, note: null };
     let taken = 0;
     const go = (i) => {
@@ -91,24 +100,28 @@
       };
       const accepted = (text) => {
         const lines = mutate ? files.map((file) => ({ file, ok: true, text: 'queued' })) : answersOf(files, text);
+        const refs = Object.fromEntries(lines.filter((l) => l.ok).map((l) => [l.file, { ref: l.text }]));
         a.lines.push(...lines);
         taken += lines.filter((l) => l.ok).length;
         if (done && repo === S.d.repo) done(lines);
         if (mutate && waves.length === 1) a.said = text.replace(/^conveyor: /, '');
         const refused = lines.find((l) => !l.ok);
-        if (refused) { stop(refused.text); return; }
+        if (refused) { ctrl?.fail({ reason: refused.text, failedKey: refused.file, refs }); stop(refused.text); return; }
+        ctrl?.progress({ completed: taken, refs });
         if (i + 1 < waves.length) { go(i + 1); return; }
         a.pending = false;
         if (mutate && waves.length > 1) a.said = said();
+        ctrl?.ok({ count: taken, refs });
       };
       const summary = said || (() => a.note || `${what}: ${taken} of ${items.length} taken.`);
       send(action, args(wave), summary, accepted, (why, lost, came) => {
         // A 200 with lost text still queued the whole mutation request.
         if (mutate && came) { accepted(''); return summary(); }
-        if (lost && !mutate) { a.said = LOST; return stop(LOST) || LOST; }
+        if (lost && !mutate) { a.said = LOST; ctrl?.lost(); return stop(LOST) || LOST; }
         a.lines.push(...files.map((file) => ({ file, ok: false, text: why })));
+        ctrl?.fail({ reason: why, failedKey: files[0] });
         return stop(why);
-      }, true, repo);
+      }, true, repo, { ctrl, keepOpen: true });
     };
     go(0);
   }
@@ -161,21 +174,52 @@
   // of a list) is not known. then and no run only while the project sent for is shown, unless any: callbacks that keep
   // their own project's state (Run scan's S.psSent) run for an answer that comes while another project shows.
   const CAME = 'Done: the build machine took it, but its answer was lost on the way. The next snapshot shows it.';
-  function send(action, args, said, then, no, any = false, repo = S.d.repo) {
+  const fbVerb = (action) => (action === 'test-settings' || action === 'testrules' || action === 'tests' ? 'Saving'
+    : action === 'suite-plan-apply' ? 'Applying' : action.endsWith('-file') || action === 'test-issue' ? 'Filing'
+      : action.endsWith('-stop') ? 'Stopping' : 'Sending');
+  function send(action, args, said, then, no, any = false, repo = S.d.repo, fb = null) {
     if (S.busy) { say(WAIT); return; }
     const where = S.from;  // the panel it was sent from says its answer (say())
+    const doc = typeof document !== 'undefined' ? document : null;
+    const af = typeof window !== 'undefined' ? window.ACT_FEEDBACK : null;
+    const clicked = S.lastBtn?.isConnected ? S.lastBtn : null;
+    S.lastBtn = null;
+    const btn = fb?.btn || clicked || (doc?.activeElement?.closest ? doc.activeElement.closest('button') : null);
+    const focus = fb?.focus || btn?.dataset?.focus || (btn?.dataset?.act ? `tests-act:${repo}:${btn.dataset.act}` : `tests-send:${repo}:${action}`);
+    if (btn && btn.dataset && !btn.dataset.focus) btn.dataset.focus = focus;
+    const ctrl = fb?.ctrl || (af ? af.start({
+      key: fb?.key || `tests:${repo}:${focus}`, focus, btn, repo, page: 'Tests',
+      dest: 'tests', sub: doc?.documentElement?.dataset?.ctSub || '',
+      running: fb?.running || fbVerb(action), done: fb?.done || 'Done',
+      items: fb?.items, readItem: fb?.readItem, itemNoun: fb?.itemNoun, hasRows: Boolean(fb?.hasRows || fb?.readItem),
+      poll: fb?.poll || (fb?.readItem && fb?.items?.length ? () => window.CT_OVERLAYS?.refreshTests?.(repo) : null),
+      onRetry: fb?.onRetry, onDraw: () => draw(),
+    }) : null);
     S.busy = true; draw(); say('Sending…', where);
     S.ctx.post('control', { action, args, repo }).then((r) => r.text().then((t) => {
       const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
       return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null, false, false];
-    }, () => [false, 'the build machine did not answer', null, true, r.ok === true])).catch((e) => [false, 'the build machine did not answer', null, true, false, e?.localError]).then(([ok, text, at, lost, came, error]) => {
+    }, () => [false, 'the build machine did not answer', null, true, r.ok === true])).catch((e) => {
+      const local = e?.localError;
+      return [false, 'the build machine did not answer', null, !local || /^No answer\b/.test(local), false, local];
+    }).then(([ok, text, at, lost, came, error]) => {
       S.busy = false;
       const mine = any || repo === S.d.repo;
       if (ok && then && mine) then(text, at);
       const told = !ok && no && mine ? no(S.ctx.refusal(text), lost, came) : null;
+      let lostResult = null;
+      if (!fb?.keepOpen && ctrl && !S.busy) {
+        if (ok || came) ctrl.ok({ count: fb?.items?.length });
+        else if (lost) lostResult = ctrl.lost(error ? { msg: error } : undefined);
+        else ctrl.fail({ reason: error || (typeof told === 'string' && told ? told : S.ctx.refusal(text)) });
+      }
       if (S.busy) return;  // The next wave already drew its progress.
       draw();
-      const message = error || (ok ? said(text) : typeof told === 'string' ? told : came ? CAME : `Not done: ${S.ctx.refusal(text)}`);
+      const message = ok ? said(text)
+        : typeof told === 'string' ? told
+          : came ? CAME
+            : lost ? (lostResult?.msg || error || 'No answer came back. The Board checks the next snapshot.')
+              : (error || `Not done: ${S.ctx.refusal(text)}`);
       say(told?.prefix ? told.prefix + message : message, where);
     });
   }
@@ -266,6 +310,7 @@
     const b = button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'stop', label, () =>
       send(audit ? `${a.action}-stop` : action, audit ? [a.id] : ['stop', a.id],
         (t) => `Stop sent: ${actSaid(a)}. ${t}`, () => S.stopping.add(a.id)));
+    if (b.dataset) b.dataset.focus = `stop:${S.d.repo}:${a.id}`;
     return audit || action !== 'testaction' ? window.DASH_APP.update.adminOnly(b) : b;
   }
   const verdictChip = (v) => S.ctx.chip(v === 'stabilise' ? 'stabilize' : v, v === 'keep' ? 'ok' : v === 'no verdict' ? 'quiet' : 'warn');

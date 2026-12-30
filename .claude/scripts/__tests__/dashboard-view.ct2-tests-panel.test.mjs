@@ -236,7 +236,8 @@ test('Survey save timeout leaves the result unknown in both settings notes', asy
   advance(w, 110000);
   await settle();
   assert.match(setSaid(w), /^No answer from the Board\. The change may not have been made\./);
-  assert.equal(sp(w).querySelector('.rules-refused').textContent, setSaid(w));
+  assert.equal(sp(w).querySelector('.af-sum[role="status"]').textContent, setSaid(w));
+  assert.equal(sp(w).querySelector('.rules-refused'), null);
 });
 
 test('Tests: members cannot start a map or suite plan and a late admin role unlocks both', async () => {
@@ -2113,4 +2114,399 @@ test('Suite speed: unknown results, null skips, wall-only CPU, and same-count sw
   next(w, d);
   assert.equal(tp(w).querySelector('.tests-speed-skip-coverage').textContent, 'Counts from 0 of unknown files.');
   assert.match(tp(w).querySelector('.tests-speed-pop-note').textContent, /File set changed between the previous and latest runs/);
+});
+
+function suitePlanSnap(ns, filed = {}) {
+  const d = snap();
+  d.panels.tests.data.repoUrl = P.replace(/\/issues$/, '');
+  d.panels.tests.data.tests.suitePlan = {
+    id: TA.ID1,
+    end: new Date(T0).toISOString(),
+    filed,
+    cards: ns.map((n) => ({ n, wave: 1, saves: 10, title: `Card ${n}`, body: '## Done when\n- Done.' })),
+  };
+  return d;
+}
+
+function fakeObserver(w) {
+  const list = [];
+  w.IntersectionObserver = class FakeIntersectionObserver {
+    constructor(cb) { this.cb = cb; this.targets = []; list.push(this); }
+    observe(el) { this.targets.push(el); }
+    disconnect() { this.targets = []; }
+    emit(isIntersecting) { this.cb([{ isIntersecting, target: this.targets[0] }]); }
+  };
+  return list;
+}
+
+// Bug it catches (#4642 D1, D2, D5): suite plan filing showed no real count or current row, lost button state on
+// redraw, skipped 2 s polling or never stopped it, or failed to show toast + Show when scrolled away.
+test('Suite plan filing counts 1..6 of 6 from snapshots, keeps state on redraw, polls every 2s, and toasts when out of view', async () => {
+  const d = suitePlanSnap([6, 9, 10, 11, 12, 13]);
+  const w = v2({ query: '?tab=tests&view=map' });
+  const obs = fakeObserver(w);
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  deliver(w, d);
+  let resolvePost;
+  w.replies = { control: new Promise((r) => { resolvePost = r; }) };
+  const btn = () => act(tp(w), 'suite-file');
+  let scrolled = null;
+  const origScroll = w.Element.prototype.scrollIntoView;
+  w.Element.prototype.scrollIntoView = function (opt) { if (this === btn()) scrolled = opt; };
+  try {
+    btn().click();
+    assert.equal(btn().disabled, true);
+    assert.equal(btn().textContent, 'Filing 1 of 6');
+    assert.equal(btn().querySelector('[role="status"]').textContent, 'Filing 1 of 6');
+    assert.equal(tp(w).querySelectorAll('.af-card.is-now').length, 1);
+    // Second press does nothing.
+    btn().click();
+    assert.equal(w.posts.filter((p) => p.body.action === 'suite-plan-file').length, 1);
+    // Hide button via IntersectionObserver: toast matches button count.
+    obs.at(-1).emit(false);
+    const toast = () => w.document.querySelector('#toast-stack .toast');
+    assert.equal(toast().querySelector('b').textContent, 'Filing cards: 1 of 6');
+    assert.equal(toast().getAttribute('role'), 'status');
+    // Grow filed 1..5 across snapshots and check redraw keeps button state and links each filed row.
+    const ns = [6, 9, 10, 11, 12, 13];
+    for (let i = 0; i < 5; i++) {
+      d.panels.tests.data.tests.suitePlan.filed[String(ns[i])] = `#${100 + ns[i]}`;
+      next(w, d);
+      assert.equal(btn().textContent, `Filing ${i + 2} of 6`);
+      assert.equal(tp(w).querySelectorAll('.af-card.is-now').length, 1);
+      assert.equal(tp(w).querySelector(`.tests-speed-card[data-item="card:${ns[i]}"] a.issue-link`).getAttribute('href'), `${P}/${100 + ns[i]}`);
+      assert.equal(toast().querySelector('b').textContent, `Filing cards: ${i + 2} of 6`);
+    }
+    // Clicking Show brings button into view.
+    Array.from(toast().querySelectorAll('button')).find((b) => b.textContent === 'Show').click();
+    assert.ok(scrolled, 'Show scrolled the button into view');
+    // 2 s polling asks for Tests part while running, and stops on answer.
+    const beforePoll = (w.partAsks || []).length;
+    advance(w, 2000);
+    await settle();
+    const afterPoll = (w.partAsks || []).length;
+    assert.ok(afterPoll > beforePoll, '2s polling requested Tests part while filing');
+    d.panels.tests.data.tests.suitePlan.filed['13'] = '#113';
+    resolvePost(reply(ns.map((n) => `Card ${n}, wave 1: ${P}/${100 + n}`).join('\n')));
+    await settle(); await settle();
+    next(w, d);
+    assert.equal(btn().textContent, '✓ 6 cards filed');
+    assert.equal(btn().classList.contains('is-ok'), true);
+    assert.equal(tp(w).querySelectorAll('.af-card.is-done a.issue-link').length, 6);
+    const settledAsks = (w.partAsks || []).length;
+    advance(w, 4000);
+    await settle();
+    assert.equal((w.partAsks || []).length, settledAsks, '2s polling stopped at the answer');
+    // Ok state resets after 2.5 s.
+    advance(w, 2600);
+    await settle();
+    assert.equal(btn().classList.contains('is-ok'), false);
+  } finally {
+    w.Element.prototype.scrollIntoView = origScroll;
+  }
+});
+
+// Bug it catches (#4642 D3): refusal at card 3 of 4 failed to show 2 Filed, 1 Not filed with reason, 1 Not sent, or
+// resent already-filed cards on retry.
+test('Suite plan partial refusal at card 3 of 4 marks rows and retries only cards 3 and 4', async () => {
+  const d = suitePlanSnap([1, 2, 3, 4]);
+  const w = v2({ query: '?tab=tests&view=map' });
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  deliver(w, d);
+  let rejectPost;
+  w.replies = { control: new Promise((r) => { rejectPost = r; }) };
+  act(tp(w), 'suite-file').click();
+  // Snapshot records cards 1 and 2 as filed before card 3 refuses.
+  d.panels.tests.data.tests.suitePlan.filed = { 1: '#201', 2: '#202' };
+  next(w, d);
+  rejectPost({ ...reply('card 3 of the suite plan could not be filed: GitHub did not answer.'), ok: false, status: 502 });
+  await settle(); await settle();
+  assert.equal(tp(w).querySelectorAll('.af-card.is-done').length, 2);
+  const card3 = tp(w).querySelector('[data-item="card:3"]');
+  assert.equal(card3.classList.contains('is-bad'), true);
+  assert.match(card3.querySelector('.af-why[role="alert"]').textContent, /GitHub did not answer/);
+  const card4 = tp(w).querySelector('[data-item="card:4"]');
+  assert.equal(card4.classList.contains('is-wait'), true);
+  assert.match(card4.textContent, /Not sent/);
+  const btn = act(tp(w), 'suite-file');
+  assert.equal(btn.textContent, 'Try the 2 again');
+  assert.equal(tp(w).querySelector('.af-foot .af-sum').textContent, '2 filed, 1 not filed, 1 not sent');
+  w.replies = { control: reply(`Card 3, wave 1: ${P}/203\nCard 4, wave 1: ${P}/204`) };
+  btn.click();
+  await settle(); await settle();
+  const reqs = w.posts.filter((p) => p.body.action === 'suite-plan-file').map((p) => p.body.args);
+  assert.equal(reqs.length, 2);
+  assert.deepEqual(reqs[1], [TA.ID1, '--cards', '3,4']);
+  assert.equal(act(tp(w), 'suite-file').textContent, '✓ 2 cards filed');
+});
+
+// Bug it catches (#4642 D4): a lost answer said "Not done" instead of showing the filed count and completing from snapshots.
+test('Suite plan lost answer says no failure and completes from later snapshots', async () => {
+  const d = suitePlanSnap([1, 2, 3]);
+  const w = v2({ query: '?tab=tests&view=map' });
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  deliver(w, d);
+  w.replies = { control: Promise.reject(new Error('network dropped')) };
+  act(tp(w), 'suite-file').click();
+  d.panels.tests.data.tests.suitePlan.filed = { 1: '#301' };
+  next(w, d);
+  await settle(); await settle();
+  const text = tp(w).querySelector('.af-foot').textContent;
+  assert.doesNotMatch(text, /not done|not filed|failed/i);
+  assert.match(text, /1 of 3/);
+  d.panels.tests.data.tests.suitePlan.filed = { 1: '#301', 2: '#302', 3: '#303' };
+  next(w, d);
+  await settle();
+  assert.equal(act(tp(w), 'suite-file').textContent, '✓ 3 cards filed');
+});
+
+// Bug it catches (#4642 E1, E2, E3, E4, E5, E6, E7, E8, E9, E10):
+// - E1: rowState chips must come from DASH_APP.chip (carrying focusable="false")
+// - E2: off-tab snapshots/polls must advance toast counts and complete lost answers; project switch must not bleed state
+// - E3: lost answer on suite-plan-file writes no "Not done" to .tests-note; Test settings Save uses lost()
+// - E4: clicking a button with document.activeElement on body still binds inline feedback and preserves data-focus
+// - E5: suite-apply / optimize-bulk show no fake count, no 2s poll, and show alert refusal reason; healsSend keeps wave 1 filed
+// - E6: File prevention card binds to pattern-cluster-file:<repo>:<cluster>
+// - E7: partial refusal before snapshot updates filed must refresh summary and retry only unfiled cards
+// - E8: backticked refusal reasons render code spans in row, button alert and toast
+// - E9: settings Save refusal shows one role="alert", and Cancel clears stuck Try again on settings and seat
+// - E10: ct-shell.css mobile rule does not globally stack .rules-ctl
+test('ACT_FEEDBACK review fixes: off-tab toast/lost, late partial retry, E1-E10 regressions', async () => {
+  // E1: canonical chip with focusable="false"
+  const d1 = suitePlanSnap([1, 2], { 1: '#101' });
+  const w1 = v2({ query: '?tab=tests&view=map&project=sample' });
+  deliver(w1, d1);
+  const doneChipIco = tp(w1).querySelector('[data-item="card:1"] .chip-ok svg.ico');
+  assert.equal(doneChipIco.getAttribute('focusable'), 'false');
+
+  // E2: off-tab Queue toast advances counts and completes lost answer
+  const d2 = suitePlanSnap([1, 2, 3]);
+  const w2 = v2({ query: '?tab=tests&view=map&project=sample' });
+  w2.DASH_APP.update.setMe({ role: 'admin' });
+  deliver(w2, d2);
+  let resolveFile;
+  w2.replies = { control: new Promise((r) => { resolveFile = r; }) };
+  act(tp(w2), 'suite-file').click();
+  w2.CT_OVERLAYS.go('queue', 'board');
+  const toast2 = () => w2.document.querySelector('#toast-stack .toast');
+  assert.equal(toast2().querySelector('b').textContent, 'Filing cards: 1 of 3');
+  d2.panels.tests.data.tests.suitePlan.filed = { 1: '#501' };
+  next(w2, d2);
+  assert.equal(toast2().querySelector('b').textContent, 'Filing cards: 2 of 3');
+  resolveFile(Promise.reject(new Error('dropped')));
+  await settle(); await settle();
+  assert.equal(toast2().querySelector('b').textContent, 'No answer from the build machine');
+  d2.panels.tests.data.tests.suitePlan.filed = { 1: '#501', 2: '#502', 3: '#503' };
+  next(w2, d2);
+  await settle();
+  assert.equal(toast2().querySelector('b').textContent, '3 cards filed');
+
+  // E2 (project switch isolation): project A state does not paint onto project B button
+  const dProj = suitePlanSnap([1, 2]);
+  const pt = dProj.panels.tests.data;
+  pt.repos = ['sample', 'other'];
+  pt.others = { other: { ...JSON.parse(JSON.stringify(pt)), repo: 'other', repoUrl: 'https://github.com/example/other' } };
+  if (dProj.panels.board?.data) dProj.panels.board.data.repos = ['sample', 'other'];
+  const wProj = v2({ query: '?tab=tests&view=settings&project=sample' });
+  deliver(wProj, dProj);
+  wProj.replies = { control: new Promise(() => {}) };
+  type(sp(wProj).querySelector('[data-act="guard-perDay-field"]'), '7');
+  sp(wProj).querySelector('[data-act="guard-perDay-save"]').click();
+  assert.equal(sp(wProj).querySelector('[data-act="guard-perDay-save"]').dataset.focus, 'tests-setting:sample:guard:perDay');
+  assert.equal(sp(wProj).querySelector('[data-act="guard-perDay-save"]').classList.contains('is-run'), true);
+  // Switch to project 'other' and confirm sample's running state does not bleed onto other's Save button.
+  wProj.CT_OVERLAYS.setProject('other');
+  await settle();
+  const otherSave = sp(wProj).querySelector('[data-act="guard-perDay-save"]');
+  assert.equal(otherSave.dataset.focus, 'tests-setting:other:guard:perDay');
+  assert.equal(otherSave.classList.contains('is-run'), false);
+  // Show on sample's toast restores project 'sample'.
+  const pToast = wProj.document.querySelector('#toast-stack .toast');
+  assert.ok(pToast, 'switching project shows toast for sample');
+  Array.from(pToast.querySelectorAll('button')).find((b) => b.textContent === 'Show').click();
+  await settle();
+  assert.equal(sp(wProj).querySelector('[data-act="guard-perDay-save"]').dataset.focus, 'tests-setting:sample:guard:perDay');
+  assert.equal(sp(wProj).querySelector('[data-act="guard-perDay-save"]').classList.contains('is-run'), true);
+
+  // E3: lost answer on suite-plan-file writes no "Not done" into .tests-note; Test settings Save uses lost()
+  const d3 = suitePlanSnap([1, 2]);
+  const w3 = v2({ query: '?tab=tests&view=map&project=sample' });
+  w3.DASH_APP.update.setMe({ role: 'admin' });
+  deliver(w3, d3);
+  w3.replies = { control: Promise.reject(new Error('network dropped')) };
+  act(tp(w3), 'suite-file').click();
+  await settle(); await settle();
+  assert.doesNotMatch(said(w3), /Not done/i);
+  assert.match(said(w3), /0 of 2/);
+
+  const w3s = v2({ query: '?tab=tests&view=settings&project=sample' });
+  deliver(w3s, snap());
+  w3s.replies = { control: Promise.reject(new Error('network dropped')) };
+  type(sp(w3s).querySelector('[data-act="guard-perDay-field"]'), '6');
+  sp(w3s).querySelector('[data-act="guard-perDay-save"]').click();
+  await settle(); await settle();
+  assert.equal(sp(w3s).querySelector('.rules-refused'), null);
+  assert.equal(sp(w3s).querySelector('.af-why'), null);
+  assert.match(sp(w3s).querySelector('.af-sum[role="status"]').textContent, /No answer came back/);
+  assert.doesNotMatch(setSaid(w3s), /Not saved/i);
+
+  // E4: click with document.activeElement on body still binds inline feedback and keeps data-focus
+  const d4 = snap();
+  d4.panels.tests.data.tests.suiteNow = { cores: 4 };
+  const w4 = v2({ query: '?tab=tests&view=map&project=sample' });
+  w4.DASH_APP.update.setMe({ role: 'admin' });
+  deliver(w4, d4);
+  w4.replies = { control: new Promise(() => {}) };
+  w4.document.body.focus?.();
+  const planBtn = act(tp(w4), 'suite-plan');
+  planBtn.click();
+  assert.equal(act(tp(w4), 'suite-plan').classList.contains('is-run'), true);
+  assert.equal(act(tp(w4), 'suite-plan').dataset.focus, 'suite-plan:sample');
+
+  // E5: suite-apply shows no fake count, no 2s poll, and renders role="alert" refusal reason
+  const d5 = suitePlanSnap([1], {});
+  d5.panels.tests.data.tests.suitePlan.toggles = [{ setting: 'test.cache', value: 'true', reason: 'faster' }, { setting: 'testTmpfs', value: 'true', reason: 'ram' }];
+  const w5 = v2({ query: '?tab=tests&view=map&project=sample' });
+  w5.DASH_APP.update.setMe({ role: 'admin' });
+  deliver(w5, d5);
+  let resolveApply;
+  w5.replies = { control: new Promise((r) => { resolveApply = r; }) };
+  const applyBtn = () => act(tp(w5), 'suite-apply');
+  applyBtn().click();
+  assert.equal(applyBtn().textContent, 'Applying');
+  assert.equal(applyBtn().querySelector('.af-fill'), null);
+  const asksBefore = (w5.partAsks || []).length;
+  advance(w5, 4000);
+  await settle();
+  assert.equal((w5.partAsks || []).length, asksBefore, 'suite-apply must not poll /part?tab=tests');
+  resolveApply({ ...reply('setting `test.cache` locked'), ok: false, status: 409 });
+  await settle(); await settle();
+  assert.equal(applyBtn().textContent, 'Try again');
+  // E8: refusal reason with backticks renders <code> inside button alert and toast detail
+  const alert5 = tp(w5).querySelector('.af-why[role="alert"]');
+  assert.equal(alert5.querySelector('code').textContent, 'test.cache');
+  assert.doesNotMatch(alert5.textContent, /`/);
+  w5.CT_OVERLAYS.go('queue', 'board');
+  const toast5 = w5.document.querySelector('#toast-stack .toast');
+  assert.equal(toast5.querySelector('small code').textContent, 'test.cache');
+  assert.doesNotMatch(toast5.querySelector('small').textContent, /`/);
+
+  // E5: healsSend wave 2 refusal keeps wave 1 entries classified as filed (not not-sent)
+  const d5h = snap();
+  const hIds = Array.from({ length: 21 }, (_, i) => `h${i + 1}`);
+  d5h.panels.tests.data.healsOpen = hIds;
+  d5h.panels.tests.data.tests.patternScan = { latest: { id: 'scan-w', patterns: [], cards: [], dropStale: hIds.map((id) => ({ id })) } };
+  const w5h = v2({ query: '?tab=tests&view=patterns&project=sample' });
+  w5h.DASH_APP.healsMax = { harm: 20, drop: 20 };
+  deliver(w5h, d5h);
+  workspace(w5h, 'Self-Heal Triage');
+  let resolveWave1;
+  w5h.replies = { control: new Promise((r) => { resolveWave1 = r; }) };
+  const dropBtn = () => tp(w5h).querySelector('.tests-patterns-drop .tests-act-row button');
+  dropBtn().click();
+  dropBtn().click();
+  w5h.replies.control = { ...reply('wave 2 locked'), ok: false, status: 409 };
+  resolveWave1(reply('dropped 20'));
+  await settle(); await settle();
+  const hState = w5h.ACT_FEEDBACK.stateOf('tests:sample:heals:drop:scan-w');
+  assert.equal(hState.refs.has('h1'), true, 'wave 1 entry h1 stays recorded as done');
+  assert.equal(tp(w5h).querySelector('.tests-patterns-drop .af-why[role="alert"]').textContent, 'wave 2 locked');
+
+  // E6: File prevention card binds to pattern-cluster-file:<repo>:<cluster>
+  const d6 = snap();
+  d6.panels.tests.data.tests.patternScan = { latest: { id: 'scan-c',
+    patterns: [{ id: 'p1', severity: 'P1', tier: 'LINT', target: 'a.sh', summary: 's' }],
+    cards: [{ n: 1, title: 'Prevent c1', body: 'Check', pattern: 'p1', wave: 1, proof: ['e1'] }],
+    clusterBatches: [{ id: 'c1', area: 'lib', ids: ['e1'] }],
+    selfHeals: { clusters: [{ id: 'c1', sampleIds: ['e1'], count: 1, areaCount: 1 }] } } };
+  const w6 = v2({ query: '?tab=tests&view=patterns&project=sample' });
+  w6.DASH_APP.update.setMe({ role: 'admin' });
+  deliver(w6, d6);
+  workspace(w6, 'Self-Heal Triage');
+  w6.replies = { control: new Promise(() => {}) };
+  const cf = () => act(tp(w6), 'pattern-cluster-file');
+  assert.equal(cf().dataset.focus, 'pattern-cluster-file:sample:c1');
+  cf().click();
+  assert.equal(cf().classList.contains('is-run'), true);
+  assert.equal(cf().textContent, 'Filing 1 of 1');
+
+  // E7: partial refusal arrives BEFORE snapshot updates filed; later snapshot updates summary & retry sends only 3,4
+  const d7 = suitePlanSnap([1, 2, 3, 4]);
+  const w7 = v2({ query: '?tab=tests&view=map&project=sample' });
+  w7.DASH_APP.update.setMe({ role: 'admin' });
+  deliver(w7, d7);
+  let reject7;
+  w7.replies = { control: new Promise((r) => { reject7 = r; }) };
+  act(tp(w7), 'suite-file').click();
+  reject7({ ...reply('card 3 of the suite plan could not be filed: missing `## Done when`.'), ok: false, status: 502 });
+  await settle(); await settle();
+  // Snapshot catches up with cards 1 and 2 filed.
+  d7.panels.tests.data.tests.suitePlan.filed = { 1: '#701', 2: '#702' };
+  next(w7, d7);
+  await settle();
+  assert.equal(tp(w7).querySelector('.af-foot .af-sum').textContent, '2 filed, 1 not filed, 1 not sent');
+  assert.equal(act(tp(w7), 'suite-file').textContent, 'Try the 2 again');
+  // E8: card 3 row alert renders `## Done when` as <code>
+  const c3Why = tp(w7).querySelector('[data-item="card:3"] .af-why[role="alert"]');
+  assert.equal(c3Why.querySelector('code').textContent, '## Done when');
+  assert.doesNotMatch(c3Why.textContent, /`/);
+  w7.replies = { control: reply(`Card 3: ${P}/703\nCard 4: ${P}/704`) };
+  act(tp(w7), 'suite-file').click();
+  await settle(); await settle();
+  assert.deepEqual(w7.posts.filter((p) => p.body.action === 'suite-plan-file').map((p) => p.body.args).at(-1), [TA.ID1, '--cards', '3,4']);
+
+  // E9: Test settings Save refusal shows one role="alert", and Cancel clears stuck Try again on settings and seat
+  const w9 = v2({ query: '?tab=tests&view=settings&project=sample' });
+  deliver(w9, snap());
+  w9.replies = { control: { ...reply('refused'), ok: false, status: 409 } };
+  type(sp(w9).querySelector('[data-act="guard-perDay-field"]'), '9');
+  sp(w9).querySelector('[data-act="guard-perDay-save"]').click();
+  await settle(); await settle();
+  const settingRow = sp(w9).querySelector('[data-limit="guard-perDay"]');
+  assert.equal(settingRow.querySelectorAll('[role="alert"]').length, 1);
+  settingRow.querySelector('[data-act="guard-perDay-cancel"]').click();
+  assert.equal(settingRow.querySelector('[data-act="guard-perDay-save"]').hidden, true);
+  assert.equal(settingRow.querySelector('[data-act="guard-perDay-save"]').textContent, 'Save');
+
+  TA.pick(sp(w9).querySelector('[data-act="tmodel-cli"]'), 'codex');
+  const modelSel = sp(w9).querySelector('[data-act="tmodel-model"]');
+  const firstModel = Array.from(modelSel.options).find((o) => o.value && o.value !== '*other').value;
+  TA.pick(modelSel, firstModel);
+  sp(w9).querySelector('[data-act="tmodel-save"]').click();
+  await settle(); await settle();
+  assert.equal(sp(w9).querySelector('[data-act="tmodel-save"]').textContent, 'Try again');
+  sp(w9).querySelector('[data-act="tmodel-cancel"]').click();
+  assert.equal(sp(w9).querySelector('[data-act="tmodel-save"]').disabled, true);
+  assert.equal(sp(w9).querySelector('[data-act="tmodel-save"]').textContent, 'Save seat');
+});
+
+// Bug it catches (#4642 reload & settings): a reload during filing lacked Waiting/Filed rows with no bar, and Save
+// hid its green ✓ Saved state immediately when the draft cleared.
+test('Reload recovery shows Filed/Waiting with no bar, and Test settings Save shows ring then ✓ Saved', async () => {
+  const d = suitePlanSnap([1, 2, 3], { 1: '#401' });
+  const w = v2({ query: '?tab=tests&view=map' });
+  deliver(w, d);
+  assert.equal(tp(w).querySelector('[data-item="card:1"]').classList.contains('is-done'), true);
+  assert.equal(tp(w).querySelector('[data-item="card:2"]').classList.contains('is-wait'), true);
+  assert.equal(tp(w).querySelector('.af-fill'), null, 'reload recovery draws no bar');
+  assert.equal(tp(w).querySelector('.af-ring'), null, 'reload recovery draws no spinner');
+
+  const w2 = v2({ query: '?tab=tests&view=settings' });
+  deliver(w2, snap());
+  let resolveSave;
+  w2.replies = { control: new Promise((r) => { resolveSave = r; }) };
+  type(sp(w2).querySelector('[data-act="guard-perDay-field"]'), '5');
+  const save = () => sp(w2).querySelector('[data-act="guard-perDay-save"]');
+  save().click();
+  assert.equal(save().textContent, 'Saving');
+  assert.ok(save().querySelector('.af-ring'));
+  assert.equal(save().disabled, true);
+  resolveSave(reply('saved'));
+  await settle(); await settle();
+  assert.equal(save().hidden, false, 'Save stays visible to show ✓ Saved');
+  assert.equal(save().textContent, '✓ Saved');
+  assert.equal(save().classList.contains('is-ok'), true);
+  advance(w2, 2600);
+  await settle();
+  assert.equal(save().hidden, true, 'Save hides after 2.5 s');
 });

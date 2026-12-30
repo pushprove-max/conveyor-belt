@@ -4723,8 +4723,20 @@ Only an admin can start or stop a plan.
 When a plan is done, its drawer opens in the box. Each setting that the plan switches has a checkbox, with its value
 and the reason. **Apply N settings** sets the settings that you checked (`conveyor.sh suite-plan apply`). The cards are
 in groups by wave. Each card has a checkbox, the CPU seconds that it saves, and a fold where you can edit its title and
-text. **File N selected cards** files the cards that you checked, with your edits (`conveyor.sh suite-plan file`). If an
-edited card has an empty title, a title of more than one line or empty text, the Board says so and sends nothing. The build
+text. **File N selected cards** files the cards that you checked, with your edits (`conveyor.sh suite-plan file`). While cards
+file, the button shows a ring, a fill bar and the real count from the plan record (`Filing 3 of 6`), and the Board asks
+for the Tests data every 2 s until the request ends. Each card row shows **Waiting**, **Filing**, **Filed** with a link
+to its card or issue, **Not filed** with the reason, or **Not sent**. On success, the button turns green with the count
+for 2.5 s. If a card fails part way through, the button becomes **Try the N again** and sends only the cards that were
+not filed or not sent. If no answer comes back, the Board shows how many cards are filed and completes the count from
+the next snapshots without calling the request failed. If you reload while some cards of a plan are already filed, each
+row shows its state from the record with no progress bar. When the button is out of view or you open another view, a
+toast at the bottom shows the same count, a bar and **Show**, which brings the button into view. At the end, the toast
+offers **Open Queue** and clears after 6 s; a failure or unknown result stays until you close it. On a phone, the toast
+uses the full width above the safe area. The same button feedback shows on Tests settings **Save**, the selection bar,
+**Apply N settings**, **Run scan**, **Stop**, **Confirm dismiss**, **Move N up to harm**, **Drop N stale/duplicate**,
+and the Debug controls: a ring while running, green on success for 2.5 s, and **Try again** with the reason on failure.
+If an edited card has an empty title, a title of more than one line or empty text, the Board says so and sends nothing. The build
 machine checks all selected cards before it files any. If it refuses a card, it files none and shows the reason (for example,
 no `## Done when` section with an item, more than one `## Done when` heading with their line numbers, or a fenced code line
 inside `## Done when` that changes its items). When a card's `## Done when` item matches the engine's patterns for a measured time or CPU
@@ -4820,10 +4832,12 @@ count and numbers of the checked cards and how many the filters hide. **File N s
 those hidden by filters (`conveyor.sh pattern-scan file`). The Board sends
 up to 15 cards per request, in wave order. It waits for each request to finish before it sends the next.
 You can still search, sort and read cards while the Board files them. Changes to your selection apply to the next filing.
+The button and each card row show the same filing count, retry and lost-answer states as Suite speed, and a toast
+follows the filing when the button is out of view or another view is open.
 If you switch projects, the Board continues filing in the original project. If a request fails, the Board stops
-and shows the earlier results with the reason. If the Board gets no answer, check which cards were filed
-before you try again. Cards already filed stay filed. A card that is filed shows "Filed as" and
-its issue or card. You cannot check it or edit it again. Click **Dismiss** to show a reason field on the pattern.
+and shows the earlier results with the reason. If the Board gets no answer, the Board shows how many cards are filed
+and completes the count from the next snapshots. Cards already filed stay filed. A card that is filed shows "Filed"
+with a link to its issue or card. You cannot check it or edit it again. Click **Dismiss** to show a reason field on the pattern.
 Type one line and click **Confirm dismiss**
 (`conveyor.sh pattern-scan dismiss`). A later scan does not propose a dismissed pattern again, and you cannot file its
 cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop scan**, **Confirm dismiss**, **File N selected

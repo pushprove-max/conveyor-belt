@@ -421,12 +421,47 @@ html.b3-filling .action-dock { display: none; }
 /* The drawer of an umbrella's part (parts/board-drawers.js): its chips in a row, then the card's title. */
 .board-drawer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .board-drawer-title { margin: 0; font-size: var(--fs-md); font-weight: 700; overflow-wrap: anywhere; }
-.toast-stack { position: fixed; right: calc(16px + env(safe-area-inset-right)); bottom: 16px; z-index: 90; display: flex; flex-direction: column; gap: 8px; max-width: 440px; }
-.toast { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 13px; border-radius: var(--radius-sm);
+.toast-stack { position: fixed; right: calc(16px + env(safe-area-inset-right)); bottom: 16px; z-index: 90; display: flex; flex-direction: column; gap: 8px; width: min(420px, calc(100vw - 24px)); max-width: 440px; }
+body:has(#overlay-bg:not([hidden])) .toast-stack, body:has(dialog[open]) .toast-stack { z-index: 60; }
+.toast { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 10px; padding: 11px 13px; border-radius: var(--radius-sm);
   background: var(--surface-2); color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow); font-size: var(--fs-sm); }
 .toast.ok { border-left: 3px solid var(--ok); }
+.toast.run { border-left: 3px solid var(--accent); }
 .toast.warn { border-left: 3px solid var(--warn); }
 .toast.bad { border-left: 3px solid var(--bad); }
+.toast .btn { flex: none; }
+.af-t { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.af-t small { color: var(--muted); }
+.mk-bar { height: 5px; border-radius: 99px; background: var(--border); overflow: hidden; }
+.mk-bar i { display: block; height: 100%; background: var(--accent); }
+.af-card { border-left: 3px solid transparent; border-radius: 8px; }
+.af-card > label { display: inline-flex; gap: 8px; align-items: baseline; }
+.af-card > label input { flex: none; }
+.tests-speed-card.af-card { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 9px 10px; }
+.tests-speed-card.af-card > details { flex-basis: 100%; }
+.af-card.is-now { background: var(--info-bg); border-left-color: var(--info); }
+.af-card.is-bad { background: var(--bad-bg); border-left-color: var(--bad); }
+.af-card.is-done label span, .af-card.is-wait label span { color: var(--muted); }
+.af-state { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.af-why { font-size: var(--fs-sm); color: var(--bad); }
+.af-sum { font-size: var(--fs-sm); color: var(--muted); }
+.af-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+.btn.af-go { min-width: 260px; justify-content: center; position: relative; overflow: hidden; }
+.btn.af-one { min-width: 124px; justify-content: center; }
+.btn.is-run, .btn.is-run:disabled { opacity: 1; cursor: default; background: var(--surface-2); color: var(--text); border-color: var(--accent); position: relative; overflow: hidden; }
+.btn.is-run > * { position: relative; }
+.btn.is-run > .af-fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); opacity: .28; }
+.btn.is-ok, .btn.is-ok:disabled { opacity: 1; background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
+.af-ring { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); flex: none; animation: afs .8s linear infinite; }
+@keyframes afs { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .af-ring { animation: none; } }
+:root[data-motion="off"] .af-ring { animation: none; }
+@media (max-width: 760px) {
+  .toast-stack { left: calc(12px + env(safe-area-inset-left)); right: calc(12px + env(safe-area-inset-right)); width: auto; max-width: none; bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .af-foot { flex-direction: column; align-items: stretch; }
+  .btn.af-go { width: 100%; min-width: 0; }
+  .rules-ctl .af-why, .rules-ctl .af-sum { flex-basis: 100%; }
+}
 
 /* ---- On the Belt: the List | Stages toggle, the Stages board, the Card Inspector and Live Activity (parts/belt-inspect.js) ---- */
 .seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }

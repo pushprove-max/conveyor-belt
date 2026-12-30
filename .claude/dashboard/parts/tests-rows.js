@@ -784,13 +784,18 @@
   function mapCtl(m, b, live) {
     const h = S.ctx.h, ctl = h('div', 'tests-act-row'), behind = (m.state === 'made' || m.state === 'failed') && num(m.age) > 0;
     if (live) {
-      ctl.append(button('Stop', 'btn-quiet', 'map-stop', 'Stop the build of the test map', () => send('testmap', ['stop'], (t) => `Stop sent: the build of the test map. ${t}`)));
+      const stop = button('Stop', 'btn-quiet', 'map-stop', 'Stop the build of the test map', () => send('testmap', ['stop'], (t) => `Stop sent: the build of the test map. ${t}`));
+      stop.dataset.focus = `map-stop:${S.d.repo}`;
+      ctl.append(stop);
     } else if (m.state !== 'running' && m.state !== 'off' && !S.mapSent) {
       if (m.tool) {
         const start = (k) => () => { S.mapRefused = null; const was = b ? b.start : null, made = m.made;
           send('testmap', [k], (t) => `${/^conveyor: updated /.test(t) ? '' : 'Started: '}${t.replace(/^conveyor: /, '')}`, () => { S.mapSent = { was, made }; }, (why) => { S.mapRefused = why; }); };
-        ctl.append(...(behind ? [button('Update map', 'btn-primary', 'map-update', 'Update the test map', start('update')), h('span', 'board-from', 'Runs again only the test files that changed or cover a changed file.')] : []),
-          button(m.state === 'made' ? 'Rebuild' : 'Build the test map', behind ? 'btn-quiet' : 'btn-primary', 'map-build', 'Build the test map', start('build')));
+        const upd = behind ? button('Update map', 'btn-primary', 'map-update', 'Update the test map', start('update')) : null;
+        if (upd) upd.dataset.focus = `map-update:${S.d.repo}`;
+        const bld = button(m.state === 'made' ? 'Rebuild' : 'Build the test map', behind ? 'btn-quiet' : 'btn-primary', 'map-build', 'Build the test map', start('build'));
+        bld.dataset.focus = `map-build:${S.d.repo}`;
+        ctl.append(...(upd ? [upd, h('span', 'board-from', 'Runs again only the test files that changed or cover a changed file.')] : []), bld);
         ctl.append(h('span', 'board-from', `Runs the whole suite once with ${m.tool}. ${num(m.suiteSec) === null
           ? 'No whole-suite run is recorded: it takes about as long as the whole suite, or more.'
           : `The last whole-suite run took ${mmss(m.suiteSec)}: it takes about that long, or more.`}`));
@@ -808,7 +813,11 @@
   function hook(el, from) {
     if (hooked.has(el)) return;
     hooked.add(el);
-    ['click', 'change', 'input', 'keydown'].forEach((e) => el.addEventListener(e, () => { S.from = from; }, true));
+    el.addEventListener('click', (e) => {
+      S.from = from;
+      S.lastBtn = e.target?.closest ? e.target.closest('button') : null;
+    }, true);
+    ['change', 'input', 'keydown'].forEach((e) => el.addEventListener(e, () => { S.from = from; }, true));
   }
   // A panel's note, which keeps the text it said over a new draw.
   function noteOf(el) {
@@ -871,7 +880,9 @@
     // Drawn inside placed() (a function, not the parts): a kept field takes the handlers the draw adds to its copy (carry, parts/app-parts.js).
     const parts = () => (tests() ? [window.DASH_APP.use('verify-ui', S.ctx).panelHeadEl(headChips(), S.d.repo), actionsHead(), limits(), autofile()].filter(Boolean)
       : [h('p', 'warn-note', 'Conveyor could not read the test settings of this project. Its pack does not read, or the build machine runs an older Conveyor.')]);
-    placed(rootOf(el, 'tests tests-set vfy-panel'), parts, still, S.ctx, PLACE);
+    const root = rootOf(el, 'tests tests-set vfy-panel');
+    placed(root, parts, still, S.ctx, PLACE);
+    window.ACT_FEEDBACK?.sync(root);
   }
   // The table's empty state: no card with file times ran its tests on this project yet.
   const noTimes = () => S.ctx.state('empty', 'No file times for this project',
@@ -940,6 +951,7 @@
     S.hollowIndex = window.DASH_TESTS_RULES.hollowIndex(ta().actions);
     try {
       placed(root, () => testsParts(has, t, every, files, deleted, gone), still, S.ctx, PLACE);
+      window.ACT_FEEDBACK?.sync(root);
     } finally {
       S.marksCache = prevMarks; S.spineIndex = prevSpine; S.hollowIndex = prevHollow;
     }

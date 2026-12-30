@@ -352,6 +352,8 @@
     let input;
     if (o.toggle) {
       input = button('', 'rules-tog', `${o.act}-field`, o.label, () => {
+        window.ACT_FEEDBACK?.clear(`tests:${S.d.repo}:setting:${key}`);
+        if (S.refused?.dk === k) S.refused = null;
         S.drafts.set(k, input.value === 'true' ? 'false' : 'true');
         draw();
       });
@@ -376,36 +378,70 @@
     const flag = S.ctx.chip('Unsaved', 'warn');
     const draft = () => o.parse ? S.drafts.get(k) : S.drafts.get(k).trim();
     const unsaved = () => S.drafts.has(k) && (draft() !== set || (!!o.ask && set === ''));
-    const save = button('Save', 'btn-primary', `${o.act}-save`, `Save: ${o.label}`, () => {
+    const fbKey = `tests:${S.d.repo}:setting:${key}`, fbFocus = `tests-setting:${S.d.repo}:${key}`;
+    const save = button('Save', 'btn-primary af-one', `${o.act}-save`, `Save: ${o.label}`, () => {
       const v = S.drafts.has(k) ? draft() : null;
       if (v === null) return;
       const why = o.check(v, set);
       if (why) { say(why); return; }
       if (S.busy) { say(WAIT); return; }
       const [path, body] = o.send(v, set), where = S.from;
+      const ctrl = window.ACT_FEEDBACK?.start({ key: fbKey, focus: fbFocus, btn: save, repo: S.d.repo, page: 'Tests',
+        dest: 'tests', sub: document.documentElement?.dataset?.ctSub || 'settings', running: 'Saving', done: 'Saved', onDraw: () => draw() });
       S.busy = true; S.refused = null; draw(); say('Sending…', where);
       // A 200 whose text was lost on the way is saved all the same: the status is the build machine's answer.
       S.ctx.post(path, body).then((r) => r.text().catch((e) => (r.ok ? '' : Promise.reject(e))).then((t) => {
         const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
-        return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null];
-      })).catch((e) => [false, 'the build machine did not answer', null, e?.localError]).then(([ok, said, at, error]) => {
+        return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null, false, null];
+      })).catch((e) => {
+        const local = e?.localError;
+        return [false, 'the build machine did not answer', null, !local || /^No answer\b/.test(local), local];
+      }).then(([ok, said, at, lost, error]) => {
         S.busy = false;
         const saved = o.type === 'number' && v !== '' ? String(Number(v)) : v;
-        if (ok) { S.pending.set(k, { key, v: saved, was: inForce(key), at, read: S.read }); S.drafts.delete(k); } else S.refused = { dk: k, text: error || `Not saved: ${S.ctx.refusal(said)}` };
+        let msg;
+        if (ok) {
+          S.pending.set(k, { key, v: saved, was: inForce(key), at, read: S.read });
+          S.drafts.delete(k);
+          ctrl?.ok();
+          msg = `Saved: ${o.said(saved)}`;
+        } else if (lost) {
+          S.refused = null;
+          const lr = ctrl?.lost(error ? { msg: error } : undefined);
+          msg = lr?.msg || error || 'No answer came back. The Board checks the next snapshot.';
+        } else {
+          S.refused = { dk: k, text: error || `Not saved: ${S.ctx.refusal(said)}` };
+          ctrl?.fail({ reason: S.refused.text });
+          msg = S.refused.text;
+        }
         draw();
-        say(ok ? `Saved: ${o.said(saved)}` : S.refused.text, where);
+        say(msg, where);
       });
     });
-    const cancel = button('Cancel', 'btn-quiet', `${o.act}-cancel`, `Cancel: ${o.label}`, () => { S.drafts.delete(k); draw(); });
-    function mark() { const on = unsaved(); [flag, save, cancel].forEach((x) => { x.hidden = !on; }); }
+    save.dataset.focus = fbFocus;
+    const cancel = button('Cancel', 'btn-quiet', `${o.act}-cancel`, `Cancel: ${o.label}`, () => {
+      window.ACT_FEEDBACK?.clear(fbKey);
+      if (S.refused?.dk === k) S.refused = null;
+      S.drafts.delete(k);
+      draw();
+    });
+    function mark() { const on = unsaved(); flag.hidden = cancel.hidden = !on; save.hidden = !on && !window.ACT_FEEDBACK?.isActive(fbKey); }
     if (!o.toggle) input.addEventListener(o.choices ? 'change' : 'input', () => {
+      window.ACT_FEEDBACK?.clear(fbKey);
+      if (S.refused?.dk === k) S.refused = null;
       S.drafts.set(k, o.parse ? o.parse(input.value) : input.value);
       mark();
     });
-    const clear = o.clear && (set !== '' || S.drafts.has(k)) ? button(o.clear, 'btn-quiet', `${o.act}-clear`, `${o.clear}: ${o.label}`, () => { S.drafts.set(k, ''); draw(); }) : null;
+    const clear = o.clear && (set !== '' || S.drafts.has(k)) ? button(o.clear, 'btn-quiet', `${o.act}-clear`, `${o.clear}: ${o.label}`, () => {
+      window.ACT_FEEDBACK?.clear(fbKey);
+      if (S.refused?.dk === k) S.refused = null;
+      S.drafts.set(k, '');
+      draw();
+    }) : null;
     mark();
+    window.ACT_FEEDBACK?.apply(save, fbKey);
     const out = [input, clear, flag, save, cancel];
-    if (S.refused && S.refused.dk === k) {
+    if (S.refused && S.refused.dk === k && !window.ACT_FEEDBACK?.isActive(fbKey)) {
       const no = h('p', 'rules-refused');
       window.DASH_APP.text.fill(no, S.refused.text, null, new Set(), 'notes');
       no.setAttribute('role', 'alert');
@@ -542,14 +578,16 @@
   // Record CPU time's preview (#190), in el: the pack's test command now and as it will be saved; an admin's to save.
   function cpuPreview(el, a, file, cancel) {
     const h = S.ctx.h, code = (act, text) => { const c = h('pre', 'tests-cmd', text); c.dataset.act = act; return c; };
+    const cpuSave = button('Save the test command', 'btn-primary', 'cpu-save', `Record CPU time: save the test command for ${file}`, () => {
+      const k = dk(file), note = (state, text = '') => S.notes.set(k, { what: 'Record CPU time', state, text });
+      note('sending');
+      send('test-settings', ['cpu-time', file], () => 'Saved the test command.', () => { S.ask = null; note('done', 'Saved the test command. The next run records CPU seconds.'); }, (no, lost, came) => { if (came) S.ask = null; note(came ? 'done' : 'refused', came ? CAME : no); });
+    });
+    cpuSave.dataset.focus = `cpu-save:${S.d.repo}:${file}`;
     el.append(h('p', 'board-head', 'Record CPU time changes the pack\'s test command (test.command in .conveyor/project.json). Now:'),
       code('cpu-was', a.was), h('p', 'tests-fact', 'Saved as:'), code('cpu-command', a.command),
       h('p', 'tests-fact', `Proof: the next run of ${file} records its CPU seconds, and Wall only clears. Only an admin can save it.`),
-      button('Save the test command', 'btn-primary', 'cpu-save', `Record CPU time: save the test command for ${file}`, () => {
-        const k = dk(file), note = (state, text = '') => S.notes.set(k, { what: 'Record CPU time', state, text });
-        note('sending');
-        send('test-settings', ['cpu-time', file], () => 'Saved the test command.', () => { S.ask = null; note('done', 'Saved the test command. The next run records CPU seconds.'); }, (no, lost, came) => { if (came) S.ask = null; note(came ? 'done' : 'refused', came ? CAME : no); });
-      }), cancel('cpu-cancel'));
+      cpuSave, cancel('cpu-cancel'));
   }
   // The preview open on a row: an issue's title and body, the comment that closes its issue, or the case to keep off.
   function preview(f) {
@@ -561,34 +599,40 @@
     if (a.kind === 'issue') {
       el.append(h('p', 'board-head', 'Preview of the issue. Edit it, then file it.'));
       if (a.verdict) { const v = h('p', 'tests-fact tests-preview-verdict', 'With the judge\'s verdict: '); v.append(verdictChip(a.verdict)); el.append(v); }
+      const issueFile = button('File this issue', 'btn-primary', 'issue-file', `File this issue about ${file}`, () => {
+        const t = a.title.trim(), b = a.body.trim(), k = dk(file), note = (state, text = '') => S.notes.set(k, { what: a.what || 'Optimize', state, text });
+        const why = !t || /[\r\n]/.test(t) ? 'Type a title of one line first.' : !b ? 'Type the text of the issue first.' : S.busy ? WAIT : null;
+        if (why) { note('refused', why); draw(); say(why); return; }
+        note('sending');
+        send('test-issue', [file, t, b], (url) => `Filed: ${url}`, (url) => { S.ask = null; note('done', `Filed: ${url}`); }, (no, lost, came) => { if (came) S.ask = null; note(came ? 'done' : 'refused', came ? CAME : no); });
+      });
+      issueFile.dataset.focus = `issue-file:${S.d.repo}:${file}`;
       el.append(
         field('issue-title', 'Title of the issue', a.title, (v) => { a.title = v; }, { max: TITLE_MAX }),
         field('issue-body', 'Text of the issue', a.body, (v) => { a.body = v; }, { area: true, max: BODY_MAX }),
-        button('File this issue', 'btn-primary', 'issue-file', `File this issue about ${file}`, () => {
-          const t = a.title.trim(), b = a.body.trim(), k = dk(file), note = (state, text = '') => S.notes.set(k, { what: a.what || 'Optimize', state, text });
-          const why = !t || /[\r\n]/.test(t) ? 'Type a title of one line first.' : !b ? 'Type the text of the issue first.' : S.busy ? WAIT : null;
-          if (why) { note('refused', why); draw(); say(why); return; }
-          note('sending');
-          send('test-issue', [file, t, b], (url) => `Filed: ${url}`, (url) => { S.ask = null; note('done', `Filed: ${url}`); }, (no, lost, came) => { if (came) S.ask = null; note(came ? 'done' : 'refused', came ? CAME : no); });
-        }), cancel('issue-cancel'));
+        issueFile, cancel('issue-cancel'));
     } else if (a.kind === 'close') {
+      const closeBtn = button(`Close #${f.issue}`, 'btn-primary', 'close-confirm', `Close #${f.issue} as done`, () => {
+        const c = a.body.trim();
+        if (!c) { say('Type the comment first.'); return; }
+        send('test-close', [String(f.issue), c], () => `Closed #${f.issue} as done.`, () => { S.ask = null; });
+      });
+      closeBtn.dataset.focus = `close-confirm:${S.d.repo}:${f.issue}`;
       el.append(h('p', 'board-head', `Close #${f.issue} as done, with this comment.`),
         field('close-comment', `Comment that closes #${f.issue}`, a.body, (v) => { a.body = v; }),
-        button(`Close #${f.issue}`, 'btn-primary', 'close-confirm', `Close #${f.issue} as done`, () => {
-          const c = a.body.trim();
-          if (!c) { say('Type the comment first.'); return; }
-          send('test-close', [String(f.issue), c], () => `Closed #${f.issue} as done.`, () => { S.ask = null; });
-        }), cancel('close-cancel'));
+        closeBtn, cancel('close-cancel'));
     } else if (a.kind === 'keep') {
+      const keepBtn = button('Keep it off', 'btn-primary', 'keep-confirm', `Keep the case off: ${file}`, () => {
+        const c = `${file}: ${a.case.trim()}`, why = a.why.trim();
+        if (!a.case.trim() || !why) { say('Type the case and why first.'); return; }
+        if (c.length > SAID_MAX) { say(`The file and case are more than ${SAID_MAX} characters.`); return; }
+        send('flaky-off', [c, why], () => `Kept off: ${c}.`, () => { S.ask = null; });
+      });
+      keepBtn.dataset.focus = `keep-confirm:${S.d.repo}:${file}`;
       el.append(h('p', 'board-head', 'Keep a case of this file off card test steps. The full suite and the whole test on main still run it.'),
         field('keep-case', `Case of ${file} to keep off`, a.case, (v) => { a.case = v; }, { placeholder: 'The name of the case' }),
         field('keep-why', 'Why it is kept off', a.why, (v) => { a.why = v; }, { placeholder: 'Why it is kept off' }),
-        button('Keep it off', 'btn-primary', 'keep-confirm', `Keep the case off: ${file}`, () => {
-          const c = `${file}: ${a.case.trim()}`, why = a.why.trim();
-          if (!a.case.trim() || !why) { say('Type the case and why first.'); return; }
-          if (c.length > SAID_MAX) { say(`The file and case are more than ${SAID_MAX} characters.`); return; }
-          send('flaky-off', [c, why], () => `Kept off: ${c}.`, () => { S.ask = null; });
-        }), cancel('keep-cancel'));
+        keepBtn, cancel('keep-cancel'));
     } else if (a.kind === 'cpu') cpuPreview(el, a, file, cancel);
     return el;
   }
@@ -605,9 +649,10 @@
       ['mutate', 'Mutation check', null, () => mutAsk([f], false)],
       // Split it is a button of the row while it is the step suggested (stepButtons()).
       ...(nextStep(f) === 'split' ? [] : [['split', 'Split it', runner ? SPLIT_RUNNER_WHY : null, () => askSplit(f)]]),
-      ['flaky-off', 'Keep a case off', null, () => { S.ask = { kind: 'keep', repo: S.d.repo, file, case: '', why: '' }; S.keep = { act: 'keep-case', file }; draw(); }],
+      ['flaky-off', 'Keep a case off', null, () => { window.ACT_FEEDBACK?.clear(`tests:${S.d.repo}:keep-confirm:${S.d.repo}:${file}`); S.ask = { kind: 'keep', repo: S.d.repo, file, case: '', why: '' }; S.keep = { act: 'keep-case', file }; draw(); }],
       ['close-done', 'Close its issue as done', num(f.issue) === null ? 'It has no issue to close.' : null, () => {
         const before = num(f.usual) === null ? f.median : f.usual;
+        window.ACT_FEEDBACK?.clear(`tests:${S.d.repo}:close-confirm:${S.d.repo}:${f.issue}`);
         S.ask = { kind: 'close', repo: S.d.repo, file, body: `Done: ${file} used ${one(before)} CPU s before (its usual) and ${one(f.cpu)} CPU s in its last run. Closed from the Board's Tests page.` };
         S.keep = { act: 'close-comment', file }; draw();
       }],
@@ -686,7 +731,11 @@
   // Rewrite as a direct check (the verdict indirect), Split it (the verdict split), Run and More; the next step suggested is the primary one.
   function stepButtons(f) {
     const h = S.ctx.h, file = f.file, now = h('div', 'tests-act-row tests-steps'), noSeat = !tmodel(), next = nextStep(f), runner = isRunner(f);
-    const btn = (key, text, act, label, fn) => button(text, `${key === next ? 'btn-primary' : 'btn-quiet'} tests-act`, act, label, fn);
+    const btn = (key, text, act, label, fn) => {
+      const b = button(text, `${key === next ? 'btn-primary' : 'btn-quiet'} tests-act`, act, label, fn);
+      b.dataset.focus = `row:${S.d.repo}:${file}:${act}`;
+      return b;
+    };
     const judge = btn('judge', 'Judge', 'judge', `${ACTS.judge}: ${file}`, () => start('judge', file));
     if (noSeat) judge.title = NO_SEAT;
     // A runner (wholeOnly): its time is its files' time, so no issue asks to optimize it.
@@ -707,6 +756,7 @@
     // Record CPU time (#190), on a Wall only file whose test command the engine can wrap: the change, shown first.
     const plan = wallOnly(f) ? cpuPlan(f) : null;
     if (plan) fixes.push(btn('record-cpu', 'Record CPU time', 'record-cpu', `Record CPU time: preview the change to the test command for ${file}`, () => {
+      window.ACT_FEEDBACK?.clear(`tests:${S.d.repo}:cpu-save:${S.d.repo}:${file}`);
       S.notes.delete(dk(file)); S.ask = { kind: 'cpu', repo: S.d.repo, file, was: plan.was, command: plan.command }; S.keep = { act: 'cpu-save', file }; draw();
     }));
     now.append(judge, opt, ...(fix ? [fix] : []), ...fixes, btn('run', 'Run', 'run', `${ACTS.run}: ${file}`, () => start('run', file)), moreMenu(f));
@@ -735,6 +785,7 @@
       const b = button(text, 'btn-quiet', 'flaky-back', label, () => send('test-close',
         [String(c.issue), `Put back from the Board's Tests page: the case "${name}" runs on card test steps again${more}.`.slice(0, SAID_MAX)],
         () => `Put back: ${c.case}${more}. Its flaky issue #${c.issue} is closed.`));
+      b.dataset.focus = `flaky-back:${S.d.repo}:${c.case}`;
       // Its entries leave the record when a flaky entry is added once they are 30 days old (flaky(), lib/flaky.sh), or
       // at any age when `conveyor.sh flaky` finds the case gone from main's test files (flakyprune()), unless it cannot
       // read or close the case's flaky issue: then it keeps them for the next run.

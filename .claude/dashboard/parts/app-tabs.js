@@ -430,6 +430,7 @@
         if (tab === 'overview') projectWanted.delete(repo);
       }
       redrawParts(PARTS_OF[tab]);
+      if (tab === 'tests' && !why) window.ACT_FEEDBACK?.onSnapshot?.();
       const then = projectThen.get(k);
       projectThen.delete(k);
       if (then) then();
@@ -944,6 +945,7 @@
         askOne('rules', repo);
         return '';
       },
+      askTests(repo) { if (repo) askOne('tests', repo); },
       get histVer() { return histVer; }, get histError() { return histError; } };
   });
 })();

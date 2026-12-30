@@ -21,7 +21,7 @@
 (function () {
   'use strict';
   let S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
-    clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, goto, fileEl, NAME;
+    clockTook, field, plural, NO_SEAT, TITLE_MAX, WAIT, draw, goto, fileEl, NAME;
   const TARGET = '10';  // the target's minutes until one is typed: suiteaudit.py's default (--target)
   const MINUTES = /^[1-9][0-9]{0,3}$/, MINUTES_MAX = 1440;  // a target, as dashboard_server.py's suite_plan_ok and lib/suiteplan.sh take it
   const FILE_MAX = 4 * 8192;  // the most a filing's texts may be, as dashboard_server.py's SUITE_FILE_BODY
@@ -114,8 +114,10 @@
     head.append(...actNow(a, false));
     const out = a.hasText && !text ? S.showOutput(a) : h('pre', 'tests-out', text || 'Started. No output yet.');
     out.setAttribute('aria-live', 'polite');
-    btns.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'suite-stop', `Stop: ${NAME}`,
-      () => send('suite-plan', ['stop', a.id], (t) => `Stop sent: ${NAME}. ${t}`, () => S.stopping.add(a.id))));
+    const stop = button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'suite-stop', `Stop: ${NAME}`,
+      () => send('suite-plan', ['stop', a.id], (t) => `Stop sent: ${NAME}. ${t}`, () => S.stopping.add(a.id)));
+    stop.dataset.focus = `suite-stop:${S.d.repo}:${a.id}`;
+    btns.append(stop);
     if (text) btns.append(button('Copy', 'btn-quiet', 'suite-copy', `Copy the text: ${NAME}`, () => copy(text)));
     el.append(head, out, btns);
     return el;
@@ -128,6 +130,7 @@
       if (!MINUTES.test(m) || Number(m) > MINUTES_MAX) { say(`Not started: the target is a whole number of minutes from 1 to ${MINUTES_MAX}.`); return; }
       send('suite-plan', ['--target', m], (t) => `Started: ${NAME}, target ${m} min. ${t.replace(/^conveyor: /, '')}`.trim());
     });
+    b.dataset.focus = `suite-plan:${S.d.repo}`;
     b.disabled = !seat;
     window.DASH_APP.update.adminOnly(b);
     row.append(b, h('span', 'board-from', seat ? 'A session on the Tests model reads the suite and plans settings and cards. It changes nothing.' : NO_SEAT));
@@ -152,10 +155,15 @@
       ul.append(li);
     });
     const sel = ts.filter((t) => pk.toggles.has(t.setting)).map((t) => t.setting);
-    const apply = button(`Apply ${sel.length} ${sel.length === 1 ? 'setting' : 'settings'}`, 'btn-primary', 'suite-apply', `Apply the ${sel.length} settings checked`,
-      () => send('suite-plan-apply', [p.id, ...sel], (t) => `Applied: ${t.replace(/\n/g, ' ')}`));
-    apply.disabled = !sel.length;
+    const applyKey = `tests:${S.d.repo}:suite-apply:${p.id}`, applyFocus = `suite-apply:${S.d.repo}:${p.id}`;
+    const af = window.ACT_FEEDBACK;
+    const apply = button(`Apply ${sel.length} ${sel.length === 1 ? 'setting' : 'settings'}`, 'btn-primary af-one', 'suite-apply', `Apply the ${sel.length} settings checked`,
+      () => send('suite-plan-apply', [p.id, ...sel], (t) => `Applied: ${t.replace(/\n/g, ' ')}`, null, null, false, S.d.repo,
+        { key: applyKey, focus: applyFocus, running: 'Applying', done: `${sel.length} ${sel.length === 1 ? 'setting' : 'settings'} applied` }));
+    apply.dataset.focus = applyFocus;
+    apply.disabled = !sel.length && !af?.isActive(applyKey);
     window.DASH_APP.update.adminOnly(apply);
+    af?.apply(apply, applyKey);
     el.append(ul, apply);
     return el;
   }
@@ -181,10 +189,40 @@
       field(`${o.act}-body`, `Text of card ${c.n}`, cur.body, (v) => change('body', v), { area: true, max: o.max }));
     return d;
   }
+  // Read repo's Tests part from the live snapshot (works off-tab and after project switches), matching rules-spine.js.
+  function testsOfRepo(repo) {
+    const t = window.DASH_APP?.partData?.('tests');
+    if (!t || typeof t !== 'object') return null;
+    const o = t.others && typeof t.others === 'object' ? t.others : {};
+    const v = t.repo === repo ? t : Object.prototype.hasOwnProperty.call(o, repo) ? o[repo] : null;
+    return v && v.tests && typeof v.tests === 'object' ? v.tests : null;
+  }
+  const liveFiled = (repo, action, id, n) => {
+    const t = testsOfRepo(repo);
+    const rec = action === 'pattern-scan-file' ? obj(t?.patternScan?.latest) : obj(t?.suitePlan);
+    return rec && rec.id === id ? filedOf(rec, n) : null;
+  };
+  const parseRefs = (text) => {
+    const refs = {};
+    for (const line of String(text || '').split('\n')) {
+      const m = /^Card\s+(\d+)(?:,\s*wave\s+\d+)?:\s*(.+)$/.exec(line.trim());
+      if (!m) continue;
+      const tail = m[2].trim();
+      const issue = /\/issues\/(\d+)\b/.exec(tail);
+      const card = /^card\s+(\S+)\s+queued\b/i.exec(tail);
+      if (issue) refs[m[1]] = { ref: `#${issue[1]}`, url: tail };
+      else if (card) refs[m[1]] = { ref: card[1] };
+      else if (/^#\d+$/.test(tail)) refs[m[1]] = { ref: tail };
+    }
+    return refs;
+  };
   function cardList(p, pk) {
     const h = S.ctx.h, el = h('div', 'tests-speed-cards'), cs = cardsOf(p);
     el.append(h('h4', 'board-head', 'Cards'));
     if (!cs.length) { el.append(h('p', 'board-from', 'The plan has no card.')); return el; }
+    const af = window.ACT_FEEDBACK, repoUrl = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl });
+    const fbKey = `tests:${S.d.repo}:suite-plan-file:${p.id}`, focus = `suite-file:${S.d.repo}:${p.id}`;
+    const reloading = Boolean(!af?.isActive(fbKey) && af?.rules?.hasReloadFiling(cs.map((c) => c.n), (n) => filedOf(p, n)));
     const ids = cs.filter((c) => !filedOf(p, c.n)).map((c) => c.n);
     pk.cards = new Set(ids.filter((id) => pk.cards.has(id)));
     el.append(window.DASH_APP.use('verify-ui', S.ctx).selToolbarEl(ids, pk.cards, (next) => {
@@ -192,20 +230,23 @@
       draw();
     }));
     [...new Set(cs.map((c) => num(c.wave)))].sort((a, b) => (a ?? Infinity) - (b ?? Infinity)).forEach((w) => {
-      const ul = h('ul', 'tests-list tests-speed-wave');
+      const ul = h('ul', 'tests-list af-list tests-speed-wave');
       ul.dataset.item = `wave:${w}`;
       ul.append(h('li', 'board-label', w === null ? 'No wave' : `Wave ${w}`));
       cs.filter((c) => num(c.wave) === w).sort((a, b) => a.n - b.n).forEach((c) => {
-        const li = h('li', 'tests-speed-card'), box = h('input'), filed = filedOf(p, c.n);
+        const li = h('li', 'tests-speed-card af-card'), label = h('label'), box = h('input'), filed = filedOf(p, c.n);
         li.dataset.item = `card:${c.n}`;
         box.type = 'checkbox'; box.dataset.act = 'suite-card'; box.setAttribute('aria-label', `File card ${c.n}`);
         box.checked = !filed && pk.cards.has(c.n); box.disabled = !!filed;
         box.addEventListener('change', () => { if (box.checked) pk.cards.add(c.n); else pk.cards.delete(c.n); draw(); });
         const title = h('span', 'tests-speed-title');
         S.ctx.text.fill(title, `${c.n}. ${(pk.edits.get(c.n) || c).title}`, null, new Set(), 'notes');
+        label.append(box, title);
         const deps = list(c.depends).filter((x) => num(x) !== null);
-        li.append(box, ' ', title, ' ', S.ctx.chip(`${num(c.saves) === null ? '—' : one(c.saves)} CPU s saved`, 'info'));
-        if (filed) li.append(' ', S.ctx.chip(`Filed as ${filed}`, 'ok'));
+        li.append(label, ' ', S.ctx.chip(`${num(c.saves) === null ? '—' : one(c.saves)} CPU s saved`, 'info'));
+        const rowSlot = af?.rowState(li, fbKey, c.n, filed, repoUrl, reloading);
+        if (rowSlot) li.append(' ', rowSlot);
+        else if (filed) li.append(' ', S.ctx.chip(`Filed as ${filed}`, 'ok'));
         if (deps.length) li.append(h('span', 'board-from', ` Needs card ${deps.join(', ')}.`));
         if (!filed) li.append(editor(c, pk));
         ul.append(li);
@@ -213,16 +254,20 @@
       el.append(ul);
     });
     const sel = cs.filter((c) => !filedOf(p, c.n) && pk.cards.has(c.n));
-    const file = button(`File ${sel.length} selected ${sel.length === 1 ? 'card' : 'cards'}`, 'btn-primary', 'suite-file', `File the ${sel.length} cards selected`, () => fileCards(p, pk, sel));
-    file.disabled = !sel.length;
+    const foot = h('div', 'af-foot');
+    const file = button(`File ${sel.length} selected ${sel.length === 1 ? 'card' : 'cards'}`, 'btn-primary af-go', 'suite-file', `File the ${sel.length} cards selected`, () => fileCards(p, pk, sel, 'suite-plan-file', { allCards: cs }));
+    file.dataset.focus = focus;
+    file.disabled = !sel.length && !af?.isActive(fbKey);
     window.DASH_APP.update.adminOnly(file);
-    el.append(file);
+    foot.append(file);
+    af?.apply(file, fbKey);
+    el.append(foot);
     return el;
   }
   // File the cards selected: each one edited here goes with its title and text; one with a title of more than one line
   // or none, or with no text, is said and nothing is sent. action: suite-plan-file, or the Commit patterns box's
   // pattern-scan-file, which takes the same arguments.
-  function fileCards(p, pk, sel, action = 'suite-plan-file') {
+  function fileCards(p, pk, sel, action = 'suite-plan-file', opts = {}) {
     const edits = new Map();
     for (const c of sel) {
       const e = editOf(c, pk);
@@ -232,21 +277,52 @@
       if (!b) { say(`Not filed: the text of card ${c.n} is empty.`); return; }
       edits.set(c.n, ['--edit', String(c.n), t, b]);
     }
+    const repo = S.d.repo, af = window.ACT_FEEDBACK, allCards = opts.allCards || sel;
+    if (S.busy) { say(WAIT); return; }
+    const fbKey = `tests:${repo}:${action}:${p.id}`;
+    const focus = opts.focus || (action === 'pattern-scan-file' ? `pattern-file:${repo}:${p.id}` : `suite-file:${repo}:${p.id}`);
+    const sub = action === 'pattern-scan-file' ? 'patterns' : 'map';
+    const itemKeys = sel.map((c) => String(c.n));
+    const ctrl = af ? af.start({
+      key: fbKey, focus, repo, page: 'Tests', dest: 'tests', sub, retry: Boolean(opts.retry),
+      running: 'Filing', done: (n) => `${n} ${n === 1 ? 'card' : 'cards'} filed`,
+      items: itemKeys, itemNoun: ['card', 'cards'], hasRows: true,
+      readItem: (k) => { const ref = liveFiled(repo, action, p.id, k); return ref ? { state: 'filed', ref } : null; },
+      poll: () => window.CT_OVERLAYS?.refreshTests?.(repo),
+      onDraw: () => draw(),
+      onRetry: (retryKeys) => {
+        const nextSel = allCards.filter((c) => retryKeys.includes(String(c.n)));
+        if (nextSel.length) fileCards(p, pk, nextSel, action, { allCards, retry: true, focus });
+      },
+    }) : null;
+    if (af && !ctrl) return;  // already running: ignore second press
     // Keep the scan's tier order and card numbers across requests (PSFILEMAX).
     const waves = action === 'pattern-scan-file'
       ? window.DASH_APP.use('heals-cards').wavesOf(sel.slice().sort((a, b) => a.wave - b.wave || a.n - b.n), 15)
       : [sel];
-    const repo = S.d.repo, replies = [];
+    const replies = [];
+    let allRefs = {}, filedSoFar = 0;
     const filed = () => `Filed: ${replies.join(' ')}`;
     function file(i) {
       const cards = waves[i];
       const args = [p.id, '--cards', cards.map((c) => c.n).join(','), ...cards.flatMap((c) => edits.get(c.n) || [])];
       send(action, args, filed, (t) => {
+        const refs = parseRefs(t);
+        allRefs = { ...allRefs, ...refs };
+        filedSoFar += cards.length;
         replies.push(t.replace(/\n/g, ' '));
+        ctrl?.progress({ completed: filedSoFar, refs });
         if (i + 1 < waves.length) file(i + 1);
-      }, () => {
+        else ctrl?.ok({ count: itemKeys.length, refs: allRefs });
+      }, (reason, lost) => {
+        if (lost) {
+          const lr = ctrl?.lost({ refs: allRefs });
+          if (i) return { prefix: `${filed()} Request ${i + 1}: ` };
+          return lr?.msg;
+        }
+        ctrl?.fail({ reason, refs: allRefs });
         if (i) return { prefix: `${filed()} Request ${i + 1}: ` };
-      }, true, repo);
+      }, true, repo, { ctrl, keepOpen: true });
     }
     file(0);
   }
@@ -559,7 +635,7 @@
 
   window.DASH_APP.part('tests-suite', function (shared) {
     ({ S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
-      clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, goto, fileEl } = shared);
+      clockTook, field, plural, NO_SEAT, TITLE_MAX, WAIT, draw, goto, fileEl } = shared);
     NAME = shared.ACTS['suite-plan'];
     Object.assign(S, { spTarget: TARGET, spPick: null });
     return { suitePart, editor, editOf, fileCards, filedOf, headChips, folded };
