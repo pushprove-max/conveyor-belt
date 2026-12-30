@@ -84,6 +84,16 @@ class TerminalPaneLiveness(unittest.TestCase):
         ds._TERM_HOST_SOCK_CACHE[target] = sock
         ds._TERM_HOST_PROBE_BACKOFF.pop(target, None)
 
+    def _make_host_tmux_stub(self, tmux_ok):
+        # Match term_tmux_host_run(..., *, poll=None) and record poll flags (1.68.0 release fix: probe passes poll=True).
+        polls = []
+
+        def fake_host_tmux(_t, _s, args, timeout=None, *, poll=None):
+            polls.append(poll)
+            return tmux_ok(*args, timeout=timeout)
+
+        return fake_host_tmux, polls
+
     def test_multipane_session_with_dead_active_pane_stays_alive(self):
         # Bug (#3755 D4): session liveness read #{pane_dead} from the active pane only, falsely marking a
         # multi-pane session dead when a dead pane had focus in list-sessions or pane_dead probes.
@@ -109,15 +119,16 @@ class TerminalPaneLiveness(unittest.TestCase):
         target = 'ops@buildbox.example.com'
         self._with_temp_probe_cache(target, '/tmp/tmux.sock')
 
-        def fake_host_tmux(_t, _s, args, timeout=None):
-            return tmux_ok(*args, timeout=timeout)
+        fake_host_tmux, polls = self._make_host_tmux_stub(tmux_ok)
 
         with mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux):
             host_rows = ds.term_host_list_sessions(target, 'buildbox', '/tmp/tmux.sock')
         self.assertEqual([(s['id'], s['dead'], s['exitStatus']) for s in host_rows], [('host-mixed', False, None)])
         with mock.patch.object(ds, '_term_require_remote_host', return_value=('buildbox', target, '', {})), \
                 mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux):
+            probe_start = len(polls)
             self.assertEqual(ds.term_host_pane_dead_status('host-mixed'), (False, None))
+            self.assertEqual(polls[probe_start:], [True])
 
         # Once the remaining live pane also exits, both APIs report the session dead.
         tmux_ok('select-pane', '-t', '=mixed:0.0')
@@ -172,15 +183,16 @@ class TerminalPaneLiveness(unittest.TestCase):
         target = 'ops@buildbox.example.com'
         self._with_temp_probe_cache(target, '/tmp/tmux.sock')
 
-        def fake_host_tmux(_t, _s, args, timeout=None):
-            return tmux_ok(*args, timeout=timeout)
+        fake_host_tmux, polls = self._make_host_tmux_stub(tmux_ok)
 
         with mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux):
             host_rows = ds.term_host_list_sessions(target, 'buildbox', '/tmp/tmux.sock')
         self.assertEqual([(s['id'], s['dead'], s['exitStatus']) for s in host_rows], [('host-dead-active', True, 7)])
         with mock.patch.object(ds, '_term_require_remote_host', return_value=('buildbox', target, '', {})), \
                 mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux):
+            probe_start = len(polls)
             self.assertEqual(ds.term_host_pane_dead_status('host-dead-active'), (True, 7))
+            self.assertEqual(polls[probe_start:], [True])
 
     def test_multipane_pane_scoped_aggregation_done_note_and_rename(self):
         # Bug (#4505): pane-scoped (-p) hooks must aggregate across live panes (waiting > working > done > idle),
