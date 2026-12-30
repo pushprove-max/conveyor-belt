@@ -102,14 +102,28 @@ t_zygpreloadonce() {
 # mutates the caller shell and prints nothing).
 t_zygpreloadloop() {
   shaccel_host && command -v strace >/dev/null || return 0
-  local eng=$T/$CASE/eng opens c1 c2 r_out r_rc e_out e_rc
+  local eng=$T/$CASE/eng opens c1 c2 r_out r_rc e_out e_rc _zcmd _zscr
   copy_engine "$eng" || fail "could not copy engine"
+  # Remap status to a script absent from main's hardcoded loop_cmds list so the check fails without the fix.
+  cp "$eng/commands/status.sh" "$eng/commands/status-alt.sh" || fail "could not copy status.sh"
+  sed 's/^cmd status status\.sh /cmd status status-alt.sh /' "$eng/conveyor.sh" > "$eng/conveyor.sh.new" \
+    && mv "$eng/conveyor.sh.new" "$eng/conveyor.sh" || fail "could not remap status in conveyor.sh"
   ln -s "$SRC/../.claude" "$T/$CASE/.claude" || fail "could not link .claude"
   zp_add_probe "$eng" run.sh cards.sh
   printf '\n[ -z "${ZP_EXP_CHECK:-}" ] || bash -c "zp_exp_probe" || exit 97\n' >> "$eng/commands/state-dir.sh"
   setup '[]'
   zp_start_traced "$eng"
   [ -f "$ZP_SOCK.preload/conveyor.sh" ] || { zp_stop_traced; fail "preload did not generate conveyor.sh"; }
+  # Bug caught (self-heals hbcca816b88f9): preload generator hardcoded loop_cmds instead of reading ZYG_LOOP and conveyor.sh.
+  for _zcmd in $ZYG_LOOP; do
+    _zscr=$(awk -v c="$_zcmd" '$1 == "cmd" && $2 == c { print $3; exit }' "$eng/conveyor.sh")
+    [ -n "$_zscr" ] && [ -f "$ZP_SOCK.preload/commands/$_zscr" ] && [ ! -L "$ZP_SOCK.preload/commands/$_zscr" ] \
+      || { zp_stop_traced; fail "preload did not rewrite ZYG_LOOP script $_zcmd -> $_zscr"; }
+  done
+  [ -L "$ZP_SOCK.preload/commands/status.sh" ] \
+    || { zp_stop_traced; fail "preload rewrote unmapped status.sh instead of deriving loop_cmds from conveyor.sh"; }
+  [ -f "$ZP_SOCK.preload/commands/snapshot-inputs.sh" ] && [ ! -L "$ZP_SOCK.preload/commands/snapshot-inputs.sh" ] \
+    || { zp_stop_traced; fail "preload did not rewrite snapshot-inputs.sh"; }
   c1=$(
     . "$SRC/tools/sh-accel/load.sh" || exit 9
     CONVEYOR_ZYGOTE=$ZP_SOCK ZYG_SRC=$eng SRC=$eng ZYG_PY=${ZYG_PY:-$(type -P python3)}
@@ -222,4 +236,68 @@ t_zygpreloadwin() {
   fx_in 'claimflag() { echo inline-override; }; claimflag'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = inline-override ] \
     || fail "inline override inside fx_in did not win: rc=$RC out=$(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught (hc67ef441b009): under a long TMPDIR (> 88-byte T), zygcall.sh put ZYG_DIR in /tmp/zyg.XXXXXX and
+# zygote.sh wrote the slot's preload directory there, outside the TMPDIR test-share.sh measures, and SIGKILL of the
+# runner (fileeach.sh:168 --kill-after) bypassed lib.sh's EXIT trap and left /tmp/zyg.XXXXXX and its preload dir behind.
+t_zygpreloadtmpdir() {
+  # Skip unless this Linux+gcc host has test.shellAccel enabled in the pack (zygcall.sh:12).
+  shaccel_host && [ -f "$SRC/../.conveyor/project.json" ] \
+    && [ "$(bash "$SRC/lib/pack.sh" get test.shellAccel "$SRC/../.conveyor/project.json")" = true ] || return 0
+  local base long_tmp long_t pad rpt=$T/$CASE/rpt owner zdir='' zsock='' zpid='' pre_real='' du_tmp du_pre
+  base=$(mktemp -d /tmp/ztmp.XXXXXX) || fail "could not make temp base"
+  pad=$((80 - ${#base} - 1))
+  long_tmp=$base/$(printf 'a%.0s' $(seq 1 "$pad"))
+  mkdir -p "$long_tmp" && long_t=$(TMPDIR=$long_tmp mktemp -d) || { rm -rf "$base"; fail "could not make long TMPDIR"; }
+  [ "${#long_tmp}" = 80 ] && [ "${#long_t}" -gt 88 ] || { rm -rf "$base"; fail "expected 80-byte TMPDIR and >88-byte T, got ${#long_tmp}/${#long_t}"; }
+  trap '
+    [ -z "${owner:-}" ] || kill -KILL "$owner" 2>/dev/null || :
+    [ -z "${zpid:-}" ] || kill -KILL "$zpid" 2>/dev/null || :
+    [ -z "${zdir:-}" ] || rm -rf "$zdir"
+    [ -z "${base:-}" ] || rm -rf "$base"
+    trap - EXIT TERM INT HUP
+  ' EXIT TERM INT HUP
+  rm -f "$T/$CASE/ready" "$T/$CASE/hold" && mkfifo "$T/$CASE/ready" "$T/$CASE/hold" || fail "could not make event fifos"
+  # Run the owner as its own bash process so its $$ passed to zyg_up is $owner, not the test runner's $$.
+  bash -c '
+    SRC=$1 T=$2 SLOT_K=1 rpt=$3 fifo=$4 hold=$5
+    . "$SRC/tests/zygcall.sh" || exit 9
+    [ -n "${ZYG_ON:-}" ] || { printf "ZYG_ON=\n" > "$rpt"; echo ready > "$fifo"; exit 0; }
+    zyg_up || exit 10
+    zpid=$(cat "$CONVEYOR_ZYGOTE.pid" 2>/dev/null)
+    pre_real=$(readlink -f "$CONVEYOR_ZYGOTE.preload" 2>/dev/null)
+    printf "ZYG_ON=%s\nZYG_DIR=%s\nCONVEYOR_ZYGOTE=%s\nZPID=%s\nPRE_REAL=%s\n" \
+      "$ZYG_ON" "$ZYG_DIR" "$CONVEYOR_ZYGOTE" "$zpid" "$pre_real" > "$rpt"
+    echo ready > "$fifo"
+    # Block at 0% CPU until SIGKILL bypasses our exit path (as fileeach.sh --kill-after does to a runner).
+    exec {h}<> "$hold" && read -r -u "$h" _
+  ' _ "$SRC" "$long_t" "$rpt" "$T/$CASE/ready" "$T/$CASE/hold" < /dev/null > "$T/$CASE/owner.log" 2>&1 & owner=$!
+  read -r -t 60 _ < "$T/$CASE/ready" || fail "owner did not become ready: $(cat "$T/$CASE/owner.log")"
+  [ -s "$rpt" ] || fail "owner wrote no report: $(cat "$T/$CASE/owner.log")"
+  zdir=$(sed -n 's/^ZYG_DIR=//p' "$rpt")
+  zsock=$(sed -n 's/^CONVEYOR_ZYGOTE=//p' "$rpt")
+  zpid=$(sed -n 's/^ZPID=//p' "$rpt")
+  pre_real=$(sed -n 's/^PRE_REAL=//p' "$rpt")
+  [ -n "$(sed -n 's/^ZYG_ON=//p' "$rpt")" ] || fail "ZYG_ON was empty with test.shellAccel=true on shellAccel host: $(cat "$T/$CASE/owner.log")"
+  [[ $zdir == /tmp/zyg.* ]] || fail "expected ZYG_DIR under /tmp/zyg.*, got '$zdir'"
+  [ -n "$zsock" ] && [ -n "$zpid" ] && [ -s "$zsock.preload/fns" ] \
+    || fail "slot Zygote preload did not start under long TMPDIR: zsock=$zsock zpid=$zpid log=$(cat "$zsock.log" 2>/dev/null)"
+  # Check preload lives under long_tmp (measured by test-share.sh) and is symlinked from zsock.preload.
+  [ -L "$zsock.preload" ] && [[ $pre_real == "$long_t"/zyg/* ]] \
+    || fail "preload dir is outside TMPDIR ($long_t/zyg): link=$( [ -L "$zsock.preload" ] && echo yes || echo no ) real=$pre_real"
+  du_tmp=$(du -sk "$long_tmp" | awk '{print $1}')
+  du_pre=$(du -sk "$pre_real" | awk '{print $1}')
+  [ "${du_tmp:-0}" -ge "${du_pre:-1}" ] && [ "${du_pre:-0}" -gt 0 ] \
+    || fail "TMPDIR size (${du_tmp} KB) does not include preload size (${du_pre} KB)"
+  # SIGKILL owner to bypass EXIT traps, then wait for Zygote to detect owner death and remove /tmp/zyg.*.
+  kill -KILL "$owner" 2>/dev/null || :
+  wait "$owner" 2>/dev/null || :
+  owner=''
+  WAIT_CEILING=15 wait_until "! kill -0 '$zpid' 2>/dev/null" "echo 'zpid $zpid still alive'" \
+    || fail "Zygote did not exit after owner SIGKILL"
+  zpid=''
+  [ ! -e "$zdir" ] || fail "forced owner stop left $zdir in /tmp: $(ls -la "$zdir" 2>&1)"
+  rm -rf "$base"; base=''; zdir=''
+  trap - EXIT TERM INT HUP
 }

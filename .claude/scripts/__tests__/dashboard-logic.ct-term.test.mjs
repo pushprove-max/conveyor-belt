@@ -4029,6 +4029,26 @@ test('setSurfaceHidden parks WebGL immediately without stalling write callbacks 
   }
 });
 
+// Bug it catches (self-heals h358e18a0ff07): mountAdapter() called TERM_WEBGL.init() before attachVisibility() set
+// state.hiddenPaused, so a terminal mounted in a hidden browser tab allocated a WebGL context immediately.
+test('mountAdapter skips WebGL allocation when document starts hidden and attaches on reveal', async () => {
+  const env = makeEnv({ visibility: 'hidden' });
+  try {
+    const webgls = [];
+    const adapter = env.makeAdapter({ WebglAddon: makeSpyWebglClass(webgls) });
+    await adapter.mount(env.host);
+    assert.equal(adapter.renderer, 'dom');
+    assert.equal(webgls.length, 0, 'hidden tab must not allocate WebGL on mount');
+
+    env.setVisibility('visible');
+    assert.equal(adapter.renderer, 'webgl');
+    assert.equal(webgls.length, 1, 'reveal allocates WebGL once');
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
 // Bug it catches (#4546 D3/D4, E2): CT_TERM adapter did not expose cursor metrics, cursor/scroll/latest
 // listeners, or scrollToBottom, or left listeners registered after dispose().
 test('CT_TERM exposes cursor metrics, cursor/scroll listeners, and scrollToBottom and clears listeners on dispose', async () => {

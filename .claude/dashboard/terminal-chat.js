@@ -4,88 +4,24 @@
 (() => {
   'use strict';
 
-  const POLL_WORKING_MS = 1500;
-  const POLL_IDLE_MS = 5000;
-  const POLL_AFTER_SEND_MS = 500;
-  const POLL_AFTER_SEND_WINDOW_MS = 10000;
-  const POLL_AFTER_SEND_MAX = 20;
-  const TAIL_THRESHOLD_PX = 24;
-
-  function isNearBottom(stream) {
-    if (!stream) return true;
-    return stream.scrollHeight - stream.clientHeight - stream.scrollTop <= TAIL_THRESHOLD_PX;
-  }
-
-  function isChatSupported(session) {
-    return Boolean(session && session.chatSupported === true);
-  }
-
-  function parseViewParam(search) {
-    const raw = (new URLSearchParams(search || '').get('view') || '').trim().toLowerCase();
-    return raw === 'chat' || raw === 'terminal' ? raw : null;
-  }
-
-  function resolveInitialMode(session, prefs, search) {
-    if (!isChatSupported(session)) return 'terminal';
-    const view = parseViewParam(search);
-    if (view) return view;
-    const p = prefs || window.CT_TERM_PREFS.readPrefs(window);
-    return p.viewMode === 'chat' ? 'chat' : 'terminal';
-  }
-
-  function isChatToggleShortcut(ev, isMac) {
-    if (!ev || ev.type !== 'keydown' || !ev.shiftKey || ev.altKey) return false;
-    if (String(ev.key || '').toLowerCase() !== 'j') return false;
-    return isMac ? Boolean(ev.metaKey && !ev.ctrlKey) : Boolean(ev.ctrlKey && !ev.metaKey);
-  }
+  const {
+    POLL_WORKING_MS,
+    POLL_IDLE_MS,
+    POLL_AFTER_SEND_MS,
+    POLL_AFTER_SEND_WINDOW_MS,
+    POLL_AFTER_SEND_MAX,
+    TAIL_THRESHOLD_PX,
+    isNearBottom,
+    createChatScroll,
+    isChatSupported,
+    resolveInitialMode,
+    isChatToggleShortcut,
+    collectChatEls,
+    makeToggleGroup,
+    setToggleState,
+  } = window.DASH_TERM_CHAT_MODE;
 
   const mergeChatEvents = window.DASH_TERM_CHAT_RUN.mergeChatEvents;
-
-  function collectChatEls(byId) {
-    return {
-      viewToggle: byId('view-toggle'),
-      mobileViewToggle: byId('mobile-view-toggle'),
-      chatLightbox: byId('chat-lightbox'),
-      chatLightboxBody: byId('chat-lightbox-body'),
-      chatLightboxImg: byId('chat-lightbox-img'),
-      chatLightboxDiagram: byId('chat-lightbox-diagram'),
-      chatLightboxCaption: byId('chat-lightbox-caption'),
-      chatLightboxCount: byId('chat-lightbox-count'),
-      chatLightboxPrev: byId('chat-lightbox-prev'),
-      chatLightboxNext: byId('chat-lightbox-next'),
-      chatLightboxClose: byId('chat-lightbox-close'),
-    };
-  }
-
-  function makeToggleGroup(cls, ariaLabel, compact, onSelect) {
-    const seg = document.createElement('div');
-    seg.className = `seg ${cls}`;
-    seg.setAttribute('role', 'group');
-    seg.setAttribute('aria-label', ariaLabel);
-    const btnChat = document.createElement('button');
-    btnChat.type = 'button';
-    btnChat.dataset.viewMode = 'chat';
-    btnChat.textContent = 'Chat';
-    btnChat.setAttribute('aria-pressed', 'false');
-    const btnTerm = document.createElement('button');
-    btnTerm.type = 'button';
-    btnTerm.dataset.viewMode = 'terminal';
-    btnTerm.textContent = compact ? 'Term' : 'Terminal';
-    btnTerm.setAttribute('aria-pressed', 'true');
-    btnChat.addEventListener('click', (ev) => { ev.stopPropagation(); onSelect('chat'); });
-    btnTerm.addEventListener('click', (ev) => { ev.stopPropagation(); onSelect('terminal'); });
-    seg.append(btnChat, btnTerm);
-    return seg;
-  }
-
-  function setToggleState(seg, mode) {
-    if (!seg) return;
-    for (const btn of seg.querySelectorAll('button[data-view-mode]')) {
-      const active = btn.dataset.viewMode === mode;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-pressed', String(active));
-    }
-  }
 
   function createTermChat(deps) {
     const { els, state, actions } = deps;
@@ -141,57 +77,24 @@
       return agentStateOf(entry) === 'working' ? POLL_WORKING_MS : POLL_IDLE_MS;
     }
 
-    function syncTailFollowUi(entry) {
-      const chat = entry && entry.chat;
-      if (!chat) return;
-      if (chat.stream) chat.stream.dataset.tailFollow = chat.tailFollow ? '1' : '0';
-      if (chat.latestBtn) chat.latestBtn.hidden = chat.tailFollow;
-    }
-
-    function recordStreamMetrics(chat) {
-      if (!chat || !chat.stream) return;
-      chat.lastScrollTop = chat.stream.scrollTop;
-      chat.lastClientHeight = chat.stream.clientHeight;
-      chat.lastScrollHeight = chat.stream.scrollHeight;
-    }
-
-    function scrollToBottom(entry) {
-      const chat = entry && entry.chat;
-      if (!chat || !chat.stream) return;
-      chat.programmaticScroll = true;
-      chat.stream.scrollTop = chat.stream.scrollHeight;
-      recordStreamMetrics(chat);
-      chat.programmaticScroll = false;
-      syncTailFollowUi(entry);
-    }
-
-    function onStreamScroll(entry) {
-      const chat = entry && entry.chat;
-      if (!chat || !chat.stream || chat.programmaticScroll) return;
-      const st = chat.stream.scrollTop;
-      const ch = chat.stream.clientHeight;
-      const sizeChanged = chat.lastClientHeight > 0 && ch !== chat.lastClientHeight;
-      if (sizeChanged) {
-        if (chat.tailFollow) {
-          scrollToBottom(entry);
-          return;
-        }
-        recordStreamMetrics(chat);
-        syncTailFollowUi(entry);
-        return;
-      }
-      if (isNearBottom(chat.stream)) {
-        chat.tailFollow = true;
-      } else if (st < chat.lastScrollTop) {
-        chat.tailFollow = false;
-      }
-      recordStreamMetrics(chat);
-      syncTailFollowUi(entry);
-      if (chat.loadedOnce && chat.hasMore && chat.beforeCursor && !chat.olderLoading && !chat.olderError
-          && st <= chat.stream.clientHeight) {
-        loadOlder(entry);
-      }
-    }
+    const chatScroll = createChatScroll({
+      getTabs: () => state.tabs,
+      getActiveId: () => state.activeId,
+      isChatOpen,
+      isUnlocked: () => state.unlocked,
+      hasOpenModal: () => state.openModal,
+      loadOlder: (entry) => loadOlder(entry),
+      getRunApi: chatRunApi,
+    });
+    const {
+      syncTailFollowUi,
+      recordStreamMetrics,
+      captureAnchor,
+      clearUserScrollIntent,
+      hasHeightChanged,
+      scrollToBottom,
+      reconcileScroll,
+    } = chatScroll;
 
     function refreshSoon(entry) {
       const chat = entry && entry.chat;
@@ -239,6 +142,8 @@
         sig: `${atts.map((a) => (a && a.path) || '').join(',')}|${(item.text || '').length}`,
       });
       chat.tailFollow = true;
+      clearUserScrollIntent(chat);
+      chat.scrollAnchor = null;
       renderChat(entry);
       return id;
     }
@@ -347,6 +252,7 @@
       onSendFailed: (entry, pendingId) => removePendingMessage(entry, pendingId),
       onAgentTurnState: (entry, st, healthy) => markPendingTurnState(entry, st, healthy),
       onAfterSend: (entry) => refreshSoon(entry),
+      onQueueChange: (entry) => { if (typeof actions.onChatStatusChange === 'function') actions.onChatStatusChange(entry); },
       onInputResize: (entry) => {
         if (entry && entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
       },
@@ -366,10 +272,13 @@
       streamWrap.className = 'chat-stream-wrap';
       const stream = document.createElement('div');
       stream.className = 'chat-stream';
+      const streamInner = document.createElement('div');
+      streamInner.className = 'chat-stream-inner';
       const empty = document.createElement('div');
       empty.className = 'chat-empty';
       empty.textContent = 'Loading transcript…';
-      stream.append(empty);
+      streamInner.append(empty);
+      stream.append(streamInner);
       const latestBtn = document.createElement('button');
       latestBtn.type = 'button';
       latestBtn.className = 'chat-latest-btn';
@@ -384,10 +293,12 @@
         errBanner,
         streamWrap,
         stream,
+        streamInner,
         latestBtn,
         events: [],
         pending: [],
         pendingSeq: 0,
+        usage: null,
         sendWorking: null,
         fastPollUntil: 0,
         fastPollsLeft: 0,
@@ -408,40 +319,23 @@
         lastScrollTop: 0,
         lastClientHeight: 0,
         lastScrollHeight: 0,
-        programmaticScroll: false,
+        lastInnerHeight: 0,
+        scrollAnchor: null,
+        userUpUntil: 0,
+        userMoveUntil: 0,
+        scrollbarDrag: false,
+        touchY: null,
+        touchX: null,
         resizeObserver: null,
         openFolds: new Set(),
         promptState: promptDock ? promptDock.createPromptState() : null,
         composer: composer ? composer.createComposerState() : null,
       };
-      syncTailFollowUi(entry);
-      stream.addEventListener('scroll', () => onStreamScroll(entry), { passive: true });
-      if (typeof window.ResizeObserver === 'function') {
-        const ro = new window.ResizeObserver(() => {
-          const chat = entry.chat;
-          if (!chat || chat.stream !== stream) return;
-          const ch = stream.clientHeight;
-          const sh = stream.scrollHeight;
-          if (ch <= 0) return;
-          if (ch === chat.lastClientHeight && sh === chat.lastScrollHeight) return;
-          if (chat.tailFollow) scrollToBottom(entry);
-          else recordStreamMetrics(chat);
-        });
-        ro.observe(stream);
-        entry.chat.resizeObserver = ro;
-      }
-      stream._chatOnDiagramLoad = () => {
-        if (entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
-      };
-      // img load events do not bubble, so capture phase is required to keep tail-follow pinned.
-      stream.addEventListener('load', (ev) => {
-        if (ev.target && ev.target.tagName === 'IMG' && entry.chat && entry.chat.tailFollow) {
-          scrollToBottom(entry);
-        }
-      }, true);
+      chatScroll.bind(entry);
       latestBtn.addEventListener('click', () => {
         if (!entry.chat) return;
         entry.chat.tailFollow = true;
+        clearUserScrollIntent(entry.chat);
         scrollToBottom(entry);
       });
       if (promptDock) promptDock.ensureDom(entry);
@@ -464,8 +358,8 @@
 
     function collectOpenFolds(chat) {
       const keys = new Set();
-      for (const el of chat.stream.querySelectorAll('details[open]')) {
-        const key = el.dataset.runKey || el.dataset.stepId || el.dataset.foldKey;
+      for (const el of chat.streamInner.querySelectorAll('details[open]')) {
+        const key = chatRunApi().foldKeyOf(el);
         if (key) keys.add(key);
       }
       chat.openFolds = keys;
@@ -486,25 +380,28 @@
 
     function syncPageStatusEl(entry) {
       const chat = entry && entry.chat;
-      if (!chat || !chat.stream) return;
-      const cur = chat.stream.querySelector('.chat-page-status');
+      if (!chat || !chat.streamInner) return;
+      const cur = chat.streamInner.querySelector('.chat-page-status');
       const next = pageStatusElFor(entry);
       if (cur && next) cur.replaceWith(next);
       else if (cur && !next) cur.remove();
-      else if (!cur && next) chat.stream.prepend(next);
+      else if (!cur && next) chat.streamInner.prepend(next);
     }
 
     function renderChat(entry, opts = {}) {
       const chat = ensureChatDom(entry);
       if (!chat) return;
       const openKeys = collectOpenFolds(chat);
-      const prevScrollTop = chat.stream.scrollTop;
-      const anchor = opts.anchor || null;
+      if (opts.anchor) chat.scrollAnchor = opts.anchor;
+      else if (!chat.tailFollow && (!chat.scrollAnchor || !hasHeightChanged(chat))) captureAnchor(chat);
       if (!chat.events.length && !chat.pending.length) {
-        chat.stream.textContent = '';
-        chat.stream.append(chatRunApi().buildEmptyEl(
+        chat.streamInner.textContent = '';
+        chat.streamInner.append(chatRunApi().buildEmptyEl(
           document, chat, () => setEntryMode(entry.id, 'terminal', { forceFocus: true }),
         ));
+        chat.scrollAnchor = null;
+        recordStreamMetrics(chat);
+        syncTailFollowUi(entry);
         if (typeof actions.onChatRender === 'function') actions.onChatRender(entry);
         return;
       }
@@ -512,7 +409,14 @@
       const turnEnded = isTurnEnded(entry);
       chat.lastTurnEnded = turnEnded;
       const session = sessionOf(entry.id);
-      const mdOpts = { sessionId: entry.id, sessionHost: session && session.host, sessionRepo: session && session.repo, onOpenLightbox: openLightbox, openKeys, turnEnded };
+      const mdOpts = {
+        sessionId: entry.id,
+        sessionHost: session && session.host,
+        sessionRepo: session && session.repo,
+        onOpenLightbox: openLightbox,
+        openKeys,
+        turnEnded,
+      };
       const frag = chat.events.length
         ? window.DASH_TERM_CHAT_MD.renderEventGroups(document, chat.events, mdOpts)
         : document.createDocumentFragment();
@@ -527,27 +431,18 @@
       }
       const drawApi = window.DASH_TERM_CHAT_DRAW;
       if (drawApi && typeof drawApi.reconcileStream === 'function') {
-        const curStatus = chat.stream.querySelector('.chat-page-status');
+        const curStatus = chat.streamInner.querySelector('.chat-page-status');
         if (curStatus) curStatus.remove();
-        drawApi.reconcileStream(chat.stream, frag);
+        drawApi.reconcileStream(chat.streamInner, frag);
       } else {
-        chat.stream.textContent = '';
-        chat.stream.append(frag);
+        chat.streamInner.textContent = '';
+        chat.streamInner.append(frag);
       }
-      if (statusEl) chat.stream.prepend(statusEl);
+      if (statusEl) chat.streamInner.prepend(statusEl);
       if (drawApi && typeof drawApi.observe === 'function') {
         drawApi.observe(chat.stream, entry);
       }
-      if (chat.tailFollow) {
-        scrollToBottom(entry);
-      } else {
-        chat.programmaticScroll = true;
-        if (anchor) chatRunApi().restoreScrollAnchor(chat.stream, anchor);
-        else chat.stream.scrollTop = prevScrollTop;
-        recordStreamMetrics(chat);
-        chat.programmaticScroll = false;
-        syncTailFollowUi(entry);
-      }
+      reconcileScroll(entry, { force: true, shiftWithoutRects: Boolean(opts.shiftWithoutRects) });
       if (typeof actions.onChatRender === 'function') actions.onChatRender(entry);
     }
 
@@ -625,18 +520,20 @@
             if (chat.composer && typeof data.paneId === 'string' && data.paneId) chat.composer.paneId = data.paneId;
             if (chat.openFolds) chat.openFolds.clear();
             chat.events = Array.isArray(data.events) ? data.events.slice() : [];
+            chat.usage = data.usage && typeof data.usage === 'object' ? data.usage : null;
             if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
             chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : null;
             chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
             chat.tailFollow = true;
             renderChat(entry);
+            if (typeof actions.onChatStatusChange === 'function') actions.onChatStatusChange(entry);
             if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) promptDock.applyPrompt(entry, data.prompt);
             clearSendWorkingIfNewer(entry);
             if (composer) composer.syncAgentState(entry);
             scheduleNextPoll(entry);
             return { loaded: true, error: false, reset: true, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor };
           }
-          const anchor = chatRunApi().captureScrollAnchor(chat.stream);
+          const anchor = chatRunApi().captureScrollAnchor(chat.stream, chat.streamInner);
           if (Array.isArray(data.events) && chat.pending.length) {
             for (const ev of data.events) {
               if (ev && ev.kind === 'user' && ev.id) {
@@ -648,7 +545,7 @@
           chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : false;
           chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
           chat.tailFollow = false;
-          renderChat(entry, { anchor });
+          renderChat(entry, { anchor, shiftWithoutRects: true });
           return { loaded: true, error: false, reset: false, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor };
         }
         return res;
@@ -687,11 +584,13 @@
           chat.errBanner.hidden = false;
         }
         renderChat(entry);
+        if (typeof actions.onChatStatusChange === 'function') actions.onChatStatusChange(entry);
         if (kind !== 'chat-unsupported') scheduleNextPoll(entry);
         return;
       }
       if (seq !== chat.pollSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return;
       if (!state.unlocked || state.unloading) { chat.pollInFlight = false; return; }
+      const prevErr = !chat.errBanner.hidden || chat.emptyReason === 'chat-unsupported';
       chat.loadedOnce = true;
       chat.emptyReason = null;
       chat.errBanner.hidden = true;
@@ -701,6 +600,9 @@
           chat.composer.paneId = data.paneId;
         }
         const isReset = Boolean(data.reset);
+        const prevUsage = chat.usage;
+        if (data.usage && typeof data.usage === 'object') chat.usage = data.usage;
+        else if (isReset) chat.usage = null;
         const nextEvents = mergeChatEvents(chat.events, data.events, isReset);
         if (isReset || !hadCursor) {
           if (isReset) {
@@ -724,6 +626,7 @@
           || (Array.isArray(data.events) && data.events.length > 0) || (!chat.events.length && !chat.pending.length);
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
         if (changed) renderChat(entry);
+        if (isReset || prevErr || prevUsage !== chat.usage) actions.onChatStatusChange?.(entry);
         if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) {
           promptDock.applyPrompt(entry, data.prompt);
         }
@@ -755,7 +658,7 @@
       }
       if (open && chat) {
         if (chat.tailFollow) scrollToBottom(entry);
-        else syncTailFollowUi(entry);
+        else reconcileScroll(entry);
       }
       if (canPoll(entry)) {
         if (!chat.pollInFlight && (!chat.loadedOnce || chat.pollTimer === null)) {
@@ -806,6 +709,7 @@
       syncToggles();
       if (typeof actions.syncTouchBar === 'function') actions.syncTouchBar();
       if (changed && typeof actions.onChatModeChange === 'function') actions.onChatModeChange(entry);
+      if (changed && typeof actions.onChatStatusChange === 'function') actions.onChatStatusChange(entry);
       if (next === 'terminal' && changed) {
         if (typeof actions.fitAndResize === 'function') actions.fitAndResize(entry);
         if (!state.openModal && state.activeId === id) {
@@ -861,7 +765,10 @@
         for (const entry of state.tabs.values()) stopPolling(entry);
       } else {
         for (const entry of state.tabs.values()) {
-          if (canPoll(entry)) pollOnce(entry);
+          if (canPoll(entry)) {
+            if (entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
+            pollOnce(entry);
+          }
         }
       }
     };
@@ -871,14 +778,14 @@
       for (const entry of state.tabs.values()) {
         if (!isChatOpen(entry)) continue;
         if (composer) composer.syncInputHeight(entry);
-        if (entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
+        reconcileScroll(entry);
       }
     };
     const syncAfterFontSize = () => {
       for (const entry of state.tabs.values()) {
         if (!isChatOpen(entry)) continue;
         if (composer) composer.syncInputHeight(entry);
-        if (entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
+        reconcileScroll(entry);
       }
     };
     window.addEventListener('resize', onViewportResize);
@@ -896,6 +803,7 @@
       disposeEntry: (entry) => {
         stopPolling(entry);
         clearSendWorking(entry);
+        window.DASH_TERM_CHAT_STATUS?.onDispose(entry);
         if (entry.chat && entry.chat.resizeObserver) {
           entry.chat.resizeObserver.disconnect();
           entry.chat.resizeObserver = null;
@@ -910,7 +818,11 @@
         clearSendWorkingIfNewer(entry);
         if (composer) composer.syncAgentState(entry);
         const chat = entry.chat;
-        if (chat && chat.loadedOnce && !entry.disposed && state.tabs.get(entry.id) === entry && state.unlocked && !state.unloading && isChatOpen(entry) && Boolean(chat.lastTurnEnded) !== isTurnEnded(entry)) renderChat(entry);
+        if (chat && chat.loadedOnce && !entry.disposed && state.tabs.get(entry.id) === entry
+            && state.unlocked && !state.unloading && isChatOpen(entry)
+            && Boolean(chat.lastTurnEnded) !== isTurnEnded(entry)) {
+          renderChat(entry);
+        }
       },
       stageChatFiles: (id, files) => {
         const entry = state.tabs.get(id);
@@ -933,6 +845,10 @@
           olderError: Boolean(chat.olderError),
           loadedOnce: Boolean(chat.loadedOnce),
         };
+      },
+      getStatusInfo: (id) => {
+        const entry = state.tabs.get(id);
+        return entry ? (window.DASH_TERM_CHAT_STATUS?.readChatInfo(entry, state, entry.status) || null) : null;
       },
       loadOlderPage: (id) => {
         const entry = state.tabs.get(id);
@@ -958,6 +874,7 @@
       syncAfterFontSize,
       cleanup: () => {
         document.removeEventListener('visibilitychange', onVisibilityChange);
+        chatScroll.cleanup();
         lightbox.cleanup();
         window.removeEventListener('resize', onViewportResize);
       },
@@ -972,6 +889,7 @@
     POLL_AFTER_SEND_MAX,
     TAIL_THRESHOLD_PX,
     isNearBottom,
+    createChatScroll,
     isChatSupported,
     resolveInitialMode,
     isChatToggleShortcut,

@@ -112,7 +112,8 @@ def _account_uses(records, mine):
         bs, rs = "builder" in on, "reviewer" in on
         b = bs and b_cl and mine(g(ctl, "account"))
         ra = g(ctl, "reviewAccount")
-        rv = rs and cl and mine(ra if ra is not None else g(ctl, "account"))
+        rv_acct = None if ra == "default" else (ra if ra is not None else g(ctl, "account"))
+        rv = rs and cl and mine(rv_acct)
         if b:
             u.append(f"cards of {p}: build and fix")
         if rv:
@@ -120,7 +121,8 @@ def _account_uses(records, mine):
         if bs and b_cl and not b and any(mine(g(f, "account")) for f in inflight):
             u.append(f"cards in flight of {p}: build and fix")
         if rs and not rv and any(
-            mine(g(f, "reviewAccount")) if g(f, "reviewAccount") is not None else (cl and mine(g(f, "account")))
+            mine(None if g(f, "reviewAccount") == "default" else g(f, "reviewAccount"))
+            if g(f, "reviewAccount") is not None else (cl and mine(g(f, "account")))
             for f in inflight
         ):
             u.append(f"cards in flight of {p}: reviews")

@@ -32,6 +32,168 @@ resolve_tmux() {
   term_tmux_bin 2>/dev/null
 }
 
+load_portable() {
+  [ "$(type -t p_procs 2>/dev/null)" = function ] && return 0
+  local here=${BASH_SOURCE[0]%/*}
+  [ "$here" != "${BASH_SOURCE[0]}" ] || here=.
+  # shellcheck source=../conveyor/lib/portable.sh
+  . "$here/../conveyor/lib/portable.sh" >/dev/null 2>&1 || return 1
+}
+
+cli_kind_from_cmd() {
+  local b=${1##*/}
+  case $b in
+    *.sh | *.py | *.js | *.mjs | *.ts) return 1 ;;
+    claude | claude-*) printf claude ;;
+    codex | codex-*) printf codex ;;
+    opencode | opencode-*) printf opencode ;;
+    agy | agy-* | antigravity | antigravity-*) printf antigravity ;;
+    *) return 1 ;;
+  esac
+}
+
+read_pane_meta() {
+  env -u TMUX "$1" -N -S "$sock" \
+    display-message -p -t "$TMUX_PANE" $'#{pane_pid}\t#{@conveyor_cli}' 2>/dev/null
+}
+
+owner_cache_file() {
+  [[ $TMUX_PANE =~ ^%[0-9]+$ ]] || return 1
+  local cdir="${sock%/*}/owner-cache"
+  [ ! -L "$cdir" ] || return 1
+  printf '%s/p%s\n' "$cdir" "${TMUX_PANE#%}"
+}
+
+# Returns 0=allow, 1=deny, 2=miss. Exact caller_pid match keeps an inner CLI that reuses
+# the parent's session_id from hitting the parent's allow entry.
+owner_cache_get() {
+  local sid=$1 cpid=$2 file c_sid c_pid c_v
+  [ -n "$sid" ] && [ -n "$cpid" ] || return 2
+  file=$(owner_cache_file) || return 2
+  [ -f "$file" ] && [ ! -L "$file" ] && [ -O "$file" ] || return 2
+  while IFS=$'\t' read -r c_sid c_pid c_v || [ -n "${c_sid:-}" ]; do
+    [ "$c_sid" = "$sid" ] && [ "$c_pid" = "$cpid" ] || continue
+    case $c_v in
+      allow) return 0 ;;
+      deny) return 1 ;;
+    esac
+  done < "$file"
+  return 2
+}
+
+owner_cache_put() {
+  local sid=$1 cpid=$2 verdict=$3 file cdir c_sid c_pid c_v i start out=''
+  local -a kept=()
+  [ -n "$sid" ] && [ -n "$cpid" ] || return 0
+  case $verdict in allow | deny) ;; *) return 0 ;; esac
+  file=$(owner_cache_file) || return 0
+  cdir=${file%/*}
+  [ ! -L "$cdir" ] || return 0
+  mkdir -m 0700 -p "$cdir" 2>/dev/null || return 0
+  load_portable || return 0
+  if [ -f "$file" ] && [ ! -L "$file" ] && [ -O "$file" ]; then
+    while IFS=$'\t' read -r c_sid c_pid c_v || [ -n "${c_sid:-}" ]; do
+      [ -n "${c_sid:-}" ] || continue
+      if [ "$c_sid" = "$sid" ] && [ "${c_pid:-}" = "$cpid" ]; then
+        continue
+      fi
+      kept+=("${c_sid}"$'\t'"${c_pid:-}"$'\t'"${c_v:-}")
+    done < "$file"
+  fi
+  start=$(( ${#kept[@]} > 31 ? ${#kept[@]} - 31 : 0 ))
+  for ((i = start; i < ${#kept[@]}; i++)); do
+    out+="${kept[i]}"$'\n'
+  done
+  out+="${sid}"$'\t'"${cpid}"$'\t'"${verdict}"
+  p_write_atomic "$file" "owner cache" "$out" >/dev/null 2>&1 || true
+}
+
+# Walk parent processes from start_pid up to pane_pid (inclusive) using portable.sh p_procs.
+# Prints: allow | deny (>1 CLI seen, or ancestor CLI above a non-CLI caller) | fail | miss.
+walk_pane_clis() {
+  local start_pid=$1 pane_pid=$2 procs
+  load_portable || { printf 'fail\n'; return 0; }
+  procs=$(p_procs) || { printf 'fail\n'; return 0; }
+  [ -n "$procs" ] || { printf 'fail\n'; return 0; }
+  awk -v sp="$start_pid" -v tp="$pane_pid" '
+    {
+      pid = $1; ppid = $2
+      if (pid !~ /^[0-9]+$/ || ppid !~ /^[0-9]+$/) next
+      par[pid] = ppid
+      line = $0
+      sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+/, "", line)
+      split(line, tok, /[ \t]+/)
+      n = split(tok[1], seg, "/")
+      b = seg[n]
+      if (b ~ /\.(sh|py|js|mjs|ts)$/) k = ""
+      else if (b == "claude" || b ~ /^claude-/) k = "claude"
+      else if (b == "codex" || b ~ /^codex-/) k = "codex"
+      else if (b == "opencode" || b ~ /^opencode-/) k = "opencode"
+      else if (b == "agy" || b ~ /^agy-/ || b == "antigravity" || b ~ /^antigravity-/) k = "antigravity"
+      else k = ""
+      kind[pid] = k
+    }
+    END {
+      if (!(sp in par)) { print "fail"; exit }
+      p = sp; clis = 0; hops = 0; sp_cli = (kind[sp] != "")
+      while (p in par && hops < 64) {
+        if (seen[p]) break
+        seen[p] = 1
+        if (kind[p] != "") {
+          if (!sp_cli) { print "deny"; exit }
+          clis++
+          if (clis > 1) { print "deny"; exit }
+        }
+        if (p == tp) { print "allow"; exit }
+        pp = par[p]
+        if (pp == p || pp <= 1) break
+        p = pp; hops++
+      }
+      if (clis > 1) print "deny"
+      else print "miss"
+    }
+  ' <<<"$procs"
+}
+
+# Enforce that claims (start, bind) and state writes come only from the pane's own CLI process.
+# Uses a per-session cache on non-start hooks; falls back to @conveyor_cli comparison when the walk fails.
+pane_owner_ok() {
+  local tmux_bin=$1 caller_cli=$2 sid=$3 start_pid=$4 is_start=${5:-0}
+  local pmeta='' pane_pid='' pane_cli='' verdict='' norm_caller='' norm_pane=''
+  if [ "$is_start" != 1 ] && [ -n "$sid" ] && [ -n "$start_pid" ]; then
+    owner_cache_get "$sid" "$start_pid"
+    case $? in
+      0) return 0 ;;
+      1) return 1 ;;
+    esac
+  fi
+  pmeta=$(read_pane_meta "$tmux_bin") || pmeta=''
+  pane_pid=${pmeta%%$'\t'*}
+  if [[ $pmeta == *$'\t'* ]]; then
+    pane_cli=${pmeta#*$'\t'}
+  fi
+  if [[ $pane_pid =~ ^[1-9][0-9]*$ ]] && [[ ${start_pid:-} =~ ^[1-9][0-9]*$ ]]; then
+    verdict=$(walk_pane_clis "$start_pid" "$pane_pid")
+    case $verdict in
+      allow)
+        owner_cache_put "$sid" "$start_pid" allow
+        return 0
+        ;;
+      deny)
+        owner_cache_put "$sid" "$start_pid" deny
+        return 1
+        ;;
+    esac
+  fi
+  # Process read failed or pane_pid unreachable: compare CLI with @conveyor_cli and never cache.
+  norm_caller=$(cli_kind_from_cmd "$caller_cli" 2>/dev/null || true)
+  norm_pane=$(cli_kind_from_cmd "$pane_cli" 2>/dev/null || true)
+  if [ -n "$norm_caller" ] && [ -n "$norm_pane" ] && [ "$norm_caller" != "$norm_pane" ]; then
+    return 1
+  fi
+  return 0
+}
+
 read_opt() {
   env -u TMUX "$1" -N -S "$sock" \
     show-option -p -t "$TMUX_PANE" -qv "$2" 2>/dev/null
@@ -83,11 +245,15 @@ sanitize_note() {
 }
 
 # Reject headless -p/--print runs of Claude Code and Antigravity and `opencode run` (Codex checks itself in codex-hook.sh).
+# Sets CLI_PID (first non-shell process reached, or initial pid if ps fails) and CLI_KIND (when matched).
 cli_interactive_session() {
   local p=${CONVEYOR_FOREMAN_SESSION_PID:-$PPID} ppid _ cli args i hops=0
   local -a words
+  CLI_PID=$p
+  CLI_KIND=''
   while [[ ${p:-1} =~ ^[1-9][0-9]*$ ]] && [ "$p" -gt 1 ] && [ "$hops" -lt 8 ]; do
     read -r ppid _ cli args < <(ps -ww -o ppid= -o tty= -o args= -p "$p" 2>/dev/null) || return 0
+    CLI_PID=$p
     case ${cli##*/} in
       bash | sh | dash | zsh | -bash | -sh | -zsh)
         [ -z "${CONVEYOR_FOREMAN_SESSION_PID:-}" ] || break
@@ -97,6 +263,7 @@ cli_interactive_session() {
         continue
         ;;
       claude | claude-* | agy | agy-*)
+        CLI_KIND=$(cli_kind_from_cmd "$cli" 2>/dev/null || true)
         read -ra words <<<"$args"
         for ((i=0; i<${#words[@]}; i++)); do
           case ${words[i]} in
@@ -114,6 +281,7 @@ cli_interactive_session() {
         done
         ;;
       opencode | opencode-*)
+        CLI_KIND=opencode
         read -ra words <<<"$args"
         for ((i=0; i<${#words[@]}; i++)); do
           case ${words[i]} in
@@ -125,6 +293,9 @@ cli_interactive_session() {
             *) break ;;
           esac
         done
+        ;;
+      *)
+        CLI_KIND=$(cli_kind_from_cmd "$cli" 2>/dev/null || true)
         ;;
     esac
     break
@@ -235,14 +406,14 @@ prompt_matches_clear() {
 }
 
 write_state() {
-  local state=$1 detail=${2:-} sid=${3:-} is_start=${4:-0} check_owner=${5:-0} note=${6:-} from_stop=${7:-0} transcript=${8:-}
-  local tmux_bin now owner='' cur_state='' cur_prompt='' cur_rev=0 next_rev=0 norm_prompt='' write_owner=0 done_at=''
+  local state=$1 detail=${2:-} sid=${3:-} is_start=${4:-0} check_owner=${5:-0} note=${6:-} from_stop=${7:-0} transcript=${8:-} tmux_bin=${9:-}
+  local now owner='' cur_state='' cur_prompt='' cur_rev=0 next_rev=0 norm_prompt='' write_owner=0 done_at=''
   local prompt_op=''
   case $detail in
     permission | question | auth) ;;
     *) detail='' ;;
   esac
-  tmux_bin=$(resolve_tmux) || return 0
+  [ -n "$tmux_bin" ] || tmux_bin=$(resolve_tmux) || return 0
   if [ "$check_owner" = 1 ]; then
     if [ "$is_start" = 1 ] && [ -n "$sid" ]; then
       write_owner=1
@@ -337,13 +508,13 @@ write_state() {
 }
 
 write_bind() {
-  local sid=$1 cli=$2 fdir=$3 tmux_bin
+  local sid=$1 cli=$2 fdir=$3 tmux_bin=${4:-}
   case $cli in
     claude | codex | opencode | antigravity) ;;
     *) return 0 ;;
   esac
   valid_transcript_path "$fdir" || return 0
-  tmux_bin=$(resolve_tmux) || return 0
+  [ -n "$tmux_bin" ] || tmux_bin=$(resolve_tmux) || return 0
   fdir=$(tmux_escape_semi "$fdir")
   env -u TMUX "$tmux_bin" -N -S "$sock" \
     set-option -p -t "$TMUX_PANE" @conveyor_foreman_dir "$fdir" \; \
@@ -375,8 +546,8 @@ write_unbind() {
 }
 
 write_clear() {
-  local sid=${1:-} tmux_bin owner=''
-  tmux_bin=$(resolve_tmux) || return 0
+  local sid=${1:-} tmux_bin=${2:-} owner=''
+  [ -n "$tmux_bin" ] || tmux_bin=$(resolve_tmux) || return 0
   if [ -n "$sid" ]; then
     owner=$(read_owner "$tmux_bin") || return 0
     if [ -n "$owner" ] && [ "$owner" != "$sid" ]; then
@@ -533,11 +704,15 @@ claude_mode() {
   clear_prompt_tool=$p_tool
   clear_prompt_cmd=$p_cmd
   prompt_if_empty=${p_if_empty:-0}
-  write_state "$state" "${detail:-}" "$sid" "$is_start" 1 "$note" "$from_stop" "$transcript"
+  tmux_bin=$(resolve_tmux) || return 0
+  pane_owner_ok "$tmux_bin" claude "$sid" "${CLI_PID:-}" "$is_start" || return 0
+  write_state "$state" "${detail:-}" "$sid" "$is_start" 1 "$note" "$from_stop" "$transcript" "$tmux_bin"
 }
 
 sock=''
 guard_socket || exit 0
+CLI_PID=''
+CLI_KIND=''
 sid=''
 note=''
 transcript=''
@@ -622,12 +797,32 @@ case ${1:-} in
     done
     [[ $sid != *$'\n'* && $sid != *$'\r'* && $sid != *$'\t'* ]] || exit 0
     [ "$check_owner" = 1 ] && [ -z "$sid" ] && exit 0
-    if [ "$check_owner" = 1 ]; then
+    _owner_checked=0
+    _cached_ok=0
+    if [ "$check_owner" = 1 ] && [ "$is_start" = 0 ] && [ -n "${CONVEYOR_FOREMAN_SESSION_PID:-}" ]; then
+      owner_cache_get "$sid" "$CONVEYOR_FOREMAN_SESSION_PID"
+      case $? in
+        0) _owner_checked=1; _cached_ok=1 ;;
+        1) exit 0 ;;
+      esac
+    fi
+    if [ "$_owner_checked" = 0 ] && [ "$check_owner" = 1 ]; then
       cli_interactive_session || exit 0
     fi
     case ${1:-} in
-      clear) write_clear "$sid" ;;
-      idle | working | done | waiting) write_state "$1" "${2:-}" "$sid" "$is_start" "$check_owner" "$note" "$from_stop" "$transcript" ;;
+      clear | idle | working | done | waiting)
+        tmux_bin=$(resolve_tmux) || exit 0
+        if [ "$_cached_ok" = 0 ]; then
+          _caller_cli=$(cli_kind_from_cmd "${CONVEYOR_INTERACTIVE_CLI:-}" 2>/dev/null || true)
+          [ -n "$_caller_cli" ] || _caller_cli=${CLI_KIND:-}
+          pane_owner_ok "$tmux_bin" "$_caller_cli" "$sid" "${CLI_PID:-${CONVEYOR_FOREMAN_SESSION_PID:-$PPID}}" "$is_start" || exit 0
+        fi
+        if [ "$1" = clear ]; then
+          write_clear "$sid" "$tmux_bin"
+        else
+          write_state "$1" "${2:-}" "$sid" "$is_start" "$check_owner" "$note" "$from_stop" "$transcript" "$tmux_bin"
+        fi
+        ;;
     esac
     ;;
   bind)
@@ -653,7 +848,13 @@ case ${1:-} in
       esac
     done
     [ -n "$sid" ] && [[ $sid != *$'\n'* && $sid != *$'\r'* && $sid != *$'\t'* ]] || exit 0
-    write_bind "$sid" "$foreman_cli" "$foreman_dir"
+    case $foreman_cli in
+      claude | codex | opencode | antigravity) ;;
+      *) exit 0 ;;
+    esac
+    tmux_bin=$(resolve_tmux) || exit 0
+    pane_owner_ok "$tmux_bin" "$foreman_cli" "$sid" "${CONVEYOR_FOREMAN_SESSION_PID:-$PPID}" 1 || exit 0
+    write_bind "$sid" "$foreman_cli" "$foreman_dir" "$tmux_bin"
     ;;
   unbind)
     shift

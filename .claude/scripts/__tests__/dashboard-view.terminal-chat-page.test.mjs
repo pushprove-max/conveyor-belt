@@ -121,12 +121,14 @@ test('Chat loads 700 events across 3 older pages, anchors top message, handles f
     assert.equal(retryBtn.textContent, 'Try again');
 
     // Mock scrollHeight growing by 2000px once on prepend to verify scroll-anchor fallback keeps message in place.
-    // reconcileStream() inserts prepended nodes with stream.insertBefore() instead of stream.append().
+    // reconcileStream() inserts prepended nodes with streamInner.insertBefore() instead of stream.append().
+    const streamInner = stream.querySelector('.chat-stream-inner');
+    assert.ok(streamInner, '.chat-stream-inner must exist');
     let sh = 4000;
     let grewFirst = false;
     Object.defineProperty(stream, 'scrollHeight', { configurable: true, get: () => sh });
-    const origInsertBefore = stream.insertBefore.bind(stream);
-    stream.insertBefore = (node, ref) => {
+    const origInsertBefore = streamInner.insertBefore.bind(streamInner);
+    streamInner.insertBefore = (node, ref) => {
       if (!grewFirst) {
         grewFirst = true;
         sh += 2000;
@@ -143,7 +145,7 @@ test('Chat loads 700 events across 3 older pages, anchors top message, handles f
     assert.equal(stream.scrollTop, 2300, 'scrollTop must shift by prepended height to keep top message in place');
 
     // Two more scrolls load 100..299 and 0..99, ending with Start of the session.
-    // Simulate layout shift on prepend via stream.insertBefore() where anchor rect depends on current scrollTop.
+    // Simulate layout shift on prepend via streamInner.insertBefore() where anchor rect depends on current scrollTop.
     const streamTop = 100;
     const anchorContentY = 420;
     let prependedPx = 0;
@@ -153,8 +155,8 @@ test('Chat loads 700 events across 3 older pages, anchors top message, handles f
       const top = streamTop + anchorContentY - stream.scrollTop;
       return { top, bottom: top + 40, height: 40 };
     };
-    const origInsertBefore2 = stream.insertBefore.bind(stream);
-    stream.insertBefore = (node, ref) => {
+    const origInsertBefore2 = streamInner.insertBefore.bind(streamInner);
+    streamInner.insertBefore = (node, ref) => {
       prependedPx = 2000;
       const res = origInsertBefore2(node, ref);
       const nextAnchor = stream.querySelector('[data-ev-id="e300:0"]');
@@ -172,7 +174,7 @@ test('Chat loads 700 events across 3 older pages, anchors top message, handles f
     await settle();
     assert.equal(stream.scrollTop, 2300, 'rect-based anchor must shift current scrollTop by prepended rect delta');
     assert.equal(stream.querySelector('[data-ev-id="e300:0"]').getBoundingClientRect().top, streamTop + 120);
-    stream.insertBefore = origInsertBefore;
+    streamInner.insertBefore = origInsertBefore;
     delete stream.getBoundingClientRect;
     stream.scrollTop = 100;
     stream.dispatchEvent(new w.Event('scroll'));

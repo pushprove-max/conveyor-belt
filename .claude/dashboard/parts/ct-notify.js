@@ -20,6 +20,8 @@
   let audioCtx = null;
   let pushSub = null;
   let pushStatus = '';
+  let remoteEnabled = false;
+  let remoteSeq = 0;
   const seen = new Set();
 
   const rules = () => window.CT_NOTIFY_RULES;
@@ -229,10 +231,20 @@
     }
   }
 
-  function navigate(target) {
+  function navigate(target, repo) {
     if (!env || !target || typeof target !== 'object') return;
-    if (target.kind === 'dock') env.openNeeds?.(target.filter);
-    else if (target.kind === 'view' && typeof target.dest === 'string') env.go?.(target.dest, target.sub || null, true, false, target.openParams || null);
+    const isDock = target.kind === 'dock';
+    const isView = target.kind === 'view' && typeof target.dest === 'string';
+    if (!isDock && !isView) return;
+    const knownRepo = typeof repo === 'string' && repo && repo !== 'all' && repo !== 'default' ? repo : null;
+    const only = knownRepo ? env.app?.projectOnly?.() : null;
+    if (only && only !== knownRepo) env.app?.setProject?.(null);
+    if (isDock) {
+      env.openNeeds?.(target.filter);
+    } else {
+      if (knownRepo) env.app?.steer?.(knownRepo);
+      env.go?.(target.dest, target.sub || null, true, false, target.openParams || null);
+    }
   }
 
   function deliver(ev, prefs) {
@@ -243,14 +255,14 @@
         span.textContent = '';
         window.DASH_APP.text.fill(span, text, '', new Set(), 'title');
       }
-      window.CT_OVERLAYS.toast(span, ev.tone, () => navigate(ev.target), TOAST_MS, 'Open');
+      window.CT_OVERLAYS.toast(span, ev.tone, () => navigate(ev.target, ev.repo), TOAST_MS, 'Open');
     }
     if (prefs.enabled && permissionState() === 'granted' && !pushSub) {
       try {
         const n = new window.Notification(ev.title, { body: ev.body, tag: ev.key });
         n.onclick = () => {
           DASH_FOCUS.focusWindow();
-          navigate(ev.target);
+          navigate(ev.target, ev.repo);
           n.close?.();
         };
       } catch {
@@ -364,9 +376,34 @@
     'Open Conveyor from the home screen.',
   ];
 
-  function iphoneSetup(h) {
-    const box = h('div', 'notify-iphone');
+  function isTailscaleHost() {
+    const host = String(window.location?.hostname || '').toLowerCase().replace(/\.$/, '');
+    return host.endsWith('.ts.net');
+  }
+
+  function tailscaleActive() {
+    return isTailscaleHost() || remoteEnabled;
+  }
+
+  function fillIphoneSetup(box, h) {
+    box.replaceChildren();
     box.append(h('h3', 'notify-iphone-title', 'Set up on iPhone'));
+    if (tailscaleActive()) {
+      const note = h('p', 'sheet-note notify-iphone-note',
+        'Pair your iPhone over Tailscale to open Conveyor as a Home Screen app and receive push alerts without installing a self-signed certificate profile.');
+      const acts = h('div', 'notify-actions');
+      const btn = h('button', 'btn btn-primary', 'Set up on iPhone');
+      btn.type = 'button';
+      btn.id = 'iphone-remote-setup';
+      btn.addEventListener('click', () => {
+        if (window.CT_ACCOUNT && typeof window.CT_ACCOUNT.open === 'function') {
+          window.CT_ACCOUNT.open(btn, 'remote');
+        }
+      });
+      acts.append(btn);
+      box.append(note, acts);
+      return;
+    }
     const list = h('ol', 'notify-iphone-steps');
     for (const step of IPHONE_STEPS) {
       const li = h('li', null, step);
@@ -383,7 +420,38 @@
     acts.append(certLink);
     const note = h('p', 'sheet-note notify-iphone-note', "Trust covers this Mac's key. You can remove the profile in Settings at any time.");
     box.append(list, acts, note);
+  }
+
+  function iphoneSetup(h) {
+    const box = h('div', 'notify-iphone');
+    fillIphoneSetup(box, h);
     return box;
+  }
+
+  function probeRemote() {
+    if (isTailscaleHost() || typeof window.fetch !== 'function') return;
+    const seq = ++remoteSeq;
+    Promise.resolve(window.fetch('/api/remote')).then(async (res) => {
+      if (seq !== remoteSeq) return;
+      let enabled = false;
+      if (res && res.ok) {
+        try {
+          const data = await res.json();
+          enabled = Boolean(data && data.enabled === true);
+        } catch {
+          enabled = false;
+        }
+      }
+      if (seq !== remoteSeq || enabled === remoteEnabled) return;
+      remoteEnabled = enabled;
+      const box = document.querySelector('.notify-iphone');
+      if (box && env?.app?.h) fillIphoneSetup(box, env.app.h);
+    }, () => {
+      if (seq !== remoteSeq || !remoteEnabled) return;
+      remoteEnabled = false;
+      const box = document.querySelector('.notify-iphone');
+      if (box && env?.app?.h) fillIphoneSetup(box, env.app.h);
+    });
   }
 
   function renderPrefs(app) {
@@ -482,6 +550,7 @@
         push().loadPushKey();
         hydratePushSub();
       }
+      probeRemote();
       updateHint();
     });
   }

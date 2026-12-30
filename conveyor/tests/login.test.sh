@@ -167,7 +167,7 @@ t_loginerrors() {
   host=$LG_XDG/conveyor/host.json
   # Usage / argument refusals (exit 2).
   local spec
-  for spec in '' 'unknown' 'claude extra' 'claude --account' 'claude --account a --account b' 'claude --bogus' 'codex --account work' 'agy --account work' 'gh --account work' 'opencode --account work' 'claude --account ../bad'; do
+  for spec in '' 'unknown' 'claude extra' 'claude --account' 'claude --account a --account b' 'claude --bogus' 'codex --account default' 'codex --account review' 'codex --account DEFAULT' 'codex --account Review' 'codex --account ../bad' 'agy --account work' 'gh --account work' 'opencode --account work' 'claude --account ../bad'; do
     local -a args=()
     [ -z "$spec" ] || read -ra args <<<"$spec"
     out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
@@ -219,4 +219,77 @@ t_loginerrors() {
     bash "$SRC/conveyor.sh" login agy 2>&1); rc=$?
   [ "$rc" = 1 ] && [[ $out == *"agy is not installed or not on PATH"* ]] \
     || fail "missing agy binary did not fail loudly: rc=$rc out=$out"
+}
+
+# Bug caught: login codex --account skipped empty-stage --device-auth with cli_auth_credentials_store=file,
+# registered before verifying auth.json, allowed duplicate/symlink/non-credential dirs, or left unsafe modes.
+t_logincodexacct() {
+  local LG_NOGIT LG_HOME LG_XDG LG_BIN host out rc
+  lg_setup_iso
+  host=$LG_XDG/conveyor/host.json
+  # stub: records argv, CODEX_HOME, checks stage is empty, and writes auth.json when CX_WRITE is set.
+  cat > "$LG_BIN/codex" <<'PY'
+#!/usr/bin/env python3
+import json, os, sys
+home = os.environ.get("CODEX_HOME", "")
+entries = sorted(os.listdir(home)) if home and os.path.isdir(home) else None
+print(json.dumps({"argv": sys.argv[1:], "codex_home": home, "entries": entries}))
+mode = os.environ.get("CX_WRITE", "ok")
+if mode == "ok":
+    with open(os.path.join(home, "auth.json"), "w", encoding="utf-8") as f:
+        json.dump({"tokens": {"account_id": "acct-second"}}, f)
+elif mode == "bad":
+    with open(os.path.join(home, "auth.json"), "w", encoding="utf-8") as f:
+        f.write("{not-json")
+sys.exit(int(os.environ.get("CX_RC", "0")))
+PY
+  chmod +x "$LG_BIN/codex"
+  # 1. Failed login leaves target dir and host.json absent.
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" CX_RC=3 \
+    bash "$SRC/conveyor.sh" login codex --account second 2>&1); rc=$?
+  [ "$rc" = 3 ] && [ ! -e "$LG_HOME/.codex-second" ] && [ ! -e "$host" ] \
+    || fail "failed codex login mutated state: rc=$rc out=$out"
+  # 2. Exit 0 with invalid JSON auth.json registers nothing.
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" CX_WRITE=bad \
+    bash "$SRC/conveyor.sh" login codex --account second 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ ! -e "$LG_HOME/.codex-second" ] && [ ! -e "$host" ] \
+    || fail "invalid auth.json registered account: rc=$rc out=$out"
+  # 3. Verified success promotes auth.json (0600 in 0700 dir) and registers in codexAccounts[].
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login codex --account second 2>&1); rc=$?
+  [ "$rc" = 0 ] \
+    && jq -e '.argv == ["-c","cli_auth_credentials_store=file","login","--device-auth"] and .entries == []' <<<"$out" >/dev/null \
+    && [ "$(stat -c '%a' "$LG_HOME/.codex-second")" = 700 ] \
+    && [ "$(stat -c '%a' "$LG_HOME/.codex-second/auth.json")" = 600 ] \
+    && jq -e '.codexAccounts == [{name: "second", home: "~/.codex-second"}] and (.accounts == null)' "$host" >/dev/null \
+    || fail "verified codex login failed: rc=$rc out=$out host=$(cat "$host" 2>/dev/null)"
+  # 4. Case-insensitive duplicate rejected.
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login codex --account Second 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *"duplicates existing 'second'"* ]] \
+    || fail "case-insensitive duplicate was not rejected: rc=$rc out=$out"
+  # 5. Symlinked target home rejected (including trailing slash).
+  mkdir -p "$T/$CASE/real-sym" && ln -s "$T/$CASE/real-sym" "$LG_HOME/.codex-sym"
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login codex --account sym 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *"must not be a symlink"* ]] \
+    || fail "symlinked codex home was not rejected: rc=$rc out=$out"
+  jq -n --arg h "$LG_HOME/.codex-sym/" '{codexAccounts: [{name: "sym", home: $h}]}' > "$host"
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login codex --account sym 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *"must not be a symlink"* ]] \
+    || fail "trailing-slash symlinked codex home was not rejected: rc=$rc out=$out"
+  rm -f "$host"
+  # 6. Non-credential entry in existing target dir rejected.
+  mkdir -p -m 700 "$LG_HOME/.codex-dirty" && touch "$LG_HOME/.codex-dirty/config.toml"
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login codex --account dirty 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *"non-credential entry 'config.toml'"* ]] \
+    || fail "dirty codex home was not rejected: rc=$rc out=$out"
+  # 7. Protected home inside HOSTDIR rejected.
+  jq -n --arg h "$LG_XDG/conveyor/cx" '{codexAccounts: [{name: "inside", home: $h}]}' > "$host"
+  out=$(cd "$LG_NOGIT" && env -u CONVEYOR_MAIN HOME="$LG_HOME" XDG_CONFIG_HOME="$LG_XDG" PATH="$LG_BIN:$PATH" \
+    bash "$SRC/conveyor.sh" login codex --account inside 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *"must not be inside"* ]] \
+    || fail "protected codex home inside HOSTDIR was not rejected: rc=$rc out=$out"
 }

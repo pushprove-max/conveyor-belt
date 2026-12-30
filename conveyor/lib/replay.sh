@@ -167,7 +167,7 @@ replay() { # judge [<cli>] <model> [<effort>] [--last <n>] [--estimate]
   # The accounts a review of a card started now would use (cardaccts(), as Pick for me reads them).
   mapfile -t x < <(SEATCARD='' cardaccts "$c")
   # shellcheck disable=SC2034 # ACCT and RACCT are read by judgecall() in lib/review.sh
-  local ACCT=${x[0]-} RACCT=${x[1]-}
+  local ACCT=${x[0]-} RACCT CXACCT=${CXACCT:-}; if [ -n "${x[1]+x}" ]; then RACCT=${x[1]}; else unset RACCT; fi
   # The judge's prompt as a review's judge is given it now (judgeprompt(), with the control record's rare-case levels).
   local jp; jp=$(judgeprompt)
   for k in "${cs[@]}"; do
@@ -186,7 +186,7 @@ replay() { # judge [<cli>] <model> [<effort>] [--last <n>] [--estimate]
     # A quote that names the card's own worktree ($CARDS/<card>, gone now) by its whole path is read in the rebuilt one.
     jq -r '.findings[].finding' <<<"$k" > "$d/wt.review"
     jq -c --rawfile pl <(proofline "$d/wt" "$CARDS/$(jq -r .card <<<"$k")") '($pl | split("\n")) as $pw | [.findings | to_entries[] | {n: (.key + 1), place: (.value.place | if . == "inside" or . == "outside" then . else "none" end), proof: ($pw[.key] // "none"), finding: .value.finding}]' <<<"$k" > "$d/wt.judge.marks"
-    out=$(fs=$(judgefindings "$d/wt"); JUDGEINLINE=$(judgeinlined "$fs") CALLSEAT=$s CALLSTEP=replay CALLACT="the replay judge reads the findings of $(jq -r .card <<<"$k")" judgecall "$d/wt" "$jp" "$brief"$'\n\n'"${back:+$back$'\n\n'}${before:+$before$'\n\n'}${outside:+$outside$'\n\n'}$fs") && f=ok || f=''
+    out=$(fs=$(judgefindings "$d/wt"); JUDGEINLINE=$(judgeinlined "$fs") CALLSEAT=$s CALLSTEP=replay CALLACT="the replay judge reads the findings of $(jq -r .card <<<"$k")" CXACCT=${CXACCT:-} judgecall "$d/wt" "$jp" "$brief"$'\n\n'"${back:+$back$'\n\n'}${before:+$before$'\n\n'}${outside:+$outside$'\n\n'}$fs") && f=ok || f=''
     jq -e objects <<<"$out" >/dev/null 2>&1 || out='{"failed": "the judge call printed no fields"}'
     ans='[]'; [ -z "$f" ] || ans=$(jq -cRn '[inputs | gsub("^[[:space:]`*-]+|[[:space:]`*]+$"; "") | capture("^F(?<n>[0-9]+) (?<d>ACCEPT|DECLINE|OUTSIDE):[[:space:]]*(?<r>.*)$")]' "$d/wt.judge" 2>/dev/null) || ans='[]'
     jq -c --slurpfile k "$d/case" '$k[0] as $k | {card: $k.card, issue: $k.issue} + ({model, effort, sec, tokens, usage, failed} | del(.[] | nulls))' <<<"$out" >> "$w/calls"

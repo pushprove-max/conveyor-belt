@@ -643,7 +643,7 @@ healsjudge() { # <folder>
   local j x rc ACCT RACCT bad
   mapfile -t x < <(SEATCARD='' cardaccts "$(ctl 2>/dev/null)")
   # shellcheck disable=SC2034 # ACCT and RACCT are read by judgecall() in lib/review.sh: the accounts a card started now would use
-  ACCT=${x[0]-} RACCT=${x[1]-}
+  ACCT=${x[0]-}; if [ -n "${x[1]+x}" ]; then RACCT=${x[1]}; else unset RACCT; fi
   git -C "$MAIN" worktree add -q --detach "$1/wt" >/dev/null 2>&1 || { jq -cn '{failed: "no worktree of main could be made for the judge"}'; return 1; }
   j=$(CALLSTEP=sort CALLACT='the judge sorts the queued follow-ups and open finding issues' judgecall "$1/wt" "$(healsprompt)" \
     "# The findings"$'\n'"$(jq -r 'select((.finding // "") | test("[^[:space:]]")) | "F\(.n) [\(if .kind == "card" then "card " + .id else "issue #\(.issue)" end)] \(.finding)"' "$1/items")"); rc=$?

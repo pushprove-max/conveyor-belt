@@ -173,14 +173,15 @@
       const entry = state.tabs.get(session.id);
       const status = effectiveStatus(session, entry);
       const before = resolve(session, entry, status);
+      const beforeMeta = `${session.mode}|${session.model}|${session.effort}`;
       const beforeUpdatedAt = session.agentUpdatedAt;
       const beforeDoneAt = session.agentDoneAt;
       const row = rows.get(session.id);
-      for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentNote', 'agentPaneIndex', 'paneCount', 'agentSource']) {
+      for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentNote', 'agentPaneIndex', 'paneCount', 'agentSource', 'mode', 'model', 'effort']) {
         session[key] = row[key];
       }
       if (!sameProgramStatus(before, resolve(session, entry, status))) changed.push([session, entry]);
-      else if (entry && (beforeUpdatedAt !== session.agentUpdatedAt || beforeDoneAt !== session.agentDoneAt)) {
+      else if (entry && (beforeUpdatedAt !== session.agentUpdatedAt || beforeDoneAt !== session.agentDoneAt || beforeMeta !== `${session.mode}|${session.model}|${session.effort}`)) {
         stampChanged.push(entry);
       }
     }
@@ -366,6 +367,7 @@
     if (state.unauth) {
       actions.setText(els.emptyTitle, 'Log in required');
       actions.setText(els.emptyText, 'Log in to the Board to open terminals.');
+      actions.syncEmptyLogin();
       els.emptyLogin.hidden = false;
     } else if (!state.enrolled || state.mode === 'off') {
       actions.setText(els.emptyTitle, 'Terminals disabled');
@@ -407,6 +409,7 @@
     syncPopoutHref(ctx);
     const session = state.sessions.find((s) => s.id === state.activeId);
     const entry = state.activeId ? state.tabs.get(state.activeId) : null;
+    if (window.DASH_TERM_CHAT_STATUS?.render({ els, state, session, entry, actions, effectiveStatus })) return;
     if ((!session && !(entry && (entry.status === 'ended' || entry.status === 'exited'))) || !entry) {
       els.sbarDot.className = 'dot dot-muted';
       actions.setText(els.sbarSession, 'No active session');
@@ -502,7 +505,7 @@
       actions.openNewModal(spec.open);
       return;
     }
-    actions.applyPendingOpen();
+    actions.applyPendingOpen(spec);
   }
 
   function populateCliOptions(els) {

@@ -49,7 +49,7 @@ if [ "${1:-}" = state ]; then
   [ -z "${clear_prompt:-}" ] || args+=(--clear-prompt "$clear_prompt")
   [ -z "${clear_prompt_kind:-}" ] || args+=(--clear-prompt-kind "$clear_prompt_kind")
   [ -z "${prompt_rev:-}" ] || args+=(--prompt-rev "$prompt_rev")
-  command bash "$hook_dir/term-state.sh" set "${args[@]}" "$state" "${detail:-}" >/dev/null 2>&1 || true
+  CONVEYOR_INTERACTIVE_CLI=opencode command bash "$hook_dir/term-state.sh" set "${args[@]}" "$state" "${detail:-}" >/dev/null 2>&1 || true
   exit 0
 fi
 pass() { exit 0; }

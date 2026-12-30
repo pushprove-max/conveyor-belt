@@ -539,14 +539,15 @@ static void record_abs(const char *inside, int ok, int err, int listed, int foll
       return; // A copied fd was recorded whole before the sandbox started.
     }
     if (n) {
-      if (snprintf(mapped, sizeof mapped, "%s%s", src, inside + n) >= PATH_MAX) {
+      if (src[0] == '?' && !src[1]) a = NULL;
+      else if (snprintf(mapped, sizeof mapped, "%s%s", src, inside + n) >= PATH_MAX) {
         trace_error("sandbox path too long", 0);
         return;
-      }
-      a = mapped;
+      } else a = mapped;
     }
     dest = src + strlen(src) + 1;
   }
+  if (!a) return;
   static const char objects[] = "/.git/objects";
   size_t alen = strlen(a), olen = sizeof objects - 1;
   if (strstr(a, "/.git/objects/") || (alen >= olen && strcmp(a + alen - olen, objects) == 0)) return;
@@ -609,16 +610,30 @@ static void sandbox(int argc, char **argv) {
     binds_end = binds + strlen(map);
     for (char *s = binds; s < binds_end;) {
       char *tab = strchr(s, '\t'), *end = strchr(s, '\n');
-      if (*s != '/' || !tab || !end || tab >= end || (tab[1] != '/' && tab + 1 != end)) {
+      if (*s != '/' || !tab || !end || tab >= end || (tab[1] != '/' && tab + 1 != end && (tab[1] != '?' || tab + 2 != end))) {
         binds = NULL;
         trace_error("invalid sandbox bind", 0);
         return;
       }
       *tab = *end = 0;
-      char actual[PATH_MAX];
-      if (launch && (!realpath(s, actual) || strcmp(s, actual))) {
-        trace_error("unknown sandbox mount point", 0);
-        return;
+      if (launch) {
+        char actual[PATH_MAX];
+        struct stat st;
+        int ok = realpath(s, actual) && !strcmp(s, actual);
+        // A --symlink entry maps to "?" and is a symlink itself, so check its parent is canonical.
+        if (!ok && tab[1] == '?' && !lstat(s, &st) && S_ISLNK(st.st_mode)) {
+          char parent[PATH_MAX];
+          if (strlen(s) < sizeof parent) {
+            memcpy(parent, s, strlen(s) + 1);
+            char *slash = strrchr(parent, '/');
+            if (slash) *(slash == parent ? slash + 1 : slash) = 0;
+            ok = realpath(parent, actual) && !strcmp(parent, actual);
+          }
+        }
+        if (!ok) {
+          trace_error("unknown sandbox mount point", 0);
+          return;
+        }
       }
       s = end + 1;
     }
@@ -657,6 +672,49 @@ static void sandbox(int argc, char **argv) {
     if (!strcmp(opt, "--chdir")) { i++; continue; }
     if ((!strcmp(opt, "--dev") && i + 1 < argc && !strcmp(argv[i+1], "/dev")) ||
         (!strcmp(opt, "--proc") && i + 1 < argc && !strcmp(argv[i+1], "/proc"))) { i++; continue; }
+    if (!strcmp(opt, "--tmpfs")) {
+      if (i + 1 >= argc) { trace_error("unsupported sandbox option", 0); break; }
+      char dest[PATH_MAX];
+      const char *to = argv[++i];
+      if (!absolute(AT_FDCWD, to, dest) || *to != '/' || strpbrk(dest, "\t\n")) {
+        trace_error("unknown sandbox tmpfs", 0);
+        break;
+      }
+      if (!strcmp(dest, "/") || fprintf(stream, "%s\t?\n", dest) < 0) {
+        trace_error("cannot map sandbox tmpfs", 0);
+        break;
+      }
+      continue;
+    }
+    if (!strcmp(opt, "--symlink")) {
+      if (i + 2 >= argc) { trace_error("unsupported sandbox option", 0); break; }
+      char dest[PATH_MAX], target[PATH_MAX], source[PATH_MAX];
+      const char *link_target = argv[++i];
+      const char *to = argv[++i];
+      if (!absolute(AT_FDCWD, to, dest) || *to != '/' || strpbrk(dest, "\t\n")) {
+        trace_error("unknown sandbox symlink", 0);
+        break;
+      }
+      target[0] = 0;
+      if (*link_target == '/') {
+        if (strlen(link_target) < sizeof target) memcpy(target, link_target, strlen(link_target) + 1);
+      } else {
+        char parent[PATH_MAX];
+        snprintf(parent, sizeof parent, "%s", dest);
+        char *slash = strrchr(parent, '/');
+        if (slash) *(slash == parent ? slash + 1 : slash) = 0;
+        if (snprintf(target, sizeof target, "%s/%s", parent, link_target) >= (int)sizeof target) target[0] = 0;
+      }
+      if (target[0] && realpath(target, source)) {
+        struct stat st;
+        if (!stat(source, &st) && S_ISREG(st.st_mode)) record_abs(source, 1, 0, 0, 1);
+      }
+      if (!strcmp(dest, "/") || fprintf(stream, "%s\t?\n", dest) < 0) {
+        trace_error("cannot map sandbox symlink", 0);
+        break;
+      }
+      continue;
+    }
     int data = !strcmp(opt, "--ro-bind-data") || !strcmp(opt, "--bind-data");
     if ((!data && strcmp(opt, "--bind") && strcmp(opt, "--ro-bind") && strcmp(opt, "--dev-bind")) ||
         i + 2 >= argc) { trace_error("unsupported sandbox option", 0); break; }

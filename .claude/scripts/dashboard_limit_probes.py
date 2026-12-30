@@ -338,6 +338,30 @@ def _project_card_sources(host):
     return _collect()
 
 
+def _read_acct_sidecar(cards_dir, card_id, slot, name_to_folder, default_folder):
+    """Read (folder, sig) for `slot` ('out' or 'events') from `<cards_dir>/<card_id>.acct`, or None if absent/unusable."""
+    path = os.path.join(cards_dir, f"{card_id}.acct")
+    try:
+        with open(path) as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return None
+    entry = doc.get(slot) if isinstance(doc, dict) else None
+    if not isinstance(entry, dict):
+        return None
+    if entry.get("cli") != "claude":
+        return (None, None)
+    acct = entry.get("account")
+    if not acct:
+        folder = default_folder
+    elif isinstance(acct, str) and acct in name_to_folder:
+        folder = name_to_folder[acct]
+    else:
+        folder = None
+    sig = entry.get("sig") if isinstance(entry.get("sig"), str) and entry["sig"] else None
+    return (folder, sig)
+
+
 def _card_account_map(state_dir, name_to_folder, default_folder):
     """Map card_id -> ((build_folder, build_sig), (review_folder, review_sig)) from cards.jsonl worktree lines."""
     out = {}
@@ -428,8 +452,6 @@ def card_rate_limit(folder, now, *, card_sources=None, email=_UNSET):
     candidates = []
     for cards_dir, state_dir in sources:
         acct_map = _card_account_map(state_dir, name_to_folder, default_folder)
-        if not acct_map:
-            continue
         try:
             entries = os.scandir(cards_dir)
         except OSError:
@@ -443,9 +465,16 @@ def card_rate_limit(folder, now, *, card_sources=None, email=_UNSET):
                     card_id, is_review = name[:-7], True
                 else:
                     continue
-                if not _CARD_ID_RE.fullmatch(card_id) or card_id not in acct_map:
+                if not _CARD_ID_RE.fullmatch(card_id):
                     continue
-                owner, owner_sig = acct_map[card_id][1 if is_review else 0]
+                slot = "events" if is_review else "out"
+                sidecar = _read_acct_sidecar(cards_dir, card_id, slot, name_to_folder, default_folder)
+                if sidecar is not None:
+                    owner, owner_sig = sidecar
+                elif card_id in acct_map:
+                    owner, owner_sig = acct_map[card_id][1 if is_review else 0]
+                else:
+                    continue
                 if owner != target or owner_sig != current_sig:
                     continue
                 try:

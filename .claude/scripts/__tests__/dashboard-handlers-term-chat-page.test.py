@@ -344,6 +344,63 @@ class TerminalChatPagingTests(unittest.TestCase):
         self.assertEqual(r_nosess.status, 404)
         self.assertIsNone(r_nosess.headers.get('X-Chat-Error-Reason'))
 
+    def test_foreign_stored_transcript_falls_back_to_pane_cli_folders(self):
+        # Bug (#4632): an Antigravity pane whose stored @conveyor_agent_transcript pointed at a Claude
+        # transcript failed with 403 "transcript path is outside allowed roots" instead of looking up the
+        # session in its own CLI folders or returning 404 no-transcript ("No conversation yet").
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        claude_root = self.tmp / 'claude' / 'projects'
+        claude_proj = claude_root / '-tmp-repo'
+        claude_proj.mkdir(parents=True)
+        claude_file = claude_proj / 'cl-1.jsonl'
+        claude_file.write_text(_jsonl([
+            {'type': 'user', 'uuid': 'u1', 'message': {'content': 'claude hello'}},
+        ]), encoding='utf-8')
+        agy_root = self.tmp / 'agy-home'
+        agy_tx = agy_root / 'brain' / 'agy-1' / '.system_generated' / 'logs' / 'transcript.jsonl'
+        agy_tx.parent.mkdir(parents=True)
+        agy_tx.write_text(_jsonl([
+            {'step_type': 'user_input', 'step_index': 1, 'content': '<USER_REQUEST>\nagy hello\n</USER_REQUEST>'},
+        ]), encoding='utf-8')
+
+        # open_validated_regular itself must still reject the foreign path.
+        with self.assertRaisesRegex(ValueError, 'outside allowed roots'):
+            ds._term_chat.open_validated_regular(str(claude_file), [str(agy_root)])
+
+        lane_run = mock.Mock(antigravity_folders=lambda home, now: [agy_root], rollouts=lambda root: [])
+        wi = mock.Mock(
+            config_dir=lambda: str(self.tmp / 'claude'),
+            transcripts=lambda sid, project_dir=None: [str(claude_proj / f'{sid}.jsonl')],
+        )
+        with mock.patch.object(ds._term_chat, '_lane_run_mod', return_value=lane_run), \
+                mock.patch.object(ds._term_chat, '_watch_idle_mod', return_value=wi):
+            # Antigravity pane with stored Claude path and its own valid Antigravity session id -> 200 Antigravity chat.
+            pane_found = f'%4\tlane-research\trepo\tantigravity\tagy-1\t{claude_file}\t\t\t\t/tmp/repo\t0\n'
+            with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(pane_found)):
+                r_ok = dh.get('/api/terms/ct-agy-mix/chat?tail=1', jar)
+            self.assertEqual(r_ok.status, 200, r_ok.text)
+            body = json.loads(r_ok.text)
+            self.assertEqual(body['source'], 'antigravity')
+            self.assertEqual([e['text'] for e in body['events']], ['agy hello'])
+
+            # Antigravity pane whose session id and stored path are both from Claude -> 404 no-transcript, never 403.
+            pane_miss = f'%4\tlane-research\trepo\tantigravity\tcl-1\t{claude_file}\t\t\t\t/tmp/repo\t0\n'
+            with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(pane_miss)):
+                r_miss = dh.get('/api/terms/ct-agy-mix/chat?tail=1', jar)
+            self.assertEqual(r_miss.status, 404, r_miss.text)
+            self.assertEqual(r_miss.headers.get('X-Chat-Error-Reason'), 'no-transcript')
+            self.assertNotIn('outside allowed roots', r_miss.text)
+
+            # Claude pane with stored Antigravity path falls back to Claude folders.
+            pane_cl = f'%5\tlane-fast\trepo\tclaude\tcl-1\t{agy_tx}\t\t\t\t/tmp/repo\t0\n'
+            with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(pane_cl)):
+                r_cl = dh.get('/api/terms/ct-cl-mix/chat?tail=1', jar)
+            self.assertEqual(r_cl.status, 200, r_cl.text)
+            cl_body = json.loads(r_cl.text)
+            self.assertEqual(cl_body['source'], 'claude')
+            self.assertEqual([e['text'] for e in cl_body['events']], ['claude hello'])
+
     def test_parallel_tool_results_survive_page_boundary_across_sources(self):
         # Bug (#4552 E2): cutting at events[cut_idx]'s creating line or seq dropped tool results written on later lines.
         # 1. Claude same-line parallel tool_use blocks (c1, c2) with both tool_results on line 2.

@@ -712,6 +712,7 @@ class EmptyRead(unittest.TestCase):
             self.assertEqual(rc, 0, err)
             card_cases = json.loads(out)["fullTest"]["last"]["cases"]
             self.assertNotIn("closed", card_cases[0])
+            self.assertEqual(card_cases[0].get("ids"), ["c-open", "c-open-run"])
             self.assertIs(card_cases[1].get("closed"), True)
             self.assertIs(card_cases[2].get("closed"), True)
             self.assertIs(card_cases[3].get("closed"), True)

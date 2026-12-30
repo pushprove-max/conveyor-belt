@@ -42,7 +42,7 @@ class TerminalChatTests(unittest.TestCase):
         def row(sid, kind, cli='', pane='%1', agent_sid='', fm_sid='', fm_cli='', fm_dir=''):
             cols = [
                 sid, '1700000000', '0', kind, 'repo', 'max', sid, cli, '/tmp/ct-1/tmux.sock', '0', '', 'auto',
-                'idle', '', '1700000001', 'bash', '1700000001', '', '', '', '',
+                'idle', '', '1700000001', 'bash', '1700000001', '', '', '', '', '', '',
                 pane, agent_sid, fm_sid, fm_cli, fm_dir,
             ]
             return '\t'.join(cols)
@@ -669,312 +669,222 @@ class TerminalChatTests(unittest.TestCase):
         )
         self.assertEqual(json.loads(rem.stdout)['error'], 'not-found')
 
-    def test_cli_wrappers_antigravity_codex_and_claude(self):
-        # Bug (#4561): Antigravity, Codex, and Claude CLI wrappers rendered raw tags in user bubbles
-        # (and isMeta caveats/context became hook meta lines).
-        def raw(items):
-            return [(i, (json.dumps(r) + '\n').encode('utf-8')) for i, r in enumerate(items)]
-
-        # Antigravity: unwrap <USER_REQUEST>, hide trailing ALL-CAPS blocks, extract uploaded files only.
-        agy_wrapped = (
-            '<USER_REQUEST>\nFix the phone layout\n</USER_REQUEST>\n'
-            '<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-30T07:14:42-05:00.\n'
-            'Active Document: /repo/docs/spec.md\n'
-            'The user has uploaded 2 files:\n- /tmp/shot.png\n- /tmp/spec.pdf\n'
-            '- /tmp/bad.exe\n- /tmp/../secret.png\n- https://example.com/fake.png\n'
-            'Other note: /repo/other.py\n</ADDITIONAL_METADATA>\n'
-            '<USER_SETTINGS_CHANGE>\nModel Selection: Helium\n</USER_SETTINGS_CHANGE>\n'
-            '<EXTRA_META>\nhidden\n</EXTRA_META>'
+    def _run_remote_chat(self, pane_line, opts, env_extra):
+        env = dict(os.environ, **env_extra)
+        rem = subprocess.run(
+            [sys.executable, '-IS', '-', pane_line, json.dumps(opts)],
+            input=ds._term_chat_norm.remote_script(), capture_output=True, text=True, check=True, env=env,
         )
-        agy_evs = ds._term_chat._normalize_antigravity(raw([
-            {'step_type': 'user_input', 'step_index': 1, 'content': agy_wrapped},
-            {'step_type': 'user_input', 'step_index': 2,
-             'content': 'I saw <USER_REQUEST> in the middle of a sentence.'},
-            {'step_type': 'user_input', 'step_index': 3,
-             'content': '<USER_REQUEST>\nUnclosed request'},
-            {'step_type': 'user_input', 'step_index': 4,
-             'content': '<USER_REQUEST>\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nUploaded: /tmp/only.png\n</ADDITIONAL_METADATA>'},
-            {'step_type': 'user_input', 'step_index': 5,
-             'content': '<USER_REQUEST>\nKeep all\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nunclosed'},
-            {'step_type': 'user_input', 'step_index': 6,
-             'content': '<USER_REQUEST>\nFix <USER_REQUEST>hi</USER_REQUEST> display\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-30T07:14:42-05:00.\n</ADDITIONAL_METADATA>'},
-            {'step_type': 'user_input', 'step_index': 7,
-             'content': '<USER_REQUEST>\nQuote </USER_REQUEST> once\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnote: </USER_REQUEST>\nUploaded: /tmp/meta.png\n</ADDITIONAL_METADATA>'},
-        ]), [])
-        self.assertEqual([e['text'] for e in agy_evs], [
-            'Fix the phone layout',
-            'I saw <USER_REQUEST> in the middle of a sentence.',
-            '<USER_REQUEST>\nUnclosed request',
-            '',
-            '<USER_REQUEST>\nKeep all\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nunclosed',
-            'Fix <USER_REQUEST>hi</USER_REQUEST> display',
-            'Quote </USER_REQUEST> once',
-        ])
-        self.assertEqual([im['path'] for im in agy_evs[0]['images']], ['/tmp/shot.png'])
-        self.assertEqual([f['path'] for f in agy_evs[0]['attachments']], ['/tmp/spec.pdf'])
-        self.assertEqual([im['path'] for im in agy_evs[3]['images']], ['/tmp/only.png'])
-        self.assertEqual([im['path'] for im in agy_evs[6]['images']], ['/tmp/meta.png'])
+        return json.loads(rem.stdout)
 
-        # Codex: drop whole instruction/context records (even isMeta), keep trailing typed text and quoted/unclosed tags.
-        cdx_agents = '# AGENTS.md instructions for /repo\n\n<INSTRUCTIONS>\nUse bash.\n</INSTRUCTIONS>\n'
-        cdx_nested_agents = '# AGENTS.md instructions for /repo\n\n<INSTRUCTIONS>\nStrip <INSTRUCTIONS>x</INSTRUCTIONS>\n</INSTRUCTIONS>\n'
-        cdx_ctx = '<environment_context>\n  <cwd>/repo</cwd>\n</environment_context>'
-        cdx_user_inst = '<user_instructions>Be concise.</user_instructions>'
-        cdx_evs = ds._term_chat._normalize_codex(raw([
-            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': cdx_agents}},
-            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'isMeta': True, 'content': cdx_ctx}},
-            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': cdx_user_inst}},
-            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-                                                  'content': f'{cdx_agents}\n{cdx_ctx}\n\nFirst typed message'}},
-            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-                                                  'content': 'Check <environment_context> handling'}},
-            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-                                                  'content': '<environment_context>\n  <cwd>/unclosed'}},
-            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-                                                  'content': f'{cdx_ctx}\n<user_instructions>unclosed'}},
-            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
-                                                  'content': f'{cdx_nested_agents}\nWhy did </INSTRUCTIONS> show?'}},
-        ]), [])
-        self.assertEqual([(e['kind'], e['text']) for e in cdx_evs], [
-            ('user', 'First typed message'),
-            ('user', 'Check <environment_context> handling'),
-            ('user', '<environment_context>\n  <cwd>/unclosed'),
-            ('user', '<user_instructions>unclosed'),
-            ('user', 'Why did </INSTRUCTIONS> show?'),
-        ])
-
-        # Claude Code: /name args, ! command, one closed Command output fold, empty output and caveat hidden.
-        claude_evs = ds._term_chat._normalize_claude(raw([
-            {'type': 'user', 'uuid': 'c0', 'isMeta': True,
-             'message': {'content': '<local-command-caveat>DO NOT respond</local-command-caveat>'}},
-            {'type': 'user', 'uuid': 'c1',
-             'message': {'content': '<command-message>clear</command-message>\n<command-name>/clear</command-name>\n<command-args></command-args>'}},
-            {'type': 'user', 'uuid': 'c2', 'isMeta': True,
-             'message': {'content': '<local-command-stdout>   \n</local-command-stdout>'}},
-            {'type': 'user', 'uuid': 'c3',
-             'message': {'content': '<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>opus</command-args>'}},
-            {'type': 'user', 'uuid': 'c4',
-             'message': {'content': '<bash-input>ls</bash-input>'}},
-            {'type': 'user', 'uuid': 'c5',
-             'message': {'content': '<bash-stdout>a.txt\nb.txt\n</bash-stdout>\n<bash-stderr>warn\n</bash-stderr>'}},
-            {'type': 'user', 'uuid': 'c6',
-             'message': {'content': '<bash-input>pwd</bash-input>\n<bash-stdout>/repo\n</bash-stdout>'}},
-            {'type': 'user', 'uuid': 'c7',
-             'message': {'content': '<bash-input>unclosed'}},
-            {'type': 'user', 'uuid': 'c8',
-             'message': {'content': 'Why did <command-name>/clear</command-name> show up?'}},
-            {'type': 'user', 'uuid': 'c9',
-             'message': {'content': '<command-message>orphan</command-message>'}},
-            {'type': 'user', 'uuid': 'c10',
-             'message': {'content': '<local-command-stdout>Command output</local-command-stdout>'}},
-            {'type': 'user', 'uuid': 'c11',
-             'message': {'content': '<bash-stdout>hit: </bash-stdout>\nmore\n</bash-stdout>'}},
-            {'type': 'user', 'uuid': 'c12',
-             'message': {'content': '<bash-input>echo "</bash-input>"</bash-input>\n<bash-stdout>echoed: </bash-input>\n</bash-stdout>'}},
-        ]), [])
-        self.assertEqual([(e['kind'], e.get('metaType'), e['text'], e.get('detail')) for e in claude_evs], [
-            ('user', None, '/clear', None),
-            ('user', None, '/model opus', None),
-            ('user', None, '! ls', None),
-            ('meta', 'command-output', 'Command output', 'a.txt\nb.txt\nwarn'),
-            ('user', None, '! pwd', None),
-            ('meta', 'command-output', 'Command output', '/repo'),
-            ('user', None, '<bash-input>unclosed', None),
-            ('user', None, 'Why did <command-name>/clear</command-name> show up?', None),
-            ('user', None, '<command-message>orphan</command-message>', None),
-            ('meta', 'command-output', 'Command output', 'Command output'),
-            ('meta', 'command-output', 'Command output', 'hit: </bash-stdout>\nmore'),
-            ('user', None, '! echo "</bash-input>"', None),
-            ('meta', 'command-output', 'Command output', 'echoed: </bash-input>'),
-        ])
-        self.assertEqual(claude_evs[5]['id'], 'c6:0:out')
-
-        # Older-page reload through read_chat_from_meta produces identical unwrapped events.
-        aroot = self.tmp / 'agy-wrap'
-        tfile = aroot / 'brain' / 'agw' / '.system_generated' / 'logs' / 'transcript.jsonl'
-        tfile.parent.mkdir(parents=True)
-        recs = [{'step_type': 'user_input', 'step_index': 0, 'content': agy_wrapped}]
-        recs.extend({'step_type': 'agent_response', 'step_index': i + 1, 'content': f'r{i}'}
-                    for i in range(ds._term_chat.TERM_CHAT_TAIL_EVENTS))
-        tfile.write_text(_jsonl(recs), encoding='utf-8')
-        meta = {'paneId': '%5', 'kind': 'lane-research', 'cli': 'antigravity', 'agentSessionId': 'agw'}
-        page1 = ds._term_chat.read_chat_from_meta('ct-w', meta, tail=True, agy_roots=[str(aroot)])
-        self.assertTrue(page1['hasMore'])
-        page0 = ds._term_chat.read_chat_from_meta('ct-w', meta, before=page1['beforeCursor'], agy_roots=[str(aroot)])
-        self.assertEqual([(e['kind'], e['text']) for e in page0['events']], [('user', 'Fix the phone layout')])
-
-    def test_queued_commands_mid_turn_users_and_image_dims_notice(self):
-        # Bug (#4571 D2/D5): human Claude queued_command records dropped on live/reload reads,
-        # Codex repeated mid-turn user messages dropped by flat turn-wide seen_text, and
-        # standalone CLI "Multiply coordinates by" lines leaked into Chat.
-        dims = '[Image: original 2007x2853, displayed at 1615x2296. Multiply coordinates by 1.24 to map to original image.]'
-        b64_png = (
-            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
-            '+A8AAQUBAScY42YAAAAASUVORK5CYII='
-        )
-        notif = (
-            '<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n'
-            '<summary>Done task</summary>\n</task-notification>'
-        )
-        claude_recs = [
-            {'type': 'user', 'uuid': 'u0', 'timestamp': '2026-12-30T05:00:00Z', 'message': {'content': 'Start'}},
-            {'type': 'assistant', 'uuid': 'a0', 'timestamp': '2026-12-30T05:00:01Z',
-             'message': {'content': [{'type': 'tool_use', 'id': 'rd1', 'name': 'Read', 'input': {'file_path': '/tmp/p.png'}}]}},
-            {'type': 'user', 'uuid': 'u1', 'timestamp': '2026-12-30T05:00:02Z', 'message': {'content': [
-                {'type': 'tool_result', 'tool_use_id': 'rd1', 'content': [
-                    {'type': 'text', 'text': 'Loaded'},
-                    {'type': 'text', 'text': dims},
-                ]},
-            ]}},
-            {'type': 'user', 'uuid': 'u-dims-only', 'timestamp': '2026-12-30T05:00:02Z', 'message': {'content': dims}},
-            {'type': 'user', 'uuid': 'u-dims-adj', 'timestamp': '2026-12-30T05:00:03Z',
-             'message': {'content': f'Before\n\n{dims}\n\nAfter'}},
-            {'type': 'user', 'uuid': 'u-dims-prose', 'timestamp': '2026-12-30T05:00:03Z',
-             'message': {'content': f'Why does {dims} appear?'}},
-            {'type': 'assistant', 'uuid': 'a-dims-quote', 'timestamp': '2026-12-30T05:00:04Z',
-             'message': {'content': dims}},
-            {'type': 'queue-operation', 'operation': 'enqueue', 'timestamp': '2026-12-30T05:00:04Z', 'content': 'no bubble'},
-            {'type': 'queue-operation', 'operation': 'dequeue', 'timestamp': '2026-12-30T05:00:05Z'},
-            {'type': 'attachment', 'uuid': 'att-other', 'timestamp': '2026-12-30T05:00:05Z',
-             'attachment': {'type': 'hook_success', 'content': 'ignore'}},
-            {'type': 'attachment', 'uuid': 'q-notif', 'timestamp': '2026-12-30T05:00:05Z',
-             'attachment': {'type': 'queued_command', 'origin': {'kind': 'task-notification'}, 'prompt': notif}},
-            {'type': 'attachment', 'uuid': 'q-sys', 'timestamp': '2026-12-30T05:00:05Z',
-             'attachment': {'type': 'queued_command', 'origin': {'kind': 'system'}, 'prompt': 'Sys note: details'}},
-            {'type': 'attachment', 'uuid': 'q-no-orig', 'timestamp': '2026-12-30T05:00:05Z',
-             'attachment': {'type': 'queued_command', 'prompt': 'No origin note'}},
-            {'type': 'attachment', 'uuid': 'q-str', 'timestamp': '2026-12-30T05:00:06Z',
-             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
-                            'prompt': f'Check shot\n{dims}',
-                            'inlinedImagePaths': ['/tmp/shot.png', '/tmp/../bad.png', '/tmp/shot.png']}},
-            {'type': 'attachment', 'uuid': 'q-img-only', 'timestamp': '2026-12-30T05:00:07Z',
-             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
-                            'prompt': '', 'inlinedImagePaths': ['/tmp/only.png']}},
-            {'type': 'attachment', 'uuid': 'q-ref-only', 'timestamp': '2026-12-30T05:00:08Z',
-             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
-                            'prompt': '[Image: source: /tmp/ref-only.png]'}},
-            {'type': 'attachment', 'uuid': 'q-blocks', 'timestamp': '2026-12-30T05:00:09Z',
-             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
-                            'prompt': [
-                                {'type': 'text', 'text': 'Block text'},
-                                {'type': 'text', 'text': dims},
-                                {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': b64_png}},
-                                {'type': 'tool_result', 'tool_use_id': 'rd1', 'content': 'must-not-overwrite'},
-                            ],
-                            'inlinedImagePaths': ['/tmp/block.png', '/tmp/block.png']}},
-            {'type': 'attachment', 'uuid': 'q-blk-img', 'timestamp': '2026-12-30T05:00:10Z',
-             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
-                            'prompt': [{'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': b64_png}}]}},
-            {'type': 'assistant', 'uuid': 'a-end', 'timestamp': '2026-12-30T05:00:11Z', 'message': {'content': 'Done'}},
-        ]
-        roots = [str(self.tmp / 'q-claude' / 'projects')]
+    def test_chat_usage_claude_jsonl(self):
+        # Bug (#4629 D2): Claude chat responses omitted context usage, misread [1m]/1m limits,
+        # let synthetic/bad records clobber valid usage, or leaked usage on before/empty pages.
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        c_cfg = self.tmp / 'cl-cfg'
+        roots = [str(c_cfg / 'projects')]
         pdir = Path(roots[0]) / '-tmp-repo'
         pdir.mkdir(parents=True)
-        tpath = pdir / 'qc.jsonl'
-        meta = {'paneId': '%1', 'kind': 'lane-fast', 'cli': 'claude', 'agentSessionId': 'qc', 'transcriptPath': str(tpath)}
-        tpath.write_text(_jsonl(claude_recs[:-1]), encoding='utf-8')
-        full = ds._term_chat.read_chat_from_meta('ct-q', meta, claude_roots=roots)
-        evs = full['events']
-        tool = next(e for e in evs if e['kind'] == 'tool')
-        self.assertEqual(tool['output'], 'Loaded')
-        self.assertEqual([e['text'] for e in evs if e['kind'] == 'assistant'], [dims])
-        self.assertEqual([(e['metaType'], e['text']) for e in evs if e['kind'] == 'meta'], [
-            ('hook', 'Sys note: details'),
-            ('hook', 'No origin note'),
-        ])
-        self.assertEqual(
-            [(e['id'], e['ts'], e['text']) for e in evs if e['kind'] == 'user'],
-            [
-                ('u0:0', '2026-12-30T05:00:00Z', 'Start'),
-                ('u-dims-adj:0', '2026-12-30T05:00:03Z', 'Before\n\nAfter'),
-                ('u-dims-prose:0', '2026-12-30T05:00:03Z', f'Why does {dims} appear?'),
-                ('q-str:0', '2026-12-30T05:00:06Z', 'Check shot'),
-                ('q-img-only:img', '2026-12-30T05:00:07Z', ''),
-                ('q-ref-only:0', '2026-12-30T05:00:08Z', ''),
-                ('q-blocks:0', '2026-12-30T05:00:09Z', 'Block text'),
-                ('q-blk-img:img', '2026-12-30T05:00:10Z', ''),
-            ],
-        )
-        by_id = {e['id']: e for e in evs}
-        self.assertEqual([im['path'] for im in by_id['q-str:0']['images']], ['/tmp/shot.png'])
-        self.assertEqual([im['path'] for im in by_id['q-img-only:img']['images']], ['/tmp/only.png'])
-        self.assertEqual([im['path'] for im in by_id['q-ref-only:0']['images']], ['/tmp/ref-only.png'])
-        self.assertEqual(len(by_id['q-blocks:0']['images']), 1)
-        self.assertEqual(by_id['q-blocks:0']['images'][0]['name'], 'block.png')
-        self.assertTrue(by_id['q-blocks:0']['images'][0]['ref'])
-        self.assertTrue(by_id['q-blk-img:img']['images'][0]['ref'])
-
-        # Incremental read picks up a newly appended queued_command, and tail reload preserves it at its position.
-        inc_rec = {'type': 'attachment', 'uuid': 'q-inc', 'timestamp': '2026-12-30T05:00:12Z',
-                   'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'}, 'prompt': 'Incremental queued'}}
-        with open(tpath, 'a', encoding='utf-8') as f:
-            f.write(json.dumps(inc_rec) + '\n' + json.dumps(claude_recs[-1]) + '\n')
-        inc = ds._term_chat.read_chat_from_meta('ct-q', meta, cursor=full['cursor'], claude_roots=roots)
-        self.assertEqual([(e['id'], e['kind'], e['text']) for e in inc['events']], [
-            ('q-inc:0', 'user', 'Incremental queued'),
-            ('a-end:0', 'assistant', 'Done'),
-        ])
-        reloaded = ds._term_chat.read_chat_from_meta('ct-q', meta, tail=True, claude_roots=roots)
-        self.assertEqual([e['id'] for e in reloaded['events'][-3:]], ['q-blk-img:img', 'q-inc:0', 'a-end:0'])
-
-        # Codex: repeated mid-turn user message without task_started stays at its logged position while pairs dedup.
-        cdx_recs = [
-            {'type': 'event_msg', 'payload': {'type': 'task_started'}},
-            {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': 'keep going'}},
-            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': 'keep going'}},
-            {'type': 'response_item', 'payload': {'type': 'function_call', 'call_id': 'c1', 'name': 'sh', 'arguments': '{}'}},
-            {'type': 'event_msg', 'payload': {'type': 'user_message', 'message': 'keep going'}},
-            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': 'keep going'}},
-            {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': 'steer note'}},
-            {'type': 'response_item', 'payload': {'type': 'function_call_output', 'call_id': 'c1', 'output': 'ok'}},
+        tpath = pdir / 'cu1.jsonl'
+        base = [
+            {'type': 'user', 'uuid': 'u0', 'message': {'content': 'hi'}},
+            {'type': 'assistant', 'uuid': 'a1', 'message': {
+                'model': 'claude-sonnet-4-6', 'content': 'one',
+                'usage': {'input_tokens': 1000, 'cache_creation_input_tokens': 500, 'cache_read_input_tokens': 2000, 'output_tokens': 50},
+            }},
+            {'type': 'assistant', 'uuid': 'a-syn', 'message': {
+                'model': '<synthetic>', 'content': 'skip',
+                'usage': {'input_tokens': 999, 'cache_creation_input_tokens': 0, 'cache_read_input_tokens': 0},
+            }},
+            {'type': 'assistant', 'uuid': 'a-bad', 'message': {
+                'model': 'claude-sonnet-4-6', 'content': 'bad',
+                'usage': {'input_tokens': 'nope', 'cache_read_input_tokens': 10},
+            }},
+            {'type': 'assistant', 'uuid': 'a-zero', 'message': {
+                'model': 'claude-sonnet-4-6', 'content': 'zero',
+                'usage': {'input_tokens': 0, 'cache_read_input_tokens': 0},
+            }},
+            {'type': 'assistant', 'uuid': 'a-bool', 'message': {
+                'model': 'claude-sonnet-4-6', 'content': 'bool',
+                'usage': {'input_tokens': True},
+            }},
         ]
-        cdx_evs = ds._term_chat._normalize_codex(
-            [(i, (json.dumps(r) + '\n').encode('utf-8')) for i, r in enumerate(cdx_recs)], [],
-        )
-        self.assertEqual([(e['kind'], e.get('text'), e.get('output')) for e in cdx_evs], [
-            ('user', 'keep going', None),
-            ('tool', 'sh', 'ok'),
-            ('user', 'keep going', None),
-            ('user', 'steer note', None),
-        ])
+        tpath.write_text(_jsonl(base), encoding='utf-8')
+        pane = f'%1\tlane-fast\trepo\tclaude\tcu1\t{tpath}\t\t\t\t/tmp/repo\t0\n'
+        wi = mock.Mock(config_dir=lambda: str(c_cfg), transcripts=lambda sid, project_dir=None: [str(tpath)])
+        with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(pane)), \
+                mock.patch.object(ds._term_chat, '_watch_idle_mod', return_value=wi):
+            r = dh.get('/api/terms/ct-1/chat', jar).json()
+            self.assertEqual(r['usage'], {'tokens': 3500, 'limit': 200_000, 'pct': 2})
+            # Incremental poll with no new usage omits usage.
+            with open(tpath, 'a', encoding='utf-8') as f:
+                f.write(json.dumps({'type': 'user', 'uuid': 'u1', 'message': {'content': 'next'}}) + '\n')
+            r_no = dh.get(f"/api/terms/ct-1/chat?cursor={r['cursor']}", jar).json()
+            self.assertNotIn('usage', r_no)
+            # 1m variants, cap at 100, and unknown model (null limit/pct).
+            cases = [
+                ('claude-opus-4-6[1m]', 250_000, {'tokens': 250_000, 'limit': 1_000_000, 'pct': 25}),
+                ('claude-sonnet-4-6-1m', 100_000, {'tokens': 100_000, 'limit': 1_000_000, 'pct': 10}),
+                ('claude-sonnet-4-6', 250_000, {'tokens': 250_000, 'limit': 200_000, 'pct': 100}),
+                ('custom-model', 4200, {'tokens': 4200, 'limit': None, 'pct': None}),
+            ]
+            cur = r_no['cursor']
+            for idx, (model, inp, expected) in enumerate(cases):
+                with open(tpath, 'a', encoding='utf-8') as f:
+                    f.write(json.dumps({'type': 'assistant', 'uuid': f'ac{idx}', 'message': {
+                        'model': model, 'content': 'ok', 'usage': {'input_tokens': inp},
+                    }}) + '\n')
+                ri = dh.get(f'/api/terms/ct-1/chat?cursor={cur}', jar).json()
+                self.assertEqual(ri['usage'], expected, model)
+                cur = ri['cursor']
+        # Bundled remote reader matches latest usage.
+        rem = self._run_remote_chat(pane.strip(), {'sessionId': 'host-ct-1'}, {'CLAUDE_CONFIG_DIR': str(c_cfg)})
+        self.assertEqual(rem['usage'], {'tokens': 4200, 'limit': None, 'pct': None})
+        # No-usage transcript omits usage; before history page omits usage.
+        t_none = pdir / 'cu-none.jsonl'
+        t_none.write_text(_jsonl([{'type': 'user', 'uuid': f'u{i}', 'message': {'content': f'm{i}'}}
+                                  for i in range(ds._term_chat.TERM_CHAT_TAIL_EVENTS + 1)]), encoding='utf-8')
+        meta_n = {'paneId': '%1', 'kind': 'lane-fast', 'cli': 'claude', 'agentSessionId': 'cu-none', 'transcriptPath': str(t_none)}
+        self.assertNotIn('usage', ds._term_chat.read_chat_from_meta('ct-1', meta_n, claude_roots=roots))
+        t_pg = pdir / 'cu-pg.jsonl'
+        pg_recs = [{'type': 'assistant', 'uuid': f'a{i}', 'message': {
+            'model': 'claude-sonnet-4-6', 'content': f'm{i}', 'usage': {'input_tokens': 1000 + i},
+        }} for i in range(ds._term_chat.TERM_CHAT_TAIL_EVENTS + 2)]
+        t_pg.write_text(_jsonl(pg_recs), encoding='utf-8')
+        meta_p = dict(meta_n, agentSessionId='cu-pg', transcriptPath=str(t_pg))
+        tail_res = ds._term_chat.read_chat_from_meta('ct-1', meta_p, tail=True, claude_roots=roots)
+        self.assertIn('usage', tail_res)
+        before_res = ds._term_chat.read_chat_from_meta('ct-1', meta_p, before=tail_res['beforeCursor'], claude_roots=roots)
+        self.assertNotIn('usage', before_res)
 
-        # OpenCode: mid-turn user row appears at its logged position on full and incremental reads.
-        oc_root = self.tmp / 'oc-mid'
-        oc_root.mkdir()
-        oc_db = oc_root / 'opencode.db'
-        with closing(sqlite3.connect(oc_db)) as db:
-            db.execute('CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INT, time_updated INT)')
+    def test_chat_usage_codex_rollout(self):
+        # Bug (#4629 D2): Codex chat responses omitted token_count usage, failed total_tokens/null-limit
+        # handling, or leaked usage on incremental-empty and before pages.
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        croot = self.tmp / 'cdx-u'
+        sdir = croot / 'sessions' / '2026' / '12' / '30'
+        sdir.mkdir(parents=True)
+        rollout = sdir / 'rollout-1-cxu.jsonl'
+        rollout.write_text(_jsonl([
+            {'type': 'session_meta', 'payload': {'id': 'cxu'}},
+            {'type': 'event_msg', 'payload': {'type': 'token_count', 'info': {
+                'last_token_usage': {'input_tokens': 12_000, 'total_tokens': 12_500},
+                'model_context_window': 200_000,
+            }}},
+            {'type': 'event_msg', 'payload': {'type': 'token_count', 'info': None}},
+            {'type': 'event_msg', 'payload': {'type': 'token_count', 'info': {
+                'last_token_usage': {'input_tokens': 'bad', 'total_tokens': 500},
+                'model_context_window': 200_000,
+            }}},
+            {'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': 'ok'}},
+        ]), encoding='utf-8')
+        pane = f'%2\tlane-fast\trepo\tcodex\tcxu\t{rollout}\t\t\t\t/tmp/repo\t0\n'
+        lane_run = mock.Mock(antigravity_folders=lambda home, now: [], rollouts=lambda root: [])
+        with mock.patch.dict(os.environ, {'CODEX_HOME': str(croot)}), \
+                mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(pane)), \
+                mock.patch.object(ds._term_chat, '_lane_run_mod', return_value=lane_run):
+            r = dh.get('/api/terms/ct-2/chat', jar).json()
+            self.assertEqual(r['usage'], {'tokens': 12_000, 'limit': 200_000, 'pct': 6})
+            # Incremental poll with no new token_count omits usage.
+            with open(rollout, 'a', encoding='utf-8') as f:
+                f.write(json.dumps({'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': 'more'}}) + '\n')
+            r_no = dh.get(f"/api/terms/ct-2/chat?cursor={r['cursor']}", jar).json()
+            self.assertNotIn('usage', r_no)
+            # total_tokens fallback, pct cap at 100, and unknown/zero window.
+            cur = r_no['cursor']
+            for ev, expected in (
+                ({'last_token_usage': {'total_tokens': 50_000}, 'model_context_window': 200_000},
+                 {'tokens': 50_000, 'limit': 200_000, 'pct': 25}),
+                ({'last_token_usage': {'input_tokens': 250_000}, 'model_context_window': 200_000},
+                 {'tokens': 250_000, 'limit': 200_000, 'pct': 100}),
+                ({'last_token_usage': {'input_tokens': 3000}, 'model_context_window': 0},
+                 {'tokens': 3000, 'limit': None, 'pct': None}),
+            ):
+                with open(rollout, 'a', encoding='utf-8') as f:
+                    f.write(json.dumps({'type': 'event_msg', 'payload': {'type': 'token_count', 'info': ev}}) + '\n')
+                ri = dh.get(f'/api/terms/ct-2/chat?cursor={cur}', jar).json()
+                self.assertEqual(ri['usage'], expected)
+                cur = ri['cursor']
+        rem = self._run_remote_chat(pane.strip(), {'sessionId': 'host-ct-2'}, {'CODEX_HOME': str(croot)})
+        self.assertEqual(rem['usage'], {'tokens': 3000, 'limit': None, 'pct': None})
+        # No-usage rollout and before page omit usage.
+        r_empty = sdir / 'rollout-2-empty.jsonl'
+        r_empty.write_text(_jsonl([{'type': 'session_meta', 'payload': {'id': 'empty'}}]), encoding='utf-8')
+        self.assertNotIn('usage', ds._term_chat.read_chat_from_meta(
+            'ct-2', {'paneId': '%2', 'kind': 'lane-fast', 'cli': 'codex', 'agentSessionId': 'empty',
+                     'transcriptPath': str(r_empty)}, codex_root=croot))
+        r_pg = sdir / 'rollout-3-pg.jsonl'
+        pg_lines = [{'type': 'session_meta', 'payload': {'id': 'cxpg'}}]
+        pg_lines.extend({'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': f'm{i}'}}
+                        for i in range(ds._term_chat.TERM_CHAT_TAIL_EVENTS + 2))
+        pg_lines.append({'type': 'event_msg', 'payload': {'type': 'token_count', 'info': {
+            'last_token_usage': {'input_tokens': 5000}, 'model_context_window': 100_000}}})
+        r_pg.write_text(_jsonl(pg_lines), encoding='utf-8')
+        meta_p = {'paneId': '%2', 'kind': 'lane-fast', 'cli': 'codex', 'agentSessionId': 'cxpg', 'transcriptPath': str(r_pg)}
+        tail_res = ds._term_chat.read_chat_from_meta('ct-2', meta_p, tail=True, codex_root=croot)
+        self.assertEqual(tail_res['usage'], {'tokens': 5000, 'limit': 100_000, 'pct': 5})
+        self.assertNotIn('usage', ds._term_chat.read_chat_from_meta(
+            'ct-2', meta_p, before=tail_res['beforeCursor'], codex_root=croot))
+
+    def test_chat_usage_opencode_sqlite(self):
+        # Bug (#4629 D2): OpenCode chat responses omitted assistant session_message.data token usage,
+        # leaked usage on before/no-usage reads, or diverged in the bundled remote reader.
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        xdg = self.tmp / 'xdg'
+        oroot = xdg / 'opencode'
+        oroot.mkdir(parents=True)
+        db_path = oroot / 'opencode.db'
+        with closing(sqlite3.connect(db_path)) as db:
+            db.execute('CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INT, time_updated INT, data TEXT)')
             db.execute('CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INT, type TEXT, call_id TEXT, time_updated INT, data TEXT)')
-            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?)', ('m1', 'ses-m', 'user', 1, 1000))
-            db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', ('m1', 'ses-m', 0, 'text', None, 1000, json.dumps({'text': 'first'})))
-            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?)', ('m2', 'ses-m', 'assistant', 2, 2000))
-            db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', ('m2', 'ses-m', 0, 'text', None, 2000, json.dumps({'text': 'working'})))
-            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?)', ('m3', 'ses-m', 'user', 3, 2500))
-            db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', ('m3', 'ses-m', 0, 'text', None, 2500, json.dumps({'text': 'mid-turn'})))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?)',
+                       ('m1', 'ses-u', 'assistant', 1, 1000, json.dumps({'tokens': {'input': 1000, 'cache': {'read': 2000, 'write': 300}}})))
+            db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', ('m1', 'ses-u', 0, 'text', None, 1000, json.dumps({'text': 'a'})))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?)',
+                       ('m2', 'ses-u', 'assistant', 2, 2500, json.dumps({'tokens': {'input': 0, 'cache': {'read': 0, 'write': 0}}})))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?)',
+                       ('m3', 'ses-u', 'assistant', 3, 2600, json.dumps({'tokens': {'input': 10, 'cache': 'bad'}})))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?)', ('e1', 'ses-e', 'user', 1, 1000, '{}'))
             db.commit()
-        oc_meta = {'paneId': '%3', 'kind': 'lane-fast', 'cli': 'opencode', 'agentSessionId': 'ses-m'}
-        oc_full = ds._term_chat.read_chat_from_meta('ct-om', oc_meta, opencode_root=oc_root)
-        self.assertEqual([(e['kind'], e['text']) for e in oc_full['events']], [
-            ('user', 'first'), ('assistant', 'working'), ('user', 'mid-turn'),
-        ])
-        with closing(sqlite3.connect(oc_db)) as db:
-            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?)', ('m4', 'ses-m', 'user', 4, 4000))
-            db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', ('m4', 'ses-m', 0, 'text', None, 4000, json.dumps({'text': 'second-mid'})))
+        pane = '%3\tlane-fast\trepo\topencode\tses-u\t\t\t\t\t/tmp/repo\t0\n'
+        with mock.patch.dict(os.environ, {'XDG_DATA_HOME': str(xdg)}), \
+                mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(pane)):
+            r = dh.get('/api/terms/ct-3/chat', jar).json()
+            self.assertEqual(r['usage'], {'tokens': 3300, 'limit': None, 'pct': None})
+            # Incremental poll with only a user message omits usage.
+            with closing(sqlite3.connect(db_path)) as db:
+                db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?)', ('m4', 'ses-u', 'user', 4, 5000, '{}'))
+                db.commit()
+            r_no = dh.get(f"/api/terms/ct-3/chat?cursor={r['cursor']}", jar).json()
+            self.assertNotIn('usage', r_no)
+            # Incremental poll with a newer assistant usage row returns it.
+            with closing(sqlite3.connect(db_path)) as db:
+                db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?)',
+                           ('m5', 'ses-u', 'assistant', 5, 7000, json.dumps({'tokens': {'input': 4000, 'cache': {'read': 1000}}})))
+                db.commit()
+            r2 = dh.get(f"/api/terms/ct-3/chat?cursor={r_no['cursor']}", jar).json()
+            self.assertEqual(r2['usage'], {'tokens': 5000, 'limit': None, 'pct': None})
+        rem = self._run_remote_chat(pane.strip(), {'sessionId': 'host-ct-3'}, {'XDG_DATA_HOME': str(xdg)})
+        self.assertEqual(rem['usage'], {'tokens': 5000, 'limit': None, 'pct': None})
+        # No-usage session and before page omit usage.
+        self.assertNotIn('usage', ds._term_chat.read_chat_from_meta(
+            'ct-3', {'paneId': '%3', 'kind': 'lane-fast', 'cli': 'opencode', 'agentSessionId': 'ses-e'},
+            opencode_root=oroot))
+        with closing(sqlite3.connect(db_path)) as db:
+            for i in range(ds._term_chat.TERM_CHAT_TAIL_EVENTS + 2):
+                db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?)',
+                           (f'p{i}', 'ses-p', 'assistant', i, 1000 + i, json.dumps({'tokens': {'input': 500 + i}})))
+                db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)',
+                           (f'p{i}', 'ses-p', 0, 'text', None, 1000 + i, json.dumps({'text': f't{i}'})))
             db.commit()
-        oc_inc = ds._term_chat.read_chat_from_meta('ct-om', oc_meta, cursor=oc_full['cursor'], opencode_root=oc_root)
-        self.assertEqual([(e['kind'], e['text']) for e in oc_inc['events']], [
-            ('assistant', 'working'), ('user', 'mid-turn'), ('user', 'second-mid'),
-        ])
-
-        # Antigravity: mid-turn user_input stays at its logged position between tool call/result and reply.
-        agy_evs = ds._term_chat._normalize_antigravity([
-            (0, json.dumps({'step_type': 'tool_call', 'step_index': 1, 'toolCall': {'id': 'tc1', 'name': 'run', 'args': {}}}).encode()),
-            (1, json.dumps({'step_type': 'user_input', 'step_index': 2, 'content': '<USER_REQUEST>\nMid-turn agy\n</USER_REQUEST>'}).encode()),
-            (2, json.dumps({'step_type': 'agent_response', 'step_index': 3, 'content': 'Got it'}).encode()),
-        ], [])
-        self.assertEqual([(e['kind'], e['text']) for e in agy_evs], [
-            ('tool', 'run'), ('user', 'Mid-turn agy'), ('assistant', 'Got it'),
-        ])
+        oc_p = {'paneId': '%3', 'kind': 'lane-fast', 'cli': 'opencode', 'agentSessionId': 'ses-p'}
+        tail_res = ds._term_chat.read_chat_from_meta('ct-3', oc_p, tail=True, opencode_root=oroot)
+        self.assertIn('usage', tail_res)
+        self.assertNotIn('usage', ds._term_chat.read_chat_from_meta(
+            'ct-3', oc_p, before=tail_res['beforeCursor'], opencode_root=oroot))
 
 
 if __name__ == '__main__':

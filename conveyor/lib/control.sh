@@ -198,7 +198,14 @@ ctlcheck() { # [--names] [<file>]: the record on the input, or in the file, whol
         and (.target | type == "string" and test("^[A-Za-z0-9._][A-Za-z0-9._@-]*$")) and (.dir | type == "string" and test("^(~$|~/|/)") and (contains("\n") | not)) end)
       and (.preset == null or (.preset | type == "object" and (keys - ["was"]) == ["at", "id", "set", "version"] and (.id | type == "string") and (.version | type == "number")
         and (.at | type == "string") and (.set | type == "object") and (.was == null or (.was | type == "object"))))
-      and ([.account, .reviewAccount] | all(. == null or (type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")))); (oldpicks = "off") | '"$main" \
+      and ([.account, .reviewAccount] | all(. == null or (type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"))))
+      and (.accountOrder == null or (.accountOrder | type == "object" and (keys - ["claude", "codex"]) == []
+        and all(.[]; . == null or (type == "array" and length > 0 and length == (unique | length)
+          and all(.[]; . == null or (type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")))))))
+      and ((.reviewAccount != "default") or ((.accountOrder.claude | type) == "array" and (.accountOrder.claude | any(.[]; . == null))))
+      and ((.accountOrder.claude | type) != "array" or .reviewAccount == null
+        or (.reviewAccount as $ra | .accountOrder.claude | index($ra) != null)
+        or (.reviewAccount == "default" and (.accountOrder.claude | any(.[]; . == null)))); (oldpicks = "off") | '"$main" \
     "$@" 2>/dev/null
 }
 # Why the record is not whole, for the operator: the file, and the entries to fix (ctlcheck --names) when it names any.
@@ -1337,7 +1344,7 @@ CXSTRICT='walk(if type == "object" and (.properties | type) == "object" then (.r
 # files is turned off (codexmcpoff).
 codexiso() {
   local c
-  codexcaps; CODEX_PX+=(-c 'notify=[]')
+  codexcaps; CODEX_PX+=(-c 'notify=[]' -c cli_auth_credentials_store=file)
   [[ " $CODEX_CAPS " == *" isolate "* ]] || { codexmcpoff; return 0; }
   CODEX_PX+=(--ignore-user-config --ignore-rules)
   for c in plugins skill_search; do [[ " $CODEX_CAPS " != *" $c "* ]] || CODEX_PX+=(--disable "$c"); done
@@ -1592,7 +1599,7 @@ routes() {
     s=$(seat "$r") || { echo "$r: no $r model could be resolved"; rc=1; continue; }
     jqget "$s" model m agent a || m='' a=''
     if [ "$a" = claude ]; then
-      CALL_ACCT=$(acctenv "$(jq -r --arg r "$r" 'if $r == "reviewer" then .reviewAccount // .account else .account end // ""' <<<"$k")") \
+      CALL_ACCT=$(acctenv "$(jq -r --arg r "$r" 'if $r == "reviewer" then (if .reviewAccount == "default" then "" else .reviewAccount // .account end) else .account end // ""' <<<"$k")") \
         || { echo "$r: $m (claude): $CALL_ACCT"; rc=1; continue; }
       p=$(claudeproxy); w=$(proxyrole); c=''
       # A route setup set: each part the role takes checked with one real call, as the service makes it; a fallback
@@ -1936,7 +1943,7 @@ setupkept() { # <c>
 # where the change made again leaves another, or when the change cannot be made again, the Undo is refused (exit 3).
 # Unset, or no action (a read, as the host's `control` after the Undo): no check. Steps of no shape it reads, an action
 # that is no setting of the Rules tab (as UNDO_ACTIONS, dashboard_server_base.py), are refused (exit 1).
-UNDOACTS='^(rules|cap|lanes|guard|guard-5h|atonce|suite-mode|fix-session|build-prompt|suite-machine|judge|model|reviewer|relnotes|heals|account|review-account|start|dep-guard|land-as|pr-merge|push-check|push-ci|standing|split-limits|pick-models)$'
+UNDOACTS='^(rules|cap|lanes|guard|guard-5h|atonce|suite-mode|fix-session|build-prompt|suite-machine|judge|model|reviewer|relnotes|heals|account|review-account|account-order|start|dep-guard|land-as|pr-merge|push-check|push-ci|standing|split-limits|pick-models)$'
 undokept() { # [action [arguments]]: the Undo about to be made
   local d n i k='' f st=()
   [ -n "${UNDOES+x}" ] && [ -n "${1:-}" ] || return 0
@@ -2034,7 +2041,7 @@ control() { # [action [arguments]]
   [ $# = 0 ] || shift
   # An action's one line on success, its arguments as given (some branches below change $@).
   said=$(ctlsaid "$a" "$@")
-  bad() { echo "usage: conveyor.sh control [pause [--for <duration> | --until <UTC|HH:MM>] | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>] | actions [--machines <1-256>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | refresh <issue> | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|p3fix|followups|push|visible|lint|willcheck|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|relnotes|splitissues|<areaPrefix><name>>=<on|off>... | rules split=<off|shadow|on> | rules pick=off | rules pick=on | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules quiet=<HH:MM-HH:MM|off> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | relnotes <cli> <model> [effort] | relnotes default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge skip-p01 <on|off> | judge always [<kind>...] | judge rare <P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | push-ci <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> [<cli>] <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause [--for <duration> | --until <UTC|HH:MM>] | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>] | actions [--machines <1-256>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | refresh <issue> | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|p3fix|followups|push|visible|lint|willcheck|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|relnotes|splitissues|<areaPrefix><name>>=<on|off>... | rules split=<off|shadow|on> | rules pick=off | rules pick=on | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules quiet=<HH:MM-HH:MM|off> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | relnotes <cli> <model> [effort] | relnotes default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge skip-p01 <on|off> | judge always [<kind>...] | judge rare <P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | account-order <claude|codex> <default|name>... | account-order <claude|codex> --clear | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | push-ci <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> [<cli>] <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -2434,9 +2441,11 @@ control() { # [action [arguments]]
     # builder's account). No word stands for none, so every name the host file lists can be chosen, default too.
     account | review-account) [ $# -le 1 ] || { bad; return; }
       x=$([ "$a" = account ] && echo account || echo reviewAccount)
-      [ $# = 0 ] || { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] && acctdir "$1" >/dev/null; } \
+      [ $# = 0 ] || { [ "$a" = review-account ] && [ "$1" = default ] && jq -e '(.accountOrder.claude | type == "array") and (.accountOrder.claude | index(null) != null)' <<<"$c" >/dev/null; } \
+        || { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] && acctdir "$1" >/dev/null; } \
         || { echo "conveyor: $1 is not one of the accounts the host file $HOST lists; nothing changed" >&2; return 2; }
       f='.'$x' = ($v[0] // null)' ;;
+    account-order) { [ $# -ge 2 ] && [[ $1 =~ ^(claude|codex)$ ]]; } || { bad; return; } ;;
     # Held opens a span and Queue closes it: adopt() holds every issue opened in any span, whenever it first sees it.
     # Each end is the newest issue's number at the switch, not a time: createdAt is in whole seconds, so a time cannot
     # tell an issue opened in the switch's second before it from one opened after it, and GitHub numbers issues in the
@@ -2525,7 +2534,7 @@ control() { # [action [arguments]]
   # A hold, a release, a now, an order, a resume, the filing hooks' own actions (adopt, start: foreman/foreman.sh filing
   # and filed), and a cap, guard, dep-guard, force, rules or unpin, which can give the cards more room or let an issue be
   # picked, wake the running loop, so it picks from the new record now, not once its timer or its slot fill ends.
-  case $a in hold | release | now | order | resume | adopt | start | cap | guard | guard-5h | dep-guard | force | rules | unpin) wakeloop ;; esac
+  case $a in hold | release | now | order | resume | adopt | start | cap | guard | guard-5h | dep-guard | force | rules | unpin | account-order) wakeloop ;; esac
   # A resume puts back the cards a sign-in failure blocked (signinback()): once an issue, once a red main commit for
   # its main-red fix cards (startonce(), lib/session.sh), and never a Tests page card.
   [ "$a" != resume ] || signinback
@@ -2594,7 +2603,7 @@ P2BATCHOFF="rules.p2followups is batch while rules.harmbatch is off; P2/P3 follo
 # record again, makes the change f makes, checks its test rules and writes it as ctljq() does, but its sync, which
 # control() makes (ctlsync()).
 # Part 2 of the port: the seats' and accounts' actions (pylib/control/seats.py and routes.py).
-CTLPY='^(pause|resume|stop|cap|guard|guard-5h|hold|release|now|order|unpin|rules|model|reviewer|judge|tests|relnotes|fix|test-fix|card|heals|account|review-account)$'
+CTLPY='^(pause|resume|stop|cap|guard|guard-5h|hold|release|now|order|unpin|rules|model|reviewer|judge|tests|relnotes|fix|test-fix|card|heals|account|review-account|account-order)$'
 # pylib.control (pylib/control/) called with <args> after the state folder. With CONVEYOR_STDB_SOCK set and
 # CONVEYOR_STDB_DIRECT not, as stdb() (lib/records.sh), it asks the daemon on that socket (its module control,
 # pylib/daemon.py), through the stdb_rpc builtin, in place of a python3 of its own. Else it runs the package by its
@@ -2621,7 +2630,7 @@ ctlask() { ctlrun ask "$@"; } # <question> [<key>=<value>]...
 # hc (the host's report, hostclis(), for a seat set to a CLI) and ma (the model catalog in force, modelcatalog(), for
 # a card's seat, the light judge or a Self-heals step set to a model).
 ctlpy() { # <file> <hold log> <by> [args]
-  local k=() rv
+  local k=() rv _ddir
   case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ -z "${ov:-}" ] || k+=("ovlsums=$ov"); [ "$a" != now ] || k+=("open=$o"); [ -z "${um:-}" ] || k+=("umbrellas=$um") ;;
     # The pack's review.maxReviews and minReviews, as reviewrules() reads them, for a rules command that sets reviewsmax or reviewsmin (rules.reviewsbad(): one that does not read refuses it).
     rules) k=("prefix=$p"); [[ ! " ${*:4} " =~ \ reviewsm(ax|in)= ]] || ! rv=$(reviewrules '{"rules": {}}') || k+=("reviews=${rv% *}") ;;
@@ -2630,7 +2639,11 @@ ctlpy() { # <file> <hold log> <by> [args]
       '') [ "${CMD_RUN:-}" != control.sh ] || k=("holdby=owner") ;;
     esac ;;
     model | reviewer | judge | tests | relnotes | fix | test-fix) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("catalog=$ma") ;;
-    card | heals) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("catalog=$ma") ;; account | review-account) k=("host=$HOST") ;; esac
+    card | heals) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("catalog=$ma") ;;
+    account | review-account | account-order)
+      _ddir=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor
+      [ -z "${VERSIONS:-}" ] || _ddir=${VERSIONS%/*}
+      k=("host=$HOST" "home=${HOME:-}" "data=$_ddir" "st=${ST:-}") ;; esac
   [ -z "${CTLHELD:-}" ] || k+=("ctlheld=1") # the daemon that may run it has not this shell's environment
   ctlrun apply "$1" "$CODE/lib/control-defaults.json" \
     repo="$REPO" cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" cardidre="$CARDIDRE" \

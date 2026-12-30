@@ -236,14 +236,48 @@
     maybeApplyPendingOpen();
   }
 
-  function maybeApplyPendingOpen() {
-    if (!state.unlocked || state.openModal) return;
+  function syncEmptyLogin() {
+    if (!els.emptyLogin) return;
+    if (!window.DASH_TERM_CHROME.isEmbedded()) {
+      els.emptyLogin.setAttribute('href', `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+      els.emptyLogin.removeAttribute('target');
+      return;
+    }
+    let next;
+    try {
+      const u = new URL(window.top.location.pathname + window.top.location.search, window.location.origin);
+      const sid = state.pendingSession || (!u.searchParams.has('session') ? window.DASH_TERM_CHROME.parseSessionParam(window.location.search) : null);
+      if (sid) u.searchParams.set('session', sid);
+      next = `${u.pathname}${u.search}`;
+    } catch {
+      next = window.location.pathname + window.location.search;
+    }
+    els.emptyLogin.setAttribute('href', `/login?next=${encodeURIComponent(next)}`);
+    els.emptyLogin.setAttribute('target', '_top');
+  }
+
+  function maybeApplyPendingOpen(fromMessage) {
+    if (!state.unlocked) return;
+    if (fromMessage && fromMessage.session) {
+      if (state.openModal && state.openModal !== els.modalUnlock) setModalState(state.openModal, false);
+      if (state.openModal) return;
+      if (!state.sessions.some((s) => s.id === fromMessage.session)) {
+        state.pendingSession = fromMessage.session;
+        loadTerms();
+        return;
+      }
+    }
+    if (state.openModal) return;
     if (state.pendingSession) {
       const sid = state.pendingSession;
       state.pendingSession = null;
       if (state.sessions.some((s) => s.id === sid)) {
         state.pendingOpen = null;
         activateSession(sid);
+        return;
+      }
+      if (state.hostError && sid.startsWith('host-')) {
+        state.pendingSession = sid;
         return;
       }
     }
@@ -737,15 +771,20 @@
       openTakeoverModal: (fm) => termModals.openTakeoverModal(fm),
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
       isHistoryOpen: () => Boolean(termUi && termUi.isHistoryOpen()),
+      isActiveChatMode: () => Boolean(termChat && termChat.isActiveChatMode()),
       syncTouchBar: () => { if (termUi) termUi.syncTouchBar(); },
       shouldFocusTerminal: () => (termUi ? termUi.shouldFocusTerminal() : !window.DASH_TERM_UI.isTouchViewport(window)),
       handleKeyboardDismissed: () => { if (termUi) termUi.handleKeyboardDismissed(); },
       syncCliOptions: () => termModals.syncCliOptions(),
       clearUiModalState: (modalEl) => { if (termUi) termUi.clearModalState(modalEl); },
       applyPendingOpen: maybeApplyPendingOpen,
+      syncEmptyLogin,
       openNewModal: (spec) => termModals.openNewModal(spec),
       openUnlockModal: () => termModals.openUnlockModal(),
-      onAgentStateChange: (entry) => { if (termChat) termChat.syncAgentState(entry); },
+      onAgentStateChange: (entry) => {
+        if (termChat) termChat.syncAgentState(entry);
+        if (entry && entry.id === state.activeId && termChrome) termChrome.renderStatusBar();
+      },
     },
   });
   termUi = window.DASH_TERM_UI.createTermUi({
@@ -868,6 +907,7 @@
       syncTouchBar: () => { if (termUi) termUi.syncTouchBar(); },
       onChatRender: (entry) => { if (termUi) termUi.onChatRender(entry); },
       onChatModeChange: () => { if (termUi) termUi.syncFindUi(); },
+      onChatStatusChange: (entry) => { if (entry && entry.id === state.activeId && termChrome) termChrome.renderStatusBar(); },
     },
   }) : null;
   window.DASH_TERM = Object.freeze({ parseOpenParam, wsUrlForSession });

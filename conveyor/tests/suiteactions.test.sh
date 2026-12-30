@@ -553,8 +553,8 @@ jq -c --arg r "$gh_id" --arg u "$url" --arg rid "$run_id" --argjson id "$gh_id" 
   | .jobs[$r] = [{id: 1, name: "suite (0)", status: "completed", conclusion: "success"}, {id: 2, name: "suite (1)", status: "completed", conclusion: "failure"}, {id: 3, name: "suite (2)", status: "in_progress", conclusion: null}]
   | .artifacts[$r] = [{id: $a0, name: ("conveyor-suite-" + $rid + "-0")}, {id: $a1, name: ("conveyor-suite-" + $rid + "-1")}]' "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
 EOF
-  rm -f "$STUB/sa/cancels.log" "$STUB/sa/live_progress.log"
-  sa_cfg '.artifacts_failures = 6 | .live_file = "" | .complete_after_art_poll = false'
+  rm -f "$STUB/sa/cancels.log"
+  sa_cfg '.artifacts_failures = 6 | .complete_after_art_poll = false'
   fx_in '. "$HERE/lib/suitehost.sh" && SH_KIND=actions SH_MACHINES=3 SH_NAME="GitHub Actions (3 machines)" && CONVEYOR_ACTIONS_POLL_SEC=0 sa_tests "'"$wt"'" test.full && :; rc=$?; suitekeep "'"$wt"'" "'"$sha"'" "$rc" release-prep >/dev/null || :; exit "$rc"'
   [ "$RC" = 1 ] && grep -q '6 failed reads in a row' "$wt.test" && grep -qxF '102' "$STUB/sa/cancels.log" \
     || fail "E4: /artifacts 503 failures did not cancel after 6 reads (rc=$RC): $(cat "$wt.test" "$STUB/sa/cancels.log" 2>&1)"
@@ -563,7 +563,7 @@ EOF
 
   # E3b: shards 0/1 done, shard 2 still running when testTimeout hits -> shard 2 marked fail in suites.jsonl, run cancelled.
   rm -f "$STUB/sa/cancels.log" "$ST/suites.jsonl"
-  sa_cfg '.artifacts_failures = 0 | .complete_after_art_poll = false | .live_file = ""'
+  sa_cfg '.artifacts_failures = 0 | .complete_after_art_poll = false'
   fx_in '. "$HERE/lib/suitehost.sh" && SH_KIND=actions SH_MACHINES=3 SH_NAME="GitHub Actions (3 machines)" && TEST_TIMEOUT=1 CONVEYOR_ACTIONS_POLL_SEC=1 sa_tests "'"$wt"'" test.full; rc=$?; suitekeep "'"$wt"'" "'"$sha"'" "$rc" release-prep >/dev/null || :; exit "$rc"'
   [ "$RC" = 124 ] && grep -qxF '103' "$STUB/sa/cancels.log" && jq -e --arg s "$sha" '.sha == $s and .files["t/a.test.sh"] == "ok" and .files["t/b.test.sh"] == "fail" and .files["t/c.test.sh"] == "fail"' "$ST/suites.jsonl" >/dev/null \
     || fail "E3b: testTimeout did not keep partial results with t/c.test.sh failed (rc=$RC): $(cat "$ST/suites.jsonl" "$wt.test" 2>&1)"
@@ -580,7 +580,7 @@ jq -c --arg r "$gh_id" --arg u "$url" --arg rid "$run_id" --argjson id "$gh_id" 
   | .jobs[$r] = [{id: 1, name: "suite (0)", status: "completed", conclusion: "success"}]
   | .artifacts[$r] = []' "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
 EOF
-  sa_cfg '.artifacts_failures = 0 | .complete_after_art_poll = true | .live_file = $lf' --arg lf "$wt.live"
+  sa_cfg '.artifacts_failures = 0 | .complete_after_art_poll = true'
   fx_in '. "$HERE/lib/suitehost.sh" && SH_KIND=actions SH_MACHINES=1 SH_NAME="GitHub Actions (1 machines)" && CONVEYOR_ACTIONS_POLL_SEC=0 sa_tests "'"$wt"'" test.full'
   [ "$RC" = 1 ] && [ "$(jq -r .progress "$wt.live")" = "" ] \
     || fail "E6: .live progress advanced without any new artifact (rc=$RC): $(cat "$wt.live" 2>&1)"

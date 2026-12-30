@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Shared jsdom fixtures for /terminal view tests (dashboard-view.terminal*.test.mjs).
-import { JSDOM } from 'jsdom';
+import { JSDOM, requestInterceptor } from 'jsdom';
 import { read, settle } from './dashboard-view.helpers.mjs';
 
 export function makeFakeWsClass(sockets) {
@@ -244,16 +244,42 @@ export function installFakeTimers(w) {
   };
 }
 
+async function openTerminalWindow(url, parentUrl) {
+  const html = read('terminal.html');
+  if (!parentUrl) {
+    const dom = new JSDOM(html, { url, runScripts: 'outside-only' });
+    return { w: dom.window, close: () => dom.window.close() };
+  }
+  const parentDom = new JSDOM(`<!doctype html><html><body><iframe id="term-frame"></iframe></body></html>`, {
+    url: parentUrl,
+    runScripts: 'outside-only',
+    resources: {
+      interceptors: [
+        requestInterceptor((req) => (
+          req.url === url
+            ? new Response(html, { headers: { 'Content-Type': 'text/html' } })
+            : new Response('', { status: 204 })
+        )),
+      ],
+    },
+  });
+  const frame = parentDom.window.document.getElementById('term-frame');
+  const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }));
+  frame.src = url;
+  await loaded;
+  return { w: frame.contentWindow, close: () => parentDom.window.close() };
+}
+
 export async function bootTerminalPage({
   url = 'https://localhost:8443/terminal',
+  parentUrl = null,
   width,
   fetchHandler,
   termAdapter,
   clipboard = null,
   setup = null,
 } = {}) {
-  const dom = new JSDOM(read('terminal.html'), { url, runScripts: 'outside-only' });
-  const w = dom.window;
+  const { w, close } = await openTerminalWindow(url, parentUrl);
   Object.defineProperty(w.document, 'hidden', { configurable: true, value: false });
   if (width !== undefined) setViewportWidth(w, width);
   const calls = [];
@@ -313,9 +339,11 @@ export async function bootTerminalPage({
   w.eval(read('terminal-chat-pending.js'));
   w.eval(read('terminal-chat-composer.js'));
   w.eval(read('terminal-chat-lightbox.js'));
+  w.eval(read('terminal-chat-status.js'));
+  w.eval(read('terminal-chat-mode.js'));
   w.eval(read('terminal-chat.js'));
   w.eval(read('terminal.js'));
   await settle();
   await settle();
-  return { w, doc: w.document, calls, sockets, adapters, focusLog, close: () => w.close() };
+  return { w, doc: w.document, calls, sockets, adapters, focusLog, close };
 }

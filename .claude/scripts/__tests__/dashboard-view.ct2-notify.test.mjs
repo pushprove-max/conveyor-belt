@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // jsdom tests for Board-wide opt-in notifications, Preferences UI, Web Audio chime, background evaluation, and click navigation.
 import assert from 'node:assert/strict';
-import { cases, full, clone, deliver, installNotifyStub, settle, tick } from './dashboard-view.helpers.mjs';
+import { cases, full, clone, deliver, installNotifyStub, settle, tick, advance } from './dashboard-view.helpers.mjs';
 import { v2, live, snap, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -66,6 +66,7 @@ test('a desktop wait keeps the Overview count and opens the exact session in an 
   assert.match(overview, /^\([1-9]\d*\) Conveyor Board$/);
   $(w, '#nav-terminal').click();
   const frame = $(w, '#term-frame');
+  frame.dispatchEvent(new w.Event('load'));
   $(w, '#nav-live').click();
   let opened, focused = false;
   w.focus = () => { focused = true; };
@@ -688,4 +689,246 @@ test('Board delegates push key, POST, reason, and viewing calls to CT_PUSH and k
   await settle();
   w.CT_NOTIFY.onTerminalSessions([{ id: 'sess-1' }], 'sess-1');
   assert.deepEqual(seen.reportViewing.at(-1), ['sess-1', false], 'Board must report viewed session via CT_PUSH.reportViewing');
+});
+
+// Bug it catches (#4620): opening a Needs You Web Push URL with conveyor-board-tab=terminal and terminals on redirected
+// to Terminal, dropped dockFilter before the first snapshot arrived, or left dock/dockFilter after closing the dock.
+test('Needs You push URL stays on Live Floor, opens dock with blocked filter after snapshot, and clears params on close', async () => {
+  for (const width of [1380, 390]) {
+    const w = v2({
+      width,
+      query: '?tab=overview&view=active&dock=open&dockFilter=blocked',
+      store: { 'conveyor-board-tab': 'terminal' },
+      before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [{ id: "ct-1" }] }) };',
+    });
+    await settle();
+    await settle();
+    assert.equal(w.document.documentElement.dataset.ctDest, 'live', `width ${width}: stays on Live Floor`);
+    assert.equal(w.document.documentElement.dataset.ctSub, 'active', `width ${width}: stays on On the Belt`);
+    assert.equal($(w, '#term-view').hidden, true, `width ${width}: Terminal stays hidden`);
+    assert.equal($(w, '#main-col').hidden, false, `width ${width}: Live Floor stays visible`);
+    assert.equal($(w, '#action-dock').hidden, false, `width ${width}: dock opens`);
+    assert.equal(new URL(w.location.href).searchParams.get('dockFilter'), null, `width ${width}: strips one-time dockFilter`);
+
+    const d = full();
+    d.panels.needs.data.cards.blocked = [{ repo: 'alpha', card: 'c4620', issue: 4620, title: 'Blocked push', reason: 'fail', since: '2026-12-30T19:00:00Z' }];
+    d.panels.needs.data.cards.asks = [{ repo: 'alpha', card: 'c4621', issue: 4621, title: 'Asked card', since: '2026-12-30T19:01:00Z' }];
+    deliver(w, d);
+    await settle();
+    assert.equal(w.document.documentElement.dataset.ctDest, 'live', `width ${width}: stays on Live Floor after snapshot`);
+    assert.equal($(w, '.dock-fbtn[data-dock-filter="blocked"]')?.getAttribute('aria-pressed'), 'true', `width ${width}: keeps blocked filter`);
+
+    $(w, '#dock-close-btn').click();
+    await settle();
+    assert.equal($(w, '#action-dock').hidden, true, `width ${width}: close hides dock`);
+    const closedUrl = new URL(w.location.href);
+    assert.equal(closedUrl.searchParams.get('dock'), null, `width ${width}: close clears dock param`);
+    assert.equal(closedUrl.searchParams.get('dockFilter'), null, `width ${width}: close clears dockFilter param`);
+  }
+});
+
+// Bug it catches (#4620): clicking a Needs You notification or toast from Terminal stayed on Terminal or kept a
+// conflicting ?project= filter that hid the alerted item.
+test('clicking a Needs You notification or toast from Terminal leaves Terminal, filters dock, and clears conflicting ?project=', async () => {
+  const d0 = full();
+  d0.panels.machine.data.repos = ['alpha', 'beta'];
+  d0.panels.board.data.repo = 'alpha';
+  d0.panels.board.data.repos = ['alpha', 'beta'];
+  d0.panels.board.data.others = { beta: { repo: 'beta', queue: [], held: [], cards: [] } };
+  d0.panels.needs.data.cards.blocked = [];
+  d0.panels.needs.data.cards.asks = [];
+  const store = { [layoutKey]: JSON.stringify({ notify: { enabled: true, events: { needs: true, suite: true, idle: false, terminal: false } } }) };
+  const w = live({
+    width: 1280,
+    query: '?tab=terminal&project=beta',
+    store,
+    before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [{ id: "ct-1" }] }) };',
+  }, d0);
+  const stub = installNotifyStub(w, 'granted');
+  await settle();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
+
+  const d1 = clone(d0);
+  d1.panels.needs.data.cards.blocked = [{ repo: 'alpha', card: 'c70', issue: 70, title: 'Alpha blocked', reason: 'fail', since: '2026-12-30T19:10:00Z' }];
+  w.sources[0].emit('panel', { id: 'needs', part: d1.panels.needs, updatedAt: '2026-12-30T19:11:00Z' });
+  await settle();
+  assert.equal(stub.created.length, 1);
+
+  // Notification click leaves Terminal, opens dock filtered to blocked, and clears ?project=beta.
+  stub.created[0].onclick();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'live');
+  assert.equal(w.document.documentElement.dataset.ctSub, 'active');
+  assert.equal($(w, '#term-view').hidden, true);
+  assert.equal($(w, '#action-dock').hidden, false);
+  assert.equal($(w, '.dock-fbtn[data-dock-filter="blocked"]')?.getAttribute('aria-pressed'), 'true');
+  assert.equal(new URL(w.location.href).searchParams.get('project'), null);
+
+  // Repeat via toast Open from Terminal with a new conflicting ?project=beta for an asks item in alpha.
+  w.history.replaceState(w.history.state, '', `${w.location.origin}/?tab=terminal&project=beta`);
+  $(w, '#nav-terminal').click();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
+  const d2 = clone(d1);
+  d2.panels.needs.data.cards.asks = [{ repo: 'alpha', card: 'c71', issue: 71, title: 'Alpha ask', since: '2026-12-30T19:12:00Z' }];
+  w.sources.at(-1).emit('panel', { id: 'needs', part: d2.panels.needs, updatedAt: '2026-12-30T19:13:00Z' });
+  await settle();
+  const askToast = [...$(w, '#toast-stack').querySelectorAll('.toast')].find((el) => /Alpha ask/.test(el.textContent));
+  assert.ok(askToast, 'asks toast appears');
+  const openBtn = askToast.querySelector('button');
+  assert.equal(openBtn?.textContent, 'Open');
+  openBtn.click();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'live');
+  assert.equal(w.document.documentElement.dataset.ctSub, 'active');
+  assert.equal($(w, '#action-dock').hidden, false);
+  assert.equal($(w, '.dock-fbtn[data-dock-filter="asks"]')?.getAttribute('aria-pressed'), 'true');
+  assert.equal(new URL(w.location.href).searchParams.get('project'), null);
+});
+
+// Bug it catches (#4620): multi-repo Push/Suite clicks ignored ev.repo instead of steering, kept a conflicting
+// ?project= Scope filter that hid ev.repo, and Plan n.onclick omitted DASH_FOCUS.focusWindow().
+test('multi-repo Push/Suite clicks clear conflicting ?project=, steer to ev.repo, and Plan notification click calls DASH_FOCUS.focusWindow()', async () => {
+  const d0 = full();
+  d0.panels.machine.data.repos = ['alpha', 'beta'];
+  d0.panels.board.data.repo = 'alpha';
+  d0.panels.board.data.repos = ['alpha', 'beta'];
+  d0.panels.board.data.others = { beta: { repo: 'beta', queue: [], held: [], cards: [] } };
+  d0.panels.belt.data.pushes = [{ repo: 'beta', suite: 'running', lastPushAt: '2026-12-30T19:00:00Z' }];
+  d0.panels.release.data = { records: [
+    { repo: 'alpha', release: { tag: 'v1.0.0', count: 0, next: '1.0.1', notes: false, head: 'a'.repeat(40), releases: true, commits: [] }, suites: [] },
+    { repo: 'beta', release: { tag: 'v1.9.0', count: 0, next: '2.0.0', notes: false, head: 'b'.repeat(40), releases: true, commits: [] }, suites: [{ kind: 'release', version: '2.0.0', state: 'running', ended: null }] },
+  ] };
+  const store = { [layoutKey]: JSON.stringify({ notify: { enabled: true, events: { needs: false, suite: true, idle: false, terminal: false } } }) };
+  const w = live({ width: 1280, query: '?tab=tests&project=alpha', store }, d0);
+  const stub = installNotifyStub(w, 'granted');
+
+  const d1 = clone(d0);
+  d1.panels.belt.data.pushes[0].suite = 'passed';
+  d1.panels.release.data.records[1].suites[0].state = 'passed';
+  d1.panels.release.data.records[1].suites[0].ended = '2026-12-30T19:05:00Z';
+  snap(w, d1);
+  await settle();
+  assert.equal(stub.created.length, 2);
+
+  const relNote = stub.created.find((n) => /Release suite/.test(n.title));
+  const pushNote = stub.created.find((n) => /Full test suite/.test(n.title));
+  relNote.onclick();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'live');
+  assert.equal(w.document.documentElement.dataset.ctSub, 'release');
+  assert.equal(new URL(w.location.href).searchParams.get('project'), null, 'Release click clears conflicting ?project=alpha');
+  assert.equal(new URL(w.location.href).searchParams.get('repo'), 'beta');
+  assert.match($(w, '#panel-release').textContent, /beta/, 'Release view shows beta after clearing ?project=alpha');
+
+  w.history.replaceState(w.history.state, '', `${w.location.origin}/?tab=tests&project=alpha&repo=alpha`);
+  $(w, '#nav-tests').click();
+  await settle();
+  pushNote.onclick();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'live');
+  assert.equal(w.document.documentElement.dataset.ctSub, 'push');
+  assert.equal(new URL(w.location.href).searchParams.get('project'), null, 'Push click clears conflicting ?project=alpha');
+  assert.equal(new URL(w.location.href).searchParams.get('repo'), 'beta');
+
+  // Plan completion browser notification must call DASH_FOCUS.focusWindow() before opening the finished plan.
+  const runningPlan = {
+    id: 'abcdef012345', name: 'Notify focus', planRev: 1, cli: 'claude', model: 'claude-opus-5-5', effort: 'high',
+    planusd: 5, state: 'running', run: 1, created: '2026-12-30T19:00:00Z', updated: '2026-12-30T19:01:00Z',
+    reason: '', spent: 0.1, saved: { decision: false, filed: false, mockup: false, review: false },
+    live: { kind: 'chat', run: 1, alive: true },
+  };
+  const wp = v2({ query: '?tab=plan' });
+  const pStub = installNotifyStub(wp, 'granted');
+  let focused = 0;
+  wp.focus = () => { focused += 1; };
+  wp.listNow = [runningPlan];
+  wp.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(wp.listNow) });
+  deliver(wp, full());
+  await settle();
+  await settle();
+  const toggle = $(wp, '#plan-notify-toggle');
+  assert.ok(toggle, 'Notify when done toggle renders');
+  toggle.checked = true;
+  toggle.dispatchEvent(new wp.Event('change', { bubbles: true }));
+  wp.listNow = [{ ...runningPlan, state: 'done', planRev: 2, live: null }];
+  advance(wp, 2000);
+  await settle();
+  await settle();
+  assert.equal(pStub.created.length, 1);
+  pStub.created[0].onclick();
+  await settle();
+  assert.equal(focused, 1, 'Plan notification onclick calls DASH_FOCUS.focusWindow()');
+});
+
+// Bug it catches (#4637): Preferences keeps the 6-step .local cert guide when GET /api/remote reports Tailscale active,
+// or fails to open CT_ACCOUNT on the remote tab when Set up on iPhone is clicked.
+test('Preferences replaces .local cert guide with Set up on iPhone when /api/remote reports enabled', async () => {
+  const w = v2({ list: [], width: 390 });
+  const opened = [];
+  w.CT_ACCOUNT = { ...w.CT_ACCOUNT, open: (from, tab) => opened.push({ id: from && from.id, tab }) };
+  w.remoteReply = { ok: true, status: 200, json: async () => ({ enabled: true, origin: 'https://studio.example.ts.net' }) };
+  installNotifyStub(w, 'denied');
+  $(w, '#customize-open').click();
+  await settle();
+
+  const btn = $(w, '#iphone-remote-setup');
+  assert.ok(btn, 'Set up on iPhone button renders when GET /api/remote reports enabled');
+  assert.equal($(w, '#iphone-cert'), null, '.local certificate link is replaced');
+  assert.equal($(w, '.notify-iphone-steps'), null, '.local 6-step list is replaced');
+  btn.click();
+  assert.deepEqual(opened, [{ id: 'iphone-remote-setup', tab: 'remote' }]);
+});
+
+// Bug it catches (#4637): on a *.ts.net origin, Preferences waits on or unnecessarily calls /api/remote before showing
+// the Set up on iPhone shortcut.
+test('Preferences shows Set up on iPhone on *.ts.net without fetching /api/remote', async () => {
+  let remoteFetches = 0;
+  const wTs = v2({ list: [], width: 390, origin: 'https://studio.example.ts.net' });
+  const origFetch = wTs.fetch;
+  wTs.fetch = (u, opt) => {
+    if (u === '/api/remote') remoteFetches += 1;
+    return origFetch(u, opt);
+  };
+  const openedTs = [];
+  wTs.CT_ACCOUNT = { ...wTs.CT_ACCOUNT, open: (from, tab) => openedTs.push({ id: from && from.id, tab }) };
+  $(wTs, '#customize-open').click();
+  await settle();
+  assert.equal(remoteFetches, 0, '*.ts.net host does not need to probe /api/remote');
+  assert.ok($(wTs, '#iphone-remote-setup'));
+  $(wTs, '#iphone-remote-setup').click();
+  assert.deepEqual(openedTs, [{ id: 'iphone-remote-setup', tab: 'remote' }]);
+});
+
+// Bug it catches (#4637): probeRemote() leaves remoteEnabled stuck true after /api/remote flips to enabled: false.
+test('Preferences restores .local cert guide when /api/remote switches to enabled: false', async () => {
+  const w = v2({ list: [], width: 390 });
+  w.remoteReply = { ok: true, status: 200, json: async () => ({ enabled: true }) };
+  $(w, '#customize-open').click();
+  await settle();
+  assert.ok($(w, '#iphone-remote-setup'), 'starts in Tailscale mode');
+
+  w.remoteReply = { ok: true, status: 200, json: async () => ({ enabled: false }) };
+  $(w, '#customize-open').click();
+  await settle();
+  assert.equal($(w, '#iphone-remote-setup'), null);
+  assert.equal($(w, '#iphone-cert')?.getAttribute('href'), '/conveyor.cer');
+  assert.equal($(w, '.notify-iphone-steps')?.querySelectorAll('li').length, 6);
+});
+
+// Bug it catches (#4637): probeRemote() leaves remoteEnabled stuck true when /api/remote answers 403 (non-admin member).
+test('Preferences restores .local cert guide when /api/remote switches to 403', async () => {
+  const w = v2({ list: [], width: 390 });
+  w.remoteReply = { ok: true, status: 200, json: async () => ({ enabled: true }) };
+  $(w, '#customize-open').click();
+  await settle();
+  assert.ok($(w, '#iphone-remote-setup'), 'starts in Tailscale mode');
+
+  w.remoteReply = { ok: false, status: 403, json: async () => ({}) };
+  $(w, '#customize-open').click();
+  await settle();
+  assert.equal($(w, '#iphone-remote-setup'), null);
+  assert.equal($(w, '#iphone-cert')?.getAttribute('href'), '/conveyor.cer');
+  assert.equal($(w, '.notify-iphone-steps')?.querySelectorAll('li').length, 6);
 });

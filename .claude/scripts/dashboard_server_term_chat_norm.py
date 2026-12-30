@@ -46,6 +46,7 @@ from dashboard_server_term_chat_msg import (
     _jsonl_chat_page,
     _mark_new_origins,
     _merge_tool_event,
+    _path_under_roots,
     _read_jsonl_forward,
     _read_jsonl_lines_before,
     _safe_session_id,
@@ -55,8 +56,10 @@ from dashboard_server_term_chat_msg import (
     open_validated_regular,
 )
 from dashboard_server_term_chat_opencode import (
+    _nonneg_int,
     _normalize_opencode_row,  # noqa: F401
     _read_opencode_page,
+    _usage_entry,
 )
 from dashboard_server_term_chat_step import _iso_ts, step_kind_and_label
 
@@ -73,6 +76,96 @@ TERM_CHAT_PANE_FMT = (
     '#{@conveyor_foreman_dir}\t#{@conveyor_foreman_cli}\t#{@conveyor_foreman_session}\t'
     '#{pane_current_path}\t#{pane_dead}'
 )
+
+
+_CLAUDE_1M_RE = re.compile(r'(?:\[1m\]|(?<![a-z0-9])1m(?![a-z0-9]))', re.IGNORECASE)
+_CLAUDE_USAGE_KEYS = ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens')
+
+
+def _claude_context_limit(model):
+    if not isinstance(model, str):
+        return None
+    ml = model.strip().lower()
+    if not ml:
+        return None
+    if _CLAUDE_1M_RE.search(ml):
+        return 1_000_000
+    if ml.startswith('claude'):
+        return 200_000
+    return None
+
+
+def _claude_usage_from_record(rec):
+    if rec.get('type') != 'assistant':
+        return None
+    msg = rec.get('message')
+    if not isinstance(msg, dict):
+        return None
+    model = msg.get('model')
+    if isinstance(model, str) and model.strip().lower() == '<synthetic>':
+        return None
+    usage = msg.get('usage')
+    if not isinstance(usage, dict):
+        return None
+    total = 0
+    seen = False
+    for key in _CLAUDE_USAGE_KEYS:
+        if key not in usage:
+            continue
+        val = _nonneg_int(usage[key])
+        if val is None:
+            return None
+        total += val
+        seen = True
+    if not seen or total <= 0:
+        return None
+    return _usage_entry(total, _claude_context_limit(model))
+
+
+def _codex_usage_from_record(rec):
+    if rec.get('type') != 'event_msg':
+        return None
+    payload = rec.get('payload')
+    if not isinstance(payload, dict) or payload.get('type') != 'token_count':
+        return None
+    info = payload.get('info')
+    if not isinstance(info, dict):
+        return None
+    last = info.get('last_token_usage')
+    if not isinstance(last, dict):
+        return None
+    inp = None
+    if 'input_tokens' in last:
+        inp = _nonneg_int(last['input_tokens'])
+        if inp is None:
+            return None
+    if inp is not None and inp > 0:
+        tokens = inp
+    elif 'total_tokens' in last:
+        tot = _nonneg_int(last['total_tokens'])
+        if tot is None or tot <= 0:
+            return None
+        tokens = tot
+    else:
+        return None
+    win = info.get('model_context_window')
+    limit = win if type(win) is int and win > 0 else None
+    return _usage_entry(tokens, limit)
+
+
+def _latest_usage(records, extract_fn):
+    latest = None
+    for _, raw in records:
+        try:
+            rec = json.loads(raw.decode('utf-8'))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if not isinstance(rec, dict):
+            continue
+        found = extract_fn(rec)
+        if found is not None:
+            latest = found
+    return latest
 
 
 def _encode_cursor(payload):
@@ -341,6 +434,8 @@ def _resolve_transcript_target(source, meta, *, claude_roots=None, codex_root=No
         roots = list(claude_roots) if claude_roots is not None else [
             os.path.join(os.environ.get('CLAUDE_CONFIG_DIR') or os.path.join(home, '.claude'), 'projects')]
         tpath = meta.get('transcriptPath')
+        if tpath and not _path_under_roots(tpath, roots):
+            tpath = None
         if not tpath:
             if not agent_sid:
                 raise FileNotFoundError('missing Claude session id')
@@ -358,10 +453,15 @@ def _resolve_transcript_target(source, meta, *, claude_roots=None, codex_root=No
         return tpath, roots, agent_sid or tpath
     if source == 'codex':
         croot = Path(codex_root) if codex_root is not None else Path(os.environ.get('CODEX_HOME') or os.path.join(home, '.codex'))
-        tpath = meta.get('transcriptPath') or (codex_find_fn(croot, agent_sid) if codex_find_fn else _find_codex_rollout(croot, agent_sid))
+        roots = [str(croot / 'sessions')]
+        tpath = meta.get('transcriptPath')
+        if tpath and not _path_under_roots(tpath, roots):
+            tpath = None
+        if not tpath:
+            tpath = codex_find_fn(croot, agent_sid) if codex_find_fn else _find_codex_rollout(croot, agent_sid)
         if not tpath:
             raise FileNotFoundError('Codex rollout transcript not found')
-        return tpath, [str(croot / 'sessions')], agent_sid or tpath
+        return tpath, roots, agent_sid or tpath
     if source == 'opencode':
         if not agent_sid:
             raise FileNotFoundError('missing OpenCode session id')
@@ -370,6 +470,8 @@ def _resolve_transcript_target(source, meta, *, claude_roots=None, codex_root=No
     if source == 'antigravity':
         roots = list(agy_roots) if agy_roots is not None else _default_agy_roots(home, time.time())
         tpath = meta.get('transcriptPath')
+        if tpath and not _path_under_roots(tpath, roots):
+            tpath = None
         if not tpath:
             if agent_sid and not _safe_session_id(agent_sid):
                 raise ValueError('invalid transcript path')
@@ -409,6 +511,11 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
             cl_state['bg'], cl_state['stopped'] = _claude_context_from_history(read_before, end_off, records)
         def _cl_norm(r, o, orig):
             cl_state['fallbacks'].clear()
+            if before is None:
+                envelope.pop('usage', None)
+                found = _latest_usage(r, _claude_usage_from_record)
+                if found is not None:
+                    envelope['usage'] = found
             return _normalize_claude(r, o, file_id=file_id, max_media_bytes=max_media_bytes, origins=orig,
                                      bg_tasks_in=cl_state['bg'], stopped_tasks_in=cl_state['stopped'],
                                      session_repo=session_repo, allow_bg_update=cl_state['inc'],
@@ -425,6 +532,11 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
              cx_state['bg'], cx_state['stopped']) = _codex_context_from_history(read_before, end_off, records)
         def _cx_norm(r, o, orig):
             cx_state['fallbacks'].clear()
+            if before is None:
+                envelope.pop('usage', None)
+                found = _latest_usage(r, _codex_usage_from_record)
+                if found is not None:
+                    envelope['usage'] = found
             return _normalize_codex(r, o, expected_sid=agent_sid, file_id=file_id,
                                     max_media_bytes=max_media_bytes, origins=orig,
                                     exec_ids_in=cx_state['exec_ids'],

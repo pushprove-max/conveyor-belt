@@ -453,19 +453,6 @@
     renderedDiagrams.delete(wrap);
   }
 
-  function adjustScrollForSwap(wrap, prevHeight) {
-    const stream = wrap.closest('.chat-stream');
-    if (!stream || stream.dataset.tailFollow === '1') return;
-    if (typeof wrap.getBoundingClientRect !== 'function' || typeof stream.getBoundingClientRect !== 'function') return;
-    const sRect = stream.getBoundingClientRect();
-    const wRect = wrap.getBoundingClientRect();
-    if (wRect.top < sRect.top) {
-      const nextHeight = wRect.height;
-      const delta = nextHeight - prevHeight;
-      if (delta) stream.scrollTop += delta;
-    }
-  }
-
   function enhanceDiagram(wrap) {
     if (!wrap || wrap.dataset.diagramDone === '1' || wrap.dataset.diagramPending === '1') return;
     if (wrap.dataset.open === '1') return;
@@ -492,7 +479,6 @@
       }
       const frame = makeDiagramFrame(doc, id);
       let frameLoaded = false;
-      let prevHeight = typeof wrap.getBoundingClientRect === 'function' ? wrap.getBoundingClientRect().height : 0;
 
       const sendRender = () => {
         if (!frameLoaded || !frame.isConnected) return;
@@ -519,11 +505,9 @@
           renderedDiagrams.add(wrap);
           const wantedSource = wrap.dataset.diagramView === 'source';
           if (!wantedSource) setDiagramView(wrap, 'diagram');
-          adjustScrollForSwap(wrap, prevHeight);
-          prevHeight = typeof wrap.getBoundingClientRect === 'function' ? wrap.getBoundingClientRect().height : prevHeight;
           const stream = wrap.closest('.chat-stream');
-          if (stream && typeof stream._chatOnDiagramLoad === 'function') {
-            stream._chatOnDiagramLoad();
+          if (stream && typeof stream._chatOnContentChange === 'function') {
+            stream._chatOnContentChange();
           }
         },
       });
@@ -760,15 +744,16 @@
     if (entry && entry.chat) {
       stream.dataset.tailFollow = entry.chat.tailFollow ? '1' : '0';
     }
+    const list = (stream.querySelector && stream.querySelector('.chat-stream-inner')) || stream;
     const io = ensureStreamObserver();
     if (!io) {
-      for (const child of stream.children) {
+      for (const child of list.children) {
         if (hasEnhanceable(child)) enhanceContainer(child);
       }
       return;
     }
     if (!observedStreams.has(stream)) observedStreams.add(stream);
-    for (const child of stream.children) {
+    for (const child of list.children) {
       if (hasEnhanceable(child)) io.observe(child);
     }
   }

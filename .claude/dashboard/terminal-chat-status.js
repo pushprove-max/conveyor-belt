@@ -1,0 +1,560 @@
+// SPDX-License-Identifier: Apache-2.0
+// Option A Chat-native bottom status line (#sbar.sbar-chat) for /terminal:
+// activity dot/word, live working elapsed timer, done relative age, queued chip,
+// model/effort, permission mode chip, context usage meter, sync chip, and End control.
+(() => {
+  'use strict';
+
+  const MODE_LABELS = Object.freeze({
+    'read-only': 'Read-only',
+    readonly: 'Read-only',
+    plan: 'Read-only',
+    'auto-edit': 'Auto-edit',
+    autoedit: 'Auto-edit',
+    auto: 'Auto-edit',
+    yolo: 'Bypass',
+    bypass: 'Bypass',
+    bypasspermissions: 'Bypass',
+    'bypass-permissions': 'Bypass',
+    'dangerously-skip-permissions': 'Bypass',
+  });
+  const WAIT_LABELS = Object.freeze({
+    permission: 'Permission',
+    question: 'Question',
+    auth: 'Auth',
+    prompt: 'Prompt',
+  });
+
+  let timerId = null;
+  let activeTimerCtx = null;
+  let lastRenderArgs = null;
+  let domCache = null;
+
+  function sanitize(raw, maxLen = 80) {
+    const api = window.CT_TERM_STATUS;
+    if (api && typeof api.sanitizeProgramLabel === 'function') return api.sanitizeProgramLabel(raw, maxLen);
+    return typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim().slice(0, maxLen) : '';
+  }
+
+  function formatElapsed(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return '';
+    const total = Math.floor(sec);
+    const hrs = Math.floor(total / 3600);
+    const mins = Math.floor((total % 3600) / 60);
+    const rem = total % 60;
+    const pad = (n) => (n < 10 ? `0${n}` : String(n));
+    return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(rem)}` : `${mins}:${pad(rem)}`;
+  }
+
+  function formatRelativeAge(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return '';
+    const total = Math.floor(sec);
+    if (total < 60) return `${total}s ago`;
+    if (total < 3600) return `${Math.floor(total / 60)}m ago`;
+    if (total < 86400) return `${Math.floor(total / 3600)}h ago`;
+    return `${Math.floor(total / 86400)}d ago`;
+  }
+
+  function formatTokens(tokens) {
+    if (!Number.isFinite(tokens) || tokens < 0) return '';
+    if (tokens >= 1_000_000) {
+      const m = tokens / 1_000_000;
+      const fixed = Number.isInteger(m) ? String(m) : m.toFixed(1).replace(/\.0$/, '');
+      return `${fixed}M`;
+    }
+    if (tokens >= 1000) return `${Math.round(tokens / 1000)}k`;
+    return String(Math.round(tokens));
+  }
+
+  function formatModeLabel(mode) {
+    const clean = sanitize(mode, 40);
+    if (!clean) return '';
+    const key = clean.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(MODE_LABELS, key)) return MODE_LABELS[key];
+    return clean[0].toUpperCase() + clean.slice(1);
+  }
+
+  function formatWaitDetail(raw) {
+    const clean = sanitize(raw, 40);
+    if (!clean) return '';
+    const key = clean.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(WAIT_LABELS, key)) return WAIT_LABELS[key];
+    return clean;
+  }
+
+  function normalizeUsage(usage) {
+    if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return null;
+    const tokens = usage.tokens;
+    if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens < 0) return null;
+    const limit = typeof usage.limit === 'number' && Number.isFinite(usage.limit) && usage.limit > 0
+      ? usage.limit
+      : null;
+    let pct = null;
+    if (typeof usage.pct === 'number' && Number.isFinite(usage.pct) && usage.pct >= 0) {
+      pct = Math.min(100, Math.round(usage.pct));
+    } else if (limit !== null) {
+      pct = Math.min(100, Math.round((tokens * 100) / limit));
+    }
+    const level = pct === null ? 'ok' : (pct >= 80 ? 'bad' : (pct >= 65 ? 'warn' : 'ok'));
+    return { tokens, limit, pct, level };
+  }
+
+  function parseIsoMs(iso) {
+    const pendingApi = window.DASH_TERM_CHAT_PENDING;
+    if (pendingApi && typeof pendingApi.parseStateMs === 'function') return pendingApi.parseStateMs(iso);
+    return typeof iso === 'string' && iso ? Date.parse(iso) : NaN;
+  }
+
+  function exitCodeOf(session, entry) {
+    if (session && Number.isInteger(session.exitStatus)) return session.exitStatus;
+    if (entry && Number.isInteger(entry.exitStatus)) return entry.exitStatus;
+    return null;
+  }
+
+  function clearWorkingStamp(entry) {
+    if (!entry) return;
+    entry.chatWorkingSinceMs = null;
+    entry.chatWorkingSource = '';
+  }
+
+  function workingStartMs(session, entry, nowMs) {
+    const isLive = Boolean(entry && entry.programStatus && entry.programStatus.state === 'working');
+    if (isLive) {
+      if (!Number.isFinite(entry.chatWorkingSinceMs) || entry.chatWorkingSource !== 'live') {
+        entry.chatWorkingSinceMs = nowMs;
+        entry.chatWorkingSource = 'live';
+      }
+      return entry.chatWorkingSinceMs;
+    }
+    const serverMs = parseIsoMs(session && session.agentUpdatedAt);
+    if (Number.isFinite(serverMs) && serverMs <= nowMs + 60000) {
+      if (entry) {
+        entry.chatWorkingSinceMs = null;
+        entry.chatWorkingSource = 'server';
+      }
+      return serverMs;
+    }
+    if (entry) {
+      if (!Number.isFinite(entry.chatWorkingSinceMs)) {
+        entry.chatWorkingSinceMs = nowMs;
+        entry.chatWorkingSource = 'fallback';
+      }
+      return entry.chatWorkingSinceMs;
+    }
+    return nowMs;
+  }
+
+  function readChatInfo(entry, state, effStatus) {
+    const chat = entry && entry.chat;
+    const usage = chat && chat.usage && typeof chat.usage === 'object' ? chat.usage : null;
+    const queued = chat && chat.composer && Array.isArray(chat.composer.queued) ? chat.composer.queued.length : 0;
+    const termDown = effStatus === 'disconnected' || effStatus === 'error' || effStatus === 'exited' || effStatus === 'ended'
+      || (effStatus === 'connecting' && Boolean(entry && entry.reconnectAttempts));
+    const pollBroken = Boolean(chat && (chat.emptyReason === 'chat-unsupported' || (chat.errBanner && !chat.errBanner.hidden)));
+    const paused = Boolean(
+      termDown
+      || pollBroken
+      || !state
+      || !state.unlocked
+      || state.unloading
+      || document.hidden
+      || document.visibilityState === 'hidden',
+    );
+    return { usage, sync: paused ? 'paused' : 'live', queued };
+  }
+
+  function resolveDisplayState(session, entry, effStatus, nowMs = Date.now()) {
+    if (effStatus === 'disconnected') {
+      clearWorkingStamp(entry);
+      return {
+        dotClass: 'dot-bad',
+        word: 'Disconnected',
+        detail: entry && entry.reconnectAttempts ? 'Reconnecting…' : '',
+        syncPaused: true,
+        syncClass: 'chip-bad',
+        isWorking: false,
+      };
+    }
+    if (effStatus === 'error') {
+      clearWorkingStamp(entry);
+      const errDetail = entry && entry.errorMessage ? sanitize(entry.errorMessage, 80) : '';
+      return {
+        dotClass: 'dot-bad',
+        word: 'Disconnected',
+        detail: errDetail || (entry && entry.reconnectAttempts ? 'Reconnecting…' : 'Connection error'),
+        syncPaused: true,
+        syncClass: 'chip-bad',
+        isWorking: false,
+      };
+    }
+    if (effStatus === 'connecting' && entry && entry.reconnectAttempts) {
+      clearWorkingStamp(entry);
+      return {
+        dotClass: 'dot-bad',
+        word: 'Disconnected',
+        detail: 'Reconnecting…',
+        syncPaused: true,
+        syncClass: 'chip-bad',
+        isWorking: false,
+      };
+    }
+    if (effStatus === 'exited') {
+      clearWorkingStamp(entry);
+      const code = exitCodeOf(session, entry);
+      return {
+        dotClass: code !== null && code !== 0 ? 'dot-bad' : 'dot-muted',
+        word: 'Exited',
+        detail: code !== null ? `exit ${code}` : '',
+        syncPaused: true,
+        syncClass: 'chip-muted',
+        isWorking: false,
+      };
+    }
+    if (effStatus === 'ended') {
+      clearWorkingStamp(entry);
+      return {
+        dotClass: 'dot-muted',
+        word: 'Ended',
+        detail: '',
+        syncPaused: true,
+        syncClass: 'chip-muted',
+        isWorking: false,
+      };
+    }
+    if (!session) {
+      clearWorkingStamp(entry);
+      return { dotClass: 'dot-muted', word: 'Ready', detail: '', syncPaused: true, syncClass: 'chip-muted', isWorking: false };
+    }
+    const statusApi = window.CT_TERM_STATUS;
+    const statusForAgent = effStatus === 'connecting' ? 'idle' : effStatus;
+    const agent = statusApi && typeof statusApi.resolveSessionAgentStatus === 'function'
+      ? statusApi.resolveSessionAgentStatus(session, entry, statusForAgent)
+      : null;
+    if (agent && agent.state === 'working') {
+      const startMs = workingStartMs(session, entry, nowMs);
+      const note = sanitize(agent.note || agent.label, 80);
+      const elapsed = formatElapsed(Math.max(0, (nowMs - startMs) / 1000));
+      const detail = [note, elapsed].filter(Boolean).join(' · ');
+      return {
+        dotClass: 'dot-info',
+        word: 'Working',
+        detail,
+        note,
+        elapsedSinceMs: startMs,
+        syncPaused: false,
+        syncClass: 'chip-info',
+        isWorking: true,
+      };
+    }
+    clearWorkingStamp(entry);
+    if (agent && agent.state === 'waiting') {
+      const note = sanitize(agent.note, 80) || formatWaitDetail(agent.kind || agent.label);
+      return {
+        dotClass: 'dot-warn',
+        word: 'Waiting',
+        detail: note,
+        syncPaused: false,
+        syncClass: 'chip-warn',
+        isWorking: false,
+      };
+    }
+    if (agent && agent.state === 'done') {
+      const doneMs = parseIsoMs(agent.doneAt || session.agentDoneAt);
+      const age = Number.isFinite(doneMs) ? formatRelativeAge(Math.max(0, (nowMs - doneMs) / 1000)) : '';
+      const note = sanitize(agent.note, 80);
+      return {
+        dotClass: 'dot-done',
+        word: 'Done',
+        detail: age || note,
+        syncPaused: false,
+        syncClass: 'chip-ok',
+        isWorking: false,
+      };
+    }
+    if (agent && agent.state === 'error') {
+      return {
+        dotClass: 'dot-bad',
+        word: 'Disconnected',
+        detail: sanitize(agent.note || agent.label, 80) || 'Error',
+        syncPaused: true,
+        syncClass: 'chip-bad',
+        isWorking: false,
+      };
+    }
+    const readyDetail = effStatus === 'connecting' ? 'Connecting…' : sanitize(agent && agent.note, 80);
+    return {
+      dotClass: effStatus === 'connecting' ? 'dot-warn' : 'dot-ok',
+      word: 'Ready',
+      detail: readyDetail,
+      syncPaused: false,
+      syncClass: effStatus === 'connecting' ? 'chip-warn' : 'chip-ok',
+      isWorking: false,
+    };
+  }
+
+  function makeEl(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined && text !== null) el.textContent = text;
+    return el;
+  }
+
+  function ensureDom(sbar) {
+    if (domCache && domCache.sbar === sbar) return domCache;
+    const termGroups = [...sbar.querySelectorAll(':scope > .sbar-group')];
+    const endBtn = document.getElementById('btn-sbar-end');
+    const endHome = endBtn ? endBtn.parentElement : (termGroups[termGroups.length - 1] || null);
+
+    const left = makeEl('div', 'sbar-g sbar-chat-g sbar-chat-left');
+    const dot = makeEl('span', 'dot dot-ok');
+    const textWrap = makeEl('span', 'trunc');
+    const wordEl = makeEl('strong', '', '');
+    const detailEl = makeEl('span', 'muted', '');
+    textWrap.append(wordEl, detailEl);
+    const queuedEl = makeEl('span', 'chip chip-info sbar-chat-queued', '');
+    queuedEl.hidden = true;
+    left.append(dot, textWrap, queuedEl);
+
+    const right = makeEl('div', 'sbar-g right sbar-chat-g sbar-chat-right');
+    const modelWrap = makeEl('span', 'mono muted trunc sbar-chat-model-wrap');
+    const modelEl = makeEl('span', 'sbar-chat-model', '');
+    const effortEl = makeEl('span', 'sbar-hide-phone sbar-chat-effort', '');
+    modelWrap.append(modelEl, effortEl);
+
+    const modeEl = makeEl('span', 'chip chip-muted sbar-hide-tablet sbar-chat-mode', '');
+    modeEl.hidden = true;
+
+    const ctxWrap = makeEl('span', 'ctx-meter sbar-chat-ctx');
+    ctxWrap.hidden = true;
+    const ctxTrack = makeEl('span', 'ctx-track');
+    const ctxFill = makeEl('span', 'ctx-fill');
+    ctxTrack.append(ctxFill);
+    const ctxTxtWrap = makeEl('span', 'muted sbar-chat-ctx-txt');
+    const ctxPctEl = makeEl('span', 'sbar-chat-ctx-pct', '');
+    const ctxDetailEl = makeEl('span', 'sbar-hide-tablet sbar-chat-ctx-detail', '');
+    ctxTxtWrap.append(ctxPctEl, ctxDetailEl);
+    ctxWrap.append(ctxTrack, ctxTxtWrap);
+
+    const syncEl = makeEl('span', 'chip chip-ok sbar-hide-phone sbar-chat-sync', '');
+    right.append(modelWrap, modeEl, ctxWrap, syncEl);
+
+    sbar.append(left, right);
+    domCache = {
+      sbar,
+      endBtn,
+      endHome,
+      hadRole: sbar.hasAttribute('role'),
+      origRole: sbar.getAttribute('role') || '',
+      hadAriaLabel: sbar.hasAttribute('aria-label'),
+      origAriaLabel: sbar.getAttribute('aria-label') || '',
+      left,
+      right,
+      dot,
+      wordEl,
+      detailEl,
+      queuedEl,
+      modelWrap,
+      modelEl,
+      effortEl,
+      modeEl,
+      ctxWrap,
+      ctxTrack,
+      ctxFill,
+      ctxTxtWrap,
+      ctxPctEl,
+      ctxDetailEl,
+      syncEl,
+    };
+    return domCache;
+  }
+
+  function restoreEndBtn(dom) {
+    if (!dom || !dom.endBtn || !dom.endHome) return;
+    if (dom.endBtn.parentElement !== dom.endHome) dom.endHome.appendChild(dom.endBtn);
+  }
+
+  function placeEndBtnInChat(dom) {
+    if (!dom || !dom.endBtn) return;
+    if (dom.endBtn.parentElement !== dom.right) dom.right.appendChild(dom.endBtn);
+  }
+
+  function setText(el, text) {
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+
+  function tickElapsed() {
+    const ctx = activeTimerCtx;
+    if (!ctx || !domCache || !domCache.sbar.classList.contains('sbar-chat')) {
+      stopTimer();
+      return;
+    }
+    const { state, entry } = ctx;
+    if (!state || !state.unlocked || state.unloading || document.hidden || document.visibilityState === 'hidden'
+        || !entry || entry.disposed || state.tabs.get(entry.id) !== entry || state.activeId !== entry.id) {
+      stopTimer();
+      return;
+    }
+    const elapsed = formatElapsed(Math.max(0, (Date.now() - ctx.startMs) / 1000));
+    const detail = [ctx.note, elapsed].filter(Boolean).join(' · ');
+    setText(domCache.detailEl, detail ? ` · ${detail}` : '');
+  }
+
+  function stopTimer() {
+    if (timerId !== null) {
+      window.clearInterval(timerId);
+      timerId = null;
+    }
+    activeTimerCtx = null;
+  }
+
+  function syncTimer(state, entry, disp) {
+    const shouldRun = Boolean(
+      disp && disp.isWorking && Number.isFinite(disp.elapsedSinceMs)
+      && state && state.unlocked && !state.unloading
+      && !document.hidden && document.visibilityState !== 'hidden'
+      && entry && !entry.disposed && state.activeId === entry.id,
+    );
+    if (!shouldRun) {
+      stopTimer();
+      return;
+    }
+    activeTimerCtx = { state, entry, startMs: disp.elapsedSinceMs, note: disp.note || '' };
+    if (timerId === null) {
+      timerId = window.setInterval(tickElapsed, 1000);
+    }
+  }
+
+  function exit(sbar) {
+    stopTimer();
+    lastRenderArgs = null;
+    const target = sbar || (domCache && domCache.sbar);
+    if (!target) return;
+    if (target.classList.contains('sbar-chat')) {
+      target.classList.remove('sbar-chat');
+      if (domCache && domCache.sbar === target) {
+        restoreEndBtn(domCache);
+        if (domCache.hadRole) target.setAttribute('role', domCache.origRole);
+        else target.removeAttribute('role');
+        if (domCache.hadAriaLabel) target.setAttribute('aria-label', domCache.origAriaLabel);
+        else target.removeAttribute('aria-label');
+      }
+    }
+  }
+
+  function render(args) {
+    const { els, state, session, entry, actions, effectiveStatus } = args;
+    const sbar = els && els.sbar;
+    if (!sbar) return false;
+    const isChat = Boolean(entry && actions && typeof actions.isActiveChatMode === 'function' && actions.isActiveChatMode());
+    if (!isChat) {
+      exit(sbar);
+      return false;
+    }
+    lastRenderArgs = args;
+    const dom = ensureDom(sbar);
+    if (!sbar.classList.contains('sbar-chat')) {
+      sbar.classList.add('sbar-chat');
+      sbar.setAttribute('role', 'status');
+      sbar.setAttribute('aria-label', 'Chat status line');
+    }
+    placeEndBtnInChat(dom);
+
+    const effStatus = typeof effectiveStatus === 'function' ? effectiveStatus(session, entry) : (entry ? entry.status : 'idle');
+    const disp = resolveDisplayState(session, entry, effStatus, Date.now());
+    const info = readChatInfo(entry, state, effStatus);
+
+    dom.dot.className = `dot ${disp.dotClass}`;
+    setText(dom.wordEl, disp.word);
+    setText(dom.detailEl, disp.detail ? ` · ${disp.detail}` : '');
+
+    if (info.queued > 0) {
+      dom.queuedEl.hidden = false;
+      setText(dom.queuedEl, `${info.queued} queued`);
+    } else {
+      dom.queuedEl.hidden = true;
+      setText(dom.queuedEl, '');
+    }
+
+    const modelText = sanitize(session && session.model, 64)
+      || (window.DASH_TERM_UI && typeof window.DASH_TERM_UI.sessionCliLabel === 'function'
+        ? window.DASH_TERM_UI.sessionCliLabel(session)
+        : '');
+    const effortText = sanitize(session && session.effort, 32);
+    dom.modelWrap.hidden = !modelText;
+    setText(dom.modelEl, modelText);
+    dom.effortEl.hidden = !effortText;
+    setText(dom.effortEl, effortText ? ` · ${effortText}` : '');
+
+    const modeText = formatModeLabel(session && session.mode);
+    dom.modeEl.hidden = !modeText;
+    setText(dom.modeEl, modeText);
+
+    const usage = normalizeUsage(info.usage);
+    if (usage) {
+      dom.ctxWrap.hidden = false;
+      if (usage.pct !== null) {
+        dom.ctxTrack.hidden = false;
+        dom.ctxFill.className = usage.level === 'ok' ? 'ctx-fill' : `ctx-fill ${usage.level}`;
+        dom.ctxFill.style.width = `${usage.pct}%`;
+        dom.ctxTxtWrap.className = usage.level === 'bad' ? 'ctx-bad-txt sbar-chat-ctx-txt' : 'muted sbar-chat-ctx-txt';
+        setText(dom.ctxPctEl, `${usage.pct}%`);
+        dom.ctxDetailEl.hidden = usage.limit === null;
+        setText(dom.ctxDetailEl, usage.limit !== null ? ` · ${formatTokens(usage.tokens)} / ${formatTokens(usage.limit)}` : '');
+      } else {
+        dom.ctxTrack.hidden = true;
+        dom.ctxTxtWrap.className = 'muted sbar-chat-ctx-txt';
+        setText(dom.ctxPctEl, formatTokens(usage.tokens));
+        dom.ctxDetailEl.hidden = true;
+        setText(dom.ctxDetailEl, '');
+      }
+    } else {
+      dom.ctxWrap.hidden = true;
+      dom.ctxFill.style.width = '0%';
+      setText(dom.ctxPctEl, '');
+      setText(dom.ctxDetailEl, '');
+    }
+
+    const paused = disp.syncPaused || info.sync === 'paused';
+    const syncCls = paused ? (effStatus === 'exited' || effStatus === 'ended' ? 'chip-muted' : 'chip-bad') : disp.syncClass;
+    dom.syncEl.className = `chip ${syncCls} sbar-hide-phone sbar-chat-sync`;
+    setText(dom.syncEl, paused ? 'Paused' : 'Live');
+
+    syncTimer(state, entry, disp);
+    return true;
+  }
+
+  function onDispose(entry) {
+    if (activeTimerCtx && activeTimerCtx.entry === entry) stopTimer();
+    if (lastRenderArgs && lastRenderArgs.entry === entry) lastRenderArgs = null;
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    const canRender = Boolean(
+      lastRenderArgs && lastRenderArgs.entry && !lastRenderArgs.entry.disposed
+      && lastRenderArgs.state && lastRenderArgs.state.activeId === lastRenderArgs.entry.id
+      && (!lastRenderArgs.state.tabs || lastRenderArgs.state.tabs.get(lastRenderArgs.entry.id) === lastRenderArgs.entry)
+      && !lastRenderArgs.state.unloading,
+    );
+    if (document.hidden || document.visibilityState === 'hidden') {
+      stopTimer();
+      if (canRender) render(lastRenderArgs);
+    } else if (canRender) {
+      render(lastRenderArgs);
+    }
+  });
+  window.addEventListener('pagehide', stopTimer);
+
+  window.DASH_TERM_CHAT_STATUS = Object.freeze({
+    formatElapsed,
+    formatRelativeAge,
+    formatTokens,
+    formatModeLabel,
+    normalizeUsage,
+    readChatInfo,
+    resolveDisplayState,
+    render,
+    exit,
+    stopTimer,
+    onDispose,
+  });
+})();

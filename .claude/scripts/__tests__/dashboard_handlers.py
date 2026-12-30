@@ -521,6 +521,8 @@ def fresh():
     # The login page's files; ct-shell.css is there too, so its 302 with no login is the guard's, not a missing file's.
     for f in ('login.html', 'login.js', 'focus.js', 'refusals.js', 'login.css', 'ct-shell.css', 'icon.svg'):
         shutil.copy(os.path.join(VIEW, f), OUT)
+    os.makedirs(os.path.join(OUT, 'parts'), exist_ok=True)
+    shutil.copy(os.path.join(VIEW, 'parts', 'ct-push.js'), os.path.join(OUT, 'parts', 'ct-push.js'))
 
 
 def foreman_tmux_wrap_script(log, real_tmux):

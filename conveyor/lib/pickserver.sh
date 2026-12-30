@@ -5,17 +5,23 @@ unset TURNOWN TURNOTHER TURNBUILDING TURNOFF
 PICKENTRIES='to_entries | map(if (.value | has("id") | not) and (.value.file | type == "string") then .value.id = "@\(.key)" else . end | .value)'
 # Send large lists on stdin, never in argv.
 pickrequest() { # <open issues> <mode> <control> [issue view]
-  local c=$3 sh gd n lv='{}' reds='[]' pushed='' sha run=null saved=/dev/null
+  local c=$3 sh gd n lv='{}' reds='[]' pushed='' sha run=null saved=/dev/null defblk=0
   local cover='{}'
   if [ -e "$OVLWAITS" ]; then cover=$(<"$OVLWAITS") || return 1; fi
   packget test.surveyHour sh || return 1
-  gd=$(jq -r --slurpfile i <(printf '%s' "$1") 'select((.guard // .guard5h) != null) | .cards // {} | keys[] | select(tonumber? | IN($i[0][].number))' <<<"$c" \
-    | while read -r n; do ! cardheld "$c" "$n" || echo "$n"; done) || return 1
+  if acctseatblocked "$c"; then
+    defblk=1
+    gd=$(jq -r --argjson c "$c" '.[] | (.number | tostring) as $n | if ($c.cards // {} | has($n)) then "chk\t\($n)" else "blk\t\($n)" end' <<<"$1" \
+      | while IFS=$'\t' read -r k n; do { [ "$k" != blk ] && ! cardheld "$c" "$n"; } || echo "$n"; done) || return 1
+  else
+    gd=$(jq -r --slurpfile i <(printf '%s' "$1") '.cards // {} | keys[] | select(tonumber? | IN($i[0][].number))' <<<"$c" \
+      | while read -r n; do ! cardheld "$c" "$n" || echo "$n"; done) || return 1
+  fi
   [ -z "$gd" ] && gd='[]' || gd=$(jq -cs . <<<"$gd") || return 1
   if [ "$#" = 3 ]; then
     [ -z "${issuequeue:-}" ] || saved=$ISSUES
     lv=$(live) || return 1
-    if [ -e "$MAINRED" ]; then
+    if [ "$defblk" = 0 ] && [ -e "$MAINRED" ]; then
       reds=$(jq -ce '.reds | arrays' "$MAINRED") || return 1
       while read -r sha; do
         [ -z "$sha" ] || ! atorigin "$sha" || pushed+="$sha"$'\n'
@@ -28,7 +34,7 @@ pickrequest() { # <open issues> <mode> <control> [issue view]
   fi
   jq -c --arg mode "$2" --arg built "$BUILT" --argjson only "${ONLY:-null}" --argjson sh "$sh" \
     --argjson cover "$cover" --argjson ctl "$c" --argjson ow "${PACKOWNERS:-[]}" --arg fu "$FOLLOWUP" \
-    --argjson prio "$PRIOS" --arg area "$AREA" --argjson np "$NONPRODUCT" --argjson guarded "$gd" --arg nobenefit "$NOBENEFIT" \
+    --argjson prio "$PRIOS" --arg area "$AREA" --argjson np "$NONPRODUCT" --argjson guarded "$gd" --argjson defblk "$defblk" --arg nobenefit "$NOBENEFIT" \
     --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --argjson release "${RELONLY:-null}" \
     --arg main "$MAIN" --arg branch "$BRANCH" --argjson now "${CONVEYOR_NOW:-$EPOCHSECONDS}" --arg readAt "$(issuesreadat)" \
     --argjson cap0 "$CAP0" --argjson lmax "$LANESMAX" --argjson nowMax "$NOWMAX" --argjson limit "${lim:-null}" \
@@ -41,9 +47,9 @@ pickrequest() { # <open issues> <mode> <control> [issue view]
     def ids: [splits("\\s+") | select(length > 0)];
     $ARGS.named + {issues: ., shuts: [$shut,$own,$eng], own: ($mine|ids), others: ($other|ids),
       offCap: ($past|ids), pushed: ($sent|ids), live: $live[0], reds: $reds[0], releaseRun: $run[0],
-      entries: $entries[0], far: ([$far[0][].far // {}] | add // {}),
+      entries: (if $defblk == 1 then [] else $entries[0] end), far: ([$far[0][].far // {}] | add // {}),
       parents: ([$entries[0][] | select(has("pdeps") or has("punread")) | {key: (.parent|tostring), value: .pdeps}] | from_entries)}
-    | del(.open, .saved)
+    | del(.open, .saved, .defblk)
     | if $view == "" then del(.all) else . end
     | if $saved == "/dev/null" then .
       elif ($open | length) == 1 and ($open[0] | type) == "array" then

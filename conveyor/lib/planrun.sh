@@ -158,13 +158,20 @@ planline() {
 # plango()); refused while the guard holds the cards back on it (its last reading at or over the control record's
 # guard, as state() says "paused by guard"). Issue 3194: on a host with one login, each Claude plan was refused.
 planacct() {
-  local c a n p f='' g=$'\n'
+  local c a n d rd p f='' g=$'\n' gd=$'\n'
   c=$(ctl 2>/dev/null)
   [ "$(proxyroute 2>/dev/null)" != proxy ] || { ctlacct "$c"; return 0; }
-  while IFS= read -r a; do g+=${a#* }$'\n'; done < <(subaccts "$c"
+  while IFS= read -r a; do
+    g+=${a#* }$'\n'
+    if [ -z "${a#* }" ]; then d=$HOME/.claude; else d=$(acctdir "${a#* }" 2>/dev/null || :); fi
+    [ -z "$d" ] || gd+=$(p_realpath "$d" 2>/dev/null || printf '%s' "${d%/}")$'\n'
+  done < <(subaccts "$c"
+    jq -r '.accountOrder.claude // [] | .[] | "pool \(. // "")"' <<<"${c:-null}" 2>/dev/null
     jq -r '.cards // {} | objects | keys[]' <<<"${c:-null}" 2>/dev/null | while IFS= read -r n; do SEATCARD=$n subaccts "$c"; done)
   while IFS= read -r a; do
-    [[ $g == *$'\n'"$a"$'\n'* ]] || { printf '%s\n' "$a"; return 0; }
+    if [ -z "$a" ]; then d=$HOME/.claude; else d=$(acctdir "$a" 2>/dev/null || :); fi
+    rd=''; [ -z "$d" ] || rd=$(p_realpath "$d" 2>/dev/null || printf '%s' "${d%/}")
+    [[ $g == *$'\n'"$a"$'\n'* ]] || { [ -n "$rd" ] && [[ $gd == *$'\n'"$rd"$'\n'* ]]; } || { printf '%s\n' "$a"; return 0; }
     [ -n "$f" ] || f=$a$'\n'
   done < <(printf '\n'; acctnames | jq -r '.[]')
   a=${f%$'\n'}; p=$(ACCT=$a guardlast | jq -r '.pct // empty' 2>/dev/null)

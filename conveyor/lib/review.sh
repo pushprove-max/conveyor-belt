@@ -77,9 +77,11 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW] [confirm miss
   # (trustreview(), lib/trust.sh); the check of an ALREADY-DONE claim (CONFIRM) lists what the issue still lacks, and is not.
   [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* && $ins != "$POSTGOFIXREVIEW"* ]] || { trustreview ins "$1"; br+=$(donotraise "$1" "${rereview_card:-}"); br+=$(reviewcallers "$1"); }
   if [ "$agent" = claude ]; then t=$(apitries "$1" review "$1.events" claudereview "$1" "$br" "$ins" "$model" "$effort")
-  elif [[ $agent =~ ^(opencode|antigravity)$ ]]; then t=$(apitries "$1" review "$1.events" "${agent}review" "$1" "$br" "$ins" "$model" "$effort")
+  elif [[ $agent =~ ^(opencode|antigravity)$ ]]; then acctsidecar_write "$1" events "$agent" reviewer "" "$(acctstate_sig "$agent" "")" 1 1 || :; t=$(apitries "$1" review "$1.events" "${agent}review" "$1" "$br" "$ins" "$model" "$effort")
   else
     model=$(codexmodel "$model") || { echo "$model"; return 1; } # a family name, as the proxy lists it now
+    local cx_a; cx_a=$(cxacct_norm "${CXACCT:-}") || { echo "$cx_a"; return 1; }
+    acctsidecar_write "$1" events codex reviewer "$cx_a" "$(acctstate_sig codex "$cx_a")" 1 1 || :
     t=$(apitries "$1" review "$1.events" codexreview "$1" "$br" "$ins" "$model" "$effort")
   fi; rc=$?; [ $rc != 0 ] || t=$(jq -c --arg a "$agent" '. + {cli: $a}' <<<"$t" 2>/dev/null || printf '%s\n' "$t"); printf '%s\n' "$t"; [ ! -s "$1.spent" ] || { jq -c --arg a "$agent" 'if type == "object" then . + {cli: $a} else . end' "$1.spent" > "$1.spent.new" 2>/dev/null && mv -f "$1.spent.new" "$1.spent"; } || rm -f "$1.spent.new" # cli: the CLI the seat ran it on (the Card Inspector's model pill), on the fields it prints and on the spent ones a failed review leaves
   # A `DECLINED:`, `MINOR:`, `OUTSIDE:`, `SELFHEALS:` or `NOTE:` line is the engine's alone to write (NOTFINDING): one the reviewer wrote is a finding, as
@@ -119,7 +121,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   local model=$4 effort=$5 rc roll s sec f run='' no='' kn='' t='' o CXHOME=$CXHOME KEEP=() CODEX_SB=()
   sec=$SECONDS; reviewwords "$1.review.new" || { echo "cannot prepare the Codex review sandbox for $1"; return 1; }
   [ "${#tmpbinds[@]}" -gt 0 ] || [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { echo "the staged change could not be read before the review"; return 1; }
-  (cd "$1" && cxcardargs && reviewbin && reviewpath && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" \
+  (cd "$1" && cxcardargs "" "${CXACCT:-}" && reviewbin && reviewpath && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" \
     -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$o" - <<<"$(rulesfirst "$1" "$3" "$2")" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$model" "" "$effort" codex; rc=$?; sec=$((SECONDS - sec))
   # Only a benchmark with neither sandbox needs to put the worktree back.
@@ -157,7 +159,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
     local event
     if ! event=$(sessionerror codex "$1.events"); then
       s="$s: could not read the Codex error event"
-    elif nostart "$rc" "$f" "$1.events" "$1.err" codex "$model" reviewer "" "$1" "$event"; then
+    elif nostart "$rc" "$f" "$1.events" "$1.err" codex "$model" reviewer "$(cxacct_norm "${CXACCT:-}" 2>/dev/null || :)" "$1" "$event"; then
       if proxyfallback codex; then
         if jq -e '.usage' <<<"$f" >/dev/null; then
           retryspent "$(jq -c '{step: "review"} + .' <<<"$f")" "$(nostartsaid "$kn" "$1")" codexreview "$@"
@@ -304,7 +306,9 @@ reviewpath() { [ -z "$REVIEW_BIN" ] || export PATH="$REVIEW_BIN:$PATH"; }
 claudereview() { # <worktree> <brief> <instructions> <model> <effort>
   local rc sec f s p d pr no='' kn='' SYSRULES='' SYSPROMPT='' sa=()
   # The card's review account, else its builder's.
-  d=$(acctenv "${RACCT:-$ACCT}") || { echo "$d"; return 1; }
+  local ra=${RACCT-$ACCT}
+  d=$(acctenv "$ra") || { echo "$d"; return 1; }
+  acctsidecar_write "$1" events claude reviewer "$ra" "$(acctsig "$ra")" "${CONVEYOR_ATTEMPT:-1}" 1 || :
   reviewtools
   p=$(noshell "$1" "$2" "$3" "$REVIEW_SAY") || { echo "$p"; return 1; }
   pr=$(rulesfirst "$1" "$p" "$2")
@@ -335,10 +339,10 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
     [ "$(verdict "$1.review.new")" != none ] || no=2; fi
   # A review that never began its work, and wrote no verdict (no: 2), says why (nostart()). One whose subscription
   # login failed, with the proxy as its fallback, runs again at once through the proxy (proxyfallback()).
-  if [ "$no" = 2 ] && nostart "$rc" "$f" "$1.events" "$1.err" claude "$4" reviewer "${RACCT:-$ACCT}" "$1"; then
+  if [ "$no" = 2 ] && nostart "$rc" "$f" "$1.events" "$1.err" claude "$4" reviewer "${RACCT-$ACCT}" "$1"; then
     routedone 0
-    if proxyfallback; then retryreview claudereview "$kn" "$sec" "$@"; return; fi
-    signinstop review; s=$(nostartkept "$kn"); f=$(jq -c --argjson s "$NOSTART_START" '. + {start: $s}' <<<"$f")
+    if [ -z "${CONVEYOR_POOL_TRY:-}" ] && proxyfallback; then retryreview claudereview "$kn" "$sec" "$@"; return; fi
+    [ -n "${CONVEYOR_POOL_TRY:-}" ] || signinstop review; s=$(nostartkept "$kn"); f=$(jq -c --argjson s "$NOSTART_START" '. + {start: $s}' <<<"$f")
   else routedone 1; fi
   jq -c '{step: "review"} + del(.ok, .cause)' <<<"$f" > "$1.spent"
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }

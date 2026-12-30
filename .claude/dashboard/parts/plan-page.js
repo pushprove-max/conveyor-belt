@@ -105,7 +105,7 @@
       if (dr.notifyWhenDone && typeof window.Notification === 'function' && window.Notification.permission === 'granted') {
         try {
           const n = new window.Notification(item.message, { body: `${repo} · ${item.title}`, tag: `plan-${item.id}-${item.kind}-${item.run}` });
-          n.onclick = () => { openCompleted(repo, item); n.close?.(); };
+          n.onclick = () => { window.DASH_FOCUS?.focusWindow?.(); openCompleted(repo, item); n.close?.(); };
         } catch { /* fall back silently to the in-Board toast */ }
       }
     }

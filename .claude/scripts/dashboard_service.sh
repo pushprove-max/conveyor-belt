@@ -223,7 +223,7 @@ RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh 
   .claude/scripts/dashboard_server_close.py .claude/scripts/dashboard_server_suite.py
   .claude/scripts/dashboard_server_answer.py .claude/scripts/dashboard_server_auth.py .claude/scripts/dashboard_server_history.py .claude/scripts/dashboard_server_bundle.py .claude/scripts/dashboard_server_ssh.py .claude/scripts/dashboard_server_pages.py
   .claude/scripts/dashboard_server_handler.py .claude/scripts/dashboard_server_notes.py .claude/scripts/dashboard_server_patterns.py .claude/scripts/dashboard_server_spine.py
-  .claude/scripts/dashboard_server_push.py .claude/scripts/dashboard_server_webpush.py .claude/scripts/dashboard_server_webpush_rules.py
+  .claude/scripts/dashboard_server_push.py .claude/scripts/dashboard_server_remote.py .claude/scripts/dashboard_server_remote_pair.py .claude/scripts/dashboard_server_webpush.py .claude/scripts/dashboard_server_webpush_rules.py
   .claude/scripts/dashboard_server_plans.py .claude/scripts/dashboard_server_plans_mockup.py .claude/scripts/dashboard_server_projects.py .claude/scripts/dashboard_server_projects_pending.py .claude/scripts/dashboard_server_testsreset.py .claude/scripts/dashboard_server_update.py .claude/scripts/dashboard_server_clis.py .claude/scripts/dashboard_server_tracker.py .claude/scripts/dashboard_server_tracker_local.py .claude/scripts/dashboard_server_term_grants.py .claude/scripts/dashboard_server_term_policy.py .claude/scripts/dashboard_server_term.py .claude/scripts/dashboard_server_term_chat_step.py .claude/scripts/dashboard_server_term_chat_msg.py .claude/scripts/dashboard_server_term_chat_media.py .claude/scripts/dashboard_server_term_chat_claude.py .claude/scripts/dashboard_server_term_chat_codex.py .claude/scripts/dashboard_server_term_chat_opencode.py .claude/scripts/dashboard_server_term_chat_agy.py .claude/scripts/dashboard_server_term_chat_norm.py .claude/scripts/dashboard_server_term_chat.py .claude/scripts/dashboard_server_term_chat_io.py .claude/scripts/dashboard_server_term_prompt.py .claude/scripts/dashboard_server_term_foreman.py .claude/scripts/dashboard_server_term_lane.py .claude/scripts/dashboard_server_term_create.py .claude/scripts/dashboard_server_term_host.py .claude/scripts/dashboard_server_term_host_chat.py .claude/scripts/dashboard_server_term_image.py .claude/scripts/dashboard_server_term_upload.py .claude/scripts/dashboard_server_term_file.py .claude/scripts/dashboard_server_term_frame.py .claude/scripts/dashboard_server_term_prune.py .claude/scripts/dashboard_server_term_ws_attach.py .claude/scripts/dashboard_server_term_ws_proto.py .claude/scripts/dashboard_server_term_ws.py .claude/scripts/dashboard_stream.py .claude/scripts/dashboard_stream_units.py conveyor/foreman/filed-note.ere conveyor/host.json conveyor/lib/efforts.json conveyor/lib/mockup-max.json conveyor/lib/control-defaults.json)
 # update -- a checkout Board fast-forwards to origin/main unless it manages a local install.
 # It restarts when one of RESTART_FILES differs between $OUT/started-commit
@@ -819,6 +819,11 @@ drop_legacy_dashboard() { # <1 when OUT uses default external path>
 }
 
 uninstall() {
+  local py=${BOARD_PY:-python3}
+  [ -x "$py" ] || py=python3
+  if [ -n "${HERE:-}" ] && [ -f "$HERE/dashboard_server_remote.py" ] && command -v "$py" >/dev/null 2>&1; then
+    "$py" "$HERE/dashboard_server_remote.py" serve-off --port "${PORT:-${CONVEYOR_DASHBOARD_PORT:-8790}}" || echo "dashboard: tailscale serve cleanup failed" >&2
+  fi
   if [ "$(host_os)" = Darwin ]; then
     launchctl bootout "gui/$(id -u)/$LABEL_PREFIX$NAME" 2>/dev/null || true
     rm -f "$HOME/Library/LaunchAgents/$LABEL_PREFIX$NAME.plist"

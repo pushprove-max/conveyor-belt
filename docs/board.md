@@ -478,8 +478,14 @@ shows the host name, **remote** or **local**.
   visible height above the keyboard), scrolls inside after that, and returns to its first height after you send or clear
   the text. On desktop, press `Enter` outside IME composition to send, or `Shift+Enter` to add a line break. On touch
   screens, `Enter` starts a new line and **Send** sends. `Ctrl+Enter` and `Cmd+Enter` always send. On phones, Chat
-  uses the system keyboard directly, shows `View only size: your desktop keeps its own size`, and hides the terminal
-  touch bar until you select **Term**.
+  uses the system keyboard directly and hides the terminal touch bar until you select **Term**.
+- In Chat mode, the bottom status line replaces the terminal size and `xterm.js` readout. The left side shows the status
+  dot and state word (`Done`, `Working`, `Waiting`, `Disconnected`, `Exited`, or `Ready`), the current note or
+  relative age (with a live elapsed timer while the agent works), and a queued message count when follow-ups wait. The
+  right side shows the model (or CLI name) and effort, the permission mode chip, a context meter when usage data is
+  present (amber from 65% and red from 80%), the transcript sync state (`Live` or `Paused`), and **End**. On screens
+  960 px wide or less, the permission mode chip and token totals hide. On screens 720 px wide or less, the effort and
+  sync chip also hide. The terminal passive resize note stays hidden in Chat mode.
 - Attach files with **+ Attach** (**+ Photo / File** on phones), drag-and-drop onto the Chat pane, or clipboard image
   paste. Chat stages attachments as removable pills (with whole previews up to 96 px high for images and videos) and
   sends them through `/api/terms/<id>/chat/send`. Each picture path is pasted by itself with a trailing space
@@ -766,9 +772,11 @@ the Board opens at the address that sent you to the login page, such as a link t
 
 **No login on this device** is on by default. The Board opened on the machine it runs on then needs no login, and acts
 as an admin named "this device". This device is a connection from a loopback address (`127.0.0.0/8` or `::1`, as the
-server's socket sees it) to `localhost` or a loopback address on the Board's port. No header, such as
-`X-Forwarded-For`, counts. Every other device logs in. Turn the switch off when a tunnel or a proxy on the same machine
-serves the Board, because its requests come from a loopback address. An admin sets the switch in **Account &
+server's socket sees it) to `localhost` or a loopback address on the Board's port, with no forwarding or `Tailscale-*`
+headers. Proxied HTTP requests with those headers never count as this device, and requests with
+`Tailscale-Funnel-Request` are refused with `403`. Every other device logs in. Turn the switch off when a raw TCP forward
+on the same machine serves the Board, because it adds no headers and its requests still come from a loopback address.
+An admin sets the switch in **Account &
 Security**, on its **No login on this device** tab.
 
 ## Tabs and panels
@@ -1023,7 +1031,8 @@ controls to read about the steps, the count and the pause buttons.
     `Tests page: <file>`. For example, `Fix tests on main for the login page` qualifies. Optimize, Speed up,
     Rewrite as a direct check and Split it wait for a free slot.
     These two show with every project shown too.
-  - **Queue** → **Umbrellas** is the only view that lists each open parent issue in its own row. It also lists each
+  - **Queue** → **Umbrellas** is the only view that shows each open parent issue with its progress bar and parts
+    (**All Open Issues** also lists each open parent issue as a row). It also lists each
     open issue whose split made parts as cards with no GitHub issue. The row shows the title, a progress bar, the
     number of parts done out of the total and the current step of each part on the belt. The count of the view and the
     count on the **Umbrellas** tab include both kinds. A GitHub sub-issue part is done when its issue is closed, or
@@ -1197,7 +1206,8 @@ Keys on the page:
 
 - `1` to `9` open Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks.
 - `n` shows or hides the Needs you dock.
-- In **File Explorer**, `/` goes to the test file search.
+- On **Tests**, `/` goes to the search field of the open view (**File Explorer**, **Diff Scan**, **Edits, Removed &
+  Actions** or **Suite Reset**).
   On Self-heals, `/` puts the cursor in the search field of the open view when it has one.
   In **Entries**, press `j` for the next row or `k` for the previous row. These keys leave you in a field while you type.
   Elsewhere, `/` goes to the Queue filter.
@@ -1388,8 +1398,10 @@ If the browser blocks notifications or does not support them, Preferences shows 
 the page. Browsers without `window.pushManager` keep the in-page notifications. Click a notification to focus the Board
 window and open the matching **Needs you** filter, **Live Floor › Release**, **Live Floor › Push & Checks**, or **Terminal**.
 
-Under **Notifications**, **Set up on iPhone** lists the steps to open the Board as a trusted home-screen app on an
-iPhone:
+Under **Notifications**, **Set up on iPhone** adapts to how you reach the Board:
+
+- On a `*.ts.net` address, or when Tailscale remote access is turned on, select **Set up on iPhone** to open **Account & Security › Remote access** and pair your iPhone without installing a certificate profile.
+- When Tailscale remote access is off, **Set up on iPhone** lists the steps to open the Board as a trusted home-screen app over `.local`:
 
 1. Open the Board by its `.local` name.
 2. Select **Get certificate** to download the Board's public certificate.
@@ -1403,6 +1415,15 @@ key is never served. Trust covers this Mac's key, and you can remove the profile
 
 If the Board has an older certificate without `serverAuth`, the next start of the Board replaces it so iOS can trust
 it. Each browser will ask about the new certificate once.
+
+When you open a pairing link (`/login?pair=1#pair=...`) from **Remote access**, `/login` removes the `#pair=` code from
+the address bar before it redirects and waits for you to confirm before it uses the code:
+
+- In Safari on an iPhone or iPad, `/login` shows your 8-character code with **Copy code**, steps to tap **Share › Add to Home Screen › Add**, and **Just use Safari (skip push notifications)**.
+- When you open **Conveyor** from your iPhone or iPad Home Screen while signed out, `/login` opens the pairing code form first with **Trust this iPhone** (or **Trust this iPad**) and **Sign in with password instead**.
+- On Android, on a desktop browser, or after **Just use Safari**, `/login` shows **Trust this device?** with the computer name, an editable device name, **Trust this device**, and **Cancel**.
+- After pairing succeeds, `/login` shows a connected status, **Enable push notifications** (when the browser supports Web Push), and **Open Conveyor**.
+- If a pairing code is invalid, expired, or already used, `/login` shows a warning with **Enter a new code** and **Sign in with password**.
 
 The Board and Pulse use a WebSocket for live changes. You can keep several tabs open without making a click
 wait for a free HTTP connection.
@@ -1618,17 +1639,25 @@ On the right of the strip:
 - **Account** opens **Account & Security**. **Your account** holds your details, **Log out**, your trusted devices,
   the authenticator codes and **Change password**. With the codes on, **Re-enroll authenticator** starts a new setup, on a
   second click. Your codes in use work until the new setup is verified, and **Cancel** keeps them. **Turn off
-  authenticator codes** also ends a setup that is under way, and the setup goes off the page. An admin also has **Users (Admin)** and **No login on this
-  device**. On the machine the Board runs on, with no login, **Users** comes first. A change to another user, such as
+  authenticator codes** also ends a setup that is under way, and the setup goes off the page. An admin also has **Users (Admin)**, **No login on this
+  device**, and **Remote access**. On the machine the Board runs on, with no login, **Users** comes first. A change to another user, such as
   **Reset password** or the **Revoke** of one of their devices, needs a second click. A new setup link shows under
   **Add user** and under its user until the user sets a password with it, a newer link for that user replaces it, or
   Account reads a different signed-in account (including a recreated account with the same name). The last admin has no **Make
   member** and no **Remove**. The first click that turns **No login on this device** off puts the switch back on and
-  shows a warning: click it again to turn it off.
+  shows a warning: click it again to turn it off. **Remote access** sets up private Tailscale Serve HTTPS for other
+  devices. It checks Tailscale installation, sign-in, MagicDNS, HTTPS certificates, Linux operator permission, port 443
+  conflicts (with an opt-in port 8443 fallback), and public Funnel or raw `--tcp` exposure alerts (which suspend
+  pairing and show the command to turn them off). When connected, **+ Pair a device** opens a 3-step guide with app
+  download links and optional download QR codes, a one-time pairing QR code and 8-character code (with copy, countdown,
+  **New code**, and **Cancel**), Home Screen steps for iPhone and iPad, and a security note that states whether the
+  paired device gets terminal access. On this device with no users yet, pairing creates the first admin account inline;
+  with multiple users, **Pair as** picks the account; accounts with MFA ask for an authenticator or recovery code before
+  showing the QR. The trusted devices list lets an admin revoke paired devices.
 - **Preferences** holds the theme, the density, the time, the date, **Open at start** and **Notifications**. The panels have a fixed
   order and width.
 - **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock),
-  `/` (search test files in **File Explorer**, search Self-heals, or filter the Queue elsewhere),
+  `/` (search the open **Tests** view, search Self-heals, or filter the Queue elsewhere),
   `j` and `k` (step through Entries), `⌘K`, `t` (Dark or Light
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note says what `t` or `d` changed.
   It appears at the top right while the decision dock is visible and at the bottom right otherwise.
@@ -3292,7 +3321,8 @@ for the capability comparison table.
      and leave this section out of build and review fix prompts. **Stop a card's tests at the first
      failure** is On by default. On, a card's test step ends at its first failed case, and the step names the test
      files that did not run. Off, the step runs every case that it selects. A release runs every case with either
-     setting. A main-red fix card does not stop at its first failure, but it keeps off flaky cases and files that
+     setting. Conveyor turns off early stopping while main is red, for a main-red fix card, after GO and after a
+     last review that leaves no P0 or P1, but it keeps off flaky cases and files that
      passed before with the same inputs ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). **Run tests
      in the Test step only** is Off by default. On, the rules that a card's sessions get do not tell them to run
      tests. The rules say that the Test step runs the tests, and that a session reads the result of the last Test
@@ -3558,7 +3588,8 @@ changed by its cards must pass first, when the pack can run one test file at a t
 Beside the choices, the measure **Merged** shows the choice in force, such as "when Conveyor is idle".
 
 **Test before a push** is a switch per project, with buttons **Test before push On** and **Test before push Off**. On, before each push Conveyor runs the test files changed by the
-landings since the last push and those that failed in that push. A file that fails holds the push. Off, a push runs no test first, and the tab says
+landings since the last push, those that failed in that push, and (for cards without an issue that left their tests
+to the push) the test files linked to their changes. A file that fails holds the push. Off, a push runs no test first, and the tab says
 "off: a push runs no test first". While **Batch pushes after combined tests** is on, its tests still run before each
 push, and the tab says "off: Batch pushes after combined tests is On, so its tests still run before each push". The switch shows the pack's `push.check` (on in a new project) until you change it
 here. Your change goes in the control record and wins over the pack
@@ -3580,7 +3611,8 @@ and the push line names the landing that broke it. If the file failed before tho
 that and names no landing. While the switch is on, the tab says "on: the tests run even when
 Test before a push is Off, and a file that fails holds every card". Below the switch, **After N landings** makes the
 run due when that many landings are not pushed, and **At** makes it due at a time in your time zone. **Changed files** runs
-the test files changed by the landings and those that failed in the last push, and **All files** runs every test file of main
+the test files changed by the landings, those that failed in the last push, and (for cards without an issue that left
+their tests to the push) the test files linked to their changes; **All files** runs every test file of main
 ([Which tests a card runs](configuration.md#which-tests-a-card-runs)).
 
 **Lint check** is a switch per project, On by default. On, the pack's lint commands run on each card's change before
@@ -4184,7 +4216,8 @@ commands name, runs the whole suite ([Releases](releases.md)).
 
 **Push now**, beside Push landed, pushes the landed commits at once, with no full test run. Click it, then click again.
 It pushes main as Conveyor does after each card when the rule is On. When **Test before a push** or **Batch pushes
-after combined tests** is On, the test files changed by the landings and those that failed in the last push run first.
+after combined tests** is On, the test files changed by the landings and those that failed in the last push run first
+(along with linked test files for cards without an issue that left their tests to the push).
 With batching on and `pushbatchtests` set to `all`,
 every test file of the commit runs except the runners of the whole suite. The batch checks follow the tests.
 Then the push goes through the project's pre-push hook. If a test file or the hook fails, nothing is pushed and the
@@ -5479,8 +5512,9 @@ shows no answer when it works, and shows a refusal beside the button.
 The Board waits up to 60 seconds for the history or a run. If the read fails, the Board says why and keeps
 the last figures it read. Select **Try again** to repeat the read. If Conveyor cannot read the control
 record, you can still see past runs. The seat defaults and the weekly guard threshold are unavailable.
-If the Board took a snapshot while the record was unreadable, history checks both guards again
-as soon as you open it after the repair.
+If the Board already read history while the record was unreadable, returning from another tab before the next
+snapshot keeps that cached answer. Reload the page, or wait for a snapshot that changes the guard, run or runs key,
+to check both guards again.
 
 **Versions & Drift** loads the steps and commits automatically. It calls no model.
 **Compare** asks for readings only for the flipped tasks it shows (up to 12). It calls the model once for each
@@ -5874,7 +5908,8 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   tile and section read all 30-day harm entries (from both dropped and re-listed expired marks). In Dropped History,
   **Reason** shows a chip (expired, dropped by you, moved up to harm in red, or fixed on main in green) and
   **Issue / Card** shows the issue link, such as #77, or a card ID with no link. The card is the one filed for
-  the entry or the one that fixed it. Each row shows the file and line. Expand the finding to read the judge's reason
+  the entry or the one that fixed it. When neither is set (such as an expired entry with no filed or fixing card),
+  it shows `from` and the issue or card where the entry was found. Each row shows the file and line. Expand the finding to read the judge's reason
   and the proof. An entry that a check dropped shows "Fixed on main · check of <date>" and the second reader's reason,
   such as Sonnet's.
   An entry that a landed card fixed does not, also when a check marked it before.

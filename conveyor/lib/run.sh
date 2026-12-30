@@ -355,7 +355,7 @@ pickcontrol() {
   # The guard reads the account the next card will use (a record that does not read keeps the last one read).
   local guardrow='' binding=''
   pct=''
-  if [ -n "$guard" ]; then
+  if [ -n "$guard" ] || { [ -n "$ctl" ] && poolhas "$ctl"; }; then
     guardrow=$(guardread "$ctl" ask)
     pct=$guardrow
     binding=$(jq -r '"\(.window) \(.account)"' <<<"$guardrow")
@@ -726,7 +726,7 @@ turneligible() {
   local latest
   if [ "$building" -ge "$cap" ] && [ "$cap" -gt 0 ]; then latest=$(ctl) || latest=''; fi
   asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${latest:-}" "$building" "$cap" "${t:-}"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ] && [ -z "$bhold" ]; then
-    if apifresh || ! healsonce; then waits=1
+    if apifresh || acctqueueblocked "${ctl:-}" || ! healsonce; then waits=1
     elif [ "$ask" = running ] && ghwait >/dev/null; then waits=1 ghblocked=1
     elif [ "$ask" != running ]; then asking=1
     else
@@ -752,7 +752,7 @@ turneligible() {
   fi
   # The accounts of the seats the record keeps for an open issue (`control card`) are asked for too, outside the lock:
   # pick holds that issue's card alone while one is at the guard (cardheld(), lib/pick.sh); the queue goes on.
-  [ "$asking" != 1 ] || [ "$ask" != running ] || [ -z "$guard" ] || [ -z "$issues" ] \
+  [ "$asking" != 1 ] || [ "$ask" != running ] || { [ -z "$guard" ] && ! poolhas "$ctl"; } || [ -z "$issues" ] \
     || for n in $(seatissues "$ctl" "$issues"); do
       guardclock "$(SEATCARD=$n guardread "$ctl" ask)"
     done
@@ -919,7 +919,7 @@ runlock() {
   resumeactions
 }
 runaccel() {
-  [ ! -f "$HERE/tools/sh-accel/load.sh" ] || . "$HERE/tools/sh-accel/load.sh" --startup
+  [ ! -f "$HERE/tools/sh-accel/load.sh" ] || . "$HERE/tools/sh-accel/load.sh" --startup "${CONVEYOR_TEST_CASE_ID:+--test-cmds}"
 }
 run() { # [max-cards] [serve]
   # Otherwise cardrun can unset our local and expose the socket inherited across exec.

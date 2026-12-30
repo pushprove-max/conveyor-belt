@@ -18,7 +18,7 @@ startonce() { # <issue, or the card id of a main-red fix card or of a card with 
 }
 # What a check session runs on (startcheck()) for a session that never began its work (nostart()): the CLI and model
 # its seat is set to now, so one the owner changed after the block is the one checked, on the account it ran on (none
-# for a CLI that is not claude), with an OpenCode seat's effort (its variant: one OpenCode refused stays blocked). Fails when the seat is set to none.
+# for a CLI other than claude or codex), with an OpenCode seat's effort (its variant: one OpenCode refused stays blocked). Fails when the seat is set to none.
 # The seat is <issue>'s own when it has one (SEATCARD, seat()), as the card's session ran on it. Bug: the project's seat
 # was read, so an issue set to an effort OpenCode refused was checked with none and put back to fail again.
 startnow() { # <{seat, cli, model, account}> [<issue, or the card id of a main-red fix card>]
@@ -30,7 +30,7 @@ startnow() { # <{seat, cli, model, account}> [<issue, or the card id of a main-r
   # A fix or testFix seat takes the builder's route, as its session does.
   local p=$r; case $r in fix | testFix) p=builder ;; esac
   [ "$a" != codex ] || m=$(PROXY_ROLE=$p codexmodel "$m") || return 1
-  jq -c --arg c "$a" --arg m "$m" --arg e "$e" '{seat, cli: $c, model: $m, account: (if $c == "claude" then .account // "" else "" end)} + (if $c == "opencode" and $e != "" and $e != "null" then {effort: $e} else {} end)' <<<"$1"
+  jq -c --arg c "$a" --arg m "$m" --arg e "$e" '{seat, cli: $c, model: $m, account: (if $c == "claude" or $c == "codex" then .account // "" else "" end)} + (if $c == "opencode" and $e != "" and $e != "null" then {effort: $e} else {} end)' <<<"$1"
 }
 # A check session: the CLI, model and account startnow() gives, asked for one word in an empty folder, under 120 s, with no project settings, on its seat's route. Succeeds when it ends well (exit 0). OpenCode and agy run read-only as an ask does (askmodel()): ocrun() at the effort startnow() gives (none without one), its session then deleted (ocpurge()); agy's agyro() after agyready <folder> readonly, whose failure fails the check.
 startcheck() { # <{seat, cli, model, account[, effort]}>
@@ -42,7 +42,7 @@ startcheck() { # <{seat, cli, model, account[, effort]}>
   case $cli in
     claude) (cd "$d" && a=$(acctenv "$a") && proxyenv && cacheenv && acctrun "$a" bare && claudebare "$d" \
       && exec timeout --kill-after=10 120 claude -p --model "$m" "${CLAUDE_ARGS[@]}" --no-session-persistence <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
-    codex) (cd "$d" && codexargs && codexsb read-only sandbox && exec timeout --kill-after=10 120 codex exec --skip-git-repo-check "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$m" - <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
+    codex) (cd "$d" && CXACCT=$a cxcardargs "" "$a" && codexsb read-only sandbox && exec timeout --kill-after=10 120 codex exec --skip-git-repo-check "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$m" - <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
     opencode) (REVIEW_TIMEOUT=120 ocrun "$d" "$m" "$e" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-); rc=$?; ocpurge "$d"; (exit "$rc") ;;
     antigravity) agyready "$d" readonly >/dev/null && (REVIEW_TIMEOUT=120 agyro "$d" "$m" "" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
     *) false ;;

@@ -47,7 +47,7 @@ healsrejudge() {
   : > "$w/answers"
   mapfile -t x < <(SEATCARD='' cardaccts "$(ctl 2>/dev/null)")
   # shellcheck disable=SC2034 # ACCT and RACCT are read by judgecall() in lib/review.sh: the accounts a card started now would use
-  ACCT=${x[0]-} RACCT=${x[1]-}
+  ACCT=${x[0]-}; if [ -n "${x[1]+x}" ]; then RACCT=${x[1]}; else unset RACCT; fi
   git -C "$MAIN" worktree add -q --detach "$w/wt" >/dev/null 2>&1 || rc=1
   for ((i = 0; rc == 0 && i < n; i += HEALSREJUDGEMAX)); do
     rm -f "$w/wt.judge"
@@ -295,7 +295,7 @@ healsfixedask() { # <w> <commit>
   n=$(jq '.ask | length' "$w/pick") || return 1
   mapfile -t x < <(SEATCARD='' cardaccts "$(ctl 2>/dev/null)")
   # shellcheck disable=SC2034 # ACCT and RACCT are read by judgecall() in lib/review.sh: the accounts a card started now would use
-  ACCT=${x[0]-} RACCT=${x[1]-}
+  ACCT=${x[0]-}; if [ -n "${x[1]+x}" ]; then RACCT=${x[1]}; else unset RACCT; fi
   git -C "$MAIN" worktree add -q --detach "$w/wt" "$2" >/dev/null 2>&1 || return 1
   for ((i = 0; rc == 0 && i < n; i += HEALSREJUDGEMAX)); do
     rm -f "$w/wt.judge"

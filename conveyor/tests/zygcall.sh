@@ -13,8 +13,9 @@ if [[ ${OSTYPE:-} == linux* ]] && [ -f "$SRC/../.conveyor/project.json" ] \
   . "$SRC/tools/sh-accel/load.sh" --test-cmds
   if type zygote_serve > /dev/null 2>&1; then
     # Keep <ZYG_DIR>/<slot>.sock.stdb within Linux's 107-byte AF_UNIX sun_path limit under long TMPDIRs.
+    # Keep the slot's preload directory and call files in $T/zyg so test-share.sh measures and removes them.
     if [ "${#T}" -le 88 ]; then mkdir -p "$T/zyg" && ZYG_DIR=$T/zyg
-    else ZYG_DIR=$(mktemp -d /tmp/zyg.XXXXXX); fi
+    else mkdir -p "$T/zyg" && ZYG_DIR=$(mktemp -d /tmp/zyg.XXXXXX); fi
     [ -n "$ZYG_DIR" ] && ZYG_ON=1 ZYG_SRC=$SRC
   fi
   # The python3 the slots' state daemons run (zyg_stdb), and the clock ticks a second of /proc's CPU times (zyg_ticks,
@@ -35,14 +36,14 @@ ZYG_LOOP=' run control state-dir snapshot check cards health plan planissues ret
 # runner. Exports its socket to the case (CONVEYOR_ZYGOTE); one that does not start says why and leaves the slot's
 # cases on the real engine.
 zyg_up() {
-  local s=$ZYG_DIR/$SLOT_K.sock x f rc=''
+  local s=$ZYG_DIR/$SLOT_K.sock pd=$T/zyg/$SLOT_K.sock.preload x f rc=''
   [ -n "$ZYG_ON" ] || return 0
   if ! { [ -S "$s" ] && read -r x < "$s.pid" && kill -0 "$x"; } 2>/dev/null; then
     rm -f "$s.ready" && mkfifo "$s.ready" && { exec {f}<> "$s.ready"; } || return 0
     set -m
     ( for x in /dev/fd/*; do x=${x##*/}; [ "$x" -le 2 ] 2>/dev/null || eval "exec $x>&-" 2>/dev/null; done
       echo "$BASHPID" > "$s.pid"
-      exec bash -c '. "$0"' "$SRC/tests/zygote.sh" "$s" "$$" "$s.ready" "$SRC" "$(printf '%4096s' '')" ) < /dev/null >> "$s.log" 2>&1 &
+      ZYG_PRELOAD_DIR=$pd exec bash -c '. "$0"' "$SRC/tests/zygote.sh" "$s" "$$" "$s.ready" "$SRC" "$(printf '%4096s' '')" ) < /dev/null >> "$s.log" 2>&1 &
     set +m; disown "$!"
     read -r -t 60 -u "$f" rc; exec {f}<&-; rm -f "$s.ready"
     [ "$rc" = 0 ] || { echo "note: the Zygote of test slot $SLOT_K did not start, so its cases run the real engine: $(tail -n 3 "$s.log")" >&2; return 0; }
@@ -96,7 +97,9 @@ zyg_load_pf() { # <preload dir>
 # BASH_ENV sourced, the case's descriptors and process group, a $$ and command line of its own, and the Zygote's
 # state daemon (zyg_stdb).
 zyg_loop() { # <command> [<argument>...]
-  local zq=${CONVEYOR_ZYGOTE%/*}/q.$BASHPID.${EPOCHREALTIME//[!0-9]/} zr pre='' hdr='# zyg:full' entry=$SRC/conveyor.sh zn zf=()
+  local zqdir=${CONVEYOR_ZYGOTE%/*} zq zr pre='' hdr='# zyg:full' entry=$SRC/conveyor.sh zn zf=()
+  [ "$zqdir" != "${ZYG_DIR:-}" ] || [ -z "${T:-}" ] || zqdir=$T/zyg
+  zq=$zqdir/q.$BASHPID.${EPOCHREALTIME//[!0-9]/}
   if [ "$SRC" = "${ZYG_SRC:-}" ] && [ -z "${CONVEYOR_SETUP_KEYS+x}${CONVEYOR_UNDOES+x}" ] \
     && [ -s "$CONVEYOR_ZYGOTE.preload/fns" ] && [ -f "$CONVEYOR_ZYGOTE.preload/conveyor.sh" ]; then
     pre=$CONVEYOR_ZYGOTE.preload hdr='# zyg:loop' entry=$pre/conveyor.sh
@@ -125,7 +128,9 @@ zyg_loop() { # <command> [<argument>...]
 # case that reads the state.db on disk sets CONVEYOR_STDB_DIRECT=1).
 zyg_fx() { # <commands>
   if [ "$SRC" != "${ZYG_SRC:-}" ]; then ( fx_load "$1" ); return; fi
-  local zq=${CONVEYOR_ZYGOTE%/*}/q.$BASHPID.${EPOCHREALTIME//[!0-9]/} zr zn zl=() zv=() zf=() pre='' hdr='# zyg:full'
+  local zqdir=${CONVEYOR_ZYGOTE%/*} zq zr zn zl=() zv=() zf=() pre='' hdr='# zyg:full'
+  [ "$zqdir" != "${ZYG_DIR:-}" ] || [ -z "${T:-}" ] || zqdir=$T/zyg
+  zq=$zqdir/q.$BASHPID.${EPOCHREALTIME//[!0-9]/}
   if [ -z "${CONVEYOR_SETUP_KEYS+x}${CONVEYOR_UNDOES+x}" ] && [ -s "$CONVEYOR_ZYGOTE.preload/fns" ] && [ -f "$CONVEYOR_ZYGOTE.preload/run-top.sh" ]; then
     pre=$CONVEYOR_ZYGOTE.preload
     hdr='# zyg:fx'

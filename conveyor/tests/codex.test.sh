@@ -114,7 +114,7 @@ echo '{"type":"thread.started","thread_id":"th-3"}'
 echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":1}}'
 EOF
   fx_in 'cardsettings "$FXWT.settings" && session "$FXWT" "Build issue 7."'; [ "$RC" = 0 ] || fail "the Codex build session exited $RC: $(cat "$T/$CASE/run.out")"
-  [ "$(grep -Ev '^hooks\.(PreToolUse|Stop)=' "$STUB/cx-args")" = "$(printf '%s\n' exec --json "${CXSBARGS[@]}" -C "$wt" --add-dir "$T/$CASE/slots" --add-dir "$wt.shots.d" --add-dir "$wt.briefs" -c 'notify=[]' -m cx-1 -c 'model_reasoning_effort="medium"' \
+  [ "$(grep -Ev '^hooks\.(PreToolUse|Stop)=' "$STUB/cx-args")" = "$(printf '%s\n' exec --json "${CXSBARGS[@]}" -C "$wt" --add-dir "$T/$CASE/slots" --add-dir "$wt.shots.d" --add-dir "$wt.briefs" -c 'notify=[]' -c cli_auth_credentials_store=file -m cx-1 -c 'model_reasoning_effort="medium"' \
       -c 'web_search="disabled"' -c model_auto_compact_token_limit=240000 \
       --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c -c -)" ] && [ "$(cat "$STUB/cx-pwd")" = "$wt" ] && [ "$(cat "$STUB/cx-brief")" = 'Build issue 7.' ] \
     || fail "Codex was not run on the model, in the worktree, writing in it, /tmp, \$TMPDIR, the test slots folder and the card's briefs folder, with hooks on, no terminal for its commands and the prompt: $(cat "$STUB/cx-args" "$STUB/cx-pwd" "$STUB/cx-brief")"
@@ -380,8 +380,9 @@ t_codexmcpjudge() {
   [ "$(cat "$STUB/mcp-home")" = "$XDG_DATA_HOME/conveyor/codex" ] || fail "the judge loaded the user's Codex home"
   echo '{"ok":1}' > "$STUB/codex-answer"; seatset model cx-1 codex; rm -f "$STUB/mcp-args"
   engine_once 'd=$(mktemp -d) && askmodel "$d" 60 low "" question' > "$T/$CASE/run.out" 2>&1
-  mcpcheck 'askmodel <folder> 60 low "" question, on the Codex builder cx-1' node_repl serena web
-  argcheck 'askmodel <folder> 60 low "" question, on the Codex builder cx-1' "$CXNOWEB" "$CXREVIEWER"
+  mcpcheck 'askmodel <folder> 60 low "" question, on the Codex builder cx-1'
+  [ "$(cat "$STUB/mcp-home")" = "$XDG_DATA_HOME/conveyor/codex" ] || fail "askmodel loaded the user's Codex home"
+  argcheck 'askmodel <folder> 60 low "" question, on the Codex builder cx-1' "$CXNOWEB" "$CXREVIEWER" 'cli_auth_credentials_store=file'
 }
 # Bug (#1824): a session through the Codex proxy (codexProxy, kind proxy) keeps the proxy's provider settings and gets
 # the same MCP shutoff after them (bug: the proxy route could drop it while every login-route case passed).
@@ -404,7 +405,7 @@ t_codexiso() {
   fx_in 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && mkdir -p "$w/.codex" && printf "%s\n" "[mcp_servers.proj]" "command = \"p\"" > "$w/.codex/config.toml" && codexreview "$w" brief instructions m low'
   [ "$(cat "$STUB/mcp-home")" = "$XDG_DATA_HOME/conveyor/codex" ] || fail "the review loaded the user's Codex home"
   local a; a=" $(tr '\n' ' ' < "$STUB/mcp-args" 2>/dev/null)"
-  [[ $a == *' -c notify=[] --ignore-user-config --ignore-rules --disable plugins --disable skill_search -c skills.include_instructions=false -c skills.bundled.enabled=false -c model_provider="conveyor-openai" -c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = 60000} -c mcp_servers.proj.command="true" -c mcp_servers.proj.enabled=false -m m '* ]] \
+  [[ $a == *' -c notify=[] -c cli_auth_credentials_store=file --ignore-user-config --ignore-rules --disable plugins --disable skill_search -c skills.include_instructions=false -c skills.bundled.enabled=false -c model_provider="conveyor-openai" -c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = 60000} -c mcp_servers.proj.command="true" -c mcp_servers.proj.enabled=false -m m '* ]] \
     && [[ $a != *node_repl* && $a != *mcp_servers.web* && $a != *mcp_servers.serena* ]] \
     || fail "codexreview <worktree with .codex/config.toml of the server proj> brief instructions m low, on a Codex with --ignore-user-config, --ignore-rules and the features plugins and skill_search, did not isolate codex with proj off: $a $(cat "$T/$CASE/run.out")"
 }
@@ -420,9 +421,9 @@ t_codexisocache() {
   fx_in 'cd "$(mktemp -d)" && (codexargs) && (codexargs) && codexargs && echo "${CODEX_PX[*]}" && touch -t 200101010000 "$T/$CASE/codex-real" && PROXY_ROLE=reviewer codexargs && echo "${CODEX_PX[*]}"'
   [ "$(tr '\n' ' ' < "$STUB/caps-calls")" = 'help features help features ' ] \
     || fail "codexargs in two subshells and then once, then once after the file the codex link leads to changed, did not read exec --help and features list once each time: $(cat "$STUB/caps-calls") $(cat "$T/$CASE/run.out")"
-  [ "$(sed -n 1p "$T/$CASE/run.out")" = '-c notify=[] --ignore-user-config --ignore-rules -c skills.include_instructions=false -c skills.bundled.enabled=false -c model_provider="conveyor-openai" -c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = 60000}' ] \
+  [ "$(sed -n 1p "$T/$CASE/run.out")" = '-c notify=[] -c cli_auth_credentials_store=file --ignore-user-config --ignore-rules -c skills.include_instructions=false -c skills.bundled.enabled=false -c model_provider="conveyor-openai" -c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = 60000}' ] \
     || fail "codexargs, on a Codex whose features list has plugins removed and no skill_search, gave other settings: $(cat "$T/$CASE/run.out")"
-  [ "$(sed -n 2p "$T/$CASE/run.out")" = '-c model_provider="conveyor-proxy" -c model_providers.conveyor-proxy={name = "conveyor-proxy", base_url = "http://127.0.0.1:9/v1", env_key = "CONVEYOR_PROXY_NOKEY", wire_api = "responses", stream_idle_timeout_ms = 60000} -c notify=[] --ignore-user-config --ignore-rules -c skills.include_instructions=false -c skills.bundled.enabled=false' ] \
+  [ "$(sed -n 2p "$T/$CASE/run.out")" = '-c model_provider="conveyor-proxy" -c model_providers.conveyor-proxy={name = "conveyor-proxy", base_url = "http://127.0.0.1:9/v1", env_key = "CONVEYOR_PROXY_NOKEY", wire_api = "responses", stream_idle_timeout_ms = 60000} -c notify=[] -c cli_auth_credentials_store=file --ignore-user-config --ignore-rules -c skills.include_instructions=false -c skills.bundled.enabled=false' ] \
     || fail "PROXY_ROLE=reviewer codexargs, with codexProxy of kind proxy for the reviewer, did not keep the proxy's provider with a 60 s stream idle limit alone: $(cat "$T/$CASE/run.out")"
 }
 # Bug (#2162): a Codex that reads no config.toml in a session runs on its own login there, while model resolution

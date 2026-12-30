@@ -15,6 +15,24 @@ if [ "${4:-}" = show-option ]; then
   [ -f "$state_dir/${1:-}" ] && cat "$state_dir/${1:-}"
   exit 0
 fi
+if [ "${4:-}" = display-message ]; then
+  shift 4
+  [ "${1:-}" = -p ] && shift
+  [ "${1:-}" = -t ] && shift 2
+  fmt=${1:-}
+  if [[ $fmt == *'#{pane_pid}'* ]]; then
+    ppid_val=${TERM_STATE_TEST_PANE_PID:-}
+    [ -z "$ppid_val" ] && [ -f "$state_dir/pane_pid" ] && ppid_val=$(cat "$state_dir/pane_pid")
+    cli_val=''
+    [ -f "$state_dir/@conveyor_cli" ] && cli_val=$(cat "$state_dir/@conveyor_cli")
+    if [[ $fmt == *'#{@conveyor_cli}'* ]]; then
+      printf '%s\t%s\n' "$ppid_val" "$cli_val"
+    else
+      printf '%s\n' "$ppid_val"
+    fi
+    exit 0
+  fi
+fi
 {
   printf 'CALL\nTMUX=%s\n' "${TMUX-<unset>}"
   for a in "$@"; do printf 'ARG:%s\n' "$a"; done

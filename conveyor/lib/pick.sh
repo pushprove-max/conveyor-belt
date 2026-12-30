@@ -171,7 +171,8 @@ roomed() { # <machine settings>; under the machine lock: prints why not, else ta
 # no seats of its own is never held here:
 # the loop's guard reads the project's seats.
 cardheld() { # <control record> <issue>
-  jq -e --arg n "$2" '(.guard // .guard5h) != null and (.cards // {} | has($n))' <<<"${1:-null}" >/dev/null 2>&1 || return 1
+  ! acctseatblocked "$1" "$2" || return 0
+  jq -e --arg n "$2" '((.guard // .guard5h) != null or (.accountOrder.claude | type == "array")) and (.cards // {} | has($n))' <<<"${1:-null}" >/dev/null 2>&1 || return 1
   [ "$(state "$(pauselift "$1")" "$(SEATCARD=$2 guardread "$1")")" = "paused by guard" ] # a pause a red release lifts (pauselift(), lib/relfix.sh) holds its fix cards to their seats' guard
 }
 # With the cap reached and no commit from run.sh redfix(): the test files the loop's own cards that wait for main (live
@@ -494,6 +495,7 @@ depsback() { # <card> <issue> <worktree> [<judge line fields>]
   block "$1" "$2" "$3" "$why"; return 1
 }
 # The release limit's fix list reads each issue the owner released by the text of the yes: relfixtexts() and relkept(). relyes() there adds the owner's `Visible change approved:` lines since the release to relbody()'s kept text.
+declare -F acctseatblocked >/dev/null || . "${BASH_SOURCE[0]%/*}/accounts.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/relfix.sh" && . "${BASH_SOURCE[0]%/*}/benefit.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/splithelpers.sh" || return 1
 # The server assigns a lane from the loop's running cards. The picked line records the kind and any assigned lane.
@@ -573,7 +575,7 @@ turnpicks() {
     [ "$r" != 0 ] || { cardsbusy || break; RUNNING=$inuse; turnsay; }
     f=$(ctl 2>/dev/null) || f=''; k=$(jq -r --argjson d "$CAP0" '.cap // $d' <<<"$f" 2>/dev/null) && [ -n "$k" ] && cap=$k
     [ -z "${lim:-}" ] || [ "$cap" -le "$lim" ] || cap=$lim
-    [ "$building" -lt "$cap" ] || { TURNEND=full; break; }; ! apifresh || { TURNEND=api; break; }
+    [ "$building" -lt "$cap" ] || { TURNEND=full; break; }; { ! apifresh && ! acctqueueblocked "${f:-${ctl:-}}" "${issues:-}"; } || { TURNEND=api; break; }
     stdbkeeps || break
     [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || ! relunder || { TURNEND=wake; break; }
     [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || woke=1

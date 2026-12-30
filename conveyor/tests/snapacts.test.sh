@@ -425,6 +425,45 @@ t_snapftclosed() {
   jq -e '[.fullTest.last.cases[] | {case, closed: (.closed // false)}]
     == [{case:"u",closed:true},{case:"p",closed:true},{case:"o",closed:true},{case:"i",closed:false}]' <<<"$s" >/dev/null \
     || fail "kept snapshot lost landing after push: $(jq -c '.fullTest.last.cases' <<<"$s")"
+  # Bug it catches (self-heals hd6801bf21c67): closing a picked fix card moved its closed line to archive/ended.jsonl;
+  # kept reads only searched live cards.jsonl and showed the archived closed card as open.
+  local archcard=c20261229T000006-belt-0 archrun=c20261229T000007-belt-0
+  jq -cn --arg p "$picked" --arg r "$run" --arg o "$open" --arg l "$landrun" --arg a "$archcard" --arg ar "$archrun" \
+    '{cards: [{id:$p, card:$r}, {id:$o, card:$l}, {id:$a, card:$ar}]}' > "$ST/testactions/cards.json"
+  mkdir -p "$ST/archive"
+  jq -cn --arg c "$archrun" --arg t "$now" '{card:$c,issue:0,step:"closed",time:$t,reason:"archived"}' >> "$ST/archive/ended.jsonl"
+  keptsnap "$(jq -cn --arg a "$archcard" '
+    {fullTest:{command:true,last:{kind:"run",state:"failed",time:"2026-12-29T00:00:00Z",started:"2026-12-29T00:00:00Z",sha:"aaa1",cases:[
+      {case:"a",verdict:"fix",issue:null,card:$a}
+    ]}},needsYou:{blocked:[],waiting:[],heldCards:[],covered:[]},belt:[],health:{}}')"
+  cp -p "$ST/snapshot.json" "$ST/snapshot.live.json" || fail "could not copy kept live snapshot"
+  snapback
+  s=$(CONVEYOR_SNAPWHY=kept loop snapshot --live) || fail "kept read with archived closed card failed"
+  jq -e '[.fullTest.last.cases[] | {case, closed: (.closed // false)}] == [{case:"a",closed:true}]' <<<"$s" >/dev/null \
+    || fail "kept snapshot missed archived closed fix card in archive/ended.jsonl: $(jq -c '.fullTest.last.cases' <<<"$s")"
+  # Bug it catches (self-heals hca5feb1b9de6): snapshot.sh must not apply ftCases from run A onto run B after a
+  # concurrent refresh replaces snapshot.live.json between acts.py reading run A and snapshot.sh opening $KEPT.
+  # Force the race by replacing snapshot.live.json with run B as soon as the real pylib.snapshot.acts call finishes.
+  local runB pybin
+  pybin=$(type -P python3) || fail "python3 not found"
+  runB=$(jq -cn '{fullTest:{command:true,last:{kind:"run",state:"failed",time:"2026-12-29T01:00:00Z",started:"2026-12-29T01:00:00Z",sha:"bbb2",cases:[{case:"fromB",verdict:"fix"}]}},needsYou:{blocked:[],waiting:[],heldCards:[],covered:[]},belt:[],health:{}}')
+  mkdir -p "$T/$CASE/racebin"
+  cat > "$T/$CASE/racebin/python3" <<EOF
+#!/usr/bin/env bash
+"$pybin" "\$@"
+rc=\$?
+if [ "\$rc" = 0 ] && [[ " \$* " == *" pylib.snapshot.acts "* ]]; then
+  printf '%s\n' ${runB@Q} > "\$RACE_KEPT"
+fi
+exit "\$rc"
+EOF
+  chmod +x "$T/$CASE/racebin/python3"
+  rm -f "$ST/snapshot.live.json.acts"
+  # No Zygote (ZYG_LOOP empty) so our PATH wrapper runs for pylib.snapshot.acts inside real snapshot.sh.
+  s=$(PATH="$T/$CASE/racebin:$PATH" RACE_KEPT="$ST/snapshot.live.json" CONVEYOR_SNAPWHY=kept ZYG_LOOP='' loop snapshot --live) \
+    || fail "kept read across concurrent refresh failed"
+  jq -e '.fullTest.last.cases == [{case:"fromB",verdict:"fix"}]' <<<"$s" >/dev/null \
+    || fail "ftCases from run A overwrote run B: $(jq -c '.fullTest.last' <<<"$s")"
 }
 
 # Bug it catches (review F2 / E2 / E7 / E8): with no Git remote, pushes() and views.sh walked all of main (or

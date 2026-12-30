@@ -529,13 +529,30 @@ def endedrows(changed, st, kept, now, args):
                                 **health.pushfailures(changed, pending)}, names)
     health.pushtitles(current, changed, old, previous)
     ft_cards = ftcards(f)
-    cases = g(kept, "fullTest", "last", "cases")
-    ft_cases = parts.mark_cases(cases, cards=ft_cards, card_lines=changed) if isinstance(cases, list) and ft_cards is not None else None
+    ft_last = g(kept, "fullTest", "last")
+    cases = ft_last.get("cases") if isinstance(ft_last, dict) else None
+    ft_cases = None
+    if isinstance(cases, list) and ft_cards is not None:
+        ft_lines = changed
+        if any(
+            isinstance(c, dict)
+            and not (isinstance(c.get("issue"), int) and not isinstance(c.get("issue"), bool) and c.get("issue") > 0)
+            and isinstance(c.get("card"), str) and c["card"].strip()
+            for c in cases
+        ):
+            from ..views import records as read_records
+            try:
+                with open(os.path.join(f.st, "archive", "ended.jsonl"), "rb") as ef:
+                    ft_lines = read_records(ef.read()) + changed
+            except FileNotFoundError:
+                pass
+        ft_cases = parts.mark_cases(cases, cards=ft_cards, card_lines=ft_lines)
     from .snapneeds import pushitem
     _, yes, lintyes = f.names()
     result = {"pushNow": current, "pushRows": pushitem({**current, **ctx}, ctl, (yes, lintyes))}
     if ft_cases is not None and ft_cases != cases:
         result["ftCases"] = ft_cases
+        result["ftRun"] = {k: ft_last.get(k) for k in ("time", "started", "sha", "id")}
     if not now.get("ended"):
         return result
     wait = closewait(f)

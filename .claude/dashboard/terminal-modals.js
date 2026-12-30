@@ -29,12 +29,12 @@
   const NEW_LANE_KINDS = new Set(['lane-fast', 'lane-research']);
   const POLICY_MODE_LABELS = Object.freeze({
     off: 'Off',
-    local: 'Local (loopback only)',
+    local: 'Local',
     'admin-mfa': 'Remote (admin + authenticator)',
   });
   const POLICY_MODE_NOTES = Object.freeze({
     off: 'Disables browser terminals, revokes active unlock grants, and hides the Terminal link on the Board.',
-    local: 'Allows loopback access on this machine only. Remote hosts cannot open terminals.',
+    local: 'Allows signed-in Board admins locally and remotely, plus No login on this device on loopback when no non-admin session is active.',
     'admin-mfa': 'Allows remote HTTPS access on the exact origin below. Requires a named admin session and a fresh authenticator code.',
   });
 

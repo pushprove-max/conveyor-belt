@@ -26,7 +26,8 @@ TERM_TMUX_LIST_FMT = (
     '#{socket_path}\t#{pane_dead}\t#{pane_dead_status}\t#{@conveyor_mode}\t'
     '#{@conveyor_agent_state}\t#{@conveyor_agent_detail}\t#{@conveyor_agent_at}\t'
     '#{pane_current_command}\t#{window_activity}\t#{window_width}\t#{window_height}\t'
-    '#{@conveyor_agent_done_at}\t#{@conveyor_agent_note}'
+    '#{@conveyor_agent_done_at}\t#{@conveyor_agent_note}\t'
+    '#{@conveyor_model}\t#{@conveyor_effort}'
 )
 TERM_TMUX_PANES_STATE_FMT = (
     '#{session_name}\t#{pane_dead}\t#{pane_id}\t#{pane_index}\t#{window_active}\t#{pane_active}\t'
@@ -47,12 +48,78 @@ _AGENT_KEYS = ('agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'ag
 _ANSI_RE = re.compile(r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]')
 _UNSAFE_TEXT_RE = re.compile(r'[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]')
 _SHELL_COMMAND = re.compile(r'-?(?:sh|bash|zsh|fish|dash|ksh|tcsh|csh)')
+TERM_CLI_BINARY = {
+    'claude': 'claude',
+    'codex': 'codex',
+    'opencode': 'opencode',
+    'antigravity': 'agy',
+}
+TERM_PANE_PS_ARGV = ('ps', '-A', '-ww', '-o', 'pid=', '-o', 'ppid=', '-o', 'pgid=', '-o', 'tpgid=', '-o', 'stat=', '-o', 'comm=')
 _PERMISSION = re.compile(r'\b(?:Allow once|Allow always|Yes, allow|Yes, proceed|Press enter to confirm or esc to cancel)\b'
                          r'|\bDo you want to proceed\?')
 _PROMPT = re.compile(r'\[Y/n\]|\[y/N\]|\(y/n\)|\b(?:Esc to cancel|Enter to confirm|Press Enter to continue|Take over / Leave it)\b')
 _WAIT_TARGETS = frozenset({'idle', 'waiting', 'done', 'exit'})
 _WAIT_INTERVAL_SEC = 1.0
 _BATCH_TIMEOUT_SEC = 2.0
+
+
+def pane_cli_matches(comm, cli):
+    """Whether a ps comm value matches the executable name for a managed session CLI."""
+    if not isinstance(comm, str) or not comm or cli not in TERM_CLI_BINARY:
+        return False
+    name = os.path.basename(comm.strip())
+    if cli == 'codex':
+        return name == 'codex' or name.startswith('codex-')
+    return name == TERM_CLI_BINARY[cli]
+
+
+def pane_has_foreground_cli(pane_pid, cli, ps_output):
+    """Return True if a live process matching cli descends from pane_pid in its terminal foreground process group."""
+    if type(pane_pid) is not int or pane_pid <= 0 or cli not in TERM_CLI_BINARY:
+        return False
+    if not isinstance(ps_output, str) or not ps_output.strip():
+        raise ValueError('empty ps output')
+    procs = {}
+    children = {}
+    for line in ps_output.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split(None, 5)
+        if len(parts) != 6:
+            raise ValueError(f'unparseable ps line: {line!r}')
+        try:
+            pid = int(parts[0])
+            ppid = int(parts[1])
+            pgid = int(parts[2])
+            tpgid = int(parts[3])
+        except ValueError:
+            raise ValueError(f'unparseable ps line: {line!r}') from None
+        if pid <= 0 or ppid < 0 or pgid < 0:
+            raise ValueError(f'unparseable ps line: {line!r}')
+        stat, comm = parts[4], parts[5]
+        procs[pid] = (pgid, tpgid, stat, comm)
+        children.setdefault(ppid, []).append(pid)
+    root = procs.get(pane_pid)
+    if root is None:
+        return False
+    fg_pgid = root[1]
+    if fg_pgid <= 0:
+        return False
+    stack = [pane_pid]
+    visited = set()
+    while stack:
+        pid = stack.pop()
+        if pid in visited:
+            continue
+        visited.add(pid)
+        row = procs.get(pid)
+        if row is None:
+            continue
+        pgid, _, stat, comm = row
+        if pgid == fg_pgid and not stat.startswith('Z') and pane_cli_matches(comm, cli):
+            return True
+        stack.extend(children.get(pid, ()))
+    return False
 
 
 def term_stamp(t=None):
@@ -298,8 +365,8 @@ def term_parse_session_fields(line, *, panes=None, stamp_fn=None, state_fn=None)
     """Parse one tab-delimited TERM_TMUX_LIST_FMT line without Board auth or attach-command dependencies."""
     stamp = term_stamp if stamp_fn is None else stamp_fn
     calc_state = term_agent_state if state_fn is None else state_fn
-    parts = line.split('\t', 20)
-    parts += [''] * (21 - len(parts))
+    parts = line.split('\t', 22)
+    parts += [''] * (23 - len(parts))
     sid, created_s, attached_s, kind, repo, owner, label, cli, sock_path, pane_dead_s, dead_status_s, mode = parts[:12]
     if not sid:
         return None, ''
@@ -318,8 +385,15 @@ def term_parse_session_fields(line, *, panes=None, stamp_fn=None, state_fn=None)
     }
     if cli:
         item['cli'] = cli
-    if mode:
-        item['mode'] = mode
+    clean_mode = _sanitize_agent_text(mode)
+    if clean_mode:
+        item['mode'] = clean_mode
+    clean_model = _sanitize_agent_text(parts[21])
+    if clean_model:
+        item['model'] = clean_model
+    clean_effort = _sanitize_agent_text(parts[22])
+    if clean_effort:
+        item['effort'] = clean_effort
     if parts[17].isascii() and parts[17].isdigit() and int(parts[17]) > 0:
         item['cols'] = int(parts[17])
     if parts[18].isascii() and parts[18].isdigit() and int(parts[18]) > 0:

@@ -496,8 +496,9 @@ class TerminalUnlockAndGrants(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 403)
 
     def test_pp_device_only_login_for_terminal_renders_signin_and_keeps_device(self):
-        # Bug: when pp_session expires while pp_device is valid, /login?next=/terminal redirected to / instead of
-        # rendering a fresh session sign-in, trapping the user into logging out and revoking pp_device.
+        # Bug: when pp_session expires while pp_device is valid, /login?next=/terminal (or / and /index.html with
+        # tab=terminal) redirected to / instead of rendering a fresh session sign-in, trapping the user into logging
+        # out and revoking pp_device.
         secret, _, _ = enable_mfa('max')
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['admin-mfa', '--owner', 'max', '--origin', REMOTE_ORIGIN]))
         r, jar = dh.login(trust=True, label='laptop', password=PW, user='max')
@@ -512,15 +513,25 @@ class TerminalUnlockAndGrants(unittest.TestCase):
         dev_only = jar.only('pp_device')
         expired_both = dh.Jar({'pp_session': jar['pp_session'], 'pp_device': jar['pp_device']})
         for path in ('/login?next=%2Fterminal', '/login?next=%2Fterminal%3Fpulse%3D1',
-                     '/login?next=%2Fterminal%2F', '/login?next=%2Fterminal.html'):
+                     '/login?next=%2Fterminal%2F', '/login?next=%2Fterminal.html',
+                     '/login?next=%2F%3Ftab%3Dterminal%26session%3Dct-1',
+                     '/login?next=%2Findex.html%3Ftab%3Dterminal%26session%3Dct-1'):
             for j, label in ((dev_only, 'pp_device only'), (expired_both, 'expired pp_session + pp_device')):
                 res = dh.get(path, j)
                 self.assertEqual(res.status, 200, f'{path} with {label} must render login page')
                 self.assertIn(b'login-password', res.body)
 
         # Non-terminal /login and off-origin next values still redirect to / when pp_device is valid.
-        for path in ('/login', '/login?next=%2F', '/login?next=%2F%2Fevil.example.com%2Fterminal',
-                     '/login?next=https%3A%2F%2Fevil.example.com%2Fterminal', '/login?next=%2F%5Cterminal'):
+        for path in ('/login', '/login?next=%2F',
+                     '/login?next=%2F%3Ftab%3Dlive%26session%3Dct-1',
+                     '/login?next=%2Findex.html%3Ftab%3Dboard',
+                     '/login?next=%2F%3Ftab%3D%26tab%3Dterminal',
+                     '/login?next=%2F%2Fevil.example.com%2Fterminal',
+                     '/login?next=%2F%2Fevil.example.com%2F%3Ftab%3Dterminal',
+                     '/login?next=https%3A%2F%2Fevil.example.com%2Fterminal',
+                     '/login?next=https%3A%2F%2Fevil.example.com%2F%3Ftab%3Dterminal',
+                     '/login?next=%2F%5Cterminal',
+                     '/login?next=%2F%5C%3Ftab%3Dterminal'):
             res = dh.get(path, dev_only)
             self.assertEqual((res.status, res.headers.get('Location')), (302, '/'), path)
 
@@ -535,10 +546,13 @@ class TerminalUnlockAndGrants(unittest.TestCase):
         self.assertEqual(dh.device_id('laptop'), dev_id, 're-auth must keep existing pp_device without revoking it')
         self.assertEqual(fresh_jar.get('pp_device'), dev_only['pp_device'],
                          'untrusted re-auth must keep the browser pp_device cookie')
-        # With a live pp_session, /login?next=/terminal still redirects to /.
+        # With a live pp_session, /login?next=... for terminal pages still redirects to /.
         with mock.patch.object(ds.time, 'time', return_value=t_reauth + 1):
-            res_live = dh.get('/login?next=%2Fterminal', fresh_jar)
-        self.assertEqual((res_live.status, res_live.headers.get('Location')), (302, '/'))
+            for path in ('/login?next=%2Fterminal',
+                         '/login?next=%2F%3Ftab%3Dterminal%26session%3Dct-1',
+                         '/login?next=%2Findex.html%3Ftab%3Dterminal%26session%3Dct-1'):
+                res_live = dh.get(path, fresh_jar)
+                self.assertEqual((res_live.status, res_live.headers.get('Location')), (302, '/'), path)
         # Fresh session can unlock admin-mfa terminals.
         c_term, t_term = next_totp('max', secret, now=t_reauth + 60)
         unlocked = ds.term_unlock(origin=REMOTE_ORIGIN, host=REMOTE_HOST, cookies=fresh_jar.header(),
@@ -830,6 +844,71 @@ class TerminalUnlockAndGrants(unittest.TestCase):
                 self.assertEqual(spy.call_count, 0)
         finally:
             ds.SCRYPT = orig_params
+
+    def test_proxied_spoofed_localhost_refused_on_terms_unlock_and_ws_ticket(self):
+        # Bug (#4634): a proxied request connecting from loopback with spoofed Host: localhost:<port> bypasses login
+        # on /api/terms, /api/terms/unlock, /api/terms/ticket, and /ws/term, or reuses a direct loopback WS ticket.
+        dh.edit_store(lambda st: st.update(noLoginHere=True))
+        local_host = f'localhost:{PORT}'
+        local_origin = f'https://{local_host}'
+        ws_headers = [
+            ('Host', local_host), ('Origin', local_origin), ('Connection', 'Upgrade'), ('Upgrade', 'websocket'),
+            ('Sec-WebSocket-Version', '13'), ('Sec-WebSocket-Key', 'dGhlIHNhbXBsZSBub25jZQ=='),
+        ]
+        # Direct loopback without proxy headers still succeeds on /api/terms, unlock, and ticket issuance.
+        with mock.patch.object(ds, 'term_list_sessions', return_value=[]):
+            r_direct = dh.call('GET', '/api/terms', headers=[('Host', local_host)], client='127.0.0.1')
+        self.assertEqual(r_direct.status, 200, repr(r_direct))
+        self.assertEqual(r_direct.json()['unlocked'], True)
+        r_direct_unlock = dh.call('POST', '/api/terms/unlock', {}, dh.page(origin=local_origin, host=local_host),
+                                  client='127.0.0.1')
+        self.assertEqual((r_direct_unlock.status, r_direct_unlock.json()['unlocked']), (200, True))
+        r_direct_ticket = dh.call('POST', '/api/terms/ticket', {'sessionId': 'term-1'},
+                                  dh.page(origin=local_origin, host=local_host), client='127.0.0.1')
+        self.assertEqual(r_direct_ticket.status, 200)
+        ticket = r_direct_ticket.json()['ticket']
+
+        # Proxied requests with spoofed Host: localhost:<port> are refused across /api/terms, unlock, ticket, and /ws/term.
+        for extra in (
+            [('X-Forwarded-Host', 'board.example.ts.net')],
+            [('X-Forwarded-For', '100.64.0.1')],
+            [('Tailscale-User-Login', 'alice@example.com')],
+        ):
+            r_get = dh.call('GET', '/api/terms', headers=[('Host', local_host), *extra], client='127.0.0.1')
+            self.assertEqual(r_get.status, 401, f'GET /api/terms {extra!r}: {r_get!r}')
+            r_un = dh.call('POST', '/api/terms/unlock', {}, dh.page(origin=local_origin, host=local_host) + extra,
+                           client='127.0.0.1')
+            self.assertEqual(r_un.status, 401, f'POST /api/terms/unlock {extra!r}: {r_un!r}')
+            r_tk = dh.call('POST', '/api/terms/ticket', {'sessionId': 'term-1'},
+                           dh.page(origin=local_origin, host=local_host) + extra, client='127.0.0.1')
+            self.assertEqual(r_tk.status, 401, f'POST /api/terms/ticket {extra!r}: {r_tk!r}')
+            r_ws = dh.call('GET', '/ws/term/term-1',
+                           headers=ws_headers + [('Sec-WebSocket-Protocol', f'conveyor-term-v1.{ticket}'), *extra],
+                           client='127.0.0.1')
+            self.assertEqual(r_ws.status, 401, f'GET /ws/term/term-1 {extra!r}: {r_ws!r}')
+
+        # Even with a valid admin session cookie, a ticket issued on direct loopback cannot be consumed on a proxied
+        # request because Handler.parse_request() strips client_address[0] to the proxied/sentinel IP.
+        _, admin_jar = dh.login(password=PW, user='max')
+        r_tk_adm = dh.call('POST', '/api/terms/ticket', {'sessionId': 'term-1'},
+                           dh.page(origin=local_origin, host=local_host), jar=admin_jar, client='127.0.0.1')
+        self.assertEqual(r_tk_adm.status, 200)
+        adm_ticket = r_tk_adm.json()['ticket']
+        self.assertIsNone(ds.term_consume_ticket(
+            adm_ticket, session_id='term-1', origin=local_origin,
+            peer_ip=ds.proxied_peer_ip('127.0.0.1', {'X-Forwarded-For': '100.64.0.1'}),
+            host=local_host, server_port=PORT, cookies=admin_jar.header(),
+        ))
+        self.assertIsNone(ds.term_consume_ticket(
+            adm_ticket, session_id='term-1', origin=local_origin,
+            peer_ip=ds.proxied_peer_ip('127.0.0.1', {'X-Forwarded-Host': 'board.example.ts.net'}),
+            host=local_host, server_port=PORT, cookies=admin_jar.header(),
+        ))
+        # Direct loopback still consumes the ticket cleanly.
+        self.assertIsNotNone(ds.term_consume_ticket(
+            adm_ticket, session_id='term-1', origin=local_origin, peer_ip='127.0.0.1',
+            host=local_host, server_port=PORT, cookies=admin_jar.header(),
+        ))
 
 
 if __name__ == '__main__':

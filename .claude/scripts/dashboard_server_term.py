@@ -138,14 +138,14 @@ def term_attach_command(sock_path, session_name, *, no_start=True):
 
 
 def _term_parse_session_line(line, *, panes=None):
-    parts = line.split('\t', 25)
-    parts += [''] * (26 - len(parts))
+    parts = line.split('\t', 27)
+    parts += [''] * (28 - len(parts))
     item, sock_path = term_parse_session_fields(
-        '\t'.join(parts[:21]), panes=panes, stamp_fn=_auth.stamp, state_fn=_term_state.term_agent_state,
+        '\t'.join(parts[:23]), panes=panes, stamp_fn=_auth.stamp, state_fn=_term_state.term_agent_state,
     )
     if item is None:
         return None
-    pane_id, agent_sid, fm_sid, fm_cli, fm_dir = parts[21:26]
+    pane_id, agent_sid, fm_sid, fm_cli, fm_dir = parts[23:28]
     item['attachedCount'] = item['attached']
     item['chatSupported'] = _term_chat._resolve_chat_source(
         {'kind': item['kind'], 'cli': item.get('cli', ''), 'foremanCli': fm_cli, 'foremanDir': fm_dir}

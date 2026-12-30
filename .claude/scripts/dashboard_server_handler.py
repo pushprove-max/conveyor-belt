@@ -31,6 +31,7 @@ import dashboard_server_patterns as _patterns
 import dashboard_server_plans as _plans
 import dashboard_server_projects as _projects
 import dashboard_server_push as _push
+import dashboard_server_remote as _remote
 import dashboard_server_spine as _spine
 import dashboard_server_ssh as _ssh
 import dashboard_server_term as _term
@@ -107,6 +108,23 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
     # A browser keeps its connection for the page's next file, so the first load is not a TLS handshake a file. Every
     # reply so has a Content-Length; the /events stream, which has none, says Connection: close and closes.
     protocol_version = 'HTTP/1.1'
+
+    def parse_request(self):
+        # Save the raw socket peer once per connection so HTTP/1.1 keep-alive resets client_address on every request.
+        if not hasattr(self, '_raw_peer'):
+            self._raw_peer = self.client_address
+        self.client_address = self._raw_peer
+        if not super().parse_request():
+            return False
+        if _auth.is_funnel_request(self.headers):
+            self.close_connection = True
+            self.reply(403, 'Tailscale Funnel requests are refused.', {'Connection': 'close'})
+            return False
+        if self.client_address:
+            ip = _auth.proxied_peer_ip(self.client_address[0], self.headers)
+            if ip != self.client_address[0]:
+                self.client_address = (ip, *self.client_address[1:])
+        return True
 
     def control(self, machine=False):
         """POST /control: one checked action, run on the Conveyor host over ssh; the reply is the host's answer.
@@ -357,6 +375,8 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             return self.update_get(path)
         if path == '/api/clis':
             return self.clis_get()
+        if path == '/api/remote':
+            return _remote.handle_get(self, path)
         if path.startswith('/api/tracker/'):
             return self.tracker_get(self.path)
         if path.startswith('/api/push/'):
@@ -940,6 +960,12 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             return self.tracker_patch(path)
         return self.send_error(404)
 
+    def do_DELETE(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path == '/api/remote/pair':
+            return _remote.handle_delete(self, path)
+        return super().do_DELETE()
+
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
         if path == '/control':
@@ -954,6 +980,8 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             return routes[path]()
         if path == '/machine':
             return self.control(machine=True)
+        if path in ('/api/remote', '/api/remote/pair'):
+            return _remote.handle_post(self, path)
         if path in ('/me', '/users'):
             return self.users_post(path)
         if path in ('/plugin-dismiss', '/plugin-preview', '/plugin-file'):

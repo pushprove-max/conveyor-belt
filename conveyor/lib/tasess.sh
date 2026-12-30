@@ -59,7 +59,8 @@ tashellsay() { # <cli> <records dir> [review bin]
 # Reads caller's how, TAOF, tools, pm, sb, box (for debug) and stopped; sets rc.
 tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> [<also>]
   local cli=$1 model=$2 effort=$3 acct=$4 wt=$5 prompt=$6 txt=$7 ev=$8 err=$9 lim=${10} also=${11:-}
-  local _how=${how:-} _of=${TAOF:-${how:-testaction}} _tools=${tools:-Read,Grep,Glob,Bash} _pm=${pm:-default} _sb=${sb:-read-only} _box=() _restrict=() _allow=() _adddir=() _rv=$wt.rv _prompt=$prompt _rbin='' REVIEW_BIN='' txq=() tp='' tx txp k px='' tryev t0
+  local _how=${how:-} _of=${TAOF:-${how:-testaction}} _tools=${tools:-Read,Grep,Glob,Bash} _pm=${pm:-default} _sb=${sb:-read-only} _box=() _restrict=() _allow=() _adddir=() _rv=$wt.rv _prompt=$prompt _rbin='' REVIEW_BIN='' txq=() tp='' tx txp k px='' tryev t0 cx=${CXACCT:-}
+  [ "$cli" != codex ] || [ -z "$acct" ] || cx=$acct
   if [ "$_how" = debug ]; then
     _box=("${box[@]}")
   else
@@ -106,7 +107,7 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
         claude) d=$(acctenv "$acct") || { echo "$d" >&2; exit 1; }
           cd "$wt" && proxyenv && cacheenv && acctrun "$d" && { [ "$_how" = debug ] || { REVIEW_BIN=$_rbin; reviewpath; }; } && exec timeout --kill-after=30 "$lim" claude -p --model "$model" --effort "$effort" --permission-mode "$_pm" \
             --tools "$_tools" "${_allow[@]}" "${_adddir[@]}" --setting-sources "" "${_box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${_restrict[@]}" ;;
-        codex) cd "$wt" && codexargs && codexsb "$_sb" sandbox && exec timeout --kill-after=30 "$lim" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' \
+        codex) cd "$wt" && cxcardargs "" "$cx" && codexsb "$_sb" sandbox && exec timeout --kill-after=30 "$lim" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' \
           -c "model_auto_compact_token_limit=$CODEXCOMPACT" - ;; # the builder's auto-compact cap (lib/control.sh), as a session runs many turns
         opencode) REVIEW_TIMEOUT=$lim ocrun "$wt" "$model" "$effort" ro-shell ;;
         antigravity) REVIEW_TIMEOUT=$lim agyro "$wt" "$model" "$effort" "${_adddir[@]}" ;; # its read-only hooks file written before the worktree was made read-only (tastart())
@@ -126,7 +127,7 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
       echo "conveyor: cannot append events to $ev" >&2
     fi
     if [[ $cli == @(claude|codex|opencode|antigravity) ]]; then
-      taspend "$cli" "$tryev" "$model" "$effort" "$((SECONDS - t0))" "$_of" || :
+      CXACCT=$cx taspend "$cli" "$tryev" "$model" "$effort" "$((SECONDS - t0))" "$_of" || :
     fi
     if [ "$_how" != optimize ] && [ -z "$stopped" ] && [ -z "$px" ] && loginfallback "$rc" "$cli" "$tryev" "$err"; then
       rm -f "$tryev"

@@ -324,7 +324,7 @@ in its `Depends on:` lines, and a card that a rule keeps out (a label set to nev
 a review follow-up). The message says which.
 
 `conveyor.sh control push-check on|off|default` (the Rules tab's Test before a push; `default` clears it) sets whether the test files changed by the
-landings since the last push and those that failed in that push run before a push (`pushCheck` in the record). A record that does not set it, as a new
+landings since the last push, those that failed in that push, and (for cards without an issue that left their tests to the push) the test files linked to their changes run before a push (`pushCheck` in the record). A record that does not set it, as a new
 one does not, takes the pack's `push.check` (on by default). Off, a push runs no test first, unless the rule Push
 after a combined test run (`pushbatch`) is on: then the run before the push still runs.
 
@@ -841,21 +841,47 @@ the browser. Then list it in the host file (`~/.config/conveyor/host.json`), by 
 "accounts": [{"name": "second", "configDir": "~/.claude-second"}]
 ```
 
+Named Codex accounts live in a separate top-level `codexAccounts` list so Claude-only engines sharing `host.json` never treat them as Claude accounts:
+
+```json
+"codexAccounts": [{"name": "second", "home": "~/.codex-second"}]
+```
+
+`default` and `review` are reserved names for Codex accounts. Names must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, cannot duplicate another name regardless of case, and each `home` must be a non-symlink directory outside Conveyor's config, data and state folders. Run `conveyor.sh login codex --account <name>` to sign in through an empty staging directory (`--device-auth` with `cli_auth_credentials_store=file`), promote `auth.json` (mode `0600`) into a mode-`0700` credential-only directory, and register the account on verified success. For the default Codex login, set `codexAuthHome` in `host.json` to a dedicated mode-`0700` credential-only directory so Linux Codex reviews can save refreshed tokens without opening your personal `~/.codex`.
+
 A folder that is not absolute is under your home folder. A project that names no account runs on the default login,
 `~/.claude`, even when the engine was started with `CLAUDE_CONFIG_DIR` set.
 
-A Claude plan (`conveyor.sh plan`) uses the first of the default login and these accounts that the cards do not use.
+A Claude plan (`conveyor.sh plan`) uses the first of the default login and these accounts that the cards do not use
+(including every account in `accountOrder.claude` and per-issue overrides).
 If the cards use each of them, the plan uses the default login, and it cannot start while the usage guard holds back
-the cards. Through a Claude proxy, a plan uses the builder's account.
+the cards. Through a Claude proxy, a plan uses the builder's account. Any `configDir` that resolves to `~/.claude` runs
+as the default login with `CLAUDE_CONFIG_DIR` unset.
 
 `conveyor.sh control account <name>` sets the account a project's cards use, and
 `conveyor.sh control review-account <name>` the one its reviews use when the reviewer is Claude; either with no name
-sets none (the default login; for reviews, the cards' account). The Board's Rules tab sets both. A change reaches the
-cards started after it; a card in flight finishes on the account it started with, and one whose reviewer is changed to
-Claude while it runs reviews on the account it builds on. Each card session runs with `CLAUDE_CONFIG_DIR` set to the account's folder,
-the card's worktree line names the accounts by name (never by email), and the usage-limit guard reads every account the
-next card will use (its build account and, with a Claude reviewer, its review account; the default login is read at
-its own folder), so an account at its limit holds back only the projects that use it. An issue with its own builder or
+sets none (the default login; for reviews, the cards' account). `conveyor.sh control account-order <claude|codex> <default|name>...`
+sets an ordered pool of accounts (`default` stands for the host's default login), and
+`conveyor.sh control account-order <claude|codex> --clear` clears it. Empty lists, duplicate entries and unlisted names
+are refused. When `accountOrder.claude` is set, `account` stays synced to its first entry and
+`conveyor.sh control account` is refused until you clear the pool; `control review-account <name>` must name an account
+in the pool, or `default` when the pool includes `default`. Clearing the Claude pool also clears `reviewAccount` when
+it was `default`. The Board's Rules tab sets `account` and `review-account`.
+
+With `accountOrder.claude` set, a card starts when every required subscription role has at least one eligible account in
+the pool. Conveyor walks the pool in order and skips accounts that are at their usage guard, marked limited or needing
+sign-in, or unlisted. If a Claude session hits a confirmed usage limit or login refusal mid-step, Conveyor tries the next
+account in a fresh session on the same worktree, keeping existing edits, folding spend and enforcing the remaining dollar
+limits; it never resumes a session from another account or login. Each step record keeps its account alias and
+`attemptAccounts` rollover history (never an email). Paid API fallback runs only when every eligible account fails
+sign-in, never when any account hits a quota limit. When every account hits a quota limit, picks wait for the earliest
+reset. When every account needs sign-in, only that CLI's work waits while other CLIs continue. Without `accountOrder`,
+a change reaches the cards started after it; a card in flight finishes on the account it started with, and one whose
+reviewer is changed to Claude while it runs reviews on the account it builds on. Each card session runs with
+`CLAUDE_CONFIG_DIR` set to the account's folder (or unset for the default login), the card's worktree line names the
+accounts by name (never by email), and the usage-limit guard reads every account the next card will use (its build
+account and, with a Claude reviewer, its review account; the default login is read at its own folder), so an account at
+its limit holds back only the projects that use it. An issue with its own builder or
 reviewer (`conveyor.sh control card`) that runs on Claude has the accounts of those seats read too: when one is at its
 limit, only that issue's card waits, and the next ready issue is picked. The Board shows that issue as skipped by the
 rule `the weekly limit guard` (`the usage guard` when the five-hour guard is on). It does not read the account of
@@ -1024,14 +1050,23 @@ card's shots folder (`<worktree>.shots.d`, whose `shots/` and `count` stay writa
 card's briefs folder (`CONVEYOR_BRIEFS`). Codex opens the shared `shots.lock` for reading. Long command output stays
 in the step's temporary folder until the step ends. A command that writes anywhere else fails.
 On Linux, a Codex review with private mounts uses only `bwrap`. It can read the worktree and the main checkout
-without an approval request. It can write only its answer, its event and error logs and files in its temporary
-folder, which holds its Codex home for the review. A review without private mounts uses Codex's read-only sandbox.
-On macOS, for a review without private mounts or for a judge call, the engine names Codex's automatic approval reviewer (`-c approvals_reviewer="auto_review"`), because
-`codex exec` has no person to ask: Codex itself reviews each command that needs approval, in place of sending the
-request to a person and failing it. Builds, fixes, reviews without private mounts and judge calls use `$XDG_DATA_HOME/conveyor/codex`
-as their Codex home. Only the login file links to the user's home. On Linux, each build or fix gets a temporary
-home at that path. It keeps the login link and saves sessions for resume. Instructions it writes there do not
-reach reviews or judge calls. Older threads resume in their original home.
+without an approval request. It can write only its answer, its event and error logs, files in its temporary
+folder (which holds its Codex home for the review), and, for non-proxy reviews, the verified mode-`0700` credential-only
+directory (`~/.codex-<name>` for a named account, or `codexAuthHome` for the default login) so token refresh locks and
+atomic renames persist. A Linux Codex review refuses to bind a general-purpose or unsafe `~/.codex` directory writable;
+run `conveyor.sh login codex --account <name>`, set `codexAuthHome` in `host.json`, or route reviews through
+`codexProxy`. A review without private mounts uses Codex's read-only sandbox.
+On macOS, a review with private mounts uses a temporary Codex home (`<worktree>.tmp/codex`). For a review without
+private mounts or for a judge call, the engine names Codex's automatic approval reviewer
+(`-c approvals_reviewer="auto_review"`), because `codex exec` has no person to ask: Codex itself reviews each command
+that needs approval, in place of sending the request to a person and failing it. Default-login builds, fixes, reviews
+without private mounts and judge calls use `$XDG_DATA_HOME/conveyor/codex`; named Codex accounts use
+`$XDG_DATA_HOME/conveyor/codex-accounts/<name>`. Only the login file links to the account's credential home, and
+Conveyor passes `-c cli_auth_credentials_store=file` so OS keyrings do not override `auth.json`. If a card home's
+`auth.json` is a regular file instead of a symlink, Conveyor refuses to overwrite it. On Linux, each build or fix gets
+a temporary home at that path. It keeps the login link, saves sessions for resume, and masks unselected `~/.codex-*`
+and `~/.claude-*` directories. Instructions it writes there do not reach reviews or judge calls. Older default-login
+threads resume in their original home.
 Conveyor also passes `--ignore-user-config` and `--ignore-rules` when Codex supports both.
 Codex's web search is turned off (`web_search="disabled"`) in a build, a review, a
 judge, a pick question and a test action: it is a tool Codex runs on its side, which no hook is given.
@@ -3325,7 +3360,8 @@ reads or spot checks). With `--no-cache`, they skip `suites.jsonl` reuse and run
   commands (`test.full` and `test.wholeCommands`, not `test.command` or `test.changed`) name (for example
   `.conveyor/test-full.sh`): the whole suite runs.
 
-Push anyway does not read the record: it pushes over the red run with no new run.
+Push anyway does not read the record: it pushes over the red run with no new suite run. When `pushbatch` is on or
+deferred checks are due, it still runs the batch checks and can be refused by them.
 
 Each whole-suite run whose tests ran, of a release (`release-prep`, or `release` when it runs the suite) or of Run full
 test suite and Push landed, adds one line to `suite-runs.jsonl` in the cards folder as it ends, or as it is stopped
@@ -3522,7 +3558,7 @@ not kept. The snapshot's `tests.suitePlan` is the newest plan that ended done, w
 also holds `filed` (the cards filed of it, below), `before` (`{time, wall, cpu}`: the newest full-suite run that ran
 every file at or before its start, or null with none), `landed` (the time the last of its filed cards landed, once
 each has a landed line; a card retried after it was filed lands as the new card that picked its entry again; null
-until then, and with none filed) and `after` (`{time, wall, cpu}`: the newest full-suite run that ran every file on a
+until then, and with none filed) and `after` (`{time, wall, cpu}`: the first full-suite run that ran every file on a
 commit that holds the landed commit of each filed card, or null). `tests.suiteNow` is what the Suite speed box shows
 now: `run` (the newest whole-suite run that ran every file, `{time, wall, cpu, files}`, `wall` the seconds it took
 from start to end, `files` how many files it timed; null with none), `cores` (this machine's cores, less the cores that `reserveCores` keeps for you; the

@@ -8,11 +8,28 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootTerminalPage, jsonResp, installFakeTimers } from './dashboard-view.terminal-helpers.mjs';
-import { makeFakeVisualViewport, settle } from './dashboard-view.helpers.mjs';
+import { cssAt, makeFakeVisualViewport, settle } from './dashboard-view.helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DASH = path.join(HERE, '..', '..', 'dashboard');
 const readDash = (rel) => fs.readFileSync(path.join(DASH, rel), 'utf8');
+
+function userWheelUp(w, stream, deltaY = -100) {
+  const ev = new w.Event('wheel', { bubbles: true, cancelable: true });
+  ev.deltaY = deltaY;
+  ev.deltaX = 0;
+  stream.dispatchEvent(ev);
+}
+
+function userTouchMove(w, stream, fromY, toY, fromX = 100, toX = 100) {
+  const ts = new w.Event('touchstart', { bubbles: true, cancelable: true });
+  ts.touches = [{ clientX: fromX, clientY: fromY }];
+  stream.dispatchEvent(ts);
+  const tm = new w.Event('touchmove', { bubbles: true, cancelable: true });
+  tm.touches = [{ clientX: toX, clientY: toY }];
+  stream.dispatchEvent(tm);
+  stream.dispatchEvent(new w.Event('touchend', { bubbles: true, cancelable: true }));
+}
 
 function sessionRow(overrides = {}) {
   return {
@@ -538,7 +555,7 @@ test('composer IME/Shift+Enter/Enter rules, 390px mobile touch bar hiding, and p
     assert.notEqual(input.getAttribute('autocapitalize'), 'off');
     assert.notEqual(input.getAttribute('spellcheck'), 'false');
     assert.equal(doc.querySelector('.chat-attach-btn').textContent, '+ Photo / File');
-    assert.equal(doc.querySelector('.chat-passive-note').hidden, false, 'mobile passive note shows in Chat');
+    assert.equal(doc.querySelector('.chat-passive-note').hidden, true, 'passive PTY note stays hidden in Chat mode on 390px');
 
     // Multiline text paste inside composer must NOT paste into xterm.
     const pastesBefore = adapters[0].pasteCalls.length;
@@ -871,6 +888,7 @@ test('per-pane tail-follow stays pinned through streaming and image loads, detac
     assert.equal(latest.hidden, true);
 
     // Explicit upward scroll detaches and shows ↓ Latest.
+    userWheelUp(w, stream);
     st = 300;
     stream.dispatchEvent(new w.Event('scroll'));
     assert.equal(latest.hidden, false, 'upward scroll shows ↓ Latest pill');
@@ -893,6 +911,7 @@ test('per-pane tail-follow stays pinned through streaming and image loads, detac
     await settle();
     await settle();
     const latest2 = doc.querySelector('.pane[data-session-id="ct-t2"] .chat-latest-btn');
+    userWheelUp(w, stream);
     st = 400;
     stream.dispatchEvent(new w.Event('scroll'));
     assert.equal(latest.hidden, false, 'pane 1 detaches');
@@ -983,7 +1002,7 @@ test('queue edit survives polls/input, auto-sends after settle during edit or di
 
     // E2 (disconnect/error): queue while working, poll during WS error and 1006 reconnect, then reconnect -> sends once.
     const chatPollCount = () => page.calls.filter((c) => String(c.url).includes('/chat?')).length;
-    const sbarState = doc.getElementById('sbar-state');
+    const sbar = doc.getElementById('sbar');
     adapters[0].emitProgramStatus({ state: 'working' });
     await settle();
     input.value = 'After reconnect';
@@ -991,7 +1010,9 @@ test('queue edit survives polls/input, auto-sends after settle during edit or di
     doc.querySelector('.chat-submit-btn').click();
     await settle();
     sockets[0].dispatchEvent(new Event('error'));
-    assert.equal(sbarState.textContent, 'Error', 'WS error must move entry into error state');
+    assert.equal(sbar.classList.contains('sbar-chat'), true, 'Chat mode uses Option A status bar');
+    assert.equal(sbar.querySelector('.sbar-chat-left strong').textContent, 'Disconnected', 'WS error must show Disconnected');
+    assert.equal(sbar.querySelector('.sbar-chat-sync').textContent, 'Paused', 'WS error pauses sync chip');
     const pollsBeforeError = chatPollCount();
     timers.flush(5000);
     await settle();
@@ -999,7 +1020,7 @@ test('queue edit survives polls/input, auto-sends after settle during edit or di
     assert.ok(chatPollCount() > pollsBeforeError, 'idle poll must run syncAgentState while errored');
     assert.equal(sent.length, 1, 'must not auto-send while errored');
     sockets[0].close(1006, 'drop');
-    assert.equal(sbarState.textContent, 'Reconnecting…', '1006 drop while unlocked must enter reconnecting state');
+    assert.match(sbar.querySelector('.sbar-chat-left .muted').textContent, /Reconnecting…/, '1006 drop while unlocked must show Reconnecting…');
     session.agentState = 'done';
     await settle();
     await settle();
@@ -1216,6 +1237,7 @@ test('Chat folds steps into one run, shows machine lines/folds, live spinner, op
     });
     st = 500;
     stream.dispatchEvent(new w.Event('scroll'));
+    userWheelUp(w, stream);
     st = 200;
     stream.dispatchEvent(new w.Event('scroll'));
     sh = 1100;
@@ -1698,6 +1720,7 @@ test('composer grows to 8 lines, caps at 40% visualViewport and scrolls, keeps t
 
     // Restore tall viewport and confirm deleting all text returns to first height without yanking scrolled-up user.
     vv.height = 800;
+    userWheelUp(w, stream);
     stream.scrollTop = 100;
     stream.dispatchEvent(new w.Event('scroll'));
     scrollHeights.value = 40;
@@ -2082,28 +2105,34 @@ test('Chat draws mermaid/termaid in sandboxed iframes, toggles Source, reports e
     doc.getElementById('chat-lightbox-close').click();
     assert.equal(lb.hidden, true);
 
-    // Bug it catches (#4554 E2): scrolling up left stream.dataset.tailFollow at '1', so adjustScrollForSwap()
-    // skipped scrollTop compensation and the view jumped when a diagram above the viewport swapped in.
+    // Bug it catches (#4554 E2, #4641): scrolling up left stream.dataset.tailFollow at '1', so diagram swaps
+    // above the viewport skipped anchoring compensation and the view jumped.
     const stream = doc.querySelector('.pane[data-session-id="ct-diag"] .chat-stream');
+    const inner = stream.querySelector('.chat-stream-inner');
     let st = 800;
     Object.defineProperties(stream, {
       scrollHeight: { configurable: true, get: () => 1000 },
       clientHeight: { configurable: true, get: () => 200 },
       scrollTop: { configurable: true, get: () => st, set: (v) => { st = v; } },
     });
-    stream.getBoundingClientRect = () => ({ top: 100, height: 200 });
+    stream.getBoundingClientRect = () => ({ top: 100, bottom: 300, height: 200 });
+    const msgEl = [...inner.children].find((el) => el.dataset && el.dataset.evId);
+    assert.ok(msgEl, 'expected message element with data-ev-id');
+    let msgOffset = 40;
+    msgEl.getBoundingClientRect = () => ({ top: 100 + msgOffset, bottom: 100 + msgOffset + 120, height: 120 });
     stream.dispatchEvent(new w.Event('scroll'));
     assert.equal(stream.dataset.tailFollow, '1');
+    userWheelUp(w, stream);
     st = 300;
     stream.dispatchEvent(new w.Event('scroll'));
     assert.equal(stream.dataset.tailFollow, '0', 'scrolling up must clear stream.dataset.tailFollow');
     const userFrame = userBlock.querySelector('iframe.chat-diagram-frame');
-    userBlock.getBoundingClientRect = () => ({ top: 20, height: 180 });
+    msgOffset = 220;
     w.dispatchEvent(new w.MessageEvent('message', {
       source: userFrame.contentWindow,
       data: { type: 'diagram-result', id: userFrame.dataset.diagramId, ok: true, height: 180 },
     }));
-    assert.equal(st, 480, 'diagram swap above viewport after scrolling up must compensate scrollTop by height delta');
+    assert.equal(st, 480, 'diagram swap above viewport after scrolling up must keep first visible message anchored');
 
     // Failure reply keeps source text visible and shows quiet line.
     const errFrame = errBlock.querySelector('iframe.chat-diagram-frame');
@@ -2318,6 +2347,7 @@ test('Display font size reaches 8 px, persists on reload, scales Chat via --chat
     assert.equal(stream.scrollTop, 720);
 
     // While scrolled up (tailFollow false), font size change does not jump to bottom.
+    userWheelUp(w, stream);
     stream.scrollTop = 100;
     stream.dispatchEvent(new w.Event('scroll'));
     assert.equal(stream.dataset.tailFollow, '0');
@@ -2929,6 +2959,7 @@ test('height changes keep tail-follow pinned even with a 1 px upward scroll even
     // E3: expanding a <details> fold grows scrollHeight without changing clientHeight;
     // a user scroll up must detach tail-follow instead of snapping back to the bottom.
     sh = 2500;
+    userWheelUp(w, stream);
     st = 1200;
     stream.dispatchEvent(new w.Event('scroll'));
     assert.equal(stream.dataset.tailFollow, '0', 'scrollHeight-only growth must not treat user scroll up as a resize');
@@ -2941,6 +2972,7 @@ test('height changes keep tail-follow pinned even with a 1 px upward scroll even
     assert.equal(stream.dataset.tailFollow, '1', 'scrolling to bottom after scrollHeight change while detached must re-attach');
 
     // Real user scroll up at constant height turns tail-follow off.
+    userWheelUp(w, stream);
     st = 500;
     stream.dispatchEvent(new w.Event('scroll'));
     assert.equal(stream.dataset.tailFollow, '0', 'user scroll up at constant height must detach tail-follow');
@@ -3941,6 +3973,507 @@ test('background updates keep one run, show failed/stopped exit codes, and merge
     const c1El = stream.querySelector('.chat-step[data-step-id="tool:c1"]');
     assert.equal(c1El.querySelector('pre.chat-tool-out').textContent, 'all green');
     assert.equal(c1El.querySelector('.chat-step-meta').textContent.trim(), '10s');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4630): Chat mode kept terminal PTY telemetry in #sbar instead of Option A,
+// leaked the timer when hidden/switched, broke #btn-sbar-end, or dropped .sbar-chat restore on Terminal switch.
+test('Option A chat status line renders live state, timer, model/effort, mode, queued chip, sync, and End, then restores Terminal #sbar', async () => {
+  const baseNow = Date.UTC(2026, 11, 30, 12, 0, 0);
+  let nowMs = baseNow;
+  const intervals = [];
+  const origNow = Date.now;
+  const session = sessionRow({
+    id: 'ct-sbar',
+    cli: 'claude',
+    model: 'Opus 5.6',
+    effort: 'high',
+    mode: 'auto',
+    agentState: 'working',
+    agentNote: 'Reading terminal.css',
+    agentUpdatedAt: new Date(baseNow - 18_000).toISOString(),
+    chatSupported: true,
+  });
+  const shellSession = sessionRow({ id: 'ct-sh-sbar', kind: 'shell-local', cli: 'shell-local', label: 'plain shell', chatSupported: false });
+  let timers;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [session, shellSession], targets: [], foremen: [] });
+      }
+      if (url === '/api/terms/ticket' && opts?.method === 'POST') return jsonResp({ ticket: 'tk-1' });
+      if (String(url).includes('/chat?')) {
+        return jsonResp({ source: 'claude', cursor: 'c1', reset: false, usage: { tokens: 108_000, limit: 200_000, pct: 54 }, events: [] });
+      }
+      return jsonResp({}, 404);
+    },
+    setup: (w) => {
+      loadLinksHelper(w);
+      timers = installFakeTimers(w);
+      Date.now = () => nowMs;
+      w.Date.now = () => nowMs;
+      let nextIv = 1;
+      w.setInterval = (fn, ms) => {
+        const rec = { id: nextIv++, fn, ms, cleared: false };
+        intervals.push(rec);
+        return rec.id;
+      };
+      w.clearInterval = (id) => {
+        const rec = intervals.find((r) => r.id === id);
+        if (rec) rec.cleared = true;
+      };
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    const sbar = doc.getElementById('sbar');
+    const endBtn = doc.getElementById('btn-sbar-end');
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-sbar"]').click();
+    await settle();
+    await settle();
+
+    assert.equal(sbar.classList.contains('sbar-chat'), true);
+    assert.equal(sbar.getAttribute('role'), 'status');
+    assert.equal(sbar.getAttribute('aria-label'), 'Chat status line');
+    assert.equal(sbar.querySelector('.sbar-chat-left .dot').className, 'dot dot-info');
+    assert.equal(sbar.querySelector('.sbar-chat-left strong').textContent, 'Working');
+    assert.equal(sbar.querySelector('.sbar-chat-left .muted').textContent, ' · Reading terminal.css · 0:18');
+    assert.equal(sbar.querySelector('.sbar-chat-model').textContent, 'Opus 5.6');
+    assert.equal(sbar.querySelector('.sbar-chat-effort').textContent, ' · high');
+    assert.equal(sbar.querySelector('.sbar-chat-mode').textContent, 'Auto-edit');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx').hidden, false);
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-pct').textContent, '54%');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-detail').textContent, ' · 108k / 200k');
+    assert.equal(sbar.querySelector('.ctx-fill').className, 'ctx-fill');
+    assert.equal(sbar.querySelector('.sbar-chat-sync').textContent, 'Live');
+    assert.equal(sbar.querySelector('.sbar-chat-right').lastElementChild, endBtn, 'End button stays inside Chat right group');
+    assert.equal(endBtn.hidden, false);
+
+    // Live 1s elapsed timer ticks only while visible & working.
+    const tickIv = intervals.find((r) => !r.cleared && r.ms === 1000);
+    assert.ok(tickIv, '1s elapsed timer must run while active Chat pane is working');
+    nowMs = baseNow + 46_000;
+    tickIv.fn();
+    assert.equal(sbar.querySelector('.sbar-chat-left .muted').textContent, ' · Reading terminal.css · 1:04');
+
+    // Queue follow-up updates the queued chip immediately.
+    const input = doc.querySelector('.chat-input');
+    input.value = 'follow-up 1';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+    input.value = 'follow-up 2';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    assert.equal(sbar.querySelector('.sbar-chat-queued').hidden, false);
+    assert.equal(sbar.querySelector('.sbar-chat-queued').textContent, '2 queued');
+
+    // Hiding document stops timer and marks sync Paused; showing restores Live.
+    Object.defineProperty(w.document, 'hidden', { configurable: true, value: true });
+    Object.defineProperty(w.document, 'visibilityState', { configurable: true, value: 'hidden' });
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    assert.equal(tickIv.cleared, true, 'elapsed timer must clear when tab hides');
+    assert.equal(sbar.querySelector('.sbar-chat-sync').textContent, 'Paused', 'sync chip must show Paused while tab is hidden');
+    assert.equal(sbar.querySelector('.sbar-chat-sync').classList.contains('chip-bad'), true, 'sync chip must use paused style while tab is hidden');
+    Object.defineProperty(w.document, 'hidden', { configurable: true, value: false });
+    Object.defineProperty(w.document, 'visibilityState', { configurable: true, value: 'visible' });
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    assert.equal(sbar.querySelector('.sbar-chat-sync').textContent, 'Live', 'sync chip must return to Live when tab is visible');
+
+    // Switching to Terminal restores Terminal #sbar and keeps End wired to End modal.
+    doc.querySelector('#view-toggle button[data-view-mode="terminal"]').click();
+    await settle();
+    assert.equal(sbar.classList.contains('sbar-chat'), false, 'Terminal mode must remove .sbar-chat');
+    assert.equal(sbar.getAttribute('role'), null);
+    assert.equal(endBtn.closest('.sbar-group') !== null, true, 'End button returns to terminal .sbar-group');
+    assert.equal(intervals.some((r) => !r.cleared && r.ms === 1000), false, 'timer must stop in Terminal mode');
+    endBtn.click();
+    assert.equal(doc.getElementById('modal-end').hidden, false, 'End button must still open End modal');
+    doc.getElementById('end-cancel').click();
+
+    // Switching to a plain shell stays in Terminal #sbar; returning to Chat Done shows relative age.
+    session.agentState = 'done';
+    session.agentNote = '';
+    session.agentDoneAt = new Date(nowMs - 14_000).toISOString();
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-sh-sbar"]').click();
+    await settle();
+    assert.equal(sbar.classList.contains('sbar-chat'), false, 'shell session must stay in Terminal #sbar');
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-sbar"]').click();
+    await settle();
+    doc.querySelector('#view-toggle button[data-view-mode="chat"]').click();
+    await settle();
+    assert.equal(sbar.querySelector('.sbar-chat-left .dot').className, 'dot dot-done');
+    assert.equal(sbar.querySelector('.sbar-chat-left strong').textContent, 'Done');
+    assert.equal(sbar.querySelector('.sbar-chat-left .muted').textContent, ' · 14s ago');
+    timers.flush(0);
+  } finally {
+    Date.now = origNow;
+    page.close();
+  }
+});
+
+// Bug it catches (#4630): empty incremental /chat polls wiped cached usage, absent usage rendered an empty bar,
+// or warn/bad thresholds (>= 65% / >= 80%) failed to highlight the context meter.
+test('Option A caches usage across empty incremental polls, omits meter when absent, and applies warn/bad thresholds', async () => {
+  const session = sessionRow({ id: 'ct-ctx', cli: 'antigravity', model: '', effort: '', mode: '', agentState: 'working', chatSupported: true });
+  const replies = [
+    { source: 'antigravity', cursor: 'c1', reset: false, events: [] },
+    { source: 'antigravity', cursor: 'c2', reset: false, usage: { tokens: 144_000, limit: 200_000, pct: 72 }, events: [] },
+    { source: 'antigravity', cursor: 'c3', reset: false, events: [] },
+    { source: 'antigravity', cursor: 'c4', reset: false, usage: { tokens: 172_000, limit: 200_000, pct: 86 }, events: [] },
+    { source: 'antigravity', cursor: 'c5', reset: true, events: [] },
+  ];
+  let timers;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({ sessions: [session], chatReplies: replies }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      timers = installFakeTimers(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { doc } = page;
+    const sbar = doc.getElementById('sbar');
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-ctx"]').click();
+    await settle();
+    await settle();
+
+    // Absent usage omits context meter and falls back to CLI label when model is empty.
+    assert.equal(sbar.querySelector('.sbar-chat-model').textContent, 'Antigravity');
+    assert.equal(sbar.querySelector('.sbar-chat-effort').hidden, true);
+    assert.equal(sbar.querySelector('.sbar-chat-mode').hidden, true);
+    assert.equal(sbar.querySelector('.sbar-chat-ctx').hidden, true, 'meter must be omitted when usage is absent');
+
+    const firePoll = async () => {
+      const t = timers.timers.find((r) => !r.cleared && !r.ran && r.ms === 1500);
+      assert.ok(t, 'working poll timer must be scheduled');
+      t.ran = true;
+      t.fn();
+      await settle();
+      await settle();
+    };
+
+    // 72% -> warn bar.
+    await firePoll();
+    assert.equal(sbar.querySelector('.sbar-chat-ctx').hidden, false);
+    assert.equal(sbar.querySelector('.ctx-fill').className, 'ctx-fill warn');
+    assert.equal(sbar.querySelector('.ctx-fill').style.width, '72%');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-txt').classList.contains('muted'), true);
+
+    // Empty incremental poll without usage keeps cached 72%.
+    await firePoll();
+    assert.equal(sbar.querySelector('.sbar-chat-ctx').hidden, false, 'empty poll must keep cached usage');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-pct').textContent, '72%');
+
+    // 86% -> bad bar + bad text.
+    await firePoll();
+    assert.equal(sbar.querySelector('.ctx-fill').className, 'ctx-fill bad');
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-txt').classList.contains('ctx-bad-txt'), true);
+    assert.equal(sbar.querySelector('.sbar-chat-ctx-detail').textContent, ' · 172k / 200k');
+
+    // Reset without usage clears cached usage and hides meter.
+    await firePoll();
+    assert.equal(sbar.querySelector('.sbar-chat-ctx').hidden, true, 'reset without usage must clear cached meter');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4630): wrong breakpoints hid effort/Live at 721-820px via global .hide-phone,
+// dropped .sbar-hide-phone/.sbar-hide-tablet from rendered Option A items, or pushed files over 1000 lines.
+// jsdom does not evaluate CSS media queries, so apply cssAt(width, sheet) in a <style> element and check computed display on rendered nodes.
+test('Option A responsive rules match mockup at 390px, 660px, and 1280px and keep terminal-chrome.js and terminal-chat.js <= 1000 lines', async () => {
+  const sheet = readDash('terminal.css');
+  const session = sessionRow({
+    id: 'ct-resp',
+    cli: 'claude',
+    model: 'Opus 5.6',
+    effort: 'high',
+    mode: 'read-only',
+    agentState: 'working',
+    agentNote: 'Checking layout',
+    chatSupported: true,
+  });
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({
+      sessions: [session],
+      chatReplies: [{ source: 'claude', cursor: 'c1', reset: false, usage: { tokens: 76_000, limit: 200_000, pct: 38 }, events: [] }],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      installFakeTimers(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-resp"]').click();
+    await settle();
+    await settle();
+
+    const sbar = doc.getElementById('sbar');
+    assert.equal(sbar.classList.contains('sbar-chat'), true);
+    const effort = sbar.querySelector('.sbar-chat-effort');
+    const sync = sbar.querySelector('.sbar-chat-sync');
+    const mode = sbar.querySelector('.sbar-chat-mode');
+    const ctxDetail = sbar.querySelector('.sbar-chat-ctx-detail');
+    const model = sbar.querySelector('.sbar-chat-model');
+    const ctx = sbar.querySelector('.sbar-chat-ctx');
+    const ctxPct = sbar.querySelector('.sbar-chat-ctx-pct');
+    const endBtn = doc.getElementById('btn-sbar-end');
+
+    const style = doc.createElement('style');
+    doc.head.appendChild(style);
+    const displayAt = (width, el) => {
+      style.textContent = cssAt(width, sheet);
+      return w.getComputedStyle(el).display;
+    };
+
+    for (const width of [390, 660]) {
+      assert.equal(displayAt(width, effort), 'none', `${width}px must hide effort`);
+      assert.equal(displayAt(width, sync), 'none', `${width}px must hide Live chip`);
+      assert.equal(displayAt(width, mode), 'none', `${width}px must hide mode chip`);
+      assert.equal(displayAt(width, ctxDetail), 'none', `${width}px must hide token totals`);
+      assert.notEqual(displayAt(width, model), 'none', `${width}px must keep model visible`);
+      assert.notEqual(displayAt(width, ctx), 'none', `${width}px must keep context meter visible`);
+      assert.notEqual(displayAt(width, ctxPct), 'none', `${width}px must keep context percent visible`);
+      assert.notEqual(displayAt(width, endBtn), 'none', `${width}px must keep End visible`);
+    }
+
+    assert.notEqual(displayAt(760, effort), 'none', '760px must keep effort visible');
+    assert.notEqual(displayAt(760, sync), 'none', '760px must keep Live chip visible');
+    assert.equal(displayAt(760, mode), 'none', '760px must hide mode chip');
+    assert.equal(displayAt(760, ctxDetail), 'none', '760px must hide token totals');
+
+    for (const el of [effort, sync, mode, ctxDetail, model, ctx, ctxPct, endBtn]) {
+      assert.notEqual(displayAt(1280, el), 'none', `1280px must show ${el.className || el.id}`);
+    }
+  } finally {
+    page.close();
+  }
+
+  for (const rel of ['terminal-chrome.js', 'terminal-chat.js']) {
+    const text = readDash(rel);
+    const lines = text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+    assert.ok(lines <= 1000, `${rel} must stay <= 1000 lines (got ${lines})`);
+  }
+});
+
+// Bug it catches (#4641 D1/D2/D3/D4): follow stopped above the end when inner content grew after draw;
+// reading back jumped when content above changed height or a fold toggled; bare scroll events detached follow;
+// sending a message did not return to the end.
+test('Chat pins inner content growth, anchors reading position and folds, requires user upward action, and returns to end on send', async () => {
+  const css = readDash('terminal.css');
+  assert.match(css, /\.chat-stream\s*\{[^}]*overflow-anchor:\s*none;/, '.chat-stream must set overflow-anchor: none');
+
+  let roCb = null;
+  const observed = [];
+  const sessions = [sessionRow({ id: 'ct-4641', cli: 'claude', label: 'scroll-fix', agentState: 'idle' })];
+  const events = [
+    { id: 'u1', kind: 'user', text: 'first question' },
+    { id: 't1', kind: 'tool', tool: 'Read', stepKind: 'read', label: 'Read a.js', status: 'ok', output: 'line 1\nline 2' },
+    { id: 'a1', kind: 'assistant', text: 'reading target message' },
+    { id: 'a2', kind: 'assistant', text: 'latest message' },
+  ];
+  const page = await bootTerminalPage({
+    width: 669,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions,
+      chatReplies: [{ source: 'claude', paneId: '%9', cursor: 'c1', reset: false, events }],
+      onSend: () => jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%9' }),
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.ResizeObserver = class {
+        constructor(fn) { roCb = fn; }
+        observe(el) { observed.push(el); }
+        disconnect() {}
+      };
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-4641"]').click();
+    await settle();
+    await settle();
+
+    const stream = doc.querySelector('.pane[data-session-id="ct-4641"] .chat-stream');
+    const inner = stream.querySelector('.chat-stream-inner');
+    const latest = doc.querySelector('.pane[data-session-id="ct-4641"] .chat-latest-btn');
+    assert.ok(inner, '.chat-stream must wrap messages in .chat-stream-inner');
+    assert.equal(stream.children.length, 1);
+    assert.equal(stream.firstElementChild, inner);
+    assert.ok(observed.includes(stream), 'ResizeObserver must watch .chat-stream');
+    assert.ok(observed.includes(inner), 'ResizeObserver must watch .chat-stream-inner');
+
+    let ch = 951;
+    let sh = 3000;
+    let ih = 2976;
+    let st = sh - ch;
+    Object.defineProperties(stream, {
+      clientHeight: { configurable: true, get: () => ch },
+      clientWidth: { configurable: true, get: () => 654 },
+      offsetWidth: { configurable: true, get: () => 669 },
+      scrollHeight: { configurable: true, get: () => sh },
+      scrollTop: { configurable: true, get: () => st, set: (v) => { st = Math.max(0, Math.min(sh - ch, v)); } },
+    });
+    Object.defineProperty(inner, 'offsetHeight', { configurable: true, get: () => ih });
+    stream.getBoundingClientRect = () => ({ left: 0, right: 669, top: 100, bottom: 1051, width: 669, height: ch });
+
+    const u1 = inner.querySelector('[data-ev-id="u1"]');
+    const a1 = inner.querySelector('[data-ev-id="a1"]');
+    const runFold = inner.querySelector('details.chat-run-fold');
+    const runSum = runFold.querySelector('summary');
+    const a2 = inner.querySelector('[data-ev-id="a2"]');
+    let aboveShift = 0;
+    let foldOffset = 220;
+    u1.getBoundingClientRect = () => ({ top: 100 - st, bottom: 100 + 200 - st, height: 200 });
+    runFold.getBoundingClientRect = () => ({ top: 100 + foldOffset, bottom: 100 + foldOffset + 32, height: 32 });
+    // Anchor message starts at +94 px below stream.top when st = 1500.
+    a1.getBoundingClientRect = () => ({ top: 100 + 94 + aboveShift - (st - 1500), bottom: 100 + 94 + aboveShift - (st - 1500) + 120, height: 120 });
+    a2.getBoundingClientRect = () => ({ top: 100 + 500 + aboveShift, bottom: 100 + 620 + aboveShift, height: 120 });
+
+    // Establish baseline at end.
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '1');
+    assert.equal(st, 2049);
+
+    // Bug it catches (F1): with follow on, content growth within TAIL_THRESHOLD_PX (20 px)
+    // before a queued scroll event recorded the new height without scrolling so ResizeObserver skipped it.
+    sh = 3020;
+    ih = 2996;
+    assert.ok(roCb);
+    stream.dispatchEvent(new w.Event('scroll'));
+    roCb();
+    assert.equal(stream.dataset.tailFollow, '1');
+    assert.equal(st, 2069, 'inner growth of 20 px within tail threshold must pin view to the new end');
+    assert.equal(latest.hidden, true);
+
+    // D1: With follow on, inner content grows to 3230 px with no new message -> ends at bottom
+    // even when a queued scroll event arrives before ResizeObserver.
+    sh = 3230;
+    ih = 3206;
+    stream.dispatchEvent(new w.Event('scroll'));
+    roCb();
+    assert.equal(stream.dataset.tailFollow, '1');
+    assert.equal(st, 2279, 'inner growth of 230 px must pin view to the new end');
+    assert.equal(latest.hidden, true);
+
+    // D3: Bare scroll event with smaller scrollTop and no user action leaves follow on.
+    st = 1500;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '1', 'bare scroll up without user action must leave follow on');
+    assert.equal(latest.hidden, true);
+
+    // D3: Touch move up (finger dragged down) + scroll ends follow.
+    userTouchMove(w, stream, 400, 480);
+    st = 1500;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '0', 'touch move up must end follow');
+    assert.equal(latest.hidden, false);
+
+    // D2: With follow off, content above shrinks by 134 px (a1 moves 94 -> -40) -> a1 stays at 94 px,
+    // even when a queued scroll event arrives before ResizeObserver during active userMoveUntil.
+    assert.equal(a1.getBoundingClientRect().top - stream.getBoundingClientRect().top, 94);
+    aboveShift = -134;
+    sh = 3096;
+    ih = 3072;
+    stream.dispatchEvent(new w.Event('scroll'));
+    roCb();
+    assert.equal(st, 1366, 'scrollTop must drop by 134 px when content above shrinks by 134 px');
+    assert.equal(a1.getBoundingClientRect().top - stream.getBoundingClientRect().top, 94, 'first visible message must stay at 94 px');
+
+    // Fold opened by user keeps its own summary line in place.
+    runSum.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    runFold.open = true;
+    foldOffset = 260;
+    sh = 3200;
+    ih = 3176;
+    runFold.dispatchEvent(new w.Event('toggle'));
+    assert.equal(st, 1406, 'opening a fold must shift scrollTop so the fold stays at its line');
+
+    // Return from background with follow off keeps reading position; with follow on scrolls to end.
+    Object.defineProperty(doc, 'hidden', { configurable: true, get: () => false });
+    Object.defineProperty(doc, 'visibilityState', { configurable: true, get: () => 'visible' });
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    assert.equal(st, 1406, 'return from background must keep scrolled-up reading position');
+
+    // D4: Sending a message while follow is off puts the view at the end.
+    const input = doc.querySelector('.chat-input');
+    input.value = 'follow-up';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    await settle();
+    assert.equal(stream.dataset.tailFollow, '1', 'sending a message must resume follow');
+    assert.equal(latest.hidden, true);
+    assert.equal(st, sh - ch, 'after a sent message the view must be at the end');
+
+    // ArrowUp inside composer must NOT detach follow.
+    input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    st = 1500;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '1', 'ArrowUp inside composer must not detach follow');
+
+    // Scrollbar click/drag release before async scroll still detaches follow (E2).
+    const sbDown = new w.MouseEvent('mousedown', { bubbles: true, clientX: 660, clientY: 500 });
+    stream.dispatchEvent(sbDown);
+    w.dispatchEvent(new w.MouseEvent('mouseup'));
+    st = 1500;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '0', 'scrollbar track click/fast drag up must end follow');
+
+    // Slow scrollbar drag (> USER_SCROLL_INTENT_MS) whose release precedes async scroll also detaches follow.
+    st = sh - ch;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '1');
+    // Bug it catches (F2): overriding Node's Date.now instead of jsdom's w.Date.now left
+    // onBarDown's userUpUntil active across fakeNow += 1500, hiding a missing markUserUp on mouseup.
+    const origNow = w.Date.now;
+    try {
+      let fakeNow = origNow();
+      w.Date.now = () => fakeNow;
+      stream.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, clientX: 660, clientY: 500 }));
+      fakeNow += 1500;
+      w.dispatchEvent(new w.MouseEvent('mouseup'));
+      st = 1500;
+      stream.dispatchEvent(new w.Event('scroll'));
+      assert.equal(stream.dataset.tailFollow, '0', 'slow scrollbar drag release before async scroll must end follow');
+    } finally {
+      w.Date.now = origNow;
+    }
+
+    // Come back to end, switch Term -> Chat while following -> stays at end.
+    st = sh - ch;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '1');
+    doc.querySelector('#view-toggle button[data-view-mode="terminal"]').click();
+    sh = 3400;
+    ih = 3376;
+    doc.querySelector('#view-toggle button[data-view-mode="chat"]').click();
+    assert.equal(st, sh - ch, 'Term -> Chat with follow on must show newest message');
+
+    // PageUp outside input detaches follow.
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+    st = 1500;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '0', 'PageUp outside input must end follow');
+
+    // Return from background with follow on pins to end even when height grew while hidden.
+    st = sh - ch;
+    stream.dispatchEvent(new w.Event('scroll'));
+    sh = 3600;
+    ih = 3576;
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    assert.equal(st, sh - ch, 'return from background with follow on must show newest message');
   } finally {
     page.close();
   }

@@ -86,12 +86,12 @@ ACTIONS = {"pause": core.mode, "resume": core.mode, "stop": core.mode, "cap": co
            "hold": core.hold, "release": core.release, "now": core.release, "order": core.order, "unpin": core.order,
            "rules": rules.rules, "model": seats.seat, "reviewer": seats.seat, "judge": seats.seat, "tests": seats.seat, "relnotes": seats.seat,
            "fix": seats.seat, "test-fix": seats.seat, "card": seats.card, "heals": seats.heals, "account": routes.account,
-           "review-account": routes.account}
+           "review-account": routes.account, "account-order": routes.account_order}
 PRESETACTIONS = ("list", "show", "diff", "apply", "putback", "undo")
 NEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "by")
 PRESETNEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "presets0", "presets", "presettop",
                 "presetrules", "efforts", "clinames", "missing", "host", "suitetag")
-KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "holdby", "sums", "ovlsums", "open", "prefix", "reviews", "clinames", "efforts", "clis", "catalog", "host", "ctlheld",
+KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "holdby", "sums", "ovlsums", "open", "prefix", "reviews", "clinames", "efforts", "clis", "catalog", "host", "home", "data", "st", "ctlheld",
         "presets0", "presets", "presettop", "presetrules", "missing", "top", "collab", "suitetag", "member", "boxes",
         "umbrellas", "repo")
 USAGE = ("usage: python3 -S -m pylib.control <state folder> apply|preset <control file> <defaults file> <key>=<value>... "
@@ -178,6 +178,26 @@ def account(q, mine, why):
     return (f"the account {q['name']} this card started on is not in the host file's accounts ({q['host']})\n" if why else ""), 1
 
 
+def codexdir_ask(q, mine):
+    """Resolve and validate a named Codex account's credential home from host.json."""
+    try:
+        d = routes.codex_home(mine(q["host"]), q["name"], q["home"], q.get("data", ""), q.get("st", ""))
+    except Fails as exc:
+        return f"{exc}\n", 1
+    if d is not None:
+        return line(d), 0
+    return f"Codex account '{q['name']}' is not listed in codexAccounts of {q['host']}\n", 1
+
+
+def codexauth_ask(q, mine):
+    """Resolve and validate optional host.json codexAuthHome for the default Codex account."""
+    try:
+        d = routes.codex_auth_home(mine(q["host"]), q["home"], q.get("data", ""), q.get("st", ""))
+    except Fails as exc:
+        return f"{exc}\n", 1
+    return (line(d), 0) if d is not None else ("", 1)
+
+
 # Each question: the keys it needs, and its answer as (the text it prints, its exit) from them and mine.
 QUESTIONS = {
     "seats": (("a", "c", "n", "e", "pick", "picks"),
@@ -191,6 +211,8 @@ QUESTIONS = {
     "codexroute": (("host", "role", "now"), lambda q, mine: (nul(routes.codexroute(mine(q["host"]), q["role"], q["now"]) or []), 0)),
     "acctdir": (("host", "name", "home"), lambda q, mine: account(q, mine, False)),
     "acctenv": (("host", "name", "home"), lambda q, mine: account(q, mine, True)),
+    "codexdir": (("host", "name", "home", "data", "st"), codexdir_ask),
+    "codexauth": (("host", "home", "data", "st"), codexauth_ask),
     "pauseuntil": (("flag", "val", "clock", "cmd"),
                    lambda q, mine: (line(core.pauseuntil([q["flag"], q["val"]], q["clock"], q["cmd"])), 0)),
 }

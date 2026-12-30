@@ -337,7 +337,7 @@ def cardaccts(h):
     out = [a]
     s = seat(h, "reviewer")
     if s is not None and s.get("agent") == "claude":
-        v = c.get("reviewAccount") or c.get("account") or ""
+        v = "" if c.get("reviewAccount") == "default" else c.get("reviewAccount") or c.get("account") or ""
         out.append(v if isinstance(v, str) else enc(v))
     return out
 

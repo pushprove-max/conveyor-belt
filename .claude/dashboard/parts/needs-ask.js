@@ -235,7 +235,7 @@
   }
   // Keep a pending row's Undo bar and disable any triage controls drawn during a redraw or group move.
   function renewRow(li, fresh, ctx, keepPending) {
-    const answer = keepPending && li.classList.contains('is-pending') ? li.querySelector(':scope > .answer') : null;
+    const answer = keepPending && (li.classList.contains('is-pending') || li.classList.contains('is-sending')) ? li.querySelector(':scope > .answer') : null;
     ctx.renew(li, fresh);
     syncRowAttrs(li, fresh);
     if (!answer) return;

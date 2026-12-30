@@ -7,6 +7,7 @@ import fcntl
 import getpass
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -118,6 +119,8 @@ def change_store(fn):
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
             json.dump(store, f)
         os.replace(tmp, AUTH)
+    import dashboard_server_remote_pair as _remote_pair
+    _remote_pair.prune_invalid_pairings(store)
     return out
 
 
@@ -335,6 +338,94 @@ def admins(store):
 def no_login_here(store):
     """The "No login on this device" setting: on unless the store says false."""
     return store.get(NO_LOGIN_HERE) is not False
+
+
+PROXY_HEADERS = frozenset({'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'forwarded'})
+
+
+def _header_values(headers, name):
+    """All values of header `name` (case-insensitive) from an HTTPMessage or mapping."""
+    if headers is None:
+        return []
+    if hasattr(headers, 'get_all'):
+        return headers.get_all(name) or []
+    target = name.lower()
+    return [v for k, v in headers.items() if isinstance(k, str) and k.lower() == target and isinstance(v, str)]
+
+
+def _valid_port(port):
+    """True when port is 1-5 ASCII digits in 1..65535 (rejects non-ASCII digits and overlong int() inputs)."""
+    return port.isascii() and port.isdigit() and len(port) <= 5 and 1 <= int(port) <= 65535
+
+
+def _parse_client_ip(raw):
+    """Parse one IP token from X-Forwarded-For or Forwarded for=, returning a canonical IP (IPv4-mapped unwrapped)
+    or None."""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+        text = text[1:-1].strip()
+    if not text or '%' in text:
+        return None
+    if text.startswith('['):
+        end = text.find(']')
+        if end < 0:
+            return None
+        rest = text[end + 1:]
+        if rest and (not rest.startswith(':') or not _valid_port(rest[1:])):
+            return None
+        text = text[1:end]
+    elif text.count(':') == 1:
+        host, port = text.split(':', 1)
+        if not _valid_port(port):
+            return None
+        text = host
+    try:
+        ip = ipaddress.ip_address(text)
+    except ValueError:
+        return None
+    return getattr(ip, 'ipv4_mapped', None) or ip
+
+
+def _forwarded_candidates(headers):
+    """Yield raw client IP tokens from X-Forwarded-For then RFC 7239 Forwarded for= parameters."""
+    for val in _header_values(headers, 'X-Forwarded-For'):
+        yield from val.split(',')
+    for val in _header_values(headers, 'Forwarded'):
+        for elem in val.split(','):
+            for param in elem.split(';'):
+                key, eq, value = param.partition('=')
+                if eq and key.strip().lower() == 'for':
+                    yield value
+
+
+def is_funnel_request(headers):
+    """True when Tailscale-Funnel-Request is present with any non-empty value."""
+    return any(isinstance(v, str) and v.strip() for v in _header_values(headers, 'Tailscale-Funnel-Request'))
+
+
+def proxied_peer_ip(socket_peer, headers):
+    """Strip loopback trust when a loopback socket carries any proxy/forwarding or Tailscale-* header.
+    Returns the first valid non-loopback IP from X-Forwarded-For or Forwarded, or '0.0.0.0' if missing,
+    invalid, or loopback. Non-loopback socket peers are returned unchanged so headers can never grant trust."""
+    if not isinstance(socket_peer, str) or not headers:
+        return socket_peer
+    try:
+        peer = ipaddress.ip_address(socket_peer)
+    except ValueError:
+        return socket_peer
+    peer = getattr(peer, 'ipv4_mapped', None) or peer
+    if not peer.is_loopback:
+        return socket_peer
+    if not any(isinstance(k, str) and (k.lower() in PROXY_HEADERS or k.lower().startswith('tailscale-'))
+               for k in headers):
+        return socket_peer
+    for raw in _forwarded_candidates(headers):
+        ip = _parse_client_ip(raw)
+        if ip is not None and not ip.is_loopback:
+            return ip.compressed
+    return '0.0.0.0'
 
 
 # The old Board's pages, which no request opens since Control Tower v2 took index.html's place: a signed-in request
@@ -833,6 +924,9 @@ def end_session(jar):
     if gone:
         import dashboard_server_webpush as _webpush
         _webpush.prune_removed(pairs=set(gone))
+    import dashboard_server_remote_pair as _remote_pair
+    for name in ({s['user']} if s and s.get('user') else set()) | {n for n, _ in gone}:
+        _remote_pair.clear_pairing(user=name)
     return gone
 
 

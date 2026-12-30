@@ -306,7 +306,8 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   the root issue's limit also keeps the raise and gives back any local review follow-up stopped at the dollar limit
   (or leaves queued, running or otherwise blocked follow-ups in place). The value is a whole number of dollars
   from 1 to 100000. It replaces `cardusd` and
-  `issueusd` for that issue: each card of the issue, and all of its cards together, can spend up to it. The raise stays
+  `issueusd` for that issue: each card of the issue, and all of its cards together, can spend up to it. When you retry
+  a split part by its issue number, it checks and raises the shared limit of its parent issue. The raise stays
   until you give the issue a new value with `--usd`. `retry` refuses a value at or below what the cards of the issue
   spent, says that amount, and changes nothing. See [Dollar limits](configuration.md#dollar-limits).
 - `conveyor.sh unblock <issue> --hold` takes a blocked card off the belt and holds its issue. Its kept work stays.
@@ -396,7 +397,7 @@ and state folder creation, so they work outside any git checkout and create no s
 - `help <command>` (also `<command> --help`) prints the exact usage lines for that command, a short description, and a pointer to `docs/commands.md`. It exits 2 for an unknown command. `release`, `gh-write`, and `foreman` keep their own `--help` handling, so use `help <command>` for them.
 - `completion <bash|zsh>` prints a bash or zsh completion script to standard output and exits 0. Run `eval "$(conveyor completion bash)"` or `eval "$(conveyor completion zsh)"` to enable it in your shell, or save the zsh output as `_conveyor` in a directory on `$fpath`. The script completes public top-level commands, `control` actions, `preset` subcommands, `lane` subcommands, and `login` CLIs. Inside a Conveyor checkout, it also completes active and blocked issue numbers and card IDs for `retry`, `shut`, `unblock`, `decide`, `control hold`, `control release`, and `control now` using `conveyor status --json` with a short timeout. It exits 2 for any other shell name.
 - `version` prints this copy's version and commit.
-- `login <claude|codex|opencode|agy|gh> [--account <name>]` starts each CLI's interactive sign-in with inherited stdio: `claude auth login`, `codex login`, `opencode --standalone auth login`, `agy`, or `gh auth login`. With `claude --account <name>`, it reads the account's `configDir` from the host file (`~/.config/conveyor/host.json`, or under `$XDG_CONFIG_HOME`) and sets `CLAUDE_CONFIG_DIR`.
+- `login <claude|codex|opencode|agy|gh> [--account <name>]` starts each CLI's interactive sign-in with inherited stdio: `claude auth login`, `codex login`, `opencode --standalone auth login`, `agy`, or `gh auth login`. With `claude --account <name>`, it reads the account's `configDir` from the host file (`~/.config/conveyor/host.json`, or under `$XDG_CONFIG_HOME`) and sets `CLAUDE_CONFIG_DIR`. With `codex --account <name>`, it rejects reserved names (`default`, `review`), signs in with `-c cli_auth_credentials_store=file login --device-auth` in an empty staging directory, promotes the verified `auth.json` (mode `0600`) into a mode-`0700` credential-only directory (default `~/.codex-<name>`), and registers the account in `codexAccounts` in `host.json`.
 
 A command started from an older engine copy that has this check runs on the copy the project runs: the pack's
 commit, the checkout's `conveyor/conveyor.sh` when the pack has no `plugin` setting, or the commit and checkout of the
@@ -558,7 +559,7 @@ Tests:
   stopped by the owner. The run's log then names the processes it ended (`told to end: ending <pids>`, or
   `told to end: no child found`) and says when they have ended.
 - `push-now` pushes what landed as Conveyor pushes each card when the rule is On, with no `test.full` run: the test
-  files changed by the landings and those that failed in the last push run first when `push.check` or Push after a combined test run is on, then the project's
+  files changed by the landings and those that failed in the last push run first when `push.check` or Push after a combined test run is on (plus linked test files for cards without an issue that left their tests to the push), then the project's
   pre-push hook. When Push after a combined test run is on (`pushbatch`) and `pushbatchtests` is `all`, every test file of
   the commit runs instead,
   except the runners of the whole suite. It refuses when nothing waits for a push or a full test run is under way. When

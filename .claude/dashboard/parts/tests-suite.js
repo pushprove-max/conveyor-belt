@@ -250,7 +250,7 @@
     }
     file(0);
   }
-  // Once the filed cards landed: the newest timed full-suite run at the plan's start against the newest one of a
+  // Once the filed cards landed: the newest timed full-suite run at the plan's start against the first one of a
   // commit that holds the cards (p.after, spsnap()): a run that ended after they landed may have tested an older commit.
   // Also compares the recorded CPU saving against the sum of SAVES on the filed cards (suitePlanSaving()).
   function savingNote(cmp) {

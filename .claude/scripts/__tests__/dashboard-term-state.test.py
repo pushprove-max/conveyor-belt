@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Terminal activity rules with fixed tmux and observation times."""
 import unittest
+from unittest import mock
 
 from dashboard_handlers import ds
 
@@ -56,6 +57,102 @@ class TerminalState(unittest.TestCase):
             self.assertEqual(ds.term_agent_state(*hook, 'cli', '101')['agentSource'], 'hook')
             self.assertEqual(ds.term_agent_state(*hook, '-bash', '100')['agentDetail'], 'question')
             self.assertEqual(ds.term_agent_state(*hook, '-bash', '101'), idle)
+
+    def _base_session_fields(self, *, sid='ct-1', mode='', model='', effort='', kind='lane-fast', cli='claude'):
+        return [
+            sid, '1700000000', '0', kind, 'api', 'max', 'lbl', cli, '/tmp/s', '0', '', mode,
+            'working', '', '1700000010', 'claude', '1700000011', '120', '40', '', '',
+            model, effort,
+        ]
+
+    def test_parse_session_fields_sanitizes_metadata_and_omits_blank_values(self):
+        # Bug (#4629): term_parse_session_fields dropped @conveyor_model/@conveyor_effort or leaked raw/blank values.
+        parse = ds._term_state._core.term_parse_session_fields
+        fmt_fields = ds._term_state._core.TERM_TMUX_LIST_FMT.split('\t')
+        self.assertEqual(len(fmt_fields), 23)
+        self.assertEqual(fmt_fields[21:23], ['#{@conveyor_model}', '#{@conveyor_effort}'])
+
+        panes = {}
+        line = '\t'.join(self._base_session_fields(
+            mode=' \x1b[32mauto\x1b[0m\u200b ',
+            model='\x1b[31mclaude-sonnet-4-6\x1b[0m\r\n',
+            effort='  high\u202e  ',
+        ))
+        item, sock = parse(line, panes=panes)
+        self.assertEqual(sock, '/tmp/s')
+        self.assertEqual(item['mode'], 'auto')
+        self.assertEqual(item['model'], 'claude-sonnet-4-6')
+        self.assertEqual(item['effort'], 'high')
+        self.assertEqual(item['cols'], 120)
+        self.assertEqual(item['rows'], 40)
+        self.assertEqual(item['agentState'], 'working')
+        self.assertEqual(len(panes), 1)
+
+        blank_line = '\t'.join(self._base_session_fields(
+            sid='ct-2', mode='   ', model='\x1b[31m\x1b[0m', effort='\u200b\r\n',
+        ))
+        blank_item, _ = parse(blank_line)
+        for key in ('mode', 'model', 'effort'):
+            self.assertNotIn(key, blank_item)
+
+        legacy_item, _ = parse('ct-3\t1700000000\t0\tforeman\tapi\tmax\tlbl\tclaude\t/tmp/s\t0\t')
+        for key in ('mode', 'model', 'effort'):
+            self.assertNotIn(key, legacy_item)
+
+    def test_parse_session_line_preserves_pane_and_chat_identity_with_28_fields(self):
+        # Bug (#4629): expanding base TERM_TMUX_LIST_FMT to 23 fields without shifting _term_parse_session_line's
+        # extra slice to parts[23:28] breaks paneId, agentSessionId, and chatSupported.
+        self.assertEqual(len(ds.TERM_TMUX_LIST_FMT.split('\t')), 28)
+        extra = ['%42', 'sess-abc', '', '', '']
+        full_line = '\t'.join(self._base_session_fields(mode='yolo', model='opus', effort='xhigh') + extra)
+        item = ds._term_parse_session_line(full_line)
+        self.assertEqual(item['mode'], 'yolo')
+        self.assertEqual(item['model'], 'opus')
+        self.assertEqual(item['effort'], 'xhigh')
+        self.assertEqual(item['paneId'], '%42')
+        self.assertEqual(item['agentSessionId'], 'sess-abc')
+        self.assertTrue(item['chatSupported'])
+
+        foreman_line = '\t'.join(self._base_session_fields(
+            sid='ct-fm', kind='foreman', cli='', mode='auto', model='gpt-5.4', effort='medium',
+        ) + ['%7', '', 'fm-99', 'codex', '/tmp/fm'])
+        fm_item = ds._term_parse_session_line(foreman_line)
+        self.assertEqual(fm_item['paneId'], '%7')
+        self.assertEqual(fm_item['agentSessionId'], 'fm-99')
+        self.assertTrue(fm_item['chatSupported'])
+        self.assertEqual((fm_item['mode'], fm_item['model'], fm_item['effort']), ('auto', 'gpt-5.4', 'medium'))
+
+    def test_status_read_exposes_metadata_and_omits_blank_or_identity_fields(self):
+        # Bug (#4629): term_status_read stripped mode/model/effort from /api/terms?state=1 or leaked identity keys.
+        local = [
+            ds._term_parse_session_line('\t'.join(self._base_session_fields(
+                sid='ct-local', mode='auto', model='\x1b[32msonnet\x1b[0m', effort='high',
+            ) + ['%1', 'local-sid', '', '', ''])),
+            ds._term_parse_session_line('\t'.join(self._base_session_fields(
+                sid='ct-blank', mode='  ', model='', effort='\u200b',
+            ) + ['%2', 'blank-sid', '', '', ''])),
+        ]
+        remote = [
+            dict(ds._term_parse_session_line('\t'.join(self._base_session_fields(
+                sid='ct-remote', mode='yolo', model='gpt-5.4', effort='low',
+            ) + ['%3', 'remote-sid', '', '', ''])), id='host-ct-remote'),
+        ]
+        with mock.patch.object(ds._term_state, '_STATE_CACHE', {}), \
+                mock.patch.object(ds._term_state, '_term_batch_state', return_value=(local, {})), \
+                mock.patch.object(ds._term_state._host, 'term_host_status_sessions', return_value=(remote, None)), \
+                mock.patch.object(ds._term_state, '_read_order', return_value=[]):
+            res = ds._term_state.term_status_read()
+        by_id = {row['id']: row for row in res['sessions']}
+        self.assertEqual(by_id['ct-local']['mode'], 'auto')
+        self.assertEqual(by_id['ct-local']['model'], 'sonnet')
+        self.assertEqual(by_id['ct-local']['effort'], 'high')
+        self.assertNotIn('paneId', by_id['ct-local'])
+        self.assertNotIn('agentSessionId', by_id['ct-local'])
+        for key in ('mode', 'model', 'effort', 'paneId', 'agentSessionId'):
+            self.assertNotIn(key, by_id['ct-blank'])
+        self.assertEqual(by_id['host-ct-remote']['mode'], 'yolo')
+        self.assertEqual(by_id['host-ct-remote']['model'], 'gpt-5.4')
+        self.assertEqual(by_id['host-ct-remote']['effort'], 'low')
 
 
 if __name__ == '__main__':

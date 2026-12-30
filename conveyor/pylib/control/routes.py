@@ -21,6 +21,108 @@ from .jq import Fails, alt, dot, same, text
 
 NAME = re.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 VAR = re.compile("[A-Za-z_][A-Za-z0-9_]*")
+CODEX_RESERVED = frozenset(("default", "review"))
+
+
+def _expand_dir(d, home):
+    """Expand ~/ and relative account folder paths under home."""
+    return d if d.startswith("/") else home + d[1:] if d.startswith("~/") else f"{home}/{d}"
+
+
+def _is_inside(path, root):
+    """True when canonical path equals root or lies below root."""
+    r = root.rstrip("/") or "/"
+    return path == r if r == "/" else path == r or path.startswith(r + "/")
+
+
+def codex_protected(host="", data="", st=""):
+    """Canonical protected directories that no Codex credential home may reside inside."""
+    out = []
+    for p in (os.path.dirname(host) if host else "", data, st):
+        if p:
+            out.append(os.path.realpath(p))
+    return tuple(out)
+
+
+def codex_check_path(path, protected=()):
+    """Reject a symlinked or protected Codex credential home path; raises Fails."""
+    check = path.rstrip("/") or "/"
+    if os.path.islink(check):
+        raise Fails(f"Codex credential home {path} must not be a symlink")
+    real = os.path.realpath(check)
+    for root in protected:
+        if _is_inside(real, root):
+            raise Fails(f"Codex credential home {path} must not be inside {root}")
+    return real
+
+
+def codex_validate(doc, home="", protected=()):
+    """Validate host.json codexAccounts[] and return [(name, expanded_home)]. Raises Fails on invalid entries."""
+    if not isinstance(doc, dict):
+        raise Fails("host file must be a JSON object")
+    items = doc.get("codexAccounts")
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        raise Fails("codexAccounts must be a JSON array")
+    seen = set()
+    out = []
+    for i, x in enumerate(items):
+        if not isinstance(x, dict):
+            raise Fails(f"codexAccounts[{i}] must be a JSON object")
+        name = x.get("name")
+        if not isinstance(name, str) or not NAME.fullmatch(name):
+            raise Fails(f"codexAccounts[{i}] has invalid account name {name!r}")
+        low = name.lower()
+        if low in CODEX_RESERVED:
+            raise Fails(f"codexAccounts[{i}] uses reserved name '{name}'")
+        if low in seen:
+            raise Fails(f"codexAccounts[{i}] duplicates account name '{name}' (case-insensitive)")
+        seen.add(low)
+        raw = x.get("home")
+        if not isinstance(raw, str) or not raw:
+            raise Fails(f"codexAccounts[{i}] ({name}) must have a non-empty home string")
+        path = _expand_dir(raw, home) if (home or raw.startswith("/")) else raw
+        if os.path.isabs(path):
+            codex_check_path(path, protected)
+            path = path.rstrip("/") or "/"
+        out.append((name, path))
+    return out
+
+
+def codex_home(host, name, home, data="", st=""):
+    """Validate codexAccounts[] in host and return the expanded home for exact account name, or None if absent.
+    Raises Fails when host or codexAccounts[] is invalid."""
+    if not isinstance(name, str) or not NAME.fullmatch(name):
+        raise Fails(f"invalid Codex account name {name!r}")
+    if name.lower() in CODEX_RESERVED:
+        raise Fails(f"reserved Codex account name '{name}'")
+    doc = readjson(host)
+    entries = codex_validate(doc, home, codex_protected(host, data, st))
+    for n, p in entries:
+        if n == name:
+            return p
+    return None
+
+
+def codex_auth_home(host, home, data="", st=""):
+    """Return validated opt-in dedicated default Codex credential home (codexAuthHome), or None if unset."""
+    try:
+        doc = readjson(host)
+    except Fails:
+        return None
+    if not isinstance(doc, dict):
+        return None
+    raw = doc.get("codexAuthHome")
+    if raw is None or raw == "":
+        return None
+    if not isinstance(raw, str):
+        raise Fails("codexAuthHome must be a string path")
+    path = _expand_dir(raw, home) if (home or raw.startswith("/")) else raw
+    if os.path.isabs(path):
+        codex_check_path(path, codex_protected(host, data, st))
+        path = path.rstrip("/") or "/"
+    return path
 
 
 def readjson(path):
@@ -33,32 +135,105 @@ def readjson(path):
         raise Fails(f"{path} does not read: {e}") from e
 
 
-def folder(host, name, home):
+def folder(host, name, home, key="accounts"):
     """acctdir() (lib/paths.sh): the folder of the account name in the host file at host: the configDir of the first
-    object of its accounts with that name whose configDir is a non-empty string (one with an empty or no configDir
-    is passed over), under home when it starts with ~/ or is relative. None when there is none, when the file does
-    not read as one JSON value, or when jq's read of it fails first (accounts neither a list, an object nor null)."""
+    object of its accounts with that name whose configDir is a non-empty string (one with an empty
+    or no configDir is passed over), under home when it starts with ~/ or is relative. For codexAccounts, validates
+    the codexAccounts[] inventory and returns the entry's home field. None when there is none, when
+    the file does not read as one JSON value, or when jq's read of it fails first (neither a list, an object nor null)."""
+    if key == "codexAccounts":
+        try:
+            return codex_home(host, name, home)
+        except Fails:
+            return None
     try:
-        a = alt(dot(readjson(host), "accounts"), [])
+        a = alt(dot(readjson(host), key), [])
         if not isinstance(a, (list, dict)):
             return None
         for x in a.values() if isinstance(a, dict) else a:
             d = x.get("configDir") if isinstance(x, dict) and same(x.get("name"), name) else None
             if isinstance(d, str) and d:
-                return d if d.startswith("/") else home + d[1:] if d.startswith("~/") else f"{home}/{d}"
+                return _expand_dir(d, home)
     except Fails:
         return None
     return None
 
 
+def _claude_pool(c):
+    order = c.get("accountOrder")
+    pool = order.get("claude") if isinstance(order, dict) else None
+    return pool if isinstance(pool, list) else None
+
+
 def account(c, a, args, o):
     """account [<name>] and review-account [<name>]: the builder's and the Claude reviewer's account, a name the host
-    file lists (folder()); with no name, none."""
+    file lists (folder()); with no name, none. When accountOrder.claude is set, review-account must be in it (or
+    'default' when null is in it), and account cannot diverge from accountOrder.claude[0]."""
     if len(args) > 1:
         bad(a, args)
+    pool = _claude_pool(c)
+    if a == "account" and pool is not None:
+        raise Refused("conveyor: accountOrder.claude is set; change it with conveyor.sh control account-order claude ... (or --clear); nothing changed", 2)
+    if a == "review-account" and pool is not None:
+        if not args:
+            c["reviewAccount"] = None
+            return
+        v = args[0]
+        if v == "default" and None in pool:
+            c["reviewAccount"] = "default"
+            return
+        if v not in pool:
+            raise Refused(f"conveyor: {v} is not in accountOrder.claude; nothing changed", 2)
+        c["reviewAccount"] = v
+        return
     if args and not (NAME.fullmatch(args[0]) and o.get("host") and folder(o["host"], args[0], "") is not None):
         raise Refused(f"conveyor: {args[0]} is not one of the accounts the host file {o.get('host', '')} lists; nothing changed", 2)
     c["account" if a == "account" else "reviewAccount"] = args[0] if args else None
+
+
+def account_order(c, a, args, o):
+    """account-order <claude|codex> <default|name>... | --clear: set or clear the ordered subscription pool for cli.
+    For claude, sync legacy account to pool[0] and reject if an existing reviewAccount is outside the new pool."""
+    if len(args) < 2 or args[0] not in ("claude", "codex"):
+        bad(a, args)
+    cli, rest = args[0], args[1:]
+    order = dict(c["accountOrder"]) if isinstance(c.get("accountOrder"), dict) else {}
+    if rest == ["--clear"]:
+        order.pop(cli, None)
+        c["accountOrder"] = order or None
+        if cli == "claude" and c.get("reviewAccount") == "default":
+            c["reviewAccount"] = None
+        return
+    if "--clear" in rest:
+        bad(a, args)
+    pool = []
+    seen = set()
+    key = "accounts" if cli == "claude" else "codexAccounts"
+    for item in rest:
+        val = None if item == "default" else item
+        if val is not None:
+            if cli == "codex":
+                if not NAME.fullmatch(val) or val.lower() in CODEX_RESERVED:
+                    raise Refused(f"conveyor: {item} is not a valid Codex account name; nothing changed", 2)
+                try:
+                    found = codex_home(o["host"], val, o.get("home", ""), o.get("data", ""), o.get("st", "")) if o.get("host") else None
+                except Fails as exc:
+                    raise Refused(f"conveyor: {exc}; nothing changed", 2) from exc
+                if found is None:
+                    raise Refused(f"conveyor: {item} is not one of the {key} the host file {o.get('host', '')} lists; nothing changed", 2)
+            elif not (NAME.fullmatch(val) and o.get("host") and folder(o["host"], val, "", key) is not None):
+                raise Refused(f"conveyor: {item} is not one of the {key} the host file {o.get('host', '')} lists; nothing changed", 2)
+        if val in seen:
+            raise Refused(f"conveyor: duplicate account '{item}' in account-order {cli}; nothing changed", 2)
+        seen.add(val)
+        pool.append(val)
+    if cli == "claude":
+        ra = c.get("reviewAccount")
+        if ra is not None and not (ra in pool or (ra == "default" and None in pool)):
+            raise Refused(f"conveyor: reviewAccount '{ra}' is not in the new accountOrder.claude; change or clear review-account first; nothing changed", 2)
+        c["account"] = pool[0]
+    order[cli] = pool
+    c["accountOrder"] = order
 
 
 def strfield(text, k):

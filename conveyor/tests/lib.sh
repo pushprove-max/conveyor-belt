@@ -171,6 +171,8 @@ export CONVEYOR_NOPRICE_CMD=false
 # that writes a cache exports its own CODEX_HOME under $T/$CASE, as cases run side by side and one case's cache there
 # changed the models another case's snapshot read (clis.test.sh).
 export CODEX_HOME=$T/codex-home; mkdir -p "$CODEX_HOME"; chmod a-w "$CODEX_HOME"
+# Dedicated credential-only dir for Linux Codex review stubs so cxreviewcred() does not reject read-only $CODEX_HOME.
+export CONVEYOR_CODEX_LOGIN_HOME=$T/codex-auth; mkdir -p -m 700 "$CONVEYOR_CODEX_LOGIN_HOME"
 # The Antigravity CLI (agy) is never this machine's own: doctor asks an agy it finds on PATH for its sign-in with one
 # real call, of up to 60 s, and prints the answer (agysignin(), lib/agy.sh). On a machine with agy and no sign-in,
 # t_setupfresh's doctor printed that warning, a line the case does not allow, and t_followdoctor's three doctors ran

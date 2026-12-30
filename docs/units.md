@@ -208,7 +208,9 @@ right-aligned and the title is what gives way.
   4. The round (`round 1 of 3`), each finished round's verdict with its counts by level, and, right-aligned, the
      measured time in the step it is in (`fixing 2m`, `pushing 51s`, `push failed 3m`). For **Test: getting ready**,
      the line shows what the card is doing, such as `lint`, with no time. **Land: getting ready** keeps the time.
-  A card that has landed stays on the belt, Push in progress, until main is pushed and its issue closed. With the
+  A card carried by a running push stays on the belt with Push in progress until main is pushed and its issue closed.
+  A card that lands after the running push started is `unpushed`, so its Push step stays `todo` (not in progress).
+  With the
   rule "Push on landing" Off, a landed card that is not pushed is not on the belt: LANDED TODAY shows it. A card
   whose build session asked you a decision has no step lit, and its step reads `waiting for your decision` until
   you answer. A Push

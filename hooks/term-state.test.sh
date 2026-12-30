@@ -624,4 +624,220 @@ run_ts claude PermissionRequest <<<'{"session_id":"p-ask","tool_use_id":"tu-b1",
 pb=$(opt_get @conveyor_agent_prompt)
 jq -e '.id == "claude:tu-b1" and .rev == 2 and .kind == "permission" and .title == "Bash" and (.choices | length) == 3' <<<"$pb" >/dev/null || fail "PermissionRequest for Bash did not produce permission prompt: $pb"
 
+# Bug caught (#4632): a CLI running as a child inside another CLI's pane (cross-CLI or same-CLI, with or
+# without -p) must change none of @conveyor_agent_* or @conveyor_foreman_*; process walk is cached once per
+# (session_id, caller_pid); /clear claims the pane with its new session; ps failure falls back to @conveyor_cli.
+mkdir -p "$T/walkbin"
+cat > "$T/walkbin/ps" <<'EOF'
+#!/usr/bin/env bash
+if [ "${TEST_PS_FAIL:-0}" = 1 ]; then
+  exit 1
+fi
+case " $* " in
+  *" -A "*)
+    printf 'walk\n' >> "${TEST_PS_LOG:?}"
+    printf '%s\n' "${TEST_PS_PROCS:-}"
+    ;;
+  *" -p "*)
+    target=''
+    while [ $# -gt 0 ]; do
+      if [ "$1" = -p ]; then target=${2:-}; shift 2; continue; fi
+      shift
+    done
+    awk -v t="$target" '$1 == t && !found { $1 = ""; sub(/^ +/, ""); pp = $1; $1 = ""; sub(/^ +/, ""); out = pp " pts/1 " $0; found = 1 } END { if (found) print out; else exit 1 }' <<<"${TEST_PS_PROCS:-}"
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$T/walkbin/ps"
+walk_count() { [ -f "$T/ps-walk.log" ] && wc -l < "$T/ps-walk.log" | tr -d ' ' || printf '0'; }
+run_walk() {
+  local procs=$1 pane_pid=$2
+  shift 2
+  PATH="$T/walkbin:$PATH" TEST_PS_PROCS="$procs" TEST_PS_LOG="$T/ps-walk.log" \
+    TERM_STATE_TEST_PANE_PID="$pane_pid" \
+    CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
+    bash "$script" "$@"
+}
+assert_agy_owner_intact() {
+  local label=$1
+  [ ! -e "$T/tmux.log" ] || fail "$label unexpectedly wrote tmux state: $(cat "$T/tmux.log")"
+  eq "$(opt_get @conveyor_agent_session)" "agy-top" "$label kept session"
+  eq "$(opt_get @conveyor_agent_transcript)" "/tmp/agy/brain/agy-top/transcript.jsonl" "$label kept transcript"
+  eq "$(opt_get @conveyor_agent_state)" "working" "$label kept state"
+  eq "$(opt_get @conveyor_agent_note)" "Read: notes.md" "$label kept note"
+}
+
+# 1. Antigravity pane with child Claude session (no -p flag): start, working, waiting, and end change nothing.
+agy_procs=$'100 1 bash\n101 100 /usr/local/bin/agy\n105 101 bash -c claude\n106 105 /usr/local/bin/claude\n107 106 python3 foreman.py'
+rm -rf "$T/conveyor-term/owner-cache" "$T/ps-walk.log"
+reset_logs
+reset_opts
+mkdir -p "$T/opts"
+printf 'antigravity\n' > "$T/opts/@conveyor_cli"
+CONVEYOR_INTERACTIVE_CLI=agy CONVEYOR_FOREMAN_SESSION_PID=101 \
+  run_walk "$agy_procs" 100 set --session agy-top --start --transcript /tmp/agy/brain/agy-top/transcript.jsonl --note "Read: notes.md" working
+eq "$(opt_get @conveyor_agent_session)" "agy-top" "agy owner claimed pane"
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/agy/brain/agy-top/transcript.jsonl" "agy owner wrote transcript"
+eq "$(walk_count)" "1" "agy SessionStart walked once"
+reset_logs
+CONVEYOR_INTERACTIVE_CLI=agy CONVEYOR_FOREMAN_SESSION_PID=101 \
+  run_walk "$agy_procs" 100 set --session agy-top --note "Read: notes.md" working
+eq "$(walk_count)" "1" "agy follow-up reused cache without walking"
+reset_logs
+for ev_pl in \
+  'SessionStart:{"session_id":"inner-cl","transcript_path":"/tmp/claude/inner-cl.jsonl"}' \
+  'UserPromptSubmit:{"session_id":"inner-cl"}' \
+  'PreToolUse:{"session_id":"inner-cl","tool_name":"Bash","tool_input":{"command":"ls"}}' \
+  'PostToolUse:{"session_id":"inner-cl","tool_name":"Bash"}' \
+  'Stop:{"session_id":"inner-cl"}'; do
+  ev=${ev_pl%%:*}
+  pl=${ev_pl#*:}
+  CONVEYOR_FOREMAN_SESSION_PID=106 run_walk "$agy_procs" 100 claude "$ev" <<<"$pl"
+  assert_agy_owner_intact "agy-inner-claude-$ev"
+done
+eq "$(walk_count)" "2" "inner claude walked once across all 5 hooks (deny cached)"
+
+# Inner bind from child Claude inside Antigravity pane must not write @conveyor_foreman_* or @conveyor_agent_*.
+reset_logs
+CONVEYOR_FOREMAN_SESSION_PID=107 run_walk "$agy_procs" 100 bind --session inner-fm --cli claude --foreman-dir /tmp/inner-fm
+assert_agy_owner_intact "agy-inner-bind"
+eq "$(opt_get @conveyor_foreman_dir)" "" "inner bind did not set @conveyor_foreman_dir"
+eq "$(opt_get @conveyor_foreman_cli)" "" "inner bind did not set @conveyor_foreman_cli"
+eq "$(opt_get @conveyor_foreman_session)" "" "inner bind did not set @conveyor_foreman_session"
+
+# Bug caught (E1): a Python Foreman running directly inside Antigravity (pane_pid shell or agy itself)
+# sees only one CLI on the walk, so bind and unscoped set must still be rejected.
+agy_py_procs=$'100 1 bash\n101 100 /usr/local/bin/agy\n109 101 python3 foreman.py'
+for tp in 100 101; do
+  reset_logs
+  CONVEYOR_FOREMAN_SESSION_PID=109 run_walk "$agy_py_procs" "$tp" bind --session inner-py-fm --cli codex --foreman-dir /tmp/inner-py-fm
+  assert_agy_owner_intact "agy-direct-py-bind-tp$tp"
+  eq "$(opt_get @conveyor_foreman_dir)" "" "direct py bind (tp=$tp) did not set @conveyor_foreman_dir"
+  eq "$(opt_get @conveyor_foreman_cli)" "" "direct py bind (tp=$tp) did not set @conveyor_foreman_cli"
+  eq "$(opt_get @conveyor_foreman_session)" "" "direct py bind (tp=$tp) did not set @conveyor_foreman_session"
+  reset_logs
+  CONVEYOR_FOREMAN_SESSION_PID=109 run_walk "$agy_py_procs" "$tp" set working
+  assert_agy_owner_intact "agy-direct-py-set-working-tp$tp"
+  reset_logs
+  CONVEYOR_FOREMAN_SESSION_PID=109 run_walk "$agy_py_procs" "$tp" set clear
+  assert_agy_owner_intact "agy-direct-py-set-clear-tp$tp"
+done
+
+# Cross-CLI set --session (codex child inside agy pane) must write nothing.
+codex_in_agy=$'100 1 bash\n101 100 agy\n108 101 codex'
+reset_logs
+CONVEYOR_INTERACTIVE_CLI=codex CONVEYOR_FOREMAN_SESSION_PID=108 \
+  run_walk "$codex_in_agy" 100 set --session inner-cx --start idle
+assert_agy_owner_intact "agy-inner-codex"
+
+# /clear on pane's own Antigravity CLI claims pane with new session id and caches it.
+reset_logs
+CONVEYOR_INTERACTIVE_CLI=agy CONVEYOR_FOREMAN_SESSION_PID=101 \
+  run_walk "$agy_procs" 100 set --session agy-cleared --start --transcript /tmp/agy/brain/agy-cleared/transcript.jsonl idle
+eq "$(opt_get @conveyor_agent_session)" "agy-cleared" "agy /clear claimed pane with new session"
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/agy/brain/agy-cleared/transcript.jsonl" "agy /clear updated transcript"
+
+# 2. Claude pane with child Claude session (same CLI name, no -p flag, new id and reused parent id).
+cl_procs=$'200 1 bash\n201 200 claude\n205 201 bash -c claude\n206 205 claude'
+rm -rf "$T/conveyor-term/owner-cache" "$T/ps-walk.log"
+reset_logs
+reset_opts
+mkdir -p "$T/opts"
+printf 'claude\n' > "$T/opts/@conveyor_cli"
+CONVEYOR_FOREMAN_SESSION_PID=201 run_walk "$cl_procs" 200 claude SessionStart <<<'{"session_id":"cl-top","transcript_path":"/tmp/claude/cl-top.jsonl"}'
+eq "$(opt_get @conveyor_agent_session)" "cl-top" "claude owner claimed pane"
+eq "$(walk_count)" "1" "claude SessionStart walked once"
+CONVEYOR_FOREMAN_SESSION_PID=201 run_walk "$cl_procs" 200 claude PreToolUse <<<'{"session_id":"cl-top","tool_name":"Bash"}'
+eq "$(walk_count)" "1" "claude follow-up reused cache"
+reset_logs
+for ev_pl in \
+  'SessionStart:{"session_id":"cl-inner","transcript_path":"/tmp/claude/cl-inner.jsonl"}' \
+  'UserPromptSubmit:{"session_id":"cl-inner"}' \
+  'Stop:{"session_id":"cl-inner"}' \
+  'SessionStart:{"session_id":"cl-top","transcript_path":"/tmp/claude/cl-hijack.jsonl"}' \
+  'PreToolUse:{"session_id":"cl-top","tool_name":"Bash"}'; do
+  ev=${ev_pl%%:*}
+  pl=${ev_pl#*:}
+  CONVEYOR_FOREMAN_SESSION_PID=206 run_walk "$cl_procs" 200 claude "$ev" <<<"$pl"
+  [ ! -e "$T/tmux.log" ] || fail "claude-inner-$ev unexpectedly wrote: $(cat "$T/tmux.log")"
+done
+eq "$(opt_get @conveyor_agent_session)" "cl-top" "claude inner runs kept parent session"
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/claude/cl-top.jsonl" "claude inner runs kept parent transcript"
+eq "$(opt_get @conveyor_agent_state)" "working" "claude inner runs kept parent state"
+# Parent can still write after inner run tried --resume with parent's session_id (allow cache intact).
+reset_logs
+CONVEYOR_FOREMAN_SESSION_PID=201 run_walk "$cl_procs" 200 claude Stop <<<'{"session_id":"cl-top"}'
+eq "$(opt_get @conveyor_agent_state)" "done" "parent claude Stop still wrote after inner resume attempt"
+# /clear on parent Claude claims the pane with the new session id.
+reset_logs
+CONVEYOR_FOREMAN_SESSION_PID=201 run_walk "$cl_procs" 200 claude SessionStart <<<'{"session_id":"cl-after-clear","transcript_path":"/tmp/claude/cl-after-clear.jsonl"}'
+eq "$(opt_get @conveyor_agent_session)" "cl-after-clear" "claude /clear claimed pane with new session"
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/claude/cl-after-clear.jsonl" "claude /clear updated transcript"
+
+# Direct Python Foreman inside a Claude pane must also be rejected, while a top-level Python Foreman pane still works.
+cl_py_procs=$'200 1 bash\n201 200 claude\n207 201 python3 foreman.py'
+reset_logs
+CONVEYOR_FOREMAN_SESSION_PID=207 run_walk "$cl_py_procs" 200 bind --session inner-cl-fm --cli codex --foreman-dir /tmp/inner-cl-fm
+[ ! -e "$T/tmux.log" ] || fail "claude direct py bind unexpectedly wrote: $(cat "$T/tmux.log")"
+eq "$(opt_get @conveyor_agent_session)" "cl-after-clear" "claude direct py bind kept parent session"
+reset_logs
+CONVEYOR_FOREMAN_SESSION_PID=207 run_walk "$cl_py_procs" 200 set clear
+[ ! -e "$T/tmux.log" ] || fail "claude direct py set clear unexpectedly wrote: $(cat "$T/tmux.log")"
+eq "$(opt_get @conveyor_agent_session)" "cl-after-clear" "claude direct py set clear kept parent session"
+
+fm_procs=$'300 1 bash\n301 300 python3 foreman.py'
+rm -rf "$T/conveyor-term/owner-cache" "$T/ps-walk.log"
+reset_logs
+reset_opts
+mkdir -p "$T/opts"
+printf 'codex\n' > "$T/opts/@conveyor_cli"
+CONVEYOR_FOREMAN_SESSION_PID=301 run_walk "$fm_procs" 300 bind --session fm-top --cli codex --foreman-dir /tmp/fm-top
+eq "$(opt_get @conveyor_foreman_session)" "fm-top" "top-level python foreman bind succeeded"
+CONVEYOR_FOREMAN_SESSION_PID=301 run_walk "$fm_procs" 300 set working
+eq "$(opt_get @conveyor_agent_state)" "working" "top-level python foreman set working succeeded"
+CONVEYOR_FOREMAN_SESSION_PID=301 run_walk "$fm_procs" 300 set clear
+eq "$(opt_get @conveyor_agent_state)" "" "top-level python foreman set clear succeeded"
+
+# 3. Process read failure falls back to comparing caller CLI against @conveyor_cli and does not cache.
+rm -rf "$T/conveyor-term/owner-cache" "$T/ps-walk.log"
+reset_logs
+reset_opts
+mkdir -p "$T/opts"
+printf 'antigravity\n' > "$T/opts/@conveyor_cli"
+printf 'agy-safe\n' > "$T/opts/@conveyor_agent_session"
+printf 'idle\n' > "$T/opts/@conveyor_agent_state"
+TEST_PS_FAIL=1 CONVEYOR_FOREMAN_SESSION_PID=106 run_walk "" 100 claude SessionStart <<<'{"session_id":"cl-fail","transcript_path":"/tmp/claude/fail.jsonl"}'
+[ ! -e "$T/tmux.log" ] || fail "ps failure allowed claude in antigravity pane"
+eq "$(opt_get @conveyor_agent_session)" "agy-safe" "ps failure kept antigravity owner"
+[ ! -e "$T/conveyor-term/owner-cache/p7" ] || fail "ps failure must not write owner cache"
+TEST_PS_FAIL=1 CONVEYOR_INTERACTIVE_CLI=agy CONVEYOR_FOREMAN_SESSION_PID=101 run_walk "" 100 set --session agy-ok --start working
+eq "$(opt_get @conveyor_agent_session)" "agy-ok" "ps failure still allowed matching antigravity CLI"
+[ ! -e "$T/conveyor-term/owner-cache/p7" ] || fail "ps failure must not cache fallback allow"
+
+# Bug caught (E2): opencode-hook.sh state must pass CONVEYOR_INTERACTIVE_CLI=opencode so ps failure
+# rejects an inner OpenCode run in an Antigravity pane instead of failing open.
+reset_logs
+reset_opts
+mkdir -p "$T/opts"
+printf 'antigravity\n' > "$T/opts/@conveyor_cli"
+printf 'agy-safe\n' > "$T/opts/@conveyor_agent_session"
+printf 'idle\n' > "$T/opts/@conveyor_agent_state"
+PATH="$T/walkbin:$PATH" TEST_PS_FAIL=1 TEST_PS_LOG="$T/ps-walk.log" \
+  TERM_STATE_TEST_PANE_PID=100 \
+  CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
+  bash "${script%/*}/opencode-hook.sh" state <<<'{"session_id":"oc-fail","session_pid":106,"state":"working","start":true}'
+[ ! -e "$T/tmux.log" ] || fail "ps failure allowed opencode-hook.sh state in antigravity pane"
+eq "$(opt_get @conveyor_agent_session)" "agy-safe" "ps failure opencode state kept antigravity owner"
+eq "$(opt_get @conveyor_agent_state)" "idle" "ps failure opencode state kept antigravity state"
+[ ! -e "$T/conveyor-term/owner-cache/p7" ] || fail "ps failure opencode state must not cache"
+printf 'opencode\n' > "$T/opts/@conveyor_cli"
+PATH="$T/walkbin:$PATH" TEST_PS_FAIL=1 TEST_PS_LOG="$T/ps-walk.log" \
+  TERM_STATE_TEST_PANE_PID=100 \
+  CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
+  bash "${script%/*}/opencode-hook.sh" state <<<'{"session_id":"oc-ok","session_pid":106,"state":"working","start":true}'
+eq "$(opt_get @conveyor_agent_session)" "oc-ok" "ps failure still allowed matching opencode state"
+eq "$(opt_get @conveyor_agent_state)" "working" "ps failure allowed matching opencode state write"
+[ ! -e "$T/conveyor-term/owner-cache/p7" ] || fail "ps failure opencode allow must not cache"
+
 echo "ok"

@@ -526,8 +526,9 @@ test('failed /api/terms refresh after opening Terminal clears the stale badge an
   assert.equal($(w, '#nav-terminal').hidden, true, 'explicit mode=off hides Terminal tab');
 });
 
-// Bug it catches (#3766): ensureTermFrame hardcoded /terminal without forwarding allowlisted queries, and Open in
-// Terminal always opened a new browser tab instead of routing plain clicks into #term-frame via src/postMessage.
+// Bug it catches (#3766, #4621): ensureTermFrame hardcoded /terminal without forwarding allowlisted queries,
+// left consumed session/open on the top URL, posted conveyor-term-open before iframe load, and Open in Terminal
+// always opened a new browser tab instead of routing plain clicks into #term-frame via src/postMessage.
 test('ensureTermFrame forwards allowlisted queries and Open in Terminal routes plain clicks in-Board', async () => {
   const wUrl = v2({
     width: 1381,
@@ -539,6 +540,12 @@ test('ensureTermFrame forwards allowlisted queries and Open in Terminal routes p
   const initialFrame = $(wUrl, '#term-frame');
   assert.ok(initialFrame);
   assert.equal(initialFrame.getAttribute('src'), '/terminal?open=foreman&repo=api&session=s-2');
+  const urlParams = new URLSearchParams(wUrl.location.search);
+  assert.equal(urlParams.get('session'), null, 'consumed session removed from top URL');
+  assert.equal(urlParams.get('open'), null, 'consumed open removed from top URL');
+  assert.equal(urlParams.get('tab'), 'terminal', 'tab preserved on top URL');
+  assert.equal(urlParams.get('repo'), 'api', 'repo preserved on top URL');
+  assert.equal(urlParams.get('extra'), 'drop', 'unrelated query param preserved on top URL');
 
   const data = full();
   data.panels.lanes = {
@@ -582,7 +589,7 @@ test('ensureTermFrame forwards allowlisted queries and Open in Terminal routes p
   assert.ok(frame);
   assert.equal(frame.getAttribute('src'), '/terminal?open=lane-fast&repo=api');
 
-  // Second plain click reuses #term-frame and posts conveyor-term-open without reloading src.
+  // Second plain click while #term-frame is still loading queues conveyor-term-open until load fires.
   const posted = [];
   Object.defineProperty(frame, 'contentWindow', {
     configurable: true,
@@ -595,10 +602,21 @@ test('ensureTermFrame forwards allowlisted queries and Open in Terminal routes p
   assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
   assert.equal($(w, '#term-frame'), frame, 'reuses mounted iframe without replacing it');
   assert.equal(frame.getAttribute('src'), '/terminal?open=lane-fast&repo=api', 'does not reload iframe src');
+  assert.equal(posted.length, 0, 'open request waits until iframe load fires');
+  frame.dispatchEvent(new w.Event('load'));
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{
     msg: { type: 'conveyor-term-open', open: 'lane-research', repo: 'api' },
     origin: w.location.origin,
   }]);
+
+  // Third plain click after load posts immediately without reloading src.
+  $(w, '#nav-live').click();
+  fastLink.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+  assert.equal(posted.length, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(posted[1])), {
+    msg: { type: 'conveyor-term-open', open: 'lane-fast', repo: 'api' },
+    origin: w.location.origin,
+  });
 });
 
 function pickCmdk(w, q, text) {

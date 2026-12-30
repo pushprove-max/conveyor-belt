@@ -75,7 +75,7 @@ judgecodex() { # <worktree> <instructions> <the brief and the findings>
     || { rm -f "$1.rv/judge.schema.json"; echo "the answer form of the judge (schema/judge.schema.json) could not be written for Codex" > "$1.rv/failed"; return 1; }
   [ "${CODEX_SB[0]}" = -s ] || { t=$(git -C "$1" write-tree) && printf '%s\n' "$t" > "$1.rv/tree"; } || { echo "the staged change could not be read before the judge" > "$1.rv/failed"; return 1; }
   # The answer file (-o) by its real path, as a review's is (codexreview(), lib/review.sh): Codex refuses a symlink in it.
-  cd "$1" && cxcardargs && reviewbin && reviewpath && slot_keepwords && judgeact "$1" "${CALLACT:-the judge reads the findings}" \
+  cd "$1" && cxcardargs "" "${CXACCT:-}" && reviewbin && reviewpath && slot_keepwords && judgeact "$1" "${CALLACT:-the judge reads the findings}" \
     && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$m" \
       -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" "${js[@]}" -o "$(p_realpath "$1.judge")" - \
       <<<"$(rulesfirst "$1" "$2" "$3")" > "$1.judge.events" 2> "$1.judge.err"
@@ -107,7 +107,7 @@ JUDGEREFUSED='if .refused and .failed then .failed += ", the guard refused the t
 # Keeps the stall unread note only when try 1 has no readable usage, without double-counting sec.
 judgefold() { # <first json> <result json> <fallback model> <total sec>
   local r
-  r=$(jq -c --arg m "$3" 'if $m != "" then .model //= $m else . end' <<<"$2") || return 1
+  r=$(jq -c --argjson f "$1" --arg m "$3" '(if ($f.spent.model // "") != "" then $f.spent.model else $m end) as $fm | if $fm != "" then .model //= $fm else . end' <<<"$2") || return 1
   jq -c --argjson f "$1" --argjson s "$4" "$BOTHTRIES"'
     | .sec //= $s
     | if ($f.spent.usage | type) != "object" and (($f.spent.unread | strings) // "") != "" then
@@ -188,7 +188,7 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
   jq -cn --arg m "$model" --arg e "$effort" --arg s "${CALLSTEP:-review}" --arg a "$(if [ "$agent" = antigravity ]; then echo "${CALLACT:-the judge reads the findings}"; else echo "$JUDGEGIT"; fi)" '{step: $s, at: (now | todate), last: null, turns: 0, model: $m, action: $a} + (if $e == "" then {} else {effort: $e} end)' > "$1.live.tmp" && mv -f "$1.live.tmp" "$1.live"
   if [ "$agent" = claude ]; then
     # The card's review account, else its builder's; the staged change is a file given to it alone; a review's tools (reviewtools()), the cb-ast shell for the review's judge and its replay alone.
-    d=$(acctenv "${RACCT:-$ACCT}") || { jq -cn --arg r "$d" '{failed: $r}'; return 1; }
+    d=$(acctenv "${RACCT-$ACCT}") || { jq -cn --arg r "$d" '{failed: $r}'; return 1; }
     rm -rf "$1.rv"; mkdir "$1.rv" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
     judgerun "$1" "$model" "$effort" judgeclaude "$@"; rc=$?; sec=$((SECONDS - s0)); ! judgeout "$1" || return 1; rm -rf "$1.rv"
     f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$SESSIONREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, cacheFirst, stats, unread, ok} | del(.[] | nulls)' 2>/dev/null)

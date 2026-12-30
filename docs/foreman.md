@@ -1370,8 +1370,8 @@ asks the host about the record over ssh. Open decisions for that record come fro
   and logs that step in the ruling log. When the Foreman runs on your own machine, `/conveyor-belt:auto on`,
   `narrow` and `off` set the same mode on the host, with a log of its own there. `on` and `narrow` first send your
   picker answers from the ruling log on your machine to the host, with the items of `owner-way.md` on your machine,
-  and each `auto decide` of the Foreman sends them again. The host also gets the IDs and sources of typed
-  messages and standing approvals with an answer. Their text stays on your machine.
+  and each `auto decide` of the Foreman sends them again. Typed messages, standing approvals, lane decisions and
+  dashboard answers stay on your machine; their IDs, sources and text are not sent to the host.
   When the items of `owner-way.md` change, the end of the
   Foreman's next turn sends them to the host. This also occurs while auto is off, because the watcher on the host
   holds a card for `review-retry` by the items it got last ([Standing yes](#standing-yes)). If the host does not get

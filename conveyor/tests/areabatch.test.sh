@@ -311,7 +311,7 @@ t_fullfixholdrace() {
       }
       jq -cn '\''{case: "h.test: eight", line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix"
       fullfix HEAD "$STUB/fix"'; exit "$RC" ) & pid=$!
-  ev_wait at \
+  ev_wait at "$(loadlimit 10)" \
     || { kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fail "fullfix() did not pause after its control read: $(cat "$T/$CASE/run.out" 2>&1)"; }
   loop control hold 15 >/dev/null || { ev_signal go || :; wait "$pid" || :; fail "control hold 15 failed"; }
   ev_signal go || :
@@ -358,7 +358,7 @@ t_reltitleonce() {
         }
         if [ "'"$mode"'" = fullopen ]; then fullopen >"$STUB/fullopen.out" 2>"$STUB/fullopen.err"
         else relbody 16 "$(ghissue 16)" >"$STUB/relbody.out" 2>"$STUB/relbody.err"; fi'; exit $? ) & pid=$!
-    ev_wait "at_$mode" \
+    ev_wait "at_$mode" "$(loadlimit 10)" \
       || { kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fail "$mode did not pause after reading 16.title: $(cat "$STUB/$mode.err" 2>&1)"; }
     loop control hold 16 >/dev/null && ( fx_load 'rehold "[]"' ) >"$STUB/rehold.out" 2>&1 \
       || { ev_signal "go_$mode" || :; wait "$pid" || :; fail "control hold 16 or rehold failed for $mode: $(cat "$STUB/rehold.out" 2>&1)"; }

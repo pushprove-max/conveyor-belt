@@ -705,52 +705,7 @@
   const FOOT_PART = 'board';  // the part DASH_APP.cardFoot reads (panels/board.js)
   const docked = () => app.panels.get(CT.DOCKED) || null;
   function mountDock() {
-    const p = docked(), el = byId('action-dock');
-    if (!p || !el) return;
-    dock.open = !fullScreenDock() && app.param('dock') !== 'closed';  // apply() honors ?dock=open on first entry
-    const btn = (id, fn) => { const b = h('button', 'btn btn-sm btn-quiet'); b.type = 'button'; b.id = id; b.addEventListener('click', fn); return b; };
-    const head = h('div', 'dock-head needs-hero'), title = h('div', 'dock-title'), acts = h('div', 'dock-acts'), body = h('div', 'dock-body');
-    const close = btn('dock-close-btn', () => showDock(false));
-    close.title = 'Close Needs You dock'; close.setAttribute('aria-label', 'Close Needs You dock');
-    close.append(app.icon('close'));
-    title.append(h('span', 'dock-name', 'Needs You'), h('span', 'dock-count'), h('span', 'dock-scope'));
-    acts.append(btn('dock-expand-btn', () => { dock.wide = !dock.wide; drawDock(); }), close);
-    head.append(title, acts);
-    const canvas = h('div', 'needs-deck-canvas'), subbar = h('div', 'needs-subbar');
-    const pilot = btn('btn-autopilot-drawer', () => {
-      pilot.dispatchEvent(new window.CustomEvent('open-drawer', { bubbles: true }));
-    });
-    pilot.setAttribute('aria-controls', 'needs-autopilot');
-    pilot.setAttribute('aria-expanded', 'false');
-    const drawer = byId('needs-autopilot');
-    el.addEventListener('open-drawer', () => OV.dialog(drawer, 'drawer', null, pilot, false, pilot));
-    drawer.parentElement.addEventListener('click', (e) => {
-      if (e.target === e.currentTarget && !drawer.hidden) OV.close(true);
-    });
-    const filters = h('div', 'dock-filters ct-seg');
-    filters.setAttribute('role', 'group'); filters.setAttribute('aria-label', 'Filter Needs You categories');
-    filters.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-dock-filter]');
-      if (!b) return;
-      dock.filter = b.dataset.dockFilter;
-      drawDock();
-      canvas.scrollTop = 0;
-    });
-    // The dock's head is the panel's head. A layout index.html keeps can have the panel collapsed; the dock has no
-    // collapse, so the panel opens here.
-    p.el.querySelector(':scope > .panel-head').hidden = true;
-    p.el.dataset.collapsed = 'false';
-    if (p.dirty) app.draw(p, p.later, true);
-    p.body.hidden = false;
-    body.append(p.el);
-    pilot.title = 'Items handled today by Autopilot. Open rules and activity.';
-    acts.prepend(pilot);
-    subbar.append(filters);
-    canvas.append(head, subbar, body);
-    el.replaceChildren(canvas);
-    // The panel calls it at the end of each of its draws, and after a walk-through's step (Read them, Later, Next, Stop),
-    // which draws its group alone: the dock's count, filters and sections follow at once.
-    DA.needsDrawn = drawDockState;
+    window.CT_NEEDS.mount({ app, DA, OV, CT, dock, docked, byId, h, fullScreenDock, showDock, drawDock, drawDockState });
   }
   // Each group's count (panels/needs.js counts()) from the panel's part as it shows it (the project Scope filters to),
   // or null when not read.
@@ -782,7 +737,7 @@
     const el = byId('action-dock'), p = docked();
     if (!p || !el.contains(p.el)) return;
     const counts = groupCounts(), c = CT.dockCounts(counts), foreman = foremanCount();
-    dock.filter = CT.dockFilter(dock.filter, c, foreman);
+    if (c !== null) dock.filter = CT.dockFilter(dock.filter, c, foreman);
     window.CT_NEEDS({ app, p, el, dock, keyed, fig, h, counts, c, foreman });
   }
   // Shows (on) or hides the dock, optionally switching its filter. Shown, the panel takes the focus; hidden with the focus in it, the pill takes it.
@@ -791,13 +746,14 @@
     if (!p) return;
     const inside = el.contains(document.activeElement);
     dock.open = on;
+    if (!on) app.params({ dock: null, dockFilter: null });
     if (typeof filter === 'string' && filter) dock.filter = filter;
     drawDock();
     if (on) { p.el.tabIndex = -1; DASH_FOCUS.focusQuiet(p.el); } else if (inside) DASH_FOCUS.focusInto(byId('pill-needs'));
     app.say(on ? 'Needs you shown' : 'Needs you hidden');
   }
   function openNeeds(filter) {
-    if (cur.dest === 'plan') go('live', 'active');
+    if (cur.dest === 'plan' || cur.dest === 'terminal') go('live', 'active');
     if (filter && CT.DOCK_FILTERS.some(([k]) => k === filter)) dock.filter = filter;
     showDock(true);
   }

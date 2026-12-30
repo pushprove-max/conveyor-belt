@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import subprocess
 import threading
 import time
 from collections import deque
@@ -30,7 +31,14 @@ from dashboard_server_term_prompt import (
     plan_prompt_reply,
     resolve_active_prompt,
 )
-from dashboard_term_state import _SHELL_COMMAND, _UNSAFE_TEXT_RE, _tmux_escape_arg
+from dashboard_term_state import (
+    _SHELL_COMMAND,
+    _UNSAFE_TEXT_RE,
+    TERM_CLI_BINARY,
+    TERM_PANE_PS_ARGV,
+    _tmux_escape_arg,
+    pane_has_foreground_cli,
+)
 
 TERM_CHAT_SEND_BODY = 256 * 1024
 TERM_CHAT_STOP_BODY = 1024
@@ -43,7 +51,8 @@ TERM_CHAT_ENTER_DELAY_TEXT = 0.08
 TERM_CHAT_ENTER_DELAY_IMAGE = 0.30
 TERM_CHAT_PASTE_WAIT_MAX = 1.0
 TERM_CHAT_PASTE_POLL_INTERVAL = 0.05
-TERM_CHAT_MUTATE_PANE_FMT = TERM_CHAT_PANE_FMT + '\t#{@conveyor_owner}\t#{pane_current_command}'
+TERM_CHAT_MUTATE_PANE_FMT = TERM_CHAT_PANE_FMT + '\t#{@conveyor_owner}\t#{pane_current_command}\t#{pane_pid}'
+TERM_CHAT_CLI_NOT_RUNNING_MSG = 'The CLI of this session is not running. Open Term, or start a new session.'
 TERM_PANE_ID_RE = re.compile(r'^%[0-9]+$')
 TERM_CHAT_BUF_RE = re.compile(r'^conveyor-chat-[0-9a-f]{16}$')
 TERM_CHAT_IMAGE_EXTS = (
@@ -102,16 +111,23 @@ def _cancel_pending_enter(state):
 
 
 def _parse_mutate_pane_meta(stdout):
-    """Strict 13-field parser extending TERM_CHAT_PANE_FMT with @conveyor_owner and pane_current_command."""
+    """Strict 14-field parser extending TERM_CHAT_PANE_FMT with @conveyor_owner, pane_current_command, and pane_pid."""
     raw = (stdout or '').removesuffix('\n')
     if not raw or '\n' in raw or '\r' in raw:
         return None
     parts = raw.split('\t')
-    if len(parts) != 13 or parts[10] not in ('0', '1'):
+    if len(parts) != 14 or parts[10] not in ('0', '1'):
         return None
     meta = _parse_pane_meta('\t'.join(parts[:11]))
     if meta is None or meta['paneId'] is None:
         return None
+    pid_s = parts[13]
+    if pid_s:
+        if not (pid_s.isascii() and pid_s.isdigit() and int(pid_s) > 0):
+            return None
+        meta['panePid'] = int(pid_s)
+    else:
+        meta['panePid'] = None
     meta['owner'] = parts[11] or None
     meta['command'] = parts[12] or None
     return meta
@@ -216,7 +232,31 @@ def _key_spec_argv(pane_id, spec):
     return ['send-keys', '-t', pane_id, '-l', '--', _tmux_escape_arg(val)]
 
 
-def _validate_target_pane(meta, actor, *, expected_pane_id=None):
+def _session_cli(meta):
+    fcli = meta.get('foremanCli')
+    if fcli in TERM_CLI_BINARY:
+        return fcli
+    cli = meta.get('cli')
+    return cli if cli in TERM_CLI_BINARY else None
+
+
+def _pane_cli_ready(meta, procs_fn):
+    """When tmux reports a shell command, verify the session's CLI is running in the pane's foreground group."""
+    if not _SHELL_COMMAND.fullmatch(meta.get('command') or ''):
+        return True
+    pane_pid = meta.get('panePid')
+    cli = _session_cli(meta)
+    if type(pane_pid) is not int or pane_pid <= 0 or cli is None:
+        return False
+    ps_out = procs_fn()
+    try:
+        return pane_has_foreground_cli(pane_pid, cli, ps_out)
+    except ValueError as exc:
+        import dashboard_server_term_grants as _term_grants
+        raise _term_grants._term_refuse(f'could not parse pane process list: {exc}', 502, 'process-check-failed') from None
+
+
+def _validate_target_pane(meta, actor, *, expected_pane_id=None, procs_fn):
     import dashboard_server_term_grants as _term_grants
     import dashboard_server_term_upload as _term_upload
     refuse = _term_grants._term_refuse
@@ -227,16 +267,16 @@ def _validate_target_pane(meta, actor, *, expected_pane_id=None):
     source = _resolve_chat_source(meta)
     if source is None:
         raise refuse('chat input is not supported for plain shell sessions', 409, 'chat-unsupported')
-    if _SHELL_COMMAND.fullmatch(meta.get('command') or ''):
-        raise refuse('chat input is not supported for raw shell panes', 409, 'chat-unsupported')
     if expected_pane_id is not None and meta['paneId'] != expected_pane_id:
         raise refuse(f'target pane changed (expected {expected_pane_id}, found {meta["paneId"]})', 409, 'pane-changed')
     if not _term_upload._term_upload_allowed(meta.get('owner'), actor, _base.LOCAL):
         raise refuse('terminal session belongs to another user', 403, 'not-owner')
+    if not _pane_cli_ready(meta, procs_fn):
+        raise refuse(TERM_CHAT_CLI_NOT_RUNNING_MSG, 409, 'chat-unsupported')
     return source
 
 
-def _recheck_before_enter(inspect_fn, actor, orig_pane, orig_agent, orig_source):
+def _recheck_before_enter(inspect_fn, actor, orig_pane, orig_agent, orig_source, *, procs_fn):
     try:
         meta = inspect_fn()
     except _auth.Refused as exc:
@@ -249,11 +289,11 @@ def _recheck_before_enter(inspect_fn, actor, orig_pane, orig_agent, orig_source)
         return 'session-exited'
     if meta['paneId'] != orig_pane or meta.get('agentSessionId') != orig_agent:
         return 'pane-replaced'
-    if _resolve_chat_source(meta) != orig_source or _SHELL_COMMAND.fullmatch(meta.get('command') or ''):
-        return 'chat-unsupported'
     import dashboard_server_term_upload as _term_upload
     if not _term_upload._term_upload_allowed(meta.get('owner'), actor, _base.LOCAL):
         return 'not-owner'
+    if _resolve_chat_source(meta) != orig_source or not _pane_cli_ready(meta, procs_fn):
+        return 'chat-unsupported'
     return None
 
 
@@ -314,7 +354,7 @@ def _new_buffer_name():
 
 
 def _chat_send_with(session_id, actor, *, text='', attachments=(), pane_id=None,
-                    inspect_fn, capture_fn, paste_fn, send_keys_fn):
+                    inspect_fn, procs_fn, capture_fn, paste_fn, send_keys_fn):
     """Serialize send on session lock: paste each image alone with a trailing space, wait for screen
     change up to 1 s between pastes, paste text/non-images, wait settle delay, re-verify, Enter."""
     delay = TERM_CHAT_ENTER_DELAY_IMAGE if _has_image_attachment(attachments) else TERM_CHAT_ENTER_DELAY_TEXT
@@ -323,7 +363,7 @@ def _chat_send_with(session_id, actor, *, text='', attachments=(), pane_id=None,
     state = _session_chat_state(session_id)
     with state.lock:
         meta = inspect_fn()
-        source = _validate_target_pane(meta, actor, expected_pane_id=pane_id)
+        source = _validate_target_pane(meta, actor, expected_pane_id=pane_id, procs_fn=procs_fn)
         target_pane = meta['paneId']
         orig_agent = meta.get('agentSessionId')
         buf_name = None
@@ -344,7 +384,7 @@ def _chat_send_with(session_id, actor, *, text='', attachments=(), pane_id=None,
                         return _stopped_result(session_id, target_pane, source, buf_name, delay_ms)
             if cancel_ev.wait(timeout=delay) or _is_send_cancelled(state, my_gen, cancel_ev):
                 return _stopped_result(session_id, target_pane, source, buf_name, delay_ms)
-            abort_reason = _recheck_before_enter(inspect_fn, actor, target_pane, orig_agent, source)
+            abort_reason = _recheck_before_enter(inspect_fn, actor, target_pane, orig_agent, source, procs_fn=procs_fn)
             if abort_reason is not None:
                 return {
                     'ok': True, 'sessionId': session_id, 'paneId': target_pane, 'source': source,
@@ -362,19 +402,19 @@ def _chat_send_with(session_id, actor, *, text='', attachments=(), pane_id=None,
                 state.pending_enter -= 1
 
 
-def _chat_stop_with(session_id, actor, *, pane_id=None, inspect_fn, send_keys_fn):
+def _chat_stop_with(session_id, actor, *, pane_id=None, inspect_fn, procs_fn, send_keys_fn):
     """Validate pane and ownership before cancelling pending Enter, then send single Escape (CLI) or C-c (Foreman)."""
     state = _session_chat_state(session_id)
     acquired = state.lock.acquire(blocking=False)
     cancelled = False
     if not acquired:
         pre_meta = inspect_fn()
-        _validate_target_pane(pre_meta, actor, expected_pane_id=pane_id)
+        _validate_target_pane(pre_meta, actor, expected_pane_id=pane_id, procs_fn=procs_fn)
         cancelled = _cancel_pending_enter(state)
         state.lock.acquire()
     try:
         meta = inspect_fn()
-        source = _validate_target_pane(meta, actor, expected_pane_id=pane_id)
+        source = _validate_target_pane(meta, actor, expected_pane_id=pane_id, procs_fn=procs_fn)
         target_pane = meta['paneId']
         key = 'C-c' if source == 'foreman' else 'Escape'
         send_keys_fn(target_pane, [('named', key)])
@@ -387,7 +427,7 @@ def _chat_stop_with(session_id, actor, *, pane_id=None, inspect_fn, send_keys_fn
 
 
 def _chat_reply_with(session_id, actor, *, prompt_id, rev, action, choices=(), text='',
-                     pane_id=None, inspect_prompt_fn, send_keys_fn, consume_fn=None):
+                     pane_id=None, inspect_prompt_fn, procs_fn, send_keys_fn, consume_fn=None):
     """Under the per-session lock, verify pane, ownership, unconsumed status, promptId/rev,
     map semantic answer to verified CLI keystrokes, deliver, and consume the prompt."""
     import dashboard_server_term_grants as _term_grants
@@ -395,7 +435,7 @@ def _chat_reply_with(session_id, actor, *, prompt_id, rev, action, choices=(), t
     state = _session_chat_state(session_id)
     with state.lock:
         meta, prompt_meta, screen, now_ts = inspect_prompt_fn()
-        source = _validate_target_pane(meta, actor, expected_pane_id=pane_id)
+        source = _validate_target_pane(meta, actor, expected_pane_id=pane_id, procs_fn=procs_fn)
         target_pane = meta['paneId']
         if is_prompt_consumed(session_id, target_pane, prompt_id, rev):
             raise refuse('prompt was already answered', 409, 'prompt-consumed')
@@ -481,17 +521,35 @@ def _local_ops(session_id):
             # Keys were already delivered and the in-memory consumed set prevents duplicate replies.
             return
 
-    return _inspect, _inspect_prompt, _capture, _paste, _send_keys, _consume_prompt
+    def _procs():
+        import dashboard_server_term_grants as _term_grants
+        try:
+            run = subprocess.run(
+                TERM_PANE_PS_ARGV,
+                env={**os.environ, 'LC_ALL': 'C'},
+                capture_output=True, text=True, timeout=5, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise _term_grants._term_refuse(
+                f'could not inspect pane processes: {exc}', 502, 'process-check-failed',
+            ) from None
+        if run.returncode != 0:
+            detail = (run.stderr or '').strip()
+            msg = f'could not inspect pane processes: {detail}' if detail else 'could not inspect pane processes'
+            raise _term_grants._term_refuse(msg, 502, 'process-check-failed')
+        return run.stdout
+
+    return _inspect, _inspect_prompt, _procs, _capture, _paste, _send_keys, _consume_prompt
 
 
 def term_chat_send(session_id, actor, *, text='', attachments=(), pane_id=None):
     import dashboard_server_term_host as _term_host
     if _term_host.term_is_remote_session_id(session_id):
         return _term_host.term_host_chat_send(session_id, actor, text=text, attachments=attachments, pane_id=pane_id)
-    inspect_fn, _, capture_fn, paste_fn, send_keys_fn, _ = _local_ops(session_id)
+    inspect_fn, _, procs_fn, capture_fn, paste_fn, send_keys_fn, _ = _local_ops(session_id)
     return _chat_send_with(
         session_id, actor, text=text, attachments=attachments, pane_id=pane_id,
-        inspect_fn=inspect_fn, capture_fn=capture_fn, paste_fn=paste_fn, send_keys_fn=send_keys_fn,
+        inspect_fn=inspect_fn, procs_fn=procs_fn, capture_fn=capture_fn, paste_fn=paste_fn, send_keys_fn=send_keys_fn,
     )
 
 
@@ -499,8 +557,10 @@ def term_chat_stop(session_id, actor, *, pane_id=None):
     import dashboard_server_term_host as _term_host
     if _term_host.term_is_remote_session_id(session_id):
         return _term_host.term_host_chat_stop(session_id, actor, pane_id=pane_id)
-    inspect_fn, _, _, _, send_keys_fn, _ = _local_ops(session_id)
-    return _chat_stop_with(session_id, actor, pane_id=pane_id, inspect_fn=inspect_fn, send_keys_fn=send_keys_fn)
+    inspect_fn, _, procs_fn, _, _, send_keys_fn, _ = _local_ops(session_id)
+    return _chat_stop_with(
+        session_id, actor, pane_id=pane_id, inspect_fn=inspect_fn, procs_fn=procs_fn, send_keys_fn=send_keys_fn,
+    )
 
 
 def term_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), text='', pane_id=None):
@@ -510,11 +570,11 @@ def term_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), te
             session_id, actor, prompt_id=prompt_id, rev=rev, action=action,
             choices=choices, text=text, pane_id=pane_id,
         )
-    _, inspect_prompt_fn, _, _, send_keys_fn, consume_fn = _local_ops(session_id)
+    _, inspect_prompt_fn, procs_fn, _, _, send_keys_fn, consume_fn = _local_ops(session_id)
     return _chat_reply_with(
         session_id, actor, prompt_id=prompt_id, rev=rev, action=action,
         choices=choices, text=text, pane_id=pane_id,
-        inspect_prompt_fn=inspect_prompt_fn, send_keys_fn=send_keys_fn, consume_fn=consume_fn,
+        inspect_prompt_fn=inspect_prompt_fn, procs_fn=procs_fn, send_keys_fn=send_keys_fn, consume_fn=consume_fn,
     )
 
 

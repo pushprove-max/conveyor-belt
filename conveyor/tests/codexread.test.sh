@@ -56,6 +56,7 @@ EOF
 
 # A build and fix used to load personal instructions and hooks. Renewing the login must reach the same thread.
 t_codexcardhome() {
+  unset CONVEYOR_CODEX_LOGIN_HOME
   cxwarm 'echo renewed > "$CODEX_HOME/new"; mv "$CODEX_HOME/new" "$CODEX_HOME/auth.json"'
   [ "$(cat "$STUB/cx-homes")" = "$(printf '%s\n' "$CXTESTHOME first" "$CXTESTHOME renewed")" ] &&
     [ "$(readlink "$CXTESTHOME/auth.json")" = "$CODEX_HOME/auth.json" ] &&
@@ -66,6 +67,7 @@ t_codexcardhome() {
 
 # Losing the old rollout on upgrade would send a resumed fix to an empty home.
 t_codexoldhome() {
+  unset CONVEYOR_CODEX_LOGIN_HOME
   cxwarm 'mv "$CXHOME/sessions/2026/"*.jsonl "$CODEX_HOME/sessions/2026/" || exit 7'
   [ "$(tail -1 "$STUB/cx-homes")" = "$CODEX_HOME first" ] &&
     [ "$(jq -r .resumedFix "$T/$CASE/fix")" = true ] || fail "the fix lost the pre-upgrade thread: $(cat "$STUB/cx-homes")"
@@ -275,6 +277,32 @@ t_judgestallstartfail() {
     || fail "try 2 start failure lost try 1 usage or reported a false model switch: $(cat "$STUB/j")"
   jq -se 'length == 1 and .[0].step.step == "judge" and .[0].step.of == "sort" and .[0].step.model == "gpt-a" and .[0].step.usage.output == 4 and (.[0].step.alsoUsed == null) and .[0].step.unread == "the token usage of the last attempt could not be read"' "$ST/heals-spend.jsonl" >/dev/null \
     || fail "heals-spend.jsonl missed stalled try 1 when try 2 failed to start: $(cat "$ST/heals-spend.jsonl")"
+  # Bug it catches (#4530 E2, family-name seat): when try 1 resolves Codex family name "sol" to "gpt-6.2-sol" and try 2
+  # fails pre-launch with no .model, judgefold() filled .model from raw seat "sol" instead of $f.spent.model, triggering
+  # a false model-switch unread/alsoUsed and dropping .usage.
+  fx_in 'REVIEW_PAUSE=0
+    rm -f "$FXWT.stalled" "$ST/heals-spend.jsonl"
+    judgerun() {
+      echo stopped > "$1.stalled"
+      echo "gpt-6.2-sol" > "$1.rv/model"
+      echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":40,\"cached_input_tokens\":0,\"output_tokens\":4}}" > "$1.judge.events"
+      SECONDS=$((SECONDS + 12)); return 1
+    }
+    orig_judgetry=$(declare -f judgetry)
+    eval "${orig_judgetry/judgetry ()/orig_judgetry ()}"
+    judgetry() {
+      if [ -e "$1.stalled" ]; then
+        jq -cn "{failed: \"codexmodel failed after proxy drop\"}"
+        return 1
+      fi
+      orig_judgetry "$@"
+    }
+    j=$(CALLSTEP=sort CALLSEAT="{\"agent\":\"codex\",\"model\":\"sol\",\"effort\":\"medium\"}" judgecall "$FXWT" instructions brief); jrc=$?
+    printf "%s\n" "$j" > "$STUB/jf"
+    [ "$jrc" = 1 ]'
+  [ "$RC" = 0 ] || fail "judgecall did not return 1 for family-name seat when try 2 failed to start (rc $RC): $(cat "$T/$CASE/run.out")"
+  jq -e '.model == "gpt-6.2-sol" and .usage.output == 4 and .tokens.codex == 44 and (.alsoUsed == null) and .unread == "the token usage of the last attempt could not be read" and .failed == "codexmodel failed after proxy drop"' "$STUB/jf" >/dev/null \
+    || fail "family-name try 2 start failure triggered false model switch or lost resolved model: $(cat "$STUB/jf")"
 }
 
 t_codexcheckjudge() {
@@ -446,4 +474,78 @@ EOF
   local want='{"input":5,"write":2,"write1h":0,"read":6,"output":3}'
   [ "$RC" = 0 ] && [ "$(cat "$d/usage")" = "$want"$'\n'"$want"$'\n'"$want" ] \
     || fail "watch() or liveusage() for Codex rollout and turn.completed disagreed with codexusage (exit $RC): $(cat "$d/usage" "$d/run.out")"
+}
+
+# Bug caught: concurrent Codex cards shared one card home and auth.json symlink, cxcardargs overwrote a regular-file
+# auth.json, rollout()/seatroute() ignored .acct/CXACCT (cross-account resume or missing rollout), or auxiliary Codex
+# callers bypassed cxcardargs() and fell back to default ~/.codex.
+t_codexmultiaccount() {
+  export HOME=$T/$CASE/home XDG_CONFIG_HOME=$T/$CASE/config
+  mkdir -p "$HOME" "$XDG_CONFIG_HOME/conveyor"
+  unset CONVEYOR_CODEX_LOGIN_HOME
+  cxroundsetup
+  local cred=$HOME/.codex-second
+  mkdir -p -m 700 "$cred" && printf '{"tokens":{"account_id":"acct-2"}}\n' > "$cred/auth.json" && chmod 600 "$cred/auth.json"
+  mkdir -p "$XDG_CONFIG_HOME/conveyor"
+  jq -n '{codexAccounts: [{name: "second", home: "~/.codex-second"}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  # stub: records CODEX_HOME and argv per caller tag without launching real Codex.
+  cat > "$STUB/codex" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-} ${2:-}" in "exec --help") echo "      --dangerously-bypass-hook-trust"; exit 0 ;; debug) exit 1 ;; esac
+printf "%s\t%s\n" "${TAG:-?}" "$CODEX_HOME" >> "$STUB/caller-homes"
+printf "%s\t%s\n" "${TAG:-?}" "$*" >> "$STUB/caller-args"
+case " $* " in *" -o "*) p=; for a in "$@"; do [ "$p" != -o ] || echo ok > "$a"; p=$a; done ;; esac
+echo '{"type":"thread.started","thread_id":"th-'"${TAG:-x}"'"}'
+echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":2}}'
+EOF
+  chmod +x "$STUB/codex"
+  fx_in '
+    # 1. Concurrent default and second homes have independent auth.json symlinks and sessions/ dirs.
+    ( CXACCT= cxcardargs && echo "$CODEX_HOME|$(readlink "$CODEX_HOME/auth.json")" ) > "$T/$CASE/h1" &
+    ( CXACCT=second cxcardargs && echo "$CODEX_HOME|$(readlink "$CODEX_HOME/auth.json")" ) > "$T/$CASE/h2" &
+    wait || exit 1
+    h1=$(cat "$T/$CASE/h1"); h2=$(cat "$T/$CASE/h2")
+    [ "${h1%%|*}" = "$XDG_DATA_HOME/conveyor/codex" ] && [ "${h1#*|}" = "$CODEX_HOME/auth.json" ] || exit 2
+    [ "${h2%%|*}" = "$XDG_DATA_HOME/conveyor/codex-accounts/second" ] && [ "${h2#*|}" = "$HOME/.codex-second/auth.json" ] || exit 3
+    # 2. Regular-file auth.json is refused without overwriting.
+    rm -f "${h2%%|*}/auth.json" && echo newer > "${h2%%|*}/auth.json"
+    CXACCT=second cxcardargs 2>"$T/$CASE/reg.err" && exit 4
+    grep -qF "regular file" "$T/$CASE/reg.err" && [ "$(cat "${h2%%|*}/auth.json")" = newer ] || exit 5
+    rm -f "${h2%%|*}/auth.json"
+    # 3. rollout(), claudelast() read .acct sidecar; seatroute() blocks cross-account resume.
+    w=$CARDS/c-acct; mkdir -p "$w" "${h2%%|*}/sessions/2026"
+    echo "{\"type\":\"thread.started\",\"thread_id\":\"th-sec\"}" > "$w.out"
+    printf "%s\n" "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{\"input_tokens\":1234}}}}" > "${h2%%|*}/sessions/2026/rollout-2026-01-01-th-sec.jsonl"
+    acctsidecar_write "$w" out codex builder second abcdef0123456789 1 1 || exit 6
+    [ "$(rollout "$w.out")" = "${h2%%|*}/sessions/2026/rollout-2026-01-01-th-sec.jsonl" ] || exit 7
+    CXACCT=second claudelast "$w" codex cx-1 "$HOME/.codex-second" build "brief" "" "{}" "low" "sig" || exit 17
+    [ "$(jq -c "{ctx, compacted}" "$w.claudelast")" = "{\"ctx\":1234,\"compacted\":false}" ] || { cat "$w.claudelast"; exit 18; }
+    r_def=$(CXACCT= seatroute codex cx-1); r_sec=$(CXACCT=second seatroute codex cx-1)
+    [ "$(sed -n 2p <<<"$r_def")" = "" ] && [ "$(sed -n 2p <<<"$r_sec")" = "$HOME/.codex-second" ] || exit 8
+    jq -cn --arg a "$HOME/.codex-second" "{id:\"th-sec\",agent:\"codex\",model:\"cx-1\",account:\$a,end:($EPOCHSECONDS),ctx:100,compacted:false}" > "$w.claudelast"
+    [ -z "$(fixresume "$w" cx-1 "" codex)" ] && [ "$(fixresume "$w" cx-1 "$HOME/.codex-second" codex)" = th-sec ] || exit 9
+    # 3b. Trailing-slash symlink rejected by cxcredcheck() (E4).
+    ln -sfn "$HOME/.codex-second" "$HOME/.codex-sym"
+    cxcredcheck "$HOME/.codex-sym/" 2>"$T/$CASE/sym.err" && exit 19
+    grep -qF "non-symlink directory" "$T/$CASE/sym.err" || exit 20
+    # 4. Auxiliary callers honor CXACCT=second and pass cli_auth_credentials_store=file.
+    . "$HERE/lib/planexec.sh" && . "$HERE/lib/healscheck.sh" && . "$HERE/lib/tasess.sh"
+    git -C "$MAIN" worktree add -q --detach "$CARDS/c-aux" && mkdir -p "$CARDS/c-aux.rv"
+    d=$(mktemp -d) && : > "$d/h.ask"
+    ASKSEAT="" CXACCT=second TAG=ask askmodel "$d" 60 low "" q || exit 10
+    ( CXACCT=second TAG=heals healsrun "{\"agent\":\"codex\",\"model\":\"cx-1\",\"effort\":\"low\"}" "$CARDS/c-aux" "$d/h" 60 ) || exit 11
+    CXACCT=second TAG=ta stopped="" tasess codex cx-1 low second "$CARDS/c-aux" q "$d/ta.txt" "$d/ta.ev" "$d/ta.err" 60
+    [ "$rc" = 0 ] || { echo "ta failed rc=$rc err=$(cat "$d/ta.err")"; exit 12; }
+    ( CXACCT=second TAG=plan PLANLIMIT=60 planexec codex cx-1 low "$CARDS/c-aux" <<<q ) >"$T/$CASE/plan.out" 2>"$T/$CASE/plan.err" || { cat "$T/$CASE/plan.err"; exit 13; }
+    CXACCT=second TAG=start startcheck "{\"seat\":\"builder\",\"cli\":\"codex\",\"model\":\"cx-1\",\"account\":\"second\"}" || exit 14
+    CXACCT=second TAG=judge CALLSEAT="{\"agent\":\"codex\",\"model\":\"cx-1\",\"effort\":\"low\"}" judgecall "$CARDS/c-aux" ins find >/dev/null || exit 15
+    ( cd "$CARDS/c-aux" && CXACCT=second TAG=rask CONVEYOR_MAIN="$MAIN" bash "$HERE/lanes/research-ask" --cli codex --model cx-1 <<<q ) >/dev/null 2>"$T/$CASE/rask.err" || { cat "$T/$CASE/rask.err"; exit 16; }'
+  [ "$RC" = 0 ] || fail "multi-account codex check failed (rc=$RC): $(cat "$T/$CASE/run.out")"
+  local tag want="$XDG_DATA_HOME/conveyor/codex-accounts/second" args
+  for tag in ask heals ta plan start judge rask; do
+    grep -qxF "$tag	$want" "$STUB/caller-homes" || fail "caller $tag did not use $want: $(cat "$STUB/caller-homes")"
+    args=$(grep "^$tag	" "$STUB/caller-args")
+    grep -qF "cli_auth_credentials_store=file" <<<"$args" \
+      || fail "caller $tag missing cli_auth_credentials_store=file: $args"
+  done
 }

@@ -533,6 +533,18 @@
     return null;
   }
 
+  function foldKeyOf(el) {
+    return (el && el.dataset && (el.dataset.runKey || el.dataset.stepId || el.dataset.foldKey)) || '';
+  }
+
+  function findChildByFoldKey(box, key) {
+    if (!box || !key || typeof box.querySelectorAll !== 'function') return null;
+    for (const el of box.querySelectorAll('details')) {
+      if (foldKeyOf(el) === key) return el;
+    }
+    return null;
+  }
+
   function findChildByEvId(stream, evId) {
     for (const el of stream.children) {
       if (el && el.dataset && el.dataset.evId === evId) return el;
@@ -540,15 +552,30 @@
     return null;
   }
 
-  function captureScrollAnchor(stream) {
+  function captureScrollAnchor(stream, list, focusEl) {
     if (!stream) return null;
+    const box = list || stream;
     const sRect = typeof stream.getBoundingClientRect === 'function'
       ? stream.getBoundingClientRect()
       : { top: 0, bottom: 0, height: 0 };
+    if (focusEl && typeof focusEl.getBoundingClientRect === 'function') {
+      const fRect = focusEl.getBoundingClientRect();
+      if (fRect && (fRect.top !== 0 || fRect.bottom !== 0 || fRect.height !== 0)) {
+        return {
+          el: focusEl,
+          foldKey: foldKeyOf(focusEl),
+          evId: (focusEl.dataset && focusEl.dataset.evId) || null,
+          offset: fRect.top - sRect.top,
+          hasRects: true,
+          prevScrollTop: stream.scrollTop,
+          prevScrollHeight: stream.scrollHeight,
+        };
+      }
+    }
     let hasRects = false;
     let evId = null;
     let offset = 0;
-    for (const el of stream.children) {
+    for (const el of box.children) {
       if (!el || !el.dataset || !el.dataset.evId) continue;
       const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
       if (r && (r.top !== 0 || r.bottom !== 0 || r.height !== 0)) {
@@ -569,13 +596,23 @@
     };
   }
 
-  function restoreScrollAnchor(stream, anchor) {
-    const target = anchor.hasRects && anchor.evId ? findChildByEvId(stream, anchor.evId) : null;
+  function restoreScrollAnchor(stream, anchor, list, opts) {
+    if (!stream || !anchor) return;
+    const box = list || stream;
+    let target = null;
+    if (anchor.el && anchor.el.isConnected) target = anchor.el;
+    else if (anchor.foldKey) target = findChildByFoldKey(box, anchor.foldKey);
+    else if (anchor.hasRects && anchor.evId) target = findChildByEvId(box, anchor.evId);
     if (target && typeof target.getBoundingClientRect === 'function' && typeof stream.getBoundingClientRect === 'function') {
       const newTop = target.getBoundingClientRect().top - stream.getBoundingClientRect().top;
-      stream.scrollTop = stream.scrollTop + (newTop - anchor.offset);
-    } else {
+      const delta = newTop - anchor.offset;
+      if (delta) stream.scrollTop = stream.scrollTop + delta;
+      return;
+    }
+    if (!anchor.hasRects && opts && opts.shiftWithoutRects) {
       stream.scrollTop = anchor.prevScrollTop + (stream.scrollHeight - anchor.prevScrollHeight);
+    } else if (!anchor.hasRects) {
+      stream.scrollTop = anchor.prevScrollTop;
     }
   }
 
@@ -791,6 +828,23 @@
     return out;
   }
 
+  function toolValEqual(a, b) {
+    if (Object.is(a, b)) return true;
+    if (a && b && typeof a === 'object' && typeof b === 'object') {
+      return JSON.stringify(a) === JSON.stringify(b);
+    }
+    return false;
+  }
+
+  function sameToolEvent(a, b) {
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+    keys.delete('rev');
+    for (const k of keys) {
+      if (!toolValEqual(a[k], b[k])) return false;
+    }
+    return true;
+  }
+
   function mergeChatEvents(existing, incoming, reset) {
     if (reset) return Array.isArray(incoming) ? incoming.slice() : [];
     const list = Array.isArray(existing) ? existing.slice() : [];
@@ -867,9 +921,13 @@
             }
             if (durationSec !== undefined) merged.durationSec = durationSec;
             else delete merged.durationSec;
-            list[idx] = merged;
-            if (merged.id) byId.set(merged.id, idx);
-            if (merged.callId) byCallId.set(merged.callId, idx);
+            if (ev.bgUpdate && sameToolEvent(prev, merged)) {
+              list[idx] = prev;
+            } else {
+              list[idx] = merged;
+              if (merged.id) byId.set(merged.id, idx);
+              if (merged.callId) byCallId.set(merged.callId, idx);
+            }
           } else {
             list[idx] = ev;
           }
@@ -898,6 +956,7 @@
     attachImageRefs,
     classifyChatError,
     buildPageStatusEl,
+    foldKeyOf,
     captureScrollAnchor,
     restoreScrollAnchor,
     buildEmptyEl,

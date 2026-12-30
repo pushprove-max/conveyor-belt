@@ -191,6 +191,7 @@ class ControlRecord(Shape):
     judgeRare: list[Literal["P0", "P1", "P2", "P3"]] = ABSENT
     account: str | None = ABSENT
     reviewAccount: str | None = ABSENT
+    accountOrder: dict[str, list[str | None] | None] | None = ABSENT
     start: Literal["queue", "held"] = ABSENT
     startHeld: list[HeldSpan] = ABSENT
     startSeen: list[float] = ABSENT
