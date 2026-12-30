@@ -444,8 +444,10 @@ shows the host name, **remote** or **local**.
   touch bar until you select **Term**.
 - Attach files with **+ Attach** (**+ Photo / File** on phones), drag-and-drop onto the Chat pane, or clipboard image
   paste. Chat stages attachments as removable pills (with whole previews up to 96 px high for images and videos) and
-  sends your text and paths together through `/api/terms/<id>/chat/send`. Uploads in **Terminal** mode still paste
-  paths directly into the prompt.
+  sends them through `/api/terms/<id>/chat/send`. Each picture path is pasted by itself with a trailing space
+  before your text so the CLI attaches it as a picture, and other file paths stay in the text. Between two pastes,
+  Conveyor waits until the pane screen changes, for up to 1 second, before it continues. Uploads in **Terminal** mode
+  still paste paths directly into the prompt.
 - On **Send**, your message appears at once at the end of the conversation in a dimmer bubble with its files, and the text
   box clears right away so you can keep typing. The page checks for the message every 0.5 seconds for up to 10 seconds
   until the transcript has it, then replaces the dimmer bubble with the transcript message. If the send fails, the

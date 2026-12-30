@@ -48,21 +48,29 @@ class TerminalChatTransportTests(unittest.TestCase):
         meta_out = self._pane_line()
         events = []
         guard = threading.Lock()
-        active_sends = 0
-        max_active = 0
+        owner_tid = None
+        overlap = False
+        screen_rev = 0
 
         def fake_tmux(*args, timeout=10, action='tmux', stdin=None):
-            nonlocal active_sends, max_active
+            nonlocal owner_tid, overlap, screen_rev
             cmd = args[0] if args else ''
+            tid = threading.get_ident()
             with guard:
                 events.append((cmd, args, stdin))
                 if cmd == 'load-buffer':
-                    active_sends += 1
-                    max_active = max(max_active, active_sends)
+                    if owner_tid is not None and owner_tid != tid:
+                        overlap = True
+                    owner_tid = tid
+                elif cmd == 'paste-buffer':
+                    screen_rev += 1
                 elif cmd == 'send-keys':
-                    active_sends -= 1
+                    owner_tid = None
+                cur_screen = f'screen-{screen_rev}'
             if cmd == 'display-message':
                 return _ok_tmux(meta_out)
+            if cmd == 'capture-pane':
+                return _ok_tmux(cur_screen)
             return _ok_tmux('')
 
         results = []
@@ -80,25 +88,143 @@ class TerminalChatTransportTests(unittest.TestCase):
 
         self.assertEqual(len(results), 2)
         self.assertEqual([r.status for r in results], [200, 200])
-        self.assertEqual(max_active, 1)
+        self.assertFalse(overlap)
         loads = [(a, s) for c, a, s in events if c == 'load-buffer']
         pastes = [a for c, a, _ in events if c == 'paste-buffer']
         enters = [a for c, a, _ in events if c == 'send-keys']
-        self.assertEqual(len(loads), 2)
-        self.assertEqual(len(pastes), 2)
+        self.assertEqual(len(loads), 3)
+        self.assertEqual(len(pastes), 3)
         self.assertEqual(len(enters), 2)
         bufs = [a[2] for a, _ in loads]
-        self.assertEqual(len(set(bufs)), 2)
+        self.assertEqual(len(set(bufs)), 3)
         for buf in bufs:
             self.assertRegex(buf, ds._term_chat_io.TERM_CHAT_BUF_RE)
         for (largs, payload), pargs in zip(loads, pastes):
             self.assertEqual(largs, ('load-buffer', '-b', largs[2], '-'))
             self.assertEqual(pargs, ('paste-buffer', '-d', '-b', largs[2], '-p', '-t', '%1'))
             self.assertNotIn(payload, ' '.join(largs))
-        self.assertEqual({s for _, s in loads}, {'line1\nline2\n/tmp/a.txt', 'second\n/tmp/shot.png'})
+        payloads = [s for _, s in loads]
+        self.assertEqual(set(payloads), {'line1\nline2\n/tmp/a.txt', '/tmp/shot.png ', 'second'})
+        self.assertLess(payloads.index('/tmp/shot.png '), payloads.index('second'))
         self.assertTrue(all(e == ('send-keys', '-t', '%1', 'Enter') for e in enters))
         self.assertEqual({r.json()['enterDelayMs'] for r in results}, {80, 300})
         self.assertTrue(all(r.json()['submitted'] is True and r.json()['cancelled'] is False for r in results))
+
+    def test_chat_send_pastes_images_separately_before_text_and_keeps_pdf_inline(self):
+        # Bug (#4573 D1/D2): joining image paths into the text paste made CLIs treat images as plain text;
+        # each image must be pasted alone with a trailing space before text, while non-images stay in text.
+        _, jar = dh.login()
+        meta_out = self._pane_line()
+
+        def run_send(body, *, change_screen=True, cap_rc=0):
+            events = []
+            screen_rev = 0
+
+            def fake_tmux(*args, stdin=None):
+                nonlocal screen_rev
+                cmd = args[0] if args else ''
+                events.append((cmd, args, stdin))
+                if cmd == 'display-message':
+                    return _ok_tmux(meta_out)
+                if cmd == 'paste-buffer' and change_screen:
+                    screen_rev += 1
+                if cmd == 'capture-pane':
+                    if cap_rc != 0:
+                        return subprocess.CompletedProcess(['tmux'], cap_rc, '', 'capture failed')
+                    return _ok_tmux(f'screen-{screen_rev}')
+                return _ok_tmux('')
+
+            with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_tmux):
+                res = dh.post('/api/terms/ct-1/chat/send', body, jar)
+            return res, events
+
+        # Two images + text -> 3 pastes (img, img, text), capture-pane between pastes, 1 Enter.
+        res, events = run_send({'text': 'describe these', 'attachments': ['/tmp/a.png', '/tmp/b.JPG']})
+        self.assertEqual(res.status, 200)
+        self.assertEqual((res.json()['submitted'], res.json()['enterDelayMs']), (True, 300))
+        loads = [s for c, _, s in events if c == 'load-buffer']
+        self.assertEqual(loads, ['/tmp/a.png ', '/tmp/b.JPG ', 'describe these'])
+        self.assertEqual([a for c, a, _ in events if c == 'send-keys'], [('send-keys', '-t', '%1', 'Enter')])
+        self.assertEqual(len([a for c, a, _ in events if c == 'paste-buffer']), 3)
+        caps = [a for c, a, _ in events if c == 'capture-pane']
+        self.assertGreaterEqual(len(caps), 3)
+        self.assertTrue(all(a == ('capture-pane', '-p', '-J', '-t', '%1') for a in caps))
+
+        # Mixed image + PDF + text -> image paste first, then text + PDF joined by newline.
+        res, events = run_send({'text': 'see all', 'attachments': ['/tmp/a.png', '/tmp/doc.pdf']})
+        self.assertEqual(res.status, 200)
+        self.assertEqual([s for c, _, s in events if c == 'load-buffer'], ['/tmp/a.png ', 'see all\n/tmp/doc.pdf'])
+        self.assertEqual([a for c, a, _ in events if c == 'send-keys'], [('send-keys', '-t', '%1', 'Enter')])
+
+        # Image only -> 1 paste with trailing space, no capture-pane needed, 1 Enter.
+        res, events = run_send({'attachments': ['/tmp/only.webp']})
+        self.assertEqual(res.status, 200)
+        self.assertEqual([s for c, _, s in events if c == 'load-buffer'], ['/tmp/only.webp '])
+        self.assertEqual([a for c, a, _ in events if c == 'capture-pane'], [])
+        self.assertEqual([a for c, a, _ in events if c == 'send-keys'], [('send-keys', '-t', '%1', 'Enter')])
+
+        # PDF only + text -> 1 paste with text and path, 0 capture-pane calls, text delay.
+        res, events = run_send({'text': 'read this', 'attachments': ['/tmp/doc.pdf']})
+        self.assertEqual(res.status, 200)
+        self.assertEqual((res.json()['submitted'], res.json()['enterDelayMs']), (True, 80))
+        self.assertEqual([s for c, _, s in events if c == 'load-buffer'], ['read this\n/tmp/doc.pdf'])
+        self.assertEqual([a for c, a, _ in events if c == 'capture-pane'], [])
+        self.assertEqual([a for c, a, _ in events if c == 'send-keys'], [('send-keys', '-t', '%1', 'Enter')])
+
+        # Capture failure stops waiting instead of stalling and still submits the send.
+        res, events = run_send({'text': 'still send', 'attachments': ['/tmp/a.png']}, cap_rc=1)
+        self.assertEqual(res.status, 200)
+        self.assertEqual([s for c, _, s in events if c == 'load-buffer'], ['/tmp/a.png ', 'still send'])
+        self.assertEqual(len([a for c, a, _ in events if c == 'capture-pane']), 1)
+        self.assertEqual([a for c, a, _ in events if c == 'send-keys'], [('send-keys', '-t', '%1', 'Enter')])
+
+        # Unchanged screen continues after the 1 s deadline expires (virtual clock avoids sleeping 1 s).
+        ticks = iter([0.0, 0.0, 0.5, 1.0])
+        with mock.patch.object(ds._term_chat_io.time, 'monotonic', side_effect=lambda: next(ticks, 1.5)), \
+                mock.patch.object(ds._term_chat_io, 'TERM_CHAT_PASTE_POLL_INTERVAL', 0.001):
+            res, events = run_send({'text': 'after timeout', 'attachments': ['/tmp/a.png']}, change_screen=False)
+        self.assertEqual(res.status, 200)
+        self.assertEqual([s for c, _, s in events if c == 'load-buffer'], ['/tmp/a.png ', 'after timeout'])
+        self.assertEqual([a for c, a, _ in events if c == 'send-keys'], [('send-keys', '-t', '%1', 'Enter')])
+
+    def test_chat_stop_after_first_image_paste_skips_remaining_pastes_and_enter(self):
+        # Bug (#4573 D3): Stop arriving while waiting after the first image paste must abort
+        # before the next paste and send no Enter, leaving already-pasted content in the CLI.
+        _, jar = dh.login()
+        pasted_first = threading.Event()
+        events = []
+
+        def fake_tmux(*args, stdin=None):
+            events.append((args[0], args, stdin))
+            if args[0] == 'display-message':
+                return _ok_tmux(self._pane_line())
+            if args[0] == 'paste-buffer':
+                pasted_first.set()
+            if args[0] == 'capture-pane':
+                return _ok_tmux('unchanged')
+            return _ok_tmux('')
+
+        send_res = []
+        with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_tmux):
+            t = threading.Thread(
+                target=lambda: send_res.append(
+                    dh.post('/api/terms/ct-1/chat/send',
+                            {'text': 'wait', 'attachments': ['/tmp/a.png', '/tmp/b.png']}, jar)
+                )
+            )
+            t.start()
+            self.assertTrue(pasted_first.wait(timeout=2))
+            stop_r = dh.post('/api/terms/ct-1/chat/stop', {}, jar)
+            t.join(timeout=5)
+
+        self.assertEqual(stop_r.status, 200)
+        self.assertEqual((stop_r.json()['cancelledPendingEnter'], stop_r.json()['key']), (True, 'Escape'))
+        self.assertEqual(send_res[0].status, 200)
+        self.assertEqual((send_res[0].json()['submitted'], send_res[0].json()['cancelled'],
+                          send_res[0].json()['reason']), (False, True, 'stopped'))
+        self.assertEqual([s for c, _, s in events if c == 'load-buffer'], ['/tmp/a.png '])
+        self.assertEqual(len([a for c, a, _ in events if c == 'paste-buffer']), 1)
+        self.assertEqual([a for c, a, _ in events if c == 'send-keys'], [('send-keys', '-t', '%1', 'Escape')])
 
     def test_chat_send_refuses_dead_raw_shell_owner_and_changed_pane(self):
         # Bug (#4513 D3): send must refuse dead, raw-shell, foreign-owner, or replaced panes and delete orphaned buffers.
@@ -290,6 +416,36 @@ class TerminalChatTransportTests(unittest.TestCase):
         self.assertIn('paste-buffer -d -b', paste_cmd)
         self.assertIn('delete-buffer -b', paste_cmd)
         self.assertTrue(any("send-keys -t %3 Enter" in cmd for cmd, _ in ssh_calls))
+
+        # Bug (#4573): remote host send pastes each image alone with a trailing space, waits for screen
+        # change via capture-pane, then pastes text and sends one Enter.
+        ssh_calls.clear()
+        rem_screen_rev = 0
+
+        def fake_img_ssh(argv, timeout, label, *, stdin=None):
+            nonlocal rem_screen_rev
+            cmd = argv[-1]
+            ssh_calls.append((cmd, stdin))
+            if 'display-message' in cmd:
+                return _ok_tmux(self._pane_line(pane='%3'))
+            if 'paste-buffer' in cmd:
+                rem_screen_rev += 1
+            if 'capture-pane' in cmd:
+                return _ok_tmux(f'rem-screen-{rem_screen_rev}')
+            return _ok_tmux('')
+
+        with mock.patch.object(ds._term_host, '_term_require_remote_host',
+                               return_value=('box', 'ops@box.example.com', '', {})), \
+                mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
+                mock.patch.object(ds._term_host, '_term_run_isolated_ssh', side_effect=fake_img_ssh):
+            res_img = ds._term_host.term_host_chat_send(
+                'host-ct-1', 'max', text='remote text', attachments=['/tmp/r1.png', '/tmp/r2.webp'],
+            )
+        self.assertEqual((res_img['submitted'], res_img['paneId'], res_img['enterDelayMs']), (True, '%3', 300))
+        rem_loads = [s for cmd, s in ssh_calls if 'load-buffer' in cmd]
+        self.assertEqual(rem_loads, ['/tmp/r1.png ', '/tmp/r2.webp ', 'remote text'])
+        self.assertGreaterEqual(len([cmd for cmd, _ in ssh_calls if 'capture-pane -p -J -t %3' in cmd]), 3)
+        self.assertEqual(len([cmd for cmd, _ in ssh_calls if 'send-keys -t %3 Enter' in cmd]), 1)
 
         # Bug (E3, #4515 slice 2): remote SSH reply must escape ';', validate prompt+rev, and guard-unset option.
         ssh_calls.clear()

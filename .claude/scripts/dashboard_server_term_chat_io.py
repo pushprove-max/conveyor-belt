@@ -41,6 +41,8 @@ TERM_CHAT_MAX_PATH_LEN = 4096
 TERM_CHAT_MAX_CONSUMED_PROMPTS = 64
 TERM_CHAT_ENTER_DELAY_TEXT = 0.08
 TERM_CHAT_ENTER_DELAY_IMAGE = 0.30
+TERM_CHAT_PASTE_WAIT_MAX = 1.0
+TERM_CHAT_PASTE_POLL_INTERVAL = 0.05
 TERM_CHAT_MUTATE_PANE_FMT = TERM_CHAT_PANE_FMT + '\t#{@conveyor_owner}\t#{pane_current_command}'
 TERM_PANE_ID_RE = re.compile(r'^%[0-9]+$')
 TERM_CHAT_BUF_RE = re.compile(r'^conveyor-chat-[0-9a-f]{16}$')
@@ -115,8 +117,12 @@ def _parse_mutate_pane_meta(stdout):
     return meta
 
 
+def _is_image_attachment(path):
+    return os.path.splitext(path)[1].lower() in TERM_CHAT_IMAGE_EXTS
+
+
 def _has_image_attachment(attachments):
-    return any(os.path.splitext(p)[1].lower() in TERM_CHAT_IMAGE_EXTS for p in attachments)
+    return any(_is_image_attachment(p) for p in attachments)
 
 
 def _valid_attachment_path(path):
@@ -259,23 +265,68 @@ def _compose_payload(text, attachments):
     return '\n'.join(parts)
 
 
+def _compose_pastes(text, attachments):
+    """Split image paths into standalone pastes with a trailing space (matching Term), before text/files."""
+    images = [p for p in attachments if _is_image_attachment(p)]
+    files = [p for p in attachments if not _is_image_attachment(p)]
+    pastes = [f'{path} ' for path in images]
+    body = _compose_payload(text, files)
+    if body:
+        pastes.append(body)
+    return pastes
+
+
+def _wait_for_screen_change(capture_fn, target_pane, baseline, cancel_ev,
+                            *, timeout=TERM_CHAT_PASTE_WAIT_MAX,
+                            interval=TERM_CHAT_PASTE_POLL_INTERVAL):
+    """Wait until capture_fn output differs from baseline, timeout expires, or cancel_ev is set."""
+    if baseline is None:
+        return cancel_ev.is_set(), None
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return cancel_ev.is_set(), baseline
+        if cancel_ev.wait(timeout=min(interval, remaining)):
+            return True, baseline
+        current = capture_fn(target_pane)
+        if current is None:
+            return cancel_ev.is_set(), None
+        if current != baseline:
+            return cancel_ev.is_set(), current
+
+
+def _is_send_cancelled(state, my_gen, cancel_ev):
+    with state.meta_lock:
+        return state.gen != my_gen or cancel_ev.is_set()
+
+
+def _stopped_result(session_id, target_pane, source, buf_name, delay_ms):
+    return {
+        'ok': True, 'sessionId': session_id, 'paneId': target_pane, 'source': source,
+        'buffer': buf_name, 'enterDelayMs': delay_ms,
+        'submitted': False, 'cancelled': True, 'reason': 'stopped',
+    }
+
+
 def _new_buffer_name():
     return f'conveyor-chat-{secrets.token_hex(8)}'
 
 
 def _chat_send_with(session_id, actor, *, text='', attachments=(), pane_id=None,
-                    inspect_fn, paste_fn, send_keys_fn):
-    """Serialize send on session lock: load/paste unique buffer via stdin, wait settle delay, re-verify, Enter."""
+                    inspect_fn, capture_fn, paste_fn, send_keys_fn):
+    """Serialize send on session lock: paste each image alone with a trailing space, wait for screen
+    change up to 1 s between pastes, paste text/non-images, wait settle delay, re-verify, Enter."""
     delay = TERM_CHAT_ENTER_DELAY_IMAGE if _has_image_attachment(attachments) else TERM_CHAT_ENTER_DELAY_TEXT
     delay_ms = round(delay * 1000)
-    payload = _compose_payload(text, attachments)
+    pastes = _compose_pastes(text, attachments)
     state = _session_chat_state(session_id)
     with state.lock:
         meta = inspect_fn()
         source = _validate_target_pane(meta, actor, expected_pane_id=pane_id)
         target_pane = meta['paneId']
         orig_agent = meta.get('agentSessionId')
-        buf_name = _new_buffer_name()
+        buf_name = None
         with state.meta_lock:
             state.gen += 1
             my_gen = state.gen
@@ -283,20 +334,16 @@ def _chat_send_with(session_id, actor, *, text='', attachments=(), pane_id=None,
             state.cancel_event = cancel_ev
             state.pending_enter += 1
         try:
-            paste_fn(target_pane, buf_name, payload)
-            if cancel_ev.wait(timeout=delay):
-                return {
-                    'ok': True, 'sessionId': session_id, 'paneId': target_pane, 'source': source,
-                    'buffer': buf_name, 'enterDelayMs': delay_ms,
-                    'submitted': False, 'cancelled': True, 'reason': 'stopped',
-                }
-            with state.meta_lock:
-                if state.gen != my_gen or cancel_ev.is_set():
-                    return {
-                        'ok': True, 'sessionId': session_id, 'paneId': target_pane, 'source': source,
-                        'buffer': buf_name, 'enterDelayMs': delay_ms,
-                        'submitted': False, 'cancelled': True, 'reason': 'stopped',
-                    }
+            screen = capture_fn(target_pane) if len(pastes) > 1 else None
+            for idx, part in enumerate(pastes):
+                buf_name = _new_buffer_name()
+                paste_fn(target_pane, buf_name, part)
+                if idx + 1 < len(pastes):
+                    cancelled, screen = _wait_for_screen_change(capture_fn, target_pane, screen, cancel_ev)
+                    if cancelled or _is_send_cancelled(state, my_gen, cancel_ev):
+                        return _stopped_result(session_id, target_pane, source, buf_name, delay_ms)
+            if cancel_ev.wait(timeout=delay) or _is_send_cancelled(state, my_gen, cancel_ev):
+                return _stopped_result(session_id, target_pane, source, buf_name, delay_ms)
             abort_reason = _recheck_before_enter(inspect_fn, actor, target_pane, orig_agent, source)
             if abort_reason is not None:
                 return {
@@ -397,6 +444,12 @@ def _local_ops(session_id):
                 screen = cap.stdout
         return meta, prompt_meta, screen, now_ts
 
+    def _capture(target_pane):
+        cap = _term.term_tmux_run('capture-pane', '-p', '-J', '-t', target_pane)
+        if cap.returncode != 0:
+            return None
+        return cap.stdout
+
     def _paste(target_pane, buf_name, payload):
         load = _term.term_tmux_run('load-buffer', '-b', buf_name, '-', stdin=payload)
         _term._term_check_tmux_rc(load, session_id, 'could not load chat input buffer')
@@ -428,17 +481,17 @@ def _local_ops(session_id):
             # Keys were already delivered and the in-memory consumed set prevents duplicate replies.
             return
 
-    return _inspect, _inspect_prompt, _paste, _send_keys, _consume_prompt
+    return _inspect, _inspect_prompt, _capture, _paste, _send_keys, _consume_prompt
 
 
 def term_chat_send(session_id, actor, *, text='', attachments=(), pane_id=None):
     import dashboard_server_term_host as _term_host
     if _term_host.term_is_remote_session_id(session_id):
         return _term_host.term_host_chat_send(session_id, actor, text=text, attachments=attachments, pane_id=pane_id)
-    inspect_fn, _, paste_fn, send_keys_fn, _ = _local_ops(session_id)
+    inspect_fn, _, capture_fn, paste_fn, send_keys_fn, _ = _local_ops(session_id)
     return _chat_send_with(
         session_id, actor, text=text, attachments=attachments, pane_id=pane_id,
-        inspect_fn=inspect_fn, paste_fn=paste_fn, send_keys_fn=send_keys_fn,
+        inspect_fn=inspect_fn, capture_fn=capture_fn, paste_fn=paste_fn, send_keys_fn=send_keys_fn,
     )
 
 
@@ -446,7 +499,7 @@ def term_chat_stop(session_id, actor, *, pane_id=None):
     import dashboard_server_term_host as _term_host
     if _term_host.term_is_remote_session_id(session_id):
         return _term_host.term_host_chat_stop(session_id, actor, pane_id=pane_id)
-    inspect_fn, _, _, send_keys_fn, _ = _local_ops(session_id)
+    inspect_fn, _, _, _, send_keys_fn, _ = _local_ops(session_id)
     return _chat_stop_with(session_id, actor, pane_id=pane_id, inspect_fn=inspect_fn, send_keys_fn=send_keys_fn)
 
 
@@ -457,7 +510,7 @@ def term_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), te
             session_id, actor, prompt_id=prompt_id, rev=rev, action=action,
             choices=choices, text=text, pane_id=pane_id,
         )
-    _, inspect_prompt_fn, _, send_keys_fn, consume_fn = _local_ops(session_id)
+    _, inspect_prompt_fn, _, _, send_keys_fn, consume_fn = _local_ops(session_id)
     return _chat_reply_with(
         session_id, actor, prompt_id=prompt_id, rev=rev, action=action,
         choices=choices, text=text, pane_id=pane_id,
