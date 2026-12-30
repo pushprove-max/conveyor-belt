@@ -558,7 +558,7 @@ EOF
     }
     want_join() { # <wt> <brief> <ins> <k>
       local p full
-      p=$(noshell "$1" "$2" "$3$SERENA_SAY" "$REVIEW_SAY") && rm -rf "$1.rv" || die "noshell failed"
+      p=$(noshell "$1" "$2" "$3" "$REVIEW_SAY") && rm -rf "$1.rv" || die "noshell failed"
       full=$(rulesfirst "$1" "$p" "$2")
       printf "%s\n" "$full" > "$T/$CASE/want"
       if [ "$(<"$STUB/cnt.$4")" = 1 ]; then

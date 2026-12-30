@@ -580,7 +580,7 @@ bugfailed() { # <run worktree> <exit> <files run> [<test file>...]
 # in <worktree>/.claude/bugfix-lock, one a line, after the lock's own path, which the card's bugfix-test-lock.sh hook
 # reads (cardsettings()): a fix or test-fix session's file tools cannot change them, nor the lock (a lock that
 # lists itself is the engine's, and the hook refuses its edit). The build session, before the proof, is not locked.
-# git's exclude file names the lock (excludeadd(), lib/serena.sh), so it never joins the change. With no test file
+# git's exclude file names the lock (excludeadd(), lib/control.sh), so it never joins the change. With no test file
 # the lock goes (bugproof() clears one a run before left). A project that tracks a file at that path keeps it as it is.
 BUGLOCK=.claude/bugfix-lock
 buglock() { # <worktree> [<test file>...]

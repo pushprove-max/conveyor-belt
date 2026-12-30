@@ -1238,8 +1238,7 @@ proxyenv() { # [<route json>]
   [ -z "$ts" ] || export ENABLE_TOOL_SEARCH=$t
 }
 # The ENABLE_TOOL_SEARCH proxyenv() gives a Claude session through <claudeProxy json>: its toolSearch ("true" unless
-# it names otherwise) when its base URL is not api.anthropic.com; else it gives none and returns 1. serenaargs()
-# (lib/serena.sh) reads it too, for the line that loads Serena's deferred tools.
+# it names otherwise) when its base URL is not api.anthropic.com; else it gives none and returns 1.
 proxytoolsearch() { # <claudeProxy json>
   local b; b=$(jq -r '.baseUrl // "https://api.anthropic.com"' <<<"$1")
   ! [[ $b =~ ^https?://api\.anthropic\.com(:[0-9]+)?(/|$) ]] || return 1
@@ -1264,8 +1263,12 @@ CODEXIDLEMS=60000 # a stream that sends nothing for this long is cut and retried
 # without it Codex's model default applies. Older versions read the selected home's config (codexiso()).
 # shellcheck disable=SC2034 # read by lib/session.sh and lib/review.sh
 CODEXCOMPACT=240000
-# Serena, the one MCP server a card session may get, by the rule Serena (serenaargs()), after codexmcpoff()'s settings.
-. "$HERE/lib/serena.sh" || return 1
+# Adds the line <pattern> once to git's exclude file for the repository of <worktree>, read by every worktree of it
+# (the bug-card lock, bugproof.sh buglock(); the whole-feature review mockup copy, whole.sh wrrun()).
+excludeadd() { # <worktree> <pattern>
+  local x; x=$(git -C "$1" rev-parse --path-format=absolute --git-path info/exclude) && mkdir -p "${x%/*}" \
+    && { grep -qxF -- "$2" "$x" 2>/dev/null || { { [ ! -s "$x" ] || [ -z "$(tail -c 1 "$x")" ] || echo >> "$x"; } && printf '%s\n' "$2" >> "$x"; }; }
+}
 NOKEYENV=CONVEYOR_PROXY_NOKEY
 # pylib.control works the route out (codexroute() of pylib/control/routes.py: its base URL, the variable its key goes
 # in, its kind and the proxy: codexroutepy()). The key (routekey()) and the variables exported stay the shell's: they
@@ -1342,8 +1345,8 @@ codexiso() {
     || CODEX_PX+=(-c "model_provider=\"$CODEXLOGIN\"" -c "model_providers.$CODEXLOGIN={name = \"OpenAI\", wire_api = \"responses\", requires_openai_auth = true, stream_idle_timeout_ms = $CODEXIDLEMS}")
   codexmcpoff project
 }
-# A card session loads no MCP server of the Codex config, as a Claude one loads none of the user's (--strict-mcp-config);
-# Serena, when the rule Serena names the session's role (a build, fix, testfix, review or judge), is turned on after these settings (serenaargs()). Codex reads [mcp_servers.<name>]
+# A card session loads no MCP server of the Codex config, as a Claude one loads none of the user's (--strict-mcp-config).
+# Codex reads [mcp_servers.<name>]
 # from its home's config.toml (CODEX_HOME, else ~/.codex) and from .codex/config.toml in the folder it starts in (the
 # current one, when that file is there), so each such name, at most 50, gets -c mcp_servers.<name>.enabled=false at
 # the end of CODEX_PX. Codex reads the project file only in a project it trusts, and it does not start when a -c

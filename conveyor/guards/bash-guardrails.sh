@@ -147,14 +147,6 @@ Instead: start no new work. Finish the step in hand only if it fits, run the bri
   fi
 fi
 
-# A hand-made marker suppressed the caller hint for a whole session.
-marker_destination() {
-  [[ $1 == *claude-serena-down* ]] || return 0
-  echo "BLOCKED: the claude-serena-down marker is not written by hand. If serena is missing from this session, say so in your reply; do not stand the symbols hint down by hand.
-Instead: say in your report that serena is missing, and leave the marker alone." >&2
-  guard_refuse serena-marker
-}
-
 GUARD_ROOT=${CONVEYOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-}}
 [ -n "$GUARD_ROOT" ] || GUARD_ROOT=$(guard_git rev-parse --show-toplevel) || GUARD_ROOT=.
 heap_block() {
@@ -456,9 +448,8 @@ img_put() {
     rm -f -- "$N" && ( set -C && cat <&3 > "$N" )
   )
 }
-# Serena is off for card sessions by default (the control record's rules.serena), so a card's message names only Edit.
 write_block() {
-  local USE='Use Edit -- parallel Edit calls in one turn for many files -- or serena replace_content / replace_symbol_body.'
+  local USE='Use Edit -- parallel Edit calls in one turn for many files.'
   [ -z "${CONVEYOR_CARD:-}" ] || USE='Use the Edit tool: one Edit call for each place, all in one turn, and replace_all for the same text many times in one file.'
   echo "BLOCKED: an in-place write to $1 from the shell skips every Edit/Write hook (content tripwires, audits, lint-fix, the main-edit guard). $USE Writes under /tmp stay allowed.${2:+ $2}
 Instead: make this change with the Edit tool, not a shell write." >&2
@@ -758,7 +749,6 @@ for i in "${!SH_SEGS[@]}"; do
               [[ $DT =~ $RD_DUP_RE ]] && continue
             fi
           fi
-          marker_destination "$T"
           [ -n "$T" ] && CD_CUR=$RD_DIR src_path "$T" && write_block "$T"
         fi
       done
@@ -788,7 +778,6 @@ for i in "${!SH_SEGS[@]}"; do
   # Not followed: dd, rsync, ln, an archive unpacked or a patch applied over the
   # tree, and a copy behind a wrapper unwrap does not know (sudo).
   case "${1##*/}" in
-  touch) for W in "${@:2}"; do marker_destination "$W"; done ;;
   cp|mv|install|tee)
     HEAD=${1##*/} OPS=() DIR="" SKIP=0 HAS_T=0 PLAIN_COPY=$((1 - SEG_HAS_RD)); shift
     for W in "$@"; do
@@ -829,7 +818,6 @@ for i in "${!SH_SEGS[@]}"; do
       if [ -n "$DIR" ]; then OPS=("$DIR"); elif [ ${#OPS[@]} -ge 2 ]; then OPS=("${OPS[-1]}"); else OPS=(); fi
     fi
     for W in "${OPS[@]}"; do
-      marker_destination "$W"
       { src_path "$W" || src_path "${W%/}/x"; } \
         && write_block "$W" "$(case "$HEAD" in cp|mv) echo "And to rename or move a tracked file use git mv${IMG_HINT:+. $IMG_HINT}" ;; esac)"
     done
@@ -912,7 +900,6 @@ Instead: cp <source> /tmp/<name>" >&2
       T=$(sed -E 's/^[fFrRbBuU]+(['"'"'"])/\1/' <<<"$T")
       case "$T" in \'*|\"*) CANDS=$T ;; *) CANDS='' ;; esac
     fi
-    [ -z "$CANDS" ] || marker_destination "$CANDS"
     while IFS= read -r C; do
       [ -n "$C" ] && src_path "$C" && write_block "$C"
     done <<<"${CANDS:-$LITERALS}"
@@ -975,7 +962,6 @@ Instead: fix the cause it names, then run the cp again." >&2
   guard_refuse "$IMG_REASON"
 fi
 
-finish_hunt
 [ "$CMD" != "$HEAP_ORIG" ] || CMD=''
 [ -z "$HINT_MSG$CMD" ] || jq -cn --arg m "$HINT_MSG" --arg c "$CMD" --argjson ti "$(jq -c '.tool_input' <<<"$INPUT")" \
   '{hookSpecificOutput: ({hookEventName: "PreToolUse"} + (if $m != "" then {additionalContext: $m} else {} end)

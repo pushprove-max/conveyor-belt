@@ -3,14 +3,11 @@
 # timeout: 120
 # Engine cases of one self-heals batch of area:engine, each by a direct call of the function that had the fault: the
 # release fix exception of the follow-up filing (followups()) and the labels of a follow-up filed as a card with no
-# GitHub issue, the Test step's start line before the push checks
-# (cardtest()) and the Serena line of a Claude session's prompt (serenaargs()).
+# GitHub issue and the Test step's start line before the push checks (cardtest()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-# shellcheck source=conveyor/tests/helpers/serena.sh
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # nicards: the record of the cards with no GitHub issue
 
 # Bug it catches: followups() read an issue as a release fix card from a `Release fix: <version>` line inside a fenced
@@ -129,21 +126,4 @@ t_h20pushgatecache() {
   [ "$RC" = 0 ] || fail "pushgate cache/timing check failed (exit $RC): $(cat "$T/$CASE/run.out")"
   jq -se 'any(.card == "c7" and .step == "blocked" and any(.waits[]?; .name == "pushgate" and .sec >= 3))' "$ST/cards.jsonl" >/dev/null \
     || fail "blocked line after failing pushgate did not carry pushgate wait duration: $(st 'select(.card == "c7" and .step == "blocked")')"
-}
-
-# Bug it catches (#4597): after Serena retirement, legacy rules.serena = ["review", "judge", "build"] still caused
-# serenaargs() to set SERENA_A, SERENA_NO, or SERENA_SAY (with ToolSearch or find_symbol) for Claude sessions,
-# including through a proxy with toolSearch "false".
-t_h20serenasay() {
-  local w=$T/$CASE/cards/c7-7 r
-  serenacase '["review", "judge", "build"]' serena
-  # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in "$SERENAWT"' && for r in review judge build; do reviewtools; serenaargs "$w" $r claude; printf "%s|%s|%s|%s" "${#SERENA_A[@]}" "$SERENA_NO" "$SERENA_SAY" "$([ ! -e "$w.mcp.json" ] && echo none || echo wrote)" > "$T/$CASE/$r.say"; done
-    mkdir -p "${HOST%/*}" && jq -n "{claudeProxy: {kind: \"proxy\", baseUrl: \"http://127.0.0.1:9\", toolSearch: \"false\", roles: {builder: \"proxy\"}}}" > "$HOST" \
-      && serenaargs "$w" build claude && printf "%s|%s|%s|%s" "${#SERENA_A[@]}" "$SERENA_NO" "$SERENA_SAY" "$([ ! -e "$w.mcp.json" ] && echo none || echo wrote)" > "$T/$CASE/nosearch.say"'
-  [ "$RC" = 0 ] || fail "serenaargs failed (exit $RC): $(cat "$T/$CASE/run.out")"
-  for r in review judge build nosearch; do
-    [ "$(cat "$T/$CASE/$r.say")" = '0|||none' ] \
-      || fail "a Claude $r session still got Serena args or prompt after retirement: $(cat "$T/$CASE/$r.say")"
-  done
 }

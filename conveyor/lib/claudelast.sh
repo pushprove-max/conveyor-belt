@@ -14,8 +14,8 @@
 # next try replaces it, or a compacted line in a Codex thread's session file; null when that cannot be read, and for
 # OpenCode and agy; true for good once a turn of that session showed one), model, account (the account folder it ran on, "" for the default
 # login and for OpenCode, Codex and agy), step and told (the prompts that session was told, each turn's after the
-# one before, for fixwarm()), and for a Claude session disallowed, mcp and proxyNow (the --disallowedTools builder()
-# gave it, BUILDNOTOOLS with SERENA_NO; the MCP config of its --mcp-config, null for none; and whether it ran through
+# one before, for fixwarm()), and for a Claude session disallowed and proxyNow (the --disallowedTools builder()
+# gave it, BUILDNOTOOLS; and whether it ran through
 # the fallback proxy, PROXY_NOW, lib/control.sh; for warmping()), route and sysRulesHash (cltools(), for fixresume()
 # and warmping()), and mu (the session's totals by model so far, CLMU, a
 # ping's too; left out when no result gave them; for clbase()), and for an agy session agyTotal (the conversation's total
@@ -240,12 +240,12 @@ cxlastpurge() { # <worktree>
 # CODEX_RESUME_AGE for codex, FIXRESUMEAGE otherwise), with no known compaction and context under FIXRESUMECTX. An interrupted
 # fix can outlast the cache or lack a context count before its first request ends. Otherwise a missing count gives
 # nothing, and the fix starts fresh (a missing file, one that is not one JSON object, an id that is not of letters,
-# digits and dashes, or for OpenCode and agy not of OCIDRE's form). With <tools> given (session1(), lib/session.sh,
-# after serenaargs(): cltools() of the session about to start), a Claude session is resumed only when its record holds
-# the same disallowed, mcp, proxyNow, route and sysRulesHash. Other tools or another route miss the prompt cache.
+# digits and dashes, or for OpenCode and agy not of OCIDRE's form). With <tools> given (session1(), lib/session.sh:
+# cltools() of the session about to start), a Claude session is resumed only when its record holds
+# the same disallowed, proxyNow, route and sysRulesHash. Other tools or another route miss the prompt cache.
 # If the static rules change, a resume would reuse the old system prompt. A record
-# with no such fields, or a <tools> that is not one JSON object, starts fresh. With no <tools> (fixcanresume(), which
-# asks before the fix's serenaargs() runs) they are not read.
+# with no such fields, or a <tools> that is not one JSON object, starts fresh. With no <tools> (fixcanresume()) they
+# are not read.
 _fixresume_age() { # <worktree> <agent> [launch]; sets caller's local age
   age=$FIXRESUMEAGE
   if [ "${3:-}" = launch ] && [ ! -e "$1.p2warm" ]; then
@@ -255,7 +255,7 @@ _fixresume_age() { # <worktree> <agent> [launch]; sets caller's local age
 }
 _fixresume_tl() { # [<tools>]; sets caller's local tl
   tl=null
-  [ $# -lt 1 ] || tl=$(jq -ce 'objects | select(keys == ["disallowed", "mcp", "proxyNow", "route", "sysRulesHash"])' <<<"$1" 2>/dev/null) || tl=false
+  [ $# -lt 1 ] || tl=$(jq -ce 'objects | select(keys == ["disallowed", "proxyNow", "route", "sysRulesHash"])' <<<"$1" 2>/dev/null) || tl=false
 }
 fixresume() { # <worktree> <model> <account folder> [agent: claude (the default), opencode, codex or antigravity] [<tools>] [interrupted fix] [launch]
   local tl=null age
@@ -267,7 +267,7 @@ fixresume() { # <worktree> <model> <account folder> [agent: claude (the default)
         and (.id | type) == "string" and (.id | test(if $ag == "opencode" or $ag == "antigravity" then $ore else "^[0-9A-Za-z-]+$" end)) and .model == $m and .account == $a
         and (.end | type) == "number" and ($retry != "" or $now - .end <= $age) and .compacted != true
         and (((.ctx | type) == "number" and .ctx < $cx) or ($retry != "" and has("ctx") and .ctx == null))
-        and ($ag != "claude" or $tl == null or (has("mcp") and has("route") and {disallowed, mcp, proxyNow, route, sysRulesHash} == $tl))) | .id' "$1.claudelast" 2>/dev/null
+        and ($ag != "claude" or $tl == null or (has("route") and {disallowed, proxyNow, route, sysRulesHash} == $tl))) | .id' "$1.claudelast" 2>/dev/null
 }
 # Why fixresume() returned empty for the same arguments (only called on a cold fallback, never on the happy path):
 # missing, agent, model, account, age, compacted, ctx or tools.
@@ -288,27 +288,24 @@ fixresumemiss() { # <worktree> <model> <account folder> [agent] [<tools>] [inter
           elif $retry == "" and $now - .end > $age then "age"
           elif .compacted == true then "compacted"
           elif (((.ctx | type) == "number" and .ctx < $cx) or ($retry != "" and has("ctx") and .ctx == null)) | not then "ctx"
-          elif $ag == "claude" and $tl != null and ((has("mcp") and has("route") and {disallowed, mcp, proxyNow, route, sysRulesHash} == $tl) | not) then "tools"
+          elif $ag == "claude" and $tl != null and ((has("route") and {disallowed, proxyNow, route, sysRulesHash} == $tl) | not) then "tools"
           else "missing" end
       end' "$1.claudelast" 2>/dev/null)
   printf '%s\n' "${why:-missing}"
 }
 # The tools and route of a Claude session that starts now, one JSON object: disallowed (the --disallowedTools builder()
-# gives it, BUILDNOTOOLS with SERENA_NO), mcp (the MCP config of its --mcp-config, the Serena serenaargs() gave it, in
-# <worktree>.mcp.json; null for none), proxyNow (whether it runs through the fallback proxy, PROXY_NOW, lib/control.sh)
+# gives it, BUILDNOTOOLS), proxyNow (whether it runs through the fallback proxy, PROXY_NOW, lib/control.sh)
 # and route (the route proxyenv() gives it now: proxyroute()'s word, "" when no proxy is set, and for "proxy" the
 # claudeProxy it goes through, claudeproxy(), with no roles: its kind, baseUrl, key names and toolSearch).
 # sysRulesHash is the SHA-256 of the exact --append-system-prompt argument, or null without it.
 # session1() (lib/session.sh) reads it before the session starts: claudelast() records that, and fixresume() compares
-# it. Fails when SERENA_A is set and that config cannot be read, or
-# the route is "proxy" and its claudeProxy cannot be read.
+# it. Fails when the route is "proxy" and its claudeProxy cannot be read.
 cltools() { # <worktree>
-  local mc=null r p='' hash=''
+  local r p='' hash=''
   [ -z "${SYSRULES:-}" ] || hash=$(printf '%s' "$SYSRULES" | p_sha256) || return 1
-  [ -z "${SERENA_A[*]-}" ] || mc=$(jq -ce 'objects' "$1.mcp.json" 2>/dev/null) || return 1
   proxypack; r=$(proxyroute); [ "$r" != proxy ] || p=$(claudeproxy)
-  jq -cne --arg hash "$hash" --arg d "$BUILDNOTOOLS${SERENA_NO-}" --argjson mc "$mc" --arg pn "${PROXY_NOW:-}" --arg r "$r" --arg p "$p" \
-    '{sysRulesHash: (if $hash == "" then null else $hash end), disallowed: $d, mcp: $mc, proxyNow: ($pn != ""), route: (if $r == "proxy" then $p | fromjson | objects | del(.roles) else $r end)}' 2>/dev/null
+  jq -cne --arg hash "$hash" --arg d "$BUILDNOTOOLS" --arg pn "${PROXY_NOW:-}" --arg r "$r" --arg p "$p" \
+    '{sysRulesHash: (if $hash == "" then null else $hash end), disallowed: $d, proxyNow: ($pn != ""), route: (if $r == "proxy" then $p | fromjson | objects | del(.roles) else $r end)}' 2>/dev/null
 }
 # What a session on a seat's <agent> and <model> runs with, and fixresume() matches: its model (a Codex model named by
 # its family is the newest of it: codexmodel()), its account folder (a Claude session's is ACCT's: acctenv(); OpenCode,
@@ -377,8 +374,8 @@ warmdue() { # <worktree>
       | [.end + $p - $now, 0] | max | floor' "$1.claudelast" 2>/dev/null
 }
 # One ping of the session <worktree>.claudelast names: `claude -p --resume <id> --max-turns 1`, on its model and
-# account folder, with the tools that session had (its record's disallowed as --disallowedTools, and its mcp, when not
-# null, as --mcp-config; --append-system-prompt for full builds that used it, or --tools and --system-prompt for
+# account folder, with the tools that session had (its record's disallowed as --disallowedTools;
+# --append-system-prompt for full builds that used it, or --tools and --system-prompt for
 # lean builds): the tools and the system
 # prompt are part of the prompt cache's key, so a ping with other ones would not keep the
 # session's cache warm. It runs on the builder's route (PROXY_ROLE builder, and the fallback proxy, PROXY_NOW, when its
@@ -397,11 +394,11 @@ warmdue() { # <worktree>
 # the review resumes it (fixresume()). Fails, with ok false and its reason, when it did not: the record keeps its end
 # and ctx, and takes only that mu (when a result of the session gives it). A shared prefix can survive a cold rebuild.
 warmping() { # <worktree>
-  local id m a b pe f ok=false ctx o=$1.warm.out d mc pn rd why cb mu u='' rt eff prior SYSRULES=''
+  local id m a b pe f ok=false ctx o=$1.warm.out d pn rd why cb mu u='' rt eff prior SYSRULES=''
   eff=$(jq -er 'if .effort == null then "" else .effort | strings end' "$1.claudelast") &&
     prior=$(jq -e 'if .ctx == null then 0 else .ctx | numbers end' "$1.claudelast") || return 1
   id=$(jq -r .id "$1.claudelast" 2>/dev/null) && m=$(jq -r .model "$1.claudelast" 2>/dev/null) && a=$(jq -r '.account // ""' "$1.claudelast" 2>/dev/null) \
-    && d=$(jq -er '.disallowed | strings | select(. != "")' "$1.claudelast" 2>/dev/null) && mc=$(jq -re '.mcp | if . == null then "" else objects | tojson end' "$1.claudelast" 2>/dev/null) \
+    && d=$(jq -er '.disallowed | strings | select(. != "")' "$1.claudelast" 2>/dev/null) \
     && pn=$(jq -re '.proxyNow | booleans | if . then "1" else "" end' "$1.claudelast" 2>/dev/null) || return 1
   b=$EPOCHSECONDS; why="the ping got no answer of the session it resumed"; : > "$o"
   # rt: the route the session ran on (its record's); the ping runs only when cltools() gives that route now, as a ping on
@@ -410,13 +407,13 @@ warmping() { # <worktree>
     SYSRULES=$(sysrules) || { echo "$SYSRULES" >&2; return 1; }
     syssize "$SYSRULES" || SYSRULES=''
   fi
-  if ! rt=$(SERENA_A=(); PROXY_ROLE=builder PROXY_NOW=$pn cltools "$1") ||
+  if ! rt=$(PROXY_ROLE=builder PROXY_NOW=$pn cltools "$1") ||
     ! jq -e --argjson t "$rt" '.route != null and .route == $t.route' "$1.claudelast" >/dev/null; then
     why="the route has changed since the session ran: a ping on the new one would not keep its cache"
   elif ! jq -e --argjson t "$rt" '.sysRulesHash == $t.sysRulesHash' "$1.claudelast" >/dev/null; then
     why="the system rules changed since the session ran. A ping would miss its cache"
   else ( cd "$1" && PROXY_ROLE=builder PROXY_NOW=$pn proxyenv "$(jq -ce '.route' <<<"$rt")" && acctrun "$a" || exit 1; claudedyn; s=(); ! j=$(jq -ce 'objects | .disableAllHooks = true | .permissions = ((.permissions // {}) | objects | {deny: (.deny // []), ask: (.ask // [])})' "$1.settings" 2>/dev/null) || s=(--settings "$j")
-    sa=(); [ -z "$mc" ] || sa=(--mcp-config "$mc") # the Serena the session had (serenaargs(), lib/serena.sh: SERENA_A), from its record
+    sa=()
     [ -z "$eff" ] || sa+=(--effort "$eff")
     [ -z "$SYSRULES" ] || sa+=(--append-system-prompt "$SYSRULES")
     ! buildlean || { l=$(leansystem) || exit 1; sa+=(--tools "$LEANTOOLS" --system-prompt "$l"); } # the tools and system prompt of a card's Claude session with the rule Build prompt lean (lib/buildprompt.sh), as session1() starts each

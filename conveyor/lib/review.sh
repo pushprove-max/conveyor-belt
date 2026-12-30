@@ -88,8 +88,7 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW] [confirm miss
 }
 # A worktree put back after a Codex review or judge run with no Codex sandbox (codexsb()): its index and its files
 # restored from <tree>, the one it was given (everything is staged before a review), so a file the run staged, an
-# ignored one it added with git add -f too, leaves both; then each untracked file it added removed, bar Serena's .serena/
-# (git's exclude file names it). Bugs: git restore and clean alone kept a staged file; read-tree --reset before them left
+# ignored one it added with git add -f too, leaves both; then each untracked file it added removed. Bugs: git restore and clean alone kept a staged file; read-tree --reset before them left
 # a force-added ignored file in the worktree, as git clean skips an ignored file.
 cxputback() { # <worktree> <tree>
   [ -n "$2" ] && git -C "$1" restore -q --source="$2" --staged --worktree -- . && git -C "$1" clean -fdq
@@ -119,8 +118,8 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   local model=$4 effort=$5 rc roll s sec f run='' no='' kn='' t='' o CXHOME=$CXHOME KEEP=() CODEX_SB=()
   sec=$SECONDS; reviewwords "$1.review.new" || { echo "cannot prepare the Codex review sandbox for $1"; return 1; }
   [ "${#tmpbinds[@]}" -gt 0 ] || [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { echo "the staged change could not be read before the review"; return 1; }
-  (cd "$1" && cxcardargs && serenaargs "$1" review codex && reviewbin && reviewpath && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
-    -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$o" - <<<"$(rulesfirst "$1" "$3$SERENA_SAY" "$2")" > "$1.events" 2> "$1.err" 8>&-) & # Serena by the rule Serena (lib/serena.sh)
+  (cd "$1" && cxcardargs && reviewbin && reviewpath && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" \
+    -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$o" - <<<"$(rulesfirst "$1" "$3" "$2")" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$model" "" "$effort" codex; rc=$?; sec=$((SECONDS - sec))
   # Only a benchmark with neither sandbox needs to put the worktree back.
   [ -z "$t" ] || cxputback "$1" "$t" || { echo "the worktree could not be put back after the review"; return 1; }
@@ -266,8 +265,7 @@ opencodereview() { # <worktree> <brief> <instructions> <model> <effort>
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }
   echo "$s"; return "${no:-1}"
 }
-# What a Claude review or judge (claudereview(), judgecall()) may run, in REVIEW_TOOLS, and is told of its shell, in REVIEW_SAY: Read, Grep and Glob, no settings or MCP servers (Serena's search tools are added by serenaargs(),
-# lib/serena.sh, when the rule Serena names the session), permission mode default (a headless session is refused what its rules do not allow), with --permission-prompts none and --restricted when the claude takes them (CLAUDE_PP, CLAUDE_RESTRICT, claudedyn(), lib/control.sh).
+# What a Claude review or judge (claudereview(), judgecall()) may run, in REVIEW_TOOLS, and is told of its shell, in REVIEW_SAY: Read, Grep and Glob, no settings or MCP servers, permission mode default (a headless session is refused what its rules do not allow), with --permission-prompts none and --restricted when the claude takes them (CLAUDE_PP, CLAUDE_RESTRICT, claudedyn(), lib/control.sh).
 # With ast-grep installed (bin/ast-grep runs) and no noshell (a judge call outside the review), also Bash, whose one allowed command is cb-ast, with bin/ on its PATH (reviewpath(), in the session's subshell): Claude Code's own read-only commands (ls, git status) run too; a write, a cb-ast write option, a chain, a redirect or an env prefix is refused.
 reviewtools() { # [noshell]
   local t=Read,Grep,Glob a=(); claudedyn # CLAUDE_PP, CLAUDE_RESTRICT (lib/control.sh)
@@ -282,21 +280,19 @@ reviewpath() { [ -z "$REVIEW_BIN" ] || export PATH="$REVIEW_BIN:$PATH"; }
 # One Claude review (a backup when Codex usage runs out), called by review() and ending as it does: the same
 # instructions and brief, the same answer file, record fields and spent file, its stream read as a session's is
 # (SESSIONREAD). It cannot change anything: its tools are Read, Grep and Glob, with a read-only shell (cb-ast and Claude Code's own read-only commands) when
-# ast-grep is installed, and no tool that edits or writes; no settings, hooks or MCP servers (reviewtools()) but Serena's
-# search tools by the rule Serena (serenaargs()). Should a write get through all the same, the worktree is put back to the
-# change review() was given (everything is staged before a review): any file it changed or added is undone, bar Serena's
-# .serena/ (git's exclude file names it). The staged change is put in a folder beside the worktree, given to it alone. Codex reads AGENTS.md by itself; this review is given the worktree's, once, in its prompt, so both review against the same rules.
+# ast-grep is installed, and no tool that edits or writes; no settings, hooks or MCP servers (reviewtools()). Should a write get through all the same, the worktree is put back to the
+# change review() was given (everything is staged before a review): any file it changed or added is undone. The staged change is put in a folder beside the worktree, given to it alone. Codex reads AGENTS.md by itself; this review is given the worktree's, once, in its prompt, so both review against the same rules.
 claudereview() { # <worktree> <brief> <instructions> <model> <effort>
   local rc sec f s p d pr no='' kn='' SYSRULES='' SYSPROMPT='' sa=()
   # The card's review account, else its builder's.
   d=$(acctenv "${RACCT:-$ACCT}") || { echo "$d"; return 1; }
-  reviewtools; serenaargs "$1" review claude
-  p=$(noshell "$1" "$2" "$3$SERENA_SAY" "$REVIEW_SAY") || { echo "$p"; return 1; }
+  reviewtools
+  p=$(noshell "$1" "$2" "$3" "$REVIEW_SAY") || { echo "$p"; return 1; }
   pr=$(rulesfirst "$1" "$p" "$2")
   syssplit "$pr" || { rm -rf "$1.rv"; return 1; }
   [ -z "$SYSRULES" ] || sa=(--append-system-prompt "$SYSRULES")
   sec=$SECONDS # CLAUDE_DYN: set by reviewtools() (claudedyn(), lib/control.sh)
-  (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && reviewwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$4" --effort "$5" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" "${sa[@]}" \
+  (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && reviewwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$4" --effort "$5" "${REVIEW_TOOLS[@]}" "${sa[@]}" \
     --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" \
     <<<"$SYSPROMPT" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$4" "" "$5" claude; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"

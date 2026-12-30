@@ -6,11 +6,10 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh"
 
 # A staged path before the rules breaks the shared judge prefix. Partial markers must leave the brief intact.
 t_judgerulesfirst() {
-  agysetup '[]'; serenaon '["judge"]' serena; fx_wt : b.txt one
+  agysetup '[]'; fx_wt : b.txt one
   fx_in "$(cat <<'SH'
     # Capture each launcher's stdin in its events file without starting a model.
     slot_keepwords() { KEEP=(bash -c cat); }
@@ -32,8 +31,8 @@ t_judgerulesfirst() {
         p=$(<"$FXWT.judge.events")
         prefix=$static suffix=$brief
         if [ "$brief" = "$rules$card" ]; then prefix=$rules$static; suffix=$card; fi
-        [[ $p == "$prefix"*"$path"*"$gap$suffix" && $p != *"$SERENATIP"* ]] || {
-          echo "$cli misplaced rules, instructions, diff or findings, or leaked Serena for $brief: ${p:0:200}"
+        [[ $p == "$prefix"*"$path"*"$gap$suffix" ]] || {
+          echo "$cli misplaced rules, instructions, diff or findings for $brief: ${p:0:200}"
           exit 1
         }
       done

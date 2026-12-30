@@ -9,7 +9,7 @@ LEANTOOLS=Bash,Read,Edit,Write
 # The rule Build prompt (buildPrompt of the control record the card started on, CARDCTL, else the one in force): lean
 # when it is the word lean; full for each other value, and for a record with no such key or that cannot be read. With
 # lean, session1() (lib/session.sh) gives each builder the short rules (buildargs()). Only Claude gets
-# LEANTOOLS, the system prompt of leansystem() and no Serena.
+# LEANTOOLS and the system prompt of leansystem().
 buildlean() { [ "$(jq -r '.buildPrompt' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" = lean ]; }
 # The text of LEANSYSTEM (lib/paths.sh), the --system-prompt of a Claude session with the rule Build prompt lean
 # (builder(), lib/session.sh) and of its keep-warm ping (warmping(), lib/claudelast.sh). Fails, printing why, when the

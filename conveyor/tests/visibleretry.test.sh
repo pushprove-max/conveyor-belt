@@ -14,7 +14,6 @@ t_visibleshort() {
     acctenv() { :; }
     claudedyn() { :; }
     sgbindir() { echo "$wt"; }
-    serenaargs() { SERENA_SAY=""; }
     # Capture the assembled Claude prompt before the CLI starts.
     syssplit() {
       if [[ $1 == *"full brief"* ]]; then

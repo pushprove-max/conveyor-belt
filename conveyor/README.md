@@ -1075,11 +1075,10 @@ call goes to `guard.sh`. A refusal is exit 2 with the hook's message, which Code
 | Denied reads (`permissions.deny`, `Read(**/package-lock.json)`) | permission rule | `guard.sh` refuses a call of that tool on a matching path; Codex has no Read tool (it reads with commands, which a Claude session's Bash may do too) |
 | `worker-ask-guard.sh`: a card session asks nobody | PreToolUse hook on AskUserQuestion | `codex exec` does not run `request_user_input`, and the hook refuses it |
 | No subagent (`--disallowedTools Agent`) | flag | the hook refuses `spawn_agent` and every other agent tool |
-| No MCP server (`--strict-mcp-config`) | flag | a Codex with `--ignore-user-config` and `--ignore-rules` gets both, with `-c notify=[]` and `--disable plugins` and `--disable skill_search` when it has those features, and `-c skills.include_instructions=false -c skills.bundled.enabled=false`, so the `config.toml` in the Codex home is not read and the model gets no list of skills; each MCP server of `.codex/config.toml` in the session's folder is turned off (`-c mcp_servers.<name>.enabled=false`). An older Codex gets `-c notify=[]`, and each MCP server of both files is turned off. The hook refuses every tool it does not map to a Claude tool, and each MCP tool but Serena's search tools |
+| No MCP server (`--strict-mcp-config`) | flag | a Codex with `--ignore-user-config` and `--ignore-rules` gets both, with `-c notify=[]` and `--disable plugins` and `--disable skill_search` when it has those features, and `-c skills.include_instructions=false -c skills.bundled.enabled=false`, so the `config.toml` in the Codex home is not read and the model gets no list of skills; each MCP server of `.codex/config.toml` in the session's folder is turned off (`-c mcp_servers.<name>.enabled=false`). An older Codex gets `-c notify=[]`, and each MCP server of both files is turned off. The hook refuses every tool it does not map to a Claude tool, and every MCP tool |
 | No web search beyond what the hooks see | (Claude's WebSearch goes through the hooks) | Codex's web search is off: Codex runs it on its side and gives it no hook |
 
-The hook maps `Bash`, `apply_patch`, `update_plan` (as TodoWrite), `view_image` (as Read) and Serena's search
-tools (`mcp__serena__<tool>`, each tool of `SERENAREAD` in `data/serena-tools.json`); any other tool is refused. An
+The hook maps `Bash`, `apply_patch`, `update_plan` (as TodoWrite) and `view_image` (as Read); any other tool is refused. An
 `update_plan` or `view_image` call runs without `opencode/guard.sh` only under the plain-matcher and plain-glob
 conditions above. Guards that cannot run (no settings file, the runner failing) refuse every call. No guard of a
 Claude session goes unenforced in a Codex one, so the card's report names none. The seat refuses to start, and the
@@ -1099,10 +1098,10 @@ cover.
 How a row is checked:
 
 - A row with a version: on that version, each engine call the row names ran once. The engine's own functions made its
-  arguments where it has them (`codexargs()`, `codexiso()`, `codexsb()`, `reviewtools()`, `serenaargs()`,
+  arguments where it has them (`codexargs()`, `codexiso()`, `codexsb()`, `reviewtools()`,
   `claudedyn()`, `ocready()`, `ocrun()`, `tadebugbox()`), and its call line gave the rest. Only the engine's own values
-  were test ones: the folders, the settings file, the model, the effort, the account and the rule Serena. A call that
-  adds flags only in some cases (Serena, a resumed session, a schema) ran with them. The flag did what the engine
+  were test ones: the folders, the settings file, the model, the effort and the account. A call that
+  adds flags only in some cases (a resumed session, a schema) ran with them. The flag did what the engine
   needs, or the field was in the output.
 - A row with a version names only the flags and fields that the check's output showed. A flag that did not do its
   work in the check, or a field that no output gave, is in a row of its own with no version, even when the engine
@@ -1127,11 +1126,10 @@ date.
 | `--permission-mode acceptEdits` | `lib/testaction.sh`: `tarun()`, for a debugger | 2.1.334 | 2026-12-02: the call wrote a file with no prompt |
 | `--permission-mode default` | `lib/review.sh`: `reviewtools()`, for `claudereview()` and `judgecall()`; `lib/testaction.sh`: `tarun()`; `lib/control.sh`: `claudebare()`, for `askmodel()`, `startcheck()` and `routecall()` | 2.1.334 | 2026-12-02: the help does not list `default`, but the calls with it ran |
 | `--tools` (`Read,Grep,Glob` for `reviewtools()` and `tarun()`, with `Bash` when `reviewtools()` finds ast-grep, and `Bash,Edit,Write` for a debugger) | `lib/review.sh`: `reviewtools()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
-| `--allowedTools` (`Bash(cb-ast:*)`, and `mcp__serena__<tool>` for each Serena search tool, for a review and a judge) | `lib/review.sh`: `reviewtools()`; `lib/serena.sh`: `serenaargs()` | 2.1.334 | 2026-12-02 |
-| `--disallowedTools` (`BUILDNOTOOLS`, and `mcp__serena__<tool>` for each Serena write tool when the rule Serena names the build; `CLAUDENOTOOLS` for a call with no tools) | `lib/session.sh`: `builder()`; `lib/serena.sh`: `serenaargs()`; `lib/control.sh`: `claudebare()` | 2.1.334 | 2026-12-02 |
+| `--allowedTools` (`Bash(cb-ast:*)`) | `lib/review.sh`: `reviewtools()` | 2.1.334 | 2026-12-02 |
+| `--disallowedTools` (`BUILDNOTOOLS`; `CLAUDENOTOOLS` for a call with no tools) | `lib/session.sh`: `builder()`; `lib/control.sh`: `claudebare()` | 2.1.334 | 2026-12-02 |
 | `--setting-sources ""` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()`, `pylib/snapshot/hostcli.py` `_claude()` | 2.1.334 | 2026-12-02 |
 | `--strict-mcp-config` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()`, `_claude()` | 2.1.334 | 2026-12-02 |
-| `--mcp-config` (Serena's `start-mcp-server`) | `lib/serena.sh`: `serenaargs()`, for `builder()`, `claudereview()` and `judgecall()` | 2.1.334 | 2026-12-02: each of the three calls ran `mcp__serena__get_symbols_overview` |
 | `--settings` (the card's settings file; `{}` in the call's folder for a call with no tools) | `lib/control.sh`: `claudeargs()`, for `builder()`, `askmodel()`, `startcheck()` and `routecall()` | 2.1.334 | 2026-12-02: the call ran the `PreToolUse` hook of the settings file |
 | `--settings` (a debugger's sandbox, from `tadebugbox()`) | `lib/testaction.sh`: `tarun()` | none | not shown: on 2.1.334 the sandbox could not start on the check machine (`apply-seccomp` was refused), so the debugger's shell command stopped before it ran |
 | `--add-dir` | `lib/review.sh`: `claudereview()`, `judgecall()` | 2.1.334 | 2026-12-02: the calls read a file in the added folder |
@@ -1187,7 +1185,6 @@ date.
 | `-c model_provider="conveyor-proxy"`, `-c model_providers.conveyor-proxy={name = "conveyor-proxy", base_url = "<URL>", env_key = "<variable>", wire_api = "responses", stream_idle_timeout_ms = <CODEXIDLEMS>}`, `env_key` only when a key variable is named | `lib/control.sh`: `codexpx()`, for `codexargs()` and `routecall()` | 0.171.0 | 2026-12-02: `routecall()`'s call, with `base_url` `http://127.0.0.1:9/v1`, named the provider and waited on that address; with `env_key` and its variable not set, it stopped on `Missing environment variable` |
 | `-c mcp_servers.<name>.command="true"` or `-c mcp_servers.<name>.url="http://127.0.0.1:9"`, then `-c mcp_servers.<name>.enabled=false`, for each server of the project's `.codex/config.toml` | `lib/control.sh`: `codexmcpoff project`, from `codexiso()` | 0.171.0 | 2026-12-02: the calls of `builder()`, `codexreview()`, `judgecall()` and `tarun()` ran in a folder whose `.codex/config.toml` names a server of each kind |
 | `-c mcp_servers.<name>.enabled=false` for each server of `config.toml` in the Codex folder too, on a Codex in whose `codex exec --help` `codexcaps()` does not find both `--ignore-user-config` and `--ignore-rules` | `lib/control.sh`: `codexmcpoff()`, from `codexiso()` | none | not run: the Codex on the check machine has `--ignore-user-config` and `--ignore-rules` |
-| `-c mcp_servers.serena.command=`, `-c mcp_servers.serena.args=`, `-c mcp_servers.serena.enabled_tools=`, `-c mcp_servers.serena.enabled=true` | `lib/serena.sh`: `serenaargs()`, for `builder()`, `codexreview()` and `judgecall()` | 0.171.0 | 2026-12-02: the calls of `codexreview()` and `judgecall()` each ran `get_symbols_overview` (an `mcp_tool_call` item, `completed`) |
 | `--enable hooks`, `--disable unified_exec_tty` | `lib/session.sh`: `builder()` | 0.171.0 | 2026-12-02 |
 | `--dangerously-bypass-hook-trust`, `-c hooks.PreToolUse=` | `lib/session.sh`: `builder()`; `cxready()` finds `--dangerously-bypass-hook-trust` in `codex exec --help` | 0.171.0 | 2026-12-02: the guard hook ran the `PreToolUse` hook of the settings file on the call's shell command |
 | `-c hooks.Stop=` | `lib/session.sh`: `builder()` runs `lintstop.sh` on new and resumed card sessions | none | not seen with the real CLI |

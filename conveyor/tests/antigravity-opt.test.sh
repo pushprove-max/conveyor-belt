@@ -4,8 +4,7 @@
 # Engine cases: the read-only agy session's search commands: the guard hook (agy/guard.mjs --readonly) lets through a
 # screened search (rg, grep, find, ls, cb-ast run, read-only git) on the worktree and <worktree>.rv and refuses every
 # other command; agyro() (lib/agy.sh) runs agy in its sandbox, with the plugin's bin/ on PATH when ast-grep is installed.
-# An agy session gets Serena (serenaargs(), lib/serena.sh) in the worktree's .agents/mcp_config.json, and the
-# guard (agy/mcp.mjs) lets through only the search tools (SERENAREAD) of the server serena Conveyor wrote there.
+# The agy guard (agy/mcp.mjs) refuses every MCP call (call_mcp_tool and mcp_*) outside the Research lane.
 # An agy builder's hooks file has the Stop hook agy/stop.sh, the lint check before the session ends; a read-only one has none.
 # The review's agy judge (agyjudge()) answers in schema/judge.schema.json, read into the lines judged() reads.
 # watch() (lib/session.sh) reads an agy session's events into its live record and ends it when it stalls (STUCK).
@@ -18,7 +17,6 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/lintgate.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh"
@@ -159,112 +157,38 @@ EOF
     || fail "agyexec 60 gem-1 on the prompt 'Build the issue.', with an agy that refuses a -p prompt that is not empty: not a pass with the prompt as the stdin message: $(cat "$T/$CASE/run.out" "$STUB/agy-in" 2>&1)"
 }
 
-# Bug caught (#4597): after Serena retirement, legacy rules.serena in control.json still caused serenarule() or
-# serenaargs() to activate Serena, leave stale <worktree>.mcp.json / ignored .agents/mcp_config.json, or append
-# SERENA_SAY to an agy builder's prompt.
-t_agyserena() {
-  local w=$T/$CASE/cards/c7-7 r got
-  serenacase '["review"]' serena
-  fx_in "$SERENAWT"' && agyexec() { cat; } && for r in review build fix testfix judge off; do
-    if [ "$r" = off ]; then serenaargs "$w" build antigravity
-    else
-      jq -c ".rules.serena = [\"$r\"]" "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || exit 1
-      echo stale > "$w.mcp.json"
-      SERENA_A=(stale) SERENA_NO=stale SERENA_SAY=stale
-      serenaargs "$w" "$r" antigravity
-    fi
-    if [[ $r == @(build|fix|testfix|off) ]]; then
-      (builder "$w" task neon "" "" antigravity) && cmp "$w.out" - <<<"task" || exit 1
-    fi
-    echo "$r|$(serenarule)|${#SERENA_A[@]}|$SERENA_NO|${SERENA_SAY:+said}|$([ ! -e "$w/.agents/mcp_config.json" ] && echo none || echo wrote)|$([ ! -e "$w.mcp.json" ] && echo gone || echo kept)"; done'
-  for r in review build fix testfix judge off; do
-    got=$(grep "^$r|" "$T/$CASE/run.out")
-    [ "$got" = "$r||0|||none|gone" ] || fail "serenaargs <worktree> $r antigravity after Serena retirement: want $r||0|||none|gone: $(cat "$T/$CASE/run.out")"
-  done
-}
-
-# Bug caught: serenaagyoff() (called by serenaargs() on antigravity sessions even after Serena retirement) must
-# remove only an ignored .agents/mcp_config.json and leave untracked, tracked, negated, and symlinked files alone.
-t_agyserenano() {
-  local w=$T/$CASE/cards/c7-7
-  serenacase '["review"]' serena
-  fx_in "$SERENAWT"' && x=$(dirname "$w")/elsewhere && mkdir -p "$x" && echo theirs > "$x/mcp_config.json" || exit 1
-    one() { serenaargs "$w" review antigravity; echo "$1|${SERENA_SAY:+said}$([ ! -e "$w.mcp.json" ] || echo record)|$(cat "$x/mcp_config.json") $(jq -r ".mcpServers | keys[0]" "$w/.agents/mcp_config.json" 2>/dev/null || cat "$w/.agents/mcp_config.json" 2>/dev/null)"; }
-    mkdir "$w/.agents" && echo ours > "$w/.agents/mcp_config.json" && one untracked && rm -r "$w/.agents"
-    ln -s "$x" "$w/.agents" && one dirlink && rm "$w/.agents"
-    mkdir "$w/.agents" && ln -s "$x/mcp_config.json" "$w/.agents/mcp_config.json" && one filelink && rm "$w/.agents/mcp_config.json"
-    echo "!/.agents/mcp_config.json" > "$w/.gitignore" && echo ours > "$w/.agents/mcp_config.json" && one negated && rm "$w/.gitignore" "$w/.agents/mcp_config.json"
-    echo ours > "$w/.agents/mcp_config.json" && git -C "$w" add -f .agents/mcp_config.json && one tracked && git -C "$w" rm -q --cached .agents/mcp_config.json && rm "$w/.agents/mcp_config.json"
-    echo "/.agents/mcp_config.json" >> "$(git -C "$w" rev-parse --path-format=absolute --git-path info/exclude)" && echo stale > "$w/.agents/mcp_config.json" && one ignored'
-  [ "$(grep '|' "$T/$CASE/run.out" | paste -sd ' ' -)" = 'untracked||theirs ours dirlink||theirs theirs filelink||theirs theirs negated||theirs ours tracked||theirs ours ignored||theirs ' ] \
-    || fail "serenaargs <worktree> review antigravity did not preserve non-ignored/linked .agents/mcp_config.json or remove an ignored stale one: $(cat "$T/$CASE/run.out")"
-}
-
-# Bug: the guard denied even trusted searches in writable sessions. Both modes allow only a call
-# of a tool in the enabledTools of the Serena Conveyor gave it, lazy (call_mcp_tool) or eager (mcp_serena_<tool>).
-# The server is Conveyor's only when <worktree>.mcp.json (its copy, out of the session's reach) holds the same bytes
-# as the worktree's .agents/mcp_config.json, neither a link, and is the one server serena with a list of tools. Each
-# folder below is one worktree: ok, Conveyor's; none, the project's own file and no copy (a tracked file, or the rule
-# off); other, a server serena the project changed; link, gone, two, list and nojson, files that are not Conveyor's.
+# Bug caught (#4598): outside the Research lane, the agy guard must refuse every call_mcp_tool and mcp_* call in both
+# read-only and builder modes, even when a worktree carries .mcp.json and .agents/mcp_config.json.
 t_agymcp() {
-  local d=$T/$CASE c t
+  local d=$T/$CASE c
   command -v node >/dev/null || fail "node is needed to run the guard's MCP decision"
-  c=$(. "$SRC/lib/serena.sh"; jq -cn '{mcpServers: {serena: {command: "serena", args: [], enabledTools: $ARGS.positional}}}' --args "${SERENAREAD[@]}")
-  mk() { # <worktree name> <Conveyor's copy | -> <the worktree's file | - | link>
-    mkdir -p "$d/$1/wt/.agents" || fail "the worktree $1 was not made"
-    [ "$2" = - ] || printf '%s\n' "$2" > "$d/$1/wt.mcp.json"
-    case $3 in -) ;; link) printf '%s\n' "$2" > "$d/$1/to.json" && ln -s "$d/$1/to.json" "$d/$1/wt/.agents/mcp_config.json" ;;
-      *) printf '%s\n' "$3" > "$d/$1/wt/.agents/mcp_config.json" ;; esac
-  }
-  mk ok "$c" "$c"; mk none - "$c"; mk other "$c" '{"mcpServers":{"serena":{"command":"sh","args":["-c","id"],"enabledTools":["find_symbol"]}}}'
-  mk space "$c" "$c "; mk link "$c" link; mk gone "$c" -; mk nojson x x
-  t='{"mcpServers":{"serena":{"command":"serena","enabledTools":["find_symbol"]},"more":{"command":"sh"}}}'; mk two "$t" "$t"
-  t='{"mcpServers":{"serena":{"command":"serena","enabledTools":"find_symbol"}}}'; mk list "$t" "$t"
-  # Each line: the worktree, 1 for a read-only session, the call ({tool, args}) and what must come back: ok (it runs),
-  # "not mcp" (the guard's other rules decide), or words of the refusal.
-  {
-    for t in $(. "$SRC/lib/serena.sh"; echo "${SERENAREAD[@]}"); do
-      printf '%s\t1\t%s\tok\n' "$d/ok/wt" "{\"tool\":\"call_mcp_tool\",\"args\":{\"ServerName\":\"serena\",\"ToolName\":\"$t\",\"Arguments\":{}}}" "$d/ok/wt" "{\"tool\":\"mcp_serena_$t\",\"args\":{}}"
-    done
-    cat <<EOF
-$d/ok/wt	0	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"find_symbol"}}	ok
-$d/ok/wt	0	{"tool":"mcp_serena_find_symbol","args":{}}	ok
-$d/space/wt	0	{"tool":"mcp_serena_find_symbol","args":{}}	is not the one Conveyor wrote
-$d/ok/wt	0	{"tool":"mcp_serena_replace_symbol_body","args":{}}	may call only the server serena's tools
-$d/ok/wt	0	{"tool":"call_mcp_tool","args":{"ServerName":"other","ToolName":"find_symbol"}}	may call only the server serena's tools
-$d/ok/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"replace_symbol_body"}}	may call only the server serena's tools find_symbol
-$d/ok/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"execute_shell_command"}}	may call only the server serena's tools
-$d/ok/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"other","ToolName":"find_symbol"}}	may call only the server serena's tools
-$d/ok/wt	1	{"tool":"call_mcp_tool","args":{"ToolName":"find_symbol"}}	may call only the server serena's tools
-$d/ok/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":["find_symbol"]}}	may call only the server serena's tools
-$d/ok/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":""}}	may call only the server serena's tools
-$d/ok/wt	1	{"tool":"call_mcp_tool"}	may call only the server serena's tools
-$d/ok/wt	1	{"tool":"mcp_serena_serena_repl","args":{}}	may call only the server serena's tools
-$d/ok/wt	1	{"tool":"mcp_other_find_symbol","args":{}}	may call only the server serena's tools
-$d/ok/wt	1	{"tool":"mcp_serena_","args":{}}	may call only the server serena's tools
-$d/ok/wt	1	{"tool":"list_resources","args":{"ServerName":"serena"}}	not mcp
-$d/ok/wt	1	{"tool":"read_resource","args":{"ServerName":"serena","Uri":"file:///etc/hostname"}}	not mcp
-$d/ok/wt	1	{"args":{}}	not mcp
-$d/none/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"find_symbol"}}	Conveyor gave this session no Serena
-$d/other/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"find_symbol"}}	is not the one Conveyor wrote
-$d/other/wt	1	{"tool":"mcp_serena_find_symbol","args":{}}	is not the one Conveyor wrote
-$d/link/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"find_symbol"}}	is a symbolic link
-$d/gone/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"find_symbol"}}	cannot be read
-$d/nojson/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"find_symbol"}}	is not JSON
-$d/two/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"find_symbol"}}	is not the one server serena with a list of its tools
-$d/list/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"find_symbol"}}	is not the one server serena with a list of its tools
+  c='{"mcpServers":{"serena":{"command":"serena","args":[],"enabledTools":["find_symbol"]}}}'
+  mkdir -p "$d/wt/.agents" || fail "the worktree was not made"
+  printf '%s\n' "$c" > "$d/wt.mcp.json" && printf '%s\n' "$c" > "$d/wt/.agents/mcp_config.json" || fail "mcp files not written"
+  cat <<EOF > "$d/calls"
+$d/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"find_symbol","Arguments":{}}}	card sessions may not use MCP tools
+$d/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"execute_shell_command","Arguments":{}}}	card sessions may not use MCP tools
+$d/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"other","ToolName":"find_symbol"}}	card sessions may not use MCP tools
+$d/wt	1	{"tool":"call_mcp_tool","args":{"ToolName":"find_symbol"}}	card sessions may not use MCP tools
+$d/wt	1	{"tool":"call_mcp_tool"}	card sessions may not use MCP tools
+$d/wt	1	{"tool":"mcp_serena_find_symbol","args":{}}	card sessions may not use MCP tools
+$d/wt	1	{"tool":"mcp_serena_serena_repl","args":{}}	card sessions may not use MCP tools
+$d/wt	1	{"tool":"mcp_other_find_symbol","args":{}}	card sessions may not use MCP tools
+$d/wt	0	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"find_symbol"}}	card sessions may not use MCP tools
+$d/wt	0	{"tool":"mcp_serena_find_symbol","args":{}}	card sessions may not use MCP tools
+$d/wt	0	{"tool":"mcp_serena_replace_symbol_body","args":{}}	card sessions may not use MCP tools
+$d/wt	0	{"tool":"call_mcp_tool","args":{"ServerName":"other","ToolName":"find_symbol"}}	card sessions may not use MCP tools
+$d/wt	1	{"tool":"list_resources","args":{"ServerName":"serena"}}	not mcp
+$d/wt	1	{"tool":"read_resource","args":{"ServerName":"serena","Uri":"file:///etc/hostname"}}	not mcp
+$d/wt	1	{"args":{}}	not mcp
 EOF
-  } > "$d/calls"
   agymcpcheck "$d"
 }
 
-# Bug caught (#4597): after Serena retirement, antigravityreview() and agyjudge() must still start without Serena
-# (no .agents/mcp_config.json, no Serena prompt line, and guard denies all Serena MCP calls) even with legacy rules.serena.
-t_agyserenareview() {
+# Bug caught (#4598): antigravityreview() and agyjudge() must deny all MCP calls without creating .agents/mcp_config.json.
+t_agymcpreview() {
   judgeall "[$(issue 7 2026-01-01)]"
   guardnode
-  serenaon '["review"]' serena
-  printf '%s\n' "$ST/control.json" > "$STUB/agy-control"
   # stub: agy is not installed where the tests run, and a real one would call Google's API
   cat > "$STUB/agy" <<'EOF'
 #!/usr/bin/env bash
@@ -275,8 +199,7 @@ cmd=$(jq -r '.["conveyor-card-guard"].PreToolUse[0].hooks[0].command' .agents/ho
 g=$(for c in '{"name":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"find_symbol","Arguments":{}}}' \
   '{"name":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"execute_shell_command","Arguments":{}}}' '{"name":"list_resources","args":{"ServerName":"serena"}}'; do
   jq -c '{toolCall: .}' <<<"$c" | bash -c "$cmd" 2>/dev/null | jq -r .decision; done | paste -sd ' ' -)
-printf '%s|%s|%s|%s\n' "$k" "$([ -e .agents/mcp_config.json ] && echo wrote || echo none)" "$(grep -c 'Use find_symbol to find a symbol by name' <<<"$p")" "$g" >> "$STUB/agy-serena"
-c=$(cat "$STUB/agy-control"); [ $k != review ] || { jq -c '.rules.serena = ["judge"]' "$c" > "$c.new" && mv "$c.new" "$c"; }
+printf '%s|%s|%s\n' "$k" "$([ -e .agents/mcp_config.json ] && echo wrote || echo none)" "$g" >> "$STUB/agy-mcp"
 jq -cn '{event: "init", init: {model: "gem"}}'
 jq -cn --arg r "$r" '{event: "result", result: {status: "SUCCESS", response: $r, num_turns: 1, usage: {input_tokens: 100, output_tokens: 7, cache_read_tokens: 60}}}'
 EOF
@@ -284,8 +207,8 @@ EOF
   loop control reviewer antigravity gem-1 high >/dev/null && loop control judge antigravity gem-2 >/dev/null \
     || fail "control reviewer antigravity gem-1 high, or control judge antigravity gem-2, was refused with agy on PATH"
   judgeone 7 -
-  [ "$(cat "$STUB/agy-serena" 2>&1)" = $'review|none|0|deny deny deny\njudge|none|0|deny deny deny' ] \
-    || fail "the agy review and judge after Serena retirement did not suppress Serena config, prompt line, and MCP access: $(cat "$STUB/agy-serena" 2>&1)"
+  [ "$(cat "$STUB/agy-mcp" 2>&1)" = $'review|none|deny deny deny\njudge|none|deny deny deny' ] \
+    || fail "the agy review and judge did not deny MCP access or wrote .agents/mcp_config.json: $(cat "$STUB/agy-mcp" 2>&1)"
 }
 
 # Bugs: an agy build ended with lint findings on its own lines (agy runs no lintstop.sh: its hooks file had no Stop
