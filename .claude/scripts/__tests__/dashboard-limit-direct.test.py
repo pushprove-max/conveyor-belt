@@ -330,7 +330,7 @@ for line in sys.stdin:
                 d.mkdir(parents=True)
             host_file = root / "host.json"
             host_file.write_text(json.dumps({"records": [{"repo": "repo", "main": str(main)}]}))
-            (state / "cards.jsonl").write_text(json.dumps({"card": "c20261229T000001-repo-1", "step": "worktree"}) + "\n")
+            (state / "cards.jsonl").write_text(json.dumps({"card": "c20261229T000001-repo-0", "step": "worktree"}) + "\n")
             now = MIDWEEK_NOW
             reset = now + limit.DAY
             usage_file = cache / "usage.json"
@@ -340,12 +340,24 @@ for line in sys.stdin:
             }))
             os.utime(usage_file, (now - 120, now - 120))
             # Bug it catches (#4511 E11): real card .events lines date rate_limit_event with `written_at`, not `timestamp`.
-            out_a = cards / "c20261229T000001-repo-1.out"
-            out_a.write_text(json.dumps({"type": "rate_limit_event",
+            events_a = cards / "c20261229T000001-repo-0.events"
+            events_a.write_text(json.dumps({
+                "type": "rate_limit_event",
+                "rate_limit_info": {
+                    "status": "allowed",
+                    "resetsAt": int(reset),
+                    "rateLimitType": "seven_day",
+                    "overageStatus": "rejected",
+                    "overageDisabledReason": "org_level_disabled",
+                    "isUsingOverage": False,
+                    "unifiedWindows": {"seven_day": {"utilization": 0.51, "resetsAt": reset, "status": "allowed"}},
+                    "usageScopes": {"others": {"000000000001": {"utilization": 0, "resets_at": int(reset), "at_limit": False}}},
+                },
+                "uuid": "00000000-0000-0000-0000-000000000001",
+                "session_id": "00000000-0000-0000-0000-000000000002",
                 "written_at": limit.iso(now - 60).replace("Z", ".260Z"),
-                "rate_limit_info": {"unifiedWindows": {"seven_day": {"utilization": 0.51, "resetsAt": reset}}}
             }) + "\n")
-            os.utime(out_a, (now - 60, now - 60))
+            os.utime(events_a, (now - 60, now - 60))
             env = {"HOME": str(home), "PP_HOST": str(host_file), "CONVEYOR_CARDS": str(cards), "CONVEYOR_MAIN": str(main)}
             with mock.patch.dict(os.environ, env):
                 rows = limit.accounts(str(cache), now, str(usage_file))
