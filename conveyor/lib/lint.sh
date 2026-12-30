@@ -242,7 +242,7 @@ lintinvoke() {
   c=${c//\{files\}/"$q"}
   at=$SECONDS
   ( [ -n "$SLOT_HOME" ] || slot_mine || exit 1
-    cd "$wt" && { [ -z "$ix" ] || export GIT_INDEX_FILE=$ix; } && exec timeout --kill-after=10 "$LINT_LIMIT" "${priority[@]}" bash -o pipefail -c "$c" ) < /dev/null > "$o" 2>&1 8>&-; rc=$?
+    cd "$wt" && unset CONVEYOR_STDB_SOCK && { [ -z "$ix" ] || export GIT_INDEX_FILE=$ix; } && exec timeout --kill-after=10 "$LINT_LIMIT" "${priority[@]}" bash -o pipefail -c "$c" ) < /dev/null > "$o" 2>&1 8>&-; rc=$?
   LINT_SEC=$((SECONDS - at))
   [ $((SECONDS - at)) -lt "$LINT_LIMIT" ] || { [ $rc != 124 ] && [ $rc != 137 ]; } || LINT_OVER=1
   return $rc

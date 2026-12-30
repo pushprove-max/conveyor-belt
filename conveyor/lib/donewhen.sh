@@ -18,7 +18,7 @@ checks() { # <worktree> [<base> <head> for checks after landing]
   fi
   for s in "${cs[@]}"; do
     [[ $s == /* ]] || s=$MAIN/$s
-    out=$(cd "$1" && bash "$s" "$base" "$head" 2>&1 < /dev/null 8>&-); r=$?
+    out=$(cd "$1" && unset CONVEYOR_STDB_SOCK && bash "$s" "$base" "$head" 2>&1 < /dev/null 8>&-); r=$?
     if [ $# = 3 ] && [ "$r" -ge 126 ]; then echo "$s stopped (exit $r): $out"; return 2; fi
     [ $r = 0 ] || { rc=1; printf '%s (exit %s):\n%s\n' "${s##*/}" "$r" "$out"; }
   done

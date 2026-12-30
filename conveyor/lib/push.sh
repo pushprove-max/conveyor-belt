@@ -1622,6 +1622,8 @@ pushworker() {
   local input msg=start partial='' marks last='' checked pusher='' tried='' triedat=0 triedwhy='' batchheld='' heldsha='' heldn=0 fillat=''
   local pushstep previous='' turnrc
   local deadline='' restartlimit='' heldwhy='' pushturnat=$EPOCHSECONDS
+  # Keep the loop's record socket in the shell for stdb/checkred, not in push, deps, lint or hook subprocesses.
+  export -n CONVEYOR_STDB_SOCK
   exec {input}<&0 </dev/null || return 1
   pushread || return 1
   while :; do

@@ -757,6 +757,7 @@ class RefreshMode(unittest.TestCase):
             asmfix.write(os.path.join(snapgh, "at"), "")
             os.utime(os.path.join(snapgh, "at"), (now + 3600, now + 3600))
             env = {**os.environ, "HOME": tmp, "XDG_CONFIG_HOME": cfg, "CONVEYOR_MAIN": main, "CONVEYOR_CARDS": cards_dir}
+            env.pop("CONVEYOR_STDB_SOCK", None)
             cmd = ["bash", os.path.join(CONVEYOR, "conveyor.sh"), "snapshot"]
             # Issue #4578 Done-when requires running conveyor.sh snapshot end to end.
             res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60, check=False)

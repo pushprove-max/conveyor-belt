@@ -68,7 +68,7 @@ treecheck() { # <worktree> [cached: lookup only | post: report a stopped command
       p_nice priority
       declare -F loadfactor >/dev/null || . "${BASH_SOURCE[0]%/*}/loadfactor.sh" || return 2
       lf=$(loadfactor) || { echo "the load factor for the checks could not be read"; return 2; }
-      out=$(cd "$1" && CONVEYOR_LOAD_FACTOR=$lf "${priority[@]}" bash -c "$cc" 2>&1 < /dev/null 8>&-); r=$?
+      out=$(cd "$1" && unset CONVEYOR_STDB_SOCK && CONVEYOR_LOAD_FACTOR=$lf "${priority[@]}" bash -c "$cc" 2>&1 < /dev/null 8>&-); r=$?
       if [ "$r" != 0 ]; then
         while IFS= read -r line; do
           [[ $line == 'FAIL '* ]] || continue
@@ -78,7 +78,7 @@ treecheck() { # <worktree> [cached: lookup only | post: report a stopped command
         if [[ $r == 124 || ( -n $failures && -z $mixed ) ]]; then
           why="The checks ran again: ${failures:-exit 124}"
           first=${out:0:20000}$'\n'$why$'\n'
-          out=$(cd "$1" && CONVEYOR_LOAD_FACTOR=$lf bash -c "$cc" 2>&1 < /dev/null 8>&-); r=$?
+          out=$(cd "$1" && unset CONVEYOR_STDB_SOCK && CONVEYOR_LOAD_FACTOR=$lf bash -c "$cc" 2>&1 < /dev/null 8>&-); r=$?
         fi
       fi
       out=$first${out:0:20000}

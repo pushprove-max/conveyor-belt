@@ -101,6 +101,8 @@ postrun() { # <base> <last good> <tip>
 postworker() {
   local base=$1 good=$2 tip=$3 rc next
   unset CONVEYOR_CARDRUN LOCKHELD CARDCTL
+  # Keep the loop's record socket in the shell for checkred/stdb, not in check or deps subprocesses.
+  export -n CONVEYOR_STDB_SOCK
   # Wait for land() to publish this PID. A worker it could not register must never run untracked.
   locked grep -q "^$BASHPID " "$post.running" || { echo "conveyor: checks on $tip could not register" >&2; return 1; }
   while [ -n "$tip" ]; do

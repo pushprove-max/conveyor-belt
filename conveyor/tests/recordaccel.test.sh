@@ -156,6 +156,23 @@ t_cardtestsocket() {
   [ "$RC" = 0 ] || fail "testonce leaked the loop socket or removed it from the card: $(cat "$T/$CASE/run.out" "$FXWT.test")"
 }
 
+# Post-landing and project checks must run the worktree's Python, not the loop's record server.
+t_checksocket() {
+  setup '[]'
+  fx_wt : probe.sh '! printenv CONVEYOR_STDB_SOCK'
+  printf '#!/usr/bin/env bash\n! printenv CONVEYOR_STDB_SOCK\n' > "$STUB/probe.sh"
+  tune --arg c "$STUB/probe.sh" '.test.checkCommand = "bash probe.sh" | .checks = [$c]'
+  fx_in 'declare -F postworker > /dev/null || . "$HERE/lib/postcheck.sh"
+    export CONVEYOR_STDB_SOCK=$STUB/loop
+    treecheck "$FXWT" && [ "$CONVEYOR_STDB_SOCK" = "$STUB/loop" ] &&
+    checks "$FXWT" && [ "$CONVEYOR_STDB_SOCK" = "$STUB/loop" ] &&
+    post=$STUB/post && : > "$post.running" &&
+    locked() { return 0; } &&
+    postrun() { ! printenv CONVEYOR_STDB_SOCK && [ "$CONVEYOR_STDB_SOCK" = "$STUB/loop" ]; } &&
+    ( postworker base good tip )'
+  [ "$RC" = 0 ] || fail "checks, treecheck or postworker leaked CONVEYOR_STDB_SOCK or removed it from the caller: $(cat "$T/$CASE/run.out")"
+}
+
 # A restart must finish an accepted append exactly once, even when TERM arrives before its reply.
 t_recorddrain() {
   shaccel_host || return 0

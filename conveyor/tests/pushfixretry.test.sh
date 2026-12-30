@@ -525,3 +525,18 @@ t_pushnowsameblock() {
   [ "$RC" = 0 ] && [ "$(jq -c '[.reds[] | .card, .push.log, .push.reason]' "$ST/mainred.json")" = '["cf","new.log","again"]' ] && [ "$(st 'select(.step == "picked") | .card')" = cf ] \
     || fail "pushred $l1 typecheck-web c1 1 new.log again, its fix card cf blocked, then redpick: the entry did not keep cf with the new log and reason, or a second fix card was picked:$(cat "$T/$CASE/run.out" "$ST/mainred.json")"
 }
+
+# Bug it catches: pushworker() left CONVEYOR_STDB_SOCK exported to push, deps, lint and hook subprocesses.
+t_pushworkersocket() {
+  setup '[]'
+  fx_in 'IDLE=600
+    export CONVEYOR_STDB_SOCK=$STUB/loop
+    check() { return 0; }
+    packturn() { :; }
+    pushrestart() { :; }
+    pushread() { return 0; }
+    pushsave() { return 0; }
+    pushturn() { ! printenv CONVEYOR_STDB_SOCK && [ "$CONVEYOR_STDB_SOCK" = "$STUB/loop" ]; }
+    ( pushworker <<< "stop" ) && [ "$CONVEYOR_STDB_SOCK" = "$STUB/loop" ]'
+  [ "$RC" = 0 ] || fail "pushworker leaked CONVEYOR_STDB_SOCK to subprocesses or removed it from the shell: $(cat "$T/$CASE/run.out")"
+}
