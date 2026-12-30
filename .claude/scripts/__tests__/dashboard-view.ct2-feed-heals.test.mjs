@@ -350,6 +350,7 @@ test('open Self-heals details survive bumped-rev declined events with unchanged 
   assert.ok(w.document.querySelector('.sh-detail').textContent.includes('alpha detail v3'), 'open detail updates to heals rev 3');
 
   // On Overview, a trimmed declined rev-5 event updates the Self-heals nav badge from healsSummary with zero heals fetch.
+  // #nav-live keeps project=sample via addressOf(), so the badge counts byRepo.sample (3) rather than all projects (5).
   w.document.getElementById('nav-live').click();
   w.partAsks = [];
   const trimmedV5 = scopedSnap('sample', 'run-a', { declined: 5 }, { healsSummary: { active: 5, byRepo: { sample: 3, widgetshop: 2 } } }).panels.declined;
@@ -357,7 +358,7 @@ test('open Self-heals details survive bumped-rev declined events with unchanged 
   await settle();
   frames(w);
   assert.deepEqual((w.partAsks || []).filter((u) => u.includes('tab=heals')), [], 'Overview updates badge without fetching heals');
-  assert.equal(w.document.querySelector('#nav-selfheals .nav-badge').textContent, '5');
+  assert.equal(w.document.querySelector('#nav-selfheals .nav-badge').textContent, '3', 'Overview badge counts sample while Show is sample');
 });
 
 // Bug it catches (#3550): scoped incremental Rules events lost cross-project model names on Belt, or dropped loaded

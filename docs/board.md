@@ -3477,7 +3477,8 @@ the description. **All**, **Built-in** and **Saved** choose the kind, and each s
 A card shows the name and version, a **Built-in** or **Saved** chip, an **Active here** chip when this project uses the preset, all of
 the description, model chips in the colors of their programs, and up to 4 chips for rules such as "2 cards", "Start: Held", "Target:
 PR" or "$20/card". It also shows the changes of the preset against the rules now (**Same as now** when it has none)
-and **Used by**: the projects on this machine that use it. Click a card to pick the preset. A long list scrolls in its
+and **Used by**: the projects on this machine that use it. When **Show** picks one project, it leaves out the names of
+other projects and counts them (such as "1 other project"). Click a card to pick the preset. A long list scrolls in its
 place.
 
 A card of your preset also has **Delete**, and so has your preset on the right. A built-in preset has no **Delete**.
@@ -3500,8 +3501,8 @@ saved change and its **Undo**. After **Undo** succeeds, the line says what was u
 on this machine too, each with its own write and its own Undo. When you pick another project, or when a project joins
 or leaves the Board, the **Also apply to** box is clear again. **Edit** opens your preset in the editor. A built-in preset has **Duplicate to edit**, which opens a copy. **Export**
 downloads the preset file, and **Copy the command** copies the `conveyor.sh preset apply` command. The file can name
-an account and the machine of the release suite: read it before you share it. **Used by** names the projects that use
-the preset.
+an account and the machine of the release suite: read it before you share it. **Used by** lists the projects that use
+the preset, counting other projects when **Show** picks one.
 
 **Presets on this machine**, under the list, shows each project on this machine (or only the project that **Show**
 picks) and the preset that it uses.
@@ -3513,7 +3514,7 @@ installed. The row shows the new preset when the build machine answers. A later 
 refresh.
 
 The editor opens on the right, in place of the preset that you picked, and shows the rules under the same 7 groups. Each group name shows how many of its rules are in the preset. Click a group name to close or open its rules. In the editor, each rule shows its name and what it does, as on the Rules tab, with its own control and an **In preset** box. The control of a rule that is not in the preset is off: select **In preset** first. A line under the name shows the preset that it is
-a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
+a copy of, its version and the projects that use it (counting other projects when **Show** picks one). When you edit your preset, the title is "Edit preset: <name>",
 and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. If another
 save made a newer version since you opened the preset, the host refuses the stale draft, saves nothing and tells you to
 open the preset again. **Save** saves a new
