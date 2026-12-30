@@ -1156,3 +1156,76 @@ test('formatChatHistoryLines, formatToolStepLine, and formatHistoryEventTime sha
     'This model is not available in your country',
   ]);
 });
+
+// Bug it catches (#4601): History and Chat helpers must hide finished background commands,
+// render failed/stopped exit codes clearly, strip matching project names from Conveyor wakes,
+// and format ISO/UTC timestamps in the reader's time zone.
+test('formatHookDisplay, formatLocalTimestamps, bgCommandLine, and History bg/hook parity', () => {
+  const window = { CT_TERM: { hasControlChar: (s) => /[\x00-\x1f\x7f]/.test(s) } };
+  new Function('window', PREFS_SRC)(window);
+  new Function('window', CHAT_RUN_SRC)(window);
+  new Function('window', HISTORY_SRC)(window);
+  const run = window.DASH_TERM_CHAT_RUN;
+  const hist = window.DASH_TERM_UI ? null : window.DASH_TERM_HISTORY;
+  assert.equal(run.bgCommandLine('error', 1), 'Background command failed (exit code 1)');
+  assert.equal(run.bgCommandLine('error', null), 'Background command failed');
+  assert.equal(run.bgCommandLine('stopped', 143), 'Background command stopped (exit code 143)');
+
+  const isoFmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const tFmt = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+  const sampleIso = '2026-12-30T15:00:00Z';
+  assert.equal(run.formatLocalTimestamps(`since ${sampleIso}`), `since ${isoFmt.format(new Date(sampleIso))}`);
+  assert.equal(
+    run.formatLocalTimestamps('as of 15:05Z', sampleIso),
+    `as of ${tFmt.format(new Date('2026-12-30T15:05:00Z'))}`,
+  );
+
+  const wake = {
+    id: 'h1', kind: 'meta', metaType: 'hook', hookKind: 'conveyor', ts: sampleIso,
+    text: 'Conveyor: conveyor-belt: idle | other: #12 is blocked',
+    detail: `Conveyor: conveyor-belt: idle since ${sampleIso}`,
+  };
+  assert.deepEqual(run.formatHookDisplay(wake, 'conveyor-belt'), {
+    headline: 'Conveyor: idle | other: #12 is blocked',
+    detail: `Conveyor: conveyor-belt: idle since ${isoFmt.format(new Date(sampleIso))}`,
+  });
+  assert.equal(run.formatHookDisplay(wake, 'other').headline, 'Conveyor: conveyor-belt: idle | #12 is blocked');
+  assert.equal(run.formatHookDisplay(wake, 'third').headline, 'Conveyor: conveyor-belt: idle | other: #12 is blocked');
+
+  const lines = hist.formatChatHistoryLines([
+    { id: 'bg-ok', kind: 'meta', metaType: 'task-notification', status: 'ok', text: 'Hidden ok' },
+    { id: 'bg-u-ok', kind: 'tool', bgUpdate: true, tool: '', label: '', status: 'ok', output: 'hidden upd' },
+    { id: 'bg-u-err', kind: 'tool', bgUpdate: true, tool: '', label: '', status: 'error', exitCode: 2, output: 'boom' },
+    { id: 't-fail', kind: 'tool', tool: 'run_command', label: 'build', status: 'error', isError: true, exitCode: 1, output: 'err' },
+    { id: 't-stop', kind: 'tool', tool: 'run_command', label: 'watch', status: 'stopped', exitCode: 143, output: '' },
+    wake,
+  ], 'Antigravity', 'conveyor-belt');
+  const joined = lines.join('\n');
+  assert.ok(!joined.includes('Hidden ok'));
+  assert.ok(!joined.includes('hidden upd'));
+  assert.ok(joined.includes('Background command failed (exit code 2)\nboom'));
+  assert.ok(joined.includes('run_command: build (failed, exit code 1)'));
+  assert.ok(joined.includes('run_command: watch (stopped, exit code 143)'));
+  assert.ok(joined.includes('Conveyor: idle | other: #12 is blocked'));
+  assert.ok(!joined.includes(sampleIso));
+
+  // E2 + E3: OpenCode bgUpdate matches starting step by callId even with lower rev, keeps id,
+  // advances rev past stale replay, and clears Task id / multiline background stubs on empty output.
+  const ocStart = {
+    id: 'm1:0', kind: 'tool', rev: 1735552800000, callId: 'oc-call-1', tool: 'bash',
+    stepKind: 'run', label: 'make', status: 'ok', output: 'Command is still running in the background.\nTask id: "oc-tid-1"',
+    ts: '2026-12-30T10:00:00Z',
+  };
+  const ocUpd = {
+    id: 'tool:oc-call-1', kind: 'tool', rev: 3, callId: 'oc-call-1', tool: '', bgUpdate: true,
+    status: 'stopped', exitCode: 143, output: '', ts: '2026-12-30T10:00:10Z',
+  };
+  const merged = run.mergeChatEvents([ocStart], [ocUpd], false);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].id, 'm1:0');
+  assert.equal(merged[0].status, 'stopped');
+  assert.equal(merged[0].exitCode, 143);
+  assert.equal(merged[0].output, '');
+  assert.ok(merged[0].rev > ocStart.rev);
+  assert.equal(run.mergeChatEvents(merged, [ocStart], false)[0].status, 'stopped');
+});

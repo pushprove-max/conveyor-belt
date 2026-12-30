@@ -25,9 +25,13 @@ from dashboard_server_term_chat_msg import (
 from dashboard_server_term_chat_step import (
     _iso_sec,
     _iso_ts,
+    apply_bg_completion,
     compacted_meta,
+    extract_bg_task_ids,
     extract_question_text,
+    extract_stopped_task_id,
     finalize_pending_steps,
+    parse_agy_bg_message,
     parse_agy_generic,
     parse_agy_system_message,
     unquote_agy_args,
@@ -80,22 +84,26 @@ def _agy_call_ids_in_rec(data, sid_base, ev_name, stype_low):
 
 
 def _agy_context_from_history(read_before, end_off, records):
-    """Recover full ordered pending call IDs before end_off without cursor truncation."""
-    needs = False
+    """Recover pending call IDs, background task mappings, and stopped task IDs before end_off."""
+    needs_pending = False
+    needs_bg = False
+    saw_pending_boundary = False
     for start, raw in records:
         parsed = _agy_rec_meta(start, raw)
         if not parsed:
             continue
         _, data, _, ev_name, stype_low = parsed
-        if stype_low in ('user', 'user_input', 'checkpoint'):
-            break
-        if stype_low in ('generic', 'tool_result') or 'toolResponse' in data or 'toolError' in data:
-            needs = True
-            break
-        if stype_low in ('assistant', 'agent_response', 'planner_response') or ev_name == 'result':
-            break
-    if not needs:
-        return []
+        if stype_low == 'system_message':
+            raw_m = _text_from_blocks(data.get('message') or data.get('text') or data.get('content') or '')
+            if parse_agy_bg_message(raw_m, sender=data.get('sender')) is not None:
+                needs_bg = True
+        if not needs_pending and not saw_pending_boundary:
+            if stype_low in ('user', 'user_input', 'checkpoint'):
+                saw_pending_boundary = True
+            elif stype_low in ('generic', 'tool_result') or 'toolResponse' in data or 'toolError' in data:
+                needs_pending = True
+    if not needs_pending and not needs_bg:
+        return [], {}, set()
     win_recs, scan_end, batch = [], end_off, 64
     while scan_end > 0 and len(win_recs) < 4096:
         recs, _, _, next_start = read_before(scan_end, batch)
@@ -103,16 +111,26 @@ def _agy_context_from_history(read_before, end_off, records):
             break
         win_recs = recs + win_recs
         scan_end = next_start
-        if any((m := _agy_rec_meta(s, r)) and _agy_call_ids_in_rec(m[1], m[2], m[3], m[4])[0] for s, r in recs):
+        if not needs_bg and any((m := _agy_rec_meta(s, r)) and _agy_call_ids_in_rec(m[1], m[2], m[3], m[4])[0] for s, r in recs):
             break
         batch = min(batch * 2, 4096)
     pending = deque()
+    bg_tasks = {}
+    stopped_tasks = set()
     for start, raw in win_recs:
         parsed = _agy_rec_meta(start, raw)
         if not parsed:
             continue
         _, data, sid_base, ev_name, stype_low = parsed
         is_bound, is_call_turn, cids = _agy_call_ids_in_rec(data, sid_base, ev_name, stype_low)
+        if stype_low in ('assistant', 'agent_response', 'planner_response') or ev_name == 'result':
+            tcs = data.get('tool_calls')
+            if isinstance(tcs, list):
+                for tc in tcs:
+                    if isinstance(tc, dict):
+                        stid = extract_stopped_task_id(tc.get('name'), unquote_agy_args(tc.get('args') or tc.get('input')))
+                        if stid:
+                            stopped_tasks.add(stid)
         if is_bound:
             pending.clear()
             if is_call_turn:
@@ -126,11 +144,17 @@ def _agy_context_from_history(read_before, end_off, records):
                 if cid in pending:
                     pending.remove(cid)
             elif pending:
-                pending.popleft()
-    return list(pending)
+                cid = pending.popleft()
+            else:
+                cid = ''
+            if cid:
+                raw_out = data.get('content', data.get('output', data.get('toolResponse')))
+                for tid in extract_bg_task_ids(data, _text_from_blocks(raw_out)):
+                    bg_tasks[tid] = cid
+    return list(pending), bg_tasks, stopped_tasks
 
 
-def _apply_generic_result(events, by_id, pending_calls, origins, start, rec, sid_base, tag, max_media_bytes):
+def _apply_generic_result(events, by_id, pending_calls, bg_tasks, origins, start, rec, sid_base, tag, max_media_bytes):
     raw_out = rec.get('content', rec.get('output', rec.get('toolResponse')))
     err = rec.get('toolError') or rec.get('error')
     if err is not None:
@@ -149,6 +173,8 @@ def _apply_generic_result(events, by_id, pending_calls, origins, start, rec, sid
         cid = pending_calls.popleft()
     else:
         return
+    for tid in extract_bg_task_ids(rec, out):
+        bg_tasks[tid] = cid
     ev = _touch_origin(origins, _merge_tool_event(
         events, by_id, cid, ts=end_ts, output=out, is_error=is_err,
         status=status, rev=2, images=out_imgs,
@@ -164,9 +190,12 @@ def _apply_generic_result(events, by_id, pending_calls, origins, start, rec, sid
 
 
 def _normalize_antigravity(records, oversized, *, file_id='', max_media_bytes=None, origins=None,
-                           pending_in=None):
+                           pending_in=None, bg_tasks_in=None, stopped_tasks_in=None, session_repo=None,
+                           allow_bg_update=False, bg_fallbacks=None):
     events, by_id, tag = [], {}, src_tag('antigravity', file_id)
     pending_calls = deque(str(x) for x in (pending_in or []) if isinstance(x, str) and x)
+    bg_tasks = dict(bg_tasks_in or {})
+    stopped_tasks = set(stopped_tasks_in or ())
     over_pairs = sorted(zip((s for s, _ in oversized), _oversized_events(oversized)), key=lambda x: x[0])
     over_idx = 0
     for start, raw in records:
@@ -189,12 +218,15 @@ def _normalize_antigravity(records, oversized, *, file_id='', max_media_bytes=No
             raw_c = data.get('content') or data.get('message') or data.get('text') or data.get('lastUserInput')
             target_ev = _touch_origin(origins, _append_user_text(events, f'agy:{sid_base}:0', ts, _text_from_blocks(raw_c),
                                           origin_kind=_origin_kind(rec, data),
-                                          is_meta=bool(data.get('isMeta') or rec.get('isMeta')), source='antigravity'), start)
+                                          is_meta=bool(data.get('isMeta') or rec.get('isMeta')), source='antigravity',
+                                          session_repo=session_repo,
+                                          bg_state=(by_id, bg_tasks, stopped_tasks, origins, start),
+                                          allow_bg_update=allow_bg_update, bg_fallbacks=bg_fallbacks), start)
             u_imgs = [d for i, b in enumerate(raw_c) if (d := extract_content_image(start, tag, i, b, max_bytes=max_media_bytes))] if isinstance(raw_c, list) else []
             u_imgs += [d for i, b in enumerate(data.get('images') or []) if isinstance(data.get('images'), list) and (d := extract_content_image(start, tag, i, b, prefix='i', max_bytes=max_media_bytes))]
             _touch_origin(origins, _attach_record_images(events, f'agy:{sid_base}:img', ts, 'user', u_imgs, target=target_ev), start)
         elif stype_low == 'generic':
-            _apply_generic_result(events, by_id, pending_calls, origins, start, data, sid_base, tag, max_media_bytes)
+            _apply_generic_result(events, by_id, pending_calls, bg_tasks, origins, start, data, sid_base, tag, max_media_bytes)
         elif stype_low == 'checkpoint':
             finalize_pending_steps(events)
             pending_calls.clear()
@@ -234,12 +266,17 @@ def _normalize_antigravity(records, oversized, *, file_id='', max_media_bytes=No
                             qtext = extract_question_text(tin) or _text_from_blocks(tin)
                             events.append(_prompt_ev(cid, ts, name, qtext, input=tin))
                         else:
+                            stid = extract_stopped_task_id(name, tin)
+                            if stid:
+                                stopped_tasks.add(stid)
                             _touch_origin(origins, _merge_tool_event(events, by_id, cid, ts=ts, tool=name, tool_input=tin, rev=1), start)
                             pending_calls.append(cid)
                     elif btype == 'tool_result':
                         cid = block.get('tool_use_id') or block.get('id') or f'{sid_base}:{idx}'
                         t_imgs = extract_tool_result_images(start, tag, idx, block.get('content'), max_bytes=max_media_bytes)
                         out, is_err, st_name, _, end_ts, _ = parse_agy_generic(block, _text_from_blocks(block.get('content')))
+                        for tid in extract_bg_task_ids(block, out):
+                            bg_tasks[tid] = cid
                         is_err = is_err or bool(block.get('is_error'))
                         _touch_origin(origins, _merge_tool_event(events, by_id, cid, ts=end_ts or ts, output=out,
                                           is_error=is_err, status='error' if is_err else st_name, rev=2, images=t_imgs), start)
@@ -265,6 +302,9 @@ def _normalize_antigravity(records, oversized, *, file_id='', max_media_bytes=No
                         qtext = extract_question_text(args) or _text_from_blocks(args)
                         events.append(_prompt_ev(cid, ts, name, qtext, input=args))
                     else:
+                        stid = extract_stopped_task_id(name, args)
+                        if stid:
+                            stopped_tasks.add(stid)
                         _touch_origin(origins, _merge_tool_event(events, by_id, cid, ts=ts, tool=name, tool_input=args, rev=1), start)
                         pending_calls.append(cid)
             elif content and not has_content_tcs:
@@ -282,6 +322,9 @@ def _normalize_antigravity(records, oversized, *, file_id='', max_media_bytes=No
                 qtext = extract_question_text(args) or _text_from_blocks(args)
                 events.append(_prompt_ev(cid, ts, name, qtext, input=args))
             else:
+                stid = extract_stopped_task_id(name, args)
+                if stid:
+                    stopped_tasks.add(stid)
                 _touch_origin(origins, _merge_tool_event(events, by_id, cid, ts=ts, tool=name, tool_input=args, rev=1), start)
                 pending_calls.append(cid)
         elif stype_low == 'tool_result' or 'toolResponse' in data or 'toolError' in data:
@@ -300,14 +343,27 @@ def _normalize_antigravity(records, oversized, *, file_id='', max_media_bytes=No
             else:
                 out_text, out_imgs = extract_codex_output_images(start, tag, raw_out, max_bytes=max_media_bytes)
                 out, is_err, st_name, _, end_ts, _ = parse_agy_generic(data, out_text)
+            for tid in extract_bg_task_ids(data, out):
+                bg_tasks[tid] = cid
             _touch_origin(origins, _merge_tool_event(events, by_id, cid, ts=end_ts or ts, output=out,
                               is_error=is_err, status=st_name, rev=2, images=out_imgs), start)
         elif stype_low in ('system', 'system_message') or ev_name == 'init':
             raw_m = _text_from_blocks(data.get('message') or data.get('text') or data.get('content') or '')
             if stype_low == 'system_message':
-                parsed = parse_agy_system_message(raw_m, sender=data.get('sender'))
-                if parsed is not None:
-                    events.append(_meta_ev(f'agy:{sid_base}:0', ts, parsed[0], parsed[1], parsed[2]))
+                bg_info = parse_agy_bg_message(raw_m, sender=data.get('sender'))
+                if bg_info is not None:
+                    apply_bg_completion(
+                        events, by_id, bg_tasks, stopped_tasks, origins, start,
+                        f'agy:{sid_base}:0', ts, bg_info, meta_fn=_meta_ev, touch_fn=_touch_origin,
+                        allow_bg_update=allow_bg_update, bg_fallbacks=bg_fallbacks,
+                    )
+                else:
+                    parsed = parse_agy_system_message(raw_m, sender=data.get('sender'), session_repo=session_repo)
+                    if parsed is not None:
+                        ev = _meta_ev(f'agy:{sid_base}:0', ts, parsed[0], parsed[1], parsed[2])
+                        if parsed[0] == 'hook' and parsed[2] and 'detail' not in ev:
+                            ev['detail'] = parsed[2]
+                        events.append(ev)
             else:
                 mtext = raw_m.strip()
                 if mtext:

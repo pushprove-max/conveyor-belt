@@ -751,6 +751,27 @@
       const ev = list[idx];
       if (!ev || typeof ev !== 'object') continue;
       if (ev.kind === 'tool') {
+        if (ev.bgUpdate && !ev.tool && !ev.label) {
+          if (ev.status === 'ok') continue;
+          const runApi = window.DASH_TERM_CHAT_RUN;
+          const bgText = runApi && typeof runApi.bgCommandLine === 'function'
+            ? runApi.bgCommandLine(ev.status, ev.exitCode)
+            : 'Background command failed';
+          const bgMeta = renderMeta(doc, {
+            id: ev.id,
+            kind: 'meta',
+            metaType: 'task-notification',
+            status: ev.status,
+            exitCode: ev.exitCode,
+            text: bgText,
+            detail: typeof ev.output === 'string' ? ev.output : '',
+            ts: ev.ts,
+          }, opts);
+          if (!bgMeta) continue;
+          flushRun();
+          frag.append(tagGroup(bgMeta, `m:${ev.id || idx}`, sigOf(ev)));
+          continue;
+        }
         run.push(ev);
         continue;
       }

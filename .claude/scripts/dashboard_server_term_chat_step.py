@@ -50,6 +50,74 @@ _CODEX_HDR_RE = re.compile(r'^(?:Script completed\b[^\r\n]*|Wall time(?:\s*:|\b)
 _CODEX_SCRIPT_DONE_RE = re.compile(r'^\s*Script completed\b', re.IGNORECASE)
 _CODEX_OUT_HDR_RE = re.compile(r'^Output:\s*(.*)$', re.IGNORECASE)
 _EXIT_CODE_RE = re.compile(r'(?:^|\n)(?:Process exited with code|Command exited with code|Exit code:?|exit_code:?)\s+(\d+)', re.IGNORECASE)
+_BG_EXIT_CODE_RE = re.compile(
+    r'(?:^|[\s.;:,(\[])(?:process exited with code|command exited with code|exit\s+code:?|exit_code:?)\s+(\d+)\b',
+    re.IGNORECASE,
+)
+_BG_PAREN_CODE_RE = re.compile(
+    r'(?:\(\s*(?:exit\s+code|code|status)\s+(\d+)\s*\)|\bwith\s+(?:exit\s+code|code|status)\s+(\d+)\b)',
+    re.IGNORECASE,
+)
+_BG_EXIT_TRAIL_RE = re.compile(
+    r'(?:^|[\r\n]+|[ \t]+)(?:process exited with code|command exited with code|exit\s+code:?|exit_code:?)\s+\d+\.?[ \t]*$',
+    re.IGNORECASE,
+)
+_BG_STOP_WORD_RE = re.compile(r'\b(?:stopped|killed|cancelled|canceled|terminated|aborted|sigterm|sigkill)\b', re.IGNORECASE)
+_BG_DURATION_RE = re.compile(
+    r'\b(?:duration|elapsed|wall\s+time)\s*[:=]\s*(?:(\d+)\s*m\s*)?(\d+(?:\.\d+)?)\s*s\b',
+    re.IGNORECASE,
+)
+_BG_RUNNING_STUB_LINE_RE = re.compile(
+    r'^(?:started in background\.?|(?:command (?:is )?(?:still )?)?running in (?:the )?background[^\r\n]*|'
+    r'(?:task|command|shell)[_\s]+id\s*[:=]?\s*(?:"[^"]+"|\'[^\']+\'|\S+)\.?)$',
+    re.IGNORECASE,
+)
+
+
+def is_bg_running_stub(text):
+    """Return True when every non-empty line is a background-running or task-id stub."""
+    lines = [ln.strip() for ln in str(text or '').splitlines() if ln.strip()]
+    return bool(lines) and all(_BG_RUNNING_STUB_LINE_RE.match(ln) for ln in lines)
+
+
+def insert_cut_bg_fallbacks(kept, kept_keys, cut_ids, bg_fallbacks, *, min_key=None, max_key=None):
+    """Insert quiet failure/stop lines for background completions whose starting step was cut from kept."""
+    if not bg_fallbacks or not cut_ids:
+        return kept, kept_keys
+    latest = {}
+    for target_ev, fb_meta, comp_key in bg_fallbacks:
+        if id(target_ev) not in cut_ids:
+            continue
+        if min_key is not None and comp_key < min_key:
+            continue
+        if max_key is not None and comp_key >= max_key:
+            continue
+        prev = latest.get(id(target_ev))
+        if prev is None or comp_key >= prev[1]:
+            latest[id(target_ev)] = (fb_meta, comp_key)
+    if not latest:
+        return kept, kept_keys
+    out_evs, out_keys = list(kept), list(kept_keys)
+    for fb_meta, comp_key in sorted(latest.values(), key=lambda x: x[1]):
+        pos = len(out_evs)
+        for i, k in enumerate(out_keys):
+            if k[0] > comp_key:
+                pos = i
+                break
+        fallback_ref = out_keys[pos][1] if pos < len(out_keys) else (out_keys[-1][1] if out_keys else None)
+        out_evs.insert(pos, fb_meta)
+        out_keys.insert(pos, (comp_key, fallback_ref))
+    return out_evs, out_keys
+_BG_TASK_ID_RES = (
+    re.compile(r'\btask\s+id\s*[:=]?\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s,.;)\]]+))', re.IGNORECASE),
+    re.compile(r'\bbackground\s+(?:command|task|bash|shell)\s+(?:with\s+)?id\s*[:=]?\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s,.;)\]]+))', re.IGNORECASE),
+    re.compile(r'\btask_id\s*[:=]\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s,.;)\]]+))', re.IGNORECASE),
+    re.compile(r'\bcommand\s+id\s*[:=]\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s,.;)\]]+))', re.IGNORECASE),
+    re.compile(r'\brunning\s+in\s+(?:the\s+)?background[^.\r\n]{0,40}?\bid\s*[:=]?\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s,.;)\]]+))', re.IGNORECASE),
+)
+_BG_TASK_TOKEN_RE = re.compile(r'^(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]*\d[A-Za-z0-9._-]*$')
+_BG_TASK_REC_KEYS = ('task_id', 'taskId', 'background_task_id', 'backgroundTaskId', 'shell_id', 'shellId', 'command_id', 'commandId')
+_BG_STOP_TOOL_NAMES = frozenset({'taskstop', 'killshell', 'manage_task', 'kill_task', 'stop_task', 'cancel_task'})
 _AGY_HDR_RE = re.compile(r'^(Created At|Completed At):\s*(\S[^\r\n]*)$')
 _AGY_NUM_RE = re.compile(r'-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?')
 _AGY_SYS_PREAMBLE_RE = re.compile(
@@ -57,9 +125,20 @@ _AGY_SYS_PREAMBLE_RE = re.compile(
     re.IGNORECASE,
 )
 _AGY_SYS_TAG_RE = re.compile(r'</?SYSTEM_MESSAGE\b[^>]*>', re.IGNORECASE)
-_AGY_BG_RE = re.compile(
-    r'(?:background\s+(?:command|task)|task)\s*(?:"([^"]+)"|\'([^\']+)\'|([^\r\n]+?))\s+'
-    r'(?:completed|finished|exited|ended)(?:\s*\((?:exit\s+code|code|status)\s*(\d+)\)|\s+with\s+(?:exit\s+code|code|status)\s*(\d+))?',
+_AGY_MSG_HEAD_RE = re.compile(r'^\[Message\]\s+', re.IGNORECASE)
+_AGY_MSG_KV_RE = re.compile(r'^(timestamp|sender|priority)=(\S+)\s+', re.IGNORECASE)
+_AGY_TASK_SENDER_RE = re.compile(r'(?:^|/)task-\d+$', re.IGNORECASE)
+_AGY_TASK_RES_RE = re.compile(
+    r'^Task\s+id\s+(?:"([^"]+)"|\'([^\']+)\'|(\S+))\s+'
+    r'(?:was\s+)?(finished|completed|failed|exited|ended|stopped|killed|cancelled|canceled|terminated)'
+    r'(?:\s+with\s+result\s*:\s*([\s\S]*)|\s*[:\-]\s*([\s\S]*)|(?:\s*\((?:exit\s+code|code|status)\s*(\d+)\)|\s+with\s+(?:exit\s+code|code|status)\s*(\d+))?([\s\S]*))?$',
+    re.IGNORECASE,
+)
+_AGY_BG_SUMMARY_RE = re.compile(
+    r'^background\s+(?:command|task)\s*(?:"([^"]+)"|\'([^\']+)\'|([^\r\n]+?))\s+'
+    r'(?:was\s+)?(completed|finished|failed|exited|ended|stopped|killed|cancelled|canceled|terminated)'
+    r'(?:\s*\((?:exit\s+code|code|status)\s*(\d+)\)|\s+with\s+(?:exit\s+code|code|status)\s*(\d+))?'
+    r'(?:[\s.:]+([\s\S]*))?$',
     re.IGNORECASE,
 )
 _AGY_AGENT_MSG_RE = re.compile(
@@ -70,6 +149,24 @@ _AGY_HOOK_RE = re.compile(
     r'^(?:Hook\s+([A-Za-z0-9 _.-]{1,40}?)|([A-Za-z][A-Za-z0-9 _-]{0,40}?hook(?:\s+feedback)?))\s*(?::\s*([\s\S]*)|\r?\n([\s\S]*)|$)',
     re.IGNORECASE,
 )
+_TASK_NOTIF_WHOLE_RE = re.compile(r'^<task-notification\b[^>]*>((?:(?!<task-notification\b)[\s\S])*)</task-notification>$', re.IGNORECASE)
+_TASK_NOTIF_SEARCH_RE = re.compile(
+    r'<task-notification\b[^>]*>(?:(?!<task-notification\b)[\s\S])*</task-notification>',
+    re.IGNORECASE,
+)
+_TASK_META_TAG_RE = re.compile(r'<(task-id|tool-use-id|output-file|status|summary|result)\b[^>]*>[\s\S]*?</\1>', re.IGNORECASE)
+_TASK_TAG_BODIES = {
+    name: re.compile(rf'<{name}\b[^>]*>([\s\S]*?)</{name}>', re.IGNORECASE)
+    for name in ('task-id', 'tool-use-id', 'status', 'summary', 'result')
+}
+_HOOK_HEAD_RE = re.compile(r'^([A-Za-z][A-Za-z0-9 _-]{0,40}?hook(?:\s+feedback)?)\s*(?::\s*([\s\S]*)|\n([\s\S]*))?$', re.IGNORECASE)
+_HOOK_BLOCK_FRAME_RE = re.compile(
+    r'^(?:([A-Za-z][A-Za-z0-9 _-]{0,40}?)\s+)?hook\s+blocking\s+error\s+from\s+command\s+(?:"[^"]*"|\'[^\']*\')\s*:\s*',
+    re.IGNORECASE,
+)
+_HOOK_SUFFIX_RE = re.compile(r'\s*hook(?:\s+feedback)?$', re.IGNORECASE)
+_CONVEYOR_PREFIX_RE = re.compile(r'^Conveyor:\s*', re.IGNORECASE)
+_FIRST_SENT_RE = re.compile(r'(?<=\S)[.!?](?=\s|$)')
 _XML_TAG_RE = re.compile(r'</?[A-Za-z][A-Za-z0-9_:-]*(?:\s[^<>]*)?>')
 _CODEX_STARTUP_TAGS = (
     'permissions instructions', 'multi_agent_role', 'collaboration_mode',
@@ -309,10 +406,381 @@ def extract_question_text(tool_input):
     return ''
 
 
-def bg_command_line(label, exit_code=0):
-    clean = _one_line(_XML_TAG_RE.sub('', str(label or '')), 120) or 'command'
-    code = exit_code if type(exit_code) is int else 0
-    return f'Background command "{clean}" completed (exit code {code})'
+def bg_command_line(status, exit_code=None):
+    word = 'stopped' if status == 'stopped' else 'failed'
+    if type(exit_code) is int:
+        return f'Background command {word} (exit code {exit_code})'
+    return f'Background command {word}'
+
+
+def _extract_bg_exit_code(text, *, fallback_paren=True):
+    s = str(text or '')
+    matches = _BG_EXIT_CODE_RE.findall(s)
+    if matches:
+        return int(matches[-1])
+    if fallback_paren:
+        pmatches = _BG_PAREN_CODE_RE.findall(s)
+        if pmatches:
+            last = pmatches[-1]
+            return int(last[0] or last[1])
+    return None
+
+
+def _extract_bg_duration(text):
+    m = _BG_DURATION_RE.search(str(text or ''))
+    if not m:
+        return None
+    mins = int(m.group(1)) if m.group(1) else 0
+    return round(mins * 60 + float(m.group(2)), 3)
+
+
+def bg_status(exit_code, raw_status='', text='', *, was_stopped=False):
+    rs = str(raw_status or '').strip().lower()
+    is_stop_status = rs in ('stopped', 'killed', 'cancelled', 'canceled', 'terminated', 'aborted') or bool(_BG_STOP_WORD_RE.search(rs))
+    if exit_code == 0:
+        return 'stopped' if is_stop_status else 'ok'
+    if type(exit_code) is int and exit_code != 0:
+        if exit_code in (137, 143) and (was_stopped or is_stop_status or _BG_STOP_WORD_RE.search(str(text or ''))):
+            return 'stopped'
+        return 'error'
+    if is_stop_status or was_stopped:
+        return 'stopped'
+    if rs in ('failed', 'error', 'errored', 'crashed'):
+        return 'error'
+    return 'ok'
+
+
+def extract_bg_task_ids(rec, text=''):
+    """Extract background task/command/shell IDs from a tool result record or text."""
+    ids = []
+    seen = set()
+
+    def _add(val):
+        if not isinstance(val, str):
+            return
+        tok = val.strip()
+        if not tok or tok in seen:
+            return
+        seen.add(tok)
+        ids.append(tok)
+
+    if isinstance(rec, dict):
+        for key in _BG_TASK_REC_KEYS:
+            _add(rec.get(key))
+    raw = str(text or '')
+    for pat in _BG_TASK_ID_RES:
+        for m in pat.finditer(raw):
+            quoted = m.group(1) or m.group(2)
+            bare = m.group(3)
+            if quoted:
+                _add(quoted)
+            elif bare and _BG_TASK_TOKEN_RE.fullmatch(bare):
+                _add(bare)
+    return ids
+
+
+def extract_stopped_task_id(tool_name, tool_input):
+    """Return target task/shell ID if tool_name/tool_input stops or kills a background task."""
+    low = str(tool_name or '').strip().lower()
+    if low not in _BG_STOP_TOOL_NAMES:
+        return None
+    obj = _as_input_obj(tool_input)
+    if not isinstance(obj, dict):
+        return None
+    if low == 'manage_task':
+        action = str(obj.get('Action') or obj.get('action') or '').strip().lower()
+        if action not in ('kill', 'stop', 'cancel'):
+            return None
+    return _first_str(obj, ('TaskId', 'task_id', 'taskId', 'shell_id', 'shellId', 'id')).strip() or None
+
+
+def _strip_bg_output(body, task_id=''):
+    lines = str(body or '').replace('\r\n', '\n').splitlines()
+    out_lines = []
+    for line in lines:
+        s = line.strip()
+        if not s:
+            if out_lines:
+                out_lines.append('')
+            continue
+        if task_id and s == task_id:
+            continue
+        out_lines.append(line)
+    cleaned = '\n'.join(out_lines).strip()
+    cleaned = _BG_EXIT_TRAIL_RE.sub('', cleaned).strip()
+    return cleaned
+
+
+def _parse_agy_msg_envelope(text):
+    if not _AGY_MSG_HEAD_RE.match(text):
+        return None
+    rest = _AGY_MSG_HEAD_RE.sub('', text, count=1)
+    env = {'ts': None, 'sender': None, 'priority': None, 'content': ''}
+    while True:
+        km = _AGY_MSG_KV_RE.match(rest)
+        if not km:
+            break
+        env[km.group(1).lower() if km.group(1).lower() != 'timestamp' else 'ts'] = km.group(2)
+        rest = rest[km.end():]
+    if rest.lower().startswith('content='):
+        env['content'] = rest[len('content='):].strip()
+        return env
+    return None
+
+
+def parse_agy_bg_message(raw, *, sender=None):
+    """Parse an Antigravity background command SYSTEM_MESSAGE into a normalized dict, or None."""
+    cleaned = _AGY_SYS_PREAMBLE_RE.sub('', str(raw or '').replace('\r\n', '\n'))
+    cleaned = _AGY_SYS_TAG_RE.sub('', cleaned)
+    cleaned = _XML_TAG_RE.sub('', cleaned).strip()
+    if not cleaned:
+        return None
+    env = _parse_agy_msg_envelope(cleaned)
+    msg_ts = _iso_ts(env['ts']) if env else None
+    msg_sender = (env['sender'] if env and env['sender'] else (str(sender).strip() if sender else ''))
+    content = env['content'] if env else cleaned
+    tm = _AGY_TASK_RES_RE.fullmatch(content)
+    if tm:
+        task_id = (tm.group(1) or tm.group(2) or tm.group(3) or '').strip()
+        raw_status = tm.group(4) or ''
+        body = tm.group(5) if tm.group(5) is not None else (tm.group(6) if tm.group(6) is not None else (tm.group(9) or ''))
+        explicit_code = tm.group(7) or tm.group(8)
+        code = int(explicit_code) if explicit_code is not None else _extract_bg_exit_code(body)
+        return {
+            'task_id': task_id or msg_sender,
+            'tool_use_id': '',
+            'exit_code': code,
+            'raw_status': raw_status,
+            'raw_text': content,
+            'output': _strip_bg_output(body, task_id or msg_sender),
+            'ts': msg_ts,
+            'duration_sec': _extract_bg_duration(body),
+        }
+    sm = _AGY_BG_SUMMARY_RE.fullmatch(content)
+    if sm:
+        raw_status = sm.group(4) or ''
+        explicit_code = sm.group(5) or sm.group(6)
+        rest = sm.group(7) or ''
+        code = int(explicit_code) if explicit_code is not None else _extract_bg_exit_code(rest)
+        return {
+            'task_id': msg_sender if _AGY_TASK_SENDER_RE.search(msg_sender) else '',
+            'tool_use_id': '',
+            'exit_code': code,
+            'raw_status': raw_status,
+            'raw_text': content,
+            'output': _strip_bg_output(rest, msg_sender),
+            'ts': msg_ts,
+            'duration_sec': _extract_bg_duration(rest),
+        }
+    if msg_sender and _AGY_TASK_SENDER_RE.search(msg_sender):
+        code = _extract_bg_exit_code(content)
+        if code is not None or _BG_STOP_WORD_RE.search(content):
+            return {
+                'task_id': msg_sender,
+                'tool_use_id': '',
+                'exit_code': code,
+                'raw_status': '',
+                'raw_text': content,
+                'output': _strip_bg_output(content, msg_sender),
+                'ts': msg_ts,
+                'duration_sec': _extract_bg_duration(content),
+            }
+    return None
+
+
+def parse_task_notification_info(raw):
+    """Parse a <task-notification> XML block into a normalized background-completion dict."""
+    s = str(raw or '').strip()
+    m = _TASK_NOTIF_WHOLE_RE.fullmatch(s)
+    inner = m.group(1) if m else s
+
+    def _tag(name):
+        tm = _TASK_TAG_BODIES[name].search(inner)
+        return ' '.join(_XML_TAG_RE.sub('', tm.group(1)).split()) if tm else ''
+
+    def _tag_raw(name):
+        tm = _TASK_TAG_BODIES[name].search(inner)
+        return _XML_TAG_RE.sub('', tm.group(1)).strip() if tm else ''
+
+    task_id = _tag('task-id')
+    tool_use_id = _tag('tool-use-id')
+    raw_status = _tag('status')
+    summary = _tag('summary')
+    result_text = _tag_raw('result')
+    extra = _XML_TAG_RE.sub('', _TASK_META_TAG_RE.sub('', inner))
+    extra_clean = '\n'.join(ln.strip() for ln in extra.splitlines() if ln.strip())
+    raw_text = '\n'.join(part for part in (summary, result_text, extra_clean) if part)
+    code = _extract_bg_exit_code(raw_text)
+    if result_text or extra_clean:
+        output = '\n'.join(part for part in (result_text, extra_clean) if part)
+        output = _strip_bg_output(output, task_id)
+    else:
+        output = ''
+    return {
+        'task_id': task_id,
+        'tool_use_id': tool_use_id,
+        'exit_code': code,
+        'raw_status': raw_status,
+        'raw_text': raw_text,
+        'output': output,
+        'ts': None,
+        'duration_sec': _extract_bg_duration(raw_text),
+    }
+
+
+def apply_bg_completion(events, by_id, bg_tasks, stopped_tasks, origins, start, eid, ts, bg_info, *, meta_fn, touch_fn,
+                        allow_bg_update=False, bg_fallbacks=None):
+    """Match a background command completion to its starting step, or emit a quiet failure/stop line."""
+    task_id = bg_info.get('task_id') or ''
+    call_id = bg_info.get('tool_use_id') or (bg_tasks.get(task_id) if bg_tasks and task_id else '')
+    if not call_id and task_id and by_id is not None and f'tool:{task_id}' in by_id:
+        call_id = task_id
+    was_stopped = bool(
+        (stopped_tasks and task_id and task_id in stopped_tasks)
+        or (stopped_tasks and call_id and call_id in stopped_tasks)
+    )
+    code = bg_info.get('exit_code')
+    status = bg_status(code, bg_info.get('raw_status') or '', bg_info.get('raw_text') or '', was_stopped=was_stopped)
+    is_error = status == 'error'
+    out = bg_info.get('output') or ''
+    end_ts = bg_info.get('ts') or ts
+    dur = bg_info.get('duration_sec')
+    if call_id and by_id is not None and f'tool:{call_id}' in by_id:
+        ev = by_id[f'tool:{call_id}']
+        ev['rev'] = max(ev.get('rev', 1) + 1, 3)
+        prev_out = (ev.get('output') or '').strip()
+        if out or not prev_out or is_bg_running_stub(prev_out):
+            ev['output'] = out
+            ev['text'] = out
+        ev['isError'] = is_error
+        ev['status'] = status
+        if type(code) is int:
+            ev['exitCode'] = code
+        if dur is not None:
+            ev['durationSec'] = round(dur, 3)
+        else:
+            t0, t1 = _iso_sec(ev.get('ts')), _iso_sec(end_ts)
+            if t0 is not None and t1 is not None and t1 >= t0:
+                ev['durationSec'] = round(t1 - t0, 3)
+        if touch_fn is not None:
+            touch_fn(origins, ev, start)
+        if bg_fallbacks is not None and status != 'ok':
+            extra = {'status': status}
+            if type(code) is int:
+                extra['exitCode'] = code
+            fb = meta_fn(eid, end_ts, 'task-notification', bg_command_line(status, code), out, **extra)
+            bg_fallbacks.append((ev, fb, start))
+        return ev
+    if call_id and allow_bg_update:
+        # Starting step sits before the incremental cursor window: let the client merge into it,
+        # hide a success if unloaded, or show a quiet failed/stopped line if unloaded.
+        ev = {
+            'id': f'tool:{call_id}', 'kind': 'tool', 'rev': 3, 'role': 'assistant',
+            'ts': end_ts, 'callId': call_id, 'tool': '', 'bgUpdate': True,
+            'output': out, 'isError': is_error, 'status': status, 'text': out,
+        }
+        if type(code) is int:
+            ev['exitCode'] = code
+        if dur is not None:
+            ev['durationSec'] = round(dur, 3)
+        if by_id is not None:
+            by_id[ev['id']] = ev
+        events.append(ev)
+        return ev
+    if status == 'ok':
+        return None
+    extra = {'status': status}
+    if type(code) is int:
+        extra['exitCode'] = code
+    ev = meta_fn(eid, end_ts, 'task-notification', bg_command_line(status, code), out, **extra)
+    events.append(ev)
+    return ev
+
+
+def first_sentence(text, max_len=140):
+    line = ''
+    for raw in str(text or '').splitlines():
+        s = ' '.join(raw.split())
+        if s:
+            line = s
+            break
+    if not line:
+        return ''
+    m = _FIRST_SENT_RE.search(line)
+    sent = line[:m.end()].strip() if m else line
+    return sent[:max_len].rstrip()
+
+
+def strip_hook_blocking_frame(text):
+    """Strip Claude Code's '<Name> hook blocking error from command "...":' frame and return (name, cleaned)."""
+    found_name = ''
+    out_lines = []
+    for raw in str(text or '').replace('\r\n', '\n').splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        m = _HOOK_BLOCK_FRAME_RE.match(line)
+        if m:
+            if not found_name and m.group(1):
+                found_name = m.group(1).strip()
+            line = line[m.end():].strip()
+        if line:
+            out_lines.append(line)
+    return found_name, '\n'.join(out_lines)
+
+
+def format_conveyor_wake(text, session_repo=None):
+    """Format a Conveyor wake summary line, omitting session_repo when it matches."""
+    lines = [ln.strip() for ln in str(text or '').replace('\r\n', '\n').splitlines() if ln.strip()]
+    if not lines:
+        return 'Conveyor'
+    first = _CONVEYOR_PREFIX_RE.sub('', lines[0], count=1).strip()
+    if not first:
+        return 'Conveyor'
+    repo = str(session_repo or '').strip()
+    repo_low = repo.lower()
+    parts = []
+    for seg in first.split(' | '):
+        s = seg.strip()
+        if repo_low and s.lower().startswith(repo_low + ': '):
+            s = s[len(repo) + 2:].strip()
+        if s:
+            parts.append(s)
+    return f"Conveyor: {' | '.join(parts)}" if parts else 'Conveyor'
+
+
+def parse_hook_feedback(raw, *, hook_name=None, session_repo=None):
+    """Parse hook feedback into (headline, detail, hook_name, hook_kind) with blocking frames removed."""
+    clean = _XML_TAG_RE.sub('', str(raw or '')).replace('\r\n', '\n').strip()
+    if not clean:
+        return None
+    name = str(hook_name or '').strip()
+    body = clean
+    if not name:
+        m = _HOOK_HEAD_RE.fullmatch(clean)
+        if m:
+            name = _HOOK_SUFFIX_RE.sub('', m.group(1).strip()).strip()
+            body = (m.group(2) if m.group(2) is not None else (m.group(3) or '')).strip()
+    frame_name, stripped_body = strip_hook_blocking_frame(body)
+    if frame_name and not name:
+        name = _HOOK_SUFFIX_RE.sub('', frame_name).strip()
+    detail = stripped_body
+    if not detail:
+        if not name:
+            return None
+        headline = 'Stop hook asked for a change' if name.lower() == 'stop' else f'{name} hook'
+        return headline, '', name, 'hook'
+    if _CONVEYOR_PREFIX_RE.match(detail):
+        headline = format_conveyor_wake(detail, session_repo=session_repo)
+        return headline, detail, name or 'Stop', 'conveyor'
+    sent = first_sentence(detail)
+    if name.lower() == 'stop':
+        headline = f'Stop hook asked for a change: {sent}' if sent else 'Stop hook asked for a change'
+        return headline, detail, 'Stop', 'hook'
+    if name:
+        headline = f'{name} hook: {sent}' if sent else f'{name} hook'
+        return headline, detail, name, 'hook'
+    return sent or detail.splitlines()[0], detail, '', 'hook'
 
 
 def compacted_meta(eid, ts, detail='', *, rev=1):
@@ -399,13 +867,25 @@ def parse_agy_generic(rec, text):
     return body, is_error, status, start_ts, end_ts, bool(hdr_start and hdr_end)
 
 
-def parse_agy_system_message(raw, *, sender=None):
-    """Parse Antigravity SYSTEM_MESSAGE into (metaType, headline, detail) or None when empty."""
+def parse_agy_system_message(raw, *, sender=None, session_repo=None):
+    """Parse Antigravity SYSTEM_MESSAGE into (metaType, headline, detail) or None when empty/hidden."""
     cleaned = _AGY_SYS_PREAMBLE_RE.sub('', str(raw or '').replace('\r\n', '\n'))
     cleaned = _AGY_SYS_TAG_RE.sub('', cleaned)
     cleaned = _XML_TAG_RE.sub('', cleaned).strip()
     if not cleaned:
         return None
+    bg = parse_agy_bg_message(raw, sender=sender)
+    if bg is not None:
+        code = bg['exit_code']
+        st = bg_status(code, bg['raw_status'], bg['raw_text'])
+        if st == 'ok':
+            return None
+        return 'task-notification', bg_command_line(st, code), bg['output']
+    env = _parse_agy_msg_envelope(cleaned)
+    if env and env['sender']:
+        clean_sender = ' '.join(_XML_TAG_RE.sub('', env['sender']).split())
+        if clean_sender:
+            return 'agent-message', f'Message from {clean_sender}', env['content']
     if sender:
         clean_sender = ' '.join(_XML_TAG_RE.sub('', str(sender)).split())
         if clean_sender:
@@ -421,16 +901,16 @@ def parse_agy_system_message(raw, *, sender=None):
         name = ' '.join((hm.group(1) or hm.group(2) or '').split())
         if name:
             raw_body = hm.group(3) if hm.group(3) is not None else (hm.group(4) or '')
-            return 'hook', name, '\n'.join(l.strip() for l in raw_body.splitlines() if l.strip())
-    bm = _AGY_BG_RE.search(cleaned)
-    if bm:
-        label = (bm.group(1) or bm.group(2) or bm.group(3) or '').strip()
-        code_raw = bm.group(4) or bm.group(5)
-        code = int(code_raw) if code_raw is not None else 0
-        # Keep any extra lines after the completion summary as detail.
-        rest = cleaned[:bm.start()] + cleaned[bm.end():]
-        detail = '\n'.join(l.strip() for l in rest.splitlines() if l.strip())
-        return 'task-notification', bg_command_line(label, code), detail
+            norm_name = _HOOK_SUFFIX_RE.sub('', name).strip()
+            parsed = parse_hook_feedback(raw_body, hook_name=norm_name, session_repo=session_repo)
+            if parsed is None:
+                return None
+            return 'hook', parsed[0], parsed[1]
+    if _HOOK_BLOCK_FRAME_RE.match(cleaned):
+        parsed = parse_hook_feedback(cleaned, session_repo=session_repo)
+        if parsed is None:
+            return None
+        return 'hook', parsed[0], parsed[1]
     lines = [l.strip() for l in cleaned.splitlines() if l.strip()]
     if not lines:
         return None

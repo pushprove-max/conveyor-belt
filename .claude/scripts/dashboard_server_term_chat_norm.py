@@ -21,7 +21,10 @@ from dashboard_server_term_chat_agy import (
     _agy_context_from_history,
     _normalize_antigravity,
 )
-from dashboard_server_term_chat_claude import _normalize_claude
+from dashboard_server_term_chat_claude import (
+    _claude_context_from_history,
+    _normalize_claude,
+)
 from dashboard_server_term_chat_codex import (
     _codex_context_from_history,
     _normalize_codex,
@@ -398,45 +401,68 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
              'head_bytes': TERM_CHAT_HEAD_BYTES, 'tail_events': TERM_CHAT_TAIL_EVENTS,
              'strip_fn': strip_oversized_image_data, 'encode_fn': _encode_cursor,
              'decode_fn': _decode_cursor, 'head_hash_fn': _read_head_hash}
+    session_repo = meta.get('repo') or None
     if source == 'claude':
+        cl_state = {'bg': {}, 'stopped': set(), 'inc': False, 'fallbacks': []}
+        def _cl_ctx(read_before, end_off, records):
+            cl_state['inc'] = True
+            cl_state['bg'], cl_state['stopped'] = _claude_context_from_history(read_before, end_off, records)
+        def _cl_norm(r, o, orig):
+            cl_state['fallbacks'].clear()
+            return _normalize_claude(r, o, file_id=file_id, max_media_bytes=max_media_bytes, origins=orig,
+                                     bg_tasks_in=cl_state['bg'], stopped_tasks_in=cl_state['stopped'],
+                                     session_repo=session_repo, allow_bg_update=cl_state['inc'],
+                                     bg_fallbacks=cl_state['fallbacks'])
         return _jsonl_chat_page(
-            tpath, roots, 'claude', file_id, envelope,
-            lambda r, o, orig: _normalize_claude(r, o, file_id=file_id, max_media_bytes=max_media_bytes, origins=orig),
-            cursor, tail, before, **jp_kw,
+            tpath, roots, 'claude', file_id, envelope, _cl_norm,
+            cursor, tail, before, **jp_kw, context_fn=_cl_ctx, bg_fallbacks=cl_state['fallbacks'],
         )
     if source == 'codex':
-        cx_state = {'exec_ids': set(), 'last_exec': None, 'waits': {}}
+        cx_state = {'exec_ids': set(), 'last_exec': None, 'waits': {}, 'bg': {}, 'stopped': set(), 'inc': False, 'fallbacks': []}
         def _cx_ctx(read_before, end_off, records):
-            cx_state['exec_ids'], cx_state['last_exec'], cx_state['waits'] = _codex_context_from_history(read_before, end_off, records)
+            cx_state['inc'] = True
+            (cx_state['exec_ids'], cx_state['last_exec'], cx_state['waits'],
+             cx_state['bg'], cx_state['stopped']) = _codex_context_from_history(read_before, end_off, records)
+        def _cx_norm(r, o, orig):
+            cx_state['fallbacks'].clear()
+            return _normalize_codex(r, o, expected_sid=agent_sid, file_id=file_id,
+                                    max_media_bytes=max_media_bytes, origins=orig,
+                                    exec_ids_in=cx_state['exec_ids'],
+                                    last_exec_in=cx_state['last_exec'],
+                                    wait_targets_in=cx_state['waits'],
+                                    bg_tasks_in=cx_state['bg'],
+                                    stopped_tasks_in=cx_state['stopped'],
+                                    session_repo=session_repo, allow_bg_update=cx_state['inc'],
+                                    bg_fallbacks=cx_state['fallbacks'])
         return _jsonl_chat_page(
-            tpath, roots, 'codex', file_id, envelope,
-            lambda r, o, orig: _normalize_codex(r, o, expected_sid=agent_sid, file_id=file_id,
-                                                max_media_bytes=max_media_bytes, origins=orig,
-                                                exec_ids_in=cx_state['exec_ids'],
-                                                last_exec_in=cx_state['last_exec'],
-                                                wait_targets_in=cx_state['waits']),
+            tpath, roots, 'codex', file_id, envelope, _cx_norm,
             cursor, tail, before, **jp_kw,
             header_check=(lambda fd: _check_codex_session_meta(fd, agent_sid)) if agent_sid else None,
-            context_fn=_cx_ctx,
+            context_fn=_cx_ctx, bg_fallbacks=cx_state['fallbacks'],
         )
     if source == 'opencode':
         return _read_opencode_page(
             tpath, roots, agent_sid, envelope, cursor, tail, before,
             decode_cursor_fn=_decode_cursor, encode_cursor_fn=_encode_cursor,
             overlap_ms=TERM_CHAT_OPENCODE_OVERLAP_MS, tail_events=TERM_CHAT_TAIL_EVENTS,
-            max_bytes=max_bytes, max_media_bytes=max_media_bytes,
+            max_bytes=max_bytes, max_media_bytes=max_media_bytes, session_repo=session_repo,
         )
     if source == 'antigravity':
-        agy_state = {'in': []}
+        agy_state = {'in': [], 'bg': {}, 'stopped': set(), 'inc': False, 'fallbacks': []}
         def _agy_ctx(read_before, end_off, records):
-            agy_state['in'] = _agy_context_from_history(read_before, end_off, records)
-        return _jsonl_chat_page(
-            tpath, roots, 'antigravity', file_id, envelope,
-            lambda r, o, orig: _normalize_antigravity(
+            agy_state['inc'] = True
+            agy_state['in'], agy_state['bg'], agy_state['stopped'] = _agy_context_from_history(read_before, end_off, records)
+        def _agy_norm(r, o, orig):
+            agy_state['fallbacks'].clear()
+            return _normalize_antigravity(
                 r, o, file_id=file_id, max_media_bytes=max_media_bytes, origins=orig,
-                pending_in=agy_state['in'],
-            ),
-            cursor, tail, before, **jp_kw, context_fn=_agy_ctx,
+                pending_in=agy_state['in'], bg_tasks_in=agy_state['bg'],
+                stopped_tasks_in=agy_state['stopped'], session_repo=session_repo,
+                allow_bg_update=agy_state['inc'], bg_fallbacks=agy_state['fallbacks'],
+            )
+        return _jsonl_chat_page(
+            tpath, roots, 'antigravity', file_id, envelope, _agy_norm,
+            cursor, tail, before, **jp_kw, context_fn=_agy_ctx, bg_fallbacks=agy_state['fallbacks'],
         )
     fdir = meta.get('foremanDir')
     if not fdir:

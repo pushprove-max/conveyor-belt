@@ -15,7 +15,13 @@ from dashboard_server_term_chat_media import (
     strip_image_dims_lines as _strip_image_dims_lines,
 )
 from dashboard_server_term_chat_step import (
+    _TASK_NOTIF_WHOLE_RE,
+    _XML_TAG_RE,
     _iso_sec,
+    apply_bg_completion,
+    insert_cut_bg_fallbacks,
+    parse_hook_feedback,
+    parse_task_notification_info,
     step_kind_and_label,
     strip_codex_startup_blocks,
     unwrap_claude_pasted_content,
@@ -42,12 +48,7 @@ _CLAUDE_WRAP_TAGS = (
 )
 _CLAUDE_OPEN_RE = re.compile(r'<(' + '|'.join(_CLAUDE_WRAP_TAGS) + r')\b[^>]*>', re.IGNORECASE)
 _CLAUDE_CLOSE_RES = {tag: re.compile(rf'</{tag}>', re.IGNORECASE) for tag in _CLAUDE_WRAP_TAGS}
-_TASK_NOTIF_WHOLE_RE = re.compile(r'^<task-notification\b[^>]*>((?:(?!<task-notification\b)[\s\S])*)</task-notification>$', re.IGNORECASE)
-_TASK_META_TAG_RE = re.compile(r'<(task-id|tool-use-id|output-file|status|summary)\b[^>]*>[\s\S]*?</\1>', re.IGNORECASE)
-_TASK_ID_TAG_RE = re.compile(r'<(task-id|tool-use-id|output-file)\b[^>]*>[\s\S]*?</\1>', re.IGNORECASE)
-_SUMMARY_TAG_RE = re.compile(r'<summary\b[^>]*>([\s\S]*?)</summary>', re.IGNORECASE)
-_TAG_RE = re.compile(r'</?[A-Za-z][A-Za-z0-9_:-]*(?:\s[^<>]*)?>')
-_HOOK_HEAD_RE = re.compile(r'^([A-Za-z][A-Za-z0-9 _-]{0,40}?hook(?:\s+feedback)?)\s*(?::\s*([\s\S]*)|\n([\s\S]*))?$', re.IGNORECASE)
+_TAG_RE = _XML_TAG_RE
 
 
 def _tool_output_text(content):
@@ -199,31 +200,9 @@ def _meta_ev(eid, ts, meta_type, text, detail='', role='system', rev=1, **extra)
     return ev
 
 
-def _parse_task_notification(raw):
-    m = _TASK_NOTIF_WHOLE_RE.fullmatch(raw.strip())
-    inner = m.group(1) if m else raw
-    sm = _SUMMARY_TAG_RE.search(inner)
-    if sm:
-        title = ' '.join(_TAG_RE.sub('', sm.group(1)).split())
-        extra = _TAG_RE.sub('', _TASK_META_TAG_RE.sub('', inner))
-        detail = '\n'.join(l.strip() for l in extra.splitlines() if l.strip())
-        return (title or 'Background task notification'), detail
-    rest = _TAG_RE.sub('', _TASK_ID_TAG_RE.sub('', inner))
-    lines = [l.strip() for l in rest.splitlines() if l.strip()]
-    return (lines[0], '\n'.join(lines[1:])) if lines else ('Background task notification', '')
-
-
-def _parse_hook_meta(raw):
+def _parse_hook_meta(raw, *, session_repo=None):
     clean = _SYS_REMINDER_RE.sub('', raw).strip() or _TAG_RE.sub('', raw)
-    clean = _TAG_RE.sub('', clean).replace('\r\n', '\n').strip()
-    if not clean:
-        return None
-    m = _HOOK_HEAD_RE.fullmatch(clean)
-    if m:
-        body = (m.group(2) if m.group(2) is not None else (m.group(3) or '')).strip()
-        return m.group(1).strip(), '\n'.join(l.strip() for l in body.splitlines() if l.strip())
-    lines = [l.strip() for l in clean.splitlines() if l.strip()]
-    return (lines[0].rstrip(':') or lines[0]), '\n'.join(lines[1:])
+    return parse_hook_feedback(clean, session_repo=session_repo)
 
 
 def _attach_record_images(events, eid, ts, role, images, *, target=None, new_user=False):
@@ -410,7 +389,8 @@ def _parse_claude_wrappers(text):
     return user_text, '\n'.join(out_parts)
 
 
-def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=False, rev=1, source=None, new_user=False):
+def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=False, rev=1, source=None, new_user=False,
+                      session_repo=None, bg_state=None, allow_bg_update=False, bg_fallbacks=None):
     img_objs = []
 
     def _take_img(m):
@@ -480,24 +460,35 @@ def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=Fa
         if not clean and not img_objs and not attach_objs:
             return None
         if not origin_kind and not is_meta and _TASK_NOTIF_WHOLE_RE.fullmatch(clean):
-            title, detail = _parse_task_notification(clean)
-            ev = _meta_ev(eid, ts, 'task-notification', title, detail, rev=rev)
-        else:
-            ev = {'id': eid, 'kind': 'user', 'rev': rev, 'role': 'user', 'ts': ts, 'text': clean}
-            if img_objs:
-                _merge_images(ev, img_objs)
-            if attach_objs:
-                ev['attachments'] = attach_objs
+            info = parse_task_notification_info(clean)
+            if bg_state is not None:
+                return apply_bg_completion(events, *bg_state, eid, ts, info, meta_fn=_meta_ev, touch_fn=_touch_origin,
+                                           allow_bg_update=allow_bg_update, bg_fallbacks=bg_fallbacks)
+            return apply_bg_completion(events, None, None, None, None, 0, eid, ts, info, meta_fn=_meta_ev, touch_fn=None)
+        ev = {'id': eid, 'kind': 'user', 'rev': rev, 'role': 'user', 'ts': ts, 'text': clean}
+        if img_objs:
+            _merge_images(ev, img_objs)
+        if attach_objs:
+            ev['attachments'] = attach_objs
         events.append(ev)
         return ev
     if origin_kind == 'task-notification' or _TASK_NOTIF_WHOLE_RE.fullmatch(text.strip()):
-        title, detail = _parse_task_notification(text)
-        ev = _meta_ev(eid, ts, 'task-notification', title, detail, rev=rev)
-    else:
-        parsed = _parse_hook_meta(text)
-        if parsed is None:
-            return None
-        ev = _meta_ev(eid, ts, 'hook', parsed[0], parsed[1], rev=rev)
+        info = parse_task_notification_info(text)
+        if bg_state is not None:
+            return apply_bg_completion(events, *bg_state, eid, ts, info, meta_fn=_meta_ev, touch_fn=_touch_origin,
+                                       allow_bg_update=allow_bg_update, bg_fallbacks=bg_fallbacks)
+        return apply_bg_completion(events, None, None, None, None, 0, eid, ts, info, meta_fn=_meta_ev, touch_fn=None)
+    parsed = _parse_hook_meta(text, session_repo=session_repo)
+    if parsed is None:
+        return None
+    extra = {}
+    if parsed[2]:
+        extra['hookName'] = parsed[2]
+    if parsed[3]:
+        extra['hookKind'] = parsed[3]
+    ev = _meta_ev(eid, ts, 'hook', parsed[0], parsed[1], rev=rev, **extra)
+    if parsed[1] and 'detail' not in ev:
+        ev['detail'] = parsed[1]
     events.append(ev)
     return ev
 
@@ -838,7 +829,7 @@ def _read_jsonl_forward(fd, st, offset, max_line_bytes, strip_fn):
 def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_tok, tail, before_tok, *,
                      max_bytes, max_line_bytes, head_bytes, tail_events,
                      strip_fn, encode_fn, decode_fn, head_hash_fn, header_check=None,
-                     context_fn=None):
+                     context_fn=None, bg_fallbacks=None):
     fd, st = open_validated_regular(tpath, roots)
     try:
         new_hl = min(st.st_size, head_bytes)
@@ -895,8 +886,15 @@ def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_to
         base_cut = max(0, len(events) - tail_events)
         has_more = base_cut > 0 or win_end > 0
         kept = events[base_cut:]
+        kept_keys = [(origins[id(ev)][0], base_cut + i) for i, ev in enumerate(kept)]
+        if bg_fallbacks and base_cut > 0:
+            min_key = kept_keys[0][0] if kept_keys else None
+            max_key = origins[id(full_events[len(events)])][0] if len(events) < len(full_events) else None
+            kept, kept_keys = insert_cut_bg_fallbacks(
+                kept, kept_keys, {id(e) for e in events[:base_cut]}, bg_fallbacks, min_key=min_key, max_key=max_key,
+            )
         mk_b = (lambda ci: encode_fn(_jsonl_before_payload(
-            base_cur, line_ends, full_events, origins, base_cut + ci,
+            base_cur, line_ends, full_events, origins, kept_keys[ci][1],
         ))) if kept else None
         bc = mk_b(0) if (has_more and mk_b) else None
         return _cap_chat_response(

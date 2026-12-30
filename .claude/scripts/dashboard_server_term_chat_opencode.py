@@ -28,14 +28,18 @@ from dashboard_server_term_chat_msg import (
 from dashboard_server_term_chat_step import (
     _iso_ts,
     compacted_meta,
+    extract_bg_task_ids,
     extract_question_text,
+    extract_stopped_task_id,
     finalize_pending_steps,
+    insert_cut_bg_fallbacks,
     step_kind_and_label,
 )
 
 
 def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, call_id, part_updated, raw_data,
-                            *, file_id='', max_media_bytes=None):
+                            *, file_id='', max_media_bytes=None, session_repo=None, bg_state=None,
+                            allow_bg_update=False, bg_fallbacks=None):
     try:
         data = json.loads(raw_data) if isinstance(raw_data, str) else (raw_data if isinstance(raw_data, dict) else {})
     except ValueError:
@@ -51,8 +55,13 @@ def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, c
         raw_text = str(data.get('text') or '')
         if role == 'user':
             tmp = []
-            return _append_user_text(tmp, bid, ts, raw_text, origin_kind=_origin_kind(data),
-                                     is_meta=bool(data.get('isMeta') or data.get('synthetic')), rev=rev, source='opencode')
+            ev = _append_user_text(tmp, bid, ts, raw_text, origin_kind=_origin_kind(data),
+                                   is_meta=bool(data.get('isMeta') or data.get('synthetic')), rev=rev, source='opencode',
+                                   session_repo=session_repo, bg_state=bg_state, allow_bg_update=allow_bg_update,
+                                   bg_fallbacks=bg_fallbacks)
+            if ev is not None and bg_state is not None and ev.get('kind') == 'tool' and ev is bg_state[0].get(f"tool:{ev.get('callId')}") and not ev.get('bgUpdate'):
+                return None
+            return ev
         return {'id': bid, 'kind': 'assistant', 'rev': rev, 'role': role, 'ts': ts, 'text': raw_text}
     if part_type in ('file', 'image'):
         imgs = extract_opencode_part_images(tag, msg_id, ordinal, part_type, data, max_bytes=max_media_bytes)
@@ -100,7 +109,8 @@ def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, c
     return _meta_ev(bid, ts, str(part_type or 'part'), mtext, role=role, rev=rev) if mtext else None
 
 
-def _normalize_opencode_message(msg_id, msg_type, msg_updated, raw_data, *, file_id='', max_media_bytes=None):
+def _normalize_opencode_message(msg_id, msg_type, msg_updated, raw_data, *, file_id='', max_media_bytes=None,
+                                session_repo=None, bg_state=None, allow_bg_update=False, bg_fallbacks=None):
     """Build a user event or failed-turn error meta event from OpenCode 2.5.1 session_message.data."""
     if msg_type not in ('user', 'idle') or not raw_data:
         return None
@@ -144,7 +154,11 @@ def _normalize_opencode_message(msg_id, msg_type, msg_updated, raw_data, *, file
     origin_kind = _origin_kind(data)
     is_meta = bool(data.get('isMeta') or data.get('synthetic'))
     tmp = []
-    ev = _append_user_text(tmp, bid, ts, raw_text, origin_kind=origin_kind, is_meta=is_meta, rev=rev, source='opencode')
+    ev = _append_user_text(tmp, bid, ts, raw_text, origin_kind=origin_kind, is_meta=is_meta, rev=rev, source='opencode',
+                           session_repo=session_repo, bg_state=bg_state, allow_bg_update=allow_bg_update,
+                           bg_fallbacks=bg_fallbacks)
+    if ev is not None and bg_state is not None and ev.get('kind') == 'tool' and ev is bg_state[0].get(f"tool:{ev.get('callId')}") and not ev.get('bgUpdate'):
+        return None
     if ev is None:
         if not (files or imgs) or is_meta or (origin_kind and origin_kind != 'human'):
             return None
@@ -160,7 +174,7 @@ def _normalize_opencode_message(msg_id, msg_type, msg_updated, raw_data, *, file
 
 def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok, tail, before_tok, *,
                         decode_cursor_fn, encode_cursor_fn, overlap_ms, tail_events,
-                        max_bytes=TERM_CHAT_MAX_BYTES, max_media_bytes=None):
+                        max_bytes=TERM_CHAT_MAX_BYTES, max_media_bytes=None, session_repo=None):
     fd, st = open_validated_regular(db_path, allowed_roots)
     os.close(fd)
     reset, since_ts, before_key = False, None, None
@@ -219,24 +233,72 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
                 sql + 'ORDER BY m.seq ASC, COALESCE(p.ordinal, 0) ASC, COALESCE(p.time_updated, 0) ASC',
                 (session_id,),
             ).fetchall()
+        prior_tool_rows = []
+        if since_ts is not None and any(
+            m_type == 'user' and (
+                (p_type == 'text' and isinstance(p_data, str) and 'task-notification' in p_data.lower())
+                or (p_ord is None and isinstance(m_data, str) and 'task-notification' in m_data.lower())
+            )
+            for _, m_type, _, _, m_data, p_ord, p_type, _, _, p_data in rows
+        ):
+            prior_tool_rows = db.execute(
+                'SELECT m.id, p.ordinal, p.call_id, p.data FROM session_message m '
+                'JOIN session_part p ON p.message_id = m.id AND p.session_id = m.session_id '
+                "WHERE m.session_id = ? AND p.type IN ('tool', 'tool-invocation') "
+                'AND MAX(COALESCE(p.time_updated, 0), COALESCE(m.time_updated, 0)) < ? '
+                'ORDER BY m.seq ASC, COALESCE(p.ordinal, 0) ASC',
+                (session_id, max(0, since_ts - overlap_ms)),
+            ).fetchall()
     dedup, order, ev_keys, row_max_ts = {}, [], {}, None
+    by_call_id, bg_tasks, stopped_tasks, bg_fallbacks = {}, {}, set(), []
+    for pm_id, p_ord, p_cid, p_raw in prior_tool_rows:
+        try:
+            pdata = json.loads(p_raw) if isinstance(p_raw, str) else {}
+        except ValueError:
+            continue
+        if not isinstance(pdata, dict):
+            continue
+        pname = str(pdata.get('tool') or pdata.get('name') or '')
+        pstate = pdata.get('state') if isinstance(pdata.get('state'), dict) else {}
+        stid = extract_stopped_task_id(pname, pstate.get('input', pdata.get('input')))
+        if stid:
+            stopped_tasks.add(stid)
+        pout = pstate.get('output') if 'output' in pstate else pdata.get('output')
+        if pout is not None and not isinstance(pout, str):
+            pout = json.dumps(pout, ensure_ascii=False)
+        cid = str(p_cid or f'{pm_id}:{p_ord}')
+        for tid in extract_bg_task_ids(None, pout or ''):
+            bg_tasks[tid] = cid
     for m_id, m_type, m_seq, m_upd, m_data, p_ord, p_type, call_id, p_upd, p_data in rows:
         ev_ts = max(int(p_upd or 0), int(m_upd or 0))
         row_max_ts = ev_ts if row_max_ts is None else max(row_max_ts, ev_ts)
         if p_type in ('step-finish', 'compaction'):
             finalize_pending_steps([dedup[k] for k in order])
+        p_ord_key = 0 if p_ord is None else int(p_ord)
+        bg_state = (by_call_id, bg_tasks, stopped_tasks, None, (int(m_seq), p_ord_key))
         if p_ord is None:
             ev = _normalize_opencode_message(m_id, m_type, m_upd, m_data,
-                                             file_id=session_id, max_media_bytes=max_media_bytes)
-            p_ord_key = 0
+                                             file_id=session_id, max_media_bytes=max_media_bytes,
+                                             session_repo=session_repo, bg_state=bg_state,
+                                             allow_bg_update=since_ts is not None, bg_fallbacks=bg_fallbacks)
         else:
             ev = _normalize_opencode_row(m_id, m_type, m_upd, p_ord, p_type, call_id, p_upd, p_data,
-                                         file_id=session_id, max_media_bytes=max_media_bytes)
-            p_ord_key = int(p_ord)
+                                         file_id=session_id, max_media_bytes=max_media_bytes,
+                                         session_repo=session_repo, bg_state=bg_state,
+                                         allow_bg_update=since_ts is not None, bg_fallbacks=bg_fallbacks)
         if ev is None:
             continue
         if m_type == 'idle' and ev.get('metaType') == 'error':
             finalize_pending_steps([dedup[k] for k in order])
+        if ev.get('kind') == 'tool' and not ev.get('bgUpdate'):
+            cid = str(ev.get('callId') or '')
+            if cid:
+                by_call_id[f'tool:{cid}'] = ev
+                stid = extract_stopped_task_id(ev.get('tool'), ev.get('input'))
+                if stid:
+                    stopped_tasks.add(stid)
+                for tid in extract_bg_task_ids(None, ev.get('output') or ''):
+                    bg_tasks[tid] = cid
         if ev.get('kind') == 'user':
             finalize_pending_steps([dedup[k] for k in order])
         bid = ev['id']
@@ -260,10 +322,16 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
     apply_tail = tail or before_key is not None or reset
     base_cut = max(0, len(events) - tail_events) if apply_tail else 0
     kept = events[base_cut:]
+    kept_keys = [(ev_keys[ev['id']], ev_keys[ev['id']]) for ev in kept]
+    if bg_fallbacks and base_cut > 0:
+        min_key = kept_keys[0][0] if kept_keys else None
+        kept, kept_keys = insert_cut_bg_fallbacks(
+            kept, kept_keys, {id(e) for e in events[:base_cut]}, bg_fallbacks, min_key=min_key, max_key=before_key,
+        )
     mk_b = (lambda ci: encode_cursor_fn({
         'v': 1, 's': 'opencode', 'id': session_id, 'b': 1,
         'dev': st.st_dev, 'ino': st.st_ino,
-        'mseq': ev_keys[kept[ci]['id']][0], 'pord': ev_keys[kept[ci]['id']][1],
+        'mseq': kept_keys[ci][1][0], 'pord': kept_keys[ci][1][1],
     })) if kept else None
     has_more = base_cut > 0
     bc = mk_b(0) if (has_more and mk_b) else None

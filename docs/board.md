@@ -453,9 +453,15 @@ shows the host name, **remote** or **local**.
   to that script instead of adding a line. A running call shows below the run with a spinner and elapsed time until its
   result folds in; once its turn ends, it never keeps turning. A step with no output (or only `OK` in Antigravity)
   shows no output box. Empty thoughts, start-up records (session IDs, instructions, and permissions), and empty system
-  records show no row. Machine messages (background command completions, agent messages, and hook feedback) appear as a
-  quiet line or a closed fold instead of a user bubble, without raw tags. After a CLI shortens the conversation, one
-  closed `Conversation shortened` line opens to the summary. Your bubbles show only what you typed: CLI wrappers around
+  records show no row. A finished background command updates the step that started it with its output, time, and exit
+  code and adds no line of its own; exit code 143 or 137 after a stop shows as `stopped`. When the starting step is not
+  loaded, a success shows nothing and a failure or stop shows one quiet line (for example
+  `Background command failed (exit code 1)`) that opens to the output. Hook feedback shows as one quiet closed line in
+  the look of a run of steps: a wake from Conveyor shows as `Conveyor: <what happened>` (with the project name only when
+  it differs from the session's project), another Stop hook shows as `Stop hook asked for a change: <first sentence>`,
+  and other hooks show as `<name> hook: <first sentence>`. It opens to the full text with times in your time zone and
+  without the command error frame. Agent messages keep their quiet line or closed fold instead of a user bubble, without
+  raw tags. After a CLI shortens the conversation, one closed `Conversation shortened` line opens to the summary. Your bubbles show only what you typed: CLI wrappers around
   requests, instructions, and context do not show. Uploaded files named in Antigravity request metadata show as picture
   or file parts when the reader can open them. In Claude Code, slash commands show as `/name args`, shell commands show
   as `! command`, their output folds into a closed `Command output` line (empty output shows no line), and

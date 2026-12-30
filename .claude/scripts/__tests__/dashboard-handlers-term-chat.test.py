@@ -631,16 +631,12 @@ class TerminalChatTests(unittest.TestCase):
                          ['/var/folders/a/shot1.png', '/var/folders/a/shot2.png'])
         self.assertEqual([m['text'] for m in metas], [
             'Real notice',
-            'Background command "Run prep" completed (exit code 0)',
-            'Background command "Run prep" completed (exit code 0)',
-            'Stop hook feedback',
+            'Stop hook asked for a change: Fix the lint finding',
         ])
         for m in metas:
             for bad in ('<', 'tid-9', 'tu-9', '/tmp/out-9.txt', 'stop_hook_summary', 'turn_duration'):
                 self.assertNotIn(bad, m['text'])
-        self.assertEqual(metas[1].get('detail'), None)
-        self.assertEqual(metas[2].get('detail'), 'All checks green')
-        self.assertEqual(metas[3].get('detail'), 'Fix the lint finding')
+        self.assertEqual(metas[1].get('detail'), 'Fix the lint finding')
         tool = next(e for e in evs if e['kind'] == 'tool')
         self.assertEqual((tool['output'], tool['status'], tool['durationSec']), ('file.txt', 'ok', 4.0))
 
@@ -650,12 +646,15 @@ class TerminalChatTests(unittest.TestCase):
             (1, json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': notif}}).encode()),
             (2, json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': 'Hi <system-reminder>x</system-reminder>'}}).encode()),
         ], [])
-        self.assertEqual([(e['kind'], e['text']) for e in cdx], [
-            ('meta', 'Background command "Run prep" completed (exit code 0)'), ('user', 'Hi'),
-        ])
+        self.assertEqual([(e['kind'], e['text']) for e in cdx], [('user', 'Hi')])
         self.assertIsNone(ds._term_chat_norm._normalize_opencode_row('m1', 'assistant', 1, 0, 'step-finish', None, 1, '{}'))
-        oc = ds._term_chat_norm._normalize_opencode_row('m1', 'user', 1, 1, 'text', None, 1, json.dumps({'text': notif}))
-        self.assertEqual((oc['kind'], oc['metaType']), ('meta', 'task-notification'))
+        self.assertIsNone(ds._term_chat_norm._normalize_opencode_row('m1', 'user', 1, 1, 'text', None, 1, json.dumps({'text': notif})))
+        oc_fail = ds._term_chat_norm._normalize_opencode_row(
+            'm1', 'user', 1, 2, 'text', None, 1,
+            json.dumps({'text': '<task-notification><task-id>t2</task-id><status>failed</status><summary>Background command "X" failed (exit code 1)</summary></task-notification>'}),
+        )
+        self.assertEqual((oc_fail['kind'], oc_fail['metaType'], oc_fail['text']),
+                         ('meta', 'task-notification', 'Background command failed (exit code 1)'))
         agy = ds._term_chat._normalize_antigravity([
             (0, json.dumps({'step_type': 'system', 'message': ''}).encode()),
             (1, json.dumps({'step_type': 'user_input', 'content': 'Check', 'isMeta': True}).encode()),
@@ -880,7 +879,6 @@ class TerminalChatTests(unittest.TestCase):
         self.assertEqual(tool['output'], 'Loaded')
         self.assertEqual([e['text'] for e in evs if e['kind'] == 'assistant'], [dims])
         self.assertEqual([(e['metaType'], e['text']) for e in evs if e['kind'] == 'meta'], [
-            ('task-notification', 'Done task'),
             ('hook', 'Sys note: details'),
             ('hook', 'No origin note'),
         ])

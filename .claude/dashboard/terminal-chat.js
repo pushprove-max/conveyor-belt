@@ -512,7 +512,7 @@
       const turnEnded = isTurnEnded(entry);
       chat.lastTurnEnded = turnEnded;
       const session = sessionOf(entry.id);
-      const mdOpts = { sessionId: entry.id, sessionHost: session && session.host, onOpenLightbox: openLightbox, openKeys, turnEnded };
+      const mdOpts = { sessionId: entry.id, sessionHost: session && session.host, sessionRepo: session && session.repo, onOpenLightbox: openLightbox, openKeys, turnEnded };
       const frag = chat.events.length
         ? window.DASH_TERM_CHAT_MD.renderEventGroups(document, chat.events, mdOpts)
         : document.createDocumentFragment();

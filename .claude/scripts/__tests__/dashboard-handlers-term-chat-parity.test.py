@@ -230,7 +230,6 @@ class TerminalChatParityTests(unittest.TestCase):
             ('tool', 'run', 'check-lint', 'error', True, 'lint failed\n', None, None),
             ('tool', 'read', 'Read app.py', 'ok', False, 'print(1)\n', None, None),
             ('tool', 'edit', 'Edited app.py', 'ok', False, 'updated', None, None),
-            ('meta', None, None, None, False, None, 'Background command "Build app" completed (exit code 0)', None),
             ('meta', None, None, None, False, None, 'Conversation shortened', 'Earlier checks passed.'),
             ('assistant', None, None, None, False, None, 'Done.', None),
         ]
@@ -304,7 +303,7 @@ class TerminalChatParityTests(unittest.TestCase):
         metas = [e for e in p2['events'] if e['kind'] == 'meta']
         self.assertEqual([(m['text'], m.get('detail')) for m in metas], [
             ('Message from Reviewer', 'check edge case'),
-            ('Stop hook feedback', 'fix lint'),
+            ('Stop hook asked for a change: fix lint', 'fix lint'),
         ])
 
     def test_codex_exec_script_wait_and_startup_hiding(self):
@@ -399,7 +398,7 @@ class TerminalChatParityTests(unittest.TestCase):
         self.assertNotIn('<permissions instructions>', json.dumps(r1['events']))
         self.assertNotIn('<apps_instructions>', json.dumps(r1['events']))
         notifs = [e for e in r1['events'] if e['kind'] == 'meta' and e['metaType'] == 'task-notification']
-        self.assertEqual([n['text'] for n in notifs], ['Background command "Watch" completed (exit code 0)'])
+        self.assertEqual(notifs, [])
 
         poll2 = [
             {'type': 'response_item', 'payload': {'type': 'custom_tool_call_output', 'call_id': 'cx-1',
@@ -534,7 +533,7 @@ class TerminalChatParityTests(unittest.TestCase):
         self.assertEqual(parse_agy_system_message('Message from <b>Reviewer</b>: <p>The task review finished</p>'),
                          ('agent-message', 'Message from Reviewer', 'The task review finished'))
         self.assertEqual(parse_agy_system_message('Hook <i>PreCheck</i>: The task check completed'),
-                         ('hook', 'PreCheck', 'The task check completed'))
+                         ('hook', 'PreCheck hook: The task check completed', 'The task check completed'))
         self.assertEqual(parse_agy_system_message('body <b>ok</b>', sender='<span>Worker</span>'),
                          ('agent-message', 'Message from Worker', 'body ok'))
 
