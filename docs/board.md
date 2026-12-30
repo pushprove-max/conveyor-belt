@@ -1005,20 +1005,25 @@ controls to read about the steps, the count and the pause buttons.
     `Tests page: <file>`. For example, `Fix tests on main for the login page` qualifies. Optimize, Speed up,
     Rewrite as a direct check and Split it wait for a free slot.
     These two show with every project shown too.
-  - **Queue** → **Umbrellas** is the only view that lists each open parent issue in its own row.
-    The row shows the title, a progress bar, the number of parts done out of the total and the current step
-    of each part on the belt. A part is done when its issue is closed, or when its card landed and no card of it (a follow-up or
-    a slice) is still open. When some done parts are still open on GitHub, the count says how many: `8 of 9 done, 5
-    not closed yet`. `/pulse` shows the same count in PICK ORDER. Open the row to see each part as
-    **landed**, **building**, **blocked**, **held**, **queued** or **waiting**. Each done part shows as landed. A part in Held or Queue has
-    **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)).
+  - **Queue** → **Umbrellas** is the only view that lists each open parent issue in its own row. It also lists each
+    open issue whose split made parts as cards with no GitHub issue. The row shows the title, a progress bar, the
+    number of parts done out of the total and the current step of each part on the belt. The count of the view and the
+    count on the **Umbrellas** tab include both kinds. A GitHub sub-issue part is done when its issue is closed, or
+    when its card landed and no card of it (a follow-up or a slice) is still open. When some done parts are still open on
+    GitHub, the count says how many: `8 of 9 done, 5 not closed yet`. `/pulse` shows the same count in PICK ORDER. Open
+    the row to see each part as **landed**, **building**, **blocked**, **held**, **queued** or **waiting**. A card part
+    shows its card id and name in place of an issue number, with no **Not closed yet** chip. It is done when it is
+    **landed** or **ended** (and may show **shut** if Conveyor shut it). Each done part shows as landed unless it ended.
+    A GitHub sub-issue part in Held or Queue has **Show its card**. A blocked part is also in Needs you
+    ([Issues](commands.md#issues)).
     When `land-branch` gives the part a new card, the old card leaves Needs you. Its history still shows why it blocked.
     In the Control Tower
     v2, a part that is building, blocked or landed has **Show its card** too. It opens the card in a drawer
     at the right: **Card #N** with its step, start time, cost and seats and **Open on Live Floor**; **Blocked #N**
     with the step that failed, its failure, the command output, **Open Needs you** and **Retry #N** (click it two
     times; it retries the card in the project that the drawer names); or **Landed #N** with its start time, landing
-    time, overall time, reviews and cost and **Open Landed Today**. A part that was split again shows **Split, not
+    time, overall time, reviews and cost and **Open Landed Today**. A card part uses its card id in place of `#N` in the
+    drawer and on its retry button. A part that was split again shows **Split, not
     built**. Press Esc or **Close** to close the drawer.
   - **Landed Today** shows **In this push** for each landing in a running or failed push. Later landings show
     **Waits for the next push**. After a push succeeds, its landings show **Landed and pushed**.
@@ -3824,9 +3829,9 @@ fresh issue list" while that issue files its follow-ups, is one chip. A
 card that waits on more than 3 issues shows 3 and an **N more** button that shows the others in the line. A list
 that you opened stays open when the Board updates. Another list with the same issues stays closed. A rule that
 skips an issue shows its name as code. "Why an issue is held, and how to free it", in the **? Why held** popover above the filters, says where to change each. It names the rules that skip issues: Build issues and Never build, on the Rules page.
-With the rule **Auto-push landed cards** off, an open issue whose card landed is not work to build. All open issues shows it
-as **Landed, not pushed**, and the count of open issues names it apart. "Holds keep N issues back" does not count
-it, and the row of its parent issue shows it as landed. The push closes it.
+With the rule **Auto-push landed cards** off, or while a landed card is in a push, an open issue whose card landed is
+not work to build. All open issues shows it as **Landed, not pushed**, and the count of open issues names it apart.
+"Holds keep N issues back" does not count it, and the row of its parent issue shows it as landed. The push closes it.
 An issue whose card landed and was pushed, and that stays open only for Done-when items that are not met, does not
 wait for you. Held Back shows it after the other issue groups (before **Held cards with no GitHub issue**,
 when there are any), in the group **Landed, open for unmet items**, with the chip
@@ -3887,12 +3892,13 @@ Rows with the same key sort by age in the same direction: newest first in **Asce
 Rows with the same time sort by issue number: highest first in **Ascending**, lowest first in **Descending**. A row with
 no opening time stays last in **Age** in both directions. A row with no area stays last in **Area** in both directions.
 
-In **Umbrellas**, press `/` to find a parent by number or title. **Has Blocked** shows parents with a
-blocked part. **Not Closed** shows parents with parts that landed but are still open. The progress bar
-counts these parts as done. Green shows parts that are done, blue shows parts under construction and
-red shows blocked parts. Open a parent to see each part and its state. **Select all visible** checks
-the parts of matching parents, including folded lists. Use **Queue held parts** to release your holds.
-Press **Retry blocked** twice to retry the blocked cards.
+In **Umbrellas**, press `/` to find a parent or split issue by number or title. **Has Blocked** shows rows with a
+blocked part. **Not Closed** shows GitHub parents with parts that landed but are still open. The progress bar
+counts done parts. Green shows parts that are done, blue shows parts under construction and red shows blocked parts.
+Open a row to see each part and its state. A split part with no GitHub issue shows its card id and name.
+**Select all visible** checks the parts of matching rows, including folded lists. Use **Queue held parts** to release
+your holds (or held card parts by card id). Press **Retry blocked** twice to retry the blocked cards (by card id for
+card parts).
 
 An issue that [Split large issues](configuration.md#split-large-issues) split is the umbrella of its slices. It stays
 in Held until each slice lands, and then Conveyor closes it. Its card says "Split into #a, #b; closes when they land"

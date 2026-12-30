@@ -266,3 +266,45 @@ test('post: release --plain gives the host line as said and the record as rec', 
   assert.equal(lost.rec, null);
   assert.match(lost.said, /answered 200.*lost/);
 });
+
+// Bug it catches (#4583): openIssues() only checked d.onBelt (non-landed belt cards), so an open issue whose card
+// landed and was in the push (countIn: 'belt', absent from open.held, landed: true in beltSteps) fell through to
+// 'other' ("Held: reason not known") instead of 'landed' ("Landed, not pushed").
+test('openIssues and shownIssues: a landed issue in the push shows Landed, not pushed and filters under landed', () => {
+  const issues = [
+    { issue: 4563, countIn: 'belt' },
+    { issue: 4564, countIn: 'landed' },
+    { issue: 4565, countIn: 'belt' },
+    { issue: 4566, countIn: 'other' },
+  ];
+  const held = [
+    { issue: 4564, reasons: [{ kind: 'card', step: 'landed', notPushed: true }] },
+    { issue: 4566, reasons: [{ kind: 'mystery' }] },
+  ];
+  const el = () => ({ dataset: {}, classList: { add() {} }, append(...xs) { this.kids = (this.kids || []).concat(xs); }, setAttribute() {}, addEventListener() {} });
+  const S = {
+    picked: new Set(),
+    d: {
+      open: { issues, held },
+      skipped: [],
+      queue: [],
+      onBelt: [4565],
+      beltSteps: [{ issue: 4563, step: 'push', landed: true }, { issue: 4565, step: 'build', landed: false }, { issue: 4565, step: 'push', landed: true }],
+      blocked: [],
+    },
+    ctx: { text, param: (k) => (k === 'istate' ? 'landed' : ''), h: el, chip: (t, tone) => ({ ...el(), chip: t, tone }), issueLink: (x) => ({ ...el(), link: x.issue }), submitter: () => null, since: () => '', depRef: (n) => `#${n}` },
+  };
+  const { openIssues, shownIssues, issueRow } = produce({
+    S, ctl: () => ({ held: [], order: [] }), list: (xs) => (Array.isArray(xs) ? xs : []), num: Number,
+    isArea: () => false, areaName: (a) => a, prio: () => 'P2', moveOf: () => null, moveNote: () => null, draw: () => {},
+  });
+  const all = openIssues();
+  const byId = new Map(all.map((r) => [r.issue, r]));
+  assert.equal(byId.get(4563).state, 'landed');
+  assert.equal(reasonChips(issueRow(byId.get(4563)))[0].chip, 'Landed, not pushed');
+  assert.equal(byId.get(4564).state, 'landed');
+  assert.equal(byId.get(4565).state, 'building', 'active onBelt build takes precedence over stale landed beltSteps');
+  assert.equal(byId.get(4566).state, 'other');
+  assert.equal(reasonChips(issueRow(byId.get(4566)))[0].chip, 'Held: reason not known');
+  assert.deepEqual(Array.from(shownIssues(all), (r) => r.issue), [4564, 4563]);
+});

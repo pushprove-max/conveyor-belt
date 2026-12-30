@@ -66,6 +66,32 @@ class PartsDone(unittest.TestCase):
                                   i={"shuts": ["shut", own, "shut by the engine"], "soff": []})
         self.assertEqual(snapopen.slicecards(s, 5), [{"card": "ca", "state": "ended"}, {"card": "cb", "state": "ended"}])
 
+    # Bug it catches (#4583): sliceCards omitted the slice's title (needed when a slice landed on an earlier day and is
+    # absent from Landed Today) and omitted the retried card id (now), so Umbrellas could not show names or act on
+    # retried slice cards. Exercised through snapmain.out().
+    def test_slice_cards_include_title_and_retried_now_through_snapmain(self):
+        snapfix = importlib.import_module("pylib.tests.snapfix")
+        snapmain = importlib.import_module("pylib.snapshot.snapmain")
+        split = {"cards": ["c-land", "c-retry", "c-queued"], "filed": []}
+        cards = [
+            snapfix.card("c-parent", 10, "split", "2026-12-29T01:00:00Z", "2026-12-29T01:00:30Z", x={"split": split}),
+            snapfix.card("c-parent", 10, "closed", "2026-12-29T01:00:00Z", "2026-12-29T01:01:00Z", reason="split"),
+            snapfix.card("c-land", 0, "landed", "2026-12-29T01:30:00Z", "2026-12-29T02:00:00Z", title="Landed slice", sha="abc123"),
+            snapfix.card("c-retry-2", 0, "build", "2026-12-30T02:00:00Z", None, title="Retried slice", x={"entry": "c-retry"}),
+        ]
+        i = snapfix.inputs(cards, [])
+        i.update(cf={}, cp={})
+        i["iss"] = [{"number": 10, "title": "Parent", "body": "", "labels": []}]
+        i["tt"]["tid"] = {"c-retry": {"card": "c-retry-2", "all": ["c-retry", "c-retry-2"]}}
+        i["tt"]["queued"] = [{"id": "c-queued", "title": "Queued slice", "body": "", "held": True}]
+        out = snapmain.out(i)
+        parent = next(h for h in out["open"]["held"] if h["issue"] == 10)
+        self.assertEqual(parent["sliceCards"], [
+            {"card": "c-land", "state": "landed", "title": "Landed slice"},
+            {"card": "c-retry", "state": "waiting", "now": "c-retry-2", "title": "Retried slice"},
+            {"card": "c-queued", "state": "waiting", "title": "Queued slice"},
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

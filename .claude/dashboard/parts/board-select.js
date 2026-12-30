@@ -100,6 +100,7 @@
       return kinds(x).includes('you') ? 'not built itself' : 'not held by you';
     }
     if (what === 'hold') return (r.card ? x.held !== true : r.col === 'queue' || waitsOnly(x)) ? null : 'already held';
+    if (what === 'retry') return null;
     // Depends on… and Close issue (ns is empty): a card with no GitHub issue has no issue to write to or to close.
     if (r.card) return 'no GitHub issue';
     return ns.includes(x.issue) ? 'cannot depend on itself' : null;
@@ -292,9 +293,10 @@
       const targets = new Map();
       for (const k of parts.picked) {
         const p = all.get(k);
-        if (!p.card || num(p.card.issue) === null) continue;
-        if (what === 'retry' ? p.state === 'blocked' : later.movesOf(p.card, p.col).mine) {
-          targets.set(k, { x: p.card, col: p.col });
+        const isCard = Boolean(p.isCard || (p.card && !(num(p.card.issue) > 0) && typeof p.card.card === 'string' && p.card.card));
+        if (!p.card || (!isCard && !(num(p.card.issue) > 0))) continue;
+        if (what === 'retry' ? p.state === 'blocked' : isCard ? p.card.held === true : later.movesOf(p.card, p.col).mine) {
+          targets.set(k, { x: p.card, col: p.col, card: isCard });
         }
       }
       const n = targets.size, ids = [...targets.keys()].join(',');

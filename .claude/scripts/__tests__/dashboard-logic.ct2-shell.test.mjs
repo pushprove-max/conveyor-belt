@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const ctx = { window: { DASH_BENCH_PAGES: [] }, URL };  // the Benchmarks views come from panels/index.js, loaded before it
-for (const file of ['ct-shell-heals.js', 'ct-shell-rules.js']) {
+for (const file of ['ct-shell-heals.js', 'ct-shell-figures.js', 'ct-shell-rules.js']) {
   vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8'), ctx);
 }
 const CT = ctx.window.CT_SHELL;
@@ -616,4 +616,13 @@ test('badges, healthCounts and healthSaid distinguish Health warnings from fault
   assert.equal(CT.healthSaid(1, 1), '1 Health fault, 1 warning');
   assert.equal(CT.healthSaid(2, 3), '2 Health faults, 3 warnings');
   assert.equal(CT.healthSaid(0, 0), '');
+});
+
+// Bug it catches (#4583): FIGURES.queue had no umbrellas count, so the Umbrellas tab omitted both GitHub parents and
+// split-into-cards issues from open.held[].sliceCards.
+test('subFigures queue.umbrellas counts GitHub parents and deduplicated split-into-cards issues', () => {
+  const read = (board) => (id) => (id === 'board' ? board : null);
+  assert.equal(CT.subFigures('queue', { read: read({ open: { umbrellas: [{ issue: 40 }], held: [{ issue: 40, sliceCards: [{ card: 'a' }] }, { issue: 4564, sliceCards: [{ card: 'b' }] }, { issue: 4565, sliceCards: [] }, { issue: 4566 }] } }), count: () => null }).umbrellas, '2');
+  assert.equal(CT.subFigures('queue', { read: read({ open: { umbrellas: null, held: [{ issue: 4564, sliceCards: [{ card: 'b' }] }] } }), count: () => null }).umbrellas, '1');
+  assert.equal(CT.subFigures('queue', { read: read({ open: { umbrellas: null, held: null } }), count: () => null }).umbrellas, undefined);
 });

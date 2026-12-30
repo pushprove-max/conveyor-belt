@@ -404,8 +404,8 @@
     if (k('split')) return 'split';
     if (sets.belt.has(issue)) return 'building';
     if (sets.blocked.has(issue)) return 'blocked';
-    // Its card landed while push is off: done, waiting for the push, not open work.
-    if (card && card.notPushed === true) return 'landed';
+    // Its card landed while push is off or is in a push: done, waiting for the push, not open work.
+    if ((card && card.notPushed === true) || sets.landedBelt?.has(issue)) return 'landed';
     if (sets.mine.has(issue)) {
       if (split || sets.planHeld.has(issue)) return 'parents';
       return window.DASH_REASONS.holdOrigin(you, sets.handHeld.has(issue));
@@ -427,7 +427,8 @@
     const held = new Map(list(d.open.held).map((x) => [x.issue, x]));
     const mine = new Set(c ? list(c.held) : list(d.open.held).filter((x) => list(x.reasons).some((r) => r && r.kind === 'you')).map((x) => x.issue));
     const q = list(d.queue).map((x) => x.issue), belt = new Set(list(d.onBelt)), blocked = new Set(list(d.blocked).map((x) => x.issue));
-    const splitting = new Set(list(d.splitting)), sets = { belt, blocked, mine, handHeld: new Set(list(c?.handHeld)), planHeld: new Set(list(c?.planHeld)) };
+    const landedBelt = new Set(list(d.beltSteps).filter((x) => x && x.landed === true).map((x) => x.issue));
+    const splitting = new Set(list(d.splitting)), sets = { belt, landedBelt, blocked, mine, handHeld: new Set(list(c?.handHeld)), planHeld: new Set(list(c?.planHeld)) };
     const holdOf = (issue, you) => {
       const h0 = held.get(issue) || {};
       const split = splitting.has(issue) || list(h0.umbrella).some((n) => num(n) !== null) || list(h0.sliceCards).some((c) => c && typeof c.card === 'string');
