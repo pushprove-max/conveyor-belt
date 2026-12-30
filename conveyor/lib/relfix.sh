@@ -420,13 +420,27 @@ pausefixes() { # <the release record file> <the open issues, by the text of the 
     | ($ys[0] | map(select(fix and (.number | IN($held[]) | not)) | .state = "OPEN") | relfixlist($v; $s; ""; $lines; [$ta[0][] | select(fix)]; []))
     | map(select(.state == "open")) | {issues: ([.[].issue | numbers] | unique), cards: ([.[] | (.ids // [])[] | strings] | unique)}' "$1"
 }
-# Issue numbers of landed split fixes whose commit is missing from .held (all when .held.head is null).
+# Issue numbers of landed split fixes with a commit missing from the current remote head (relhead(), lib/push.sh;
+# all when .held.head is null). Fails if the remote head cannot be read.
 relheldsplits() { # <run json> <card records>
-  jq -sc --argjson r "$1" '($r.held | if type == "object" and .reason == "commit" then . else null end) as $h
-    | ($r.fixes // [] | map(select(.issue != null and has("ids") and .state == "landed"))) as $sf
-    | if $h == null or $sf == [] then [] elif $h.head == null then $sf | map(.issue) else ($h.missing // []) as $m
-      | (map(select(.step == "landed" and ((.sha // "") == "" or ((.sha // "") | IN($m[])))) | .card) | unique) as $mc
-      | $sf | map(select(any(.ids[]; IN($mc[]))) | .issue) end' <<<"$2"
+  local sf hd='' pairs sha card miss=''
+  sf=$(jq -c '(.held | if type == "object" and .reason == "commit" then . else null end) as $h
+    | (.fixes // [] | map(select(.issue != null and has("ids") and .state == "landed"))) as $sf
+    | if $h == null or $sf == [] then {state: "none"} elif $h.head == null then {state: "all", issues: ($sf | map(.issue))} else {state: "check", fixes: $sf} end' <<<"$1") || return 1
+  case $(jq -r .state <<<"$sf") in
+    none) printf '[]\n'; return 0 ;;
+    all) jq -c .issues <<<"$sf"; return 0 ;;
+  esac
+  declare -F relhead > /dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/push.sh" || return 1
+  hd=$(relhead) && [ -n "$hd" ] || return 1
+  pairs=$(jq -r --argjson sf "$sf" '($sf.fixes | map(.ids[]) | unique) as $k | select(.step == "landed" and (.card | IN($k[]))) | "\(.card)\t\(.sha // "")"' <<<"$2") || return 1
+  while IFS=$'\t' read -r card sha; do
+    [ -n "$card" ] || continue
+    [ -n "$sha" ] && git merge-base --is-ancestor "$sha" "$hd" 2>/dev/null && continue
+    miss+=$card$'\n'
+  done <<<"$pairs"
+  jq -cn --argjson sf "$sf" --arg m "$miss" '($m | split("\n") | map(select(. != "")) | unique) as $mc
+    | $sf.fixes | map(select(any(.ids[]; IN($mc[]))) | .issue)'
 }
 # Drop split promotion for candidates whose GitHub-issue or slice-card parts were retried (neither in retried.jsonl nor
 # in archive/retried-*.jsonl.gz), keeping rejected entries closed only when .split.keep says they pass the date filter.

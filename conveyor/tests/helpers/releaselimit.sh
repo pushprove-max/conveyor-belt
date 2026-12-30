@@ -37,6 +37,35 @@ rlyes() {
   jq -c --arg n "$1" --argjson v "$v" '.startSeen = (.startSeen + [$n | tonumber] | unique) | .released[$n] = $v' "$ST/control.json" > "$STUB/c.new" \
     && mv "$STUB/c.new" "$ST/control.json" || fail "the control fixture could not be made"
 }
+# RLFIXGO: fx_in snippet running relfixes() with release-run stubbed to record its arguments in $STUB/release-run.
+RLFIXGO='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+# rlsplitlines <records json>: append card record lines to cards.jsonl with default token/result/sha/reason fields.
+rlsplitlines() {
+  jq -cn --argjson recs "$1" 'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .; $recs[] | line' \
+    >> "$ST/cards.jsonl" || fail "could not write split card records"
+}
+# rlsplitfx <issue> <time> <part-ids json> <tacards json> [part-recs json] [run jq] [extra issues json]:
+# shared split release-fix fixture (issue, TACARDS, split/closed/part card records, release record).
+rlsplitfx() {
+  local n=$1 tm=$2 pc=$3 ta=$4 recs=${5:-[]} rjq=${6:-} ex=${7:-} iss
+  [ -n "$rjq" ] || rjq=".fixes = [{issue: $n, state: \"open\"}]"
+  iss=$(rlfix "$n" CLOSED | jq -c --arg t "$tm" '.createdAt = $t') || fail "could not build split issue #$n"
+  if [ -n "$ex" ]; then
+    setup "$(jq -cs '[.[0]] + (.[1] | if type == "array" then . else [.] end)' <<<"$iss"$'\n'"$ex")"
+  else
+    setup "[$iss]"
+  fi
+  mkdir -p "$ST/testactions" && jq -n --argjson cards "$ta" '{cards: $cards}' > "$ST/testactions/cards.json" \
+    || fail "could not write TACARDS"
+  jq -cn --argjson n "$n" --arg tm "$tm" --argjson pc "$pc" --argjson recs "$recs" \
+    'def line: {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .;
+     ({card: "c\($n)", issue: $n, step: "picked", time: $tm},
+      {card: "c\($n)", issue: $n, step: "split", result: "split", time: ($tm | sub(":00Z$"; ":01Z")),
+       split: {hash: "h", mode: "on", size: {areas: 1, chars: 1, doneWhen: 1, files: 1}, verdict: "split", why: "parts", cards: $pc, filed: []}},
+      {card: "c\($n)", issue: $n, step: "closed", time: ($tm | sub(":00Z$"; ":02Z"))},
+      $recs[]) | line' >> "$ST/cards.jsonl" || fail "could not write split card records"
+  rlrun "$rjq"
+}
 # rlfufix: fixture for landed release fixes (#20 and TACARDS x1/y1) with unheld follow-ups (#30, b), held follow-ups
 # (#32, b2), and unrelated queued work (#5, #31, a, o); sets RLFU_B to follow-up card b's id.
 rlfufix() {

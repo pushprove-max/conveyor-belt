@@ -725,10 +725,8 @@ relstopwaiting() { # [<version> | <since>]
     echo "conveyor: release-run stop: the release run of $v no longer waits on $c (it started again, or another run began); nothing stopped" >&2; return 1
   fi
   if [ $rc = 0 ] && jq -e '.state == "failed" and (.held | type == "object" and .reason == "commit") and any(.fixes[]?; .issue != null and has("ids") and .state == "landed")' <<<"$lr" > /dev/null 2>&1; then
-    if jq -e '.held.head == null' <<<"$lr" > /dev/null 2>&1; then
-      hs=$(jq -c '[.fixes[] | select(.issue != null and has("ids") and .state == "landed") | .issue]' <<<"$lr") || rc=1
-    elif cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs 2>/dev/null); then
-      hs=$(relheldsplits "$lr" "$ce"$'\n'"$cs") || rc=1
+    if cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs 2>/dev/null); then
+      hs=$(relheldsplits "$lr" "$ce"$'\n'"$cs") || { exec {lk}>&-; echo "conveyor: release-run stop: could not check held split fixes for release $v; nothing stopped" >&2; return 1; }
     else
       exec {lk}>&-
       echo "conveyor: release-run stop: could not read card records to check held split fixes for release $v; nothing stopped" >&2; return 1
@@ -812,7 +810,7 @@ RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\
   def splitlanded($c; $t; $s; $off): splitparts($c; $t) as $sp | splitlands($sp; $c) as $l
     | select(all($sp.parts[]; any(.ids[]; IN($l[].card))) and all($sp.filed[]; IN($l[].issue)))
     | select(all($c[] | select(ispart($sp));
-        (.step | IN("closed", "grown", "split") | not) and (.step != "landed" or (.sha // "") != "")))
+        (.step | IN("closed", "split") | not) and (.step != "grown" or .result == "kept") and (.step != "landed" or (.sha // "") != "")))
     | splitkept($sp; $l; $off) as $kept | select(any($kept[]; (.time // "") > $s))
     | {ids: ($kept | map(.card) | unique), time: $sp.time, filed: $sp.filed, cards: $sp.cards};
   def relfixentries($v; $s; $n; $c; $t; $p; $live; $off; sp): ($c | map(select(.step == "landed") | .issue)) as $landed
