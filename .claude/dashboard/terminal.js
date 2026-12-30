@@ -849,7 +849,6 @@
       applyPendingOpen: maybeApplyPendingOpen,
       openNewModal: (spec) => termModals.openNewModal(spec),
       openUnlockModal: () => termModals.openUnlockModal(),
-      openRename: (sessionId, opener) => termRename.open(sessionId, opener),
     },
   });
   termUi = window.DASH_TERM_UI.createTermUi({
@@ -914,7 +913,7 @@
       mountAndConnectEntry,
       reconnectIfIdle,
       openRename: (id, opener) => termRename.open(id, opener),
-      closeOtherMenus: () => { if (termDesktop) termDesktop.closeMenus(); },
+      closeOtherMenus: () => { if (termDesktop) termDesktop.closeMenus(); if (termRename) termRename.close(false); },
     },
   });
   termPulse = window.DASH_TERM_PULSE.createTermPulse({

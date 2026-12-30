@@ -7997,6 +7997,53 @@ test('split-pane rename invalidates an in-flight request when opening rename for
   }
 });
 
+// Bug it catches (#4505 F3): clicking a split pane's .pane-act-menu stops pointerdown propagation so the
+// document outside-click handler never closes #rename-popover, and closeOtherMenus left it open covering
+// #pane-menu and intercepting the first Escape press.
+test('opening split pane menu closes rename popover so Escape closes the menu', async () => {
+  const sessions = [
+    { id: 's-m1', cli: 'claude', label: 'pane one' },
+    { id: 's-m2', cli: 'codex', label: 'pane two' },
+  ];
+  let ticketSeq = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map(s => ({ ...s })), targets: [], foremen: [] });
+      }
+      if (url === '/api/terms?state=1') return jsonResp({ sessions: sessions.map(s => ({ ...s })) });
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: `t-${++ticketSeq}` });
+      return jsonResp({});
+    },
+  });
+  try {
+    const { doc, w } = page;
+    doc.querySelector('.sitem[data-session-id="s-m1"] .sitem-sel').click();
+    await settle();
+    doc.getElementById('btn-split').click();
+    await settle();
+    const menuBtn1 = doc.querySelector('.pane[data-session-id="s-m1"] .pane-act-menu');
+    const menuBtn2 = doc.querySelector('.pane[data-session-id="s-m2"] .pane-act-menu');
+    menuBtn1.click();
+    doc.getElementById('pane-menu-rename').click();
+    assert.equal(doc.getElementById('rename-popover').hidden, false);
+
+    // Match real browser event order: pointerdown is stopped by terminal-split.js before click opens #pane-menu.
+    menuBtn2.dispatchEvent(new w.Event('pointerdown', { bubbles: true }));
+    menuBtn2.click();
+    assert.equal(doc.getElementById('rename-popover').hidden, true);
+    assert.equal(doc.getElementById('pane-menu').hidden, false);
+    assert.equal(doc.activeElement, doc.getElementById('pane-menu-rename'));
+
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(doc.getElementById('pane-menu').hidden, true);
+    assert.equal(doc.activeElement, menuBtn2);
+  } finally {
+    page.close();
+  }
+});
+
 // Bug it catches (#4505 E11): zooming one split pane hid the other pane while state.splitIds still listed both,
 // so activityPoll cleared the hidden pane's finished-turn .unread-pip.
 test('split-pane zoom keeps unread pip on hidden pane until restored', async () => {
