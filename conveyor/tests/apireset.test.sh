@@ -50,7 +50,7 @@ t_apiresetp2cold() {
   # stub: a resumed session hits the usage limit, as Claude Code ends one; any other ends well
   echo 'case " $* " in *" --resume "*) cat "$STUB/limit.json"; exit 1 ;; esac' > "$STUB/build"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  local clock='sleep() { [ "${FUNCNAME[1]}" = apirun ] || { command sleep "$@"; return; }; echo wait >> "$T/$CASE/waits"; rm -f "$FXWT.warm"; }; ' # sleep: the backoff of apirun() waits no time; any other wait is the engine's own, passed on
+  local clock='sleep() { case ${FUNCNAME[1]} in apirun) echo wait >> "$T/$CASE/waits"; rm -f "$FXWT.warm" ;; apihold) rm -f "$ACCTSTATE" ;; *) command sleep "$@" ;; esac; }; ' # sleep: the backoff of apirun() waits no time, and apihold() skips the 15m cooldown in account-state.json; any other wait is the engine's own
   # shellcheck disable=SC2016 # expanded in the engine shell
   fx_in "$clock"': > "$FXWT.p2warm"; : > "$FXWT.warm"; fixresume() { [ ! -e "$FXWT.warm" ] || echo s-warm; }
     session "$FXWT" "Fix the findings." fix fix > "$T/$CASE/fix"; echo "rc=$?"; [ ! -e "$FXWT.p2cold" ] || echo p2cold'
@@ -71,4 +71,262 @@ t_apiresetcopy() {
     apiuntil 1 || echo gone'
   [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "$r" ] \
     || fail "an ordinary 429 did not copy APIERR's reset to APIRESET before an old single-number write overwrote APIERR (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: limitreset() ignored Codex local-time reset strings and rolled undated times by +86400s (wrong across
+# DST boundaries), and missing/unparseable reset text left no bounded escalating cooldown (15m -> 30m -> 60m).
+t_limitresetcodex() {
+  local want_dated want_today want_dst
+  setup '[]'
+  want_dated=$(TZ=America/New_York date -d '2027-01-02 15:05' +%s)
+  want_today=$(TZ=America/New_York date -d '2026-03-07 15:05' +%s)
+  want_dst=$(TZ=America/New_York date -d '2026-03-08 15:05' +%s)
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'export TZ=America/New_York
+    echo "dated=$(limitreset "You'\''ve hit your usage limit. Try again at Jan 2nd, 2027 3:05 PM.")"
+    date() { case $1 in -d) command date "$@" ;; *) command date -d "2026-03-07 10:00" +%s ;; esac; }
+    echo "today=$(limitreset "or try again at 3:05 PM.")"
+    date() { case $1 in -d) command date "$@" ;; *) command date -d "2026-03-07 16:00" +%s ;; esac; }
+    echo "dst=$(limitreset "Try again at 3:05 PM.")"
+    echo "later=$(limitreset "Try again later.")"
+    date() { case $1 in -d) command date "$@" ;; *) echo 1772900000 ;; esac; }
+    acctmark codex "" limit 0; echo "c1=$(jq -r ".\"codex:\".until - 1772900000" "$ACCTSTATE") count=$(jq -r ".\"codex:\".count" "$ACCTSTATE")"
+    acctmark codex "" limit 0; echo "c2=$(jq -r ".\"codex:\".until - 1772900000" "$ACCTSTATE") count=$(jq -r ".\"codex:\".count" "$ACCTSTATE")"
+    acctmark codex "" limit 0; echo "c3=$(jq -r ".\"codex:\".until - 1772900000" "$ACCTSTATE") count=$(jq -r ".\"codex:\".count" "$ACCTSTATE")"
+    acctmark codex "" limit 0; echo "c4=$(jq -r ".\"codex:\".until - 1772900000" "$ACCTSTATE") count=$(jq -r ".\"codex:\".count" "$ACCTSTATE")"'
+  grep -qx "dated=$want_dated" "$T/$CASE/run.out" || fail "dated Codex reset mismatch (want $want_dated): $(cat "$T/$CASE/run.out")"
+  grep -qx "today=$want_today" "$T/$CASE/run.out" || fail "undated same-day Codex reset mismatch (want $want_today): $(cat "$T/$CASE/run.out")"
+  grep -qx "dst=$want_dst" "$T/$CASE/run.out" || fail "DST rollover Codex reset mismatch (want $want_dst): $(cat "$T/$CASE/run.out")"
+  grep -qx "later=" "$T/$CASE/run.out" || fail "Try again later. should return empty: $(cat "$T/$CASE/run.out")"
+  grep -qx "c1=900 count=1" "$T/$CASE/run.out" && grep -qx "c2=1800 count=2" "$T/$CASE/run.out" \
+    && grep -qx "c3=3600 count=3" "$T/$CASE/run.out" && grep -qx "c4=3600 count=4" "$T/$CASE/run.out" \
+    || fail "cooldown escalation did not follow 900->1800->3600->3600: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: concurrent acctmark() writes could shorten an existing future until for the same sig, a changed sig
+# kept a stale mark/count, symlinks on account-state.json or machine/ were followed, and corrupt JSON was silently wiped.
+t_acctstatelock() {
+  local r short
+  setup '[]'; r=$(($(date +%s) + 2 * 86400)); short=$(($(date +%s) + 600))
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'acctsig() { cat "$STUB/sig" 2>/dev/null; }
+    printf "1111111111111111\n" > "$STUB/sig"
+    flock() { command flock -n "$@" || { : > "$STUB/blocked"; ev_signal at; command flock "$@"; }; }
+    mv() { [ "${*: -1}" = "$ACCTSTATE" ] || { command mv "$@"; return; }; case ${who:-} in
+      first) ( who=second; acctmark claude second limit '"$short"' ) 7>&- & ev_wait at || return 1 ;;
+      second) [ -e "$STUB/blocked" ] || { ev_signal at; ev_wait firstdone; } || return 1 ;;
+    esac; command mv "$@" || return
+    case ${who:-} in first) [ -e "$STUB/blocked" ] || ev_signal firstdone ;; second) ev_signal seconddone ;; esac; }
+    who=first acctmark claude second limit '"$r"'; ev_wait seconddone
+    echo "mode=$(stat -c %a "$ACCTSTATE")"
+    jq -c ".\"claude:second\"" "$ACCTSTATE"
+    echo "same_active=$(acctfresh claude second && echo yes || echo no)"
+    printf "2222222222222222\n" > "$STUB/sig"
+    echo "changed_active=$(acctfresh claude second && echo yes || echo no)"
+    acctmark claude second limit 0
+    jq -c ".\"claude:second\" | {sig, count}" "$ACCTSTATE"
+    rm -f "$ACCTSTATE"; ln -s "$T/$CASE/target" "$ACCTSTATE"
+    acctmark claude second limit 0 2>"$T/$CASE/symerr"; echo "symrc=$?"
+    rm -f "$ACCTSTATE"; echo "not-json" > "$ACCTSTATE"
+    acctmark claude second limit 0 2>"$T/$CASE/baderr"; echo "badrc=$?"'
+  [ -e "$STUB/blocked" ] || fail "second concurrent acctmark did not wait on flock: $(cat "$T/$CASE/run.out")"
+  grep -qx 'mode=600' "$T/$CASE/run.out" || fail "account-state.json mode was not 600: $(cat "$T/$CASE/run.out")"
+  jq -Rne 'any(inputs | fromjson?; .until == '"$r"' and .sig == "1111111111111111" and .why == "limit")' "$T/$CASE/run.out" >/dev/null \
+    || fail "concurrent write shortened future until ($r): $(cat "$T/$CASE/run.out")"
+  grep -qx 'same_active=yes' "$T/$CASE/run.out" && grep -qx 'changed_active=no' "$T/$CASE/run.out" \
+    || fail "changed sig did not invalidate stale mark: $(cat "$T/$CASE/run.out")"
+  grep -qx '{"sig":"2222222222222222","count":1}' "$T/$CASE/run.out" \
+    || fail "changed sig did not reset count to 1: $(cat "$T/$CASE/run.out")"
+  grep -qx 'symrc=1' "$T/$CASE/run.out" && grep -q 'symlink' "$T/$CASE/symerr" \
+    || fail "symlinked account-state.json was not refused: $(cat "$T/$CASE/run.out" "$T/$CASE/symerr")"
+  grep -qx 'badrc=1' "$T/$CASE/run.out" && grep -q 'not a JSON object' "$T/$CASE/baderr" \
+    || fail "corrupt account-state.json was not rejected: $(cat "$T/$CASE/run.out" "$T/$CASE/baderr")"
+}
+
+# Bug it catches: a confirmed Claude subscription limit wrote project-wide APIERR and stalled Codex, OpenCode, and
+# Antigravity picks/sessions on the same host; ordinary 429/5xx must still use APIERR without marking account-state.json.
+t_acctstateisolate() {
+  local d hf
+  setup '[]'; tune '.tunables.apiPause = 0.02 | .tunables.live = 60'
+  G=$STUB sandboxstubs
+  mkdir -p "$T/$CASE/acct2"
+  printf '{"oauthAccount":{"emailAddress":"second@example.com"}}\n' > "$T/$CASE/acct2/.claude.json"
+  hf=$XDG_CONFIG_HOME/conveyor/host.json
+  mkdir -p "${hf%/*}"
+  if [ -e "$hf" ]; then jq -c --arg d "$T/$CASE/acct2" '.accounts = [{name: "second", configDir: $d}]' "$hf" > "$hf.new" && mv "$hf.new" "$hf"
+  else jq -cn --arg d "$T/$CASE/acct2" '{accounts: [{name: "second", configDir: $d}]}' > "$hf"; fi
+  jq -c '.rules.cardusd = 0 | .rules.issueusd = 0 | .account = "second"' "$ST/control.json" > "$ST/c.new" && mv "$ST/c.new" "$ST/control.json"
+  fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
+  d=$(TZ=America/New_York date -d '+2 days' '+%b %-d')
+  jq -cn --arg d "$d" '{type:"result",subtype:"success",is_error:true,num_turns:5,result:"You'\''ve hit your weekly limit · resets \($d), 2am (America/New_York)"}' > "$STUB/limit.json"
+  # stub: first Claude session hits subscription limit, second succeeds
+  echo '[ -e "$STUB/hit" ] || { : > "$STUB/hit"; cat "$STUB/limit.json"; exit 1; }' > "$STUB/build"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  local skip='sleep() { [ "${FUNCNAME[1]}" != apirun ] || return 0; command sleep "$@"; }; ' # sleep: skip apirun backoff; pass other waits through
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in "$skip"'ACCT=second
+    ctlread >/dev/null 2>&1 || :
+    ( apihold() { echo "apihold=${5:-}:${6:-}"; }; session "$FXWT" "Build." build builder > "$T/$CASE/s.out" 2>&1 || true )
+    echo "apierr=$([ -e "$APIERR" ] && echo yes || echo no)"
+    echo "mode=$(stat -c %a "$ACCTSTATE")"
+    jq -c ".\"claude:second\"" "$ACCTSTATE"
+    c_cl=$(jq -c ".account = \"second\" | .model = {cli:\"claude\",model:\"claude-opus-5-5\"}" "$ST/control.json")
+    c_def=$(jq -c "del(.account) | .model = {cli:\"claude\",model:\"claude-opus-5-5\"}" "$ST/control.json")
+    c_cx=$(jq -c ".model = {cli:\"codex\",model:\"cx-1\"}" "$ST/control.json")
+    c_oc=$(jq -c ".model = {cli:\"opencode\",model:\"opencode:p/m\"}" "$ST/control.json")
+    c_ag=$(jq -c ".model = {cli:\"antigravity\",model:\"gem-1\"}" "$ST/control.json")
+    echo "blk_cl2=$(acctseatblocked "$c_cl" && echo yes || echo no)"
+    echo "blk_cldef=$(acctseatblocked "$c_def" && echo yes || echo no)"
+    echo "blk_cx=$(acctseatblocked "$c_cx" && echo yes || echo no)"
+    echo "blk_oc=$(acctseatblocked "$c_oc" && echo yes || echo no)"
+    echo "blk_ag=$(acctseatblocked "$c_ag" && echo yes || echo no)"
+    healsonce() { return 0; }; ghwait() { return 1; }; issuesaved() { issues="[]"; return 0; }; nowclosed() { return 0; }; turnsay() { return 0; }; slotupdate() { return 0; }
+    cap=1 building=0 inuse=0 running=0 old="" due="" nopack="" nocli="" mhold="" bhold="" now=running guard="" issueafter="" issueseen="{}"
+    ctl="$c_cl"; turneligible; echo "elig_cl2=${asking:-no}/${waits:-no}"
+    ctl="$c_cx"; waits=""; turneligible; echo "elig_cx=${asking:-no}/${waits:-no}"
+    apihold "$FXWT" build "$FXWT.out" 0 codex "" && echo "hold_cx=ok"
+    ( sleep() { echo "hold_cl_sleep=yes"; exit 0; }; apihold "$FXWT" build "$FXWT.out" 0 claude second ) # sleep: observe apihold sleep without waiting
+    rm -f "$ACCTSTATE" "$APIERR" "$APIRESET"
+    echo "{\"type\":\"error\",\"message\":\"API Error: 429 rate limited\"}" > "$STUB/e429"
+    echo "{\"type\":\"error\",\"message\":\"last status: 503\"}" > "$STUB/e503"
+    session1() { : > "$FXWT.out.codex"; : > "$FXWT.err"; cat "$STUB/e429" > "$FXWT.out"; echo "{\"cli\":\"codex\"}" > "$FXWT.spent"; return 1; }
+    apitries "$FXWT" build "$FXWT.out" session1 "$FXWT" "Build." > /dev/null 2>&1 || true
+    echo "o429_api=$([ -e "$APIERR" ] && echo yes || echo no) o429_acct=$([ -e "$ACCTSTATE" ] && echo yes || echo no)"
+    rm -f "$APIERR" "$APIRESET"
+    session1() { : > "$FXWT.out.codex"; : > "$FXWT.err"; cat "$STUB/e503" > "$FXWT.out"; echo "{\"cli\":\"codex\"}" > "$FXWT.spent"; return 1; }
+    apitries "$FXWT" build "$FXWT.out" session1 "$FXWT" "Build." > /dev/null 2>&1 || true
+    echo "o503_api=$([ -e "$APIERR" ] && echo yes || echo no) o503_acct=$([ -e "$ACCTSTATE" ] && echo yes || echo no)"'
+  grep -qx 'apierr=no' "$T/$CASE/run.out" || fail "confirmed Claude limit wrote APIERR: $(cat "$T/$CASE/run.out")"
+  grep -qx 'mode=600' "$T/$CASE/run.out" || fail "account-state.json mode was not 600: $(cat "$T/$CASE/run.out")"
+  jq -Rne 'any(inputs | fromjson?; .why == "limit" and (.sig | test("^[0-9a-f]{16}$")) and .count == 1)' "$T/$CASE/run.out" >/dev/null \
+    || fail "account-state.json missing valid claude:second entry: $(cat "$T/$CASE/run.out")"
+  grep -qx 'blk_cl2=yes' "$T/$CASE/run.out" && grep -qx 'blk_cldef=no' "$T/$CASE/run.out" \
+    && grep -qx 'blk_cx=no' "$T/$CASE/run.out" && grep -qx 'blk_oc=no' "$T/$CASE/run.out" && grep -qx 'blk_ag=no' "$T/$CASE/run.out" \
+    || fail "account isolation failed across CLIs/accounts: $(cat "$T/$CASE/run.out")"
+  grep -qx 'elig_cl2=no/1' "$T/$CASE/run.out" && grep -qx 'elig_cx=1/no' "$T/$CASE/run.out" \
+    || fail "turneligible did not isolate limited Claude from Codex: $(cat "$T/$CASE/run.out")"
+  grep -qx 'hold_cx=ok' "$T/$CASE/run.out" && grep -qx 'hold_cl_sleep=yes' "$T/$CASE/run.out" \
+    || fail "apihold did not isolate limited Claude from Codex: $(cat "$T/$CASE/run.out")"
+  grep -qx 'o429_api=yes o429_acct=no' "$T/$CASE/run.out" && grep -qx 'o503_api=yes o503_acct=no' "$T/$CASE/run.out" \
+    || fail "ordinary 429/503 did not stay on APIERR without account-state.json: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: model-specific Codex "usage limit for <limit_name>" quarantined the whole account, and usage-endpoint
+# 429 / idle probe 401 backoffs must stay in XDG_CACHE_HOME/conveyor/accounts/ without touching account-state.json.
+t_codexmodellimit() {
+  setup '[]'; tune '.tunables.apiPause = 0.02'
+  fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  local skip='sleep() { [ "${FUNCNAME[1]}" != apirun ] || return 0; command sleep "$@"; }; ' # sleep: skip apirun backoff; pass other waits through
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in "$skip"'rm -f "$ACCTSTATE" "$APIERR" "$APIRESET"
+    echo "{\"type\":\"error\",\"message\":\"You'\''ve hit your usage limit for gpt-5.2-codex. Try again at 3:05 PM.\"}" > "$STUB/modlim"
+    echo "{\"type\":\"error\",\"message\":\"last status: 429 Too Many Requests: usage limit for codex_spark\"}" > "$STUB/modlim429"
+    sub1=$(jq -rRn --argjson codex true --arg e "" "$APISUB" "$STUB/modlim")
+    sub2=$(jq -rRn --argjson codex true --arg e "" "$APISUB" "$STUB/modlim429")
+    echo "sub1=$sub1 sub2=$sub2"
+    session1() { : > "$FXWT.out.codex"; : > "$FXWT.err"; cat "$STUB/modlim429" > "$FXWT.out"; echo "{\"cli\":\"codex\"}" > "$FXWT.spent"; return 1; }
+    apitries "$FXWT" build "$FXWT.out" session1 "$FXWT" "Build." > /dev/null 2>&1 || true
+    echo "modlim_api=$([ -e "$APIERR" ] && echo yes || echo no) modlim_acct=$([ -e "$ACCTSTATE" ] && echo yes || echo no)"'
+  grep -qx 'sub1= sub2=' "$T/$CASE/run.out" && grep -qx 'modlim_api=yes modlim_acct=no' "$T/$CASE/run.out" \
+    || fail "model-specific Codex limit quarantined whole account or was not read: $(cat "$T/$CASE/run.out")"
+  # Verify usage-endpoint 429 and 401 probe backoffs stay under cache dir and never write account-state.json.
+  local pycfg=$T/$CASE/pycfg pycache=$T/$CASE/pycache
+  mkdir -p "$pycfg/conveyor/machine" "$pycache/conveyor/accounts"
+  XDG_CONFIG_HOME=$pycfg XDG_CACHE_HOME=$pycache python3 - "$SRC/../.claude/scripts" <<'PY' || fail "usage probe 429/401 wrote account-state.json"
+import os, sys, time
+sys.path.insert(0, sys.argv[1])
+import dashboard_limit_usage as u
+cache = os.path.join(u.accounts_cache(), "default.json")
+u.note(cache, {}, time.time(), None, u.RATE_LIMITED + "; retry after 60 s", email_sig="aaaa1111bbbb2222")
+u.note(cache, {}, time.time(), None, "HTTP 401", email_sig="aaaa1111bbbb2222")
+acct_state = os.path.join(os.environ["XDG_CONFIG_HOME"], "conveyor", "machine", "account-state.json")
+assert os.path.exists(cache), "probe cache file was not written"
+assert not os.path.exists(acct_state), "usage probe wrote account-state.json"
+PY
+}
+
+# Bug it catches (E1, E2, E5): commands that source lib/pick.sh without lib/session.sh (conveyor.sh pick --dry) hit
+# "acctseatblocked: command not found" and failed open; pickrequest() skipped cardheld() when guard and guard5h were
+# null; turneligible() and turnpicks() stalled per-card Codex/OpenCode/Antigravity seats on a limited default Claude.
+t_acctstatepick() {
+  local future out err
+  setup "$(jq -cs . <(issue 10 2026-01-01 P1) <(issue 11 2026-01-02 P2))"
+  future=$(($(date +%s) + 86400))
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'acctmark claude "" limit '"$future"
+  [ "$RC" = 0 ] || fail "could not mark claude: in account-state.json (exit $RC): $(cat "$T/$CASE/run.out")"
+  # E1 + E2 (guard: null): default codex, #11 per-card claude (limited) must be held by real pick --dry with no stderr error.
+  jq -c '.guard = null | .guard5h = null | .model = {cli:"codex",model:"cx-1"} | .cards = {"11":{"builder":{"cli":"claude","model":"claude-opus-5-5"}}}' \
+    "$ST/control.json" > "$ST/c.new" && mv "$ST/c.new" "$ST/control.json"
+  out=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST" 2>"$T/$CASE/dry1.err") || fail "pick --dry failed: $(cat "$T/$CASE/dry1.err")"
+  err=$(<"$T/$CASE/dry1.err")
+  [ -z "$err" ] && [ "$out" = 10 ] || fail "pick --dry with guard:null and per-card limited Claude printed '$out' err='$err', want '10'"
+  jq -c '[.[] | select(.number == 11)]' "$STUB/issues.json" > "$STUB/only11.json"
+  out=$(loop pick --dry --issues "$STUB/only11.json" --state "$ST" 2>"$T/$CASE/dry2.err") || fail "pick --dry only11 failed: $(cat "$T/$CASE/dry2.err")"
+  [ ! -s "$T/$CASE/dry2.err" ] && [ -z "$out" ] || fail "pick --dry did not hold per-card limited Claude (#11) with guard:null: '$out' $(cat "$T/$CASE/dry2.err")"
+  # E2 (default limited, per-card codex): default claude (limited), guard 98, #11 per-card codex must be picked.
+  jq -c '.guard = 98 | .guard5h = null | .model = {cli:"claude",model:"claude-opus-5-5"} | .cards = {"11":{"builder":{"cli":"codex","model":"cx-1"}}}' \
+    "$ST/control.json" > "$ST/c.new" && mv "$ST/c.new" "$ST/control.json"
+  out=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST" 2>"$T/$CASE/dry3.err") || fail "pick --dry per-card codex failed: $(cat "$T/$CASE/dry3.err")"
+  [ ! -s "$T/$CASE/dry3.err" ] && [ "$out" = 11 ] || fail "pick --dry did not pick per-card Codex (#11) when default Claude is limited: '$out' $(cat "$T/$CASE/dry3.err")"
+  jq -c '[.[] | select(.number == 10)]' "$STUB/issues.json" > "$STUB/only10.json"
+  out=$(loop pick --dry --issues "$STUB/only10.json" --state "$ST" 2>"$T/$CASE/dry4.err") || fail "pick --dry only10 failed: $(cat "$T/$CASE/dry4.err")"
+  [ ! -s "$T/$CASE/dry4.err" ] && [ -z "$out" ] || fail "pick --dry did not hold default-Claude issue (#10) when Claude is limited: '$out' $(cat "$T/$CASE/dry4.err")"
+  # E2 + E5: turneligible() and turnpicks() proceed for per-card Codex override and stop with waits/api when none exists.
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'healsonce() { return 0; }; ghwait() { return 1; }; issuesaved() { issues=$(<"$STUB/issues.json"); return 0; }
+    nowclosed() { return 0; }; turnsay() { return 0; }; slotupdate() { return 0; }; cardsbusy() { inuse=0; return 0; }
+    stdbkeeps() { return 0; }; relunder() { return 1; }
+    cap=2 building=0 inuse=0 running=0 lim="" old="" due="" nopack="" nocli="" mhold="" bhold="" now=running guard="" issueafter="" issueseen="{}" CAP0=2
+    ctl=$(jq -c . "$ST/control.json")
+    issues=$(<"$STUB/issues.json")
+    turneligible; echo "elig_ov=${asking:-no}/${waits:-no}"
+    tries=0; turnpicked() { tries=$((tries + 1)); [ "$tries" = 1 ] && return 0 || { TURNWHY=empty; return 1; }; }
+    TURNEND=""; turnpicks; echo "tp_ov=${TURNEND:-none}:$tries"
+    jq -c ".cards = {}" "$ST/control.json" > "$ST/c.new" && mv "$ST/c.new" "$ST/control.json"
+    ctl=$(jq -c . "$ST/control.json"); waits=""; asking=""; issues="[]"
+    turneligible; echo "elig_no=${asking:-no}/${waits:-no}"
+    tries=0; TURNEND=""
+    turnpicks; echo "tp_no=${TURNEND:-none}:$tries"'
+  grep -qx 'elig_ov=1/no' "$T/$CASE/run.out" && grep -qx 'tp_ov=empty:2' "$T/$CASE/run.out" \
+    || fail "turneligible/turnpicks stalled per-card Codex override on limited default Claude: $(cat "$T/$CASE/run.out")"
+  grep -qx 'elig_no=no/1' "$T/$CASE/run.out" && grep -qx 'tp_no=api:1' "$T/$CASE/run.out" \
+    || fail "turneligible/turnpicks did not stop when no unblocked override exists: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (E3): apihold() and apirun() ignored proxyroute(), so a subscription limit in account-state.json
+# blocked proxy-routed builds/reviews and a proxy error matching SUBLIMIT quarantined the subscription account.
+t_acctstateproxy() {
+  local future hf
+  setup '[]'; tune '.tunables.apiPause = 0.02'
+  future=$(($(date +%s) + 86400))
+  fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
+  hf=$XDG_CONFIG_HOME/conveyor/host.json; mkdir -p "${hf%/*}"
+  jq -cn '{claudeProxy:{kind:"api",baseUrl:"https://api.example.com",roles:{builder:"proxy",reviewer:"proxy"}}}' > "$hf"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  local skip='sleep() { case ${FUNCNAME[1]} in apirun) return 0 ;; apihold) echo "slept=${PROXY_ROLE:-builder}"; exit 0 ;; *) command sleep "$@" ;; esac; }; ' # sleep: skip apirun backoff and record apihold waits without sleeping
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in "$skip"'acctmark claude "" limit '"$future"'
+    ( apihold "$FXWT" build "$FXWT.out" 0 claude "" && echo "px_build=ok" )
+    ( PROXY_ROLE=reviewer apihold "$FXWT" review "$FXWT.out" 0 claude "" && echo "px_rev=ok" )
+    rm -f "$ACCTSTATE" "$APIERR" "$APIRESET"
+    jq -cn "{type:\"result\",subtype:\"success\",is_error:true,num_turns:1,result:\"You'\''ve hit your weekly limit\"}" > "$STUB/pxlim.json"
+    session1() { : > "$FXWT.err"; cat "$STUB/pxlim.json" > "$FXWT.out"; echo "{\"cli\":\"claude\",\"route\":\"proxy\"}" > "$FXWT.spent"; return 1; }
+    apitries "$FXWT" build "$FXWT.out" session1 "$FXWT" "Build." > /dev/null 2>&1 || true
+    echo "px_api=$([ -e "$APIERR" ] && echo yes || echo no) px_acct=$([ -e "$ACCTSTATE" ] && echo yes || echo no)"
+    jq -cn "{claudeProxy:{kind:\"api\",baseUrl:\"https://api.example.com\",roles:{builder:\"fallback\",reviewer:\"subscription\"}}}" > "$HOST"
+    rm -f "$ACCTSTATE" "$APIERR" "$APIRESET"
+    apitries "$FXWT" build "$FXWT.out" session1 "$FXWT" "Build." > /dev/null 2>&1 || true
+    echo "fb_api=$([ -e "$APIERR" ] && echo yes || echo no) fb_acct=$([ -e "$ACCTSTATE" ] && echo yes || echo no)"
+    acctmark claude "" limit '"$future"'
+    ( apihold "$FXWT" build "$FXWT.out" 0 claude "" )'
+  grep -qx 'px_build=ok' "$T/$CASE/run.out" && grep -qx 'px_rev=ok' "$T/$CASE/run.out" \
+    || fail "apihold blocked proxy-routed build or review on subscription limit: $(cat "$T/$CASE/run.out")"
+  grep -qx 'px_api=yes px_acct=no' "$T/$CASE/run.out" \
+    || fail "proxy SUBLIMIT error quarantined subscription account instead of APIERR: $(cat "$T/$CASE/run.out")"
+  grep -qx 'fb_api=yes fb_acct=no' "$T/$CASE/run.out" \
+    || fail "fallback-proxy SUBLIMIT error (spent route=proxy) quarantined subscription account: $(cat "$T/$CASE/run.out")"
+  grep -qx 'slept=builder' "$T/$CASE/run.out" \
+    || fail "subscription-route build did not wait in apihold: $(cat "$T/$CASE/run.out")"
 }

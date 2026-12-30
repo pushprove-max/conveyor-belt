@@ -275,10 +275,9 @@ t_cliexitrevagy() { ce_table review agy; }
 
 # Bug: a Claude fix session that hit the account's usage limit ended on exit 1 with the result "You've hit your weekly
 # limit · resets ..." (the CLI's rate_limit error, no "API Error: 429" in its words), which APIERROR (lib/session.sh)
-# did not read as a refusal: the card blocked at once with "fix: session failed (exit 1)", and the loop went on
-# starting sessions into the same limit. The try that hit the limit must wait for the reset it names, and the queue
-# too. Bug 2: another card's ordinary 429, in that wait, wrote its five-minute mark over the reset's (apimark()), so
-# the queue and the retry went on before the reset.
+# did not read as a refusal: the card blocked at once with "fix: session failed (exit 1)". Now a confirmed Claude
+# subscription limit must record claude:<name> in account-state.json (mode 0600), wait for that reset on retry, and
+# leave project-wide APIERR/APIRESET unset so unrelated CLIs keep running.
 t_cliexitlimitclaude() {
   local d
   setup '[]'; ce_freshvis || fail "the fresh visibility fixture"
@@ -290,20 +289,20 @@ t_cliexitlimitclaude() {
   jq -cn --arg d "$d" '{type: "result", subtype: "success", is_error: true, num_turns: 23, result: "You'"'"'ve hit your weekly limit · resets \($d), 1am (America/New_York)"}' > "$STUB/limit.json"
   # The first session prints the limit's result and ends on exit 1, as Claude Code does; the next one ends well.
   echo '[ -e "$STUB/limited" ] || { : > "$STUB/limited"; cat "$STUB/limit.json"; exit 1; }' > "$STUB/build"
-  # sleep: a virtual clock. In the retry's backoff, another card's 429 marks the API error through the same writer
-  # (after the first write ends: this checks the max of the marks; t_cliexitlimitlock checks two writes at once);
-  # each wait is recorded with the marks and whether the queue is held, and apihold()'s wait for the reset ends it
-  # (the marks moved into the past), as two days pass without a real wait.
-  local clock='sleep() { case ${FUNCNAME[1]} in apirun) apimark 0 ;; apihold) ;; *) false ;; esac || { clocked "$@"; return; }
-    jq -cn --arg f "${FUNCNAME[1]}" --arg s "$1" --slurpfile u "$APIERR" --argjson r "$(cat "$APIRESET" 2>/dev/null || echo 0)" --argjson q "$(apifresh && echo true || echo false)" "{f: \$f, s: (\$s | tonumber), u: \$u, r: \$r, q: \$q}" >> "$STUB/waits"
-    [ "${FUNCNAME[1]}" != apihold ] || { echo 0 > "$APIERR"; echo 0 > "$APIRESET"; }; }; clocked() { command sleep "$@"; }; ' # sleep: the virtual clock above; any other wait is the engine's own, passed on
-  fx_in "$clock"'ctlread >/dev/null 2>&1 && seat fix >/dev/null 2>&1 && seatready fix "${SEAT_V[fix]}" >/dev/null 2>&1 || :; session "$FXWT" "Fix the findings." fix fix; echo "rc=$?"'
-  [ "$(wc -l < "$STUB/sessions")" = 2 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=0 ] \
+  # sleep: a virtual clock. In the retry's backoff, check apifresh is false BEFORE simulating another card's ordinary 429
+  # via apimark 0; apimark 0 must not alter account-state.json or shorten Claude's reset. apihold() clears account-state.json so try 2 runs immediately.
+  local clock='sleep() { local q0=false; if [ "${FUNCNAME[1]}" = apirun ]; then apifresh && q0=true || :; apimark 0; elif [ "${FUNCNAME[1]}" != apihold ]; then clocked "$@"; return; fi
+    jq -cn --arg f "${FUNCNAME[1]}" --arg s "$1" --slurpfile st "$ACCTSTATE" --argjson q "$q0" --argjson ac "$(acctfresh claude "" && echo true || echo false)" "{f: \$f, s: (\$s | tonumber), st: \$st[0], q: \$q, ac: \$ac}" >> "$STUB/waits"
+    [ "${FUNCNAME[1]}" != apihold ] || { rm -f "$ACCTSTATE"; echo 0 > "$APIERR"; }; }; clocked() { command sleep "$@"; }; ' # sleep: the virtual clock above; any other wait is the engine's own, passed on
+  fx_in "$clock"'ctlread >/dev/null 2>&1 && seat fix >/dev/null 2>&1 && seatready fix "${SEAT_V[fix]}" >/dev/null 2>&1 || :; session "$FXWT" "Fix the findings." fix fix; echo "rc=$?"; [ ! -e "$ACCTSTATE" ] || stat -c %a "$ACCTSTATE"'
+  [ "$(wc -l < "$STUB/sessions")" = 2 ] && grep -qx 'rc=0' "$T/$CASE/run.out" \
     || fail "a fix session that hit the usage limit was not run again: $(wc -l < "$STUB/sessions") sessions, $(cat "$T/$CASE/run.out")"
-  # The waits: the backoff, then apihold() for the reset, over a day ahead, still the queue's mark after the other 429.
-  jq -se 'length == 2 and .[0].f == "apirun" and .[1].f == "apihold" and .[1].s > 86400 and .[1].q
-    and (.[1].u[0] >= .[1].r) and (.[1].r - now > 86400)' "$STUB/waits" >/dev/null \
-    || fail "a fix session that hit a weekly limit two days from its reset did not wait for it, or another card's 429 ended the queue's wait: $(cat "$STUB/waits" 2>&1) $(cat "$T/$CASE/run.out")"
+  # The waits: backoff (with apifresh false before apimark 0), then apihold() waiting > 1 day on account-state.json["claude:"].
+  jq -se 'length == 2 and .[0].f == "apirun" and (.[0].q | not) and .[0].ac and (.[0].st["claude:"].why == "limit")
+    and .[1].f == "apihold" and .[1].s > 86400 and .[1].ac
+    and (.[1].st["claude:"].until - now > 86400)' "$STUB/waits" >/dev/null \
+    || fail "a fix session that hit a weekly limit two days from its reset did not wait on account-state.json: $(cat "$STUB/waits" 2>&1) $(cat "$T/$CASE/run.out")"
+  [ ! -e "$ST/apireset" ] || fail "a confirmed Claude subscription limit wrote project-wide APIRESET: $(cat "$ST/apireset")"
 }
 # Issue 3184. Bug it catches: a fix session the model API refused (429) at each of its 5 tries blocked with no start
 # of its seat in its spent (apitries() dropped it), so no check session (startagain(), lib/issues.sh) ever put the card

@@ -726,7 +726,7 @@ turneligible() {
   local latest
   if [ "$building" -ge "$cap" ] && [ "$cap" -gt 0 ]; then latest=$(ctl) || latest=''; fi
   asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${latest:-}" "$building" "$cap" "${t:-}"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ] && [ -z "$bhold" ]; then
-    if apifresh || ! healsonce; then waits=1
+    if apifresh || acctqueueblocked "${ctl:-}" || ! healsonce; then waits=1
     elif [ "$ask" = running ] && ghwait >/dev/null; then waits=1 ghblocked=1
     elif [ "$ask" != running ]; then asking=1
     else

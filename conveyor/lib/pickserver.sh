@@ -9,8 +9,13 @@ pickrequest() { # <open issues> <mode> <control> [issue view]
   local cover='{}'
   if [ -e "$OVLWAITS" ]; then cover=$(<"$OVLWAITS") || return 1; fi
   packget test.surveyHour sh || return 1
-  gd=$(jq -r --slurpfile i <(printf '%s' "$1") 'select((.guard // .guard5h) != null) | .cards // {} | keys[] | select(tonumber? | IN($i[0][].number))' <<<"$c" \
-    | while read -r n; do ! cardheld "$c" "$n" || echo "$n"; done) || return 1
+  if acctseatblocked "$c"; then
+    gd=$(jq -r --argjson c "$c" '.[] | (.number | tostring) as $n | if ($c.cards // {} | has($n)) then "chk\t\($n)" else "blk\t\($n)" end' <<<"$1" \
+      | while IFS=$'\t' read -r k n; do { [ "$k" != blk ] && ! cardheld "$c" "$n"; } || echo "$n"; done) || return 1
+  else
+    gd=$(jq -r --slurpfile i <(printf '%s' "$1") '.cards // {} | keys[] | select(tonumber? | IN($i[0][].number))' <<<"$c" \
+      | while read -r n; do ! cardheld "$c" "$n" || echo "$n"; done) || return 1
+  fi
   [ -z "$gd" ] && gd='[]' || gd=$(jq -cs . <<<"$gd") || return 1
   if [ "$#" = 3 ]; then
     [ -z "${issuequeue:-}" ] || saved=$ISSUES
