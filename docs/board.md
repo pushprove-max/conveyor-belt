@@ -396,8 +396,17 @@ shows the host name, **remote** or **local**.
   stays connected. On phones, Chat attaches passively (`?passive=1`, using `tmux attach-session -f ignore-size`) so
   opening Chat on a phone never shrinks a desktop tmux window.
 - Chat renders Markdown headings, emphasis, lists, checklists, blockquotes, aligned and horizontally scrollable GFM
-  tables, language-tagged fenced code blocks with **Copy code**, colored diffs, clickable `http(s):` and `path:line`
-  links, and isolated Mermaid and `termaid` blocks for both your messages and the agent's. Tool calls and thoughts with
+  tables, language-tagged fenced code blocks with **Copy code** and colors for known languages, colored diffs,
+  clickable `http(s):` and `path:line` links, math formulas (`$$...$$`, `\[...\]`, `math` fences and `\(...\)`), and
+  `mermaid` and `termaid` diagrams for both your messages and the agent's. Each drawing, code-coloring and math library
+  loads once from the Board's own server when the first message near the view needs it. Code blocks with an unknown
+  language, no language, or too many lines or bytes stay plain, and **Copy code** copies the exact source. Diagrams
+  draw inside a frame with no network and `sandbox="allow-scripts"` only, in the page's light or dark theme, up to
+  480 px high; select **Source** to switch between the drawing and the text, or tap the drawing to open it large.
+  A diagram that fails to draw shows its source text and `Could not draw this diagram`. Single `$` signs (such as
+  prices or shell variables) stay as text, math never runs inside code, formulas with errors show their source text,
+  and wide formulas scroll sideways inside their own box. While the agent still writes a message, unclosed fences and
+  formulas stay as text. Tool calls and thoughts with
   text between two messages fold into one closed line (for example `Ran 4 commands, thought once`) with the failure
   count and elapsed time at the right; select it to open slim step lines with descriptions, diffs, failures, outputs,
   and any pictures returned by a tool call (marked with a small picture icon on the step line). A running call shows

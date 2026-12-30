@@ -33,8 +33,12 @@
   const DIFF_LANGS = new Set(['diff', 'patch', 'udiff']);
   const IMAGE_REF_RE = /\[Image:\s*source:\s*([^\]]+?)\]/gi;
   const RUN = window.DASH_TERM_CHAT_RUN;
+  const DRAW = window.DASH_TERM_CHAT_DRAW;
   const INLINE_TOKEN_RE = new RegExp(
     `${CODE_SPAN.source}`
+    + '|\\$\\$([\\s\\S]+?)\\$\\$'
+    + '|(?<!\\\\)\\\\\\[([\\s\\S]+?)\\\\\\]'
+    + '|(?<!\\\\)\\\\\\(([\\s\\S]+?)\\\\\\)'
     + '|!\\[([^\\]\\n]*)\\]\\(([^)\\s]+)\\)'
     + '|\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\)'
     + '|\\*\\*(\\S(?:[\\s\\S]*?\\S)?)\\*\\*'
@@ -572,9 +576,19 @@
         } else {
           node.append(h(doc, 'code', 'chat-inline-code', codeText));
         }
-      } else if (m[3] !== undefined && m[4] !== undefined) {
-        const alt = m[3];
-        const target = m[4];
+      } else if (m[3] !== undefined || m[4] !== undefined) {
+        const tex = m[3] !== undefined ? m[3] : m[4];
+        node.append(DRAW && typeof DRAW.buildMathEl === 'function'
+          ? DRAW.buildMathEl(doc, tex.trim(), true, m[0], Boolean(tex.trim()))
+          : m[0]);
+      } else if (m[5] !== undefined) {
+        const tex = m[5];
+        node.append(DRAW && typeof DRAW.buildMathEl === 'function'
+          ? DRAW.buildMathEl(doc, tex.trim(), false, m[0], Boolean(tex.trim()))
+          : m[0]);
+      } else if (m[6] !== undefined && m[7] !== undefined) {
+        const alt = m[6];
+        const target = m[7];
         if (opts.insideLink) {
           node.append(alt || baseName(target));
         } else {
@@ -595,9 +609,9 @@
             else node.append(m[0]);
           }
         }
-      } else if (m[5] !== undefined && m[6] !== undefined) {
-        const label = m[5];
-        const target = m[6];
+      } else if (m[8] !== undefined && m[9] !== undefined) {
+        const label = m[8];
+        const target = m[9];
         if (opts.insideLink) {
           appendInline(doc, node, label, opts);
         } else {
@@ -628,20 +642,20 @@
             }
           }
         }
-      } else if (m[7] !== undefined || m[8] !== undefined) {
+      } else if (m[10] !== undefined || m[11] !== undefined) {
         const el = h(doc, 'strong');
-        appendInline(doc, el, m[7] ?? m[8], opts);
+        appendInline(doc, el, m[10] ?? m[11], opts);
         node.append(el);
-      } else if (m[9] !== undefined || m[10] !== undefined) {
+      } else if (m[12] !== undefined || m[13] !== undefined) {
         const el = h(doc, 'em');
-        appendInline(doc, el, m[9] ?? m[10], opts);
+        appendInline(doc, el, m[12] ?? m[13], opts);
         node.append(el);
-      } else if (m[11] !== undefined) {
+      } else if (m[14] !== undefined) {
         const el = h(doc, 'del');
-        appendInline(doc, el, m[11], opts);
+        appendInline(doc, el, m[14], opts);
         node.append(el);
-      } else if (m[12] !== undefined) {
-        const [cleanUrl, punct] = trimTrailingUrlPunct(m[12]);
+      } else if (m[15] !== undefined) {
+        const [cleanUrl, punct] = trimTrailingUrlPunct(m[15]);
         const safeUrl = !opts.insideLink ? safeHttpUrl(cleanUrl) : null;
         if (safeUrl) node.append(makeSafeLink(doc, safeUrl, cleanUrl, false));
         else node.append(cleanUrl);
@@ -664,7 +678,8 @@
 
   function opensBlock(lines, i) {
     const l = lines[i];
-    return FENCE.test(l) || HEAD.test(l) || RULE.test(l) || QUOTE.test(l) || ITEM.test(l);
+    return FENCE.test(l) || HEAD.test(l) || RULE.test(l) || QUOTE.test(l) || ITEM.test(l)
+      || Boolean(DRAW && DRAW.matchMathBlock(lines, i));
   }
 
   function fenceEnd(lines, i) {
@@ -675,40 +690,10 @@
     return [j, j < lines.length];
   }
 
-  function buildFenceEl(doc, lang, body) {
-    const low = String(lang || '').trim().toLowerCase();
-    const isDiagram = DIAGRAM_LANGS.has(low);
-    const wrap = h(doc, isDiagram ? 'figure' : 'div', isDiagram ? 'chat-diagram' : 'chat-code');
-    if (isDiagram) {
-      wrap.dataset.diagram = low;
-      wrap.dataset.isolated = 'true';
-    } else if (low) {
-      wrap.dataset.lang = low;
-    }
-    const head = h(doc, 'div', 'chat-code-head');
-    const meta = h(doc, 'span', 'chat-code-lang', low || 'text');
-    if (isDiagram) {
-      const badge = h(doc, 'span', 'chat-diagram-badge', 'Isolated');
-      const left = h(doc, 'span', 'chat-code-left');
-      left.append(meta, badge);
-      head.append(left);
-    } else {
-      head.append(meta);
-    }
-    const copyBtn = h(doc, 'button', 'tbtn chat-copy-btn', 'Copy code');
-    copyBtn.type = 'button';
-    copyBtn.addEventListener('click', () => copyCodeText(copyBtn, body));
-    head.append(copyBtn);
-    wrap.append(head);
-
-    if (DIFF_LANGS.has(low)) {
-      wrap.append(buildDiffEl(doc, parseDiffLines(body)));
-    } else {
-      const pre = h(doc, 'pre', isDiagram ? 'chat-diagram-src' : 'chat-code-pre');
-      pre.append(h(doc, 'code', low ? `language-${low}` : null, body));
-      wrap.append(pre);
-    }
-    return wrap;
+  function buildFenceEl(doc, lang, body, closed = true, opts = {}) {
+    return DRAW.buildFenceEl(doc, lang, body, closed, opts, {
+      h, copyCodeText, buildDiffEl, parseDiffLines, diagramLangs: DIAGRAM_LANGS, diffLangs: DIFF_LANGS,
+    });
   }
 
   function cellAlign(sep) {
@@ -795,10 +780,16 @@
       const fm = FENCE.exec(line);
       if (fm) {
         const lang = line.slice(fm[0].length).trim().split(/\s+/)[0] || '';
-        const [end] = fenceEnd(lines, i);
+        const [end, closed] = fenceEnd(lines, i);
         const body = lines.slice(i + 1, end).join('\n');
-        root.append(buildFenceEl(doc, lang, body));
+        root.append(buildFenceEl(doc, lang, body, closed, opts));
         i = Math.min(end + 1, lines.length);
+        continue;
+      }
+      const mathBlk = DRAW ? DRAW.matchMathBlock(lines, i) : null;
+      if (mathBlk) {
+        root.append(DRAW.buildMathEl(doc, mathBlk.tex, true, mathBlk.raw, mathBlk.closed));
+        i = mathBlk.next;
         continue;
       }
       const hm = HEAD.exec(line);
@@ -902,12 +893,24 @@
     const frag = doc.createDocumentFragment();
     const list = attachImageRefs(Array.isArray(events) ? events : []);
     let run = [];
+    const tagGroup = (el, key, sig) => {
+      if (el && el.dataset) {
+        el.dataset.groupKey = key;
+        el.dataset.groupSig = sig;
+      }
+      return el;
+    };
+    const sigOf = (ev) => (DRAW ? DRAW.eventSigPart(ev) : String((ev && ev.id) || ''));
     const flushRun = () => {
       if (!run.length) return;
-      frag.append(renderToolGroup(doc, run, opts));
+      const runEl = renderToolGroup(doc, run, opts);
+      const rKey = `run:${(run[0] && run[0].id) || run.length}`;
+      tagGroup(runEl, rKey, run.map(sigOf).join('||'));
+      frag.append(runEl);
       run = [];
     };
-    for (const ev of list) {
+    for (let idx = 0; idx < list.length; idx += 1) {
+      const ev = list[idx];
       if (!ev || typeof ev !== 'object') continue;
       if (ev.kind === 'tool') {
         run.push(ev);
@@ -921,19 +924,19 @@
         const metaEl = renderMeta(doc, ev, opts);
         if (!metaEl) continue;
         flushRun();
-        frag.append(metaEl);
+        frag.append(tagGroup(metaEl, `m:${ev.id || idx}`, sigOf(ev)));
         continue;
       }
       if (ev.kind === 'assistant') {
         const hasImgs = Array.isArray(ev.images) && ev.images.length > 0;
         if (!String(ev.text || '').trim() && !hasImgs) continue;
         flushRun();
-        frag.append(renderAssistantBubble(doc, ev, opts));
+        frag.append(tagGroup(renderAssistantBubble(doc, ev, opts), `a:${ev.id || idx}`, sigOf(ev)));
         continue;
       }
       flushRun();
       if (ev.kind === 'user') {
-        frag.append(renderUserBubble(doc, ev, opts));
+        frag.append(tagGroup(renderUserBubble(doc, ev, opts), `u:${ev.id || idx}`, sigOf(ev)));
       } else if (ev.kind === 'prompt') {
         const fold = h(doc, 'details', 'chat-fold chat-prompt');
         if (ev.id) fold.dataset.evId = ev.id;
@@ -951,12 +954,14 @@
               && String(other.text || '').trim())
           ))
           : null;
+        let ansText = '';
         if (ans) {
-          const ansText = String(ans.kind === 'tool' ? ans.output : ans.text).trim();
+          ansText = String(ans.kind === 'tool' ? ans.output : ans.text).trim();
           body.append(h(doc, 'div', 'chat-prompt-answer', ansText));
         }
         fold.append(body);
-        frag.append(fold);
+        const ansSig = DRAW ? DRAW.textHash(ansText) : ansText;
+        frag.append(tagGroup(fold, `p:${ev.id || idx}`, `${sigOf(ev)}|ans:${ansSig}`));
       }
     }
     flushRun();

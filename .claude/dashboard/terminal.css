@@ -2419,6 +2419,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 .chat-code,
 .chat-diagram {
+  position: relative;
   margin: 0;
   border: 1px solid var(--chrome-border);
   border-radius: 7px;
@@ -2437,23 +2438,70 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   font: 11px var(--font);
   color: var(--chrome-muted);
 }
-.chat-code-left {
+.chat-code-acts {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
-.chat-diagram-badge {
-  padding: 1px 6px;
-  border-radius: 99px;
+.chat-source-btn[aria-pressed="true"] {
   background: var(--info-bg);
   color: var(--accent);
-  font-size: 10px;
-  font-weight: 600;
+  border-color: var(--accent);
 }
 .chat-copy-btn {
   height: 22px;
   padding: 0 7px;
   font-size: 11px;
+}
+.chat-diagram-stage {
+  position: relative;
+  width: 100%;
+  background: var(--chrome-bg);
+}
+.chat-diagram-stage.is-measuring {
+  position: absolute;
+  left: -10000px;
+  top: 0;
+  width: 100%;
+  visibility: hidden;
+  pointer-events: none;
+}
+.chat-diagram-stage[hidden],
+.chat-diagram-src[hidden],
+.chat-diagram-err[hidden],
+.chat-source-btn[hidden] {
+  display: none;
+}
+.chat-diagram-frame {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  max-height: 480px;
+  border: 0;
+  background: transparent;
+}
+.chat-diagram-open {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.chat-diagram-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.chat-diagram-err {
+  margin: 0;
+  padding: 4px 8px;
+  font: 11px/1.35 var(--font);
+  color: var(--chrome-muted);
+  border-bottom: 1px solid var(--chrome-border);
+  background: var(--chrome-2);
 }
 .chat-code-pre,
 .chat-diagram-src {
@@ -2462,6 +2510,83 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   overflow-x: auto;
   font: 11.5px/1.4 var(--mono);
   white-space: pre;
+}
+/* Syntax highlighting uses the page's own theme variables (each >= 4.5:1 against --chrome-bg). */
+.hljs {
+  color: var(--chrome-text);
+  background: transparent;
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--chrome-muted);
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-doctag,
+.hljs-meta .hljs-keyword {
+  color: var(--done);
+}
+.hljs-string,
+.hljs-attr,
+.hljs-template-tag,
+.hljs-template-variable,
+.hljs-addition,
+.hljs-regexp {
+  color: var(--ok);
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-variable,
+.hljs-type,
+.hljs-built_in,
+.hljs-params {
+  color: var(--warn);
+}
+.hljs-title,
+.hljs-section,
+.hljs-name,
+.hljs-attribute,
+.hljs-link,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: var(--accent);
+}
+.hljs-deletion,
+.hljs-meta,
+.hljs-subst {
+  color: var(--bad);
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+/* Math formulas */
+.chat-math-display {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 8px;
+  text-align: center;
+}
+.chat-math-block .chat-math-display {
+  background: var(--chrome-bg);
+}
+.chat-math-inline {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  vertical-align: middle;
+}
+.chat-math-err {
+  font-family: var(--mono);
+  color: var(--chrome-muted);
+  white-space: pre-wrap;
 }
 .chat-fold {
   border: 1px solid var(--chrome-border);
@@ -2872,6 +2997,21 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   max-width: none;
   max-height: none;
   cursor: zoom-out;
+}
+.chat-lightbox-diagram-wrap {
+  width: min(86vw, 1020px);
+  min-height: 240px;
+}
+.chat-lightbox-diagram-wrap[hidden] {
+  display: none;
+}
+.chat-lightbox-diagram {
+  display: block;
+  width: 100%;
+  min-height: 240px;
+  max-height: 75vh;
+  border: 0;
+  background: transparent;
 }
 .shell-app.active-chat-open .touch-bar,
 .shell-app.active-chat-open .mod-strip {

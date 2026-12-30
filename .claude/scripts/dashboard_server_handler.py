@@ -19,6 +19,7 @@ import time
 import urllib.parse
 from typing import ClassVar
 
+import dashboard_server_answer as _answer
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_clis as _clis
@@ -65,7 +66,6 @@ from dashboard_server_base import (
     HERE,
     HISTORY_LIMIT,
     LOCAL,
-    MAX_ANSWER_BODY,
     MAX_CONTROL_BODY,
     MAX_LOGIN_BODY,
     MAX_USERS_BODY,
@@ -82,20 +82,15 @@ from dashboard_server_base import (
 from dashboard_server_control import (
     MAX_TEST_LIST_BODY,
     TEST_FILE,
-    answer_ok,
     control_ok,
     conveyor_host,
     dash_env,
-    drop_unsent,
-    log_ruling,
     machine_ok,
-    read_unsent,
-    record_ledger,
     test_files,
 )
 
 
-class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _update.Updates, _clis.Clis, _tracker.Trackers, http.server.SimpleHTTPRequestHandler):  # Terms: /api/terms; Projects: /api/projects; Plans: /api/plans; Updates: /api/update; Clis: /api/clis; Trackers: /api/tracker
+class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _plans.Plans, _update.Updates, _clis.Clis, _tracker.Trackers, http.server.SimpleHTTPRequestHandler):  # Terms: /api/terms; Projects: /api/projects; Plans: /api/plans; Updates: /api/update; Clis: /api/clis; Trackers: /api/tracker
     timeout = 30  # a client that stalls (or never finishes the TLS handshake) frees its thread
     # A browser runs a module (Belt 3D's three.js, vendor/three/) only with a JavaScript type, whatever the system's
     # own table of types says; WebAssembly.instantiateStreaming() likewise requires application/wasm.
@@ -104,6 +99,7 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         '.js': 'text/javascript',
         '.mjs': 'text/javascript',
         '.wasm': 'application/wasm',
+        '.woff2': 'font/woff2',
     }
     # A browser keeps its connection for the page's next file, so the first load is not a TLS handshake a file. Every
     # reply so has a Content-Length; the /events stream, which has none, says Connection: close and closes.
@@ -572,7 +568,7 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
                 if kept is None:
                     drops = history_lock(self.directory)[1]
                     try:
-                        run = _control.run_script(['bash', os.path.join(_base.HERE, 'dashboard.sh'), '--history'], _base.HISTORY_LIMIT,
+                        run = _control.run_script(['bash', os.path.join(HERE, 'dashboard.sh'), '--history'], _base.HISTORY_LIMIT,
                                               env=dash_env(self.directory))
                     except subprocess.TimeoutExpired:
                         return self.reply(502, 'the history did not come in %d s' % HISTORY_LIMIT)
@@ -670,7 +666,7 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         did not answer in limit seconds. With refused, its exit 2 (it refused the arguments) is a 400 with that reason.
         It writes nothing to the page: kept_read() runs it in the background too."""
         try:
-            run = _control.run_script(['bash', os.path.join(_base.HERE, 'dashboard.sh')] + args, limit,
+            run = _control.run_script(['bash', os.path.join(HERE, 'dashboard.sh')] + args, limit,
                                   env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return 502, late
@@ -700,7 +696,7 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         if not REPO.fullmatch(repo) or not TEST_FILE.fullmatch(file):
             return self.reply(400, 'no repo or test file of the shape the Board names')
         try:
-            run = _control.run_script(['bash', os.path.join(_base.HERE, 'dashboard.sh'), '--older', repo, file], _base.OLDER_LIMIT,
+            run = _control.run_script(['bash', os.path.join(HERE, 'dashboard.sh'), '--older', repo, file], _base.OLDER_LIMIT,
                                   env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return self.reply(502, 'the older runs did not come in %d s' % OLDER_LIMIT)
@@ -750,7 +746,7 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         if not _base.REPO.fullmatch(repo) or not (shape or _base.CARD).fullmatch(card):
             return self.reply(400, f'no repo or {key} of the shape the Board names')
         try:
-            run = _control.run_script(['bash', os.path.join(_base.HERE, 'dashboard.sh'), flag, repo, card], _base.DONEWHEN_LIMIT,
+            run = _control.run_script(['bash', os.path.join(HERE, 'dashboard.sh'), flag, repo, card], _base.DONEWHEN_LIMIT,
                                   env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return self.reply(502, '%s did not come in %d s' % (what, DONEWHEN_LIMIT))
@@ -773,7 +769,7 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         if not REPO.fullmatch(repo) or not CARD.fullmatch(card) or not m:
             return self.reply(400, 'no repo, card or screenshot of the shape the Board names')
         try:
-            run = _control.run_script(['bash', os.path.join(_base.HERE, 'dashboard.sh'), '--shot', repo, card, file], _base.SHOT_LIMIT,
+            run = _control.run_script(['bash', os.path.join(HERE, 'dashboard.sh'), '--shot', repo, card, file], _base.SHOT_LIMIT,
                                   env=dash_env(self.directory))
         except subprocess.TimeoutExpired:
             return self.reply(502, 'the screenshot did not come in %d s' % SHOT_LIMIT)
@@ -929,72 +925,3 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         if path.startswith('/api/tracker/'):
             return self.tracker_post(path)
         return super().do_POST()  # Terms, then Plans
-
-    def _answer(self):
-        if not self.own_page():
-            return self.send_error(403)
-        user = self.authed()
-        if not user:
-            return self.reply(401, 'log in to answer')
-        length = self.headers.get('Content-Length', '')
-        if not length.isdigit() or int(length) > MAX_ANSWER_BODY:
-            return self.send_error(413)
-        try:
-            body = json.loads(self.rfile.read(int(length)))
-        except ValueError:
-            return self.send_error(400)
-        if not answer_ok(body):
-            return self.reply(400, 'Check the decision and project. Enter an answer of 1 to 500 characters on one line.')
-        if self.authed() != user:  # a logout, revoke or removal while the body was on its way
-            return self.reply(401, 'log in to answer')
-        return self._record_answer(user, body)
-
-    def _record_answer(self, user, body):
-        try:  # the ledger of the decision's record, as the Board read it, never the Board's own checkout's
-            env = dict(os.environ, CONVEYOR_LEDGER=record_ledger(body['repo']))
-        except ValueError as e:
-            return self.reply(409, '%s; nothing recorded' % e)
-        kept = read_unsent(body['id'])
-        if kept and kept.get('askedAt') == body['askedAt'] and kept.get('answer') == body['answer'] and self.resend(kept, env):
-            return
-        # An argument list, no shell. --asked-at: decision.sh refuses a decision re-asked or reopened since the page
-        # read it, and one already answered; this write can do nothing else to the ledger. --by owner: decision.sh marks the
-        # row as the owner's (not `auto decide`'s, which names no one), so needsmain() dates the release it asks for.
-        try:
-            run = _control.run_script(['bash', os.path.join(HERE, 'decision.sh'), 'answer', body['id'], body['answer'],
-                              '--asked-at', body['askedAt'], '--by', 'owner'], 15, env)
-        except subprocess.TimeoutExpired:
-            return self.reply(500, 'decision.sh did not finish in 15 s; the answer may not be recorded')
-        if run.returncode != 0:
-            return self.reply(409, (run.stderr.strip().splitlines() or ['decision.sh refused the answer'])[0])
-        try:
-            rid = log_ruling(json.loads(run.stdout.strip().splitlines()[-1])['question'], body['answer'], user)
-        except (OSError, ValueError, KeyError, IndexError):
-            # Loud like ruling-log.sh: the answer is in the ledger, and nothing can cite it until it is logged.
-            return self.reply(500, 'answer recorded, ruling NOT logged')
-        self.reply(200, 'recorded, ruling %s logged' % rid)
-
-    def resend(self, rec, env):
-        """The page sent an answer again for a record an earlier version kept when its message to main never went. The
-        decision's current row decides: an answer corrected or a decision reopened since is retired; one that still
-        stands is cleared. Either way no ledger row, no ruling and no message is written. False, with nothing replied,
-        when this ledger's decision is still open at the same askedAt: the kept answer was never recorded here (the
-        record names no project, so it may be another project's), and the answer is recorded as any other."""
-        try:
-            run = _control.run_script(['bash', os.path.join(HERE, 'decision.sh'), 'list'], 15, env)
-            row = next(d for d in json.loads(run.stdout) if d['id'] == rec['id'])
-        except (subprocess.TimeoutExpired, ValueError, StopIteration, KeyError, TypeError):
-            self.reply(500, 'could not read the decision to check the answer still stands; try again')
-            return True
-        if row.get('answeredAt') is None and row.get('askedAt') == rec['askedAt']:
-            return False
-        if row.get('answeredAt') is None or row.get('askedAt') != rec['askedAt']:
-            drop_unsent(rec['id'])
-            self.reply(409, 'superseded: the decision was reopened')
-        elif row.get('answer') != rec['answer']:
-            drop_unsent(rec['id'])
-            self.reply(409, 'superseded: the decision now says %s' % row.get('answer'))
-        else:
-            drop_unsent(rec['id'])
-            self.reply(200, 'recorded, ruling %s logged' % rec.get('ruling'))
-        return True

@@ -159,7 +159,7 @@ class TerminalChainTests(unittest.TestCase):
                      'terminal-find.js', 'terminal-touchbar.js', 'terminal-ui.js', 'terminal-status.js', 'terminal-chrome.js',
                      'terminal-display.js', 'terminal-context.js',
                      'terminal-research-setup.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-split.js', 'terminal-exited.js', 'terminal-viewport.js', 'terminal-panes.js',
-                     'terminal-chat-run.js', 'terminal-chat-md.js', 'terminal-chat-prompt.js', 'terminal-chat-composer.js', 'terminal-chat.js',
+                     'terminal-chat-run.js', 'terminal-chat-draw.js', 'terminal-chat-md.js', 'terminal-chat-prompt.js', 'terminal-chat-composer.js', 'terminal-chat.js',
                      'terminal-touchselect.js',
                      'focus.js', 'pulse.html', 'actions.json', 'icon.svg'):
             src = os.path.join(dh.VIEW, name)

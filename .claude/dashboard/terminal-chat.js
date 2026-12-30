@@ -108,6 +108,7 @@
       chatLightbox: byId('chat-lightbox'),
       chatLightboxBody: byId('chat-lightbox-body'),
       chatLightboxImg: byId('chat-lightbox-img'),
+      chatLightboxDiagram: byId('chat-lightbox-diagram'),
       chatLightboxCaption: byId('chat-lightbox-caption'),
       chatLightboxCount: byId('chat-lightbox-count'),
       chatLightboxPrev: byId('chat-lightbox-prev'),
@@ -149,6 +150,7 @@
   function createTermChat(deps) {
     const { els, state, actions } = deps;
     let lightboxOpener = null;
+    let unmountLightboxDiagram = null;
     let lbItems = [];
     let lbIndex = 0;
     let lbZoomed = false;
@@ -197,8 +199,9 @@
 
     function syncTailFollowUi(entry) {
       const chat = entry && entry.chat;
-      if (!chat || !chat.latestBtn) return;
-      chat.latestBtn.hidden = chat.tailFollow;
+      if (!chat) return;
+      if (chat.stream) chat.stream.dataset.tailFollow = chat.tailFollow ? '1' : '0';
+      if (chat.latestBtn) chat.latestBtn.hidden = chat.tailFollow;
     }
 
     function scrollToBottom(entry) {
@@ -307,9 +310,33 @@
       return true;
     }
 
-    function openLightbox({ src, alt, opener, items, index }) {
+    function openLightbox({ kind, source, src, alt, opener, items, index }) {
       if (!els.chatLightbox || !els.chatLightboxImg) return;
+      if (unmountLightboxDiagram) {
+        unmountLightboxDiagram();
+        unmountLightboxDiagram = null;
+      }
       lightboxOpener = opener || document.activeElement;
+      if (kind === 'diagram' && els.chatLightboxDiagram && window.DASH_TERM_CHAT_DRAW) {
+        resetLightboxZoom();
+        lbItems = [];
+        lbIndex = 0;
+        els.chatLightboxImg.hidden = true;
+        els.chatLightboxImg.removeAttribute('src');
+        els.chatLightboxImg.alt = '';
+        if (els.chatLightboxCaption) els.chatLightboxCaption.textContent = alt || 'Diagram';
+        if (els.chatLightboxPrev) els.chatLightboxPrev.hidden = true;
+        if (els.chatLightboxNext) els.chatLightboxNext.hidden = true;
+        if (els.chatLightboxCount) els.chatLightboxCount.hidden = true;
+        unmountLightboxDiagram = window.DASH_TERM_CHAT_DRAW.mountLightboxDiagram(els.chatLightboxDiagram, source);
+        els.chatLightbox.hidden = false;
+        if (els.chatLightboxClose && typeof actions.focusQuiet === 'function') {
+          actions.focusQuiet(els.chatLightboxClose);
+        }
+        return;
+      }
+      if (els.chatLightboxDiagram) els.chatLightboxDiagram.hidden = true;
+      els.chatLightboxImg.hidden = false;
       lbItems = Array.isArray(items) && items.length
         ? items.filter((it) => it && typeof it.src === 'string' && it.src)
         : [{ src, alt: alt || '' }];
@@ -323,11 +350,16 @@
 
     function closeLightbox(restoreFocus) {
       if (!els.chatLightbox || els.chatLightbox.hidden) return false;
+      if (unmountLightboxDiagram) {
+        unmountLightboxDiagram();
+        unmountLightboxDiagram = null;
+      }
       els.chatLightbox.hidden = true;
       resetLightboxZoom();
       lbItems = [];
       lbIndex = 0;
       if (els.chatLightboxImg) {
+        els.chatLightboxImg.hidden = false;
         els.chatLightboxImg.removeAttribute('src');
         els.chatLightboxImg.alt = '';
       }
@@ -396,7 +428,11 @@
         promptState: promptDock ? promptDock.createPromptState() : null,
         composer: composer ? composer.createComposerState() : null,
       };
+      syncTailFollowUi(entry);
       stream.addEventListener('scroll', () => onStreamScroll(entry), { passive: true });
+      stream._chatOnDiagramLoad = () => {
+        if (entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
+      };
       // img load events do not bubble, so capture phase is required to keep tail-follow pinned.
       stream.addEventListener('load', (ev) => {
         if (ev.target && ev.target.tagName === 'IMG' && entry.chat && entry.chat.tailFollow) {
@@ -464,8 +500,8 @@
       const openKeys = collectOpenFolds(chat);
       const prevScrollTop = chat.stream.scrollTop;
       const anchor = opts.anchor || null;
-      chat.stream.textContent = '';
       if (!chat.events.length) {
+        chat.stream.textContent = '';
         chat.stream.append(chatRunApi().buildEmptyEl(
           document, chat, () => setEntryMode(entry.id, 'terminal', { forceFocus: true }),
         ));
@@ -473,13 +509,24 @@
         return;
       }
       const statusEl = pageStatusElFor(entry);
-      if (statusEl) chat.stream.append(statusEl);
       const frag = window.DASH_TERM_CHAT_MD.renderEventGroups(document, chat.events, {
         sessionId: entry.id,
         onOpenLightbox: openLightbox,
         openKeys,
       });
-      chat.stream.append(frag);
+      const drawApi = window.DASH_TERM_CHAT_DRAW;
+      if (drawApi && typeof drawApi.reconcileStream === 'function') {
+        const curStatus = chat.stream.querySelector('.chat-page-status');
+        if (curStatus) curStatus.remove();
+        drawApi.reconcileStream(chat.stream, frag);
+      } else {
+        chat.stream.textContent = '';
+        chat.stream.append(frag);
+      }
+      if (statusEl) chat.stream.prepend(statusEl);
+      if (drawApi && typeof drawApi.observe === 'function') {
+        drawApi.observe(chat.stream, entry);
+      }
       if (chat.tailFollow) {
         scrollToBottom(entry);
       } else {

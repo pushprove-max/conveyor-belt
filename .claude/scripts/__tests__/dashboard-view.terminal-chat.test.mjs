@@ -385,9 +385,14 @@ test('Chat renders safe DOM Markdown, tables, Copy code, links, isolated diagram
     assert.ok(stream.querySelector('.chat-code[data-lang="diff"] .chat-diff-add'));
     assert.ok(stream.querySelector('.chat-code[data-lang="diff"] .chat-diff-del'));
 
-    // Isolated Mermaid and termaid blocks.
-    assert.equal(stream.querySelector('.chat-diagram[data-diagram="mermaid"]').dataset.isolated, 'true');
-    assert.equal(stream.querySelector('.chat-diagram[data-diagram="termaid"]').dataset.isolated, 'true');
+    // Mermaid and termaid diagram blocks: no Isolated badge, Source toggle present.
+    const merBlock = stream.querySelector('.chat-diagram[data-diagram="mermaid"]');
+    const terBlock = stream.querySelector('.chat-diagram[data-diagram="termaid"]');
+    assert.ok(merBlock, 'mermaid diagram block must render');
+    assert.ok(terBlock, 'termaid diagram block must render');
+    assert.equal(merBlock.querySelector('.chat-diagram-badge'), null, 'Isolated badge must be removed');
+    assert.ok(merBlock.querySelector('.chat-source-btn'), 'mermaid block must have Source toggle');
+    assert.ok(terBlock.querySelector('.chat-source-btn'), 'termaid block must have Source toggle');
 
     // Single folded run combines thoughts with text and tools; diff steps show +6 / -5 counts.
     const toolFold = stream.querySelector('details.chat-tools');
@@ -1879,6 +1884,358 @@ test('standalone visualViewport resize resizes open Chat composer through the si
 
     w.dispatchEvent(new w.Event('pagehide'));
     assert.equal(vv.counts.resize, 0, 'pagehide must remove the single visualViewport resize listener');
+  } finally {
+    page.close();
+  }
+});
+
+test('Chat plain messages ask for none of the diagram, code or math libraries', async () => {
+  // Bug it catches (#4554): eagerly loading mermaid, highlight.js, or KaTeX on /terminal load or plain text.
+  const session = sessionRow({ id: 'ct-plain', chatSupported: true });
+  const events = [
+    { id: 'u1', kind: 'user', text: 'It costs $5 or $6 and `$HOME` is plain.' },
+    { id: 'a1', kind: 'assistant', text: 'No diagrams, fenced code, or formulas here.' },
+  ];
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] }),
+    setup: (w) => {
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { doc, calls } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-plain"]').click();
+    await settle();
+    await settle();
+    assert.equal(calls.some((c) => /\/vendor\/(mermaid|highlight|katex)\//.test(String(c.url))), false);
+    assert.equal(doc.querySelectorAll('script[src*="/vendor/mermaid/"],script[src*="/vendor/highlight/"],script[src*="/vendor/katex/"]').length, 0);
+    assert.equal(doc.querySelectorAll('link[href*="/vendor/katex/"]').length, 0);
+    assert.match(doc.querySelector('.chat-stream').textContent, /It costs \$5 or \$6/);
+    assert.equal(doc.querySelector('.chat-stream .chat-inline-code').textContent, '$HOME');
+    assert.equal(doc.querySelectorAll('.chat-math').length, 0);
+  } finally {
+    page.close();
+  }
+});
+
+test('Chat draws mermaid/termaid in sandboxed iframes, toggles Source, reports errors, and blocks >50k or forged payloads', async () => {
+  // Bug it catches (#4554): missing allow-scripts-only sandbox, leaking allow-same-origin, trusting extra postMessage
+  // fields, failing to toggle Source, missing failure message, or sending >50k diagrams to Mermaid.
+  const session = sessionRow({ id: 'ct-diag', chatSupported: true });
+  const big = 'A-->B\n'.repeat(8400); // > 50,000 chars
+  const events = [
+    {
+      id: 'a1',
+      kind: 'assistant',
+      rev: 1,
+      text: [
+        '```mermaid',
+        'graph LR; A["<img src=x onerror=alert(1)>"]-->B;',
+        '```',
+        '',
+        '```mermaid',
+        'not valid mermaid',
+        '```',
+        '',
+        '```mermaid',
+        big,
+        '```',
+      ].join('\n'),
+    },
+    {
+      id: 'u1',
+      kind: 'user',
+      rev: 1,
+      text: '```termaid\nflowchart TD; X-->Y;\n```',
+    },
+  ];
+  let mermaidFetches = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts, calls) => {
+      if (String(url) === '/vendor/mermaid/mermaid.min.js') {
+        mermaidFetches += 1;
+        return Promise.resolve({ ok: true, status: 200, text: async () => '/* mermaid stub */' });
+      }
+      return makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] })(url, opts, calls);
+    },
+    setup: (w) => {
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-diag"]').click();
+    await settle();
+    await settle();
+    await settle();
+
+    // Library fetched once even with multiple diagrams (and user bubble termaid).
+    assert.equal(mermaidFetches, 1);
+
+    const blocks = [...doc.querySelectorAll('.chat-diagram')];
+    assert.equal(blocks.length, 4);
+    const [okBlock, errBlock, bigBlock, userBlock] = blocks;
+
+    // >50,000 chars stays as text with no iframe and no Source button.
+    assert.equal(bigBlock.querySelector('iframe'), null);
+    assert.equal(bigBlock.querySelector('.chat-source-btn'), null);
+
+    // Eligible diagrams create sandbox="allow-scripts" ONLY iframes with strict no-network CSP.
+    for (const blk of [okBlock, errBlock, userBlock]) {
+      const fr = blk.querySelector('iframe.chat-diagram-frame');
+      assert.ok(fr, 'eligible diagram must create iframe');
+      assert.equal(fr.getAttribute('sandbox'), 'allow-scripts');
+      assert.equal(fr.getAttribute('sandbox').includes('allow-same-origin'), false);
+      assert.match(fr.srcdoc, /default-src 'none'/);
+      assert.match(fr.srcdoc, /connect-src 'none'/);
+      assert.match(fr.srcdoc, /securityLevel:"strict"/);
+      assert.equal(blk.querySelector('.chat-diagram-badge'), null);
+    }
+
+    // Bug it catches (#4554): tall inline diagram clipped because #out vertical padding was not subtracted from SVG max-height.
+    const okFrameDoc = new w.DOMParser().parseFromString(okBlock.querySelector('iframe.chat-diagram-frame').srcdoc, 'text/html');
+    const okStyle = okFrameDoc.querySelector('style').textContent;
+    const outRule = okStyle.match(/#out\{([^}]+)\}/);
+    const padMatch = outRule && outRule[1].match(/padding:(\d+(?:\.\d+)?)px/);
+    const inlineSvgRule = okStyle.match(/body\.mode-inline\s+#out\s+svg\{([^}]+)\}/);
+    const maxHMatch = inlineSvgRule && inlineSvgRule[1].match(/max-height:(\d+(?:\.\d+)?)px/);
+    assert.ok(padMatch, '#out must declare pixel padding in the diagram frame document');
+    assert.ok(maxHMatch, 'body.mode-inline #out svg must declare pixel max-height in the diagram frame document');
+    const padY = Number(padMatch[1]) * 2;
+    const svgMaxH = Number(maxHMatch[1]);
+    assert.ok(
+      svgMaxH + padY <= 480,
+      `inline SVG max-height (${svgMaxH}px) + #out vertical padding (${padY}px) must be at most 480px`,
+    );
+
+    // No <img> element injected into the parent page from the diagram label.
+    assert.equal(doc.querySelectorAll('.chat-stream img[onerror]').length, 0);
+
+    // Simulate frame reply with forged extra field (svg): parent must ignore it.
+    const okFrame = okBlock.querySelector('iframe.chat-diagram-frame');
+    const okId = okFrame.dataset.diagramId;
+    w.dispatchEvent(new w.MessageEvent('message', {
+      source: okFrame.contentWindow,
+      data: { type: 'diagram-result', id: okId, ok: true, height: 180, svg: '<img src=x onerror=alert(1)>' },
+    }));
+    assert.equal(okBlock.dataset.diagramState, undefined, 'extra fields in postMessage must be rejected');
+
+    // Valid height+ok reply swaps drawing in and enables Source toggle.
+    w.dispatchEvent(new w.MessageEvent('message', {
+      source: okFrame.contentWindow,
+      data: { type: 'diagram-result', id: okId, ok: true, height: 180 },
+    }));
+    assert.equal(okBlock.dataset.diagramState, 'drawn');
+    assert.equal(okBlock.querySelector('.chat-diagram-stage').hidden, false);
+    assert.equal(okBlock.querySelector('.chat-diagram-src').hidden, true);
+    assert.equal(okFrame.style.height, '180px');
+
+    const srcBtn = okBlock.querySelector('.chat-source-btn');
+    assert.equal(srcBtn.hidden, false);
+    assert.equal(srcBtn.textContent, 'Source');
+    srcBtn.click();
+    assert.equal(okBlock.querySelector('.chat-diagram-stage').hidden, true);
+    assert.equal(okBlock.querySelector('.chat-diagram-src').hidden, false);
+    assert.equal(srcBtn.getAttribute('aria-pressed'), 'true');
+    srcBtn.click();
+    assert.equal(okBlock.querySelector('.chat-diagram-stage').hidden, false);
+    assert.equal(okBlock.querySelector('.chat-diagram-src').hidden, true);
+    assert.equal(srcBtn.getAttribute('aria-pressed'), 'false');
+
+    // Tapping diagram opens lightbox in sandboxed diagram mode.
+    okBlock.querySelector('.chat-diagram-open').click();
+    const lb = doc.getElementById('chat-lightbox');
+    assert.equal(lb.hidden, false);
+    assert.equal(doc.getElementById('chat-lightbox-img').hidden, true);
+    const lbFrame = doc.querySelector('#chat-lightbox-diagram iframe');
+    assert.ok(lbFrame);
+    assert.equal(lbFrame.getAttribute('sandbox'), 'allow-scripts');
+    doc.getElementById('chat-lightbox-close').click();
+    assert.equal(lb.hidden, true);
+
+    // Bug it catches (#4554 E2): scrolling up left stream.dataset.tailFollow at '1', so adjustScrollForSwap()
+    // skipped scrollTop compensation and the view jumped when a diagram above the viewport swapped in.
+    const stream = doc.querySelector('.pane[data-session-id="ct-diag"] .chat-stream');
+    let st = 800;
+    Object.defineProperties(stream, {
+      scrollHeight: { configurable: true, get: () => 1000 },
+      clientHeight: { configurable: true, get: () => 200 },
+      scrollTop: { configurable: true, get: () => st, set: (v) => { st = v; } },
+    });
+    stream.getBoundingClientRect = () => ({ top: 100, height: 200 });
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '1');
+    st = 300;
+    stream.dispatchEvent(new w.Event('scroll'));
+    assert.equal(stream.dataset.tailFollow, '0', 'scrolling up must clear stream.dataset.tailFollow');
+    const userFrame = userBlock.querySelector('iframe.chat-diagram-frame');
+    userBlock.getBoundingClientRect = () => ({ top: 20, height: 180 });
+    w.dispatchEvent(new w.MessageEvent('message', {
+      source: userFrame.contentWindow,
+      data: { type: 'diagram-result', id: userFrame.dataset.diagramId, ok: true, height: 180 },
+    }));
+    assert.equal(st, 480, 'diagram swap above viewport after scrolling up must compensate scrollTop by height delta');
+
+    // Failure reply keeps source text visible and shows quiet line.
+    const errFrame = errBlock.querySelector('iframe.chat-diagram-frame');
+    w.dispatchEvent(new w.MessageEvent('message', {
+      source: errFrame.contentWindow,
+      data: { type: 'diagram-result', id: errFrame.dataset.diagramId, ok: false, height: 0 },
+    }));
+    assert.equal(errBlock.dataset.diagramState, 'error');
+    assert.equal(errBlock.querySelector('.chat-diagram-stage').hidden, true);
+    assert.equal(errBlock.querySelector('.chat-diagram-src').hidden, false);
+    assert.equal(errBlock.querySelector('.chat-diagram-err').hidden, false);
+    assert.equal(errBlock.querySelector('.chat-diagram-err').textContent, 'Could not draw this diagram');
+  } finally {
+    page.close();
+  }
+});
+
+test('Chat colors known code fences safely, preserves exact Copy code, skips unknown/oversized, sets math, and keeps unclosed/unchanged messages stable', async () => {
+  // Bug it catches (#4554): missing highlight.js coloring or KaTeX math, guessing unknown languages, coloring >2k lines,
+  // leaking <img onerror=...> from code/math, parsing unclosed streaming fences/math, or redrawing unchanged messages.
+  const copied = [];
+  const pySrc = 'def add(a, b):\n    # <img src=x onerror=alert(1)>\n    return a + b';
+  const longPy = Array.from({ length: 2001 }, (_, i) => `x${i} = ${i}`).join('\n');
+  const events1 = [
+    {
+      id: 'a1',
+      kind: 'assistant',
+      rev: 1,
+      text: [
+        '```python',
+        pySrc,
+        '```',
+        '',
+        '```nosuchlang',
+        'foo = 1',
+        '```',
+        '',
+        '```python',
+        longPy,
+        '```',
+        '',
+        '```diff',
+        '-old',
+        '+new',
+        '```',
+        '',
+        '$$x^2$$',
+        '',
+        '\\[y^2\\]',
+        '',
+        '```math',
+        '\\frac{a}{b}',
+        '```',
+        '',
+        'Inline \\(x^2\\) and bad \\(\\notacommand\\) and XSS \\(<img src=x onerror=alert(1)>\\).',
+        '',
+        'Prices $5 or $6 and code `$HOME` and `\\(x\\)`.',
+      ].join('\n'),
+    },
+    {
+      id: 'a2',
+      kind: 'assistant',
+      rev: 1,
+      text: '```python\ndef partial():\n    return 1\n\n$$x + 1',
+    },
+  ];
+  const events2 = [
+    {
+      id: 'a3',
+      kind: 'assistant',
+      rev: 1,
+      text: 'A later message.',
+    },
+  ];
+  let replyIdx = 0;
+  const replies = [
+    { cursor: 'c1', reset: false, events: events1 },
+    { cursor: 'c2', reset: false, events: events2 },
+  ];
+  const session = sessionRow({ id: 'ct-rich', chatSupported: true });
+  const page = await bootTerminalPage({
+    width: 1280,
+    clipboard: { writeText: async (t) => { copied.push(t); } },
+    fetchHandler: (url, opts, calls) => {
+      if (String(url).includes('/chat?')) {
+        const r = replies[Math.min(replyIdx, replies.length - 1)];
+        replyIdx += 1;
+        return Promise.resolve({ ok: true, status: 200, json: async () => r });
+      }
+      return makeChatRouter({ sessions: [session] })(url, opts, calls);
+    },
+    setup: (w) => {
+      // Load real vendored highlight.min.js and katex.min.js so assertions test real library output.
+      w.eval(readDash('vendor/highlight/highlight.min.js'));
+      w.eval(readDash('vendor/katex/katex.min.js'));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-rich"]').click();
+    await settle();
+    await settle();
+    await settle();
+
+    // Known python fence gets colored spans, exact text, exact Copy code, zero injected <img>.
+    const pyBlocks = [...doc.querySelectorAll('.chat-code[data-lang="python"]')];
+    assert.equal(pyBlocks.length, 3);
+    const [pyOk, pyLong, pyOpen] = pyBlocks;
+    assert.ok(pyOk.querySelectorAll('span.hljs-keyword').length >= 2, 'python fence must highlight keywords');
+    assert.equal(pyOk.querySelector('code').textContent, pySrc);
+    pyOk.querySelector('.chat-copy-btn').click();
+    await settle();
+    assert.deepEqual(copied, [pySrc]);
+
+    // Unknown language stays plain with no hljs spans.
+    const unkBlock = doc.querySelector('.chat-code[data-lang="nosuchlang"]');
+    assert.equal(unkBlock.querySelectorAll('[class^="hljs-"]').length, 0);
+
+    // >2,000 lines stays plain.
+    assert.equal(pyLong.querySelectorAll('[class^="hljs-"]').length, 0);
+    assert.equal(pyLong.querySelector('code').dataset.hlDone, 'skip');
+
+    // Diff keeps its present diff look.
+    assert.ok(doc.querySelector('.chat-code[data-lang="diff"] .chat-diff-add'));
+    assert.ok(doc.querySelector('.chat-code[data-lang="diff"] .chat-diff-del'));
+
+    // Unclosed streaming fence and unclosed $$ stay plain text.
+    assert.equal(pyOpen.dataset.open, '1');
+    assert.equal(pyOpen.querySelectorAll('[class^="hljs-"]').length, 0);
+    assert.match(pyOpen.closest('.chat-abubble').textContent, /\$\$x \+ 1/);
+
+    // Formulas render via KaTeX; invalid math falls back to source text; prices/shell vars unchanged.
+    const displayMaths = [...doc.querySelectorAll('.chat-math-display')];
+    assert.equal(displayMaths.length, 3);
+    for (const dm of displayMaths) {
+      assert.ok(dm.querySelector('.katex'), 'display math must render .katex DOM');
+    }
+    const inlineMaths = [...doc.querySelectorAll('.chat-math-inline')];
+    assert.equal(inlineMaths.length, 3);
+    assert.ok(inlineMaths[0].querySelector('.katex'), 'inline \\(x^2\\) must render .katex DOM');
+    assert.equal(inlineMaths[1].classList.contains('chat-math-err'), true, 'invalid math must show error fallback');
+    assert.equal(inlineMaths[1].textContent, '\\(\\notacommand\\)');
+    assert.equal(doc.querySelectorAll('.chat-stream img[onerror]').length, 0, 'XSS payload must not create <img onerror>');
+    assert.match(doc.querySelector('.chat-stream').textContent, /Prices \$5 or \$6/);
+    const inlineCodes = [...doc.querySelectorAll('.chat-inline-code')].map((el) => el.textContent);
+    assert.ok(inlineCodes.includes('$HOME'));
+    assert.ok(inlineCodes.includes('\\(x\\)'));
+
+    // Wait: confirm unchanged message DOM node is reused when a new message arrives on next poll.
+    const a1Before = doc.querySelector('.chat-abubble[data-group-key="a:a1"]');
+    assert.ok(a1Before);
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    await settle();
+    await settle();
+    await settle();
+    const a1After = doc.querySelector('.chat-abubble[data-group-key="a:a1"]');
+    assert.equal(a1After, a1Before, 'unchanged message must keep its exact DOM node across polls');
+    assert.ok(doc.querySelector('.chat-abubble[data-group-key="a:a3"]'));
   } finally {
     page.close();
   }
