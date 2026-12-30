@@ -7,12 +7,16 @@
   const PREFS_STORE_KEY = 'conveyor-terminal-prefs-1';
   const FONT_SIZE_MIN = 11;
   const FONT_SIZE_MAX = 22;
+  const SPLIT_RATIO_MIN = 20;
+  const SPLIT_RATIO_MAX = 80;
+  const SPLIT_RATIO_DEFAULT = 50;
   const DEFAULT_CONTEXT_ROWS = 800;
   const MAX_KITTY_STACK = 16;
   const ESC = '\u001b';
   const VALID_PALETTES = new Set(['follow', 'light', 'dark']);
   const VALID_CONTRAST = new Set(['standard', 'enhanced']);
   const VALID_CURSORS = new Set(['block', 'bar', 'underline']);
+  const VALID_SPLIT_ORIENTATIONS = new Set(['horizontal', 'vertical']);
 
   const PALETTES = Object.freeze({
     dark: Object.freeze({
@@ -75,6 +79,8 @@
     ligatures: false,
     copyOnSelect: false,
     macOptionIsMeta: false,
+    splitRatio: SPLIT_RATIO_DEFAULT,
+    splitOrientation: 'horizontal',
   });
 
   function isMacPlatform(win) {
@@ -95,6 +101,11 @@
     return Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, Math.round(value)));
   }
 
+  function clampSplitRatio(value) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return SPLIT_RATIO_DEFAULT;
+    return Math.min(SPLIT_RATIO_MAX, Math.max(SPLIT_RATIO_MIN, Math.round(value)));
+  }
+
   function normalizePrefs(raw) {
     const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     return {
@@ -106,6 +117,8 @@
       ligatures: obj.ligatures === true,
       copyOnSelect: obj.copyOnSelect === true,
       macOptionIsMeta: obj.macOptionIsMeta === true,
+      splitRatio: clampSplitRatio(obj.splitRatio),
+      splitOrientation: VALID_SPLIT_ORIENTATIONS.has(obj.splitOrientation) ? obj.splitOrientation : DEFAULT_PREFS.splitOrientation,
     };
   }
 
@@ -340,6 +353,9 @@
     PREFS_STORE_KEY,
     FONT_SIZE_MIN,
     FONT_SIZE_MAX,
+    SPLIT_RATIO_MIN,
+    SPLIT_RATIO_MAX,
+    SPLIT_RATIO_DEFAULT,
     DEFAULT_CONTEXT_ROWS,
     MAX_KITTY_STACK,
     PALETTES,
@@ -348,6 +364,7 @@
     isMacPlatform,
     isLightColor,
     clampFontSize,
+    clampSplitRatio,
     normalizePrefs,
     readPrefsWithMeta,
     readPrefs,

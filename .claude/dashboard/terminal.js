@@ -25,6 +25,7 @@
       window.DASH_TERM_MODALS.collectPolicyEls(byId),
       window.DASH_TERM_MODALS.collectTakeoverEls(byId),
       window.DASH_TERM_PULSE.collectPulseEls(byId),
+      window.DASH_TERM_SPLIT.collectSplitEls(byId),
       window.DASH_TERM_DISPLAY.collectAllEls(byId),
     );
   }
@@ -36,6 +37,7 @@
   let termChrome = null;
   let termModals = null;
   let termPulse = null;
+  let termSplit = null;
   let termDesktop = null;
   const { loadTerms, invalidate, lock, syncPolling } = window.DASH_TERM_STATUS.watchTerms(
     state, fetchJson, readTerms, rows => termChrome.updateActivity(rows), () => termChrome.syncNotice(),
@@ -159,7 +161,7 @@
     let nextId = state.activeId;
     if (state.splitIds && !state.splitIds.every((id) => liveIds.has(id))) {
       const survivor = state.splitIds.find((id) => state.tabs.has(id)) || null;
-      state.splitIds = null;
+      exitSplit();
       if (state.activeId && !state.tabs.has(state.activeId)) nextId = survivor || state.tabs.keys().next().value || null;
       changed = true;
     } else if (state.activeId && !state.tabs.has(state.activeId)) {
@@ -248,7 +250,9 @@
   }
 
   function fitVisibleEntries() {
-    const ids = state.splitIds ? state.splitIds : (state.activeId ? [state.activeId] : []);
+    const ids = state.splitIds
+      ? (state.splitZoomId ? [state.splitZoomId] : state.splitIds)
+      : (state.activeId ? [state.activeId] : []);
     for (const id of ids) fitAndResize(state.tabs.get(id));
   }
 
@@ -263,13 +267,17 @@
     head.className = 'pane-head';
     const headLeft = document.createElement('span');
     const headRight = document.createElement('span');
+    headRight.className = 'pane-status';
     head.append(headLeft, headRight);
     const canvas = document.createElement('div');
     canvas.className = 'gcanvas';
     pane.append(head, canvas);
     pane.addEventListener('pointerdown', () => focusSplitPane(session.id));
     pane.addEventListener('click', () => focusSplitPane(session.id));
-    pane.addEventListener('focusin', () => focusSplitPane(session.id));
+    pane.addEventListener('focusin', (ev) => {
+      if (ev.target && ev.target.closest && ev.target.closest('.pane-acts')) return;
+      focusSplitPane(session.id);
+    });
     els.paneHost.appendChild(pane);
     entry = {
       id: session.id, pane, headLeft, headRight, canvas,
@@ -280,22 +288,36 @@
       pendingAckBytes: 0, ackTimer: null,
     };
     state.tabs.set(session.id, entry);
+    if (termSplit) termSplit.ensurePaneControls(entry);
     updatePaneHead(entry);
     return entry;
   }
 
+  function exitSplit() {
+    state.splitIds = null;
+    if (termSplit) termSplit.resetForExit();
+    else state.splitZoomId = null;
+    if (typeof state.railBeforeSplit === 'boolean') {
+      state.railCollapsed = state.railBeforeSplit;
+      state.railBeforeSplit = null;
+    }
+  }
+
   function syncPaneVisibility() {
     const split = state.splitIds;
+    const zoomed = split && state.splitZoomId && split.includes(state.splitZoomId) ? state.splitZoomId : null;
+    if (state.splitZoomId && !zoomed) state.splitZoomId = null;
     els.shell.classList.toggle('split-mode', Boolean(split));
     for (const [sid, entry] of state.tabs.entries()) {
       const isFirst = Boolean(split && split[0] === sid);
       const isSecond = Boolean(split && split[1] === sid);
-      entry.pane.hidden = split ? !(isFirst || isSecond) : sid !== state.activeId;
+      entry.pane.hidden = split ? (zoomed ? sid !== zoomed : !(isFirst || isSecond)) : sid !== state.activeId;
       entry.pane.classList.toggle('pane-first', isFirst);
       entry.pane.classList.toggle('pane-second', isSecond);
       entry.pane.classList.toggle('pane-focused', Boolean(split && sid === state.activeId));
       updatePaneHead(entry);
     }
+    if (termSplit) termSplit.syncLayout();
   }
 
   function bindMountedAdapter(entry, adapter, dims) {
@@ -365,7 +387,8 @@
 
   function isEntryVisible(entry) {
     if (!entry || entry.disposed || state.tabs.get(entry.id) !== entry) return false;
-    return state.splitIds ? state.splitIds.includes(entry.id) : entry.id === state.activeId;
+    if (state.splitIds) return state.splitZoomId ? entry.id === state.splitZoomId : state.splitIds.includes(entry.id);
+    return entry.id === state.activeId;
   }
 
   function reconnectIfIdle(entry) {
@@ -415,7 +438,7 @@
     let nextId = state.activeId;
     if (state.splitIds && state.splitIds.includes(id)) {
       const other = state.splitIds.find((sid) => sid !== id) || null;
-      state.splitIds = null;
+      exitSplit();
       if (state.activeId === id) nextId = other;
     } else if (state.activeId === id) {
       nextId = state.tabs.keys().next().value || null;
@@ -435,10 +458,14 @@
   }
 
   function focusSplitPane(id) {
-    if (!state.splitIds || !state.splitIds.includes(id) || state.activeId === id) return;
+    if (!state.splitIds || !state.splitIds.includes(id)) return;
+    const unzoomed = Boolean(state.splitZoomId && state.splitZoomId !== id);
+    if (state.activeId === id && !unzoomed) return;
+    if (unzoomed) state.splitZoomId = null;
     switchActive(state, id, 'focus-split', activeHooks());
     syncPaneVisibility();
     renderChrome();
+    if (unzoomed) fitVisibleEntries();
     const entry = state.tabs.get(id);
     if (entry && entry.adapter && !state.openModal) focusEntry(entry);
   }
@@ -474,6 +501,7 @@
       const prevEntry = state.tabs.get(prevId);
       if (state.splitIds) {
         state.splitIds = state.splitIds.map((sid) => (sid === prevId ? id : sid));
+        if (state.splitZoomId === prevId) state.splitZoomId = id;
         if (prevEntry) {
           cancelPendingConnect(prevEntry);
           if (window.DASH_TERM_WS.closeEntryWs(prevEntry)) setEntryStatus(prevEntry, 'idle');
@@ -514,10 +542,11 @@
 
   function closeAllTabs() {
     if (termDesktop) termDesktop.closeMenus();
+    if (termSplit) termSplit.closeMenu(false);
     state.railDrag = state.railSave = state.railPosting = null;
     document.getElementById('rail-result').textContent = '';
     switchActive(state, null, state.unloading ? 'unload' : 'lock', activeHooks());
-    state.splitIds = null;
+    exitSplit();
     for (const entry of state.tabs.values()) disposeEntry(entry);
     state.tabs.clear();
     syncPaneVisibility();
@@ -638,14 +667,14 @@
     state.phoneLayout = phone;
     const wide = window.DASH_TERM_UI.isSplitViewport(window.innerWidth);
     if (state.splitIds && !wide) {
-      state.splitIds = null;
+      exitSplit();
       syncPaneVisibility();
     }
     if (!railSheet || (!phone && state.railOpener)) state.railSheetOpen = false;
     els.shell.classList.toggle('rail-sheet-open', railSheet && state.railSheetOpen);
     els.shell.classList.toggle('rail-collapsed', !railSheet && state.railCollapsed);
     els.srailBackdrop.hidden = !(railSheet && state.railSheetOpen);
-    const expanded = railSheet ? state.railSheetOpen : (!state.railCollapsed && !state.splitIds);
+    const expanded = railSheet ? state.railSheetOpen : !state.railCollapsed;
     const sheet = phone && expanded && (state.railOpener || opener)?.id === 'term-switch';
     els.srail.classList.toggle('rail-bottom', sheet);
     els.srail.classList.toggle('rail-side', phone && expanded && !sheet);
@@ -676,7 +705,7 @@
 
   function toggleSplit() {
     if (state.splitIds) {
-      state.splitIds = null;
+      exitSplit();
       syncPaneVisibility();
       syncViewportLayout();
       renderChrome();
@@ -686,6 +715,9 @@
     if (!state.unlocked || !window.DASH_TERM_UI.isSplitViewport(window.innerWidth)) return;
     const pair = window.DASH_TERM_UI.pickSplitPair(state.sessions, state.activeId);
     if (!pair) return;
+    state.railBeforeSplit = state.railCollapsed;
+    state.railCollapsed = true;
+    state.splitZoomId = null;
     state.splitIds = pair;
     switchActive(state, pair[0], 'split', activeHooks());
     const entries = pair.map((id) => ensurePaneEntry(state.sessions.find((s) => s.id === id)));
@@ -696,18 +728,52 @@
     for (const entry of entries) mountAndConnectEntry(entry);
   }
 
+  function idleSplitEntry(id) {
+    const entry = state.tabs.get(id);
+    if (!entry) return;
+    cancelPendingConnect(entry);
+    if (window.DASH_TERM_WS.closeEntryWs(entry)) setEntryStatus(entry, 'idle');
+  }
+
+  async function replaceSplitPane(targetId, newId) {
+    if (!state.splitIds || !state.splitIds.includes(targetId) || state.splitIds.includes(newId)) return;
+    const session = state.sessions.find((s) => s.id === newId);
+    if (!session) return;
+    state.splitIds = state.splitIds.map((sid) => (sid === targetId ? newId : sid));
+    if (state.splitZoomId === targetId) state.splitZoomId = newId;
+    idleSplitEntry(targetId);
+    const entry = ensurePaneEntry(session);
+    if (state.activeId === targetId) switchActive(state, newId, 'split', activeHooks());
+    syncPaneVisibility();
+    renderChrome();
+    fitVisibleEntries();
+    await mountAndConnectEntry(entry);
+  }
+
+  function removeFromSplit(targetId) {
+    if (!state.splitIds || !state.splitIds.includes(targetId)) return;
+    const other = state.splitIds.find((sid) => sid !== targetId) || null;
+    exitSplit();
+    idleSplitEntry(targetId);
+    const shouldReconnect = switchActive(state, other, 'split', activeHooks());
+    syncPaneVisibility();
+    syncViewportLayout();
+    renderChrome();
+    fitVisibleEntries();
+    const nextEntry = other ? state.tabs.get(other) : null;
+    if (nextEntry) {
+      if (shouldReconnect) reconnectIfIdle(nextEntry);
+      if (nextEntry.adapter && !state.openModal) focusEntry(nextEntry);
+    }
+  }
+
   function toggleRail(ev) {
     if (window.DASH_TERM_UI.isRailSheetViewport(window.innerWidth)) {
       setRailSheetOpen(!state.railSheetOpen, ev.currentTarget);
       return;
     }
-    if (state.splitIds) {
-      state.splitIds = null;
-      state.railCollapsed = false;
-      syncPaneVisibility();
-    } else {
-      state.railCollapsed = !state.railCollapsed;
-    }
+    if (state.splitIds) state.railBeforeSplit = null;
+    state.railCollapsed = !state.railCollapsed;
     syncViewportLayout();
     renderChrome();
     fitVisibleEntries();
@@ -884,13 +950,27 @@
       startFreshForeman: (session) => termModals.startFreshForeman(session),
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
       syncMoreMenu: () => { if (termDesktop) termDesktop.syncMoreMenu(); },
-      closeMenus: () => { if (termDesktop) termDesktop.closeMenus(); },
-      handleExtraEscape: () => Boolean(termDesktop && termDesktop.handleEscape()),
+      closeMenus: () => { if (termDesktop) termDesktop.closeMenus(); if (termSplit) termSplit.closeMenu(false); },
+      handleExtraEscape: () => Boolean((termSplit && termSplit.handleEscape()) || (termDesktop && termDesktop.handleEscape())),
     },
   });
   termDesktop = window.DASH_TERM_DISPLAY.attachDesktop({
     els, state,
     actions: { setText, showNotice, focusQuiet, focusEntry, focusSplitPane, fitVisibleEntries, pasteClipboard: () => { if (termUi) termUi.pasteClipboard(); }, isHistoryOpen: () => Boolean(termUi && termUi.isHistoryOpen()), isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()), shouldFocusTerminal: () => (termUi ? termUi.shouldFocusTerminal() : !window.DASH_TERM_UI.isTouchViewport(window)) },
+  });
+  termSplit = window.DASH_TERM_SPLIT.createTermSplit({
+    els,
+    state,
+    actions: {
+      focusQuiet,
+      focusSplitPane,
+      syncPaneVisibility,
+      renderChrome,
+      fitVisibleEntries,
+      replaceSplitPane,
+      removeFromSplit,
+      closeOtherMenus: () => { if (termDesktop) termDesktop.closeMenus(); },
+    },
   });
   termPulse = window.DASH_TERM_PULSE.createTermPulse({
     els,

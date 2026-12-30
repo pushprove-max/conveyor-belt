@@ -357,7 +357,14 @@ shows the host name, **remote** or **local**.
 - When you resume OpenCode with `opencode --continue`, the first prompt sets the pane status to `working`,
   even if you used another CLI in that pane. A nested `opencode run` leaves the pane status alone,
   including when it uses the shared OpenCode service.
-- **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
+- **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider. Drag the divider between the
+  panes to resize them; the terminal sends one resize when you release the pointer. Focus the divider and press arrow
+  keys to move it in 5% steps, or press `Home` or double-click the divider to reset to 50/50. Select **Rows ⇅** or
+  **Cols ⇄** in the first pane header to switch between side-by-side and stacked layouts; the ratio and layout persist
+  in your browser. Select **Zoom** on either pane header to expand that pane without leaving Split, and **Restore** to
+  show both panes again. Open the pane **⋯** menu to **Replace session…** or **Remove from split**; both leave the
+  former session running. Entering **Split** collapses the session rail, and **◧** toggles it open again without
+  closing **Split**.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
   **Keyboard**, **Upload**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**.
   Tap **Upload** to choose files without opening the keyboard. Tap **Paste** for text, images or other files.

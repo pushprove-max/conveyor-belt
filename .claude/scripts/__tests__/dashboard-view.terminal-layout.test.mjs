@@ -794,7 +794,7 @@ test('terminal.css hides Split below 1100px, makes rail toggleable at 701-820px,
   assert.doesNotMatch(btnRailTag, /\bhide-phone\b/);
   assert.doesNotMatch(wide, /\.btn-split\s*\{\s*display:\s*none;/);
   assert.match(mid, /\.btn-split\s*\{\s*display:\s*none;/);
-  assert.match(wide, /\.shell-app\.split-mode\s+\.srail\s*\{\s*display:\s*none;/);
+  assert.doesNotMatch(wide, /\.shell-app\.split-mode\s+\.srail\s*\{\s*display:\s*none;/);
   assert.match(tablet, /\.srail\s*\{[^}]*display:\s*none;/);
   assert.match(abovePhone, /\.srail\s*\{[^}]*display:\s*none;/);
   assert.match(cssAt(820, sheet), /\.srail\s*\{[^}]*display:\s*none;/);
@@ -2239,6 +2239,309 @@ test('paste box shows missing-clipboard reason and ignores stale rejections afte
     staleAfterLock(makeDeniedError());
     await settle();
     assert.equal(modal.hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4504 D3): divider pointer drag flooded tmux with SIGWINCH instead of coalescing layout
+// updates per animation frame and sending one resize per affected WebSocket on release; or arrow/Home/dblclick
+// failed to update split ratio and persist under conveyor-terminal-prefs-1.
+test('split divider coalesces drag via rAF, sends one resize on release, and supports arrow keys, Home, and dblclick', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'foreman', cli: 'claude', repo: 'api', label: 'Foreman · api' },
+    { id: 's-2', kind: 'lane-research', cli: 'codex', repo: 'web', label: 'Research · web' },
+  ];
+  let fitDelta = 0;
+  const page = await bootLayoutPage({
+    width: 1280,
+    sessions,
+    setup(w) {
+      const base = w.CT_TERM;
+      w.CT_TERM = {
+        ...base,
+        createTermAdapter(deps) {
+          const ad = base.createTermAdapter(deps);
+          const origFit = ad.fit.bind(ad);
+          ad.fit = () => {
+            origFit();
+            return { cols: 120 + fitDelta, rows: 36 };
+          };
+          return ad;
+        },
+      };
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    const rafQueue = [];
+    let rafSeq = 1;
+    w.requestAnimationFrame = (cb) => {
+      const id = rafSeq++;
+      rafQueue.push({ id, cb, cancelled: false });
+      return id;
+    };
+    w.cancelAnimationFrame = (id) => {
+      const rec = rafQueue.find((r) => r.id === id);
+      if (rec) rec.cancelled = true;
+    };
+    const flushRaf = () => {
+      const batch = rafQueue.splice(0, rafQueue.length);
+      for (const r of batch) if (!r.cancelled) r.cb(0);
+    };
+
+    const paneHost = doc.getElementById('pane-host');
+    paneHost.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 600, width: 1000, height: 600 });
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    doc.getElementById('btn-split').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+
+    const divider = doc.getElementById('split-divider');
+    assert.equal(divider.hidden, false);
+    assert.equal(divider.getAttribute('role'), 'separator');
+    assert.equal(divider.getAttribute('aria-orientation'), 'vertical');
+    assert.equal(divider.getAttribute('aria-valuenow'), '50');
+
+    const countResizes = (ws) => ws.sent.filter((m) => typeof m === 'string' && m.includes('"type":"resize"')).length;
+    const r0Before = countResizes(sockets[0]);
+    const r1Before = countResizes(sockets[1]);
+    const f0Before = adapters[0].fitCalls;
+    const f1Before = adapters[1].fitCalls;
+
+    // Three pointermove events schedule only one rAF and send zero resizes before pointerup.
+    divider.dispatchEvent(new w.MouseEvent('pointerdown', { button: 0, clientX: 500, clientY: 100, bubbles: true, cancelable: true }));
+    fitDelta = 5;
+    w.dispatchEvent(new w.MouseEvent('pointermove', { clientX: 550, clientY: 100, bubbles: true }));
+    w.dispatchEvent(new w.MouseEvent('pointermove', { clientX: 600, clientY: 100, bubbles: true }));
+    w.dispatchEvent(new w.MouseEvent('pointermove', { clientX: 650, clientY: 100, bubbles: true }));
+    assert.equal(rafQueue.length, 1);
+    assert.equal(adapters[0].fitCalls, f0Before);
+    assert.equal(adapters[1].fitCalls, f1Before);
+    assert.equal(countResizes(sockets[0]), r0Before);
+    assert.equal(countResizes(sockets[1]), r1Before);
+
+    // Flushing rAF updates flex CSS vars and aria-valuenow without fitting or sending resize.
+    flushRaf();
+    assert.equal(paneHost.style.getPropertyValue('--split-ratio'), '65');
+    assert.equal(paneHost.style.getPropertyValue('--split-rest'), '35');
+    assert.equal(divider.getAttribute('aria-valuenow'), '65');
+    assert.equal(doc.getElementById('sbar-split-hint').textContent, '65% / 35% · Double-click divider to equalize');
+    assert.equal(countResizes(sockets[0]), r0Before);
+    assert.equal(countResizes(sockets[1]), r1Before);
+
+    // Release triggers exactly one fit and one resize per affected WebSocket.
+    w.dispatchEvent(new w.MouseEvent('pointerup', { clientX: 650, clientY: 100, bubbles: true }));
+    assert.equal(adapters[0].fitCalls, f0Before + 1);
+    assert.equal(adapters[1].fitCalls, f1Before + 1);
+    assert.equal(countResizes(sockets[0]), r0Before + 1);
+    assert.equal(countResizes(sockets[1]), r1Before + 1);
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).splitRatio, 65);
+
+    // ArrowRight moves +5%, ArrowLeft moves -5%, Home and double-click reset to 50%.
+    divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '70');
+    divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '65');
+    divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '50');
+    divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '55');
+    divider.dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '50');
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).splitRatio, 50);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4504 D3): Rows/Cols toggle failed to switch layout/aria-orientation/arrow axis or
+// Display prefs write wiped splitOrientation/splitRatio in conveyor-terminal-prefs-1.
+test('Rows/Cols toggles stacked vs side-by-side layout and persists alongside Display prefs', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'foreman', cli: 'claude', repo: 'api', label: 'Foreman · api' },
+    { id: 's-2', kind: 'lane-research', cli: 'codex', repo: 'web', label: 'Research · web' },
+  ];
+  const page = await bootLayoutPage({
+    width: 1280,
+    sessions,
+    setup(w) {
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ fontSize: 16, splitRatio: 60, splitOrientation: 'horizontal' }));
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    doc.getElementById('btn-split').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+
+    const shell = doc.getElementById('term-shell');
+    const divider = doc.getElementById('split-divider');
+    const pane1 = doc.querySelector('.pane[data-session-id="s-1"]');
+    const orientBtn = pane1.querySelector('.pane-act-orient');
+    assert.equal(orientBtn.textContent, 'Rows ⇅');
+    assert.equal(shell.classList.contains('split-vertical'), false);
+    assert.equal(divider.getAttribute('aria-orientation'), 'vertical');
+    assert.equal(divider.getAttribute('aria-valuenow'), '60');
+
+    orientBtn.click();
+    assert.equal(orientBtn.textContent, 'Cols ⇄');
+    assert.equal(shell.classList.contains('split-vertical'), true);
+    assert.equal(divider.getAttribute('aria-orientation'), 'horizontal');
+
+    // In vertical (stacked) mode, ArrowDown moves +5% and ArrowUp moves -5%.
+    divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '65');
+    divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    assert.equal(divider.getAttribute('aria-valuenow'), '60');
+
+    // Updating a Display pref must preserve splitRatio and splitOrientation.
+    doc.getElementById('btn-display').click();
+    doc.getElementById('btn-display-font-inc').click();
+    const saved = JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1'));
+    assert.equal(saved.fontSize, 17);
+    assert.equal(saved.splitRatio, 60);
+    assert.equal(saved.splitOrientation, 'vertical');
+
+    orientBtn.click();
+    assert.equal(orientBtn.textContent, 'Rows ⇅');
+    assert.equal(shell.classList.contains('split-vertical'), false);
+    assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).splitOrientation, 'horizontal');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4504 D3): Zoom tore down split mode or hid the wrong pane; Replace/Remove killed the
+// former session instead of leaving it running; or #btn-rail exited split mode instead of reopening the rail.
+test('split mode collapses rail by default, toggles rail without exiting split, zooms/restores, and replaces/removes panes non-destructively', async () => {
+  const sessions = [
+    { id: 's-1', kind: 'foreman', cli: 'claude', repo: 'api', label: 'Foreman · api' },
+    { id: 's-2', kind: 'lane-research', cli: 'codex', repo: 'web', label: 'Research · web' },
+    { id: 's-3', kind: 'shell-local', repo: 'ops', label: 'ops shell' },
+  ];
+  const page = await bootLayoutPage({ width: 1280, sessions });
+  try {
+    const { w, doc, sockets, adapters, calls } = page;
+    const style = doc.createElement('style');
+    style.textContent = read('terminal.css');
+    doc.head.append(style);
+    const shell = doc.getElementById('term-shell');
+    const railBtn = doc.getElementById('btn-rail');
+    const divider = doc.getElementById('split-divider');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(shell.classList.contains('rail-collapsed'), false);
+
+    doc.getElementById('btn-split').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+
+    // Rail starts collapsed on split entry; #btn-rail reopens it while keeping split active.
+    assert.equal(shell.classList.contains('split-mode'), true);
+    assert.equal(shell.classList.contains('rail-collapsed'), true);
+    assert.equal(railBtn.getAttribute('aria-expanded'), 'false');
+    railBtn.click();
+    assert.equal(shell.classList.contains('split-mode'), true);
+    assert.equal(shell.classList.contains('rail-collapsed'), false);
+    assert.equal(railBtn.getAttribute('aria-expanded'), 'true');
+    railBtn.click();
+    assert.equal(shell.classList.contains('split-mode'), true);
+    assert.equal(shell.classList.contains('rail-collapsed'), true);
+
+    // Zoom hides the sibling pane and divider while preserving split-mode; Restore shows both.
+    const pane1 = doc.querySelector('.pane[data-session-id="s-1"]');
+    const pane2 = doc.querySelector('.pane[data-session-id="s-2"]');
+    const zoom2 = pane2.querySelector('.pane-act-zoom');
+    zoom2.click();
+    assert.equal(shell.classList.contains('split-mode'), true);
+    assert.equal(shell.classList.contains('split-zoomed'), true);
+    assert.equal(pane1.hidden, true);
+    assert.equal(pane2.hidden, false);
+    assert.equal(divider.hidden, true);
+    assert.equal(zoom2.textContent, 'Restore');
+    assert.equal(zoom2.getAttribute('aria-pressed'), 'true');
+    assert.ok(pane2.classList.contains('pane-focused'));
+
+    // E2 regression: clicking the hidden sibling split pane in the tab bar or rail clears zoom
+    // so the active pane is visible, receives typed input, and keeps toolbar/replace state aligned.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').click();
+    assert.equal(shell.classList.contains('split-zoomed'), false);
+    assert.equal(pane1.hidden, false);
+    assert.equal(pane2.hidden, false);
+    assert.equal(divider.hidden, false);
+    assert.equal(zoom2.textContent, 'Zoom');
+    assert.ok(pane1.classList.contains('pane-focused'));
+    const s0Before = sockets[0].sent.length;
+    const s1Before = sockets[1].sent.length;
+    adapters[0].emitInput('echo one\r');
+    adapters[1].emitInput('blocked\r');
+    assert.deepEqual(JSON.parse(sockets[0].sent[s0Before]), { type: 'userInput', data: 'echo one\r' });
+    assert.equal(sockets[1].sent.length, s1Before);
+
+    // Zoom s-2 again and verify clicking s-1 in the session rail also clears zoom.
+    zoom2.click();
+    assert.equal(shell.classList.contains('split-zoomed'), true);
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1"] .sitem-sel').click();
+    assert.equal(shell.classList.contains('split-zoomed'), false);
+    assert.equal(pane1.hidden, false);
+    assert.equal(pane2.hidden, false);
+    assert.equal(divider.hidden, false);
+    assert.ok(pane1.classList.contains('pane-focused'));
+
+    zoom2.click();
+    zoom2.click();
+    assert.equal(shell.classList.contains('split-zoomed'), false);
+    assert.equal(pane1.hidden, false);
+    assert.equal(pane2.hidden, false);
+    assert.equal(divider.hidden, false);
+    assert.equal(zoom2.textContent, 'Zoom');
+
+    // Pane menu Replace session… swaps s-2 with s-3 and never calls kill.
+    pane2.querySelector('.pane-act-menu').click();
+    const menu = doc.getElementById('pane-menu');
+    assert.equal(menu.hidden, false);
+    // E1 regression: .pane-menu must override .term-pop so #panes-relative offsets use position: absolute.
+    assert.equal(w.getComputedStyle(menu).position, 'absolute');
+    assert.equal(w.getComputedStyle(menu).zIndex, '24');
+    doc.getElementById('pane-menu-replace').click();
+    const replaceItems = [...menu.querySelectorAll('button[data-replace-session-id]')];
+    assert.deepEqual(replaceItems.map((b) => b.dataset.replaceSessionId), ['s-3']);
+    replaceItems[0].click();
+    await settle();
+    await settle();
+    assert.equal(shell.classList.contains('split-mode'), true);
+    const pane3 = doc.querySelector('.pane[data-session-id="s-3"]');
+    assert.equal(pane1.hidden, false);
+    assert.equal(pane3.hidden, false);
+    assert.equal(pane2.hidden, true);
+    assert.equal(sockets[0].readyState, 1);
+    assert.equal(sockets[1].readyState, 3);
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-2"]'));
+
+    // Pane menu Remove from split exits split while leaving s-3 running in the rail and never calling kill.
+    pane3.querySelector('.pane-act-menu').click();
+    doc.getElementById('pane-menu-remove').click();
+    await settle();
+    assert.equal(shell.classList.contains('split-mode'), false);
+    assert.equal(pane1.hidden, false);
+    assert.equal(pane3.hidden, true);
+    assert.ok(doc.querySelector('#srail-list .sitem[data-session-id="s-3"]'));
+    assert.equal(calls.some((c) => c.url === '/api/terms/kill'), false);
   } finally {
     page.close();
   }

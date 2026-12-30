@@ -90,6 +90,8 @@
       efforts: {},
       activeId: null,
       splitIds: null,
+      splitZoomId: null,
+      railBeforeSplit: null,
       tabs: new Map(),
       railCollapsed: false,
       railSheetOpen: false,

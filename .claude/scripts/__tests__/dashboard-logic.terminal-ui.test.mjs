@@ -15,6 +15,7 @@ const MODALS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'ter
 const WS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ws.js'), 'utf8');
 const STATE_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-state.js'), 'utf8');
 const PASTE_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-paste.js'), 'utf8');
+const SPLIT_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-split.js'), 'utf8');
 
 function loadUi() {
   const window = {};
@@ -870,6 +871,8 @@ test('pasteShortcutAction handles Shift+Insert and CT_TERM_PREFS clamps and vali
     ligatures: 1,
     copyOnSelect: 'true',
     macOptionIsMeta: 1,
+    splitRatio: 99,
+    splitOrientation: 'diagonal',
   }), {
     palette: 'follow',
     fontSize: 22,
@@ -879,5 +882,42 @@ test('pasteShortcutAction handles Shift+Insert and CT_TERM_PREFS clamps and vali
     ligatures: false,
     copyOnSelect: false,
     macOptionIsMeta: false,
+    splitRatio: 80,
+    splitOrientation: 'horizontal',
   });
+  // splitRatio clamps numeric values into [20, 80] and rounds to integer percent.
+  assert.equal(prefs.clampSplitRatio(5), 20);
+  assert.equal(prefs.clampSplitRatio(95), 80);
+  assert.equal(prefs.clampSplitRatio(57.6), 58);
+  assert.equal(prefs.clampSplitRatio('bad'), 50);
+  assert.equal(prefs.normalizePrefs({ splitRatio: 62, splitOrientation: 'vertical' }).splitRatio, 62);
+  assert.equal(prefs.normalizePrefs({ splitRatio: 62, splitOrientation: 'vertical' }).splitOrientation, 'vertical');
+});
+
+// Bug it catches (#4504): split divider key/drag math, orientation labels, or replace candidate filtering
+// regressed (wrong axis arrows, out-of-range ratios, divide-by-zero on empty rects, or offering active panes).
+test('terminal-split pure helpers handle orientation keys, clamped drags, status hint, and replace filtering', () => {
+  const window = {};
+  new Function('window', PREFS_SRC)(window);
+  new Function('window', SPLIT_SRC)(window);
+  const split = window.DASH_TERM_SPLIT;
+  assert.equal(split.orientationLabel('horizontal'), 'Rows ⇅');
+  assert.equal(split.orientationLabel('vertical'), 'Cols ⇄');
+  assert.equal(split.splitDividerKeyRatio('ArrowLeft', 50, 'horizontal'), 45);
+  assert.equal(split.splitDividerKeyRatio('ArrowRight', 78, 'horizontal'), 80);
+  assert.equal(split.splitDividerKeyRatio('ArrowUp', 50, 'horizontal'), null);
+  assert.equal(split.splitDividerKeyRatio('ArrowUp', 50, 'vertical'), 45);
+  assert.equal(split.splitDividerKeyRatio('ArrowDown', 22, 'vertical'), 27);
+  assert.equal(split.splitDividerKeyRatio('ArrowLeft', 50, 'vertical'), null);
+  assert.equal(split.splitDividerKeyRatio('Home', 70, 'horizontal'), 50);
+  assert.equal(split.splitDividerKeyRatio('Home', 30, 'vertical'), 50);
+  assert.equal(split.computeDragRatio({ startRatio: 50, startX: 500, startY: 0, clientX: 600, clientY: 0, width: 1000, height: 600, orientation: 'horizontal' }), 60);
+  assert.equal(split.computeDragRatio({ startRatio: 50, startX: 0, startY: 300, clientX: 0, clientY: 600, width: 1000, height: 600, orientation: 'vertical' }), 80);
+  assert.equal(split.computeDragRatio({ startRatio: 50, startX: 0, startY: 0, clientX: 100, clientY: 100, width: 0, height: 0, orientation: 'horizontal' }), null);
+  assert.equal(split.splitStatusHint(58, false), '58% / 42% · Double-click divider to equalize');
+  assert.equal(split.splitStatusHint(58, true), '');
+  assert.deepEqual(
+    split.replaceCandidates([{ id: 'a' }, { id: 'b' }, { id: 'c' }], ['a', 'c']).map((s) => s.id),
+    ['b'],
+  );
 });
