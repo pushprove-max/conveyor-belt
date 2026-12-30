@@ -366,8 +366,8 @@ t_tcreviewbox() {
   local realbox out m dir tso
   realbox=$(command -p -v bwrap) || fail "real bwrap not found"
   dir=$(mktemp -d /var/tmp/conveyor.XXXXXXXX) || fail "cannot make outside folder"
-  tso=$(mktemp /tmp/conveyor-preload.XXXXXXXX.so) || { rm -rf -- "$dir"; fail "cannot make tmp preload file"; }
-  trap 'rm -rf -- "$dir" "$tso"' RETURN
+  tso=$(mktemp /tmp/conveyor-preload.XXXXXXXX.so) || { env -u LD_PRELOAD -u CONVEYOR_DEPS_OUT -u CONVEYOR_DEPS_ROOT rm -rf -- "$dir"; fail "cannot make tmp preload file"; }
+  trap 'env -u LD_PRELOAD -u CONVEYOR_DEPS_OUT -u CONVEYOR_DEPS_ROOT rm -rf -- "$dir" "$tso"' RETURN
   m=$dir/reads
   : > "$m" && : > "$m.status" && : > "$m.calls" || fail "cannot make manifest files"
   # Check that lib.sh's bwrap wrapper binds the tracer's own files writable only for --ro-bind with CONVEYOR_DEPS_OUT.
@@ -384,39 +384,69 @@ t_tcreviewbox() {
     --bind / / --dev /dev --bind "$dir" /tmp -- true) \
     || fail "wrapper on --bind failed: $out"
   [[ $out != *"$m"* ]] || fail "bwrap wrapper bound tracer files on writable --bind: $out"
-  # shellcheck disable=SC2016 # expanded by fx_in
+  # Run everything touching $m (including in-process tc_complete/tc_lines) in a fresh child without LD_PRELOAD so the
+  # outer libconveyor_deps.so already initialized in fx_in does not record volatile /var/tmp manifest reads.
+  # shellcheck disable=SC2016 # expanded by fx_in and the clean child bash
   fx_in "m=${m@Q} realbox=${realbox@Q} dir=${dir@Q} tso=${tso@Q} wrap=$(printf '%q' "$T/bin/bwrap")"'
     so=$(cachedeps) || exit 10
-    # Bug caught: under fileeach() tracing, XDG_CACHE_HOME/LD_PRELOAD lives under /tmp/conveyor-path.* outside $T,
-    # so --bind "$dir" /tmp hid libconveyor_deps.so and failed with "sandbox did not confirm tracing".
-    cp "$so" "$tso" && cp "$so" "$dir/other.so" && rtso=$(p_realpath "$tso") || exit 10
-    out=$(sed "s|^box=.*|box=$(printf "%q" /bin/echo)|" "$wrap" | CONVEYOR_DEPS_OUT=$m LD_PRELOAD="$tso:$dir/other.so" bash -s -- \
-      --ro-bind / / --dev /dev --unshare-pid --proc /proc --bind "$dir" /tmp -- true) || exit 16
-    [[ " $out " == *" --ro-bind $rtso $rtso "* ]] || { echo "missing /tmp LD_PRELOAD bind: $out"; exit 17; }
-    [[ " $out " != *" --ro-bind $dir/other.so $dir/other.so "* ]] || { echo "unexpected non-/tmp LD_PRELOAD bind: $out"; exit 18; }
-    rso=$(p_realpath "$so") || exit 10
-    sobind=()
-    [[ $rso != /tmp/* ]] || sobind=(--ro-bind "$rso" "$rso")
-    rm -f "$m" "$m.status" "$m.failed" && : > "$m"
-    CONVEYOR_DEPS_ROOT=$R CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so /bin/true || exit 10
-    CONVEYOR_DEPS_ROOT=$R CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so "$realbox" \
-      --ro-bind / / --dev /dev --unshare-pid --proc /proc --bind "$dir" /tmp "${sobind[@]}" --bind "$m" "$m" --bind "$m.status" "$m.status" -- /bin/true || :
-    grep -q "^B " "$m" || { cat "$m"; exit 11; }
-    tc_complete "$m" || exit 15
-    if grep -qE "^f ($(printf "%s" "$m" | sed "s/[.[\*^$()+?{|]/\\\\&/g"))(\\.status)?	" "$m"; then cat "$m"; exit 12; fi
-    # Bug caught: lib.sh bwrap wrapper runs [ -e "$tf" ] under LD_PRELOAD, recording reads/.status/.calls as inputs.
-    rm -f "$m" "$m.status" "$m.calls" "$m.failed" && : > "$m"
-    CONVEYOR_DEPS_ROOT=$R CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so bash -c "for tf in \"\$1\" \"\$1.status\" \"\$1.calls\"; do [ -e \"\$tf\" ] || :; done" _ "$m" || exit 10
-    printf "B 999999\nA 999999\n" >> "$m"
-    tc_lines "$m" store >/dev/null || exit 19
-    if grep -qE "^[fm] ($(printf "%s" "$m" | sed "s/[.[\*^$()+?{|]/\\\\&/g"))(\\.status|\\.calls)?(	|\$)" "$m"; then cat "$m"; exit 20; fi
-    # Clear the outer manifest tracer env so this host capability probe does not write an unmatched B line to it.
-    if env -u LD_PRELOAD -u CONVEYOR_DEPS_OUT -u CONVEYOR_DEPS_ROOT "$realbox" --ro-bind / / -- /bin/true >/dev/null 2>&1; then
-      rm -f "$m" "$m.status" "$m.failed" && : > "$m"
-      CONVEYOR_DEPS_ROOT=$R CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so /bin/true || exit 10
-      CONVEYOR_DEPS_ROOT=$R CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so bwrap \
-        --ro-bind / / --dev /dev --unshare-pid --proc /proc --bind "$dir" /tmp -- /bin/true || exit 13
-      tc_lines "$m" store >/dev/null || exit 14
-    fi'
+    env -u LD_PRELOAD -u CONVEYOR_DEPS_OUT -u CONVEYOR_DEPS_ROOT \
+      bash -c '\''
+        m=$1 realbox=$2 dir=$3 tso=$4 wrap=$5 so=$6 HERE=$7 CODE=$8 R=$9 ST=${10}
+        . "$HERE/lib/portable.sh" && . "$HERE/lib/testgit.sh" && . "$HERE/lib/testcache.sh" || exit 10
+        # Bug caught: under fileeach() tracing, XDG_CACHE_HOME/LD_PRELOAD lives under /tmp/conveyor-path.* outside $T,
+        # so --bind "$dir" /tmp hid libconveyor_deps.so and failed with "sandbox did not confirm tracing".
+        cp "$so" "$tso" && cp "$so" "$dir/other.so" && rtso=$(p_realpath "$tso") || exit 10
+        out=$(sed "s|^box=.*|box=$(printf "%q" /bin/echo)|" "$wrap" | CONVEYOR_DEPS_OUT=$m LD_PRELOAD="$tso:$dir/other.so" bash -s -- \
+          --ro-bind / / --dev /dev --unshare-pid --proc /proc --bind "$dir" /tmp -- true) || exit 16
+        [[ " $out " == *" --ro-bind $rtso $rtso "* ]] || { echo "missing /tmp LD_PRELOAD bind: $out"; exit 17; }
+        [[ " $out " != *" --ro-bind $dir/other.so $dir/other.so "* ]] || { echo "unexpected non-/tmp LD_PRELOAD bind: $out"; exit 18; }
+        rso=$(p_realpath "$so") || exit 10
+        sobind=()
+        [[ $rso != /tmp/* ]] || sobind=(--ro-bind "$rso" "$rso")
+        rm -f "$m" "$m.status" "$m.failed" && : > "$m"
+        CONVEYOR_DEPS_ROOT=$R CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so /bin/true || exit 10
+        CONVEYOR_DEPS_ROOT=$R CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so "$realbox" \
+          --ro-bind / / --dev /dev --unshare-pid --proc /proc --bind "$dir" /tmp "${sobind[@]}" --bind "$m" "$m" --bind "$m.status" "$m.status" -- /bin/true || :
+        grep -q "^B " "$m" || { cat "$m"; exit 11; }
+        tc_complete "$m" || exit 15
+        if grep -qE "^f ($(printf "%s" "$m" | sed "s/[.[\*^$()+?{|]/\\\\&/g"))(\\.status)?	" "$m"; then cat "$m"; exit 12; fi
+        # Bug caught: lib.sh bwrap wrapper runs [ -e "$tf" ] under LD_PRELOAD, recording reads/.status/.calls as inputs.
+        rm -f "$m" "$m.status" "$m.calls" "$m.failed" && : > "$m"
+        CONVEYOR_DEPS_ROOT=$R CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so bash -c "for tf in \"\$1\" \"\$1.status\" \"\$1.calls\"; do [ -e \"\$tf\" ] || :; done" _ "$m" || exit 10
+        printf "B 999999\nA 999999\n" >> "$m"
+        tc_lines "$m" store >/dev/null || exit 19
+        if grep -qE "^[fm] ($(printf "%s" "$m" | sed "s/[.[\*^$()+?{|]/\\\\&/g"))(\\.status|\\.calls)?(	|\$)" "$m"; then cat "$m"; exit 20; fi
+        if "$realbox" --ro-bind / / -- /bin/true >/dev/null 2>&1; then
+          rm -f "$m" "$m.status" "$m.failed" && : > "$m"
+          CONVEYOR_DEPS_ROOT=$R CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so /bin/true || exit 10
+          CONVEYOR_DEPS_ROOT=$R CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so bwrap \
+            --ro-bind / / --dev /dev --unshare-pid --proc /proc --bind "$dir" /tmp -- /bin/true || exit 13
+          tc_lines "$m" store >/dev/null || exit 14
+        fi
+      '\'' _ "$m" "$realbox" "$dir" "$tso" "$wrap" "$so" "$HERE" "${CODE:-$HERE}" "$R" "$ST"'
   [ "$RC" = 0 ] || fail "review sandbox tracer binding failed ($RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught (self-heals he23744080746): t_tcreviewbox() called in-process tc_complete/tc_lines and trap rm -rf while
+# the outer libconveyor_deps.so stayed initialized inside fx_in, recording deleted /var/tmp/conveyor.* entries.
+# Runs the case through the runner because only a fresh shell started with LD_PRELOAD reproduces deps_init() in fx_in.
+t_tcreviewboxouter() {
+  [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null && command -v bwrap >/dev/null || return 0
+  local so out outer=$T/$CASE/outer
+  setup '[]'
+  fx_in 'cachedeps'
+  [ "$RC" = 0 ] && so=$(cat "$T/$CASE/run.out") && [ -s "$so" ] \
+    || fail "could not build tracer: $(cat "$T/$CASE/run.out")"
+  mkdir -p "$T/$CASE/slots" "$T/$CASE/tmp" && : > "$outer" || fail "cannot prepare outer trace dir"
+  out=$(env -u CONVEYOR_DEPS_LAUNCH -u CONVEYOR_DEPS_BINDS -u CONVEYOR_TEST_SLOT -u CONVEYOR_TEST_ONESLOT \
+    TMPDIR=$T/$CASE/tmp LD_PRELOAD=$so CONVEYOR_DEPS_ROOT=$SRC CONVEYOR_DEPS_OUT=$outer \
+    CONVEYOR_SHELL_TEST_FILE=$SRC/tests/testcachekeep.test.sh CONVEYOR_SHELL_TEST_CASE=tcreviewbox \
+    CONVEYOR_TEST_POOL=1:$T/$CASE/slots \
+    bash "$SRC/conveyor.test.sh" tcreviewbox 2>&1) || fail "traced tcreviewbox failed: $out"
+  ! grep -qE '^[fmd] /var/tmp/conveyor\.' "$outer" \
+    || fail "t_tcreviewbox recorded temporary /var/tmp manifest paths in outer trace: $(grep -E '^[fmd] /var/tmp/conveyor\.' "$outer")"
+  ! grep -qE '^[BA] ' "$outer" \
+    || fail "t_tcreviewbox leaked sandbox B/A events into outer trace: $(grep -E '^[BA] ' "$outer")"
+  fx_in "tc_complete ${outer@Q}"
+  [ "$RC" = 0 ] || fail "outer trace from t_tcreviewbox incomplete: $(cat "$T/$CASE/run.out")"
 }

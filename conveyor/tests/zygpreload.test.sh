@@ -102,14 +102,28 @@ t_zygpreloadonce() {
 # mutates the caller shell and prints nothing).
 t_zygpreloadloop() {
   shaccel_host && command -v strace >/dev/null || return 0
-  local eng=$T/$CASE/eng opens c1 c2 r_out r_rc e_out e_rc
+  local eng=$T/$CASE/eng opens c1 c2 r_out r_rc e_out e_rc _zcmd _zscr
   copy_engine "$eng" || fail "could not copy engine"
+  # Remap status to a script absent from main's hardcoded loop_cmds list so the check fails without the fix.
+  cp "$eng/commands/status.sh" "$eng/commands/status-alt.sh" || fail "could not copy status.sh"
+  sed 's/^cmd status status\.sh /cmd status status-alt.sh /' "$eng/conveyor.sh" > "$eng/conveyor.sh.new" \
+    && mv "$eng/conveyor.sh.new" "$eng/conveyor.sh" || fail "could not remap status in conveyor.sh"
   ln -s "$SRC/../.claude" "$T/$CASE/.claude" || fail "could not link .claude"
   zp_add_probe "$eng" run.sh cards.sh
   printf '\n[ -z "${ZP_EXP_CHECK:-}" ] || bash -c "zp_exp_probe" || exit 97\n' >> "$eng/commands/state-dir.sh"
   setup '[]'
   zp_start_traced "$eng"
   [ -f "$ZP_SOCK.preload/conveyor.sh" ] || { zp_stop_traced; fail "preload did not generate conveyor.sh"; }
+  # Bug caught (self-heals hbcca816b88f9): preload generator hardcoded loop_cmds instead of reading ZYG_LOOP and conveyor.sh.
+  for _zcmd in $ZYG_LOOP; do
+    _zscr=$(awk -v c="$_zcmd" '$1 == "cmd" && $2 == c { print $3; exit }' "$eng/conveyor.sh")
+    [ -n "$_zscr" ] && [ -f "$ZP_SOCK.preload/commands/$_zscr" ] && [ ! -L "$ZP_SOCK.preload/commands/$_zscr" ] \
+      || { zp_stop_traced; fail "preload did not rewrite ZYG_LOOP script $_zcmd -> $_zscr"; }
+  done
+  [ -L "$ZP_SOCK.preload/commands/status.sh" ] \
+    || { zp_stop_traced; fail "preload rewrote unmapped status.sh instead of deriving loop_cmds from conveyor.sh"; }
+  [ -f "$ZP_SOCK.preload/commands/snapshot-inputs.sh" ] && [ ! -L "$ZP_SOCK.preload/commands/snapshot-inputs.sh" ] \
+    || { zp_stop_traced; fail "preload did not rewrite snapshot-inputs.sh"; }
   c1=$(
     . "$SRC/tools/sh-accel/load.sh" || exit 9
     CONVEYOR_ZYGOTE=$ZP_SOCK ZYG_SRC=$eng SRC=$eng ZYG_PY=${ZYG_PY:-$(type -P python3)}

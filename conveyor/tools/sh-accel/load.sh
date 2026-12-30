@@ -7,7 +7,8 @@
 # jq is left out with no message, and each jq call runs the jq on PATH. With jq, flock, rm, cat or mkdir loaded,
 # `command -v <name>` prints `<name>`, not a path: a script that needs the file (a wrapper that runs it) uses `type -P <name>`.
 # --startup (live loops and machine services via runaccel) disables and never enables flock, rm, cat or mkdir, even when
-# CONVEYOR_SH_ACCEL_CMDS=1 is inherited from an outer test shell.
+# CONVEYOR_SH_ACCEL_CMDS=1 is inherited from an outer test shell. Pass --startup --test-cmds (runaccel inside a test
+# case) to preserve an already-set CONVEYOR_SH_ACCEL_CMDS=1 without force-enabling it.
 # CONVEYOR_SH_ACCEL_JQ_LOG, set to a file, logs each filter the jq builtin compiles or drops from its cache.
 # The first load on a host compiles them with gcc, once, to
 # ${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/builtins-<arch>-bash<major>.<minor>-<sha>.so (<sha>: the start of the C
@@ -44,8 +45,8 @@ shaccel_load() {
     unset CONVEYOR_SH_ACCEL_CACHED_ONLY CONVEYOR_SH_ACCEL_CACHED_BY_LOADER
     only=''
   fi
-  # Live loops and machine services call --startup; keep flock, rm, cat and mkdir test-only.
-  if [ "${1:-}" = --startup ]; then
+  # Live loops and machine services call --startup; keep flock, rm, cat and mkdir test-only unless a test loop asks to preserve them.
+  if [ "${1:-}" = --startup ] && ! { [ "${2:-}" = --test-cmds ] && [ "${CONVEYOR_SH_ACCEL_CMDS:-}" = 1 ]; }; then
     unset CONVEYOR_SH_ACCEL_CMDS
     test_cmds=''
   fi

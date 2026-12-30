@@ -194,32 +194,44 @@ t_suiterunsflakyred() {
     || fail "release-prep rewrote an old suite-runs.jsonl row: $(cat "$f") | $(cat "$T/$CASE/cards/release/run.json")"
 }
 
-# Bug it catches (review F3): relstart() dropped suiteStarted when release took over a failed/passed release-prep or
-# refused release of the same version, breaking the Board's suiteStarted match against suite-runs.jsonl.
+# Bug it catches (review F3): relstart() dropped suiteStarted or failed prep verdicts (alone/files/red) when release
+# took over a failed/passed release-prep or refused release of the same version, breaking the Board's suiteStarted match
+# against suite-runs.jsonl and exact failure count (e.g. showing "Failed" with 13 files listed instead of 12).
 t_relstartsuitestarted() {
-  local st0=2026-12-07T09:00:00Z rel=$T/$CASE/cards/release/run.json got1 got2 got3
+  local st0=2026-12-07T09:00:00Z rel=$T/$CASE/cards/release/run.json got1 got2 got3 head got_head
+  local want_alone='[{"case":"a.test.sh: t","verdict":"failed"},{"case":"flaky.test.sh: t","verdict":"flaky"}]'
+  local want_files='["a.test.sh","flaky.test.sh"]'
   runsetup "$(srcases alpha)"
+  head=$(git -C "$R" rev-parse HEAD)
   mkdir -p "$T/$CASE/cards/release"
   # 1. Failed release-prep -> release --anyway via real CLI.
-  jq -n --arg s "$st0" '{kind:"release",step:"release-prep",version:"1.2.0",state:"failed",ended:"2026-12-07T09:05:00Z",since:"2026-12-07T08:59:00Z",suiteStarted:$s,sha:"abc1",suiteResult:"failed",files:{failed:["a.test.sh"]},alone:[{case:"a.test.sh: t",verdict:"failed"}]}' > "$rel"
+  jq -n --arg s "$st0" --argjson a "$want_alone" --argjson fs "$want_files" '{kind:"release",step:"release-prep",version:"1.2.0",state:"failed",ended:"2026-12-07T09:05:00Z",since:"2026-12-07T08:59:00Z",suiteStarted:$s,sha:"abc1",suiteResult:"failed",files:{failed:$fs},alone:$a}' > "$rel"
   loop release 1.2.0 --anyway --by owner >/dev/null 2>&1 || :
-  got1=$(jq -r .suiteStarted "$rel")
+  got1=$(jq -c '[.suiteStarted, .alone, .files.failed, .red.files]' "$rel")
   # 2. Refused release (written by step 1) -> release --anyway again via real CLI.
   [ "$(jq -r '.step + ":" + .state' "$rel")" = "release:refused" ] || fail "expected refused release record: $(cat "$rel")"
   loop release 1.2.0 --anyway --by owner >/dev/null 2>&1 || :
-  got2=$(jq -r .suiteStarted "$rel")
+  got2=$(jq -c '[.suiteStarted, .alone, .red.files]' "$rel")
+  # 2b. Failed release-prep on HEAD -> release --anyway --by owner keeps HEAD's suiteStarted, alone, files.failed and red.files.
+  jq -n --arg s "$st0" --arg h "$head" --argjson a "$want_alone" --argjson fs "$want_files" '{kind:"release",step:"release-prep",version:"1.2.0",state:"failed",ended:"2026-12-07T09:05:00Z",since:"2026-12-07T08:59:00Z",suiteStarted:$s,sha:$h,suiteResult:"failed",files:{failed:$fs},alone:$a}' > "$rel"
+  loop release 1.2.0 --anyway --by owner >/dev/null 2>&1 || :
+  got_head=$(jq -c '[.sha, .suiteStarted, .alone, .files.failed, .red.files]' "$rel")
   # 3. Passed release-prep -> release via real CLI.
   jq -n --arg s "$st0" '{kind:"release",step:"release-prep",version:"1.2.0",state:"passed",ended:"2026-12-07T09:05:00Z",since:"2026-12-07T08:59:00Z",suiteStarted:$s,sha:"abc1",suiteResult:"passed",alone:[]}' > "$rel"
   loop release 1.2.0 >/dev/null 2>&1 || :
-  got3=$(jq -r .suiteStarted "$rel")
+  got3=$(jq -c '[.suiteStarted, .alone]' "$rel")
   # 4. wholegone must not log a fake stopped row for a running release that kept a finished suiteResult.
   fx_in 'wholegone release "{\"kind\":\"release\",\"step\":\"release\",\"version\":\"1.2.0\",\"state\":\"running\",\"ended\":null,\"sha\":\"abc1\",\"suiteStarted\":\"2026-12-07T09:00:00Z\",\"suiteResult\":\"failed\"}"'
-  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/cards/suite-runs.jsonl" ] && [ "$got1" = "$st0" ] && [ "$got2" = "$st0" ] && [ "$got3" = "$st0" ] \
-    || fail "relstart dropped suiteStarted or wholegone logged a finished suite (got=$got1,$got2,$got3 rc=$RC): $(cat "$T/$CASE/cards/suite-runs.jsonl" 2>/dev/null)"
+  local w1 w2 wh w3
+  w1=$(jq -cn --arg s "$st0" --argjson a "$want_alone" --argjson fs "$want_files" '[$s,$a,$fs,$fs]')
+  w2=$(jq -cn --arg s "$st0" --argjson a "$want_alone" --argjson fs "$want_files" '[$s,$a,$fs]')
+  wh=$(jq -cn --arg h "$head" --arg s "$st0" --argjson a "$want_alone" --argjson fs "$want_files" '[$h,$s,$a,$fs,$fs]')
+  w3=$(jq -cn --arg s "$st0" '[$s,[]]')
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/cards/suite-runs.jsonl" ] && [ "$got1" = "$w1" ] && [ "$got2" = "$w2" ] && [ "$got_head" = "$wh" ] && [ "$got3" = "$w3" ] \
+    || fail "relstart dropped suiteStarted or verdicts or wholegone logged a finished suite (got1=$got1 got2=$got2 got_head=$got_head got3=$got3 rc=$RC): $(cat "$T/$CASE/cards/suite-runs.jsonl" 2>/dev/null)"
   # 5. Bug it catches (review E3): release reusing an existing GitHub pass for commit B after release-prep passed on
   # commit A must clear A's suiteStarted along with suiteResult, so Pulse and Release do not show a suite running on B.
-  local head got4
-  head=$(git -C "$R" rev-parse HEAD)
+  local got4
   mkdir -p "$ST/release" && printf '# Release 1.2.0\n\nNotes.\n' > "$ST/release/1.2.0.md"
   printf '[{"context":"conveyor/release-suite","state":"success"}]\n' > "$STUB/statuses"
   jq -n --arg s "$st0" '{kind:"release",step:"release-prep",version:"1.2.0",state:"passed",ended:"2026-12-07T09:05:00Z",since:"2026-12-07T08:59:00Z",suiteStarted:$s,sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",suiteResult:"passed",alone:[]}' > "$rel"

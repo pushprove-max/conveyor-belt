@@ -919,7 +919,7 @@ runlock() {
   resumeactions
 }
 runaccel() {
-  [ ! -f "$HERE/tools/sh-accel/load.sh" ] || . "$HERE/tools/sh-accel/load.sh" --startup
+  [ ! -f "$HERE/tools/sh-accel/load.sh" ] || . "$HERE/tools/sh-accel/load.sh" --startup "${CONVEYOR_TEST_CASE_ID:+--test-cmds}"
 }
 run() { # [max-cards] [serve]
   # Otherwise cardrun can unset our local and expose the socket inherited across exec.

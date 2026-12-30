@@ -586,13 +586,12 @@
       loadAddons(state, term, runtime, addons, useLigatures);
       window.CT_TERM_LINKS.install(state, term, trackDomListener, openSafeLink, focusAdapter, safeLinkUrl, terminalFileUrl, LINK_URL_REGEX);
       state.term = term;
+      attachVisibility(state);
       TERM_WEBGL.init(state, runtime.WebglAddon, opts, { loadAddon, disposeOne });
       trackDomListener(state, term.textarea, 'blur', () => { if (!state.disposed) notifySet(state.blurListeners); });
       if (term.textarea) applyTextareaAutofillOff(term.textarea);
       if (opts && typeof opts.inputMode === 'string') applyInputMode(state, opts.inputMode);
       Object.assign(state, addons, { container: el, cols: dims.cols, rows: dims.rows, mounted: true });
-      attachVisibility(state);
-      TERM_WEBGL.syncVisibility(state);
       if (state.osc52) state.osc52.suppress();
       return dims;
     } catch (err) {

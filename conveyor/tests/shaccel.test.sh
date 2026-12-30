@@ -574,3 +574,22 @@ t_shaccelinherit() {
       || fail "BASH_ENV=$env CONVEYOR_SH_ACCEL_SO=$so, then load.sh sourced: a child bash in / did not load the builtins through $L: $out"
   done
 }
+
+# Bug caught (self-heals h4a46c98ba3cc): runaccel() called bare load.sh --startup even inside a test loop, unsetting
+# CONVEYOR_SH_ACCEL_CMDS and unloading flock, rm, cat and mkdir; live loops without CONVEYOR_TEST_CASE_ID must still clear them.
+t_shacceltestloop() {
+  shaccel_host || return 0
+  setup '[]'
+  fx_in '
+    CONVEYOR_TEST_CASE_ID=test-case-1
+    . "$HERE/tools/sh-accel/load.sh" --test-cmds
+    runaccel
+    [ "${CONVEYOR_SH_ACCEL_CMDS:-}" = 1 ] && [ "$(type -t flock)" = builtin ] && [ "$(type -t rm)" = builtin ] && [ "$(type -t cat)" = builtin ] && [ "$(type -t mkdir)" = builtin ] || exit 1
+    unset CONVEYOR_TEST_CASE_ID
+    runaccel
+    [ -z "${CONVEYOR_SH_ACCEL_CMDS+x}" ] && [ "$(type -t flock)" != builtin ] && [ "$(type -t rm)" != builtin ] && [ "$(type -t cat)" != builtin ] && [ "$(type -t mkdir)" != builtin ] || exit 2
+    CONVEYOR_TEST_CASE_ID=test-case-2
+    runaccel
+    [ -z "${CONVEYOR_SH_ACCEL_CMDS+x}" ] && [ "$(type -t flock)" != builtin ] || exit 3'
+  [ "$RC" = 0 ] || fail "runaccel did not preserve test builtins for test loops or clear them for live loops (rc=$RC): $(cat "$T/$CASE/run.out")"
+}

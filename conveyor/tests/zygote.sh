@@ -39,10 +39,10 @@ zy_preload() {
   local -A bset=()
   [ -f "$zy_e/conveyor.sh" ] && [ -f "$zy_e/commands/run.sh" ] && [ -d "$zy_e/lib" ] || return 0
   rm -rf "$pd" && mkdir -p "$pd/lib" "$pd/init/main" "$pd/init/cards" "$pd/init/home" "$pd/init/cfg" || return 1
-  info=$(python3 -S - "$zy_e" "$pd" <<'PY'
+  info=$(python3 -S - "$zy_e" "$pd" "${BASH_SOURCE[0]%/*}/zygcall.sh" <<'PY'
 import os, re, shlex, subprocess, sys
 
-src, pd = sys.argv[1], sys.argv[2]
+src, pd, zygcall = sys.argv[1], sys.argv[2], sys.argv[3]
 lib_dir = os.path.join(src, "lib")
 pd_lib = os.path.join(pd, "lib")
 
@@ -461,10 +461,25 @@ src_lib_re = re.compile(r'(^|[;&| \t{])(\.[ \t]+"?\$HERE/lib/([A-Za-z0-9_.-]+\.s
 cmd_dir = os.path.join(src, "commands")
 pd_cmd = os.path.join(pd, "commands")
 os.makedirs(pd_cmd, exist_ok=True)
-loop_cmds = {
-    "run.sh", "control.sh", "state-dir.sh", "snapshot.sh", "snapshot-inputs.sh", "check.sh", "cards.sh", "health.sh",
-    "plan.sh", "parts.sh", "retry.sh", "shut.sh", "preset.sh", "heals.sh", "status.sh",
-}
+# Derive loop_cmds from ZYG_LOOP (tests/zygcall.sh) and the cmd table in conveyor.sh, plus snapshot-inputs.sh.
+with open(zygcall) as fh:
+    zy_m = re.search(r"^ZYG_LOOP='([^']*)'\s*$", fh.read(), re.M)
+if not zy_m:
+    raise SystemExit(f"ZYG_LOOP not found in {zygcall}")
+cmd_map = {}
+for m in re.finditer(r"^cmd\s+(\S+)\s+(\S+)\s", c_text, re.M):
+    cmd_map[m.group(1)] = m.group(2)
+loop_cmds = set()
+for name in zy_m.group(1).split():
+    if name not in cmd_map:
+        raise SystemExit(f"ZYG_LOOP command {name!r} not found in conveyor.sh")
+    loop_cmds.add(cmd_map[name])
+if "snapshot.sh" in loop_cmds:
+    snap_path = os.path.join(cmd_dir, "snapshot.sh")
+    if os.path.isfile(snap_path):
+        with open(snap_path) as fh:
+            if '. "$HERE/commands/snapshot-inputs.sh"' in fh.read():
+                loop_cmds.add("snapshot-inputs.sh")
 
 def rewrite_cmd_lines(text, is_snapshot=False):
     out = []

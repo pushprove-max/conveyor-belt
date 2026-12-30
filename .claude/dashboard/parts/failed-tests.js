@@ -160,6 +160,7 @@
       const reran = c.verdict === 'failed' || c.verdict === 'fix' || (Array.isArray(c.runs) && c.runs.includes('failed'));
       const issue = typeof c === 'object' && Number.isInteger(c.issue) && c.issue > 0 ? c.issue : null;
       const card = typeof c === 'object' && typeof c.card === 'string' && c.card.trim() ? c.card.trim() : null;
+      const ids = typeof c === 'object' && Array.isArray(c.ids) ? c.ids.filter((x) => typeof x === 'string' && x.trim()) : [];
       const issueClosed = Boolean((issue || card) && typeof c === 'object' && c.closed === true);
       const noFixWhy = typeof c === 'object' && c.verdict === 'fix' && typeof c.why === 'string' && c.why.trim() ? c.why.trim() : null;
       const reused = typeof c === 'object' && c.reused === true;
@@ -173,7 +174,7 @@
           judged.add(caseId);
           const output = stripJob(l, job);
           const caseTimed = timed || late.has(caseName) || late.has(caseId);
-          files.get(file).tests.push({ name: caseName, flaky, reran, timedOut: caseTimed, issue, card, issueClosed, noFixWhy, reused,
+          files.get(file).tests.push({ name: caseName, flaky, reran, timedOut: caseTimed, issue, card, ids, issueClosed, noFixWhy, reused,
             output, why: flaky && !l && !caseTimed ? '' : reason(l || (caseTimed ? 'Timed out' : ''), caseName, caseId, file, job, Boolean(output)) });
         }
         return;
@@ -181,7 +182,7 @@
       const line = lines[0] || '';
       const output = typeof c === 'object' && typeof c.output === 'string' && c.output.trim()
         ? c.output : stripJob(line, job);
-      files.get(file).tests.push({ name, flaky, reran, timedOut: timed, issue, card, issueClosed, noFixWhy, reused,
+      files.get(file).tests.push({ name, flaky, reran, timedOut: timed, issue, card, ids, issueClosed, noFixWhy, reused,
         output, why: flaky && !line && !timed ? '' : reason(line || (timed ? 'Timed out' : ''), name, key, file, job, Boolean(output)) });
     }
     // suiteprog's progress marks can be bare case names, hashes or paths with colons.
@@ -220,9 +221,11 @@
         const key = t.issue > 0 ? `issue:${t.issue}` : `card:${t.card}`;
         if (!byKey.has(key)) byKey.set(key, {
           ...(t.issue > 0 ? { issue: t.issue } : { card: t.card }),
+          ...(t.ids?.length && !(t.issue > 0) ? { ids: [...t.ids] } : {}),
           state: 'open', files: [], fromCases: true,
         });
         const f = byKey.get(key);
+        if (t.ids?.length && !(t.issue > 0)) f.ids = [...new Set([...(f.ids || []), ...t.ids])];
         if (!f.files.includes(row.file)) f.files.push(row.file);
       }
     }

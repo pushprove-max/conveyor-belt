@@ -1228,6 +1228,14 @@ test('formatHookDisplay, formatLocalTimestamps, bgCommandLine, and History bg/ho
   assert.equal(merged[0].output, '');
   assert.ok(merged[0].rev > ocStart.rev);
   assert.equal(run.mergeChatEvents(merged, [ocStart], false)[0].status, 'stopped');
+  // Bug it catches (self-heals hec48bd63f5c2): repeated identical OpenCode bgUpdate from the overlap window
+  // incremented rev on every poll, changing eventSigPart() and tearing down the Chat fold DOM node.
+  const replayed = run.mergeChatEvents(merged, [ocUpd], false);
+  assert.equal(replayed[0].rev, merged[0].rev, 'unchanged bgUpdate must not bump rev');
+  assert.equal(replayed[0], merged[0], 'unchanged bgUpdate keeps existing event object');
+  const changed = run.mergeChatEvents(replayed, [{ ...ocUpd, output: 'done late' }], false);
+  assert.ok(changed[0].rev > replayed[0].rev, 'changed bgUpdate must still bump rev');
+  assert.equal(changed[0].output, 'done late');
 });
 
 // Bug it catches (#4628): client extractUploadedImages matched refs and paths by file extension,

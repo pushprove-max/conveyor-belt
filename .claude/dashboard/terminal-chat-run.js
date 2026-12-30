@@ -791,6 +791,23 @@
     return out;
   }
 
+  function toolValEqual(a, b) {
+    if (Object.is(a, b)) return true;
+    if (a && b && typeof a === 'object' && typeof b === 'object') {
+      return JSON.stringify(a) === JSON.stringify(b);
+    }
+    return false;
+  }
+
+  function sameToolEvent(a, b) {
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+    keys.delete('rev');
+    for (const k of keys) {
+      if (!toolValEqual(a[k], b[k])) return false;
+    }
+    return true;
+  }
+
   function mergeChatEvents(existing, incoming, reset) {
     if (reset) return Array.isArray(incoming) ? incoming.slice() : [];
     const list = Array.isArray(existing) ? existing.slice() : [];
@@ -867,9 +884,13 @@
             }
             if (durationSec !== undefined) merged.durationSec = durationSec;
             else delete merged.durationSec;
-            list[idx] = merged;
-            if (merged.id) byId.set(merged.id, idx);
-            if (merged.callId) byCallId.set(merged.callId, idx);
+            if (ev.bgUpdate && sameToolEvent(prev, merged)) {
+              list[idx] = prev;
+            } else {
+              list[idx] = merged;
+              if (merged.id) byId.set(merged.id, idx);
+              if (merged.callId) byCallId.set(merged.callId, idx);
+            }
           } else {
             list[idx] = ev;
           }

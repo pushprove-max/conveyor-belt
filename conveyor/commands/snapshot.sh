@@ -576,7 +576,7 @@ snapacts() { # <r>
 # the newer local queue with its retries. A running push reads a live log and pid.
 snapactskey() {
   (set -o pipefail
-    { p_filekeys "$STATE" "$RETRIED" "$KEPT" "$CONTROL" "$MAINRED" "$PUSHED" "$ST/pushlast" "$LANDPR" "$MAIN/.conveyor/project.json" \
+    { p_filekeys "$STATE" "$RETRIED" "$ENDED" "$KEPT" "$CONTROL" "$MAINRED" "$PUSHED" "$ST/pushlast" "$LANDPR" "$MAIN/.conveyor/project.json" \
         "$TESTACTS/cards.json" "$GITHUB/issues" "$ISSUES" "$ISSUES.retry" &&
       git -C "$MAIN" for-each-ref --format='%(refname) %(objectname)' refs/heads refs/remotes &&
       git -C "$MAIN" remote -v &&
@@ -646,7 +646,7 @@ snapprint() {
   snapupdate
   if [ -n "$readrows" ]; then
     [ -z "$nf" ] || [[ $r != '{'* ]] || ! rr=$(jq -c --rawfile fn <(printf '%s' "$nj") "$na$nf"' if (.blocked | type) == "array" then .blocked |= noted(null) else . end' <<<"$r") || r=$rr
-    if [ "$readrows" != null ]; then readrows=$(jq -c 'del(.pushNow, .pushRows, .ftCases)' <<<"$r"); fi
+    if [ "$readrows" != null ]; then readrows=$(jq -c 'del(.pushNow, .pushRows, .ftCases, .ftRun)' <<<"$r"); fi
     printf -v rn '"recordsNow":%s,"recordsReadAt":%d.%03d,' "$readrows" $((ra / 1000)) $((ra % 1000))
   fi
   local sf; now=${EPOCHREALTIME/[.,]/}; now=$((10#$now / 1000)); m=$((now > m ? now - m : 0)); snapfailjson
@@ -719,7 +719,7 @@ snapprint() {
       | (.needsYou | objects | .covered | arrays) |= map(select((.issue // 0) > 0 or
           ($heldcards[.card] and $heldcards[.card].covered.sha == .sha)))'
   fi
-  jf+=' | if ($r.ftCases | type) == "array" then (.fullTest | objects | .last | objects).cases = $r.ftCases else . end'
+  jf+=' | if ($r.ftCases | type) == "array" and ($r.ftRun | type) == "object" and ((.fullTest | objects | .last | objects | {time, started, sha, id}) == $r.ftRun) then (.fullTest | objects | .last | objects).cases = $r.ftCases else . end'
   # recordsNow and the filter go by file (-f) too: either can be more than one argument may be (Linux: 128 KiB). Both are written by printf, a builtin (#2609).
   triage "$SNAPDEFS"'$rs[0] as $r | '"$na$jf" "${heldargs[@]}" --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile am <(printf '%s' "$am") --rawfile ctl <(printf '%s' "$ct") --slurpfile d "$HERE/lib/control-defaults.json" --rawfile pb <(printf '%s' "$pb") "$KEPT" | tail -c +2
 }

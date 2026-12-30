@@ -474,16 +474,17 @@ const needsPanel = {
       const busy = (on) => { buttons.forEach((b) => { b.disabled = on; b.hidden = on && row() && row().classList.contains('is-pending'); }); row()?.querySelectorAll(':scope > .triage').forEach((el) => el.querySelectorAll(askPart.actionControls).forEach((x) => { x.disabled = on; })); };
       const ask = (action, more = []) => {
         if (typeof c.repo !== 'string' || !c.repo) { note.textContent = `Not sent: the Board does not know which repository ${t} is in.`; return null; }
+        if (row()) row().classList.add('is-sending');
         busy(true);
         note.textContent = 'Sending…';
         return controlSaid(ctx, { action, args: [target(c), ...more], repo: c.repo });
       };
-      const refused = (r) => { if (row()) row().classList.remove('is-pending'); busy(false); note.textContent = r.localError || `Not done: ${r.said}`; };
+      const refused = (r) => { if (row()) row().classList.remove('is-pending', 'is-sending'); busy(false); note.textContent = r.localError || `Not done: ${r.said}`; };
       const send = (post, word) => {
         const [action, ...more] = post, sent = ask(action, more);
         if (sent) sent.then((r) => {
           if (!r.ok) { refused(r); return; }
-          if (row()) row().classList.add('is-pending');
+          if (row()) { row().classList.add('is-pending'); row().classList.remove('is-sending'); }
           busy(true);
           // The build machine's reply is shown only when the action failed. A queued one can be held again. A held
           // blocked card is released again: its card is off the belt, so it stays greyed, and its issue is built in
@@ -491,12 +492,12 @@ const needsPanel = {
           const said = `${word}: ${t} leaves Needs you in about a minute.`;
           note.replaceChildren(action === 'release' ? ctx.undoLine(said, () => {
             const back = ask('hold');
-            if (back) back.then((u) => { if (!u.ok) { note.textContent = u.localError || `Not undone: ${u.said}`; return; } if (row()) row().classList.remove('is-pending'); busy(false); note.textContent = `Undone: the hold on ${t} is back.`; });
+            if (back) back.then((u) => { if (row()) row().classList.remove('is-sending'); if (!u.ok) { note.textContent = u.localError || `Not undone: ${u.said}`; return; } if (row()) row().classList.remove('is-pending'); busy(false); note.textContent = `Undone: the hold on ${t} is back.`; });
           }) : action === 'unblock' ? ctx.undoLine(said, () => {
             const back = ask('release');
-            if (back) back.then((u) => { busy(true); note.textContent = u.ok ? `Undone: ${t} is released. Conveyor builds it in its turn, from its kept work.` : u.localError || `Not undone: ${u.said}`; });
+            if (back) back.then((u) => { if (row()) row().classList.remove('is-sending'); busy(true); note.textContent = u.ok ? `Undone: ${t} is released. Conveyor builds it in its turn, from its kept work.` : u.localError || `Not undone: ${u.said}`; });
           }) : said);
-        });
+        }, () => { if (row()) row().classList.remove('is-sending'); });
       };
       for (const [action, label, tier, again, word, post = [action]] of all) {
         const b = h('button', 'btn', label);

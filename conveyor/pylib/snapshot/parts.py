@@ -517,6 +517,9 @@ def mark_cases(cases, cards=None, card_lines=None, open_nums=None):
             found = fixlist([], "", "", entry["id"], card_lines, [entry], [])
             if not (found and found[0].get("state") == "open"):
                 return {**c, "closed": True}
+            ids = [x for x in (found[0].get("ids") or []) if isinstance(x, str) and x]
+            if any(x != cid.strip() for x in ids) and ids != c.get("ids"):
+                return {**c, "ids": ids}
         return c
 
     return [mark(c) for c in cases]

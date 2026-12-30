@@ -861,3 +861,40 @@ test('fm-has follow-ups keep cap Retry fresh, --ask push count, locked Custom…
   assert.ok(pushRow && !pushRow.classList.contains('is-foreman'), 'F2: push row stays under Push, not Foreman has it');
   assert.equal(deck.querySelector('[data-group="foremanHas"]').hidden, true, 'F2: Foreman has it stays hidden');
 });
+
+// Bug it catches (self-heals h3baae27a5007): clicking Hold on a blocked GitHub card whose recommendation is Review
+// lost the Undo bar when a live held: true update arrived before POST /control replied, because renewRow() dropped
+// .answer unless is-pending was already set.
+test('blocked Hold keeps Undo when live held: true arrives before POST /control replies', async () => {
+  const d = full(), data = d.panels.needs.data, part = d.panels.needs;
+  const base = data.cards.blocked[0];
+  data.cards.waiting = [];
+  data.cards.asks = [];
+  data.cards.before = [];
+  data.cards.pipeline = [];
+  data.decisions = [];
+  data.retried = [];
+  data.cards.blocked = [{
+    ...base,
+    triage: { diag: 'Blocked.', recommended: { label: 'Review', action: 'review', args: [base.issue] } },
+  }];
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+  let resolvePost;
+  w.reply = new Promise((resolve) => { resolvePost = resolve; });
+  const holdBtn = [...deck.querySelectorAll('[data-group="blocked"] .answer button')].find((b) => b.textContent === 'Hold');
+  assert.ok(holdBtn, 'Hold button present on blocked Review card');
+  holdBtn.click();
+  // Live watcher reports held: true before POST /control replies; redraw removes action bar from fresh row.
+  data.retried = [{ repo: base.repo, card: base.card, held: true }];
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  frames(w);
+  assert.ok(deck.querySelector('[data-group="blocked"] .rows > li > .answer'), 'in-flight .answer stays attached');
+  // Now resolve POST /control with ok.
+  resolvePost(new Response('ok', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+  await settle();
+  await settle();
+  const row = deck.querySelector('[data-group="blocked"] .rows > li');
+  assert.ok(row.classList.contains('is-pending'), 'row becomes is-pending after reply');
+  assert.equal(row.classList.contains('is-sending'), false, 'is-sending clears after reply');
+  assert.ok([...row.querySelectorAll('button')].some((b) => b.textContent === 'Undo'), 'Undo button renders in live row');
+});

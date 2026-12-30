@@ -455,3 +455,38 @@ test('pushBusy keeps a direct-main project with red remoteCi visible and ignores
     assert.equal(pushBusy({ repo: 'a', remoteCi }), false, `unexpected busy for ${JSON.stringify(remoteCi)}`);
   }
 });
+
+// Bug it catches (self-heals hd32c266764ba): caseFixes() dropped case.ids, so after an issue-free fix card was picked
+// again under a new card ID, Push & Checks showed "Open" with no Open card button instead of matching the belt card.
+test('failed-tests groups() and caseFixes() preserve ids so action() matches a repicked issue-free fix card', () => {
+  const entry = 'c20261229T000001-belt-0', repicked = 'c20261229T000009-belt-0';
+  const data = failedTests.groups({
+    cases: [{ case: 'a.test.sh: t1', verdict: 'fix', issue: null, card: entry, ids: [entry, repicked] }],
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(data.fixes)), [{ card: entry, ids: [entry, repicked], state: 'open', files: ['a.test.sh'], fromCases: true }]);
+  const beltCard = { repo: 'r', card: repicked, issue: 0, title: 'Fix a.test.sh', step: 'build', landed: false };
+  const makeEl = (tag, cls, text) => ({
+    tag, cls, text: text ?? '', kids: [], listeners: {},
+    append(...xs) { this.kids.push(...xs); },
+    addEventListener(k, fn) { this.listeners[k] = fn; },
+    classList: { add() {} },
+  });
+  const savedPart = dash.partData, savedBelt = dash.beltCard;
+  dash.partData = (name) => (name === 'belt' ? { cards: [beltCard] } : null);
+  dash.beltCard = { doing: () => ['Building'], inspect() {} };
+  try {
+    const box = failedTests.action({
+      h: makeEl,
+      chip: (label) => ({ kind: 'chip', label }),
+      text: { fill: (el, s) => { el.text = s; return el; } },
+      since: () => '1m',
+    }, { repo: 'r' }, data, 'Fixing.', null);
+    const fixRow = box.kids.find((k) => k?.cls === 'failed-list')?.kids[0];
+    assert.ok(fixRow, 'fix row rendered');
+    assert.equal(fixRow.kids[0].label, 'Building', 'shows live belt step instead of Open');
+    assert.ok(fixRow.kids.some((k) => k?.tag === 'button' && k.text === 'Open card'), 'shows Open card button');
+  } finally {
+    dash.partData = savedPart;
+    dash.beltCard = savedBelt;
+  }
+});
