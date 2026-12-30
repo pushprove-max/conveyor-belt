@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootTerminalPage, jsonResp, installFakeTimers } from './dashboard-view.terminal-helpers.mjs';
-import { settle } from './dashboard-view.helpers.mjs';
+import { makeFakeVisualViewport, settle } from './dashboard-view.helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DASH = path.join(HERE, '..', '..', 'dashboard');
@@ -1820,6 +1820,65 @@ test('touch screen Enter inserts newline, Send/Ctrl+Enter/Cmd+Enter send, plain 
     const coarseMatch = css.slice(baseIdx).match(/@media\s*\(pointer:\s*coarse\)\s*\{[^}]*\.chat-input\s*\{[^}]*font-size:\s*16px/);
     assert.ok(coarseMatch, 'terminal.css must set .chat-input font-size: 16px under @media (pointer: coarse) after the base rule');
     assert.match(css, /\.chat-input::placeholder\s*\{[^}]*text-overflow:\s*ellipsis/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (main-red #4553 / #3930 D2): removing the duplicate visualViewport listener from
+// terminal-chat.js must still resize open Chat composers immediately on standalone visualViewport resize.
+test('standalone visualViewport resize resizes open Chat composer through the single viewport listener', async () => {
+  let vv;
+  const session = sessionRow({ id: 'ct-vv-chat', cli: 'claude', label: 'vv-chat', agentState: 'idle' });
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions: [session],
+      chatReplies: [{ source: 'claude', paneId: '%9', cursor: 'c1', reset: false, events: [{ id: 'u1', kind: 'user', text: 'hi' }] }],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 800 });
+      vv = makeFakeVisualViewport(w, { height: 800 });
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-vv-chat"]').click();
+    await settle();
+    await settle();
+
+    assert.equal(vv.counts.resize, 1, 'standalone /terminal must attach exactly one visualViewport resize listener');
+
+    const input = doc.querySelector('.chat-input');
+    const origGetCS = w.getComputedStyle.bind(w);
+    w.getComputedStyle = (el) => {
+      if (el === input) {
+        return { lineHeight: '20px', fontSize: '16px', paddingTop: '0px', paddingBottom: '0px', borderTopWidth: '0px', borderBottomWidth: '0px', boxSizing: 'border-box' };
+      }
+      return origGetCS(el);
+    };
+    Object.defineProperty(input, 'scrollHeight', { configurable: true, get: () => 400 });
+    input.value = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join('\n');
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.style.height, '160px');
+
+    // Pinch-zoom (scale > 1.01) is ignored.
+    vv.scale = 1.5;
+    vv.height = 300;
+    vv.emit('resize');
+    assert.equal(input.style.height, '160px', 'pinch-zoom must not resize the Chat composer');
+
+    // Soft-keyboard shrink without a window resize immediately caps the composer at 40% of vv.height (300 * 0.4 = 120px).
+    vv.scale = 1;
+    vv.height = 300;
+    vv.emit('resize');
+    assert.equal(input.style.height, '120px', 'standalone visualViewport resize must cap open Chat composer immediately');
+    assert.equal(input.style.overflowY, 'auto');
+
+    w.dispatchEvent(new w.Event('pagehide'));
+    assert.equal(vv.counts.resize, 0, 'pagehide must remove the single visualViewport resize listener');
   } finally {
     page.close();
   }

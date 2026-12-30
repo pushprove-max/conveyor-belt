@@ -863,7 +863,6 @@
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
-    const vv = window.visualViewport;
     const onViewportResize = () => {
       if (!composer) return;
       for (const entry of state.tabs.values()) {
@@ -871,7 +870,6 @@
       }
     };
     window.addEventListener('resize', onViewportResize);
-    if (vv && typeof vv.addEventListener === 'function') vv.addEventListener('resize', onViewportResize);
 
     return {
       isChatSupported,
@@ -914,11 +912,11 @@
         const activeEntry = state.activeId ? state.tabs.get(state.activeId) : null;
         return Boolean(composer && activeEntry && composer.handleEscape(activeEntry));
       },
+      syncInputHeights: onViewportResize,
       cleanup: () => {
         document.removeEventListener('visibilitychange', onVisibilityChange);
         document.removeEventListener('keydown', onLightboxKeydown);
         window.removeEventListener('resize', onViewportResize);
-        if (vv && typeof vv.removeEventListener === 'function') vv.removeEventListener('resize', onViewportResize);
       },
     };
   }

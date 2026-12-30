@@ -105,7 +105,7 @@
   let vvFitPending = false;
 
   function watchVisualViewport(opts) {
-    const { win, targetEl, heightVar, topVar, pinClass, onHeightChange } = opts;
+    const { win, targetEl, heightVar, topVar, pinClass, onHeightChange, onVvResize } = opts;
     const vv = win && win.visualViewport;
     if (!vv || !targetEl) return { sync: () => {}, dispose: () => {} };
     const vvState = { shrunkForKeyboard: false, lastHeight: null, lastVvH: null, lastWidth: null, baseHeight: null, minKbdHeight: null, pinned: false };
@@ -123,6 +123,7 @@
       }
       if (heightChanged) {
         vvState.lastHeight = m.height;
+        if (notifyHeight && typeof onVvResize === 'function') onVvResize();
         if (willSchedule) onHeightChange();
       }
     };
@@ -258,7 +259,7 @@
   }
 
   function watchTerminalViewport(options) {
-    const { win, shellEl, paneHostEl, embedded, onLayout, onFit, isKeyboardOpen, isExternalInputFocused, onKeyboardDismissed } = options;
+    const { win, shellEl, paneHostEl, embedded, onLayout, onFit, onVvResize, isKeyboardOpen, isExternalInputFocused, onKeyboardDismissed } = options;
     const turns = watchTurns(options);
     let timer;
     const scheduleFit = () => {
@@ -279,6 +280,7 @@
         topVar: '--term-vv-top',
         pinClass: 'vv-pin',
         onHeightChange: scheduleFit,
+        onVvResize,
         isKeyboardOpen,
         isExternalInputFocused,
         onKeyboardDismissed,

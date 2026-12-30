@@ -669,6 +669,7 @@
         termChrome.syncAdaptersFontSize();
       },
       onFit: fitVisibleEntries,
+      onVvResize: () => { if (termChat) termChat.syncInputHeights(); },
       isKeyboardOpen: () => Boolean(termUi && termUi.isKeyboardOpen()),
       isExternalInputFocused: () => window.DASH_TERM_UI.isEditableOutsidePanes({ els }, document.activeElement),
       onKeyboardDismissed: () => { if (termUi) termUi.handleKeyboardDismissed(); },
