@@ -8192,3 +8192,95 @@ test('incoming WebSocket error frame displays #banner-disc on /terminal without 
     page.close();
   }
 });
+
+// Bug it catches (#4551): right-button mousedown/mouseup reached xterm.js on local and SSH panes,
+// opening tmux's own menu alongside the page menu (and leaking on macOS Shift+Right-click).
+test('right-button press and release are blocked on local and SSH panes while menu, Escape, and other mouse events work', async () => {
+  const sessions = [
+    { id: 's-loc', kind: 'shell-local', repo: 'api', label: 'local shell' },
+    { id: 'host-ssh1', kind: 'shell-host', host: 'build-1', repo: 'api', label: 'ssh shell' },
+  ];
+  let ticketSeq = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: `tok-${++ticketSeq}`, expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    const menu = doc.getElementById('term-ctx-menu');
+    for (let i = 0; i < sessions.length; i += 1) {
+      const sid = sessions[i].id;
+      doc.querySelector(`#srail-list .sitem[data-session-id="${sid}"]`).click();
+      await settle();
+      await settle();
+      sockets[i].open();
+      sockets[i].sent.length = 0;
+
+      const pane = doc.querySelector(`#pane-host .pane[data-session-id="${sid}"]`);
+      const screen = doc.createElement('div');
+      screen.className = 'xterm-screen';
+      pane.querySelector('.gcanvas').appendChild(screen);
+      const seen = [];
+      for (const type of ['mousedown', 'mouseup', 'wheel']) {
+        screen.addEventListener(type, (ev) => seen.push(`${type}:${ev.button ?? ''}`));
+      }
+
+      const rightDown = new w.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2 });
+      const rightUp = new w.MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 2 });
+      screen.dispatchEvent(rightDown);
+      screen.dispatchEvent(rightUp);
+      assert.equal(rightDown.defaultPrevented, true, `${sid} right mousedown must be prevented`);
+      assert.equal(rightUp.defaultPrevented, true, `${sid} right mouseup must be prevented`);
+      assert.deepEqual(seen, [], `${sid} right press/release must not reach terminal`);
+      assert.deepEqual(sockets[i].sent, [], `${sid} right press/release must send zero bytes`);
+
+      const ctxEv = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+      screen.dispatchEvent(ctxEv);
+      assert.equal(ctxEv.defaultPrevented, true, `${sid} contextmenu must open page menu`);
+      assert.equal(menu.hidden, false, `${sid} page menu must be visible`);
+
+      w.document.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      assert.equal(menu.hidden, true, `${sid} Escape must close page menu`);
+
+      // Dragging right-button release outside #pane-host must still be swallowed.
+      const dragDown = new w.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2 });
+      screen.dispatchEvent(dragDown);
+      const outsideUp = new w.MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 2 });
+      doc.body.dispatchEvent(outsideUp);
+      assert.equal(outsideUp.defaultPrevented, true, `${sid} dragged right mouseup must be swallowed`);
+
+      // Shift+Right-click swallows mouse press/release (macOS leak guard) while leaving contextmenu open for browser.
+      const shiftDown = new w.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2, shiftKey: true });
+      const shiftUp = new w.MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 2, shiftKey: true });
+      const shiftCtx = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, shiftKey: true });
+      screen.dispatchEvent(shiftDown);
+      screen.dispatchEvent(shiftUp);
+      screen.dispatchEvent(shiftCtx);
+      assert.equal(shiftDown.defaultPrevented, true);
+      assert.equal(shiftUp.defaultPrevented, true);
+      assert.equal(shiftCtx.defaultPrevented, false);
+      assert.equal(menu.hidden, true);
+      assert.deepEqual(seen, [], `${sid} Shift+Right-click must not reach terminal`);
+
+      // Left button, middle button, and wheel still pass through to terminal.
+      screen.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+      screen.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+      screen.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 1 }));
+      screen.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 1 }));
+      screen.dispatchEvent(new w.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 120 }));
+      assert.deepEqual(seen, ['mousedown:0', 'mouseup:0', 'mousedown:1', 'mouseup:1', 'wheel:0']);
+      assert.deepEqual(sockets[i].sent, [], `${sid} menu actions sent no stray bytes`);
+    }
+  } finally {
+    page.close();
+  }
+});

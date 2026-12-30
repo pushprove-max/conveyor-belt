@@ -243,13 +243,15 @@ shows the host name, **remote** or **local**.
   alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls.
 - **Send key** (under **More ▾**) sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`,
   `Ctrl+Z` or `Esc`. Use `Ctrl+V` there to send a literal `^V`.
-- Right-click inside a terminal pane to open the context menu. Hold `Shift` and right-click to open the browser's own
-  menu. Use the arrow keys, `Home`, `End`, `Enter`, and `Escape` to move through and close the menu. It offers
-  **Copy link / path** (only when you right-click a link), **Copy selection**, **Paste**, **Select All**, **Copy
-  context** (up to the last 800 rows with soft-wrapped lines joined), **Clear local scrollback**, **Reset terminal**,
-  **Copy session ID**, and **Copy attach command**. **Reset terminal** clears stuck mouse, alternate-screen,
-  bracketed-paste, synchronized-output, `modifyOtherKeys`, and Kitty keyboard modes inside the browser without
-  closing the tmux session.
+- Right-click inside a terminal pane to open only the page's context menu. The page keeps the right-button press and
+  release away from tmux and the running program on both local and build-host sessions, even when mouse reporting is
+  on. Left-click, middle-click, wheel scrolling, and text selection work as before. Hold `Shift` and right-click to
+  open the browser's own menu (the session still gets no right-button events). Use the arrow keys, `Home`, `End`,
+  `Enter`, and `Escape` to move through and close the menu. It offers **Copy link / path** (only when you right-click
+  a link), **Copy selection**, **Paste**, **Select All**, **Copy context** (up to the last 800 rows with soft-wrapped
+  lines joined), **Clear local scrollback**, **Reset terminal**, **Copy session ID**, and **Copy attach command**.
+  **Reset terminal** clears stuck mouse, alternate-screen, bracketed-paste, synchronized-output, `modifyOtherKeys`,
+  and Kitty keyboard modes inside the browser without closing the tmux session.
 - Select **Upload** to send files to the active terminal on this machine or a build host. You can also drag files
   onto a connected pane. Check the session name and host before you drop them. In **Split**, the pane under the
   pointer becomes active and receives the files. Drops outside the workspace do nothing.

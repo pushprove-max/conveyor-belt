@@ -229,7 +229,6 @@
     listen(state, screen, 'mouseleave', () => hideTooltip(tip));
 
     listen(state, screen, 'mousedown', (ev) => {
-      hideTooltip(tip);
       if (ev === replay || ev.button !== 0 || ev.sourceCapabilities?.firesTouchEvents) return;
       held = null;
       if (ev.shiftKey || term._core._selectionService.shouldForceSelection(ev)) return;
@@ -261,6 +260,8 @@
       screen.dispatchEvent(replay);
       replay = null;
     }
+    // Capture on document so ancestor right-button blockers cannot leave the tooltip visible.
+    listen(state, state.doc, 'mousedown', () => hideTooltip(tip), true);
     listen(state, state.doc, 'mousemove', follow, true);
     listen(state, state.doc, 'mouseup', follow, true);
     listen(state, state.win, 'blur', () => { held = null; hideTooltip(tip); });

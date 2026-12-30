@@ -15,6 +15,7 @@ const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', i
 const TERMINAL_FIND_SRC = readFileSync(new URL('../../dashboard/terminal-find.js', import.meta.url), 'utf8');
 const TERMINAL_PASTE_SRC = readFileSync(new URL('../../dashboard/terminal-paste.js', import.meta.url), 'utf8');
 const TERMINAL_TOUCHSELECT_SRC = readFileSync(new URL('../../dashboard/terminal-touchselect.js', import.meta.url), 'utf8');
+const TERMINAL_CONTEXT_SRC = readFileSync(new URL('../../dashboard/terminal-context.js', import.meta.url), 'utf8');
 const XTERM_JS = readFileSync(new URL('../../dashboard/vendor/xterm/xterm.js', import.meta.url), 'utf8');
 const FIT_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-fit.js', import.meta.url), 'utf8');
 const WEBLINKS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-web-links.js', import.meta.url), 'utf8');
@@ -3772,6 +3773,145 @@ test('CT_TERM_STATUS preserves done state, sanitizes 80-char action notes, and k
   ));
   assert.equal(fromLive.state, 'done');
   assert.equal(fromLive.doneAt, '2026-12-29T10:01:00Z');
+});
+
+// Bug it catches (#4551): right-button mousedown/mouseup reached vendored xterm.js while mouse reporting
+// was on, sending SGR button-2 bytes to tmux and opening tmux's own menu alongside the page menu.
+test('real vendored xterm.js with terminal-context sends zero bytes on right-click and keeps left, middle, wheel, and selection', async () => {
+  const env = makeRealXtermEnv({ scripts: [TERMINAL_CONTEXT_SRC] });
+  const { window, doc, host } = env;
+  try {
+    const paneHost = doc.createElement('div');
+    paneHost.id = 'pane-host';
+    const pane = doc.createElement('section');
+    pane.className = 'pane';
+    pane.dataset.sessionId = 's-m1';
+    pane.appendChild(host);
+    paneHost.appendChild(pane);
+    const menu = doc.createElement('div');
+    menu.id = 'term-ctx-menu';
+    menu.hidden = true;
+    const item = doc.createElement('button');
+    item.id = 'ctx-copy-sel';
+    item.setAttribute('role', 'menuitem');
+    menu.appendChild(item);
+    doc.body.append(paneHost, menu);
+
+    window.DASH_TERM_UI = {
+      isChatTarget: (t) => Boolean(t && t.closest && t.closest('.pane-chat')),
+      isEntryConnected: () => true,
+      activeEntryOf: (st) => st.tabs.get(st.activeId),
+    };
+    let realTerm = null;
+    class CapturingTerminal extends window.Terminal {
+      constructor(opts) { super(opts); realTerm = this; }
+    }
+    const adapter = window.CT_TERM.createTermAdapter({
+      win: window, doc, Terminal: CapturingTerminal,
+    });
+    await adapter.mount(host, { cols: 40, rows: 10 });
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+
+    const state = {
+      unlocked: true,
+      openModal: null,
+      activeId: 's-m1',
+      splitIds: null,
+      sessions: [{ id: 's-m1', attachCommand: 'tmux attach -t s-m1' }],
+      tabs: new Map([['s-m1', { id: 's-m1', adapter, disposed: false }]]),
+    };
+    const ctxMenu = window.DASH_TERM_CONTEXT.createTermContextMenu({
+      els: Object.assign({ paneHost }, window.DASH_TERM_CONTEXT.collectContextEls((id) => doc.getElementById(id))),
+      state,
+      actions: {
+        isHistoryOpen: () => false,
+        isPulseSheetOpen: () => false,
+        closeMenus() {},
+        focusSplitPane() {},
+        focusQuiet: (el) => el.focus(),
+        focusEntry: () => adapter.focus(),
+        shouldFocusTerminal: () => true,
+        pasteClipboard() {},
+        copySessionId() {},
+        copyAttachCommand() {},
+        showNotice() {},
+      },
+    });
+
+    const { screen } = setMouseMetrics(realTerm);
+
+    const writeSeq = (seq) => new Promise((resolve) => { adapter.write(seq, resolve); });
+    await writeSeq(`https://example.com\r\nhello world${ESC}[?1000h${ESC}[?1006h`);
+    assert.equal(realTerm._core.coreMouseService.areMouseEventsActive, true);
+
+    const tip = doc.querySelector('.term-link-tip');
+    assert.ok(tip, 'expected link tooltip element');
+    const hoverLink = () => screen.dispatchEvent(new window.MouseEvent('mousemove', {
+      bubbles: true, cancelable: true, clientX: 20, clientY: 5, buttons: 0,
+    }));
+
+    const mouse = (type, button, extra = {}) => screen.dispatchEvent(new window.MouseEvent(type, {
+      bubbles: true, cancelable: true, button, clientX: 20, clientY: 20,
+      buttons: type === 'mouseup' ? 0 : (button === 0 ? 1 : (button === 1 ? 4 : 2)),
+      ...extra,
+    }));
+
+    // Right-click over a hovered link hides the tooltip, sends zero bytes, and opens only the page menu; Escape closes it.
+    hoverLink();
+    assert.equal(tip.hidden, false, 'link tooltip must open on hover');
+    inputs.length = 0;
+    mouse('mousedown', 2, { clientY: 5 });
+    mouse('mouseup', 2, { clientY: 5 });
+    mouse('contextmenu', 2, { clientY: 5 });
+    assert.equal(tip.hidden, true, 'right-click must hide link tooltip even when #pane-host blocks mousedown');
+    assert.deepEqual(inputs, [], 'right-button press and release must send zero bytes');
+    assert.equal(menu.hidden, false, 'page context menu must open');
+    assert.equal(ctxMenu.handleEscape(), true, 'Escape must close page context menu');
+    assert.equal(menu.hidden, true);
+
+    // Shift+Right-click over a hovered link hides the tooltip, sends zero bytes, and leaves contextmenu unprevented.
+    hoverLink();
+    assert.equal(tip.hidden, false, 'link tooltip must reopen on hover');
+    inputs.length = 0;
+    mouse('mousedown', 2, { clientY: 5, shiftKey: true });
+    mouse('mouseup', 2, { clientY: 5, shiftKey: true });
+    const shiftCtx = new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 20, clientY: 5, shiftKey: true });
+    screen.dispatchEvent(shiftCtx);
+    assert.equal(tip.hidden, true, 'Shift+Right-click must hide link tooltip');
+    assert.deepEqual(inputs, [], 'Shift+Right-click must send zero bytes');
+    assert.equal(shiftCtx.defaultPrevented, false);
+    assert.equal(menu.hidden, true);
+
+    // Left-button press and release still send SGR mouse report bytes.
+    inputs.length = 0;
+    mouse('mousedown', 0);
+    mouse('mouseup', 0);
+    assert.ok(inputs.some((s) => s.startsWith(`${ESC}[<0;`) && s.endsWith('M')), `expected left press SGR report, got ${JSON.stringify(inputs)}`);
+    assert.ok(inputs.some((s) => s.startsWith(`${ESC}[<0;`) && s.endsWith('m')), `expected left release SGR report, got ${JSON.stringify(inputs)}`);
+
+    // Middle-button press and release still send SGR button-1 bytes.
+    inputs.length = 0;
+    mouse('mousedown', 1);
+    mouse('mouseup', 1);
+    assert.ok(inputs.some((s) => s.startsWith(`${ESC}[<1;`) && s.endsWith('M')), `expected middle press SGR report, got ${JSON.stringify(inputs)}`);
+    assert.ok(inputs.some((s) => s.startsWith(`${ESC}[<1;`) && s.endsWith('m')), `expected middle release SGR report, got ${JSON.stringify(inputs)}`);
+
+    // Wheel still sends SGR wheel event bytes.
+    inputs.length = 0;
+    screen.dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: 20, clientY: 20, deltaY: -120 }));
+    assert.ok(inputs.some((s) => s.startsWith(`${ESC}[<64;`) && s.endsWith('M')), `expected wheel SGR report, got ${JSON.stringify(inputs)}`);
+
+    // With mouse reporting off, text selection still works.
+    await writeSeq(`${ESC}[?1000l${ESC}[?1006l`);
+    assert.equal(realTerm._core.coreMouseService.areMouseEventsActive, false);
+    adapter.selectAll();
+    assert.ok(adapter.getSelection().includes('hello world'));
+
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
 });
 
 // Bug it catches (#4514 slice 1): covering a pane with Chat either kept WebGL attached or reused
