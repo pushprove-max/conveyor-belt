@@ -85,8 +85,9 @@ declare -gA ZYG_PF=()
 ZYG_PF_SOCK=''
 zyg_load_pf() { # <preload dir>
   local zn
-  [ "$ZYG_PF_SOCK" = "$CONVEYOR_ZYGOTE" ] && return 0
-  ZYG_PF=()
+  # zyg_fx() omits ZYG_PF and ZYG_PF_SOCK from the fork's env, so a loop call inside fx_in finds them unset.
+  [ "${ZYG_PF_SOCK:-}" = "$CONVEYOR_ZYGOTE" ] && return 0
+  declare -gA ZYG_PF=()
   while IFS= read -r zn; do [ -z "$zn" ] || ZYG_PF[$zn]=1; done < "$1/fns"
   ZYG_PF_SOCK=$CONVEYOR_ZYGOTE
 }
