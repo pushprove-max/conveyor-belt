@@ -61,7 +61,7 @@
 # the suite ran; while it runs the snapshot compares main's head with main), main (main's head as the suite started), reused
 # (null for a whole suite; else {sha and time: the run it reused, ran: the files it reran, none when no test ran, kept:
 # the passes it kept, machine: the reused line's, ssh or devbox when it ran on a box over ssh or a devbox, or kept passes of one}), reasons
-# (each line the command printed to stderr, its "conveyor: <command>: " taken off), pid (the process whose tree, and
+# (each line the command printed to stderr, its "conveyor: <command>: " taken off, less test-cache and push-check progress lines: RELREASONS, lib/relrun.sh), pid (the process whose tree, and
 # the processes that carry its mark, `release-run stop` ends), red (a failed release-prep's suite a release may go over: {sha, files, cases}, else null)
 # and anyway (a release made over it: red with by, else null) and allowed (a release that passed over hits in named
 # commits: {by, commits}, else null), minver (the mod's check on its oldest Claude Code, relminver(): {version, state,
@@ -470,11 +470,11 @@ relreap() { # <pid> <mark> [<pid left out>]
     kill -KILL $ps 2>/dev/null; env -u CONVEYOR_RELEASE_RUN sleep 0.1
   done
 }
-# The record at the command's end: its state, and each line it printed to stderr (<file>) as a reason; an end relsuite() wrote before the coverage map keeps its time, which the Foreman's report and relfixes() (lib/fulltest.sh) go by. While the map's mark is set (coverage: "running"), the state stays the suite's and the end's state is kept as endState, which relcov() (lib/relcov.sh) as the map ends, the end after the map, `release-run stop` (releasestop(), lib/fulltest.sh) and the snapshot of a run killed meanwhile (suites(), lib/snapshot.sh) make the state when they take the mark off: a status post that failed after a passed suite makes the run refused only then.
+# The record at the command's end: its state, and the reasons it printed to stderr (<file>; RELREASONS, lib/relrun.sh); an end relsuite() wrote before the coverage map keeps its time, which the Foreman's report and relfixes() (lib/fulltest.sh) go by. While the map's mark is set (coverage: "running"), the state stays the suite's and the end's state is kept as endState, which relcov() (lib/relcov.sh) as the map ends, the end after the map, `release-run stop` (releasestop(), lib/fulltest.sh) and the snapshot of a run killed meanwhile (suites(), lib/snapshot.sh) make the state when they take the mark off: a status post that failed after a passed suite makes the run refused only then.
 relend() { # <exit> <stderr file>
   [ -n "$RELSTARTED" ] || return 0
-  relrec --arg t "$(clock)" --argjson rc "$1" --rawfile e "$2" '.ended = (.ended // $t)
-    | .reasons = [$e | split("\n")[] | select(. != "") | sub("^conveyor: [a-z-]+: (refused, nothing tagged or released: )?"; "")]
+  relrec --arg t "$(clock)" --argjson rc "$1" --rawfile e "$2" "$RELREASONS"' .ended = (.ended // $t)
+    | .reasons = ($e | relreasons)
     | (if $rc == 0 then (if .step == "release" then "released" else "passed" end) elif .state | IN("failed", "not started", "waiting") then .state else "refused" end) as $s | if .coverage == "running" then .endState = $s else .state = $s | del(.endState) end'
 }
 # The command, its record kept; its stderr is printed once it ends, or sooner by relsaid().
