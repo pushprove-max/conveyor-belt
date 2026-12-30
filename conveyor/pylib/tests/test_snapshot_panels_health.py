@@ -12,10 +12,11 @@ if CONVEYOR not in sys.path:
 from pylib.snapshot import panels as snapshot_panels
 
 
-def _acct_rows(records):
-    lim = {"accounts": {"here": [], "host": {"name": "devbox", "error": None, "accounts": [
+def _acct_rows(records, accounts=None):
+    accts = accounts if accounts is not None else [
         {"name": "default", "listedAs": [], "default": True, "email": "a@example.com"},
-    ]}}}
+    ]
+    lim = {"accounts": {"here": [], "host": {"name": "devbox", "error": None, "accounts": accts}}}
     return snapshot_panels._panel_health(
         {"host": "devbox", "local": False}, records, None, lim, {}, None, None, None
     )["data"]["accounts"]["list"]
@@ -59,6 +60,36 @@ class SnapshotPanelsHealthTest(unittest.TestCase):
         }}
         self.assertEqual(_acct_rows([cl_fly])[0]["usedFor"], ["cards in flight of proj: build and fix"])
         self.assertTrue(_acct_rows([cl_fly])[0]["cards"])
+
+    def test_account_uses_keeps_explicit_default_review_account(self):
+        """Bug caught: _account_uses() turned reviewAccount='default' into None before falling back to control.account, attributing Claude reviews to the builder account instead of the default login."""
+        accts = [
+            {"name": "default", "listedAs": [], "default": True, "email": "a@example.com"},
+            {"name": "second", "listedAs": ["second"], "default": False, "email": "b@example.com"},
+        ]
+        default_rec = {"repo": "proj", "snap": {
+            "control": {"account": "second", "reviewAccount": "default", "accountOrder": {"claude": ["second", None]}},
+            "modelSettings": {"builder": {"agent": "claude"}, "reviewer": {"agent": "claude"}},
+            "inFlight": [],
+            "health": {},
+        }}
+        rows = {r["name"]: r for r in _acct_rows([default_rec], accounts=accts)}
+        self.assertEqual(rows["default"]["usedFor"], ["cards of proj: reviews"])
+        self.assertTrue(rows["default"]["cards"])
+        self.assertEqual(rows["second"]["usedFor"], ["cards of proj: build and fix"])
+        self.assertTrue(rows["second"]["cards"])
+
+        unset_rec = {"repo": "proj", "snap": {
+            "control": {"account": "second", "reviewAccount": None, "accountOrder": {"claude": ["second", None]}},
+            "modelSettings": {"builder": {"agent": "claude"}, "reviewer": {"agent": "claude"}},
+            "inFlight": [],
+            "health": {},
+        }}
+        rows = {r["name"]: r for r in _acct_rows([unset_rec], accounts=accts)}
+        self.assertEqual(rows["default"]["usedFor"], ["not used by the Conveyor"])
+        self.assertFalse(rows["default"]["cards"])
+        self.assertEqual(rows["second"]["usedFor"], ["cards of proj: build and fix", "cards of proj: reviews"])
+        self.assertTrue(rows["second"]["cards"])
 
     def test_health_marks_null_or_missing_record_limits_unread_without_marking_empty_list(self):
         """Bug caught (#4580): _panel_health collapsed null/missing record limits into d.limits = [], so Health could not tell them from []."""
