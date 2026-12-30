@@ -476,7 +476,7 @@
       return;
     }
     const kind = state.newKind;
-    const cli = els.newCli.value;
+    const cli = kind === 'shell' ? els.newWhere.value : els.newCli.value;
     const model = els.newModel.value;
     const effort = els.newEffort.value;
     const mode = els.newMode.value;

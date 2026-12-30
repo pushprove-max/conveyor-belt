@@ -338,24 +338,24 @@ test('choiceSummaryFor returns labels and descriptions for every New terminal se
     desc: 'Select a CLI to start a terminal.',
   });
   assert.deepEqual(modals.choiceSummaryFor(base, 'api', 'shell-local'), {
-    title: 'Local shell · Local',
+    title: 'Shell · This machine',
     desc: 'Interactive login shell in api.',
   });
   assert.deepEqual(modals.choiceSummaryFor(base, 'api', 'shell-host'), {
-    title: 'Build-host shell · Remote SSH',
-    desc: 'Isolated SSH shell on the remote build host.',
+    title: 'Shell · Build host (SSH)',
+    desc: 'Isolated SSH shell on the remote build host conveyor-term service.',
   });
   assert.deepEqual(modals.choiceSummaryFor(base, 'api', 'claude'), {
     title: 'Foreman · Claude Code',
-    desc: 'Launches the Foreman in api.',
+    desc: 'Foreman with Claude Code in api.',
   });
   assert.deepEqual(modals.choiceSummaryFor({ ...base, foremen: [{ repo: 'api', external: true }] }, 'api', 'claude'), {
     title: 'Foreman · Claude Code',
-    desc: 'Running in another terminal. Take over from the session rail.',
+    desc: 'Foreman with Claude Code in api.',
   });
   assert.deepEqual(modals.choiceSummaryFor({ ...base, newKind: 'lane-fast' }, 'api', 'codex'), {
     title: 'Fast lane · Codex',
-    desc: 'Opens the verified Fast lane worktree for api.',
+    desc: 'Fast lane with Codex in the verified Fast lane worktree for api.',
   });
   for (const researchClis of [{}, { api: 'bogus' }, { api: 'shell-local' }, { api: 'shell-host' }, { api: '' }]) {
     assert.deepEqual(modals.choiceSummaryFor({ ...base, newKind: 'lane-research', researchClis }, 'api', 'claude'), {
@@ -366,11 +366,11 @@ test('choiceSummaryFor returns labels and descriptions for every New terminal se
   // Research lane displays the selected CLI, falling back to lanes.research.cli when cli is empty.
   assert.deepEqual(modals.choiceSummaryFor({ ...base, newKind: 'lane-research', researchClis: { api: 'codex' } }, 'api', 'claude'), {
     title: 'Research lane · Claude Code',
-    desc: 'Opens the guarded Research lane worktree for api.',
+    desc: 'Research lane with Claude Code in the guarded Research lane worktree for api.',
   });
   assert.deepEqual(modals.choiceSummaryFor({ ...base, newKind: 'lane-research', researchClis: { api: 'codex' } }, 'api', ''), {
     title: 'Research lane · Codex',
-    desc: 'Opens the guarded Research lane worktree for api.',
+    desc: 'Research lane with Codex in the guarded Research lane worktree for api.',
   });
 });
 
@@ -661,6 +661,9 @@ test('buildNewPayload sends mode yolo only for YOLO-capable agent sessions', () 
   assert.deepEqual(modals.buildNewPayload(null, 'api', 'antigravity', 'yolo'), { kind: 'foreman', repo: 'api', cli: 'antigravity' });
   assert.deepEqual(modals.buildNewPayload(null, 'api', 'shell-local', 'yolo'), { kind: 'shell-local', repo: 'api' });
   assert.deepEqual(modals.buildNewPayload(null, 'api', 'shell-host', 'yolo'), { kind: 'shell-host', repo: 'api' });
+  // Bug it catches (#4551 slice 3): Session: Shell must emit the exact existing shell-local/shell-host payloads.
+  assert.deepEqual(modals.buildNewPayload('shell', 'api', 'shell-local', 'yolo', 'm1', 'high'), { kind: 'shell-local', repo: 'api' });
+  assert.deepEqual(modals.buildNewPayload('shell', 'api', 'shell-host', 'yolo', 'm1', 'high'), { kind: 'shell-host', repo: 'api' });
   assert.deepEqual(modals.buildNewPayload('lane-fast', 'api', 'shell-local', 'yolo'), { kind: 'lane-fast', repo: 'api', cli: 'shell-local' });
   // Bug it catches (#3853): buildNewPayload dropped model on agent sessions, sent empty model, or leaked model onto shells.
   assert.deepEqual(modals.buildNewPayload(null, 'api', 'claude', 'auto', 'claude-sonnet-5-5'), {

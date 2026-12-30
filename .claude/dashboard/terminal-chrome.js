@@ -498,20 +498,14 @@
   }
 
   function populateCliOptions(els) {
-    const hostOpt = els.newCliHost;
-    let placedHost = false;
     els.newCli.textContent = '';
     for (const item of window.DASH_TERM_UI.CLI_OPTIONS) {
+      if (item.value === 'shell-local') continue;
       const opt = document.createElement('option');
       opt.value = item.value;
       opt.textContent = item.label;
       els.newCli.appendChild(opt);
-      if (item.value === 'shell-local') {
-        els.newCli.appendChild(hostOpt);
-        placedHost = true;
-      }
     }
-    if (!placedHost) els.newCli.appendChild(hostOpt);
   }
 
   function popoutHref(state) {
@@ -820,8 +814,12 @@
       newSubmit: byId('new-submit'),
       newProject: byId('new-project'),
       newSession: byId('new-session'),
+      newCliRow: byId('new-cli-row'),
       newCli: byId('new-cli'),
-      newCliHost: byId('new-cli-host'),
+      newWhereRow: byId('new-where-row'),
+      newWhere: byId('new-where'),
+      newWhereLocal: byId('new-where-local'),
+      newWhereHost: byId('new-where-host'),
       newModelRow: byId('new-model-row'),
       newModel: byId('new-model'),
       newEffortRow: byId('new-effort-row'),

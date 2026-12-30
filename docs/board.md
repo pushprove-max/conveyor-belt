@@ -112,8 +112,8 @@ hidden, and **Pop out ↗** opens the standalone page in a new tab with the acti
 - **Open in Terminal** on a Fast lane or Research lane card switches to the in-Board **Terminal** tab with
   `open=lane-fast&repo=<repo>` or `open=lane-research&repo=<repo>` preselected (Shift-click or middle-click opens a new
   tab).
-- `/terminal?open=shell-host&repo=<repo>` preselects the remote build-host shell when that project has a remote build
-  host configured.
+- `/terminal?open=shell-host&repo=<repo>` preselects **Shell** and **Build host (SSH)** when that project has a remote
+  build host configured.
 - `/terminal?pulse=1` opens the standalone terminal page with the Pulse dock open and without starting a shell.
 - `/terminal?session=<id>&view=chat` or `view=terminal` opens that session in **Chat** or **Terminal** mode without
   changing the saved default.
@@ -165,11 +165,12 @@ Each WebSocket connection uses a 15-second single-use ticket.
 ### Sessions and controls
 
 The left rail lists active sessions managed by `conveyor-term`. Select **Hide rail** to collapse it, or **+ New
-terminal** to open the **New terminal** dialog. Use **Session** to pick **Foreman**, **Fast lane** or **Research lane**
-(default: **Foreman**). **Foreman** starts a Foreman with the selected CLI, a local shell or a build-host shell over
-non-multiplexed SSH (`ControlMaster=no`, `ControlPath=none`). **Fast lane** and **Research lane** start the selected
-lane session. **Research lane** enables **Claude Code**, **Codex**, **OpenCode** and **Antigravity** in **CLI**, and
-selects `lanes.research.cli` first when the project configures `lanes.research`. Use **Model** under **CLI** to pick
+terminal** to open the **New terminal** dialog. Use **Session** to pick **Foreman**, **Fast lane**, **Research lane**
+or **Shell** (default: **Foreman**). For **Foreman**, **Fast lane** and **Research lane**, **CLI** lists only agent
+CLIs (**Claude Code**, **Codex**, **OpenCode** and **Antigravity**). For **Shell**, the second field becomes
+**Where** with **This machine** and **Build host (SSH)** (non-multiplexed SSH: `ControlMaster=no`, `ControlPath=none`),
+each shown only when the project allows it. **Research lane** enables all four agent CLIs and selects
+`lanes.research.cli` first when the project configures `lanes.research`. Use **Model** under **CLI** to pick
 from the models the selected CLI reported on this host (`clis.json`). OpenCode models keep
 their `opencode:` prefix, and Antigravity effort variants are grouped under one model name. Use **Effort** under
 **Model** to pick an effort that model takes; it starts on **CLI default** (no effort flag) and stays hidden when
@@ -177,12 +178,14 @@ their `opencode:` prefix, and Antigravity effort variants are grouped under one 
 omits **CLI default** for **Model** and selects `lanes.research.model` first when it is in the selected CLI's list, or
 the first model in that list. When the selected CLI lists no models in **Research lane**, **Model** and **Start
 terminal** are disabled; pick another CLI or run `conveyor.sh clis` to refresh the host CLI list. **Model** and **Effort** stay hidden and
-disabled for **Login shell**, **Build-host shell (SSH)** and unconfigured **Research lane** projects that offer no
+disabled for **Shell** (**This machine** and **Build host (SSH)**) and unconfigured **Research lane** projects that offer no
 setup option. For
 agent sessions that support **YOLO**, use **Mode** to pick **Auto** (the default) or **YOLO**. Conveyor
-guard hooks stay active in both modes. **Mode** stays hidden and disabled for **Login shell**, **Build-host shell
-(SSH)** (including **Login shell** in **Fast lane**), and non-Claude Foremen. Non-Claude Foremen run with `deny_all`
-and accept only **Auto**. At 820 pixels
+guard hooks stay active in both modes. **Mode** stays hidden and disabled for **Shell** (**This machine** and
+**Build host (SSH)**) and non-Claude Foremen. Non-Claude Foremen run with `deny_all`
+and accept only **Auto**. One summary box below the fields says what will start. A second box appears only when a
+Foreman already runs in another terminal or a check fails (such as no listed models for **Research lane** or a dirty
+registered folder). At 820 pixels
 wide or less, the rail opens as an overlay from the rail toggle button. When a Foreman
 already runs in another terminal, the rail row displays **Running in another terminal** with a **Take over** button.
 Select **Take over** and pick a CLI to confirm. Conveyor starts `conveyor.sh foreman --cli <cli>` in `conveyor-term`,
@@ -206,9 +209,9 @@ failed first setup saves no choice in the host file. A project with no main chec
 says so. A project with an invalid `lanes.research` setting shows its fault and no setup option. Setup uses the same
 permission check, origin check, session lock and model validation as starting a terminal.
 
-For a project with only a remote build-host target, **+ New terminal** hides **Login shell** and selects
-**Build-host shell (SSH)** by default, except in Fast and Research lanes. In Fast and Research lanes, or for a project
-without a remote build-host target, **Build-host shell (SSH)** stays hidden. Active build-host shell sessions show the
+For a project with only a remote build-host target, **+ New terminal** defaults to **Shell** and **Build host (SSH)**
+and hides **This machine**. For a project without a remote build-host target, **Build host (SSH)** stays hidden. Active
+build-host shell sessions show the
 build host's name in place of `LOCAL` in the status bar and pane header, and in place of `local` in the left rail
 header. If a build-host shell session has no host name, those labels show `REMOTE` and `remote`. When a project has both
 local and remote sessions, the rail header shows each label separated by a comma. On a phone, each shell row

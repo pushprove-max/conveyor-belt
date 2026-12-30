@@ -432,12 +432,18 @@
             <option value="foreman">Foreman</option>
             <option value="lane-fast">Fast lane</option>
             <option value="lane-research">Research lane</option>
+            <option value="shell">Shell</option>
           </select>
         </div>
-        <div class="field">
+        <div class="field" id="new-cli-row">
           <label for="new-cli">CLI</label>
-          <select id="new-cli" name="cli">
-            <option value="shell-host" id="new-cli-host" hidden disabled>Build-host shell (SSH)</option>
+          <select id="new-cli" name="cli"></select>
+        </div>
+        <div class="field" id="new-where-row" hidden>
+          <label for="new-where">Where</label>
+          <select id="new-where" name="where" disabled>
+            <option value="shell-local" id="new-where-local">This machine</option>
+            <option value="shell-host" id="new-where-host" hidden disabled>Build host (SSH)</option>
           </select>
         </div>
       </div>
@@ -457,12 +463,10 @@
         </select>
       </div>
       <div class="choice picked">
-        <strong id="new-choice-title">Local shell · Local</strong>
-        <span id="new-choice-desc">Interactive login shell in the selected project checkout.</span>
+        <strong id="new-choice-title">Foreman · Claude Code</strong>
+        <span id="new-choice-desc">Foreman with Claude Code in the project checkout.</span>
       </div>
-      <div class="info-box" id="new-cli-note" hidden>
-        Starting here opens a local shell in the selected project checkout.
-      </div>
+      <div class="info-box" id="new-cli-note" hidden></div>
       <div class="warn-box" id="new-research-dirty" role="alert" hidden>
         <strong id="new-research-dirty-title">Registered folder has changes</strong>
         <p class="modal-note" id="new-research-dirty-desc"></p>
