@@ -1019,8 +1019,17 @@ test('at 390px and on coarse pointers uncovered shell controls reach 44px withou
     assert.ok(els.length > 0, `overview at 390px draws ${sel}`);
     for (const el of els) assert.ok(tall(w, el) >= 44, `${sel} "${el.textContent.trim()}" is ${tall(w, el)}px (<44px)`);
   }
-  // jsdom does not match (pointer: coarse), so the coarse-pointer query covering .ct-seg button too is read from css.
-  assert.match(css.replace(/\/\*[\s\S]*?\*\//g, ''), /@media \(pointer: coarse\),\s*\(max-width: 700px\)\s*\{\s*\.sub-tab,\s*\.dock-fbtn,\s*\.ct-seg button,\s*\.seg button\s*\{\s*min-height:\s*44px;\s*\}\s*\}/);
+  // jsdom does not match (pointer: coarse), so read matching @media blocks with balanced braces to allow sibling rules
+  // inside the same block (1.68.0 release fix: .term-kbd-open shares this @media block in ct-shell.css).
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  let coarseBody = '';
+  for (const m of plain.matchAll(/@media \(pointer: coarse\),\s*\(max-width: 700px\)\s*\{/g)) {
+    let depth = 1, j = m.index + m[0].length;
+    for (; depth > 0 && j < plain.length; j++) { if (plain[j] === '{') depth++; else if (plain[j] === '}') depth--; }
+    assert.equal(depth, 0, 'balanced @media (pointer: coarse), (max-width: 700px) block');
+    coarseBody += `${plain.slice(m.index + m[0].length, j - 1)}\n`;
+  }
+  assert.match(coarseBody, /(?:^|[}\s])\.sub-tab,\s*\.dock-fbtn,\s*\.ct-seg button,\s*\.seg button\s*\{\s*min-height:\s*44px;\s*\}/);
   // jsdom drops env() custom properties, so read the initial height before the shell measures the header.
   assert.match(cssAt(390), /\.ct\s*\{\s*--ct-top-h:\s*calc\(94px \+ env\(safe-area-inset-top\)\);/);
   assert.equal(w.getComputedStyle(w.document.querySelector('.topbar .nav-btn')).minHeight, '32px');
