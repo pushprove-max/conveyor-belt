@@ -24,8 +24,15 @@
     return cli || '';
   }
 
-  function resolveInitialMode(session, prefs) {
+  function parseViewParam(search) {
+    const raw = (new URLSearchParams(search || '').get('view') || '').trim().toLowerCase();
+    return raw === 'chat' || raw === 'terminal' ? raw : null;
+  }
+
+  function resolveInitialMode(session, prefs, search) {
     if (!isChatSupported(session)) return 'terminal';
+    const view = parseViewParam(search);
+    if (view) return view;
     const p = prefs || window.CT_TERM_PREFS.readPrefs(window);
     const cli = cliKeyFor(session);
     if (cli && p.chatByCli && Object.prototype.hasOwnProperty.call(p.chatByCli, cli)) {
@@ -136,7 +143,7 @@
       const entry = state.tabs.get(id);
       if (entry) return isChatOpen(entry);
       const session = sessionOf(id);
-      return isChatSupported(session) && resolveInitialMode(session) === 'chat';
+      return isChatSupported(session) && resolveInitialMode(session, undefined, window.location.search) === 'chat';
     }
 
     function isActiveChatMode() {
@@ -198,6 +205,16 @@
       stopPolling(entry);
       pollOnce(entry);
     }
+
+    const promptApi = window.DASH_TERM_CHAT_PROMPT;
+    const promptDock = promptApi ? promptApi.createTermChatPrompt({
+      state,
+      actions,
+      sessionOf,
+      isChatOpen,
+      onSwitchToTerminal: (id) => setEntryMode(id, 'terminal', { forceFocus: true }),
+      onAfterReply: (entry) => refreshSoon(entry),
+    }) : null;
 
     const composerApi = window.DASH_TERM_CHAT_COMPOSER;
     const composer = composerApi ? composerApi.createTermChatComposer({
@@ -286,6 +303,7 @@
         tailFollow: true,
         lastScrollTop: 0,
         programmaticScroll: false,
+        promptState: promptDock ? promptDock.createPromptState() : null,
         composer: composer ? composer.createComposerState() : null,
       };
       stream.addEventListener('scroll', () => onStreamScroll(entry), { passive: true });
@@ -300,6 +318,7 @@
         entry.chat.tailFollow = true;
         scrollToBottom(entry);
       });
+      if (promptDock) promptDock.ensureDom(entry);
       if (composer) composer.ensureDom(entry);
       return entry.chat;
     }
@@ -379,8 +398,9 @@
       try {
         data = await actions.fetchJson(url);
       } catch (err) {
-        if (seq !== chat.pollSeq || entry.disposed) return;
+        if (seq !== chat.pollSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return;
         chat.pollInFlight = false;
+        if (!state.unlocked || state.unloading) return;
         chat.loadedOnce = true;
         chat.errBanner.textContent = err && err.message ? err.message : 'Could not load chat transcript.';
         chat.errBanner.hidden = false;
@@ -388,8 +408,9 @@
         scheduleNextPoll(entry);
         return;
       }
-      if (seq !== chat.pollSeq || entry.disposed) return;
+      if (seq !== chat.pollSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return;
       chat.pollInFlight = false;
+      if (!state.unlocked || state.unloading) return;
       chat.loadedOnce = true;
       chat.errBanner.hidden = true;
       chat.errBanner.textContent = '';
@@ -402,6 +423,9 @@
         chat.events = nextEvents;
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
         if (changed) renderChat(entry);
+        if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) {
+          promptDock.applyPrompt(entry, data.prompt);
+        }
       }
       if (composer) composer.syncAgentState(entry);
       if (chat.pollRefreshQueued) {
@@ -421,6 +445,7 @@
       if (entry.adapter && typeof entry.adapter.setSurfaceHidden === 'function') {
         entry.adapter.setSurfaceHidden(open);
       }
+      if (promptDock && chat) promptDock.render(entry);
       if (composer && chat) {
         if (!state.unlocked || state.unloading) composer.cancelUploads(entry, true);
         composer.render(entry);
@@ -488,8 +513,12 @@
       if (typeof actions.syncTouchBar === 'function') actions.syncTouchBar();
       if (next === 'terminal' && changed) {
         if (typeof actions.fitAndResize === 'function') actions.fitAndResize(entry);
-        if (!state.openModal && state.activeId === id && typeof actions.focusEntry === 'function') {
-          actions.focusEntry(entry);
+        if (!state.openModal && state.activeId === id) {
+          if (opts.forceFocus && entry.adapter && typeof entry.adapter.focusQuiet === 'function') {
+            entry.adapter.focusQuiet();
+          } else if (typeof actions.focusEntry === 'function') {
+            actions.focusEntry(entry);
+          }
         }
       }
       return true;
@@ -558,7 +587,7 @@
       isEntryChatMode,
       isActiveChatMode,
       initEntry: (entry, session) => {
-        entry.viewMode = resolveInitialMode(session);
+        entry.viewMode = resolveInitialMode(session, undefined, window.location.search);
         ensureChatDom(entry);
         ensurePaneToggle(entry);
       },
@@ -581,6 +610,11 @@
       setEntryMode,
       toggleActiveMode,
       handleShortcut,
+      handlePromptKeydown: (ev) => {
+        if (state.openModal || !state.activeId) return false;
+        const activeEntry = state.tabs.get(state.activeId);
+        return Boolean(promptDock && activeEntry && promptDock.handleKeydown(activeEntry, ev));
+      },
       openLightbox,
       closeLightbox,
       handleEscape: () => {

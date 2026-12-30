@@ -238,6 +238,224 @@ class TerminalPromptLifecycleTests(unittest.TestCase):
         self.assertEqual(len(packed['screen'].splitlines()), 12)
         self.assertIsNotNone(tp.extract_codex_prompt(packed['screen']))
 
+    def test_plan_prompt_reply_verified_sequences_and_refusals(self):
+        # Bug (#4515 slice 2): semantic replies must emit verified per-CLI sequences (number+Enter and
+        # Tab+text+Enter for Foreman picker.py) and refuse ambiguous prompts or unsupported actions.
+        fm_single = _prompt('pick:d1', 2, 'pick', 'foreman', title='Release', body='Publish?',
+                            choices=[{'id': '1', 'label': 'Yes', 'description': ''},
+                                     {'id': '2', 'label': 'No', 'description': ''}],
+                            multi=False, allow_other=True)
+        self.assertEqual(tp.plan_prompt_reply(fm_single, action='submit', choices=['2'])[0],
+                         [('lit', '2'), ('named', 'Enter')])
+        self.assertEqual(tp.plan_prompt_reply(fm_single, action='submit', text='Wait for tests')[0],
+                         [('named', 'Tab'), ('lit', 'Wait for tests'), ('named', 'Enter')])
+        self.assertEqual(tp.plan_prompt_reply(fm_single, action='cancel')[0], [('named', 'Escape')])
+        with self.assertRaises(tp.PromptReplyError) as ctx:
+            tp.plan_prompt_reply(fm_single, action='submit', choices=['1'], text='note')
+        self.assertEqual(ctx.exception.status, 400)
+
+        fm_multi = dict(fm_single, multiSelect=True)
+        self.assertEqual(tp.plan_prompt_reply(fm_multi, action='submit', choices=['1', '2'], text='both')[0],
+                         [('lit', '1'), ('lit', '2'), ('named', 'Tab'), ('lit', 'both'), ('named', 'Enter')])
+
+        perm_choices = [
+            {'id': 'allow_once', 'label': 'Allow once', 'description': ''},
+            {'id': 'allow_session', 'label': 'Allow session', 'description': ''},
+            {'id': 'deny', 'label': 'Deny', 'description': ''},
+        ]
+        claude_perm = _prompt('claude:u1', 1, 'permission', 'claude', title='Bash', command='git status',
+                              choices=perm_choices)
+        self.assertEqual(tp.plan_prompt_reply(claude_perm, action='allow_once')[0], [('lit', '1')])
+        self.assertEqual(tp.plan_prompt_reply(claude_perm, action='allow_session')[0], [('lit', '2')])
+        self.assertEqual(tp.plan_prompt_reply(claude_perm, action='deny')[0], [('named', 'Escape')])
+
+        oc_perm = _prompt('opencode:p1', 1, 'permission', 'opencode', title='shell', command='ls',
+                          choices=perm_choices)
+        self.assertEqual(tp.plan_prompt_reply(oc_perm, action='allow_once')[0], [('named', 'Enter')])
+        self.assertEqual(tp.plan_prompt_reply(oc_perm, action='allow_session')[0], [('lit', 'a')])
+        self.assertEqual(tp.plan_prompt_reply(oc_perm, action='deny')[0], [('named', 'Escape')])
+
+        codex_perm = _prompt('codex:abc', 3, 'permission', 'codex', title='Run?',
+                             choices=[{'id': '1', 'label': 'Yes, proceed', 'description': ''},
+                                      {'id': '2', 'label': 'No, cancel', 'description': ''}])
+        self.assertEqual(tp.plan_prompt_reply(codex_perm, action='allow_once')[0], [('lit', '1')])
+        self.assertEqual(tp.plan_prompt_reply(codex_perm, action='deny')[0], [('named', 'Escape')])
+        with self.assertRaises(tp.PromptReplyError) as ctx:
+            tp.plan_prompt_reply(codex_perm, action='allow_session')
+        self.assertEqual((ctx.exception.status, ctx.exception.reason), (409, 'ambiguous-prompt'))
+
+        codex_sess = dict(codex_perm, choices=[
+            {'id': '1', 'label': 'Yes, proceed', 'description': ''},
+            {'id': '2', 'label': "Yes, and don't ask again for this session", 'description': ''},
+            {'id': '3', 'label': 'No', 'description': ''},
+        ])
+        self.assertEqual(tp.plan_prompt_reply(codex_sess, action='allow_session')[0], [('lit', '2')])
+
+        q_multi = _prompt('claude:q1', 1, 'question', 'claude', title='Pick',
+                          choices=[{'id': '1', 'label': 'A', 'description': ''},
+                                   {'id': '2', 'label': 'B', 'description': ''}],
+                          multi=True, allow_other=True)
+        self.assertEqual(tp.plan_prompt_reply(q_multi, action='submit', choices=['2'], text='C')[0],
+                         [('named', 'Down'), ('named', 'Space'), ('named', 'Down'),
+                          ('lit', 'C'), ('named', 'Enter')])
+
+        q_single = dict(q_multi, cli='antigravity', multiSelect=False)
+        self.assertEqual(tp.plan_prompt_reply(q_single, action='submit', choices=['2'])[0],
+                         [('named', 'Down'), ('named', 'Enter')])
+        self.assertEqual(tp.plan_prompt_reply(q_single, action='submit', text='Custom')[0],
+                         [('named', 'Down'), ('named', 'Down'), ('lit', 'Custom'), ('named', 'Enter')])
+
+        ambiguous = _prompt('claude-perm-1', 1, 'permission', 'claude', title='Permission', choices=[])
+        with self.assertRaises(tp.PromptReplyError) as ctx:
+            tp.plan_prompt_reply(ambiguous, action='allow_once')
+        self.assertEqual((ctx.exception.status, ctx.exception.reason), (409, 'ambiguous-prompt'))
+
+    def test_chat_reply_semantic_validation_stale_rejection_consume_and_foreman_sequences(self):
+        # Bug (#4515 slice 2): chat/reply must reject raw keys with 400, verify promptId+rev under lock
+        # returning 409 without sending keys on stale/duplicate/ambiguous prompts, map Foreman picker replies
+        # to number+Enter / Tab+text+Enter, and consume delivered prompts without clearing a replacement.
+        import dashboard_server_term_chat_io as io_mod
+        _, jar = dh.login()
+        io_mod._CHAT_IO_STATES.clear()
+        self.addCleanup(io_mod._CHAT_IO_STATES.clear)
+        for bad in (
+            {'paneId': '%1', 'promptId': 'p1', 'keys': ['Enter']},
+            {'promptId': 'p1', 'action': 'allow_once'},
+            {'promptId': 'p1', 'rev': 0, 'action': 'allow_once'},
+            {'promptId': 'p1', 'rev': True, 'action': 'allow_once'},
+            {'promptId': 'bad id!', 'rev': 1, 'action': 'allow_once'},
+            {'promptId': 'p1', 'rev': 1, 'action': 'raw'},
+            {'promptId': 'p1', 'rev': 1, 'action': 'submit', 'text': 'bad\nline'},
+            {'promptId': 'p1', 'rev': 1, 'action': 'submit', 'text': 'bad\u202ebidi'},
+            {'promptId': 'p1', 'rev': 1, 'action': 'submit', 'choices': ['1', '1']},
+            {'paneId': 'bad', 'promptId': 'p1', 'rev': 1, 'action': 'allow_once'},
+        ):
+            self.assertEqual(dh.post('/api/terms/ct-1/chat/reply', bad, jar).status, 400, bad)
+
+        def pane_pair(prompt_obj, *, pane='%7', kind='foreman', cli='codex', cmd='python3',
+                      fm_cli='codex', fm_dir='/tmp/fd', state='waiting', detail='question'):
+            line1 = f'{pane}\t{kind}\trepo\t{cli}\ts1\t/tmp/t.jsonl\t{fm_dir}\t{fm_cli}\tfm-1\t/tmp/repo\t0\tmax\t{cmd}'
+            if prompt_obj is None:
+                return f'{line1}\n\t\t\t100\t{cmd}\t0\t\n'
+            p_json = json.dumps(prompt_obj, separators=(',', ':'))
+            return f'{line1}\n{state}\t{detail}\t100\t100\t{cmd}\t{prompt_obj["rev"]}\t{p_json}\n'
+
+        fm_prompt = _prompt('pick:d1', 2, 'pick', 'foreman', title='Release', command='', body='Publish?',
+                            choices=[{'id': '1', 'label': 'Yes', 'description': ''},
+                                     {'id': '2', 'label': 'No', 'description': ''}],
+                            multi=False, allow_other=True)
+        cur_prompt = [fm_prompt]
+        keys_sent = []
+        cleared = []
+
+        def fake_tmux(*args, stdin=None):
+            if args[0] == 'display-message':
+                return _ok_tmux(pane_pair(cur_prompt[0]))
+            if args[0] == 'show-option':
+                return _ok_tmux(json.dumps(cur_prompt[0]) if cur_prompt[0] else '')
+            if args[0] == 'set-option':
+                cleared.append(args)
+                return _ok_tmux('')
+            if args[0] == 'send-keys':
+                keys_sent.append(args)
+                return _ok_tmux('')
+            return _ok_tmux('')
+
+        with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_tmux):
+            # Stale rev/promptId -> 409, zero keys sent.
+            r_stale = dh.post('/api/terms/ct-fm-r/chat/reply',
+                              {'paneId': '%7', 'promptId': 'pick:d1', 'rev': 1, 'action': 'submit', 'choices': ['1']}, jar)
+            self.assertEqual(r_stale.status, 409)
+            self.assertEqual(keys_sent, [])
+
+            # Foreman single choice -> number + Enter, then consumed.
+            r_ok = dh.post('/api/terms/ct-fm-r/chat/reply',
+                           {'paneId': '%7', 'promptId': 'pick:d1', 'rev': 2, 'action': 'submit', 'choices': ['2']}, jar)
+            self.assertEqual(r_ok.status, 200)
+            self.assertEqual(r_ok.json()['keys'], ['2', 'Enter'])
+            self.assertEqual(r_ok.json()['consumed'], True)
+            self.assertEqual(keys_sent, [
+                ('send-keys', '-t', '%7', '-l', '--', '2'),
+                ('send-keys', '-t', '%7', 'Enter'),
+            ])
+            self.assertEqual(len(cleared), 1)
+
+            # Duplicate replay -> 409 without sending additional keys.
+            r_dup = dh.post('/api/terms/ct-fm-r/chat/reply',
+                            {'paneId': '%7', 'promptId': 'pick:d1', 'rev': 2, 'action': 'submit', 'choices': ['2']}, jar)
+            self.assertEqual(r_dup.status, 409)
+            self.assertEqual(len(keys_sent), 2)
+
+            # Foreman free-text reply -> Tab + text + Enter (with trailing ';' escaped).
+            cur_prompt[0] = dict(fm_prompt, id='pick:d2', rev=3)
+            keys_sent.clear()
+            r_txt = dh.post('/api/terms/ct-fm-r/chat/reply',
+                            {'paneId': '%7', 'promptId': 'pick:d2', 'rev': 3, 'action': 'submit', 'text': 'hold;'}, jar)
+            self.assertEqual(r_txt.status, 200)
+            self.assertEqual(keys_sent, [
+                ('send-keys', '-t', '%7', 'Tab'),
+                ('send-keys', '-t', '%7', '-l', '--', r'hold\;'),
+                ('send-keys', '-t', '%7', 'Enter'),
+            ])
+
+            # Ambiguous prompt (no choices) -> 409 without sending keys.
+            cur_prompt[0] = _prompt('claude-perm-4', 4, 'permission', 'claude', title='Permission requested',
+                                    command='', body='Approve?', choices=[])
+            keys_sent.clear()
+            r_amb = dh.post('/api/terms/ct-fm-r/chat/reply',
+                            {'paneId': '%7', 'promptId': 'claude-perm-4', 'rev': 4, 'action': 'allow_once'}, jar)
+            self.assertEqual(r_amb.status, 409)
+            self.assertEqual(keys_sent, [])
+
+            # Failed send-keys must NOT consume the prompt.
+            cur_prompt[0] = dict(fm_prompt, id='pick:d5', rev=5)
+            cleared.clear()
+
+            def fail_send(*args, stdin=None):
+                if args[0] == 'send-keys':
+                    return subprocess.CompletedProcess(['tmux'], 1, '', 'send failed')
+                return fake_tmux(*args, stdin=stdin)
+
+            with mock.patch.object(ds, 'term_tmux_run', side_effect=fail_send):
+                self.assertEqual(
+                    dh.post('/api/terms/ct-fm-r/chat/reply',
+                            {'paneId': '%7', 'promptId': 'pick:d5', 'rev': 5, 'action': 'submit', 'choices': ['1']},
+                            jar).status,
+                    502,
+                )
+            self.assertFalse(io_mod.is_prompt_consumed('ct-fm-r', '%7', 'pick:d5', 5))
+            self.assertEqual(cleared, [])
+
+        # Concurrent replacement between send-keys and consume must NOT unset the newer prompt.
+        cur_prompt[0] = dict(fm_prompt, id='pick:d6', rev=6)
+        cleared.clear()
+
+        def replace_on_send(*args, stdin=None):
+            res = fake_tmux(*args, stdin=stdin)
+            if args[0] == 'send-keys' and args[-1] == 'Enter':
+                cur_prompt[0] = dict(fm_prompt, id='pick:d7', rev=7)
+            return res
+
+        with mock.patch.object(ds, 'term_tmux_run', side_effect=replace_on_send):
+            r_rep = dh.post('/api/terms/ct-fm-r/chat/reply',
+                            {'paneId': '%7', 'promptId': 'pick:d6', 'rev': 6, 'action': 'submit', 'choices': ['1']}, jar)
+        self.assertEqual(r_rep.status, 200)
+        self.assertEqual(cleared, [])
+
+        # Screen-extracted Codex prompt disappears immediately from GET /api/terms/:id/chat once consumed.
+        screen = 'Run command: git status\n1. Yes, proceed\n2. No\nPress enter to confirm or esc to cancel'
+        codex_p = tp.extract_codex_prompt(screen, prompt_rev=0)
+        io_mod._mark_prompt_consumed(io_mod._session_chat_state('ct-cdx'), '%9', codex_p['id'], codex_p['rev'])
+        self.assertTrue(io_mod.is_prompt_consumed('ct-cdx', '%9', codex_p['id'], codex_p['rev']))
+        with mock.patch.object(ds, 'term_tmux_run', side_effect=lambda *a, **kw: (
+            _ok_tmux(pane_pair(None, pane='%9', kind='lane-fast', cli='codex', cmd='codex', fm_cli='', fm_dir=''))
+            if a[0] == 'display-message' else _ok_tmux(screen)
+        )), mock.patch.object(ds._term_chat, 'read_chat_from_meta', return_value=_chat_envelope('ct-cdx', '%9', 'codex')), \
+                mock.patch.object(tp.time, 'time', return_value=105.0):
+            got = dh.get('/api/terms/ct-cdx/chat?tail=1', jar)
+        self.assertEqual(got.status, 200)
+        self.assertIsNone(got.json()['prompt'])
+
 
 if __name__ == '__main__':
     unittest.main()

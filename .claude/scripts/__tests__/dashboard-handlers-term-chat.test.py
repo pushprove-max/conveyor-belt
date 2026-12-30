@@ -695,7 +695,8 @@ class TerminalChatTransportTests(unittest.TestCase):
         # Bug (E1): chat/reply and chat/stop must also refuse raw shell panes inside managed sessions.
         for shell_cmd in ('bash', 'sh', '-zsh'):
             with mock.patch.object(ds, 'term_tmux_run', return_value=_ok_tmux(self._pane_line(command=shell_cmd))) as tm:
-                r_rep = dh.post('/api/terms/ct-1/chat/reply', {'paneId': '%1', 'promptId': 'p1', 'keys': ['Enter']}, jar)
+                r_rep = dh.post('/api/terms/ct-1/chat/reply',
+                                {'paneId': '%1', 'promptId': 'p1', 'rev': 1, 'action': 'allow_once'}, jar)
                 self.assertEqual(r_rep.status, 409, shell_cmd)
                 r_stp = dh.post('/api/terms/ct-1/chat/stop', {}, jar)
                 self.assertEqual(r_stp.status, 409, shell_cmd)
@@ -818,48 +819,26 @@ class TerminalChatTransportTests(unittest.TestCase):
                          (False, True, 'pane-replaced'))
         self.assertEqual([k for k in repl_keys if k[0] == 'send-keys'], [])
 
-    def test_chat_reply_validates_target_prompt_keys_and_delivers_literals(self):
-        # Bug (#4513): reply must validate paneId, promptId, and key allowlist and quote literal chars with -l --.
-        _, jar = dh.login()
-        for bad in (
-            {'promptId': 'p1', 'keys': ['Enter']},
-            {'paneId': 'bad', 'promptId': 'p1', 'keys': ['Enter']},
-            {'paneId': '%1', 'promptId': 'bad id!', 'keys': ['Enter']},
-            {'paneId': '%1', 'promptId': 'p1', 'keys': []},
-            {'paneId': '%1', 'promptId': 'p1', 'keys': ['C-d']},
-            {'paneId': '%1', 'promptId': 'p1', 'keys': ['ab']},
-        ):
-            self.assertEqual(dh.post('/api/terms/ct-1/chat/reply', bad, jar).status, 400, bad)
-
-        keys_sent = []
-        with mock.patch.object(ds, 'term_tmux_run', side_effect=lambda *a, **kw: (
-            _ok_tmux(self._pane_line(pane='%7')) if a[0] == 'display-message' else (keys_sent.append(a), _ok_tmux(''))[1]
-        )):
-            r = dh.post('/api/terms/ct-1/chat/reply',
-                        {'paneId': '%7', 'promptId': 'ask-1', 'keys': ['Down', '1', ';', '-', 'Enter']}, jar)
-        self.assertEqual(r.status, 200)
-        self.assertEqual(keys_sent, [
-            ('send-keys', '-t', '%7', 'Down'),
-            ('send-keys', '-t', '%7', '-l', '--', '1'),
-            ('send-keys', '-t', '%7', '-l', '--', r'\;'),
-            ('send-keys', '-t', '%7', '-l', '--', '-'),
-            ('send-keys', '-t', '%7', 'Enter'),
-        ])
-
     def test_chat_mutations_route_remote_host_sessions_through_host_module(self):
-        # Bug (#4513 D4): host-* chat send/stop/reply must dispatch through dashboard_server_term_host over isolated SSH.
+        # Bug (#4513 D4, #4515 slice 2): host-* chat send/stop/reply dispatch through dashboard_server_term_host
+        # over isolated SSH, and remote reply verifies promptId+rev and runs guarded consume.
+        import dashboard_server_term_chat_io as io_mod
+        import dashboard_server_term_prompt as tp_mod
         _, jar = dh.login()
+        io_mod._CHAT_IO_STATES.clear()
+        self.addCleanup(io_mod._CHAT_IO_STATES.clear)
         with mock.patch.object(ds._term_host, 'term_host_chat_send', return_value={
             'ok': True, 'sessionId': 'host-ct-1', 'paneId': '%1', 'submitted': True, 'cancelled': False,
         }) as rem_send, mock.patch.object(ds._term_host, 'term_host_chat_stop', return_value={
             'ok': True, 'sessionId': 'host-ct-1', 'paneId': '%1', 'key': 'Escape', 'cancelledPendingEnter': False,
         }) as rem_stop, mock.patch.object(ds._term_host, 'term_host_chat_reply', return_value={
-            'ok': True, 'sessionId': 'host-ct-1', 'paneId': '%1', 'promptId': 'p1', 'keys': ['Enter'],
+            'ok': True, 'sessionId': 'host-ct-1', 'paneId': '%1', 'promptId': 'p1', 'rev': 1,
+            'action': 'allow_once', 'consumed': True, 'keys': ['1'],
         }) as rem_reply:
             self.assertEqual(dh.post('/api/terms/host-ct-1/chat/send', {'text': 'hi'}, jar).status, 200)
             self.assertEqual(dh.post('/api/terms/host-ct-1/chat/stop', {}, jar).status, 200)
             self.assertEqual(dh.post('/api/terms/host-ct-1/chat/reply',
-                                     {'paneId': '%1', 'promptId': 'p1', 'keys': ['Enter']}, jar).status, 200)
+                                     {'paneId': '%1', 'promptId': 'p1', 'rev': 1, 'action': 'allow_once'}, jar).status, 200)
             rem_send.assert_called_once()
             rem_stop.assert_called_once()
             rem_reply.assert_called_once()
@@ -885,17 +864,40 @@ class TerminalChatTransportTests(unittest.TestCase):
         self.assertIn('delete-buffer -b', paste_cmd)
         self.assertTrue(any("send-keys -t %3 Enter" in cmd for cmd, _ in ssh_calls))
 
-        # Bug (E3): remote SSH reply must escape ';' so tmux does not split the command on it.
+        # Bug (E3, #4515 slice 2): remote SSH reply must escape ';', validate prompt+rev, and guard-unset option.
         ssh_calls.clear()
+        rem_prompt = {
+            'id': 'pick:r1', 'rev': 4, 'kind': 'pick', 'cli': 'foreman', 'title': 'Pick',
+            'command': '', 'body': 'Why?', 'multiSelect': False, 'allowOther': True,
+            'choices': [{'id': '1', 'label': 'Yes', 'description': ''},
+                        {'id': '2', 'label': 'No', 'description': ''}],
+        }
+        rem_pinfo = json.dumps({
+            'pmeta': f'waiting\tquestion\t100\t100\tpython3\t4\t{json.dumps(rem_prompt, separators=(",", ":"))}',
+            'screen': None, 'now': 105.0, 'kind': 'foreman',
+        })
+
+        def fake_reply_ssh(argv, timeout, label, *, stdin=None):
+            ssh_calls.append((argv[-1], stdin))
+            if 'display-message' in argv[-1]:
+                return _ok_tmux(self._pane_line(pane='%3', kind='foreman', cli='codex',
+                                                fm_dir='/tmp/fd', fm_cli='codex', fm_sid='fm-1')
+                                + tp_mod.TERM_CHAT_PROMPT_SEP + rem_pinfo)
+            return _ok_tmux('')
+
         with mock.patch.object(ds._term_host, '_term_require_remote_host',
                                return_value=('box', 'ops@box.example.com', '', {})), \
                 mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
-                mock.patch.object(ds._term_host, '_term_run_isolated_ssh', side_effect=fake_ssh):
+                mock.patch.object(ds._term_host, '_term_run_isolated_ssh', side_effect=fake_reply_ssh):
             r_rem = ds._term_host.term_host_chat_reply(
-                'host-ct-1', 'max', pane_id='%3', prompt_id='p1', keys=[';'], specs=[('lit', ';')],
+                'host-ct-r', 'max', prompt_id='pick:r1', rev=4, action='submit', text=';', pane_id='%3',
             )
-        self.assertEqual(r_rem['keys'], [';'])
-        self.assertTrue(any(r"send-keys -t %3 -l -- '\;'" in cmd for cmd, _ in ssh_calls), ssh_calls)
+        self.assertEqual(r_rem['keys'], ['Tab', ';', 'Enter'])
+        self.assertEqual(r_rem['consumed'], True)
+        send_cmd = next(cmd for cmd, _ in ssh_calls if 'send-keys' in cmd)
+        self.assertIn(r"send-keys -t %3 -l -- '\;'", send_cmd)
+        self.assertIn('set-option -p -u -t %3 @conveyor_agent_prompt', send_cmd)
+        self.assertIn('pick:r1', send_cmd)
 
 
 if __name__ == '__main__':

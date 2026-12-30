@@ -340,15 +340,17 @@ t_shotscmdbadsnap() {
 }
 
 # External pages with snapshot data got a Board query and waited for a feed they never load.
+# Bug it catches too: serve() did not answer GET /api/* from --data, so terminal.html showed 404 / Terminals disabled.
 t_shotscmdexternal() {
   local d=$T/$CASE out
   shotsstub "$d" "$d/stub"
-  mkdir -p "$d/out" && echo '{"panels":{}}' > "$d/snap.json" || fail "snapshot"
+  mkdir -p "$d/out" && echo '{"panels":{},"api":{"api/terms":{"mode":"local"},"plan/mockup":"raw"}}' > "$d/snap.json" || fail "snapshot"
   out=$(. "$SRC/commands/shots.sh" || exit 9
-    HERE=$SRC STUB_LOG=$d/cdp.log shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/other.html" "$d/other.html?q=1#top" "$d/snap.json" 1 2>&1) || fail "$out"
+    HERE=$SRC STUB_LOG=$d/cdp.log STUB_FAIL=api shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/other.html" "$d/other.html?q=1#top" "$d/snap.json" 1 2>&1) || fail "$out"
   jq -se '([.[] | select(.method == "Page.navigate") | .params.url][-3:] | all(endswith("/other.html?q=1#top")))
-    and ([.[] | select(.method == "Runtime.evaluate")] | length == 3) and all(.waited | not)' "$d/cdp.log" >/dev/null \
-    || fail "external page got a dock or DASH wait"
+    and ([.[] | select(.method == "Runtime.evaluate")] | length == 3) and all(.waited | not)
+    and ([.[] | select(has("apiStatus"))] | length == 3 and all(.apiStatus == 200 and (.apiBody | fromjson).mode == "local" and .mockupApiStatus == 404))' "$d/cdp.log" >/dev/null \
+    || fail "external page got a dock/DASH wait or bad snapshot api response"
 }
 
 # Only the command publishes the good widths and charges the round. The stub fails just the phone view.

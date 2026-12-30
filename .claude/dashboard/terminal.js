@@ -581,6 +581,7 @@
     if (state.railOpener && !state.openModal) return termChrome.handleRailKeydown(ev);
     if (termChrome.handleFocusEscape(ev)) return;
     if (termChat && termChat.handleShortcut(ev)) return;
+    if (termChat && termChat.handlePromptKeydown && termChat.handlePromptKeydown(ev)) return;
     if (termDesktop && termDesktop.handleZoomShortcut(ev)) return;
     if (termUi && termUi.handleFindShortcut(ev)) return;
     if (termUi && termUi.handleCtrlKeydown(ev)) return;

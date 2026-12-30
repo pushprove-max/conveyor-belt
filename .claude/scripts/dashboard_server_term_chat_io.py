@@ -2,10 +2,13 @@
 # Part of dashboard_server.py: transactional tmux send, stop, and reply transport
 # (POST /api/terms/<id>/chat/{send,stop,reply}) with per-session serialization, unique stdin-loaded
 # named buffers, bracketed paste, delayed Enter cancellation, and live pane/owner revalidation.
+import json
 import os
 import re
 import secrets
 import threading
+import time
+from collections import deque
 
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
@@ -14,8 +17,20 @@ from dashboard_server_term_chat_norm import (
     _parse_pane_meta,
     _resolve_chat_source,
 )
-from dashboard_server_term_prompt import TERM_CHAT_PROMPT_ID_RE
-from dashboard_term_state import _SHELL_COMMAND, _tmux_escape_arg
+from dashboard_server_term_prompt import (
+    TERM_CHAT_CHOICE_ID_RE,
+    TERM_CHAT_PROMPT_ACTIONS,
+    TERM_CHAT_PROMPT_CHOICES_MAX,
+    TERM_CHAT_PROMPT_ID_RE,
+    TERM_CHAT_PROMPT_META_FMT,
+    TERM_CHAT_PROMPT_TEXT_MAX_BYTES,
+    PromptReplyError,
+    needs_prompt_screen,
+    parse_prompt_meta,
+    plan_prompt_reply,
+    resolve_active_prompt,
+)
+from dashboard_term_state import _SHELL_COMMAND, _UNSAFE_TEXT_RE, _tmux_escape_arg
 
 TERM_CHAT_SEND_BODY = 256 * 1024
 TERM_CHAT_STOP_BODY = 1024
@@ -23,15 +38,12 @@ TERM_CHAT_REPLY_BODY = 4096
 TERM_CHAT_MAX_TEXT_BYTES = 128 * 1024
 TERM_CHAT_MAX_ATTACHMENTS = 20
 TERM_CHAT_MAX_PATH_LEN = 4096
-TERM_CHAT_MAX_REPLY_KEYS = 16
+TERM_CHAT_MAX_CONSUMED_PROMPTS = 64
 TERM_CHAT_ENTER_DELAY_TEXT = 0.08
 TERM_CHAT_ENTER_DELAY_IMAGE = 0.30
 TERM_CHAT_MUTATE_PANE_FMT = TERM_CHAT_PANE_FMT + '\t#{@conveyor_owner}\t#{pane_current_command}'
 TERM_PANE_ID_RE = re.compile(r'^%[0-9]+$')
 TERM_CHAT_BUF_RE = re.compile(r'^conveyor-chat-[0-9a-f]{16}$')
-TERM_CHAT_REPLY_KEYS = frozenset({
-    'Enter', 'Escape', 'Tab', 'BTab', 'BSpace', 'Up', 'Down', 'Left', 'Right', 'Space', 'C-c',
-})
 TERM_CHAT_IMAGE_EXTS = (
     frozenset(f'.{ext}' for ext in _base.SHOT_TYPES)
     | frozenset({'.jpeg', '.bmp', '.tif', '.tiff', '.svg', '.heic', '.heif'})
@@ -45,6 +57,7 @@ class _SessionChatState:
         self.gen = 0
         self.pending_enter = 0
         self.cancel_event = threading.Event()
+        self.consumed_prompts = deque(maxlen=TERM_CHAT_MAX_CONSUMED_PROMPTS)
 
 
 _CHAT_IO_REGISTRY_LOCK = threading.Lock()
@@ -58,6 +71,23 @@ def _session_chat_state(session_id):
             state = _SessionChatState()
             _CHAT_IO_STATES[session_id] = state
         return state
+
+
+def is_prompt_consumed(session_id, pane_id, prompt_id, rev):
+    """Return True if (pane_id, prompt_id, rev) was already delivered via chat/reply."""
+    with _CHAT_IO_REGISTRY_LOCK:
+        state = _CHAT_IO_STATES.get(session_id)
+    if state is None:
+        return False
+    with state.meta_lock:
+        return (pane_id, prompt_id, rev) in state.consumed_prompts
+
+
+def _mark_prompt_consumed(state, pane_id, prompt_id, rev):
+    with state.meta_lock:
+        key = (pane_id, prompt_id, rev)
+        if key not in state.consumed_prompts:
+            state.consumed_prompts.append(key)
 
 
 def _cancel_pending_enter(state):
@@ -130,30 +160,47 @@ def _parse_stop_body(body):
     return {'paneId': pane_id}
 
 
-def _classify_reply_key(key):
-    if not isinstance(key, str):
-        return None
-    if key in TERM_CHAT_REPLY_KEYS:
-        return ('named', key)
-    if len(key) == 1 and 0x20 <= ord(key) <= 0x7E:
-        return ('lit', key)
-    return None
-
-
 def _parse_reply_body(body):
-    if not isinstance(body, dict) or set(body) != {'paneId', 'promptId', 'keys'}:
+    """Strict semantic allowlist parser for POST /api/terms/<id>/chat/reply (rejects raw keys)."""
+    if not isinstance(body, dict):
         return None
-    pane_id, prompt_id, keys = body['paneId'], body['promptId'], body['keys']
-    if not (isinstance(pane_id, str) and TERM_PANE_ID_RE.fullmatch(pane_id)):
+    if not (set(body) <= {'promptId', 'rev', 'action', 'choices', 'text', 'paneId'}):
         return None
+    prompt_id = body.get('promptId')
+    rev = body.get('rev')
+    action = body.get('action')
     if not (isinstance(prompt_id, str) and TERM_CHAT_PROMPT_ID_RE.fullmatch(prompt_id)):
         return None
-    if not isinstance(keys, list) or not (1 <= len(keys) <= TERM_CHAT_MAX_REPLY_KEYS):
+    if type(rev) is not int or rev < 1:
         return None
-    specs = [_classify_reply_key(k) for k in keys]
-    if any(s is None for s in specs):
+    if not (isinstance(action, str) and action in TERM_CHAT_PROMPT_ACTIONS):
         return None
-    return {'paneId': pane_id, 'promptId': prompt_id, 'keys': list(keys), 'specs': specs}
+    raw_choices = body.get('choices', [])
+    if not isinstance(raw_choices, list) or len(raw_choices) > TERM_CHAT_PROMPT_CHOICES_MAX:
+        return None
+    choices = []
+    seen = set()
+    for cid in raw_choices:
+        if not (isinstance(cid, str) and TERM_CHAT_CHOICE_ID_RE.fullmatch(cid)) or cid in seen:
+            return None
+        seen.add(cid)
+        choices.append(cid)
+    text = body.get('text', '')
+    if not isinstance(text, str):
+        return None
+    if text and (len(text.encode('utf-8')) > TERM_CHAT_PROMPT_TEXT_MAX_BYTES or _UNSAFE_TEXT_RE.search(text)):
+        return None
+    pane_id = body.get('paneId')
+    if pane_id is not None and not (isinstance(pane_id, str) and TERM_PANE_ID_RE.fullmatch(pane_id)):
+        return None
+    return {
+        'promptId': prompt_id,
+        'rev': rev,
+        'action': action,
+        'choices': choices,
+        'text': text.strip(),
+        'paneId': pane_id,
+    }
 
 
 def _key_spec_argv(pane_id, spec):
@@ -292,16 +339,36 @@ def _chat_stop_with(session_id, actor, *, pane_id=None, inspect_fn, send_keys_fn
         state.lock.release()
 
 
-def _chat_reply_with(session_id, actor, *, pane_id, prompt_id, keys, specs, inspect_fn, send_keys_fn):
-    """Revalidate target pane and ownership under session lock, then deliver mapped reply keystrokes."""
+def _chat_reply_with(session_id, actor, *, prompt_id, rev, action, choices=(), text='',
+                     pane_id=None, inspect_prompt_fn, send_keys_fn, consume_fn=None):
+    """Under the per-session lock, verify pane, ownership, unconsumed status, promptId/rev,
+    map semantic answer to verified CLI keystrokes, deliver, and consume the prompt."""
+    import dashboard_server_term_grants as _term_grants
+    refuse = _term_grants._term_refuse
     state = _session_chat_state(session_id)
     with state.lock:
-        meta = inspect_fn()
+        meta, prompt_meta, screen, now_ts = inspect_prompt_fn()
         source = _validate_target_pane(meta, actor, expected_pane_id=pane_id)
-        send_keys_fn(meta['paneId'], specs)
+        target_pane = meta['paneId']
+        if is_prompt_consumed(session_id, target_pane, prompt_id, rev):
+            raise refuse('prompt was already answered', 409, 'prompt-consumed')
+        active = resolve_active_prompt(
+            prompt_meta, {'cli': source, 'kind': meta.get('kind') or ''}, screen=screen, now=now_ts,
+        )
+        if active is None or active['id'] != prompt_id or active['rev'] != rev:
+            raise refuse('prompt changed or is no longer active', 409, 'prompt-stale')
+        try:
+            specs, key_labels = plan_prompt_reply(active, action=action, choices=choices, text=text)
+        except PromptReplyError as exc:
+            raise refuse(str(exc), exc.status, exc.reason) from None
+        send_keys_fn(target_pane, specs)
+        _mark_prompt_consumed(state, target_pane, prompt_id, rev)
+        if consume_fn is not None:
+            consume_fn(target_pane, prompt_id, rev)
         return {
-            'ok': True, 'sessionId': session_id, 'paneId': meta['paneId'],
-            'source': source, 'promptId': prompt_id, 'keys': list(keys),
+            'ok': True, 'sessionId': session_id, 'paneId': target_pane,
+            'source': source, 'promptId': prompt_id, 'rev': rev,
+            'action': action, 'consumed': True, 'keys': key_labels,
         }
 
 
@@ -312,6 +379,23 @@ def _local_ops(session_id):
         run = _term.term_tmux_run('display-message', '-p', '-t', f'={session_id}:', TERM_CHAT_MUTATE_PANE_FMT)
         _term._term_check_tmux_rc(run, session_id, 'could not inspect terminal session')
         return _parse_mutate_pane_meta(run.stdout)
+
+    def _inspect_prompt():
+        run = _term.term_tmux_run(
+            'display-message', '-p', '-t', f'={session_id}:', TERM_CHAT_MUTATE_PANE_FMT,
+            ';', 'display-message', '-p', '-t', f'={session_id}:', TERM_CHAT_PROMPT_META_FMT,
+        )
+        _term._term_check_tmux_rc(run, session_id, 'could not inspect terminal session')
+        lines = (run.stdout or '').splitlines()
+        meta = _parse_mutate_pane_meta(lines[0] if lines else '')
+        prompt_meta = parse_prompt_meta(lines[1] if len(lines) > 1 else '')
+        now_ts = time.time()
+        screen = None
+        if meta and meta.get('paneId') and needs_prompt_screen(prompt_meta, meta, now_ts):
+            cap = _term.term_tmux_run('capture-pane', '-p', '-J', '-t', meta['paneId'])
+            if cap.returncode == 0:
+                screen = cap.stdout
+        return meta, prompt_meta, screen, now_ts
 
     def _paste(target_pane, buf_name, payload):
         load = _term.term_tmux_run('load-buffer', '-b', buf_name, '-', stdin=payload)
@@ -329,14 +413,29 @@ def _local_ops(session_id):
             run = _term.term_tmux_run(*_key_spec_argv(target_pane, spec))
             _term._term_check_tmux_rc(run, session_id, 'could not deliver chat keystroke')
 
-    return _inspect, _paste, _send_keys
+    def _consume_prompt(target_pane, prompt_id, rev):
+        try:
+            cur = _term.term_tmux_run('show-option', '-p', '-t', target_pane, '-qv', '@conveyor_agent_prompt')
+            if cur.returncode != 0:
+                return
+            raw = (cur.stdout or '').strip()
+            if not raw:
+                return
+            obj = json.loads(raw)
+            if isinstance(obj, dict) and obj.get('id') == prompt_id and obj.get('rev') == rev:
+                _term.term_tmux_run('set-option', '-p', '-u', '-t', target_pane, '@conveyor_agent_prompt')
+        except (_auth.Refused, ValueError):
+            # Keys were already delivered and the in-memory consumed set prevents duplicate replies.
+            return
+
+    return _inspect, _inspect_prompt, _paste, _send_keys, _consume_prompt
 
 
 def term_chat_send(session_id, actor, *, text='', attachments=(), pane_id=None):
     import dashboard_server_term_host as _term_host
     if _term_host.term_is_remote_session_id(session_id):
         return _term_host.term_host_chat_send(session_id, actor, text=text, attachments=attachments, pane_id=pane_id)
-    inspect_fn, paste_fn, send_keys_fn = _local_ops(session_id)
+    inspect_fn, _, paste_fn, send_keys_fn, _ = _local_ops(session_id)
     return _chat_send_with(
         session_id, actor, text=text, attachments=attachments, pane_id=pane_id,
         inspect_fn=inspect_fn, paste_fn=paste_fn, send_keys_fn=send_keys_fn,
@@ -347,24 +446,22 @@ def term_chat_stop(session_id, actor, *, pane_id=None):
     import dashboard_server_term_host as _term_host
     if _term_host.term_is_remote_session_id(session_id):
         return _term_host.term_host_chat_stop(session_id, actor, pane_id=pane_id)
-    inspect_fn, _, send_keys_fn = _local_ops(session_id)
+    inspect_fn, _, _, send_keys_fn, _ = _local_ops(session_id)
     return _chat_stop_with(session_id, actor, pane_id=pane_id, inspect_fn=inspect_fn, send_keys_fn=send_keys_fn)
 
 
-def term_chat_reply(session_id, actor, *, pane_id, prompt_id, keys):
+def term_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), text='', pane_id=None):
     import dashboard_server_term_host as _term_host
-    specs = [_classify_reply_key(k) for k in keys]
-    if any(s is None for s in specs):
-        import dashboard_server_term_grants as _term_grants
-        raise _term_grants._term_refuse('invalid reply key sequence', 400, 'bad-body')
     if _term_host.term_is_remote_session_id(session_id):
         return _term_host.term_host_chat_reply(
-            session_id, actor, pane_id=pane_id, prompt_id=prompt_id, keys=keys, specs=specs,
+            session_id, actor, prompt_id=prompt_id, rev=rev, action=action,
+            choices=choices, text=text, pane_id=pane_id,
         )
-    inspect_fn, _, send_keys_fn = _local_ops(session_id)
+    _, inspect_prompt_fn, _, send_keys_fn, consume_fn = _local_ops(session_id)
     return _chat_reply_with(
-        session_id, actor, pane_id=pane_id, prompt_id=prompt_id, keys=keys, specs=specs,
-        inspect_fn=inspect_fn, send_keys_fn=send_keys_fn,
+        session_id, actor, prompt_id=prompt_id, rev=rev, action=action,
+        choices=choices, text=text, pane_id=pane_id,
+        inspect_prompt_fn=inspect_prompt_fn, send_keys_fn=send_keys_fn, consume_fn=consume_fn,
     )
 
 
@@ -448,7 +545,8 @@ def term_chat_reply_post(handler, user, store, session_id):
     try:
         res = term_chat_reply(
             session_id, grant['user'],
-            pane_id=parsed['paneId'], prompt_id=parsed['promptId'], keys=parsed['keys'],
+            prompt_id=parsed['promptId'], rev=parsed['rev'], action=parsed['action'],
+            choices=parsed['choices'], text=parsed['text'], pane_id=parsed['paneId'],
         )
     except _auth.Refused as e:
         handler._term_audit('term-chat-reply', user, grant['user'], result='refused', status=e.code,
@@ -456,5 +554,5 @@ def term_chat_reply_post(handler, user, store, session_id):
         return handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
     handler._term_audit('term-chat-reply', user, grant['user'], result='ok', mode=grant['mode'],
                         sessionId=session_id, paneId=res['paneId'], promptId=parsed['promptId'],
-                        keys=len(parsed['keys']))
+                        rev=parsed['rev'], replyAction=parsed['action'], keys=len(res['keys']))
     return handler.json_reply(200, res, {'Cache-Control': 'no-store'})

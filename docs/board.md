@@ -115,6 +115,8 @@ hidden, and **Pop out ↗** opens the standalone page in a new tab with the acti
 - `/terminal?open=shell-host&repo=<repo>` preselects the remote build-host shell when that project has a remote build
   host configured.
 - `/terminal?pulse=1` opens the standalone terminal page with the Pulse dock open and without starting a shell.
+- `/terminal?session=<id>&view=chat` or `view=terminal` opens that session in **Chat** or **Terminal** mode without
+  changing the saved default.
 
 **Terminal** stays hidden when terminal mode is `off` or when `/api/terms` fails before you open it, and **Live Floor**
 then opens by default ([Standalone terminals](configuration.md#standalone-terminals)). A failed status refresh after
@@ -392,6 +394,16 @@ shows the host name, **remote** or **local**.
   `POST /api/terms/<id>/chat/stop`). One follow-up message can be queued at a time; use **Edit** (**Save** or
   **Cancel**), **Send now** to steer immediately, or **×** to remove it. A queued follow-up sends once automatically
   when the agent settles to idle or done.
+- When an agent asks for tool permission, poses a question, or opens a non-Claude Foreman picker, Chat docks a card
+  directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
+  **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional
+  **Other** field with **Submit answer**; on desktop, keys `1`–`9` select an option while the composer is empty and
+  focus is not in another input field. Each button sends a semantic `POST /api/terms/<id>/chat/reply` with the prompt ID and
+  revision; the server checks the active pane under its per-pane lock, sends the CLI's key sequence (including choice
+  number plus `Enter` and `Tab` plus custom text plus `Enter` for the Foreman picker), consumes the prompt, and returns
+  `409` on stale or duplicate replies without sending keys. Prompts without structured choices show a compact notice
+  instead. Every card and notice includes **Answer in Terminal →** to switch that pane to the live terminal and focus
+  it in one tap.
 - Chat keeps each pane scrolled to the bottom across streaming updates and image loads. Scrolling up detaches
   tail-follow and shows a floating **↓ Latest** button; select **↓ Latest** or scroll back down to resume following.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider. Drag the divider between the

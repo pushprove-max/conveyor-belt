@@ -2466,3 +2466,180 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .shell-app.active-chat-open .mod-strip {
   display: none;
 }
+.chat-prompt-dock {
+  padding: 0 12px 8px;
+  flex-shrink: 0;
+}
+.chat-prompt-dock[hidden] {
+  display: none;
+}
+.chat-prompt-card {
+  border-radius: 10px;
+  border: 1px solid var(--warn);
+  background: color-mix(in srgb, var(--warn-bg) 55%, var(--chrome-2));
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chat-prompt-card.is-question {
+  border-color: var(--accent);
+  background: var(--info-bg);
+}
+.chat-prompt-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.chat-prompt-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--chrome-text);
+}
+.chat-prompt-title.is-warn {
+  color: var(--warn);
+}
+.chat-prompt-title.is-accent {
+  color: var(--accent);
+}
+.chat-prompt-meta {
+  color: var(--chrome-muted);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.chat-prompt-muted {
+  color: var(--chrome-muted);
+  font-size: 12px;
+}
+.chat-prompt-body {
+  font-size: 12.5px;
+  color: var(--chrome-text);
+}
+.chat-prompt-cmd {
+  font: 12px/1.4 var(--mono);
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--chrome-bg);
+  border: 1px solid var(--chrome-border);
+  overflow-wrap: anywhere;
+}
+.chat-prompt-err {
+  margin: 0;
+}
+.chat-prompt-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.chat-prompt-card .tbtn:not(.btn-ok):not(.btn-bad):not(.btn-pri) {
+  background: var(--chrome-2);
+  color: var(--chrome-text);
+  border-color: var(--chrome-border);
+}
+.pane-chat .btn-ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+  border-color: var(--ok);
+}
+.chat-prompt-term-btn {
+  margin-left: auto;
+  background: transparent;
+  color: var(--chrome-muted);
+}
+.chat-prompt-card .chat-prompt-term-btn {
+  background: transparent;
+  color: var(--chrome-muted);
+}
+.chat-prompt-card .chat-prompt-term-btn.is-full {
+  margin-left: 0;
+  width: 100%;
+  justify-content: center;
+  background: var(--chrome-2);
+  color: var(--chrome-text);
+}
+.pane-chat .btn-pri.chat-prompt-term-btn.is-full {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+.chat-prompt-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-2);
+  color: var(--chrome-text);
+  width: 100%;
+  text-align: left;
+  font: 12.5px/1.35 var(--font);
+  cursor: pointer;
+}
+.chat-prompt-opt:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.chat-prompt-opt.sel {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.chat-prompt-opt:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.chat-prompt-check {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-bg);
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.chat-prompt-opt.sel .chat-prompt-check {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--chrome-2);
+}
+.chat-prompt-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: var(--chrome-3);
+  color: var(--chrome-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 700 11px var(--mono);
+  flex-shrink: 0;
+}
+.chat-prompt-opt-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.chat-prompt-opt-desc {
+  color: var(--chrome-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.chat-prompt-other {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-bg);
+  color: var(--chrome-text);
+  font: 12px var(--font);
+}
+.chat-prompt-other:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}

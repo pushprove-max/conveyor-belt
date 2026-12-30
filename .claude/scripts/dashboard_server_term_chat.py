@@ -144,6 +144,10 @@ def term_capture_chat(session_id, *, cursor=None, tail=False):
         if cap.returncode == 0:
             screen = cap.stdout
     active_prompt = _prompt.resolve_active_prompt(prompt_meta, meta, screen=screen, now=now)
+    if active_prompt and meta.get('paneId'):
+        import dashboard_server_term_chat_io as _io
+        if _io.is_prompt_consumed(session_id, meta['paneId'], active_prompt['id'], active_prompt['rev']):
+            active_prompt = None
     prompt_bytes = len(json.dumps({'prompt': active_prompt}, separators=(',', ':')).encode('utf-8'))
     wi = _watch_idle_mod()
     lane_run = _lane_run_mod()

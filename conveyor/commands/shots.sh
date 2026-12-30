@@ -116,6 +116,11 @@ async function serve(dir, { text, api }) {
       return;
     }
     if (rel === 'data.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(text); return; }
+    if (req.method === 'GET' && rel.startsWith('api/') && Object.hasOwn(api, rel)) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(api[rel]));
+      return;
+    }
     if (!f.startsWith(dir + path.sep) || !fs.statSync(f, { throwIfNoEntry: false })?.isFile()) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' });
     fs.createReadStream(f).pipe(res);

@@ -711,169 +711,31 @@ def term_host_capture_history(session_id, line_count):
     return result
 
 
-def term_host_capture_chat(session_id, *, cursor=None, tail=False):
-    """Read normalized chat transcript and active pane prompt from a remote session in one isolated SSH call."""
-    import dashboard_server_term_chat as _term_chat
-    import dashboard_server_term_chat_norm as _term_chat_norm
-    import dashboard_server_term_prompt as _prompt
-    refuse = _term_grants._term_refuse
-    raw_sid = term_strip_remote_session_id(session_id)
-    if raw_sid is None:
-        raise refuse('invalid terminal session id', 400, 'bad-body')
-    _, target, _, _ = _term_require_remote_host()
-    remote_sock = term_host_socket_path(target)
-    pane_fmt = _term_chat_norm.TERM_CHAT_PANE_FMT
-    prompt_fmt = _prompt.TERM_CHAT_PROMPT_META_FMT
-    foreman_roots = _term_chat._allowed_foreman_roots(remote=True)
-    opts_json = json.dumps(
-        {'sessionId': session_id, 'cursor': cursor, 'tail': bool(tail), 'foremanRoots': foreman_roots},
-        separators=(',', ':'),
-    )
-    q_sock = shlex.quote(remote_sock)
-    q_target = shlex.quote('=' + raw_sid + ':')
-    from dashboard_term_state import _AGENTS
-    agents_lit = repr(tuple(_AGENTS))
-    need_scr_py = (
-        'import sys;p=sys.argv[1].split("\\t");m=sys.argv[2].split("\\t");'
-        'eff=(m[7] if len(m)>7 and m[7] else (m[3] if len(m)>3 else ""));'
-        'kind=m[1] if len(m)>1 else "";'
-        'st=p[0] if p else "";det=p[1] if len(p)>1 else "";cmd=p[4] if len(p)>4 else "";'
-        f'wk=st=="working" or (st not in ("idle","working","done","waiting") and kind in {agents_lit});'
-        'print("1" if (st=="waiting" and det=="permission") or '
-        '(wk and (eff=="codex" or cmd=="codex" or cmd.startswith("codex-"))) else "0")'
-    )
-    pack_py = (
-        'import json,sys,time;'
-        'm=sys.argv[2].split("\\t");'
-        'raw=sys.stdin.read();'
-        's="\\n".join([l.strip().encode("utf-8")[:500].decode("utf-8","ignore") '
-        'for l in raw.splitlines() if l.strip()][-12:]) if raw else None;'
-        'print(json.dumps({"pmeta":sys.argv[1],"screen":s,"now":time.time(),'
-        '"kind":m[1] if len(m)>1 else ""},separators=(",",":")))'
-    )
-    remote_cmd = (
-        f'{_TERM_REMOTE_TMUX_RESOLVE} && '
-        f'tab=$(printf "\\t") && '
-        f'meta=$("$t" -N -S {q_sock} display-message -p -t {q_target} {shlex.quote(pane_fmt)}) && '
-        f'pmeta=$("$t" -N -S {q_sock} display-message -p -t {q_target} {shlex.quote(prompt_fmt)}) && '
-        f'pane_id=${{meta%%"$tab"*}} && scr="" && '
-        f'need_scr=$(python3 -IS -c {shlex.quote(need_scr_py)} "$pmeta" "$meta") && '
-        f'if [ "$need_scr" = 1 ]; then '
-        f'case $pane_id in %?*) case ${{pane_id#%}} in *[!0-9]*) ;; *) '
-        f'scr=$("$t" -N -S {q_sock} capture-pane -p -J -S -40 -t "$pane_id" 2>/dev/null || true);; esac;; esac; fi && '
-        f'python3 -IS - "$meta" {shlex.quote(opts_json)} && '
-        f'printf "\\n\\036\\n" && '
-        f'printf "%s" "$scr" | python3 -IS -c {shlex.quote(pack_py)} "$pmeta" "$meta"'
-    )
-    with open(_term_chat_norm.__file__, 'r', encoding='utf-8') as f:
-        script = f.read()
-    argv = term_ssh_argv(target, remote_cmd, tty=False)
-    run = _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term chat', stdin=script)
-    _term_host_check_rc(run, session_id, target, 'could not read remote chat transcript', cached_sock=remote_sock)
-    chat_raw, sep, prompt_raw = run.stdout.partition(_prompt.TERM_CHAT_PROMPT_SEP)
-    if not sep:
-        raise refuse('invalid remote chat transcript response', 502, 'transcript-failed')
-    if len(chat_raw.encode('utf-8')) > TERM_HISTORY_MAX_BYTES:
-        raise refuse('remote chat response exceeded size limit', 502, 'transcript-failed')
-    if len(prompt_raw.encode('utf-8')) > _prompt.TERM_CHAT_PROMPT_WIRE_MAX_BYTES:
-        raise refuse('remote chat prompt exceeded size limit', 502, 'transcript-failed')
-    try:
-        data = json.loads(chat_raw)
-    except ValueError:
-        raise refuse('invalid remote chat transcript response', 502, 'transcript-failed') from None
-    if not isinstance(data, dict):
-        raise refuse('invalid remote chat transcript response', 502, 'transcript-failed')
-    if 'error' in data:
-        err = data.get('error')
-        msg = str(data.get('message') or 'could not read remote chat transcript')
-        if err == 'not-found':
-            raise refuse(msg, 404, 'not-found')
-        if 'outside allowed roots' in msg or 'symlink' in msg or 'not a regular file' in msg:
-            raise refuse(msg, 403, 'invalid-path')
-        raise refuse(msg, 400, 'bad-transcript')
-    try:
-        pinfo = json.loads(prompt_raw)
-    except ValueError:
-        raise refuse('invalid remote chat prompt response', 502, 'transcript-failed') from None
-    if (not isinstance(pinfo, dict) or not isinstance(pinfo.get('pmeta'), str)
-            or (pinfo.get('screen') is not None and not isinstance(pinfo.get('screen'), str))
-            or not isinstance(pinfo.get('kind'), str)
-            or not isinstance(pinfo.get('now'), (int, float)) or isinstance(pinfo.get('now'), bool)):
-        raise refuse('invalid remote chat prompt response', 502, 'transcript-failed')
-    pmeta = _prompt.parse_prompt_meta(pinfo['pmeta'])
-    data['prompt'] = _prompt.resolve_active_prompt(
-        pmeta, {'cli': data.get('source'), 'kind': pinfo['kind']}, screen=pinfo.get('screen'), now=pinfo['now'],
-    )
-    return data
-
-
 def _term_host_chat_ops(session_id):
-    import dashboard_server_term_chat_io as _io
-    raw_sid = term_strip_remote_session_id(session_id)
-    if raw_sid is None:
-        raise _term_grants._term_refuse('invalid terminal session id', 400, 'bad-body')
-    _, target, _, _ = _term_require_remote_host()
-    remote_sock = term_host_socket_path(target)
-    q_sock = shlex.quote(remote_sock)
+    import dashboard_server_term_host_chat as _host_chat
+    return _host_chat._term_host_chat_ops(session_id)
 
-    def _inspect():
-        run = term_tmux_host_run(
-            target, remote_sock,
-            ['display-message', '-p', '-t', f'={raw_sid}:', _io.TERM_CHAT_MUTATE_PANE_FMT],
-        )
-        _term_host_check_rc(run, session_id, target, 'could not inspect remote terminal session',
-                            cached_sock=remote_sock)
-        return _io._parse_mutate_pane_meta(run.stdout)
 
-    def _paste(target_pane, buf_name, payload):
-        if not _io.TERM_PANE_ID_RE.fullmatch(target_pane) or not _io.TERM_CHAT_BUF_RE.fullmatch(buf_name):
-            raise _term_grants._term_refuse('invalid remote chat target', 400, 'bad-body')
-        q_buf, q_pane = shlex.quote(buf_name), shlex.quote(target_pane)
-        script = (
-            f'{_TERM_REMOTE_TMUX_RESOLVE} && '
-            f'"$t" -N -S {q_sock} load-buffer -b {q_buf} - && '
-            f'{{ "$t" -N -S {q_sock} paste-buffer -d -b {q_buf} -p -t {q_pane} || '
-            f'{{ rc=$?; "$t" -N -S {q_sock} delete-buffer -b {q_buf} >/dev/null 2>&1 || true; exit "$rc"; }}; }}'
-        )
-        argv = term_ssh_argv(target, script, tty=False)
-        run = _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term chat paste', stdin=payload)
-        _term_host_check_rc(run, session_id, target, 'could not paste remote chat input', cached_sock=remote_sock)
-
-    def _send_keys(target_pane, specs):
-        if not _io.TERM_PANE_ID_RE.fullmatch(target_pane):
-            raise _term_grants._term_refuse('invalid remote chat target', 400, 'bad-body')
-        cmds = [f'"$t" -N -S {q_sock} {shlex.join(_io._key_spec_argv(target_pane, spec))}' for spec in specs]
-        script = f'{_TERM_REMOTE_TMUX_RESOLVE} && ' + ' && '.join(cmds)
-        argv = term_ssh_argv(target, script, tty=False)
-        run = _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term chat key')
-        _term_host_check_rc(run, session_id, target, 'could not deliver remote chat keystroke', cached_sock=remote_sock)
-
-    return _io, _inspect, _paste, _send_keys
+def term_host_capture_chat(session_id, *, cursor=None, tail=False):
+    import dashboard_server_term_host_chat as _host_chat
+    return _host_chat.term_host_capture_chat(session_id, cursor=cursor, tail=tail)
 
 
 def term_host_chat_send(session_id, actor, *, text='', attachments=(), pane_id=None):
-    """Send chat input to a remote build-host session via the shared transactional runner."""
-    io_mod, inspect_fn, paste_fn, send_keys_fn = _term_host_chat_ops(session_id)
-    return io_mod._chat_send_with(
-        session_id, actor, text=text, attachments=attachments, pane_id=pane_id,
-        inspect_fn=inspect_fn, paste_fn=paste_fn, send_keys_fn=send_keys_fn,
-    )
+    import dashboard_server_term_host_chat as _host_chat
+    return _host_chat.term_host_chat_send(session_id, actor, text=text, attachments=attachments, pane_id=pane_id)
 
 
 def term_host_chat_stop(session_id, actor, *, pane_id=None):
-    """Cancel pending Enter and send Stop keystroke to a remote build-host session."""
-    io_mod, inspect_fn, _, send_keys_fn = _term_host_chat_ops(session_id)
-    return io_mod._chat_stop_with(
-        session_id, actor, pane_id=pane_id, inspect_fn=inspect_fn, send_keys_fn=send_keys_fn,
-    )
+    import dashboard_server_term_host_chat as _host_chat
+    return _host_chat.term_host_chat_stop(session_id, actor, pane_id=pane_id)
 
 
-def term_host_chat_reply(session_id, actor, *, pane_id, prompt_id, keys, specs):
-    """Deliver a validated reply keystroke sequence to a remote build-host session."""
-    io_mod, inspect_fn, _, send_keys_fn = _term_host_chat_ops(session_id)
-    return io_mod._chat_reply_with(
-        session_id, actor, pane_id=pane_id, prompt_id=prompt_id, keys=keys, specs=specs,
-        inspect_fn=inspect_fn, send_keys_fn=send_keys_fn,
+def term_host_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(), text='', pane_id=None):
+    import dashboard_server_term_host_chat as _host_chat
+    return _host_chat.term_host_chat_reply(
+        session_id, actor, prompt_id=prompt_id, rev=rev, action=action,
+        choices=choices, text=text, pane_id=pane_id,
     )
 
 

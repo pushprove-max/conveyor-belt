@@ -23,6 +23,8 @@ TERM_CHAT_PROMPT_WIRE_MAX_BYTES = 64 * 1024
 TERM_CHAT_PROMPT_CHOICES_MAX = 12
 TERM_CHAT_PROMPT_KINDS = frozenset({'permission', 'question', 'pick'})
 TERM_CHAT_PROMPT_CLIS = frozenset({'claude', 'codex', 'opencode', 'antigravity', 'foreman'})
+TERM_CHAT_PROMPT_ACTIONS = frozenset({'allow_once', 'allow_session', 'deny', 'submit', 'cancel'})
+TERM_CHAT_PROMPT_TEXT_MAX_BYTES = 500
 TERM_CHAT_PROMPT_SEP = '\n\x1e\n'
 TERM_CHAT_PROMPT_META_FMT = (
     '#{@conveyor_agent_state}\t#{@conveyor_agent_detail}\t#{@conveyor_agent_at}\t'
@@ -32,6 +34,9 @@ TERM_CHAT_PROMPT_META_FMT = (
 _CODEX_CHOICE_RE = re.compile(r'^(?:[>›❯●*]\s*)?([1-9][0-9]*)\.\s+(.+)$')
 _CODEX_CMD_RE = re.compile(r'^(?:Run command|Command|\$):\s*(.+)$|^\$\s+(.+)$', re.IGNORECASE)
 _CODEX_FOOTER_RE = re.compile(r'^(?:Press enter to confirm|Esc to cancel|Use arrow keys|Enter to confirm)', re.IGNORECASE)
+_ALLOW_SESSION_RE = re.compile(r"\b(?:session|always|don'?t\s+ask|remember)\b", re.IGNORECASE)
+_ALLOW_ONCE_RE = re.compile(r'\b(?:yes|allow|approve|proceed|accept)\b', re.IGNORECASE)
+_DENY_LABEL_RE = re.compile(r'^\s*(?:no\b|deny\b|reject\b|cancel\b|decline\b)', re.IGNORECASE)
 
 
 def parse_prompt_meta(line):
@@ -251,3 +256,158 @@ def resolve_active_prompt(prompt_meta, meta=None, *, screen=None, now=None):
     if _quiet_codex_candidate(prompt_meta, meta, now_ts):
         return extract_codex_prompt(screen, prompt_rev=prompt_meta['promptRev'])
     return None
+
+
+class PromptReplyError(ValueError):
+    """Typed refusal from plan_prompt_reply distinguishing ambiguous prompts (409) from bad input (400)."""
+
+    def __init__(self, message, *, status=400, reason='bad-body'):
+        super().__init__(message)
+        self.status = status
+        self.reason = reason
+
+
+def _resolve_choice_indices(available, selected_ids):
+    if not selected_ids:
+        return []
+    index_by_id = {c['id']: idx for idx, c in enumerate(available, 1)}
+    out = []
+    seen = set()
+    for cid in selected_ids:
+        idx = index_by_id.get(cid)
+        if idx is None or cid in seen:
+            raise PromptReplyError('selected choice is not valid for this prompt', status=400, reason='bad-body')
+        seen.add(cid)
+        out.append(idx)
+    return out
+
+
+def _plan_permission_reply(prompt, action, selected):
+    cli = prompt['cli']
+    choices = prompt['choices']
+    if action not in ('allow_once', 'allow_session', 'deny', 'cancel', 'submit'):
+        raise PromptReplyError('unsupported permission action', status=400, reason='bad-body')
+    if cli in ('claude', 'opencode'):
+        if action not in ('allow_once', 'allow_session', 'deny'):
+            raise PromptReplyError('unsupported permission action', status=400, reason='bad-body')
+        if selected:
+            raise PromptReplyError('permission actions do not accept choices', status=400, reason='bad-body')
+        choice_ids = {c['id'] for c in choices}
+        if action not in choice_ids:
+            raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+        if cli == 'claude':
+            spec_map = {'allow_once': [('lit', '1')], 'allow_session': [('lit', '2')], 'deny': [('named', 'Escape')]}
+        else:
+            spec_map = {'allow_once': [('named', 'Enter')], 'allow_session': [('lit', 'a')], 'deny': [('named', 'Escape')]}
+        specs = spec_map[action]
+        return specs, [v for _, v in specs]
+    if cli == 'codex':
+        if action in ('deny', 'cancel'):
+            return [('named', 'Escape')], ['Escape']
+        if action == 'submit':
+            if len(selected) != 1:
+                raise PromptReplyError('select exactly one choice', status=400, reason='bad-body')
+            idxs = _resolve_choice_indices(choices, selected)
+            return [('lit', str(idxs[0]))], [str(idxs[0])]
+        if selected:
+            raise PromptReplyError('permission actions do not accept choices', status=400, reason='bad-body')
+        if action == 'allow_once':
+            first = choices[0]
+            if _DENY_LABEL_RE.search(first['label']) or _ALLOW_SESSION_RE.search(first['label']):
+                raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+            if not _ALLOW_ONCE_RE.search(first['label']):
+                raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+            return [('lit', '1')], ['1']
+        if action == 'allow_session':
+            for idx, c in enumerate(choices, 1):
+                if not _DENY_LABEL_RE.search(c['label']) and _ALLOW_SESSION_RE.search(c['label']):
+                    return [('lit', str(idx))], [str(idx)]
+            raise PromptReplyError('no session-approval option found; answer in the live terminal',
+                                   status=409, reason='ambiguous-prompt')
+    raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+
+
+def _plan_foreman_pick_reply(prompt, action, selected, text):
+    choices = prompt['choices']
+    if len(choices) > 4:
+        raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+    if action in ('cancel', 'deny'):
+        return [('named', 'Escape')], ['Escape']
+    if action != 'submit':
+        raise PromptReplyError('unsupported picker action', status=400, reason='bad-body')
+    multi = prompt['multiSelect']
+    allow_other = prompt['allowOther']
+    if text and not allow_other:
+        raise PromptReplyError('free-text reply is not allowed for this prompt', status=400, reason='bad-body')
+    idxs = _resolve_choice_indices(choices, selected)
+    if not multi:
+        if idxs and text:
+            raise PromptReplyError('choose an option or enter custom text, not both', status=400, reason='bad-body')
+        if text:
+            specs = [('named', 'Tab'), ('lit', text), ('named', 'Enter')]
+            return specs, ['Tab', text, 'Enter']
+        if len(idxs) != 1:
+            raise PromptReplyError('select exactly one option', status=400, reason='bad-body')
+        d = str(idxs[0])
+        return [('lit', d), ('named', 'Enter')], [d, 'Enter']
+    if not idxs and not text:
+        raise PromptReplyError('select at least one option or enter custom text', status=400, reason='bad-body')
+    specs = [('lit', str(i)) for i in idxs]
+    if text:
+        specs.extend([('named', 'Tab'), ('lit', text)])
+    specs.append(('named', 'Enter'))
+    return specs, [v for _, v in specs]
+
+
+def _plan_question_reply(prompt, action, selected, text):
+    choices = prompt['choices']
+    if action in ('cancel', 'deny'):
+        return [('named', 'Escape')], ['Escape']
+    if action != 'submit':
+        raise PromptReplyError('unsupported question action', status=400, reason='bad-body')
+    multi = prompt['multiSelect']
+    allow_other = prompt['allowOther']
+    if text and not allow_other:
+        raise PromptReplyError('free-text reply is not allowed for this prompt', status=400, reason='bad-body')
+    idxs = _resolve_choice_indices(choices, selected)
+    if not multi:
+        if idxs and text:
+            raise PromptReplyError('choose an option or enter custom text, not both', status=400, reason='bad-body')
+        if text:
+            specs = [('named', 'Down')] * len(choices) + [('lit', text), ('named', 'Enter')]
+            return specs, [v for _, v in specs]
+        if len(idxs) != 1:
+            raise PromptReplyError('select exactly one option', status=400, reason='bad-body')
+        specs = [('named', 'Down')] * (idxs[0] - 1) + [('named', 'Enter')]
+        return specs, [v for _, v in specs]
+    if not idxs and not text:
+        raise PromptReplyError('select at least one option or enter custom text', status=400, reason='bad-body')
+    specs = []
+    pos = 1
+    for idx in sorted(idxs):
+        specs.extend([('named', 'Down')] * (idx - pos))
+        specs.append(('named', 'Space'))
+        pos = idx
+    if text:
+        specs.extend([('named', 'Down')] * ((len(choices) + 1) - pos))
+        specs.append(('lit', text))
+    specs.append(('named', 'Enter'))
+    return specs, [v for _, v in specs]
+
+
+def plan_prompt_reply(prompt, *, action, choices=(), text=''):
+    """Map a semantic Chat reply action to a verified CLI keystroke sequence, or raise PromptReplyError."""
+    if not isinstance(prompt, dict) or not prompt.get('choices'):
+        raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+    if action not in TERM_CHAT_PROMPT_ACTIONS:
+        raise PromptReplyError('unsupported reply action', status=400, reason='bad-body')
+    kind = prompt.get('kind')
+    cli = prompt.get('cli')
+    selected = list(choices or ())
+    if kind == 'permission':
+        return _plan_permission_reply(prompt, action, selected)
+    if kind == 'pick' and cli == 'foreman':
+        return _plan_foreman_pick_reply(prompt, action, selected, text)
+    if kind == 'question':
+        return _plan_question_reply(prompt, action, selected, text)
+    raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
