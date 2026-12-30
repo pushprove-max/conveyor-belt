@@ -153,7 +153,8 @@ class Assemble(unittest.TestCase):
                          ([], ["shut"], {}, True))
         # Suite-machine defaults flow from control-defaults.json through assemble -> snapmain for the Board.
         with open(os.path.join(CONVEYOR, "lib", "control-defaults.json"), encoding="utf-8") as f:
-            self.assertEqual(r["suiteDefaults"], json.load(f)["defaults"]["suiteMachine"])
+            d = json.load(f)["defaults"]["suiteMachine"]
+            self.assertEqual(r["suiteDefaults"], {k: d[k] for k in ("size", "idleStop", "dir")})
 
     def test_guard_windows_do_not_split_jitter_or_charge_restart_gaps(self):
         rc, out, err = self.run_(self.args)

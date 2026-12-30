@@ -32,6 +32,9 @@ comp_init_lists() {
   COMP_LANE='research ask fast'
   COMP_LANE_RESEARCH='create exec'
   COMP_LANE_FAST='create review land reset tell'
+  COMP_SUITE_MACHINE='check workflow'
+  COMP_SUITE_MACHINE_WF='show add'
+  COMP_SUITE_MACHINE_KINDS='local ssh devbox actions'
   COMP_LOGIN='claude codex opencode agy gh'
   COMP_SHELLS='bash zsh'
 }
@@ -86,6 +89,9 @@ _conveyor_complete() {
   local lane_cmds="$COMP_LANE"
   local lane_research_cmds="$COMP_LANE_RESEARCH"
   local lane_fast_cmds="$COMP_LANE_FAST"
+  local suite_machine_cmds="$COMP_SUITE_MACHINE"
+  local suite_machine_wf_cmds="$COMP_SUITE_MACHINE_WF"
+  local suite_machine_kinds="$COMP_SUITE_MACHINE_KINDS"
   local login_clis="$COMP_LOGIN"
   local shells="$COMP_SHELLS"
 
@@ -103,6 +109,12 @@ _conveyor_complete() {
       [ "\$cword" -eq 2 ] && COMPREPLY=( \$(compgen -W "--json" -- "\$cur") ) ;;
     preset)
       [ "\$cword" -eq 2 ] && COMPREPLY=( \$(compgen -W "\$preset_cmds" -- "\$cur") ) ;;
+    suite-machine)
+      if [ "\$cword" -eq 2 ]; then
+        COMPREPLY=( \$(compgen -W "\$suite_machine_cmds" -- "\$cur") )
+      elif [ "\$cword" -eq 3 ] && [ "\$prev" = workflow ]; then
+        COMPREPLY=( \$(compgen -W "\$suite_machine_wf_cmds" -- "\$cur") )
+      fi ;;
     login)
       [ "\$cword" -eq 2 ] && COMPREPLY=( \$(compgen -W "\$login_clis" -- "\$cur") ) ;;
     lane)
@@ -124,6 +136,8 @@ _conveyor_complete() {
         COMPREPLY=( \$(compgen -W "\$control_actions" -- "\$cur") )
       elif [ "\$cword" -eq 3 ]; then
         case "\$prev" in
+          suite-machine)
+            COMPREPLY=( \$(compgen -W "\$suite_machine_kinds" -- "\$cur") ) ;;
           hold | release | now)
             ids=\$(_conveyor_dynamic_ids "\$bin")
             [ -n "\$ids" ] && COMPREPLY=( \$(compgen -W "\$ids" -- "\$cur") ) ;;
@@ -150,7 +164,7 @@ comp_emit_zsh() {
 
 _conveyor() {
   local bin raw
-  local -a cmds control_actions preset_cmds lane_cmds lane_research_cmds lane_fast_cmds login_clis shells ids
+  local -a cmds control_actions preset_cmds lane_cmds lane_research_cmds lane_fast_cmds suite_machine_cmds suite_machine_wf_cmds suite_machine_kinds login_clis shells ids
   bin="\${words[1]:-conveyor}"
 
   cmds=($COMP_TOP)
@@ -159,6 +173,9 @@ _conveyor() {
   lane_cmds=($COMP_LANE)
   lane_research_cmds=($COMP_LANE_RESEARCH)
   lane_fast_cmds=($COMP_LANE_FAST)
+  suite_machine_cmds=($COMP_SUITE_MACHINE)
+  suite_machine_wf_cmds=($COMP_SUITE_MACHINE_WF)
+  suite_machine_kinds=($COMP_SUITE_MACHINE_KINDS)
   login_clis=($COMP_LOGIN)
   shells=($COMP_SHELLS)
 
@@ -176,6 +193,12 @@ _conveyor() {
       (( CURRENT == 3 )) && compadd -- --json ;;
     preset)
       (( CURRENT == 3 )) && compadd -a preset_cmds ;;
+    suite-machine)
+      if (( CURRENT == 3 )); then
+        compadd -a suite_machine_cmds
+      elif (( CURRENT == 4 )) && [ "\${words[3]-}" = workflow ]; then
+        compadd -a suite_machine_wf_cmds
+      fi ;;
     login)
       (( CURRENT == 3 )) && compadd -a login_clis ;;
     lane)
@@ -197,6 +220,8 @@ _conveyor() {
         compadd -a control_actions
       elif (( CURRENT == 4 )); then
         case "\${words[3]-}" in
+          suite-machine)
+            compadd -a suite_machine_kinds ;;
           hold | release | now)
             raw=\$(_conveyor_dynamic_ids "\$bin")
             [ -n "\$raw" ] && ids=(\${(f)raw}) && compadd -a ids ;;
@@ -221,7 +246,7 @@ EOF
 }
 
 comp_main() {
-  local COMP_TOP='' COMP_CONTROL='' COMP_PRESET='' COMP_LANE='' COMP_LANE_RESEARCH='' COMP_LANE_FAST='' COMP_LOGIN='' COMP_SHELLS=''
+  local COMP_TOP='' COMP_CONTROL='' COMP_PRESET='' COMP_LANE='' COMP_LANE_RESEARCH='' COMP_LANE_FAST='' COMP_SUITE_MACHINE='' COMP_SUITE_MACHINE_WF='' COMP_SUITE_MACHINE_KINDS='' COMP_LOGIN='' COMP_SHELLS=''
   if [ $# -ne 2 ] || [ "$1" != completion ]; then
     comp_usage
     return 2

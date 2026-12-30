@@ -12,7 +12,7 @@ Each release has a version `X.Y.Z` and a tag `vX.Y.Z`.
 ## Making a release
 
 Only the repository owner decides a release. The Foreman runs `conveyor.sh release` only after the owner says yes
-in chat. The project runs no GitHub Actions: every step runs on the build machine.
+in chat. The release suite runs on the machine set by `control suite-machine` (this machine by default).
 
 1. Read the Claude pricing page, the OpenAI pricing page and the Gemini API pricing page again. Update the Board's built-in model prices (`PRICES`
    and `LONG_PRICES` in `.claude/scripts/dashboard_limit.py`) to match them, with the date you read them in the

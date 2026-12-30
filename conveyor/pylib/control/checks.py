@@ -86,7 +86,9 @@ def utc(v):
 
 
 def machine(v):
-    """suiteMachine: a devbox or an ssh target, each with the patterns ctlcheck() takes."""
+    """suiteMachine: a local, actions, devbox or ssh target, each with the patterns ctlcheck() takes."""
+    if v["kind"] == "actions":
+        return within(v.get("machines"), 1, 256, True)
     if v["kind"] == "devbox":
         return (nullor(v.get("box"), lambda x: test(NAME, x)) and nullor(v.get("setupAt"), lambda x: test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$", x))
                 and test(NAME, v["size"]) and test("^conveyor-suite-[A-Za-z0-9._-]+$", v["tag"]) and test("^[1-9][0-9]*[smh]$", v["idleStop"]))

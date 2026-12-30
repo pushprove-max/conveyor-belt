@@ -1908,10 +1908,22 @@ GitHub and releases:
   ([The lean build start](cards.md#the-lean-build-start)).
 - `control suite-machine local` runs the release suite on this machine, the default.
   `control suite-machine ssh <user@host> [--dir <folder>]` runs it on a Linux box over ssh.
-  `control suite-machine devbox [--size <size>]` runs it on a Namespace Devbox that each run leases and gives back
+  `control suite-machine devbox [--size <size>]` runs it on a Namespace Devbox that each run leases and gives back.
+  `control suite-machine actions [--machines <n>]` selects GitHub Actions with `n` matrix machines (1 to 256; default
+  from `defaults.suiteActions.machines` in `control-defaults.json`)
   ([Where the suite runs](releases.md#where-the-suite-runs)).
+- `suite-machine workflow show` prints `.github/workflows/conveyor-suite.yml` rendered from Conveyor's template with
+  the pack's `worktree.setup` and `test.full`. It uses `workflow_dispatch` only, `permissions: contents: read`, no
+  secrets, and actions pinned to full commit SHAs.
+- `suite-machine workflow add` puts that file on branch `conveyor/suite-workflow` and opens a pull request through
+  Conveyor's GitHub write gate, printing its number and link. It never commits to the default branch, and a second call
+  while that pull request is open prints the same pull request.
 - `suite-machine check [--json] [--no-create]` prints, for the machine the release suite runs on, each need as `ok` or `missing`:
   ssh reach, bash 5.1 or later, jq, git, each tool that `.conveyor/test-machine.sh` names, and its CPU count and test
   slots. For a devbox it prints the Namespace login and the box; with `--box`, also the box's facts as for an ssh box.
-  With `--no-create`, the check asks for no devbox, so it creates none
+  With `--no-create`, the check asks for no devbox, so it creates none. For GitHub Actions it reports whether Actions
+  is enabled, whether the login can start runs and add a workflow file, the workflow file state on the default branch
+  (`missing`, `in_pr`, `on_default`, `outdated`, or `error`), and the probe job state (`not_run`, `running`, `passed`,
+  or `failed` with its link). It starts the probe once per new version of the workflow file on the default branch. When
+  `test.passEnv` names values, or when the repository is private, it adds informational lines that stop nothing
   ([Releases](releases.md)).

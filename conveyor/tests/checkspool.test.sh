@@ -112,7 +112,7 @@ EOF
 t_checkspoolstop() {
   local d=$T/$CASE s p evp pid status scanners=() started=() ready=0
   checksfixture
-  scanners+=(.conveyor/checks/{readme-pages,claude-md,no-actions}.sh)
+  scanners+=(.conveyor/checks/{readme-pages,claude-md,contracts}.sh)
   packcopy conveyor/lib/{testaction,tasess,splithelpers,issueform,tracker}.sh conveyor/pylib/fences.py
   mkdir "$d/tmp" && ev_open up || fail "cannot make scanner barrier"
   for s in "${scanners[@]}"; do

@@ -67,7 +67,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [mutate]='Run or request mutation checks on a test file'
     [optimize-plan]='Queue a card from a test file plan'
     [suite-plan]='File or apply results from a suite plan run'
-    [suite-machine]='Check the machine used for release test suites'
+    [suite-machine]='Check the release suite machine or manage its GitHub Actions workflow'
     [pattern-scan]='File or dismiss pattern scan findings'
     [ssot-audit]='File, dismiss, restore, or verify SSOT audit findings'
     [fallback-audit]='File, dismiss, restore, or verify silent fallback findings'
