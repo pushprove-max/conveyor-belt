@@ -361,6 +361,87 @@
   let lastMessage;
   let notify;
   let sendAlert;
+  let pushKeyBytes = null;
+  let pushKeyError = '';
+  let pushSub = null;
+  let lastViewing = { endpoint: '', sessionId: null, at: 0 };
+
+  function hasPushManager() {
+    return Boolean(window.pushManager
+      && typeof window.pushManager.subscribe === 'function'
+      && typeof window.pushManager.getSubscription === 'function');
+  }
+
+  function decodeVapidKey(base64String) {
+    const pad = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const raw = window.atob((base64String + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  async function readPushReply(res) {
+    let text = '';
+    let data = null;
+    if (typeof res.text === 'function') {
+      text = await res.text();
+      if (text) {
+        try { data = JSON.parse(text); } catch { data = null; }
+      }
+    } else if (typeof res.json === 'function') {
+      try { data = await res.json(); } catch { data = null; }
+    }
+    return { ok: Boolean(res.ok), status: res.status || 0, data, text };
+  }
+
+  async function postPush(path, body, opts) {
+    const res = await window.fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      ...(opts || {}),
+    });
+    return readPushReply(res);
+  }
+
+  function pushReplyReason(reply) {
+    return reply?.data?.message || reply?.text || `HTTP ${reply?.status || 0}`;
+  }
+
+  async function loadPushKey() {
+    if (!hasPushManager() || typeof window.fetch !== 'function') return null;
+    if (pushKeyBytes) return pushKeyBytes;
+    try {
+      const reply = await readPushReply(await window.fetch('/api/push/key'));
+      if (!reply.ok || !reply.data?.publicKey) {
+        pushKeyError = reply.text || `HTTP ${reply.status}`;
+        return null;
+      }
+      pushKeyBytes = decodeVapidKey(reply.data.publicKey);
+      pushKeyError = '';
+      return pushKeyBytes;
+    } catch (err) {
+      pushKeyError = err?.message || 'request failed';
+      return null;
+    }
+  }
+
+  async function hydratePushSub() {
+    if (!hasPushManager()) return null;
+    try { pushSub = await window.pushManager.getSubscription(); } catch { pushSub = null; }
+    return pushSub;
+  }
+
+  function reportViewing(sessionId, keepalive = false) {
+    if (!pushSub?.endpoint || typeof window.fetch !== 'function') return;
+    const sid = sessionId || null;
+    const now = Date.now();
+    if (!keepalive && sid === lastViewing.sessionId && pushSub.endpoint === lastViewing.endpoint
+        && (!sid || now - lastViewing.at < 5000)) return;
+    lastViewing = { endpoint: pushSub.endpoint, sessionId: sid, at: now };
+    Promise.resolve(postPush('/api/push/viewing', { endpoint: pushSub.endpoint, sessionId: sid },
+      keepalive ? { keepalive: true } : undefined)).catch(() => {});
+  }
 
   function initAlerts(activateSession, showNotice) {
     const embedded = window.DASH_TERM_CHROME.isEmbedded();
@@ -368,58 +449,188 @@
     const key = window.DASH_TERM_PULSE.THEME_STORE_KEY;
     button.hidden = false;
 
-    function refresh(toggle = false) {
+    function applyNotifyButton(prefs) {
+      notify = prefs;
+      const on = notify.enabled && notify.events.terminal;
+      button.classList.toggle('on', on);
+      button.setAttribute('aria-pressed', String(on));
+      return on;
+    }
+
+    function readNext(toggle = false) {
       try {
         const layout = JSON.parse(window.localStorage.getItem(key) ?? '{}');
         if (!layout || typeof layout !== 'object' || Array.isArray(layout)) throw new Error('Invalid Board layout.');
-        if (toggle) {
-          layout.notify = rules.toggleTerminal(layout.notify);
-          window.localStorage.setItem(key, JSON.stringify(layout));
-        }
-        notify = rules.normalizePrefs(layout.notify);
-        const on = notify.enabled && notify.events.terminal;
-        button.classList.toggle('on', on);
-        button.setAttribute('aria-pressed', String(on));
-        return on;
+        const nextNotify = toggle ? rules.toggleTerminal(layout.notify) : layout.notify;
+        return { ok: true, next: rules.normalizePrefs(nextNotify) };
       } catch (err) {
         showNotice('Could not ' + (toggle ? 'save' : 'read') + ' alert settings. ' + err.message);
+        return { ok: false, next: null };
+      }
+    }
+
+    function commitNotify(next) {
+      try {
+        const layout = JSON.parse(window.localStorage.getItem(key) ?? '{}');
+        if (!layout || typeof layout !== 'object' || Array.isArray(layout)) throw new Error('Invalid Board layout.');
+        layout.notify = next;
+        window.localStorage.setItem(key, JSON.stringify(layout));
+        return applyNotifyButton(next);
+      } catch (err) {
+        showNotice('Could not save alert settings. ' + err.message);
         return false;
       }
     }
 
+    function refresh(toggle = false) {
+      const parsed = readNext(toggle);
+      if (!parsed.ok) return false;
+      return toggle ? commitNotify(parsed.next) : applyNotifyButton(parsed.next);
+    }
+
+    async function subscribeFromClick(prefs) {
+      const vapidKey = pushKeyBytes || await loadPushKey();
+      if (!vapidKey) return showNotice('Could not read push key from the Board. ' + (pushKeyError || 'unavailable'));
+      let sub;
+      try {
+        sub = await window.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKey });
+      } catch (err) {
+        return showNotice('Could not subscribe to push notifications. ' + (err?.message || 'subscribe failed'));
+      }
+      const json = typeof sub?.toJSON === 'function' ? sub.toJSON() : null;
+      if (!json?.endpoint || !json?.keys) {
+        return showNotice('Could not subscribe to push notifications. Invalid subscription returned.');
+      }
+      try {
+        const reply = await postPush('/api/push/subscribe', { endpoint: json.endpoint, keys: json.keys, prefs });
+        if (!reply.ok) return showNotice('Could not save push subscription on the Board. ' + pushReplyReason(reply));
+      } catch (err) {
+        return showNotice('Could not save push subscription on the Board. ' + (err?.message || 'request failed'));
+      }
+      pushSub = sub;
+      lastViewing = { endpoint: '', sessionId: null, at: 0 };
+    }
+
+    async function syncOrUnsubscribe(prefs) {
+      const sub = pushSub || await hydratePushSub();
+      if (!sub) return;
+      const anyOn = prefs.enabled && (prefs.events.needs || prefs.events.suite || prefs.events.idle || prefs.events.terminal);
+      if (anyOn) {
+        try {
+          const reply = await postPush('/api/push/prefs', { endpoint: sub.endpoint, prefs });
+          if (!reply.ok) showNotice('Could not update push settings. ' + pushReplyReason(reply));
+        } catch (err) {
+          showNotice('Could not update push settings. ' + (err?.message || 'request failed'));
+        }
+        return;
+      }
+      const errors = [];
+      if (typeof sub.unsubscribe === 'function') {
+        try {
+          const ok = await sub.unsubscribe();
+          if (ok === false) errors.push('Could not unsubscribe in this browser.');
+        } catch (err) {
+          errors.push('Could not unsubscribe in this browser. ' + (err?.message || 'unsubscribe failed'));
+        }
+      }
+      if (sub.endpoint) {
+        try {
+          const reply = await postPush('/api/push/unsubscribe', { endpoint: sub.endpoint });
+          if (!reply.ok) errors.push('Could not remove push subscription on the Board. ' + pushReplyReason(reply));
+        } catch (err) {
+          errors.push('Could not remove push subscription on the Board. ' + (err?.message || 'request failed'));
+        }
+      }
+      pushSub = null;
+      lastViewing = { endpoint: '', sessionId: null, at: 0 };
+      if (errors.length) showNotice(errors.join(' '));
+    }
+
     refresh();
+    if (hasPushManager()) {
+      loadPushKey();
+      hydratePushSub();
+      if (!embedded) {
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden && lastViewing.sessionId) reportViewing(null, true);
+        });
+        window.addEventListener('pagehide', () => {
+          if (lastViewing.sessionId) reportViewing(null, true);
+        });
+      }
+    }
     window.addEventListener('storage', ev => {
-      if (ev.key === key || ev.key === null) refresh();
+      if (ev.key === key || ev.key === null) {
+        refresh();
+        if (hasPushManager()) hydratePushSub();
+      }
     });
     button.addEventListener('click', async () => {
-      if (!refresh(true)) return;
+      const usePush = hasPushManager();
+      let next;
+      let on;
+      if (usePush) {
+        const parsed = readNext(true);
+        if (!parsed.ok) return;
+        next = parsed.next;
+        on = next.enabled && next.events.terminal;
+      } else {
+        on = refresh(true);
+        next = notify;
+      }
+      if (!on) {
+        if (usePush) {
+          await syncOrUnsubscribe(next);
+          commitNotify(next);
+        }
+        return;
+      }
       if (typeof window.Notification !== 'function') {
+        if (usePush) commitNotify(next);
         return showNotice(embedded
           ? 'This browser shows alerts only while the Board is open.'
           : 'This browser does not support notifications.');
       }
       if (window.Notification.permission === 'denied') {
+        if (usePush) commitNotify(next);
         return showNotice(embedded
           ? 'Notifications are blocked in this browser. Alerts show inside the Board.'
           : 'Allow notifications in your browser to receive terminal alerts.');
       }
-      if (window.Notification.permission === 'granted') return;
-      try {
-        const perm = await window.Notification.requestPermission();
-        if (perm !== 'granted') {
-          showNotice(embedded && perm === 'denied'
-            ? 'Notifications are blocked in this browser. Alerts show inside the Board.'
-            : 'Allow notifications in your browser to receive terminal alerts.');
+      if (window.Notification.permission !== 'granted') {
+        try {
+          const perm = await window.Notification.requestPermission();
+          if (perm !== 'granted') {
+            if (usePush) commitNotify(next);
+            return showNotice(embedded && perm === 'denied'
+              ? 'Notifications are blocked in this browser. Alerts show inside the Board.'
+              : 'Allow notifications in your browser to receive terminal alerts.');
+          }
+        } catch (err) {
+          if (usePush) commitNotify(next);
+          return showNotice('Could not request notification permission. ' + err.message);
         }
-      } catch (err) {
-        showNotice('Could not request notification permission. ' + err.message);
+      }
+      if (usePush) {
+        if (pushSub?.endpoint) {
+          try {
+            const reply = await postPush('/api/push/prefs', { endpoint: pushSub.endpoint, prefs: next });
+            if (reply.status === 404) await subscribeFromClick(next);
+            else if (!reply.ok) showNotice('Could not update push settings. ' + pushReplyReason(reply));
+          } catch (err) {
+            showNotice('Could not update push settings. ' + (err?.message || 'request failed'));
+          }
+        } else {
+          await subscribeFromClick(next);
+        }
+        commitNotify(next);
       }
     });
     sendAlert = embedded ? null : event => showAlert(event, activateSession, showNotice);
   }
 
   function showAlert(event, activateSession, showNotice) {
-    if (window.Notification?.permission !== 'granted') return;
+    if (window.Notification?.permission !== 'granted' || pushSub) return;
     try {
       const detail = event.agentDetail ? ` (${rules.cleanText(event.agentDetail, 40)})` : '';
       const body = rules.cleanText(`${event.body} needs input${detail}`);
@@ -451,6 +662,7 @@
     const title = count ? `(${count} waiting) ${baseTitle}` : baseTitle;
     if (document.title !== title) document.title = title;
     const active = !document.hidden && document.hasFocus() ? state.activeId : null;
+    reportViewing(active);
     rules.rearmTerminalSeen(waitingSessions, seen);
     const events = rules.terminalDiff(previous, waitingSessions, notify, seen, active);
     previous = state.unlocked ? waitingSessions : null;

@@ -671,6 +671,9 @@ def cli_action(action, name, role=None, device=None, password=None):
         got = change_store(act)
     except Refused as e:
         sys.exit(str(e))
+    if action in ('revoke', 'remove'):
+        import dashboard_server_webpush as _webpush
+        _webpush.prune_removed(user=name, device=device if action == 'revoke' else None)
     audit('cli', action, name, **({'role': got} if action in ('add', 'role') else {}), **({'device': device} if device else {}))
     return got
 
@@ -734,6 +737,8 @@ def cli_revoke(which):
     who = change_store(revoke)
     if who is None:
         sys.exit('no such device: %s' % which)
+    import dashboard_server_webpush as _webpush
+    _webpush.prune_removed(all_devices=True) if which == 'all' else _webpush.prune_removed(user=who, device=which)
     audit('cli', 'revoke', who, device=which)
 
 
@@ -824,7 +829,11 @@ def end_session(jar):
         for name, i in gone:
             del store['users'][name]['devices'][i]
         return gone
-    return change_store(drop) if h is not None or (s and s['device']) else []
+    gone = change_store(drop) if h is not None or (s and s['device']) else []
+    if gone:
+        import dashboard_server_webpush as _webpush
+        _webpush.prune_removed(pairs=set(gone))
+    return gone
 
 
 # Imported at end so circular callers (term_grants, pages) see all _auth definitions initialized.

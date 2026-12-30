@@ -37,6 +37,7 @@ import dashboard_server_term as _term
 import dashboard_server_testsreset as _testsreset
 import dashboard_server_tracker as _tracker
 import dashboard_server_update as _update
+import dashboard_server_webpush as _webpush
 import segno
 from dashboard_server_auth import (
     Refused,
@@ -351,6 +352,8 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             return self.clis_get()
         if path.startswith('/api/tracker/'):
             return self.tracker_get(self.path)
+        if path.startswith('/api/push/'):
+            return _webpush.handle_get(self, path)
         return super().do_GET()
 
     def logout(self):
@@ -501,6 +504,8 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             shown = change_store(act)
         except Refused as e:
             return self.reply(e.code, str(e))
+        if action in ('revoke', 'remove'):
+            _webpush.prune_removed(user=name, device=device if action == 'revoke' else None)
         audit(user, 'set-password' if action == 'password' else action, name, **({'role': role} if role else {}),
               **({'device': device} if device else {}), **({'on': body['on']} if action == 'no-login-here' else {}))
         print('dashboard: user %s %s by %s from %s' % (action, name, user, self.client_address[0]), file=sys.stderr, flush=True)
@@ -948,4 +953,6 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             return self.update_post(path)
         if path.startswith('/api/tracker/'):
             return self.tracker_post(path)
+        if path.startswith('/api/push/'):
+            return _webpush.handle_post(self, path)
         return super().do_POST()  # Terms, then Plans

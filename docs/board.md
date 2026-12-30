@@ -387,13 +387,14 @@ shows the host name, **remote** or **local**.
   If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
   If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
   Open **More ▾** and click **Alerts** (inside the Board's **Terminal** tab or in `/terminal`) to get an alert when a background session needs input.
-  When you turn it on, the browser asks for permission.
-  Inside the Board, the Board sends the alert, so each wait gives one alert.
+  When you turn it on, the browser asks for permission. On a device that supports push (such as an iPhone home-screen app on iOS 18.4 or later), Conveyor also subscribes that device so alerts arrive when the screen is locked.
+  If a step fails (permission, push key, browser subscribe, or saving on the Board), the notice names the step that failed.
+  Inside the Board, the Board sends the alert, so each wait gives one alert. When a device has a push subscription, the page skips its own browser notification for the same event, and Conveyor skips pushing a session that is open and visible on that device.
   If the browser has no notifications or blocks them, **Alerts** still turns on and shows a short notice because alerts inside the Board still work.
   In a separate `/terminal` tab, the alert shows `<session> needs input` and the reason (`permission`, `question`, or `auth`) when reported, without command text. On the Board, the alert also shows the reason when the session reports one.
   If the connection drops and returns while the session still waits, you get no second alert for that wait.
   Click the alert to open that session. The Board and terminal tabs share this setting, and each updates when the other changes.
-  If browser notifications were off, **Alerts** turns on only terminal alerts. Click **Alerts** again to turn them off.
+  If browser notifications were off, **Alerts** turns on only terminal alerts. Click **Alerts** again to turn them off and remove the push subscription when no other alert choice is on.
 - While connected, a program can report its own status with OSC 7501. The rail and split pane header show
   the percentage when the program reports progress. The status bar still shows **Connected**.
   A disconnect, connection error or session exit replaces the activity dot with the connection status.
@@ -1326,14 +1327,23 @@ to get alerts across all tabs, including when the Board tab is in the background
   Conveyor skips the session you are viewing in the foreground. Click **Open** in the Board alert or click the
   browser notification to go to that session. **More ▾ › Alerts** in the Board's **Terminal** tab and in `/terminal` shares this setting.
 - **Sound chime** (off by default): plays a short tone when an alert fires. If your browser blocks sound, the alert still shows.
-- **Test alert**: sends one sample alert so you can check your browser settings and sound.
+- **Test alert**: sends one sample alert so you can check your browser settings and sound. On a device with a push subscription, it also sends a push through Apple's push service and shows the service's answer.
 
 If more than five alerts arrive in one Board update, the fifth says how many more there are.
 
-When you turn on **Browser notifications**, the Board asks your browser for permission if it has not asked yet. If the
-browser blocks notifications or does not support them, Preferences shows a note and the Board still shows alerts inside
-the page. Click a notification to focus the Board window and open the matching **Needs you** filter, **Live Floor ›
-Release**, **Live Floor › Push & Checks**, or **Terminal**.
+When you turn on **Browser notifications**, the Board asks your browser for permission if it has not asked yet. On an
+iPhone home-screen app (iOS 18.4 or later) or another browser with `window.pushManager`, the same click subscribes the
+device for encrypted Web Push notifications so alerts reach a locked screen without a service worker. Turning
+**Browser notifications** off removes the subscription in the browser and on the Board. When you change any category,
+the Board updates the subscription's choices. Removing a trusted device or user removes its subscriptions too.
+A device with a push subscription skips its own browser notification for the same event, and skips pushes for the
+session open and visible on that device; alerts inside the Board still show. If the Board starts again, the first read
+sets a baseline and sends no alert for states already present. If a push service answers 404 or 410, the Board removes
+that subscription. After any other push error, the Board retries once and then logs the failure. If a step fails when
+you turn alerts on or off, Preferences names the step that failed.
+If the browser blocks notifications or does not support them, Preferences shows a note and the Board still shows alerts inside
+the page. Browsers without `window.pushManager` keep the in-page notifications. Click a notification to focus the Board
+window and open the matching **Needs you** filter, **Live Floor › Release**, **Live Floor › Push & Checks**, or **Terminal**.
 
 Under **Notifications**, **Set up on iPhone** lists the steps to open the Board as a trusted home-screen app on an
 iPhone:

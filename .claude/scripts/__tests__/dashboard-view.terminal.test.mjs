@@ -6038,6 +6038,115 @@ test('embedded Alerts stays on and shows fallback notices when Notification is m
   } finally { close(); }
 });
 
+// Bug it catches (#4577): Terminal More > Alerts skips push subscription/removal or fails without naming the step.
+test('Terminal Alerts subscribes with pushManager, unsubscribes when turned off, and names failed steps', async () => {
+  const { close, button, w, doc } = await alertsPage(undefined, { postMessage() {} });
+  try {
+    const calls = [];
+    let sub = null;
+    const endpoint = 'https://web.push.apple.com/term-sub-1';
+    const pubKey = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
+    let failSave = false;
+    w.pushManager = {
+      getSubscription: async () => sub,
+      subscribe: async () => {
+        calls.push('subscribe');
+        sub = {
+          endpoint,
+          toJSON: () => ({ endpoint, keys: { p256dh: pubKey, auth: 'AAAAAAAAAAAAAAAAAAAAAA' } }),
+          unsubscribe: async () => { calls.push('unsubscribe'); sub = null; return true; },
+        };
+        return sub;
+      },
+    };
+    const origFetch = w.fetch;
+    w.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.startsWith('/api/push/')) {
+        calls.push(u);
+        if (u === '/api/push/key') return { ok: true, status: 200, text: async () => JSON.stringify({ publicKey: pubKey }) };
+        if (u === '/api/push/subscribe' && failSave) return { ok: false, status: 500, text: async () => 'disk full' };
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      }
+      return origFetch(url, init);
+    };
+    const alerts = installNotifyStub(w, 'default');
+    button.click();
+    await settle();
+    assert.equal(alerts.requested(), 1);
+    assert.ok(calls.includes('subscribe'));
+    assert.ok(calls.includes('/api/push/subscribe'));
+
+    button.click();
+    await settle();
+    assert.ok(calls.includes('unsubscribe'));
+    assert.ok(calls.includes('/api/push/unsubscribe'));
+
+    failSave = true;
+    button.click();
+    await settle();
+    assert.match(doc.getElementById('term-notice-text').textContent, /Could not save push subscription on the Board/i);
+  } finally { close(); }
+});
+
+// Bug it catches (#4577, E2): terminal-status.js wrote localStorage before pushManager.subscribe() or sub.unsubscribe()
+// finished, so the parent Board listening on storage hydrated the stale subscription state.
+test('Terminal Alerts defers localStorage write until pushManager subscribe and unsubscribe finish', async () => {
+  const { close, button, w } = await alertsPage(undefined, { postMessage() {} });
+  try {
+    let sub = null;
+    let resolveSub;
+    let resolveUnsub;
+    const endpoint = 'https://web.push.apple.com/term-race-1';
+    const pubKey = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
+    w.pushManager = {
+      getSubscription: async () => sub,
+      subscribe: () => new Promise((resolve) => {
+        resolveSub = () => {
+          sub = {
+            endpoint,
+            toJSON: () => ({ endpoint, keys: { p256dh: pubKey, auth: 'AAAAAAAAAAAAAAAAAAAAAA' } }),
+            unsubscribe: () => new Promise((res) => {
+              resolveUnsub = () => { sub = null; res(true); };
+            }),
+          };
+          resolve(sub);
+        };
+      }),
+    };
+    const origFetch = w.fetch;
+    w.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.startsWith('/api/push/')) {
+        if (u === '/api/push/key') return { ok: true, status: 200, text: async () => JSON.stringify({ publicKey: pubKey }) };
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      }
+      return origFetch(url, init);
+    };
+    installNotifyStub(w, 'granted');
+    const readTerminal = () => {
+      const notify = JSON.parse(w.localStorage.getItem('conveyor-board-layout-2') || '{}').notify;
+      return Boolean(notify?.enabled && notify?.events?.terminal);
+    };
+
+    button.click();
+    await settle();
+    assert.equal(readTerminal(), false, 'localStorage must not enable terminal alerts before subscribe resolves');
+
+    resolveSub();
+    await settle();
+    assert.equal(readTerminal(), true);
+
+    button.click();
+    await settle();
+    assert.equal(readTerminal(), true, 'localStorage must not disable terminal alerts before unsubscribe resolves');
+
+    resolveUnsub();
+    await settle();
+    assert.equal(readTerminal(), false);
+  } finally { close(); }
+});
+
 function captureActivityTimer(w) {
   w.setInterval = (fn, ms) => {
     w.activityTimer = { fn, ms };

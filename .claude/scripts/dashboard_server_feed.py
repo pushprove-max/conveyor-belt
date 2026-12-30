@@ -527,6 +527,16 @@ class Feed:
             self.stopped = True
             self.cond.notify_all()
 
+    def wake(self):
+        """Wakes run() after a push subscription is added or removed."""
+        with self.cond:
+            self.cond.notify_all()
+
+    @staticmethod
+    def _has_push():
+        import dashboard_server_webpush as _webpush
+        return _webpush.has_subscriptions()
+
     def look(self):
         # The feed's thread, GET /part, bench_tag() and each new feed page look: under one lock, a second look at a
         # new data.js waits for the first and finds it read, so the file is parsed and its version counted once, not
@@ -611,6 +621,8 @@ class Feed:
             self.seen, self.data, self.events, self.read, self.read_scopes = key, data, Events(data, revs, self.revs_run, part_revs), texts, scopes
             self.texts, self.version = self.publish(time.monotonic()), self.version + 1
             self.cond.notify_all()
+        import dashboard_server_webpush as _webpush
+        _webpush.PUSH_SERVICE.on_snapshot(data['panels'])
 
     def publish(self, now):
         """The texts a follower compares, from the last load's: a panel sent less than `gap` seconds ago keeps the text
@@ -645,7 +657,7 @@ class Feed:
         self.look()
         while True:
             with self.cond:
-                self.cond.wait_for(lambda: self.followers or self.stopped or self.heal_sources,
+                self.cond.wait_for(lambda: self.followers or self.stopped or self.heal_sources or self._has_push(),
                                    timeout=1 if self.data is None else None)
                 if self.stopped:
                     return

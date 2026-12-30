@@ -165,13 +165,14 @@ import dashboard_server_testsreset as _testsreset
 import dashboard_server_tracker as _tracker
 import dashboard_server_tracker_local as _tracker_local
 import dashboard_server_update as _update
+import dashboard_server_webpush as _webpush
 
 # _handler imports dashboard_server_answer after _control/_feed initialize; importing it alphabetically above
 # hits a circular import on _control.PLUGIN_ROOT.
 _PARTS = (
     _base, _feed, _control, _suite, _push, _close, _notes, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
     _pages, _plans_mockup, _plans, _projects_pending, _projects, _update, _tracker, _tracker_local, _term_grants, _term_policy, _term, _term_chat_media, _term_chat_norm, _term_chat, _term_chat_io, _term_foreman, _term_lane, _term_create, _term_host, _term_image, _term_upload,
-    _term_file, _term_frame, _term_prune, _term_state, _term_ws_attach, _term_ws_proto, _term_ws, _clis, _handler._answer, _handler,
+    _term_file, _term_frame, _term_prune, _term_state, _term_ws_attach, _term_ws_proto, _term_ws, _clis, _webpush, _handler._answer, _handler,
 )
 
 # Re-export every part's symbols onto this facade module and record every module holding the same object
@@ -257,6 +258,7 @@ def _shutdown_server(srv, srv_thread, *, drain_sec=None, exit_sec=None):
     poller = _projects_pending.POLLER[0]
     if poller is not None:
         poller.stop()
+    _webpush.PUSH_SERVICE.stop()
     stop_thread = threading.Thread(target=srv.shutdown, daemon=True)
     stop_thread.start()
     _term_ws_attach.term_ws_wait_drained(slots, exit_dl)
@@ -278,6 +280,7 @@ def serve(port, directory):
     srv = Server(('0.0.0.0', port), functools.partial(_handler.Handler, directory=directory))
     _feed.FEED[0] = _feed.Feed(directory)
     threading.Thread(target=_feed.FEED[0].run, daemon=True).start()
+    _webpush.PUSH_SERVICE.start()
     _projects_pending.POLLER[0] = _projects_pending.PendingProjects(directory)
     threading.Thread(target=_projects_pending.POLLER[0].run, name='projects-pending', daemon=True).start()
     # The handshake runs in each request's own thread: done at accept(), one silent client would stop the whole server.
@@ -295,6 +298,7 @@ def serve(port, directory):
         poller = _projects_pending.POLLER[0]
         if poller is not None:
             poller.stop()
+        _webpush.PUSH_SERVICE.stop()
         signal.signal(signal.SIGTERM, prev)
         os.close(r_fd)
         os.close(w_fd)
