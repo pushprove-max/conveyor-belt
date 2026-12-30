@@ -111,7 +111,15 @@ services disables them), these programs run in-process when `PATH` finds the sys
 - `cat` (new): no options, `-`, `--`. Uses libc `open()` so the `LD_PRELOAD` read-manifest tracer
   (`conveyor/tools/libconveyor_deps.c`) still records opened and missing files.
 - `mkdir` (new): `-p`, `-m <octal>` (up to `0777`), `--`.
+- `stat` (new): `-L`, `-c <format>` (with `%s`, `%Y`, `%.9Y`, `%Z`, `%.9Z`, `%i`, `%d`, `%u`, `%g`, `%a`, `%n`), `--`,
+  `-` operand. Delegates non-C locales for fractional times.
+- `mv` (new): `-f`, `-T`, `-n` (delegates when `-f` and `-n` are combined), `--`.
+- `head` (new): `-n <N>`, `-c <N>`, `-<digits>`, `--`, stdin or one file.
+- `tail` (new): `-n [+]<N>`, `-c [+]<N>`, `-<digits>`, `--`, stdin or one file.
+- `wc` (new): `-l`, `-c` (alone or combined), `--`, stdin or one file.
+- `cksum` (new): no flags, `--`, stdin or file operands (POSIX CRC-32).
 
-Together, `flock`, `rm`, `cat` and `mkdir` account for 12,872 of 58,573 engine invocations in `nobypasses` (22%, or 29%
-of non-`jq`), 5,513 of 36,618 in `review` (15%, or 22% of non-`jq`), and 11,348 of 30,692 in `startrule` (37%, or 47%
-of non-`jq`). Next candidates for a follow-up: `stat`, `mv`, `head`, `tail`, `wc` and `cksum`.
+Together, these ten test-command builtins account for 19,124 of 58,573 engine invocations in `nobypasses` (32.6%, or
+43.1% of non-`jq`), 12,055 of 36,618 in `review` (32.9%, or 48.0% of non-`jq`), and 13,179 of 30,692 in `startrule`
+(42.9%, or 54.8% of non-`jq`) across the top-20 lists above (`cksum` in `nobypasses`, and `wc` and `tail` in
+`startrule`, are outside those top-20 lists). Next candidates for a follow-up: `grep`, `sed`, `awk`, `sort`, `ps`.

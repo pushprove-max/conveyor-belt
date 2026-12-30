@@ -31,7 +31,7 @@ t_projectaddoldqueue() {
 if [[ \${!#} == ${PA_HOST@Q} && ! -e ${snapshot@Q} ]]; then
   cat ${ctl@Q} > ${snapshot@Q} || exit 1
 fi
-exec $(command -v mv) "\$@"
+exec $(type -P mv) "\$@"
 EOF
   chmod +x "$PA_BIN/mv"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans") || fail "add old folder"

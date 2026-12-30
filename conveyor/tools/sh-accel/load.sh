@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Loads the Bash builtins of conveyor_builtins.c (next to this file: subreaper, stdb_rpc, jq; and with --test-cmds,
-# flock, rm, cat, mkdir for test runs only) into the shell that
+# flock, rm, cat, mkdir, stat, mv, head, tail, wc, cksum for test runs only) into the shell that
 # sources this file, and zygote_serve and zygote_call (the slot Zygote of the engine's test run, tests/zygote.sh). jq
 # is loaded only where libjq.so.1 opens (the builtin opens it when it is enabled): with no libjq.so.1 the others load,
-# jq is left out with no message, and each jq call runs the jq on PATH. With jq, flock, rm, cat or mkdir loaded,
+# jq is left out with no message, and each jq call runs the jq on PATH. With jq or a test command builtin loaded,
 # `command -v <name>` prints `<name>`, not a path: a script that needs the file (a wrapper that runs it) uses `type -P <name>`.
-# --startup (live loops and machine services via runaccel) disables and never enables flock, rm, cat or mkdir, even when
+# --startup (live loops and machine services via runaccel) disables and never enables the test command builtins, even when
 # CONVEYOR_SH_ACCEL_CMDS=1 is inherited from an outer test shell. Pass --startup --test-cmds (runaccel inside a test
 # case) to preserve an already-set CONVEYOR_SH_ACCEL_CMDS=1 without force-enabling it.
 # CONVEYOR_SH_ACCEL_JQ_LOG, set to a file, logs each filter the jq builtin compiles or drops from its cache.
@@ -45,17 +45,17 @@ shaccel_load() {
     unset CONVEYOR_SH_ACCEL_CACHED_ONLY CONVEYOR_SH_ACCEL_CACHED_BY_LOADER
     only=''
   fi
-  # Live loops and machine services call --startup; keep flock, rm, cat and mkdir test-only unless a test loop asks to preserve them.
+  # Live loops and machine services call --startup; keep test command builtins test-only unless a test loop asks to preserve them.
   if [ "${1:-}" = --startup ] && ! { [ "${2:-}" = --test-cmds ] && [ "${CONVEYOR_SH_ACCEL_CMDS:-}" = 1 ]; }; then
     unset CONVEYOR_SH_ACCEL_CMDS
     test_cmds=''
   fi
-  [ "$test_cmds" != 1 ] || cmds+=(flock rm cat mkdir)
+  [ "$test_cmds" != 1 ] || cmds+=(flock rm cat mkdir stat mv head tail wc cksum)
   # BASH_ENV can have enabled the previous loop's build before exec reached runaccel.
   # Recheck the source hash without changing the owner's compile policy.
   if [ "${1:-}" = --startup ] && [ -n "${CONVEYOR_SH_ACCEL_SO:-}" ]; then
     local name
-    for name in jq subreaper stdb_rpc flock rm cat mkdir zygote_serve zygote_call; do
+    for name in jq subreaper stdb_rpc flock rm cat mkdir stat mv head tail wc cksum zygote_serve zygote_call; do
       if [ "$(type -t "$name")" = builtin ]; then enable -d "$name" || return 1; fi
     done
     unset CONVEYOR_SH_ACCEL_SO

@@ -63,7 +63,7 @@ u_fdis() {
 u_fdisdarwin() {
   local w real
   d=$(mktemp -d) || fail "no folder"; trap 'rm -rf "$d"' EXIT
-  real=$(command -v stat) && mkdir "$d/bin" && : > "$d/a" && : > "$d/b" && exec {w}>>"$d/a" || fail "the fixture could not be made"
+  real=$(type -P stat) && mkdir "$d/bin" && : > "$d/a" && : > "$d/b" && exec {w}>>"$d/a" || fail "the fixture could not be made"
   # stub: uname says macOS; stat logs its arguments, then runs the real stat
   printf '#!/bin/sh\necho Darwin\n' > "$d/bin/uname"
   printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/stat.log"\nexec "%s" "$@"\n' "$d" "$real" > "$d/bin/stat"

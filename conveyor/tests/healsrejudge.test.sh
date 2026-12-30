@@ -514,7 +514,7 @@ t_healsfixeddiffcalls() {
   # a wc that pads its count to 8 places as macOS wc does, first on PATH for the stub and the case's own counts, so a
   # Linux run reads padded counts too: without it the case passed on Linux, where wc gives 2, while on macOS
   # rjcalls() gave '       2', not 2, and the stub read judge.       1
-  w=$(command -v wc) && mkdir -p "$T/$CASE/macwc" && printf '#!/usr/bin/env bash\nset -o pipefail; %q "$@" | awk %q\n' "$w" '{n = $1; $1 = ""; printf "%8s%s\n", n, $0}' > "$T/$CASE/macwc/wc" \
+  w=$(type -P wc) && mkdir -p "$T/$CASE/macwc" && printf '#!/usr/bin/env bash\nset -o pipefail; %q "$@" | awk %q\n' "$w" '{n = $1; $1 = ""; printf "%8s%s\n", n, $0}' > "$T/$CASE/macwc/wc" \
     && chmod +x "$T/$CASE/macwc/wc" && export PATH=$T/$CASE/macwc:$PATH && [ "$(wc -l <<<x)" = '       1' ] || fail "the macOS-like wc was not made"
   fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-c|b.sh:1 the b is wrong. Proof: At b.sh:1: `old_b=1`'
   fxcount c10-10 2026-12-02T11:00:00Z b.sh; s9=$(git -C "$R" rev-parse HEAD~1) s10=$(git -C "$R" rev-parse HEAD)

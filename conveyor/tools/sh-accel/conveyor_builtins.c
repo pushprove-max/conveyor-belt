@@ -12,7 +12,8 @@
 //   jq [<options>] <filter> [<file>...]  runs jq in-process, through the libjq.so.1 that the system jq uses, opened with
 //                                     dlopen (no -dev headers). See "jq" below for what it runs itself and what it
 //                                     gives to the jq on PATH.
-//   flock, rm, cat, mkdir             run the engine's common flags in-process when PATH finds the system program,
+//   flock, rm, cat, mkdir, stat, mv, head, tail, wc, cksum
+//                                     run the engine's common flags in-process when PATH finds the system program,
 //                                     delegating any other flag, shape, stub or rare error to the program on PATH.
 //   zygote_serve, zygote_call          a Zygote (tests/zygote.sh): a shell that forks a copy of itself for each call,
 //                                     the copy run as if the caller had started it. See "zygote" below.
@@ -546,6 +547,56 @@ static int cmd_delegate_one(const char *name, const char *path, const char *cons
   av[k++] = "--";
   av[k++] = (char *)arg;
   return cmd_delegate(name, path, k, av);
+}
+
+static int cmd_delegate_pair(const char *name, const char *path, const char *const *flags, int nflags,
+                             const char *a, const char *b) {
+  char *av[10];
+  int k = 0;
+  for (int i = 0; i < nflags && k < 6; i++) av[k++] = (char *)flags[i];
+  av[k++] = "--";
+  av[k++] = (char *)a;
+  av[k++] = (char *)b;
+  return cmd_delegate(name, path, k, av);
+}
+
+static int copy_fd_to_stdout(int fd, const char *who) {
+  unsigned char buf[65536];
+  for (;;) {
+    ssize_t r = read(fd, buf, sizeof buf);
+    if (r == 0) return 0;
+    if (r < 0) {
+      if (errno == EINTR && !interrupted()) continue;
+      if (interrupted()) return 130;
+      return -2;
+    }
+    if (write_all(STDOUT_FILENO, buf, (size_t)r) < 0) {
+      if (interrupted()) return 130;
+      fprintf(stderr, "%s: write error: %s\n", who, strerror(errno));
+      return EX_FAIL;
+    }
+  }
+}
+
+static int parse_u64_digits(const char *s, uint64_t *out) {
+  if (!s || !*s) return -1;
+  uint64_t v = 0;
+  for (const char *p = s; *p; p++) {
+    if (*p < '0' || *p > '9') return -1;
+    uint64_t d = (uint64_t)(*p - '0');
+    if (v > (UINT64_MAX - d) / 10) return -1;
+    v = v * 10 + d;
+  }
+  *out = v;
+  return 0;
+}
+
+static int is_c_locale(void) {
+  const char *v = get_string_value ? get_string_value("LC_ALL") : getenv("LC_ALL");
+  if (!v || !*v) v = get_string_value ? get_string_value("LC_NUMERIC") : getenv("LC_NUMERIC");
+  if (!v || !*v) v = get_string_value ? get_string_value("LANG") : getenv("LANG");
+  if (!v || !*v) return 1;
+  return !strcmp(v, "C") || !strcmp(v, "POSIX") || !strcmp(v, "C.UTF-8") || !strcmp(v, "C.utf8");
 }
 
 static char **cmd_collect_argv(WORD_LIST *list, const char *name, int *argc_out) {
@@ -1095,23 +1146,7 @@ struct builtin flock_struct = {
 // Runs cat with no options (only - and --) in-process through libc open()/read()/write(), so LD_PRELOAD tracers
 // (libconveyor_deps.c) still observe every opened and missing path. Delegates flags, directories and open errors to PATH.
 
-static int cat_copy_fd(int fd) {
-  unsigned char buf[65536];
-  for (;;) {
-    ssize_t r = read(fd, buf, sizeof buf);
-    if (r == 0) return 0;
-    if (r < 0) {
-      if (errno == EINTR && !interrupted()) continue;
-      if (interrupted()) return 130;
-      return -2;
-    }
-    if (write_all(STDOUT_FILENO, buf, (size_t)r) < 0) {
-      if (interrupted()) return 130;
-      fprintf(stderr, "cat: write error: %s\n", strerror(errno));
-      return EX_FAIL;
-    }
-  }
-}
+static int cat_copy_fd(int fd) { return copy_fd_to_stdout(fd, "cat"); }
 
 static int cat_builtin(WORD_LIST *list) {
   char path[PATH_MAX];
@@ -1504,6 +1539,1043 @@ static char *const mkdir_doc[] = {
 
 struct builtin mkdir_struct = {
   "mkdir", mkdir_builtin, BUILTIN_ENABLED, mkdir_doc, "mkdir [-p] [-m mode] [--] dir...", 0
+};
+
+// ---- stat ----
+//
+// Runs stat -c <fmt> (with optional -L and --) in-process for the format specifiers the engine uses (%s, %Y, %.9Y,
+// %Z, %.9Z, %i, %d, %u, %g, %a, %n). Delegates other flags, specifiers, non-C decimal locales, negative fractional
+// timestamps and stat errors to the stat on PATH.
+
+static int stat_fmt_ok(const char *fmt, int *needs_c_locale) {
+  *needs_c_locale = 0;
+  for (const char *p = fmt; *p; p++) {
+    if (*p == '\\') return 0;
+    if (*p != '%') continue;
+    p++;
+    if (!*p) return 0;
+    if (p[0] == '.' && p[1] == '9' && (p[2] == 'Y' || p[2] == 'Z')) {
+      *needs_c_locale = 1;
+      p += 2;
+      continue;
+    }
+    switch (*p) {
+      case 's': case 'Y': case 'Z': case 'i': case 'd':
+      case 'u': case 'g': case 'a': case 'n':
+        break;
+      default:
+        return 0;
+    }
+  }
+  return 1;
+}
+
+static void stat_print(const char *fmt, const char *name, const struct stat *st) {
+  for (const char *p = fmt; *p; p++) {
+    if (*p != '%') { fputc(*p, stdout); continue; }
+    p++;
+    if (p[0] == '.' && p[1] == '9' && (p[2] == 'Y' || p[2] == 'Z')) {
+      const struct timespec *ts = (p[2] == 'Y') ? &st->st_mtim : &st->st_ctim;
+      fprintf(stdout, "%lld.%09ld", (long long)ts->tv_sec, (long)ts->tv_nsec);
+      p += 2;
+      continue;
+    }
+    switch (*p) {
+      case 's': fprintf(stdout, "%lld", (long long)st->st_size); break;
+      case 'Y': fprintf(stdout, "%lld", (long long)st->st_mtim.tv_sec); break;
+      case 'Z': fprintf(stdout, "%lld", (long long)st->st_ctim.tv_sec); break;
+      case 'i': fprintf(stdout, "%llu", (unsigned long long)st->st_ino); break;
+      case 'd': fprintf(stdout, "%llu", (unsigned long long)st->st_dev); break;
+      case 'u': fprintf(stdout, "%u", (unsigned int)st->st_uid); break;
+      case 'g': fprintf(stdout, "%u", (unsigned int)st->st_gid); break;
+      case 'a': fprintf(stdout, "%o", (unsigned int)(st->st_mode & 07777)); break;
+      case 'n': fputs(name, stdout); break;
+    }
+  }
+  fputc('\n', stdout);
+}
+
+static int stat_builtin(WORD_LIST *list) {
+  char path[PATH_MAX];
+  int argc = 0, rc = EX_OK;
+  int found = cmd_on_path("stat", path, sizeof path) == 0;
+  char **argv = cmd_collect_argv(list, "stat", &argc);
+  if (!argv) return EX_FAIL;
+  if (!found || !cmd_is_system("stat", path)) {
+    rc = cmd_delegate("stat", found ? path : NULL, argc, argv);
+    free(argv);
+    return rc;
+  }
+  int deref = 0, has_fmt = 0, done = 0, npos = 0, delegate = 0;
+  const char *fmt = NULL;
+  for (int i = 0; i < argc && !delegate; i++) {
+    const char *a = argv[i];
+    if (!done && a[0] == '-' && a[1] != '\0') {
+      if (!strcmp(a, "--")) { done = 1; continue; }
+      if (a[1] == '-') { delegate = 1; break; }
+      for (const char *t = a + 1; *t; t++) {
+        if (*t == 'L') deref = 1;
+        else if (*t == 'c') {
+          has_fmt = 1;
+          if (t[1]) { fmt = t + 1; t = t + strlen(t) - 1; }
+          else if (i + 1 < argc) fmt = argv[++i];
+          else delegate = 1;
+        } else {
+          delegate = 1;
+        }
+        if (delegate) break;
+      }
+    } else {
+      npos++;
+    }
+  }
+  int needs_c = 0;
+  if (delegate || !has_fmt || !fmt || npos == 0 || !stat_fmt_ok(fmt, &needs_c)
+      || (needs_c && !is_c_locale())) {
+    rc = cmd_delegate("stat", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  const char *flags[3];
+  int nflags = 0;
+  if (deref) flags[nflags++] = "-L";
+  flags[nflags++] = "-c";
+  flags[nflags++] = fmt;
+  fflush(stdout); fflush(stderr);
+  done = 0;
+  for (int i = 0; i < argc; i++) {
+    const char *a = argv[i];
+    if (!done && a[0] == '-' && a[1] != '\0') {
+      if (!strcmp(a, "--")) { done = 1; continue; }
+      for (const char *t = a + 1; *t; t++) {
+        if (*t == 'c' && !t[1]) { i++; break; }
+        if (*t == 'c') break;
+      }
+      continue;
+    }
+    struct stat st;
+    int r = !strcmp(a, "-") ? fstat(STDIN_FILENO, &st) : deref ? stat(a, &st) : lstat(a, &st);
+    if (r != 0 || (needs_c && (st.st_mtim.tv_sec < 0 || st.st_ctim.tv_sec < 0))) {
+      int dr = cmd_delegate_one("stat", path, flags, nflags, a);
+      if (dr != 0) rc = dr;
+      continue;
+    }
+    stat_print(fmt, a, &st);
+  }
+  if (fflush(stdout) != 0 || ferror(stdout)) {
+    fprintf(stderr, "stat: write error: %s\n", strerror(errno));
+    clearerr(stdout);
+    rc = EX_FAIL;
+  }
+  free(argv);
+  return rc;
+}
+
+static char *const stat_doc[] = {
+  "Run stat -c <fmt> (optional -L and --) in-process; delegate other calls and errors to the stat on PATH.",
+  (char *)NULL
+};
+
+struct builtin stat_struct = {
+  "stat", stat_builtin, BUILTIN_ENABLED, stat_doc, "stat [-L] -c <format> [--] file...", 0
+};
+
+// ---- mv ----
+//
+// Runs mv for -f, -T, -n and -- in-process via rename() / renameat2(RENAME_NOREPLACE). Delegates other flags,
+// mixed -f/-n, special operands, same-file moves and rename errors to the mv on PATH.
+
+static int mv_bad_operand(const char *s, int allow_trailing_slash) {
+  size_t n = strlen(s);
+  if (n == 0) return 1;
+  if (!strcmp(s, ".") || !strcmp(s, "..")) return 1;
+  if (n >= 2 && s[n - 1] == '.' && s[n - 2] == '/') return 1;
+  if (n >= 3 && s[n - 1] == '.' && s[n - 2] == '.' && s[n - 3] == '/') return 1;
+  if (!allow_trailing_slash && n > 1 && s[n - 1] == '/') return 1;
+  if (n == 1 && s[0] == '/') return 1;
+  return 0;
+}
+
+static const char *mv_basename(const char *s) {
+  const char *p = strrchr(s, '/');
+  return p ? p + 1 : s;
+}
+
+static int mv_join(const char *dir, const char *base, char *buf, size_t size) {
+  size_t dlen = strlen(dir);
+  while (dlen > 1 && dir[dlen - 1] == '/') dlen--;
+  size_t blen = strlen(base);
+  int need_slash = !(dlen == 1 && dir[0] == '/');
+  if (dlen + (size_t)need_slash + blen + 1 > size) return -1;
+  memcpy(buf, dir, dlen);
+  size_t off = dlen;
+  if (need_slash) buf[off++] = '/';
+  memcpy(buf + off, base, blen + 1);
+  return 0;
+}
+
+static int mv_builtin(WORD_LIST *list) {
+  char path[PATH_MAX];
+  int argc = 0, rc = EX_OK;
+  int found = cmd_on_path("mv", path, sizeof path) == 0;
+  char **argv = cmd_collect_argv(list, "mv", &argc);
+  if (!argv) return EX_FAIL;
+  if (!found || !cmd_is_system("mv", path)) {
+    rc = cmd_delegate("mv", found ? path : NULL, argc, argv);
+    free(argv);
+    return rc;
+  }
+  int force = 0, no_target_dir = 0, no_clobber = 0, done = 0, delegate = 0;
+  int npos = 0;
+  for (int i = 0; i < argc && !delegate; i++) {
+    const char *a = argv[i];
+    if (!done && a[0] == '-' && a[1] != '\0') {
+      if (!strcmp(a, "--")) { done = 1; continue; }
+      if (a[1] == '-') { delegate = 1; break; }
+      for (const char *t = a + 1; *t; t++) {
+        if (*t == 'f') force = 1;
+        else if (*t == 'T') no_target_dir = 1;
+        else if (*t == 'n') no_clobber = 1;
+        else { delegate = 1; break; }
+      }
+    } else {
+      npos++;
+    }
+  }
+  if (delegate || (force && no_clobber) || npos < 2 || (no_target_dir && npos != 2)) {
+    rc = cmd_delegate("mv", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  const char **srcs = malloc(sizeof *srcs * (size_t)npos);
+  if (!srcs) {
+    fprintf(stderr, "mv: out of memory\n");
+    free(argv);
+    return EX_FAIL;
+  }
+  int ns = 0;
+  done = 0;
+  for (int i = 0; i < argc; i++) {
+    const char *a = argv[i];
+    if (!done && a[0] == '-' && a[1] != '\0') {
+      if (!strcmp(a, "--")) done = 1;
+      continue;
+    }
+    srcs[ns++] = a;
+  }
+  const char *dst = srcs[ns - 1];
+  int nsrc = ns - 1;
+  struct stat dst_st;
+  int dst_exists = (!no_target_dir && stat(dst, &dst_st) == 0);
+  int dst_is_dir = dst_exists && S_ISDIR(dst_st.st_mode);
+  if ((nsrc > 1 && !dst_is_dir) || mv_bad_operand(dst, dst_is_dir)) {
+    free(srcs);
+    rc = cmd_delegate("mv", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  const char *flags[3];
+  int nflags = 0;
+  if (force) flags[nflags++] = "-f";
+  if (no_target_dir) flags[nflags++] = "-T";
+  if (no_clobber) flags[nflags++] = "-n";
+  for (int i = 0; i < nsrc; i++) {
+    const char *src = srcs[i];
+    char target_buf[PATH_MAX];
+    const char *target = dst;
+    if (mv_bad_operand(src, 0)) {
+      int dr = cmd_delegate_pair("mv", path, flags, nflags, src, dst);
+      if (dr != 0) rc = dr;
+      continue;
+    }
+    if (dst_is_dir) {
+      if (mv_join(dst, mv_basename(src), target_buf, sizeof target_buf) != 0) {
+        int dr = cmd_delegate_pair("mv", path, flags, nflags, src, dst);
+        if (dr != 0) rc = dr;
+        continue;
+      }
+      target = target_buf;
+    }
+    struct stat ss, ts;
+    if (lstat(src, &ss) != 0) {
+      int dr = cmd_delegate_pair("mv", path, flags, nflags, src, dst);
+      if (dr != 0) rc = dr;
+      continue;
+    }
+    if (lstat(target, &ts) == 0 && ss.st_dev == ts.st_dev && ss.st_ino == ts.st_ino) {
+      int dr = cmd_delegate_pair("mv", path, flags, nflags, src, dst);
+      if (dr != 0) rc = dr;
+      continue;
+    }
+    int r = no_clobber ? renameat2(AT_FDCWD, src, AT_FDCWD, target, RENAME_NOREPLACE) : rename(src, target);
+    if (r != 0) {
+      if (no_clobber && errno == EEXIST) continue;
+      int dr = cmd_delegate_pair("mv", path, flags, nflags, src, dst);
+      if (dr != 0) rc = dr;
+    }
+  }
+  free(srcs);
+  free(argv);
+  return rc;
+}
+
+static char *const mv_doc[] = {
+  "Run mv for -f, -T, -n and -- in-process; delegate other calls and errors to the mv on PATH.",
+  (char *)NULL
+};
+
+struct builtin mv_struct = {
+  "mv", mv_builtin, BUILTIN_ENABLED, mv_doc, "mv [-f|-n] [-T] [--] src... dst", 0
+};
+
+// ---- head ----
+//
+// Runs head for -n <N>, -c <N>, -<digits> and -- on stdin or one file in-process. Delegates other flags, signed or
+// suffixed counts, multiple files, directories (when N > 0) and open/read errors to the head on PATH.
+
+static int head_bytes_fd(int fd, uint64_t count) {
+  unsigned char buf[65536];
+  uint64_t rem = count;
+  while (rem > 0) {
+    size_t want = rem < sizeof buf ? (size_t)rem : sizeof buf;
+    ssize_t r = read(fd, buf, want);
+    if (r == 0) return 0;
+    if (r < 0) {
+      if (errno == EINTR && !interrupted()) continue;
+      if (interrupted()) return 130;
+      return -2;
+    }
+    if (write_all(STDOUT_FILENO, buf, (size_t)r) < 0) {
+      if (interrupted()) return 130;
+      fprintf(stderr, "head: write error: %s\n", strerror(errno));
+      return EX_FAIL;
+    }
+    rem -= (uint64_t)r;
+  }
+  return 0;
+}
+
+static int head_lines_fd(int fd, uint64_t count, int keep_pos) {
+  if (count == 0) return 0;
+  uint64_t rem = count;
+  int seekable = keep_pos && lseek(fd, 0, SEEK_CUR) >= 0;
+  if (keep_pos && !seekable) {
+    // Non-seekable stdin: read 1 byte at a time so bytes after line N remain unread.
+    unsigned char out[4096], ch;
+    size_t olen = 0;
+    while (rem > 0) {
+      ssize_t r = read(fd, &ch, 1);
+      if (r == 0) break;
+      if (r < 0) {
+        if (errno == EINTR && !interrupted()) continue;
+        if (interrupted()) return 130;
+        return -2;
+      }
+      out[olen++] = ch;
+      if (ch == '\n') rem--;
+      if (olen == sizeof out || rem == 0) {
+        if (write_all(STDOUT_FILENO, out, olen) < 0) {
+          if (interrupted()) return 130;
+          fprintf(stderr, "head: write error: %s\n", strerror(errno));
+          return EX_FAIL;
+        }
+        olen = 0;
+      }
+    }
+    if (olen && write_all(STDOUT_FILENO, out, olen) < 0) {
+      if (interrupted()) return 130;
+      fprintf(stderr, "head: write error: %s\n", strerror(errno));
+      return EX_FAIL;
+    }
+    return 0;
+  }
+  unsigned char buf[65536];
+  while (rem > 0) {
+    ssize_t r = read(fd, buf, sizeof buf);
+    if (r == 0) return 0;
+    if (r < 0) {
+      if (errno == EINTR && !interrupted()) continue;
+      if (interrupted()) return 130;
+      return -2;
+    }
+    size_t n = (size_t)r;
+    for (size_t i = 0; i < (size_t)r; i++) {
+      if (buf[i] == '\n' && --rem == 0) { n = i + 1; break; }
+    }
+    if (write_all(STDOUT_FILENO, buf, n) < 0) {
+      if (interrupted()) return 130;
+      fprintf(stderr, "head: write error: %s\n", strerror(errno));
+      return EX_FAIL;
+    }
+    if (rem == 0 && seekable && n < (size_t)r) lseek(fd, -(off_t)((size_t)r - n), SEEK_CUR);
+  }
+  return 0;
+}
+
+static int head_builtin(WORD_LIST *list) {
+  char path[PATH_MAX];
+  int argc = 0, rc = EX_OK;
+  int found = cmd_on_path("head", path, sizeof path) == 0;
+  char **argv = cmd_collect_argv(list, "head", &argc);
+  if (!argv) return EX_FAIL;
+  if (!found || !cmd_is_system("head", path)) {
+    rc = cmd_delegate("head", found ? path : NULL, argc, argv);
+    free(argv);
+    return rc;
+  }
+  int bytes_mode = 0, done = 0, npos = 0, delegate = 0;
+  uint64_t count = 10;
+  const char *file = NULL;
+  for (int i = 0; i < argc && !delegate; i++) {
+    const char *a = argv[i];
+    if (!done && a[0] == '-' && a[1] != '\0') {
+      if (!strcmp(a, "--")) { done = 1; continue; }
+      if (a[1] == '-') { delegate = 1; break; }
+      if (a[1] >= '0' && a[1] <= '9') {
+        if (i != 0 || parse_u64_digits(a + 1, &count) != 0) { delegate = 1; break; }
+        bytes_mode = 0;
+        continue;
+      }
+      for (const char *t = a + 1; *t; t++) {
+        if (*t == 'n' || *t == 'c') {
+          const char *val = t[1] ? t + 1 : (i + 1 < argc ? argv[++i] : NULL);
+          if (!val || parse_u64_digits(val, &count) != 0) { delegate = 1; break; }
+          bytes_mode = (*t == 'c');
+          if (t[1]) break;
+        } else {
+          delegate = 1;
+          break;
+        }
+      }
+    } else {
+      file = a;
+      npos++;
+    }
+  }
+  if (delegate || npos > 1) {
+    rc = cmd_delegate("head", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  fflush(stdout); fflush(stderr);
+  int is_stdin = (npos == 0 || !strcmp(file, "-"));
+  int fd = is_stdin ? STDIN_FILENO : open(file, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    rc = cmd_delegate("head", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  if (count == 0) {
+    if (!is_stdin) close(fd);
+    free(argv);
+    return EX_OK;
+  }
+  struct stat st;
+  if (fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) {
+    if (!is_stdin) close(fd);
+    rc = cmd_delegate("head", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  int cr = bytes_mode ? head_bytes_fd(fd, count) : head_lines_fd(fd, count, is_stdin);
+  if (!is_stdin) close(fd);
+  if (cr == -2) rc = cmd_delegate("head", path, argc, argv);
+  else rc = cr;
+  free(argv);
+  return rc;
+}
+
+static char *const head_doc[] = {
+  "Run head for -n, -c, -<digits> and -- on stdin or one file in-process; delegate other calls to PATH.",
+  (char *)NULL
+};
+
+struct builtin head_struct = {
+  "head", head_builtin, BUILTIN_ENABLED, head_doc, "head [-n N|-c N] [--] [file]", 0
+};
+
+// ---- tail ----
+//
+// Runs tail for -n [+]<N>, -c [+]<N>, -<digits> and -- on stdin or one file in-process. Delegates other flags,
+// negative counts, suffixes, multiple files, huge non-seekable -c buffers, directories (when reading) and errors to
+// the tail on PATH.
+
+static int tail_parse_count(const char *s, uint64_t *out, int *from_start) {
+  if (!s || !*s) return -1;
+  if (*s == '+') { *from_start = 1; s++; }
+  else *from_start = 0;
+  if (parse_u64_digits(s, out) != 0) return -1;
+  if (*out > (uint64_t)INT64_MAX) return -1;
+  return 0;
+}
+
+static int tail_skip_bytes(int fd, uint64_t skip, int is_reg, off_t cur, off_t size) {
+  if (skip == 0) return copy_fd_to_stdout(fd, "tail");
+  if (is_reg && size > 0 && cur >= 0) {
+    if (cur >= size || skip >= (uint64_t)(size - cur)) return 0;
+    if (lseek(fd, cur + (off_t)skip, SEEK_SET) >= 0) return copy_fd_to_stdout(fd, "tail");
+  }
+  unsigned char buf[65536];
+  uint64_t rem = skip;
+  while (rem > 0) {
+    size_t want = rem < sizeof buf ? (size_t)rem : sizeof buf;
+    ssize_t r = read(fd, buf, want);
+    if (r == 0) return 0;
+    if (r < 0) {
+      if (errno == EINTR && !interrupted()) continue;
+      if (interrupted()) return 130;
+      return -2;
+    }
+    rem -= (uint64_t)r;
+  }
+  return copy_fd_to_stdout(fd, "tail");
+}
+
+static int tail_skip_lines(int fd, uint64_t skip) {
+  unsigned char buf[65536];
+  uint64_t rem = skip;
+  while (rem > 0) {
+    ssize_t r = read(fd, buf, sizeof buf);
+    if (r == 0) return 0;
+    if (r < 0) {
+      if (errno == EINTR && !interrupted()) continue;
+      if (interrupted()) return 130;
+      return -2;
+    }
+    for (ssize_t i = 0; i < r; i++) {
+      if (buf[i] == '\n' && --rem == 0) {
+        size_t rest = (size_t)(r - (i + 1));
+        if (rest && write_all(STDOUT_FILENO, buf + i + 1, rest) < 0) {
+          if (interrupted()) return 130;
+          fprintf(stderr, "tail: write error: %s\n", strerror(errno));
+          return EX_FAIL;
+        }
+        return copy_fd_to_stdout(fd, "tail");
+      }
+    }
+  }
+  return copy_fd_to_stdout(fd, "tail");
+}
+
+static int tail_last_bytes(int fd, uint64_t count, int is_reg, off_t cur, off_t size) {
+  if (count == 0) return 0;
+  if (is_reg && size > 0 && cur >= 0) {
+    if (cur >= size) return 0;
+    off_t avail = size - cur;
+    off_t start = avail > (off_t)count ? size - (off_t)count : cur;
+    if (lseek(fd, start, SEEK_SET) >= 0) return copy_fd_to_stdout(fd, "tail");
+  }
+  if (count > 16u * 1024u * 1024u) return -2;
+  size_t cap = (size_t)count;
+  unsigned char *ring = malloc(cap);
+  if (!ring) return -2;
+  size_t pos = 0, filled = 0;
+  unsigned char buf[65536];
+  for (;;) {
+    ssize_t r = read(fd, buf, sizeof buf);
+    if (r == 0) break;
+    if (r < 0) {
+      if (errno == EINTR && !interrupted()) continue;
+      free(ring);
+      if (interrupted()) return 130;
+      return -2;
+    }
+    size_t n = (size_t)r, off = 0;
+    if (n >= cap) {
+      memcpy(ring, buf + (n - cap), cap);
+      pos = 0;
+      filled = cap;
+      continue;
+    }
+    size_t tail_room = cap - pos;
+    if (n <= tail_room) {
+      memcpy(ring + pos, buf, n);
+      pos = (pos + n) % cap;
+    } else {
+      memcpy(ring + pos, buf, tail_room);
+      off = tail_room;
+      memcpy(ring, buf + off, n - off);
+      pos = n - off;
+    }
+    filled = (filled + n >= cap) ? cap : filled + n;
+  }
+  int rc = 0;
+  if (filled == cap && pos < cap && write_all(STDOUT_FILENO, ring + pos, cap - pos) < 0) rc = EX_FAIL;
+  if (rc == 0 && pos > 0 && write_all(STDOUT_FILENO, ring, pos) < 0) rc = EX_FAIL;
+  if (rc != 0) {
+    if (interrupted()) rc = 130;
+    else fprintf(stderr, "tail: write error: %s\n", strerror(errno));
+  }
+  free(ring);
+  return rc;
+}
+
+struct tail_line { char *data; size_t len; };
+
+static int tail_last_lines_stream(int fd, uint64_t count) {
+  struct tail_line *lines = NULL;
+  size_t cap = 0, head = 0, used = 0;
+  char *cur = NULL;
+  size_t clen = 0, ccap = 0;
+  unsigned char buf[65536];
+  int rc = 0;
+  for (;;) {
+    ssize_t r = read(fd, buf, sizeof buf);
+    if (r == 0) break;
+    if (r < 0) {
+      if (errno == EINTR && !interrupted()) continue;
+      rc = interrupted() ? 130 : -2;
+      goto out;
+    }
+    size_t off = 0, n = (size_t)r;
+    while (off < n) {
+      unsigned char *nl = memchr(buf + off, '\n', n - off);
+      size_t piece = nl ? (size_t)(nl - (buf + off)) + 1 : (n - off);
+      if (clen + piece > ccap) {
+        size_t nc = ccap ? ccap * 2 : 256;
+        while (nc < clen + piece) nc *= 2;
+        char *nb = realloc(cur, nc);
+        if (!nb) { rc = -2; goto out; }
+        cur = nb; ccap = nc;
+      }
+      memcpy(cur + clen, buf + off, piece);
+      clen += piece;
+      off += piece;
+      if (nl) {
+        if (used < count) {
+          if (used == cap) {
+            size_t nc = cap ? cap * 2 : 16;
+            if ((uint64_t)nc > count) nc = (size_t)count;
+            struct tail_line *nlarr = realloc(lines, nc * sizeof *nlarr);
+            if (!nlarr) { rc = -2; goto out; }
+            lines = nlarr; cap = nc;
+          }
+          lines[used++] = (struct tail_line){ cur, clen };
+        } else {
+          free(lines[head].data);
+          lines[head] = (struct tail_line){ cur, clen };
+          head = (head + 1) % used;
+        }
+        cur = NULL; clen = 0; ccap = 0;
+      }
+    }
+  }
+  if (clen > 0) {
+    if (used < count) {
+      if (used == cap) {
+        size_t nc = cap ? cap * 2 : 16;
+        if ((uint64_t)nc > count) nc = (size_t)count;
+        struct tail_line *nlarr = realloc(lines, nc * sizeof *nlarr);
+        if (!nlarr) { rc = -2; goto out; }
+        lines = nlarr; cap = nc;
+      }
+      lines[used++] = (struct tail_line){ cur, clen };
+    } else {
+      free(lines[head].data);
+      lines[head] = (struct tail_line){ cur, clen };
+      head = (head + 1) % used;
+    }
+    cur = NULL; clen = 0; ccap = 0;
+  }
+  for (size_t i = 0; i < used; i++) {
+    size_t idx = (head + i) % used;
+    if (write_all(STDOUT_FILENO, (const unsigned char *)lines[idx].data, lines[idx].len) < 0) {
+      if (interrupted()) { rc = 130; break; }
+      fprintf(stderr, "tail: write error: %s\n", strerror(errno));
+      rc = EX_FAIL;
+      break;
+    }
+  }
+out:
+  free(cur);
+  for (size_t i = 0; i < used; i++) free(lines[i].data);
+  free(lines);
+  return rc;
+}
+
+static int tail_last_lines(int fd, uint64_t count, int is_reg, off_t cur, off_t size) {
+  if (count == 0) return 0;
+  if (!is_reg || size <= 0 || cur < 0) return tail_last_lines_stream(fd, count);
+  if (cur >= size) return 0;
+  unsigned char buf[65536];
+  off_t pos = size, start = cur;
+  uint64_t seen = 0;
+  int last_chunk = 1;
+  while (pos > cur) {
+    size_t chunk = (pos - cur) > (off_t)sizeof buf ? sizeof buf : (size_t)(pos - cur);
+    pos -= (off_t)chunk;
+    if (lseek(fd, pos, SEEK_SET) < 0) {
+      if (lseek(fd, cur, SEEK_SET) >= 0) return tail_last_lines_stream(fd, count);
+      return -2;
+    }
+    size_t got = 0;
+    while (got < chunk) {
+      size_t want = chunk - got;
+      if (want > sizeof buf - got) want = sizeof buf - got;
+      ssize_t r = read(fd, buf + got, want);
+      if (r <= 0) {
+        if (r < 0 && errno == EINTR && !interrupted()) continue;
+        return interrupted() ? 130 : -2;
+      }
+      got += (size_t)r;
+    }
+    for (size_t i = got; i > 0; i--) {
+      if (last_chunk && i == got && buf[i - 1] == '\n') continue;
+      if (buf[i - 1] == '\n' && ++seen == count) {
+        start = pos + (off_t)i;
+        goto found;
+      }
+    }
+    last_chunk = 0;
+  }
+found:
+  if (lseek(fd, start, SEEK_SET) < 0) return -2;
+  return copy_fd_to_stdout(fd, "tail");
+}
+
+static int tail_builtin(WORD_LIST *list) {
+  char path[PATH_MAX];
+  int argc = 0, rc = EX_OK;
+  int found = cmd_on_path("tail", path, sizeof path) == 0;
+  char **argv = cmd_collect_argv(list, "tail", &argc);
+  if (!argv) return EX_FAIL;
+  if (!found || !cmd_is_system("tail", path)) {
+    rc = cmd_delegate("tail", found ? path : NULL, argc, argv);
+    free(argv);
+    return rc;
+  }
+  int bytes_mode = 0, from_start = 0, done = 0, npos = 0, delegate = 0, obsolete = 0;
+  uint64_t count = 10;
+  const char *file = NULL;
+  for (int i = 0; i < argc && !delegate; i++) {
+    const char *a = argv[i];
+    if (!done && a[0] == '-' && a[1] != '\0') {
+      if (!strcmp(a, "--")) { done = 1; continue; }
+      if (obsolete) { delegate = 1; break; }
+      if (a[1] == '-') { delegate = 1; break; }
+      if (a[1] >= '0' && a[1] <= '9') {
+        if (i != 0 || parse_u64_digits(a + 1, &count) != 0 || count > (uint64_t)INT64_MAX) { delegate = 1; break; }
+        bytes_mode = 0; from_start = 0; obsolete = 1;
+        continue;
+      }
+      for (const char *t = a + 1; *t; t++) {
+        if (*t == 'n' || *t == 'c') {
+          const char *val = t[1] ? t + 1 : (i + 1 < argc ? argv[++i] : NULL);
+          if (!val || tail_parse_count(val, &count, &from_start) != 0) { delegate = 1; break; }
+          bytes_mode = (*t == 'c');
+          if (t[1]) break;
+        } else {
+          delegate = 1;
+          break;
+        }
+      }
+    } else {
+      file = a;
+      npos++;
+    }
+  }
+  if (delegate || npos > 1) {
+    rc = cmd_delegate("tail", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  fflush(stdout); fflush(stderr);
+  int is_stdin = (npos == 0 || !strcmp(file, "-"));
+  int fd = is_stdin ? STDIN_FILENO : open(file, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    rc = cmd_delegate("tail", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  if (!from_start && count == 0) {
+    if (!is_stdin) close(fd);
+    free(argv);
+    return EX_OK;
+  }
+  struct stat st;
+  int has_st = (fstat(fd, &st) == 0);
+  if (has_st && S_ISDIR(st.st_mode)) {
+    if (!is_stdin) close(fd);
+    rc = cmd_delegate("tail", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  int is_reg = has_st && S_ISREG(st.st_mode);
+  off_t cur = is_reg ? lseek(fd, 0, SEEK_CUR) : -1;
+  off_t size = is_reg ? st.st_size : 0;
+  int cr;
+  if (bytes_mode) {
+    if (from_start) cr = tail_skip_bytes(fd, count > 0 ? count - 1 : 0, is_reg, cur, size);
+    else cr = tail_last_bytes(fd, count, is_reg, cur, size);
+  } else {
+    if (from_start) cr = tail_skip_lines(fd, count > 0 ? count - 1 : 0);
+    else cr = tail_last_lines(fd, count, is_reg, cur, size);
+  }
+  if (!is_stdin) close(fd);
+  if (cr == -2) rc = cmd_delegate("tail", path, argc, argv);
+  else rc = cr;
+  free(argv);
+  return rc;
+}
+
+static char *const tail_doc[] = {
+  "Run tail for -n [+]<N>, -c [+]<N>, -<digits> and -- on stdin or one file in-process; delegate other calls to PATH.",
+  (char *)NULL
+};
+
+struct builtin tail_struct = {
+  "tail", tail_builtin, BUILTIN_ENABLED, tail_doc, "tail [-n [+]N|-c [+]N] [--] [file]", 0
+};
+
+// ---- wc ----
+//
+// Runs wc -l / -c (alone or combined) and -- on stdin or one file in-process. Delegates other flags, no flags,
+// multiple files, directories and open/read errors to the wc on PATH.
+
+static int wc_count_fd(int fd, int want_lines, uint64_t *lines_out, uint64_t *bytes_out) {
+  unsigned char buf[65536];
+  uint64_t lines = 0, bytes = 0;
+  for (;;) {
+    ssize_t r = read(fd, buf, sizeof buf);
+    if (r == 0) break;
+    if (r < 0) {
+      if (errno == EINTR && !interrupted()) continue;
+      if (interrupted()) return 130;
+      return -2;
+    }
+    bytes += (uint64_t)r;
+    if (want_lines) {
+      const unsigned char *p = buf, *end = buf + r;
+      while ((p = memchr(p, '\n', (size_t)(end - p)))) { lines++; p++; }
+    }
+  }
+  *lines_out = lines;
+  *bytes_out = bytes;
+  return 0;
+}
+
+static int wc_builtin(WORD_LIST *list) {
+  char path[PATH_MAX];
+  int argc = 0, rc = EX_OK;
+  int found = cmd_on_path("wc", path, sizeof path) == 0;
+  char **argv = cmd_collect_argv(list, "wc", &argc);
+  if (!argv) return EX_FAIL;
+  if (!found || !cmd_is_system("wc", path)) {
+    rc = cmd_delegate("wc", found ? path : NULL, argc, argv);
+    free(argv);
+    return rc;
+  }
+  int show_l = 0, show_c = 0, done = 0, npos = 0, delegate = 0;
+  const char *file = NULL;
+  for (int i = 0; i < argc && !delegate; i++) {
+    const char *a = argv[i];
+    if (!done && a[0] == '-' && a[1] != '\0') {
+      if (!strcmp(a, "--")) { done = 1; continue; }
+      if (a[1] == '-') { delegate = 1; break; }
+      for (const char *t = a + 1; *t; t++) {
+        if (*t == 'l') show_l = 1;
+        else if (*t == 'c') show_c = 1;
+        else { delegate = 1; break; }
+      }
+    } else {
+      file = a;
+      npos++;
+    }
+  }
+  if (delegate || (!show_l && !show_c) || npos > 1) {
+    rc = cmd_delegate("wc", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  fflush(stdout); fflush(stderr);
+  int is_stdin = (npos == 0 || !strcmp(file, "-"));
+  int fd = is_stdin ? STDIN_FILENO : open(file, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    rc = cmd_delegate("wc", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  struct stat st;
+  int has_st = (fstat(fd, &st) == 0);
+  if (has_st && S_ISDIR(st.st_mode)) {
+    if (!is_stdin) close(fd);
+    rc = cmd_delegate("wc", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  uint64_t lines = 0, bytes = 0;
+  int cr = wc_count_fd(fd, show_l, &lines, &bytes);
+  if (!is_stdin) close(fd);
+  if (cr == -2) {
+    rc = cmd_delegate("wc", path, argc, argv);
+    free(argv);
+    return rc;
+  }
+  if (cr != 0) {
+    free(argv);
+    return cr;
+  }
+  if (show_l && show_c) {
+    int width = 7;
+    if (has_st && S_ISREG(st.st_mode)) {
+      uint64_t sz = st.st_size > 0 ? (uint64_t)st.st_size : 0;
+      width = 1;
+      while (sz >= 10) { sz /= 10; width++; }
+    }
+    fprintf(stdout, "%*llu %*llu", width, (unsigned long long)lines, width, (unsigned long long)bytes);
+  }
+  else if (show_l) fprintf(stdout, "%llu", (unsigned long long)lines);
+  else fprintf(stdout, "%llu", (unsigned long long)bytes);
+  if (npos == 1) fprintf(stdout, " %s\n", file);
+  else fputc('\n', stdout);
+  if (fflush(stdout) != 0 || ferror(stdout)) {
+    fprintf(stderr, "wc: write error: %s\n", strerror(errno));
+    clearerr(stdout);
+    rc = EX_FAIL;
+  }
+  free(argv);
+  return rc;
+}
+
+static char *const wc_doc[] = {
+  "Run wc -l / -c and -- on stdin or one file in-process; delegate other calls and errors to the wc on PATH.",
+  (char *)NULL
+};
+
+struct builtin wc_struct = {
+  "wc", wc_builtin, BUILTIN_ENABLED, wc_doc, "wc [-l] [-c] [--] [file]", 0
+};
+
+// ---- cksum ----
+//
+// Runs POSIX cksum (no flags, optional --) in-process. Delegates flags, directories and open/read errors to the
+// cksum on PATH.
+
+static uint32_t cksum_tab[256];
+static int cksum_tab_ready;
+
+static void cksum_init_tab(void) {
+  if (cksum_tab_ready) return;
+  for (uint32_t i = 0; i < 256; i++) {
+    uint32_t c = i << 24;
+    for (int j = 0; j < 8; j++)
+      c = (c & 0x80000000u) ? ((c << 1) ^ 0x04C11DB7u) : (c << 1);
+    cksum_tab[i] = c;
+  }
+  cksum_tab_ready = 1;
+}
+
+static int cksum_fd(int fd, uint32_t *crc_out, uint64_t *len_out) {
+  unsigned char buf[65536];
+  uint32_t crc = 0;
+  uint64_t len = 0;
+  cksum_init_tab();
+  for (;;) {
+    ssize_t r = read(fd, buf, sizeof buf);
+    if (r == 0) break;
+    if (r < 0) {
+      if (errno == EINTR && !interrupted()) continue;
+      if (interrupted()) return 130;
+      return -2;
+    }
+    len += (uint64_t)r;
+    for (ssize_t i = 0; i < r; i++)
+      crc = (crc << 8) ^ cksum_tab[((crc >> 24) ^ buf[i]) & 0xffu];
+  }
+  uint64_t n = len;
+  while (n) {
+    crc = (crc << 8) ^ cksum_tab[((crc >> 24) ^ (uint32_t)(n & 0xffu)) & 0xffu];
+    n >>= 8;
+  }
+  *crc_out = ~crc;
+  *len_out = len;
+  return 0;
+}
+
+static int cksum_builtin(WORD_LIST *list) {
+  char path[PATH_MAX];
+  int argc = 0, rc = EX_OK;
+  int found = cmd_on_path("cksum", path, sizeof path) == 0;
+  char **argv = cmd_collect_argv(list, "cksum", &argc);
+  if (!argv) return EX_FAIL;
+  if (!found || !cmd_is_system("cksum", path)) {
+    rc = cmd_delegate("cksum", found ? path : NULL, argc, argv);
+    free(argv);
+    return rc;
+  }
+  int done = 0, npos = 0;
+  for (int i = 0; i < argc; i++) {
+    const char *a = argv[i];
+    if (!done && a[0] == '-' && a[1] != '\0') {
+      if (!strcmp(a, "--")) { done = 1; continue; }
+      rc = cmd_delegate("cksum", path, argc, argv);
+      free(argv);
+      return rc;
+    }
+    npos++;
+  }
+  fflush(stdout); fflush(stderr);
+  if (npos == 0) {
+    uint32_t crc = 0;
+    uint64_t len = 0;
+    int cr = cksum_fd(STDIN_FILENO, &crc, &len);
+    if (cr == -2) rc = cmd_delegate("cksum", path, argc, argv);
+    else if (cr != 0) rc = cr;
+    else fprintf(stdout, "%u %llu\n", (unsigned int)crc, (unsigned long long)len);
+    if (rc == EX_OK && (fflush(stdout) != 0 || ferror(stdout))) {
+      fprintf(stderr, "cksum: write error: %s\n", strerror(errno));
+      clearerr(stdout);
+      rc = EX_FAIL;
+    }
+    free(argv);
+    return rc;
+  }
+  done = 0;
+  for (int i = 0; i < argc; i++) {
+    const char *a = argv[i];
+    if (!done && !strcmp(a, "--")) { done = 1; continue; }
+    int is_stdin = !strcmp(a, "-");
+    int fd = is_stdin ? STDIN_FILENO : open(a, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+      int dr = cmd_delegate_one("cksum", path, NULL, 0, a);
+      if (dr != 0) rc = dr;
+      continue;
+    }
+    struct stat st;
+    if (fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) {
+      if (!is_stdin) close(fd);
+      int dr = cmd_delegate_one("cksum", path, NULL, 0, a);
+      if (dr != 0) rc = dr;
+      continue;
+    }
+    uint32_t crc = 0;
+    uint64_t len = 0;
+    int cr = cksum_fd(fd, &crc, &len);
+    if (!is_stdin) close(fd);
+    if (cr == -2) {
+      int dr = cmd_delegate_one("cksum", path, NULL, 0, a);
+      if (dr != 0) rc = dr;
+      continue;
+    }
+    if (cr != 0) { rc = cr; if (cr == 130) break; continue; }
+    fprintf(stdout, "%u %llu %s\n", (unsigned int)crc, (unsigned long long)len, a);
+  }
+  if (fflush(stdout) != 0 || ferror(stdout)) {
+    fprintf(stderr, "cksum: write error: %s\n", strerror(errno));
+    clearerr(stdout);
+    rc = EX_FAIL;
+  }
+  free(argv);
+  return rc;
+}
+
+static char *const cksum_doc[] = {
+  "Run POSIX cksum with no flags (optional --) in-process; delegate other calls and errors to PATH.",
+  (char *)NULL
+};
+
+struct builtin cksum_struct = {
+  "cksum", cksum_builtin, BUILTIN_ENABLED, cksum_doc, "cksum [--] [file...]", 0
 };
 
 // ---- zygote ----
