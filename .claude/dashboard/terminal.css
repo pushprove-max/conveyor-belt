@@ -2123,6 +2123,17 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   padding: 0;
   outline: none;
   min-height: 20px;
+  overflow-y: hidden;
+}
+.chat-input::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .chat-input {
+    font-size: 16px;
+  }
 }
 .chat-input:focus-visible {
   outline: 1px solid var(--accent);

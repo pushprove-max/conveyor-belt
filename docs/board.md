@@ -406,14 +406,18 @@ shows the host name, **remote** or **local**.
   showing files, and decoded transcript images; files over the limit show `Too large to show here` with their size.
   Select any picture to open the zoom lightbox: tap again for real size with panning, pinch to zoom on a phone, use
   arrows when a message has more than one picture, and close with **Close**, a backdrop click, or `Escape`.
-- The Chat composer is a native multiline text field. Press `Enter` outside IME composition to send, or `Shift+Enter`
-  to add a line break. On phones, Chat uses the system keyboard directly and hides the terminal touch bar until you
-  select **Term**.
+- The Chat composer is a native multiline text field that grows with your text up to 8 lines (and at most 40% of the
+  visible height above the keyboard), scrolls inside after that, and returns to its first height after you send or clear
+  the text. On desktop, press `Enter` outside IME composition to send, or `Shift+Enter` to add a line break. On touch
+  screens, `Enter` starts a new line and **Send** sends. `Ctrl+Enter` and `Cmd+Enter` always send. On phones, Chat
+  uses the system keyboard directly, shows `View only size: your desktop keeps its own size`, and hides the terminal
+  touch bar until you select **Term**.
 - Attach files with **+ Attach** (**+ Photo / File** on phones), drag-and-drop onto the Chat pane, or clipboard image
   paste. Chat stages attachments as removable pills (with whole previews up to 96 px high for images and videos) and
   sends your text and paths together through `/api/terms/<id>/chat/send`. Uploads in **Terminal** mode still paste
   paths directly into the prompt.
-- While the agent works, the composer swaps **Send** for **Queue** and shows **Stop (Esc)** (which sends
+- While the agent works, the composer swaps **Send** for **Queue** and shows **Stop** on touch screens or
+  **Stop (Esc)** on desktop (which sends
   `POST /api/terms/<id>/chat/stop`). One follow-up message can be queued at a time; use **Edit** (**Save** or
   **Cancel**), **Send now** to steer immediately, or **×** to remove it. A queued follow-up sends once automatically
   when the agent settles to idle or done.

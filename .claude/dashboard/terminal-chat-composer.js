@@ -5,12 +5,62 @@
   'use strict';
 
   const PANE_ID_RE = /^%[0-9]+$/;
+  const MAX_INPUT_LINES = 8;
+  const MAX_INPUT_VIEWPORT_RATIO = 0.4;
+  const DESKTOP_FONT_PX = 12.5;
+  const COARSE_FONT_PX = 16;
+  const INPUT_LINE_HEIGHT_RATIO = 1.4;
 
-  function composerKeyAction(ev) {
+  function isCoarsePointerNow() {
+    return Boolean(window.DASH_TERM_UI && typeof window.DASH_TERM_UI.isCoarsePointer === 'function'
+      && window.DASH_TERM_UI.isCoarsePointer(window));
+  }
+
+  function composerKeyAction(ev, opts) {
     if (!ev || ev.type !== 'keydown') return 'ignore';
     if (ev.isComposing || ev.keyCode === 229) return 'ignore';
-    if (ev.key === 'Enter' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey) return 'submit';
+    if (ev.key !== 'Enter') return 'ignore';
+    if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey) return 'submit';
+    if (opts && opts.coarse) return 'ignore';
+    if (!ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey) return 'submit';
     return 'ignore';
+  }
+
+  function readInputMetrics(input, coarse) {
+    const cs = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(input) : null;
+    const rawLh = cs ? parseFloat(cs.lineHeight) : NaN;
+    const rawFs = cs ? parseFloat(cs.fontSize) : NaN;
+    const fallbackFs = coarse ? COARSE_FONT_PX : DESKTOP_FONT_PX;
+    const lineHeight = Number.isFinite(rawLh) && rawLh > 0
+      ? rawLh
+      : (Number.isFinite(rawFs) && rawFs > 0 ? rawFs : fallbackFs) * INPUT_LINE_HEIGHT_RATIO;
+    const pt = cs ? (parseFloat(cs.paddingTop) || 0) : 0;
+    const pb = cs ? (parseFloat(cs.paddingBottom) || 0) : 0;
+    const bt = cs ? (parseFloat(cs.borderTopWidth) || 0) : 0;
+    const bb = cs ? (parseFloat(cs.borderBottomWidth) || 0) : 0;
+    const isBorderBox = cs ? cs.boxSizing !== 'content-box' : true;
+    const border = isBorderBox ? (bt + bb) : 0;
+    const extras = isBorderBox ? (pt + pb + bt + bb) : 0;
+    const vv = window.visualViewport;
+    const vvH = vv ? Number(vv.height) : NaN;
+    const winH = Number(window.innerHeight);
+    const visH = (Number.isFinite(vvH) && vvH > 0) ? vvH : ((Number.isFinite(winH) && winH > 0) ? winH : 0);
+    return { lineHeight, border, extras, visH };
+  }
+
+  function computeInputHeight({ value, rows, scrollHeight, lineHeight, border, extras, viewportHeight }) {
+    if (!value) return { height: '', overflowY: 'hidden' };
+    const scrollH = Number(scrollHeight) || 0;
+    if (scrollH <= 0) return null;
+    const baseH = Math.ceil((Number(rows) || 1) * lineHeight + extras);
+    const lineCap = Math.ceil(MAX_INPUT_LINES * lineHeight + extras);
+    const vpCap = viewportHeight > 0 ? Math.floor(viewportHeight * MAX_INPUT_VIEWPORT_RATIO) : lineCap;
+    const minLine = Math.ceil(lineHeight + extras);
+    const maxHeight = Math.max(minLine, Math.min(lineCap, vpCap));
+    const needed = scrollH + border;
+    if (needed > maxHeight) return { height: `${Math.round(maxHeight)}px`, overflowY: 'auto' };
+    if (needed > baseH) return { height: `${Math.round(needed)}px`, overflowY: 'hidden' };
+    return { height: '', overflowY: 'hidden' };
   }
 
   function isWorkingState(agentState) {
@@ -103,7 +153,41 @@
   }
 
   function createTermChatComposer(deps) {
-    const { state, actions, sessionOf, isChatOpen, agentStateOf, openLightbox, onAfterSend, onBeforeSend } = deps;
+    const { state, actions, sessionOf, isChatOpen, agentStateOf, openLightbox, onAfterSend, onBeforeSend, onInputResize } = deps;
+
+    function syncInputHeight(entry, dom) {
+      const targetDom = dom || (entry && entry.chat && entry.chat.composer && entry.chat.composer.dom);
+      if (!targetDom || !targetDom.input) return;
+      const input = targetDom.input;
+      const prevH = input.style.height;
+      const prevOv = input.style.overflowY;
+      let next;
+      if (!input.value) {
+        next = { height: '', overflowY: 'hidden' };
+      } else {
+        const { lineHeight, border, extras, visH } = readInputMetrics(input, isCoarsePointerNow());
+        input.style.height = '';
+        next = computeInputHeight({
+          value: input.value,
+          rows: input.rows,
+          scrollHeight: input.scrollHeight,
+          lineHeight,
+          border,
+          extras,
+          viewportHeight: visH,
+        });
+        if (!next) {
+          input.style.height = prevH;
+          input.style.overflowY = 'hidden';
+          return;
+        }
+      }
+      input.style.height = next.height;
+      input.style.overflowY = next.overflowY;
+      if ((prevH !== next.height || prevOv !== next.overflowY) && typeof onInputResize === 'function') {
+        onInputResize(entry);
+      }
+    }
 
     function isSessionWritable(entry) {
       const session = sessionOf(entry.id);
@@ -150,7 +234,7 @@
       attachBtn.type = 'button';
 
       const cacts = h(document, 'span', 'chat-cacts');
-      const stopBtn = h(document, 'button', 'tbtn btn-bad chat-stop-btn', 'Stop (Esc)');
+      const stopBtn = h(document, 'button', 'tbtn btn-bad chat-stop-btn', isCoarsePointerNow() ? 'Stop' : 'Stop (Esc)');
       stopBtn.type = 'button';
       stopBtn.hidden = true;
 
@@ -161,7 +245,7 @@
       cbar.append(attachBtn, cacts);
       cbox.append(pillsEl, input, fileInput, cbar);
 
-      const passiveNote = h(document, 'div', 'chat-passive-note', 'Chat · Passive (-f ignore-size, desktop untouched)');
+      const passiveNote = h(document, 'div', 'chat-passive-note', 'View only size: your desktop keeps its own size');
       passiveNote.hidden = true;
 
       comp.append(errEl, statusEl, cbox, passiveNote);
@@ -173,7 +257,7 @@
         render(entry);
       });
       input.addEventListener('keydown', (ev) => {
-        if (composerKeyAction(ev) === 'submit') {
+        if (composerKeyAction(ev, { coarse: isCoarsePointerNow() }) === 'submit') {
           ev.preventDefault();
           ev.stopPropagation();
           submitDraft(entry);
@@ -329,7 +413,7 @@
               ev.preventDefault();
               ev.stopPropagation();
               exitQueueEdit(entry);
-            } else if (composerKeyAction(ev) === 'submit') {
+            } else if (composerKeyAction(ev, { coarse: isCoarsePointerNow() }) === 'submit') {
               ev.preventDefault();
               ev.stopPropagation();
               saveQueueEdit(entry, editInput);
@@ -398,6 +482,7 @@
       const working = isWorkingState(agentStateOf(entry));
       const writable = isSessionWritable(entry);
       const phone = Boolean(state.phoneLayout);
+      const coarse = isCoarsePointerNow();
       const name = (session && (session.label || session.repo || session.cli)) || 'agent';
 
       dom.errEl.textContent = c.error;
@@ -407,14 +492,18 @@
 
       if (dom.input.value !== c.draftText) dom.input.value = c.draftText;
       dom.input.rows = phone ? 1 : 2;
+      if (coarse) dom.input.setAttribute('enterkeyhint', 'enter');
+      else dom.input.removeAttribute('enterkeyhint');
       dom.input.placeholder = phone
-        ? `Message ${name} (native keyboard)…`
+        ? `Message ${name}`
         : `Message ${name}… Enter sends · Shift+Enter newline`;
       dom.input.disabled = !writable || c.sending;
+      syncInputHeight(entry, dom);
 
       dom.attachBtn.textContent = phone ? '+ Photo / File' : '+ Attach';
       dom.attachBtn.disabled = !writable || c.uploading;
 
+      dom.stopBtn.textContent = coarse ? 'Stop' : 'Stop (Esc)';
       dom.stopBtn.hidden = !working;
       dom.stopBtn.disabled = !writable || c.stopping;
 
@@ -676,6 +765,7 @@
       createComposerState,
       ensureDom,
       render,
+      syncInputHeight,
       openAttach,
       stageFiles,
       submitDraft,

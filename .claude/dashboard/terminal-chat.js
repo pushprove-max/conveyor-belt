@@ -260,6 +260,9 @@
         }
       },
       onAfterSend: (entry) => refreshSoon(entry),
+      onInputResize: (entry) => {
+        if (entry && entry.chat && entry.chat.tailFollow) scrollToBottom(entry);
+      },
     }) : null;
 
     function resetLightboxZoom() {
@@ -737,6 +740,16 @@
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
+    const vv = window.visualViewport;
+    const onViewportResize = () => {
+      if (!composer) return;
+      for (const entry of state.tabs.values()) {
+        if (isChatOpen(entry)) composer.syncInputHeight(entry);
+      }
+    };
+    window.addEventListener('resize', onViewportResize);
+    if (vv && typeof vv.addEventListener === 'function') vv.addEventListener('resize', onViewportResize);
+
     return {
       isChatSupported,
       isChatOpen,
@@ -781,6 +794,8 @@
       cleanup: () => {
         document.removeEventListener('visibilitychange', onVisibilityChange);
         document.removeEventListener('keydown', onLightboxKeydown);
+        window.removeEventListener('resize', onViewportResize);
+        if (vv && typeof vv.removeEventListener === 'function') vv.removeEventListener('resize', onViewportResize);
       },
     };
   }

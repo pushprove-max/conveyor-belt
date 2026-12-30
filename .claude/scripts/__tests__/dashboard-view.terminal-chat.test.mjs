@@ -1601,3 +1601,226 @@ test('Display Default view sets saved viewMode without switching open sessions a
     legacy.close();
   }
 });
+
+// Bug it catches (#4553): composer stayed fixed height instead of growing to 8 lines / 40% viewport
+// and scrolling after, failed to reset after send or clear, or stopped keeping tail-follow pinned.
+test('composer grows to 8 lines, caps at 40% visualViewport and scrolls, keeps tail-follow, and resets on send/clear', async () => {
+  const sent = [];
+  const session = sessionRow({ id: 'ct-grow', cli: 'claude', label: 'grow-s', agentState: 'idle' });
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions: [session],
+      chatReplies: [{ source: 'claude', paneId: '%4', cursor: 'c1', reset: false, events: [{ id: 'u1', kind: 'user', text: 'hi' }] }],
+      onSend: (_url, body) => {
+        sent.push(body);
+        return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%4' });
+      },
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      Object.defineProperty(w, 'innerHeight', { configurable: true, value: 800 });
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-grow"]').click();
+    await settle();
+    await settle();
+
+    const input = doc.querySelector('.chat-input');
+    const stream = doc.querySelector('.chat-stream');
+    let lineH = 20;
+    const origGetCS = w.getComputedStyle.bind(w);
+    w.getComputedStyle = (el) => {
+      if (el === input) {
+        return {
+          lineHeight: `${lineH}px`,
+          fontSize: '12.5px',
+          paddingTop: '0px',
+          paddingBottom: '0px',
+          borderTopWidth: '0px',
+          borderBottomWidth: '0px',
+          boxSizing: 'border-box',
+        };
+      }
+      return origGetCS(el);
+    };
+    const scrollHeights = { value: 40 };
+    Object.defineProperty(input, 'scrollHeight', { configurable: true, get: () => scrollHeights.value });
+    let streamScrollH = 1000;
+    Object.defineProperty(stream, 'scrollHeight', { configurable: true, get: () => streamScrollH });
+    Object.defineProperty(stream, 'clientHeight', { configurable: true, get: () => 400 });
+
+    // Start at bottom (scrollHeight - clientHeight = 600 keeps tailFollow = true while below 1000).
+    // Growing to 8 lines must call scrollToBottom via onInputResize, advancing scrollTop from 600 to 1000.
+    stream.scrollTop = 600;
+    stream.dispatchEvent(new w.Event('scroll'));
+    scrollHeights.value = 160;
+    input.value = Array.from({ length: 8 }, (_, i) => `line ${i + 1}`).join('\n');
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.style.height, '160px', '8 lines must ask for 8 lines of height');
+    assert.equal(input.style.overflowY, 'hidden', '8 lines must not scroll yet');
+    assert.equal(stream.scrollTop, 1000, 'tail-follow stays at bottom while box grows');
+
+    // 20 lines stays capped at 8 lines (160px) and scrolls inside.
+    scrollHeights.value = 400;
+    input.value = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join('\n');
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.style.height, '160px', '20 lines must stay capped at 8 lines');
+    assert.equal(input.style.overflowY, 'auto', '20 lines must scroll inside');
+
+    // Smaller visualViewport (keyboard open) caps height at 40% of visible height (300 * 0.4 = 120px).
+    const vv = new w.EventTarget();
+    vv.height = 300;
+    Object.defineProperty(w, 'visualViewport', { configurable: true, value: vv });
+    w.dispatchEvent(new w.Event('resize'));
+    assert.equal(input.style.height, '120px', 'small viewport caps box at 40% of visible height');
+    assert.equal(input.style.overflowY, 'auto');
+
+    // Restore tall viewport and confirm deleting all text returns to first height without yanking scrolled-up user.
+    vv.height = 800;
+    stream.scrollTop = 100;
+    stream.dispatchEvent(new w.Event('scroll'));
+    scrollHeights.value = 40;
+    input.value = '';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.style.height, '', 'clearing draft returns box to first height');
+    assert.equal(input.style.overflowY, 'hidden');
+    assert.equal(stream.scrollTop, 100, 'shrinking must not yank scrolled-up reader');
+
+    // Grow again and send: after send, box returns to its first height.
+    scrollHeights.value = 160;
+    input.value = Array.from({ length: 8 }, (_, i) => `send ${i + 1}`).join('\n');
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(input.style.height, '160px');
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    await settle();
+    assert.equal(sent.length, 1);
+    assert.equal(input.value, '');
+    assert.equal(input.style.height, '', 'after send, box returns to first height');
+    assert.equal(input.style.overflowY, 'hidden');
+
+    // Desktop Enter sends and Shift+Enter does not; Ctrl+Enter and Cmd+Enter also send; Stop shows (Esc).
+    assert.equal(input.getAttribute('enterkeyhint'), null);
+    assert.equal(doc.querySelector('.chat-stop-btn').textContent, 'Stop (Esc)');
+    assert.match(input.placeholder, /^Message grow-s… Enter sends · Shift\+Enter newline$/);
+    input.value = 'desk\nline';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const shEnter = new w.KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(shEnter);
+    await settle();
+    assert.equal(sent.length, 1, 'Shift+Enter on desktop must not send');
+    const cmdEnter = new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(cmdEnter);
+    await settle();
+    await settle();
+    assert.equal(sent.length, 2, 'Cmd+Enter on desktop sends');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4553): touch screens (pointer: coarse) submitted on Enter with no way to type a
+// newline, showed jargon ("native keyboard", "ignore-size", "Stop (Esc)"), and used 12.5px text.
+test('touch screen Enter inserts newline, Send/Ctrl+Enter/Cmd+Enter send, plain words show, and CSS sets 16px', async () => {
+  const sent = [];
+  const session = sessionRow({ id: 'ct-touch', cli: 'claude', label: 'a-very-long-session-name-for-phone', agentState: 'working' });
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions: [session],
+      chatReplies: [{ source: 'claude', paneId: '%8', cursor: 'c1', reset: false, events: [] }],
+      onSend: (_url, body) => {
+        sent.push(body);
+        return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%8' });
+      },
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      w.matchMedia = (q) => ({
+        matches: /\(pointer:\s*coarse\)/.test(q),
+        media: q,
+        addEventListener() {},
+        removeEventListener() {},
+      });
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { w, doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-touch"]').click();
+    await settle();
+    await settle();
+
+    const input = doc.querySelector('.chat-input');
+    assert.equal(input.getAttribute('enterkeyhint'), 'enter', 'touch keyboard shows return key');
+    assert.equal(input.placeholder, 'Message a-very-long-session-name-for-phone');
+    assert.equal(doc.querySelector('.chat-stop-btn').textContent, 'Stop');
+    assert.equal(doc.querySelector('.chat-passive-note').textContent, 'View only size: your desktop keeps its own size');
+    const chatText = doc.querySelector('.pane-chat').textContent;
+    assert.doesNotMatch(chatText, /native keyboard|ignore-size/i);
+    assert.doesNotMatch(input.placeholder, /native keyboard|ignore-size/i);
+
+    // Working session: Queue button queues via Send/Queue click, not plain Enter.
+    input.value = 'first\nsecond';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const plainEnter = new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    input.dispatchEvent(plainEnter);
+    await settle();
+    assert.equal(plainEnter.defaultPrevented, false, 'touch Enter must keep native newline');
+    assert.equal(doc.querySelector('.chat-queue').hidden, true, 'touch Enter must not queue or send');
+    assert.equal(sent.length, 0);
+
+    // Switch session idle so we can verify Send button + Ctrl+Enter + Cmd+Enter send immediately.
+    session.agentState = 'idle';
+    page.sockets[0].open();
+    page.adapters[0].emitProgramStatus({ state: 'idle', label: 'done' });
+    await settle();
+
+    const idleEnter = new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    input.dispatchEvent(idleEnter);
+    await settle();
+    assert.equal(idleEnter.defaultPrevented, false, 'touch Enter sends nothing when idle');
+    assert.equal(sent.length, 0);
+
+    doc.querySelector('.chat-submit-btn').click();
+    await settle();
+    await settle();
+    assert.deepEqual(sent, [{ text: 'first\nsecond', attachments: [], paneId: '%8' }]);
+
+    // Ctrl+Enter sends on touch even with IME guard intact.
+    input.value = 'ctrl\nmsg';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true, bubbles: true, cancelable: true }));
+    await settle();
+    assert.equal(sent.length, 1, 'IME Ctrl+Enter must not send');
+    const ctrlEnter = new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(ctrlEnter);
+    await settle();
+    await settle();
+    assert.equal(ctrlEnter.defaultPrevented, true);
+    assert.deepEqual(sent[1], { text: 'ctrl\nmsg', attachments: [], paneId: '%8' });
+
+    // Cmd+Enter also sends on touch.
+    input.value = 'cmd\nmsg';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const metaEnter = new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(metaEnter);
+    await settle();
+    await settle();
+    assert.equal(metaEnter.defaultPrevented, true);
+    assert.deepEqual(sent[2], { text: 'cmd\nmsg', attachments: [], paneId: '%8' });
+
+    // CSS gives .chat-input 16px inside @media (pointer: coarse) after its base rule, plus ellipsis placeholder.
+    const css = readDash('terminal.css');
+    const baseIdx = css.indexOf('.chat-input {');
+    const coarseMatch = css.slice(baseIdx).match(/@media\s*\(pointer:\s*coarse\)\s*\{[^}]*\.chat-input\s*\{[^}]*font-size:\s*16px/);
+    assert.ok(coarseMatch, 'terminal.css must set .chat-input font-size: 16px under @media (pointer: coarse) after the base rule');
+    assert.match(css, /\.chat-input::placeholder\s*\{[^}]*text-overflow:\s*ellipsis/);
+  } finally {
+    page.close();
+  }
+});
