@@ -77,7 +77,7 @@ rev_judgedthree() { # <card> <issue num> <out file> <rv1> <rv2> <rv3> <ja1> <ja2
 # review and the last, and the Test step's come after the last.
 t_nogo() {
   # Not a bug card (its proof on main adds a step); its build adds a test file (provenbug), so its tests run before the review.
-  setup "$(issue 7 2026-01-01 area:billing P2 | jq -c '[. + {body: ("x" * 300000 + "END")}]')"; provenbug
+  setup "$(issue 7 2026-01-01 area:billing P2 | jq -c '[. + {body: ("x" * 300000 + "END")}]')"; provenbug; G=$STUB sandboxstubs
   echo "$NOGO" > "$STUB/review.1"; moved 2 "$NOGO" > "$STUB/review.2"; echo "$GO" > "$STUB/review.3"
   { printf '[P1] '; printf 'a%.0s' {1..1495}; echo; cat "$STUB/review.1"; } > "$STUB/review.0"; mv "$STUB/review.0" "$STUB/review.1"
   echo 'jq -s "[.[] | select(.issue == 7 and .step == \"review\")] | length" "$ST/cards.jsonl" >> "$STUB/testat"' > "$STUB/test-cmd"
@@ -230,7 +230,7 @@ t_leftover() {
 # #7's second follow-up is still being filed, after #7 landed, so the loop picks again with #100101 open and #7's
 # filed line not written).
 t_chain() {
-  setup "$(jq -cs . <(issue 7 2026-01-01 P1) <(issue 8 2026-01-02 P2))"; : > "$STUB/list-filed"
+  setup "$(jq -cs . <(issue 7 2026-01-01 P1) <(issue 8 2026-01-02 P2))"; : > "$STUB/list-filed"; G=$STUB sandboxstubs
   # The filing of the second follow-up goes on until #8's card has ended and the loop has taken a whole turn after it
   # (two of its waits begun, lib.sh), the turn in which it would pick #100101. Each wait is on an event, a FIFO: #8's
   # build ends once #100101 is filed (f8), and the loop's turn hook (atturn) tells the filing (turned) at its second
@@ -318,7 +318,7 @@ t_filefail() {
 t_privmask() {
   benchwt "$HX"
   [ ! -e "$STUB/visibility" ] || fail "the case's repository is not the gh stub's default, private"
-  python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$T/$CASE/sock" || fail "no socket made"
+  (cd "$T/$CASE" && python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' sock) || fail "no socket made"
   # shellcheck disable=SC2016 # expanded inside Zygote-backed fx_in
   KX=$KX rev_in '
     i7=$(jq -c ".[0]" "$STUB/issues.json")
