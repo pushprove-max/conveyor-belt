@@ -90,7 +90,7 @@ test('unlock loads sessions, Start terminal opens tab, and WS stream renders at 
     assert.equal(tabs.length, 2);
     assert.ok(tabs[1].classList.contains('active'));
     assert.equal(sockets.length, 1);
-    assert.equal(sockets[0].url, 'wss://localhost:8443/ws/term/s-new');
+    assert.equal(sockets[0].url, 'wss://localhost:8443/ws/term/s-new?cols=120&rows=36');
     assert.deepEqual([...sockets[0].protocols], ['conveyor-term-v1', 'conveyor-ticket-tok-123']);
 
     // At end of ws open: connected state, resize sent, adapter focused, stream bytes rendered and acked.
@@ -2848,14 +2848,14 @@ test('rapid A-to-B tab switch cancels stale A connect before opening a WebSocket
     await settle();
     await settle();
     assert.equal(sockets.length, 1);
-    assert.match(sockets[0].url, /\/s-b$/);
+    assert.match(sockets[0].url, /\/s-b\?cols=120&rows=36$/);
 
     // Resolving stale A's ticket must not open a hidden WebSocket for A.
     resolveTicketA();
     await settle();
     await settle();
     assert.equal(sockets.length, 1);
-    assert.match(sockets[0].url, /\/s-b$/);
+    assert.match(sockets[0].url, /\/s-b\?cols=120&rows=36$/);
   } finally {
     page.close();
   }
@@ -2898,7 +2898,7 @@ test('split-mode switch closes the replaced pane WebSocket', async () => {
     assert.equal(sockets[0].readyState, 3);
     assert.equal(sockets[1].readyState, 1);
     assert.equal(sockets.length, 3);
-    assert.match(sockets[2].url, /\/s-3$/);
+    assert.match(sockets[2].url, /\/s-3\?cols=120&rows=36$/);
 
     // Switching back to s-1 must reconnect automatically instead of sticking on Disconnected.
     doc.querySelector('#tab-list .gtab[data-session-id="s-1"]').click();
@@ -2906,7 +2906,7 @@ test('split-mode switch closes the replaced pane WebSocket', async () => {
     await settle();
     assert.equal(sockets[2].readyState, 3);
     assert.equal(sockets.length, 4);
-    assert.match(sockets[3].url, /\/s-1$/);
+    assert.match(sockets[3].url, /\/s-1\?cols=120&rows=36$/);
     assert.equal(doc.getElementById('banner-disc').hidden, true);
   } finally {
     page.close();
@@ -3840,7 +3840,7 @@ test('ending the active session reconnects a pane hidden during its split ticket
     doc.getElementById('end-confirm').click();
     await settle();
     assert.equal(requests, 2);
-    assert.match(sockets[1].url, /\/s-b$/);
+    assert.match(sockets[1].url, /\/s-b\?cols=120&rows=36$/);
     sockets[1].open();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
   } finally {
@@ -3910,7 +3910,7 @@ test('ending active tab B reconnects idle tab A promoted by removeSession', asyn
     await settle();
     assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-a"]').classList.contains('active'));
     assert.equal(sockets.length, 3);
-    assert.match(sockets[2].url, /\/s-a$/);
+    assert.match(sockets[2].url, /\/s-a\?cols=120&rows=36$/);
     sockets[2].open();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
   } finally {
@@ -3976,7 +3976,7 @@ test('pruning active tab B on focus reconnects idle tab A promoted by applyCapab
     await settle();
     assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-a"]').classList.contains('active'));
     assert.equal(sockets.length, 3);
-    assert.match(sockets[2].url, /\/s-a$/);
+    assert.match(sockets[2].url, /\/s-a\?cols=120&rows=36$/);
     sockets[2].open();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
   } finally {
@@ -4042,7 +4042,7 @@ test('exited Foreman banner shows Start fresh and posts new:true while keeping s
     await settle();
     await settle();
     assert.equal(sockets.length, 1);
-    assert.match(sockets[0].url, /\/fm-fresh$/);
+    assert.match(sockets[0].url, /\/fm-fresh\?cols=120&rows=36$/);
   } finally {
     page.close();
   }
@@ -6889,6 +6889,346 @@ test('New terminal dirty Research lane folder shows branch and count, supports C
       kind: 'lane-research', repo: 'api', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium',
     }]);
     assert.equal(dirtyBox.hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4501, D1): initial and reconnecting non-passive sockets omitted or failed to clamp fitted
+// pane dims, sent duplicate resizes after open, or attached dims to passive URLs.
+test('initial and reconnecting WebSockets include clamped fitted cols/rows, reconcile once after open, and passive URLs omit dims', async () => {
+  const sessions = [{ id: 's-size', kind: 'shell-local', repo: 'api', label: 'size' }];
+  let nextDims = { cols: 640, rows: 250 };
+  let ticketSeq = 0;
+  let fakeTimers;
+  const customTerm = {
+    createTermAdapter() {
+      return {
+        renderer: 'dom',
+        async mount() { return { cols: 80, rows: 24 }; },
+        setInputMode() { return false; },
+        blur() { return false; },
+        setTheme() {},
+        setFontSize() {},
+        remeasureFont() { return true; },
+        write(_b, done) { if (done) done(); return true; },
+        onUserInput() { return () => {}; },
+        onTermReply() { return () => {}; },
+        onProgressChange() { return () => {}; },
+        onProgramStatusChange() { return () => {}; },
+        onBlur() { return () => {}; },
+        fit() { return { ...nextDims }; },
+        focusQuiet() {},
+        dispose() {},
+      };
+    },
+  };
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        ticketSeq += 1;
+        return jsonResp({ ticket: `tok-size-${ticketSeq}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    termAdapter: customTerm,
+    setup: (w) => { fakeTimers = installFakeTimers(w); },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    assert.equal(
+      w.DASH_TERM.wsUrlForSession('s-size', w.location, { passive: true, cols: 120, rows: 36 }),
+      'wss://localhost:8443/ws/term/s-size',
+    );
+    doc.querySelector('#srail-list .sitem[data-session-id="s-size"]').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 1);
+    assert.equal(sockets[0].url, 'wss://localhost:8443/ws/term/s-size?cols=500&rows=200');
+    sockets[0].open();
+    assert.deepEqual(sockets[0].sent.map((m) => JSON.parse(m)), [{ type: 'resize', cols: 500, rows: 200 }]);
+
+    // Drop and reconnect after pane shrinks -> new URL carries fresh dims and reconciles once after open.
+    nextDims = { cols: 100, rows: 40 };
+    sockets[0].close(1006, 'drop');
+    await settle();
+    await settle();
+    fakeTimers.flush(1000);
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 2);
+    assert.equal(sockets[1].url, 'wss://localhost:8443/ws/term/s-size?cols=100&rows=40');
+    sockets[1].open();
+    assert.deepEqual(sockets[1].sent.map((m) => JSON.parse(m)), [{ type: 'resize', cols: 100, rows: 40 }]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4501, D2): wake/online failed to ping connected sessions, pong failed to cancel the 2 s
+// timeout, missing pong failed to reconnect, online left backoff timers sleeping, or disconnected keystrokes replayed.
+test('visibilitychange and online send ping, pong cancels 2 s timeout, missing pong reconnects, online wakes backoff, and keystrokes are not replayed', async () => {
+  const sessions = [{ id: 's-wake', kind: 'shell-local', repo: 'api', label: 'wake' }];
+  let ticketSeq = 0;
+  let fakeTimers;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        ticketSeq += 1;
+        return jsonResp({ ticket: `tok-wake-${ticketSeq}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      fakeTimers = installFakeTimers(w);
+      Object.defineProperty(w.document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-wake"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(sockets[0].sent.length, 1);
+
+    // visibilitychange -> visible sends ping; pong cancels the 2 s timeout.
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    assert.deepEqual(JSON.parse(sockets[0].sent[1]), { type: 'ping' });
+    sockets[0].receive('{"type":"pong"}');
+    fakeTimers.flush(2000);
+    assert.equal(sockets[0].readyState, 1);
+    assert.equal(sockets.length, 1);
+
+    // online sends ping; missing pong forces close and reconnect after 2 s with a fresh ticket.
+    w.dispatchEvent(new w.Event('online'));
+    assert.deepEqual(JSON.parse(sockets[0].sent[2]), { type: 'ping' });
+    const probeTimer = fakeTimers.timers.find((t) => !t.cleared && !t.ran && t.ms === 2000);
+    assert.ok(probeTimer, 'expected 2 s wake probe timer');
+    fakeTimers.flush(2000);
+    await settle();
+    await settle();
+    assert.equal(sockets[0].readyState, 3);
+    assert.equal(sockets.length, 2);
+    assert.deepEqual([...sockets[1].protocols], ['conveyor-term-v1', 'conveyor-ticket-tok-wake-2']);
+    sockets[1].open();
+
+    // Drop socket into backoff, type unconfirmed input, then online wakes reconnect immediately without replay.
+    sockets[1].close(1006, 'drop');
+    await settle();
+    await settle();
+    adapters[0].emitInput('do-not-replay\r');
+    const pendingBackoff = fakeTimers.timers.find((t) => !t.cleared && !t.ran && t.ms === 1000);
+    assert.ok(pendingBackoff, 'expected pending 1 s backoff timer');
+    w.dispatchEvent(new w.Event('online'));
+    assert.equal(pendingBackoff.cleared, true);
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 3);
+    assert.deepEqual([...sockets[2].protocols], ['conveyor-term-v1', 'conveyor-ticket-tok-wake-3']);
+    sockets[2].open();
+    assert.deepEqual(sockets[2].sent.map((m) => JSON.parse(m)), [{ type: 'resize', cols: 120, rows: 36 }]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4501, D2): close code 1012 waited the full 1 s backoff on first retry instead of ~250 ms
+// jitter, or stopped using exponential backoff on the second retry.
+test('close code 1012 retries after ~250 ms jitter and uses exponential backoff on subsequent retries', async () => {
+  const sessions = [{ id: 's-1012', kind: 'shell-local', repo: 'api', label: 'restart' }];
+  let ticketSeq = 0;
+  let fakeTimers;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        ticketSeq += 1;
+        if (ticketSeq === 2) return jsonResp('unavailable', 503);
+        return jsonResp({ ticket: `tok-1012-${ticketSeq}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      fakeTimers = installFakeTimers(w);
+      w.Math.random = () => 0.75;
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-1012"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    sockets[0].close(1012, 'service restart');
+    await settle();
+    await settle();
+
+    const firstRetry = fakeTimers.timers.find((t) => !t.cleared && !t.ran);
+    assert.ok(firstRetry, 'expected first 1012 retry timer');
+    assert.equal(firstRetry.ms, 275);
+    assert.ok(firstRetry.ms >= 200 && firstRetry.ms <= 300);
+
+    // 2nd attempt hits 503 -> falls back to existing exponential backoff (2000 ms for attempt 2).
+    fakeTimers.flush(firstRetry.ms);
+    await settle();
+    await settle();
+    const secondRetry = fakeTimers.timers.find((t) => !t.cleared && !t.ran);
+    assert.ok(secondRetry, 'expected second exponential backoff timer');
+    assert.equal(secondRetry.ms, 2000);
+    fakeTimers.flush(2000);
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 2);
+    assert.deepEqual([...sockets[1].protocols], ['conveyor-term-v1', 'conveyor-ticket-tok-1012-3']);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4501, D2): transient initial ticket failures (network error, 502) stopped at error
+// instead of entering normal backoff, or 1008 allowed online to reconnect with a stale grant.
+test('initial ticket network error and 502 enter backoff while 1008 refuses reconnect even on online', async () => {
+  const sessions = [{ id: 's-tkt', kind: 'shell-local', repo: 'api', label: 'ticket' }];
+  let ticketSeq = 0;
+  let fakeTimers;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        ticketSeq += 1;
+        if (ticketSeq === 1) return Promise.reject(new TypeError('Failed to fetch'));
+        if (ticketSeq === 2) return jsonResp('bad gateway', 502);
+        return jsonResp({ ticket: `tok-tkt-${ticketSeq}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => { fakeTimers = installFakeTimers(w); },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-tkt"]').click();
+    await settle();
+    await settle();
+    // Initial network error enters normal 1 s backoff rather than halting at error.
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connecting…');
+    assert.equal(sockets.length, 0);
+    const t1 = fakeTimers.timers.find((t) => !t.cleared && !t.ran);
+    assert.equal(t1.ms, 1000);
+    fakeTimers.flush(1000);
+    await settle();
+    await settle();
+    // 502 retries with 2 s exponential backoff.
+    const t2 = fakeTimers.timers.find((t) => !t.cleared && !t.ran);
+    assert.equal(t2.ms, 2000);
+    fakeTimers.flush(2000);
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 1);
+    assert.deepEqual([...sockets[0].protocols], ['conveyor-term-v1', 'conveyor-ticket-tok-tkt-3']);
+    sockets[0].open();
+
+    // 1008 locks and refuses reconnect even after online fires.
+    sockets[0].close(1008, 'terminal grant invalid');
+    assert.equal(doc.getElementById('sbar-lock').textContent, 'Locked');
+    assert.equal(doc.getElementById('btn-unlock-reconnect').hidden, false);
+    w.dispatchEvent(new w.Event('online'));
+    fakeTimers.flush(8000);
+    await settle();
+    assert.equal(ticketSeq, 3);
+    assert.equal(sockets.length, 1);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (E1, #4501, D2): forceReconnectEntry painted a background connected tab as connecting
+// (.dot-warn) and bumped reconnectAttempts before connectSession cancelled it to idle without re-rendering,
+// leaving stale chrome and causing a later manual switch to retry non-transient 500 ticket errors.
+test('missed wake pong on a connected background tab closes it to idle without bumping reconnectAttempts', async () => {
+  const sessions = [
+    { id: 's-bg', kind: 'shell-local', repo: 'api', label: 'bg' },
+    { id: 's-fg', kind: 'shell-local', repo: 'api', label: 'fg' },
+  ];
+  const ticketCalls = [];
+  let failBgTicket = false;
+  let fakeTimers;
+  const page = await bootTerminalPage({
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        ticketCalls.push(body.sessionId);
+        if (body.sessionId === 's-bg' && failBgTicket) return jsonResp('ticket boom', 500);
+        return jsonResp({ ticket: `tok-${body.sessionId}-${ticketCalls.length}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup: (w) => {
+      fakeTimers = installFakeTimers(w);
+      Object.defineProperty(w.document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-bg"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    // Switch to s-fg in single-pane mode; s-bg stays connected in the background.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-fg"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    assert.equal(sockets[0].readyState, 1);
+
+    // Wake pings both tabs; only foreground s-fg replies with pong.
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    assert.deepEqual(JSON.parse(sockets[0].sent.at(-1)), { type: 'ping' });
+    assert.deepEqual(JSON.parse(sockets[1].sent.at(-1)), { type: 'ping' });
+    sockets[1].receive('{"type":"pong"}');
+
+    fakeTimers.flush(2000);
+    await settle();
+    await settle();
+
+    // Background tab closes cleanly to idle with no reconnect ticket or stale .dot-warn chrome.
+    assert.equal(sockets[0].readyState, 3);
+    assert.equal(sockets[1].readyState, 1);
+    assert.equal(sockets.length, 2);
+    assert.deepEqual(ticketCalls, ['s-bg', 's-fg']);
+    const bgRow = doc.querySelector('#srail-list .sitem[data-session-id="s-bg"]');
+    const bgTab = doc.querySelector('.gtab[data-session-id="s-bg"]');
+    assert.equal(bgRow.querySelector('.dot').className, 'dot dot-muted');
+    assert.equal(bgRow.querySelector('.sitem-sub').textContent, 'Login shell');
+    assert.equal(bgTab.querySelector('.dot').className, 'dot dot-muted');
+
+    // Switching back to s-bg treats a 500 ticket error as non-transient initial failure (no backoff retry).
+    failBgTicket = true;
+    bgRow.querySelector('.sitem-sel').click();
+    await settle();
+    await settle();
+    assert.deepEqual(ticketCalls, ['s-bg', 's-fg', 's-bg']);
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Error');
+    const pendingRetry = fakeTimers.timers.find((t) => !t.cleared && !t.ran);
+    assert.equal(pendingRetry, undefined);
   } finally {
     page.close();
   }

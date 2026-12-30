@@ -6,7 +6,7 @@
 (() => {
   'use strict';
 
-  const { WS_PROTO, WS_TICKET_PREFIX, wsUrlForSession, cancelPendingConnect } = window.DASH_TERM_WS;
+  const { wsUrlForSession, cancelPendingConnect } = window.DASH_TERM_WS;
   const { setEntryStatus, switchActive } = window.DASH_TERM_STATE;
   const { parseOpenParam } = window.DASH_TERM_CHROME;
 
@@ -38,6 +38,24 @@
   const { loadTerms, invalidate, lock, syncPolling } = window.DASH_TERM_STATUS.watchTerms(
     state, fetchJson, readTerms, rows => termChrome.updateActivity(rows), () => termChrome.syncNotice(),
   );
+  const wsCtx = {
+    state,
+    actions: {
+      isEntryVisible,
+      sendWsJson: window.DASH_TERM_WS.sendWsJson,
+      handleWsMessage: (entry, ev) => termUi.handleWsMessage(entry, ev),
+      reconcileClosedSession: (entry) => termUi.reconcileClosedSession(entry),
+      restoreLastingError,
+      clearExternalNotice,
+      setEntryError,
+      renderChrome,
+      fitAndResize,
+      focusEntry,
+      lock,
+      postJson,
+      onBinaryBytes: (n) => { counts.bytes += n; },
+    },
+  };
 
   function setText(el, text) { if (el) el.textContent = text; }
 
@@ -212,8 +230,10 @@
     counts.fits += 1;
     const dims = entry.adapter.fit();
     if (!dims || !dims.cols || !dims.rows) return;
-    entry.cols = dims.cols;
-    entry.rows = dims.rows;
+    const clamped = window.DASH_TERM_WS.clampWsDims(dims.cols, dims.rows);
+    if (!clamped) return;
+    entry.cols = clamped.cols;
+    entry.rows = clamped.rows;
     if (!entry.lastResize || entry.lastResize.cols !== entry.cols || entry.lastResize.rows !== entry.rows) {
       const resize = { type: 'resize', cols: entry.cols, rows: entry.rows };
       if (window.DASH_TERM_WS.sendWsJson(entry, resize)) {
@@ -254,6 +274,7 @@
       adapter: null, mountPromise: null, connectPromise: null, disposed: false,
       ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null, progress: null, progressUnsub: null, programStatusUnsub: null, blurUnsub: null,
       exitOutputLoaded: false, hasOutput: false, exitStatus: null, programStatus: null, connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
+      lastCloseCode: null, probeTimer: null,
       pendingAckBytes: 0, ackTimer: null,
     };
     state.tabs.set(session.id, entry);
@@ -351,114 +372,12 @@
     mountAndConnectEntry(entry);
   }
 
-  function canContinueConnect(entry) {
-    if (state.unloading || !state.unlocked || entry.ws || entry.status !== 'connecting') return false;
-    if (isEntryVisible(entry)) return true;
-    cancelPendingConnect(entry);
-    return false;
-  }
-
   function scheduleReconnect(entry) {
-    if (!canContinueConnect(entry)) return;
-    window.DASH_TERM_WS.clearReconnectTimer(entry);
-    const delay = window.DASH_TERM_UI.reconnectDelayMs(entry.reconnectAttempts);
-    entry.reconnectTimer = window.setTimeout(() => {
-      entry.reconnectTimer = null;
-      if (canContinueConnect(entry)) connectSession(entry);
-    }, delay);
-  }
-
-  function attachWsEvents(entry, ws) {
-    ws.addEventListener('open', () => {
-      if (entry.ws !== ws) return;
-      entry.lastResize = null;
-      window.DASH_TERM_WS.clearReconnectTimer(entry);
-      setEntryStatus(entry, 'connected');
-      clearExternalNotice(entry.id);
-      renderChrome();
-      fitAndResize(entry);
-      if (!state.openModal && entry.id === state.activeId && entry.adapter) {
-        focusEntry(entry);
-      }
-    });
-    ws.addEventListener('message', (ev) => {
-      if (entry.ws !== ws) return;
-      if (typeof ev.data !== 'string') counts.bytes += ev.data.byteLength;
-      termUi.handleWsMessage(entry, ev);
-    });
-    ws.addEventListener('close', (ev) => {
-      if (entry.ws !== ws) return;
-      entry.ws = null;
-      entry.progress = null;
-      entry.programStatus = null;
-      window.DASH_TERM_WS.clearReconnectTimer(entry);
-      window.DASH_TERM_WS.clearPendingAck(entry);
-      if (state.unloading) return;
-      if (ev && ev.code === 1008) {
-        lock();
-        setEntryStatus(entry, 'disconnected');
-        clearExternalNotice(entry.id);
-        renderChrome();
-        return;
-      }
-      entry.reconnectAttempts += 1;
-      setEntryStatus(entry, state.unlocked ? 'connecting' : 'disconnected');
-      clearExternalNotice(entry.id);
-      renderChrome();
-      if (entry.status === 'connecting') termUi.reconcileClosedSession(entry);
-    });
-    ws.addEventListener('error', () => {
-      if (entry.ws !== ws || state.unloading) return;
-      window.DASH_TERM_WS.clearReconnectTimer(entry);
-      setEntryError(entry, 'Terminal WebSocket connection failed.');
-      renderChrome();
-    });
-  }
-
-  async function runConnectSession(entry) {
-    const seq = (entry.connectSeq += 1);
-    const current = () => seq === entry.connectSeq && canContinueConnect(entry);
-    setEntryStatus(entry, 'connecting');
-    restoreLastingError();
-    renderChrome();
-    let ticketData;
-    try {
-      ticketData = await postJson('/api/terms/ticket', { sessionId: entry.id });
-    } catch (err) {
-      if (!current()) return;
-      const status = err && err.status;
-      if (status !== 401 && status !== 403 && status !== 404 && entry.reconnectAttempts > 0) {
-        entry.reconnectAttempts += 1;
-        scheduleReconnect(entry);
-        return;
-      }
-      setEntryError(entry, err && err.message ? err.message : 'Could not open terminal ticket.');
-      renderChrome();
-      return;
-    }
-    if (!current()) return;
-    if (!ticketData || !ticketData.ticket) {
-      setEntryError(entry, 'Server returned no terminal ticket.');
-      renderChrome();
-      return;
-    }
-    const ws = new window.WebSocket(
-      wsUrlForSession(entry.id, window.location),
-      [WS_PROTO, WS_TICKET_PREFIX + ticketData.ticket],
-    );
-    ws.binaryType = 'arraybuffer';
-    entry.ws = ws;
-    attachWsEvents(entry, ws);
+    return window.DASH_TERM_WS.scheduleReconnect(wsCtx, entry);
   }
 
   function connectSession(entry) {
-    if (entry.disposed || entry.ws) return Promise.resolve();
-    if (entry.connectPromise) return entry.connectPromise;
-    const promise = runConnectSession(entry).finally(() => {
-      if (entry.connectPromise === promise) entry.connectPromise = null;
-    });
-    entry.connectPromise = promise;
-    return promise;
+    return window.DASH_TERM_WS.connectSession(wsCtx, entry);
   }
 
   function disconnectEntry(entry) {
@@ -478,6 +397,7 @@
     if (!entry || entry.disposed) return Promise.resolve();
     window.DASH_TERM_WS.clearReconnectTimer(entry);
     entry.reconnectAttempts = 0;
+    entry.lastCloseCode = null;
     if (entry.status === 'error') window.DASH_TERM_WS.closeEntryWs(entry);
     return entry.adapter ? connectSession(entry) : mountAndConnectEntry(entry);
   }
@@ -891,11 +811,13 @@
     });
     termChrome.watchTheme();
     termChrome.watchFonts(() => fitVisibleEntries());
+    const stopWake = window.DASH_TERM_WS.watchWakeEvents(wsCtx);
     window.addEventListener('message', termChrome.handleParentMessage);
     window.addEventListener('pagehide', () => {
       state.unloading = true;
       syncPolling();
       stopViewport();
+      stopWake();
       closeAllTabs();
     });
   }
