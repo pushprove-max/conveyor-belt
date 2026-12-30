@@ -436,6 +436,12 @@ shows the host name, **remote** or **local**.
   it in one tap.
 - Chat keeps each pane scrolled to the bottom across streaming updates and image loads. Scrolling up detaches
   tail-follow and shows a floating **↓ Latest** button; select **↓ Latest** or scroll back down to resume following.
+- Chat opens with the newest 200 events. Scrolling within one screen of the top loads the previous 200 events while
+  keeping the top visible message in place. That quiet line says `Loading older messages` while a page loads, `Could not
+  load older messages` with **Try again** if a load fails, and `Start of the session` at the start.
+- A session with no transcript shows `No conversation yet` and `Messages show here when the agent starts.` A shell with
+  no agent shows `This session has no agent. Use the terminal view.` with **Open Terminal**. Other errors keep their
+  own text.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider. Drag the divider between the
   panes to resize them; the terminal sends one resize when you release the pointer. Focus the divider and press arrow
   keys to move it in 5% steps, or press `Home` or double-click the divider to reset to 50/50. Select **Rows ⇅** or

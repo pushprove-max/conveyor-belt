@@ -60,7 +60,7 @@ def _remote_prompt_capture_snippet(q_sock, q_target, prompt_fmt):
     )
 
 
-def term_host_capture_chat(session_id, *, cursor=None, tail=False):
+def term_host_capture_chat(session_id, *, cursor=None, tail=False, before=None):
     """Read normalized chat transcript and active pane prompt from a remote session in one isolated SSH call."""
     import dashboard_server_term_chat as _term_chat
     import dashboard_server_term_chat_io as _io
@@ -78,11 +78,11 @@ def term_host_capture_chat(session_id, *, cursor=None, tail=False):
     prompt_fmt = _prompt.TERM_CHAT_PROMPT_META_FMT
     import dashboard_server_base as _base
     foreman_roots = _term_chat._allowed_foreman_roots(remote=True)
-    opts_json = json.dumps(
-        {'sessionId': session_id, 'cursor': cursor, 'tail': bool(tail), 'foremanRoots': foreman_roots,
-         'maxMediaBytes': _base.TERM_MEDIA_MAX_BYTES},
-        separators=(',', ':'),
-    )
+    opts = {'sessionId': session_id, 'cursor': cursor, 'tail': bool(tail), 'foremanRoots': foreman_roots,
+            'maxMediaBytes': _base.TERM_MEDIA_MAX_BYTES}
+    if before is not None:
+        opts['before'] = before
+    opts_json = json.dumps(opts, separators=(',', ':'))
     q_sock = shlex.quote(remote_sock)
     q_target = shlex.quote('=' + raw_sid + ':')
     remote_cmd = (
@@ -114,9 +114,12 @@ def term_host_capture_chat(session_id, *, cursor=None, tail=False):
         err = data.get('error')
         msg = str(data.get('message') or 'could not read remote chat transcript')
         if err == 'not-found':
-            raise refuse(msg, 404, 'not-found')
+            reason = 'not-found' if msg == 'terminal session not found' else 'no-transcript'
+            raise refuse(msg, 404, reason)
         if 'outside allowed roots' in msg or 'symlink' in msg or 'not a regular file' in msg:
             raise refuse(msg, 403, 'invalid-path')
+        if msg == 'chat transcript is not supported for this session':
+            raise refuse(msg, 400, 'chat-unsupported')
         raise refuse(msg, 400, 'bad-transcript')
     pinfo = _unpack_prompt_info(prompt_raw, _prompt)
     pmeta = _prompt.parse_prompt_meta(pinfo['pmeta'])

@@ -716,9 +716,9 @@ def _term_host_chat_ops(session_id):
     return _host_chat._term_host_chat_ops(session_id)
 
 
-def term_host_capture_chat(session_id, *, cursor=None, tail=False):
+def term_host_capture_chat(session_id, *, cursor=None, tail=False, before=None):
     import dashboard_server_term_host_chat as _host_chat
-    return _host_chat.term_host_capture_chat(session_id, cursor=cursor, tail=tail)
+    return _host_chat.term_host_capture_chat(session_id, cursor=cursor, tail=tail, before=before)
 
 
 def term_host_capture_chat_media(session_id, ref):

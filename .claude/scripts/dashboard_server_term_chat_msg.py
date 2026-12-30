@@ -358,28 +358,313 @@ def _truncate_single_event(ev, budget):
             'rev': out.get('rev', 1), 'role': out.get('role', 'system'), 'ts': out.get('ts'), 'text': ''}
 
 
-def _cap_chat_response(envelope, events, max_bytes=TERM_CHAT_MAX_BYTES):
+def _cap_chat_response(envelope, events, max_bytes=TERM_CHAT_MAX_BYTES, make_before=None):
     """Drop oldest events (or trim a single oversized event) so serialized JSON stays within max_bytes."""
     dumps = json.dumps
-    base = dict(envelope, truncated=False, events=[])
+    base = dict(envelope, truncated=False,
+                hasMore=bool(envelope.get('hasMore', False)),
+                beforeCursor=envelope.get('beforeCursor'),
+                events=[])
     full = dict(base, events=events)
     if len(dumps(full, separators=(',', ':')).encode('utf-8')) <= max_bytes:
         return full
     base['truncated'] = True
-    budget = max(0, max_bytes - len(dumps(base, separators=(',', ':')).encode('utf-8')))
+    if make_before is not None and len(events) > 1:
+        est = dict(base, hasMore=True, beforeCursor=make_before(0))
+        overhead = len(dumps(est, separators=(',', ':')).encode('utf-8')) + 24
+    else:
+        overhead = len(dumps(base, separators=(',', ':')).encode('utf-8'))
+    budget = max(0, max_bytes - overhead)
     kept_rev, total = [], 0
     for idx in range(len(events) - 1, -1, -1):
         ev = events[idx]
         cost = len(dumps(ev, separators=(',', ':')).encode('utf-8')) + (1 if kept_rev else 0)
         if total + cost > budget:
-            if not kept_rev:
-                kept_rev.append(_truncate_single_event(ev, budget))
             break
         kept_rev.append(ev)
         total += cost
-    kept_rev.reverse()
-    base['events'] = kept_rev
+    if not kept_rev:
+        cut_idx = len(events) - 1
+        if cut_idx > 0 and make_before is not None:
+            base['hasMore'] = True
+            base['beforeCursor'] = make_before(cut_idx)
+        exact_budget = max(0, max_bytes - len(dumps(base, separators=(',', ':')).encode('utf-8')))
+        base['events'] = [_truncate_single_event(events[-1], exact_budget)]
+        return base
+    while kept_rev:
+        cut_idx = len(events) - len(kept_rev)
+        if cut_idx > 0 and make_before is not None:
+            base['hasMore'] = True
+            base['beforeCursor'] = make_before(cut_idx)
+        else:
+            base['hasMore'] = bool(envelope.get('hasMore', False))
+            base['beforeCursor'] = envelope.get('beforeCursor')
+        cand = dict(base, events=kept_rev[::-1])
+        if len(dumps(cand, separators=(',', ':')).encode('utf-8')) <= max_bytes:
+            return cand
+        if len(kept_rev) == 1:
+            exact_budget = max(0, max_bytes - len(dumps(base, separators=(',', ':')).encode('utf-8')))
+            base['events'] = [_truncate_single_event(events[-1], exact_budget)]
+            return base
+        kept_rev.pop()
+    base['events'] = []
     return base
+
+
+def _scan_jsonl_complete_eof(fd, size):
+    """Return byte offset immediately after the last newline in fd[0:size], or 0 if none."""
+    scan_end = size
+    while scan_end > 0:
+        scan_start = max(0, scan_end - 65536)
+        os.lseek(fd, scan_start, os.SEEK_SET)
+        chunk = os.read(fd, scan_end - scan_start)
+        if not chunk:
+            break
+        nl = chunk.rfind(b'\n')
+        if nl != -1:
+            return scan_start + nl + 1
+        scan_end = scan_start
+    return 0
+
+
+def _read_jsonl_line(fd, line_start, line_end, max_line_bytes, strip_fn):
+    """Read one complete line [line_start, line_end), stripping oversized image data when possible."""
+    full_len = line_end - line_start
+    if full_len > max_line_bytes:
+        stripped = strip_fn(fd, line_start, line_end - 1, max_line_bytes) if strip_fn is not None else None
+        if stripped is not None:
+            return True, (line_start, stripped)
+        return False, (line_start, full_len)
+    os.lseek(fd, line_start, os.SEEK_SET)
+    chunks = []
+    remaining = full_len
+    while remaining > 0:
+        chunk = os.read(fd, min(65536, remaining))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return True, (line_start, b''.join(chunks))
+
+
+def _read_jsonl_lines_before(fd, end_off, min_lines, max_line_bytes, strip_fn):
+    """Scan backward from complete newline boundary end_off and return up to min_lines lines."""
+    if end_off <= 0 or min_lines <= 0:
+        return [], [], {}, end_off
+    bounds = []
+    cur_line_end = end_off
+    scan_end = end_off - 1
+    while scan_end > 0 and len(bounds) < min_lines:
+        scan_start = max(0, scan_end - 65536)
+        os.lseek(fd, scan_start, os.SEEK_SET)
+        chunk = os.read(fd, scan_end - scan_start)
+        if not chunk:
+            break
+        idx = len(chunk)
+        while idx > 0 and len(bounds) < min_lines:
+            nl = chunk.rfind(b'\n', 0, idx)
+            if nl == -1:
+                break
+            abs_pos = scan_start + nl
+            bounds.append((abs_pos + 1, cur_line_end))
+            cur_line_end = abs_pos + 1
+            idx = nl
+        scan_end = scan_start
+    if len(bounds) < min_lines and cur_line_end > 0:
+        bounds.append((0, cur_line_end))
+    bounds.reverse()
+    records, oversized, line_ends = [], [], {}
+    for ls, le in bounds:
+        ok, item = _read_jsonl_line(fd, ls, le, max_line_bytes, strip_fn)
+        line_ends[ls] = le
+        if ok:
+            records.append(item)
+        else:
+            oversized.append(item)
+    return records, oversized, line_ends, bounds[0][0] if bounds else end_off
+
+
+def _flush_oversized_events(events, over_pairs, over_idx, origins, before_start=None):
+    """Append oversized-record notices whose byte offset precedes before_start (or all if None)."""
+    while over_idx < len(over_pairs) and (before_start is None or over_pairs[over_idx][0] < before_start):
+        ostart, ev = over_pairs[over_idx]
+        events.append(ev)
+        if origins is not None:
+            origins[id(ev)] = [ostart, ostart]
+        over_idx += 1
+    return over_idx
+
+
+def _mark_new_origins(events, origins, start):
+    """Map newly appended event objects to [first_start, last_start] source offset or seq."""
+    if origins is None:
+        return
+    for ev in reversed(events):
+        eid = id(ev)
+        if eid in origins:
+            break
+        origins[eid] = [start, start]
+
+
+def _touch_origin(origins, ev, start):
+    """Extend an existing event's latest source line offset or seq and return ev."""
+    if origins is not None and ev is not None:
+        pair = origins.get(id(ev))
+        if pair is not None and start > pair[1]:
+            pair[1] = start
+    return ev
+
+
+def _before_cutoff(events, origins, cut_idx, end_of, prev_end, prev_skip):
+    """Compute exclusive (end, skip) cutoff preserving updates to events[:cut_idx]."""
+    first_start = origins[id(events[cut_idx])][0]
+    if cut_idx > 0:
+        last_end = max(end_of(origins[id(ev)][1]) for ev in events[:cut_idx])
+        if last_end > first_start:
+            k_kept = sum(1 for ev in events[cut_idx:] if origins[id(ev)][0] < last_end)
+            skip = k_kept + (prev_skip if last_end == prev_end else 0)
+            return last_end, skip
+    return first_start, 0
+
+
+def _jsonl_before_payload(base_cur, line_ends, events, origins, cut_idx, prev_end_off, prev_skip):
+    """Build a before-cursor payload for cutting events[:cut_idx] out of a JSONL window."""
+    end_off, skip = _before_cutoff(events, origins, cut_idx, lambda s: line_ends[s], prev_end_off, prev_skip)
+    return dict(base_cur, b=1, off=end_off, skip=skip)
+
+
+def _valid_file_cursor(fd, st, cur, source, file_id, head_hash_fn, *, is_before=False):
+    if cur is None or bool(cur.get('b')) != is_before:
+        return False
+    head_len = cur.get('hl')
+    if is_before:
+        skip = cur.get('skip', 0)
+        if type(skip) is not int or skip < 0:
+            return False
+    return (
+        cur.get('s') == source and cur.get('id') == file_id
+        and type(cur.get('dev')) is int and cur['dev'] == st.st_dev
+        and type(cur.get('ino')) is int and cur['ino'] == st.st_ino
+        and type(cur.get('off')) is int and 0 <= cur['off'] <= st.st_size
+        and type(head_len) is int and 0 <= head_len <= st.st_size
+        and isinstance(cur.get('head'), str)
+        and head_hash_fn(fd, head_len) == cur['head']
+    )
+
+
+def _read_jsonl_forward(fd, st, offset, max_line_bytes, strip_fn):
+    os.lseek(fd, offset, os.SEEK_SET)
+    records, oversized, line_ends = [], [], {}
+    pos = line_start = offset
+    pending = b''
+    skipping, skip_len = False, 0
+    while pos < st.st_size:
+        chunk = os.read(fd, min(65536, st.st_size - pos))
+        if not chunk:
+            break
+        pos += len(chunk)
+        idx = 0
+        while idx < len(chunk):
+            nl = chunk.find(b'\n', idx)
+            if nl == -1:
+                seg = chunk[idx:]
+                if skipping:
+                    skip_len += len(seg)
+                elif len(pending) + len(seg) > max_line_bytes:
+                    skipping, skip_len, pending = True, len(pending) + len(seg), b''
+                else:
+                    pending += seg
+                idx = len(chunk)
+            else:
+                seg = chunk[idx:nl + 1]
+                line_end = pos - (len(chunk) - (nl + 1))
+                line_ends[line_start] = line_end
+                if skipping or len(pending) + len(seg) > max_line_bytes:
+                    full_len = (skip_len if skipping else len(pending)) + len(seg)
+                    stripped = strip_fn(fd, line_start, line_end - 1, max_line_bytes) if strip_fn is not None else None
+                    if stripped is not None:
+                        records.append((line_start, stripped))
+                    else:
+                        oversized.append((line_start, full_len))
+                    os.lseek(fd, pos, os.SEEK_SET)
+                    skipping, skip_len, pending = False, 0, b''
+                else:
+                    records.append((line_start, pending + seg))
+                    pending = b''
+                line_start = line_end
+                idx = nl + 1
+    return records, oversized, line_ends, line_start
+
+
+def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_tok, tail, before_tok, *,
+                     max_bytes, max_line_bytes, head_bytes, tail_events,
+                     strip_fn, encode_fn, decode_fn, head_hash_fn, header_check=None):
+    fd, st = open_validated_regular(tpath, roots)
+    try:
+        new_hl = min(st.st_size, head_bytes)
+        base_cur = {'v': 1, 's': source, 'id': file_id, 'dev': st.st_dev, 'ino': st.st_ino,
+                    'hl': new_hl, 'head': head_hash_fn(fd, new_hl)}
+        reset, mode, end_off, prev_skip = False, 'live', 0, 0
+        if before_tok is not None:
+            cur = decode_fn(before_tok)
+            if _valid_file_cursor(fd, st, cur, source, file_id, head_hash_fn, is_before=True):
+                mode, end_off, prev_skip = 'before', cur['off'], cur.get('skip', 0)
+            else:
+                reset, mode = True, 'tail'
+        elif cursor_tok is not None:
+            cur = decode_fn(cursor_tok)
+            if _valid_file_cursor(fd, st, cur, source, file_id, head_hash_fn, is_before=False):
+                records, oversized, _, line_start = _read_jsonl_forward(fd, st, cur['off'], max_line_bytes, strip_fn)
+                events = norm_fn(records, oversized, None)
+                live_cur = encode_fn(dict(base_cur, off=line_start))
+                return _cap_chat_response(dict(envelope, cursor=live_cur, reset=False), events, max_bytes=max_bytes)
+            reset, mode = True, 'tail'
+        elif tail:
+            mode = 'tail'
+        else:
+            records, oversized, line_ends, line_start = _read_jsonl_forward(fd, st, 0, max_line_bytes, strip_fn)
+            origins = {}
+            events = norm_fn(records, oversized, origins)
+            live_cur = encode_fn(dict(base_cur, off=line_start))
+            mk_b = (lambda ci: encode_fn(_jsonl_before_payload(base_cur, line_ends, events, origins, ci, 0, 0))) if events else None
+            return _cap_chat_response(dict(envelope, cursor=live_cur, reset=False), events,
+                                      max_bytes=max_bytes, make_before=mk_b)
+        if mode == 'tail':
+            end_off = _scan_jsonl_complete_eof(fd, st.st_size)
+            live_cur = encode_fn(dict(base_cur, off=end_off))
+        else:
+            live_cur = ''
+        win_end, win_recs, win_over, line_ends = end_off, [], [], {}
+        batch = max(tail_events + 1, 250)
+        events, origins = [], {}
+        while True:
+            recs, over, le_map, next_start = _read_jsonl_lines_before(fd, win_end, batch, max_line_bytes, strip_fn)
+            win_recs = recs + win_recs
+            win_over = over + win_over
+            line_ends.update(le_map)
+            win_end = next_start
+            if header_check is not None and win_end > 0:
+                header_check(fd)
+            origins = {}
+            events = norm_fn(win_recs, win_over, origins)
+            if prev_skip > 0:
+                events = events[:-prev_skip] if prev_skip < len(events) else []
+            if len(events) > tail_events or win_end == 0:
+                break
+            batch = min(batch * 2, 4096)
+        base_cut = max(0, len(events) - tail_events)
+        has_more = base_cut > 0 or win_end > 0
+        kept = events[base_cut:]
+        mk_b = (lambda ci: encode_fn(_jsonl_before_payload(
+            base_cur, line_ends, events, origins, base_cut + ci, end_off, prev_skip,
+        ))) if kept else None
+        bc = mk_b(0) if (has_more and mk_b) else None
+        return _cap_chat_response(
+            dict(envelope, cursor=live_cur, reset=reset, hasMore=has_more, beforeCursor=bc),
+            kept, max_bytes=max_bytes, make_before=mk_b,
+        )
+    finally:
+        os.close(fd)
 
 
 def _default_agy_roots(home, now):

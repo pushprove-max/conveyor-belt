@@ -2177,6 +2177,22 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   color: var(--chrome-muted);
   font-size: 12.5px;
   padding: 12px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.chat-empty-title {
+  color: var(--chrome-ink, inherit);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.chat-empty-sub {
+  color: var(--chrome-muted);
+  font-size: 12.5px;
+}
+.chat-empty-btn {
+  margin-top: 4px;
 }
 .chat-ububble {
   align-self: flex-end;
@@ -2668,6 +2684,16 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   content: "";
   flex: 1;
   border-top: 1px solid var(--chrome-border);
+}
+.chat-page-status {
+  padding: 6px 0;
+}
+.chat-page-status.is-error {
+  color: var(--bad);
+}
+.chat-page-retry {
+  padding: 2px 8px;
+  font-size: 11.5px;
 }
 .chat-lightbox[hidden] {
   display: none;

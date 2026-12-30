@@ -148,6 +148,7 @@
       const text = await readErrorText(res, `Request failed (${res.status})`);
       const err = new Error(text);
       err.status = res.status;
+      err.reason = res.headers && typeof res.headers.get === 'function' ? (res.headers.get('X-Chat-Error-Reason') || '') : '';
       throw err;
     }
     return res.json();

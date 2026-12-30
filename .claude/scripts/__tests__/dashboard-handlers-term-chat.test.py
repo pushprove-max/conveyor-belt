@@ -441,7 +441,7 @@ class TerminalChatTests(unittest.TestCase):
             str(tpath), roots, 'claude', 's1', None, False, max_line_bytes=100,
         )
         evs = ds._term_chat._normalize_claude(records, oversized)
-        self.assertEqual([(e['kind'], e.get('metaType')) for e in evs], [('assistant', None), ('meta', 'oversized')])
+        self.assertEqual([(e['kind'], e.get('metaType')) for e in evs], [('meta', 'oversized'), ('assistant', None)])
 
         # 4 MiB response cap (exercised via max_bytes bound and confirmed default is 4 MiB).
         self.assertEqual(ds._term_chat.TERM_CHAT_MAX_BYTES, 4 * 1024 * 1024)

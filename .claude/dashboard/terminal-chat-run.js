@@ -333,6 +333,7 @@
     );
     if (!visible.length) return doc.createDocumentFragment();
     const wrap = h(doc, 'div', 'chat-run');
+    if (visible[0] && visible[0].id) wrap.dataset.evId = visible[0].id;
     const completed = [];
     const active = [];
     for (const ev of visible) {
@@ -378,7 +379,10 @@
     const detail = typeof ev.detail === 'string' ? ev.detail.trim() : '';
     if (detail) {
       const fold = h(doc, 'details', 'chat-fold chat-meta-fold');
-      if (ev.id) fold.dataset.foldKey = ev.id;
+      if (ev.id) {
+        fold.dataset.foldKey = ev.id;
+        fold.dataset.evId = ev.id;
+      }
       if (opts.openKeys && ev.id && opts.openKeys.has(ev.id)) fold.open = true;
       fold.append(h(doc, 'summary', 'chat-fold-sum', text));
       const body = h(doc, 'div', 'chat-fold-body');
@@ -386,7 +390,9 @@
       fold.append(body);
       return fold;
     }
-    return h(doc, 'div', 'chat-meta', text);
+    const el = h(doc, 'div', 'chat-meta', text);
+    if (ev.id) el.dataset.evId = ev.id;
+    return el;
   }
 
   function attachImageRefs(list) {
@@ -425,6 +431,105 @@
     return out;
   }
 
+  function classifyChatError(err) {
+    const reason = err && typeof err.reason === 'string' ? err.reason : '';
+    if (reason === 'no-transcript' || reason === 'chat-unsupported') return reason;
+    const status = err && Number.isInteger(err.status) ? err.status : 0;
+    const msg = err && typeof err.message === 'string' ? err.message.trim() : '';
+    if (status === 404 && /(?:transcript not found|missing (?:claude|opencode) session id|foreman directory not bound)/i.test(msg)) {
+      return 'no-transcript';
+    }
+    if (status === 400 && /^chat transcript is not supported for this session$/i.test(msg)) {
+      return 'chat-unsupported';
+    }
+    return null;
+  }
+
+  function buildPageStatusEl(doc, chat, onRetry) {
+    if (!chat || !chat.loadedOnce || !chat.events.length) return null;
+    if (chat.olderLoading) {
+      return h(doc, 'div', 'chat-meta chat-page-status is-loading', 'Loading older messages');
+    }
+    if (chat.olderError) {
+      const el = h(doc, 'div', 'chat-meta chat-page-status is-error');
+      const btn = h(doc, 'button', 'tbtn chat-page-retry', 'Try again');
+      btn.type = 'button';
+      btn.addEventListener('click', onRetry);
+      el.append(h(doc, 'span', '', 'Could not load older messages'), btn);
+      return el;
+    }
+    if (chat.hasMore === false) {
+      return h(doc, 'div', 'chat-meta chat-page-status is-start', 'Start of the session');
+    }
+    return null;
+  }
+
+  function findChildByEvId(stream, evId) {
+    for (const el of stream.children) {
+      if (el && el.dataset && el.dataset.evId === evId) return el;
+    }
+    return null;
+  }
+
+  function captureScrollAnchor(stream) {
+    if (!stream) return null;
+    const sRect = typeof stream.getBoundingClientRect === 'function'
+      ? stream.getBoundingClientRect()
+      : { top: 0, bottom: 0, height: 0 };
+    let hasRects = false;
+    let evId = null;
+    let offset = 0;
+    for (const el of stream.children) {
+      if (!el || !el.dataset || !el.dataset.evId) continue;
+      const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+      if (r && (r.top !== 0 || r.bottom !== 0 || r.height !== 0)) {
+        hasRects = true;
+        if (r.bottom > sRect.top) {
+          evId = el.dataset.evId;
+          offset = r.top - sRect.top;
+          break;
+        }
+      }
+    }
+    return {
+      evId,
+      offset,
+      hasRects: Boolean(hasRects && evId),
+      prevScrollTop: stream.scrollTop,
+      prevScrollHeight: stream.scrollHeight,
+    };
+  }
+
+  function restoreScrollAnchor(stream, anchor) {
+    const target = anchor.hasRects && anchor.evId ? findChildByEvId(stream, anchor.evId) : null;
+    if (target && typeof target.getBoundingClientRect === 'function' && typeof stream.getBoundingClientRect === 'function') {
+      const newTop = target.getBoundingClientRect().top - stream.getBoundingClientRect().top;
+      stream.scrollTop = stream.scrollTop + (newTop - anchor.offset);
+    } else {
+      stream.scrollTop = anchor.prevScrollTop + (stream.scrollHeight - anchor.prevScrollHeight);
+    }
+  }
+
+  function buildEmptyEl(doc, chat, onOpenTerminal) {
+    const empty = h(doc, 'div', 'chat-empty');
+    if (!chat.loadedOnce) {
+      empty.textContent = 'Loading transcript…';
+      return empty;
+    }
+    if (chat.emptyReason === 'chat-unsupported') {
+      const btn = h(doc, 'button', 'tbtn chat-empty-btn', 'Open Terminal');
+      btn.type = 'button';
+      btn.addEventListener('click', onOpenTerminal);
+      empty.append(h(doc, 'div', 'chat-empty-title', 'This session has no agent. Use the terminal view.'), btn);
+      return empty;
+    }
+    empty.append(
+      h(doc, 'div', 'chat-empty-title', 'No conversation yet'),
+      h(doc, 'div', 'chat-empty-sub', 'Messages show here when the agent starts.'),
+    );
+    return empty;
+  }
+
   window.DASH_TERM_CHAT_RUN = Object.freeze({
     parseDiffLines,
     buildDiffEl,
@@ -434,5 +539,10 @@
     renderThinking,
     renderMeta,
     attachImageRefs,
+    classifyChatError,
+    buildPageStatusEl,
+    captureScrollAnchor,
+    restoreScrollAnchor,
+    buildEmptyEl,
   });
 })();

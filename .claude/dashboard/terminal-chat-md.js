@@ -853,6 +853,7 @@
 
   function renderUserBubble(doc, ev, opts = {}) {
     const bubble = h(doc, 'article', 'chat-ububble');
+    if (ev && ev.id) bubble.dataset.evId = ev.id;
     const imgs = extractUploadedImages(ev);
     const files = extractAttachedFiles(ev);
     let text = String((ev && ev.text) || '');
@@ -886,6 +887,7 @@
 
   function renderAssistantBubble(doc, ev, opts = {}) {
     const box = h(doc, 'article', 'chat-abubble');
+    if (ev && ev.id) box.dataset.evId = ev.id;
     const imgs = Array.isArray(ev && ev.images) ? ev.images.filter((im) => im && im.ref) : [];
     if (imgs.length) {
       box.append(renderMediaPics(doc, imgs, Object.assign({}, opts, { className: 'chat-img-card' })));
@@ -934,6 +936,7 @@
         frag.append(renderUserBubble(doc, ev, opts));
       } else if (ev.kind === 'prompt') {
         const fold = h(doc, 'details', 'chat-fold chat-prompt');
+        if (ev.id) fold.dataset.evId = ev.id;
         fold.open = true;
         const heading = ev.tool === 'AskUserQuestion' ? 'Question' : `Prompt · ${ev.tool || 'input'}`;
         fold.append(h(doc, 'summary', 'chat-fold-sum', heading));

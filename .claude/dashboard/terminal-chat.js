@@ -222,6 +222,10 @@
       }
       chat.lastScrollTop = st;
       syncTailFollowUi(entry);
+      if (chat.loadedOnce && chat.hasMore && chat.beforeCursor && !chat.olderLoading && !chat.olderError
+          && st <= chat.stream.clientHeight) {
+        loadOlder(entry);
+      }
     }
 
     function refreshSoon(entry) {
@@ -373,6 +377,12 @@
         latestBtn,
         events: [],
         cursor: null,
+        hasMore: null,
+        beforeCursor: null,
+        olderLoading: false,
+        olderError: false,
+        olderSeq: 0,
+        emptyReason: null,
         pollTimer: null,
         pollSeq: 0,
         pollInFlight: false,
@@ -425,19 +435,43 @@
       return keys;
     }
 
-    function renderChat(entry) {
+    function chatRunApi() {
+      return window.DASH_TERM_CHAT_RUN;
+    }
+
+    function pageStatusElFor(entry) {
+      return chatRunApi().buildPageStatusEl(document, entry && entry.chat, () => {
+        if (!entry.chat) return;
+        entry.chat.olderError = false;
+        loadOlder(entry);
+      });
+    }
+
+    function syncPageStatusEl(entry) {
+      const chat = entry && entry.chat;
+      if (!chat || !chat.stream) return;
+      const cur = chat.stream.querySelector('.chat-page-status');
+      const next = pageStatusElFor(entry);
+      if (cur && next) cur.replaceWith(next);
+      else if (cur && !next) cur.remove();
+      else if (!cur && next) chat.stream.prepend(next);
+    }
+
+    function renderChat(entry, opts = {}) {
       const chat = ensureChatDom(entry);
       if (!chat) return;
       const openKeys = collectOpenFolds(chat);
       const prevScrollTop = chat.stream.scrollTop;
+      const anchor = opts.anchor || null;
       chat.stream.textContent = '';
       if (!chat.events.length) {
-        const empty = document.createElement('div');
-        empty.className = 'chat-empty';
-        empty.textContent = chat.loadedOnce ? 'No transcript messages yet.' : 'Loading transcript…';
-        chat.stream.append(empty);
+        chat.stream.append(chatRunApi().buildEmptyEl(
+          document, chat, () => setEntryMode(entry.id, 'terminal', { forceFocus: true }),
+        ));
         return;
       }
+      const statusEl = pageStatusElFor(entry);
+      if (statusEl) chat.stream.append(statusEl);
       const frag = window.DASH_TERM_CHAT_MD.renderEventGroups(document, chat.events, {
         sessionId: entry.id,
         onOpenLightbox: openLightbox,
@@ -448,7 +482,8 @@
         scrollToBottom(entry);
       } else {
         chat.programmaticScroll = true;
-        chat.stream.scrollTop = prevScrollTop;
+        if (anchor) chatRunApi().restoreScrollAnchor(chat.stream, anchor);
+        else chat.stream.scrollTop = prevScrollTop;
         chat.lastScrollTop = chat.stream.scrollTop;
         chat.programmaticScroll = false;
         syncTailFollowUi(entry);
@@ -464,6 +499,10 @@
       }
       chat.pollSeq += 1;
       chat.pollInFlight = false;
+      chat.olderSeq += 1;
+      const wasOlderLoading = chat.olderLoading;
+      chat.olderLoading = false;
+      if (wasOlderLoading) syncPageStatusEl(entry);
     }
 
     function canPoll(entry) {
@@ -485,13 +524,77 @@
       }, delay);
     }
 
+    async function loadOlder(entry) {
+      if (!canPoll(entry)) return;
+      const chat = ensureChatDom(entry);
+      if (!chat.hasMore || !chat.beforeCursor || chat.olderLoading) return;
+      const seq = (chat.olderSeq += 1);
+      chat.olderLoading = true;
+      chat.olderError = false;
+      syncPageStatusEl(entry);
+      const url = `/api/terms/${encodeURIComponent(entry.id)}/chat?before=${encodeURIComponent(chat.beforeCursor)}`;
+      let data;
+      try {
+        data = await actions.fetchJson(url);
+      } catch {
+        if (seq !== chat.olderSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return;
+        chat.olderLoading = false;
+        if (!state.unlocked || state.unloading) {
+          syncPageStatusEl(entry);
+          return;
+        }
+        chat.olderError = true;
+        syncPageStatusEl(entry);
+        return;
+      }
+      if (seq !== chat.olderSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return;
+      chat.olderLoading = false;
+      chat.olderError = false;
+      if (!state.unlocked || state.unloading) {
+        syncPageStatusEl(entry);
+        return;
+      }
+      if (data && typeof data === 'object') {
+        if (data.reset) {
+          chat.pollSeq += 1;
+          chat.pollInFlight = false;
+          chat.emptyReason = null;
+          chat.errBanner.hidden = true;
+          chat.errBanner.textContent = '';
+          if (chat.composer && typeof data.paneId === 'string' && data.paneId) {
+            chat.composer.paneId = data.paneId;
+          }
+          if (chat.openFolds) chat.openFolds.clear();
+          chat.events = Array.isArray(data.events) ? data.events.slice() : [];
+          if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
+          chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : null;
+          chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
+          chat.tailFollow = true;
+          renderChat(entry);
+          if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) {
+            promptDock.applyPrompt(entry, data.prompt);
+          }
+          if (composer) composer.syncAgentState(entry);
+          scheduleNextPoll(entry);
+          return;
+        }
+        const anchor = chatRunApi().captureScrollAnchor(chat.stream);
+        chat.events = mergeChatEvents(data.events, chat.events, false);
+        chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : false;
+        chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
+        chat.tailFollow = false;
+        renderChat(entry, { anchor });
+      }
+    }
+
     async function pollOnce(entry) {
       if (!canPoll(entry)) return;
       const chat = ensureChatDom(entry);
       if (chat.pollInFlight) return;
       const seq = (chat.pollSeq += 1);
       chat.pollInFlight = true;
-      const qs = chat.cursor ? `cursor=${encodeURIComponent(chat.cursor)}` : 'tail=1';
+      const hadCursor = Boolean(chat.cursor);
+      const qs = hadCursor ? `cursor=${encodeURIComponent(chat.cursor)}` : 'tail=1';
       const url = `/api/terms/${encodeURIComponent(entry.id)}/chat?${qs}`;
       let data;
       try {
@@ -501,25 +604,45 @@
         chat.pollInFlight = false;
         if (!state.unlocked || state.unloading) return;
         chat.loadedOnce = true;
-        chat.errBanner.textContent = err && err.message ? err.message : 'Could not load chat transcript.';
-        chat.errBanner.hidden = false;
+        const kind = chatRunApi().classifyChatError(err);
+        if (kind === 'no-transcript' || kind === 'chat-unsupported') {
+          chat.emptyReason = kind;
+          chat.errBanner.hidden = true;
+          chat.errBanner.textContent = '';
+        } else {
+          chat.emptyReason = null;
+          chat.errBanner.textContent = err && err.message ? err.message : 'Could not load chat transcript.';
+          chat.errBanner.hidden = false;
+        }
         renderChat(entry);
-        scheduleNextPoll(entry);
+        if (kind !== 'chat-unsupported') scheduleNextPoll(entry);
         return;
       }
       if (seq !== chat.pollSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return;
       chat.pollInFlight = false;
       if (!state.unlocked || state.unloading) return;
       chat.loadedOnce = true;
+      chat.emptyReason = null;
       chat.errBanner.hidden = true;
       chat.errBanner.textContent = '';
       if (data && typeof data === 'object') {
         if (chat.composer && typeof data.paneId === 'string' && data.paneId) {
           chat.composer.paneId = data.paneId;
         }
-        const nextEvents = mergeChatEvents(chat.events, data.events, Boolean(data.reset));
-        if (data.reset && chat.openFolds) chat.openFolds.clear();
-        const changed = Boolean(data.reset) || (Array.isArray(data.events) && data.events.length > 0) || !chat.events.length;
+        const isReset = Boolean(data.reset);
+        const nextEvents = mergeChatEvents(chat.events, data.events, isReset);
+        if (isReset || !hadCursor) {
+          if (isReset) {
+            chat.olderSeq += 1;
+            chat.olderLoading = false;
+            chat.olderError = false;
+            chat.tailFollow = true;
+            if (chat.openFolds) chat.openFolds.clear();
+          }
+          chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : null;
+          chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
+        }
+        const changed = isReset || (Array.isArray(data.events) && data.events.length > 0) || !chat.events.length;
         chat.events = nextEvents;
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
         if (changed) renderChat(entry);
@@ -595,8 +718,8 @@
     function setEntryMode(id, mode, opts = {}) {
       const session = sessionOf(id);
       const entry = state.tabs.get(id);
-      if (!entry || !isChatSupported(session)) return false;
       const next = mode === 'chat' ? 'chat' : 'terminal';
+      if (!entry || (next === 'chat' && !isChatSupported(session))) return false;
       const changed = entry.viewMode !== next;
       entry.viewMode = next;
       syncEntrySurface(entry);

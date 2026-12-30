@@ -66,25 +66,31 @@ def _parse_chat_media_query(query):
 
 
 def _parse_chat_query(query):
-    """Strict allowlist parser for GET /api/terms/<id>/chat?cursor=<tok>&tail=<0|1>."""
+    """Strict allowlist parser for GET /api/terms/<id>/chat?cursor=<tok>&tail=<0|1>&before=<tok>."""
     if not query:
-        return None, False, True
+        return None, False, None, True
     try:
         q = urllib.parse.parse_qs(query, keep_blank_values=True, strict_parsing=True)
     except ValueError:
-        return None, False, False
-    if not set(q) <= {'cursor', 'tail'}:
-        return None, False, False
-    cursor, tail = None, False
+        return None, False, None, False
+    if not set(q) <= {'cursor', 'tail', 'before'}:
+        return None, False, None, False
+    cursor, tail, before = None, False, None
     if 'cursor' in q:
         if len(q['cursor']) != 1 or not q['cursor'][0] or not TERM_CHAT_CURSOR_RE.fullmatch(q['cursor'][0]):
-            return None, False, False
+            return None, False, None, False
         cursor = q['cursor'][0]
     if 'tail' in q:
         if len(q['tail']) != 1 or q['tail'][0] not in ('0', '1'):
-            return None, False, False
+            return None, False, None, False
         tail = q['tail'][0] == '1'
-    return cursor, tail, True
+    if 'before' in q:
+        if len(q['before']) != 1 or not q['before'][0] or not TERM_CHAT_CURSOR_RE.fullmatch(q['before'][0]):
+            return None, False, None, False
+        before = q['before'][0]
+    if before is not None and (cursor is not None or tail):
+        return None, False, None, False
+    return cursor, tail, before, True
 
 
 def _watch_idle_mod():
@@ -134,14 +140,17 @@ def _local_resolve_foreman_dir(meta):
     return _term_foreman._term_local_foreman_dir(primary, hmeta['recordsMap'][primary], hmeta)
 
 
-def term_capture_chat(session_id, *, cursor=None, tail=False):
+def term_capture_chat(session_id, *, cursor=None, tail=False, before=None):
     """Read normalized chat transcript incrementally for a local or remote host-* terminal session."""
     import dashboard_server_term as _term
     import dashboard_server_term_grants as _term_grants
     import dashboard_server_term_host as _term_host
     import dashboard_server_term_prompt as _prompt
     if _term_host.term_is_remote_session_id(session_id):
-        return _term_host.term_host_capture_chat(session_id, cursor=cursor, tail=tail)
+        rem_kw = {'cursor': cursor, 'tail': tail}
+        if before is not None:
+            rem_kw['before'] = before
+        return _term_host.term_host_capture_chat(session_id, **rem_kw)
     run = _term.term_tmux_run(
         'display-message', '-p', '-t', f'={session_id}:', TERM_CHAT_PANE_FMT,
         ';', 'display-message', '-p', '-t', f'={session_id}:', _prompt.TERM_CHAT_PROMPT_META_FMT,
@@ -178,7 +187,7 @@ def term_capture_chat(session_id, *, cursor=None, tail=False):
     import dashboard_server_base as _base
     try:
         res = read_chat_from_meta(
-            session_id, meta, cursor=cursor, tail=tail,
+            session_id, meta, cursor=cursor, tail=tail, before=before,
             claude_roots=claude_roots, agy_roots=agy_roots, foreman_roots=foreman_roots,
             claude_candidates_fn=lambda sid, cwd: wi.transcripts(sid, project_dir=cwd),
             codex_find_fn=lambda root, sid: _find_codex_rollout(root, sid, lane_run.rollouts),
@@ -188,7 +197,7 @@ def term_capture_chat(session_id, *, cursor=None, tail=False):
         res['prompt'] = active_prompt
         return res
     except FileNotFoundError as exc:
-        raise refuse(str(exc), 404, 'not-found') from None
+        raise refuse(str(exc), 404, 'no-transcript') from None
     except ValueError as exc:
         msg = str(exc)
         code = 403 if 'outside allowed roots' in msg or 'symlink' in msg or 'not a regular file' in msg else 400
@@ -278,23 +287,27 @@ def term_chat_media_get(handler, path):
 
 
 def term_chat_get(handler, user, store, session_id):
-    """GET /api/terms/<id>/chat?cursor=<tok>&tail=<0|1>: same auth/policy/grant/origin/audit as terms_history()."""
+    """GET /api/terms/<id>/chat?cursor=<tok>&tail=<0|1>&before=<tok>: same auth/policy/grant/origin/audit as terms_history()."""
     import dashboard_server_auth as _auth
     import dashboard_server_term as _term
     grant = handler._terms_check_read_auth('term-chat', user, store, session_id)
     if grant is None:
         return None
-    cursor, tail, ok = _parse_chat_query(urllib.parse.urlsplit(handler.path).query)
+    cursor, tail, before, ok = _parse_chat_query(urllib.parse.urlsplit(handler.path).query)
     if not ok:
         handler._term_audit('term-chat', user, grant['user'], result='refused', status=400,
                             reason='bad-body', sessionId=session_id)
         return handler.reply(400, 'invalid chat query parameters', {'Cache-Control': 'no-store'})
     try:
-        res = term_capture_chat(session_id, cursor=cursor, tail=tail)
+        res = term_capture_chat(session_id, cursor=cursor, tail=tail, before=before)
     except _auth.Refused as e:
+        reason = _term._term_refusal_reason(e)
         handler._term_audit('term-chat', user, grant['user'], result='refused', status=e.code,
-                            reason=_term._term_refusal_reason(e), sessionId=session_id)
-        return handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
+                            reason=reason, sessionId=session_id)
+        headers = {'Cache-Control': 'no-store'}
+        if reason in ('no-transcript', 'chat-unsupported'):
+            headers['X-Chat-Error-Reason'] = reason
+        return handler.reply(e.code, str(e), headers)
     handler._term_audit('term-chat', user, grant['user'], result='ok', mode=grant['mode'],
                         sessionId=session_id, source=res['source'], events=len(res['events']),
                         reset=res['reset'], truncated=res['truncated'])
