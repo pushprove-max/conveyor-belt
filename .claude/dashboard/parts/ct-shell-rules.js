@@ -88,6 +88,8 @@
     if (d[2] !== 'rules') ['rule', 'group'].forEach((k) => u.searchParams.delete(k));
     if (!(d[2] === 'rules' && u.searchParams.get('view') === 'add-project')) u.searchParams.delete('job');
     if (d[2] === 'selfheals' || u.searchParams.get('list') === 'docs') u.searchParams.delete('list');
+    if (d[2] !== 'terminal') ['session', 'open'].forEach((k) => u.searchParams.delete(k));
+    u.searchParams.delete('dockFilter');
     if (!(dest === 'live' && sub === 'release' && u.hash === '#release-notes')) u.hash = '';
     return u.toString();
   }
@@ -102,7 +104,7 @@
     const view = u.searchParams.get('view');
     return addressOf(href, d[0], subOf(d[0], view) ? view : firstSub(d[0]));
   }
-  const AUTO_TERM_EXCLUDE = ['tab', 'view', 'notesOf', 'notes', 'declined', 'rule', 'group', 'list'];
+  const AUTO_TERM_EXCLUDE = ['tab', 'view', 'notesOf', 'notes', 'declined', 'rule', 'group', 'list', 'dock', 'dockFilter'];
   const TERM_REFRESH_MS = 30000;
   const TERM_QUERY_KEYS = ['open', 'repo', 'session'];
   // Extract only allowlisted, trimmed non-empty string Terminal params (open, repo, session) from a URL, query string, or object.

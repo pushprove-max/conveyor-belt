@@ -181,6 +181,61 @@ def _drain_service(svc):
 
 
 class WebPushRulesParityTest(unittest.TestCase):
+    # Bug it catches (#4620): url_for_target emitted /terminal?session= (leaving the Board shell in PWAs), omitted
+    # tab=overview/view=active/dockFilter/repo, or mapped non-overview destinations to tab=overview.
+    def test_url_for_target_routes_inside_board_shell(self):
+        for filt in ('blocked', 'asks', 'held', 'alerts'):
+            self.assertEqual(
+                wp.url_for_target(ORIGIN, {'kind': 'dock', 'filter': filt}, repo='alpha'),
+                f'{ORIGIN}/?tab=overview&view=active&dock=open&dockFilter={filt}',
+            )
+        self.assertEqual(
+            wp.url_for_target(ORIGIN, {'kind': 'dock', 'filter': 'all'}),
+            f'{ORIGIN}/?tab=overview&view=active&dock=open',
+        )
+        self.assertEqual(
+            wp.url_for_target(ORIGIN, {'kind': 'dock', 'filter': 'unknown'}),
+            f'{ORIGIN}/?tab=overview&view=active&dock=open',
+        )
+        self.assertEqual(
+            wp.url_for_target(ORIGIN, {'kind': 'view', 'dest': 'live', 'sub': 'push'}, repo='alpha'),
+            f'{ORIGIN}/?tab=overview&view=push&repo=alpha',
+        )
+        self.assertEqual(
+            wp.url_for_target(ORIGIN, {'kind': 'view', 'dest': 'live', 'sub': 'release'}, repo='my/repo'),
+            f'{ORIGIN}/?tab=overview&view=release&repo=my%2Frepo',
+        )
+        for omit_repo in ('', 'all', 'default', None):
+            self.assertEqual(
+                wp.url_for_target(ORIGIN, {'kind': 'view', 'dest': 'live', 'sub': 'active'}, repo=omit_repo),
+                f'{ORIGIN}/?tab=overview&view=active',
+            )
+        self.assertEqual(
+            wp.url_for_target(ORIGIN, {'kind': 'view', 'dest': 'terminal', 'openParams': {'session': 'ct/1'}}),
+            f'{ORIGIN}/?tab=terminal&session=ct%2F1',
+        )
+        self.assertEqual(
+            wp.url_for_target(ORIGIN, {'kind': 'view', 'dest': 'terminal'}),
+            f'{ORIGIN}/?tab=terminal',
+        )
+        self.assertEqual(
+            wp.url_for_target(ORIGIN, {'kind': 'view', 'dest': 'benchmarks', 'sub': 'compare'}, repo='alpha'),
+            f'{ORIGIN}/?tab=bench&view=compare&repo=alpha',
+        )
+        self.assertEqual(
+            wp.url_for_target(ORIGIN, {'kind': 'view', 'dest': 'queue', 'sub': 'board'}, repo='beta'),
+            f'{ORIGIN}/?tab=overview&view=board&repo=beta',
+        )
+        self.assertEqual(
+            wp.url_for_target(ORIGIN, {'kind': 'view', 'dest': 'telemetry', 'sub': 'health'}),
+            f'{ORIGIN}/?tab=overview&view=health',
+        )
+        self.assertEqual(
+            wp.url_for_target(ORIGIN, {'kind': 'view', 'dest': 'plan', 'sub': 'decisions'}, repo='alpha'),
+            f'{ORIGIN}/?tab=plan&view=decisions&repo=alpha',
+        )
+        self.assertEqual(wp.url_for_target(ORIGIN, None), f'{ORIGIN}/')
+
     # Bug it catches: Python notification rules diverging from ct-notify-rules.js on shared fixture cases.
     def test_shared_rules_cases_match_js(self):
         with open(CASES_PATH, encoding='utf-8') as f:
@@ -282,7 +337,7 @@ class WebPushServerTest(unittest.TestCase):
         note = payload['notification']
         self.assertEqual(note['title'], 'Agent waiting for input')
         self.assertEqual(note['body'], 'Build · Allow once')
-        self.assertEqual(note['navigate'], f'{ORIGIN}/terminal?session=ct-1')
+        self.assertEqual(note['navigate'], f'{ORIGIN}/?tab=terminal&session=ct-1')
         self.assertLessEqual(len(note['title']), 140)
         self.assertLessEqual(len(note['body']), 140)
 
@@ -309,8 +364,8 @@ class WebPushServerTest(unittest.TestCase):
         self.assertIn('Card blocked in alpha', titles)
         self.assertIn('Release suite passed', titles)
         self.assertIn('Belt is idle', titles)
-        self.assertEqual(decoded[0]['navigate'], f'{ORIGIN}/?dock=open')
-        self.assertEqual(decoded[1]['navigate'], f'{ORIGIN}/?tab=overview&view=release')
+        self.assertEqual(decoded[0]['navigate'], f'{ORIGIN}/?tab=overview&view=active&dock=open&dockFilter=blocked')
+        self.assertEqual(decoded[1]['navigate'], f'{ORIGIN}/?tab=overview&view=release&repo=alpha')
         self.assertEqual(decoded[2]['navigate'], f'{ORIGIN}/?tab=overview&view=active')
 
         # Turn all choices off: further events emit zero pushes.
@@ -529,7 +584,7 @@ class WebPushServerTest(unittest.TestCase):
         _drain_service(self.svc)
         self.assertEqual(len(self.standin.requests), 1)
         payload = _decrypt_aes128gcm(self.standin.requests[0]['body'], priv_a, auth_a)
-        self.assertEqual(payload['notification']['navigate'], f'{ORIGIN}/terminal?session=ct-owner')
+        self.assertEqual(payload['notification']['navigate'], f'{ORIGIN}/?tab=terminal&session=ct-owner')
 
         # If only non-owner admin is subscribed in admin-mfa mode, polling stays off.
         wp.prune_removed(user='alice')

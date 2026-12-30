@@ -229,10 +229,20 @@
     }
   }
 
-  function navigate(target) {
+  function navigate(target, repo) {
     if (!env || !target || typeof target !== 'object') return;
-    if (target.kind === 'dock') env.openNeeds?.(target.filter);
-    else if (target.kind === 'view' && typeof target.dest === 'string') env.go?.(target.dest, target.sub || null, true, false, target.openParams || null);
+    const isDock = target.kind === 'dock';
+    const isView = target.kind === 'view' && typeof target.dest === 'string';
+    if (!isDock && !isView) return;
+    const knownRepo = typeof repo === 'string' && repo && repo !== 'all' && repo !== 'default' ? repo : null;
+    const only = knownRepo ? env.app?.projectOnly?.() : null;
+    if (only && only !== knownRepo) env.app?.setProject?.(null);
+    if (isDock) {
+      env.openNeeds?.(target.filter);
+    } else {
+      if (knownRepo) env.app?.steer?.(knownRepo);
+      env.go?.(target.dest, target.sub || null, true, false, target.openParams || null);
+    }
   }
 
   function deliver(ev, prefs) {
@@ -243,14 +253,14 @@
         span.textContent = '';
         window.DASH_APP.text.fill(span, text, '', new Set(), 'title');
       }
-      window.CT_OVERLAYS.toast(span, ev.tone, () => navigate(ev.target), TOAST_MS, 'Open');
+      window.CT_OVERLAYS.toast(span, ev.tone, () => navigate(ev.target, ev.repo), TOAST_MS, 'Open');
     }
     if (prefs.enabled && permissionState() === 'granted' && !pushSub) {
       try {
         const n = new window.Notification(ev.title, { body: ev.body, tag: ev.key });
         n.onclick = () => {
           DASH_FOCUS.focusWindow();
-          navigate(ev.target);
+          navigate(ev.target, ev.repo);
           n.close?.();
         };
       } catch {

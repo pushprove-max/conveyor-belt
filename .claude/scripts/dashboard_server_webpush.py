@@ -258,23 +258,37 @@ def build_declarative_payload(title, body, navigate, tag):
     }
 
 
-def url_for_target(origin, target):
+_DEST_TABS = {'live': 'overview', 'queue': 'overview', 'telemetry': 'overview', 'benchmarks': 'bench'}
+_DOCK_FILTERS = ('blocked', 'asks', 'held', 'alerts')
+
+
+def url_for_target(origin, target, repo=None):
     base = origin.rstrip('/') if isinstance(origin, str) and origin.startswith('https://') else ''
     if not isinstance(target, dict):
         return f'{base}/'
     if target.get('kind') == 'dock':
-        return f'{base}/?dock=open'
+        filt = target.get('filter')
+        url = f'{base}/?tab=overview&view=active&dock=open'
+        if isinstance(filt, str) and filt in _DOCK_FILTERS:
+            return f'{url}&dockFilter={urllib.parse.quote(filt, safe="")}'
+        return url
     if target.get('kind') == 'view':
         dest = target.get('dest')
         if dest == 'terminal':
             params = target.get('openParams')
             sid = params.get('session') if isinstance(params, dict) else None
             if isinstance(sid, str) and sid:
-                return f'{base}/terminal?session={urllib.parse.quote(sid, safe="")}'
-            return f'{base}/terminal'
-        sub = target.get('sub')
-        if isinstance(sub, str) and sub:
-            return f'{base}/?tab=overview&view={urllib.parse.quote(sub, safe="")}'
+                return f'{base}/?tab=terminal&session={urllib.parse.quote(sid, safe="")}'
+            return f'{base}/?tab=terminal'
+        if isinstance(dest, str) and dest:
+            tab = _DEST_TABS.get(dest, dest)
+            url = f'{base}/?tab={urllib.parse.quote(tab, safe="")}'
+            sub = target.get('sub')
+            if isinstance(sub, str) and sub:
+                url += f'&view={urllib.parse.quote(sub, safe="")}'
+            if isinstance(repo, str) and repo not in ('', 'all', 'default'):
+                url += f'&repo={urllib.parse.quote(repo, safe="")}'
+            return url
     return f'{base}/'
 
 
@@ -519,7 +533,7 @@ class PushService:
                 events = diff(prev, next_snap, prefs, seen)
                 for ev in events:
                     seen.add(ev['key'])
-                    nav = url_for_target(s.get('origin', ''), ev.get('target'))
+                    nav = url_for_target(s.get('origin', ''), ev.get('target'), repo=ev.get('repo'))
                     payload = build_declarative_payload(ev['title'], ev['body'], nav, ev['key'])
                     urgency = 'high' if ev['category'] == 'needs' else 'normal'
                     self._enqueue(s, payload, urgency=urgency, category=ev['category'])

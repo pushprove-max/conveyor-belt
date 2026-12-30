@@ -73,3 +73,55 @@ window.CT_NEEDS = function drawNeeds(ctx) {
   drawSections();
   p.body.querySelectorAll('section.group[data-group]').forEach((g) => app.setAttr(g, 'data-dock-off', CT.dockShows(dock.filter, g.dataset.group) ? null : ''));
 };
+window.CT_NEEDS.mount = function mountDock(ctx) {
+  'use strict';
+  const { app, DA, OV, CT, dock, docked, byId, h, fullScreenDock, showDock, drawDock, drawDockState } = ctx;
+  const p = docked(), el = byId('action-dock');
+  if (!p || !el) return;
+  dock.open = !fullScreenDock() && app.param('dock') !== 'closed';  // apply() honors ?dock=open on first entry
+  const want = app.param('dockFilter');
+  if (want && CT.DOCK_FILTERS.some(([k]) => k === want)) dock.filter = want;
+  const btn = (id, fn) => { const b = h('button', 'btn btn-sm btn-quiet'); b.type = 'button'; b.id = id; b.addEventListener('click', fn); return b; };
+  const head = h('div', 'dock-head needs-hero'), title = h('div', 'dock-title'), acts = h('div', 'dock-acts'), body = h('div', 'dock-body');
+  const close = btn('dock-close-btn', () => showDock(false));
+  close.title = 'Close Needs You dock'; close.setAttribute('aria-label', 'Close Needs You dock');
+  close.append(app.icon('close'));
+  title.append(h('span', 'dock-name', 'Needs You'), h('span', 'dock-count'), h('span', 'dock-scope'));
+  acts.append(btn('dock-expand-btn', () => { dock.wide = !dock.wide; drawDock(); }), close);
+  head.append(title, acts);
+  const canvas = h('div', 'needs-deck-canvas'), subbar = h('div', 'needs-subbar');
+  const pilot = btn('btn-autopilot-drawer', () => {
+    pilot.dispatchEvent(new window.CustomEvent('open-drawer', { bubbles: true }));
+  });
+  pilot.setAttribute('aria-controls', 'needs-autopilot');
+  pilot.setAttribute('aria-expanded', 'false');
+  const drawer = byId('needs-autopilot');
+  el.addEventListener('open-drawer', () => OV.dialog(drawer, 'drawer', null, pilot, false, pilot));
+  drawer.parentElement.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget && !drawer.hidden) OV.close(true);
+  });
+  const filters = h('div', 'dock-filters ct-seg');
+  filters.setAttribute('role', 'group'); filters.setAttribute('aria-label', 'Filter Needs You categories');
+  filters.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-dock-filter]');
+    if (!b) return;
+    dock.filter = b.dataset.dockFilter;
+    drawDock();
+    canvas.scrollTop = 0;
+  });
+  // The dock's head is the panel's head. A layout index.html keeps can have the panel collapsed; the dock has no
+  // collapse, so the panel opens here.
+  p.el.querySelector(':scope > .panel-head').hidden = true;
+  p.el.dataset.collapsed = 'false';
+  if (p.dirty) app.draw(p, p.later, true);
+  p.body.hidden = false;
+  body.append(p.el);
+  pilot.title = 'Items handled today by Autopilot. Open rules and activity.';
+  acts.prepend(pilot);
+  subbar.append(filters);
+  canvas.append(head, subbar, body);
+  el.replaceChildren(canvas);
+  // The panel calls it at the end of each of its draws, and after a walk-through's step (Read them, Later, Next, Stop),
+  // which draws its group alone: the dock's count, filters and sections follow at once.
+  DA.needsDrawn = drawDockState;
+};

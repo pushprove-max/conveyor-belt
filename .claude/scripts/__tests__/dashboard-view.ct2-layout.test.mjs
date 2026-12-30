@@ -1139,9 +1139,9 @@ test('on Terminal Needs you stays closed until opened, opens with no hidden pare
   assert.equal($(w, '#term-frame'), frame, 'returning to Terminal keeps #term-frame mounted');
 });
 
-// Bug it catches (#4626 E1): /?dock=open (Needs you Web Push URL) consumed requestedOpen on the hidden initial 'live'
-// apply() while waiting for /api/terms, then Terminal auto-open folded #action-dock closed via DOCK_FOLDS.
-test('opening /?dock=open keeps Needs you open when Terminal auto-opens and folds on later manual entry', async () => {
+// Bug it catches (#4626 E1, updated for #4620): /?dock=open (Needs you URL) must stay on Live Floor instead of
+// auto-opening Terminal, keep #action-dock open, and still fold closed on later manual entry to Terminal.
+test('opening /?dock=open stays on Live Floor with Needs you open and folds on later manual entry to Terminal', async () => {
   const w = v2({
     width: 390,
     query: '?dock=open',
@@ -1156,23 +1156,22 @@ test('opening /?dock=open keeps Needs you open when Terminal auto-opens and fold
 
   const dock = $(w, '#action-dock'), termView = $(w, '#term-view'), mainCol = $(w, '#main-col'), ws = $(w, '#workspace');
   const pill = $(w, '#pill-needs');
-  assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
+  assert.equal(w.document.documentElement.dataset.ctDest, 'live');
   assert.equal(ws.hidden, false);
-  assert.equal(termView.hidden, false);
-  assert.equal(mainCol.hidden, true);
-  assert.equal(dock.hidden, false, '/?dock=open keeps #action-dock open after Terminal auto-opens');
+  assert.equal(termView.hidden, true);
+  assert.equal(mainCol.hidden, false);
+  assert.equal(dock.hidden, false, '/?dock=open keeps #action-dock open on Live Floor');
   assert.equal(pill.getAttribute('aria-expanded'), 'true');
   for (let el = dock; el && el.nodeType === 1; el = el.parentElement) {
     assert.equal(el.hidden, false, `${el.tagName}#${el.id || ''} ancestor is not hidden`);
     assert.notEqual(w.getComputedStyle(el).display, 'none', `${el.tagName}#${el.id || ''} ancestor is not display: none`);
   }
 
-  // Closing the dock, leaving Terminal, and manually re-entering folds it closed again.
+  // Closing the dock, leaving Live Floor, and manually entering Terminal folds it closed.
   $(w, '#dock-close-btn').click();
   assert.equal(dock.hidden, true);
-  $(w, '#nav-live').click();
   $(w, '#nav-terminal').click();
   assert.equal(w.document.documentElement.dataset.ctDest, 'terminal');
-  assert.equal(dock.hidden, true, 'manual re-entry to Terminal folds #action-dock closed');
+  assert.equal(dock.hidden, true, 'manual entry to Terminal folds #action-dock closed');
   assert.equal(pill.getAttribute('aria-expanded'), 'false');
 });

@@ -272,6 +272,15 @@ test('addressOf: another tab drops Rules\' ?rule= and ?group=; Rules keeps them'
   assert.equal(CT.addressOf(at, 'rules', 'settings'), at, 'Rules keeps its own asks');
 });
 
+// Bug it catches (#4620): addressOf left Terminal's session/open params on non-terminal tabs and kept one-time dockFilter.
+test('addressOf: strips session and open outside terminal, keeps them on terminal, and strips dockFilter', () => {
+  const term = 'https://dash.test/index.html?tab=terminal&session=ct-1&open=foreman&dockFilter=blocked&repo=alpha';
+  assert.equal(CT.addressOf(term, 'terminal', null), 'https://dash.test/index.html?tab=terminal&session=ct-1&open=foreman&repo=alpha');
+  assert.equal(CT.addressOf(term, 'live', 'active'), 'https://dash.test/index.html?tab=overview&repo=alpha&view=active');
+  assert.equal(CT.addressOf('https://dash.test/index.html?tab=overview&view=active&dock=open&dockFilter=blocked', 'live', 'active'),
+    'https://dash.test/index.html?tab=overview&view=active&dock=open');
+});
+
 test('Tests warnings and Explorer count survive a live summary without file rows', () => {
   assert.deepEqual(plain(CT.badges({ warnings: 2 }).tests), [2, 'warn']);
   assert.equal(CT.subFigures('tests', { read: () => ({ testSummary: { active: 7 } }) }).explorer, '7');
@@ -404,7 +413,7 @@ test('Queue links must open the named subview instead of landing on the live flo
 test('Terminal shell rules: shouldAutoOpenTerm, termCapability, and termRefreshDue', () => {
   assert.equal(CT.shouldAutoOpenTerm('https://dash.test/index.html'), true);
   assert.equal(CT.shouldAutoOpenTerm('https://dash.test/index.html?project=sample&repo=sample'), true);
-  for (const q of ['?tab=overview', '?view=push', '?notesOf=1', '?notes=1', '?declined=1', '?rule=dayusd', '?group=automation', '?list=docs', '?list=other', '#panel-cost']) {
+  for (const q of ['?tab=overview', '?view=push', '?notesOf=1', '?notes=1', '?declined=1', '?rule=dayusd', '?group=automation', '?list=docs', '?list=other', '?dock=open', '?dockFilter=blocked', '#panel-cost']) {
     assert.equal(CT.shouldAutoOpenTerm(`https://dash.test/index.html${q}`), false, `excluded: ${q}`);
   }
   assert.deepEqual(plain(CT.termCapability(null)), { valid: false, explicitOff: false, on: false, count: 0 });
