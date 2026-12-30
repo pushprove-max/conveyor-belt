@@ -422,6 +422,20 @@ reads its test slots when a run leases it. To run one suite on this machine with
 `conveyor.sh release-run [prep] <version> [--parallel | --serial] --machine local`. That run does not use a pass
 from a box, so the suite runs on this machine.
 
+With `conveyor.sh control suite-machine actions [--machines <n>]`, Conveyor runs the release suite on GitHub Actions.
+At the start of the run, Conveyor runs the GitHub Actions readiness check and verifies that the commit is on GitHub; if
+either fails, the run ends as `not started` with the reason and never moves to another machine. Conveyor dispatches a
+workflow run only when tests must run, so a reused whole pass starts nothing on GitHub and a rerun sends only the
+failed and changed files. Files are split across at most as many machines as there are files, longest first from the
+last times in the suite record (files with no time use the median). Conveyor finds the run by its id in `run-name`,
+keeps the GitHub run id and link in `machine.run` and `machine.url`, polls the jobs every 20 s, and records how many
+machines are done, running, and failed. As each machine finishes, its artifact is brought back into `<worktree>.testlog`
+and its outputs become one `<worktree>.test`. The run passes only when every machine gives a result with exit 0; a
+machine with no result (cancelled, lost, or no artifact) makes the run red with that reason and names its files. Each
+failed file runs again alone in one more dispatch, and flaky results and fix cards follow the usual rules. Conveyor
+posts the commit status itself. `release-run stop`, reaching `testTimeout`, and 6 failed GitHub reads in a row cancel
+the run on GitHub. A coverage map is not made on GitHub Actions; when the pack names one, the output says so.
+
 ## Cards during a release
 
 From the start of `release-prep` to the end of `release`, no card lands on `main`, and Conveyor holds the pushes of

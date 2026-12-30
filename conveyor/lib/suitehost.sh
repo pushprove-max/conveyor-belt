@@ -41,7 +41,7 @@
 . "${BASH_SOURCE[0]%/*}/gitkeep.sh" || return 1 # fullgitkeep(), which hosttests() sends to the box for a run alone
 . "${BASH_SOURCE[0]%/*}/suiteactions.sh" || return 1 # sa_workflow_show(), sa_workflow_add(), sa_check()
 SH_KIND=local SH_NAME='this machine' SH_POST='the build machine' SH_TARGET='' SH_DIR='' SH_D='' SH_SLOTS='' SH_STEP='' SH_T=0 SH_WHY=''
-SH_SIZE='' SH_TAG='' SH_IDLE='' SH_LEASE='' SH_BOX='' SH_PASS='' SH_MACHINES=''
+SH_SIZE='' SH_TAG='' SH_IDLE='' SH_LEASE='' SH_BOX='' SH_PASS='' SH_MACHINES='' SH_MISSING=''
 # The `devbox release <name> --lease_id=<id>` line that `devbox acquire` can print: the box's name, then the lease id
 # (hostlease(), hostboxname()).
 SH_RELRE='devbox release ([A-Za-z0-9][A-Za-z0-9._-]*) --lease_id=([A-Za-z0-9][A-Za-z0-9._:-]*)'
@@ -112,7 +112,7 @@ rm -f "$D/wt.pid" "$D/wt.in"; l=$(cat "$D/wt.logdir" 2> /dev/null) && [[ $l =~ ^
 echo "conveyor-kill: $r"'
 # The jq filter of a release record's machine whose suite's run `release-run stop` stops (hoststop()): a box over ssh, or
 # a devbox leased or named, whose step is not done; empty for any other record.
-HOSTLIVE='.machine | objects | select((.kind == "ssh" or (.kind == "devbox" and (((.lease // "") | length > 0) or ((.box // "") | length > 0)))) and .step != "done")'
+HOSTLIVE='.machine | objects | select((.kind == "ssh" or (.kind == "devbox" and (((.lease // "") | length > 0) or ((.box // "") | length > 0))) or (.kind == "actions" and (.run // null) != null)) and .step != "done")'
 # The run on the rule's box stopped (HOSTKILL), in words: stopped, ended, or not reached <via> (' over ssh' or nothing),
 # which fails.
 hostkill() { # <via>
@@ -322,6 +322,7 @@ hoststart() { # <command name>
   SH_T=$SECONDS SH_STEP=start
   relrec --arg k "$SH_KIND" --arg n "$SH_NAME" --arg t "$SH_TARGET" --arg d "$SH_DIR" --arg b "$SH_BOX" \
     '.machine = {kind: $k, name: $n, target: (if $k == "ssh" then $t else null end), dir: (if $k == "ssh" then $d else null end), lease: null, step: "start", secs: {}, reason: null} + (if $b != "" then {box: $b} else {} end)'
+  if [ "$SH_KIND" = actions ]; then sa_start "$1" || { hostfail "$1" "$SH_WHY"; return 1; }; return 0; fi
   [ "$SH_KIND" != devbox ] || hostacquire || { hostfail "$1" "$SH_WHY"; return 1; }
   [ "$SH_KIND" = local ] || hostneeds || { hostfail "$1" "$SH_WHY"; return 1; }
 }
@@ -336,7 +337,7 @@ hoststart() { # <command name>
 hostsetup() { # <command name> <commit>
   local h out t tools=()
   hoststep setup
-  [ "$SH_KIND" != local ] && h=$(git rev-parse -q --verify "$2:.conveyor/test-machine.sh" 2>/dev/null) || return 0
+  [ "$SH_KIND" != local ] && [ "$SH_KIND" != actions ] && h=$(git rev-parse -q --verify "$2:.conveyor/test-machine.sh" 2>/dev/null) || return 0
   out=$(git cat-file blob "$h" | hostin "$SH_D"'; mkdir -p "$D" && cd "$D" && { [ "$(cat setup.blob 2> /dev/null)" = '"$h"' ] || { bash -s && echo '"$h"' > setup.blob && date -u +%Y-%m-%dT%H:%M:%SZ > setup.at; }; } \
     && { [ -s setup.at ] || { date -u -r setup.blob +%Y-%m-%dT%H:%M:%SZ 2> /dev/null || date -u +%Y-%m-%dT%H:%M:%SZ; } > setup.at; } && echo "conveyor-setup-at $(cat setup.at)"' 2>&1) \
     || { hostfail "$1" "its .conveyor/test-machine.sh failed: $(grep . <<<"$out" | tail -n 5 | paste -sd ';' -)"; return 1; }
@@ -366,6 +367,7 @@ hostcheckout() { # <command name> <worktree> <commit>
     git worktree add -q --detach "$2" "$3" && deps "$2"; } 2>&1 < /dev/null) || {
     git worktree remove --force "$2" 2>/dev/null; hostfail "$1" "the worktree of ${3:0:12} could not be made: ${out:0:600}"; return 1; }
   [ "$SH_KIND" != local ] || return 0
+  if [ "$SH_KIND" = actions ]; then sa_checkout "$1" "$3" || { hostfail "$1" "$SH_WHY"; return 1; }; return 0; fi
   packget worktree.setup s || { hostfail "$1" "the pack's worktree.setup cannot be read"; return 1; }
   m=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" 2>/dev/null) || { hostfail "$1" "$REMOTE/$BRANCH has no commit here to send as main"; return 1; }
   start=$SECONDS
@@ -392,6 +394,7 @@ hostcheckout() { # <command name> <worktree> <commit>
 hosttests() { # <worktree> <field> [alone]
   [ "$SH_STEP" = run ] || hoststep run
   [ "$SH_KIND" != local ] || { tests "$@"; return; }
+  [ "$SH_KIND" != actions ] || { sa_tests "$@"; return; }
   local cmd e i=0 rc at pr='' mark=0 changed now out t0 lim=${TEST_TIMEOUT:-} via='' rs='' pe st ra='' gk la
   [[ $lim =~ ^[1-9][0-9]*$ ]] || lim=3600
   [ "$SH_KIND" != ssh ] || via=' over ssh'
@@ -509,6 +512,7 @@ hoststop() { # <pid> <since>
   m=$(jq -c --argjson p "$1" --arg s "$2" 'select(.pid == $p and .since == $s) | ('"$HOSTLIVE"') // null' "$RELRUN" 2>/dev/null) && [ -n "$m" ] || return 2
   [ "$m" != null ] || return 0
   SH_KIND=$(jq -r .kind <<<"$m") SH_TARGET=$(jq -r '.target // ""' <<<"$m") SH_DIR=$(jq -r --arg d "$SUITEDIR" '.dir // $d' <<<"$m") SH_LEASE=$(jq -r '.lease // ""' <<<"$m") SH_BOX=$(jq -r '.box // ""' <<<"$m") && hostd
+  if [ "$SH_KIND" = actions ]; then sa_stop "$(jq -r '.run // ""' <<<"$m")"; return; fi
   [ "$SH_KIND" != ssh ] || via=' over ssh'
   out=$(hostkill "$via") || echo "conveyor: release-run stop: the suite's run on $(jq -r .name <<<"$m") $out" >&2
   hostrelease "release-run stop"

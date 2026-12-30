@@ -30,6 +30,10 @@ relcovon() { local cmd f; packget coverageMap.command cmd coverageMap.file f 2>/
 relcov() {
   local n=$1 wt=$2 cmd f k rc t c run inp=''
   packget coverageMap.command cmd coverageMap.file f 2>/dev/null && [ -n "$cmd" ] && [ -n "$f" ] || return 0
+  if [ "$SH_KIND" = actions ]; then
+    echo "conveyor: $n: the coverage map ($f) is not made on GitHub Actions; the release commits none"
+    return 0
+  fi
   k=$(git -C "$wt" rev-parse -q --verify "$3^{tree}") || { relrec "$RELCOVOFF"; return 0; }
   k=$CARDS/release/coverage.$k
   rm -f "$CARDS/release/coverage."* "$wt/$f"
