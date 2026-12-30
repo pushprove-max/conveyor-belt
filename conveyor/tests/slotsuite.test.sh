@@ -83,7 +83,7 @@ slot_steps() {
       real_try
     }
     card c7 7'
-  [ "$RC" = 0 ] && grep -qx lintcall "$STUB/claims" && grep -qx testslot "$STUB/claims" && grep -qx "" "$STUB/rank" \
+  [ "$RC" = 0 ] && grep -qx lintslottake "$STUB/claims" && grep -qx testslot "$STUB/claims" && grep -qx "" "$STUB/rank" \
     || fail "missing landing claim or rank leaked to worker: $(cat "$STUB/claims" "$STUB/rank" "$T/$CASE/run.out" "$FXWT.test" 2>&1)"
 }
 
