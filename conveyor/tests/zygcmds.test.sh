@@ -62,7 +62,7 @@ zc_end() {
 }
 zc_stop() {
   [ -z "${ZC_PID:-}" ] || { kill -TERM -- "-$ZC_PID" 2>/dev/null; wait "$ZC_PID" 2>/dev/null || :; ZC_PID=''; }
-  [ -z "${ZC_SDIR:-}" ] || { rm -rf "$ZC_SDIR"; ZC_SDIR=''; }
+  [ -z "${ZC_SDIR:-}" ] || { find "$ZC_SDIR" -type d -exec chmod u+w {} + 2>/dev/null || :; rm -rf "$ZC_SDIR"; ZC_SDIR=''; }
   [ -z "${ZC_TRAP:-}" ] || { ZC_TRAP=''; trap - EXIT TERM INT HUP; }
   ZC_OWN=''
 }

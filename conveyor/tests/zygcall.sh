@@ -13,7 +13,7 @@ if [[ ${OSTYPE:-} == linux* ]] && [ -f "$SRC/../.conveyor/project.json" ] \
   . "$SRC/tools/sh-accel/load.sh" --test-cmds
   if type zygote_serve > /dev/null 2>&1; then
     # Keep <ZYG_DIR>/<slot>.sock.stdb within Linux's 107-byte AF_UNIX sun_path limit under long TMPDIRs.
-    # Keep the slot's preload directory and call files in $T/zyg so test-share.sh measures and removes them.
+    # Keep the shared preload directory and call files in $T/zyg so test-share.sh measures and removes them.
     if [ "${#T}" -le 88 ]; then mkdir -p "$T/zyg" && ZYG_DIR=$T/zyg
     else mkdir -p "$T/zyg" && ZYG_DIR=$(mktemp -d /tmp/zyg.XXXXXX); fi
     [ -n "$ZYG_DIR" ] && ZYG_ON=1 ZYG_SRC=$SRC
@@ -36,7 +36,7 @@ ZYG_LOOP=' run control state-dir snapshot check cards health plan planissues ret
 # runner. Exports its socket to the case (CONVEYOR_ZYGOTE); one that does not start says why and leaves the slot's
 # cases on the real engine.
 zyg_up() {
-  local s=$ZYG_DIR/$SLOT_K.sock pd=$T/zyg/$SLOT_K.sock.preload x f rc=''
+  local s=$ZYG_DIR/$SLOT_K.sock pd=$T/zyg/preload x f rc=''
   [ -n "$ZYG_ON" ] || return 0
   if ! { [ -S "$s" ] && read -r x < "$s.pid" && kill -0 "$x"; } 2>/dev/null; then
     rm -f "$s.ready" && mkfifo "$s.ready" && { exec {f}<> "$s.ready"; } || return 0

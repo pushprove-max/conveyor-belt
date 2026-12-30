@@ -5,7 +5,8 @@
 # pinned to the slot's core, as the worker that starts it is. It is sourced, not run as a script: bash then holds no
 # descriptor of this file, whose read offset each fork would share. It makes itself the subreaper of what it starts,
 # once; starts the slot's state daemon (pylib.state --daemon on <sock>.stdb, its pid in <sock>.stdb.pid); preloads the
-# engine's library functions once (into $ZYG_PRELOAD_DIR, else <sock>.preload; symlinked at <sock>.preload when moved)
+# engine's library functions once (read-only in $ZYG_PRELOAD_DIR when set, built once under lock in a private folder
+# and renamed into place; else per-slot at <sock>.preload; symlinked at <sock>.preload when shared)
 # so fx_in and loop forks skip reading unchanged function-only
 # libraries and function bodies; writes 0 to <ready file> once it listens
 # (anything else: it did not start, and its error output says why); and serves zygote_call on <sock>
@@ -16,6 +17,7 @@
 # other calls so `declare -F` matches a fresh bash), sources the call's file (ZYG_REQ) and exits with what that
 # returns. A fork is a copy: nothing a call sets reaches this shell or the next call.
 zy_s=$1 zy_o=$2 zy_r=$3 zy_e=$4 zy_pd=${ZYG_PRELOAD_DIR:-}
+zy_pd=${zy_pd%/}
 unset ZYG_PRELOAD_DIR
 { type zygote_serve > /dev/null 2>&1 && subreaper; } \
   || { echo "zygote: the builtins are not loaded, or this shell could not be made the subreaper" >&2; echo 1 > "$zy_r"; exit 1; }
@@ -33,18 +35,26 @@ zy_p=$!
 # fork's CONVEYOR_MAIN, HOME, XDG_CONFIG_HOME and pack. Files whose functions reference BASH_SOURCE are sourced from
 # $zy_e/lib during preload so BASH_SOURCE[0] keeps its real path; files the splitter cannot split cleanly or whose
 # stripped top-level code fails `bash -n` fall back to symlinks (loaded in full in each fork).
+# In shared mode ($zy_pd non-empty), the first slot builds the split in a private folder under lock, marks it read-only
+# and renames it into place; other slots wait on the lock and load it read-only with their own temp folder and Git repo.
 zy_preload_src='' zy_preload_dir='' zy_pf=()
-zy_preload() {
-  local pd=${zy_pd:-$zy_s.preload} info bs=() f v base=() rc=0
-  local -A bset=()
-  [ -f "$zy_e/conveyor.sh" ] && [ -f "$zy_e/commands/run.sh" ] && [ -d "$zy_e/lib" ] || return 0
-  rm -rf "$pd" && mkdir -p "$pd/lib" "$pd/init/main" "$pd/init/cards" "$pd/init/home" "$pd/init/cfg" || return 1
-  info=$(python3 -S - "$zy_e" "$pd" "${BASH_SOURCE[0]%/*}/zygcall.sh" <<'PY'
+zy_preload_ok() { # <dir>
+  [ -d "$1" ] && [ -d "$1/lib" ] && [ -d "$1/commands" ] \
+    && [ -s "$1/all-fns.sh" ] && [ -s "$1/run-top.sh" ] && [ -f "$1/bs-files" ] && [ -s "$1/fns" ]
+}
+zy_preload_rm() { # <dir or symlink>
+  [ -e "$1" ] || [ -L "$1" ] || return 0
+  if [ -L "$1" ]; then rm -f "$1"
+  else find "$1" -type d -exec chmod u+w {} + 2>/dev/null || :; rm -rf "$1"; fi
+}
+zy_preload_split() { # <build dir> <final dir>
+  python3 -S - "$zy_e" "$1" "$2" "${BASH_SOURCE[0]%/*}/zygcall.sh" <<'PY'
 import os, re, shlex, subprocess, sys
 
-src, pd, zygcall = sys.argv[1], sys.argv[2], sys.argv[3]
+src, pd, final_pd, zygcall = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 lib_dir = os.path.join(src, "lib")
 pd_lib = os.path.join(pd, "lib")
+final_lib = os.path.join(final_pd, "lib")
 
 # Symlink entries of src other than lib, commands and conveyor.sh (each handled separately) and non-.sh files of src/lib.
 for entry in os.listdir(src):
@@ -362,7 +372,7 @@ def repl_decl(m):
     if tgt in fn_only:
         return ":"
     if tgt in seen_r:
-        return f". {shlex.quote(os.path.join(pd_lib, tgt))}"
+        return f". {shlex.quote(os.path.join(final_lib, tgt))}"
     return m.group(2)
 
 def rewrite_top(name, top):
@@ -380,7 +390,7 @@ def rewrite_top(name, top):
                 if tgt in fn_only:
                     return m.group(1) + ":"
                 if tgt in seen_r:
-                    return f"{m.group(1)}. {shlex.quote(os.path.join(pd_lib, tgt))}"
+                    return f"{m.group(1)}. {shlex.quote(os.path.join(final_lib, tgt))}"
                 return m.group(0)
             line = plain_src_re.sub(repl_plain, line)
         out.append(line)
@@ -460,6 +470,7 @@ if not c_envof:
 src_lib_re = re.compile(r'(^|[;&| \t{])(\.[ \t]+"?\$HERE/lib/([A-Za-z0-9_.-]+\.sh)"?)')
 cmd_dir = os.path.join(src, "commands")
 pd_cmd = os.path.join(pd, "commands")
+final_cmd = os.path.join(final_pd, "commands")
 os.makedirs(pd_cmd, exist_ok=True)
 # Derive loop_cmds from ZYG_LOOP (tests/zygcall.sh) and the cmd table in conveyor.sh, plus snapshot-inputs.sh.
 with open(zygcall) as fh:
@@ -494,16 +505,16 @@ def rewrite_cmd_lines(text, is_snapshot=False):
             tgt = m.group(3)
             if tgt in fn_only:
                 return m.group(1) + ":"
-            return f"{m.group(1)}. {shlex.quote(os.path.join(pd_lib, tgt))}"
+            return f"{m.group(1)}. {shlex.quote(os.path.join(final_lib, tgt))}"
         line = src_lib_re.sub(repl_lib, line)
         if is_snapshot:
             line = line.replace(
                 '. "$HERE/commands/snapshot-inputs.sh"',
-                f'. {shlex.quote(os.path.join(pd_cmd, "snapshot-inputs.sh"))}',
+                f'. {shlex.quote(os.path.join(final_cmd, "snapshot-inputs.sh"))}',
             )
             line = line.replace(
                 '. "$HERE/lib/$l.sh"',
-                f'. {shlex.quote(pd_lib)}/"$l.sh"',
+                f'. {shlex.quote(final_lib)}/"$l.sh"',
             )
         out.append(line)
     return "".join(out)
@@ -537,11 +548,11 @@ for line in c_text.splitlines(keepends=True):
             tgt = m.group(3)
             if tgt in fn_only:
                 return m.group(1) + ":"
-            return f"{m.group(1)}. {shlex.quote(os.path.join(pd_lib, tgt))}"
+            return f"{m.group(1)}. {shlex.quote(os.path.join(final_lib, tgt))}"
         line = src_lib_re.sub(repl_c_lib, line)
         if line.strip() == '. "$HERE/commands/$CMD_RUN"':
             c_out.append(f"P_DIR={shlex.quote(lib_dir)} _LANENOTE_DIR={shlex.quote(lib_dir)} SLOT_LIB={shlex.quote(lib_dir)}\n")
-            c_out.append(f'. {shlex.quote(pd_cmd)}/"$CMD_RUN"\n')
+            c_out.append(f'. {shlex.quote(final_cmd)}/"$CMD_RUN"\n')
             continue
     c_out.append(line)
 pd_conveyor = os.path.join(pd, "conveyor.sh")
@@ -574,21 +585,21 @@ lines = [
 ]
 if os.path.isfile(os.path.join(lib_dir, "portable.sh")):
     if "portable.sh" not in fn_only:
-        lines.append(f". {shlex.quote(os.path.join(pd_lib, 'portable.sh'))} || exit 1")
+        lines.append(f". {shlex.quote(os.path.join(final_lib, 'portable.sh'))} || exit 1")
     lines.append("p_path && p_tools || exit 1")
 if os.path.isfile(os.path.join(lib_dir, "nofsmonitor.sh")):
     if "nofsmonitor.sh" not in fn_only:
-        lines.append(f". {shlex.quote(os.path.join(pd_lib, 'nofsmonitor.sh'))} || exit 1")
+        lines.append(f". {shlex.quote(os.path.join(final_lib, 'nofsmonitor.sh'))} || exit 1")
     lines.append('nofsmonitor || { echo "conveyor: GIT_CONFIG_COUNT=$GIT_CONFIG_COUNT is not a count" >&2; exit 1; }')
 if os.path.isfile(os.path.join(lib_dir, "paths.sh")):
-    lines.append(f'. {shlex.quote(os.path.join(pd_lib, "paths.sh"))} "$@" || exit 1')
+    lines.append(f'. {shlex.quote(os.path.join(final_lib, "paths.sh"))} "$@" || exit 1')
 lines.append("unset ASKRESUME ASKSEAT")
 if os.path.isfile(os.path.join(lib_dir, "records.sh")):
-    lines.append(f'. {shlex.quote(os.path.join(pd_lib, "records.sh"))} "$@" || exit 1')
+    lines.append(f'. {shlex.quote(os.path.join(final_lib, "records.sh"))} "$@" || exit 1')
 for name in run_libs:
     if name in fn_only:
         continue
-    lines.append(f". {shlex.quote(os.path.join(pd_lib, name))} || exit 1")
+    lines.append(f". {shlex.quote(os.path.join(final_lib, name))} || exit 1")
 lines.append("unset _zt")
 lines.append(f"P_DIR={shlex.quote(lib_dir)} _LANENOTE_DIR={shlex.quote(lib_dir)} SLOT_LIB={shlex.quote(lib_dir)}")
 
@@ -598,16 +609,73 @@ with open(os.path.join(pd, "run-top.sh"), "w") as out:
 for name in bs_files:
     print(name)
 PY
-) || { rc=$?; echo "zygote: preload split failed (exit $rc); forks will load in full" >&2; rm -rf "$pd"; return "$rc"; }
-  mapfile -t bs <<<"$info"
+}
+zy_preload() {
+  local pd=${zy_pd:-$zy_s.preload} pdir lf='' tmp='' init_d='' built='' src_pd='' bs=() _pf=() f v base=() rc=0
+  local -A bset=()
+  [ -f "$zy_e/conveyor.sh" ] && [ -f "$zy_e/commands/run.sh" ] && [ -d "$zy_e/lib" ] || return 0
+  [[ $pd == */* ]] && pdir=${pd%/*} || pdir=.
+  mkdir -p "$pdir" || { echo "zygote: could not create preload parent $pdir; forks will load in full" >&2; return 1; }
+  if [ -n "$zy_pd" ]; then
+    exec {lf}>> "$pd.lock" && flock "$lf" \
+      || { echo "zygote: could not lock preload dir $pd; forks will load in full" >&2; return 1; }
+    if [ -e "$pd" ] || [ -L "$pd" ]; then
+      if ! zy_preload_ok "$pd"; then
+        exec {lf}>&-
+        echo "zygote: preload dir $pd is incomplete; forks will load in full" >&2
+        return 1
+      fi
+      exec {lf}>&-
+    else
+      # Remove any leftover build dir from a crashed slot while holding the lock.
+      for f in "$pd".build.*; do [ ! -e "$f" ] && [ ! -L "$f" ] || zy_preload_rm "$f"; done
+      built=1
+    fi
+  else
+    # Private per-slot dir: replace any leftover from an earlier Zygote on this socket.
+    zy_preload_rm "$pd"
+    built=1
+  fi
+  if [ -n "$built" ]; then
+    tmp=$(mktemp -d "$pd.build.XXXXXX") \
+      || { [ -z "$lf" ] || exec {lf}>&-; echo "zygote: could not create build dir for $pd; forks will load in full" >&2; return 1; }
+    mkdir -p "$tmp/lib" || { zy_preload_rm "$tmp"; [ -z "$lf" ] || exec {lf}>&-; return 1; }
+    zy_preload_split "$tmp" "$pd" > "$tmp/bs-files" || {
+      rc=$?
+      echo "zygote: preload split failed (exit $rc); forks will load in full" >&2
+      zy_preload_rm "$tmp"
+      [ -z "$lf" ] || exec {lf}>&-
+      return "$rc"
+    }
+  fi
+  src_pd=${tmp:-$pd}
+  if ! mapfile -t bs < "$src_pd/bs-files"; then
+    echo "zygote: could not read $src_pd/bs-files; forks will load in full" >&2
+    [ -z "$tmp" ] || zy_preload_rm "$tmp"
+    [ -z "$lf" ] || exec {lf}>&-
+    return 1
+  fi
   mapfile -t base < <(compgen -v)
-  local oldpwd=$PWD errf=$pd/init/err
-  # Load functions once into this shell (using a throwaway git repo that is deleted right after).
-  ( git init -q "$pd/init/main" ) || { echo "zygote: preload init repo failed; forks will load in full" >&2; rm -rf "$pd"; return 1; }
+  # Per-slot temp folder and throwaway git repo, deleted right after sourcing.
+  init_d=$(mktemp -d "$pdir/init.XXXXXX") && mkdir -p "$init_d/main" "$init_d/cards" "$init_d/home" "$init_d/cfg" \
+    || {
+      echo "zygote: could not create preload init dir under $pdir; forks will load in full" >&2
+      [ -z "$tmp" ] || zy_preload_rm "$tmp"
+      [ -z "$lf" ] || exec {lf}>&-
+      return 1
+    }
+  local oldpwd=$PWD errf=$init_d/err
+  if ! ( git init -q "$init_d/main" ); then
+    echo "zygote: preload init repo failed; forks will load in full" >&2
+    rm -rf "$init_d"
+    [ -z "$tmp" ] || zy_preload_rm "$tmp"
+    [ -z "$lf" ] || exec {lf}>&-
+    return 1
+  fi
   if ! {
     HERE=$zy_e CODE=$zy_e
-    export CONVEYOR_MAIN=$pd/init/main CONVEYOR_CARDS=$pd/init/cards HOME=$pd/init/home XDG_CONFIG_HOME=$pd/init/cfg
-    . "$pd/all-fns.sh" || return 1
+    export CONVEYOR_MAIN=$init_d/main CONVEYOR_CARDS=$init_d/cards HOME=$init_d/home XDG_CONFIG_HOME=$init_d/cfg
+    . "$src_pd/all-fns.sh" || return 1
     ! declare -F p_path >/dev/null || { p_path && p_tools; } || return 1
     for f in "${bs[@]}"; do
       [ -n "$f" ] || continue
@@ -616,37 +684,63 @@ PY
   } 2> "$errf"; then
     echo "zygote: preload source failed ($(tail -n 3 "$errf" | tr '\n' ' ')); forks will load in full" >&2
     cd "$oldpwd" 2>/dev/null || :
-    rm -rf "$pd"
+    rm -rf "$init_d"
+    [ -z "$tmp" ] || zy_preload_rm "$tmp"
+    [ -z "$lf" ] || exec {lf}>&-
     return 1
   fi
   cd "$oldpwd" 2>/dev/null || :
-  # Record all preloaded engine function names (excluding zy_preload itself) so zyg_fx keeps them winning over
-  # colliding case functions.
-  unset -f zy_preload
-  mapfile -t zy_pf < <(compgen -A function)
-  printf '%s\n' "${zy_pf[@]}" > "$pd/fns" || { echo "zygote: could not write $pd/fns" >&2; rm -rf "$pd"; return 1; }
   # Close LOGFD if preload opened one, remove temp repo, and unset every variable preload added.
   [ -z "${LOGFD:-}" ] || [ "$LOGFD" -le 2 ] 2>/dev/null || eval "exec ${LOGFD}>&-" 2>/dev/null || :
-  rm -rf "$pd/init"
+  rm -rf "$init_d"
   for v in "${base[@]}"; do bset[$v]=1; done
   for v in $(compgen -v); do
     [[ $v == zy_* || -n ${bset[$v]+x} ]] || unset "$v" 2>/dev/null || :
   done
+  # Record all preloaded engine function names (excluding preload helpers) so zyg_fx keeps them winning over
+  # colliding case functions.
+  unset -f zy_preload zy_preload_split
+  mapfile -t zy_pf < <(compgen -A function)
+  for f in "${zy_pf[@]}"; do [[ $f == zy_preload_* ]] || _pf+=("$f"); done
+  zy_pf=("${_pf[@]}")
+  if [ -n "$tmp" ]; then
+    if ! printf '%s\n' "${zy_pf[@]}" > "$tmp/fns"; then
+      echo "zygote: could not write $tmp/fns; forks will load in full" >&2
+      zy_preload_rm "$tmp"
+      [ -z "$lf" ] || exec {lf}>&-
+      return 1
+    fi
+    if ! zy_preload_ok "$tmp"; then
+      echo "zygote: preload build for $pd is incomplete; forks will load in full" >&2
+      zy_preload_rm "$tmp"
+      [ -z "$lf" ] || exec {lf}>&-
+      return 1
+    fi
+    if ! { find "$tmp" -type f -exec chmod a-w {} + && find "$tmp" -type d -exec chmod a-w {} + && mv "$tmp" "$pd"; }; then
+      echo "zygote: could not publish preload dir $pd; forks will load in full" >&2
+      zy_preload_rm "$tmp"
+      [ -z "$lf" ] || exec {lf}>&-
+      return 1
+    fi
+    [ -z "$lf" ] || exec {lf}>&-
+  fi
+  unset -f zy_preload_ok zy_preload_rm
   if [ "$pd" != "$zy_s.preload" ]; then
-    ln -sfn "$pd" "$zy_s.preload" || { rm -rf "$pd"; return 1; }
+    ln -sfn "$pd" "$zy_s.preload" || { echo "zygote: could not link $zy_s.preload to $pd; forks will load in full" >&2; return 1; }
   fi
   zy_preload_src=$zy_e zy_preload_dir=$pd
 }
 [ -z "$zy_pd" ] || [ ! -L "$zy_s.preload" ] || rm -f "$zy_s.preload"
-zy_preload || { unset -f zy_preload 2>/dev/null || :; zy_preload_src='' zy_preload_dir='' zy_pf=(); }
+zy_preload || { unset -f zy_preload zy_preload_ok zy_preload_rm zy_preload_split 2>/dev/null || :; zy_preload_src='' zy_preload_dir=''; }
 
 zygote_serve "$zy_s" "$zy_o" ZYG_REQ "$zy_p" "$zy_r"; zy_v=$?
 if [ "$zy_v" != 0 ]; then
   # On normal exit (owner died or stop signal: rc 3), clean up socket sidecars and an empty /tmp/zyg.* dir.
+  # Leave shared $zy_pd in place for other slots; the runner's EXIT trap removes it after chmod u+w.
   if [ "$zy_v" = 3 ]; then
-    if [ -L "$zy_s.preload" ]; then rm -f "$zy_s.preload"; else rm -rf "$zy_s.preload"; fi
+    if [ -L "$zy_s.preload" ]; then rm -f "$zy_s.preload"
+    elif [ -e "$zy_s.preload" ]; then find "$zy_s.preload" -type d -exec chmod u+w {} + 2>/dev/null || :; rm -rf "$zy_s.preload"; fi
     rm -f "$zy_s.pid" "$zy_s.stdb" "$zy_s.stdb.pid" "$zy_s.ready" "$zy_s.log"
-    [ -z "$zy_pd" ] || rm -rf "$zy_pd"
     case ${zy_s%/*} in /tmp/zyg.*) rmdir "${zy_s%/*}" 2>/dev/null || : ;; esac
   fi
   exit "$zy_v"
