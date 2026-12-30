@@ -3542,11 +3542,11 @@ before. While one run files the cards of a plan, a second run of the same plan r
 (exit 2) and files nothing when the plan did not end done or has no cards, or when a number is not a card of the plan.
 It also refuses when a card needs a card that you did not choose and that was not filed before. When a card's
 `## Done when` item matches the engine's patterns for a measured time or CPU figure (such as a suite time limit with
-digits or a request to report CPU seconds) or for a note on an issue (whatever the rule is), the command moves that
-item to `## Measured by Conveyor` at the end of the card's text. An item written another way (such as a spelled-out
-time limit like "five minutes") stays in `## Done when`. When every item moves, the item "The change does what the text
-above says, and its test files pass." stays in `## Done when`. When items move, the command prints one line with the
-number of moved items. With the rule Off, it
+digits or a request to report CPU seconds), for a note on an issue, or for a request only that whole test files pass
+(whatever the rule is), the command moves that item to `## Measured by Conveyor` at the end of the card's text. An item
+written another way (such as a spelled-out time limit like "five minutes") stays in `## Done when`. When every item
+moves, the item "The change does what the text above says." stays in `## Done when`. When items move, the command
+prints one line with the number of moved items. With the rule Off, it
 also refuses when a card fails the Done-when form check (no `## Done when` section with a `- <item>` line, or repeated
 `Done when` headings), or needs a card that was filed with no
 GitHub issue: an issue waits only on issues. When a card cannot be filed, the command stops at that card (exit 1).

@@ -21,7 +21,7 @@ DEPENDS: <the numbers of the cards it needs, comma-separated, or none>
 SAVES: <the CPU seconds it saves in one whole-suite run>
 <the text of the issue: what to change and why, and a ## Done when section>
 END CARD
-Number the cards 1, 2, 3 and so on, in the order you write them. Put a card in wave 1 when it needs no other card, and each card in a later wave than each card it depends on: the cards of one wave can be built at the same time. The fields of a TOGGLE line hold no |. Each Done-when item must be provable from the change itself or from the tests that the engine runs after the build. Do not ask the build session to run the whole suite, to measure time or CPU seconds, or to write to an issue. Keep the expected saving on the SAVES line only: the engine compares it with the next recorded whole-suite run and shows the result with the plan. When the worker pool to recommend has a toggle, give it as a TOGGLE line with its setting and value as they are. When it has a card, give a card of its title, its text the card's text."
+Number the cards 1, 2, 3 and so on, in the order you write them. Put a card in wave 1 when it needs no other card, and each card in a later wave than each card it depends on: the cards of one wave can be built at the same time. The fields of a TOGGLE line hold no |. Each Done-when item must be provable from the change itself or from the tests that the engine runs after the build. Do not ask the build session to run the whole suite, to measure time or CPU seconds, or to write to an issue. No Done-when item asks that a named test file, \"the files\" or \"every file\" passes, because the Test step proves that; name the behavior and the case that checks it instead. Keep the expected saving on the SAVES line only: the engine compares it with the next recorded whole-suite run and shows the result with the plan. When the worker pool to recommend has a toggle, give it as a TOGGLE line with its setting and value as they are. When it has a card, give a card of its title, its text the card's text."
 
 # `testaction suite-plan`, after testaction() read the seat: the ask, kept as queued (taask()). A target that is not a
 # whole number of minutes from 1 to 1440, or a word the command does not take, is refused (exit 2), and nothing starts.
@@ -196,7 +196,7 @@ spstopok() { # <id> <plan | other>
 # shape of the command; a record that is no suite plan, has not ended done or has no cards; a card number the plan lacks;
 # a card to file as an issue (rules.testissues on), or an edited card, whose text issueform() refuses (with the rule
 # off a saved card is filed as it is), named with its reason (no `## Done when` section with an item, a second
-# Done-when heading it refuses, such as one outside a fence, or a fenced line that changes the section's items, with its line; lib/issueform.sh: a record kept before spparse() left such cards out); a suite-plan card whose Done-when section asks for a measured time or CPU figure or for a note on an issue (spdwmove(), using spdwbad's patterns, rules.testissues on or off) is not refused: each such item moves to `## Measured by Conveyor` at the end of the card's text, and when every item moves one placeholder item stays; a card that depends on a card neither chosen nor filed before, or, to be an issue, on
+# Done-when heading it refuses, such as one outside a fence, or a fenced line that changes the section's items, with its line; lib/issueform.sh: a record kept before spparse() left such cards out); a suite-plan card whose Done-when section asks for a measured time or CPU figure, for a note on an issue, or only that whole test files pass (spdwmove(), using spdwbad's patterns, rules.testissues on or off) is not refused: each such item moves to `## Measured by Conveyor` at the end of the card's text, and when every item moves one placeholder item stays; a card that depends on a card neither chosen nor filed before, or, to be an issue, on
 # one filed with no GitHub issue (an issue waits only on issues). One that cannot be filed stops the run there (exit 1);
 # the ones filed before it stay filed and in the record. `pattern-scan file` (psfile(), lib/patternscan.sh) files a
 # pattern scan's cards the same way, with spact set to pattern-scan: a card's wave is its tier's place in PSTIERS
@@ -265,8 +265,8 @@ spfileone() { # <title> <body> <area> <item desc> <plural: cards|batches> <stdou
     ref=#$ref
   fi
 }
-# Patterns for suite-plan Done-when items a sandboxed build session cannot prove: a measured time or CPU figure, or a
-# note on an issue. Kept unchanged for spdwmove(); see issue #4522.
+# Patterns for suite-plan Done-when items a build session should not answer: a measured time or CPU figure, a note on an
+# issue, or an item saying only that whole test files pass. Used by spdwmove(); see issues #4522, #4526.
 SPDW='
   def spdwtime:
     # 1. Whole/full/test suite (or all tests) required to finish/run within a time bound or faster than before.
@@ -282,8 +282,23 @@ SPDW='
     or test("\\b(?:record|measure[ds]?)\\b[^.;\\n]{0,60}\\b(?:before\\s+and\\s+after|duration|runtime|seconds?|secs?|minutes?|mins?)\\b"; "i");
   def spdwissue:
     test("\\b(?:(?:record|write|post|note|report|log|put|attach|document|add|leave|comment|update)\\b[^.;\\n]{0,80}\\b(?:in|to|on|into|onto)\\s+(?:(?:this|the|that)\\s+(?:github\\s+)?issue\\b|(?:github\\s+)?issue\\s+#?[0-9]+\\b|#[0-9]+\\b)|(?:comment|note)\\s+on\\s+(?:(?:this|the|that)\\s+(?:github\\s+)?issue\\b|(?:github\\s+)?issue\\s+#?[0-9]+\\b|#[0-9]+\\b)|update\\s+(?:(?:this|the|that)\\s+(?:github\\s+)?issue\\b|(?:github\\s+)?issue\\s+#?[0-9]+\\b|#[0-9]+\\b))"; "i");
-  def spdwbad: spdwtime or spdwissue;'
-SPDW_KEEP='The change does what the text above says, and its test files pass.'
+  def spdwfiles:
+    # Only explicit file-noun phrases or test-file paths/names (never bare backticked names, which collide with t_<case>
+    # names exposed by the runner). Single-line items only; spdwmove() keeps any item with indented continuation lines.
+    "(?:[A-Za-z0-9_.-]+/)*(?:[A-Za-z0-9_.-]+\\.(?:test|spec)\\.[A-Za-z0-9]+|test_[A-Za-z0-9_.-]+\\.[A-Za-z0-9]+|[A-Za-z0-9_.-]+_test\\.[A-Za-z0-9]+)" as $tfile
+    | "`(?!(?:t_|test_)[A-Za-z0-9_-]*`)[A-Za-z0-9_.-]+`" as $stem
+    | ("(?:" + $stem + "|`" + $tfile + "`|" + $tfile + ")") as $tok
+    | ("(?:" + "`" + $tfile + "`|" + $tfile + ")") as $ftok
+    | "(?:\\s*,\\s*and\\s+|\\s*,\\s*|\\s+and\\s+)" as $sep
+    | "(?:(?:the|all|both|each|every|its|these|those)\\s+)?(?:(?:changed|affected|modified|touched|listed|named|existing|new|remaining|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[0-9]+)\\s+){0,2}" as $det
+    | "(?:test\\s+)?files?" as $fword
+    | ($tok + "(?:" + $sep + $tok + ")*") as $toklist
+    | ($ftok + "(?:" + $sep + $ftok + ")*") as $ftoklist
+    | "(?:(?:all|both|still|now)\\s+)?(?:are\\s+(?:green|passing)|'"${DWPASSRE//\\/\\\\}"')" as $pass
+    | gsub("^\\s+|\\s+$"; "") | sub("[.!]+$"; "")
+    | test("^(?:" + $det + $fword + "(?:\\s+" + $toklist + ")?|" + $det + $toklist + "\\s+" + $fword + "|" + $ftoklist + ")\\s+" + $pass + "$"; "i");
+  def spdwbad: spdwtime or spdwissue or spdwfiles;'
+SPDW_KEEP='The change does what the text above says.'
 SPDW_HEAD='## Measured by Conveyor'
 SPDW_NOTE='The build session does not answer these items, because the engine compares the next whole suite run with the plan.'
 # Move suite-plan Done-when bullets matched by spdwbad (SPDW) from ## Done when to ## Measured by Conveyor at the end
@@ -310,8 +325,7 @@ spdwmove() { # <body>
     | if $h == null then {moved: 0} else
         (first(range($h + 1; $rl | length) | select((isf(.) | not) and ($rl[.] | test("^#{1,2}\\s")))) // ($rl | length)) as $e
         | (bulletpos([range($h + 1; $e) | if isf(.) then "" else $rl[.] end]) | map(.at += ($h + 1))) as $top
-        | [range($top | length) | select($top[.].t | spdwbad)] as $badidx
-        | if $badidx == [] then {moved: 0} else
+        | if $top == [] then {moved: 0} else
             ($top[0].i | length) as $min
             | def fencehead($line): $line | capture("^(?<p>[ \\t]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \\t]+)*)(?<f>`{3,}|~{3,})");
               def openfence($j):
@@ -339,7 +353,10 @@ spdwmove() { # <body>
               def hasdash($lines): any($lines[]; . as $idx | (isf($idx) | not) and ($rl[$idx] | test("^[ \\t]*-[ \\t]+.*\\S")));
               def hasbullet($lines): bulletpos([$lines[] | if isf(.) then "" else $rl[.] end]) != [];
               def isdropped($spans; $idx): any($spans[]; $idx >= .s and $idx < .e);
-              ([$badidx[] | span(.)]) as $spans
+              [range($top | length) | span(.)] as $allspans
+              | [range($top | length) | select(($top[.].t | (spdwtime or spdwissue)) or ($allspans[.].e == ($allspans[.].s + 1) and ($top[.].t | spdwfiles)))] as $badidx
+              | if $badidx == [] then {moved: 0} else
+                  ([$badidx[] | $allspans[.]]) as $spans
               | ($spans | map({key: (.s | tostring), value: .}) | from_entries) as $drop
               | (first(range($h + 1; $e) | select((isf(.) | not) and ($rl[.] | test("^[ \\t]*#+([ \\t]|$)")))) // $e) as $fe
               | [range($h + 1; $fe)] as $flines
@@ -376,6 +393,7 @@ spdwmove() { # <body>
                  body: (($trimmed | map(.t) | join("\n"))
                         + (if $close != null then "\n" + $close else "" end)
                         + "\n\n" + $head + "\n\n" + $note + "\n\n" + ($mlines | join("\n")))}
+                end
           end
       end' || { echo "the Done-when proof check could not read this body"; return 1; }
 }

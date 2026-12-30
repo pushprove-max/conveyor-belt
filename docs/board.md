@@ -4337,10 +4337,10 @@ edited card has an empty title, a title of more than one line or empty text, the
 machine checks all selected cards before it files any. If it refuses a card, it files none and shows the reason (for example,
 no `## Done when` section with an item, more than one `## Done when` heading with their line numbers, or a fenced code line
 inside `## Done when` that changes its items). When a card's `## Done when` item matches the engine's patterns for a measured time or CPU
-figure (such as a suite time limit with digits or a request to report CPU seconds) or for a note on an issue, the build
-machine moves that item to `## Measured by Conveyor` at the end of the card's text. An item written another way (such as
-a spelled-out time limit like "five minutes") stays in `## Done when`. When every item moves, one item stays in
-`## Done when`. A
+figure (such as a suite time limit with digits or a request to report CPU seconds), for a note on an issue, or for a
+request only that whole test files pass, the build machine moves that item to `## Measured by Conveyor` at the end of
+the card's text. An item written another way (such as a spelled-out time limit like "five minutes") stays in
+`## Done when`. When every item moves, one item stays in `## Done when`. A
 card filed before shows its issue or card, and you cannot check its checkbox. A checkbox or an edit changes nothing:
 only these two buttons change a setting or file a card. When all the filed cards have landed, the drawer shows the
 wall time and the CPU seconds of the newest full-suite run before the plan and of the newest one that tested a commit

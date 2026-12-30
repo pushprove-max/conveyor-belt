@@ -52,7 +52,7 @@ spseed() { # <id> <card body>
 
 SP_CPU='The four files pass, and the card reports their CPU seconds before and after.'
 SP_KEEP='The helper skips duplicate work.'
-SP_FALLBACK='The change does what the text above says, and its test files pass.'
+SP_FALLBACK='The change does what the text above says.'
 SP_NOTE='The build session does not answer these items, because the engine compares the next whole suite run with the plan.'
 SP_ITEM='record the CPU seconds before and after in this issue'
 SP_TONLY='measure wall time before and after the change'
@@ -295,8 +295,95 @@ t_spdwallow() {
   [ "$body" = "$want" ] || fail "plan with no bad items had its text changed: $body"
 }
 
-# Bug it catches (#4518): SPASK omitted what a sandboxed build session can prove, so the planner kept writing
-# Done-when items requiring whole-suite runs, time or CPU measurements, or writes to an issue.
+# Bug it catches (#4526): suite-plan file kept an item saying only that whole test files pass in ## Done when,
+# causing the build session to run whole test files instead of only the cases it changed.
+t_spdwmovefiles() {
+  local out rc body
+  local files='The four files pass.'
+  local behavior='A test shows that two cases with different packs each get their own values.'
+  tasetup
+  spseed 0000000000d1 $'## Cause\nSlow\n\n## Done when\n- '"$files"$'\n- '"$behavior"
+  out=$(loop suite-plan file 0000000000d1 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "file-pass item was not moved (rc=$rc): $out"
+  body=$(jq -sr 'last | .body' "$STUB/filed")
+  [[ $body == *"## Done when"$'\n'"- $behavior"* && $body == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $files" ]] \
+    || fail "file-pass item body wrong: $body"
+  [[ ${body%%## Measured by Conveyor*} != *"$files"* ]] \
+    || fail "file-pass item remained in ## Done when: $body"
+}
+
+# Bug it catches (#4526, E1, E3): spdwfiles must move explicit whole-test-file-pass forms (including filename before
+# "test file") while keeping bare backticked names (which collide with t_<case> names like spdwallow/sppromptproof),
+# behavior clauses, and SPDW_KEEP.
+t_spdwmovefileforms() {
+  local out rc body
+  local m1='The `conveyor/tests/planfile.test.sh` test file passes.'
+  local m2='`conveyor/tests/suiteplan.test.sh` passes.'
+  local m3='Every file passes.'
+  local m4='The files pass.'
+  local m5='All test files are green.'
+  local m6='suiteplan.test.sh and card.test.sh pass cleanly.'
+  local m7='The test files `planfile` and `planchain` pass.'
+  local k1='`spdwallow` and `sppromptproof` pass.'
+  local k2='`t_spdwallow` passes.'
+  local k3='`a.test.sh` and `spdwallow` pass.'
+  local k4='The four files pass when the pack is missing.'
+  local k5="$SP_FALLBACK"
+  local k6='`planfile`, `planfiledone`, `planchain` and `plandraft` pass.'
+  tasetup
+  spseed 0000000000d2 $'## Cause\nSlow\n\n## Done when\n- '"$m1"$'\n- '"$m2"$'\n- '"$m3"$'\n- '"$m4"$'\n- '"$m5"$'\n- '"$m6"$'\n- '"$m7"$'\n- '"$k1"$'\n- '"$k2"$'\n- '"$k3"$'\n- '"$k4"$'\n- '"$k5"$'\n- '"$k6"
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off"
+  out=$(loop suite-plan file 0000000000d2 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 7 items to ## Measured by Conveyor"* ]] \
+    || fail "expected 7 file-pass items moved (rc=$rc): $out"
+  body=$(spfiledbody 0000000000d2)
+  local before=${body%%## Measured by Conveyor*} after=${body#*## Measured by Conveyor} item
+  for item in "$m1" "$m2" "$m3" "$m4" "$m5" "$m6" "$m7"; do
+    [[ $before != *"- $item"* && $after == *"- $item"* ]] || fail "expected moved item: $item\nbody: $body"
+  done
+  for item in "$k1" "$k2" "$k3" "$k4" "$k5" "$k6"; do
+    [[ $before == *"- $item"* && $after != *"- $item"* ]] || fail "expected kept item: $item\nbody: $body"
+  done
+}
+
+# Bug it catches (#4526 E2): a file-pass bullet with an indented behavior sub-item must stay whole in ## Done when
+# instead of moving the sub-item along with the first line.
+t_spdwmovefilesub() {
+  local out rc body
+  local files='The four files pass.'
+  local behavior='A test shows that two cases with different packs each get their own values.'
+  tasetup
+  spseed 0000000000d3 $'## Cause\nSlow\n\n## Done when\n- '"$files"$'\n  - '"$behavior"
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off"
+  out=$(loop suite-plan file 0000000000d3 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *"Moved "* ]] \
+    || fail "multi-line file-pass item with behavior sub-item should stay (rc=$rc): $out"
+  body=$(spfiledbody 0000000000d3)
+  [[ $body == *"- $files"$'\n'"  - $behavior"* && $body != *"## Measured by Conveyor"* ]] \
+    || fail "multi-line file-pass item was changed: $body"
+}
+
+# Bug it catches (#4526 E4): moving the only file-pass item reinserted a placeholder that still asked for test files
+# to pass.
+t_spdwmovefileonly() {
+  local out rc body
+  local files='The four files pass.'
+  tasetup
+  spseed 0000000000d4 $'## Cause\nSlow\n\n## Done when\n- '"$files"
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off"
+  out=$(loop suite-plan file 0000000000d4 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"Moved 1 item to ## Measured by Conveyor"* ]] \
+    || fail "single file-pass item failed (rc=$rc): $out"
+  body=$(spfiledbody 0000000000d4)
+  [[ $body == *"## Done when"$'\n'"- $SP_FALLBACK"* && $body == *"## Measured by Conveyor"$'\n\n'"$SP_NOTE"$'\n\n'"- $files" ]] \
+    || fail "single file-pass item body wrong: $body"
+  [[ ${body%%## Measured by Conveyor*} != *"test files pass"* ]] \
+    || fail "placeholder kept a test-files-pass requirement in ## Done when: $body"
+}
+
+# Bug it catches (#4518, #4526): SPASK omitted what a sandboxed build session can prove and did not forbid
+# Done-when items that ask for whole test files to pass.
 t_sppromptproof() {
   local id=0000000000c1 out
   setup '[]'
@@ -310,6 +397,9 @@ t_sppromptproof() {
   out=$(cat "$T/$CASE/run.out")
   [[ $out == *"provable from the change itself"* && $out == *"tests that the engine runs after the build"* \
     && $out == *"run the whole suite"* && $out == *"measure time or CPU"* && $out == *"write to an issue"* \
-    && $out == *"SAVES"* ]] \
+    && $out == *"SAVES"* \
+    && $out == *'named test file, "the files" or "every file" passes'* \
+    && $out == *"Test step proves that"* \
+    && $out == *"name the behavior and the case that checks it"* ]] \
     || fail "suite-plan prompt lacks the build-session proof rule: $out"
 }
