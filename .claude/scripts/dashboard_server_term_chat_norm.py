@@ -197,7 +197,7 @@ def _normalize_claude(records, oversized, *, file_id='', max_media_bytes=None, o
             content = msg.get('content') if isinstance(msg, dict) else rec.get('content')
             if isinstance(content, str):
                 if rtype == 'user':
-                    _touch_origin(origins, _append_user_text(events, f'{uid}:0', ts, content, origin_kind=okind, is_meta=is_meta), start)
+                    _touch_origin(origins, _append_user_text(events, f'{uid}:0', ts, content, origin_kind=okind, is_meta=is_meta, source='claude'), start)
                 else:
                     events.append({'id': f'{uid}:0', 'kind': rtype, 'rev': 1, 'role': rtype, 'ts': ts, 'text': content})
             elif isinstance(content, list):
@@ -208,7 +208,7 @@ def _normalize_claude(records, oversized, *, file_id='', max_media_bytes=None, o
                     btype = block.get('type')
                     if btype == 'text':
                         if rtype == 'user':
-                            target_ev = _touch_origin(origins, _append_user_text(events, f'{uid}:{idx}', ts, block.get('text', ''), origin_kind=okind, is_meta=is_meta), start) or target_ev
+                            target_ev = _touch_origin(origins, _append_user_text(events, f'{uid}:{idx}', ts, block.get('text', ''), origin_kind=okind, is_meta=is_meta, source='claude'), start) or target_ev
                         else:
                             target_ev = {'id': f'{uid}:{idx}', 'kind': rtype, 'rev': 1, 'role': rtype, 'ts': ts, 'text': block.get('text', '')}
                             events.append(target_ev)
@@ -286,7 +286,7 @@ def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_m
                     if kind == 'user':
                         target_ev = _touch_origin(origins, _append_user_text(events, f'codex:u:{start}', ts, text,
                                                       origin_kind=_origin_kind(rec, payload),
-                                                      is_meta=bool(payload.get('isMeta') or rec.get('isMeta'))), start)
+                                                      is_meta=bool(payload.get('isMeta') or rec.get('isMeta')), source='codex'), start)
                     else:
                         target_ev = {'id': f'codex:{kind[0]}:{start}', 'kind': kind, 'rev': 1, 'role': role, 'ts': ts, 'text': text}
                         events.append(target_ev)
@@ -313,7 +313,7 @@ def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_m
                 if kind == 'user':
                     target_ev = _touch_origin(origins, _append_user_text(events, payload.get('id') or f'codex:m:{start}', ts, text,
                                                   origin_kind=_origin_kind(rec, payload),
-                                                  is_meta=bool(payload.get('isMeta') or rec.get('isMeta'))), start)
+                                                  is_meta=bool(payload.get('isMeta') or rec.get('isMeta')), source='codex'), start)
                 elif kind == 'meta':
                     if text.strip():
                         events.append(_meta_ev(payload.get('id') or f'codex:m:{start}', ts, 'message', text, role=role or 'system'))
@@ -368,7 +368,7 @@ def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, c
         if role == 'user':
             tmp = []
             return _append_user_text(tmp, bid, ts, raw_text, origin_kind=_origin_kind(data),
-                                     is_meta=bool(data.get('isMeta') or data.get('synthetic')), rev=rev)
+                                     is_meta=bool(data.get('isMeta') or data.get('synthetic')), rev=rev, source='opencode')
         return {'id': bid, 'kind': 'assistant', 'rev': rev, 'role': role, 'ts': ts, 'text': raw_text}
     if part_type in ('file', 'image'):
         imgs = extract_opencode_part_images(tag, msg_id, ordinal, part_type, data, max_bytes=max_media_bytes)
@@ -526,7 +526,7 @@ def _normalize_antigravity(records, oversized, *, file_id='', max_media_bytes=No
             raw_c = data.get('content') or data.get('message') or data.get('text') or data.get('lastUserInput')
             target_ev = _touch_origin(origins, _append_user_text(events, f'agy:{sid_base}:0', ts, _text_from_blocks(raw_c),
                                           origin_kind=_origin_kind(rec, data),
-                                          is_meta=bool(data.get('isMeta') or rec.get('isMeta'))), start)
+                                          is_meta=bool(data.get('isMeta') or rec.get('isMeta')), source='antigravity'), start)
             u_imgs = [d for i, b in enumerate(raw_c) if (d := extract_content_image(start, tag, i, b, max_bytes=max_media_bytes))] if isinstance(raw_c, list) else []
             u_imgs += [d for i, b in enumerate(data.get('images') or []) if isinstance(data.get('images'), list) and (d := extract_content_image(start, tag, i, b, prefix='i', max_bytes=max_media_bytes))]
             _touch_origin(origins, _attach_record_images(events, f'agy:{sid_base}:img', ts, 'user', u_imgs, target=target_ev), start)

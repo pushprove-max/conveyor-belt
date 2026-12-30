@@ -16,6 +16,32 @@ TERM_CHAT_MAX_BYTES = 4 * 1024 * 1024
 _SYS_REMINDER_RE = re.compile(r'<system-reminder\b[^>]*>[\s\S]*?</system-reminder>', re.IGNORECASE)
 _IMAGE_REF_RE = re.compile(r'\[Image:\s*source:\s*([^\]]+?)\]')
 _IMG_PATH_RE = re.compile(r'^(?:/|~/)|\.(?:png|jpe?g|gif|webp|svg)$', re.IGNORECASE)
+# Synced with dashboard_server_term_file._TERM_FILE_TYPES (this file is bundled standalone over SSH).
+_TERM_IMG_EXTS = frozenset({'.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'})
+_TERM_FILE_EXTS = _TERM_IMG_EXTS | frozenset({
+    '.pdf', '.mp4', '.webm', '.mov', '.mp3', '.m4a', '.wav', '.ogg',
+    '.md', '.txt', '.json', '.log', '.sh', '.py', '.js', '.css', '.html', '.htm',
+})
+_AGY_OPEN_RE = re.compile(r'<([A-Z][A-Z0-9_]*)>')
+_UPLOAD_LINE_RE = re.compile(r'\bupload(?:ed|s)?\b', re.IGNORECASE)
+_UPLOAD_CONT_RE = re.compile(r'^\s*(?:(?:[-*]|\d+[.)])\s+|(?:/|~/|[\'"`]))')
+_QUOTED_LOCAL_PATH_RE = re.compile(r'''(['"`])((?:/|~/)[^'"`\r\n]+?)\1''')
+_BARE_LOCAL_PATH_RE = re.compile(r'(?:^|[\s:(,])((?:/|~/)\S+)')
+_CODEX_OPEN_RE = re.compile(
+    r'# AGENTS\.md instructions for [^\r\n]*\r?\n[ \t\r\n]*<(INSTRUCTIONS)\b[^>]*>'
+    r'|<(environment_context|user_instructions)\b[^>]*>',
+    re.IGNORECASE,
+)
+_CODEX_TAG_RES = {
+    tag: re.compile(rf'(?:<{tag}\b[^>]*>|</{tag}>)', re.IGNORECASE)
+    for tag in ('instructions', 'environment_context', 'user_instructions')
+}
+_CLAUDE_WRAP_TAGS = (
+    'local-command-caveat', 'command-name', 'command-message', 'command-args',
+    'bash-input', 'local-command-stdout', 'bash-stdout', 'bash-stderr',
+)
+_CLAUDE_OPEN_RE = re.compile(r'<(' + '|'.join(_CLAUDE_WRAP_TAGS) + r')\b[^>]*>', re.IGNORECASE)
+_CLAUDE_CLOSE_RES = {tag: re.compile(rf'</{tag}>', re.IGNORECASE) for tag in _CLAUDE_WRAP_TAGS}
 _TASK_NOTIF_WHOLE_RE = re.compile(r'^<task-notification\b[^>]*>((?:(?!<task-notification\b)[\s\S])*)</task-notification>$', re.IGNORECASE)
 _TASK_META_TAG_RE = re.compile(r'<(task-id|tool-use-id|output-file|status|summary)\b[^>]*>[\s\S]*?</\1>', re.IGNORECASE)
 _TASK_ID_TAG_RE = re.compile(r'<(task-id|tool-use-id|output-file)\b[^>]*>[\s\S]*?</\1>', re.IGNORECASE)
@@ -214,7 +240,177 @@ def _attach_record_images(events, eid, ts, role, images, *, target=None):
     return ev
 
 
-def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=False, rev=1):
+def _extract_uploaded_files(meta_body):
+    """Extract openable local paths named as uploaded inside Antigravity ADDITIONAL_METADATA."""
+    imgs, files, seen = [], [], set()
+    in_upload = False
+    for line in meta_body.splitlines():
+        if not line.strip():
+            in_upload = False
+            continue
+        if _UPLOAD_LINE_RE.search(line):
+            in_upload = True
+        elif not (in_upload and _UPLOAD_CONT_RE.match(line)):
+            in_upload = False
+            continue
+        cands = [m.group(2).strip() for m in _QUOTED_LOCAL_PATH_RE.finditer(line)]
+        rem = _QUOTED_LOCAL_PATH_RE.sub(' ', line)
+        cands.extend(m.group(1).rstrip('.,;:)]') for m in _BARE_LOCAL_PATH_RE.finditer(rem))
+        for p in cands:
+            if not p or p.startswith('//') or p in seen or '..' in p.split('/'):
+                continue
+            if any(ord(c) < 0x20 or ord(c) == 0x7F for c in p):
+                continue
+            ext = os.path.splitext(p)[1].lower()
+            if ext not in _TERM_FILE_EXTS:
+                continue
+            seen.add(p)
+            item = {'path': p, 'name': os.path.basename(p) or p}
+            (imgs if ext in _TERM_IMG_EXTS else files).append(item)
+    return imgs, files
+
+
+def _close_spans_rev(s, start, tag, close_res=None):
+    if close_res is None:
+        needle = f'</{tag}>'
+        out, limit = [], len(s)
+        while True:
+            idx = s.rfind(needle, start, limit)
+            if idx == -1:
+                return out
+            out.append((idx, idx + len(needle)))
+            limit = idx
+    return [(m.start(), m.end()) for m in reversed(list(close_res[tag.lower()].finditer(s, start)))]
+
+
+def _parse_blocks_to_end(s, open_re, close_res=None):
+    """Parse consecutive closed wrapper blocks covering all of s, trying rightmost closes first."""
+    if not s.endswith('>'):
+        return None
+    n = len(s)
+    failed = set()
+    stack = []
+    pos = 0
+    while True:
+        while pos < n and s[pos].isspace():
+            pos += 1
+        if pos == n:
+            return [(f[1], s[f[2]:f[3][f[4]][0]]) for f in stack]
+        if pos not in failed:
+            m = open_re.match(s, pos)
+            if m:
+                tag = m.group(1)
+                closes = _close_spans_rev(s, m.end(), tag, close_res)
+                if closes:
+                    stack.append([pos, tag, m.end(), closes, 0])
+                    pos = closes[0][1]
+                    continue
+            failed.add(pos)
+        while stack:
+            top = stack[-1]
+            if top[4] + 1 < len(top[3]):
+                top[4] += 1
+                pos = top[3][top[4]][1]
+                break
+            failed.add(top[0])
+            stack.pop()
+        else:
+            return None
+
+
+def _match_balanced_end(s, start, tag_re):
+    depth = 1
+    for m in tag_re.finditer(s, start):
+        tok = m.group(0)
+        if tok.startswith('</'):
+            depth -= 1
+            if depth == 0:
+                return m.end()
+        elif not tok.endswith('/>'):
+            depth += 1
+    return None
+
+
+def _parse_antigravity_user(text):
+    """Unwrap leading <USER_REQUEST> and trailing closed ALL-CAPS blocks; None if not a full wrapper."""
+    s = text.strip()
+    if not s.startswith('<USER_REQUEST>'):
+        return None
+    blocks = _parse_blocks_to_end(s, _AGY_OPEN_RE)
+    if not blocks or blocks[0][0] != 'USER_REQUEST':
+        return None
+    extra_imgs, extra_files = [], []
+    for tag, body in blocks[1:]:
+        if tag == 'ADDITIONAL_METADATA':
+            bi, bf = _extract_uploaded_files(body)
+            extra_imgs.extend(bi)
+            extra_files.extend(bf)
+    return blocks[0][1].strip(), extra_imgs, extra_files
+
+
+def _strip_codex_wrappers(text):
+    """Strip consecutive closed Codex instruction/context blocks from the start of text."""
+    pos = 0
+    while pos < len(text):
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        if pos == len(text):
+            return ''
+        m = _CODEX_OPEN_RE.match(text, pos)
+        if not m or m.group(0).endswith('/>'):
+            break
+        tag = (m.group(1) or m.group(2)).lower()
+        end = _match_balanced_end(text, m.end(), _CODEX_TAG_RES[tag])
+        if end is None:
+            break
+        pos = end
+    return text[pos:].strip()
+
+
+def _parse_claude_wrappers(text):
+    """Parse consecutive closed Claude slash/shell/output/caveat blocks; None if not a full wrapper."""
+    s = text.strip()
+    if not s.startswith('<'):
+        return None
+    blocks = _parse_blocks_to_end(s, _CLAUDE_OPEN_RE, _CLAUDE_CLOSE_RES)
+    if blocks is None:
+        return None
+    cmd_name = bash_cmd = None
+    cmd_args = ''
+    saw_cmd_meta = False
+    out_parts = []
+    for raw_tag, body in blocks:
+        tag = raw_tag.lower()
+        if tag == 'command-name':
+            if cmd_name is not None:
+                return None
+            cmd_name = body.strip()
+        elif tag == 'command-message':
+            saw_cmd_meta = True
+        elif tag == 'command-args':
+            saw_cmd_meta = True
+            cmd_args = body.strip()
+        elif tag == 'bash-input':
+            if bash_cmd is not None:
+                return None
+            bash_cmd = body.strip()
+        elif tag in ('local-command-stdout', 'bash-stdout', 'bash-stderr') and body.strip():
+            out_parts.append(body.strip('\r\n'))
+    if (cmd_name is not None and not cmd_name) or (saw_cmd_meta and cmd_name is None):
+        return None
+    if cmd_name is not None and bash_cmd is not None:
+        return None
+    if cmd_name is not None:
+        head = cmd_name if cmd_name.startswith('/') else f'/{cmd_name}'
+        user_text = f'{head} {cmd_args}' if cmd_args else head
+    elif bash_cmd:
+        user_text = f'! {bash_cmd}'
+    else:
+        user_text = ''
+    return user_text, '\n'.join(out_parts)
+
+
+def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=False, rev=1, source=None):
     refs = []
 
     def _take_img(m):
@@ -226,6 +422,7 @@ def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=Fa
 
     text = _IMAGE_REF_RE.sub(_take_img, raw_text)
     img_objs = [{'path': p, 'name': os.path.basename(p) or p} for p in refs]
+    attach_objs = []
     is_machine = bool(is_meta) or (bool(origin_kind) and origin_kind != 'human')
     if img_objs and not text.strip():
         for prev in reversed(events):
@@ -237,9 +434,43 @@ def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=Fa
         ev = _meta_ev(eid, ts, 'image-ref', '', role='user', rev=rev, images=img_objs)
         events.append(ev)
         return ev
+    no_rem = _SYS_REMINDER_RE.sub('', text).strip()
+    if source == 'claude':
+        wrapped = _parse_claude_wrappers(no_rem)
+        if wrapped is not None:
+            user_text, out_text = wrapped
+            user_ev = None
+            if user_text or img_objs:
+                user_ev = {'id': eid, 'kind': 'user', 'rev': rev, 'role': 'user', 'ts': ts, 'text': user_text}
+                if img_objs:
+                    user_ev['images'] = img_objs
+                events.append(user_ev)
+            out_ev = None
+            if out_text:
+                out_id = f'{eid}:out' if user_ev is not None else eid
+                out_ev = _meta_ev(out_id, ts, 'command-output', 'Command output', out_text, rev=rev)
+                if out_text == 'Command output':
+                    out_ev['detail'] = out_text
+                events.append(out_ev)
+            return user_ev or out_ev
+    elif source == 'codex':
+        stripped = _strip_codex_wrappers(no_rem)
+        if stripped != no_rem:
+            if not stripped and not img_objs:
+                return None
+            text = no_rem = stripped
     if not is_machine:
-        clean = _SYS_REMINDER_RE.sub('', text).strip()
-        if not clean and not img_objs:
+        clean = no_rem
+        if source == 'antigravity':
+            parsed_agy = _parse_antigravity_user(clean)
+            if parsed_agy is not None:
+                clean, extra_imgs, attach_objs = parsed_agy
+                seen_paths = {im['path'] for im in img_objs if isinstance(im, dict) and im.get('path')}
+                for im in extra_imgs:
+                    if im['path'] not in seen_paths:
+                        seen_paths.add(im['path'])
+                        img_objs.append(im)
+        if not clean and not img_objs and not attach_objs:
             return None
         if not origin_kind and not is_meta and _TASK_NOTIF_WHOLE_RE.fullmatch(clean):
             title, detail = _parse_task_notification(clean)
@@ -248,6 +479,8 @@ def _append_user_text(events, eid, ts, raw_text, *, origin_kind=None, is_meta=Fa
             ev = {'id': eid, 'kind': 'user', 'rev': rev, 'role': 'user', 'ts': ts, 'text': clean}
             if img_objs:
                 ev['images'] = img_objs
+            if attach_objs:
+                ev['attachments'] = attach_objs
         events.append(ev)
         return ev
     if origin_kind == 'task-notification' or _TASK_NOTIF_WHOLE_RE.fullmatch(text.strip()):

@@ -414,7 +414,11 @@ shows the host name, **remote** or **local**.
   and any pictures returned by a tool call (marked with a small picture icon on the step line). A running call shows
   below the run with a spinner and elapsed time until its result folds in. Empty thoughts and empty system records show
   no row. Machine messages (background task summaries and hook feedback) appear as a quiet line or a closed fold instead
-  of a user bubble. Single pictures show whole up to 480 × 360 px; two or more stand in a two-column grid up to 240 px
+  of a user bubble. Your bubbles show only what you typed: CLI wrappers around requests, instructions, and context do
+  not show. Uploaded files named in Antigravity request metadata show as picture or file parts when the reader can open
+  them. In Claude Code, slash commands show as `/name args`, shell commands show as `! command`, their output folds into
+  a closed `Command output` line (empty output shows no line), and local-command caveats do not show. Single pictures
+  show whole up to 480 × 360 px; two or more stand in a two-column grid up to 240 px
   high. Pictures stored in the transcript load through `/api/terms/<id>/chat/media` so they keep showing after a
   temporary file is gone, and messages that also name the file show it once. Video and sound files (MP4, WebM, MOV,
   MP3, M4A, WAV, OGG) show a player with browser controls, no autoplay, and byte-range support; PDF and other files
