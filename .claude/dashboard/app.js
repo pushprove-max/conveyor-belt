@@ -359,6 +359,16 @@
   const STEP_NAMES = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'];
   const AT = { brief: 0, build: 0, lint: 0, review: 1, fix: 2, fit: 3, tests: 3, waiting: 4, landing: 4, push: 5, issue: 5 };
   const stepAt = step => Object.hasOwn(AT, step) ? AT[step] : undefined;
+  const reviewed = c => (num(c?.review) && c.review >= 1) || (Array.isArray(c?.reviews) && c.reviews.length >= 1);
+  // Step i's state without a track: keep a prior track's finished steps, set only `at`, and prove Review ran.
+  function stepState(i, at, card, nowState = 'now', prev = null) {
+    if (!(at >= 0)) return 'todo';
+    if (i === at) return nowState;
+    const p = prev?.[i]?.state;
+    if (p === 'done' || p === 'skipped') return p;
+    if (i > at) return 'todo';
+    return i === 2 || (i === 1 && !reviewed(card)) ? 'todo' : 'done';
+  }
   function currentFile(f) {
     const file = f?.now?.file;
     return typeof file === 'string' && file && num(f.run) && num(f.of)
@@ -977,7 +987,7 @@
     return socket;
   }
 
-  window.DASH_APP = { openFeed, post, panel, head, start, core, part, use, control, goLogin, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, NO_ANSWER, MOTION_MS, DEPENDS_MAX, partData: (id) => app.partData(id), get overlay() { return overlay; },
+  window.DASH_APP = { openFeed, post, panel, head, start, core, part, use, control, goLogin, parts: PARTS, stamp, ago, form, chip, heightOnlyWatch, median, ruleChip, stepAt, stepState, currentFile, NO_ANSWER, MOTION_MS, DEPENDS_MAX, partData: (id) => app.partData(id), get overlay() { return overlay; },
     timezone, schedule, zoneLink, batchTime, stateLabel, machineStateLabel, machineTone, MACHINE_LIMIT, parse, parseStamp,
     oldReading, textOrStatus, get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

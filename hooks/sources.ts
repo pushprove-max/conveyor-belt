@@ -2247,11 +2247,19 @@ const pickCounts = (snap: Snap): { ready: number; waiting: number } => {
 // The step that runs is the belt mark of the frame (workMark: `◐ ◓ ◑ ◒`, which turns with `motion`; markOf).
 const WAIT_MARK: Seg = { t: '‖', c: C.work }
 const MARK: Record<Exclude<Step['state'], 'now'>, Seg> = { done: { t: '✓', c: C.ok }, failed: { t: '✗', c: C.you, b: true }, skipped: { t: '·', d: true }, todo: { t: '·', d: true } }
-// A card with no track (an older engine) has only its step: the steps before it done, the ones after not reached.
+// A card with no track marks Build done once past it, Review done only when reviewed, Fix to come, and later steps not reached.
 const STEP_AT: Record<string, number> = { build: 0, lint: 0, review: 1, fix: 2, fit: 3, tests: 3, landing: 4, push: 5, issue: 5 }
 const markOf = (b: Belt, frame: number) => (st: Step['state']): Seg => (st !== 'now' ? MARK[st] : b.waitsOn ? WAIT_MARK : { t: `${workMark(frame)}`, c: C.work, b: true })
-const statesOf = (b: Belt): Step['state'][] => (b.track ? b.track.steps.map(st => st.state)
-  : STEP_NAMES.map((_, i) => { const at = STEP_AT[b.step]; return at === undefined || i > at ? 'todo' : i < at ? 'done' : 'now' }))
+const reviewed = (b: Belt) => (b.review !== null && b.review >= 1) || b.reviews.length >= 1
+const statesOf = (b: Belt): Step['state'][] => {
+  if (b.track) return b.track.steps.map(st => st.state)
+  const at = STEP_AT[b.step], hasReview = reviewed(b)
+  return STEP_NAMES.map((_, i) => {
+    if (at === undefined || i > at) return 'todo'
+    if (i === at) return 'now'
+    return i === 2 || (i === 1 && !hasReview) ? 'todo' : 'done'
+  })
+}
 // The steps a card of a project counts: all six, or no Test when its loop's testSkip is true. BUILD MATRIX's columns and
 // the step bar's max (stepBars).
 const stepShown = (testSkip: boolean) => (_: unknown, i: number) => !testSkip || STEP_NAMES[i] !== 'Test'

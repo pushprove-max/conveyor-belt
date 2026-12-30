@@ -57,7 +57,8 @@ test('new cards without tracks must not lose their lint and fit step bars', () =
   const belt = ['lint', 'fit'].map((step, i) => ({ card: 'c' + i, issue: i + 1, title: 'Change', step }))
   const out = tableText(state({ belt }), 160)
   assert.match(out, /Lint · step 1 of 6/)
-  assert.match(out, /Fit · step 4 of 6/)
+  // Fit before a review proves only Build ran, so stepBars reports step 2 of 6 (not step 4 of 6).
+  assert.match(out, /Fit · step 2 of 6/)
 })
 test('a fit check must not appear as landing when Test is skipped', () => {
   const steps = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) =>
@@ -630,4 +631,24 @@ test('parseLimit and headerModel keep multiple Codex accounts and probe errors',
   }))
   assert.equal(errOnly.clis[0].error, 'timeout')
   assert.equal(errOnly.clis[0].stale, true)
+})
+
+test('terminal /pulse leaves Review and Fix to come during a first test without a track and marks Review done once reviewed', () => {
+  // Bug it catches (#4617): statesOf() marked every step before STEP_AT[b.step] done when b.track was null,
+  // showing Review and Fix as ✓ in BUILD MATRIX and counting them as done in stepBars during a card's first test.
+  const belt = [
+    { card: 'c1', issue: 11, title: 'First test', step: 'tests', track: null, reviews: [] },
+    { card: 'c2', issue: 12, title: 'Reviewed count', step: 'tests', track: null, review: 1 },
+    { card: 'c3', issue: 13, title: 'Reviewed list', step: 'tests', track: null, reviews: [{ round: 1, verdict: 'GO' }] },
+  ]
+  const s = state({ belt })
+  const matrix = text(matrixModel(s, s.snap, 120, 0)).split('\n')
+  const rowOf = (id) => matrix.find(l => l.startsWith(`#${id} `))
+  assert.match(rowOf(11), /^#11  ✓ · · ◐ · ·/)
+  assert.match(rowOf(12), /^#12  ✓ ✓ · ◐ · ·/)
+  assert.match(rowOf(13), /^#13  ✓ ✓ · ◐ · ·/)
+  const out = tableText(s, 160)
+  assert.match(out, /#11 First test[\s\S]*?Test · step 2 of 6/)
+  assert.match(out, /#12 Reviewed count[\s\S]*?Test · step 3 of 6/)
+  assert.match(out, /#13 Reviewed list[\s\S]*?Test · step 3 of 6/)
 })
