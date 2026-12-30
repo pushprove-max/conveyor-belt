@@ -69,7 +69,20 @@ cisay() { # <ci_json>
   jq -r '"\(.state): \(.reason // "unknown")" + (if (.url // "") != "" then " (\(.url))" else "" end)' <<<"$1"
 }
 
-# release-prep (non-idle modes): refuse before relsuite() if CI is red; print a notice and continue if pending.
+# Shared refusal message for pending/red/missing/unavailable candidate CI checks.
+_ci_refusal_msg() { # <sha> <ci_json> <state>
+  local msg="remote CI on ${1:0:12} is $(cisay "$2")"
+  case $3 in
+    pending)
+      msg+="; pause picks, wait for checks to pass, and run release again (the passed suite is reused when the head has not moved)" ;;
+    missing)
+      msg+="; add push on $BRANCH to your CI workflow so checks run on merged commits" ;;
+  esac
+  printf '%s\n' "$msg"
+}
+
+# release-prep (non-idle modes): refuse before relsuite() if CI is red (or pending for a full release-run);
+# print a notice and continue if pending on a standalone release-prep.
 cireleaseprep() { # <sha>
   local sha=$1 rc=0 ci state
   cienabled || rc=$?
@@ -85,6 +98,10 @@ cireleaseprep() { # <sha>
       echo "conveyor: release-prep: refused before the suite; remote CI is $(cisay "$ci")" >&2
       return 1 ;;
     pending)
+      if [ -r "${RELRUN:-}" ] && [ "$(jq -r '.full // false' "$RELRUN" 2>/dev/null)" = true ]; then
+        echo "conveyor: release-prep: refused before the suite; $(_ci_refusal_msg "$sha" "$ci" "$state")" >&2
+        return 1
+      fi
       echo "conveyor: release-prep: notice: remote CI is still $(cisay "$ci"); running the suite now"
       return 0 ;;
     *)
@@ -93,13 +110,31 @@ cireleaseprep() { # <sha>
   esac
 }
 
+# Normal release pre-suite check: refuse live pending or red remote CI before running the suite, with the check link.
+cireleasepresuite() { # <sha>
+  local sha=$1 rc=0 ci state
+  cienabled || rc=$?
+  case $rc in
+    1) return 0 ;;
+    2) echo "conveyor: release: refused, nothing tagged or released: remote CI configuration could not be read" >&2; return 1 ;;
+  esac
+  ci=$(cicheck "$sha")
+  state=$(jq -r .state <<<"$ci")
+  case $state in
+    pending|red)
+      echo "conveyor: release: refused, nothing tagged or released: $(_ci_refusal_msg "$sha" "$ci" "$state")" >&2
+      return 1 ;;
+  esac
+  return 0
+}
+
 # Return the second parent (landing-PR head) of merge commit <sha> when its Git tree matches <sha> identically
 # and a merged non-cross-repository landing PR matches that parent. Prints nothing otherwise.
 cireleaseparent() { # <sha>
   local sha=$1 p1='' p2='' extra='' t1 t2 mpr='' msha='' out=''
-  read -r _ p1 p2 extra < <(git rev-list --parents -n 1 "$sha" 2>/dev/null) || return 0
+  read -r _ p1 p2 extra < <(git -C "$MAIN" rev-list --parents -n 1 "$sha" 2>/dev/null) || return 0
   [ -n "$p1" ] && [ -n "$p2" ] && [ -z "$extra" ] || return 0
-  t1=$(git rev-parse "$sha^{tree}" 2>/dev/null) && t2=$(git rev-parse "$p2^{tree}" 2>/dev/null) && [ "$t1" = "$t2" ] || return 0
+  t1=$(git -C "$MAIN" rev-parse "$sha^{tree}" 2>/dev/null) && t2=$(git -C "$MAIN" rev-parse "$p2^{tree}" 2>/dev/null) && [ "$t1" = "$t2" ] || return 0
   if [ -r "${LANDPR:-}" ]; then
     msha=$(jq -er --arg p "$p2" 'objects | select(.merged != null and .merge.result == "merged" and .merge.sha == $p) | .merge.sha' "$LANDPR" 2>/dev/null) || msha=''
     if [ -n "$msha" ]; then printf '%s\n' "$p2"; return 0; fi
@@ -133,14 +168,7 @@ cireleasecheck() { # <sha> [parent_sha]
       return 1
     fi
   fi
-  msg="remote CI on ${sha:0:12} is $(cisay "$ci")"
-  case $state in
-    pending)
-      msg+="; pause picks, wait for checks to pass, and run release again (the passed suite is reused when the head has not moved)" ;;
-    missing)
-      msg+="; add push on $BRANCH to your CI workflow so checks run on merged commits" ;;
-  esac
-  echo "conveyor: release: refused, nothing tagged or released: $msg" >&2
+  echo "conveyor: release: refused, nothing tagged or released: $(_ci_refusal_msg "$sha" "$ci" "$state")" >&2
   return 1
 }
 
@@ -222,10 +250,26 @@ _ci_feed_unavail() { # <dir> <sha> <names_json> <reason> <unpushed_json>
   _ci_write_feed "$1" "$json"
 }
 
+# Return the commit whose remote CI state cifeedsync() reports: pushed(), except under push.landAs "pr"
+# once pushed() has merged into REMOTE/BRANCH, where the merged REMOTE/BRANCH commit is the release candidate.
+_ci_sha() {
+  local sha='' r=''
+  sha=$(pushed 2>/dev/null) || return 0
+  [ -n "$sha" ] || return 0
+  if [ "$(landas 2>/dev/null)" = pr ] && [ -n "${REMOTE:-}" ] && [ -n "${BRANCH:-}" ] \
+    && r=$(git -C "$MAIN" rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" 2>/dev/null) \
+    && [ "$r" != "$sha" ] && git -C "$MAIN" merge-base --is-ancestor "$sha" "$r" 2>/dev/null; then
+    printf '%s\n' "$r"
+  else
+    printf '%s\n' "$sha"
+  fi
+}
+
 # Write the timestamp-free remote CI feed file <dir>/ci atomically (never deleting it, so snapfed() keeps in-flight
-# snapshots). Keyed strictly to pushed(); off and unconfigured modes make zero CI API calls.
+# snapshots). Keyed to pushed(), advancing to REMOTE/BRANCH once a landAs "pr" commit has merged there;
+# off and unconfigured modes make zero CI API calls.
 cifeedsync() { # <dir>
-  local d=$1 ctlv='' names='' len=0 sha='' unp=null ci='' json=''
+  local d=$1 ctlv='' names='' len=0 sha='' unp=null ci='' json='' state='' parent='' pci='' lp=null
   ctlv=$(cictl) || {
     sha=$(pushed 2>/dev/null) || sha=''
     unp=$(_ci_unpushed "$sha")
@@ -259,7 +303,7 @@ cifeedsync() { # <dir>
     _ci_write_feed "$d" '{"mode":"unconfigured"}'
     return
   fi
-  sha=$(pushed 2>/dev/null) || sha=''
+  sha=$(_ci_sha)
   if [ -z "$sha" ]; then
     json=$(jq -cn --argjson n "$names" \
       '{mode: "on", sha: "", names: $n, state: "none", reason: "no push yet", url: "", checks: [], unpushed: null}') || return 1
@@ -271,9 +315,17 @@ cifeedsync() { # <dir>
     _ci_feed_unavail "$d" "$sha" "$names" "cannot check remote CI state" "$unp"
     return
   }
-  json=$(jq -cn --arg s "$sha" --argjson n "$names" --argjson ci "$ci" --argjson u "$unp" \
+  state=$(jq -r '.state // "unavailable"' <<<"$ci")
+  if [ "$state" = missing ] && parent=$(cireleaseparent "$sha") && [ -n "$parent" ] && [ "$parent" != "$sha" ]; then
+    pci=$(cicheck "$parent" "$names") || pci=''
+    if [ "$(jq -r '.state // ""' <<<"$pci" 2>/dev/null)" = green ]; then
+      lp=$(jq -cn --arg p "$parent" --argjson pci "$pci" \
+        '{sha: $p, state: "green", url: ($pci.url // ""), identicalTree: true}') || lp=null
+    fi
+  fi
+  json=$(jq -cn --arg s "$sha" --argjson n "$names" --argjson ci "$ci" --argjson u "$unp" --argjson lp "$lp" \
     '{mode: "on", sha: (if ($ci.sha // "") != "" then $ci.sha else $s end), names: $n,
       state: ($ci.state // "unavailable"), reason: ($ci.reason // ""), url: ($ci.url // ""),
-      checks: ($ci.checks // []), unpushed: $u}') || return 1
+      checks: ($ci.checks // []), unpushed: $u} + (if $lp != null then {landingParent: $lp} else {} end)') || return 1
   _ci_write_feed "$d" "$json"
 }

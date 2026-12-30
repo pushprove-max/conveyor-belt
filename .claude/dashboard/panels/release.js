@@ -220,6 +220,8 @@
       || tests.some(({ name, output }) => reason.startsWith(name + ':') || (output && reason === 'failed: ' + output)))) return null;
     if (/^(?:failed files:|FAIL \[)|: rerun |so it blocks the release/i.test(reason)
       || files.some(({ file }) => reason.startsWith('failed: ' + file))) return files.length ? null : 1;
+    if (/^refused before the suite; remote CI\b/i.test(reason)) return 1;
+    if (/^remote CI\b/i.test(reason)) return run.step === 'release-prep' ? 1 : 2;
     if (/docs\/releases\/|notes/i.test(reason)) return 0;
     if (run.step === 'release-prep' || /suite|moved/i.test(reason)) return 1;
     return 2;
@@ -660,6 +662,11 @@
     if (ch) tools.append(ch);
     if (tools.childElementCount) s1.append(tools);
     // 2. The whole suite on main's head.
+    const ci = rec.remoteCi && typeof rec.remoteCi === 'object' ? rec.remoteCi : null;
+    const ciView = window.DASH_APP.use('board-push-view', { S: { ctx }, num: (x) => (num(x) ? x : null), short });
+    const ciPrep = !s.going && run && run.ended !== null && run.version === v && run.step === 'release-prep' && run.state === 'refused'
+      ? why[1].find((r) => /^refused before the suite; remote CI\b/i.test(String(r))) || '' : '';
+    const ciPrepKind = /remote CI .*is red:/i.test(ciPrep) ? 'red' : /remote CI .*is pending:/i.test(ciPrep) ? 'pending' : '';
     const go = h('div', 'release-go');
     let s2;
     if (s.going) {
@@ -737,6 +744,11 @@
         label: summary ? `${bad} ${bad === 1 ? 'file fails' : 'files fail'}` : result.label };
       s2 = step(ctx, 'Full suite', status, line, ...counts(ctx, c, false, result),
         ms && machineSteps(h, ctx, ms.m, false, s.failed), reasonsList(h, why[1]));
+    } else if (ciPrep && ciPrepKind && ci && ci.mode === 'on' && ci.state === ciPrepKind) {
+      const rest = why[1].filter((r) => r !== ciPrep);
+      s2 = step(ctx, 'Full suite', { state: 'failed', label: 'Stopped' },
+        ciView.releaseCiNote(ci, ciPrepKind === 'red' ? 'prep-red' : 'prep-pending'),
+        ciView.remoteCiStrip(rec, { context: 'release-prep' }), reasonsList(h, rest));
     } else if (green && !s.skipped) {
       s2 = greenStep(h, ctx, green, s.cur, why[1]);
     } else {
@@ -751,11 +763,15 @@
     const relDone = releasedAlready(m, s, v);
     const relFailed = !relDone && why[2].length > 0 && run.step === 'release';  // why holds reasons only of an ended run of v
     const waits = waitsOf(v, m, s, run, notes, green);
-    const state = relDone ? 'done' : relFailed ? 'failed' : waits ? 'waiting' : 'ready';
-    const s3 = step(ctx, 'Release', { state, label: state === 'waiting' && s.failed && notes ? 'Waits for step 2' : '' },
+    const ciPending = !relDone && !!(ci && ci.mode === 'on' && ci.state === 'pending');
+    const ciStrip3 = !relDone && ci && ci.mode !== 'unconfigured' ? ciView.remoteCiStrip(rec, { context: 'release' }) : null;
+    const state = relDone ? 'done' : relFailed ? 'failed' : ciPending ? 'now' : waits ? 'waiting' : 'ready';
+    const s3Label = state === 'waiting' && s.failed && notes ? 'Waits for step 2' : ciPending && !relFailed ? 'Waiting on checks' : '';
+    const s3 = step(ctx, 'Release', { state, label: s3Label },
       relDone ? `v${v} is tagged and on GitHub`
         : summary ? ctx.text.fill(h('span'), `Creates the tag v${v} and publishes the notes.`)
         : ctx.text.fill(h('span'), `Conveyor creates the tag \`v${v}\` and publishes the GitHub release with the notes from step 1.`, null, new Set(), 'why'),
+      ciPending ? ciView.releaseCiNote(ci, 'candidate-pending') : null, ciStrip3,
       waits && !relDone && !(summary && notes) ? h('p', 'row-meta', `Blocked: ${waits}`) : null, reasonsList(h, why[2]));
     // What Release does with the suite: uses the green suite run, or runs it first (about as long as the last run took).
     let suiteSaid = '';
@@ -852,13 +868,15 @@
       skip.type = 'button'; skip.dataset.act = 'release-skip'; skip.dataset.arm = `release-skip:${rec.repo}:${sv}`;
       skip.disabled = !!sk.why || out.has(rec.repo);
       skip.title = sk.why ? `Release without tests ${sk.why}.`
-        : `Make the tag v${sv} and the GitHub release with no test suite run. The release says who released it without the suite.`;
+        : `Make the tag v${sv} and the GitHub release with no test suite run and no remote checks. The release says who released it without the suite or remote checks.`;
       ctx.twice(skip, 'final', `Release ${sv} without tests: click again`, () => {
         if (!sk.why && !out.has(rec.repo)) send(ctx, rec.repo, ['skip', sv], `Release ${sv} started without the test suite.`);
       });
       const box = h('div', 'release-skip');
       box.append(skip);
-      go.append(box);
+      const skipNote = h('span', 'section-sub release-skip-note', 'Release without tests skips both the local full suite and remote checks.');
+      if (summary) go.append(box, skipNote);
+      else { actions.append(box); s3.append(skipNote); }
     }
     const answer = said.get(rec.repo);
     if (answer && (answer.since !== run?.since || answer.ended !== run?.ended)) said.delete(rec.repo);

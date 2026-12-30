@@ -127,6 +127,10 @@
 .ci-strip[data-ci="missing"], .ci-strip[data-ci="unavailable"], .ci-strip[data-ci="unknown"] {
   border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn-bg) 55%, var(--surface)); }
 .ci-strip[data-ci="green"] { border-color: color-mix(in srgb, var(--ok) 35%, var(--border)); }
+.bad-note { flex-basis: 100%; font-size: var(--fs-xs); color: var(--bad); padding: 7px 10px; border-radius: var(--radius-sm);
+  background: var(--bad-bg); border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent); overflow-wrap: anywhere; }
+.info-note { flex-basis: 100%; font-size: var(--fs-xs); color: var(--info); padding: 7px 10px; border-radius: var(--radius-sm);
+  background: var(--info-bg); border: 1px solid color-mix(in srgb, var(--info) 40%, transparent); overflow-wrap: anywhere; }
 .ci-title { font-weight: 650; color: var(--text); }
 .ci-detail { color: var(--muted); flex: 1 1 220px; min-width: 0; }
 .ci-link { margin-left: auto; font-size: var(--fs-xs); font-weight: 600; color: var(--accent); text-decoration: none; white-space: nowrap; }
@@ -299,6 +303,11 @@ p.failed-meta { margin: 6px 0 0; }
 .release-machine-steps .chip { border-radius: 4px; padding: 2px 6px; font-size: 10px; font-weight: 700; }
 .release-steps [data-step="release"] .release-line { color: var(--text); font-size: var(--fs-sm); }
 .release-steps [data-step="release"] .release-tools { margin-top: auto; }
+.release-steps .ci-strip, .release-steps .bad-note, .release-steps .info-note { flex-basis: auto; }
+.release-steps [data-step] .bad-note.release-line { color: var(--bad); font-size: var(--fs-xs); }
+.release-steps [data-step] .info-note.release-line { color: var(--info); font-size: var(--fs-xs); }
+.release-skip-note { font-size: var(--fs-xs); color: var(--muted); flex-basis: 100%; }
+@media (max-width: 900px) { .release-steps .ci-link { margin-left: 0; } }
 .release-scan.why-block {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 13px; margin: 0;
   background: var(--warn-bg); border: 1px solid var(--warn); border-radius: 8px; color: var(--warn); font-size: var(--fs-sm);

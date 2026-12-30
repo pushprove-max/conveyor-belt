@@ -161,16 +161,37 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
   function appendUnpushed(detail, count) {
     if (count > 0) detail.append(` ${count} landed ${count === 1 ? 'commit is' : 'commits are'} not pushed yet.`);
   }
-  // Compact Remote checks strip for Push & Checks (inside [data-push="merge"] or [data-push="ci"]).
+  // Validate an accepted identical-tree landing parent on a merge commit with missing exact-SHA checks.
+  function validLandingParent(ci) {
+    const lp = ci && ci.mode === 'on' && ci.state === 'missing' && ci.landingParent && typeof ci.landingParent === 'object' ? ci.landingParent : null;
+    return lp && lp.state === 'green' && lp.identicalTree === true && sha7(lp.sha) ? lp : null;
+  }
+  function appendCiCheckLead(el, names, verbOne, verbMany, fallback) {
+    if (names.length) { appendCodes(el, names); el.append(names.length === 1 ? verbOne : verbMany); }
+    else el.append(fallback);
+  }
+  // Compact Remote checks strip for Push & Checks (inside [data-push="merge"] or [data-push="ci"])
+  // and Release (opts.context: 'release-prep' or 'release').
   // Returns null when remoteCi is absent or unconfigured; older snapshots without remoteCi yield Unknown.
-  function remoteCiStrip(d) {
+  function remoteCiStrip(d, opts = {}) {
     const ci = d && d.remoteCi && typeof d.remoteCi === 'object' ? d.remoteCi : null;
     if (!ci || ci.mode === 'unconfigured') return null;
+    const context = opts && typeof opts.context === 'string' ? opts.context : '';
+    const isRelease = context === 'release' || context === 'release-prep';
     const strip = h('div', 'ci-strip'), detail = h('span', 'ci-detail');
     const title = h('span', 'ci-title', 'Remote checks');
-    const s = sha7(ci.sha), names = ciNames(ci), waiting = unpushedCount(d, ci), fill = window.DASH_APP.text.fill;
+    const s = sha7(ci.sha), names = ciNames(ci), waiting = isRelease ? 0 : unpushedCount(d, ci), fill = window.DASH_APP.text.fill;
+    const lp = context === 'release' ? validLandingParent(ci) : null;
     let label = 'Unknown', tone = 'warn', key = 'unknown', link = null;
-    if (ci.mode === 'off') {
+    if (lp) {
+      key = 'green'; label = 'Passed'; tone = 'ok';
+      if (names.length) appendCodes(detail, names); else detail.append('Checks');
+      detail.append(' passed on landing parent ', h('code', null, sha7(lp.sha)));
+      if (s) detail.append(' (identical tree to merge commit ', h('code', null, s), ')');
+      detail.append('.');
+      const lu = httpsUrl(lp.url);
+      if (lu) link = ciLink('View run', lu);
+    } else if (ci.mode === 'off') {
       key = 'local'; label = 'Off (local only)'; tone = 'quiet';
       detail.append('Remote checks are off on this machine. Idle merge and Release use local tests only.');
       const href = S.ctx.panelHref ? S.ctx.panelHref('rules', { view: 'rules', group: 'landing', repo: d.repo }) : '#rules-remote-checks';
@@ -189,28 +210,34 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
       detail.append(' on GitHub.');
     } else if (ci.state === 'pending') {
       key = 'pending'; label = 'Running'; tone = 'info';
-      if (names.length) { appendCodes(detail, names); detail.append(names.length === 1 ? ' is' : ' are'); }
-      else detail.append('Checks are');
+      appendCiCheckLead(detail, names, ' is', ' are', 'Checks are');
       detail.append(' running');
-      if (s) { detail.append(' on ', h('code', null, s)); }
-      detail.append('. Idle merge waits until checks pass.');
+      if (s) detail.append(' on ', h('code', null, s));
+      detail.append(context === 'release-prep'
+        ? '. Wait for checks to pass, or run Release prep alone.'
+        : context === 'release'
+          ? '. Release waits until checks pass.'
+          : '. Idle merge waits until checks pass.');
       appendUnpushed(detail, waiting);
       const u = httpsUrl(ci.url);
       if (u) link = ciLink('View run', u);
+      else if (isRelease && !ci.url) { const cu = commitChecksUrl(d, ci); if (cu) link = ciLink('Open commit checks', cu); }
     } else if (ci.state === 'red') {
       key = 'red'; label = 'Failed'; tone = 'bad';
       if (names.length) appendCodes(detail, names); else detail.append('Checks');
       detail.append(' failed');
-      if (s) { detail.append(' on ', h('code', null, s)); }
-      detail.append('. Idle merge and Release wait for a green commit.');
+      if (s) detail.append(' on ', h('code', null, s));
+      detail.append(context === 'release-prep'
+        ? '. Fix the failure, or turn Remote checks off in Rules to release with the local suite only.'
+        : '. Idle merge and Release wait for a green commit.');
       appendUnpushed(detail, waiting);
       const u = httpsUrl(ci.url);
       if (u) link = ciLink('View failed run', u);
-      else { const cu = commitChecksUrl(d, ci); if (cu) link = ciLink('Open commit checks', cu); }
+      else if (!ci.url || !isRelease) { const cu = commitChecksUrl(d, ci); if (cu) link = ciLink('Open commit checks', cu); }
     } else if (ci.state === 'green') {
       key = 'green'; label = 'Passed'; tone = 'ok';
       detail.append('Passed on last push');
-      if (s) { detail.append(' ', h('code', null, s)); }
+      if (s) detail.append(' ', h('code', null, s));
       if (names.length) { detail.append(' ('); appendCodes(detail, names); detail.append(')'); }
       detail.append('.');
       appendUnpushed(detail, waiting);
@@ -218,10 +245,9 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
       if (u) link = ciLink('View run', u);
     } else if (ci.state === 'missing') {
       key = 'missing'; label = 'Missing'; tone = 'warn';
-      if (names.length) { appendCodes(detail, names); detail.append(names.length === 1 ? ' has' : ' have'); }
-      else detail.append('Checks have');
+      appendCiCheckLead(detail, names, ' has', ' have', 'Checks have');
       detail.append(' not reported');
-      if (s) { detail.append(' on ', h('code', null, s)); }
+      if (s) detail.append(' on ', h('code', null, s));
       detail.append('. Check the workflow trigger or check name.');
       appendUnpushed(detail, waiting);
       const cu = commitChecksUrl(d, ci);
@@ -229,7 +255,7 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
     } else if (ci.state === 'unavailable') {
       key = 'unavailable'; label = 'Unavailable'; tone = 'warn';
       detail.append('Could not read checks');
-      if (s) { detail.append(' on ', h('code', null, s)); }
+      if (s) detail.append(' on ', h('code', null, s));
       if (typeof ci.reason === 'string' && ci.reason) {
         detail.append(' (');
         fill(detail, ci.reason, null, new Set(), 'declined');
@@ -244,6 +270,20 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
     strip.append(title, chip(label, tone), detail);
     if (link) strip.append(link);
     return strip;
+  }
+  // Inline stop or waiting note for Release Step 2 ('prep-red', 'prep-pending') and Step 3 ('candidate-pending').
+  function releaseCiNote(ci, kind) {
+    if (!ci || typeof ci !== 'object') return null;
+    const isRed = kind === 'prep-red', note = h('div', isRed ? 'bad-note' : 'info-note');
+    const names = ciNames(ci), s = sha7(ci.sha);
+    note.dataset.ciNote = kind;
+    note.append(kind === 'candidate-pending' ? 'Not released. ' : 'Release prep stopped before running the suite. ');
+    note.append(names.length === 1 ? 'Remote check ' : 'Remote checks ');
+    if (names.length) appendCodes(note, names); else note.append('status');
+    note.append(isRed ? ' failed' : names.length === 1 ? ' is still running' : ' are still running');
+    if (s) note.append(' on ', h('code', null, s));
+    note.append(kind === 'candidate-pending' ? '. Pause picks, wait for the checks to pass, then release again.' : '.');
+    return note;
   }
   const MERGE_WARN_LEAD = {
     red: 'Checks failed',
@@ -262,5 +302,5 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
     note.append('. You can still merge if GitHub allows it. GitHub blocks this only if the check is required there.');
     return note;
   }
-  return { tiles, commit, progress, laneChip, redFiles, releaseLink, remoteCiStrip, mergeWarnNote };
+  return { tiles, commit, progress, laneChip, redFiles, releaseLink, remoteCiStrip, mergeWarnNote, validLandingParent, releaseCiNote };
 });

@@ -116,16 +116,28 @@ t_pushciprep() {
   [ "$rc" = 1 ] && [ ! -e "$STUB/full-at" ] && grep -qF 'Gate' <<<"$out" \
     || fail "release-prep did not refuse red CI before suite: rc=$rc $out"
   pci_set "$O" pending https://github.com/o/r/runs/22
+  out=$(CONVEYOR_GITHUB=$T/$CASE CONVEYOR_RELEASE_FULL=1 loop release-prep 1.1.0 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ ! -e "$STUB/full-at" ] && grep -qF 'https://github.com/o/r/runs/22' <<<"$out" \
+    || fail "full release-run did not refuse pending CI before suite: rc=$rc $out"
   out=$(CONVEYOR_GITHUB=$T/$CASE loop release-prep 1.1.0 2>&1) || fail "release-prep did not continue on pending CI: $out"
   [ -e "$STUB/full-at" ] && grep -qF 'https://github.com/o/r/runs/22' <<<"$out" \
     || fail "release-prep skipped suite or omitted pending URL: $out"
 }
 
-# Bug caught: release returned 0, slept, or tagged when remote CI was pending, red, missing, or unavailable.
+# Bug caught: release ran the full test suite before checking live pending/red CI, or tagged when remote CI was not green.
 t_pushcirelease() {
   local st out rc
-  cutsetup 'exit 0'; pci_stubs
+  cutsetup 'touch "$STUB/full-at"; exit 0'; pci_stubs
   tune '.push.ci = ["Gate"]'
+  printf '%s\n' '[]' > "$STUB/statuses"
+  for st in pending red; do
+    pci_set "$O" "$st" https://github.com/o/r/runs/33
+    out=$(loop release 1.1.0 2>&1); rc=$?
+    [ "$rc" = 1 ] && [ ! -e "$STUB/full-at" ] && [ -z "$(git -C "$R" tag -l v1.1.0)" ] \
+      && grep -qF 'refused, nothing tagged or released:' <<<"$out" \
+      && grep -qF 'https://github.com/o/r/runs/33' <<<"$out" \
+      || fail "release did not refuse $st CI before suite with link: rc=$rc $out"
+  done
   printf '%s\n' '[{"state":"success","context":"conveyor/release-suite"}]' > "$STUB/statuses"
   for st in pending red missing unavailable; do
     pci_set "$O" "$st" https://github.com/o/r/runs/33
@@ -274,4 +286,56 @@ t_pushcifeeds() {
   CONVEYOR_GITHUB='' loop github "$feed" >/dev/null 2>&1 || fail "github() failed (no push yet)"
   [ "$(jq -r '.mode + ":" + .state' "$feed/ci")" = 'on:none' ] && [ ! -s "$STUB/ci-calls" ] \
     || fail "no-push-yet ci feed wrong or called API: $(cat "$feed/ci") calls=$(cat "$STUB/ci-calls")"
+  # 5. Under push.landAs: pr, keep checking the landing head while unmerged, then advance to the merged main candidate:
+  #    missing + identical-tree green parent exposes landingParent; red/pending/differing-tree missing never inherit parent green.
+  local p2 m p3 m_diff
+  tune '.push.landAs = "pr" | .push.prMerge = "button"'
+  git -C "$R" checkout -qb conveyor/landing
+  echo feat > "$R/feat.txt"; git -C "$R" add feat.txt && git -C "$R" commit -qm feat
+  p2=$(git -C "$R" rev-parse HEAD)
+  git -C "$R" push -q origin conveyor/landing
+  printf '%s origin conveyor/landing\n' "$p2" > "$ST/pushed"
+  # 5a. While PR #12 is still open (p2 not in origin/main), report landing head p2 rather than main.
+  pci_set "$sha" red https://github.com/o/r/runs/54
+  pci_set "$p2" green https://github.com/o/r/runs/55
+  CONVEYOR_GITHUB='' loop github "$feed" >/dev/null 2>&1 || fail "github() failed (open landing PR)"
+  jq -e --arg p "$p2" '.mode == "on" and .sha == $p and .state == "green" and (has("landingParent") | not)' \
+    "$feed/ci" >/dev/null || fail "open landing PR did not check landing head: $(cat "$feed/ci")"
+  # 5b. After PR #12 merges into main as identical-tree merge commit m, missing m exposes green landingParent p2.
+  git -C "$R" checkout -q main && git -C "$R" merge -q --no-ff -m 'Merge PR #12' "$p2"
+  m=$(git -C "$R" rev-parse HEAD)
+  git -C "$R" push -q origin main
+  jq -cn --arg p "$p2" '{number:12,merged:"2026-01-03T00:00:00Z",merge:{result:"merged",sha:$p}}' > "$ST/landingpr.json"
+  pci_set "$m" missing; pci_set "$p2" green https://github.com/o/r/runs/55
+  CONVEYOR_GITHUB='' loop github "$feed" >/dev/null 2>&1 || fail "github() failed (landingParent)"
+  jq -e --arg m "$m" --arg p "$p2" '
+    .mode == "on" and .sha == $m and .state == "missing" and .unpushed == 0
+    and .landingParent.sha == $p and .landingParent.state == "green"
+    and .landingParent.identicalTree == true and .landingParent.url == "https://github.com/o/r/runs/55"
+  ' "$feed/ci" >/dev/null || fail "landingParent missing or wrong in ci feed: $(cat "$feed/ci")"
+  # 5c. Red or pending m on main is reported directly and never masked by green parent p2.
+  pci_set "$m" red https://github.com/o/r/runs/56
+  CONVEYOR_GITHUB='' loop github "$feed" >/dev/null 2>&1 || fail "github() failed (merged main red)"
+  jq -e --arg m "$m" '.mode == "on" and .sha == $m and .state == "red" and .url == "https://github.com/o/r/runs/56" and (has("landingParent") | not)' \
+    "$feed/ci" >/dev/null || fail "merged main red masked by landing parent: $(cat "$feed/ci")"
+  pci_set "$m" pending https://github.com/o/r/runs/57
+  CONVEYOR_GITHUB='' loop github "$feed" >/dev/null 2>&1 || fail "github() failed (merged main pending)"
+  jq -e --arg m "$m" '.mode == "on" and .sha == $m and .state == "pending" and .url == "https://github.com/o/r/runs/57" and (has("landingParent") | not)' \
+    "$feed/ci" >/dev/null || fail "merged main pending masked by landing parent: $(cat "$feed/ci")"
+  # 5d. Differing-tree merge commit m_diff with missing checks never inherits green landingParent p3.
+  git -C "$R" checkout -qB conveyor/landing "$m"
+  echo feat2 > "$R/feat2.txt"; git -C "$R" add feat2.txt && git -C "$R" commit -qm feat2
+  p3=$(git -C "$R" rev-parse HEAD)
+  git -C "$R" push -q origin conveyor/landing
+  printf '%s origin conveyor/landing\n' "$p3" > "$ST/pushed"
+  git -C "$R" checkout -q main
+  echo extra > "$R/extra.txt"; git -C "$R" add extra.txt && git -C "$R" commit -qm extra
+  git -C "$R" merge -q --no-ff -m 'Merge PR #13' "$p3"
+  m_diff=$(git -C "$R" rev-parse HEAD)
+  git -C "$R" push -q origin main
+  jq -cn --arg p "$p3" '{number:13,merged:"2026-01-04T00:00:00Z",merge:{result:"merged",sha:$p}}' > "$ST/landingpr.json"
+  pci_set "$m_diff" missing; pci_set "$p3" green https://github.com/o/r/runs/58
+  CONVEYOR_GITHUB='' loop github "$feed" >/dev/null 2>&1 || fail "github() failed (differing-tree missing)"
+  jq -e --arg m "$m_diff" '.mode == "on" and .sha == $m and .state == "missing" and (has("landingParent") | not)' \
+    "$feed/ci" >/dev/null || fail "differing-tree merge commit inherited landing parent: $(cat "$feed/ci")"
 }

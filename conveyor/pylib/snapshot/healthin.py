@@ -928,10 +928,18 @@ def normalize_remote_ci(raw):
             "state": "unavailable", "reason": "cached CI feed is malformed", "url": "",
             "checks": [], "unpushed": None,
         }
-    return {
+    out = {
         "mode": "on", "sha": sha, "names": list(names), "state": state,
         "reason": reason, "url": url, "checks": list(checks), "unpushed": unp,
     }
+    lp = raw.get("landingParent")
+    if (
+        state == "missing" and isinstance(lp, dict) and lp.get("state") == "green"
+        and lp.get("identicalTree") is True and isinstance(lp.get("sha"), str) and lp["sha"]
+        and isinstance(lp.get("url"), str)
+    ):
+        out["landingParent"] = {"sha": lp["sha"], "state": "green", "url": lp["url"], "identicalTree": True}
+    return out
 
 
 def remoteci(f, c=None):

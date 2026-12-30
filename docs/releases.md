@@ -295,7 +295,9 @@ either branch, it names what it could not read and stops before the suite.
 - With `button`, Conveyor leaves the merge to you.
 
 In non-idle modes, when `push.ci` is active, `release-prep` refuses before the suite if a named check is red. If a
-check is pending, it prints a notice with the URL and runs the suite so checks can finish meanwhile.
+check is pending, a standalone `release-prep` prints a notice with the URL and runs the suite so checks can finish
+meanwhile. A full `release-run <version>` refuses pending checks before the suite with the URL. A normal `release`
+without a passed `conveyor/release-suite` status also refuses live pending or red checks before running the suite.
 
 Before tagging or merging in step 5, `release` checks the exact release commit when `push.ci` is active and refuses
 immediately on `red`, `pending`, `missing`, or `unavailable` (releasing the release hold with no sleep). When checks

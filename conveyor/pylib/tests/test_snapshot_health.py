@@ -859,6 +859,13 @@ class RemoteCi(unittest.TestCase):
                 self.assertEqual(got["state"], "unavailable", bad)
             self.assertEqual(healthin.normalize_remote_ci(None)["state"], "unknown")
             self.assertEqual(healthin.normalize_remote_ci({"mode": "bogus"})["state"], "unknown")
+            # Bug caught: normalize_remote_ci dropped a valid identical-tree landingParent or kept one on non-missing/malformed state.
+            lp = {"sha": "b" * 40, "state": "green", "url": "https://github.com/example/app/runs/55", "identicalTree": True}
+            miss = {**good, "state": "missing", "landingParent": lp}
+            self.assertEqual(healthin.normalize_remote_ci(miss)["landingParent"], lp)
+            self.assertNotIn("landingParent", healthin.normalize_remote_ci({**good, "state": "red", "landingParent": lp}))
+            for bad_lp in ({**lp, "identicalTree": False}, {**lp, "state": "red"}, {**lp, "sha": ""}):
+                self.assertNotIn("landingParent", healthin.normalize_remote_ci({**miss, "landingParent": bad_lp}), bad_lp)
 
 
 if __name__ == "__main__":
