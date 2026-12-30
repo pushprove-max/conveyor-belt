@@ -264,13 +264,15 @@
   // Text s drawn into el: a span of class `${cls}-line` a sentence, its code spans (eachPlace) and bare file paths as
   // codeEl draws them (links of class `${cls}-at`), its tags as chips (tagged, in app-parts.js), the rest as text. pad: as sentences'. ref: fileUrl's.
   function fill(el, s, repoUrl, known, cls, pad, ref) {
-    for (const parts of sentences(s, pad)) el.append(sentenceEl(parts, repoUrl, known, cls, ref));
+    const paths = known ?? new Set();
+    for (const parts of sentences(s, pad)) el.append(sentenceEl(parts, repoUrl, paths, cls, ref));
     return el;
   }
   // One sentence of sentences() as fill draws it: a span of class `${cls}-line`.
   function sentenceEl(parts, repoUrl, known, cls, ref) {
+    const paths = known ?? new Set();
     const line = h('span', `${cls}-line`);
-    const code = (q) => line.append(codeEl(repoUrl, q, known, `${cls}-at`, ref).el);
+    const code = (q) => line.append(codeEl(repoUrl, q, paths, `${cls}-at`, ref).el);
     for (const [i, p] of parts.entries()) {
       if ('code' in p) eachPlace(p.code, code, (q) => line.append(q));
       else tagged(p.text, i === 0, (t) => barePaths(t, code, (q) => line.append(q)), (c) => line.append(c));

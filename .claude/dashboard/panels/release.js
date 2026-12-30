@@ -242,7 +242,7 @@
   const releasedAlready = (m, s, v) => m.tag === `v${v}` || !!(s.cur && s.cur.state === 'released');
   // Step 2 drawn from a full test run that passed on main's head (greenOf), when no release run of the version says more.
   // The reasons (why) are those of the release run cur, whose suite can be on an older commit: named with its commit.
-  function greenStep(h, ctx, green, cur, why) {
+  function greenStep(h, ctx, green, cur, why, repoUrl) {
     const line = h('span', null, `The full test suite passed on ${short(green.sha)}`);
     if (typeof green.ended === 'string') line.append(' · ', ctx.since(green.ended, ' ago'));
     let from = null;
@@ -250,7 +250,7 @@
       from = h('p', 'row-meta', `From the release run${cur && typeof cur.sha === 'string' && cur.sha ? ` on ${short(cur.sha)}` : ''}:`);
       from.dataset.figure = 'reasons-from';
     }
-    return step(ctx, 'Full suite', { state: 'done' }, line, from, reasonsList(h, why));
+    return step(ctx, 'Full suite', { state: 'done' }, line, from, reasonsList(h, why, repoUrl));
   }
   // Whether version ver has the notes the release writes: its draft in the state folder (m.drafts), else
   // docs/releases/<ver>.md on main (m.written; with no such list, m.notes says it of the next version only).
@@ -493,11 +493,11 @@
     return 'The release waits for the suite to pass on the latest commit.';
   }
 
-  function reasonsList(h, why) {
+  function reasonsList(h, why, repoUrl = null) {
     if (!why.length) return null;
     const ul = h('ul', 'release-reasons');
     ul.dataset.list = 'reasons';
-    why.forEach((r) => ul.append(window.DASH_APP.text.fill(h('li', 'reason'), String(r))));
+    why.forEach((r) => ul.append(window.DASH_APP.text.fill(h('li', 'reason'), String(r), repoUrl, new Set(), 'why')));
     return ul;
   }
 
@@ -569,6 +569,7 @@
 
   function record(rec, ctx, suitesAll, multiple) {
     const h = ctx.h, m = rec.release, card = h('li', 'row release-record');
+    const repoUrl = ctx.text.repoOf({ repoUrl: rec.url });
     card.dataset.project = String(rec.repo || '');
     card.dataset.key = `release:${card.dataset.project}`;
     linked(ctx, rec);
@@ -648,7 +649,7 @@
       s1 = step(ctx, 'Release notes', { state: notes ? 'done' : notesFailed ? 'failed' : 'todo' },
         summary && notes ? 'Drafted and checked.' : drafted ? `${v}.md in the state folder: drafted`
           : notes ? `docs/releases/${v}.md on main: written` : `${v}.md in the state folder: missing: Draft notes writes it`,
-        reasonsList(h, why[0]), waitStop());
+        reasonsList(h, why[0], repoUrl), waitStop());
     }
     // The notes of a version that has them, to read, edit and save (#release-notes: parts/release-notes.js).
     const tools = h('div', 'release-tools');
@@ -717,7 +718,7 @@
         });
       }
       s2 = step(ctx, 'Full suite', { state: 'failed' }, `Not started on ${(mc && mc.name) || 'its machine'}`, ...machineLines(h, ctx, s.cur, true), fix,
-        remote && reason ? null : reasonsList(h, reason ? [reason] : why[1]), here);
+        remote && reason ? null : reasonsList(h, reason ? [reason] : why[1], repoUrl), here);
     } else if (s.cur && (s.passed || s.failed || s.moved)) {
       const c = s.cur, line = h('span', null, `${s.failed ? 'Failed' : 'Passed'} on ${short(c.sha)}`);
       if (typeof c.ended === 'string') line.append(' · ', ctx.since(c.ended, ' ago'));
@@ -743,16 +744,16 @@
       const status = { state: s.failed ? 'failed' : s.moved ? 'todo' : 'done',
         label: summary ? `${bad} ${bad === 1 ? 'file fails' : 'files fail'}` : result.label };
       s2 = step(ctx, 'Full suite', status, line, ...counts(ctx, c, false, result),
-        ms && machineSteps(h, ctx, ms.m, false, s.failed), reasonsList(h, why[1]));
+        ms && machineSteps(h, ctx, ms.m, false, s.failed), reasonsList(h, why[1], repoUrl));
     } else if (ciPrep && ciPrepKind && ci && ci.mode === 'on' && ci.state === ciPrepKind) {
       const rest = why[1].filter((r) => r !== ciPrep);
       s2 = step(ctx, 'Full suite', { state: 'failed', label: 'Stopped' },
         ciView.releaseCiNote(ci, ciPrepKind === 'red' ? 'prep-red' : 'prep-pending'),
-        ciView.remoteCiStrip(rec, { context: 'release-prep' }), reasonsList(h, rest));
+        ciView.remoteCiStrip(rec, { context: 'release-prep' }), reasonsList(h, rest, repoUrl));
     } else if (green && !s.skipped) {
-      s2 = greenStep(h, ctx, green, s.cur, why[1]);
+      s2 = greenStep(h, ctx, green, s.cur, why[1], repoUrl);
     } else {
-      s2 = step(ctx, 'Full suite', { state: why[1].length ? 'failed' : 'todo' }, `Not run on main's head (${short(m.head)})`, reasonsList(h, why[1]));
+      s2 = step(ctx, 'Full suite', { state: why[1].length ? 'failed' : 'todo' }, `Not run on main's head (${short(m.head)})`, reasonsList(h, why[1], repoUrl));
     }
     if (full) {
       const p = h('p', 'row-meta', `A full test run is under way${full.sha ? ` on ${short(full.sha)}` : ''}`);
@@ -772,7 +773,7 @@
         : summary ? ctx.text.fill(h('span'), `Creates the tag v${v} and publishes the notes.`)
         : ctx.text.fill(h('span'), `Conveyor creates the tag \`v${v}\` and publishes the GitHub release with the notes from step 1.`, null, new Set(), 'why'),
       ciPending ? ciView.releaseCiNote(ci, 'candidate-pending') : null, ciStrip3,
-      waits && !relDone && !(summary && notes) ? h('p', 'row-meta', `Blocked: ${waits}`) : null, reasonsList(h, why[2]));
+      waits && !relDone && !(summary && notes) ? h('p', 'row-meta', `Blocked: ${waits}`) : null, reasonsList(h, why[2], repoUrl));
     // What Release does with the suite: uses the green suite run, or runs it first (about as long as the last run took).
     let suiteSaid = '';
     if (notes && s.passed) {
