@@ -520,6 +520,80 @@ def ask(prompt):
 
 # The DER of the OID 1.2.840.10045.3.1.7, the curve prime256v1 (P-256): a certificate whose key names its curve holds it.
 P256_OID = bytes.fromhex('06082a8648ce3d030107')
+# OID value bytes for id-ce-extKeyUsage (2.5.29.37) and id-kp-serverAuth (1.3.6.1.5.5.7.3.1).
+EXT_KEY_USAGE_OID = bytes.fromhex('551d25')
+SERVER_AUTH_OID = bytes.fromhex('2b06010505070301')
+
+
+def _der_read(data, pos):
+    """Read one DER TLV element starting at pos; return (tag, value_bytes, next_pos)."""
+    if pos + 2 > len(data):
+        raise ValueError('truncated DER element')
+    tag = data[pos]
+    length = data[pos + 1]
+    pos += 2
+    if length & 0x80:
+        n = length & 0x7f
+        if n == 0 or pos + n > len(data):
+            raise ValueError('invalid DER length')
+        length = int.from_bytes(data[pos:pos + n], 'big')
+        pos += n
+    end = pos + length
+    if end > len(data):
+        raise ValueError('truncated DER value')
+    return tag, data[pos:end], end
+
+
+def cert_has_server_auth(path):
+    """True when the X.509v3 certificate at path has an extendedKeyUsage extension containing serverAuth."""
+    try:
+        with open(path) as f:
+            der = ssl.PEM_cert_to_DER_cert(f.read())
+        tag, cert, _ = _der_read(der, 0)
+        if tag != 0x30:
+            return False
+        tag, tbs, _ = _der_read(cert, 0)
+        if tag != 0x30:
+            return False
+        pos = 0
+        # Skip optional [0] version and the 6 required fields (serial..subjectPublicKeyInfo).
+        tag, _, nxt = _der_read(tbs, pos)
+        if tag == 0xa0:
+            pos = nxt
+        for _ in range(6):
+            _, _, pos = _der_read(tbs, pos)
+        while pos < len(tbs):
+            tag, val, pos = _der_read(tbs, pos)
+            if tag != 0xa3:
+                continue
+            ext_tag, exts, _ = _der_read(val, 0)
+            if ext_tag != 0x30:
+                return False
+            epos = 0
+            while epos < len(exts):
+                etag, ext, epos = _der_read(exts, epos)
+                if etag != 0x30:
+                    return False
+                otag, oid, ipos = _der_read(ext, 0)
+                if otag != 0x06 or oid != EXT_KEY_USAGE_OID:
+                    continue
+                vtag, eval_bytes, vnext = _der_read(ext, ipos)
+                if vtag == 0x01:  # optional critical BOOLEAN
+                    vtag, eval_bytes, _ = _der_read(ext, vnext)
+                if vtag != 0x04:
+                    return False
+                utag, usages, _ = _der_read(eval_bytes, 0)
+                if utag != 0x30:
+                    return False
+                upos = 0
+                while upos < len(usages):
+                    ktag, koid, upos = _der_read(usages, upos)
+                    if ktag == 0x06 and koid == SERVER_AUTH_OID:
+                        return True
+                return False
+        return False
+    except (OSError, ValueError):
+        return False
 
 
 def cert_names_p256(path):
@@ -534,7 +608,7 @@ def cert_names_p256(path):
 
 def cert_problem():
     """Why the certificate cannot serve the Board, or None when it can: missing, empty, not loadable with its key (the
-    server would exit at once on every start), or a key that does not name its curve."""
+    server would exit at once on every start), a key that does not name its curve, or no extended key usage serverAuth."""
     if not os.path.exists(CERT):
         return 'is missing'
     if os.path.getsize(CERT) == 0:
@@ -545,6 +619,8 @@ def cert_problem():
         return 'cannot be loaded with its key %s (%s)' % (KEY, e)
     if not cert_names_p256(CERT):
         return 'does not name its curve (prime256v1), so curl cannot check it'
+    if not cert_has_server_auth(CERT):
+        return 'lacks extended key usage serverAuth, which iOS requires'
     return None
 
 
@@ -564,7 +640,8 @@ def cli_make_cert(force):
         subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
                         '-pkeyopt', 'ec_param_enc:named_curve', '-nodes', '-days', '825',
                         '-keyout', KEY, '-out', CERT, '-subj', '/CN=%s.local' % host,
-                        '-addext', 'subjectAltName=DNS:%s.local,DNS:localhost,IP:127.0.0.1' % host],
+                        '-addext', f'subjectAltName=DNS:{host}.local,DNS:localhost,IP:127.0.0.1',
+                        '-addext', 'extendedKeyUsage=serverAuth'],
                        check=True, capture_output=True, text=True)
     except (OSError, subprocess.CalledProcessError) as e:
         sys.exit('openssl could not make the certificate: %s' % (getattr(e, 'stderr', None) or e))

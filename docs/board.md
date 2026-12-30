@@ -1335,6 +1335,22 @@ browser blocks notifications or does not support them, Preferences shows a note 
 the page. Click a notification to focus the Board window and open the matching **Needs you** filter, **Live Floor ›
 Release**, **Live Floor › Push & Checks**, or **Terminal**.
 
+Under **Notifications**, **Set up on iPhone** lists the steps to open the Board as a trusted home-screen app on an
+iPhone:
+
+1. Open the Board by its `.local` name.
+2. Select **Get certificate** to download the Board's public certificate.
+3. Install the downloaded profile in Settings.
+4. Turn on full trust in **Settings › General › About › Certificate Trust Settings**.
+5. Add the Board to your home screen.
+6. Open Conveyor from the home screen.
+
+**Get certificate** serves only the public certificate (`application/x-x509-ca-cert`) to a signed-in user. The private
+key is never served. Trust covers this Mac's key, and you can remove the profile in Settings at any time.
+
+If the Board has an older certificate without `serverAuth`, the next start of the Board replaces it so iOS can trust
+it. Each browser will ask about the new certificate once.
+
 The Board and Pulse use a WebSocket for live changes. You can keep several tabs open without making a click
 wait for a free HTTP connection.
 

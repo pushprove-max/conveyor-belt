@@ -195,6 +195,37 @@
     return label;
   }
 
+  const IPHONE_STEPS = [
+    'Open the Board by its `.local` name.',
+    'Select Get certificate below.',
+    'Install the downloaded profile in Settings.',
+    'Turn on full trust in Settings > General > About > Certificate Trust Settings.',
+    'Add the Board to your home screen.',
+    'Open Conveyor from the home screen.',
+  ];
+
+  function iphoneSetup(h) {
+    const box = h('div', 'notify-iphone');
+    box.append(h('h3', 'notify-iphone-title', 'Set up on iPhone'));
+    const list = h('ol', 'notify-iphone-steps');
+    for (const step of IPHONE_STEPS) {
+      const li = h('li', null, step);
+      if (window.DASH_APP?.text?.fill) {
+        li.textContent = '';
+        window.DASH_APP.text.fill(li, step, '', new Set(), 'title');
+      }
+      list.append(li);
+    }
+    const acts = h('div', 'notify-actions');
+    const certLink = h('a', 'btn btn-quiet', 'Get certificate');
+    certLink.id = 'iphone-cert';
+    certLink.href = '/conveyor.cer';
+    acts.append(certLink);
+    const note = h('p', 'sheet-note notify-iphone-note', "Trust covers this Mac's key. You can remove the profile in Settings at any time.");
+    box.append(list, acts, note);
+    return box;
+  }
+
   function renderPrefs(app) {
     const h = app.h;
     const prefs = rules().normalizePrefs(app.prefs?.notify);
@@ -227,6 +258,7 @@
       p.setAttribute('role', 'status');
       set.append(p);
     }
+    set.append(iphoneSetup(h));
     return set;
   }
 
@@ -240,7 +272,7 @@
     const p = env.app.h('p', 'sheet-note notify-hint', text);
     p.id = 'notify-hint';
     p.setAttribute('role', 'status');
-    set.append(p);
+    set.insertBefore(p, set.querySelector('.notify-iphone'));
   }
 
   function start(given) {

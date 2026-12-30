@@ -92,7 +92,7 @@ a wrong password does. A trusted device skips both steps until it expires. Each 
 (`used`, written at most once every DEVICE_USED_EVERY seconds), which the account page lists.
 Command line, run by the owner with the Board's virtualenv's python3 (dashboard.sh's BOARD_PY), for the first user and
 for recovery:
-  dashboard_server.py make-cert [--force]             the certificate, once (825 days); again when its key does not name its curve
+  dashboard_server.py make-cert [--force]             the certificate, once (825 days); again if it lacks curve name or serverAuth
   dashboard_server.py add-user <user> [--admin]       a user and their password (asked twice)
   dashboard_server.py set-role <user> admin|member    a user's role; ends their sessions
   dashboard_server.py set-password <user>             the password (asked twice); ends their sessions, keeps devices

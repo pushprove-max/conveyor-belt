@@ -86,7 +86,8 @@ AUDIT = os.path.join(os.path.dirname(AUTH), 'dashboard-audit.jsonl')
 PUBLIC = frozenset({(m, p) for p in ('/login', '/setup') for m in ('GET', 'HEAD', 'POST')}
                    | {(m, '/login.html') for m in ('GET', 'HEAD')})
 # The files the login and password setup pages load before there is a login.
-LOGIN_FILES = frozenset({'/login.css', '/icon.svg', '/login.js', '/focus.js', '/refusals.js'})
+LOGIN_FILES = frozenset({'/login.css', '/icon.svg', '/icon-180.png', '/icon-192.png', '/icon-512.png',
+                         '/manifest.webmanifest', '/login.js', '/focus.js', '/refusals.js'})
 MFA_KEY = os.path.join(os.path.dirname(AUTH), 'dashboard-mfa.key')
 MFA_ISSUER = 'Conveyor'
 MFA_TTL = 300  # seconds a login whose password passed waits for its code

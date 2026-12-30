@@ -252,6 +252,11 @@ button, input { font: inherit; color: inherit; }
 .choice-item input:disabled { cursor: default; }
 .notify-actions { width: 100%; margin-top: var(--sp-1); }
 .notify-hint { width: 100%; margin: var(--sp-1) 0 0; }
+.notify-iphone { width: 100%; min-width: 0; margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border); }
+.notify-iphone-title { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: var(--sp-2); }
+.notify-iphone-steps { list-style: decimal; padding-left: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-sm); overflow-wrap: anywhere; margin-bottom: var(--sp-2); }
+.notify-iphone-steps li { min-width: 0; }
+.notify-iphone-note { width: 100%; margin: var(--sp-2) 0 0; overflow-wrap: anywhere; }
 .keys-list { padding-left: var(--sp-4); }
 
 /* ---- the setup of a repository not yet onboarded (rules.js): the line and the setup, in the page above the panels,

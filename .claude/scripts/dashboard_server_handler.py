@@ -98,7 +98,9 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
         **http.server.SimpleHTTPRequestHandler.extensions_map,
         '.js': 'text/javascript',
         '.mjs': 'text/javascript',
+        '.png': 'image/png',
         '.wasm': 'application/wasm',
+        '.webmanifest': 'application/manifest+json',
         '.woff2': 'font/woff2',
     }
     # A browser keeps its connection for the page's next file, so the first load is not a TLS handshake a file. Every
@@ -341,6 +343,8 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
             return self.users_get(path)
         if path == '/me/qr':
             return self.mfa_qr()
+        if path == '/conveyor.cer':
+            return self.board_cert()
         if path in ('/api/update', '/api/update/versions'):
             return self.update_get(path)
         if path == '/api/clis':
@@ -516,6 +520,26 @@ class Handler(_pages.Pages, _answer.Answers, _term.Terms, _projects.Projects, _p
         self.send_response(200)
         self.send_header('Content-Type', 'image/svg+xml')
         self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def board_cert(self):
+        """GET /conveyor.cer: the Board's public TLS certificate (never the key) for installing on an iPhone."""
+        if not self.authed():
+            return self.reply(401, 'log in to get the certificate')
+        try:
+            with open(_base.CERT, 'rb') as f:
+                body = f.read()
+        except OSError:
+            return self.reply(404, 'no certificate: run dashboard_server.py make-cert')
+        if b'PRIVATE KEY' in body:
+            return self.reply(500, 'certificate file holds a private key; refusing to send it')
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/x-x509-ca-cert')
+        self.send_header('Content-Disposition', 'attachment; filename="conveyor.cer"')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Cache-Control', 'no-store')
         self.end_headers()
         self.wfile.write(body)

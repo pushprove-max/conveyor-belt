@@ -363,3 +363,47 @@ test('background snapshot/panel updates fire toast, browser notification, and ch
   await settle();
   assert.equal(stub.created.length, 3);
 });
+
+// Bug it catches (#4576): Preferences omits iPhone setup steps, Get certificate link, or trust/removal note,
+// or updateHint() inserts the hint below Set up on iPhone.
+test('Preferences shows Set up on iPhone steps and Get certificate link at 390px', async () => {
+  const w = v2({ width: 390 });
+  installNotifyStub(w, 'denied');
+  $(w, '#customize-open').click();
+  await settle();
+
+  const box = $(w, '.notify-iphone');
+  assert.ok(box, 'Set up on iPhone box renders inside Preferences');
+  assert.equal($(w, '.notify-iphone-title')?.textContent, 'Set up on iPhone');
+  const steps = [...box.querySelectorAll('.notify-iphone-steps li')].map((li) => li.textContent);
+  assert.equal(steps.length, 6);
+  assert.match(steps[0], /\.local/);
+  assert.match(steps[1], /Get certificate/);
+  assert.match(steps[2], /Settings/);
+  assert.match(steps[3], /Settings > General > About > Certificate Trust Settings/);
+  assert.match(steps[4], /home screen/i);
+  assert.match(steps[5], /home screen/i);
+  const code = box.querySelector('.notify-iphone-steps li code');
+  assert.equal(code?.textContent, '.local', '.local renders as a code span without backticks');
+  assert.ok(!steps.some((s) => s.includes('`')), 'no raw backticks in rendered steps');
+  const certLink = $(w, '#iphone-cert');
+  assert.equal(certLink?.tagName, 'A');
+  assert.equal(certLink?.getAttribute('href'), '/conveyor.cer');
+  assert.equal(certLink?.textContent, 'Get certificate');
+  const note = $(w, '.notify-iphone-note')?.textContent || '';
+  assert.match(note, /this Mac's key/);
+  assert.match(note, /remove the profile/i);
+
+  // When Notifications is enabled later and updateHint() creates #notify-hint, it must stay above .notify-iphone.
+  const enabled = $(w, '#notify-enabled');
+  enabled.checked = true;
+  enabled.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  $(w, '#customize-open').click();
+  $(w, '#customize-open').click();
+  await settle();
+  const kids = [...$(w, '.notify-prefs').children];
+  const hintIdx = kids.findIndex((el) => el.id === 'notify-hint');
+  const iphoneIdx = kids.findIndex((el) => el.classList.contains('notify-iphone'));
+  assert.ok(hintIdx >= 0 && iphoneIdx > hintIdx, 'notify-hint stays above Set up on iPhone');
+});
