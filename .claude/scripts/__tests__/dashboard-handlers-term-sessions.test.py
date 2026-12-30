@@ -538,8 +538,8 @@ class TerminalWsprotoAndSessions(TmuxTestCase):
 
     def test_new_output_preserves_unhooked_working_state_and_time_on_both_reads(self):
         jar, _, tmux = self._setup_sample_fixture()
-        tmux('new-session', '-d', '-s', 'busy', 'cat', ';',
-             'set-option', '-t', '=busy:', '@conveyor_kind', 'foreman')
+        self._start_cat_session(tmux, 'busy',
+                                'set-option', '-t', '=busy:', '@conveyor_kind', 'foreman')
         path = '/api/terms?state=1'
         # Advance tmux output timestamps without waiting for a wall-clock second.
         with mock.patch.object(ds, '_STATE_CACHE', {}), mock.patch.object(

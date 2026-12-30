@@ -73,6 +73,7 @@
       setEntryError,
       renderChrome,
       fitAndResize,
+      fitVisibleEntries,
       focusEntry,
       lock,
       postJson,

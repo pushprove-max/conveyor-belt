@@ -3223,3 +3223,95 @@ test('physical keydown on touch viewport unlocks typing and forwards first key w
     page.close();
   }
 });
+
+// Bug it catches (#4503 F1): gating fitAndResize() on document.hidden without refitting on visibilitychange
+// left a non-passive terminal opened in a background tab or resized while hidden stuck at stale dimensions.
+test('visibilitychange refits visible non-passive terminals opened or resized while hidden without resizing passive ones', async () => {
+  const sessions = [
+    { id: 'bg', kind: 'shell-local', repo: 'api', label: 'bg', attachedCount: 0, cols: 80, rows: 24 },
+    { id: 'desk', kind: 'shell-local', repo: 'api', label: 'desk', attachedCount: 2, cols: 128, rows: 38 },
+  ];
+  const adapters = [];
+  const baseFactory = makeFakeTermAdapter(adapters);
+  let fitDims = { cols: 120, rows: 36 };
+  const termAdapter = {
+    ...baseFactory,
+    createTermAdapter(deps) {
+      const ad = baseFactory.createTermAdapter(deps);
+      const origFit = ad.fit.bind(ad);
+      ad.fit = () => { origFit(); return { ...fitDims }; };
+      return ad;
+    },
+  };
+  let hidden = true;
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal?session=bg',
+    width: 1280,
+    termAdapter,
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${body.sessionId}` });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+    setup(w) {
+      Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => hidden });
+      Object.defineProperty(w.document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    const timers = installFakeTimers(w);
+    const resizeFrames = (ws) => ws.sent.map((m) => JSON.parse(m)).filter((m) => m.type === 'resize');
+    const setHidden = (next) => {
+      hidden = next;
+      doc.dispatchEvent(new w.Event('visibilitychange'));
+    };
+
+    // Opened in a background tab: no fit and no resize while hidden.
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 1);
+    sockets[0].open();
+    assert.equal(adapters[0].fitCalls, 0);
+    assert.deepEqual(resizeFrames(sockets[0]), []);
+
+    // Switching to the tab fits and sends the real viewport size.
+    setHidden(false);
+    assert.equal(adapters[0].fitCalls, 1);
+    assert.deepEqual(resizeFrames(sockets[0]), [{ type: 'resize', cols: 120, rows: 36 }]);
+
+    // Resizing while hidden skips fitting; returning to the tab sends the new size.
+    setHidden(true);
+    fitDims = { cols: 90, rows: 28 };
+    resizeWindow(w, 960, timers);
+    assert.equal(adapters[0].fitCalls, 1);
+    assert.deepEqual(resizeFrames(sockets[0]), [{ type: 'resize', cols: 120, rows: 36 }]);
+    setHidden(false);
+    assert.equal(adapters[0].fitCalls, 2);
+    assert.deepEqual(resizeFrames(sockets[0]), [
+      { type: 'resize', cols: 120, rows: 36 },
+      { type: 'resize', cols: 90, rows: 28 },
+    ]);
+
+    // Passive Wide session on a touch viewport must still not fit or resize on visibilitychange.
+    setViewportWidth(w, 390);
+    doc.querySelector('#srail-list [data-session-id="desk"]').click();
+    await settle();
+    await settle();
+    assert.equal(sockets.length, 2);
+    assert.equal(sockets[1].url, 'wss://localhost:8443/ws/term/desk?passive=1');
+    sockets[1].open();
+    setHidden(true);
+    setHidden(false);
+    assert.equal(adapters[1].fitCalls, 0);
+    assert.deepEqual(resizeFrames(sockets[1]), []);
+  } finally {
+    page.close();
+  }
+});

@@ -490,7 +490,10 @@
 
   function watchWakeEvents(ctx) {
     const onVisibility = () => {
-      if (window.document.visibilityState === 'visible') wakeSessions(ctx, { wakeBackoff: false });
+      if (window.document.visibilityState === 'visible' && !window.document.hidden) {
+        wakeSessions(ctx, { wakeBackoff: false });
+        if (!ctx.state.unloading && ctx.state.unlocked) ctx.actions.fitVisibleEntries();
+      }
     };
     const onOnline = () => {
       wakeSessions(ctx, { wakeBackoff: true });
