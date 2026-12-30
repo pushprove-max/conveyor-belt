@@ -495,7 +495,7 @@ recmain() {
 # not read, or gives no blocked list, is not in it. Its blocked cards are followed by health's asks (the cards that wait on the decision their build
 # session asked; none from an older engine's health), why "asks: <the question, its first 200 characters>". With the argument "both" it gives {blocked: <that object>, waiting: <the same for the cards health holds waiting for the owner's yes>, loop: {<repo>: <boolean>}} from the one health read of each record.
 blocked_now() {
-  local repo main now='{}' wnow='{}' lnow='{}' h n
+  local repo main now='{}' wnow='{}' lnow='{}' cinow='{}' h n
   while IFS= read -r repo; do
     [ -n "$repo" ] || continue
     main=$(recmain "$repo") && h=$(ASK_LIMIT=10 ask "$repo" "$main" health 2>/dev/null) || continue
@@ -507,8 +507,10 @@ blocked_now() {
       && wnow=$n
     n=$(jq -ce --arg r "$repo" --argjson h "$h" '($h | objects | .loop | booleans) as $l | .[$r] = $l' <<<"$lnow" 2>/dev/null) \
       && lnow=$n
+    n=$(jq -ce --arg r "$repo" --argjson h "$h" '($h | objects | .remoteCi | objects) as $c | .[$r] = $c' <<<"$cinow" 2>/dev/null) \
+      && cinow=$n
   done
-  if [ "${1:-}" = both ]; then jq -cn --argjson b "$now" --argjson w "$wnow" --argjson l "$lnow" '{blocked: $b, waiting: $w, loop: $l}'; else printf '%s\n' "$now"; fi
+  if [ "${1:-}" = both ]; then jq -cn --argjson b "$now" --argjson w "$wnow" --argjson l "$lnow" --argjson c "$cinow" '{blocked: $b, waiting: $w, loop: $l, remoteCi: $c}'; else printf '%s\n' "$now"; fi
 }
 # pending_fresh: before a stop relays the pending wakes, each blocked card a wake names (its "<repo>: <ref> is blocked
 # since" or "has been blocked for" line, or its "not yet reported: blocked <ref>" line) that its record no longer holds
@@ -535,24 +537,24 @@ print(json.dumps(unreported.folder_alias(), separators=(",", ":"), ensure_ascii=
 ' "$FHERE/.."
 }
 pending_fresh() {
-  local f repos now wnow lnow t known alias
+  local f repos now wnow lnow cinow t known alias
   # Close the lock in each read, including the shell waiting for its children. Keep TERM traps between reads.
   t=$(exec 7>&-; exec bash "$FHERE/watch-alerts.sh" --fresh 2>/dev/null) && [[ $t =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + t))
   bash "$FHERE/flaky-fresh.sh" 7>&- 2>/dev/null || :
   alias=$(exec 7>&-; fresh_alias) || alias='{}'
-  # repos: each repo a card or noloop line can be of (FRESHFORMS splits), the folder name read as the record it links to (alias);
+  # repos: each repo a card, noloop, or remote checks failed line can be of (FRESHFORMS splits), the folder name read as the record it links to (alias);
   # blocked_now passes over one with no record.
   repos=$(exec 7>&-; cat "$PENDING"/*.wake 2>/dev/null | jq -Rr --argjson alias "$alias" "$FRESHFORMS"'splits | select(.r != "" and (.rest | forms) != null) | $alias[.r] // .r' 2>/dev/null | sort -u)
   [ -n "$repos" ] || return 0
   now=$(exec 7>&-; blocked_now both <<<"$repos")
-  [ "$(exec 7>&-; jq -c '[.blocked, .waiting, .loop] | map(length) | add' <<<"$now")" != 0 ] || return 0
-  wnow=$(exec 7>&-; jq -c .waiting <<<"$now") lnow=$(exec 7>&-; jq -c .loop <<<"$now") now=$(exec 7>&-; jq -c .blocked <<<"$now")
+  [ "$(exec 7>&-; jq -c '[.blocked, .waiting, .loop, (.remoteCi // {})] | map(length) | add' <<<"$now")" != 0 ] || return 0
+  wnow=$(exec 7>&-; jq -c .waiting <<<"$now") lnow=$(exec 7>&-; jq -c .loop <<<"$now") cinow=$(exec 7>&-; jq -c '.remoteCi // {}' <<<"$now") now=$(exec 7>&-; jq -c .blocked <<<"$now")
   # known: the repo of each record recmain reads (mine, then records), whether or not its health read, and this
   # checkout's folder name, the name mine gave it before a record named it: a wake it queued then keeps that name.
   known=$(exec 7>&-; { mine; records; printf '%s\n' "${CONVEYOR_MAIN##*/}"; } 2>/dev/null | cut -f1 | jq -Rcn '[inputs | select(. != "")]') || return 0
   for f in "$PENDING"/*.wake; do
     [ -f "$f" ] || continue
-    t=$(exec 7>&-; jq -Rrs --argjson now "$now" --argjson wnow "$wnow" --argjson lnow "$lnow" --argjson known "$known" --argjson alias "$alias" "$FRESH" "$f" 2>/dev/null) || continue
+    t=$(exec 7>&-; jq -Rrs --argjson now "$now" --argjson wnow "$wnow" --argjson lnow "$lnow" --argjson cinow "$cinow" --argjson known "$known" --argjson alias "$alias" "$FRESH" "$f" 2>/dev/null) || continue
     if [ -z "$t" ]; then rm -f "$f" && PENDING_DROPPED=$((PENDING_DROPPED + 1)); elif [ "$t" != "$(exec 7>&-; cat "$f")" ]; then printf '%s\n' "$t" > "$f.tmp" && mv -f "$f.tmp" "$f"; fi
   done
 }
@@ -579,11 +581,12 @@ pending_fresh() {
 # by another name since). The folder name reads the health of the record that names this checkout since ($alias,
 # fresh_alias). A line is kept when that repo's health did not
 # read ($now, $wnow for a needs-the-yes line, or $lnow for a noloop line; pylib/foreman/common_wake.py fresh_gone).
-FRESHFORMS='def yes: "needs the owner'\''s yes"; def noloop: "no loop";
+FRESHFORMS='def yes: "needs the owner'\''s yes"; def noloop: "no loop"; def rci: "remote checks failed";
   def forms: [(capture("^(?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner'\''s yes since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = yes),
     (capture("^(?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))? is blocked since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = "blocked"),
     (capture("^(?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))? has been blocked for [0-9hm]+ \\(since (?<t>[0-9T:-]+Z)\\): (?<why>.*)$") | .k = "still blocked"),
     capture("^not yet reported: blocked (?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))?$"),
+    (capture("^remote checks failed on (?<sha>[0-9a-f]{40,64})\\b") | .k = rci),
     (select(test("^no loop is running(?:, and the daily limit pauses picks: a loop started now picks no card)?$")) | {k: noloop})] | first;
   def splits: split(": ") as $p | range($p | length - 1; 0; -1) as $n | {r: ($p[:$n] | join(": ")), rest: ($p[$n:] | join(": "))};
 '
@@ -594,6 +597,7 @@ FRESH=$FRESHFORMS'
   | select(. != null and (.why == null or (.why | test("; #[0-9]+ was retried \\(review-retry\\), but the act was not logged: ") | not))) | . as $c
   | ($ARGS.named.alias[$c.r] // $c.r) as $h
   | if $c.k == noloop then select($ARGS.named.lnow[$h] == true)
+    elif $c.k == rci then ($ARGS.named.cinow[$h] // null) as $ci | select(($ci | type) == "object" and ($ci.mode != "on" or $ci.state != "red" or $ci.sha != $c.sha))
     else (if $c.k == yes then $ARGS.named.wnow else $now end) as $cur
     | select($cur[$h] != null and (any($cur[$h][]; . as $i | ($i.why | tostring | startswith("asks: ") | not) and $i.ref == $c.ref and ($c.id == null or $i.card == $c.id) and ($c.t == null or $i.since == $c.t)
         and ($c.why == null or ($c.why | if $c.k == yes then . else sub("; (the review-retry of #[0-9]+ failed|review-retry left it for the owner): [\\s\\S]*$"; "")
@@ -606,9 +610,10 @@ FRESH=$FRESHFORMS'
         else ($l[0] | if startswith("Conveyor: ") then "Conveyor: " + (ltrimstr("Conveyor: ") | split(" | ") | map(. as $p | ([$g[].r | select(. as $r | $p | startswith($r + ": "))] | max_by(length)) as $r
             | if $r == null then . else (.[($r | length) + 2:] | split("; ") | map(
                 if . == noloop and any($g[]; .r == $r and .k == noloop) then empty
+                elif . == rci and any($g[]; .r == $r and .k == rci) and (any($keep[] | line; . != null and .r == $r and .k == rci) | not) then empty
                 else index(": ") as $j
                 | if $j != null and (.[:$j] | IN("blocked", "still blocked", yes)) then .[:$j] as $k
-                  | (reduce ($g | map(select(.r == $r and .k != null and .k != noloop and (.id == null or .k == $k))) | unique_by([.ref, .id])[]) as $x (" \(.[$j + 2:]) ";
+                  | (reduce ($g | map(select(.r == $r and .k != null and .k != noloop and .k != rci and (.id == null or .k == $k))) | unique_by([.ref, .id])[]) as $x (" \(.[$j + 2:]) ";
                       split(" \($x.ref) ") | if $x.id == null or length == 1 then join(" ") else .[0] + " " + (.[1:] | join(" \($x.ref) ")) end)
                     | ltrimstr(" ") | rtrimstr(" "))
                   | if . == "" then empty else "\($k): \(.)" end

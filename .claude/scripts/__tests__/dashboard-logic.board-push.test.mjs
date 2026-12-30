@@ -439,3 +439,19 @@ test('umbrellaRows: landed slice card from an earlier day in building (push) cou
     ['c-5', 'waiting', '', '', 'Part 5 waiting'],
   ]);
 });
+
+// Bug it catches: a direct-main project with red remote checks was omitted from multi-project Push & Checks.
+test('pushBusy keeps a direct-main project with red remoteCi visible and ignores non-red states', () => {
+  const { pushBusy } = parts['board-push']({ S: { ctx: null }, num, issues: list });
+  assert.equal(pushBusy({ repo: 'a', remoteCi: { mode: 'on', state: 'red' } }), true);
+  for (const remoteCi of [
+    { mode: 'on', state: 'pending' },
+    { mode: 'on', state: 'green' },
+    { mode: 'on', state: 'unavailable' },
+    { mode: 'off' },
+    { mode: 'unconfigured' },
+    { mode: 'unknown', state: 'unknown' },
+  ]) {
+    assert.equal(pushBusy({ repo: 'a', remoteCi }), false, `unexpected busy for ${JSON.stringify(remoteCi)}`);
+  }
+});

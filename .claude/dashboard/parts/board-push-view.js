@@ -126,5 +126,141 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
     });
     return a;
   }
-  return { tiles, commit, progress, laneChip, redFiles, releaseLink };
+  const httpsUrl = (u) => (typeof u === 'string' && /^https:\/\//.test(u) ? u : '');
+  const sha7 = (s) => (typeof s === 'string' && /^[0-9a-f]{7,64}$/i.test(s) ? s.slice(0, 7) : '');
+  const ciNames = (ci) => (Array.isArray(ci.names) ? ci.names.filter((x) => typeof x === 'string' && x.trim()) : []);
+  const appendCodes = (el, list) => list.forEach((n, i) => { if (i) el.append(', '); el.append(h('code', null, n)); });
+  function unpushedCount(d, ci) {
+    const n = num(ci.unpushed);
+    if (n !== null && n >= 0) return n;
+    return Array.isArray(d.unpushed) ? d.unpushed.length : 0;
+  }
+  function commitChecksUrl(d, ci) {
+    const direct = httpsUrl(ci.url);
+    if (direct) return direct;
+    const base = httpsUrl(d.repoUrl || d.url).replace(/\/+$/, '');
+    const sha = typeof ci.sha === 'string' && /^[0-9a-f]{7,64}$/i.test(ci.sha) ? ci.sha : '';
+    return base && sha ? `${base}/commit/${sha}` : '';
+  }
+  function ciLink(label, href, onClick) {
+    if (!href && !onClick) return null;
+    const a = h('a', 'ci-link', label);
+    a.href = href || '#rules-remote-checks';
+    if (onClick) {
+      a.addEventListener('click', (e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        onClick();
+      });
+    } else {
+      a.target = '_blank';
+      a.rel = 'noopener';
+    }
+    return a;
+  }
+  function appendUnpushed(detail, count) {
+    if (count > 0) detail.append(` ${count} landed ${count === 1 ? 'commit is' : 'commits are'} not pushed yet.`);
+  }
+  // Compact Remote checks strip for Push & Checks (inside [data-push="merge"] or [data-push="ci"]).
+  // Returns null when remoteCi is absent or unconfigured; older snapshots without remoteCi yield Unknown.
+  function remoteCiStrip(d) {
+    const ci = d && d.remoteCi && typeof d.remoteCi === 'object' ? d.remoteCi : null;
+    if (!ci || ci.mode === 'unconfigured') return null;
+    const strip = h('div', 'ci-strip'), detail = h('span', 'ci-detail');
+    const title = h('span', 'ci-title', 'Remote checks');
+    const s = sha7(ci.sha), names = ciNames(ci), waiting = unpushedCount(d, ci), fill = window.DASH_APP.text.fill;
+    let label = 'Unknown', tone = 'warn', key = 'unknown', link = null;
+    if (ci.mode === 'off') {
+      key = 'local'; label = 'Off (local only)'; tone = 'quiet';
+      detail.append('Remote checks are off on this machine. Idle merge and Release use local tests only.');
+      const href = S.ctx.panelHref ? S.ctx.panelHref('rules', { view: 'rules', group: 'landing', repo: d.repo }) : '#rules-remote-checks';
+      link = ciLink('Change in Rules', href, () => {
+        if (S.ctx.setTab) S.ctx.setTab('rules', true, { view: 'rules', group: 'landing', repo: d.repo });
+      });
+    } else if (ci.mode !== 'on' || ci.state === 'unknown') {
+      key = 'unknown'; label = 'Unknown'; tone = 'warn';
+      fill(detail, ci.reason || 'Remote check status is unavailable.', null, new Set(), 'declined');
+      const u = httpsUrl(ci.url);
+      if (u) link = ciLink('Open commit checks', u);
+    } else if (ci.state === 'none') {
+      key = 'none'; label = 'No push yet'; tone = 'quiet';
+      detail.append('Push a commit to read ');
+      if (names.length) appendCodes(detail, names); else detail.append('remote checks');
+      detail.append(' on GitHub.');
+    } else if (ci.state === 'pending') {
+      key = 'pending'; label = 'Running'; tone = 'info';
+      if (names.length) { appendCodes(detail, names); detail.append(names.length === 1 ? ' is' : ' are'); }
+      else detail.append('Checks are');
+      detail.append(' running');
+      if (s) { detail.append(' on ', h('code', null, s)); }
+      detail.append('. Idle merge waits until checks pass.');
+      appendUnpushed(detail, waiting);
+      const u = httpsUrl(ci.url);
+      if (u) link = ciLink('View run', u);
+    } else if (ci.state === 'red') {
+      key = 'red'; label = 'Failed'; tone = 'bad';
+      if (names.length) appendCodes(detail, names); else detail.append('Checks');
+      detail.append(' failed');
+      if (s) { detail.append(' on ', h('code', null, s)); }
+      detail.append('. Idle merge and Release wait for a green commit.');
+      appendUnpushed(detail, waiting);
+      const u = httpsUrl(ci.url);
+      if (u) link = ciLink('View failed run', u);
+      else { const cu = commitChecksUrl(d, ci); if (cu) link = ciLink('Open commit checks', cu); }
+    } else if (ci.state === 'green') {
+      key = 'green'; label = 'Passed'; tone = 'ok';
+      detail.append('Passed on last push');
+      if (s) { detail.append(' ', h('code', null, s)); }
+      if (names.length) { detail.append(' ('); appendCodes(detail, names); detail.append(')'); }
+      detail.append('.');
+      appendUnpushed(detail, waiting);
+      const u = httpsUrl(ci.url);
+      if (u) link = ciLink('View run', u);
+    } else if (ci.state === 'missing') {
+      key = 'missing'; label = 'Missing'; tone = 'warn';
+      if (names.length) { appendCodes(detail, names); detail.append(names.length === 1 ? ' has' : ' have'); }
+      else detail.append('Checks have');
+      detail.append(' not reported');
+      if (s) { detail.append(' on ', h('code', null, s)); }
+      detail.append('. Check the workflow trigger or check name.');
+      appendUnpushed(detail, waiting);
+      const cu = commitChecksUrl(d, ci);
+      if (cu) link = ciLink('Open commit checks', cu);
+    } else if (ci.state === 'unavailable') {
+      key = 'unavailable'; label = 'Unavailable'; tone = 'warn';
+      detail.append('Could not read checks');
+      if (s) { detail.append(' on ', h('code', null, s)); }
+      if (typeof ci.reason === 'string' && ci.reason) {
+        detail.append(' (');
+        fill(detail, ci.reason, null, new Set(), 'declined');
+        detail.append(')');
+      }
+      detail.append('.');
+      appendUnpushed(detail, waiting);
+      const cu = commitChecksUrl(d, ci);
+      if (cu) link = ciLink('Open commit checks', cu);
+    }
+    strip.dataset.ci = key;
+    strip.append(title, chip(label, tone), detail);
+    if (link) strip.append(link);
+    return strip;
+  }
+  const MERGE_WARN_LEAD = {
+    red: 'Checks failed',
+    pending: 'Checks are still running',
+    missing: 'Checks are missing',
+    unavailable: 'Checks are unavailable',
+  };
+  // Inline warning shown when manual Merge PR is armed on a non-green remote check result.
+  function mergeWarnNote(d) {
+    const ci = d && d.remoteCi && typeof d.remoteCi === 'object' ? d.remoteCi : null;
+    if (!ci || ci.mode !== 'on' || !Object.hasOwn(MERGE_WARN_LEAD, ci.state)) return null;
+    const note = h('div', 'warn-note'), s = sha7(ci.sha);
+    note.dataset.ciWarn = ci.state;
+    note.append(MERGE_WARN_LEAD[ci.state]);
+    if (s) note.append(' on ', h('code', null, s));
+    note.append('. You can still merge if GitHub allows it. GitHub blocks this only if the check is required there.');
+    return note;
+  }
+  return { tiles, commit, progress, laneChip, redFiles, releaseLink, remoteCiStrip, mergeWarnNote };
 });

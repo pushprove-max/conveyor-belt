@@ -219,10 +219,9 @@ def keepkeys(rec, hist=True):
     h = v.get("health") if v is not None else None
     # An unreadable push record hides both rows and skips the history read.
     unknown = pushblock.push_unknown(h)
-    # A new held issue's key stays always: while it is closed, its hold either stays (until a fresh read sees a
-    # higher-numbered open issue, snapshot/records.py) or is added again when it reopens (stateReason REOPENED), so
-    # dropping the key would wake again on reopen.
-    keep = ["newheld:"]
+    # A new held issue's key and a red remote CI full-SHA key stay always: one wake per issue / (repo, full_sha),
+    # surviving red -> pending -> red and red -> unavailable -> red transitions without duplicate wakes.
+    keep = ["newheld:", "remoteci:"]
     if not hist or unknown:
         keep.append("owed:")
     if unknown:

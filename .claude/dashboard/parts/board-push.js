@@ -313,14 +313,16 @@
     el.setAttribute('aria-label', 'Push what landed, and the full test suite');
     const view = window.DASH_APP.use('board-push-view', { S, num, short, suiteSummary });
     const d = rec(), checks = issues(d.checkRuns).filter((r) => r && r.repo === d.repo);
-    const rel = releaseOf(), newest = newestRun(f, rel), merge = mergeCtl();
+    const rel = releaseOf(), newest = newestRun(f, rel), merge = mergeCtl(), ciStrip = !merge && view.remoteCiStrip(d);
     const landed = landedCtl(un, f, off, view, newest, merge), full = fullCtl(f, rel, newest);
     const box = full.querySelector('.failed-next'), rb = landed.querySelector('[data-act="full-test"]');
     if (box && rb) {
       if (box.querySelector('[data-act="full-test"]')) rb.remove();
       else box.append(rb);
     }
-    el.append(view.tiles(d, un, f, rel, newest, checks[0], merge), landed, ...checks.map(SHARED.checkTile), full);
+    const ciRow = ciStrip ? h('div', 'board-ctl') : null;
+    if (ciRow) { ciRow.dataset.push = 'ci'; ciRow.append(ciStrip); }
+    el.append(view.tiles(d, un, f, rel, newest, checks[0], merge), landed, ...(ciRow ? [ciRow] : []), ...checks.map(SHARED.checkTile), full);
     // One help line, under the first reason a button cannot work (none while each one can).
     const why = el.querySelector('.board-push-why');
     if (why) why.insertAdjacentElement('afterend', h('p', 'board-from help-line', autoPushHelp(ctlNow())));
@@ -335,7 +337,8 @@
     const relRed = () => { const { run } = newestRun(f, rel); return !!run && run.kind === 'release' && run.state === 'failed'; };
     return (Array.isArray(d.unpushed) && d.unpushed.length > 0) || isObj(d.pushing) || !!(f && (isObj(f.running) || (isObj(f.last) && f.last.state === 'failed')))
       || relSuiteOn(rel) || relRed()
-      || (isObj(d.landingPr) && Number.isInteger(d.landingPr.number)) || (Array.isArray(d.checkRuns) && d.checkRuns.some((x) => isObj(x) && x.repo === d.repo));
+      || (isObj(d.landingPr) && Number.isInteger(d.landingPr.number)) || (isObj(d.remoteCi) && d.remoteCi.mode === 'on' && d.remoteCi.state === 'red')
+      || (Array.isArray(d.checkRuns) && d.checkRuns.some((x) => isObj(x) && x.repo === d.repo));
   }
   // The Board records Push & Checks draws controls for (the mockup's: each project in scope with something to push or
   // check). whole: the Board's part as the page holds it ({repo, repos: every project on the host, others: {repo: its
@@ -639,11 +642,12 @@
     const h = S.ctx.h, d = rec(), pr =d.landingPr && typeof d.landingPr === 'object' && Number.isInteger(d.landingPr.number) ? d.landingPr : null;
     if (!pr) return null;
     if (mergeHeld(S.merged, d.repo, pr.number)) return null;
-    const box = h('div', 'board-ctl'), n = Number.isInteger(pr.cards) ? pr.cards : 0, link = h('a', 'board-push-item', `PR #${pr.number}`);
+    const box = h('div', 'board-ctl'), head = h('div', 'merge-head'), acts = h('div', 'merge-actions');
+    const n = Number.isInteger(pr.cards) ? pr.cards : 0, link = h('a', 'push-sha', `PR #${pr.number}`);
     box.dataset.push = 'merge';
     if (typeof pr.url === 'string' && /^https:\/\//.test(pr.url)) { link.href = pr.url; link.target = '_blank'; link.rel = 'noopener'; }
     // The key names the pull request, so a first click for one never arms Merge for the next.
-    const merge = guarded(`merge-pr:${pr.number}`, 'final', 'Merge the pull request',`Click again to merge pull request #${pr.number} into the default branch`, 'merge-pr',
+    const merge = guarded(`merge-pr:${pr.number}`, 'final', 'Merge the pull request', `Click again to merge PR #${pr.number}`, 'merge-pr',
       'Merge the open pull request now, with a merge commit', (b) => {
         const repo = toOf(b) || S.d.repo, number = Number(b.dataset.pr);
         // With the Board's time zone: a merge GitHub's limit refused says when the limit resets in it. send calls its
@@ -652,7 +656,11 @@
           .then((ok) => { if (ok && repo !== S.d.repo) { mergeHold(S.merged, repo, number, null); draw(); } });
       });
     merge.dataset.pr = String(pr.number);
-    box.append(h('span', 'board-label', 'Landing PR'), link, h('span', 'board-value', `(${n} landed ${n === 1 ? 'card' : 'cards'})`), merge);
+    acts.append(merge);
+    head.append(h('span', 'board-label', 'Landing PR'), link, h('span', 'board-value', `(${n} landed ${n === 1 ? 'card' : 'cards'})`), acts);
+    const view = window.DASH_APP.use('board-push-view', { S, num, short, suiteSummary });
+    const ciStrip = view.remoteCiStrip(d), warn = merge.getAttribute('aria-pressed') === 'true' ? view.mergeWarnNote(d) : null;
+    box.append(head, ...(ciStrip ? [ciStrip] : []), ...(warn ? [warn] : []));
     return box;
   }
 
