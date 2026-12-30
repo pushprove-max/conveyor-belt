@@ -143,6 +143,16 @@ html, body {
   height: 100%;
 }
 
+.shell-app:not(.embedded) {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.shell-app.keyboard-open:not(.embedded),
+.shell-app.vv-pin:not(.embedded) {
+  padding-bottom: 0;
+}
+
 .shell-app.vv-pin {
   position: fixed;
   top: var(--term-vv-top, 0px);

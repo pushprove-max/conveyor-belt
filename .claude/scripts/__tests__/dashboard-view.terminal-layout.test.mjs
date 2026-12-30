@@ -3,7 +3,7 @@
 // sticky touch accessory bar (<= 700px) (#3714).
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { cases, cssAt, makeFakeVisualViewport, read, settle } from './dashboard-view.helpers.mjs';
+import { cases, cssAt, makeFakeRaf, makeFakeVisualViewport, read, settle } from './dashboard-view.helpers.mjs';
 import { bootTerminalPage, installFakeTimers, jsonResp, makeFakeTermAdapter, resizeWindow, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -1572,7 +1572,7 @@ test('dismiss button falls back to empty-state New button on desktop when no ter
   }
 });
 
-function bootVvPage({ width = 390, innerHeight = 844, embedded = false, vvOpts = {} } = {}) {
+function bootVvPage({ width = 390, innerHeight = 844, embedded = false, vvOpts = {}, setup = null } = {}) {
   let vv = null;
   const scrollCalls = [];
   const session = { id: 's-vv', kind: 'shell-local', repo: 'api', label: 'api shell' };
@@ -1596,6 +1596,7 @@ function bootVvPage({ width = 390, innerHeight = 844, embedded = false, vvOpts =
         Object.defineProperty(w, 'self', { configurable: true, value: {} });
       }
       vv = makeFakeVisualViewport(w, { height: innerHeight, ...vvOpts });
+      if (typeof setup === 'function') setup(w);
     },
   });
   return p.then((page) => ({ ...page, vv, scrollCalls }));
@@ -1613,6 +1614,11 @@ test('terminal.css sets height: 100% on .shell-app.embedded and fixed vv-pin bin
   assert.match(pinBlock, /left:\s*0;/);
   assert.match(pinBlock, /right:\s*0;/);
   assert.match(pinBlock, /height:\s*var\(--term-vvh,\s*100dvh\);/);
+  // Safe-area check: jsdom performs no layout or env() resolution, so verify top/bottom inset rules directly.
+  // Bug it catches (#4627): standalone /terminal omitted top/bottom safe areas or padded above the open keyboard.
+  assert.match(sheet, /\.shell-app:not\(\.embedded\)\s*\{[^}]*padding-top:\s*env\(safe-area-inset-top\);/);
+  assert.match(sheet, /\.shell-app:not\(\.embedded\)\s*\{[^}]*padding-bottom:\s*env\(safe-area-inset-bottom\);/);
+  assert.match(sheet, /\.shell-app\.keyboard-open:not\(\.embedded\),\s*\.shell-app\.vv-pin:not\(\.embedded\)\s*\{\s*padding-bottom:\s*0;\s*\}/);
 });
 
 // Bug it catches (#3930 D2): standalone /terminal failed to pin #term-shell above the mobile soft keyboard,
@@ -2026,6 +2032,175 @@ test('embedded /terminal skips visualViewport listeners and never pins #term-she
     assert.equal(shell.classList.contains('vv-pin'), false);
     assert.equal(shell.style.getPropertyValue('--term-vvh'), '');
     assert.equal(shell.style.getPropertyValue('--term-vv-top'), '');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4627 D1): after a phone turn whose first values carried a stale offsetTop and old height,
+// settled values arriving with no event left /terminal shifted down and cut off at the bottom, or failed to
+// re-measure on pageshow/visibilitychange while preserving pinch zoom.
+test('standalone turn settles stale offset and old height to top 0 with no event, caps at 2s, and re-measures on front return', async () => {
+  const page = await bootVvPage({ width: 844, innerHeight: 390 });
+  try {
+    const { w, doc, sockets, adapters, vv, scrollCalls } = page;
+    const shell = doc.getElementById('term-shell');
+    const raf = makeFakeRaf(w);
+    const timers = installFakeTimers(w);
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-vv"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // Rotate landscape -> portrait via orientationchange; first values carry old height (390) and offsetTop (24).
+    const fitsBefore = adapters[0].fitCalls;
+    setViewportWidth(w, 390);
+    Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 844 });
+    Object.defineProperty(w, 'scrollY', { configurable: true, writable: true, value: 24 });
+    vv.height = 390;
+    vv.offsetTop = 24;
+    w.dispatchEvent(new w.Event('orientationchange'));
+    // Intermediate visualViewport event during settle must not flash stale pin values.
+    vv.emit('resize');
+    assert.equal(shell.classList.contains('vv-pin'), false);
+
+    // First frame records stale values; settled values arrive with no event.
+    raf.step(16);
+    assert.equal(shell.classList.contains('vv-pin'), false);
+    vv.height = 844;
+    vv.offsetTop = 24;
+    raf.step(50);
+    assert.equal(shell.classList.contains('vv-pin'), false);
+    raf.advance(250);
+    assert.deepEqual(scrollCalls, [], 'must wait 300ms of stability before applying');
+    raf.step(50);
+    assert.equal(shell.classList.contains('vv-pin'), false);
+    assert.equal(shell.style.getPropertyValue('--term-vvh'), '');
+    assert.equal(shell.style.getPropertyValue('--term-vv-top'), '');
+    assert.deepEqual(scrollCalls, [[0, 0]]);
+    timers.flush(150);
+    assert.equal(adapters[0].fitCalls, fitsBefore + 1);
+
+    // Non-turn syncs with stale offsetTop and no keyboard must stay unpinned at top 0.
+    vv.emit('scroll');
+    vv.emit('resize');
+    w.dispatchEvent(new w.Event('resize'));
+    assert.equal(shell.classList.contains('vv-pin'), false);
+    assert.equal(shell.style.getPropertyValue('--term-vvh'), '');
+    assert.equal(shell.style.getPropertyValue('--term-vv-top'), '');
+
+    // Stale toolbar height (800 < 844) with stale offsetTop and no keyboard ends with top 0px and settled height 800px.
+    // Continuous changes stop at the 2s cap and apply the last values once.
+    scrollCalls.length = 0;
+    vv.height = 500;
+    vv.offsetTop = 30;
+    w.dispatchEvent(new w.Event('orientationchange'));
+    for (let i = 0; i < 19; i += 1) {
+      vv.height = 600 + i * 10;
+      raf.step(100);
+    }
+    assert.deepEqual(scrollCalls, [], 'must not apply before the 2s cap while values keep changing');
+    vv.height = 800;
+    vv.offsetTop = 24;
+    raf.step(100);
+    assert.equal(shell.classList.contains('vv-pin'), true);
+    assert.equal(shell.style.getPropertyValue('--term-vvh'), '800px');
+    assert.equal(shell.style.getPropertyValue('--term-vv-top'), '0px');
+    assert.deepEqual(scrollCalls, [[0, 0]]);
+
+    // Non-turn visualViewport/window events with no keyboard keep top at 0px.
+    vv.emit('scroll');
+    vv.emit('resize');
+    w.dispatchEvent(new w.Event('resize'));
+    assert.equal(shell.style.getPropertyValue('--term-vvh'), '800px');
+    assert.equal(shell.style.getPropertyValue('--term-vv-top'), '0px');
+
+    // Returning to front via pageshow clears stale offset and scrollY when no keyboard is open.
+    scrollCalls.length = 0;
+    vv.height = 844;
+    vv.offsetTop = 18;
+    w.dispatchEvent(new w.Event('pageshow'));
+    assert.equal(shell.classList.contains('vv-pin'), false);
+    assert.equal(shell.style.getPropertyValue('--term-vv-top'), '');
+    assert.deepEqual(scrollCalls, [[0, 0]]);
+
+    // visibilitychange back to visible re-measures; pinch zoom is untouched.
+    scrollCalls.length = 0;
+    vv.height = 800;
+    vv.offsetTop = 20;
+    doc.dispatchEvent(new w.Event('visibilitychange'));
+    assert.equal(shell.classList.contains('vv-pin'), true);
+    assert.equal(shell.style.getPropertyValue('--term-vvh'), '800px');
+    assert.equal(shell.style.getPropertyValue('--term-vv-top'), '0px');
+
+    vv.scale = 1.5;
+    vv.height = 844;
+    vv.offsetTop = 0;
+    w.dispatchEvent(new w.Event('pageshow'));
+    assert.equal(shell.style.getPropertyValue('--term-vvh'), '800px');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4627 D2): turning the phone while Keyboard was open lost the offset above the keyboard
+// or failed to fill the viewport and dismiss keyboardOpen when the keyboard closed.
+test('standalone turn with keyboard open stays above the keyboard and fills the area on close', async () => {
+  let orient = null;
+  const page = await bootVvPage({
+    width: 844,
+    innerHeight: 390,
+    setup(w) {
+      orient = new w.EventTarget();
+      Object.defineProperty(w.screen, 'orientation', { configurable: true, value: orient });
+      w.matchMedia = (q) => ({
+        matches: q === '(pointer: coarse)',
+        media: q,
+        addEventListener() {},
+        removeEventListener() {},
+      });
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters, vv, scrollCalls } = page;
+    const shell = doc.getElementById('term-shell');
+    const kbdBtn = doc.querySelector('.touch-key[data-touch-key="Keyboard"]');
+    const raf = makeFakeRaf(w);
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-vv"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // Open soft keyboard via Keyboard button, then rotate via screen.orientation change.
+    kbdBtn.click();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    setViewportWidth(w, 390);
+    Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 844 });
+    vv.height = 150;
+    vv.offsetTop = 12;
+    orient.dispatchEvent(new w.Event('change'));
+    raf.step(16);
+    vv.height = 480;
+    vv.offsetTop = 24;
+    raf.advance(350);
+    assert.equal(shell.classList.contains('vv-pin'), true);
+    assert.equal(shell.style.getPropertyValue('--term-vvh'), '480px');
+    assert.equal(shell.style.getPropertyValue('--term-vv-top'), '24px');
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+
+    // Closing the keyboard clears the pin, resets scroll to (0,0), and dismisses keyboardOpen.
+    Object.defineProperty(w, 'scrollY', { configurable: true, writable: true, value: 24 });
+    vv.height = 844;
+    vv.offsetTop = 0;
+    vv.emit('resize');
+    assert.equal(shell.classList.contains('vv-pin'), false);
+    assert.equal(shell.style.getPropertyValue('--term-vvh'), '');
+    assert.equal(shell.style.getPropertyValue('--term-vv-top'), '');
+    assert.deepEqual(scrollCalls, [[0, 0]]);
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(adapters[0].inputMode, 'none');
   } finally {
     page.close();
   }

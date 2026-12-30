@@ -5,18 +5,43 @@
 
   const KEYBOARD_SHRINK_MIN_PX = 100;
   const PINCH_ZOOM_MAX_SCALE = 1.01;
+  const TURN_STABLE_MS = 300;
+  const TURN_MAX_MS = 2000;
 
   function isHidden(win) {
-    return window.DASH_TERM_UI.isHiddenViewport(win.innerWidth, win.innerHeight);
+    // index.html loads terminal-viewport.js without terminal-ui.js.
+    if (typeof window.DASH_TERM_UI?.isHiddenViewport === 'function') {
+      return window.DASH_TERM_UI.isHiddenViewport(win.innerWidth, win.innerHeight);
+    }
+    return (typeof win.innerWidth === 'number' && win.innerWidth <= 0)
+      || (typeof win.innerHeight === 'number' && win.innerHeight <= 0);
+  }
+
+  function nowMs(win) {
+    return win.performance && typeof win.performance.now === 'function'
+      ? win.performance.now()
+      : Date.now();
+  }
+
+  function orientationSource(win) {
+    const orientation = win.screen && win.screen.orientation;
+    return {
+      source: orientation || win,
+      event: orientation ? 'change' : 'orientationchange',
+    };
+  }
+
+  function scrollToZero(win) {
+    if ((win.scrollY || win.scrollX) && typeof win.scrollTo === 'function') {
+      win.scrollTo(0, 0);
+    }
   }
 
   function clearPin(win, targetEl, pinClass, heightVar, topVar) {
     targetEl.classList.remove(pinClass);
     targetEl.style.removeProperty(heightVar);
     targetEl.style.removeProperty(topVar);
-    if ((win.scrollY || win.scrollX) && typeof win.scrollTo === 'function') {
-      win.scrollTo(0, 0);
-    }
+    scrollToZero(win);
   }
 
   function readVvMetrics(win, vv) {
@@ -62,7 +87,13 @@
     }
   }
 
-  function applyVvState(opts, state, m) {
+  function allowOffset(opts, m, kbdOpen, extFocused) {
+    if (m.vvH >= m.innerH - 1) return false;
+    if (typeof opts.canKeepOffset === 'function') return Boolean(opts.canKeepOffset(m));
+    return kbdOpen || extFocused;
+  }
+
+  function applyVvState(opts, state, m, afterTurn = false) {
     const {
       win,
       targetEl,
@@ -79,16 +110,21 @@
     state.lastVvH = m.vvH;
     const extFocused = !kbdOpen && Boolean(isExternalInputFocused && isExternalInputFocused());
     updateVvTracking(state, m, kbdOpen, extFocused, prevVvH, fullH);
-    if (m.vvH < m.innerH - 1 || m.safeTop > 0) {
+    const keepOffset = allowOffset(opts, m, kbdOpen, extFocused);
+    const safeTop = keepOffset ? m.safeTop : 0;
+    if (m.vvH < m.innerH - 1 || safeTop > 0) {
       targetEl.style.setProperty(heightVar, `${m.height}px`);
-      targetEl.style.setProperty(topVar, `${m.safeTop}px`);
+      targetEl.style.setProperty(topVar, `${safeTop}px`);
       targetEl.classList.add(pinClass);
       state.pinned = true;
+      if (afterTurn && !keepOffset) scrollToZero(win);
       return;
     }
     if (state.pinned) {
       state.pinned = false;
       clearPin(win, targetEl, pinClass, heightVar, topVar);
+    } else if (afterTurn && !keepOffset) {
+      scrollToZero(win);
     }
     if (!kbdOpen) return;
     const recovered = state.baseHeight !== null
@@ -110,14 +146,24 @@
     if (!vv || !targetEl) return { sync: () => {}, dispose: () => {} };
     const vvState = { shrunkForKeyboard: false, lastHeight: null, lastVvH: null, lastWidth: null, baseHeight: null, minKbdHeight: null, pinned: false };
 
-    const sync = (notifyHeight = true) => {
+    let settleFrame = null;
+    const orient = orientationSource(win);
+
+    const cancelSettle = () => {
+      if (settleFrame === null) return;
+      if (typeof win.cancelAnimationFrame === 'function') win.cancelAnimationFrame(settleFrame);
+      settleFrame = null;
+    };
+
+    const sync = (notifyHeight = true, afterTurn = false) => {
+      if (settleFrame !== null && !afterTurn) return;
       const m = readVvMetrics(win, vv);
       if (!m) return;
       const heightChanged = vvState.lastHeight !== m.height;
       const willSchedule = Boolean(heightChanged && notifyHeight && typeof onHeightChange === 'function');
       if (willSchedule) vvFitPending = true;
       try {
-        applyVvState(opts, vvState, m);
+        applyVvState(opts, vvState, m, afterTurn);
       } finally {
         if (willSchedule) vvFitPending = false;
       }
@@ -128,16 +174,62 @@
       }
     };
 
+    const startSettle = () => {
+      cancelSettle();
+      if (win.document?.hidden || isHidden(win)) return;
+      if (typeof win.requestAnimationFrame !== 'function') {
+        sync(true, true);
+        return;
+      }
+      const started = nowMs(win);
+      let lastSig = null;
+      let stableSince = started;
+
+      const tick = () => {
+        settleFrame = null;
+        if (win.document?.hidden || isHidden(win)) return;
+        const now = nowMs(win);
+        const m = readVvMetrics(win, vv);
+        const sig = m ? `${m.innerW}x${m.innerH}:${m.height}:${m.safeTop}` : null;
+        if (sig !== lastSig) {
+          lastSig = sig;
+          stableSince = now;
+        }
+        if (now - stableSince >= TURN_STABLE_MS || now - started >= TURN_MAX_MS) {
+          sync(true, true);
+          return;
+        }
+        settleFrame = win.requestAnimationFrame(tick);
+      };
+
+      settleFrame = win.requestAnimationFrame(tick);
+    };
+
     const onVvEvent = () => sync(true);
+    const onFront = () => {
+      if (win.document?.hidden || isHidden(win)) {
+        cancelSettle();
+        return;
+      }
+      cancelSettle();
+      sync(true, true);
+    };
     vv.addEventListener('resize', onVvEvent);
     vv.addEventListener('scroll', onVvEvent);
+    orient.source.addEventListener(orient.event, startSettle);
+    win.addEventListener('pageshow', onFront);
+    win.document?.addEventListener('visibilitychange', onFront);
     sync(false);
 
     return {
       sync,
       dispose: () => {
+        cancelSettle();
         vv.removeEventListener('resize', onVvEvent);
         vv.removeEventListener('scroll', onVvEvent);
+        orient.source.removeEventListener(orient.event, startSettle);
+        win.removeEventListener('pageshow', onFront);
+        win.document?.removeEventListener('visibilitychange', onFront);
         vvState.shrunkForKeyboard = false;
         vvState.lastHeight = null;
         vvState.lastVvH = null;
@@ -166,9 +258,7 @@
 
   function watchTurns(options) {
     const { win, embedded, renderer } = options;
-    const orientation = win.screen.orientation;
-    const source = orientation || win;
-    const event = orientation ? 'change' : 'orientationchange';
+    const { source, event } = orientationSource(win);
     const pending = new Map();
     let oldWidth = win.innerWidth;
     let oldHeight = win.innerHeight;
@@ -485,6 +575,7 @@
   }
 
   window.DASH_TERM_VIEWPORT = Object.freeze({
+    KEYBOARD_SHRINK_MIN_PX,
     watchVisualViewport,
     watchTerminalViewport,
     isMouseWheelSeq,
