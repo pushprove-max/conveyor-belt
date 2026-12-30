@@ -3,6 +3,7 @@
 // and WS stream rendering at end of ws open, rail toggle (Full Width), ?open= preselection without
 // auto-spawning, modal inert + DASH_FOCUS restore, and F6/Ctrl+Shift+Escape focus escape.
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
 import { cases, cssAt, installNotifyStub, read, settle } from './dashboard-view.helpers.mjs';
 import { bootTerminalPage, installFakeTimers, jsonResp } from './dashboard-view.terminal-helpers.mjs';
 
@@ -5695,9 +5696,31 @@ test('terminal chrome renders OSC 9;4 progress states 1..4, updates in place, an
 });
 
 // jsdom cannot run CSS animations. Both activity markers must respect reduced motion.
+// Bug it catches: a selector regrouping in terminal.css broke a strict regex even when both markers stayed disabled;
+// parse CSSOM so grouped or separate rules pass while missing, overridden, or narrowed media rules fail.
 test('reduced motion stops working spin and waiting pulse', () => {
-  const css = read('terminal.css');
-  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.dot-working,\s*\.dot-waiting\s*\{\s*animation:\s*none;/);
+  const dom = new JSDOM('');
+  try {
+    const style = dom.window.document.createElement('style');
+    style.textContent = read('terminal.css');
+    dom.window.document.head.append(style);
+    const reducedAnimation = (selector) => {
+      let name = '';
+      for (const rule of style.sheet.cssRules) {
+        if (rule.type !== 4 || rule.conditionText.replace(/\s+/g, ' ').trim() !== '(prefers-reduced-motion: reduce)') continue;
+        for (const inner of rule.cssRules) {
+          if (inner.selectorText?.split(',').some((s) => s.trim() === selector) && inner.style.animationName) {
+            name = inner.style.animationName;
+          }
+        }
+      }
+      return name;
+    };
+    assert.equal(reducedAnimation('.dot-working'), 'none', '.dot-working must stop animating under prefers-reduced-motion: reduce');
+    assert.equal(reducedAnimation('.dot-waiting'), 'none', '.dot-waiting must stop animating under prefers-reduced-motion: reduce');
+  } finally {
+    dom.window.close();
+  }
 });
 
 const boardKey = 'conveyor-board-layout-2';
