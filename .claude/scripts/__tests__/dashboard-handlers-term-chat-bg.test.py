@@ -276,6 +276,245 @@ class TerminalChatBgTests(unittest.TestCase):
         ])
         self.assertEqual([e for e in cl_bg if e.get('bgUpdate')], [])
 
+    def test_f1_opencode_trailing_bg_fallback_preserves_dropped_last_event(self):
+        # Bug (F1): insert_cut_bg_fallbacks used out_keys[-1][1] for a trailing failed completion
+        # after mt-206, so 4 MiB capping emitted beforeCursor=(206, 0) and skipped mt-206 permanently.
+        oc_root = self.tmp / 'opencode-f1'
+        oc_root.mkdir(parents=True)
+        oc_db = oc_root / 'opencode.db'
+        big_text = 'x' * (4 * 1024 * 1024 + 1024)
+        with closing(sqlite3.connect(oc_db)) as db:
+            db.execute('CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_updated INTEGER, data TEXT)')
+            db.execute('CREATE TABLE session_part (session_id TEXT, message_id TEXT, ordinal INTEGER, type TEXT, call_id TEXT, time_updated INTEGER, data TEXT)')
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?)', ('m3', 'oc-f1', 'assistant', 1, 1735552800000, None))
+            db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', (
+                'oc-f1', 'm3', 0, 'tool', 'oct-f1', 1735552800000,
+                json.dumps({'tool': 'bash', 'state': {'status': 'completed', 'input': {'command': 'make'}, 'output': 'Task id: oct-f1-tid'}}),
+            ))
+            for i in range(2, 207):
+                text = big_text if i == 206 else f'step {i}'
+                db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?)', (f'mt-{i}', 'oc-f1', 'assistant', i, 1735552800000 + i, None))
+                db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', (
+                    'oc-f1', f'mt-{i}', 0, 'text', None, 1735552800000 + i, json.dumps({'text': text}),
+                ))
+            db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?)', ('mt-end', 'oc-f1', 'user', 210, 1735552810000, None))
+            db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', (
+                'oc-f1', 'mt-end', 0, 'text', None, 1735552810000,
+                json.dumps({'text': '<task-notification>\n<task-id>oct-f1-tid</task-id>\n<status>failed</status>\n<summary>Background command failed (exit code 3)</summary>\n<result>oc f1 boom</result>\n</task-notification>'}),
+            ))
+            db.commit()
+        oc_meta = {'paneId': '%9', 'kind': 'lane-fast', 'repo': 'conveyor-belt', 'cli': 'opencode', 'agentSessionId': 'oc-f1'}
+        p1 = ds._term_chat_norm.read_chat_from_meta('ct-oc-f1', oc_meta, tail=True, opencode_root=str(oc_root))
+        self.assertTrue(p1['hasMore'])
+        self.assertTrue(p1['truncated'])
+        self.assertEqual([(e['kind'], e.get('metaType')) for e in p1['events']], [('meta', 'task-notification')])
+        p2 = ds._term_chat_norm.read_chat_from_meta('ct-oc-f1', oc_meta, before=p1['beforeCursor'], opencode_root=str(oc_root))
+        self.assertIn('mt-206:0', [e['id'] for e in p2['events']])
+        self.assertEqual([e for e in p2['events'] if e['kind'] == 'meta'], [])
+
+    def test_f1_jsonl_trailing_bg_fallbacks_preserve_dropped_event_and_first_fallback(self):
+        # Bug (F1): five trailing 900 KiB failed completions after events[205] inherited event index 205,
+        # so 4 MiB capping emitted a beforeCursor that skipped both events[205] and the dropped first fallback.
+        cl_path = self.tmp / 'claude-f1.jsonl'
+        recs = []
+        for i in range(5):
+            recs.append({
+                'type': 'assistant', 'uuid': f'a-{i}', 'timestamp': f'2026-12-30T10:00:0{i}Z',
+                'message': {'content': [{'type': 'tool_use', 'id': f'tu-{i}', 'name': 'Bash', 'input': {'command': f'cmd {i}'}}]},
+            })
+            recs.append({
+                'type': 'user', 'uuid': f'u-{i}', 'timestamp': f'2026-12-30T10:00:1{i}Z',
+                'message': {'content': [{'type': 'tool_result', 'tool_use_id': f'tu-{i}', 'content': f'Task id: tid-{i}'}]},
+            })
+        # 5 tool steps + 201 assistant text events = 206 events (events[205] is 'msg-205').
+        for i in range(5, 206):
+            recs.append({
+                'type': 'assistant', 'uuid': f'm-{i}', 'timestamp': '2026-12-30T10:01:00Z',
+                'message': {'content': [{'type': 'text', 'text': f'msg-{i}'}]},
+            })
+        pad = 'z' * (900 * 1024)
+        for i in range(5):
+            recs.append({
+                'type': 'user', 'uuid': f'n-{i}', 'origin': {'kind': 'task-notification'},
+                'timestamp': f'2026-12-30T10:02:0{i}Z',
+                'message': {'content': (
+                    f'<task-notification><task-id>tid-{i}</task-id><status>failed</status>'
+                    f'<summary>Background command "cmd {i}" failed (exit code {i + 1})</summary>'
+                    f'<result>fail-{i} {pad}</result></task-notification>'
+                )},
+            })
+        cl_path.write_text(_jsonl(recs), encoding='utf-8')
+        meta = {'paneId': '%9', 'kind': 'lane-fast', 'repo': 'conveyor-belt', 'cli': 'claude',
+                'agentSessionId': 'cl-f1', 'transcriptPath': str(cl_path)}
+        p1 = ds._term_chat_norm.read_chat_from_meta('ct-cl-f1', meta, tail=True, claude_roots=[str(self.tmp)])
+        self.assertTrue(p1['hasMore'])
+        self.assertTrue(p1['truncated'])
+        p1_codes = [e.get('exitCode') for e in p1['events'] if e['kind'] == 'meta']
+        self.assertEqual(p1_codes, [2, 3, 4, 5])
+        p2 = ds._term_chat_norm.read_chat_from_meta('ct-cl-f1', meta, before=p1['beforeCursor'], claude_roots=[str(self.tmp)])
+        p2_texts = [e.get('text') for e in p2['events'] if e['kind'] == 'assistant']
+        p2_codes = [e.get('exitCode') for e in p2['events'] if e['kind'] == 'meta']
+        self.assertIn('msg-205', p2_texts)
+        self.assertEqual(p2_codes, [1])
+
+    def test_f2_task_notification_summary_exit_code_and_failed_status_win(self):
+        # Bug (F2): parse_task_notification_info extracted the last exit-code match from summary+result,
+        # letting 'subcheck: exit code 0' in <result> override summary's exit code 1 and <status>failed</status>.
+        from dashboard_server_term_chat_step import (
+            bg_status,
+            parse_task_notification_info,
+        )
+
+        proof = (
+            '<task-notification><task-id>t1</task-id><status>failed</status>'
+            '<summary>Background command "Run tests" failed (exit code 1)</summary>'
+            '<result>subcheck exited with code 0\nFAIL</result></task-notification>'
+        )
+        info_proof = parse_task_notification_info(proof)
+        self.assertEqual(info_proof['exit_code'], 1)
+        self.assertEqual(bg_status(info_proof['exit_code'], info_proof['raw_status'], info_proof['raw_text']), 'error')
+
+        colon_variant = (
+            '<task-notification><task-id>t1</task-id><status>failed</status>'
+            '<summary>Background command "Run tests" failed (exit code 1)</summary>'
+            '<result>subcheck: exit code 0\nFAIL</result></task-notification>'
+        )
+        info_colon = parse_task_notification_info(colon_variant)
+        self.assertEqual(info_colon['exit_code'], 1)
+        self.assertEqual(bg_status(info_colon['exit_code'], info_colon['raw_status'], info_colon['raw_text']), 'error')
+
+        no_summary_code = (
+            '<task-notification><task-id>t1</task-id><status>failed</status>'
+            '<summary>Background command "Run tests" failed</summary>'
+            '<result>subcheck: exit code 0\nFAIL</result></task-notification>'
+        )
+        info_no_sum = parse_task_notification_info(no_summary_code)
+        self.assertIsNone(info_no_sum['exit_code'])
+        self.assertEqual(bg_status(info_no_sum['exit_code'], info_no_sum['raw_status'], info_no_sum['raw_text']), 'error')
+        self.assertEqual(bg_status(0, 'failed', 'subcheck: exit code 0'), 'error')
+
+    def test_f3_colon_tool_matcher_hook_feedback_and_blocking_frame(self):
+        # Bug (F3): _HOOK_HEAD_RE, _HOOK_BLOCK_FRAME_RE, and _AGY_HOOK_RE rejected ':' in hook names,
+        # leaving 'PreToolUse:Bash hook feedback:' and 'blocking error from command "..."' raw.
+        from dashboard_server_term_chat_step import (
+            parse_agy_system_message,
+            parse_hook_feedback,
+        )
+
+        raw = 'PreToolUse:Bash hook feedback:\nPreToolUse:Bash hook blocking error from command "PreToolUse": Do not run rm.'
+        self.assertEqual(
+            parse_hook_feedback(raw),
+            ('PreToolUse:Bash hook: Do not run rm.', 'Do not run rm.', 'PreToolUse:Bash', 'hook'),
+        )
+        self.assertEqual(
+            parse_hook_feedback('PreToolUse:Bash hook blocking error from command "PreToolUse": Do not run rm.'),
+            ('PreToolUse:Bash hook: Do not run rm.', 'Do not run rm.', 'PreToolUse:Bash', 'hook'),
+        )
+        self.assertEqual(
+            parse_agy_system_message(raw),
+            ('hook', 'PreToolUse:Bash hook: Do not run rm.', 'Do not run rm.'),
+        )
+        # A colon followed by prose space must not be parsed as a hook name.
+        self.assertEqual(
+            parse_hook_feedback('Note: see the hook:\nbody'),
+            ('Note: see the hook:', 'Note: see the hook:\nbody', '', 'hook'),
+        )
+
+    def test_e1_jsonl_trailing_fallback_preserves_later_update_for_kept_event(self):
+        # Bug (E1): _jsonl_before_payload returned off=cut_idx[0], skip=0 for a trailing fallback tuple,
+        # stopping before n-205 (written after k1) and returning tu-205 as ok with no exitCode;
+        # fbmax also prevents re-emitting fb1..fb4 when off extends past k1.
+        cl_path = self.tmp / 'claude-e1.jsonl'
+        recs = []
+        for i in range(5):
+            recs.append({
+                'type': 'assistant', 'uuid': f'a-{i}', 'timestamp': f'2026-12-30T10:00:0{i}Z',
+                'message': {'content': [{'type': 'tool_use', 'id': f'tu-{i}', 'name': 'Bash', 'input': {'command': f'cmd {i}'}}]},
+            })
+            recs.append({
+                'type': 'user', 'uuid': f'u-{i}', 'timestamp': f'2026-12-30T10:00:1{i}Z',
+                'message': {'content': [{'type': 'tool_result', 'tool_use_id': f'tu-{i}', 'content': f'Task id: tid-{i}'}]},
+            })
+        for i in range(5, 205):
+            recs.append({
+                'type': 'assistant', 'uuid': f'm-{i}', 'timestamp': '2026-12-30T10:01:00Z',
+                'message': {'content': [{'type': 'text', 'text': f'msg-{i}'}]},
+            })
+        recs.append({
+            'type': 'assistant', 'uuid': 'a-205', 'timestamp': '2026-12-30T10:01:30Z',
+            'message': {'content': [{'type': 'tool_use', 'id': 'tu-205', 'name': 'Bash', 'input': {'command': 'deploy'}}]},
+        })
+        recs.append({
+            'type': 'user', 'uuid': 'u-205', 'timestamp': '2026-12-30T10:01:31Z',
+            'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'tu-205', 'content': 'Task id: tid-205'}]},
+        })
+        pad = 'z' * (900 * 1024)
+        for i in range(5):
+            recs.append({
+                'type': 'user', 'uuid': f'n-{i}', 'origin': {'kind': 'task-notification'},
+                'timestamp': f'2026-12-30T10:02:0{i}Z',
+                'message': {'content': (
+                    f'<task-notification><task-id>tid-{i}</task-id><status>failed</status>'
+                    f'<summary>Background command "cmd {i}" failed (exit code {i + 1})</summary>'
+                    f'<result>fail-{i} {pad}</result></task-notification>'
+                )},
+            })
+        recs.append({
+            'type': 'user', 'uuid': 'n-205', 'origin': {'kind': 'task-notification'},
+            'timestamp': '2026-12-30T10:02:59Z',
+            'message': {'content': (
+                '<task-notification><task-id>tid-205</task-id><status>failed</status>'
+                '<summary>Background command "deploy" failed (exit code 7)</summary>'
+                '<result>deploy failed</result></task-notification>'
+            )},
+        })
+        cl_path.write_text(_jsonl(recs), encoding='utf-8')
+        meta = {'paneId': '%9', 'kind': 'lane-fast', 'repo': 'conveyor-belt', 'cli': 'claude',
+                'agentSessionId': 'cl-e1', 'transcriptPath': str(cl_path)}
+        p1 = ds._term_chat_norm.read_chat_from_meta('ct-cl-e1', meta, tail=True, claude_roots=[str(self.tmp)])
+        self.assertTrue(p1['hasMore'])
+        self.assertTrue(p1['truncated'])
+        self.assertEqual([e.get('exitCode') for e in p1['events'] if e['kind'] == 'meta'], [2, 3, 4, 5])
+        p2 = ds._term_chat_norm.read_chat_from_meta('ct-cl-e1', meta, before=p1['beforeCursor'], claude_roots=[str(self.tmp)])
+        tu205 = [e for e in p2['events'] if e.get('callId') == 'tu-205']
+        self.assertEqual(len(tu205), 1)
+        self.assertEqual(
+            (tu205[0].get('status'), tu205[0].get('exitCode'), tu205[0].get('output')),
+            ('error', 7, 'deploy failed'),
+        )
+        self.assertEqual([e.get('exitCode') for e in p2['events'] if e['kind'] == 'meta'], [1])
+
+    def test_e2_agy_failed_bg_discards_body_exit_code_zero(self):
+        # Bug (E2): parse_agy_bg_message accepted exit code 0 from the result body when raw_status was failed,
+        # causing parse_agy_system_message to display 'Background command failed (exit code 0)'.
+        from dashboard_server_term_chat_step import (
+            parse_agy_bg_message,
+            parse_agy_system_message,
+        )
+
+        msg_task = 'Task id "t1" failed with result: subcheck: exit code 0\nFAIL'
+        parsed_task = parse_agy_bg_message(msg_task)
+        self.assertIsNone(parsed_task['exit_code'])
+        self.assertEqual(
+            parse_agy_system_message(msg_task),
+            ('task-notification', 'Background command failed', 'subcheck: exit code 0\nFAIL'),
+        )
+
+        msg_sum = 'Background command "Run tests" failed. subcheck: exit code 0\nFAIL'
+        parsed_sum = parse_agy_bg_message(msg_sum)
+        self.assertIsNone(parsed_sum['exit_code'])
+        self.assertEqual(
+            parse_agy_system_message(msg_sum),
+            ('task-notification', 'Background command failed', 'subcheck: exit code 0\nFAIL'),
+        )
+
+        msg_nonzero = 'Task id "t2" failed with result: subcheck: exit code 2\nFAIL'
+        self.assertEqual(parse_agy_bg_message(msg_nonzero)['exit_code'], 2)
+        self.assertEqual(
+            parse_agy_system_message(msg_nonzero),
+            ('task-notification', 'Background command failed (exit code 2)', 'subcheck: exit code 2\nFAIL'),
+        )
+
 
 if __name__ == '__main__':
     unittest.main()
