@@ -410,11 +410,24 @@
           ".conveyor/lint-css.sh"
         ],
         "run": "bash .conveyor/lint-css.sh {files}"
+      },
+      {
+        "files": [
+          "conveyor/tests/*.test.sh"
+        ],
+        "triggers": [
+          ".conveyor/test-size-exempt.txt"
+        ],
+        "size": {
+          "file": 600,
+          "exempt": ".conveyor/test-size-exempt.txt"
+        }
       }
     ],
     "policy": [
       ".conveyor/lint-shell.sh",
       ".conveyor/size-exempt.txt",
+      ".conveyor/test-size-exempt.txt",
       "ruff.toml",
       "ty.toml",
       ".conveyor/lint-js.sh",

@@ -8,8 +8,9 @@ Before you end, check each test you add or change:
    The case stays pool-safe and hermetic.
 3. The test fails without the fix. It never relies on a severity, a mock or a reason text that the real engine
    cannot give.
-4. An area test file stays at 600 lines or fewer. Use the existing fixtures. Do not add a copy of a fixture or a
-   `sleep` poll.
+4. An area test file stays at 600 lines or fewer (the lint checks `conveyor/tests/*.test.sh` against this limit). Use
+   the existing fixtures. Do not add a copy of a fixture or a `sleep` poll. Joining statements on one line to fit is not
+   a fix; move a helper to `conveyor/tests/helpers/` or a case to a file of the same area.
 
 ## Fast-test rebuild guidance
 
