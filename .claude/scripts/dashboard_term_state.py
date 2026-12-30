@@ -26,7 +26,8 @@ TERM_TMUX_LIST_FMT = (
     '#{socket_path}\t#{pane_dead}\t#{pane_dead_status}\t#{@conveyor_mode}\t'
     '#{@conveyor_agent_state}\t#{@conveyor_agent_detail}\t#{@conveyor_agent_at}\t'
     '#{pane_current_command}\t#{window_activity}\t#{window_width}\t#{window_height}\t'
-    '#{@conveyor_agent_done_at}\t#{@conveyor_agent_note}'
+    '#{@conveyor_agent_done_at}\t#{@conveyor_agent_note}\t'
+    '#{@conveyor_model}\t#{@conveyor_effort}'
 )
 TERM_TMUX_PANES_STATE_FMT = (
     '#{session_name}\t#{pane_dead}\t#{pane_id}\t#{pane_index}\t#{window_active}\t#{pane_active}\t'
@@ -298,8 +299,8 @@ def term_parse_session_fields(line, *, panes=None, stamp_fn=None, state_fn=None)
     """Parse one tab-delimited TERM_TMUX_LIST_FMT line without Board auth or attach-command dependencies."""
     stamp = term_stamp if stamp_fn is None else stamp_fn
     calc_state = term_agent_state if state_fn is None else state_fn
-    parts = line.split('\t', 20)
-    parts += [''] * (21 - len(parts))
+    parts = line.split('\t', 22)
+    parts += [''] * (23 - len(parts))
     sid, created_s, attached_s, kind, repo, owner, label, cli, sock_path, pane_dead_s, dead_status_s, mode = parts[:12]
     if not sid:
         return None, ''
@@ -318,8 +319,15 @@ def term_parse_session_fields(line, *, panes=None, stamp_fn=None, state_fn=None)
     }
     if cli:
         item['cli'] = cli
-    if mode:
-        item['mode'] = mode
+    clean_mode = _sanitize_agent_text(mode)
+    if clean_mode:
+        item['mode'] = clean_mode
+    clean_model = _sanitize_agent_text(parts[21])
+    if clean_model:
+        item['model'] = clean_model
+    clean_effort = _sanitize_agent_text(parts[22])
+    if clean_effort:
+        item['effort'] = clean_effort
     if parts[17].isascii() and parts[17].isdigit() and int(parts[17]) > 0:
         item['cols'] = int(parts[17])
     if parts[18].isascii() and parts[18].isdigit() and int(parts[18]) > 0:

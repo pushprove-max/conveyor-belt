@@ -2252,7 +2252,7 @@ When `agentSource` is `hook`, the response can include `agentUpdatedAt` in UTC a
 `question`, `auth` or `prompt`). For a shell without a current hook state, `agentSource` is `shell`. The shell
 is idle at its own prompt and working while it runs a command. Exited sessions have no activity fields.
 
-Use `GET /api/terms?state=1` to check activity. Each session has only its `id`, `dead` flag and activity fields.
+Use `GET /api/terms?state=1` to check activity. Each session includes its `id`, `dead` flag, activity fields, and any set `mode`, `model`, and `effort` values.
 The Board shares the result for four seconds. After three seconds without output, it checks the visible
 pane for a prompt. On a build host, it checks only when it knows the socket path and can retry the connection.
 Local and remote checks share a two-second limit. If a pane check times out, the hook state still shows.

@@ -251,7 +251,8 @@ def term_status_read():
             panes.update((key, state) for key, state in _STATE_CACHE.get('panes', {}).items()
                          if isinstance(key[1], tuple))
         response = {'sessions': [{k: v for k, v in row.items()
-                                 if k in ('id', 'label', 'dead', 'paneCount') or (k.startswith('agent') and k != 'agentSessionId')}
+                                 if k in ('id', 'label', 'dead', 'paneCount', 'mode', 'model', 'effort')
+                                 or (k.startswith('agent') and k != 'agentSessionId')}
                                  for row in ordered_sessions(sessions + remote)]}
         if error:
             response['hostError'] = error
