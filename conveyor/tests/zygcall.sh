@@ -108,7 +108,7 @@ zyg_loop() { # <command> [<argument>...]
         zn=${zn#declare -fx }
         [ -z "$zn" ] || [ -n "${ZYG_PF[$zn]+x}" ] || zf+=("$zn")
       done < <(declare -Fx)
-      [ "${#zf[@]}" = 0 ] || { declare -f "${zf[@]}"; declare -fx "${zf[@]}"; }
+      [ "${#zf[@]}" = 0 ] || { declare -f "${zf[@]}"; printf 'declare -fx -- %q\n' "${zf[@]}"; }
     else
       declare -fx
     fi
