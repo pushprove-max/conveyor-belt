@@ -10,6 +10,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh"
 
 # Declining the only finding used to block immediately without asking again for the missing hold.
 t_dwpromoted() {
@@ -32,7 +33,6 @@ t_dwpromoted() {
     && [ "$(grep -cF "missing DONE-WHEN: D1 holds" "$T/$CASE/order")" = 2 ] && grep -q "^block:" "$T/$CASE/order" \
     || fail "expected one retry and a block naming D1 after two declines (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
 }
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/codelink.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -260,21 +260,39 @@ t_reviewagentshop() {
     || fail "noshell on AGENTS.md -> RULES.md -> $T/$CASE/outside, RULES.md a regular file only while AGENTS.md resolved, gave the host file's text: $p"
 }
 
+# Runs c7's cardreview() (with optional setup before and command after, e.g. cardfix) on ckpt after_build using the
+# real review(), codexreview() and stub $STUB/codex; pre-review gates and session hooks around the review are stubbed.
+promptreview() { # <before commands in fx_in> [<after commands in fx_in>]
+  G=$STUB sandboxstubs
+  sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'c=c7 n=7 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" vmode="" rounds=0 rv=$REVIEW prv="" refix="" fixtree="" fixed=0 finend="{}" from="" vrule=on
+    eval "$FIRSTPASS" || exit 1
+    issue=$(jq -c ".[0]" "$STUB/issues.json")
+    redbrief() { :; }; lintgate() { return 0; }; began() { :; }; warmon() { :; }; warmoff() { :; }
+    reusable() { return 1; }; growbeside() { :; }; bugreproof() { :; }; prereview() { go=""; }; pretest() { go=""; }
+    '"$1"'
+    pass=1 go=end; cardreview && [ -z "$go" ] || exit 1
+    '"${2:-:}"
+  allset
+  [ "$RC" = 0 ] || fail "cardreview on ckpt after_build failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # The review of a fix alone (FIXREVIEW, card()) has the same short writing rule as a first review. Bug: the rule was
 # left with REVIEWHEAD's review only, so the review after a fix had none, or still named ste80.md.
 t_fixreviewrule() {
-  setup "[$(issue 7 2026-01-01)]"
-  sed -i 's|^cat > /dev/null; echo x >> "$STUB/reviews";|echo x >> "$STUB/reviews"; cat > "$STUB/prompt.$(wc -l < "$STUB/reviews")";|' "$STUB/codex"
-  # The fix adds one line to the build's one: no more than review.rereviewWhole of the change, so the review is of the fix alone.
-  echo 'echo "fix$(wc -l < "$STUB/sessions")" >> a.txt' > "$STUB/build"
-  printf '%s\n' '[P1] a.txt:1 wrong word' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
-  printf '%s\n' 'EARLIER: E1 holds' 'USER-VISIBLE: no' 'VERDICT: GO' > "$STUB/review.2"
-  # loop: only card()'s review loop builds the prompt of the review of a fix alone, FIXREVIEW in place of REVIEWHEAD
-  loop run --only 7 >/dev/null || fail "run of #7 exited non-zero"
-  grep -q '^Review the fix of the last review.s findings, not the whole staged change' "$STUB/prompt.2" \
-    && grep -qF 'Leaving a duplicate helper, parser, formatter, style or fact behind still fails the reuse check below.' <<<"$(tr '\n' ' ' < "$STUB/prompt.2" | tr -s ' ')" \
-    || fail "the review after the fix was not of the fix alone or lacked the duplicate reuse note: $(head -n 6 "$STUB/prompt.2" 2>&1)"
-  shortrule "$STUB/prompt.2"
+  ckpt after_build
+  # The fix adds one line to the build's one: no more than review.rereviewWhole (default 50%) of the change, so freshreview() picks FIXREVIEW.
+  printf '%s\n' 'EARLIER: E1 holds' 'USER-VISIBLE: no' 'VERDICT: GO' > "$STUB/review.1"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  promptreview 'printf "%s\n" "[P1] a.txt:1 wrong word" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$FXWT.review"
+    fixtree=$(git -C "$FXWT" write-tree) && told 1 "echo fix1 >> a.txt" && refix=1 || exit 1
+    reviewlines() { :; }'
+  [ -s "$STUB/asked" ] || fail "the reviewer was asked nothing"
+  grep -q '^Review the fix of the last review.s findings, not the whole staged change' "$STUB/asked" \
+    && grep -qF 'Leaving a duplicate helper, parser, formatter, style or fact behind still fails the reuse check below.' <<<"$(tr '\n' ' ' < "$STUB/asked" | tr -s ' ')" \
+    || fail "the review after the fix was not of the fix alone or lacked the duplicate reuse note: $(head -n 6 "$STUB/asked" 2>&1)"
+  shortrule "$STUB/asked"
 }
 
 # The realistic-proof bar is the pack's review.proof, off unless the project sets it. Bugs: a project that never
@@ -282,17 +300,8 @@ t_fixreviewrule() {
 # not told the bar, so a finding whose proof needs a hand-paused command, a stub built to fail or an input nobody
 # produces holds the verdict, or a security finding loses its exemption; a pack with another value passes the check
 # and the bar is silently off.
-# Each value is a case of its own on a main of its own, so they run side by side: unset is t_reviewprompt's review
-# (its pack sets no review.proof), any and real are reviewproofany and reviewproofreal, and the check is reviewproof.
-proofrun() { # <any|real>: one card reviewed with review.proof so; its review prompt checked
-  setup "[$(issue 7 2026-01-01)]"
-  sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
-  echo "$GO" > "$STUB/review.1"; tune --arg v "$1" '.review.proof = $v'
-  loop run 1 >/dev/null 2>&1 && [ -s "$STUB/asked" ] || fail "review.proof $1: the run failed or the reviewer was asked nothing"
-  proofcheck "$1"
-}
-proofcheck() { # <unset|any|real>: the review prompt in $STUB/asked holds the bar for that review.proof, in its place
-  local a=$STUB/asked v=$1 l
+proofcheck() { # <unset|any|real> [<prompt file>]: the review prompt holds the bar for that review.proof, in its place
+  local v=$1 a=${2:-$STUB/asked} l
   local bar="A finding's proof must happen with what the project really runs (its real config, commands and inputs)." \
     stub='A proof that needs a command paused by hand, a stub built to fail, or an input nobody in the project produces goes on an `UNPROVEN:` line instead.' \
     sec='A security finding (a way past a check, or to read or change data without the right to) is exempt: it stays a finding with any proof that can be reproduced.'
@@ -305,10 +314,29 @@ proofcheck() { # <unset|any|real>: the review prompt in $STUB/asked holds the ba
     grep -qF 'holds the verdict. After each finding' "$a.flat" || fail "review.proof $v: the prompt's text around the bar's place is broken"
   fi
 }
-t_reviewproofany() { proofrun any; }
-t_reviewproofreal() { proofrun real; }
 t_reviewproof() {
-  local out; setup '[]'
+  local out v
+  ckpt after_build
+  jq -e '.review.proof == null' "$R/.conveyor/project.json" >/dev/null || fail "the test pack sets review.proof"
+  G=$STUB sandboxstubs
+  sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
+  echo "$GO" > "$STUB/review.1"
+  # One loaded engine reads the pack again (names()) for each value of review.proof: unset, any and real.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'for v in unset any real; do
+      if [ "$v" != unset ]; then
+        tune --arg v "$v" ".review.proof = \$v" || exit 1
+      fi
+      names || exit 1
+      rm -f "$STUB/asked" "$STUB/reviews" "$FXWT.review"
+      out=$(review "$FXWT" brief "$REVIEW") || { echo "review.proof $v: $out"; exit 1; }
+      mv "$STUB/asked" "$STUB/asked.$v" || exit 1
+    done'
+  [ "$RC" = 0 ] || fail "review.proof rows failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  for v in unset any real; do
+    [ -s "$STUB/asked.$v" ] || fail "review.proof $v: the reviewer was asked nothing"
+    proofcheck "$v" "$STUB/asked.$v"
+  done
   # Any other value is refused by check, saying which field and what it takes.
   out=$(tuned '.review.proof = "strict"' loop check 2>&1) && fail "check passed a pack whose review.proof is strict"
   grep -qF '.review.proof: "strict" is not one of ["any","real"]' <<<"$out" || fail "check did not say why it refused review.proof: $out"
@@ -440,12 +468,11 @@ t_reviewassumed() {
 # that the checklist ran (trust), so no count could see how often it runs.
 t_trustprompt() {
   local a want got t p
-  setup "[$(issue 7 2026-01-01)]"; codelink run.py
+  ckpt after_build
+  printf '%s\n' 'import subprocess' 'subprocess.run(["ls"])' > "$FXWT/run.py" && git -C "$FXWT" add run.py || fail "run.py could not be staged"
   a=$STUB/asked
-  sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
-  echo "printf '%s\n' 'import subprocess' 'subprocess.run([\"ls\"])' > run.py" > "$STUB/build"
-  # loop: review() adds the checklist to the instructions the reviewer is handed inside the run, and cardreview() writes the record line; only a real run shows both.
-  echo "$GO" > "$STUB/review.1"; loop run >/dev/null || fail "run exited non-zero"
+  echo "$GO" > "$STUB/review.1"
+  promptreview '' 'go=end; cardfix'
   [ -s "$a" ] || fail "the reviewer was asked nothing"
   want=$(eval "$(sed -n "/^SECURITYCHECK='/,/'\$/p" "$SRC/lib/trust.sh")"; printf '%s' "$SECURITYCHECK")
   # The checklist sits whole between the last review check and the NEW CARD line.
