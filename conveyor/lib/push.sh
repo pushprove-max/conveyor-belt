@@ -4,6 +4,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 . "${BASH_SOURCE[0]%/*}/claudelast.sh" || return 1 # claudepurge(), ocpurge(), agypurge() and cardacctdir(), which tidy() calls
 . "${BASH_SOURCE[0]%/*}/dwopen.sh" || return 1 # dwopen(), which landone() calls (lib/claim.sh), and dwkept(), which pushone() calls
 . "${BASH_SOURCE[0]%/*}/shotfind.sh" || return 1 # shotfind(), which keepshots(), beforeshots(), mockup.sh and review.sh call
+. "${BASH_SOURCE[0]%/*}/ci.sh" || return 1 # cicheck(), cireleaseprep(), cireleasegate(), cidoctor()
 # The main checkout's dependencies: a link for each path of the pack's linkFromMain that main has as a folder,
 # its parent folders made first when the worktree has none.
 # A link is not a folder, so an ignore rule with a trailing slash lets `git add -A` stage it: the exclude file (git
@@ -841,6 +842,7 @@ prmergerule() { local d x; packget push.prMerge d && x=$(ctl 2>/dev/null) && x=$
 # no pull request is open (for button: and $LANDPR names none merged), or with <n> the open one is not <n>; 1: refused,
 # or it could not be asked; 3: merged, but main, the engine or an issue was not brought in line
 # after it (said on stderr). Idle's merge is not asked, and exit is 0, when idle no longer holds just before it (mergecall()).
+# Exit 4: remote CI (push.ci) held a non-button, non-RELSKIP merge (no $LANDPR refusal written).
 prmerge() { # <who> [<n> [<zone> [<tested head>]]]
   local lk rc
   { exec {lk}>>"$LANDPR.lock"; } 2>/dev/null && flock "$lk" || { echo "conveyor: the pull request lock could not be taken; nothing merged" >&2; return 1; }
@@ -880,6 +882,16 @@ mergeone() { # <who> [<n> [<zone> [<tested head>]]]
   if [ -n "${4:-}" ] && [ "$sha" != "$4" ]; then
     echo "conveyor: pull request #$n moved from tested commit $4 to $sha; nothing merged" >&2
     return 1
+  fi
+  if [ "$1" != button ] && ! { [ "$1" = release ] && [ -n "${RELSKIP:-}" ]; }; then
+    local ci_rc=0 ci
+    cienabled || ci_rc=$?
+    if [ "$ci_rc" = 2 ]; then
+      echo "conveyor: CI held merge of pull request #$n on ${sha:0:12}: remote CI configuration could not be read" >&2; return 4
+    elif [ "$ci_rc" = 0 ]; then
+      ci=$(cicheck "$sha")
+      [ "$(jq -r .state <<<"$ci")" = green ] || { echo "conveyor: CI held merge of pull request #$n on ${sha:0:12}: $(cisay "$ci")" >&2; return 4; }
+    fi
   fi
   # One $LANDPR does not name (reopened, or opened on GitHub, since the last push or sync) has its carried cards worked
   # out before the merge, while origin's default branch still lacks them: after it, their issues are closed too.
@@ -987,8 +999,22 @@ prff() { # <origin's default branch, fetched>
 # meanwhile, or the rule changed, holds the merge.
 # Nothing merges while a release run is under way (relhold(), below): the next idle look tries again.
 idlemerge() {
-  local lk rc hk
+  local lk rc hk sha st ci_rc=0 ci
   idlenow || return 0
+  if cienabled; then
+    sha=$(pushed) && [ -n "$sha" ] || return 0
+    if [[ ${PUSH_RETRY:-} =~ ^[1-9][0-9]*$ ]]; then
+      st=$(_idle_prstate "$sha") || return 0
+      [ "$st" != skip ] && [ "$st" != wait ] || return 0
+      if [ "$st" = go ]; then
+        ci=$(cicheck "$sha")
+        [ "$(jq -r .state <<<"$ci")" = green ] || return 0
+      fi
+    fi
+  else
+    ci_rc=$?
+    [ "$ci_rc" = 1 ] || return 1
+  fi
   { exec {lk}>>"$PUSHED.lock"; } 2>/dev/null && flock "$lk" || return 1
   holdtake; rc=$?
   [ $rc = 0 ] || { exec {lk}>&-; [ $rc = 1 ]; return; }
@@ -1027,11 +1053,9 @@ idlequeue() {
 idlecard() {
   stdb ask lines cards | jq -rs 'map(select(.step == "landed")) | last // empty | "\(.card) \(.issue)"'
 }
-idleone() {
-  local sha c n x st
-  sha=$(pushed) && [ -n "$sha" ] || return 0
-  [[ ${PUSH_RETRY:-} =~ ^[1-9][0-9]*$ ]] || { echo "conveyor: Merge PR idle: PUSH_RETRY is missing or invalid (${PUSH_RETRY:-unset})" >&2; return 1; }
-  st=$(jq -r --arg s "$sha" --arg t "$(clock)" --argjson r "$PUSH_RETRY" '
+# Return the idle merge state from $LANDPR for <sha>: go, wait, skip, or bad:<raw>. Returns 1 when absent/unreadable.
+_idle_prstate() { # <sha>
+  jq -r --arg s "$1" --arg t "$(clock)" --argjson r "$PUSH_RETRY" '
     if type != "object" or .merged != null or .closed != null then "skip"
     elif .merge.result == "refused" and .merge.sha == $s then
       (if .merge.lastTried != null then .merge.lastTried else .merge.time end) as $raw
@@ -1039,7 +1063,13 @@ idleone() {
       | if $lt == null then "bad:\($raw)"
         elif ($t | fromdate) - $lt < $r then "wait"
         else "go" end
-    else "go" end' "$LANDPR" 2>/dev/null) || return 0
+    else "go" end' "$LANDPR" 2>/dev/null
+}
+idleone() {
+  local sha c n x st rc=0
+  sha=$(pushed) && [ -n "$sha" ] || return 0
+  [[ ${PUSH_RETRY:-} =~ ^[1-9][0-9]*$ ]] || { echo "conveyor: Merge PR idle: PUSH_RETRY is missing or invalid (${PUSH_RETRY:-unset})" >&2; return 1; }
+  st=$(_idle_prstate "$sha") || return 0
   case $st in
     go) ;;
     bad:*) echo "conveyor: Merge PR idle: unreadable merge refusal timestamp in $LANDPR (${st#bad:})" >&2; return 1 ;;
@@ -1054,7 +1084,7 @@ idleone() {
   x=$(prfetch) || { echo "conveyor: Merge PR idle: $x" >&2; return 1; }
   PUSHTESTED=$PUSHED.prtested pushtests "$c" "$n" "$sha" "$x" || return 1
   idlenow || return 0
-  prmerge idle "" "" "$sha"
+  prmerge idle "" "" "$sha" || { rc=$?; [ "$rc" = 4 ] && return 0; return "$rc"; }
 }
 # The push record of push()'s push (pproc, its process; else this shell's) of <commit>, since now, at <stage>, with
 # started, when the push began (pstart; else now), which a new stage leaves as it was, and base, the commits the remote
@@ -1226,11 +1256,27 @@ relbranch() { # <default branch commit> <pull request> [prep merge rule]
   fi
   [ "$count" != 0 ] || { echo "$sha"; return 0; }
   if [ "${3:-}" = idle ]; then
+    local ci_rc=0 ci
+    cienabled || ci_rc=$?
+    if [ "$ci_rc" = 2 ]; then
+      echo "conveyor: release-prep: the landing pull request #$n is held because remote CI configuration could not be read" >&2
+      return 2
+    elif [ "$ci_rc" = 0 ]; then
+      ci=$(cicheck "$head")
+      if [ "$(jq -r .state <<<"$ci")" != green ]; then
+        echo "conveyor: release-prep: the landing pull request #$n is held by remote CI on ${head:0:12}: $(cisay "$ci")" >&2
+        return 2
+      fi
+    fi
     if card=$(idlecard) && read -r c i <<<"$card" && IDLENOREL=1 idlenow \
       && PUSHTESTED=$PUSHED.prtested pushtests "$c" "$i" "$head" "$sha" >&2 && IDLENOREL=1 idlenow; then
       IDLENOREL=1 prmerge idle "$n" "" "$head" >&2 || rc=$?
       if { [ "$rc" = 0 ] || [ "$rc" = 3 ]; } && sha=$(prfetch) && git merge-base --is-ancestor "$head" "$sha"; then
         echo "$sha"; return 0
+      fi
+      if [ "$rc" = 4 ]; then
+        echo "conveyor: release-prep: the landing pull request #$n is held by remote CI on ${head:0:12}; wait for checks to pass and run release-prep again" >&2
+        return 2
       fi
     fi
   fi

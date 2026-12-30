@@ -567,3 +567,36 @@ PY
   out=$(CONVEYOR_NOW="$((t0 + 3000))" la_eng eval 'cd "$R" && PUSH_RETRY=bad idleone' 2>&1); [ $? = 1 ] && [[ $out == *"PUSH_RETRY is missing or invalid"* ]] \
     || fail "invalid PUSH_RETRY did not fail loudly: $out"
 }
+
+# Bug caught: idlemerge ignored pending push.ci, wasted pushtests, wrote a LANDPR refusal, polled check-runs on merged/closed/absent LANDPR, or blocked button.
+t_prpushci() {
+  local sha out
+  setup '[]'; la_prstub
+  tune '.push.landAs = "pr" | .push.prMerge = "idle" | .push.ci = ["Gate"] | .push.check = true'
+  printf '#!/usr/bin/env bash\n[[ " $* " == *" remote get-url -- "* ]] && { echo https://github.com/o/r.git; exit 0; }\nexec %q "$@"\n' "$(type -P git)" > "$STUB/git" && chmod +x "$STUB/git"
+  printf '%s\n' '#!/usr/bin/env bash' 'if [[ "$1 $2 $3" == "api -i repos/"*"/check-runs"* ]]; then echo "$3" >> "$STUB/ci-calls"; echo "HTTP/2 200"; echo; jq -cn --arg s "$(cat "$STUB/ci-status" 2>/dev/null || echo in_progress)" --arg c "$(cat "$STUB/ci-conc" 2>/dev/null)" "{total_count:1,check_runs:[{id:1,name:\"Gate\",status:\$s,conclusion:(if \$c==\"\" then null else \$c end),app:{slug:\"ci\",id:1}}]}"; exit 0; fi' 'if [[ "$1 $2 $3" == "api -i repos/"*"/statuses"* ]]; then echo "HTTP/2 200"; echo; echo "[]"; exit 0; fi' 'exec "$STUB/gh.pr" "$@"' > "$STUB/gh.ci" # stub: serve check-runs/statuses for ci_state
+  mv "$STUB/gh" "$STUB/gh.pr" && mv "$STUB/gh.ci" "$STUB/gh" && chmod +x "$STUB/gh"
+  echo 'echo ran >> "$STUB/ran-tests"' > "$STUB/test-cmd"
+  la_land 1; la_eng push c1 1 || fail "push failed"; sha=$(git -C "$R" rev-parse HEAD)
+  echo in_progress > "$STUB/ci-status"; : > "$STUB/ci-conc"
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "pending idlemerge failed: $out"
+  [ "$(la_prst 7)" = OPEN ] && [ ! -e "$STUB/ran-tests" ] && [ "$(jq -r '.merge // "none"' "$ST/landingpr.json")" = none ] || fail "pending idlemerge ran tests, refused, or merged: $out"
+  echo completed > "$STUB/ci-status"; echo success > "$STUB/ci-conc"
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "green idlemerge failed: $out"
+  [ "$(la_prst 7)" = MERGED ] || fail "green idlemerge did not merge: $out"
+  # After merge, closed, or absent $LANDPR, idlemerge must not call check-runs on upkeep ticks.
+  : > "$STUB/ci-calls"
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "merged idlemerge failed: $out"
+  [ ! -s "$STUB/ci-calls" ] || fail "idlemerge queried check-runs on merged PR: $(cat "$STUB/ci-calls")"
+  jq '.merged = null | .closed = "2026-01-01T00:00:00Z"' "$ST/landingpr.json" > "$ST/landingpr.json.new" && mv -f "$ST/landingpr.json.new" "$ST/landingpr.json"
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "closed idlemerge failed: $out"
+  [ ! -s "$STUB/ci-calls" ] || fail "idlemerge queried check-runs on closed PR: $(cat "$STUB/ci-calls")"
+  rm -f "$ST/landingpr.json"
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "absent LANDPR idlemerge failed: $out"
+  [ ! -s "$STUB/ci-calls" ] || fail "idlemerge queried check-runs with absent LANDPR: $(cat "$STUB/ci-calls")"
+  # Manual prmerge button stays allowed on red CI even under prMerge: idle.
+  la_land 2; la_eng push c2 2 || fail "push 2 failed"
+  echo completed > "$STUB/ci-status"; echo failure > "$STUB/ci-conc"
+  out=$(la_eng eval 'cd "$R" && prmerge button' 2>&1) || fail "manual button merge was blocked by red CI: $out"
+  [ "$(la_prst 8)" = MERGED ] || fail "manual button merge did not merge PR 8: $out"
+}

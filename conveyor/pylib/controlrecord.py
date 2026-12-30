@@ -198,6 +198,7 @@ class ControlRecord(Shape):
     forced: list[float] = ABSENT
     released: dict[str, str | Released] = ABSENT
     pushCheck: bool | None = ABSENT
+    pushCi: bool | None = ABSENT
     signin: str | None = ABSENT
     landAs: Literal["main", "pr"] | None = ABSENT
     prMerge: Literal["button", "release", "idle"] | None = ABSENT

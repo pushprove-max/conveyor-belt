@@ -3,10 +3,10 @@
 # timeout: 30
 # The project runs no GitHub Actions (each run cost the owner's Actions minutes, and the account can no longer start
 # Actions jobs; a release is `conveyor.sh release` on the build machine). Bug caught: the README, the contributing
-# guide or a file under docs/ (its tests aside) still names Actions, a workflow, CI (its badge or its runs) or
-# Scorecard, so a reader looks for runs that never come. The one sentence allowed is "This (or The) project runs no
-# GitHub Actions"; the rest of its line is still checked. Then a fixture: each word is found, and the allowed sentence
-# hides no other word on its line.
+# guide or a file under docs/ (its tests aside) still names Actions, a workflow, CI (its badge or its runs) or Scorecard.
+# The one sentence allowed is "This (or The) project runs no GitHub Actions", plus narrow phrases that document
+# Conveyor's optional push.ci feature for user projects (never badges, Scorecard, or claims that this repository runs
+# Actions or CI). The rest of each line is still checked. Then a fixture checks both allowed and rejected lines.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 fail() { echo "FAIL [actions]: $*" >&2; exit 1; }
@@ -25,7 +25,16 @@ hits() {
       my $line = 0;
       for (split /\n/, $page) {
         $line++;
+        my $raw = $_;
+        if ($raw =~ /(?:badge|shields\.io)/i && $raw =~ /(\bActions\b|\b[Ww]orkflows?\b|\bCI\b|[Ss]corecard)/) {
+          print "$file:$line: $1\n";
+          next;
+        }
         s/\b(?:This|The) project runs no GitHub Actions\b//g;
+        s/\b(?:your|a project'\''s) (?:GitHub Actions |CI )?workflows?\b//gi;
+        s/\b(?:remote|named|configured|required) CI(?: checks?)?\b//gi;
+        s/\.github\/workflows\/?//g;
+        s/\bexample(?: GitHub Actions)? workflow\b//gi;
         print "$file:$line: $1\n" while /(\bActions\b|\b[Ww]orkflows?\b|\bCI\b|[Ss]corecard)/g;
       }
     }
@@ -42,14 +51,16 @@ out=$(cd "$ROOT" && hits 3 "${F[@]}") || fail "the pages could not be read: $out
 
 T=$(mktemp -d) || exit 1; trap 'rm -rf "$T"' EXIT
 printf '%s\n' 'Open Actions, then Release.' 'Run the release workflow.' 'A CI badge.' 'The Scorecard badge.' \
-  'This project runs no GitHub Actions.' 'The project runs no GitHub Actions; CI runs at a release.' > "$T/page.md"
+  'This project runs no GitHub Actions.' 'The project runs no GitHub Actions; CI runs at a release.' \
+  'Configure remote CI checks in your CI workflow.' 'See the example workflow for push.ci.' \
+  'A remote CI badge.' > "$T/page.md"
 # A binary image with a forbidden word must not count as a page or shift its line numbers.
 printf 'CI\n\0Actions\n' > "$T/image"
 # An unstaged deletion still appears in git ls-files and must not stop the scan.
 out=$(cd "$T" && hits 1 image deleted.md page.md | tr '\n' '|') || fail "scan failed after a deletion"
-[ "$out" = 'page.md:1: Actions|page.md:2: workflow|page.md:3: CI|page.md:4: Scorecard|page.md:6: CI|' ] \
-  || fail "the check named [$out], not each word, with the allowed sentence alone left out"
+[ "$out" = 'page.md:1: Actions|page.md:2: workflow|page.md:3: CI|page.md:4: Scorecard|page.md:6: CI|page.md:9: CI|' ] \
+  || fail "the check named [$out], not the rejected words alone"
 # Bug caught: release notes with a word such as "Actions" failed the check, though no card can change them.
 out=$(printf '%s\n' docs/board.md docs/releases/1.17.0.md docs/releases.md docs/actions.test.sh | listed | tr '\n' '|')
 [ "$out" = 'docs/board.md|docs/releases.md|' ] || fail "the pages read of docs/board.md, docs/releases/1.17.0.md, docs/releases.md and docs/actions.test.sh are [$out], not the two pages alone"
-echo "ok [actions]: no page names GitHub Actions, a workflow, CI or Scorecard"
+echo "ok [actions]: no page claims this repository runs GitHub Actions, a workflow, CI or Scorecard"

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh release-run skip <version> --by <who>` (issue 2070): the owner's release of <version> with no suite run.
+# `conveyor.sh release-run skip <version> --by <who>` (issue 2070): the owner's release of <version> with no suite run or remote CI checks.
 # It refuses, and changes nothing, when there are no release notes of <version> (relnonotes(): none in the state folder,
 # and none on $REMOTE/$BRANCH) or the tag v<version> exists. release writes the notes into its release commit, as below.
 # Then it stops the release run of <version> under way, or the one that waits, as `release-run stop <version>` does
 # (releasestop(), lib/fulltest.sh), and runs release (commands/release-prep.sh) here, which the caller has given
-# RELSKIP=1 and RELBY=<who>: no suite runs, and every other check of release, its lock, hold and pause (rellock(),
+# RELSKIP=1 and RELBY=<who>: no suite runs and remote CI checks are bypassed; every other check of release, its lock, hold and pause (rellock(),
 # relhold()), stays as it is. The GitHub release's body is the notes alone, and the run's record gets
-# skipped: {by, at}.
+# skipped: {by, at, ci: true}.
 # Sourced by commands/release-prep.sh.
 # Two of release's refusals, which release() reads, and relskip() too before it stops a run: each prints its reason and
 # succeeds when it refuses.
@@ -58,7 +58,7 @@ relskipgo() { # <release-run's arguments: skip <version> --by <who> ...>
     cat "$d/out"; cat "$d/err" >&2; rm -rf "$d"
     return "$RELWAITRC"
   fi
-  echo "conveyor: release-run: release $2 is running without the test suite, by $4; its output is in $d (out and err), and its end shows in foreman status"
+  echo "conveyor: release-run: release $2 is running without the test suite or remote CI checks, by $4; its output is in $d (out and err), and its end shows in foreman status"
 }
 # The wait of a detached release run, shared by relskipgo() (above) and releasego() (commands/release-prep.sh).
 # relwaitfifo <name> [default wait seconds]: RELWAITDIR, a new folder <name>.XXXXXX under $CARDS/release holding the

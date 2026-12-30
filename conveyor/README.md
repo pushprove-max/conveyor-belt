@@ -346,6 +346,11 @@ landings since the last push and those that failed in that push run before a pus
 one does not, takes the pack's `push.check` (on by default). Off, a push runs no test first, unless the rule Push
 after a combined test run (`pushbatch`) is on: then the run before the push still runs.
 
+`conveyor.sh control push-ci on|off|default` controls the machine-local override for `push.ci` (`pushCi` in the
+record). `default` follows `.conveyor/project.json`. `off` skips remote CI checks on this machine so Conveyor runs
+locally without editing `.conveyor/project.json`. `on` requires `push.ci` to be set in `.conveyor/project.json`.
+Card sessions and the Foreman cannot run `control push-ci`, and presets never change `pushCi`.
+
 `conveyor.sh control onboarded <rule>...` records that the owner set up the project on the Board: `onboarded` in the
 record becomes `{at, rules}`, the time and the rules the owner confirmed, each by its key on the Board (`build`,
 `dep-guard`, `review-account`). The rules you give are added to the ones the record already has, so a rule already

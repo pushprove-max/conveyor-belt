@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 300
+# Engine cases for push.ci (lib/ci.sh, lib/push.sh, commands/release-prep.sh, lib/control.sh, doctor):
+# legacy vs explicit tracker packs, control push-ci override and caller guards, release-prep red/pending,
+# release refusal on pending/red/missing/unavailable, identical-tree landing parent fallback,
+# release-run skip vs anyway, and doctor flagging unsupported/disabled forges.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/release.sh"
+
+# Install a git wrapper returning a GitHub (or given) URL for `git remote get-url -- origin` and a gh stub serving
+# per-SHA check-runs and commit statuses from $STUB/ci/<sha>.json (falling back to $STUB/ci-default.json).
+pci_stubs() { # [remote_url]
+  local url=${1:-https://github.com/o/r.git}
+  mkdir -p "$STUB/ci"
+  printf '#!/usr/bin/env bash\n[[ " $* " == *" remote get-url -- "* ]] && { echo %q; exit 0; }\nexec %q "$@"\n' \
+    "$url" "$(type -P git)" > "$STUB/git" && chmod +x "$STUB/git"
+  mv "$STUB/gh" "$STUB/gh.base"
+  # stub: serves repos/.../check-runs and repos/.../statuses for ci_state while forwarding everything else to gh.base
+  cat > "$STUB/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1 $2 $3" == "api -i repos/"*"/check-runs"* ]]; then
+  echo "$3" >> "$STUB/ci-calls"
+  sha=$(sed -nE 's|.*commits/([0-9a-f]{7,40})/check-runs.*|\1|p' <<<"$3")
+  f="$STUB/ci/$sha.json"; [ -f "$f" ] || f="$STUB/ci-default.json"
+  if [ -f "$f" ]; then
+    code=$(jq -r '.code // 200' "$f")
+    if [ "$code" != 200 ]; then
+      printf 'HTTP/2 %s\r\n\r\n{"message":"denied"}\n' "$code"
+      echo "gh: HTTP $code" >&2; exit 1
+    fi
+    printf 'HTTP/2 200\r\n\r\n'
+    jq -c '{total_count: (.check_runs // [] | length), check_runs: (.check_runs // [])}' "$f"
+  else
+    printf 'HTTP/2 200\r\n\r\n{"total_count":0,"check_runs":[]}\n'
+  fi
+  exit 0
+fi
+if [[ "$1 $2 $3" == "api -i repos/"*"/statuses"* ]]; then
+  printf 'HTTP/2 200\r\n\r\n[]\n'
+  exit 0
+fi
+exec "$STUB/gh.base" "$@"
+EOF
+  chmod +x "$STUB/gh"
+}
+
+pci_set() { # <file_name: sha or ci-default> <state: green|red|pending|missing|unavailable> [url]
+  local dst="$STUB/ci/$1.json" url=${3:-https://github.com/o/r/runs/1}
+  [ "$1" != default ] || dst="$STUB/ci-default.json"
+  case $2 in
+    green) jq -cn --arg u "$url" '{check_runs:[{id:1,name:"Gate",status:"completed",conclusion:"success",app:{slug:"ci",id:1},html_url:$u}]}' > "$dst" ;;
+    red) jq -cn --arg u "$url" '{check_runs:[{id:1,name:"Gate",status:"completed",conclusion:"failure",app:{slug:"ci",id:1},html_url:$u}]}' > "$dst" ;;
+    pending) jq -cn --arg u "$url" '{check_runs:[{id:1,name:"Gate",status:"in_progress",conclusion:null,app:{slug:"ci",id:1},html_url:$u}]}' > "$dst" ;;
+    missing) printf '%s\n' '{"check_runs":[]}' > "$dst" ;;
+    unavailable) printf '%s\n' '{"code":403}' > "$dst" ;;
+  esac
+}
+
+# Bug caught: gating CI reads on _push_use_forge skipped remote checks for legacy packs without a tracker block.
+t_pushcilegacy() {
+  local out
+  setup '[]'; pci_stubs
+  tune 'del(.tracker) | .push.ci = ["Gate"]'
+  pci_set default green
+  out=$(la_eng eval 'cicheck "$(git -C "$R" rev-parse HEAD)"') || fail "legacy cicheck failed: $out"
+  [ "$(jq -r .state <<<"$out")" = green ] && [ -s "$STUB/ci-calls" ] \
+    || fail "legacy pack did not call forge.ci_state: $out"
+  : > "$STUB/ci-calls"
+  tune '.tracker = {"type":"github","repo":"o/r"}'
+  out=$(la_eng eval 'cicheck "$(git -C "$R" rev-parse HEAD)"') || fail "explicit tracker cicheck failed: $out"
+  [ "$(jq -r .state <<<"$out")" = green ] && [ -s "$STUB/ci-calls" ] \
+    || fail "explicit tracker pack did not call forge.ci_state: $out"
+}
+
+# Bug caught: control push-ci failed to persist, allowed card/Foreman callers, leaked into presets, or failed to bypass CI on off.
+t_pushcicontrol() {
+  local out rc
+  cutsetup 'exit 0'; pci_stubs
+  # Refuses `on` when pack has no push.ci.
+  out=$(loop control push-ci on 2>&1); rc=$?
+  [ "$rc" = 2 ] && grep -qF 'push.ci' <<<"$out" || fail "control push-ci on without push.ci should exit 2: rc=$rc $out"
+  tune '.push.ci = ["Gate"]'
+  # Refuses card-session and Foreman callers.
+  out=$(CONVEYOR_CARD=c1 loop control push-ci off 2>&1); rc=$?
+  [ "$rc" = 2 ] || fail "control push-ci allowed card session: rc=$rc $out"
+  out=$(CONVEYOR_FOREMAN=1 loop control push-ci off 2>&1); rc=$?
+  [ "$rc" = 2 ] || fail "control push-ci allowed Foreman: rc=$rc $out"
+  # Bug caught: checking only CONVEYOR_FOREMAN=1 let a marked /conveyor-belt:foreman session turn remote CI off.
+  mkdir -p "$ST/foreman" && printf '%s\n' 'foreman-sid' > "$ST/foreman/session"
+  out=$( (unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR; CLAUDE_CODE_SESSION_ID=foreman-sid loop control push-ci off) 2>&1); rc=$?
+  rm -f "$ST/foreman/session"
+  [ "$rc" = 2 ] && [ "$(loop control | jq -r .pushCi)" = null ] \
+    || fail "control push-ci allowed marked Foreman session: rc=$rc $out"
+  # Persists off / on / default and excludes pushCi from PRESETTOP.
+  loop control push-ci off >/dev/null || fail "control push-ci off failed"
+  [ "$(loop control | jq -r .pushCi)" = false ] || fail "pushCi not false"
+  la_eng eval '. "$HERE/lib/preset.sh" && jq -e "index(\"pushCi\") == null" <<<"$PRESETTOP" >/dev/null' || fail "pushCi must stay out of PRESETTOP"
+  # With push-ci off and red CI, release succeeds 100% locally without calling check-runs.
+  pci_set default red
+  out=$(loop release 1.1.0 2>&1) || fail "release with control push-ci off failed: $out"
+  [ ! -s "$STUB/ci-calls" ] || fail "control push-ci off still queried remote check-runs: $(cat "$STUB/ci-calls")"
+  loop control push-ci on >/dev/null && [ "$(loop control | jq -r .pushCi)" = true ] || fail "control push-ci on failed"
+  loop control push-ci default >/dev/null && [ "$(loop control | jq -r .pushCi)" = null ] || fail "control push-ci default failed"
+}
+
+# Bug caught: non-idle release-prep ran relsuite on red CI, or stopped instead of notifying on pending CI.
+t_pushciprep() {
+  local out rc
+  relsetup 'exit 0'; pci_stubs
+  tune '.push.ci = ["Gate"]'
+  pci_set "$O" red https://github.com/o/r/runs/11
+  out=$(CONVEYOR_GITHUB=$T/$CASE loop release-prep 1.1.0 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ ! -e "$STUB/full-at" ] && grep -qF 'Gate' <<<"$out" \
+    || fail "release-prep did not refuse red CI before suite: rc=$rc $out"
+  pci_set "$O" pending https://github.com/o/r/runs/22
+  out=$(CONVEYOR_GITHUB=$T/$CASE loop release-prep 1.1.0 2>&1) || fail "release-prep did not continue on pending CI: $out"
+  [ -e "$STUB/full-at" ] && grep -qF 'https://github.com/o/r/runs/22' <<<"$out" \
+    || fail "release-prep skipped suite or omitted pending URL: $out"
+}
+
+# Bug caught: release returned 0, slept, or tagged when remote CI was pending, red, missing, or unavailable.
+t_pushcirelease() {
+  local st out rc
+  cutsetup 'exit 0'; pci_stubs
+  tune '.push.ci = ["Gate"]'
+  printf '%s\n' '[{"state":"success","context":"conveyor/release-suite"}]' > "$STUB/statuses"
+  for st in pending red missing unavailable; do
+    pci_set "$O" "$st" https://github.com/o/r/runs/33
+    out=$(loop release 1.1.0 2>&1); rc=$?
+    [ "$rc" = 1 ] && [ -z "$(git -C "$R" tag -l v1.1.0)" ] \
+      && grep -qF 'refused, nothing tagged or released:' <<<"$out" \
+      || fail "release did not refuse $st CI: rc=$rc $out"
+    [ "$st" != missing ] || grep -qF 'add push on main' <<<"$out" \
+      || fail "missing CI refusal omitted push-on-main guidance: $out"
+    [ "$st" != pending ] || grep -qF 'pause picks' <<<"$out" \
+      || fail "pending CI refusal omitted pause-picks guidance: $out"
+  done
+}
+
+# Bug caught: identical-tree parent fallback overrode red/pending main check or accepted green when trees differed.
+t_pushciparent() {
+  local p2 m_diff p3 m out rc
+  cutsetup 'exit 0'; pci_stubs
+  tune '.push.ci = ["Gate"]'
+  printf '%s\n' '[{"state":"success","context":"conveyor/release-suite"}]' > "$STUB/statuses"
+  # Case 1: differing-tree merge commit (main added extra.txt before merging p2 from base).
+  git -C "$R" checkout -qb conveyor/landing
+  echo feat > "$R/feat.txt"; git -C "$R" add feat.txt && git -C "$R" commit -qm feat
+  p2=$(git -C "$R" rev-parse HEAD)
+  git -C "$R" checkout -q main
+  echo extra > "$R/extra.txt"; git -C "$R" add extra.txt && git -C "$R" commit -qm extra
+  git -C "$R" merge -q --no-ff -m 'Merge PR #8' "$p2"
+  m_diff=$(git -C "$R" rev-parse HEAD)
+  git -C "$R" push -q origin main
+  mkdir -p "$ST" && jq -cn --arg p "$p2" '{number:8,merged:"2026-01-01T00:00:00Z",merge:{result:"merged",sha:$p}}' > "$ST/landingpr.json"
+  pci_set "$m_diff" missing; pci_set "$p2" green
+  out=$(loop release 1.1.0 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -qF 'add push on main' <<<"$out" && ! grep -qF 'identical-tree landing parent' <<<"$out" \
+    || fail "differing-tree parent green accepted via release (cireleaseparent): rc=$rc $out"
+  out=$(la_eng eval "cireleasecheck '$m_diff' '$p2'" 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -qF 'add push on main' <<<"$out" && ! grep -qF 'identical-tree landing parent' <<<"$out" \
+    || fail "differing-tree parent green accepted via cireleasecheck: rc=$rc $out"
+  # Create a landing PR merge commit whose second parent p3 has an identical tree.
+  git -C "$R" checkout -qB conveyor/landing "$m_diff"
+  echo feat2 > "$R/feat2.txt"; git -C "$R" add feat2.txt && git -C "$R" commit -qm feat2
+  p3=$(git -C "$R" rev-parse HEAD)
+  git -C "$R" checkout -q main && git -C "$R" merge -q --no-ff -m 'Merge PR #9' "$p3"
+  m=$(git -C "$R" rev-parse HEAD)
+  git -C "$R" push -q origin main
+  jq -cn --arg p "$p3" '{number:9,merged:"2026-01-02T00:00:00Z",merge:{result:"merged",sha:$p}}' > "$ST/landingpr.json"
+  # Case 2: main check is red or pending, parent is green -> MUST refuse (never override red or pending).
+  pci_set "$m" red; pci_set "$p3" green
+  out=$(loop release 1.1.0 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -qF 'red:' <<<"$out" || fail "parent green overrode red main check: rc=$rc $out"
+  pci_set "$m" pending; pci_set "$p3" green
+  out=$(loop release 1.1.0 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -qF 'pending:' <<<"$out" || fail "parent green overrode pending main check: rc=$rc $out"
+  # Case 3: main check is missing, parent is green, trees identical -> succeeds!
+  pci_set "$m" missing; pci_set "$p3" green
+  out=$(loop release 1.1.0 2>&1) || fail "identical-tree parent green did not satisfy missing main checks: $out"
+  grep -qF 'identical-tree landing parent' <<<"$out" || fail "missing parent fallback note: $out"
+}
+
+# Bug caught: release-run skip blocked on remote CI or omitted disclosure; release-run anyway bypassed red CI.
+t_pushciskipanyway() {
+  local out rc
+  cutsetup 'exit 0'; pci_stubs
+  tune '.push.ci = ["Gate"]'
+  pci_set "$O" red
+  mkdir -p "$T/$CASE/cards/release"
+  jq -cn --arg s "$O" '{step:"release-prep",version:"1.1.0",state:"failed",sha:$s,files:{failed:["a.test.sh"]},cases:["a.test.sh: x"]}' > "$T/$CASE/cards/release/run.json"
+  # release-run anyway MUST still refuse red remote CI.
+  out=$(loop release 1.1.0 --anyway --by owner 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -qF 'remote CI on' <<<"$out" || fail "release --anyway bypassed red CI: rc=$rc $out"
+  # release-run skip bypasses both local suite and remote CI and records skipped.ci=true.
+  out=$(loop release-run skip 1.1.0 --by owner 2>&1) || fail "release-run skip failed on red CI: $out"
+  grep -qF 'without the test suite or remote CI checks' <<<"$out" \
+    && [ "$(jq -r '.skipped.ci' "$T/$CASE/cards/release/run.json")" = true ] \
+    || fail "release-run skip did not disclose/record skipped.ci: $out $(cat "$T/$CASE/cards/release/run.json")"
+}
+
+# Bug caught: doctor did not flag push.ci on unsupported/disabled forge, or still failed after control push-ci off.
+t_pushcidoctor() {
+  local out rc
+  setup '[]'; pci_stubs https://gitlab.example.com/o/r.git
+  tune '.push.ci = ["Gate"]'
+  out=$(la_eng eval 'ok() { echo "ok:$*"; }; no() { echo "no:$*"; }; cidoctor' 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -qF 'push.ci requires a GitHub or GHES forge' <<<"$out" \
+    || fail "cidoctor did not flag GitLab forge: rc=$rc $out"
+  loop control push-ci off >/dev/null || fail "control push-ci off failed"
+  out=$(la_eng eval 'ok() { echo "ok:$*"; }; no() { echo "no:$*"; }; cidoctor' 2>&1); rc=$?
+  [ "$rc" = 0 ] && grep -qF 'ok:push.ci is disabled on this machine' <<<"$out" \
+    || fail "cidoctor still failed after control push-ci off (GitLab): rc=$rc $out"
+  loop control push-ci default >/dev/null || fail "control push-ci default failed"
+  tune '.tracker = {"type":"local","storage":"state","forge":"none"}'
+  out=$(la_eng eval 'ok() { echo "ok:$*"; }; no() { echo "no:$*"; }; cidoctor' 2>&1); rc=$?
+  [ "$rc" = 1 ] && grep -qF 'forge is disabled' <<<"$out" \
+    || fail "cidoctor did not flag tracker.forge=none: rc=$rc $out"
+  loop control push-ci off >/dev/null || fail "control push-ci off failed"
+  out=$(la_eng eval 'ok() { echo "ok:$*"; }; no() { echo "no:$*"; }; cidoctor' 2>&1); rc=$?
+  [ "$rc" = 0 ] && grep -qF 'ok:push.ci is disabled on this machine' <<<"$out" \
+    || fail "cidoctor still failed after control push-ci off (none): rc=$rc $out"
+}

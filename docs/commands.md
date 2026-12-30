@@ -571,7 +571,7 @@ Tests:
   request, the failed push record names the card and gives the error. Use `push-now` for
   a small change. Use `full-test push` when the whole suite must pass first.
 - `pr merge` merges the open pull request of Land as `pr` now, with a merge commit, whatever the rule Merge PR says
-  ([Merge PR](configuration.md#merge-pr)). It fails with GitHub's reason when GitHub refuses the merge. When no pull
+  ([Merge PR](configuration.md#merge-pr)). Manual `pr merge` is never blocked by `push.ci`. It fails with GitHub's reason when GitHub refuses the merge. When no pull
   request is open and the last one is merged, it says `pull request #<n> is already merged (<time>, by <who>)` and
   does not fail. `<who>` is the Merge button, the loop, the release, or GitHub when it was merged on GitHub.
   `pr merge <n>` merges only pull request `<n>`. When a different pull request is open, it merges nothing and fails.
@@ -1849,7 +1849,7 @@ GitHub and releases:
   head of `main` and `main` did not move after it, else `release-prep`, then `release` when the suite passes.
   `release-run prep <version>` is its **Draft notes** and **Run suite**: `release-prep` alone, which releases nothing.
   `release-run anyway <version> --by <who>` is its **Release anyway**: `release --anyway` alone.
-  `release-run skip <version> --by <who> [--allow-commit <sha>]...` stops the run of that version and runs `release` with no suite
+  `release-run skip <version> --by <who> [--allow-commit <sha>]...` stops the run of that version and runs `release` with no suite and no remote CI checks
   ([A release without the test suite](releases.md#a-release-without-the-test-suite)).
   `release-run stop` stops that run ([Releases](releases.md#a-release-from-the-board)). `release-run stop <version>`
   stops the run only when the run is of that version.

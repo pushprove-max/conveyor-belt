@@ -287,10 +287,25 @@ With Land as `pr` and [Merge PR](configuration.md#merge-pr) set to `idle` or `bu
 pull request from `conveyor/landing` holds commits that `main` lacks. If it cannot read the pull request or
 either branch, it names what it could not read and stops before the suite.
 
-- With `idle`, Conveyor runs the changed test files if the push check calls for them, then tries to merge the pull
-  request. It holds the merge while a ready card with no GitHub issue waits to start, or when the queue or those cards
-  cannot be read. It reads `main` from GitHub again and starts the suite only when `main` holds those commits.
+- With `idle`, Conveyor checks any configured remote CI checks first, runs the changed test files if the push check
+  calls for them, then tries to merge the pull request. It holds the merge while a ready card with no GitHub issue
+  waits to start, or when the queue or those cards cannot be read. If remote CI checks are not green, `release-prep`
+  stops before running the push check and prints the failing or pending check and URL. It reads `main` from GitHub
+  again and starts the suite only when `main` holds those commits.
 - With `button`, Conveyor leaves the merge to you.
+
+In non-idle modes, when `push.ci` is active, `release-prep` refuses before the suite if a named check is red. If a
+check is pending, it prints a notice with the URL and runs the suite so checks can finish meanwhile.
+
+Before tagging or merging in step 5, `release` checks the exact release commit when `push.ci` is active and refuses
+immediately on `red`, `pending`, `missing`, or `unavailable` (releasing the release hold with no sleep). When checks
+on a merge commit on `main` are genuinely `missing`, `release` accepts green checks from its verified landing pull
+request parent if both commits have the same Git tree. It never uses that parent to override `red`, `pending`, or
+`unavailable`. If `main` moved and checks are missing, add `push` on the default branch to your CI workflow.
+
+Remote CI checks verify the product candidate before release commits. `release` still runs the local full suite
+unless you skip it. When the default branch enforces required checks, the direct push that `release` makes needs a
+branch-protection bypass.
 
 If the merge is refused or left to you, `release-prep` stops before the suite. It gives the pull request number,
 the number of commits missing from the default branch and the branch name. Run `conveyor.sh pr merge`, then run
@@ -571,8 +586,8 @@ person who decided. Add `--allow-commit <sha>` for each pushed commit whose priv
 [Pushed commits the privacy check finds](#pushed-commits-the-privacy-check-finds) says. It stops, and changes nothing, when there are no notes (the state folder has no
 `release/<version>.md` with text, and `main` on GitHub has no `docs/releases/<version>.md`), or when the tag
 `v<version>` exists. Then it stops the release run of that version, as `release-run stop <version>`
-does, and runs `release` with no suite. All the other checks of step 5 apply, and so do the release hold and the
-pause. It writes the notes into the release commit as step 6 does, tags `v<version>` and makes the GitHub release. With Land as `pr` and the rule Merge PR set to `release`, it
+does, and runs `release` with no suite and no remote CI checks. All the other checks of step 5 apply, and so do the
+release hold and the pause. `release-run anyway` overrides only a failed local suite, never failed remote CI checks. It writes the notes into the release commit as step 6 does, tags `v<version>` and makes the GitHub release. With Land as `pr` and the rule Merge PR set to `release`, it
 also merges the landing pull request, as step 5 does. The Board's Release panel then shows the suite as not run.
 
 The command waits for the release to finish and shows its output: the release line, or the refusal and its reason.
@@ -582,8 +597,9 @@ continues even if the shell that ran the command ends first, for example an ssh 
 `foreman status` or on the Board. To stop the release, use `release-run stop <version>`.
 
 It posts no `conveyor/release-suite` status, and the pack's `release.after` command does not run. The GitHub release
-has the notes only. The record of the release (`release/run.json` in the cards folder) keeps `skipped`, with `<who>`
-and the time. `foreman status` and the Board's Release panel show the release as "released without the test suite".
+has the notes only. The record of the release (`release/run.json` in the cards folder) keeps `skipped`, with `<who>`,
+the time, and `ci: true`. `foreman status` and the Board's Release panel show the release as "released without the test
+suite".
 
 On the Board, the Release panel shows **Release without tests**. It acts on the version of the last release run while
 that run is not released. Otherwise it acts on the version in the box. It does not show when that version is not

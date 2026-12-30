@@ -62,5 +62,9 @@ def reviewrange($s): objects | .review | objects | ($s.properties.review.propert
 # command took none, and said nothing.
 def shotsbefore: objects | .review | objects | .screenshots | objects | select(.before == true and has("command") == false)
   | ".review.screenshots: before is true but no command is set: set command, which writes main's screenshots into dir, or set before to false";
+# push.ci must not name Conveyor's own release-suite commit status, which would deadlock release.
+def pushci: objects | .push | objects | .ci | arrays | to_entries[]
+  | select((.value | type == "string") and (.value | ascii_downcase) == "conveyor/release-suite")
+  | ".push.ci[\(.key)]: cannot name conveyor/release-suite (Conveyor posts that status after the release suite)";
 [$schema[0] | unknown("")] as $bad
-| if $bad != [] then $bad[] elif length != 1 then "\(length) JSON documents, not one" else .[0] | errs($schema[0]; ""), plugin, lintentry, pickrange($schema[0]), reviewrange($schema[0]), shotsbefore end
+| if $bad != [] then $bad[] elif length != 1 then "\(length) JSON documents, not one" else .[0] | errs($schema[0]; ""), plugin, lintentry, pickrange($schema[0]), reviewrange($schema[0]), shotsbefore, pushci end

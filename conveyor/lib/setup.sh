@@ -2249,6 +2249,8 @@ doctor() {
   { declare -F relversionwarn >/dev/null || . "${BASH_SOURCE[0]%/*}/relversion.sh"; } && relversionwarn
   # The pack's release.notesStyle, as release-prep and release read it (lib/relstyle.sh): nothing when it is not set.
   { declare -F relstyledoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/relstyle.sh"; } && relstyledoctor || { bad=1; build_bad=1; }
+  # push.ci requires a supported GitHub/GHES forge (cidoctor(), lib/ci.sh): nothing when push.ci is unset.
+  { declare -F cidoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/ci.sh"; } && cidoctor || { bad=1; build_bad=1; }
   # The pack's test-file globs: they must find the project's tests (testcheck()).
   testcheck || { bad=1; build_bad=1; }
   # The Card Spine (test.cardSpine): a file of it git does not track, no card running it, a slow one (spinedoctor()).

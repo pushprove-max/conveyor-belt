@@ -369,6 +369,40 @@ class PackCheckTests(unittest.TestCase):
                     self.assertEqual(rc, 1)
                     self.assertIn(expected, err)
 
+    def test_push_ci_validation_and_release_suite_rejection(self):
+        # Bug caught: push.ci accepting empty arrays, leading whitespace, newlines, or conveyor/release-suite (self-deadlock).
+        base = {
+            "owner": {"name": "o"},
+            "labels": {"built": "b", "followup": "f", "type": "t", "priorities": ["P1"], "areaPrefix": "a:", "nonProductAreas": []},
+            "productPaths": ["src/"],
+            "test": {"command": "pytest"},
+            "linkFromMain": [],
+            "push": {"env": {}},
+            "remote": "origin",
+            "defaultBranch": "main",
+            "models": {},
+        }
+        with tempfile.TemporaryDirectory() as d:
+            pp = os.path.join(d, "project.json")
+            self._write_pack(pp, {**base, "push": {"env": {}, "ci": ["Gate", "Build & Test"]}})
+            rc, err = self._check_with_stderr(pp)
+            self.assertEqual((rc, err), (0, ""))
+
+            for bad_ci, expected in (
+                ([], ".push.ci: fewer than 1 items"),
+                ([""], ".push.ci[0]: shorter than 1"),
+                ([" leading"], ".push.ci[0]:"),
+                (["line1\n"], ".push.ci[0]:"),
+                (["conveyor/release-suite"], "cannot name conveyor/release-suite"),
+                (["Conveyor/Release-Suite"], "cannot name conveyor/release-suite"),
+                ("Gate", ".push.ci: string, not array"),
+            ):
+                with self.subTest(bad_ci=bad_ci):
+                    self._write_pack(pp, {**base, "push": {"env": {}, "ci": bad_ci}})
+                    rc, err = self._check_with_stderr(pp)
+                    self.assertEqual(rc, 1)
+                    self.assertIn(expected, err)
+
 
 if __name__ == "__main__":
     unittest.main()

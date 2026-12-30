@@ -7,15 +7,27 @@ subprocess helpers reused by `pylib.tracker.github`.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
 import sys
+import time
+import urllib.parse
 from collections.abc import Mapping
 from typing import Any
 
 from .. import local_checkout
 from .base import ForgeBase, ForgeError, check_token, load_auth_entry
+from .ci_eval import (
+    CI_PAT_NOTE,
+    ci_unavailable,
+    evaluate_ci_results,
+    has_next_page,
+    is_ci_perm_error,
+    is_ci_rate_limit,
+    parse_http_response,
+)
 from .slug import parse_remote
 
 DEFAULT_GITHUB_HOST = "github.com"
@@ -24,6 +36,7 @@ _MAX_HOST_LEN = 253
 _ALLOWED_PR_STATES = frozenset({"open", "closed", "merged", "all"})
 _ALLOWED_MERGE_METHODS = frozenset({"merge", "squash", "rebase"})
 _ALLOWED_STATUS_STATES = frozenset({"error", "failure", "pending", "success"})
+_CI_MAX_PAGES = 50
 
 
 def validate_host(raw_host: str | None) -> str:
@@ -559,6 +572,138 @@ class GitHubForge(ForgeBase):
         if not isinstance(data, dict):
             raise ForgeError("gh api POST status did not return a JSON object")
         return data
+
+    def _ci_get_page(
+        self,
+        path: str,
+        deadline: float,
+        *,
+        timeout_sec: float,
+        check_runs: bool = False,
+    ) -> tuple[dict[str, str], Any, str | None]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return {}, None, f"remote CI check timed out after {timeout_sec:g}s"
+        try:
+            proc, token = _exec_with_token(
+                ["api", "-i", path],
+                host=self.host,
+                auth_ref=self._auth_ref,
+                repo_root=self.repo_root,
+                env=self._env,
+                timeout=remaining,
+            )
+        except ForgeError as err:
+            return {}, None, str(err)
+        status, headers, body = parse_http_response(proc.stdout)
+        if proc.returncode != 0 or (status is not None and status >= 400):
+            err_text = _annotate_auth_error(f"{proc.stderr or ''}\n{body}".strip(), self._auth_ref, token)
+            first = err_text.splitlines()[0][:240] if err_text else f"exit {proc.returncode}"
+            if is_ci_rate_limit(status, err_text):
+                return headers, None, f"GitHub API rate limit while reading CI checks: {first}"
+            if check_runs and is_ci_perm_error(status, err_text):
+                return headers, None, f"GitHub denied check-runs read ({first}); {CI_PAT_NOTE}"
+            label = f"HTTP {status}" if status is not None else f"exit {proc.returncode}"
+            return headers, None, f"GitHub API error reading CI checks ({label}): {first}"
+        try:
+            return headers, json.loads(body), None
+        except ValueError as err:
+            return headers, None, f"malformed JSON from GitHub CI API: {err}"
+
+    def _ci_fetch_check_runs(
+        self,
+        repo: str,
+        quote_ref: str,
+        name: str,
+        deadline: float,
+        timeout_sec: float,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        qname = urllib.parse.quote(name, safe="")
+        runs: list[dict[str, Any]] = []
+        for page in range(1, _CI_MAX_PAGES + 1):
+            path = f"repos/{repo}/commits/{quote_ref}/check-runs?check_name={qname}&per_page=100&page={page}"
+            headers, data, err = self._ci_get_page(path, deadline, timeout_sec=timeout_sec, check_runs=True)
+            if err:
+                return [], err
+            if not isinstance(data, dict) or not isinstance(data.get("check_runs"), list):
+                return [], f"malformed check-runs response for {name!r}"
+            items = data["check_runs"]
+            for item in items:
+                if not isinstance(item, dict):
+                    return [], f"malformed check-run entry for {name!r}"
+                runs.append(item)
+            total = data.get("total_count")
+            total_int = total if isinstance(total, int) and not isinstance(total, bool) else None
+            if "link" in headers:
+                if not has_next_page(headers["link"]):
+                    break
+            elif total_int is not None:
+                if len(runs) >= total_int:
+                    break
+                if not items:
+                    return [], f"incomplete check-runs response for {name!r} ({len(runs)} of {total_int})"
+            elif len(items) < 100:
+                break
+        else:
+            return [], f"check-runs pagination exceeded {_CI_MAX_PAGES} pages for {name!r}"
+        return runs, None
+
+    def _ci_fetch_statuses(
+        self,
+        repo: str,
+        quote_ref: str,
+        deadline: float,
+        timeout_sec: float,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        statuses: list[dict[str, Any]] = []
+        for page in range(1, _CI_MAX_PAGES + 1):
+            path = f"repos/{repo}/commits/{quote_ref}/statuses?per_page=100&page={page}"
+            headers, data, err = self._ci_get_page(path, deadline, timeout_sec=timeout_sec, check_runs=False)
+            if err:
+                return [], err
+            if not isinstance(data, list):
+                return [], "malformed commit statuses response"
+            for item in data:
+                if not isinstance(item, dict):
+                    return [], "malformed commit status entry"
+                statuses.append(item)
+            if "link" in headers:
+                if not has_next_page(headers["link"]):
+                    break
+            elif len(data) < 100:
+                break
+        else:
+            return [], f"commit statuses pagination exceeded {_CI_MAX_PAGES} pages"
+        return statuses, None
+
+    def ci_state(self, ref: str, names: list[str], timeout_sec: float = 20) -> dict[str, Any]:
+        """Read named GitHub check runs and commit statuses for ref under one shared deadline."""
+        if not isinstance(ref, str) or not ref or local_checkout._has_control(ref) or any(c.isspace() or c in "?#" for c in ref):
+            raise ValueError(f"invalid commit ref {ref!r}")
+        if not isinstance(names, (list, tuple)) or not names:
+            raise ValueError("names must be a non-empty list of check names")
+        clean_names: list[str] = []
+        for raw in names:
+            if not isinstance(raw, str) or not raw or raw[0].isspace() or "\n" in raw or "\r" in raw:
+                raise ValueError(f"invalid check name {raw!r}")
+            if raw not in clean_names:
+                clean_names.append(raw)
+        if isinstance(timeout_sec, bool) or not isinstance(timeout_sec, (int, float)) or not math.isfinite(timeout_sec) or timeout_sec <= 0:
+            raise ValueError(f"invalid timeout_sec {timeout_sec!r}")
+        tsec = float(timeout_sec)
+        deadline = time.monotonic() + tsec
+        repo = self._api_repo()
+        quote_ref = urllib.parse.quote(ref, safe="")
+        runs_by_name: dict[str, list[dict[str, Any]]] = {}
+        for name in clean_names:
+            runs, err = self._ci_fetch_check_runs(repo, quote_ref, name, deadline, tsec)
+            if err:
+                return ci_unavailable(ref, err)
+            runs_by_name[name] = runs
+        statuses, err = self._ci_fetch_statuses(repo, quote_ref, deadline, tsec)
+        if err:
+            return ci_unavailable(ref, err)
+        return evaluate_ci_results(ref, clean_names, runs_by_name, statuses)
 
     def release_create(
         self,

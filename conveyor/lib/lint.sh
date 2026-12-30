@@ -61,11 +61,11 @@ lintindex() { # <worktree> <index file>
   GIT_INDEX_FILE=$2 git -C "$1" add -A 2>/dev/null
 }
 
-# True when the pack's `lint` field in <index>'s tree differs from <base>'s (a pack in neither is no change).
+# True when the pack's `lint` or `push.ci` field in <index>'s tree differs from <base>'s (a pack in neither is no change).
 lintfield() { # <worktree> <index> <base>
   local a b
-  a=$(git -C "$1" show "$3:.conveyor/project.json" 2>/dev/null | jq -c '.lint' 2>/dev/null) || a=bad
-  b=$(GIT_INDEX_FILE=$2 git -C "$1" show ":.conveyor/project.json" 2>/dev/null | jq -c '.lint' 2>/dev/null) || b=bad
+  a=$(git -C "$1" show "$3:.conveyor/project.json" 2>/dev/null | jq -c '{lint, pushCi: .push.ci}' 2>/dev/null) || a=bad
+  b=$(GIT_INDEX_FILE=$2 git -C "$1" show ":.conveyor/project.json" 2>/dev/null | jq -c '{lint, pushCi: .push.ci}' 2>/dev/null) || b=bad
   [ "${a:-null}" != "${b:-null}" ]
 }
 

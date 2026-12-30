@@ -141,3 +141,7 @@ class ForgeBase(ABC):
         prerelease: bool = False,
     ) -> dict[str, Any]:
         """Create a release for tag."""
+
+    def ci_state(self, ref: str, names: list[str], timeout_sec: float = 20) -> dict[str, Any]:
+        """Read named remote CI check runs and commit statuses for ref."""
+        raise ForgeError("remote CI checks are not supported on this forge")

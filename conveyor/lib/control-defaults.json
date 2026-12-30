@@ -97,6 +97,7 @@
   "forced": [],
   "released": {},
   "pushCheck": null,
+  "pushCi": null,
   "signin": null,
   "landAs": null,
   "prMerge": null,

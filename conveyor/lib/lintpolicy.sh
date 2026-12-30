@@ -15,8 +15,12 @@ policycheck() { # <card> <worktree> <issue json> <kept body> <error variable>
   # A policy file the card's issue names (lintcalled()) needs no yes, in every round: pf keeps only the others, so a
   # stop names only those. The kept hash (ph) is still the whole diff's, so a yes to that stop covers it as before.
   # So too a policy file the caller of `land-branch --lint-policy yes` approved (lintcalled()'s land).
-  t=''; lb=''; [ -z "$pf" ] || { t=$(lintcalled "$issue" "$pf" "$c") && pf=$(jq -r '.other | join(", ")' <<<"$t") && lb=$(jq -r '.land | join(", ")' <<<"$t") && t=$(jq -r '.called | join(", ")' <<<"$t"); } \
-    || { printf -v "$5" '%s' "lint: the engine could not read which lint policy files the card's issue calls for, so nothing landed"; return 1; }
+  t=''; lb=''; if [ -n "$pf" ]; then
+    local pk ix
+    ix=$(git -C "$wt" rev-parse --path-format=absolute --git-path index) && pk=$(lintpackkeys "$wt" "$ix" "$(git -C "$wt" rev-parse HEAD)") || pk='lint push.ci'
+    { t=$(lintcalled "$issue" "$pf" "$c" "$pk") && pf=$(jq -r '.other | join(", ")' <<<"$t") && lb=$(jq -r '.land | join(", ")' <<<"$t") && t=$(jq -r '.called | join(", ")' <<<"$t"); } \
+      || { printf -v "$5" '%s' "lint: the engine could not read which lint policy files the card's issue calls for, so nothing landed"; return 1; }
+  fi
   [ -z "$t" ] || echo "conveyor: card $c: lint policy: called for by the issue: $t"
   [ -z "$lb" ] || echo "conveyor: card $c: lint policy: approved at land-branch: $lb"
   # A new stop keeps the widths this diff needs on this main, never the old approval's: a width kept from it (one
@@ -71,7 +75,7 @@ lintpolicy() { # <worktree> <base> <lint field> [<least widths>]
     i=$(lintpolicyhunks "$1" "$2" "${fs[$k]}" "$w") || return 1; i=${i##*$'\n'}; [ "$i" -le "$w" ] || w=$i; ws+=("$w")
   done
   h=$({ for k in "${!fs[@]}"; do lintpolicyhunks "$1" "$2" "${fs[$k]}" "${ws[$k]}" || exit 1; done
-    [ -z "$f" ] || git -C "$1" show ":$f" | jq -c .lint; } | git -C "$1" hash-object --stdin) && [ -n "$h" ] || return 1
+    [ -z "$f" ] || git -C "$1" show ":$f" | jq -c '{lint, pushCi: .push.ci}'; } | git -C "$1" hash-object --stdin) && [ -n "$h" ] || return 1
   w=$(jq -cn '$ARGS.positional | (length / 2) as $n | [range($n) as $i | {(.[$i]): (.[$i + $n] | tonumber)}] | add // {}' --args "${fs[@]}" "${ws[@]}") || return 1
   printf '%s %s\n' "$h" "$w"; printf '%s\0' "${fs[@]}" ${f:+"$f"} | sort -zu | tr '\0' '\n'
 }
@@ -115,27 +119,42 @@ lintyes() { # <issue json> <kept body file> <hash>
   [ -n "$3" ] && jq -en --argjson now "$1" --slurpfile was "$2" --arg h "$3" "$SEE"'
     ($was[0] | objects) as $w | ($w.policy | split(" ")[0]) == ($h | split(" ")[0]) and ($now | approvals) > ($w | if .policyyes == null then approvals else .policyyes | numbers end)' >/dev/null 2>&1
 }
+# Space-separated subset of "lint push.ci" changed in .conveyor/project.json between <base> and <index> (both if unreadable).
+lintpackkeys() { # <worktree> <index> <base>
+  local a b keys=()
+  a=$(git -C "$1" show "$3:.conveyor/project.json" 2>/dev/null | jq -c '{lint: (.lint // null), pushCi: (.push.ci // null)}' 2>/dev/null) || a=bad
+  b=$(GIT_INDEX_FILE=$2 git -C "$1" show ":.conveyor/project.json" 2>/dev/null | jq -c '{lint: (.lint // null), pushCi: (.push.ci // null)}' 2>/dev/null) || b=bad
+  [ "$a" != bad ] && [ "$b" != bad ] || { echo "lint push.ci"; return 0; }
+  [ "$(jq -c .lint <<<"$a")" = "$(jq -c .lint <<<"$b")" ] || keys+=("lint")
+  [ "$(jq -c .pushCi <<<"$a")" = "$(jq -c .pushCi <<<"$b")" ] || keys+=("push.ci")
+  printf '%s\n' "${keys[*]}"
+}
 # Which lint policy files (lintpolicy()'s paths) the card's issue calls for, as JSON {called: [...], land: [...], other:
 # [...]}: called, those
 # that one body names by the file's path from the repository root, as a whole word, outside a fenced code block (the one
-# fence reader, unfenced(), lib/issueform.sh); .conveyor/project.json (the pack's lint field) only when that same body
-# has the word `lint` too. The bodies: the issue's own, and the one of the issue it comes from, read only as the owner
+# fence reader, unfenced(), lib/issueform.sh); .conveyor/project.json (the pack's lint or push.ci field) only when that
+# same body also names each changed field in <pack keys> (default "lint" when omitted for 3-arg callers; "lint push.ci"
+# when passed empty). The bodies: the issue's own, and the one of the issue it comes from, read only as the owner
 # approved it and only when the records show the link (a split part's parent: sliceget(); a review follow-up's:
 # fuget(), lib/paths.sh). A card with no issue (number 0) counts only as such a part or follow-up: a main-red fix
 # card's body is test output. A body that cannot be read, or that the fence reader refuses, names nothing, so the card
 # stops for the yes as before (cardready(), lib/cardland.sh; settle(), lib/claim.sh). land: the others that the caller
 # of `land-branch --lint-policy yes` approved (LANDLINTYES, one a line, landbranch(), lib/lane.sh). The yes is asked
 # for the rest, other.
-lintcalled() { # <issue json> <files, one a line> <card>
-  local n p j='' a='' b=''
+lintcalled() { # <issue json> <files, one a line> <card> [<pack keys>]
+  local n p j='' a='' b='' pk=lint
+  if [ $# -ge 4 ]; then pk=${4:-"lint push.ci"}; fi
   n=$(jq -r '.number // 0' <<<"$1") || return 1
   p=$(sliceparent "$1"); if [ -n "$p" ]; then j=$(sliceget "$p" "$n" "${3:-}") || j=''; else p=$(fuparent "$1"); [ -z "$p" ] || j=$(fuget "$p" "$n" "${3:-}") || j=''; fi
   if [ "$n" != 0 ] || [ -n "$j" ]; then a=$(jq -r '.body // "" | strings' <<<"$1") && a=$(unfenced 0 "" "$a") || a=''; fi
   [ -z "$j" ] || { b=$(jq -r '.body // "" | strings' <<<"$j") && b=$(unfenced 0 "" "$b"); } || b=''
-  jq -cen --arg a "$a" --arg b "$b" --arg f "$2" --arg y "${LANDLINTYES:-}" '
+  jq -cen --arg a "$a" --arg b "$b" --arg f "$2" --arg y "${LANDLINTYES:-}" --arg pk "$pk" '
     def esc: gsub("(?<c>[.*+?^$()\\[\\]{}|\\\\])"; "\\\(.c)");
-    def named($t; $x): ($t | test("(^|[^A-Za-z0-9_./-])" + ($x | esc) + "(?![A-Za-z0-9_/-]|\\.[A-Za-z0-9_])"))
-      and ($x != ".conveyor/project.json" or ($t | test("(^|[^A-Za-z0-9_-])lint(?![A-Za-z0-9_-])"; "i")));
+    def keyok($t; $k): if $k == "lint" then $t | test("(^|[^A-Za-z0-9_-])lint(?![A-Za-z0-9_-])"; "i")
+      else $t | test("(^|[^A-Za-z0-9_.-])" + ($k | esc) + "(?![A-Za-z0-9_-]|\\.[A-Za-z0-9_])"; "i") end;
+    [$pk | split(" ")[] | select(. != "")] as $keys
+    | def named($t; $x): ($t | test("(^|[^A-Za-z0-9_./-])" + ($x | esc) + "(?![A-Za-z0-9_/-]|\\.[A-Za-z0-9_])"))
+      and ($x != ".conveyor/project.json" or (($keys | length) > 0 and all($keys[]; keyok($t; .))));
     [$y | split("\n")[] | select(. != "")] as $y
     | [$f | split("\n")[] | select(. != "")] | unique | map({f: ., c: (. as $x | named($a; $x) or named($b; $x)), y: IN($y[])})
     | {called: map(select(.c) | .f), land: map(select((.c | not) and .y) | .f), other: map(select((.c or .y) | not) | .f)}'

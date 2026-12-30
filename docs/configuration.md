@@ -318,6 +318,8 @@ Some pack settings that this site names:
   as](#land-as)).
 - `push.prMerge`: the rule Merge PR, `button` (the default), `release` or `idle`, until the control record sets it
   ([Merge PR](#merge-pr)).
+- `push.ci`: optional list of named GitHub check runs and commit statuses that must pass before Conveyor merges an
+  idle landing pull request or releases a commit ([Remote CI checks](#remote-ci-checks)). Leave it unset to stay local.
 - `lanes.research`: the research lane's `cli` (`claude` by default, or `codex`, `opencode`, `antigravity`), `model`
   (from the builder list for that CLI) and `effort`. `conveyor.sh lane research create` configures all four CLIs with
   read-only tracked files, writable `reports/research/`, `research-file` for held issue filing and Foreman messages,
@@ -2980,6 +2982,56 @@ Foreman does not wake again for the same refusal.
 The pack's `push.prMerge` sets the rule for the project. `conveyor.sh control pr-merge button|release|idle`, or Merge
 PR on the Board's Rules tab, sets it in the control record, and the record wins over the pack. `conveyor.sh control
 pr-merge default` clears it, so the pack's value holds again.
+
+## Remote CI checks
+
+Set `push.ci` in `.conveyor/project.json` to an array of non-empty check names to gate automatic idle merges and
+releases on named GitHub check runs and commit statuses. Leave `push.ci` unset to run local checks only. Do not list
+`conveyor/release-suite` in `push.ci`: Conveyor posts that status itself after the release suite, so gating on it
+would block every release.
+
+Check-run names match exactly, and commit-status contexts match without regard to case. Conveyor groups check runs by
+producer and name, keeps the latest attempt for each producer, and requires every distinct producer and any matching
+commit status to report `success`. `pending`, `queued`, `in_progress`, `skipped`, `neutral`, `cancelled`, `timed_out`,
+`action_required`, missing checks, malformed replies, and API errors never count as green.
+
+On private repositories, fine-grained personal access tokens cannot read GitHub check runs (including on GHES 3.19).
+Use a classic token or OAuth token with `repo` scope, or a GitHub App with `Checks: Read`. When check runs return HTTP
+403 or 404, Conveyor reports `unavailable` and does not fall back to commit statuses alone.
+
+Protect your GitHub check definitions by adding `.github/workflows/` to `lint.policy` in `.conveyor/project.json`.
+Card edits to `push.ci` itself require owner approval under Lint check unless the issue names both
+`.conveyor/project.json` and `push.ci`.
+
+On any machine, run `conveyor.sh control push-ci off` to ignore `push.ci` and run locally without editing
+`.conveyor/project.json`. Run `control push-ci default` to follow `.conveyor/project.json` again, or `control push-ci
+on` when `push.ci` is set. Presets never change `pushCi`, and card sessions and the Foreman cannot run `control
+push-ci`.
+
+Manual `conveyor.sh pr merge` (and the Board's **Merge** button) is never blocked by `push.ci`.
+
+Example workflow for a project using `push.ci: ["Gate"]`:
+
+```yaml
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps: [uses: actions/checkout@v4, run: npm test]
+  deploy:
+    runs-on: ubuntu-latest
+    concurrency: { group: preview, cancel-in-progress: false }
+    steps: [uses: actions/checkout@v4, run: ./scripts/preview.sh]
+  Gate:
+    if: always()
+    needs: [build, deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.build.result }}" = success && test "${{ needs.deploy.result }}" = success
+```
 
 ## Models
 

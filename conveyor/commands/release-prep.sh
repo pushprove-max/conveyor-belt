@@ -689,7 +689,7 @@ releaseprep() { # <version>
   relother release-prep "$v" && rellock release-prep "$v" || return $? # relother: before the lock and its hold (a push under way); relstart() checks again
   relstart release-prep "$v" || return 1
   # The commit `release` releases is the remote's head of the branch, and the tags are the remote's; with Merge PR release, the head of LANDING (relhead(), lib/push.sh), which relfixes() (lib/fulltest.sh) reads too.
-  sha=$(relhead prep) || return 1
+  sha=$(relhead prep) && cireleaseprep "$sha" || return 1
   relversionwarn "$sha"
   if [ "$sha" = "$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}")" ]; then
     echo "conveyor: release-prep: the suite runs on $REMOTE/$BRANCH (${sha:0:12})"
@@ -850,13 +850,12 @@ release() { # <version>
   if [ ${#why[@]} != 0 ]; then printf 'conveyor: release: refused, nothing tagged or released: %s\n' "${why[@]}" >&2; return 1; fi
   [ ${#passed[@]} = 0 ] || echo "conveyor: release: the privacy check passes over its hits in ${passed[*]}, on $REMOTE/$BRANCH, by $RELBY"
   # The suite last: it takes the longest, and a refusal above needs none of it. release-run skip runs none, and posts no status.
-  if [ -n "$RELSKIP" ]; then echo "conveyor: release: $v goes out without the test suite on ${sha:0:12}, by $RELBY"
+  if [ -n "$RELSKIP" ]; then echo "conveyor: release: $v goes out without the test suite or remote CI checks on ${sha:0:12}, by $RELBY"
   elif [ -n "$red" ]; then
     # No suite runs and no status is posted: conveyor/release-suite stays the failure release-prep posted.
     echo "conveyor: release: $v goes out over the failed suite on ${sha:0:12}, by $RELBY; $(jq -r '"failed files: \(if .files == [] then "none named" else .files | join(", ") end); failed cases: \(if .cases == [] then "none named" else .cases | join(", ") end)"' <<<"$red")"
   else
-    state=$(gh_run --timeout 60 api "repos/{owner}/{repo}/commits/$sha/statuses?per_page=100" < /dev/null 2>/dev/null \
-      | jq -r '[.[] | select(.context == "conveyor/release-suite")][0].state // "none"' 2>/dev/null)
+    state=$(relsuitestate "$sha")
     if [ "$state" = success ]; then
       # The record names the commit the pass is of; its cases, suite result, mode, files at once, machine and flaky verdicts are known
       # only from a run of that commit kept above.
@@ -864,7 +863,8 @@ release() { # <version>
       echo "conveyor: release: the whole suite passed on ${sha:0:12} (release-prep's status); it is not run again"
     else relsuite release "$sha" || { echo "conveyor: release: refused, nothing tagged or released: the whole suite did not pass on ${sha:0:12}" >&2; return 1; }; fi
   fi
-  [ "$pmode" = public ] || [ "$(privmode fresh)" != public ] || { echo "conveyor: release: refused, nothing tagged or released: after the suite, GitHub says the repository is public, or could not say, so the privacy check did not read its notes, tracked files and commits: run release $v again" >&2; return 1; } # The suite takes long. Unchecked text goes out only when GitHub itself says now that the repository is private (privmode fresh: no kept row, and public when gh fails); a checkout that moved meanwhile would tag commits no check above read. The checkout is read last, as nothing slow may come between it and the release commit.
+  [ "$pmode" = public ] || [ "$(privmode fresh)" != public ] || { echo "conveyor: release: refused, nothing tagged or released: after the suite, GitHub says the repository is public, or could not say, so the privacy check did not read its notes, tracked files and commits: run release $v again" >&2; return 1; } # Unchecked text goes out only when GitHub says the repo is private (privmode fresh).
+  cireleasegate "$sha" "$pr" || return 1
   [ "$(git rev-parse -q --verify HEAD)" = "$sha" ] && st=$(git status --porcelain --untracked-files=no) && [ -z "$st" ] && ! relloose \
     || { echo "conveyor: release: refused, nothing tagged or released: the checkout moved or changed while the suite ran (with notes saved, a $notes not in the commit is a change: move it out), or its status could not be read" >&2; return 1; }
   # Merge PR release: every check passed on the head of LANDING, so the pull request is merged now, main here brought
@@ -903,13 +903,13 @@ release() { # <version>
   # Its GitHub release's body is the notes, then with --anyway the Known test failures section (known), in a scratch file outside the cards folder (gh_write writes that folder's path as <cards>).
   [ -z "$red" ] || relrec --arg by "$RELBY" '.anyway = (.red + {by: $by})'
   # No suite ran: the record drops an earlier suite relstart() kept, which the Foreman would show against this commit.
-  [ -z "$RELSKIP" ] || relrec --arg by "$RELBY" --arg at "$skipat" --arg s "${ran:-$sha}" '. + {skipped: {by: $by, at: $at}, sha: $s, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, red: null} | del(.suiteResult, .suiteStarted, .files, .timedout, .counts)'
+  [ -z "$RELSKIP" ] || relrec --arg by "$RELBY" --arg at "$skipat" --arg s "${ran:-$sha}" '. + {skipped: {by: $by, at: $at, ci: true}, sha: $s, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, red: null} | del(.suiteResult, .suiteStarted, .files, .timedout, .counts)'
   [ -z "$known" ] || { body=$(mktemp) && { cat "$notes" && printf '%s\n' "$known"; } > "$body"; } \
     || { rm -f "$body"; echo "conveyor: release: v$v is pushed, but its GitHub release's body could not be written: make it from the tag with $notes and a $(sed -n '2s/^## //p' <<<"$known") section as its body" >&2; return 1; }
   gh_write release create "v$v" --verify-tag --title "$v" --notes-file "${body:-$notes}" < /dev/null; rc=$?
   [ -z "$body" ] || rm -f "$body"
   [ $rc = 0 ] || { echo "conveyor: release: v$v is pushed, but its GitHub release could not be made: make it from the tag with $notes$([ -z "$known" ] || echo " and a $(sed -n '2s/^## //p' <<<"$known") section") as its body" >&2; return 1; }
-  echo "conveyor: release: v$v is released at ${t:0:12}${red:+, over a failed suite by $RELBY}${RELSKIP:+, without the test suite, by $RELBY}${RELAFTER:+; $RELAFTER}"
+  echo "conveyor: release: v$v is released at ${t:0:12}${red:+, over a failed suite by $RELBY}${RELSKIP:+, without the test suite or remote CI checks, by $RELBY}${RELAFTER:+; $RELAFTER}"
 }
 # The Board's Release: release-prep, then on its pass release, in the background (above). Without prep, when the
 # record (the newest run) is a passed release-prep of <version> on main's head, main not moved since, and with
