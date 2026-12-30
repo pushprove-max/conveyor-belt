@@ -19,14 +19,31 @@
     ctx.app().setText(t, label ? `Terminal (${label})` : 'Terminal');
   }
 
+  function clearTopTermParams() {
+    try {
+      const u = new URL(window.location.href);
+      let changed = false;
+      for (const k of ['session', 'open']) {
+        if (u.searchParams.has(k)) { u.searchParams.delete(k); changed = true; }
+      }
+      if (changed && window.history && typeof window.history.replaceState === 'function') {
+        window.history.replaceState(window.history.state, '', u.toString());
+      }
+    } catch { /* location or history may be unavailable */ }
+  }
+
   function ensureTermFrame(ctx, openParams) {
     const host = ctx.byId('term-view');
     if (!host) return;
     const existing = ctx.byId('term-frame');
     if (existing) {
       const msg = openParams ? ctx.CT.termOpenMessage(openParams) : null;
-      if (msg && existing.contentWindow && typeof existing.contentWindow.postMessage === 'function') {
-        existing.contentWindow.postMessage(msg, window.location.origin);
+      if (msg) {
+        if (!ctx.frameLoaded) {
+          ctx.pendingOpenParams = openParams;
+        } else if (existing.contentWindow && typeof existing.contentWindow.postMessage === 'function') {
+          existing.contentWindow.postMessage(msg, window.location.origin);
+        }
       }
       return;
     }
@@ -35,7 +52,18 @@
     frame.setAttribute('allow', 'clipboard-read; clipboard-write');
     frame.className = 'term-frame';
     frame.title = 'Conveyor Terminal';
+    ctx.frameLoaded = false;
+    ctx.pendingOpenParams = null;
     frame.addEventListener('load', () => {
+      ctx.frameLoaded = true;
+      const queued = ctx.pendingOpenParams;
+      ctx.pendingOpenParams = null;
+      if (queued) {
+        const msg = ctx.CT.termOpenMessage(queued);
+        if (msg && frame.contentWindow && typeof frame.contentWindow.postMessage === 'function') {
+          frame.contentWindow.postMessage(msg, window.location.origin);
+        }
+      }
       if (ctx.frameState) {
         ctx.frameState = null;
         drawTerminal(ctx, ctx.poll);
@@ -43,6 +71,7 @@
     });
     frame.src = ctx.CT.termFrameSrc(openParams || window.location.href);
     host.append(frame);
+    if (!openParams) clearTopTermParams();
   }
 
   function setKeyboardOpenClass(ctx, open) {
@@ -124,6 +153,8 @@
       if (explicitOff) {
         setKeyboardOpenClass(ctx, false);
         ctx.byId('term-frame')?.remove();
+        ctx.frameLoaded = false;
+        ctx.pendingOpenParams = null;
       }
       if (cur.dest === 'terminal') ctx.go('live', null, false, true);
       else if (wasWaiting) { syncTermView(ctx); ctx.app().arrangeSoon(); }
@@ -206,7 +237,7 @@
   }
 
   function create(deps) {
-    const ctx = { ...deps, state: { on: false, count: 0, waitingCount: 0 }, loading: false, known: false, lastAt: null, vvWatcher: null, kbdOpen: false };
+    const ctx = { ...deps, state: { on: false, count: 0, waitingCount: 0 }, loading: false, known: false, lastAt: null, vvWatcher: null, kbdOpen: false, frameLoaded: false, pendingOpenParams: null };
     return {
       isOn: () => ctx.state.on === true,
       isKnown: () => ctx.known,

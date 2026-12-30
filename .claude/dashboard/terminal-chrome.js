@@ -367,6 +367,7 @@
     if (state.unauth) {
       actions.setText(els.emptyTitle, 'Log in required');
       actions.setText(els.emptyText, 'Log in to the Board to open terminals.');
+      actions.syncEmptyLogin();
       els.emptyLogin.hidden = false;
     } else if (!state.enrolled || state.mode === 'off') {
       actions.setText(els.emptyTitle, 'Terminals disabled');
@@ -504,7 +505,7 @@
       actions.openNewModal(spec.open);
       return;
     }
-    actions.applyPendingOpen();
+    actions.applyPendingOpen(spec);
   }
 
   function populateCliOptions(els) {

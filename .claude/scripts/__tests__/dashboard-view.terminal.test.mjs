@@ -8857,3 +8857,139 @@ test('session rail collapses projects with count, waiting/done badges, persisten
     noStore.close();
   }
 });
+
+// Bug it catches (#4621): conveyor-term-open for a session missing from stale state.sessions cleared pendingSession
+// without refreshing /api/terms, and left a non-unlock modal open instead of closing it before switching.
+test('conveyor-term-open closes a non-unlock modal, refreshes stale sessions, and activates the new session', async () => {
+  const sessions = [{ id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const targets = [{ kind: 'foreman', repo: 'api', label: 'api' }];
+  const parentWin = { postMessage() {} };
+  let termsGets = 0;
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal?open=foreman&repo=api',
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        termsGets += 1;
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [...sessions], targets });
+      }
+      if (target === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-stale' });
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+    setup: (w) => {
+      Object.defineProperty(w, 'self', { configurable: true, value: {} });
+      Object.defineProperty(w, 'parent', { configurable: true, value: parentWin });
+    },
+  });
+  try {
+    const { w, doc } = page;
+    assert.equal(termsGets, 1);
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+
+    // Session s-new started after initial /api/terms load, so state.sessions is stale.
+    sessions.push({ id: 's-new', kind: 'shell-local', repo: 'api', label: 'new shell' });
+    w.dispatchEvent(new w.MessageEvent('message', {
+      data: { type: 'conveyor-term-open', session: 's-new' },
+      origin: 'https://localhost:8443',
+      source: parentWin,
+    }));
+    await settle();
+    await settle();
+
+    assert.equal(doc.getElementById('modal-new').hidden, true, 'non-unlock modal closes before switching');
+    assert.equal(termsGets, 2, 'missing session triggers loadTerms() refresh');
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-new"]').classList.contains('active'));
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4621): maybeApplyPendingOpen discarded a host-* deep-link session during a transient hostError
+// on initial /api/terms load, so the session never activated when the host recovered on the next clean load.
+test('host-* ?session= deep-link survives transient hostError and activates on the next clean load', async () => {
+  const local = { id: 'local-1', kind: 'shell-local', repo: 'api', label: 'api shell' };
+  const remote = { id: 'host-abc', kind: 'shell-host', repo: 'api', label: 'host shell' };
+  let hostDown = true;
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal?session=host-abc',
+    setup: captureActivityTimer,
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp(hostDown
+          ? { mode: 'local', enrolled: true, unlocked: true, sessions: [local], targets: [], hostError: 'Host timed out' }
+          : { mode: 'local', enrolled: true, unlocked: true, sessions: [local, remote], targets: [], hostError: '' });
+      }
+      if (target === '/api/terms?state=1' && method === 'GET') {
+        return jsonResp(hostDown
+          ? { mode: 'local', enrolled: true, unlocked: true, sessions: [local], hostError: 'Host timed out' }
+          : { mode: 'local', enrolled: true, unlocked: true, sessions: [local, remote], hostError: '' });
+      }
+      if (target === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-host' });
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+  });
+  try {
+    const { w, doc } = page;
+    assert.equal(doc.querySelector('#tab-list .gtab[data-session-id="host-abc"]'), null);
+    assert.equal(doc.querySelector('#tab-list .gtab.active'), null);
+    assert.match(doc.getElementById('term-notice').textContent, /Host timed out/);
+
+    hostDown = false;
+    await w.activityTimer.fn();
+    await settle();
+    await settle();
+
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="host-abc"]').classList.contains('active'));
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4621): #btn-empty-login hardcoded /login?next=%2Fterminal and dropped ?session=<sid>.
+test('standalone #btn-empty-login preserves ?session= in ?next= without target="_top"', async () => {
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal?session=ct-1',
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return new Response('Login required', { status: 401 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+  });
+  try {
+    const { doc } = page;
+    const link = doc.getElementById('btn-empty-login');
+    assert.equal(link.hidden, false);
+    assert.equal(link.getAttribute('href'), '/login?next=%2Fterminal%3Fsession%3Dct-1');
+    assert.equal(link.getAttribute('target'), null);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4621): embedded #btn-empty-login lacked target="_top" and lost session=<sid> after the shell
+// stripped consumed session/open params from the top window URL.
+test('embedded #btn-empty-login uses target="_top" and keeps session=<sid> after shell consumes top URL params', async () => {
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal?session=ct-1',
+    parentUrl: 'https://localhost:8443/?tab=terminal&foo=bar',
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return new Response('Login required', { status: 401 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+  });
+  try {
+    const { doc } = page;
+    const link = doc.getElementById('btn-empty-login');
+    assert.equal(link.hidden, false);
+    assert.equal(link.getAttribute('target'), '_top');
+    assert.equal(link.getAttribute('href'), '/login?next=%2F%3Ftab%3Dterminal%26foo%3Dbar%26session%3Dct-1');
+  } finally {
+    page.close();
+  }
+});

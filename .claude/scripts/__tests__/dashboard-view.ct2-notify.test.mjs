@@ -66,6 +66,7 @@ test('a desktop wait keeps the Overview count and opens the exact session in an 
   assert.match(overview, /^\([1-9]\d*\) Conveyor Board$/);
   $(w, '#nav-terminal').click();
   const frame = $(w, '#term-frame');
+  frame.dispatchEvent(new w.Event('load'));
   $(w, '#nav-live').click();
   let opened, focused = false;
   w.focus = () => { focused = true; };
