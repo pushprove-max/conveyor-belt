@@ -226,7 +226,10 @@ shows the host name, **remote** or **local**.
   match. Select `Aa` to match case, or `.*` to search by regular expression. The search bar limits queries to 500
   characters. Invalid regular expressions show **Invalid regex** without stopping the terminal. Press `Escape` or
   select **×** to close the strip and clear highlights. Focus returns to the terminal, or to the **Find** button on
-  phones and touch screens when the on-screen keyboard is off.
+  phones and touch screens when the on-screen keyboard is off. In **Chat**, **Find** searches the loaded messages
+  with the same bar, arrows, `Aa`, and `.*` buttons. It marks each match, opens a closed fold when the active match
+  is inside it, and clears the marks on close. While earlier pages remain, **Search older messages** loads them one
+  page at a time until it finds a match or reaches the start of the session.
 - **Display** opens a preferences popover stored in this browser under `conveyor-terminal-prefs-1`. Changes apply
   live to open panes and stay after a reload.
   - **Default view** picks **Chat** or **Terminal** for sessions that open later in this browser, for every CLI.
@@ -248,7 +251,9 @@ shows the host name, **remote** or **local**.
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
   server trims its start. The overlay does not show a notice for dropped text. When the active program uses the
-  alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls.
+  alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls. When the
+  alternate screen is active and tmux has no lines, History shows `This program keeps its own history` and, for a
+  session that supports Chat, **Open Chat**.
 - **Send key** (under **More ▾**) sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`,
   `Ctrl+Z` or `Esc`. Use `Ctrl+V` there to send a literal `^V`.
 - Right-click inside a terminal pane to open only the page's context menu. The page keeps the right-button press and

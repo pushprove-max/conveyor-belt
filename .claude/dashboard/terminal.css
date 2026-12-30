@@ -867,6 +867,12 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   word-break: break-word;
 }
 .history-empty { color: var(--chrome-muted); }
+.history-empty-alt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
 .hl {
   background: var(--warn-bg);
   color: var(--warn);
@@ -1149,6 +1155,19 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   flex-shrink: 0;
 }
 .find-status.err { color: var(--bad); }
+.find-older { height: 26px; padding: 0 8px; flex-shrink: 0; white-space: nowrap; }
+.chat-find-hit {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+.chat-find-hit.is-active {
+  background: var(--warn-bg);
+  color: var(--warn);
+  outline: 1px solid var(--warn);
+  font-weight: 600;
+}
 
 /* More overflow menu, Display preferences popover, right-click menu, and link tooltip */
 details.more-menu { position: relative; }

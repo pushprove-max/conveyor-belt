@@ -212,6 +212,7 @@
       findInput: byId('find-input'),
       btnFindCase: byId('btn-find-case'),
       btnFindRegex: byId('btn-find-regex'),
+      btnFindOlder: byId('btn-find-older'),
       btnFindPrev: byId('btn-find-prev'),
       btnFindNext: byId('btn-find-next'),
       btnFindClose: byId('btn-find-close'),
@@ -347,6 +348,24 @@
       }
     });
     container.appendChild(frag);
+  }
+
+  function renderHistoryEmptyAlt(container, onOpenChat) {
+    container.textContent = '';
+    const msg = document.createElement('div');
+    msg.className = 'history-empty history-empty-alt';
+    const text = document.createElement('div');
+    text.textContent = 'This program keeps its own history';
+    msg.appendChild(text);
+    if (onOpenChat) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn history-open-chat';
+      btn.textContent = 'Open Chat';
+      btn.addEventListener('click', onOpenChat);
+      msg.appendChild(btn);
+    }
+    container.appendChild(msg);
   }
 
   function activeSessionOf(state) {
@@ -519,6 +538,13 @@
     const isMax = ui.historyLineCount >= HISTORY_MAX_LINES;
     els.btnHistoryMore.disabled = isMax || !ui.historyLoaded;
     actions.setText(els.btnHistoryMore, isMax ? '10,000 lines loaded' : 'Load 10,000 lines');
+    if (ui.historyLoaded && !ui.historyLines.length && ui.historyAlternateOn) {
+      const sid = ui.historySessionId;
+      const session = ctx.state.sessions.find((s) => s.id === sid) || null;
+      const canChat = Boolean(session && session.chatSupported === true && typeof actions.openChat === 'function');
+      renderHistoryEmptyAlt(els.historyBody, canChat ? () => { closeHistory(ctx, false); actions.openChat(sid); } : null);
+      return;
+    }
     const emptyMsg = typeof emptyOverride === 'string'
       ? emptyOverride
       : (ui.historyLoaded ? 'No scrollback lines recorded yet.' : 'Loading terminal history…');
@@ -533,6 +559,7 @@
     ui.historyLineCount = HISTORY_DEFAULT_LINES;
     ui.historyLines = [];
     ui.historyLoaded = false;
+    ui.historyAlternateOn = false;
     ui.historySeq += 1;
     els.historyOv.hidden = true;
     els.historyNote.hidden = true;
@@ -551,6 +578,7 @@
     const seq = (ui.historySeq += 1);
     ui.historySessionId = sessionId;
     ui.historyLoaded = false;
+    ui.historyAlternateOn = false;
     els.historyNote.hidden = true;
     els.historyNote.open = false;
     actions.setErr(els.historyError, '');
@@ -572,6 +600,7 @@
     ui.historyLines = Array.isArray(data && data.lines) ? data.lines : [];
     ui.historyLoaded = true;
     const altOn = Boolean(data && data.alternateOn);
+    ui.historyAlternateOn = altOn;
     els.historyNote.hidden = !altOn;
     els.historyNote.open = altOn;
     drawHistory(ctx);
@@ -839,14 +868,20 @@
       historyLines: [],
       historySeq: 0,
       historyLoaded: false,
+      historyAlternateOn: false,
       searchOpen: false,
       searchSessionId: null,
+      searchMode: null,
       searchQuery: '',
       searchCase: false,
       searchRegex: false,
       searchResultsUnsub: null,
       searchInvalidRegex: false,
       searchResultReceived: false,
+      chatSearchMarks: [],
+      chatSearchIndex: -1,
+      chatSearchSeq: 0,
+      chatSearchOlderActive: false,
       endSessionId: null,
       pasteSessionId: null,
       killingIds: new Set(),
@@ -877,6 +912,8 @@
     return {
       syncToolbar: () => syncToolbar(ctx),
       syncTouchBar: () => syncTouchBar(ctx),
+      syncFindUi: () => window.DASH_TERM_FIND.syncFindUi(ctx),
+      onChatRender: (entry) => window.DASH_TERM_FIND.onChatRender(ctx, entry),
       closeHistory: (restoreFocus) => closeHistory(ctx, restoreFocus),
       clearModalState: (modalEl) => clearModalState(ctx, modalEl),
       openEndModal: (sessionId) => openEndModal(ctx, sessionId),

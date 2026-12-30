@@ -419,3 +419,509 @@ test('hiding tab cancels in-flight older load and clears Loading older messages 
     page.close();
   }
 });
+
+// Bug it catches (#4552 D4): Find in Chat always called adapter.findNext and reported No matches,
+// did not mark matches or open closed folds, failed to honor case/regex/navigation, or left marks on close.
+test('Chat Find marks matches, shows 1 / 2, opens closed folds, supports nav/case/regex, avoids terminal adapter, and clears on close', async () => {
+  const events = [
+    { id: 'u1:0', kind: 'user', rev: 1, role: 'user', ts: '2026-12-30T05:00:00Z', text: 'Please check Alpha token' },
+    {
+      id: 't1:0',
+      kind: 'tool',
+      rev: 1,
+      tool: 'bash',
+      status: 'ok',
+      ts: '2026-12-30T05:00:01Z',
+      input: { command: 'echo check' },
+      output: 'found alpha match inside fold',
+    },
+    { id: 'a1:0', kind: 'assistant', rev: 1, role: 'assistant', ts: '2026-12-30T05:00:02Z', text: 'Done reviewing.' },
+  ];
+  const page = await bootTerminalPage({
+    width: 1280,
+    url: 'http://127.0.0.1:8787/terminal?session=ct-001&view=chat',
+    fetchHandler: (url) => {
+      if (url === '/api/terms') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [sessionRow()], targets: [], foremen: [] });
+      }
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: 'tk-1' });
+      const u = String(url);
+      if (u.includes('tail=1')) {
+        return jsonResp({ source: 'claude', cursor: 'live-1', reset: false, hasMore: false, beforeCursor: null, events });
+      }
+      return jsonResp({ source: 'claude', cursor: 'live-1', reset: false, hasMore: false, beforeCursor: null, events: [] });
+    },
+  });
+  try {
+    const { w, doc, adapters } = page;
+    await settle();
+    await settle();
+    const stream = doc.querySelector('.pane[data-session-id="ct-001"] .chat-stream');
+    const findBar = doc.getElementById('find-bar');
+    const findInput = doc.getElementById('find-input');
+    const findStatus = doc.getElementById('find-status');
+    const btnFind = doc.getElementById('btn-find');
+    const btnCase = doc.getElementById('btn-find-case');
+    const btnRegex = doc.getElementById('btn-find-regex');
+    const btnPrev = doc.getElementById('btn-find-prev');
+    const btnNext = doc.getElementById('btn-find-next');
+    const btnOlder = doc.getElementById('btn-find-older');
+
+    const runFold = stream.querySelector('details.chat-run-fold');
+    const stepFold = stream.querySelector('details.chat-step');
+    assert.equal(runFold.open, false);
+    assert.equal(stepFold.open, false);
+
+    const findCallsBefore = adapters[0].findCalls.length;
+    const clearCallsBefore = adapters[0].clearSearchCalls;
+
+    btnFind.click();
+    assert.equal(findBar.hidden, false);
+    assert.equal(btnOlder.hidden, true, 'Search older messages stays hidden when hasMore is false');
+
+    // Case-insensitive search finds both "Alpha" and "alpha".
+    findInput.value = 'alpha';
+    findInput.dispatchEvent(new w.Event('input'));
+    let marks = [...stream.querySelectorAll('mark.chat-find-hit')];
+    assert.equal(marks.length, 2);
+    assert.equal(findStatus.textContent, '1 / 2');
+    assert.equal(marks[0].textContent, 'Alpha');
+    assert.ok(marks[0].classList.contains('is-active'));
+    assert.equal(adapters[0].findCalls.length, findCallsBefore, 'Chat Find must not call terminal adapter');
+
+    // Next match navigates to hit inside closed nested folds and opens both folds.
+    btnNext.click();
+    assert.equal(findStatus.textContent, '2 / 2');
+    assert.equal(marks[1].textContent, 'alpha');
+    assert.ok(marks[1].classList.contains('is-active'));
+    assert.equal(runFold.open, true, 'outer tool-run fold must open');
+    assert.equal(stepFold.open, true, 'inner step fold must open');
+
+    // Previous wraps / steps back to 1 / 2.
+    btnPrev.click();
+    assert.equal(findStatus.textContent, '1 / 2');
+    assert.ok(marks[0].classList.contains('is-active'));
+
+    // Wrap backward from 1 / 2 to 2 / 2.
+    btnPrev.click();
+    assert.equal(findStatus.textContent, '2 / 2');
+
+    // Case-sensitive toggle restricts to lowercase "alpha".
+    btnCase.click();
+    marks = [...stream.querySelectorAll('mark.chat-find-hit')];
+    assert.equal(marks.length, 1);
+    assert.equal(findStatus.textContent, '1 / 1');
+    assert.equal(marks[0].textContent, 'alpha');
+
+    // Regex toggle supports regex, reports Invalid regex cleanly, and ignores zero-length matches safely.
+    btnCase.click();
+    btnRegex.click();
+    findInput.value = 'Alp..';
+    findInput.dispatchEvent(new w.Event('input'));
+    assert.equal(stream.querySelectorAll('mark.chat-find-hit').length, 2);
+    assert.equal(findStatus.textContent, '1 / 2');
+
+    findInput.value = '[bad';
+    findInput.dispatchEvent(new w.Event('input'));
+    assert.equal(stream.querySelectorAll('mark.chat-find-hit').length, 0);
+    assert.equal(findStatus.textContent, 'Invalid regex');
+    assert.ok(findStatus.classList.contains('err'));
+
+    findInput.value = '^';
+    findInput.dispatchEvent(new w.Event('input'));
+    assert.equal(stream.querySelectorAll('mark.chat-find-hit').length, 0);
+    assert.equal(findStatus.textContent, 'No matches');
+
+    // Re-apply valid search, confirm Chrome status lines are excluded, and close clears marks + restores focus to Find button.
+    btnRegex.click();
+    findInput.value = 'Start of the session';
+    findInput.dispatchEvent(new w.Event('input'));
+    assert.equal(findStatus.textContent, 'No matches', 'chrome status text must not be matched as a message');
+
+    findInput.value = 'alpha';
+    findInput.dispatchEvent(new w.Event('input'));
+    assert.equal(stream.querySelectorAll('mark.chat-find-hit').length, 2);
+    findInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(findBar.hidden, true);
+    assert.equal(stream.querySelectorAll('mark.chat-find-hit').length, 0);
+    assert.equal(doc.activeElement, btnFind);
+    assert.equal(adapters[0].clearSearchCalls, clearCallsBefore, 'closing Chat Find must not clear terminal adapter');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4552 D4): Search older messages did not load pages one by one until finding a match
+// or reaching the start of the session, or failed to surface older-page load errors and live re-renders.
+test('Chat Find Search older messages pages one at a time until match or start, handles failure, and preserves marks on live poll', async () => {
+  const requested = [];
+  let failOnce = true;
+  let timers;
+  const page = await bootTerminalPage({
+    width: 1280,
+    url: 'http://127.0.0.1:8787/terminal?session=ct-001&view=chat',
+    setup: (w) => { timers = installFakeTimers(w); },
+    fetchHandler: (url) => {
+      if (url === '/api/terms') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [sessionRow()], targets: [], foremen: [] });
+      }
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: 'tk-1' });
+      const u = String(url);
+      if (u.includes('/chat?')) requested.push(u);
+      if (u.includes('tail=1')) {
+        return jsonResp({
+          source: 'claude',
+          cursor: 'live-1',
+          reset: false,
+          hasMore: true,
+          beforeCursor: 'bc-1',
+          events: [{ id: 'e3:0', kind: 'assistant', rev: 1, role: 'assistant', ts: '2026-12-30T05:00:03Z', text: 'latest row' }],
+        });
+      }
+      if (u.includes('before=bc-1')) {
+        if (failOnce) {
+          failOnce = false;
+          return textResp('boom', 502);
+        }
+        return jsonResp({
+          source: 'claude',
+          cursor: '',
+          reset: false,
+          hasMore: true,
+          beforeCursor: 'bc-2',
+          events: [{ id: 'e2:0', kind: 'user', rev: 1, role: 'user', ts: '2026-12-30T05:00:02Z', text: 'middle row' }],
+        });
+      }
+      if (u.includes('before=bc-2')) {
+        return jsonResp({
+          source: 'claude',
+          cursor: '',
+          reset: false,
+          hasMore: true,
+          beforeCursor: 'bc-3',
+          events: [{ id: 'e1:0', kind: 'assistant', rev: 1, role: 'assistant', ts: '2026-12-30T05:00:01Z', text: 'ancient needle here' }],
+        });
+      }
+      if (u.includes('before=bc-3')) {
+        return jsonResp({
+          source: 'claude',
+          cursor: '',
+          reset: false,
+          hasMore: false,
+          beforeCursor: null,
+          events: [{ id: 'e0:0', kind: 'user', rev: 1, role: 'user', ts: '2026-12-30T05:00:00Z', text: 'first row' }],
+        });
+      }
+      if (u.includes('cursor=live-1')) {
+        return jsonResp({
+          source: 'claude',
+          cursor: 'live-2',
+          reset: false,
+          hasMore: false,
+          beforeCursor: null,
+          events: [{ id: 'e4:0', kind: 'assistant', rev: 1, role: 'assistant', ts: '2026-12-30T05:00:04Z', text: 'new needle arrived' }],
+        });
+      }
+      return jsonResp({ source: 'claude', cursor: 'live-2', reset: false, hasMore: false, beforeCursor: null, events: [] });
+    },
+  });
+  try {
+    const { w, doc } = page;
+    await settle();
+    await settle();
+    const stream = doc.querySelector('.pane[data-session-id="ct-001"] .chat-stream');
+    const findInput = doc.getElementById('find-input');
+    const findStatus = doc.getElementById('find-status');
+    const btnOlder = doc.getElementById('btn-find-older');
+
+    doc.getElementById('btn-find').click();
+    assert.equal(btnOlder.hidden, false);
+
+    findInput.value = 'needle';
+    findInput.dispatchEvent(new w.Event('input'));
+    assert.equal(findStatus.textContent, 'No matches');
+
+    // First click fails on bc-1 -> surfaces error and keeps button enabled for retry.
+    btnOlder.click();
+    await settle();
+    await settle();
+    assert.equal(findStatus.textContent, 'Could not load older messages');
+    assert.ok(findStatus.classList.contains('err'));
+    assert.equal(btnOlder.hidden, false);
+    assert.equal(btnOlder.disabled, false);
+
+    // Retry loads bc-1 (no match), then bc-2 (finds needle), and stops before bc-3.
+    btnOlder.click();
+    await settle();
+    await settle();
+    await settle();
+    await settle();
+    assert.equal(findStatus.textContent, '1 / 1');
+    assert.equal(stream.querySelectorAll('mark.chat-find-hit').length, 1);
+    assert.equal(requested.some((u) => u.includes('before=bc-3')), false, 'must stop once match is found');
+    assert.equal(btnOlder.hidden, false);
+
+    // Live poll adds a second needle; re-render preserves and updates marks.
+    timers.flush(5000);
+    await settle();
+    await settle();
+    assert.equal(stream.querySelectorAll('mark.chat-find-hit').length, 2);
+    assert.equal(findStatus.textContent, '1 / 2');
+
+    // Search for a missing word and click Search older messages -> exhausts bc-3 and hides button.
+    findInput.value = 'never-present';
+    findInput.dispatchEvent(new w.Event('input'));
+    assert.equal(findStatus.textContent, 'No matches');
+    btnOlder.click();
+    await settle();
+    await settle();
+    assert.equal(requested.some((u) => u.includes('before=bc-3')), true);
+    assert.equal(btnOlder.hidden, true, 'must hide once start of session is reached');
+    assert.equal(findStatus.textContent, 'No matches');
+
+    // Switching from Chat to Terminal closes Find and clears Chat marks.
+    findInput.value = 'needle';
+    findInput.dispatchEvent(new w.Event('input'));
+    assert.equal(stream.querySelectorAll('mark.chat-find-hit').length, 2);
+    doc.querySelector('#view-toggle button[data-view-mode="terminal"]').click();
+    assert.equal(doc.getElementById('find-bar').hidden, true);
+    assert.equal(stream.querySelectorAll('mark.chat-find-hit').length, 0);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4552 D6): History with alternateOn true and no scrollback lines showed a dead empty
+// message with no way to open Chat; non-chat sessions must not offer a broken Open Chat button.
+test('History with alternateOn true and no lines shows Open Chat for chat sessions, hides it for shells, and preserves recorded lines', async () => {
+  const sessions = [
+    sessionRow({ id: 'ct-chat', label: 'chat session', chatSupported: true }),
+    sessionRow({ id: 'ct-shell', kind: 'shell-local', cli: 'shell', label: 'shell session', chatSupported: false }),
+    sessionRow({ id: 'ct-lines', label: 'lines session', chatSupported: true }),
+  ];
+  const page = await bootTerminalPage({
+    width: 1280,
+    url: 'http://127.0.0.1:8787/terminal?session=ct-chat&view=terminal',
+    fetchHandler: (url) => {
+      if (url === '/api/terms') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] });
+      }
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: 'tk-1' });
+      const u = String(url);
+      if (u === '/api/terms/ct-chat/history?lines=2000' || u === '/api/terms/ct-shell/history?lines=2000') {
+        return jsonResp({ lines: [], historySize: 0, alternateOn: true });
+      }
+      if (u === '/api/terms/ct-lines/history?lines=2000') {
+        return jsonResp({ lines: ['recorded line one'], historySize: 1, alternateOn: true });
+      }
+      if (u.includes('/chat?')) {
+        return jsonResp({ source: 'claude', cursor: 'c1', reset: false, hasMore: false, beforeCursor: null, events: makeEvents(0, 1) });
+      }
+      return jsonResp({}, 404);
+    },
+  });
+  try {
+    const { doc } = page;
+    await settle();
+    await settle();
+    const body = doc.getElementById('history-body');
+
+    // Chat session with alternateOn true and no lines -> shows text and Open Chat button.
+    doc.getElementById('btn-history').click();
+    await settle();
+    assert.match(body.textContent, /This program keeps its own history/);
+    const openChatBtn = body.querySelector('.history-open-chat');
+    assert.ok(openChatBtn, 'Open Chat button must appear for chat-supported session');
+    assert.equal(openChatBtn.textContent, 'Open Chat');
+
+    // Clicking Open Chat closes History and opens Chat for ct-chat.
+    openChatBtn.click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('history-ov').hidden, true);
+    assert.equal(doc.getElementById('pane-host').hasAttribute('inert'), false);
+    const chatPane = doc.querySelector('.pane[data-session-id="ct-chat"]');
+    assert.ok(chatPane.classList.contains('is-chat-open'));
+    assert.equal(chatPane.querySelectorAll('[data-ev-id]').length, 1);
+
+    // Non-chat shell with alternateOn true and no lines -> shows text without Open Chat.
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-shell"]').click();
+    await settle();
+    await settle();
+    doc.getElementById('btn-history').click();
+    await settle();
+    assert.match(body.textContent, /This program keeps its own history/);
+    assert.equal(body.querySelector('.history-open-chat'), null);
+    doc.getElementById('btn-history-close').click();
+
+    // Session with recorded lines and alternateOn true -> still renders those lines.
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-lines"]').click();
+    await settle();
+    await settle();
+    doc.getElementById('btn-history').click();
+    await settle();
+    assert.match(body.textContent, /recorded line one/);
+    assert.doesNotMatch(body.textContent, /This program keeps its own history/);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (E1): reopening closed Chat Find with F3/Shift+F3 ran openSearch's initial search
+// before stepping, so F3 skipped 1 / 2 to 2 / 2 and Shift+F3 opened the first hit's fold first.
+test('reopening closed Chat Find with F3 selects 1 / 2 and Shift+F3 opens only the last hit fold', async () => {
+  const events = [
+    {
+      id: 't1:0',
+      kind: 'tool',
+      rev: 1,
+      tool: 'bash',
+      status: 'ok',
+      ts: '2026-12-30T05:00:01Z',
+      input: { command: 'echo first' },
+      output: 'first alpha hit',
+    },
+    { id: 'a1:0', kind: 'assistant', rev: 1, role: 'assistant', ts: '2026-12-30T05:00:02Z', text: 'separator' },
+    {
+      id: 't2:0',
+      kind: 'tool',
+      rev: 1,
+      tool: 'bash',
+      status: 'ok',
+      ts: '2026-12-30T05:00:03Z',
+      input: { command: 'echo second' },
+      output: 'second alpha hit',
+    },
+  ];
+  const page = await bootTerminalPage({
+    width: 1280,
+    url: 'http://127.0.0.1:8787/terminal?session=ct-001&view=chat',
+    fetchHandler: (url) => {
+      if (url === '/api/terms') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [sessionRow()], targets: [], foremen: [] });
+      }
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: 'tk-1' });
+      if (String(url).includes('tail=1')) {
+        return jsonResp({ source: 'claude', cursor: 'c1', reset: false, hasMore: false, beforeCursor: null, events });
+      }
+      return jsonResp({ source: 'claude', cursor: 'c1', reset: false, hasMore: false, beforeCursor: null, events: [] });
+    },
+  });
+  try {
+    const { w, doc } = page;
+    await settle();
+    await settle();
+    const pane = doc.querySelector('.pane[data-session-id="ct-001"]');
+    const stream = pane.querySelector('.chat-stream');
+    const findBar = doc.getElementById('find-bar');
+    const findInput = doc.getElementById('find-input');
+    const findStatus = doc.getElementById('find-status');
+    const btnFind = doc.getElementById('btn-find');
+
+    // Focus target inside .pane-chat so F3/Shift+F3 shortcut handler activates.
+    const focusTarget = pane.querySelector('.pane-chat textarea') || pane.querySelector('.pane-chat');
+    if (!focusTarget.hasAttribute('tabindex') && focusTarget.tagName !== 'TEXTAREA') focusTarget.setAttribute('tabindex', '-1');
+
+    const getStepFolds = () => [...stream.querySelectorAll('details.chat-step')];
+    const closeAllFolds = () => {
+      for (const el of stream.querySelectorAll('details[open]')) el.open = false;
+    };
+
+    // Seed searchQuery via Find, then close Find and collapse all folds.
+    btnFind.click();
+    findInput.value = 'alpha';
+    findInput.dispatchEvent(new w.Event('input'));
+    assert.equal(findStatus.textContent, '1 / 2');
+    findInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(findBar.hidden, true);
+    closeAllFolds();
+    assert.equal(getStepFolds()[0].open, false);
+    assert.equal(getStepFolds()[1].open, false);
+
+    // Reopen with F3 -> selects 1 / 2 (first hit) and opens only the first fold.
+    focusTarget.focus();
+    focusTarget.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'F3', bubbles: true, cancelable: true }));
+    assert.equal(findBar.hidden, false);
+    assert.equal(findStatus.textContent, '1 / 2');
+    assert.ok(stream.querySelectorAll('mark.chat-find-hit')[0].classList.contains('is-active'));
+    assert.equal(getStepFolds()[0].open, true);
+    assert.equal(getStepFolds()[1].open, false);
+
+    // Close Find, collapse folds, reopen with Shift+F3 -> selects 2 / 2 and opens only the second fold.
+    findInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    closeAllFolds();
+    focusTarget.focus();
+    focusTarget.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'F3', shiftKey: true, bubbles: true, cancelable: true }));
+    assert.equal(findBar.hidden, false);
+    assert.equal(findStatus.textContent, '2 / 2');
+    assert.ok(stream.querySelectorAll('mark.chat-find-hit')[1].classList.contains('is-active'));
+    assert.equal(getStepFolds()[0].open, false, 'Shift+F3 must not open the first hit fold before selecting last');
+    assert.equal(getStepFolds()[1].open, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (E2): renderChat() returned before calling actions.onChatRender(entry) when
+// chat.events became empty, leaving stale Find match count and Search older messages button.
+test('empty transcript reset clears stale Chat Find status and hides Search older messages', async () => {
+  let timers;
+  let pollCount = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    url: 'http://127.0.0.1:8787/terminal?session=ct-001&view=chat',
+    setup: (w) => { timers = installFakeTimers(w); },
+    fetchHandler: (url) => {
+      if (url === '/api/terms') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [sessionRow()], targets: [], foremen: [] });
+      }
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: 'tk-1' });
+      const u = String(url);
+      if (u.includes('tail=1')) {
+        return jsonResp({
+          source: 'claude',
+          cursor: 'c1',
+          reset: false,
+          hasMore: true,
+          beforeCursor: 'bc-1',
+          events: [
+            { id: 'e1:0', kind: 'user', rev: 1, role: 'user', ts: '2026-12-30T05:00:00Z', text: 'first alpha' },
+            { id: 'e2:0', kind: 'assistant', rev: 1, role: 'assistant', ts: '2026-12-30T05:00:01Z', text: 'second alpha' },
+          ],
+        });
+      }
+      if (u.includes('cursor=c1')) {
+        pollCount += 1;
+        return jsonResp({ source: 'claude', cursor: 'c2', reset: true, hasMore: false, beforeCursor: null, events: [] });
+      }
+      return jsonResp({ source: 'claude', cursor: 'c2', reset: false, hasMore: false, beforeCursor: null, events: [] });
+    },
+  });
+  try {
+    const { w, doc } = page;
+    await settle();
+    await settle();
+    const findInput = doc.getElementById('find-input');
+    const findStatus = doc.getElementById('find-status');
+    const btnOlder = doc.getElementById('btn-find-older');
+
+    doc.getElementById('btn-find').click();
+    findInput.value = 'alpha';
+    findInput.dispatchEvent(new w.Event('input'));
+    assert.equal(findStatus.textContent, '1 / 2');
+    assert.equal(btnOlder.hidden, false);
+    assert.equal(btnOlder.disabled, false);
+
+    // Trigger poll returning empty reset with hasMore: false.
+    timers.flush(5000);
+    await settle();
+    await settle();
+    assert.equal(pollCount, 1);
+    assert.equal(findStatus.textContent, 'No matches');
+    assert.equal(btnOlder.hidden, true);
+    assert.equal(btnOlder.disabled, true);
+    assert.equal(doc.querySelectorAll('mark.chat-find-hit').length, 0);
+  } finally {
+    page.close();
+  }
+});

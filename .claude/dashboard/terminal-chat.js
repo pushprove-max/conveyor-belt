@@ -382,6 +382,7 @@
         olderLoading: false,
         olderError: false,
         olderSeq: 0,
+        olderPromise: null,
         emptyReason: null,
         pollTimer: null,
         pollSeq: 0,
@@ -468,6 +469,7 @@
         chat.stream.append(chatRunApi().buildEmptyEl(
           document, chat, () => setEntryMode(entry.id, 'terminal', { forceFocus: true }),
         ));
+        if (typeof actions.onChatRender === 'function') actions.onChatRender(entry);
         return;
       }
       const statusEl = pageStatusElFor(entry);
@@ -488,6 +490,7 @@
         chat.programmaticScroll = false;
         syncTailFollowUi(entry);
       }
+      if (typeof actions.onChatRender === 'function') actions.onChatRender(entry);
     }
 
     function stopPolling(entry) {
@@ -524,67 +527,69 @@
       }, delay);
     }
 
-    async function loadOlder(entry) {
-      if (!canPoll(entry)) return;
+    function loadOlder(entry) {
+      if (!canPoll(entry)) return Promise.resolve({ loaded: false, error: false, reset: false, hasMore: false, beforeCursor: null });
       const chat = ensureChatDom(entry);
-      if (!chat.hasMore || !chat.beforeCursor || chat.olderLoading) return;
+      if (chat.olderLoading && chat.olderPromise) return chat.olderPromise;
+      if (!chat.hasMore || !chat.beforeCursor) {
+        return Promise.resolve({ loaded: false, error: false, reset: false, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor });
+      }
       const seq = (chat.olderSeq += 1);
       chat.olderLoading = true;
       chat.olderError = false;
       syncPageStatusEl(entry);
       const url = `/api/terms/${encodeURIComponent(entry.id)}/chat?before=${encodeURIComponent(chat.beforeCursor)}`;
-      let data;
-      try {
-        data = await actions.fetchJson(url);
-      } catch {
-        if (seq !== chat.olderSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return;
-        chat.olderLoading = false;
-        if (!state.unlocked || state.unloading) {
+      const p = (async () => {
+        const res = { loaded: false, error: false, reset: false, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor };
+        let data;
+        try {
+          data = await actions.fetchJson(url);
+        } catch {
+          if (seq !== chat.olderSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return res;
+          chat.olderLoading = false;
+          if (!state.unlocked || state.unloading) { syncPageStatusEl(entry); return res; }
+          chat.olderError = true;
           syncPageStatusEl(entry);
-          return;
+          return Object.assign(res, { error: true });
         }
-        chat.olderError = true;
-        syncPageStatusEl(entry);
-        return;
-      }
-      if (seq !== chat.olderSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return;
-      chat.olderLoading = false;
-      chat.olderError = false;
-      if (!state.unlocked || state.unloading) {
-        syncPageStatusEl(entry);
-        return;
-      }
-      if (data && typeof data === 'object') {
-        if (data.reset) {
-          chat.pollSeq += 1;
-          chat.pollInFlight = false;
-          chat.emptyReason = null;
-          chat.errBanner.hidden = true;
-          chat.errBanner.textContent = '';
-          if (chat.composer && typeof data.paneId === 'string' && data.paneId) {
-            chat.composer.paneId = data.paneId;
+        if (seq !== chat.olderSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return res;
+        chat.olderLoading = false;
+        chat.olderError = false;
+        if (!state.unlocked || state.unloading) { syncPageStatusEl(entry); return res; }
+        if (data && typeof data === 'object') {
+          if (data.reset) {
+            chat.pollSeq += 1;
+            chat.pollInFlight = false;
+            chat.emptyReason = null;
+            chat.errBanner.hidden = true;
+            chat.errBanner.textContent = '';
+            if (chat.composer && typeof data.paneId === 'string' && data.paneId) chat.composer.paneId = data.paneId;
+            if (chat.openFolds) chat.openFolds.clear();
+            chat.events = Array.isArray(data.events) ? data.events.slice() : [];
+            if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
+            chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : null;
+            chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
+            chat.tailFollow = true;
+            renderChat(entry);
+            if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) promptDock.applyPrompt(entry, data.prompt);
+            if (composer) composer.syncAgentState(entry);
+            scheduleNextPoll(entry);
+            return { loaded: true, error: false, reset: true, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor };
           }
-          if (chat.openFolds) chat.openFolds.clear();
-          chat.events = Array.isArray(data.events) ? data.events.slice() : [];
-          if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
-          chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : null;
+          const anchor = chatRunApi().captureScrollAnchor(chat.stream);
+          chat.events = mergeChatEvents(data.events, chat.events, false);
+          chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : false;
           chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
-          chat.tailFollow = true;
-          renderChat(entry);
-          if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) {
-            promptDock.applyPrompt(entry, data.prompt);
-          }
-          if (composer) composer.syncAgentState(entry);
-          scheduleNextPoll(entry);
-          return;
+          chat.tailFollow = false;
+          renderChat(entry, { anchor });
+          return { loaded: true, error: false, reset: false, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor };
         }
-        const anchor = chatRunApi().captureScrollAnchor(chat.stream);
-        chat.events = mergeChatEvents(data.events, chat.events, false);
-        chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : false;
-        chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
-        chat.tailFollow = false;
-        renderChat(entry, { anchor });
-      }
+        return res;
+      })().finally(() => {
+        if (chat.olderPromise === p) chat.olderPromise = null;
+      });
+      chat.olderPromise = p;
+      return p;
     }
 
     async function pollOnce(entry) {
@@ -725,6 +730,7 @@
       syncEntrySurface(entry);
       syncToggles();
       if (typeof actions.syncTouchBar === 'function') actions.syncTouchBar();
+      if (changed && typeof actions.onChatModeChange === 'function') actions.onChatModeChange(entry);
       if (next === 'terminal' && changed) {
         if (typeof actions.fitAndResize === 'function') actions.fitAndResize(entry);
         if (!state.openModal && state.activeId === id) {
@@ -896,6 +902,25 @@
       openChatAttach: (id) => {
         const entry = state.tabs.get(id);
         if (composer && entry) composer.openAttach(entry);
+      },
+      getChatSearchState: (id) => {
+        const entry = state.tabs.get(id);
+        const chat = entry && entry.chat;
+        if (!chat || !isChatOpen(entry)) return null;
+        return {
+          id,
+          stream: chat.stream,
+          hasMore: Boolean(chat.loadedOnce && chat.hasMore && chat.beforeCursor),
+          beforeCursor: chat.beforeCursor || null,
+          olderLoading: Boolean(chat.olderLoading),
+          olderError: Boolean(chat.olderError),
+          loadedOnce: Boolean(chat.loadedOnce),
+        };
+      },
+      loadOlderPage: (id) => {
+        const entry = state.tabs.get(id);
+        if (!entry || !isChatOpen(entry)) return Promise.resolve({ loaded: false, error: false, reset: false, hasMore: false, beforeCursor: null });
+        return loadOlder(entry);
       },
       setEntryMode,
       toggleActiveMode,

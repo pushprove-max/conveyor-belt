@@ -779,6 +779,10 @@
       startFresh: (s) => termExited.startFresh(s),
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
       isActiveChatMode: () => Boolean(termChat && termChat.isActiveChatMode()),
+      isChatEntryOpen: (entry) => Boolean(termChat && termChat.isChatOpen(entry)),
+      getChatSearchState: (id) => (termChat ? termChat.getChatSearchState(id) : null),
+      loadOlderChatPage: (id) => (termChat ? termChat.loadOlderPage(id) : Promise.resolve({ loaded: false, error: false, reset: false, hasMore: false, beforeCursor: null })),
+      openChat: (id) => { if (termChat) termChat.setEntryMode(id, 'chat'); },
       stageChatFiles: (id, files) => { if (termChat) return termChat.stageChatFiles(id, files); },
       openChatAttach: (id) => { if (termChat) termChat.openChatAttach(id); },
       syncMoreMenu: () => { if (termDesktop) termDesktop.syncMoreMenu(); },
@@ -842,6 +846,8 @@
       focusEntry,
       fitAndResize,
       syncTouchBar: () => { if (termUi) termUi.syncTouchBar(); },
+      onChatRender: (entry) => { if (termUi) termUi.onChatRender(entry); },
+      onChatModeChange: () => { if (termUi) termUi.syncFindUi(); },
     },
   }) : null;
   window.DASH_TERM = Object.freeze({ parseOpenParam, wsUrlForSession });
