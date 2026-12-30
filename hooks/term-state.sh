@@ -120,8 +120,23 @@ cli_interactive_session() {
   return 0
 }
 
+tmux_escape_semi() {
+  local v=$1
+  # tmux treats a trailing unescaped ';' in an argv token as a command separator.
+  case $v in
+    *';') printf '%s\\;' "${v%';'}" ;;
+    *) printf '%s' "$v" ;;
+  esac
+}
+
+valid_transcript_path() {
+  local p=$1
+  [ -n "$p" ] && [[ $p == /* ]] &&
+    [[ $p != */.. && $p != */../* && $p != *$'\n'* && $p != *$'\r'* && $p != *$'\t'* ]]
+}
+
 write_state() {
-  local state=$1 detail=${2:-} sid=${3:-} is_start=${4:-0} check_owner=${5:-0} note=${6:-} from_stop=${7:-0}
+  local state=$1 detail=${2:-} sid=${3:-} is_start=${4:-0} check_owner=${5:-0} note=${6:-} from_stop=${7:-0} transcript=${8:-}
   local tmux_bin now owner='' cur_state='' write_owner=0 done_at=''
   case $detail in
     permission | question | auth) ;;
@@ -152,10 +167,14 @@ write_state() {
   [ "$state" != done ] || done_at=$now
   if [ -n "$note" ]; then
     note=$(sanitize_note "$note")
-    # tmux treats a trailing unescaped ';' in an argv token as a command separator.
-    case $note in
-      *';') note="${note%';'}\;" ;;
-    esac
+    note=$(tmux_escape_semi "$note")
+  fi
+  if [ -n "$transcript" ]; then
+    if valid_transcript_path "$transcript"; then
+      transcript=$(tmux_escape_semi "$transcript")
+    else
+      transcript=''
+    fi
   fi
   local -a cmd=(
     set-option -p -t "$TMUX_PANE" @conveyor_agent_state "$state" \;
@@ -166,6 +185,49 @@ write_state() {
   )
   if [ "$write_owner" = 1 ]; then
     cmd+=( \; set-option -p -t "$TMUX_PANE" @conveyor_agent_session "$sid" )
+  fi
+  if [ -n "$transcript" ]; then
+    cmd+=( \; set-option -p -t "$TMUX_PANE" @conveyor_agent_transcript "$transcript" )
+  elif [ "$write_owner" = 1 ]; then
+    cmd+=( \; set-option -p -u -t "$TMUX_PANE" @conveyor_agent_transcript )
+  fi
+  env -u TMUX "$tmux_bin" -N -S "$sock" "${cmd[@]}" >/dev/null 2>&1 || true
+}
+
+write_bind() {
+  local sid=$1 cli=$2 fdir=$3 tmux_bin
+  case $cli in
+    claude | codex | opencode | antigravity) ;;
+    *) return 0 ;;
+  esac
+  valid_transcript_path "$fdir" || return 0
+  tmux_bin=$(resolve_tmux) || return 0
+  fdir=$(tmux_escape_semi "$fdir")
+  env -u TMUX "$tmux_bin" -N -S "$sock" \
+    set-option -p -t "$TMUX_PANE" @conveyor_foreman_dir "$fdir" \; \
+    set-option -p -t "$TMUX_PANE" @conveyor_foreman_cli "$cli" \; \
+    set-option -p -t "$TMUX_PANE" @conveyor_foreman_session "$sid" \; \
+    set-option -p -t "$TMUX_PANE" @conveyor_agent_session "$sid" \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_transcript \
+    >/dev/null 2>&1 || true
+}
+
+write_unbind() {
+  local sid=$1 tmux_bin owner='' agent_owner=''
+  local -a cmd
+  tmux_bin=$(resolve_tmux) || return 0
+  owner=$(read_opt "$tmux_bin" @conveyor_foreman_session) || return 0
+  if [ -n "$sid" ] && [ -n "$owner" ] && [ "$owner" != "$sid" ]; then
+    return 0
+  fi
+  cmd=(
+    set-option -p -u -t "$TMUX_PANE" @conveyor_foreman_dir \;
+    set-option -p -u -t "$TMUX_PANE" @conveyor_foreman_cli \;
+    set-option -p -u -t "$TMUX_PANE" @conveyor_foreman_session
+  )
+  agent_owner=$(read_opt "$tmux_bin" @conveyor_agent_session) || agent_owner=''
+  if [ -z "$agent_owner" ] || { [ -n "$owner" ] && [ "$agent_owner" = "$owner" ]; } || { [ -n "$sid" ] && [ "$agent_owner" = "$sid" ]; }; then
+    cmd+=( \; set-option -p -u -t "$TMUX_PANE" @conveyor_agent_session )
   fi
   env -u TMUX "$tmux_bin" -N -S "$sock" "${cmd[@]}" >/dev/null 2>&1 || true
 }
@@ -185,12 +247,13 @@ write_clear() {
     set-option -p -u -t "$TMUX_PANE" @conveyor_agent_at \; \
     set-option -p -u -t "$TMUX_PANE" @conveyor_agent_session \; \
     set-option -p -u -t "$TMUX_PANE" @conveyor_agent_done_at \; \
-    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_note \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_note \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_transcript \
     >/dev/null 2>&1 || true
 }
 
 claude_mode() {
-  local event=$1 input parsed state='' detail='' sid='' note='' is_start=0 from_stop=0
+  local event=$1 input parsed state='' detail='' sid='' transcript='' note='' is_start=0 from_stop=0
   input=$(cat 2>/dev/null) || return 0
   [ -n "$input" ] || return 0
   cli_interactive_session || return 0
@@ -200,6 +263,9 @@ claude_mode() {
       if . == null or . == "" then ""
       elif type == "string" and (test("[\t\r\n]") | not) then .
       else error("bad session_id") end;
+    def valid_transcript:
+      if type == "string" and startswith("/") and (test("[\t\r\n]") | not) then .
+      else "" end;
     def basename: if type == "string" and length > 0 then (split("/") | last) else "" end;
     def tool_note:
       (.tool_name // "" | strings) as $t |
@@ -234,21 +300,24 @@ claude_mode() {
        elif $event == "Notification" and ((.notification_type // "") | IN("permission_prompt", "elicitation_dialog")) then ((.message // "") | strings)
        elif $event == "Stop" then ((.last_assistant_message // "") | strings)
        else "" end | clean_note) as $n |
-      "\($s)\n\($d)\n\(.session_id | valid_sid)\n\($n)"
+      "\($s)\n\($d)\n\(.session_id | valid_sid)\n\(.transcript_path | valid_transcript)\n\($n)"
     end
   ' <<<"$input" 2>/dev/null) || return 0
   [ -n "$parsed" ] || return 0
-  { IFS= read -r state; IFS= read -r detail; IFS= read -r sid; IFS= read -r note || true; } <<<"$parsed"
+  { IFS= read -r state; IFS= read -r detail; IFS= read -r sid; IFS= read -r transcript; IFS= read -r note || true; } <<<"$parsed"
   [ -n "$state" ] || return 0
   [ "$event" != SessionStart ] || is_start=1
   [ "$event" != Stop ] || from_stop=1
-  write_state "$state" "${detail:-}" "$sid" "$is_start" 1 "$note" "$from_stop"
+  write_state "$state" "${detail:-}" "$sid" "$is_start" 1 "$note" "$from_stop" "$transcript"
 }
 
 sock=''
 guard_socket || exit 0
 sid=''
 note=''
+transcript=''
+foreman_cli=''
+foreman_dir=''
 is_start=0
 from_stop=0
 check_owner=0
@@ -276,6 +345,11 @@ case ${1:-} in
           note=$2
           shift 2
           ;;
+        --transcript)
+          [ $# -ge 2 ] || exit 0
+          transcript=$2
+          shift 2
+          ;;
         *) break ;;
       esac
     done
@@ -286,8 +360,48 @@ case ${1:-} in
     fi
     case ${1:-} in
       clear) write_clear "$sid" ;;
-      idle | working | done | waiting) write_state "$1" "${2:-}" "$sid" "$is_start" "$check_owner" "$note" "$from_stop" ;;
+      idle | working | done | waiting) write_state "$1" "${2:-}" "$sid" "$is_start" "$check_owner" "$note" "$from_stop" "$transcript" ;;
     esac
+    ;;
+  bind)
+    shift
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --session)
+          [ $# -ge 2 ] || exit 0
+          sid=$2
+          shift 2
+          ;;
+        --cli)
+          [ $# -ge 2 ] || exit 0
+          foreman_cli=$2
+          shift 2
+          ;;
+        --foreman-dir)
+          [ $# -ge 2 ] || exit 0
+          foreman_dir=$2
+          shift 2
+          ;;
+        *) break ;;
+      esac
+    done
+    [ -n "$sid" ] && [[ $sid != *$'\n'* && $sid != *$'\r'* && $sid != *$'\t'* ]] || exit 0
+    write_bind "$sid" "$foreman_cli" "$foreman_dir"
+    ;;
+  unbind)
+    shift
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --session)
+          [ $# -ge 2 ] || exit 0
+          sid=$2
+          shift 2
+          ;;
+        *) break ;;
+      esac
+    done
+    [ -n "$sid" ] && [[ $sid != *$'\n'* && $sid != *$'\r'* && $sid != *$'\t'* ]] || exit 0
+    write_unbind "$sid"
     ;;
   claude)
     claude_mode "${2:-}"

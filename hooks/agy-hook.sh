@@ -13,10 +13,22 @@ agy_is_top_level() {
     ((.rootConversationId // "") == "" or .rootConversationId == .conversationId)
   ' <<<"$input" >/dev/null
 }
+agy_emit_state() {
+  if [ -n "${agy_transcript:-}" ]; then
+    if [ "${1:-}" = --start ]; then
+      shift
+      emit_state --start --transcript "$agy_transcript" "$@"
+    else
+      emit_state --transcript "$agy_transcript" "$@"
+    fi
+  else
+    emit_state "$@"
+  fi
+}
 emit_state_top() {
   [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || return 0
   agy_is_top_level 2>/dev/null || return 0
-  emit_state "$@"
+  agy_emit_state "$@"
 }
 agy_tool_note() {
   jq -r '
@@ -37,7 +49,7 @@ agy_tool_note() {
 pass() {
   case $event in
     Stop)
-      [ "$agy_stop_idle" = 1 ] && emit_state --stop idle
+      [ "$agy_stop_idle" = 1 ] && agy_emit_state --stop idle
       echo '{"decision":""}'
       ;;
     PreToolUse) echo '{"decision":"allow"}' ;;
@@ -83,6 +95,7 @@ hook=$(jq -c --arg event "$event" '
   (if (.error // .toolError) != null then {error:(.error // .toolError)} else {} end)
 ' <<<"$input") || pass
 [ -n "$hook" ] || pass
+agy_transcript=$(jq -r '.transcript_path // empty | strings | select(startswith("/") and (test("[\t\r\n]") | not))' <<<"$hook" 2>/dev/null) || agy_transcript=''
 export CONVEYOR_INTERACTIVE_CLI=agy
 . "${BASH_SOURCE[0]%/*}/interactive.sh"
 native_hook() {
@@ -135,12 +148,12 @@ with registry.with_suffix(".lock").open("a") as lock:
 PY
       fi
       same_process_holder && pass
-      emit_state --start idle
+      agy_emit_state --start idle
     elif jq -e '.invocationNum == 0' <<<"$input" >/dev/null; then
-      emit_state working
+      agy_emit_state working
       action=words
     else
-      emit_state working
+      agy_emit_state working
       foreman "$sid" && repair=$(native_hook reactive) && [ -n "$repair" ] || pass
       jq -cn --arg msg "$repair" '{injectSteps:[{systemMessage:{systemMessage:$msg}}]}'
       exit 0
@@ -234,7 +247,7 @@ PY
     else
       foreman "$sid" && repair=$(native_hook) && [ -n "$repair" ] || pass
     fi
-    emit_state working
+    agy_emit_state working
     jq -cn --arg reason "$repair" '{decision:"continue",reason:$reason}'
     ;;
   *) pass ;;

@@ -26,9 +26,11 @@ import threading
 import time
 import urllib.parse
 
+import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_term as _term
 import dashboard_server_term_grants as _term_grants
+import dashboard_server_term_host as _term_host
 import dashboard_server_term_ws_attach as _term_ws_attach
 import dashboard_server_term_ws_proto as _term_ws_proto
 from dashboard_term_state import term_kill_pg as _term_kill_pg
@@ -721,9 +723,129 @@ def _term_ws_enable_nodelay(conn):
         pass
 
 
+def _term_ws_check_host_session(handler, user, target, session_id, *, passive=False):
+    """Verify a remote build-host session exists over isolated SSH and return its ssh -tt attach argv, or None."""
+    try:
+        return (_term_host.term_host_check_session(session_id, passive=True)
+                if passive else _term_host.term_host_check_session(session_id))
+    except _auth.Refused as e:
+        handler._term_audit('term-ws', user, target, result='refused', status=e.code,
+                            reason=_term._term_refusal_reason(e), sessionId=session_id)
+        handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
+        return None
+
+
+def _term_ws_check_session(handler, user, target, session_id, *, passive=False):
+    """Verify the target tmux session exists (locally or on the remote build host) before sending HTTP 101.
+    Returns (True, attach_argv_or_None) when ready, or (False, None) after sending an error reply."""
+    if _term_host.term_is_remote_session_id(session_id):
+        attach_argv = _term_ws_check_host_session(handler, user, target, session_id, passive=passive)
+        return (attach_argv is not None, attach_argv)
+    try:
+        chk = _term.term_tmux_run('has-session', '-t', f'={session_id}')
+    except _auth.Refused as e:
+        handler._term_audit('term-ws', user, target, result='refused', status=e.code,
+                            reason=_term._term_refusal_reason(e), sessionId=session_id)
+        handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
+        return False, None
+    if chk.returncode == 0:
+        return True, None
+    if _term._term_tmux_matches(chk.stderr, _term._TERM_TMUX_ABSENT):
+        status, reason, msg = 503, 'service-unavailable', _term._TERM_SERVICE_ABSENT_MSG
+    elif _term._term_tmux_matches(chk.stderr, _term._TERM_TMUX_NOT_FOUND):
+        status, reason, msg = 404, 'not-found', f'terminal session not found: {session_id}'
+    else:
+        status, reason, msg = 502, 'tmux-failed', 'could not attach to terminal session'
+    handler._term_audit('term-ws', user, target, result='refused', status=status, reason=reason, sessionId=session_id)
+    handler.reply(status, msg, {'Cache-Control': 'no-store'})
+    return False, None
+
+
+def _term_parse_ws_query(query):
+    """Strict allowlist parser for GET /ws/term/<id> query: empty, ?passive=1, or ?cols=<1..500>&rows=<1..200>.
+    Returns (cols, rows, passive) when valid, or None on any invalid input."""
+    if not query:
+        return (None, None, False)
+    try:
+        q = urllib.parse.parse_qs(query, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        return None
+    if set(q) == {'passive'}:
+        return (None, None, True) if q['passive'] == ['1'] else None
+    if set(q) != {'cols', 'rows'} or len(q['cols']) != 1 or len(q['rows']) != 1:
+        return None
+    raw_cols, raw_rows = q['cols'][0], q['rows'][0]
+    if not (raw_cols.isascii() and raw_cols.isdigit() and raw_rows.isascii() and raw_rows.isdigit()):
+        return None
+    if len(raw_cols) > 10 or len(raw_rows) > 10:
+        return None
+    kind, val = _term_ws_proto._term_parse_resize({'type': 'resize', 'cols': int(raw_cols), 'rows': int(raw_rows)})
+    return (val[0], val[1], False) if kind == 'resize' else None
+
+
+def _term_parse_ws_size(query):
+    """Strict allowlist parser for optional GET /ws/term/<id>?cols=<1..500>&rows=<1..200>."""
+    parsed = _term_parse_ws_query(query)
+    return (parsed[0], parsed[1]) if parsed is not None and not parsed[2] else None
+
+
+def _term_ws_validate_upgrade(handler, path, user, store):
+    """Validate path, upgrade headers, optional size/passive query, grant, subprotocol, and reserve the ticket.
+    Returns (session_id, ticket, ticket_rec, ctx, (cols, rows, passive), hold) or None after sending an error reply."""
+    prefix = '/ws/term/'
+    session_id = path[len(prefix):] if path.startswith(prefix) else ''
+    if not session_id or '/' in session_id:
+        handler._term_audit('term-ws', user, result='refused', status=404, reason='not-found')
+        handler.send_error(404)
+        return None
+    if not _term.TERM_SESSION_ID.fullmatch(session_id):
+        handler._term_audit('term-ws', user, result='refused', status=400, reason='bad-body')
+        handler.send_error(400)
+        return None
+    if not _term_ws_proto._term_ws_upgrade_ok(handler.headers):
+        handler._term_audit('term-ws', user, result='refused', status=400, reason='bad-upgrade', sessionId=session_id)
+        handler.reply(400, 'invalid WebSocket upgrade headers', {'Cache-Control': 'no-store'})
+        return None
+    size = _term_parse_ws_query(urllib.parse.urlsplit(handler.path).query)
+    if size is None:
+        handler._term_audit('term-ws', user, result='refused', status=400, reason='bad-body', sessionId=session_id)
+        handler.reply(400, 'query must be cols=1..500&rows=1..200 or passive=1', {'Cache-Control': 'no-store'})
+        return None
+    ctx = {
+        'peer_ip': handler.client_address[0],
+        'host': handler.headers.get('Host', ''),
+        'server_port': handler.server.server_address[1],
+        'origin': handler.headers.get('Origin'),
+        'cookies': handler.headers.get('Cookie', ''),
+    }
+    try:
+        _term_grants.term_require_grant(ctx['cookies'], peer_ip=ctx['peer_ip'], host=ctx['host'],
+                                server_port=ctx['server_port'], origin=ctx['origin'], store=store)
+    except _auth.Refused as e:
+        handler._term_audit('term-ws', user, '-', result='refused', status=e.code,
+                            reason=_term._term_refusal_reason(e), sessionId=session_id)
+        handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
+        return None
+    ticket = _term_ws_proto._term_ws_subprotocols(handler.headers)
+    if ticket is None:
+        handler._term_audit('term-ws', user, result='refused', status=403, reason='bad-subprotocol', sessionId=session_id)
+        handler.reply(403, 'invalid terminal WebSocket subprotocol', {'Cache-Control': 'no-store'})
+        return None
+    reserved = _term_grants.term_reserve_ticket(
+        ticket, session_id=session_id, origin=ctx['origin'], peer_ip=ctx['peer_ip'],
+        host=ctx['host'], server_port=ctx['server_port'], cookies=ctx['cookies'], store=store,
+    )
+    if reserved is None:
+        handler._term_audit('term-ws', user, result='refused', status=403, reason='bad-ticket', sessionId=session_id)
+        handler.reply(403, 'invalid or expired terminal ticket', {'Cache-Control': 'no-store'})
+        return None
+    ticket_rec, hold = reserved
+    return session_id, ticket, ticket_rec, ctx, size, hold
+
+
 def term_ws_serve(handler, path, user, store, wsproto_mod):
     """Handle GET /ws/term/<id> after authed(), own_origin(), and lazy term_wsproto() checks."""
-    validated = _term._term_ws_validate_upgrade(handler, path, user, store)
+    validated = _term_ws_validate_upgrade(handler, path, user, store)
     if validated is None:
         return None
     session_id, ticket, ticket_rec, ctx, (cols, rows, passive), hold = validated
@@ -735,9 +857,9 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
     consumed = False
     try:
         ok, attach_argv = (
-            _term._term_ws_check_session(handler, user, ticket_rec['user'], session_id, passive=True)
+            _term_ws_check_session(handler, user, ticket_rec['user'], session_id, passive=True)
             if passive
-            else _term._term_ws_check_session(handler, user, ticket_rec['user'], session_id)
+            else _term_ws_check_session(handler, user, ticket_rec['user'], session_id)
         )
         if not ok:
             return None

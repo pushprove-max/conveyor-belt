@@ -18,6 +18,7 @@ from collections import deque
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
+import dashboard_server_term_chat as _term_chat
 import dashboard_server_term_create as _term_create
 import dashboard_server_term_file as _term_file
 import dashboard_server_term_foreman as _term_foreman
@@ -30,15 +31,14 @@ import dashboard_server_term_prune as _term_prune
 import dashboard_server_term_state as _term_state
 import dashboard_server_term_upload as _term_upload
 import dashboard_server_term_ws as _term_ws
-import dashboard_server_term_ws_proto as _term_ws_proto
 from dashboard_term_state import (
     _TERM_TMUX_ABSENT,
     TERM_SESSION_ID,
-    TERM_TMUX_LIST_FMT,
     TERM_TMUX_PANES_STATE_FMT,
     term_apply_dead_sessions,
     term_parse_session_fields,
 )
+from dashboard_term_state import TERM_TMUX_LIST_FMT as _BASE_TERM_TMUX_LIST_FMT
 
 TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}
 TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId}
@@ -49,6 +49,10 @@ TERM_POLICY_BODY = 1024   # POST /api/terms/policy: {mode, owner?, origin?, code
 TERM_HISTORY_LINES = frozenset({'2000', '10000'})
 TERM_TMUX_TIMEOUT = 10    # seconds for a local conveyor-term tmux control command
 TERM_SERVICE_SCRIPT = os.path.join(_base.HERE, 'dashboard_term_service.sh')
+TERM_TMUX_LIST_FMT = (
+    _BASE_TERM_TMUX_LIST_FMT + '\t'
+    '#{pane_id}\t#{@conveyor_agent_session}\t#{@conveyor_foreman_session}\t#{@conveyor_foreman_cli}\t#{@conveyor_foreman_dir}'
+)
 TERM_TMUX_PANES_FMT = '#{session_name}\t#{pane_dead}'
 TERM_TMUX_DEAD_FMT = '#{pane_dead}\t#{pane_dead_status}\t#{window_active}\t#{pane_active}'
 
@@ -126,12 +130,22 @@ def term_attach_command(sock_path, session_name, *, no_start=True):
 
 
 def _term_parse_session_line(line, *, panes=None):
+    parts = line.split('\t', 25)
+    parts += [''] * (26 - len(parts))
     item, sock_path = term_parse_session_fields(
-        line, panes=panes, stamp_fn=_auth.stamp, state_fn=_term_state.term_agent_state,
+        '\t'.join(parts[:21]), panes=panes, stamp_fn=_auth.stamp, state_fn=_term_state.term_agent_state,
     )
     if item is None:
         return None
+    pane_id, agent_sid, fm_sid, fm_cli, fm_dir = parts[21:26]
     item['attachedCount'] = item['attached']
+    item['chatSupported'] = _term_chat._resolve_chat_source(
+        {'kind': item['kind'], 'cli': item.get('cli', ''), 'foremanCli': fm_cli, 'foremanDir': fm_dir}
+    ) is not None
+    if re.fullmatch(r'%[0-9]+', pane_id):
+        item['paneId'] = pane_id
+    if agent_sid or fm_sid:
+        item['agentSessionId'] = agent_sid or fm_sid
     attach_cmd = term_attach_command(sock_path, item['id']) if sock_path else None
     if attach_cmd:
         item['attachCommand'] = attach_cmd
@@ -378,126 +392,6 @@ def term_pane_dead_status(session_id):
     return _term_parse_session_panes_dead(run.stdout)
 
 
-def _term_ws_check_host_session(handler, user, target, session_id, *, passive=False):
-    """Verify a remote build-host session exists over isolated SSH and return its ssh -tt attach argv, or None."""
-    try:
-        return (_term_host.term_host_check_session(session_id, passive=True)
-                if passive else _term_host.term_host_check_session(session_id))
-    except _auth.Refused as e:
-        handler._term_audit('term-ws', user, target, result='refused', status=e.code,
-                            reason=_term_refusal_reason(e), sessionId=session_id)
-        handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
-        return None
-
-
-def _term_ws_check_session(handler, user, target, session_id, *, passive=False):
-    """Verify the target tmux session exists (locally or on the remote build host) before sending HTTP 101.
-    Returns (True, attach_argv_or_None) when ready, or (False, None) after sending an error reply."""
-    if _term_host.term_is_remote_session_id(session_id):
-        attach_argv = _term_ws_check_host_session(handler, user, target, session_id, passive=passive)
-        return (attach_argv is not None, attach_argv)
-    try:
-        chk = term_tmux_run('has-session', '-t', f'={session_id}')
-    except _auth.Refused as e:
-        handler._term_audit('term-ws', user, target, result='refused', status=e.code,
-                            reason=_term_refusal_reason(e), sessionId=session_id)
-        handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
-        return False, None
-    if chk.returncode == 0:
-        return True, None
-    if _term_tmux_matches(chk.stderr, _TERM_TMUX_ABSENT):
-        status, reason, msg = 503, 'service-unavailable', _TERM_SERVICE_ABSENT_MSG
-    elif _term_tmux_matches(chk.stderr, _TERM_TMUX_NOT_FOUND):
-        status, reason, msg = 404, 'not-found', f'terminal session not found: {session_id}'
-    else:
-        status, reason, msg = 502, 'tmux-failed', 'could not attach to terminal session'
-    handler._term_audit('term-ws', user, target, result='refused', status=status, reason=reason, sessionId=session_id)
-    handler.reply(status, msg, {'Cache-Control': 'no-store'})
-    return False, None
-
-
-def _term_parse_ws_query(query):
-    """Strict allowlist parser for GET /ws/term/<id> query: empty, ?passive=1, or ?cols=<1..500>&rows=<1..200>.
-    Returns (cols, rows, passive) when valid, or None on any invalid input."""
-    if not query:
-        return (None, None, False)
-    try:
-        q = urllib.parse.parse_qs(query, keep_blank_values=True, strict_parsing=True)
-    except ValueError:
-        return None
-    if set(q) == {'passive'}:
-        return (None, None, True) if q['passive'] == ['1'] else None
-    if set(q) != {'cols', 'rows'} or len(q['cols']) != 1 or len(q['rows']) != 1:
-        return None
-    raw_cols, raw_rows = q['cols'][0], q['rows'][0]
-    if not (raw_cols.isascii() and raw_cols.isdigit() and raw_rows.isascii() and raw_rows.isdigit()):
-        return None
-    if len(raw_cols) > 10 or len(raw_rows) > 10:
-        return None
-    kind, val = _term_ws_proto._term_parse_resize({'type': 'resize', 'cols': int(raw_cols), 'rows': int(raw_rows)})
-    return (val[0], val[1], False) if kind == 'resize' else None
-
-
-def _term_parse_ws_size(query):
-    """Strict allowlist parser for optional GET /ws/term/<id>?cols=<1..500>&rows=<1..200>."""
-    parsed = _term_parse_ws_query(query)
-    return (parsed[0], parsed[1]) if parsed is not None and not parsed[2] else None
-
-
-def _term_ws_validate_upgrade(handler, path, user, store):
-    """Validate path, upgrade headers, optional size/passive query, grant, subprotocol, and reserve the ticket.
-    Returns (session_id, ticket, ticket_rec, ctx, (cols, rows, passive), hold) or None after sending an error reply."""
-    prefix = '/ws/term/'
-    session_id = path[len(prefix):] if path.startswith(prefix) else ''
-    if not session_id or '/' in session_id:
-        handler._term_audit('term-ws', user, result='refused', status=404, reason='not-found')
-        handler.send_error(404)
-        return None
-    if not TERM_SESSION_ID.fullmatch(session_id):
-        handler._term_audit('term-ws', user, result='refused', status=400, reason='bad-body')
-        handler.send_error(400)
-        return None
-    if not _term_ws_proto._term_ws_upgrade_ok(handler.headers):
-        handler._term_audit('term-ws', user, result='refused', status=400, reason='bad-upgrade', sessionId=session_id)
-        handler.reply(400, 'invalid WebSocket upgrade headers', {'Cache-Control': 'no-store'})
-        return None
-    size = _term_parse_ws_query(urllib.parse.urlsplit(handler.path).query)
-    if size is None:
-        handler._term_audit('term-ws', user, result='refused', status=400, reason='bad-body', sessionId=session_id)
-        handler.reply(400, 'query must be cols=1..500&rows=1..200 or passive=1', {'Cache-Control': 'no-store'})
-        return None
-    ctx = {
-        'peer_ip': handler.client_address[0],
-        'host': handler.headers.get('Host', ''),
-        'server_port': handler.server.server_address[1],
-        'origin': handler.headers.get('Origin'),
-        'cookies': handler.headers.get('Cookie', ''),
-    }
-    try:
-        _term_grants.term_require_grant(ctx['cookies'], peer_ip=ctx['peer_ip'], host=ctx['host'],
-                                server_port=ctx['server_port'], origin=ctx['origin'], store=store)
-    except _auth.Refused as e:
-        handler._term_audit('term-ws', user, '-', result='refused', status=e.code,
-                            reason=_term_refusal_reason(e), sessionId=session_id)
-        handler.reply(e.code, str(e), {'Cache-Control': 'no-store'})
-        return None
-    ticket = _term_ws_proto._term_ws_subprotocols(handler.headers)
-    if ticket is None:
-        handler._term_audit('term-ws', user, result='refused', status=403, reason='bad-subprotocol', sessionId=session_id)
-        handler.reply(403, 'invalid terminal WebSocket subprotocol', {'Cache-Control': 'no-store'})
-        return None
-    reserved = _term_grants.term_reserve_ticket(
-        ticket, session_id=session_id, origin=ctx['origin'], peer_ip=ctx['peer_ip'],
-        host=ctx['host'], server_port=ctx['server_port'], cookies=ctx['cookies'], store=store,
-    )
-    if reserved is None:
-        handler._term_audit('term-ws', user, result='refused', status=403, reason='bad-ticket', sessionId=session_id)
-        handler.reply(403, 'invalid or expired terminal ticket', {'Cache-Control': 'no-store'})
-        return None
-    ticket_rec, hold = reserved
-    return session_id, ticket, ticket_rec, ctx, size, hold
-
-
 def _term_refusal_reason(err):
     """Return a Refused error's fixed audit reason code (never matching client input in message text)."""
     return getattr(err, 'reason', None) or 'refused'
@@ -618,17 +512,19 @@ class Terms:
         return _term_ws.term_ws_serve(self, path, user, store, wsproto_mod)
 
     def terms_get(self, path):
-        """GET /api/terms, /api/terms/<id>/history, and /api/terms/<id>/file: behind authed(); local mode grants
-        direct access from Board auth (loopback users and remote admins), while admin-mfa strictly requires pp_term."""
+        """GET /api/terms, /api/terms/<id>/history, /api/terms/<id>/chat, and /api/terms/<id>/file."""
         if _term_file.term_is_file_path(path):
             return _term_file.term_file_get(self, path)
+        chat_sid = _term_subpath_session_id(path, '/chat')
         history_sid = _term_subpath_session_id(path, '/history')
-        action = 'term-history' if history_sid is not None else 'term-status'
+        action = 'term-chat' if chat_sid is not None else ('term-history' if history_sid is not None else 'term-status')
         store = _auth.read_store()
         user = self.authed(store)
         if not user:
             self._term_audit(action, '-', result='refused', status=401, reason='unauthenticated')
             return self.reply(401, 'log in to use terminals', {'Cache-Control': 'no-store'})
+        if chat_sid is not None:
+            return _term_chat.term_chat_get(self, user, store, chat_sid)
         if history_sid is not None:
             return self.terms_history(user, store, history_sid)
         if path != '/api/terms':
@@ -677,27 +573,33 @@ class Terms:
             'efforts': cli_efforts,
         }, {'Cache-Control': 'no-store'})
 
-    def terms_history(self, user, store, session_id):
-        """GET /api/terms/<id>/history?lines=2000|10000: read-only plain-text tmux scrollback behind terminal auth."""
+    def _terms_check_read_auth(self, action, user, store, session_id):
+        """Shared policy, admin/grant, origin, session-id, and audit gate for /history and /chat."""
         grant = _term_grants.term_check_grant(
-            self.headers.get('Cookie', ''),
-            peer_ip=self.client_address[0],
-            host=self.headers.get('Host', ''),
-            server_port=self.server.server_address[1],
-            origin=self.headers.get('Origin'),
-            require_origin=False,
-            store=store,
+            self.headers.get('Cookie', ''), peer_ip=self.client_address[0], host=self.headers.get('Host', ''),
+            server_port=self.server.server_address[1], origin=self.headers.get('Origin'),
+            require_origin=False, store=store,
         )
         if grant is None:
             state = _term_policy.term_policy_state(store, _term_policy.read_term_policy())
             if state['enabled'] and state['mode'] == 'local' and _auth.role_of(store, user) != 'admin':
-                self._term_audit('term-history', user, result='refused', status=403, reason='admin-required')
-                return self.reply(403, 'admin access is required to use terminals', {'Cache-Control': 'no-store'})
-            self._term_audit('term-history', user, result='refused', status=403, reason='grant-required')
-            return self.reply(403, 'terminal access is locked: unlock terminals first', {'Cache-Control': 'no-store'})
+                self._term_audit(action, user, result='refused', status=403, reason='admin-required')
+                self.reply(403, 'admin access is required to use terminals', {'Cache-Control': 'no-store'})
+                return None
+            self._term_audit(action, user, result='refused', status=403, reason='grant-required')
+            self.reply(403, 'terminal access is locked: unlock terminals first', {'Cache-Control': 'no-store'})
+            return None
         if not TERM_SESSION_ID.fullmatch(session_id):
-            self._term_audit('term-history', user, result='refused', status=400, reason='bad-body')
-            return self.reply(400, 'invalid terminal session id', {'Cache-Control': 'no-store'})
+            self._term_audit(action, user, result='refused', status=400, reason='bad-body')
+            self.reply(400, 'invalid terminal session id', {'Cache-Control': 'no-store'})
+            return None
+        return grant
+
+    def terms_history(self, user, store, session_id):
+        """GET /api/terms/<id>/history?lines=2000|10000: read-only plain-text tmux scrollback behind terminal auth."""
+        grant = self._terms_check_read_auth('term-history', user, store, session_id)
+        if grant is None:
+            return None
         line_count = _term_parse_history_lines(urllib.parse.urlsplit(self.path).query)
         if line_count is None:
             self._term_audit('term-history', user, result='refused', status=400, reason='bad-body',

@@ -711,6 +711,52 @@ def term_host_capture_history(session_id, line_count):
     return result
 
 
+def term_host_capture_chat(session_id, *, cursor=None, tail=False):
+    """Read normalized chat transcript from a remote build-host session in one isolated SSH call."""
+    import dashboard_server_term_chat as _term_chat
+    import dashboard_server_term_chat_norm as _term_chat_norm
+    refuse = _term_grants._term_refuse
+    raw_sid = term_strip_remote_session_id(session_id)
+    if raw_sid is None:
+        raise refuse('invalid terminal session id', 400, 'bad-body')
+    _, target, _, _ = _term_require_remote_host()
+    remote_sock = term_host_socket_path(target)
+    pane_fmt = _term_chat_norm.TERM_CHAT_PANE_FMT
+    foreman_roots = _term_chat._allowed_foreman_roots(remote=True)
+    opts_json = json.dumps(
+        {'sessionId': session_id, 'cursor': cursor, 'tail': bool(tail), 'foremanRoots': foreman_roots},
+        separators=(',', ':'),
+    )
+    remote_cmd = (
+        f'{_TERM_REMOTE_TMUX_RESOLVE} && '
+        f'meta=$("$t" -N -S {shlex.quote(remote_sock)} display-message -p -t {shlex.quote("=" + raw_sid + ":")} '
+        f'{shlex.quote(pane_fmt)}) && '
+        f'exec python3 -IS - "$meta" {shlex.quote(opts_json)}'
+    )
+    with open(_term_chat_norm.__file__, 'r', encoding='utf-8') as f:
+        script = f.read()
+    argv = term_ssh_argv(target, remote_cmd, tty=False)
+    run = _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term chat', stdin=script)
+    _term_host_check_rc(run, session_id, target, 'could not read remote chat transcript', cached_sock=remote_sock)
+    if len(run.stdout.encode('utf-8')) > TERM_HISTORY_MAX_BYTES:
+        raise refuse('remote chat response exceeded size limit', 502, 'transcript-failed')
+    try:
+        data = json.loads(run.stdout)
+    except ValueError:
+        raise refuse('invalid remote chat transcript response', 502, 'transcript-failed') from None
+    if not isinstance(data, dict):
+        raise refuse('invalid remote chat transcript response', 502, 'transcript-failed')
+    if 'error' in data:
+        err = data.get('error')
+        msg = str(data.get('message') or 'could not read remote chat transcript')
+        if err == 'not-found':
+            raise refuse(msg, 404, 'not-found')
+        if 'outside allowed roots' in msg or 'symlink' in msg or 'not a regular file' in msg:
+            raise refuse(msg, 403, 'invalid-path')
+        raise refuse(msg, 400, 'bad-transcript')
+    return data
+
+
 def term_host_check_session(session_id, *, passive=False):
     """Verify remote session existence over isolated SSH and return the exact ssh -tt attach argv."""
     raw_sid = term_strip_remote_session_id(session_id)

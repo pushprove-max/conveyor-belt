@@ -215,4 +215,19 @@ for ps_line in '1 pts/1 /bin/agy -p ""' '1 pts/1 agy --print ""'; do
   done
 done
 
+# Bug caught (#4513): agy-hook.sh must bind @conveyor_agent_transcript and clear stale bindings on SessionStart replacement.
+reset_log
+rm -rf "$T/opts"
+out=$(run_agy SessionStart "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-1",cwd:$d,transcriptPath:"/tmp/agy/brain/agy-1.jsonl"}')")
+jq -e 'type == "object"' <<<"$out" >/dev/null || fail "SessionStart with transcriptPath stdout not JSON: $out"
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/agy/brain/agy-1.jsonl" "agy SessionStart binds transcript"
+stop_waiter
+rm -f "$T/fd/session"
+reset_log
+out=$(run_agy SessionStart "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-2",cwd:$d,transcriptPath:""}')")
+jq -e 'type == "object"' <<<"$out" >/dev/null || fail "SessionStart replacement stdout not JSON: $out"
+eq "$(opt_get @conveyor_agent_transcript)" "" "agy SessionStart replacement clears stale transcript"
+stop_waiter
+rm -f "$T/fd/session"
+
 echo "ok"

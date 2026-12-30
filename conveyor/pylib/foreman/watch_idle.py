@@ -147,11 +147,11 @@ def config_dir():
     return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(common._home(), ".claude")
 
 
-def transcripts(sid):
+def transcripts(sid, project_dir=None):
     """The paths of the marked session's transcript: <projects>/<the checkout's folder name>/<sid>.jsonl, the name a
     glob when the checkout's path is over 200 characters (Claude Code adds a dash and a hash), each match in order."""
     projects = config_dir() + "/projects"
-    enc = re.sub(r"[^A-Za-z0-9]", "-", os.environ.get("CLAUDE_PROJECT_DIR") or pwd())
+    enc = re.sub(r"[^A-Za-z0-9]", "-", project_dir or os.environ.get("CLAUDE_PROJECT_DIR") or pwd())
     if len(enc) <= 200:
         return [f"{projects}/{enc}/{sid}.jsonl"]
     return sorted(glob.glob(f"{glob.escape(projects)}/{enc[:200]}-*/{glob.escape(sid + '.jsonl')}"))

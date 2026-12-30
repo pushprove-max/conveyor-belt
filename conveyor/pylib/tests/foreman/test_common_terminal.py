@@ -871,6 +871,38 @@ class Terminal(Base):
                     ("state", "working", ""),
                 ])
 
+    def test_launch_binds_and_unbinds_foreman_pane(self):
+        """Bug (#4513): terminal.launch() must bind @conveyor_foreman_dir/cli/session on entry and unbind on exit."""
+        calls = []
+
+        def fake_bind(sid, cli=None, foreman_dir=None):
+            calls.append(("bind" if cli else "unbind", sid, cli, foreman_dir))
+
+        with mock.patch.object(terminal, "_bind_term", side_effect=fake_bind), \
+                mock.patch.object(terminal, "_band"), \
+                mock.patch("builtins.input", side_effect=EOFError()), \
+                mock.patch.object(terminal.delivery, "listen", return_value=nullcontext()):
+            self.assertEqual(main.launch(["--cli", "codex"]), 0, self.output.getvalue())
+        self.assertEqual(len(calls), 2)
+        self.assertEqual((calls[0][0], calls[0][2], calls[0][3]), ("bind", "codex", common.FD))
+        self.assertEqual((calls[1][0], calls[1][1], calls[1][2], calls[1][3]), ("unbind", calls[0][1], None, None))
+        self.assertTrue(calls[0][1].startswith("fm-codex-"))
+
+        expected_script = os.path.join(os.path.dirname(common.CODE), "hooks", "term-state.sh")
+        with mock.patch("subprocess.run") as run_mock, \
+                mock.patch.dict(os.environ, {"TMUX": "/tmp/ct-1/tmux.sock,1,0", "TMUX_PANE": "%9"}, clear=True):
+            terminal._bind_term("fm-codex-1", "codex", "/tmp/fd")
+            terminal._bind_term("fm-codex-1")
+            self.assertEqual(run_mock.call_args_list, [
+                mock.call(["bash", expected_script, "bind", "--session", "fm-codex-1", "--cli", "codex",
+                           "--foreman-dir", "/tmp/fd"],
+                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          timeout=2, check=False),
+                mock.call(["bash", expected_script, "unbind", "--session", "fm-codex-1"],
+                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          timeout=2, check=False),
+            ])
+
 
 if __name__ == "__main__":
     unittest.main()

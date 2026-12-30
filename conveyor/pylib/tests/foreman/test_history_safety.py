@@ -133,6 +133,50 @@ class HistorySafety(unittest.TestCase):
             assert h2.last is not None
             self.assertEqual(h2.last["seq"], 2)
 
+    # Bug it catches (#4513): History._compact() dropped owner/reply turns so chat history vanished on compaction;
+    # turns-display.jsonl must retain bounded rows with stable seq, turn, and mark IDs and reject unsafe files.
+    def test_compact_preserves_bounded_display_history(self):
+        h = history.History(self.mark)
+        h.turn = 1
+        h._put("owner", {"text": "first prompt"})
+        h._put("reply", {"text": "first reply"})
+        h._put("accepted", {})
+        h._compact()
+        display_path = os.path.join(self.fd, history.DISPLAY_NAME)
+        with open(display_path, encoding="utf-8") as f:
+            rows = [json.loads(line) for line in f]
+        self.assertEqual([(r["seq"], r["turn"], r["mark"], r["kind"]) for r in rows], [
+            (1, 1, self.mark, "owner"),
+            (2, 1, self.mark, "reply"),
+            (3, 1, self.mark, "accepted"),
+        ])
+
+        # Second turn and second compaction keep prior display rows intact and enforce DISPLAY_LIMIT.
+        h.turn = 4
+        h._put("owner", {"text": "second prompt"})
+        h._put("reply", {"text": "second reply"})
+        h._put("accepted", {})
+        h._compact()
+        with open(display_path, encoding="utf-8") as f:
+            rows = [json.loads(line) for line in f]
+        self.assertEqual([r["seq"] for r in rows], [1, 2, 3, 4, 5, 6])
+        with mock.patch.object(history, "DISPLAY_LIMIT", 260):
+            h._compact()
+        with open(display_path, "rb") as f:
+            capped = f.read()
+        self.assertLessEqual(len(capped), 260)
+        kept = [json.loads(line) for line in capped.decode("utf-8").splitlines()]
+        self.assertEqual(kept[-1]["seq"], 6)
+        self.assertLess(len(kept), 6)
+
+        # Symlinked turns-display.jsonl must be rejected on compaction.
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        os.unlink(display_path)
+        os.symlink(os.path.join(outside.name, "display.jsonl"), display_path)
+        with self.assertRaises(step.Pause):
+            h._compact()
+
 
 if __name__ == "__main__":
     unittest.main()

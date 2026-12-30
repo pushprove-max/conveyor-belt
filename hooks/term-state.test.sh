@@ -197,7 +197,7 @@ for bad_d in "unknown" "perm" "PERMISSION" "permission " $'permission\n' $' \x07
   eq "$got_detail" "" "non-allowlisted detail written as empty"
 done
 
-# Bug caught: clear must unset all six pane-scoped options in one tmux call.
+# Bug caught: clear must unset all seven pane-scoped activity options in one tmux call.
 reset_logs
 CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%4 \
   bash "$script" clear >/dev/null 2>&1 || true
@@ -205,8 +205,8 @@ CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMU
 CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%4 \
   bash "$script" set clear
 eq "$(grep -c '^CALL$' "$T/tmux.log")" "1" "set clear runs exactly one tmux call"
-want_clear=$'CALL\nTMUX=<unset>\nARG:-N\nARG:-S\nARG:'"$ct_sock"$'\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_state\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_detail\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_at\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_session\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_done_at\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_note\nEND'
-eq "$(cat "$T/tmux.log")" "$want_clear" "set clear unsets all six pane-scoped options"
+want_clear=$'CALL\nTMUX=<unset>\nARG:-N\nARG:-S\nARG:'"$ct_sock"$'\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_state\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_detail\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_at\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_session\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_done_at\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_note\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_transcript\nEND'
+eq "$(cat "$T/tmux.log")" "$want_clear" "set clear unsets all seven pane-scoped activity options"
 
 # Bug caught: tmux failure must exit 0 with stdout and stderr suppressed.
 out=$(CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux-fail" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 \
@@ -469,5 +469,46 @@ jq -e '
     "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/guards/dependency-addition-guard.sh"
   ]
 ' "$hooks_json" >/dev/null || fail "hooks/hooks.json PreToolUse Bash guard order changed"
+
+# Bug caught (#4513): @conveyor_agent_transcript must be written under owner checks, reject unsafe paths,
+# clear on SessionStart replacement, and Foreman bind/unbind must survive set clear without leaking stale transcripts.
+reset_logs
+reset_opts
+run_ts claude SessionStart <<<'{"session_id":"tr-1","transcript_path":"/tmp/claude/projects/p/tr-1.jsonl"}'
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/claude/projects/p/tr-1.jsonl" "claude SessionStart records transcript"
+run_ts claude PreToolUse <<<'{"session_id":"other-1","tool_name":"Bash","transcript_path":"/tmp/evil.jsonl"}'
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/claude/projects/p/tr-1.jsonl" "non-owner cannot overwrite transcript"
+run_ts claude PreToolUse <<<'{"session_id":"sub-1","agent_id":"a-1","tool_name":"Bash","transcript_path":"/tmp/sub.jsonl"}'
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/claude/projects/p/tr-1.jsonl" "subagent cannot overwrite transcript"
+run_ts claude PreToolUse <<<'{"session_id":"tr-1","tool_name":"Bash","transcript_path":"relative/bad.jsonl"}'
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/claude/projects/p/tr-1.jsonl" "relative transcript ignored"
+run_ts claude SessionStart <<<'{"session_id":"tr-2"}'
+eq "$(opt_get @conveyor_agent_transcript)" "" "SessionStart replacement clears stale transcript"
+run_ts claude SessionStart <<<'{"session_id":"tr-2","transcript_path":"/tmp/claude/projects/p/tr-2.jsonl"}'
+eq "$(opt_get @conveyor_agent_transcript)" "/tmp/claude/projects/p/tr-2.jsonl" "tr-2 records transcript"
+run_ts bind --session fm-codex-1 --cli codex --foreman-dir /tmp/foreman-dir
+eq "$(opt_get @conveyor_foreman_dir)" "/tmp/foreman-dir" "bind sets @conveyor_foreman_dir"
+eq "$(opt_get @conveyor_foreman_cli)" "codex" "bind sets @conveyor_foreman_cli"
+eq "$(opt_get @conveyor_foreman_session)" "fm-codex-1" "bind sets @conveyor_foreman_session"
+eq "$(opt_get @conveyor_agent_session)" "fm-codex-1" "bind sets @conveyor_agent_session"
+eq "$(opt_get @conveyor_agent_transcript)" "" "bind clears stale @conveyor_agent_transcript"
+run_ts unbind --session fm-other-2
+eq "$(opt_get @conveyor_foreman_dir)" "/tmp/foreman-dir" "mismatched unbind leaves @conveyor_foreman_dir"
+eq "$(opt_get @conveyor_agent_session)" "fm-codex-1" "mismatched unbind leaves @conveyor_agent_session"
+run_ts set clear
+eq "$(opt_get @conveyor_foreman_dir)" "/tmp/foreman-dir" "set clear preserves @conveyor_foreman_dir"
+eq "$(opt_get @conveyor_foreman_cli)" "codex" "set clear preserves @conveyor_foreman_cli"
+run_ts bind --session fm-codex-1 --cli codex --foreman-dir /tmp/foreman-dir
+run_ts unbind --session fm-codex-1
+eq "$(opt_get @conveyor_foreman_dir)" "" "matching unbind clears @conveyor_foreman_dir"
+eq "$(opt_get @conveyor_foreman_cli)" "" "matching unbind clears @conveyor_foreman_cli"
+eq "$(opt_get @conveyor_foreman_session)" "" "matching unbind clears @conveyor_foreman_session"
+eq "$(opt_get @conveyor_agent_session)" "" "matching unbind clears @conveyor_agent_session"
+# Bug caught (#4513 E6): unbind must not clobber a newer @conveyor_agent_session written by another session.
+run_ts bind --session fm-codex-2 --cli codex --foreman-dir /tmp/foreman-dir
+run_ts claude SessionStart <<<'{"session_id":"new-owner"}'
+run_ts unbind --session fm-codex-2
+eq "$(opt_get @conveyor_foreman_session)" "" "unbind clears @conveyor_foreman_session"
+eq "$(opt_get @conveyor_agent_session)" "new-owner" "unbind preserves newer @conveyor_agent_session"
 
 echo "ok"

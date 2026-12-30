@@ -4,6 +4,7 @@ import json
 import os
 import re
 import select
+import subprocess
 import sys
 from contextlib import contextmanager
 from pathlib import Path
@@ -186,6 +187,22 @@ def _term_state(state, detail=""):
         common.report_term_state("clear")
 
 
+def _bind_term(sid, cli=None, foreman_dir=None):
+    """Record or clear pane-scoped Foreman identity on conveyor-term tmux."""
+    if not (os.environ.get("TMUX") and os.environ.get("TMUX_PANE")):
+        return
+    script = os.path.join(os.path.dirname(common.CODE), "hooks", "term-state.sh")
+    if cli and foreman_dir:
+        argv = ["bash", script, "bind", "--session", sid, "--cli", cli, "--foreman-dir", foreman_dir]
+    else:
+        argv = ["bash", script, "unbind", "--session", sid]
+    try:
+        subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=2, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def _prompt(sid, ready):
     if ready:
         _health(sid)
@@ -363,12 +380,15 @@ def launch(cli, path, new, model=None, effort=None):
         if native and driver.exists(native, client.profile(cli)) is not True:
             raise step.Pause("Conversation missing from this profile. Start again with --new.")
         with common_claim.terminal_claim(cli, mark) as sid:
+            _bind_term(sid, cli, common.FD)
             if native:
                 print("Resume", flush=True)
             try:
                 return _session(driver, reader, {"mark": sid, "cli": cli, "root": root, "nativeId": native})
             except _Reload as move:
                 _reload(cli, sid, move, model=model, effort=effort)
+            finally:
+                _bind_term(sid)
     except EOFError:
         return 0
     except (OSError, RuntimeError, ValueError, step.Pause) as exc:
