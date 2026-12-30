@@ -4346,11 +4346,21 @@ test('Chat pins inner content growth, anchors reading position and folds, requir
     assert.equal(stream.dataset.tailFollow, '1');
     assert.equal(st, 2049);
 
-    // D1: With follow on, inner content grows by 230 px with no new message -> ends at bottom
+    // Bug it catches (F1): with follow on, content growth within TAIL_THRESHOLD_PX (20 px)
+    // before a queued scroll event recorded the new height without scrolling so ResizeObserver skipped it.
+    sh = 3020;
+    ih = 2996;
+    assert.ok(roCb);
+    stream.dispatchEvent(new w.Event('scroll'));
+    roCb();
+    assert.equal(stream.dataset.tailFollow, '1');
+    assert.equal(st, 2069, 'inner growth of 20 px within tail threshold must pin view to the new end');
+    assert.equal(latest.hidden, true);
+
+    // D1: With follow on, inner content grows to 3230 px with no new message -> ends at bottom
     // even when a queued scroll event arrives before ResizeObserver.
     sh = 3230;
     ih = 3206;
-    assert.ok(roCb);
     stream.dispatchEvent(new w.Event('scroll'));
     roCb();
     assert.equal(stream.dataset.tailFollow, '1');
@@ -4425,10 +4435,12 @@ test('Chat pins inner content growth, anchors reading position and folds, requir
     st = sh - ch;
     stream.dispatchEvent(new w.Event('scroll'));
     assert.equal(stream.dataset.tailFollow, '1');
-    const origNow = Date.now;
+    // Bug it catches (F2): overriding Node's Date.now instead of jsdom's w.Date.now left
+    // onBarDown's userUpUntil active across fakeNow += 1500, hiding a missing markUserUp on mouseup.
+    const origNow = w.Date.now;
     try {
       let fakeNow = origNow();
-      Date.now = () => fakeNow;
+      w.Date.now = () => fakeNow;
       stream.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, clientX: 660, clientY: 500 }));
       fakeNow += 1500;
       w.dispatchEvent(new w.MouseEvent('mouseup'));
@@ -4436,7 +4448,7 @@ test('Chat pins inner content growth, anchors reading position and folds, requir
       stream.dispatchEvent(new w.Event('scroll'));
       assert.equal(stream.dataset.tailFollow, '0', 'slow scrollbar drag release before async scroll must end follow');
     } finally {
-      Date.now = origNow;
+      w.Date.now = origNow;
     }
 
     // Come back to end, switch Term -> Chat while following -> stays at end.

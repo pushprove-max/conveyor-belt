@@ -154,10 +154,17 @@
         return;
       }
       if (isNearBottom(chat.stream)) {
-        if (!chat.tailFollow) clearUserScrollIntent(chat);
-        chat.tailFollow = true;
-        chat.scrollAnchor = null;
-        recordStreamMetrics(chat);
+        if (chat.tailFollow && contentChanged) {
+          if (!userUp) {
+            scrollToBottom(entry);
+            return;
+          }
+        } else {
+          if (!chat.tailFollow) clearUserScrollIntent(chat);
+          chat.tailFollow = true;
+          chat.scrollAnchor = null;
+          recordStreamMetrics(chat);
+        }
       } else if (userUp && st < chat.lastScrollTop) {
         chat.tailFollow = false;
         recordStreamMetrics(chat);
